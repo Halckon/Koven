@@ -1,7 +1,8 @@
 //! Validate the actual invariant slot, emitted loop region and original ordinary lexical drop.
 use super::*;
 use crate::ssa::refine::{
-    body::RefinedBody, build::partial_resource::mixed_loop_input::InvariantOuter,
+    body::{RBlock, RefinedBody},
+    build::partial_resource::mixed_loop_input::{CommonBorrow, InvariantOuter},
 };
 use lang_frontend::{name_resolution::UnitSymbolId, type_checking::UnitStatementId};
 use std::collections::BTreeSet;
@@ -10,16 +11,129 @@ use std::collections::BTreeSet;
 pub(super) struct OuterState {
     binding: Option<(Slot, Slot)>,
     region: Option<Region>,
+    common_borrow: Option<CommonChain>,
     completed: bool,
     post_seen: bool,
 }
 
 struct Region {
+    preheader: BlockRef,
     header: BlockRef,
     body: BlockRef,
     finished: BlockRef,
     exit: BlockRef,
     first_extra: usize,
+    split_join: Option<BlockRef>,
+}
+
+#[derive(Clone, Copy)]
+struct CommonChain {
+    block: BlockRef,
+    start: usize,
+    place: Slot,
+    loan: Slot,
+}
+
+impl CommonChain {
+    fn contains(self, block: BlockRef, index: usize) -> bool {
+        block == self.block && (self.start..self.start + 4).contains(&index)
+    }
+
+    fn matches(
+        self,
+        body: &RefinedBody,
+        [allocation, owner]: [Slot; 2],
+        expected: &CommonBorrow,
+    ) -> bool {
+        let Some(rows) = body
+            .blocks
+            .get(self.block.0)
+            .and_then(|block| block.statements.get(self.start..self.start + 4))
+        else {
+            return false;
+        };
+        let [root, begin, call, end] = rows else {
+            return false;
+        };
+        let Some(EntityType::Value(target)) = body.slots.get(owner.0).copied() else {
+            return false;
+        };
+        matches!(root.op, ROp::RootPlace { owner: actual } if actual == owner)
+            && root.results.as_slice() == [self.place]
+            && matches!(begin.op, ROp::BorrowBegin { place: actual, kind: LoanKind::Shared } if actual == self.place)
+            && begin.results.as_slice() == [self.loan]
+            && matches!(&call.op, ROp::DirectCall { callee, receiver: None, arguments } if *callee == expected.callee && arguments.as_slice() == [self.loan])
+            && matches!(end.op, ROp::BorrowEnd { loan: actual } if actual == self.loan)
+            && call.span == expected.call_span
+            && begin.span == expected.argument_span
+            && call.results.is_empty()
+            && end.results.is_empty()
+            && rows
+                .iter()
+                .all(|row| row.loop_tag.is_none() && row.fresh_loop_tag.is_none())
+            && [allocation, owner, self.place, self.loan]
+                .into_iter()
+                .collect::<BTreeSet<_>>()
+                .len()
+                == 4
+            && body.slots.get(self.place.0) == Some(&EntityType::Place(target))
+            && body.slots.get(self.loan.0)
+                == Some(&EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                })
+    }
+
+    fn isolated(self, body: &RefinedBody) -> bool {
+        let slots = [self.place, self.loan];
+        !body.parameters.iter().any(|slot| slots.contains(slot))
+            && body.blocks.iter().enumerate().all(|(index, block)| {
+                !block.pinned.iter().any(|slot| slots.contains(slot))
+                    && !block.view.is_some_and(|view| slots.contains(&view))
+                    && !block.terminator.as_ref().is_some_and(|(term, _)| {
+                        term.operands().iter().any(|slot| slots.contains(slot))
+                    })
+                    && block.statements.iter().enumerate().all(|(row, stmt)| {
+                        self.contains(BlockRef(index), row)
+                            || !stmt
+                                .op
+                                .operands()
+                                .iter()
+                                .chain(&stmt.results)
+                                .any(|slot| slots.contains(slot))
+                    })
+            })
+    }
+}
+
+// Reachability only within one actual iteration: the loop header is a hard
+// boundary, so a next-generation path cannot serve as dominance evidence.
+fn reachable(
+    blocks: &[RBlock],
+    actual: &BTreeSet<BlockRef>,
+    header: BlockRef,
+    start: BlockRef,
+    target: BlockRef,
+    avoided: Option<BlockRef>,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![start];
+    while let Some(block) = todo.pop() {
+        if block == header
+            || Some(block) == avoided
+            || !actual.contains(&block)
+            || !seen.insert(block)
+        {
+            continue;
+        }
+        if block == target {
+            return true;
+        }
+        if let Some((term, _)) = blocks.get(block.0).and_then(|row| row.terminator.as_ref()) {
+            todo.extend(term.successors());
+        }
+    }
+    false
 }
 
 pub(super) struct PostEmission {
@@ -37,7 +151,11 @@ impl OuterState {
         span: Span,
     ) -> Result<(), LoweringError> {
         if expected.is_none() {
-            if self.binding.is_none() && self.region.is_none() && !self.completed && !self.post_seen
+            if self.binding.is_none()
+                && self.region.is_none()
+                && self.common_borrow.is_none()
+                && !self.completed
+                && !self.post_seen
             {
                 return Ok(());
             }
@@ -48,7 +166,19 @@ impl OuterState {
         };
         let drops = body.blocks.iter().flat_map(|block| &block.statements).filter(|row|
             matches!(row.op, ROp::Drop { owner: actual } if actual == owner || actual == allocation)).count();
-        if !self.completed || self.region.is_some() || !self.post_seen || drops != 1 {
+        let common = expected.and_then(|outer| outer.common_borrow.as_ref());
+        if !self.completed
+            || self.region.is_some()
+            || !self.post_seen
+            || drops != 1
+            || match (common, self.common_borrow) {
+                (None, None) => false,
+                (Some(expected), Some(chain)) => {
+                    !chain.matches(body, [allocation, owner], expected) || !chain.isolated(body)
+                }
+                _ => true,
+            }
+        {
             return Err(invalid(span));
         }
         Ok(())
@@ -153,7 +283,35 @@ impl Builder<'_, '_> {
             finished,
             exit,
             first_extra,
+            split_join: None,
         });
+        Ok(())
+    }
+
+    /// Remember the actual split join after the existing carrier proof accepted
+    /// both physical predecessor edges; no-op for the unchanged invariant case.
+    pub(in crate::ssa::refine::build) fn bind_invariant_outer_split_join(
+        &mut self,
+        join: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(state) = self.mixed_loop_cleanup.as_mut() else {
+            return Ok(());
+        };
+        if !state
+            .plan
+            .outer
+            .as_ref()
+            .is_some_and(|outer| outer.common_borrow.is_some())
+        {
+            return Ok(());
+        }
+        let region = state.outer.region.as_mut().ok_or_else(|| invalid(span))?;
+        if region.split_join.replace(join).is_some()
+            || [region.header, region.body, region.finished, region.exit].contains(&join)
+        {
+            return Err(invalid(span));
+        }
         Ok(())
     }
 
@@ -213,9 +371,27 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
+        let common_borrow = if let Some(expected) = expected.common_borrow.as_ref() {
+            let explicit = state.explicit.ok_or_else(|| invalid(span))?;
+            let natural = state.natural.ok_or_else(|| invalid(span))?;
+            Some(Self::check_common_outer_borrow(
+                &self.body,
+                &actual,
+                region,
+                [explicit, natural],
+                slots,
+                expected,
+                span,
+            )?)
+        } else {
+            None
+        };
         for block in &actual {
             let row = blocks.get(block.0).ok_or_else(|| invalid(span))?;
-            if row.statements.iter().any(|stmt| {
+            if row.statements.iter().enumerate().any(|(index, stmt)| {
+                if common_borrow.is_some_and(|chain| chain.contains(*block, index)) {
+                    return false;
+                }
                 stmt.op
                     .operands()
                     .iter()
@@ -245,9 +421,89 @@ impl Builder<'_, '_> {
             .mixed_loop_cleanup
             .as_mut()
             .ok_or_else(|| invalid(span))?;
+        state.outer.common_borrow = common_borrow;
         state.outer.region = None;
         state.outer.completed = true;
         Ok(())
+    }
+
+    fn check_common_outer_borrow(
+        body: &RefinedBody,
+        actual: &BTreeSet<BlockRef>,
+        region: &Region,
+        [explicit, natural]: [BlockRef; 2],
+        slots: [Slot; 2],
+        expected: &CommonBorrow,
+        span: Span,
+    ) -> Result<CommonChain, LoweringError> {
+        let blocks = &body.blocks;
+        let join = region.split_join.ok_or_else(|| invalid(span))?;
+        let mut chain = None;
+        for &block in actual {
+            if [region.header, region.finished, explicit, natural].contains(&block) {
+                continue;
+            }
+            let rows = &blocks.get(block.0).ok_or_else(|| invalid(span))?.statements;
+            for (start, window) in rows.windows(4).enumerate() {
+                let [root, begin, _, _] = window else {
+                    continue;
+                };
+                let ([place], [loan]) = (root.results.as_slice(), begin.results.as_slice()) else {
+                    continue;
+                };
+                let candidate = CommonChain {
+                    block,
+                    start,
+                    place: *place,
+                    loan: *loan,
+                };
+                if candidate.matches(body, slots, expected) && chain.replace(candidate).is_some() {
+                    return Err(invalid(span));
+                }
+            }
+        }
+        let chain = chain.ok_or_else(|| invalid(span))?;
+        let reaches =
+            |from, to, avoided| reachable(blocks, actual, region.header, from, to, avoided);
+        if !chain.isolated(body)
+            || explicit == natural
+            || !reaches(region.body, join, None)
+            || !reaches(join, chain.block, None)
+            || reaches(region.body, chain.block, Some(join))
+            || [explicit, natural].into_iter().any(|cleanup| {
+                !reaches(chain.block, cleanup, None)
+                    || reaches(region.body, cleanup, Some(chain.block))
+                    || !matches!(blocks[cleanup.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+            })
+            // There are precisely the two original cleanup backedges; a
+            // third backedge or direct loop exit would bypass this proof.
+            || actual.iter().any(|block| {
+                blocks[block.0].terminator.as_ref().is_some_and(|(term, _)| {
+                    term.successors().iter().any(|target| {
+                        (*target == region.header && ![explicit, natural].contains(block))
+                            || (*target == region.exit && *block != region.finished)
+                    })
+                })
+            })
+            // A separate entry into a physical loop block would invalidate
+            // dominance checked from the authenticated header body edge.
+            || blocks.iter().enumerate().any(|(index, block)| {
+                let source = BlockRef(index);
+                !actual.contains(&source) && block.terminator.as_ref().is_some_and(|(term, _)| {
+                    term.successors().iter().any(|target| {
+                        actual.contains(target)
+                            && !(source == region.preheader && *target == region.header)
+                    })
+                })
+            })
+            // No intra-iteration cycle can execute the common call again.
+            || blocks[chain.block.0].terminator.as_ref().is_none_or(|(term, _)| {
+                term.successors().into_iter().any(|next| reaches(next, chain.block, None))
+            })
+        {
+            return Err(invalid(span));
+        }
+        Ok(chain)
     }
 
     pub(super) fn begin_invariant_outer_post(
