@@ -99,7 +99,7 @@ impl RefineInputs<'_> {
             .signatures()
             .declaration(*declaration)?
             .nominal()?;
-        (class.kind() == NominalKind::Class
+        (matches!(class.kind(), NominalKind::Class | NominalKind::ValueClass)
             && class
                 .fields()
                 .iter()
