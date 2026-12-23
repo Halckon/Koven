@@ -125,3 +125,34 @@ fn caller_contains_reflexive_nonempty_and_transitive() {
         assert!(contains(a, c));
     }
 }
+
+/// 外区间或内区间为空/倒置（`start >= end`）时，`contains` 恒返回 `false`。
+#[kani::proof]
+fn caller_contains_empty_outer_or_inner_always_false() {
+    let outer = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let inner = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    kani::assume(outer.start >= outer.end || inner.start >= inner.end);
+    assert!(!contains(outer, inner));
+}
+
+/// `contains` 满足反对称性：`contains(a, b) && contains(b, a)` 必蕴含 `a == b`。
+#[kani::proof]
+fn caller_contains_antisymmetric() {
+    let a = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let b = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    if contains(a, b) && contains(b, a) {
+        assert_eq!(a, b);
+    }
+}

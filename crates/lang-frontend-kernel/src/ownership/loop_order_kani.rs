@@ -238,3 +238,61 @@ fn loop_order_natural_loop_nested_inner_is_subset_of_outer() {
     std::mem::forget(inner);
     std::mem::forget(preds);
 }
+
+/// 单语句块在索引 0 处无后续语句，因此无论首条语句操作与查询局部为何，`reinitialized` 恒返回 `false`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn loop_order_reinitialized_single_stmt_block_always_false() {
+    let target: usize = usize::from(kani::any::<bool>());
+    let queried: usize = usize::from(kani::any::<bool>());
+    let (op, _) = any_op(target);
+    let input = Input {
+        source_len: 4,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![Statement {
+                op,
+                span: dummy_span(),
+            }],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+    assert!(!reinitialized(&input, 0, 0, queried));
+    std::mem::forget(input);
+}
+
+/// 自环（`header == source`）的 `natural_loop` 仅包含 `header` 本身，排除 preheader 与出口块。
+#[kani::proof]
+#[kani::unwind(6)]
+fn loop_order_natural_loop_self_loop_contains_only_header() {
+    use super::natural_loop;
+
+    let preds: [Vec<usize>; 3] = [
+        vec![],     // 0: preheader
+        vec![0, 1], // 1: self-loop header
+        vec![1],    // 2: exit
+    ];
+    let inside = natural_loop(&preds, 1, 1);
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert!(!inside[2]);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}

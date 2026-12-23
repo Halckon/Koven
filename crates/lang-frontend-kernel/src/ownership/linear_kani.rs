@@ -524,3 +524,71 @@ fn linear_loop_backedge_keeper_three_candidates_idempotent_and_order_independent
     assert_eq!(p012, p120);
     assert_eq!(p012, dup);
 }
+
+/// 空候选切片，或所有候选均不在自然循环内 / 均为 `LOAN_UNAVAILABLE` 时，
+/// `select_loop_backedge_keeper` 必返回 `None`。
+#[kani::proof]
+#[kani::unwind(12)]
+fn linear_loop_backedge_keeper_empty_or_non_natural_returns_none() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    let r0 = LinearRejection {
+        statement: 0,
+        code: if kani::any() {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s0,
+        conflict: None,
+        prior_move: Some(s0),
+    };
+    let r1 = LinearRejection {
+        statement: 1,
+        code: "LOAN_UNAVAILABLE",
+        local: 0,
+        span: s1,
+        conflict: None,
+        prior_move: Some(s1),
+    };
+    let rows = [(false, r0), (kani::any::<bool>(), r1)];
+
+    assert_eq!(
+        select_loop_backedge_keeper(&[], |i| (rows[i].0, &rows[i].1)),
+        None
+    );
+    assert_eq!(
+        select_loop_backedge_keeper(&[0, 1], |i| (rows[i].0, &rows[i].1)),
+        None
+    );
+}
+
+/// 在干净的 `LinearCollector` 上执行 `FlowEvent::Forget` 不产生错误，且后续 `MOVE_UNAVAILABLE` 必无 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_forget_unknown_or_clean_local_is_noop() {
+    let local: usize = usize::from(kani::any::<bool>());
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![dummy_stmt(Op::Move(local), s_rej)],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let mut collector = LinearCollector::new(2);
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    assert!(collector.errors.is_empty());
+
+    collector.observe(
+        &block,
+        0,
+        FlowEvent::Rejected((s_rej, local, "MOVE_UNAVAILABLE", None)),
+    );
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
