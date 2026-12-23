@@ -125,3 +125,19 @@ fn prior_move_entry_admit_monotone_and_exact_change_semantics() {
         assert_eq!(res.is_some(), changed);
     }
 }
+
+/// `prior_move::Entry::admit` 对任意 5 步状态序列至多放行 3 次（`Available` 1 次 + 不可用通道至多 2 次）。
+#[kani::proof]
+#[kani::unwind(8)]
+fn prior_move_entry_admits_at_most_three_times_over_arbitrary_five_steps() {
+    let mut entry = Entry::default();
+    let mut admitted = 0u8;
+    let mut step = 0u8;
+    while step < 5 {
+        if entry.admit(any_state()).is_some() {
+            admitted += 1;
+        }
+        step += 1;
+    }
+    assert!(admitted <= 3);
+}

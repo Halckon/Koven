@@ -131,3 +131,20 @@ fn merge_slots_preserves_rc_sharing_when_unchanged_and_maybe_absorbs() {
         assert_eq!(lhs[1], Availability::Maybe);
     }
 }
+
+/// 任意 4 步 `merge_slots` 序列在 2 槽位上至多产生 2 次变更（每槽格高为 1：`Empty/Present -> Maybe`）。
+#[kani::proof]
+#[kani::unwind(6)]
+fn merge_two_slots_bounded_at_most_two_changes_over_arbitrary_sequence() {
+    let mut lhs: Slots = vec![any_availability(), any_availability()].into();
+    let mut changes = 0u8;
+    let mut step = 0u8;
+    while step < 4 {
+        let rhs: Slots = vec![any_availability(), any_availability()].into();
+        if merge_slots(&mut lhs, &rhs) {
+            changes += 1;
+        }
+        step += 1;
+    }
+    assert!(changes <= 2);
+}
