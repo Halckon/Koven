@@ -49,12 +49,94 @@ struct TransferObservation {
     ordinary_at_point: Option<Vec<PlannerDropFact>>,
 }
 
+type ResourceBirth = (UnitSymbolId, UnitExpressionId, UnitTypeId, Span);
+
+fn typed_resource_birth(checker: &Checker<'_>, statement: StatementId) -> Option<ResourceBirth> {
+    let ast = checker.parsed.ast();
+    let Statement::LocalVariable { declaration } = ast.statements().get(statement).ok()?.payload()
+    else {
+        return None;
+    };
+    let Item::Variable {
+        kind: VariableKind::Val,
+        name,
+        initializer,
+        ..
+    } = ast.items().get(*declaration).ok()?.payload()
+    else {
+        return None;
+    };
+    let crate::parser::NameMarker::Present(marker) = *name else {
+        return None;
+    };
+    let root = *checker.marker_symbol(*name)?;
+    let formed = checker.unit_expression(*initializer);
+    let resource = checker.typed.construction(formed)?.result_type();
+    (checker.typed.is_resource_type(resource) == Some(true)
+        && checker.typed.symbol_type(root) == Some(resource))
+    .then_some((root, formed, resource, marker))
+}
+
+/// Prove homogeneous, distinct lexical declaration identities in source order.
+/// Retirement evidence still comes separately from the actual planner edges.
+fn ordered_resource_births<const N: usize>(births: [ResourceBirth; N]) -> bool {
+    let Some(first) = births.first() else {
+        return false;
+    };
+    births.iter().enumerate().all(|(index, birth)| {
+        birth.2 == first.2
+            && birth.3.source_id() == first.3.source_id()
+            && births[..index].iter().all(|earlier| {
+                earlier.0 != birth.0 && earlier.1 != birth.1 && earlier.3.start() < birth.3.start()
+            })
+    })
+}
+
 struct PeerBirth {
     root: UnitSymbolId,
     formation: UnitExpressionId,
     marker: Span,
     precedes_carrier: bool,
     value: Option<OwnedValue>,
+}
+
+// Two distinct same-frame spectators, in declaration order.
+struct OrderedLoopPeers<'a>([(&'a PeerBirth, &'a OwnedValue); 2]);
+
+impl OrderedLoopPeers<'_> {
+    fn matches_lives(&self, actual: &[OwnedValue]) -> bool {
+        let [older, younger] = actual else {
+            return false;
+        };
+        [older, younger]
+            .into_iter()
+            .zip(self.0)
+            .all(|(actual, (_, expected))| retained_callback::same_live_value(actual, expected))
+    }
+
+    fn drop_order(&self) -> [mixed_cleanup::PeerRetirementKey; 2] {
+        let [older, younger] = self.0;
+        [younger, older].map(|(peer, value)| mixed_cleanup::PeerRetirementKey {
+            root: peer.root,
+            formation: peer.formation,
+            origin: value.origin,
+        })
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct ThreeRootReceipt {
+    frame: usize,
+    // Older spectator, carrier, younger spectator, in declaration order.
+    births: [(UnitSymbolId, UnitExpressionId, usize); 3],
+    caller: UnitItemId,
+    split: (UnitExpressionId, usize),
+    body: UnitStatementId,
+    points: [crate::ownership_checking::UnitDropPoint; 2],
+    // Source-qualified rows, matching the existing Refine intake vocabulary.
+    rows: [[crate::ownership_checking::UnitDropFact; 2]; 2],
+    planner_rows: [[PlannerDropFact; 2]; 2],
 }
 
 pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
@@ -68,6 +150,8 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     resource: UnitTypeId,
     frame: usize,
     peer: Option<PeerBirth>,
+    second_peer: Option<PeerBirth>,
+    second_peer_exit: Option<[PlannerDropFact; 2]>,
     tail: Vec<ExpressionId>,
     edge: Option<PartialResourceEdges>,
     callback_site: Option<retained_callback::Site>,
@@ -116,31 +200,6 @@ impl Watch {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let resource_birth = |statement| {
-            let Statement::LocalVariable { declaration } =
-                ast.statements().get(statement).ok()?.payload()
-            else {
-                return None;
-            };
-            let Item::Variable {
-                kind: VariableKind::Val,
-                name,
-                initializer,
-                ..
-            } = ast.items().get(*declaration).ok()?.payload()
-            else {
-                return None;
-            };
-            let crate::parser::NameMarker::Present(marker) = *name else {
-                return None;
-            };
-            let root = *checker.marker_symbol(*name)?;
-            let formed = checker.unit_expression(*initializer);
-            let resource = checker.typed.construction(formed)?.result_type();
-            (checker.typed.is_resource_type(resource) == Some(true)
-                && checker.typed.symbol_type(root) == Some(resource))
-            .then_some((root, formed, resource, marker))
-        };
         let expression = |statement| {
             let Statement::Expression { expression } =
                 ast.statements().get(statement).ok()?.payload()
@@ -152,17 +211,30 @@ impl Watch {
         let [first, second, rest @ ..] = elements.as_slice() else {
             return None;
         };
-        let (split, tail, second_birth) = if expression(*second).is_some() {
-            (*second, rest, None)
+        let (split, tail, second_birth, third_birth) = if expression(*second).is_some() {
+            (*second, rest, None, None)
         } else if checker.mixed_loop.is_some() {
             let [split, tail @ ..] = rest else {
                 return None;
             };
-            (*split, tail, Some(resource_birth(*second)?))
+            let second_birth = typed_resource_birth(checker, *second)?;
+            if expression(*split).is_some() {
+                (*split, tail, Some(second_birth), None)
+            } else {
+                let [control, tail @ ..] = tail else {
+                    return None;
+                };
+                (
+                    *control,
+                    tail,
+                    Some(second_birth),
+                    Some(typed_resource_birth(checker, *split)?),
+                )
+            }
         } else {
             return None;
         };
-        let first_birth = resource_birth(*first)?;
+        let first_birth = typed_resource_birth(checker, *first)?;
         let control = checker.unit_expression(expression(split)?);
         let split_expression = ast.expressions().get(control.expression()).ok()?.payload();
         let Expression::If {
@@ -175,8 +247,40 @@ impl Watch {
             return None;
         };
         let arms = [*then_branch, *else_branch];
-        let ((root, formed, resource, _), peer, paired_site) =
-            if let Some(second_birth) = second_birth {
+        let ((root, formed, resource, _), peer, paired_site, second_peer) =
+            if let (Some(second), Some(third)) = (second_birth, third_birth) {
+                let births = [first_birth, second, third];
+                if !ordered_resource_births(births) {
+                    return None;
+                }
+                let mut sites = births.into_iter().enumerate().filter_map(|(rank, birth)| {
+                    Some((rank, retained_callback::find_site(checker, arms, birth.0)?))
+                });
+                let (carrier_rank, site) = sites.next()?;
+                if carrier_rank != 1 || sites.next().is_some() {
+                    return None;
+                }
+                let mut peers = births
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(rank, _)| *rank != carrier_rank)
+                    .map(|(rank, (root, formation, _, marker))| PeerBirth {
+                        root,
+                        formation,
+                        marker,
+                        precedes_carrier: rank < carrier_rank,
+                        value: None,
+                    });
+                (
+                    births[carrier_rank],
+                    Some(peers.next()?),
+                    Some(site),
+                    Some(peers.next()?),
+                )
+            } else if let Some(second_birth) = second_birth {
+                if !ordered_resource_births([first_birth, second_birth]) {
+                    return None;
+                }
                 let first_site = retained_callback::find_site(checker, arms, first_birth.0);
                 let second_site = retained_callback::find_site(checker, arms, second_birth.0);
                 let (carrier, spectator, precedes_carrier, site) = match (first_site, second_site) {
@@ -184,16 +288,7 @@ impl Watch {
                     (None, Some(site)) => (second_birth, first_birth, true, site),
                     _ => return None,
                 };
-                let (peer_root, peer_formation, peer_resource, peer_marker) = spectator;
-                if peer_root == carrier.0
-                    || peer_resource != carrier.2
-                    || peer_formation == carrier.1
-                    || peer_marker.source_id() != carrier.3.source_id()
-                    || peer_marker.start() == carrier.3.start()
-                    || (peer_marker.start() < carrier.3.start()) != precedes_carrier
-                {
-                    return None;
-                }
+                let (peer_root, peer_formation, _, peer_marker) = spectator;
                 (
                     carrier,
                     Some(PeerBirth {
@@ -204,9 +299,10 @@ impl Watch {
                         value: None,
                     }),
                     Some(site),
+                    None,
                 )
             } else {
-                (first_birth, None, None)
+                (first_birth, None, None, None)
             };
         if checker
             .typed
@@ -257,6 +353,8 @@ impl Watch {
             resource,
             frame: enclosing_depth + 1,
             peer,
+            second_peer,
+            second_peer_exit: None,
             tail,
             edge: None,
             callback_site,
@@ -272,7 +370,68 @@ impl Watch {
         })
     }
 
+    fn ordered_loop_peers(&self) -> Option<OrderedLoopPeers<'_>> {
+        let [older, younger] = [self.peer.as_ref()?, self.second_peer.as_ref()?];
+        if !older.precedes_carrier
+            || younger.precedes_carrier
+            || older.root == younger.root
+            || older.formation == younger.formation
+            || older.marker.source_id() != younger.marker.source_id()
+            || older.marker.start() >= younger.marker.start()
+        {
+            return None;
+        }
+        let values = [older.value.as_ref()?, younger.value.as_ref()?];
+        if [older, younger]
+            .into_iter()
+            .zip(values)
+            .any(|(peer, value)| {
+                peer.root == self.root
+                    || peer.formation == self.formed
+                    || peer.root.source_unit() != self.control.source_unit()
+                    || peer.formation.source_unit() != self.control.source_unit()
+                    || value.scope_depth != self.frame
+                    || value.symbol != peer.root
+                    || value.declaration != peer.marker
+                    || value.origin != peer.marker
+            })
+        {
+            return None;
+        }
+        Some(OrderedLoopPeers([(older, values[0]), (younger, values[1])]))
+    }
+
+    /// Both spectator births must belong to this same iteration frame.
+    fn two_peer_rows(
+        &self,
+        point: PlannerDropPoint,
+        facts: &[PlannerDropFact],
+    ) -> Option<[PlannerDropFact; 2]> {
+        let expected = self
+            .ordered_loop_peers()?
+            .drop_order()
+            .map(|key| (key.root, key.origin));
+        let rows: Vec<_> = facts
+            .iter()
+            .copied()
+            .filter(|row| row.point() == point)
+            .collect();
+        mixed_cleanup::checked_peer_retirements(point, &rows, expected)
+    }
+
     fn callback_values<'a>(&self, state: &'a ValueState) -> Option<&'a OwnedValue> {
+        if let Some(younger) = &self.second_peer {
+            let older = self.peer.as_ref()?;
+            let [first, carrier, third] = state.values.as_slice() else {
+                return None;
+            };
+            return (older.precedes_carrier
+                && !younger.precedes_carrier
+                && carrier.symbol == self.root
+                && retained_callback::same_live_value(first, older.value.as_ref()?)
+                && retained_callback::same_live_value(third, younger.value.as_ref()?))
+            .then_some(carrier);
+        }
         match (self.peer.as_ref(), state.values.as_slice()) {
             (None, [root]) if root.symbol == self.root => Some(root),
             (Some(peer), [first, second]) => {
@@ -330,6 +489,24 @@ impl Watch {
             self.root,
             None,
         );
+        if self.second_peer.is_some() {
+            self.callback_retained = callback
+                && self.edge.as_ref().is_some_and(|candidate| {
+                    candidate.original_rank == 1
+                        && self
+                            .ordered_loop_peers()
+                            .is_some_and(|peers| peers.matches_lives(&candidate.unaffected))
+                        && self
+                            .callback_values(&states[1 - candidate.absent_arm])
+                            .is_some_and(|root| {
+                                retained_callback::same_live_value(root, &candidate.retained)
+                            })
+                });
+            if !self.callback_retained {
+                self.edge = None;
+            }
+            return;
+        }
         if let Some(peer) = &self.peer {
             let Some(candidate) = &self.edge else { return };
             let Some(expected) = &peer.value else {
@@ -377,6 +554,22 @@ impl Watch {
             self.ambiguous_transfer = true;
             return;
         };
+        if self.second_peer.is_some() {
+            if self.ambiguous_transfer
+                || !self.callback_retained
+                || self.edge.is_none()
+                || role != TransferExit::Continue
+                || !settled(state)
+                || !state.values.is_empty()
+            {
+                return;
+            }
+            self.second_peer_exit =
+                self.two_peer_rows(PlannerDropPoint::ControlTransfer(expression), facts);
+            if self.second_peer_exit.is_none() {
+                return;
+            }
+        }
         let Some(split) = self.edge.as_ref().map(SplitIdentity::from) else {
             self.ambiguous_transfer = true;
             return;
@@ -404,6 +597,86 @@ impl Watch {
                     .collect()
             }),
         });
+    }
+
+    fn same_round_peers(
+        &self,
+        checker: &Checker<'_>,
+        edges: &mixed_cleanup::AuthenticatedCleanupEdges,
+        unaffected: &[OwnedValue],
+        body_facts: &[PlannerDropFact],
+    ) -> Option<crate::ownership_checking::MixedLoopSameRoundPeers> {
+        use crate::ownership_checking::{MixedLoopPeerBirth, MixedLoopSameRoundPeers};
+
+        let peers = self.ordered_loop_peers()?;
+        let [(older, _), (younger, _)] = peers.0;
+        let carrier = self.callback_birth.as_ref()?;
+        let transfer = self.observed.as_ref()?;
+        let callback = &self.callback.as_ref()?.receipt;
+        let split = &edges.split;
+        let [natural_point, explicit_point] = edges.points;
+        let [natural, explicit] = &edges.facts;
+        if transfer.guard.role != TransferExit::Continue
+            || !transfer.post_edge_empty
+            || self.callback_ambiguous
+            || !self.callback_retained
+            || callback.root != self.root
+            || callback.birth != self.formed
+            || callback.frame != self.frame
+            || !retained_callback::same_live_value(&split.retained, carrier)
+            || !peers.matches_lives(unaffected)
+            || carrier.symbol != self.root
+            || carrier.scope_depth != self.frame
+            || carrier.origin != carrier.declaration
+            || carrier.declaration.source_id() != older.marker.source_id()
+            || carrier.declaration.source_id() != younger.marker.source_id()
+            || !(older.marker.start() < carrier.declaration.start()
+                && carrier.declaration.start() < younger.marker.start())
+        {
+            return None;
+        }
+        if Some(explicit.as_slice()) != self.second_peer_exit.as_ref().map(|rows| rows.as_slice())
+            || body_facts.iter().any(|row| {
+                matches!(
+                    row.target(),
+                    PlannerDropTarget::Named(root) if root == older.root || root == younger.root
+                ) && ![natural_point, explicit_point].contains(&row.point())
+            })
+        {
+            return None;
+        }
+        let retirement = mixed_cleanup::CheckedPeerExitPair::authenticate(
+            [natural_point, explicit_point],
+            [natural, explicit],
+            peers.drop_order(),
+        )?;
+        let source = checker.source_unit;
+        let rows = retirement.unit_rows(source);
+        #[cfg(test)]
+        if tests::observing_three() {
+            tests::assert_same_round_replay_guards(self, checker, edges, unaffected, body_facts);
+            tests::observe_three(ThreeRootReceipt {
+                frame: self.frame,
+                births: [
+                    (older.root, older.formation, self.frame),
+                    (carrier.symbol, self.formed, carrier.scope_depth),
+                    (younger.root, younger.formation, self.frame),
+                ],
+                caller: self.callable,
+                split: (split.control, 1 - split.absent_arm),
+                body: UnitStatementId::new(checker.source_unit, self.body),
+                points: [natural_point, explicit_point]
+                    .map(|point| point.into_unit(checker.source_unit)),
+                rows,
+                planner_rows: retirement.planner_rows(),
+            });
+        }
+        Some(MixedLoopSameRoundPeers::new(
+            self.frame,
+            [older, younger]
+                .map(|peer| MixedLoopPeerBirth::new(peer.root, peer.formation, peer.marker)),
+            rows,
+        ))
     }
 
     fn mixed_plan(
@@ -437,7 +710,9 @@ impl Watch {
         let edge = self.edge.as_ref()?;
         let cleanup = PlannerDropPoint::AfterStatement(self.body);
         #[cfg(test)]
-        tests::observe(&self, checker, edge, backedge, body_facts, deferred);
+        if self.second_peer.is_none() {
+            tests::observe(&self, checker, edge, backedge, body_facts, deferred);
+        }
         // Do not let a zero-drop explicit transfer masquerade as the only
         // natural backedge. A mixed receipt must validate all observed points.
         if self.callback_retained || self.peer.is_some() {

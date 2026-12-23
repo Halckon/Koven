@@ -163,3 +163,178 @@ fun main() {
         b"done\n",
     );
 }
+
+fn assert_map_selector_membership(selectors: &str) {
+    let helpers = r#"
+fun key(n: Int): Int { println("key"); return n }
+fun table(): Map<Int, Int> {
+    println("map")
+    var values = mutableMapOf<Int, Int>()
+    values.put(1, 17)
+    return values.consume()
+}
+"#;
+    let entry = r#"
+fun main(): Unit {
+    if (positive(1)) { println("in hit") } else { error("in present key") }
+    if (!positive(2)) { println("in miss") } else { error("in absent key") }
+    if (!negative(1)) { println("!in hit") } else { error("!in present key") }
+    if (negative(2)) { println("!in miss") } else { error("!in absent key") }
+}
+"#;
+    assert_both_native_entries(
+        &format!("{helpers}{selectors}{entry}"),
+        b"key\nmap\nin hit\nkey\nmap\nin miss\nkey\nmap\n!in hit\nkey\nmap\n!in miss\n",
+    );
+}
+
+#[test]
+fn map_binary_membership_matches_selector_control() {
+    assert_map_selector_membership(
+        r#"
+fun positive(n: Int): Boolean = key(n) in table()
+fun negative(n: Int): Boolean = key(n) !in table()
+"#,
+    );
+}
+
+#[test]
+fn map_when_selectors_match_binary_and_evaluate_subject_then_map_once() {
+    assert_map_selector_membership(
+        r#"
+fun positive(n: Int): Boolean = when (key(n)) {
+    in table() -> true
+    else -> false
+}
+fun negative(n: Int): Boolean = when (key(n)) {
+    !in table() -> true
+    else -> false
+}
+"#,
+    );
+}
+
+fn assert_long_key_selector_membership(selectors: &str) {
+    // This concrete Map pair already has an infix native witness in
+    // sequential_membership::integer_literal_left_operand_takes_the_element_type.
+    let helpers = r#"
+fun key(n: Long): Long { println("key"); return n }
+fun table(): MutableMap<Long, Int> {
+    println("map")
+    var values = mutableMapOf<Long, Int>()
+    values.put(7L, 17)
+    return values
+}
+"#;
+    let entry = r#"
+fun main(): Unit {
+    if (positive(7L)) { println("in hit") } else { error("missing Long key") }
+    if (!positive(8L)) { println("in miss") } else { error("unexpected Long key") }
+    if (!negative(7L)) { println("!in hit") } else { error("negated Long hit") }
+    if (negative(8L)) { println("!in miss") } else { error("negated Long miss") }
+}
+"#;
+    assert_both_native_entries(
+        &format!("{helpers}{selectors}{entry}"),
+        b"key\nmap\nin hit\nkey\nmap\nin miss\nkey\nmap\n!in hit\nkey\nmap\n!in miss\n",
+    );
+}
+
+#[test]
+fn map_long_key_binary_membership_is_the_selector_control() {
+    assert_long_key_selector_membership(
+        r#"
+fun positive(n: Long): Boolean = key(n) in table()
+fun negative(n: Long): Boolean = key(n) !in table()
+"#,
+    );
+}
+
+#[test]
+fn map_long_key_when_selectors_match_the_binary_control() {
+    assert_long_key_selector_membership(
+        r#"
+fun positive(n: Long): Boolean = when (key(n)) {
+    in table() -> true
+    else -> false
+}
+fun negative(n: Long): Boolean = when (key(n)) {
+    !in table() -> true
+    else -> false
+}
+"#,
+    );
+}
+
+#[test]
+fn map_when_reaches_alternatives_in_order_and_skips_after_a_match() {
+    assert_both_native_entries(
+        r#"
+fun key(n: Int): Int { println("subject"); return n }
+fun first(): Map<Int, Int> {
+    println("first")
+    var values = mutableMapOf<Int, Int>()
+    values.put(1, 17)
+    return values.consume()
+}
+fun second(): Map<Int, Int> {
+    println("second")
+    var values = mutableMapOf<Int, Int>()
+    values.put(2, 27)
+    return values.consume()
+}
+fun third(): Map<Int, Int> {
+    println("third")
+    var values = mutableMapOf<Int, Int>()
+    values.put(3, 37)
+    return values.consume()
+}
+fun select(n: Int): Int = when (key(n)) {
+    in first(), in second() -> 10
+    !in third() -> 20
+    else -> 30
+}
+fun main(): Unit {
+    println("${select(1)}")
+    println("${select(2)}")
+    println("${select(3)}")
+    println("${select(4)}")
+}
+"#,
+        b"subject\nfirst\n10\nsubject\nfirst\nsecond\n10\nsubject\nfirst\nsecond\nthird\n30\nsubject\nfirst\nsecond\nthird\n20\n",
+    );
+}
+
+#[test]
+fn map_when_rhs_return_retires_local_and_skips_other_selectors() {
+    assert_both_native_entries(
+        r#"
+class Guard() { deinit() { println("drop") } }
+fun key(n: Int): Int { println("subject"); return n }
+fun first(): Map<Int, Int> {
+    println("first")
+    var values = mutableMapOf<Int, Int>()
+    values.put(1, 17)
+    return values.consume()
+}
+fun later(): Map<Int, Int> {
+    println("later")
+    return mapOf<Int, Int>()
+}
+fun select(n: Int, stop: Boolean): Int = when (key(n)) {
+    in (if (stop) { val guard = Guard(); println("return"); return 7 } else { first() }) -> {
+        println("selected")
+        10
+    }
+    !in later() -> 30
+    else -> 40
+}
+fun main(): Unit {
+    println("${select(1, true)}")
+    println("${select(1, false)}")
+    println("${select(2, false)}")
+}
+"#,
+        b"subject\nreturn\ndrop\n7\nsubject\nfirst\nselected\n10\nsubject\nfirst\nlater\n30\n",
+    );
+}

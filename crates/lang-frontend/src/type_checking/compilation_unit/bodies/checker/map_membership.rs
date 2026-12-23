@@ -5,7 +5,10 @@ use crate::{
     diagnostic::codes,
     name_resolution::SourceUnitId,
     parser::BinaryOperator,
-    type_checking::{BuiltinType, CompilationUnitTypeError, TypeCheckingError},
+    type_checking::{
+        BuiltinType, CompilationUnitTypeError, Copyability, TypeCheckingError,
+        UnitMapWhenMembershipDescriptor, UnitTypeId, UnitTypeKind, UnitWhenSelector,
+    },
 };
 
 impl BodyChecker<'_> {
@@ -30,24 +33,7 @@ impl BodyChecker<'_> {
                 (right, right_result),
             );
         };
-        if !self.is_error(left_result.ty)
-            && !self.is_error(key_type)
-            && !self.is_deferred(key_type)
-            && !self.assignable(left_result.ty, key_type)
-        {
-            let key_span = self
-                .file(source)
-                .ast()
-                .expressions()
-                .get(left)
-                .map_err(TypeCheckingError::from)?
-                .span();
-            self.emit(
-                codes::TYPE_MISMATCH,
-                "expression type does not match the expected type",
-                key_span,
-            )?;
-        }
+        self.check_map_membership_key(source, left, left_result.ty, key_type)?;
         use super::super::map::{UnitMapContainsDescriptor, UnitMapContainsForm};
         self.parts
             .map_descriptors
@@ -65,5 +51,77 @@ impl BodyChecker<'_> {
             ty: self.builtin(BuiltinType::Boolean),
             falls_through: left_result.falls_through && right_result.falls_through,
         }))
+    }
+
+    fn check_map_membership_key(
+        &mut self,
+        source: SourceUnitId,
+        key: ExpressionId,
+        actual: UnitTypeId,
+        expected: UnitTypeId,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        if !self.is_error(actual)
+            && !self.is_error(expected)
+            && !self.is_deferred(expected)
+            && !self.assignable(actual, expected)
+        {
+            let key_span = self
+                .file(source)
+                .ast()
+                .expressions()
+                .get(key)
+                .map_err(TypeCheckingError::from)?
+                .span();
+            self.emit(
+                codes::TYPE_MISMATCH,
+                "expression type does not match the expected type",
+                key_span,
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn check_map_when_membership(
+        &mut self,
+        source: SourceUnitId,
+        selector: Option<UnitWhenSelector>,
+        (subject, subject_type): (ExpressionId, UnitTypeId),
+        (receiver, rhs): (ExpressionId, ExpressionCheck),
+        negated: bool,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let Some((_, key_type, _)) = self.map_parts(rhs.ty) else {
+            return Ok(true);
+        };
+        if !rhs.falls_through {
+            return Ok(true);
+        }
+        let valid = self.check_map_membership_key(source, subject, subject_type, key_type)?;
+        if valid
+            && let Some(selector) = selector
+            && self.body_path_reachable
+            && subject_type == key_type
+            && !matches!(
+                self.signatures.types().get(key_type),
+                Some(UnitTypeKind::Nullable(_))
+            )
+            && self.copyability_of(key_type) == Copyability::Copyable
+            && self.is_hashable_type(key_type)
+            && super::type_graph::ConcreteTypes::default()
+                .is_concrete(self.signatures.types(), rhs.ty)?
+        {
+            self.parts.map_descriptors.when_memberships.insert(
+                selector,
+                UnitMapWhenMembershipDescriptor {
+                    selector,
+                    subject: UnitExpressionId::new(source, subject),
+                    receiver: UnitExpressionId::new(source, receiver),
+                    key_type,
+                    map_type: rhs.ty,
+                    negated,
+                },
+            );
+        }
+        Ok(valid)
     }
 }

@@ -202,6 +202,11 @@ impl BodyChecker<'_> {
                         checker.check_when_condition(
                             source,
                             subject.zip(subject_type),
+                            subject_completes.then_some(super::super::UnitWhenSelector::new(
+                                UnitExpressionId::new(source, expression),
+                                entry_index,
+                                alternative,
+                            )),
                             subject_key,
                             domain.as_deref(),
                             condition,

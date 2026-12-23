@@ -4,13 +4,12 @@ use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
     parser::{
-        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, StringPart,
-        VariableKind,
+        BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind,
     },
     type_checking::{
-        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind,
-        ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitCallTarget, UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
+        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
+        UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -58,10 +57,11 @@ fn statement_value(
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(item.payload(),
-                    Item::Variable { kind: VariableKind::Val, initializer, .. }
+                    Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
                         if *initializer == expression
                             || call_argument(inputs, *initializer, expression)
-                            || interpolation_operand(inputs, *initializer, expression))
+                            || interpolation_operand(inputs, *initializer, expression)
+                            || string_concat_operand(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -73,8 +73,24 @@ fn statement_value(
                 *value == expression
                     || call_argument(inputs, *value, expression)
                     || interpolation_operand(inputs, *value, expression)
+                    || string_concat_operand(inputs, *value, expression)
             }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
+            Ok(Expression::Assignment {
+                target,
+                operator: lang_frontend::parser::AssignmentOperator::Assign,
+                value,
+                ..
+            }) if ast
+                .expressions()
+                .get(*target)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
+            {
+                *value == expression
+                    || call_argument(inputs, *value, expression)
+                    || interpolation_operand(inputs, *value, expression)
+                    || string_concat_operand(inputs, *value, expression)
+            }
             Ok(Expression::If {
                 condition,
                 then_branch,
@@ -99,6 +115,80 @@ fn statement_value(
             }
             _ => false,
         },
+        _ => false,
+    }
+}
+
+/// N03: expression-body positions beyond the whole body or direct call arguments:
+/// interpolation operands, equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`),
+/// and the tail value of `if` / subject-less `when` branches.
+pub(super) fn expr_body_position(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    if interpolation_operand(inputs, expr, expression)
+        || string_concat_operand(inputs, expr, expression)
+        || condition_value(inputs, expr, expression)
+    {
+        return true;
+    }
+    let ast = inputs.parsed.ast();
+    let mut root = expr;
+    while let Ok(Expression::Group { expression: inner }) =
+        ast.expressions().get(root).map(|node| node.payload())
+    {
+        root = *inner;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::If {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        }) => {
+            condition_value(inputs, *condition, expression)
+                || control_branch_value(inputs, *then_branch, expression)
+                || else_branch
+                    .is_some_and(|branch| control_branch_value(inputs, branch, expression))
+        }
+        Some(Expression::When {
+            subject, entries, ..
+        }) => {
+            subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                || (subject.is_none()
+                    && entries
+                        .iter()
+                        .any(|entry| control_branch_value(inputs, entry.body, expression)))
+        }
+        _ => false,
+    }
+}
+
+fn control_branch_value(
+    inputs: &RefineInputs<'_>,
+    branch: StatementId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    match ast.statements().get(branch).map(|node| node.payload()) {
+        Ok(Statement::ControlBody { elements } | Statement::Block { elements }) => {
+            elements.last().is_some_and(|last| {
+                match ast.statements().get(*last).map(|n| n.payload()) {
+                    Ok(Statement::Expression { expression: value }) => {
+                        *value == expression
+                            || call_argument(inputs, *value, expression)
+                            || expr_body_position(inputs, *value, expression)
+                    }
+                    _ => false,
+                }
+            })
+        }
+        Ok(Statement::Expression { expression: value }) => {
+            *value == expression
+                || call_argument(inputs, *value, expression)
+                || expr_body_position(inputs, *value, expression)
+        }
         _ => false,
     }
 }
@@ -231,6 +321,64 @@ pub(super) fn interpolation_operand(
         }
         _ => false,
     })
+}
+
+/// N03: `expression` is an operand of a `String` `+` concatenation (left side, or right
+/// side after a plain literal/name/string).
+pub(super) fn string_concat_operand(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup = |mut id: ExpressionId| loop {
+        match ast.expressions().get(id).ok()?.payload() {
+            Expression::Group { expression } => id = *expression,
+            _ => return Some(id),
+        }
+    };
+    let Some(root) = ungroup(expr) else {
+        return false;
+    };
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let is_string = inputs
+        .typed
+        .expression_type(at(root))
+        .and_then(|t| inputs.concrete(t))
+        .is_some_and(|t| {
+            matches!(
+                inputs.typed.types().get(t),
+                Some(UnitTypeKind::Builtin(
+                    lang_frontend::type_checking::BuiltinType::String
+                ))
+            )
+        });
+    if !is_string {
+        return false;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::Binary {
+            left,
+            operator: BinaryOperator::Add,
+            right,
+            ..
+        }) => {
+            ungroup(*left) == Some(expression)
+                || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
+                || (ungroup(*right) == Some(expression)
+                    && ungroup(*left).is_some_and(|l| {
+                        ast.expressions().get(l).is_ok_and(|n| {
+                            matches!(
+                                n.payload(),
+                                Expression::Literal(_)
+                                    | Expression::Name
+                                    | Expression::String { .. }
+                            )
+                        })
+                    }))
+        }
+        _ => false,
+    }
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.
@@ -515,8 +663,9 @@ pub(super) fn owned_diverging_call_elvis(
     Some((source, payload, !explicit_transfer_drop))
 }
 
-/// N03: Copyable Elvis 右侧允许纯 Copyable 值类/枚举构造回退（如 `Point(0, 0)`、`Color.Red`），
-/// 实参仅限无副作用的 Copyable 字面量或具名读取。
+/// N03: Copyable Elvis 右侧允许纯 Copyable 字段投影（如 `b.v`、`h.p`、`h.p.a`）及
+/// 值类/枚举构造回退（如 `Point(0, 0)`、`Pair(k + 1, k * 2)`、`Color.Red`），
+/// 接收者与实参仅限无副作用的 Copyable 字面量、具名读取、字段投影或纯标量算术。
 pub(super) fn copyable_construction_fallback(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -524,32 +673,99 @@ pub(super) fn copyable_construction_fallback(
 ) -> bool {
     let ast = inputs.parsed.ast();
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    if inputs.typed.copyability(payload) != Copyability::Copyable {
+        return false;
+    }
+    if let Some(projection) = inputs.typed.aggregate_projection(at(source))
+        && projection.kind() == UnitAggregateProjectionKind::Field
+        && inputs.concrete(projection.ty()) == Some(payload)
+        && inputs.typed.expression_falls_through(at(source)) == Some(true)
+        && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+        && receiver.source_unit() == inputs.source_unit
+    {
+        return pure_copyable_read(inputs, receiver.expression(), 0);
+    }
     let Some(construction) = inputs.typed.construction(at(source)) else {
         return false;
     };
-    if inputs.concrete(construction.result_type()) != Some(payload)
-        || inputs.typed.copyability(payload) != Copyability::Copyable
-    {
+    if inputs.concrete(construction.result_type()) != Some(payload) {
         return false;
     }
-    let simple_copyable = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => {
-                return inputs
-                    .typed
-                    .expression_type(at(expr))
-                    .and_then(|ty| inputs.concrete(ty))
-                    .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::Copyable);
-            }
-            _ => return false,
-        }
-    };
     match ast.expressions().get(source).map(|node| node.payload()) {
         Ok(Expression::Call { arguments, .. }) => arguments
             .iter()
-            .all(|arg| arg.mode_marker.is_none() && simple_copyable(arg.value)),
+            .all(|arg| arg.mode_marker.is_none() && pure_copyable_read(inputs, arg.value, 0)),
         Ok(Expression::Member { .. }) => true,
+        _ => false,
+    }
+}
+
+fn pure_copyable_read(inputs: &RefineInputs<'_>, mut expr: ExpressionId, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    let ast = inputs.parsed.ast();
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    for _ in 0..64 {
+        match ast.expressions().get(expr).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) => expr = *expression,
+            _ => break,
+        }
+    }
+    let Some(ty) = inputs
+        .typed
+        .expression_type(at(expr))
+        .and_then(|ty| inputs.concrete(ty))
+    else {
+        return false;
+    };
+    if inputs.typed.copyability(ty) != Copyability::Copyable
+        || inputs.typed.expression_falls_through(at(expr)) != Some(true)
+    {
+        return false;
+    }
+    match ast.expressions().get(expr).map(|node| node.payload()) {
+        Ok(Expression::Literal(_) | Expression::Name) => true,
+        Ok(Expression::Member { .. }) => {
+            inputs
+                .typed
+                .aggregate_projection(at(expr))
+                .is_some_and(|projection| {
+                    projection.kind() == UnitAggregateProjectionKind::Field
+                        && inputs.concrete(projection.ty()) == Some(ty)
+                        && matches!(
+                            projection.receiver(),
+                            UnitAggregateProjectionReceiver::Expression(receiver)
+                                if receiver.source_unit() == inputs.source_unit
+                                    && pure_copyable_read(inputs, receiver.expression(), depth + 1)
+                        )
+                })
+        }
+        Ok(Expression::Prefix {
+            operator: PrefixOperator::Plus | PrefixOperator::Minus | PrefixOperator::Not,
+            operand,
+            ..
+        }) => pure_copyable_read(inputs, *operand, depth + 1),
+        Ok(Expression::Binary {
+            left,
+            operator:
+                BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Remainder
+                | BinaryOperator::Shl
+                | BinaryOperator::Shr
+                | BinaryOperator::Ushr
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::BitwiseOr,
+            right,
+            ..
+        }) => {
+            pure_copyable_read(inputs, *left, depth + 1)
+                && pure_copyable_read(inputs, *right, depth + 1)
+        }
         _ => false,
     }
 }
@@ -657,4 +873,4 @@ pub(super) fn result_propagation_fallback(
     }
 }
 
-pub(super) use super::fallback::{boolean_fallback, scalar_binary_fallback};
+pub(super) use super::fallback::{boolean_fallback, copyable_control_lhs, scalar_binary_fallback};

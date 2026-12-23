@@ -158,3 +158,28 @@ fn mixed_loop_retained_callback_orders_younger_peer_before_carrier() {
         .replace("drop 2\njump\n", "drop 2\nfallthrough\n");
     check_entries_with(&body.replace("i == 3", "i == 2"), &entry, &moved_continue);
 }
+
+#[test]
+fn mixed_loop_same_round_three_roots_keep_exact_cleanup_order() {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
+    );
+    let (body, entry_body) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("frozen original entry");
+    let entry = format!("fun main(): Unit{entry_body}");
+    check_entries_with(
+        body,
+        &entry,
+        "callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\nolder 0\ntransfer\ndrop 1\nfallthrough\npeer 1\nolder 1\ncallback\ndrop 2\njump\npeer 2\ndrop 2\nolder 2\ntransfer\ndrop 3\nfallthrough\npeer 3\nolder 3\ndone\noutside\n",
+    );
+
+    // The transferred generation now continues, testing the same physical edge
+    // without granting a second destructor for the already consumed item.
+    assert_eq!(body.matches("i == 3").count(), 1);
+    check_entries_with(
+        &body.replace("i == 3", "i == 2"),
+        &entry,
+        "callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\nolder 0\ntransfer\ndrop 1\njump\npeer 1\nolder 1\ncallback\ndrop 2\nfallthrough\npeer 2\ndrop 2\nolder 2\ntransfer\ndrop 3\nfallthrough\npeer 3\nolder 3\ndone\noutside\n",
+    );
+}

@@ -5,18 +5,27 @@ use lang_frontend::{
     ownership_checking::{UnitDropPoint, UnitDropTarget},
     parser::Expression,
     source::Span,
-    type_checking::{UnitExpressionId, UnitTypeId},
+    type_checking::{BuiltinType, UnitExpressionId, UnitTypeId},
 };
 
 use super::{Builder, Lowered, View, WhenSubject};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind, SsaTypeId},
+    model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
     refine::{
         body::{BlockRef, ROp, RTerm, Slot},
         nullable_when::{self, CopyableWhenSelector},
     },
 };
+
+enum WhenRange {
+    Bounds {
+        lower: Slot,
+        upper: ComparisonOperator,
+        bound: Slot,
+    },
+    Value(Slot),
+}
 
 impl Builder<'_, '_> {
     pub(super) fn nullable_when_subject(
@@ -421,22 +430,17 @@ impl Builder<'_, '_> {
         outside: BlockRef,
     ) -> Result<(), LoweringError> {
         let span = self.span(range);
-        let Some((lower_bound, upper, upper_bound)) = self.eval_range_bounds(range, span)? else {
+        let Some(&EntityType::Value(inner)) = self.body.slots.get(subject.0) else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        let Some(range) = self.eval_when_range(range, inner, span)? else {
             return Ok(());
         };
-        self.emit_range_compare(
-            subject,
-            lower_bound,
-            upper,
-            upper_bound,
-            inside,
-            outside,
-            span,
-        )
+        self.emit_when_range(subject, range, inside, outside, span)
     }
 
     /// N02: 可空整数 `when` 主体在尚未判空时执行 `in`/`!in` 范围条件。先按源序求值
-    /// 区间两端，再检查存在位：缺值直接跳往 `outside`，有值则提取载荷比较区间。
+    /// 区间表达式，再检查存在位：缺值直接跳往 `outside`，有值则提取载荷比较区间。
     pub(super) fn copyable_nullable_range_condition(
         &mut self,
         owner: Slot,
@@ -447,7 +451,7 @@ impl Builder<'_, '_> {
         outside: BlockRef,
     ) -> Result<(), LoweringError> {
         let span = self.span(range);
-        let Some((lower_bound, upper, upper_bound)) = self.eval_range_bounds(range, span)? else {
+        let Some(range) = self.eval_when_range(range, inner, span)? else {
             return Ok(());
         };
         let Some(&EntityType::Value(wrapper)) = self.body.slots.get(owner.0) else {
@@ -509,30 +513,46 @@ impl Builder<'_, '_> {
         {
             self.record_narrowing(symbol, payload, span)?;
         }
-        self.emit_range_compare(
-            payload,
-            lower_bound,
-            upper,
-            upper_bound,
-            inside,
-            outside,
-            span,
-        )
+        self.emit_when_range(payload, range, inside, outside, span)
     }
 
-    fn eval_range_bounds(
+    fn eval_when_range(
         &mut self,
         range: ExpressionId,
+        subject: SsaTypeId,
         span: Span,
-    ) -> Result<Option<(Slot, crate::ssa::model::ComparisonOperator, Slot)>, LoweringError> {
-        use crate::ssa::model::ComparisonOperator;
+    ) -> Result<Option<WhenRange>, LoweringError> {
         use lang_frontend::type_checking::IntegerRangeOperationKind;
-        let operation = self
+        let Some(operation) = self
             .inputs
             .typed
             .integer_range_operation(self.unit(range))
             .copied()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        else {
+            let range_ty = self.expression_type(range)?;
+            let types = self.inputs.typed.types();
+            let scalar = if types.builtin(BuiltinType::IntRange) == Some(range_ty) {
+                BuiltinType::Int
+            } else if types.builtin(BuiltinType::LongRange) == Some(range_ty) {
+                BuiltinType::Long
+            } else {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            };
+            let scalar = types
+                .builtin(scalar)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            if self.ssa_type(scalar, span)? != subject {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let expected = self.ssa_type(range_ty, span)?;
+            let Some(slot) = self.required(range)? else {
+                return Ok(None);
+            };
+            if self.body.slots.get(slot.0) != Some(&EntityType::Value(expected)) {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            return Ok(Some(WhenRange::Value(slot)));
+        };
         let upper = match operation.kind() {
             IntegerRangeOperationKind::Inclusive => ComparisonOperator::LessThanOrEqual,
             IntegerRangeOperationKind::Exclusive => ComparisonOperator::LessThan,
@@ -551,7 +571,47 @@ impl Builder<'_, '_> {
             return Ok(None);
         };
         self.drops(UnitDropPoint::AfterExpression(self.unit(range)))?;
-        Ok(Some((lower_bound, upper, upper_bound)))
+        Ok(Some(WhenRange::Bounds {
+            lower: lower_bound,
+            upper,
+            bound: upper_bound,
+        }))
+    }
+
+    fn emit_when_range(
+        &mut self,
+        subject: Slot,
+        range: WhenRange,
+        inside: BlockRef,
+        outside: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        match range {
+            WhenRange::Bounds {
+                lower,
+                upper,
+                bound,
+            } => self.emit_range_compare(subject, lower, upper, bound, inside, outside, span),
+            WhenRange::Value(range) => {
+                let boolean = self.boolean_type(span)?;
+                let condition = self.value(
+                    ROp::IntegerRangeContains {
+                        value: subject,
+                        range,
+                    },
+                    EntityType::Value(boolean),
+                    span,
+                )?;
+                self.terminate(
+                    RTerm::Branch {
+                        condition,
+                        when_true: inside,
+                        when_false: outside,
+                    },
+                    span,
+                )
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

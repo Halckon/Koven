@@ -739,3 +739,111 @@ fn range_identity_does_not_enable_extra_public_apis() {
         assert_eq!(observation.range_fact_valid, None, "{observation:?}");
     }
 }
+
+#[test]
+fn range_membership_rejects_mismatched_integer_width_in_binary_and_when() {
+    const BINARY: &str = "value in bounds";
+    const WHEN: &str = "when (value) { in bounds -> true; else -> false }";
+    const NEGATED: &str = "when (value) { !in bounds -> true; else -> false }";
+    let observe = |subject, range, body| {
+        let source = format!("fun probe(value: {subject}, bounds: {range}): Boolean = {body}");
+        observe_units(&source, body, None)
+    };
+    let observe_exit = |range, body| {
+        let source = format!("fun probe(value: Int, bounds: {range}): Boolean {{ return {body} }}");
+        observe_units(&source, body, None)
+    };
+    const PARTIAL: &str = "when (value) { in (if (value == 0) { return false } else { bounds }) -> true; else -> false }";
+    let binary = observe("Int", "LongRange", BINARY);
+    let when = observe("Int", "LongRange", WHEN);
+    let negated = observe("Long?", "IntRange", NEGATED);
+    let partial = observe_exit("LongRange", PARTIAL);
+    for (observation, expected_code, operator) in binary
+        .iter()
+        .map(|outcome| (outcome, "L0085", "in"))
+        .chain(
+            when.iter()
+                .chain(&partial)
+                .map(|outcome| (outcome, "L0107", "in")),
+        )
+        .chain(negated.iter().map(|outcome| (outcome, "L0107", "!in")))
+    {
+        assert!(observation.names.is_empty(), "{observation:?}");
+        let Some(Err(FinalTypeAdmissionError::Diagnostics(diagnostics))) = &observation.complete
+        else {
+            panic!("mismatched Range must be rejected by final type admission: {observation:?}");
+        };
+        let [diagnostic] = diagnostics.as_slice() else {
+            panic!("exactly one source diagnostic for mismatched Range: {observation:?}");
+        };
+        let root = observation.root;
+        let primary = diagnostic.primary_span();
+        let operator_start = root.start()
+            + if expected_code == "L0085" {
+                "value ".len()
+            } else {
+                "when (value) { ".len()
+            };
+        assert_eq!(primary.source_id(), root.source_id());
+        assert_eq!(
+            primary.start()..primary.end(),
+            operator_start..operator_start + operator.len()
+        );
+        assert_eq!(diagnostic.code().to_string(), expected_code);
+        if expected_code == "L0107" {
+            let subject_start = root.start() + "when (".len();
+            let details = [(
+                subject_start..subject_start + "value".len(),
+                "when subject appears here".to_owned(),
+            )];
+            assert_frozen_diagnostic(
+                diagnostic,
+                "L0107",
+                "when subject and integer Range endpoints must have the same type",
+                operator_start..operator_start + operator.len(),
+                &details,
+            );
+        }
+        assert_eq!(observation.range_fact_count, 0, "{observation:?}");
+    }
+
+    for (subject, range, body) in [
+        ("Int", "IntRange", WHEN),
+        ("Long", "LongRange", NEGATED),
+        ("Int", "Map<Int, Int>", WHEN),
+        (
+            "Long?",
+            "LongRange",
+            "when (value) { null -> false; !in bounds -> true; else -> false }",
+        ),
+    ] {
+        for observation in observe(subject, range, body) {
+            assert!(
+                matches!(observation.complete, Some(Ok(()))),
+                "{observation:?}"
+            );
+            assert!(observation.boolean, "{observation:?}");
+        }
+    }
+    for observation in observe_exit("IntRange", PARTIAL)
+        .into_iter()
+        .chain(observe_exit(
+            "LongRange",
+            "when (value) { in (return false) -> true; else -> false }",
+        ))
+    {
+        assert!(
+            matches!(observation.complete, Some(Ok(()))),
+            "{observation:?}"
+        );
+    }
+    let poisoned = "when (value) { in (true - false) -> true; else -> false }";
+    for observation in observe("Int", "LongRange", poisoned) {
+        let Some(Err(FinalTypeAdmissionError::Diagnostics(diagnostics))) = &observation.complete
+        else {
+            panic!("expected the RHS operand error: {observation:?}");
+        };
+        assert!(diagnostics.iter().any(|d| d.code().to_string() == "L0085"));
+        assert!(diagnostics.iter().all(|d| d.code().to_string() != "L0107"));
+    }
+}
