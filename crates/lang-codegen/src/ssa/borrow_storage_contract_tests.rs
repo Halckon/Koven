@@ -906,7 +906,7 @@ fn diagnose_map_field_binding(
             legacy_gate,
         ) {
             Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
-            Err(error) if projected => eprintln!(
+            Err(error) if projected && constructor_only => eprintln!(
                 "diagnostic only: actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
                 error.span.map(|span| sources.slice(span))
             ),
@@ -942,6 +942,9 @@ fn diagnose_map_field_binding(
     match lowered {
         Ok((program, entry)) => {
             verify_program(&program).unwrap();
+            if projected && !constructor_only {
+                projected_map_field::assert_refined_projection(&program, entry, &routes, &sources);
+            }
             if with_child && !projected {
                 let function = program.modules[0].function(entry).unwrap();
                 let instructions = &function.instructions;
@@ -976,7 +979,7 @@ fn diagnose_map_field_binding(
                 "actual original Unit lowering succeeded; no native/Project execution measured"
             );
         }
-        Err(error) if projected => eprintln!(
+        Err(error) if projected && constructor_only => eprintln!(
             "diagnostic only: actual projected Unit rejection={error:?}; source slice={:?}; no feature passage",
             error.span.map(|span| sources.slice(span))
         ),

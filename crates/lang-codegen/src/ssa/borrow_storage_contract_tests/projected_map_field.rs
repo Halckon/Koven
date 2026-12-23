@@ -1,5 +1,5 @@
-//! Diagnostic-only comparison of the exact published BR-04 projected-child
-//! fixture and its parent-only control. No native/Project feature acceptance.
+//! Rooted Unit proof for the exact authored BR-04 projected-child fixture
+//! and its parent-only control. No native/Project feature acceptance.
 use lang_frontend::{
     name_resolution::{UnitReferenceTarget, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{BorrowBindingEndFact, BorrowBindingFact, UnitDropPoint, UnitLoanTarget},
@@ -335,5 +335,68 @@ pub(super) fn report_projected_parent(
     assert_ne!(parent_end.point(), UnitDropPoint::CallReturn(*call));
     eprintln!(
         "diagnostic only: parent remains a separate lexical end {parent_end:?}; backend admission not established"
+    );
+}
+
+/// Require the existing private routing observer to identify the real entry,
+/// not a guessed route based on its output. The physical inline String
+/// field loan must descend from the actual Map slot loan; its end must
+/// precede the independent parent end and final owner transfer.
+pub(super) fn assert_refined_projection(
+    program: &crate::ssa::model::Program,
+    entry: crate::ssa::model::FunctionId,
+    routes: &[String],
+    sources: &lang_frontend::source::SourceMap,
+) {
+    use crate::ssa::model::{EntityId, Operation};
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    assert!(routes.contains(&function.name), "{routes:?}");
+    let instructions = &function.instructions;
+    let [map_slot] = instructions
+        .iter()
+        .filter(|instruction| matches!(instruction.operation, Operation::MapRequireValue { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one real Map slot loan")
+    };
+    let [EntityId::Loan(parent)] = map_slot.results.as_slice() else {
+        panic!("actual Map result must be a loan");
+    };
+    let [(field_index, field)] = instructions.iter().enumerate().filter(|(_, instruction)|
+        matches!(instruction.operation, Operation::SharedFieldLoan { base, field: 0 } if base == *parent)
+    ).collect::<Vec<_>>()[..] else { panic!("one actual payload field loan of the Map slot") };
+    let [EntityId::Loan(child)] = field.results.as_slice() else {
+        panic!("actual payload field must be a loan");
+    };
+    assert_ne!(child, parent);
+    let [(print_index, _)] = instructions.iter().enumerate().filter(|(_, instruction)|
+        matches!(instruction.operation, Operation::PrintString { value } if value == *child)
+    ).collect::<Vec<_>>()[..] else { panic!("one print of the actual payload loan") };
+    let end = |loan| {
+        let [ordinal] = instructions.iter().enumerate().filter_map(|(index, instruction)|
+            matches!(instruction.operation, Operation::BorrowEnd { loan: ended } if ended == loan).then_some(index)
+        ).collect::<Vec<_>>()[..] else { panic!("one actual loan retirement: {loan:?}") };
+        ordinal
+    };
+    let [(consume, _)] = instructions
+        .iter()
+        .enumerate()
+        .filter(|(_, instruction)| {
+            matches!(instruction.operation, Operation::DirectCall { .. })
+                && sources.slice(instruction.origin.span()) == Ok("consumeTable(table)")
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("original final owner transfer")
+    };
+    assert!(
+        field_index < print_index
+            && print_index < end(*child)
+            && end(*child) < end(*parent)
+            && end(*parent) < consume
     );
 }
