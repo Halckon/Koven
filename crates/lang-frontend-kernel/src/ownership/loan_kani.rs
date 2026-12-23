@@ -237,3 +237,36 @@ fn loan_write_error_receiver_flag_exact_root_capability_contract() {
         Root::Captured => assert!(is_immutable_capture(err)),
     }
 }
+
+/// `FieldAccess::Payload` 字段写忽略 `root.mutable` 与 `receiver`，仅由根能力决定结果。
+#[kani::proof]
+fn loan_write_error_payload_field_ignores_mutability_for_all_roots() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: any_root(),
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: Some(FieldPlace {
+            field: Field {
+                owner: 0,
+                span: Span { start: 0, end: 1 },
+                ty: 0,
+            },
+            access: FieldAccess::Payload,
+        }),
+        element: None,
+        receiver: kani::any(),
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    match root.root {
+        Root::Owned | Root::Exclusive => assert!(err.is_none()),
+        Root::Shared => assert!(is_loan_immutable(err)),
+        Root::Captured => assert!(is_immutable_capture(err)),
+    }
+}

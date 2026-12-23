@@ -246,3 +246,22 @@ fn return_origin_caller_consume_distinct_local_never_blocks_or_pollutes_source()
     );
     assert_eq!(moved[0], Some(consume_src.span));
 }
+
+/// 无活跃借用时对同一局部连续消费两次，首次必成功，二次必报 `PriorMove(first.span)` 且保留首次消费区间。
+#[kani::proof]
+fn return_origin_caller_consume_twice_same_local_always_reports_first_move() {
+    let target: usize = usize::from(kani::any::<bool>());
+    let source = arg(0, 10, 12);
+    let first = arg(target, 20, 22);
+    let second = arg(target, 30, 32);
+    let mut moved: [Option<Span>; 2] = [None, None];
+
+    assert_eq!(step_caller_consume(false, source, first, &mut moved), None);
+    assert_eq!(moved[target], Some(first.span));
+
+    assert_eq!(
+        step_caller_consume(false, source, second, &mut moved),
+        Some(CallerConflict::PriorMove(first.span))
+    );
+    assert_eq!(moved[target], Some(first.span));
+}

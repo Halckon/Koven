@@ -242,3 +242,19 @@ fn receiver_check_then_return_inner_return_allows_returning_any_local() {
     let returned = arg(ret_local, 12, 14, false);
     assert!(check_then_return(&input, returned).is_ok());
 }
+
+/// 可变 receiver 与不同局部操作数在合法有序区间下，无论 `Effect` 为 `Move`、`CallReturn` 或 `InnerReturn` 均必通过。
+#[kani::proof]
+fn receiver_check_distinct_mutable_receiver_and_operand_always_ok() {
+    let mutability = [true, kani::any::<bool>()];
+    let effect = any_effect(Span { start: 8, end: 9 });
+    let input = Input {
+        source_len: 12,
+        root_mutability: &mutability,
+        receiver: arg(0, 1, 4, false),
+        operand: arg(1, 5, 8, false),
+        effect,
+        activation: Span { start: 10, end: 11 },
+    };
+    assert!(check(&input).is_ok());
+}
