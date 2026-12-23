@@ -642,9 +642,10 @@ impl Checker<'_, '_> {
         element_ty: UnitTypeId,
     ) -> bool {
         self.mutable_list_type(receiver, container_ty, element_ty)
-            && self
+            && (self
                 .named_container_binding(receiver.expression(), container_ty)
                 .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+                || self.mutable_field_projection(receiver.expression(), container_ty))
     }
 
     fn mutable_list_type(

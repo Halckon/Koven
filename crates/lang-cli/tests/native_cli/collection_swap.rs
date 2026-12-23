@@ -358,3 +358,61 @@ fun main(): Unit {
         b"9,4,2,0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
     );
 }
+
+#[test]
+fn mutable_list_field_mutating_ops_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+class Holder(var xs: MutableList<Int>) {
+    inout fun reset(): Unit {
+        this.xs.clear()
+    }
+}
+
+class Outer(var inner: Holder)
+
+class TokenHolder(var ts: MutableList<Token>)
+
+fun editInts(inout h: Holder): Unit {
+    h.xs.insertAt(0, 9)
+    val a = h.xs.removeFirst()
+    val b = h.xs.removeLast()
+    val c = h.xs.removeAt(0)
+    println("${a},${b},${c},${h.xs.size}")
+}
+
+fun editTokens(inout h: TokenHolder): Unit {
+    h.ts.insertAt(1, Token("mid"))
+    val first = h.ts.removeFirst()
+    val last = h.ts.removeLast()
+    val mid = h.ts.removeAt(0)
+    println("${first.label},${last.label},${mid.label},${h.ts.size}")
+    h.ts.insertAt(0, Token("leftover"))
+    h.ts.clear()
+}
+
+fun main(): Unit {
+    var h = Holder(mutableListOf(1, 2, 3))
+    editInts(&h)
+    h.reset()
+    println("${h.xs.size}")
+
+    var outer = Outer(Holder(mutableListOf(10, 20)))
+    outer.inner.xs.insertAt(1, 15)
+    println("${outer.inner.xs.removeAt(1)},${outer.inner.xs.size}")
+    outer.inner.xs.clear()
+    println("${outer.inner.xs.size}")
+
+    var th = TokenHolder(mutableListOf(Token("a"), Token("b")))
+    editTokens(&th)
+}
+"#,
+        b"9,3,1,1\n0\n15,2\n0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
+    );
+}
