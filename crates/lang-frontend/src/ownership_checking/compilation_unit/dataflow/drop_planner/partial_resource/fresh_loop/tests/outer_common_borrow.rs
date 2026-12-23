@@ -40,7 +40,9 @@ fn mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generatio
         )
         .unwrap();
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        let proof = proof.expect("actual same-generation outer borrow must seal, rooted={rooted}");
+        let proof = proof.unwrap_or_else(|| {
+            panic!("actual same-generation outer borrow must seal, rooted={rooted}")
+        });
         assert!(
             proof
                 .validated_plan(&fixture.typed, &final_types, &owned)
@@ -77,7 +79,9 @@ fn mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generatio
                 .slice(ast.expressions().get(argument.value).unwrap().span()),
             Ok("outer")
         );
-        let UnitCallTarget::Declaration(callee) = fixture.typed.call(call).unwrap().target() else {
+        let UnitCallTarget::Declaration(callee) =
+            fixture.typed.types().call(call).unwrap().target()
+        else {
             panic!("actual selected declaration")
         };
         let outer = plan.invariant_outer().expect("actual sealed outer owner");
@@ -118,7 +122,34 @@ fn mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generatio
         assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
         assert_eq!(plan.guard.3, qualify("continue"));
         assert_eq!(plan.loop_scope.1, qualify("i < 4"));
-        assert_eq!(plan.generation.0, fixture.local(0, "item"));
+        let carrier_formation = qualify(r#"Guard("drop ${i}")"#);
+        let mut markers = ast
+            .items()
+            .iter()
+            .filter_map(|(_, row)| match row.payload() {
+                Item::Variable {
+                    name: crate::parser::NameMarker::Present(marker),
+                    initializer,
+                    ..
+                } if *initializer == carrier_formation.expression() => Some(*marker),
+                _ => None,
+            });
+        let marker = markers
+            .next()
+            .expect("the real fresh local marker, not show(item) formal");
+        assert!(markers.next().is_none());
+        let resolution =
+            fixture.names.names().source_units()[fixture.source(0).index()].resolution();
+        let mut symbols = resolution.symbols().iter().filter(|symbol| {
+            symbol.span() == marker && symbol.kind() == crate::name_resolution::SymbolKind::Variable
+        });
+        let carrier = UnitSymbolId::new(
+            fixture.source(0),
+            symbols.next().expect("typed fresh local").id(),
+        );
+        assert!(symbols.next().is_none());
+        assert_eq!(plan.generation.0, carrier);
+        assert_eq!(plan.generation.1, carrier_formation);
         assert_ne!(plan.generation.0, outer.symbol());
         assert_eq!(
             owned.deferred(),
