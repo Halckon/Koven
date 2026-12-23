@@ -470,3 +470,39 @@ fun main(): Unit {
         b"ok 15\nerr bad -8\nend\ndrop 6\ndrop 3\ndrop 1\n",
     );
 }
+
+/// N08: 具名 `var` 普通类的 `inout` 方法在前序 `String` 字面量已借入后，后续实参经 `?` 传播退出。
+#[test]
+fn inout_receiver_method_with_prefix_string_and_result_propagation_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Log(var text: String) {
+    inout fun add(label: String, delta: Int): Int {
+        text = text + label
+        return delta
+    }
+}
+fun maybe(ok: Boolean): Result<Int, String> = if (ok) Ok(5) else Err("e")
+fun run(ok: Boolean): Result<Int, String> {
+    var log = Log("init:")
+    val n = log.add("a", maybe(ok)?)
+    println(log.text)
+    return Ok(n)
+}
+fun show(r: Result<Int, String>): Unit {
+    when (r) {
+        is Ok -> println("ok ${r.success}")
+        is Err -> println("err " + r.error)
+    }
+}
+fun main(): Unit {
+    show(run(true))
+    show(run(false))
+}
+"#,
+        b"init:a
+ok 5
+err e
+",
+    );
+}

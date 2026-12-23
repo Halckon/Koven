@@ -46,22 +46,56 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
             return Ok(Lowered::Value(result));
         }
-        let Some(left) = self.required(left)? else {
-            return Ok(Lowered::Diverged);
-        };
-        // Snapshot a Copyable local before a later operand could rebind its slot.
-        let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
-        let Some(right) = self.required(right)? else {
-            return Ok(Lowered::Diverged);
+        let (left_expr, right_expr) = (left, right);
+        let uses_loans = plan.uses_loans();
+        let mut owned_temps = Vec::new();
+        let (left, right, loans) = if uses_loans {
+            let (left_loan, left_temp) = self.equality_operand_loan(left, span)?;
+            let (right_loan, right_temp) = self.equality_operand_loan(right, span)?;
+            if let Some(temp) = left_temp {
+                owned_temps.push(temp);
+            }
+            if let Some(temp) = right_temp {
+                owned_temps.push(temp);
+            }
+            (
+                left_loan.loan,
+                right_loan.loan,
+                Some((left_loan, right_loan)),
+            )
+        } else {
+            let Some(left) = self.required(left)? else {
+                return Ok(Lowered::Diverged);
+            };
+            // Snapshot a Copyable local before a later operand could rebind its slot.
+            let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
+            let Some(right) = self.required(right)? else {
+                return Ok(Lowered::Diverged);
+            };
+            (left, right, None)
         };
         let equal = self.body.block();
         let unequal = self.body.block();
         let join = self.body.block();
         let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
         let result = self.body.slot(EntityType::Value(boolean));
-        self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
+        if let Some((left_loan, right_loan)) = loans {
+            self.branch_move_value_equality(
+                &plan,
+                left_loan.loan,
+                right_loan.loan,
+                (equal, unequal),
+                span,
+            )?;
+        } else {
+            self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
+        }
         for (block, fields_equal) in [(equal, true), (unequal, false)] {
             self.block = Some(block);
+            if let Some((left_loan, right_loan)) = loans {
+                self.end_owner_loan(right_loan, span)?;
+                self.end_owner_loan(left_loan, span)?;
+            }
             self.push(
                 ROp::Constant(ScalarConstant::Boolean(
                     fields_equal == (operator == BinaryOperator::Equal),
@@ -72,8 +106,48 @@ impl Builder<'_, '_> {
             self.goto(join, span)?;
         }
         self.block = Some(join);
+        if uses_loans {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(left_expr)))?;
+            self.drops(UnitDropPoint::AfterExpression(self.unit(right_expr)))?;
+        }
         self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
+        for (expr, owner) in owned_temps.into_iter().rev() {
+            self.deliver(expr);
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        }
         Ok(Lowered::Value(result))
+    }
+
+    fn equality_operand_loan(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<(field::OwnerLoan, Option<(ExpressionId, Slot)>), LoweringError> {
+        let mut inner = expression;
+        while let (Expression::Group { expression: next }, _) = self.node(inner)? {
+            inner = next;
+        }
+        if matches!(self.node(inner)?.0, Expression::Name | Expression::This) {
+            return Ok((
+                self.owner_loan(
+                    field::OwnerRef::Expression(expression),
+                    LoanKind::Shared,
+                    span,
+                )?,
+                None,
+            ));
+        }
+        let owner = self
+            .required(expression)?
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let loan = self.lend(owner, LoanKind::Shared, span)?;
+        let unit_expr = self.unit(expression);
+        let has_drop_fact = self
+            .caller_drop_facts()
+            .iter()
+            .any(|fact| fact.target() == UnitDropTarget::Temporary(unit_expr));
+        let temp = (!has_drop_fact).then_some((expression, owner));
+        Ok((loan, temp))
     }
 
     pub(super) fn branch_value_equality(
@@ -86,6 +160,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         let op = match plan {
             ValueEquality::Always => return self.goto(equal, span),
+            ValueEquality::String => {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
             ValueEquality::Scalar => ROp::Compare {
                 operator: ComparisonOperator::Equal,
                 left,
@@ -763,3 +840,4 @@ impl Builder<'_, '_> {
 
 mod compound;
 pub(in crate::ssa::refine::build) mod field;
+mod move_equality;

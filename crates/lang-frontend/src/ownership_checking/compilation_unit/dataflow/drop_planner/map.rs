@@ -130,4 +130,66 @@ impl DropPlanner<'_, '_> {
         }
         Ok(true)
     }
+
+    /// The typed selector does not own or create either operand. Revalidate both
+    /// actual Shared bindings before using the ordinary read-only selector planner.
+    pub(super) fn shared_string_map_when(
+        &self,
+        control: ExpressionId,
+        subject: ExpressionId,
+        entries: &[crate::parser::WhenEntry],
+        state: &ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        use crate::{
+            name_resolution::SymbolKind,
+            ownership_checking::OwnershipBindingKind,
+            parser::{Expression, WhenCondition},
+        };
+        let [first, otherwise] = entries else {
+            return Ok(false);
+        };
+        let [
+            WhenCondition::Contains {
+                expression: receiver,
+                negated,
+                ..
+            },
+        ] = first.conditions.as_slice()
+        else {
+            return Ok(false);
+        };
+        let control = self.checker.unit_expression(control);
+        let Some(fact) = self.checker.typed.map_when_membership(control, 0, 0) else {
+            return Ok(false);
+        };
+        let Some((key, map)) = fact.borrowed_formals() else {
+            return Ok(false);
+        };
+        if first.else_span.is_some()
+            || otherwise.else_span.is_none()
+            || !otherwise.conditions.is_empty()
+            || fact.control() != control
+            || fact.subject() != self.checker.unit_expression(subject)
+            || fact.receiver() != self.checker.unit_expression(*receiver)
+            || fact.negated() != *negated
+        {
+            return Ok(false);
+        }
+        for (id, symbol) in [(subject, key), (*receiver, map)] {
+            let node = self.checker.parsed.ast().expressions().get(id)?;
+            if !matches!(node.payload(), Expression::Name)
+                || self.checker.reference_symbol(node.span()) != Some(symbol)
+                || self.checker.symbol_kind(symbol) != Some(SymbolKind::ValueParameter)
+                || !self
+                    .checker
+                    .bindings
+                    .get(&symbol)
+                    .is_some_and(|binding| binding.kind() == OwnershipBindingKind::Shared)
+                || state.position(symbol).is_some()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }

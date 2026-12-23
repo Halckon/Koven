@@ -173,6 +173,8 @@ pub(super) struct BodyChecker<'a> {
     explicit_storage_failures: Option<BTreeMap<UnitTypeId, Span>>,
     storage_recovery_scopes: Vec<BTreeMap<UnitTypeId, Span>>,
     current_return_span: Option<Span>,
+    /// Borrow formals of the actual active top-level callable, never a lambda capture.
+    shared_map_when_formals: BTreeSet<UnitSymbolId>,
     loop_depth: usize,
     suppressed_loop_depth: usize,
     body_path_reachable: bool,
@@ -246,6 +248,7 @@ impl<'a> BodyChecker<'a> {
             explicit_storage_failures: None,
             storage_recovery_scopes: Vec::new(),
             current_return_span: None,
+            shared_map_when_formals: BTreeSet::new(),
             loop_depth: 0,
             suppressed_loop_depth: 0,
             body_path_reachable: true,

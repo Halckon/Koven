@@ -970,3 +970,6 @@ fn nullable_heap_transport_drops_conditional_resource_at_actual_common_exit() {
         "a consumed resource cannot reach common cleanup"
     );
 }
+
+#[path = "inline_nullable_tests/map_key.rs"]
+mod map_key;

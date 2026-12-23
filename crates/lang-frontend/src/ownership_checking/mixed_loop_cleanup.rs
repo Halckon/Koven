@@ -17,7 +17,7 @@ use super::{
     UnitOwnershipDeferredFact, compilation_unit::check_with_mixed_loop_capture,
 };
 
-use super::{UnitDropPoint, UnitLoanFact};
+use super::{UnitDropPoint, UnitDropTarget, UnitLoanFact};
 mod private_list_iteration;
 mod scoped_facts;
 pub(super) use private_list_iteration::CheckedPrivateListIteration;
@@ -130,6 +130,116 @@ impl MixedLoopSameRoundPeers {
     }
 }
 
+/// The preheader owner has one immutable source identity. This pending value is
+/// private: only the complete original planner row stream can seal retirement.
+#[derive(Debug)]
+pub(super) struct MixedLoopOuterPending {
+    symbol: UnitSymbolId,
+    formation: UnitExpressionId,
+    declaration: Span,
+    resource: UnitTypeId,
+    function_body: UnitStatementId,
+    frame: usize,
+    break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+}
+
+impl MixedLoopOuterPending {
+    pub(super) fn new(
+        symbol: UnitSymbolId,
+        formation: UnitExpressionId,
+        declaration: Span,
+        resource: UnitTypeId,
+        function_body: UnitStatementId,
+        frame: usize,
+    ) -> Self {
+        Self {
+            symbol,
+            formation,
+            declaration,
+            resource,
+            function_body,
+            frame,
+            break_exit: None,
+        }
+    }
+
+    pub(super) fn seal(&self, drops: &[UnitDropFact]) -> Option<MixedLoopInvariantOuter> {
+        let mut rows = drops
+            .iter()
+            .copied()
+            .filter(|row| row.target() == UnitDropTarget::Named(self.symbol));
+        let post_drop = rows.next()?;
+        if rows.next().is_some()
+            || post_drop.point() != UnitDropPoint::AfterStatement(self.function_body)
+            || post_drop.value_origin() != self.declaration
+            || self.symbol.source_unit() != self.formation.source_unit()
+            || self.symbol.source_unit() != self.function_body.source_unit()
+        {
+            return None;
+        }
+        Some(MixedLoopInvariantOuter {
+            symbol: self.symbol,
+            formation: self.formation,
+            declaration: self.declaration,
+            resource: self.resource,
+            function_body: self.function_body,
+            frame: self.frame,
+            post_drop,
+            break_exit: self.break_exit,
+        })
+    }
+}
+
+/// Read-only invariant owner, separate from same-round peers. It survives the
+/// actual natural and explicit loop edges and retires at the original enclosing lexical point.
+#[derive(Debug)]
+pub struct MixedLoopInvariantOuter {
+    symbol: UnitSymbolId,
+    formation: UnitExpressionId,
+    declaration: Span,
+    resource: UnitTypeId,
+    function_body: UnitStatementId,
+    frame: usize,
+    post_drop: UnitDropFact,
+    break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+}
+
+impl MixedLoopInvariantOuter {
+    /// Source-qualified immutable binding identity.
+    pub fn symbol(&self) -> UnitSymbolId {
+        self.symbol
+    }
+    /// Real typed resource construction before the loop.
+    pub fn formation(&self) -> UnitExpressionId {
+        self.formation
+    }
+    /// Binding marker and original retirement origin.
+    pub fn declaration(&self) -> Span {
+        self.declaration
+    }
+    /// The checked resource construction type.
+    pub fn resource(&self) -> UnitTypeId {
+        self.resource
+    }
+    /// Original enclosing function block.
+    pub fn function_body(&self) -> UnitStatementId {
+        self.function_body
+    }
+    /// Outer lexical frame (the fresh carrier's frame is one deeper).
+    pub fn frame(&self) -> usize {
+        self.frame
+    }
+    /// The actual checked Break target, header condition, and authored jump;
+    /// None for the original Continue route. Never a synthesized exit phi.
+    pub fn break_exit(&self) -> Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)> {
+        self.break_exit
+    }
+    /// The actual single planner row, not a synthesized cleanup obligation.
+    pub fn post_drop(&self) -> UnitDropFact {
+        self.post_drop
+    }
+}
+
 /// Read-only projection of one observed pair; does not authorize execution.
 #[derive(Debug)]
 pub struct MixedLoopPlan {
@@ -160,6 +270,8 @@ pub struct MixedLoopPlan {
     /// Present only for the sealed retained-callback continue pair.
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
     pub(super) same_round_peers: Option<MixedLoopSameRoundPeers>,
+    pub(super) outer_pending: Option<MixedLoopOuterPending>,
+    pub(super) invariant_outer: Option<MixedLoopInvariantOuter>,
     /// Synchronous retained-edge observation, available only on a sealed pair.
     pub retained_callback: Option<MixedLoopRetainedCallback>,
 }
@@ -168,6 +280,55 @@ impl MixedLoopPlan {
     /// Only valid when consuming the plan from the same authenticated ownership transaction.
     pub fn same_round_peers(&self) -> Option<&MixedLoopSameRoundPeers> {
         self.same_round_peers.as_ref()
+    }
+
+    /// The separately sealed preheader owner, if this plan has one.
+    pub fn invariant_outer(&self) -> Option<&MixedLoopInvariantOuter> {
+        self.invariant_outer.as_ref()
+    }
+
+    /// Called only on the private staged plan after the actual ordinary exit
+    /// has been checked before and after cleanup by the original outer probe.
+    pub(super) fn confirm_outer_break_exit(
+        &mut self,
+        statement: UnitStatementId,
+        condition: UnitExpressionId,
+    ) -> Option<()> {
+        let pending = self.outer_pending.as_mut()?;
+        if self.transfer != MixedLoopTransfer::Break
+            || (statement, condition) != (self.loop_scope.0, self.loop_scope.1)
+            || pending.break_exit.is_some()
+        {
+            return None;
+        }
+        pending.break_exit = Some((statement, condition, self.guard.3));
+        Some(())
+    }
+
+    fn seal_outer(&mut self, drops: &[UnitDropFact]) -> Option<()> {
+        if let Some(pending) = self.outer_pending.take() {
+            if self.invariant_outer.is_some()
+                || self.same_round_peers.is_some()
+                || self.ordered_peer.is_some()
+                || self.retained_callback.is_some()
+                || !match self.transfer {
+                    MixedLoopTransfer::Continue => pending.break_exit.is_none(),
+                    MixedLoopTransfer::Break => {
+                        pending.break_exit
+                            == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
+                    }
+                    MixedLoopTransfer::Return => false,
+                }
+                || self.actions.iter().any(|rows| !rows.is_empty())
+                || pending.symbol == self.generation.0
+                || pending.formation == self.generation.1
+                || pending.resource != self.generation.3
+            {
+                return None;
+            }
+            self.invariant_outer = Some(pending.seal(drops)?);
+        }
+        Some(())
     }
 }
 
@@ -203,7 +364,31 @@ impl MixedLoopCleanupProof {
         final_types: &UnitFinalTypeReceipt,
         owned: &CompilationUnitOwnership,
     ) -> Option<&MixedLoopPlan> {
-        if self.plan.retained_callback.is_some() && self.ordinary.is_none() {
+        // Old consumers have not authenticated the outer binding/edges.
+        if self.plan.invariant_outer().is_some() {
+            return None;
+        }
+        self.validated_plan_with_invariant_outer(typed, final_types, owned)
+    }
+
+    /// Explicit intake for a consumer that also verifies the outer invariant's
+    /// actual lowering. The default intake does not admit these plans.
+    pub fn validated_plan_with_invariant_outer(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+        final_types: &UnitFinalTypeReceipt,
+        owned: &CompilationUnitOwnership,
+    ) -> Option<&MixedLoopPlan> {
+        if self.plan.outer_pending.is_some()
+            || (self.plan.retained_callback.is_some() && self.ordinary.is_none())
+            || self.plan.invariant_outer().is_some_and(|outer| {
+                !owned
+                    .drops()
+                    .iter()
+                    .filter(|row| row.target() == UnitDropTarget::Named(outer.symbol()))
+                    .eq(std::iter::once(&outer.post_drop))
+            })
+        {
             return None;
         }
         (owned.is_compatible_with(typed)
@@ -222,8 +407,25 @@ impl MixedLoopCleanupProof {
         root: UnitSymbolId,
         jump: UnitExpressionId,
     ) -> Option<&MixedLoopPlan> {
-        if (self.plan.retained_callback.is_some() && self.ordinary.is_none())
-            || (self.plan.same_round_peers.is_some() && self.ownership.is_none())
+        if self.plan.invariant_outer().is_some() {
+            return None;
+        }
+        self.for_site_with_invariant_outer(typed, final_types, caller, root, jump)
+    }
+
+    /// Exact site lookup for the explicit outer-invariant-aware consumer.
+    pub fn for_site_with_invariant_outer(
+        &self,
+        typed: &CompilationUnitTypes,
+        final_types: &UnitFinalTypeReceipt,
+        caller: UnitItemId,
+        root: UnitSymbolId,
+        jump: UnitExpressionId,
+    ) -> Option<&MixedLoopPlan> {
+        if self.plan.outer_pending.is_some()
+            || (self.plan.retained_callback.is_some() && self.ordinary.is_none())
+            || ((self.plan.same_round_peers.is_some() || self.plan.invariant_outer().is_some())
+                && self.ownership.is_none())
         {
             return None;
         }
@@ -389,6 +591,7 @@ pub(crate) fn prepare_final_unit(
                 return None;
             }
             let drops = row.ordinary.take()?;
+            row.plan.seal_outer(&drops)?;
             if !row
                 .plan
                 .points

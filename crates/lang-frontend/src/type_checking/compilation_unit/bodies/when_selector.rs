@@ -1,5 +1,6 @@
 //! Source identity of an actual selector, independent of its comparison kind.
 use super::{UnitExpressionId, UnitTypeId};
+use crate::name_resolution::UnitSymbolId;
 
 /// A source-qualified selector in an ordinary compilation-unit `when`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +47,7 @@ pub struct UnitMapWhenMembershipDescriptor {
     pub(super) key_type: UnitTypeId,
     pub(super) map_type: UnitTypeId,
     pub(super) negated: bool,
+    pub(super) borrowed_formals: Option<(UnitSymbolId, UnitSymbolId)>,
 }
 
 impl UnitMapWhenMembershipDescriptor {
@@ -69,7 +71,7 @@ impl UnitMapWhenMembershipDescriptor {
     pub const fn alternative(self) -> usize {
         self.selector.alternative()
     }
-    /// Source of the already evaluated, Copyable key.
+    /// Original key source: saved Copyable value or the authenticated shared formal.
     #[must_use]
     pub const fn subject(self) -> UnitExpressionId {
         self.subject
@@ -88,6 +90,11 @@ impl UnitMapWhenMembershipDescriptor {
     #[must_use]
     pub const fn map_type(self) -> UnitTypeId {
         self.map_type
+    }
+    /// The narrow String/Map Borrow-formal selector, as exact source symbols (key, map).
+    #[must_use]
+    pub const fn borrowed_formals(self) -> Option<(UnitSymbolId, UnitSymbolId)> {
+        self.borrowed_formals
     }
     /// Whether the actual selector is negated.
     #[must_use]

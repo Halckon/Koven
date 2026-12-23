@@ -6,6 +6,8 @@ use inkwell::{module::Linkage, values::ValueKind};
 
 mod tagged_key;
 use tagged_key::TaggedKey;
+mod nullable_key;
+use nullable_key::NullableKey;
 
 /// 计算键的哈希值（返回 size_t IntValue）。
 #[allow(clippy::too_many_arguments)]
@@ -21,6 +23,19 @@ pub(super) fn build_key_hash<'ctx>(
     key: BasicValueEnum<'ctx>,
     name: &str,
 ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+    if let Some(inner) = module.nullable_int_map_key_payload(key_ty) {
+        let helper = NullableKey {
+            context,
+            llvm,
+            types,
+            runtime,
+            module,
+            key_ty,
+            inner,
+        }
+        .hash()?;
+        return call_key_helper(builder, helper, &[key.into()], name);
+    }
     match module.type_kind(key_ty) {
         Some(SsaTypeKind::Integer { bits: 64, .. }) => {
             // MurmurHash3's fmix64 mixes all key bits before masking the bucket index.
@@ -222,6 +237,19 @@ pub(super) fn build_key_equal<'ctx>(
     right: BasicValueEnum<'ctx>,
     name: &str,
 ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+    if let Some(inner) = module.nullable_int_map_key_payload(key_ty) {
+        let helper = NullableKey {
+            context,
+            llvm,
+            types,
+            runtime,
+            module,
+            key_ty,
+            inner,
+        }
+        .equal()?;
+        return call_key_helper(builder, helper, &[left.into(), right.into()], name);
+    }
     match module.type_kind(key_ty) {
         Some(SsaTypeKind::Integer { .. } | SsaTypeKind::Boolean | SsaTypeKind::Char) => {
             let left_int = left.into_int_value();

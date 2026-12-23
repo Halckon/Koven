@@ -297,6 +297,86 @@ fun main() { loopCheck(2) }
 }
 
 #[test]
+fn when_range_endpoint_result_propagates_original_error_before_any_later_effect() {
+    super::assert_both_native_entries(
+        r#"fun low(fail: Boolean): Result<Int, Int> {
+    println("lo")
+    if (fail) { return Err(71) }
+    return Ok(1)
+}
+fun high(): Int { println("hi"); return 3 }
+
+fun probe(n: Int, fail: Boolean): Result<Boolean, Int> {
+    val hit = when (n) {
+        0 -> true
+        in (low(fail)?)..high() -> true
+        else -> false
+    }
+    println("tail")
+    return Ok(hit)
+}
+
+fun show(outcome: Result<Boolean, Int>): Unit {
+    when (outcome) {
+        is Ok -> println("ok:${outcome.success}")
+        is Err -> println("err:${outcome.error}")
+    }
+}
+
+fun main(): Unit {
+    show(probe(2, false))
+    show(probe(4, false))
+    show(probe(2, true))
+    show(probe(0, true))
+}
+"#,
+        b"lo\nhi\ntail\nok:true\nlo\nhi\ntail\nok:false\nlo\nerr:71\ntail\nok:true\n",
+    );
+}
+
+fn assert_membership_after_nullable_range_guard(membership: impl Fn(&str, &str) -> String) {
+    let hit = membership("2", "present");
+    let miss = membership("4", "present");
+    let unreachable = membership("2", "missing");
+    super::assert_both_native_entries(
+        &format!(
+            r#"fun main(): Unit {{
+    val present: IntRange? = 1..3
+    val missing: IntRange? = null
+    if (present != null) {{
+        val hit = {hit}
+        val miss = {miss}
+        println("${{hit}}")
+        println("${{miss}}")
+    }} else {{
+        error("non-null range lost")
+    }}
+    if (missing != null) {{
+        val skipped = {unreachable}
+        println("unexpected:${{skipped}}")
+    }} else {{
+        println("absent")
+    }}
+}}
+"#
+        ),
+        b"true\nfalse\nabsent\n",
+    );
+}
+
+#[test]
+fn binary_membership_reads_guarded_nullable_range_values() {
+    assert_membership_after_nullable_range_guard(|key, range| format!("{key} in {range}"));
+}
+
+#[test]
+fn when_membership_reads_guarded_nullable_range_values() {
+    assert_membership_after_nullable_range_guard(|key, range| {
+        format!("when ({key}) {{ in {range} -> true; else -> false }}")
+    });
+}
+
+#[test]
 fn single_integer_range_values_and_storage_execute() {
     let directory = TestDirectory::create();
     let source = directory.join("range.ko");

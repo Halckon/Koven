@@ -60,7 +60,7 @@ fun run(node: Node): Unit { node.touch(7); node.other(); node.other(); node.touc
             ("other", ""),
             ("touch", "x = 9"),
         ],
-        false,
+        true,
         b"first\nmiddle\nmiddle\nlast\n",
     );
 }

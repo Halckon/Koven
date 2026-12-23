@@ -286,7 +286,12 @@ impl Checker<'_, '_> {
         entries: &[WhenEntry],
     ) -> bool {
         self.migrated = true;
-        let Some(subject_type) = self.expression_type(subject) else {
+        let Some(subject_type) = self
+            .inputs
+            .owned_active_enum_when_subject(subject)
+            .map(|(root, _)| root)
+            .or_else(|| self.expression_type(subject))
+        else {
             return false;
         };
         let copy_enum = self.enum_type(subject_type);
@@ -519,7 +524,13 @@ impl Checker<'_, '_> {
                 None | Some(ParameterMode::Value)
             )
             || self.symbol_type(symbol) != Some(subject_type)
-            || !self.expression(subject)
+            || !(if self.inputs.owned_active_enum_when_subject(subject)
+                == Some((subject_type, symbol))
+            {
+                self.plain(subject) && self.name(subject)
+            } else {
+                self.expression(subject)
+            })
         {
             return false;
         }
