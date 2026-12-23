@@ -227,8 +227,11 @@ pub(super) fn is_equatable_type<'a>(
                             | BuiltinType::LongRange
                     )
             }
-            Some(UnitTypeKind::Nominal { .. }) => {
-                copyability(*inner) == Copyability::Copyable
+            Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                let move_only_value_class = copyability(*inner) != Copyability::Copyable
+                    && nominal(*declaration)
+                        .is_some_and(|n| n.kind() == NominalKind::ValueClass);
+                (copyability(*inner) == Copyability::Copyable || move_only_value_class)
                     && supports_structural_capability(
                         types,
                         *inner,

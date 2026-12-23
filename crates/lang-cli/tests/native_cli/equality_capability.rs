@@ -703,3 +703,29 @@ fun main(): Unit {
         b"true,false\ntrue,false\ntrue,false,false\n",
     );
 }
+
+#[test]
+fn top_level_nullable_move_only_value_class_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val t1: Tag? = Tag("x")
+    val t2: Tag? = Tag("x")
+    val t3: Tag? = null
+    val t4: Tag? = null
+    println("${eq(t1, t2)},${eq(t1, t3)},${eq(t3, t4)}")
+
+    val h1: Holder? = Holder(Tag("x"))
+    val h2: Holder? = Holder(null)
+    val h3: Holder? = null
+    println("${eq(h1, h1)},${eq(h1, h2)},${eq(h2, h3)}")
+}
+"#,
+        b"true,false,true\ntrue,false,false\n",
+    );
+}
