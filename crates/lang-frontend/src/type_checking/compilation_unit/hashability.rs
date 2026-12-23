@@ -557,19 +557,28 @@ fn supports_structural_capability<'a>(
                     PayloadContext::ValueClass
                         | PayloadContext::Enum
                         | PayloadContext::EmbeddedEnum
+                        | PayloadContext::MoveOnlyEnum
                 ) =>
             {
-                if !*copyable_equality {
+                let move_only_eq = capability == Capability::Equatable
+                    && (matches!(
+                        types.get(*inner),
+                        Some(UnitTypeKind::Builtin(BuiltinType::String))
+                    ) || (context == PayloadContext::ValueClass && value_payload(*inner)));
+                if !*copyable_equality && !move_only_eq {
                     return false;
                 }
                 match types.get(*inner) {
                     Some(UnitTypeKind::Builtin(builtin))
-                        if enum_scalar(*builtin)
-                            || floating(*builtin)
-                            || matches!(
-                                builtin,
-                                BuiltinType::IntRange | BuiltinType::LongRange
-                            ) => {}
+                        if (*copyable_equality
+                            && (enum_scalar(*builtin)
+                                || floating(*builtin)
+                                || matches!(
+                                    builtin,
+                                    BuiltinType::IntRange | BuiltinType::LongRange
+                                )))
+                            || (capability == Capability::Equatable
+                                && *builtin == BuiltinType::String) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
                     Some(UnitTypeKind::Nominal { .. })

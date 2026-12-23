@@ -669,3 +669,37 @@ fun main(): Unit {
         b"true,false,true\ntrue,false\n",
     );
 }
+
+#[test]
+fn move_only_nullable_string_and_value_class_satisfy_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class User(val name: String, val nick: String?)
+value class Holder(val tag: Tag?)
+enum class Entry {
+    Label(text: String?),
+    Empty
+}
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val u1 = User("a", null)
+    val u2 = User("a", null)
+    val u3 = User("a", "b")
+    println("${eq(u1, u2)},${eq(u1, u3)}")
+
+    val h1 = Holder(Tag("x"))
+    val h2 = Holder(Tag("x"))
+    val h3 = Holder(null)
+    println("${eq(h1, h2)},${eq(h1, h3)}")
+
+    val e1: Entry = Entry.Label("hi")
+    val e2: Entry = Entry.Label(null)
+    println("${eq(e1, e1)},${eq(e1, e2)},${eq(e2, Entry.Empty)}")
+}
+"#,
+        b"true,false\ntrue,false\ntrue,false,false\n",
+    );
+}
