@@ -266,7 +266,10 @@ fun f(key: Int?): Boolean = when (key) {{
                 };
                 assert_eq!(
                     function.entity(*parameter).unwrap().ty,
-                    EntityType::Value(key_ty)
+                    EntityType::Loan {
+                        kind: crate::ssa::model::LoanKind::Shared,
+                        target: key_ty,
+                    }
                 );
                 assert!(
                     parameter_through_copy_and_edges(function, *key, *parameter),
@@ -363,17 +366,24 @@ fun f(key: Int?): Boolean = when (key) {{
     }
 }
 
-// Resolve only typed whole-value copies and actual edge transport back to
-// the single original entry formal. No computed value or presence/payload
-// projection may qualify just because it has the same type.
+// Resolve only typed whole-value copies, actual edge transport, and reads
+// of the original Shared formal. No computed value, place read, or
+// presence/payload projection may qualify just because it has the same type.
 fn parameter_through_copy_and_edges(
     f: &crate::ssa::model::Function,
     actual: EntityId,
     expected: EntityId,
 ) -> bool {
     use crate::ssa::borrow_memory_test_support::borrowed_cleanup_carrier::incoming;
-    use crate::ssa::model::Definition;
+    use crate::ssa::model::{Definition, EntityType, LoanKind, PlaceAccess};
     let expected_type = f.entity(expected).unwrap().ty;
+    let EntityType::Loan {
+        kind: LoanKind::Shared,
+        target,
+    } = expected_type
+    else {
+        return false;
+    };
     let mut reached_expected = false;
     let mut pending = vec![actual];
     let mut visited = std::collections::BTreeSet::new();
@@ -384,22 +394,29 @@ fn parameter_through_copy_and_edges(
         let Some(entity) = f.entity(value) else {
             return false;
         };
-        if entity.ty != expected_type {
+        if entity.ty != EntityType::Value(target) {
             return false;
-        }
-        if value == expected {
-            reached_expected = true;
-            continue;
         }
         match entity.definition {
             Definition::InstructionResult { instruction, .. } => {
                 let Some(instruction) = f.instruction(instruction) else {
                     return false;
                 };
-                let Operation::Copy { source } = instruction.operation else {
-                    return false;
-                };
-                pending.push(EntityId::Value(source));
+                match instruction.operation {
+                    Operation::Copy { source } => pending.push(EntityId::Value(source)),
+                    Operation::Read {
+                        source: PlaceAccess::Loan(source),
+                    } => {
+                        let source = EntityId::Loan(source);
+                        if f.entity(source).is_none_or(|loan| loan.ty != expected_type)
+                            || !from_same_producer(f, source, expected)
+                        {
+                            return false;
+                        }
+                        reached_expected = true;
+                    }
+                    _ => return false,
+                }
             }
             Definition::BlockParameter { block, index } if Some(block) != f.entry_block() => {
                 let predecessors = incoming(f, block);
