@@ -1,7 +1,7 @@
-//! Opt-in raw planner observation for the narrow outer-local/fresh-carrier fixture.
-//! This test-only observation never creates a MixedLoopPlan or restores drops.
+//! A narrow outer-local invariant observed on real planner edges.
+//! No cleanup authority until a complete original lexical row is sealed.
 use super::*;
-use crate::name_resolution::UnitReferenceTarget;
+use crate::ownership_checking::mixed_loop_cleanup::MixedLoopOuterPending;
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Probe {
     outer: ResourceBirth,
@@ -27,59 +27,97 @@ impl Probe {
         let ast = checker.parsed.ast();
         let mut candidates = checker.parsed.roots().iter().filter_map(|item| {
             let Item::Function {
-                form: FunctionForm::Explicit { body: FunctionBody::Block(scope), .. },
+                form:
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Block(scope),
+                        ..
+                    },
                 extension_receiver: None,
                 type_parameters,
                 ..
-            } = ast.items().get(*item).ok()?.payload() else { return None };
-            if !type_parameters.is_empty() { return None; }
-            let Statement::Block { elements } = ast.statements().get(*scope).ok()?.payload()
-                else { return None };
+            } = ast.items().get(*item).ok()?.payload()
+            else {
+                return None;
+            };
+            if !type_parameters.is_empty() {
+                return None;
+            }
+            let Statement::Block { elements } = ast.statements().get(*scope).ok()?.payload() else {
+                return None;
+            };
             let mut births = elements.iter().filter_map(|stmt| {
                 let birth = typed_resource_birth(checker, *stmt)?;
                 (birth.0 == outer).then_some(birth)
             });
             let original = births.next()?;
-            if births.next().is_some() { return None; }
+            if births.next().is_some() {
+                return None;
+            }
             let mut loops = elements.iter().filter_map(|stmt| {
-                let Statement::While { condition, body, .. } =
-                    ast.statements().get(*stmt).ok()?.payload() else { return None };
+                let Statement::While {
+                    condition, body, ..
+                } = ast.statements().get(*stmt).ok()?.payload()
+                else {
+                    return None;
+                };
                 Some((*stmt, *condition, *body))
             });
             let (statement, condition, body) = loops.next()?;
-            if loops.next().is_some() { return None; }
+            if loops.next().is_some() {
+                return None;
+            }
             let row = ast.statements().get(statement).ok()?;
             if original.3.source_id() != row.span().source_id()
                 || original.3.end() >= row.span().start()
                 || checker.ordinary_condition_outcomes(condition) != (true, true)
-                || checker.names.references().iter().any(|reference| {
-                    reference.source_unit() == checker.source_unit
-                        && matches!(reference.target(), UnitReferenceTarget::Symbol(symbol) if *symbol == outer)
-                        && reference.span().start() >= row.span().start()
-                        && reference.span().end() <= row.span().end()
-                })
+                || checker
+                    .references_by_span
+                    .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
+                    .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == outer)
             {
                 return None;
             }
-            let Statement::Block { elements } = ast.statements().get(body).ok()?.payload()
-                else { return None };
-            let [first, second, rest @ ..] = elements.as_slice() else { return None };
+            let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
+                return None;
+            };
+            let [first, second, rest @ ..] = elements.as_slice() else {
+                return None;
+            };
             let fresh = typed_resource_birth(checker, *first)?;
-            if fresh.0 != carrier || carrier == outer || !ordered_resource_births([original, fresh]) {
+            if fresh.0 != carrier || carrier == outer || !ordered_resource_births([original, fresh])
+            {
                 return None;
             }
             let expression = |stmt| {
-                let Statement::Expression { expression } = ast.statements().get(stmt).ok()?.payload()
-                    else { return None };
+                let Statement::Expression { expression } =
+                    ast.statements().get(stmt).ok()?.payload()
+                else {
+                    return None;
+                };
                 Some(*expression)
             };
             let control = checker.unit_expression(expression(*second)?);
-            let tail = rest.iter().copied().map(expression).collect::<Option<Vec<_>>>()?;
+            let tail = rest
+                .iter()
+                .copied()
+                .map(expression)
+                .collect::<Option<Vec<_>>>()?;
             let guard = guard::expected(checker, &tail, carrier)?;
-            if guard.role != TransferExit::Continue { return None; }
+            if guard.role != TransferExit::Continue {
+                return None;
+            }
             Some(Self {
-                outer: original, carrier: fresh, function_body: *scope, statement, body,
-                control, guard, entry: None, split: None, continued: false, natural: false,
+                outer: original,
+                carrier: fresh,
+                function_body: *scope,
+                statement,
+                body,
+                control,
+                guard,
+                entry: None,
+                split: None,
+                continued: false,
+                natural: false,
                 refused: false,
             })
         });
@@ -251,6 +289,37 @@ impl Probe {
         self.natural = true;
     }
 
+    pub(super) fn ready(&self) -> bool {
+        self.entry.is_some() && !self.refused
+    }
+
+    pub(super) fn split_edge(&self) -> Option<&PartialResourceEdges> {
+        (!self.refused).then_some(self.split.as_ref()).flatten()
+    }
+
+    pub(super) fn matches_natural(&self, state: &ValueState, unaffected: &[OwnedValue]) -> bool {
+        self.natural
+            && !self.refused
+            && self.outer_only(state)
+            && matches!(unaffected, [actual] if self.same_outer(actual))
+    }
+
+    pub(super) fn pending(&self) -> Option<MixedLoopOuterPending> {
+        if self.refused || !self.natural || !self.continued || self.split.is_none() {
+            return None;
+        }
+        let (symbol, formation, resource, declaration) = self.outer;
+        Some(MixedLoopOuterPending::new(
+            symbol,
+            formation,
+            declaration,
+            resource,
+            UnitStatementId::new(symbol.source_unit(), self.function_body),
+            self.entry.as_ref()?.scope_depth,
+        ))
+    }
+
+    #[cfg(test)]
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn seal(
         &self,
         raw: &[PlannerDropFact],
@@ -268,18 +337,15 @@ impl Probe {
         {
             return None;
         }
-        let mut rows = raw
+        let source = self.outer.0.source_unit();
+        let units: Vec<_> = raw
             .iter()
             .copied()
-            .filter(|row| row.target() == PlannerDropTarget::Named(self.outer.0));
-        let post = rows.next()?;
-        (rows.next().is_none()
-            && post
-                == PlannerDropFact::new(
-                    PlannerDropPoint::AfterStatement(self.function_body),
-                    PlannerDropTarget::Named(self.outer.0),
-                    self.outer.3,
-                ))
-        .then_some(post)
+            .map(|row| row.into_unit(source))
+            .collect();
+        let sealed = self.pending()?.seal(&units)?;
+        raw.iter()
+            .copied()
+            .find(|row| row.into_unit(source) == sealed.post_drop())
     }
 }

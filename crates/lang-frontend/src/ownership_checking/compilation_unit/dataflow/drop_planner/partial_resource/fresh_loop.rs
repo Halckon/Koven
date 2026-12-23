@@ -8,7 +8,6 @@ use crate::{
 
 use crate::ownership_checking::PreparedLoopResource;
 mod guard;
-#[cfg(test)]
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod outer_observation;
 mod retained_callback;
 use guard::GuardedTransfer;
@@ -152,6 +151,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     resource: UnitTypeId,
     frame: usize,
     peer: Option<PeerBirth>,
+    outer: Option<Box<outer_observation::Probe>>,
     second_peer: Option<PeerBirth>,
     second_peer_exit: Option<[PlannerDropFact; 2]>,
     tail: Vec<ExpressionId>,
@@ -188,7 +188,8 @@ impl Watch {
     ) -> Option<Self> {
         if checker.constant_control
             || !checker.diagnostics.is_empty()
-            || !entry.values.is_empty()
+            || (!entry.values.is_empty()
+                && (checker.mixed_loop.is_none() || entry.values.len() != 1))
             || !settled(entry)
             || checker.ordinary_condition_outcomes(condition) != (true, true)
             || !crate::ownership_checking::compilation_unit::prepared_loop_resource::is_runtime_guard_shape(
@@ -344,6 +345,26 @@ impl Watch {
         if peer.is_some() && callback_site.is_none() {
             return None;
         }
+        // Nonempty preheaders have no ordinary/peer admission. Only the
+        // separately observed invariant's exact bounded shape may proceed.
+        let outer = match entry.values.as_slice() {
+            [] => None,
+            [value]
+                if checker.mixed_loop.is_some()
+                    && peer.is_none()
+                    && second_peer.is_none()
+                    && callback_site.is_none()
+                    && expected.is_some_and(|guard| guard.role == TransferExit::Continue) =>
+            {
+                let mut probe = outer_observation::Probe::checked(checker, value.symbol, root)?;
+                probe.begin(statement, body, enclosing_depth, entry);
+                if !probe.ready() {
+                    return None;
+                }
+                Some(Box::new(probe))
+            }
+            _ => return None,
+        };
         Some(Self {
             callable,
             statement,
@@ -355,6 +376,7 @@ impl Watch {
             resource,
             frame: enclosing_depth + 1,
             peer,
+            outer,
             second_peer,
             second_peer_exit: None,
             tail,
@@ -459,6 +481,11 @@ impl Watch {
         incoming: &ValueState,
         states: &[ValueState],
     ) {
+        if let Some(outer) = self.outer.as_mut() {
+            outer.split(checker, self.control, arms, incoming, states);
+            self.edge = outer.split_edge().cloned();
+            return;
+        }
         let Some(owned) = self.callback_values(incoming) else {
             return;
         };
@@ -543,6 +570,9 @@ impl Watch {
         facts: &[PlannerDropFact],
         state: &ValueState,
     ) {
+        if let Some(outer) = self.outer.as_mut() {
+            outer.transfer(checker, scope, (role, expression), boundaries, state, facts);
+        }
         if boundaries != [self.frame - 1]
             || scope != Some(UnitStatementId::new(checker.source_unit, self.statement))
         {
@@ -709,6 +739,10 @@ impl Watch {
         body_facts: &[PlannerDropFact],
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<PreparedLoopResource> {
+        // An outer invariant can never enter the legacy natural-only route.
+        if self.outer.is_some() {
+            return None;
+        }
         let edge = self.edge.as_ref()?;
         let cleanup = PlannerDropPoint::AfterStatement(self.body);
         #[cfg(test)]
@@ -845,12 +879,15 @@ mod tests;
 impl super::Preparation {
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn seal_loop(
         &mut self,
-        watch: Watch,
+        mut watch: Watch,
         checker: &Checker<'_>,
         backedge: &ValueState,
         drops: &[PlannerDropFact],
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<crate::ownership_checking::PreparedLoopResource> {
+        if let Some(outer) = watch.outer.as_mut() {
+            outer.natural(watch.statement, true, backedge, drops);
+        }
         if let Some(plans) = self.mixed_loop_plans.as_mut()
             && let Some(plan) = watch.mixed_plan(checker, backedge, drops, deferred)
         {

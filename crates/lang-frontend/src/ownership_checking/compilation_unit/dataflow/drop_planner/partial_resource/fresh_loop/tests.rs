@@ -750,14 +750,40 @@ fn mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligation
                 )],
                 "one real conditional carrier marker, rooted={rooted}, owns_outer={owns_outer}"
             );
-            if owns_outer {
-                assert!(proof.is_none(), "outer-live receipt is not implemented");
-                continue;
-            }
-            let proof = proof.expect("same loop with Borrow formal has one mixed plan");
+            let proof = proof.expect("both exact loops have a mixed plan");
+            let ordinary = proof.validated_plan(&fixture.typed, &final_types, &owned);
+            assert_eq!(
+                ordinary.is_some(),
+                !owns_outer,
+                "old consumer remains closed"
+            );
             let plan = proof
-                .validated_plan(&fixture.typed, &final_types, &owned)
-                .expect("same-transaction proof");
+                .validated_plan_with_invariant_outer(&fixture.typed, &final_types, &owned)
+                .expect("same-transaction explicit proof");
+            assert_eq!(plan.invariant_outer().is_some(), owns_outer);
+            assert_eq!(
+                proof
+                    .for_site(
+                        fixture.typed.types(),
+                        &final_types,
+                        plan.caller,
+                        plan.generation.0,
+                        plan.guard.3
+                    )
+                    .is_some(),
+                !owns_outer
+            );
+            assert!(
+                proof
+                    .for_site_with_invariant_outer(
+                        fixture.typed.types(),
+                        &final_types,
+                        plan.caller,
+                        plan.generation.0,
+                        plan.guard.3
+                    )
+                    .is_some()
+            );
             assert_eq!(plan.split, (control, 1));
             assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
             assert_eq!(plan.guard.3, qualify("continue"));
@@ -779,7 +805,7 @@ fn mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligation
             assert!(plan.ordered_peer.is_none());
             assert!(plan.same_round_peers().is_none());
             assert!(plan.actions.iter().all(Vec::is_empty));
-            let outside = fixture.local(0, "outside");
+            let outside = fixture.local(0, if owns_outer { "outer" } else { "outside" });
             let outer_drops = owned
                 .drops()
                 .iter()
@@ -789,6 +815,66 @@ fn mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligation
                 panic!("one real caller-owned lexical drop: {outer_drops:?}");
             };
             assert!(!plan.points.contains(&drop.point()));
+            if let Some(outer) = plan.invariant_outer() {
+                let (other, _) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+                    &fixture.sources,
+                    &inputs,
+                    &fixture.names,
+                    &fixture.environment,
+                    &fixture.typed,
+                    &final_types,
+                )
+                .unwrap();
+                assert!(
+                    proof
+                        .validated_plan_with_invariant_outer(&fixture.typed, &final_types, &other)
+                        .is_none()
+                );
+
+                assert_eq!(outer.symbol(), outside);
+                assert_eq!(outer.formation(), qualify(r#"Guard("drop outer")"#));
+                assert_eq!(outer.resource(), plan.generation.3);
+                assert_eq!(fixture.sources.slice(outer.declaration()), Ok("outer"));
+                assert_eq!(outer.post_drop(), **drop);
+                assert_eq!(
+                    drop.point(),
+                    UnitDropPoint::AfterStatement(outer.function_body())
+                );
+            }
         }
+
+        // A legal read inside the loop is outside this invariant contract.
+        // It must not publish the narrow outer receipt.
+        let referenced = local.replace(
+            "println(\"fallthrough\")",
+            "show(outer); println(\"fallthrough\")",
+        );
+        assert_ne!(referenced, local);
+        let fixture = Fixture::standard_source("lp01-outer-reference.ko", &referenced, rooted);
+        let inputs = fixture.inputs();
+        let final_types = crate::type_checking::complete_compilation_unit_types(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            fixture.typed.types(),
+        )
+        .unwrap()
+        .to_owned_receipt();
+        let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            &final_types,
+        )
+        .unwrap();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(!owned.deferred().is_empty());
+        assert!(
+            proof.is_none(),
+            "an outer reference cannot acquire invariant authority"
+        );
     }
 }
