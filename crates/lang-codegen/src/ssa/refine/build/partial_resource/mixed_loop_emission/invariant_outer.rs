@@ -204,6 +204,9 @@ impl Builder<'_, '_> {
                 .get(&region.exit)
                 .is_some_and(|dead| dead.contains(&expected.root))
             || !empty_exit
+            || (state.plan.transfer().1 == MixedLoopTransfer::Break
+                && (state.explicit.is_none_or(|block| !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.exit))
+                    || state.natural.is_none_or(|block| !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header))))
             || !matches!(blocks[region.header.0].terminator.as_ref(),
                 Some((RTerm::Branch { when_true, when_false, .. }, _)) if [*when_true, *when_false] == [region.body, region.finished])
             || !matches!(blocks[region.finished.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.exit)

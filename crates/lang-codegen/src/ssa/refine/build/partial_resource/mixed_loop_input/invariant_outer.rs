@@ -33,7 +33,13 @@ impl InvariantOuter {
             || root == carrier
             || formed == carrier_birth
             || resource != carrier_type
-            || plan.transfer != MixedLoopTransfer::Continue
+            || !match plan.transfer {
+                MixedLoopTransfer::Continue => outer.break_exit().is_none(),
+                MixedLoopTransfer::Break => {
+                    outer.break_exit() == Some((plan.loop_scope.0, plan.loop_scope.1, plan.guard.3))
+                }
+                MixedLoopTransfer::Return => false,
+            }
             || plan.retained_callback.is_some()
             || plan.ordered_peer.is_some()
             || plan.same_round_peers().is_some()

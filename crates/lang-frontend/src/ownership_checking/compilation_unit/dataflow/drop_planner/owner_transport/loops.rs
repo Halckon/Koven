@@ -5,6 +5,7 @@ mod control_transactions;
 mod counter_batch;
 mod counter_segment;
 mod nested;
+mod outer_break;
 pub(in super::super) mod scalar_entry;
 pub(in super::super) use control_scope::ControlStack;
 #[cfg(test)]
@@ -685,6 +686,7 @@ impl DropPlanner<'_, '_> {
             });
         let mut body_transport = None;
         let mut replacement_body = None;
+        let mut pending_outer_break = None;
         if self.checker.ordinary_condition_outcomes(condition).0 {
             self.owner_loop.record_root_body_entry(
                 UnitStatementId::new(self.checker.source_unit, id),
@@ -774,19 +776,9 @@ impl DropPlanner<'_, '_> {
             }
             let watch = std::mem::replace(&mut self.partial_resource.fresh_loop, outer);
             if matches!(continued, Ok(true))
-                && let Some(receipt) = watch.and_then(|watch| {
-                    self.partial_resource.seal_loop(
-                        *watch,
-                        self.checker,
-                        &body_state,
-                        &self.facts[frontier..],
-                        &self.resource_deferred,
-                    )
-                })
+                && let Some(watch) = watch
             {
-                self.partial_resource
-                    .loop_receipts
-                    .insert(receipt.control, receipt);
+                pending_outer_break = self.stage_root_fresh_body(*watch, &body_state, frontier);
             }
             #[cfg(test)]
             self.origin_while(
@@ -877,29 +869,7 @@ impl DropPlanner<'_, '_> {
         if self.checker.non_fallthrough_whiles.contains(&id.index()) {
             return Ok(false);
         }
-        #[cfg(test)]
-        let exit_frontier = self.facts.len();
-        #[cfg(test)]
-        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
-            probe.diagnostic_exit(
-                (id, condition),
-                (self.scope_depth, &self.loop_boundaries),
-                state,
-                &[],
-                false,
-            );
-        }
-        self.drop_root_loop_exit(id, condition, state);
-        #[cfg(test)]
-        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
-            probe.diagnostic_exit(
-                (id, condition),
-                (self.scope_depth, &self.loop_boundaries),
-                state,
-                &self.facts[exit_frontier..],
-                true,
-            );
-        }
+        self.finish_root_loop_exit(id, condition, state, pending_outer_break);
         self.no_carry_exit_cleaned(id, state);
         self.complete_loop_invariant_observation(loop_lineage, state);
         if collecting

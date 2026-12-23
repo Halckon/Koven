@@ -140,6 +140,7 @@ pub(super) struct MixedLoopOuterPending {
     resource: UnitTypeId,
     function_body: UnitStatementId,
     frame: usize,
+    break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
 }
 
 impl MixedLoopOuterPending {
@@ -158,6 +159,7 @@ impl MixedLoopOuterPending {
             resource,
             function_body,
             frame,
+            break_exit: None,
         }
     }
 
@@ -183,12 +185,13 @@ impl MixedLoopOuterPending {
             function_body: self.function_body,
             frame: self.frame,
             post_drop,
+            break_exit: self.break_exit,
         })
     }
 }
 
 /// Read-only invariant owner, separate from same-round peers. It survives the
-/// two loop backedges and retires at the original enclosing lexical point.
+/// actual natural and explicit loop edges and retires at the original enclosing lexical point.
 #[derive(Debug)]
 pub struct MixedLoopInvariantOuter {
     symbol: UnitSymbolId,
@@ -198,6 +201,7 @@ pub struct MixedLoopInvariantOuter {
     function_body: UnitStatementId,
     frame: usize,
     post_drop: UnitDropFact,
+    break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
 }
 
 impl MixedLoopInvariantOuter {
@@ -224,6 +228,11 @@ impl MixedLoopInvariantOuter {
     /// Outer lexical frame (the fresh carrier's frame is one deeper).
     pub fn frame(&self) -> usize {
         self.frame
+    }
+    /// The actual checked Break target, header condition, and authored jump;
+    /// None for the original Continue route. Never a synthesized exit phi.
+    pub fn break_exit(&self) -> Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)> {
+        self.break_exit
     }
     /// The actual single planner row, not a synthesized cleanup obligation.
     pub fn post_drop(&self) -> UnitDropFact {
@@ -278,13 +287,38 @@ impl MixedLoopPlan {
         self.invariant_outer.as_ref()
     }
 
+    /// Called only on the private staged plan after the actual ordinary exit
+    /// has been checked before and after cleanup by the original outer probe.
+    pub(super) fn confirm_outer_break_exit(
+        &mut self,
+        statement: UnitStatementId,
+        condition: UnitExpressionId,
+    ) -> Option<()> {
+        let pending = self.outer_pending.as_mut()?;
+        if self.transfer != MixedLoopTransfer::Break
+            || (statement, condition) != (self.loop_scope.0, self.loop_scope.1)
+            || pending.break_exit.is_some()
+        {
+            return None;
+        }
+        pending.break_exit = Some((statement, condition, self.guard.3));
+        Some(())
+    }
+
     fn seal_outer(&mut self, drops: &[UnitDropFact]) -> Option<()> {
         if let Some(pending) = self.outer_pending.take() {
             if self.invariant_outer.is_some()
                 || self.same_round_peers.is_some()
                 || self.ordered_peer.is_some()
                 || self.retained_callback.is_some()
-                || self.transfer != MixedLoopTransfer::Continue
+                || !match self.transfer {
+                    MixedLoopTransfer::Continue => pending.break_exit.is_none(),
+                    MixedLoopTransfer::Break => {
+                        pending.break_exit
+                            == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
+                    }
+                    MixedLoopTransfer::Return => false,
+                }
                 || self.actions.iter().any(|rows| !rows.is_empty())
                 || pending.symbol == self.generation.0
                 || pending.formation == self.generation.1

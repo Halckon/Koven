@@ -102,11 +102,12 @@ impl Probe {
                 function_body: *scope,
                 statement,
                 body,
+                condition: checker.unit_expression(condition),
                 control,
                 guard,
                 entry: None,
                 split: None,
-                continued: false,
+                transfer_seen: false,
                 natural: false,
                 refused: false,
                 break_diagnostic: Some(Evidence {
@@ -243,7 +244,7 @@ impl Probe {
             self.refused
         );
         if self.refused
-            || self.continued
+            || self.transfer_seen
             || self.natural
             || self.entry.is_none()
             || self.split.is_none()

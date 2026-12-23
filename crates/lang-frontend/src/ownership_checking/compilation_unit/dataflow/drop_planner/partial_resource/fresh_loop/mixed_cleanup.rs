@@ -247,7 +247,7 @@ impl PendingCleanupPair {
             if ordered_peer.is_some()
                 || self.same_round_peers.is_some()
                 || watch.callback_retained
-                || guard.role != TransferExit::Continue
+                || !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
                 || actions.iter().any(|rows| !rows.is_empty())
             {
                 return None;

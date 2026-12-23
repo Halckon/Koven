@@ -7,6 +7,7 @@ use crate::{
 };
 
 use crate::ownership_checking::PreparedLoopResource;
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod break_staging;
 mod guard;
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod outer_observation;
 mod retained_callback;
@@ -354,7 +355,9 @@ impl Watch {
                     && peer.is_none()
                     && second_peer.is_none()
                     && callback_site.is_none()
-                    && expected.is_some_and(|guard| guard.role == TransferExit::Continue) =>
+                    && expected.is_some_and(|guard| {
+                        matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                    }) =>
             {
                 let mut probe = outer_observation::Probe::checked(checker, value.symbol, root)?;
                 probe.begin(statement, body, enclosing_depth, entry);
@@ -885,6 +888,9 @@ impl super::Preparation {
         drops: &[PlannerDropFact],
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<crate::ownership_checking::PreparedLoopResource> {
+        if watch.is_outer_break() {
+            return None;
+        }
         if let Some(outer) = watch.outer.as_mut() {
             outer.natural(watch.statement, true, backedge, drops);
         }

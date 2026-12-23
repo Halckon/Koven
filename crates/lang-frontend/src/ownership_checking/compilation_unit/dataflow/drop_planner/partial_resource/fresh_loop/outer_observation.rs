@@ -12,11 +12,12 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     function_body: StatementId,
     statement: StatementId,
     body: StatementId,
+    condition: UnitExpressionId,
     control: UnitExpressionId,
     guard: GuardedTransfer,
     entry: Option<OwnedValue>,
     split: Option<PartialResourceEdges>,
-    continued: bool,
+    transfer_seen: bool,
     natural: bool,
     refused: bool,
     #[cfg(test)]
@@ -108,7 +109,7 @@ impl Probe {
                 .map(expression)
                 .collect::<Option<Vec<_>>>()?;
             let guard = guard::expected(checker, &tail, carrier)?;
-            if guard.role != TransferExit::Continue {
+            if !matches!(guard.role, TransferExit::Continue | TransferExit::Break) {
                 return None;
             }
             Some(Self {
@@ -117,11 +118,12 @@ impl Probe {
                 function_body: *scope,
                 statement,
                 body,
+                condition: checker.unit_expression(condition),
                 control,
                 guard,
                 entry: None,
                 split: None,
-                continued: false,
+                transfer_seen: false,
                 natural: false,
                 refused: false,
                 #[cfg(test)]
@@ -251,9 +253,10 @@ impl Probe {
         if scope != Some(UnitStatementId::new(checker.source_unit, self.statement)) {
             return;
         }
-        if self.continued
+        if self.transfer_seen
             || self.split.is_none()
-            || role != TransferExit::Continue
+            || role != self.guard.role
+            || !matches!(role, TransferExit::Continue | TransferExit::Break)
             || self.guard.jump != checker.unit_expression(jump)
             || self
                 .entry
@@ -265,7 +268,7 @@ impl Probe {
             self.refused = true;
             return;
         }
-        self.continued = true;
+        self.transfer_seen = true;
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn natural(
@@ -280,7 +283,7 @@ impl Probe {
         }
         if self.natural
             || self.split.is_none()
-            || !self.continued
+            || !self.transfer_seen
             || !reached
             || !self.outer_only(state)
             || raw.iter().any(|row| {
@@ -311,8 +314,33 @@ impl Probe {
             && matches!(unaffected, [actual] if self.same_outer(actual))
     }
 
+    // This matches the original condition-state outer owner only at the
+    // actual ordinary while exit, not a synthetic merge or a different loop.
+    pub(super) fn matches_header_exit(
+        &self,
+        statement: UnitStatementId,
+        condition: UnitExpressionId,
+        depth: usize,
+        boundaries: &[usize],
+        state: &ValueState,
+    ) -> bool {
+        self.guard.role == TransferExit::Break
+            && !self.refused
+            && self.transfer_seen
+            && self.natural
+            && self.split.is_some()
+            && statement == UnitStatementId::new(self.outer.0.source_unit(), self.statement)
+            && condition == self.condition
+            && self
+                .entry
+                .as_ref()
+                .is_some_and(|outer| outer.scope_depth == depth)
+            && boundaries.is_empty()
+            && self.outer_only(state)
+    }
+
     pub(super) fn pending(&self) -> Option<MixedLoopOuterPending> {
-        if self.refused || !self.natural || !self.continued || self.split.is_none() {
+        if self.refused || !self.natural || !self.transfer_seen || self.split.is_none() {
             return None;
         }
         let (symbol, formation, resource, declaration) = self.outer;
@@ -334,7 +362,7 @@ impl Probe {
     ) -> Option<PlannerDropFact> {
         if self.refused
             || !self.natural
-            || !self.continued
+            || !self.transfer_seen
             || self.split.is_none()
             || deferred
                 != [UnitOwnershipDeferredFact::new(

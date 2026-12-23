@@ -101,8 +101,8 @@ fn lp01_outer_break_observes_raw_edges_and_actual_header_exit() {
             assert!(locals.next().is_none());
             use super::super::super::partial_resource::fresh_loop::outer_observation::Probe;
             assert!(
-                Probe::checked(checker, outer, carrier).is_none(),
-                "production outer receipt stays closed for break"
+                Probe::checked(checker, outer, carrier).is_some(),
+                "the typed Break shape is now recognized; the ordinary test still cannot publish a plan"
             );
             assert!(Probe::checked_break_diagnostic(checker, carrier, outer).is_none());
             let probe = Probe::checked_break_diagnostic(checker, outer, carrier)
