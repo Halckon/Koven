@@ -713,3 +713,100 @@ fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_prese
         assert!(llvm.contains("icmp eq ptr"));
     }
 }
+
+/// Local diagnostic for the exact public BR-04 composition, not a successful
+/// native or Project result. Extract the unchanged authored fixture verbatim.
+#[test]
+fn original_map_field_child_reports_actual_unit_rejection_boundary() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::{
+        name_resolution::SymbolKind,
+        ownership_checking::{BorrowBindingStorage, UnitLoanTarget},
+    };
+    const CLI_CASE: &str = include_str!("../../../lang-cli/tests/project_cli/map_borrow_return.rs");
+    let source = CLI_CASE
+        .split_once("const FIELD_CHILD: &str = r#\"")
+        .expect("the original public fixture")
+        .1
+        .split_once("\"#;")
+        .expect("the entire original authored source")
+        .0;
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("map-field-child.ko", source)
+        } else {
+            UnitSource::analyze("map-field-child.ko", source)
+        }
+        .expect("original strict Unit source");
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.sources().source_text(unit.parsed().source_id()),
+            Ok(source)
+        );
+        let owned = unit.ownership();
+        let actual = owned.borrow_results();
+        let nodes = unit.parsed().ast().expressions();
+        let text_of = |id: lang_frontend::type_checking::UnitExpressionId| {
+            unit.sources()
+                .slice(nodes.get(id.expression()).unwrap().span())
+                .unwrap()
+        };
+        let parent = actual
+            .bindings()
+            .iter()
+            .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
+            .expect("actual direct field parent");
+        let child = actual
+            .bindings()
+            .iter()
+            .find(|fact| text_of(fact.initializer()) == "parent")
+            .expect("actual Shared child");
+        let parent_loan = parent.source_loan().expect("actual requireValue loan");
+        let descriptor = unit
+            .types()
+            .map_require_value(parent_loan.call())
+            .expect("actual Map slot descriptor");
+        assert_eq!(descriptor.receiver(), parent_loan.argument());
+        assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
+        assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
+        assert_eq!(child.parent(), Some(parent.binding()));
+        assert_eq!(child.origin(), parent.origin());
+        assert!(child.source_loan().is_none());
+        assert!(
+            matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
+        );
+        eprintln!(
+            "rooted={rooted}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
+            owned.loans(),
+            actual.ends(),
+            owned.drops()
+        );
+        for legacy_gate in [false, true] {
+            match crate::ssa::unit_lower::validate_bindings(
+                &[unit.parsed()],
+                unit.names(),
+                unit.types(),
+                owned,
+                legacy_gate,
+            ) {
+                Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
+                Err(error) => eprintln!(
+                    "actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
+                    error.span.map(|span| unit.sources().slice(span))
+                ),
+            }
+        }
+        match unit.lower_entry(unit.declaration("main", SymbolKind::Function)) {
+            Ok((program, _)) => {
+                verify_program(&program).unwrap();
+                eprintln!(
+                    "actual original Unit lowering succeeded; no native/Project execution measured"
+                );
+            }
+            Err(error) => eprintln!(
+                "actual original Unit rejection={error:?}; source slice={:?}",
+                error.span.map(|span| unit.sources().slice(span))
+            ),
+        }
+    }
+}
