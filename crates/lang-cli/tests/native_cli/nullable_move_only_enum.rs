@@ -29,3 +29,65 @@ fun main(): Unit {
         b"true,true,true\ntrue\nenv ok\n",
     );
 }
+
+#[test]
+fn nullable_move_only_enum_two_arm_when_narrows_and_borrows() {
+    assert_both_native_entries(
+        r#"
+enum class Msg {
+    Text(s: String),
+    Num(n: Int)
+}
+
+fun make(flag: Boolean): Msg? {
+    if (flag) {
+        return Msg.Text("hello")
+    }
+    return null
+}
+
+fun tagOf(borrow m: Msg): Int {
+    return when (m) {
+        is Msg.Text -> 10
+        is Msg.Num -> 20
+    }
+}
+
+fun classifyOwn(own m: Msg?): Int {
+    return when (m) {
+        null -> 0
+        else -> tagOf(m)
+    }
+}
+
+fun classifyTemp(flag: Boolean): Int {
+    return when (make(flag)) {
+        null -> 0
+        else -> 1
+    }
+}
+
+fun main(): Unit {
+    val a: Msg? = null
+    val b: Msg? = Msg.Text("hi")
+    val c: Msg? = Msg.Num(7)
+    val r1 = when (a) {
+        null -> 0
+        else -> tagOf(a)
+    }
+    val r2 = when (b) {
+        null -> 0
+        else -> tagOf(b)
+    }
+    val r3 = when (c) {
+        null -> 0
+        else -> tagOf(c)
+    }
+    println("${r1} ${r2} ${r3}")
+    println("${classifyOwn(null)} ${classifyOwn(Msg.Text("x"))} ${classifyOwn(Msg.Num(9))}")
+    println("${classifyTemp(false)} ${classifyTemp(true)}")
+}
+"#,
+        b"0 10 20\n0 10 20\n0 1\n",
+    );
+}
