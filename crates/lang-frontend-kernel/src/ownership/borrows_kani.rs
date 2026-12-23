@@ -353,3 +353,121 @@ fn borrows_holder_two_loans_picks_earliest_open_and_combines_priority() {
     assert_eq!(first, expected_first);
     assert_eq!(priority, p0 || p1);
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+fn borrows_holder_prefix_tail_overlaps_deeper_child() {
+    let loan_kind = any_borrow_kind();
+    let loan_held = any_availability();
+    let only_exclusive: bool = kani::any();
+    let loan_is_shorter: bool = kani::any();
+    let field = Span { start: 1, end: 2 };
+    let t1 = Span { start: 10, end: 11 };
+    let t2 = Span { start: 20, end: 21 };
+    let open = Span { start: 5, end: 9 };
+
+    let state = FlowState {
+        values: Rc::new(Vec::new()),
+        storage: Rc::new(Vec::new()),
+        roots: Rc::from([Hold {
+            local: 0,
+            field: Some(field),
+            tail: if loan_is_shorter {
+                Box::new([t1])
+            } else {
+                Box::new([t1, t2])
+            },
+            open,
+            kind: loan_kind,
+        }]),
+        held: Rc::new(vec![loan_held]),
+    };
+
+    let fp1 = FieldPlace {
+        field: Field {
+            owner: 0,
+            span: t1,
+            ty: 0,
+        },
+        access: FieldAccess::Inline,
+    };
+    let fp2 = FieldPlace {
+        field: Field {
+            owner: 0,
+            span: t2,
+            ty: 0,
+        },
+        access: FieldAccess::Inline,
+    };
+    let query_tail: &[FieldPlace] = if loan_is_shorter { &[fp1, fp2] } else { &[fp1] };
+
+    let should_hit =
+        loan_held != Availability::Empty && (loan_kind == BorrowKind::Exclusive || !only_exclusive);
+    let (first, priority) = holder(&state, 0, Some(field), query_tail, only_exclusive);
+    if should_hit {
+        assert_eq!(first, Some(open));
+        assert_eq!(
+            priority,
+            matches!(
+                loan_kind,
+                BorrowKind::Reserved | BorrowKind::IterationSource
+            )
+        );
+    } else {
+        assert_eq!(first, None);
+        assert!(!priority);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn borrows_holder_whole_root_overlaps_any_field_chain() {
+    let loan_kind = any_borrow_kind();
+    let loan_held = any_availability();
+    let only_exclusive: bool = kani::any();
+    let open = Span { start: 5, end: 9 };
+
+    let state = FlowState {
+        values: Rc::new(Vec::new()),
+        storage: Rc::new(Vec::new()),
+        roots: Rc::from([Hold {
+            local: 0,
+            field: None,
+            tail: Box::new([]),
+            open,
+            kind: loan_kind,
+        }]),
+        held: Rc::new(vec![loan_held]),
+    };
+
+    let fp = FieldPlace {
+        field: Field {
+            owner: 0,
+            span: Span { start: 10, end: 11 },
+            ty: 0,
+        },
+        access: FieldAccess::Inline,
+    };
+    let should_hit =
+        loan_held != Availability::Empty && (loan_kind == BorrowKind::Exclusive || !only_exclusive);
+    let (first, priority) = holder(
+        &state,
+        0,
+        Some(Span { start: 1, end: 2 }),
+        &[fp],
+        only_exclusive,
+    );
+    if should_hit {
+        assert_eq!(first, Some(open));
+        assert_eq!(
+            priority,
+            matches!(
+                loan_kind,
+                BorrowKind::Reserved | BorrowKind::IterationSource
+            )
+        );
+    } else {
+        assert_eq!(first, None);
+        assert!(!priority);
+    }
+}

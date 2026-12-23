@@ -199,3 +199,18 @@ fn input_span_ord_is_exact_lexicographic() {
     assert_eq!(a < b, lex_lt);
     assert_eq!(a == b, a.start == b.start && a.end == b.end);
 }
+
+#[kani::proof]
+fn input_element_index_known_order_and_unknown_extremum() {
+    let a: i128 = kani::any();
+    let b: i128 = kani::any();
+    let ka = ElementIndex::Known(a);
+    let kb = ElementIndex::Known(b);
+    let u = ElementIndex::Unknown;
+
+    assert_eq!(ka < kb, a < b);
+    assert_eq!(ka == kb, a == b);
+    assert!(ka < u);
+    assert!(kb < u);
+    assert!(u == u && !(u < u) && !(u < ka));
+}
