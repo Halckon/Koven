@@ -194,7 +194,8 @@ pub(super) fn scalar_binary_fallback(
                 operand,
                 ..
             }) if is_scalar_ty(inputs, expected) => {
-                operand_ok(inputs, *operand, expected, depth + 1)
+                super::position::signed_literal(inputs, current).is_some()
+                    || operand_ok(inputs, *operand, expected, depth + 1)
             }
             Some(Expression::Binary {
                 left,
@@ -332,10 +333,10 @@ pub(super) fn scalar_binary_fallback(
                         match subject_ty {
                             Some(sty) => {
                                 cty == sty
-                                    && matches!(
+                                    && (matches!(
                                         ast.expressions().get(root).ok().map(|n| n.payload()),
                                         Some(Expression::Literal(_) | Expression::Name)
-                                    )
+                                    ) || super::position::signed_literal(inputs, root).is_some())
                             }
                             None => {
                                 matches!(

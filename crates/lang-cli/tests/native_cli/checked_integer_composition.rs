@@ -99,3 +99,44 @@ fun main(): Unit {
         b"drop\n42\ndrop\nrange\ndrop\noverflow\ndrop\nmissing\n",
     );
 }
+
+#[test]
+fn l20_fallbacks_support_signed_literals_in_if_and_when_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun lookupOrWhen(xs: List<Int>, i: Int): Int = xs.getOrNull(i) ?: when (i) {
+    -1 -> 99
+    else -> 0
+}
+
+fun divOrIf(a: Int, b: Int, flag: Boolean): Int = a.checkedDiv(b) ?: if (flag) -1 else -2
+
+fun divOrWhen(a: Int, b: Int): Int = a.checkedDiv(b) ?: when (b) {
+    0 -> -1
+    else -> -2
+}
+
+fun convertOrIf(x: Long, flag: Boolean): Int = x.toIntOrNull() ?: if (flag) -1 else -2
+
+fun convertOrWhen(x: Long): Int = x.toIntOrNull() ?: when (x) {
+    0L -> 0
+    else -> -9
+}
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${lookupOrWhen(xs, 1)} ${lookupOrWhen(xs, -1)} ${lookupOrWhen(xs, 5)}")
+    println("${divOrIf(10, 2, true)} ${divOrIf(10, 0, true)} ${divOrIf(10, 0, false)}")
+    println("${divOrWhen(10, 2)} ${divOrWhen(10, 0)}")
+    println("${convertOrIf(42L, true)} ${convertOrIf(99999999999L, true)} ${convertOrIf(99999999999L, false)}")
+    println("${convertOrWhen(42L)} ${convertOrWhen(99999999999L)}")
+}
+"#,
+        b"20 99 0
+5 -1 -2
+5 -1
+42 -1 -2
+42 -9
+",
+    );
+}
