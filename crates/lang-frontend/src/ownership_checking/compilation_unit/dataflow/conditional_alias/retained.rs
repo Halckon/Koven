@@ -237,7 +237,9 @@ impl Checker<'_> {
             else {
                 return None;
             };
-            (reference(*receiver)? == root).then(|| self.unit_expression(*receiver))
+            // The receiver proves the backing source, but the ordinary planner
+            // releases it only after the actual Member read, not its Name operand.
+            (reference(*receiver)? == root).then(|| self.unit_expression(id))
         };
         Some(Site {
             scope,
@@ -290,6 +292,32 @@ mod tests {
             assert!(shared.deferred().is_empty(), "{:?}", shared.deferred());
             let call =
                 UnitExpressionId::new(f.source(0), f.expression(0, "invoke(times, selected)"));
+            let raw = f.dataflow(&f.parts(&shared));
+            let [raw_receipt] = raw.retained_aliases.as_slice() else {
+                panic!("one actual completed retained planner receipt");
+            };
+            let expected_reads = ["a.marker", "b.marker"]
+                .map(|member| UnitExpressionId::new(f.source(0), f.expression(0, member)));
+            assert_eq!(
+                raw_receipt.witness.site.retained.as_ref().unwrap().reads,
+                expected_reads
+            );
+            for (arm, read) in raw_receipt.witness.site.arms.iter().zip(expected_reads) {
+                let rows: Vec<_> = raw
+                    .drops
+                    .iter()
+                    .filter(|row| row.target() == UnitDropTarget::Named(arm.source))
+                    .collect();
+                let [row] = rows.as_slice() else {
+                    panic!("one ordinary root row: {rows:?}")
+                };
+                assert_eq!(row.point(), UnitDropPoint::AfterExpression(read));
+            }
+            let published = crate::ownership_checking::compilation_unit::retained_alias_cleanup::RetainedAliases::build(true,raw.retained_aliases,&raw.drops);
+            assert!(
+                published.call(call).is_some(),
+                "the unmodified raw rows must seal before negative table tests"
+            );
             let proof = shared
                 .retained_alias_view(call)
                 .expect("actual retained continuation");
@@ -315,9 +343,14 @@ mod tests {
                 );
                 assert!(shared.drops().contains(row));
             }
-            for (root, row) in proof.arms().iter().zip(proof.root_drops()) {
+            for ((root, row), read) in proof
+                .arms()
+                .iter()
+                .zip(proof.root_drops())
+                .zip(expected_reads)
+            {
                 assert_eq!(row.target(), UnitDropTarget::Named(root.1));
-                assert!(matches!(row.point(), UnitDropPoint::AfterExpression(_)));
+                assert_eq!(row.point(), UnitDropPoint::AfterExpression(read));
                 assert_eq!(
                     shared
                         .drops()
