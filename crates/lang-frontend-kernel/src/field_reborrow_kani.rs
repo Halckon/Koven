@@ -195,3 +195,50 @@ fn field_reborrow_three_disjoint_fields_never_conflict() {
         }
     }
 }
+
+/// 同字段连续三次 `Mode::Shared` 重借与父模式和字段可变性无关，恒成功且保留首个借用起点。
+#[kani::proof]
+fn field_reborrow_three_shared_same_field_always_succeeds_and_keeps_first_origin() {
+    let parent_mode = if kani::any() { Some(any_mode()) } else { None };
+    let field_mut: bool = kani::any();
+    let root_span = Span { start: 1, end: 2 };
+    let s0 = Span { start: 10, end: 12 };
+    let s1 = Span { start: 14, end: 16 };
+    let s2 = Span { start: 18, end: 20 };
+    let mut granted = None;
+
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s0,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s1,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s2,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert_eq!(granted, Some((Mode::Shared, s0)));
+}

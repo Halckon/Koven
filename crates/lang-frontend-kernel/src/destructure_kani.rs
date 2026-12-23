@@ -170,3 +170,26 @@ fn destructure_three_field_distinct_move_order_preserves_cleanup_count() {
     }
     assert_eq!(rem_ab, rem_ba);
 }
+
+/// 全可复制值类在任意 3 步整根/字段访问序列下恒返回 `UseStep::Skip`，且不标记任何已移出槽。
+#[kani::proof]
+#[kani::unwind(5)]
+fn destructure_all_copyable_root_and_field_uses_never_reject_or_mark_moved() {
+    let mut moved: [Option<Span>; 2] = [None, None];
+    let spans = [
+        Span { start: 10, end: 12 },
+        Span { start: 14, end: 16 },
+        Span { start: 18, end: 20 },
+    ];
+    for at in spans {
+        let pick: u8 = kani::any::<u8>() % 3;
+        let (field, class) = if pick == 2 {
+            (None, None)
+        } else {
+            (Some(pick as usize), Some(TypeClass::Copyable))
+        };
+        let step = step_destructure_use(true, field, class, &mut moved, at);
+        assert_eq!(step, UseStep::Skip);
+        assert_eq!(moved, [None, None]);
+    }
+}

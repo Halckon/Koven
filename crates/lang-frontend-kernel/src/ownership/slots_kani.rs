@@ -148,3 +148,28 @@ fn merge_two_slots_bounded_at_most_two_changes_over_arbitrary_sequence() {
     }
     assert!(changes <= 2);
 }
+
+/// 任意 5 步 `merge_slots` 序列在 3 槽位上至多产生 3 次变更；若初始全为 `Maybe`，则恒为 0 次变更。
+#[kani::proof]
+#[kani::unwind(7)]
+fn merge_three_slots_bounded_at_most_three_changes_over_arbitrary_five_steps() {
+    let i0 = any_availability();
+    let i1 = any_availability();
+    let i2 = any_availability();
+    let all_maybe =
+        i0 == Availability::Maybe && i1 == Availability::Maybe && i2 == Availability::Maybe;
+    let mut lhs: Slots = vec![i0, i1, i2].into();
+    let mut changes = 0u8;
+    let mut step = 0u8;
+    while step < 5 {
+        let rhs: Slots = vec![any_availability(), any_availability(), any_availability()].into();
+        if merge_slots(&mut lhs, &rhs) {
+            changes += 1;
+        }
+        step += 1;
+    }
+    assert!(changes <= 3);
+    if all_maybe {
+        assert_eq!(changes, 0);
+    }
+}
