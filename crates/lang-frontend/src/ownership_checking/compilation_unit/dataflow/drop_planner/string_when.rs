@@ -98,7 +98,9 @@ impl DropPlanner<'_, '_> {
                     | Expression::If { .. }
                     | Expression::When { .. }
                     | Expression::Binary {
-                        operator: crate::parser::BinaryOperator::Add,
+                        operator:
+                            crate::parser::BinaryOperator::Add
+                            | crate::parser::BinaryOperator::Elvis,
                         ..
                     } if self.is_string_expression(candidate)
                         && self.is_move_only_temporary(candidate)

@@ -654,7 +654,9 @@ impl Checker<'_, '_> {
             | Expression::If { .. }
             | Expression::When { .. }
             | Expression::Binary {
-                operator: lang_frontend::parser::BinaryOperator::Add,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Add
+                    | lang_frontend::parser::BinaryOperator::Elvis,
                 ..
             } => {
                 self.expression_type(expression)

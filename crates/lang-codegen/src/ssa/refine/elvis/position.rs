@@ -5,6 +5,7 @@ use lang_frontend::{
     ownership_checking::UnitReceiverOwnershipTarget,
     parser::{
         BinaryOperator, Expression, Item, LiteralKind, PrefixOperator, Statement, VariableKind,
+        WhenCondition, WhenEntry,
     },
     type_checking::{
         CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
@@ -107,6 +108,7 @@ fn statement_value(
                 subject, entries, ..
             }) => {
                 subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                    || when_entry_condition_value(inputs, entries, expression)
                     || (subject.is_none()
                         && entries
                             .iter()
@@ -155,6 +157,7 @@ pub(super) fn expr_body_position(
             subject, entries, ..
         }) => {
             subject.is_some_and(|subject| condition_value(inputs, subject, expression))
+                || when_entry_condition_value(inputs, entries, expression)
                 || (subject.is_none()
                     && entries
                         .iter()
@@ -898,3 +901,19 @@ pub(super) fn result_propagation_fallback(
 }
 
 pub(super) use super::fallback::{boolean_fallback, copyable_control_lhs, scalar_binary_fallback};
+
+fn when_entry_condition_value(
+    inputs: &RefineInputs<'_>,
+    entries: &[WhenEntry],
+    expression: ExpressionId,
+) -> bool {
+    entries.iter().any(|entry| {
+        entry.conditions.iter().any(|condition| {
+            matches!(
+                condition,
+                WhenCondition::Expression(candidate)
+                    if value_or_elvis_chain(inputs, *candidate, expression)
+            )
+        })
+    })
+}

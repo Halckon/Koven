@@ -479,3 +479,37 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn string_when_supports_elvis_and_if_diverging_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun opt(flag: Boolean): String? = if (flag) "x" else null
+
+fun boom(msg: String): Nothing {
+    error(msg)
+}
+
+fun matchNonNull(s: String, flag: Boolean): Int = when (s) {
+    "a" -> 1
+    opt(flag) ?: "fallback" -> 2
+    if (flag) boom("hit") else "b" -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, flag: Boolean): Int = when (s) {
+    null -> -1
+    opt(flag) ?: "fallback" -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a", true)} ${matchNonNull("x", true)} ${matchNonNull("fallback", false)} ${matchNonNull("b", false)} ${matchNonNull("z", false)}")
+    println("${matchNullable(null, true)} ${matchNullable("x", true)} ${matchNullable("fallback", false)} ${matchNullable("z", false)}")
+}
+"#,
+        b"1 2 2 3 0
+-1 2 2 0
+",
+    );
+}
