@@ -237,7 +237,13 @@
       "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend",
       "V2Kb2TwoPhaseAndReborrow.receiver_innerReturn_allows_activation",
       "V2Kb2TwoPhaseAndReborrow.receiver_callReturn_same_root_blocks_activation",
-      "V2Kb2TwoPhaseAndReborrow.receiver_distinct_root_always_allows_activation"
+      "V2Kb2TwoPhaseAndReborrow.receiver_distinct_root_always_allows_activation",
+      "V2Kb2TwoPhaseAndReborrow.parentSuspendedConflict_nil",
+      "V2Kb2TwoPhaseAndReborrow.k4_live_shared_child_blocks_move_and_excl",
+      "V2Kb2TwoPhaseAndReborrow.k4_read_conflict_implies_live_overlapping_exclusive",
+      "V2Kb2TwoPhaseAndReborrow.k4_parentSuspendedConflict_mono_sublist",
+      "V2Kb2TwoPhaseAndReborrow.activationAllowed_append_iff",
+      "V2Kb2TwoPhaseAndReborrow.receiver_activation_iff"
     ]
   },
   {
