@@ -226,6 +226,20 @@ impl Checker<'_, '_> {
                     self.note_nullable(parameter);
                     return true;
                 }
+                // An active enum case name still carries its original root
+                // storage on the authenticated, normal-return shared call.
+                if mode == ParameterMode::Borrow
+                    && let Some(symbol) =
+                        self.inputs
+                            .owned_active_enum_root_argument(self.id(call), value, parameter)
+                {
+                    let admitted = self.plain(value)
+                        && self.known.contains(&symbol)
+                        && self.reference(value) == Some(symbol)
+                        && self.storage_type(parameter);
+                    self.migrated |= admitted;
+                    return admitted;
+                }
                 // A borrowed MoveOnly value is wrapped for a nullable parameter only when it is
                 // a temporary whose drop obligation can move to the wrapper.
                 if mode == ParameterMode::Borrow
