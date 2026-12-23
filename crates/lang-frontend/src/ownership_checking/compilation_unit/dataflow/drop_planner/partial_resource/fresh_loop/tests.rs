@@ -695,3 +695,100 @@ fn an_outer_owner_is_not_a_third_same_round_resource() {
         "outer owner must not join the paired receipt: {rows:?}"
     );
 }
+
+#[test]
+fn mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligations() {
+    use crate::ownership_checking::{MixedLoopTransfer, UnitDropPoint, UnitDropTarget};
+    const SOURCE: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_outer_live_fresh_carrier.ko"
+    );
+    const LOCAL: &str = "    val outer = Guard(\"drop outer\")\n";
+    const ENTRY: &str = "fun main(): Unit { work() }";
+    const SPLIT: &str = r#"if (take) { sink(item) } else { println("retain") }"#;
+    for fragment in ["i < 4", "fun work(): Unit", LOCAL, ENTRY, SPLIT] {
+        assert_eq!(SOURCE.matches(fragment).count(), 1);
+    }
+    let local = SOURCE.replace("i < 4", "i < 0");
+    let borrowed = local
+        .replace("fun work(): Unit", "fun work(outer: Guard): Unit")
+        .replace(LOCAL, "")
+        .replace(
+            ENTRY,
+            r#"fun main(): Unit { val outside = Guard("drop outer"); work(outside) }"#,
+        );
+    for rooted in [false, true] {
+        for (text, owns_outer) in [(&local, true), (&borrowed, false)] {
+            let fixture = Fixture::standard_source("lp01-outer-pair.ko", text, rooted);
+            let inputs = fixture.inputs();
+            let final_types = crate::type_checking::complete_compilation_unit_types(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                fixture.typed.types(),
+            )
+            .unwrap()
+            .to_owned_receipt();
+            let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                &fixture.typed,
+                &final_types,
+            )
+            .unwrap();
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+            let qualify =
+                |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+            let control = qualify(SPLIT);
+            assert_eq!(
+                owned.deferred(),
+                &[UnitOwnershipDeferredFact::new(
+                    control,
+                    OwnershipDeferredReason::ResourceLifetime
+                )],
+                "one real conditional carrier marker, rooted={rooted}, owns_outer={owns_outer}"
+            );
+            if owns_outer {
+                assert!(proof.is_none(), "outer-live receipt is not implemented");
+                continue;
+            }
+            let proof = proof.expect("same loop with Borrow formal has one mixed plan");
+            let plan = proof
+                .validated_plan(&fixture.typed, &final_types, &owned)
+                .expect("same-transaction proof");
+            assert_eq!(plan.split, (control, 1));
+            assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
+            assert_eq!(plan.guard.3, qualify("continue"));
+            assert_eq!(
+                plan.points,
+                [
+                    UnitDropPoint::AfterStatement(plan.loop_scope.2),
+                    UnitDropPoint::ControlTransfer(plan.guard.3)
+                ]
+            );
+            assert_eq!(plan.generation.1, qualify(r#"Guard("drop ${i}")"#));
+            assert_eq!(fixture.sources.slice(plan.generation.2), Ok("item"));
+            assert_eq!(plan.generation.0.source_unit(), fixture.source(0));
+            let root = &fixture.names.names().source_units()[fixture.source(0).index()]
+                .resolution()
+                .symbols()[plan.generation.0.symbol().index()];
+            assert_eq!(root.span(), plan.generation.2);
+            assert_eq!(root.name(), "item");
+            assert!(plan.ordered_peer.is_none());
+            assert!(plan.same_round_peers().is_none());
+            assert!(plan.actions.iter().all(Vec::is_empty));
+            let outside = fixture.local(0, "outside");
+            let outer_drops = owned
+                .drops()
+                .iter()
+                .filter(|row| row.target() == UnitDropTarget::Named(outside))
+                .collect::<Vec<_>>();
+            let [drop] = outer_drops.as_slice() else {
+                panic!("one real caller-owned lexical drop: {outer_drops:?}");
+            };
+            assert!(!plan.points.contains(&drop.point()));
+        }
+    }
+}
