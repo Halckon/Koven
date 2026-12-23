@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1117 份）"]
+subgraph Garchive["已完成（archive，1118 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1126,6 +1126,7 @@ subgraph Garchive["已完成（archive，1117 份）"]
   S1287["S1287<br/>MoveOnly value class 的可空与嵌套可空 value class? 字段支持直接 ==/!="]
   S1288["S1288<br/>顶层可空 MoveOnly value class? 直接 ==/!= 支持"]
   S1289["S1289<br/>泛型 T: Equatable 函数体支持 MoveOnly value class / enum class 的 ==/!="]
+  S1290["S1290<br/>含 String? 或可空 MoveOnly 值类字段的 MoveOnly 类型满足 Equatable 上界"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3882,6 +3883,7 @@ S1126 --> S1127
 | SPEC-1287 | archive | [1287-v1-l1-move-nullable-value-class-fields-equality.md](1287-v1-l1-move-nullable-value-class-fields-equality.md) |
 | SPEC-1288 | archive | [1288-v1-l1-top-level-nullable-move-value-class-equality.md](1288-v1-l1-top-level-nullable-move-value-class-equality.md) |
 | SPEC-1289 | archive | [1289-v1-l1-generic-equatable-move-equality.md](1289-v1-l1-generic-equatable-move-equality.md) |
+| SPEC-1290 | archive | [1290-v1-l1-move-nullable-equatable-bound.md](1290-v1-l1-move-nullable-equatable-bound.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
