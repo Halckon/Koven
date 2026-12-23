@@ -217,3 +217,22 @@ fn cleanup_charge_block_prefixes_zero_count_never_fails_or_changes_budget() {
     assert_eq!(paths[1], p1);
     assert_eq!(paths[2], p2);
 }
+
+/// `Edge::Return` 上 `charge_block_prefixes` 仅扣减预算而不修改其他块的路径计数。
+#[kani::proof]
+fn cleanup_charge_block_prefixes_return_edge_preserves_other_blocks() {
+    let count: usize = kani::any();
+    let budget: usize = kani::any();
+    let p1: usize = kani::any();
+    let p2: usize = kani::any();
+    let mut paths = [count, p1, p2];
+
+    let res = charge_block_prefixes(0, Edge::Return, &mut paths, budget);
+    if count <= budget {
+        assert_eq!(res.expect("within budget"), budget - count);
+        assert_eq!(paths[1], p1);
+        assert_eq!(paths[2], p2);
+    } else {
+        assert!(res.is_err());
+    }
+}

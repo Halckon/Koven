@@ -230,3 +230,18 @@ fn input_local_replaceable_false_for_shared_and_captured_regardless_of_mutabilit
     };
     assert!(!local.replaceable());
 }
+
+/// 空字段表在任意 `source_len`、`type_count` 与重复策略下，`validate_field_table` 恒返回 `Ok`。
+#[kani::proof]
+#[kani::unwind(3)]
+fn input_validate_field_table_empty_always_ok() {
+    let source_len: usize = kani::any();
+    let type_count: usize = kani::any();
+    let dups = if kani::any() {
+        DuplicateFields::AllowIdentical
+    } else {
+        DuplicateFields::Reject
+    };
+    let entries: [(Field, Option<FieldAccess>); 0] = [];
+    assert!(validate_field_table(source_len, type_count, dups, entries.into_iter()).is_ok());
+}

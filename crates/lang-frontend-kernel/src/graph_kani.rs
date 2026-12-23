@@ -315,3 +315,13 @@ fn graph_validate_span_reflexive_and_monotone_in_source_len() {
     let empty = Span { start: end, end };
     assert_eq!(validate_span(empty, len1).is_ok(), end <= len1);
 }
+
+/// 任意倒置区间（`start > end`）无论 `source_len` 为何，`validate_span` 必返回 `Err`。
+#[kani::proof]
+fn graph_validate_span_inverted_always_rejected() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let source_len: usize = kani::any();
+    kani::assume(start > end);
+    assert!(validate_span(Span { start, end }, source_len).is_err());
+}
