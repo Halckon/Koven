@@ -552,7 +552,9 @@ fn finish_checked_unit<'a>(
                 }));
             }
             if let Some(proof) = mixed_loop
-                && proof.validated_plan(&typed, &final_types, &owned).is_some()
+                && proof
+                    .validated_plan_with_invariant_outer(&typed, &final_types, &owned)
+                    .is_some()
             {
                 return Ok(CheckedAttempt::Continue(CheckedUnit {
                     names,

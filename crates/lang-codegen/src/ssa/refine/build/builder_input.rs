@@ -221,7 +221,7 @@ pub(super) fn build_inner<'a>(
     }
     builder.check_direct_worker_uses()?;
     if let Some(mixed) = &builder.mixed_loop_cleanup {
-        mixed.finish(inputs.span)?;
+        mixed.finish(&builder.body, inputs.span)?;
     }
     builder.check_all_drops_consumed()?;
     if inputs.thin_owned_worker().is_some_and(|worker| {
