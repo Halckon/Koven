@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1092 份）"]
+subgraph Garchive["已完成（archive，1099 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1101,6 +1101,13 @@ subgraph Garchive["已完成（archive，1092 份）"]
   S1239["S1239<br/>Copyable 标量 Elvis 右侧准入纯标量 when 表达式回退"]
   S1240["S1240<br/>非标量 Copyable Elvis 右侧准入 if 与 when 构造回退"]
   S1241["S1241<br/>Copyable Elvis 左侧准入纯 if 与 when 可空表达式"]
+  S1242["S1242<br/>Copyable Elvis 回退中的 if 条件与 when 主语准入字段投影及纯算术"]
+  S1243["S1243<br/>Copyable 标量 Elvis 回退分支内准入嵌套纯标量 Elvis"]
+  S1244["S1244<br/>Copyable 标量 Elvis 回退准入纯标量调用表达式实参"]
+  S1245["S1245<br/>自有可空调用 Elvis 准入 String 拼接操作数位置"]
+  S1246["S1246<br/>Copyable Elvis if/when 回退分支准入纯局部 val 块"]
+  S1247["S1247<br/>布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影"]
+  S1248["S1248<br/>布尔比较 Elvis 回退准入嵌套受检标量 Elvis"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3832,6 +3839,13 @@ S1126 --> S1127
 | SPEC-1239 | archive | [1239-v1-elvis-scalar-when-fallback.md](1239-v1-elvis-scalar-when-fallback.md) |
 | SPEC-1240 | archive | [1240-v1-elvis-non-scalar-if-when-fallback.md](1240-v1-elvis-non-scalar-if-when-fallback.md) |
 | SPEC-1241 | archive | [1241-v1-elvis-copyable-control-lhs.md](1241-v1-elvis-copyable-control-lhs.md) |
+| SPEC-1242 | archive | [1242-v1-elvis-field-cond-expr-when-subject.md](1242-v1-elvis-field-cond-expr-when-subject.md) |
+| SPEC-1243 | archive | [1243-v1-elvis-nested-elvis-in-fallback.md](1243-v1-elvis-nested-elvis-in-fallback.md) |
+| SPEC-1244 | archive | [1244-v1-elvis-scalar-call-expr-args.md](1244-v1-elvis-scalar-call-expr-args.md) |
+| SPEC-1245 | archive | [1245-v1-elvis-string-concat-operand.md](1245-v1-elvis-string-concat-operand.md) |
+| SPEC-1246 | archive | [1246-v1-elvis-if-when-block-val-fallback.md](1246-v1-elvis-if-when-block-val-fallback.md) |
+| SPEC-1247 | archive | [1247-v1-boolean-elvis-field-projections.md](1247-v1-boolean-elvis-field-projections.md) |
+| SPEC-1248 | archive | [1248-v1-boolean-elvis-nested-checked-elvis.md](1248-v1-boolean-elvis-nested-checked-elvis.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

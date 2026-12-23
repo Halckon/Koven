@@ -60,7 +60,8 @@ fn statement_value(
                     Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
                         if *initializer == expression
                             || call_argument(inputs, *initializer, expression)
-                            || interpolation_operand(inputs, *initializer, expression))
+                            || interpolation_operand(inputs, *initializer, expression)
+                            || string_concat_operand(inputs, *initializer, expression))
             })
         }
         Ok(Statement::Expression {
@@ -72,6 +73,7 @@ fn statement_value(
                 *value == expression
                     || call_argument(inputs, *value, expression)
                     || interpolation_operand(inputs, *value, expression)
+                    || string_concat_operand(inputs, *value, expression)
             }
             Ok(Expression::Call { .. }) => call_argument(inputs, *statement, expression),
             Ok(Expression::Assignment {
@@ -87,6 +89,7 @@ fn statement_value(
                 *value == expression
                     || call_argument(inputs, *value, expression)
                     || interpolation_operand(inputs, *value, expression)
+                    || string_concat_operand(inputs, *value, expression)
             }
             Ok(Expression::If {
                 condition,
@@ -124,7 +127,9 @@ pub(super) fn expr_body_position(
     expr: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
-    if interpolation_operand(inputs, expr, expression) || condition_value(inputs, expr, expression)
+    if interpolation_operand(inputs, expr, expression)
+        || string_concat_operand(inputs, expr, expression)
+        || condition_value(inputs, expr, expression)
     {
         return true;
     }
@@ -316,6 +321,64 @@ pub(super) fn interpolation_operand(
         }
         _ => false,
     })
+}
+
+/// N03: `expression` is an operand of a `String` `+` concatenation (left side, or right
+/// side after a plain literal/name/string).
+pub(super) fn string_concat_operand(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup = |mut id: ExpressionId| loop {
+        match ast.expressions().get(id).ok()?.payload() {
+            Expression::Group { expression } => id = *expression,
+            _ => return Some(id),
+        }
+    };
+    let Some(root) = ungroup(expr) else {
+        return false;
+    };
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let is_string = inputs
+        .typed
+        .expression_type(at(root))
+        .and_then(|t| inputs.concrete(t))
+        .is_some_and(|t| {
+            matches!(
+                inputs.typed.types().get(t),
+                Some(UnitTypeKind::Builtin(
+                    lang_frontend::type_checking::BuiltinType::String
+                ))
+            )
+        });
+    if !is_string {
+        return false;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::Binary {
+            left,
+            operator: BinaryOperator::Add,
+            right,
+            ..
+        }) => {
+            ungroup(*left) == Some(expression)
+                || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
+                || (ungroup(*right) == Some(expression)
+                    && ungroup(*left).is_some_and(|l| {
+                        ast.expressions().get(l).is_ok_and(|n| {
+                            matches!(
+                                n.payload(),
+                                Expression::Literal(_)
+                                    | Expression::Name
+                                    | Expression::String { .. }
+                            )
+                        })
+                    }))
+        }
+        _ => false,
+    }
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.

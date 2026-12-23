@@ -617,3 +617,215 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn copyable_elvis_admits_field_cond_and_expr_when_subject_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class FlagBox(val flag: Boolean, val k: Int)
+
+fun pickFieldCond(x: Int?, b: FlagBox): Int = x ?: if (b.flag) 10 else 20
+
+fun pickWhenExprSubject(x: Int?, k: Int): Int = x ?: when (k + 1) {
+    1 -> 10
+    2 -> 20
+    else -> 30
+}
+
+fun pickWhenFieldSubject(x: Int?, b: FlagBox): Int = x ?: when (b.k) {
+    0 -> 100
+    else -> 200
+}
+
+fun main(): Unit {
+    println(pickFieldCond(null, FlagBox(true, 0)).toString())
+    println(pickFieldCond(null, FlagBox(false, 0)).toString())
+    println(pickFieldCond(7, FlagBox(true, 0)).toString())
+    println(pickWhenExprSubject(null, 0).toString())
+    println(pickWhenExprSubject(null, 1).toString())
+    println(pickWhenExprSubject(null, 5).toString())
+    println(pickWhenFieldSubject(null, FlagBox(false, 0)).toString())
+    println(pickWhenFieldSubject(null, FlagBox(false, 3)).toString())
+    println(pickWhenFieldSubject(9, FlagBox(false, 0)).toString())
+}
+"#,
+        b"10
+20
+7
+10
+20
+30
+100
+200
+9
+",
+    );
+}
+
+#[test]
+fn copyable_elvis_admits_nested_elvis_in_if_and_arith_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickNestedIf(x: Int?, y: Int?, flag: Boolean): Int = x ?: if (flag) (y ?: 5) else 0
+
+fun pickNestedArith(x: Int?, y: Int?): Int = x ?: ((y ?: 5) + 1)
+
+fun main(): Unit {
+    println(pickNestedIf(null, null, true).toString())
+    println(pickNestedIf(null, 8, true).toString())
+    println(pickNestedIf(null, 8, false).toString())
+    println(pickNestedIf(3, null, true).toString())
+    println(pickNestedArith(null, null).toString())
+    println(pickNestedArith(null, 10).toString())
+    println(pickNestedArith(4, null).toString())
+}
+"#,
+        b"5
+8
+0
+3
+6
+11
+4
+",
+    );
+}
+
+#[test]
+fn copyable_elvis_admits_scalar_call_expr_args_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun double(v: Int): Int = v * 2
+
+fun pickCallExprArg(x: Int?, k: Int): Int = x ?: (double(k + 1) + 1)
+
+fun pickNestedCallArg(x: Int?, y: Int?): Int = x ?: double(y ?: 4)
+
+fun main(): Unit {
+    println(pickCallExprArg(null, 3).toString())
+    println(pickCallExprArg(7, 3).toString())
+    println(pickNestedCallArg(null, null).toString())
+    println(pickNestedCallArg(null, 6).toString())
+    println(pickNestedCallArg(5, 6).toString())
+}
+"#,
+        b"9
+7
+8
+12
+5
+",
+    );
+}
+
+#[test]
+fn owned_call_elvis_runs_in_string_concat_and_var_assign_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun maybeStr(k: Int): String? = if (k == 0) null else "ok"
+
+fun fmt(k: Int): String = (maybeStr(k) ?: "x") + "!"
+
+fun fmtAssign(k: Int): String {
+    var out = "init"
+    out = (maybeStr(k) ?: "b") + "!"
+    return out
+}
+
+fun main(): Unit {
+    println(fmt(0))
+    println(fmt(1))
+    println(fmtAssign(0))
+    println(fmtAssign(1))
+}
+"#,
+        b"x!
+ok!
+b!
+ok!
+",
+    );
+}
+
+#[test]
+fn copyable_elvis_admits_if_and_when_block_val_fallbacks_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun pickIfBlockVal(x: Int?, flag: Boolean, k: Int): Int = x ?: if (flag) {
+    val t = k + 1
+    t * 2
+} else {
+    0
+}
+
+fun pickWhenBlockVal(x: Int?, k: Int): Int = x ?: when (k) {
+    0 -> {
+        val base = 10
+        base + 5
+    }
+    else -> 1
+}
+
+fun main(): Unit {
+    println(pickIfBlockVal(null, true, 3).toString())
+    println(pickIfBlockVal(null, false, 3).toString())
+    println(pickIfBlockVal(9, true, 3).toString())
+    println(pickWhenBlockVal(null, 0).toString())
+    println(pickWhenBlockVal(null, 2).toString())
+    println(pickWhenBlockVal(4, 0).toString())
+}
+"#,
+        b"8
+0
+9
+15
+1
+4
+",
+    );
+}
+
+#[test]
+fn boolean_elvis_admits_copyable_field_projections_in_logic_and_comparisons_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Gate(val flag: Boolean, val k: Int)
+
+fun checkGate(x: Boolean?, g: Gate): Boolean = x ?: (!g.flag && g.k > 0)
+
+fun pickByGate(x: Int?, g: Gate): Int = x ?: if (g.k > 0) 10 else 20
+
+fun main(): Unit {
+    println(checkGate(null, Gate(false, 3)).toString())
+    println(checkGate(null, Gate(true, 3)).toString())
+    println(checkGate(null, Gate(false, 0)).toString())
+    println(checkGate(true, Gate(true, 0)).toString())
+    println(pickByGate(null, Gate(false, 2)).toString())
+    println(pickByGate(null, Gate(false, 0)).toString())
+    println(pickByGate(7, Gate(false, 0)).toString())
+}
+"#,
+        b"true
+false
+false
+true
+10
+20
+7
+",
+    );
+}
+
+#[test]
+fn boolean_elvis_admits_nested_checked_div_elvis_in_comparison_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun checkDiv(ok: Boolean?, a: Int, b: Int): Boolean = ok ?: ((a.checkedDiv(b) ?: 0) > 1)
+
+fun main(): Unit {
+    println(checkDiv(null, 10, 2).toString())
+    println(checkDiv(null, 10, 0).toString())
+    println(checkDiv(true, 10, 0).toString())
+    println(checkDiv(false, 10, 2).toString())
+}
+"#,
+        b"true
+false
+true
+false
+",
+    );
+}
