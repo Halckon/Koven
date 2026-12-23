@@ -189,10 +189,17 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
                     .position(|inst| inst.operation == Operation::BorrowEnd { loan })
                     .unwrap()
             };
-            let print = instructions
+            let prints: Vec<_> = instructions
                 .iter()
-                .position(|inst| matches!(inst.operation, Operation::PrintString { .. }))
-                .expect("original start output");
+                .enumerate()
+                .filter_map(|(index, inst)| {
+                    matches!(inst.operation, Operation::PrintString { .. }).then_some(index)
+                })
+                .collect();
+            let [print] = prints.as_slice() else {
+                panic!("each exclusive arm emits exactly one original start output: {prints:?}");
+            };
+            let print = *print;
             assert!(
                 drop_position(skipped) < print && print < view_index && view_index < call_index
             );
@@ -227,19 +234,34 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
             root
         });
         let suffix = ops(join);
-        for root in joined_roots {
-            assert_eq!(
-                suffix
-                    .iter()
-                    .filter(|inst| inst.operation == Operation::Drop { owner: root })
-                    .count(),
-                1
-            );
-        }
-        assert!(
-            suffix
+        let root_drop_positions = joined_roots.map(|root| {
+            let positions: Vec<_> = suffix
                 .iter()
-                .any(|inst| matches!(inst.operation, Operation::PrintString { .. }))
+                .enumerate()
+                .filter_map(|(index, inst)| {
+                    (inst.operation == Operation::Drop { owner: root }).then_some(index)
+                })
+                .collect();
+            let [position] = positions.as_slice() else {
+                panic!("one actual retained-root drop: {positions:?}");
+            };
+            *position
+        });
+        let suffix_prints: Vec<_> = suffix
+            .iter()
+            .enumerate()
+            .filter_map(|(index, inst)| {
+                matches!(inst.operation, Operation::PrintString { .. }).then_some(index)
+            })
+            .collect();
+        let [suffix_print] = suffix_prints.as_slice() else {
+            panic!("one original owners output at the join: {suffix_prints:?}");
+        };
+        // Both source-qualified roots retire after their respective field reads,
+        // in the original interpolation order, before its final line output.
+        assert!(
+            root_drop_positions[0] < root_drop_positions[1]
+                && root_drop_positions[1] < *suffix_print
         );
         assert_eq!(
             module
