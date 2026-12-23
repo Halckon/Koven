@@ -526,4 +526,56 @@ theorem priorMove_admit_pot_strict_decrease (e : PriorEntry) (s out : PriorState
         | moved p0 => cases avail <;> simp [admitPrior, priorEntryPot]
         | unknown => simp [admitPrior] at h
 
+-- ============================================================================
+-- Theorem 14–19: Slot absorption, potential bounds & prior_move stability
+-- ============================================================================
+
+theorem mergeSlot_maybe_left (a : SlotVal) : mergeSlot .maybe a = .maybe := by
+  cases a <;> rfl
+
+theorem mergeSlot_maybe_right (a : SlotVal) : mergeSlot a .maybe = .maybe := by
+  cases a <;> rfl
+
+theorem slotPot_le_one (s : SlotVal) : slotPot s ≤ 1 := by
+  cases s <;> decide
+
+theorem priorEntryPot_le_three (e : PriorEntry) : priorEntryPot e ≤ 3 := by
+  cases e with
+  | mk avail unavail =>
+    cases avail <;> cases unavail with
+    | none => simp [priorEntryPot]
+    | some u => cases u <;> simp [priorEntryPot]
+
+theorem priorMove_admit_none_preserves_entry (e : PriorEntry) (s : PriorState)
+    (h : (admitPrior e s).2 = none) :
+    (admitPrior e s).1 = e := by
+  cases e with
+  | mk avail unavail =>
+    cases s with
+    | available =>
+      cases avail <;> simp [admitPrior] at h ⊢
+    | moved p =>
+      cases unavail with
+      | none => simp [admitPrior] at h
+      | some prev =>
+        by_cases hcond : (prev == .moved p || prev == .unknown) = true
+        · simp [admitPrior, hcond]
+        · simp [admitPrior, hcond] at h
+    | unknown =>
+      cases unavail with
+      | none => simp [admitPrior] at h
+      | some prev =>
+        by_cases hcond : prev = .unknown
+        · simp [admitPrior, hcond]
+        · simp [admitPrior, hcond] at h
+
+theorem priorMove_admit_pot_le (e : PriorEntry) (s : PriorState) :
+    priorEntryPot (admitPrior e s).1 ≤ priorEntryPot e := by
+  cases hout : (admitPrior e s).2 with
+  | none =>
+    rw [priorMove_admit_none_preserves_entry e s hout]
+    exact Nat.le_refl _
+  | some out =>
+    exact Nat.le_of_lt (priorMove_admit_pot_strict_decrease e s out hout)
+
 end V2CfgWorklistTermination

@@ -369,4 +369,38 @@ theorem safeIterConc_add (body : List Op) (k m : Nat) (c : List ConcSlot) :
     rw [Nat.succ_add]
     simp only [safeIterConc, iterConc, ih (runConc body c), Bool.and_assoc]
 
+-- ============================================================================
+-- Theorem 16–20: Right-unrolling, prefix/suffix safety, and invariant weakening
+-- ============================================================================
+
+theorem iterConc_succ_right (body : List Op) (k : Nat) (c : List ConcSlot) :
+    iterConc body (k + 1) c = runConc body (iterConc body k c) := by
+  rw [iterConc_add body k 1 c]
+  rfl
+
+theorem safeIterConc_succ_right (body : List Op) (k : Nat) (c : List ConcSlot) :
+    safeIterConc body (k + 1) c =
+      (safeIterConc body k c && safeConc body (iterConc body k c)) := by
+  rw [safeIterConc_add body k 1 c]
+  simp [safeIterConc]
+
+theorem f5_loop_prefix_safe (body : List Op) (k m : Nat) (c : List ConcSlot)
+    (hsafe : safeIterConc body (k + m) c = true) :
+    safeIterConc body k c = true := by
+  rw [safeIterConc_add, Bool.and_eq_true] at hsafe
+  exact hsafe.1
+
+theorem f5_loop_suffix_safe (body : List Op) (k m : Nat) (c : List ConcSlot)
+    (hsafe : safeIterConc body (k + m) c = true) :
+    safeIterConc body m (iterConc body k c) = true := by
+  rw [safeIterConc_add, Bool.and_eq_true] at hsafe
+  exact hsafe.2
+
+theorem f5_loop_fixpoint_weaken (body : List Op) (inv1 inv2 : List AbsSlot)
+    (hle : leState inv1 inv2)
+    (hfix : leState (runAbs body inv2) inv2)
+    (k : Nat) (c : List ConcSlot) (hc : compatState c inv1) :
+    compatState (iterConc body k c) inv2 := by
+  exact loop_fixpoint_preserves_compat body inv2 hfix k c (compatState_le_trans c inv1 inv2 hc hle)
+
 end V2CfgLoopFixpointSoundness

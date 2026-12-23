@@ -341,4 +341,32 @@ theorem stepAbs_preserves_length (op : Op) (a : List AbsSlot) :
     (stepAbs op a).length = a.length := by
   cases op <;> simp [stepAbs, setList_length]
 
+-- ============================================================================
+-- Theorem 18–23: Top absorption, empty-trace laws & empty-state compatibility
+-- ============================================================================
+
+theorem joinSlot_maybe_left (a : AbsSlot) : joinSlot .maybe a = .maybe := by
+  cases a <;> rfl
+
+theorem joinSlot_maybe_right (a : AbsSlot) : joinSlot a .maybe = .maybe := by
+  cases a <;> rfl
+
+theorem acceptAbs_nil (a : List AbsSlot) : acceptAbs [] a = true := rfl
+
+theorem safeConc_nil (c : List ConcSlot) : safeConc [] c = true := rfl
+
+theorem checkAbs_read_move_drop_eq (i : Nat) (a : List AbsSlot) :
+    checkAbs (.read i) a = checkAbs (.move i) a ∧
+    checkAbs (.move i) a = checkAbs (.drop i) a := by
+  exact ⟨rfl, rfl⟩
+
+theorem compatState_refl_empty (n : Nat) :
+    compatState (List.replicate n .empty) (List.replicate n .empty) := by
+  refine ⟨by simp, fun i => ?_⟩
+  unfold getConc getAbs List.getD
+  by_cases h : i < n
+  · simp [List.getElem?_replicate, h, compatSlot]
+  · have hge : n ≤ i := Nat.le_of_not_lt h
+    simp [List.getElem?_eq_none, hge, compatSlot]
+
 end V2CfgAcyclicSoundness

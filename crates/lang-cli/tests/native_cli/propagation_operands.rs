@@ -506,3 +506,111 @@ err e
 ",
     );
 }
+
+#[test]
+fn inout_method_propagation_ends_borrowed_string_args_before_drop() {
+    assert_both_native_entries(
+        r#"
+fun label(ok: Boolean): Result<String, String> {
+    if (!ok) { return Err("bad label".clone()) }
+    return Ok("lbl".clone())
+}
+fun step(x: Int): Result<Int, String> {
+    if (x < 0) { return Err("neg".clone()) }
+    return Ok(x + 1)
+}
+class Log(var count: Int) {
+    deinit() { println("drop log") }
+    inout fun record(borrow msg: String, n: Int): Int {
+        println(msg)
+        this.count = this.count + n
+        return this.count
+    }
+    inout fun recordTwo(borrow a: String, borrow b: String, n: Int): Int {
+        println("${a}:${b}")
+        this.count = this.count + n
+        return this.count
+    }
+}
+fun single(x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.record("hi".clone(), step(x)?))
+}
+fun two(x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.recordTwo("one".clone(), "two".clone(), step(x)?))
+}
+fun chained(ok: Boolean, x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.record(label(ok)?, step(x)?))
+}
+fun show(r: Result<Int, String>): Unit {
+    when (r) {
+        is Ok -> println("ok ${r.success}")
+        is Err -> println(r.error)
+    }
+}
+fun main(): Unit {
+    show(single(5))
+    show(single(-1))
+    show(two(5))
+    show(two(-1))
+    show(chained(true, 5))
+    show(chained(false, 5))
+    show(chained(true, -1))
+}
+"#,
+        b"hi\ndrop log\nok 6\ndrop log\nneg\none:two\ndrop log\nok 6\ndrop log\nneg\nlbl\ndrop log\nok 6\ndrop log\nbad label\ndrop log\nneg\n",
+    );
+}
+
+#[test]
+fn result_and_enum_string_field_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+enum class Msg { Info(text: String), Code(n: Int) }
+
+fun num(x: Int): Result<Int, String> {
+    if (x < 0) { return Err("neg".clone()) }
+    return Ok(x)
+}
+
+fun text(x: Int): Result<String, Int> {
+    if (x < 0) { return Err(x) }
+    return Ok("pos".clone())
+}
+
+fun main(): Unit {
+    val r1 = num(-1)
+    when (r1) {
+        is Ok -> println("ok ${r1.success}")
+        is Err -> {
+            println("err ${r1.error}")
+            println("again ${r1.error}")
+        }
+    }
+    val r2 = num(7)
+    when (r2) {
+        is Ok -> println("ok ${r2.success}")
+        is Err -> println("err ${r2.error}")
+    }
+    val r3 = text(1)
+    when (r3) {
+        is Ok -> println("ok ${r3.success}")
+        is Err -> println("err ${r3.error}")
+    }
+    val r4 = text(-3)
+    when (r4) {
+        is Ok -> println("ok ${r4.success}")
+        is Err -> println("err ${r4.error}")
+    }
+    val m = Msg.Info("hello".clone())
+    when (m) {
+        is Msg.Info -> println("info ${m.text}")
+        is Msg.Code -> println("code ${m.n}")
+    }
+}
+"#,
+        b"err neg\nagain neg\nok 7\nok pos\nerr -3\ninfo hello\n",
+    );
+}

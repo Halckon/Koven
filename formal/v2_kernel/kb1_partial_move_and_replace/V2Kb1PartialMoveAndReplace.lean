@@ -197,4 +197,72 @@ theorem applyReplace_preserves_remainingDrops (fs : FieldMask) (i : Nat)
     remainingDrops (applyReplace fs i) = remainingDrops fs := by
   rw [k26_replace_preserves_mask fs i hpres]
 
+-- ============================================================================
+-- Theorem 16–20: Read-after-write, no double partial-move, no replace-after-move,
+--                frame preservation, and exact zero-drop characterization
+-- ============================================================================
+
+theorem getField_setField (fs : FieldMask) (i j : Nat) (v : Bool) :
+    getField (setField fs i v) j =
+      if i = j ∧ i < fs.length then v else getField fs j := by
+  unfold getField
+  induction fs generalizing i j with
+  | nil => simp [setField, List.getD]
+  | cons f rest ih =>
+    cases i with
+    | zero =>
+      cases j with
+      | zero => simp [setField, List.getD]
+      | succ j' => simp [setField, List.getD]
+    | succ i' =>
+      cases j with
+      | zero => simp [setField, List.getD]
+      | succ j' =>
+        simp only [setField, List.getD, List.get?_cons_succ, List.length_cons]
+        have h := ih i' j'
+        simp only [List.getD] at h
+        rw [h]
+        by_cases heq : i' = j' ∧ i' < rest.length
+        · have h1 : Nat.succ i' = Nat.succ j' ∧ Nat.succ i' < rest.length + 1 :=
+            ⟨congrArg Nat.succ heq.1, Nat.succ_lt_succ heq.2⟩
+          simp [heq, h1]
+        · have h2 : ¬(Nat.succ i' = Nat.succ j' ∧ Nat.succ i' < rest.length + 1) := by
+            intro h
+            exact heq ⟨Nat.succ.inj h.1, Nat.lt_of_succ_lt_succ h.2⟩
+          simp [heq, h2]
+
+theorem allowPartialMove_false_after_move (hasDeinit inDeinitBody : Bool)
+    (fs : FieldMask) (i : Nat) :
+    allowPartialMove hasDeinit inDeinitBody (applyPartialMove fs i) i = false := by
+  unfold allowPartialMove applyPartialMove
+  rw [getField_setField]
+  by_cases hi : i < fs.length
+  · simp [hi]
+  · have hnone : getField fs i = false := by
+      simp [getField, List.getD, List.getElem?_eq_none (Nat.le_of_not_lt hi)]
+    simp [hi, hnone]
+
+theorem allowReplace_false_after_move (hasEmpty : Bool) (fs : FieldMask) (i : Nat) :
+    allowReplace hasEmpty (applyPartialMove fs i) i = false := by
+  unfold allowReplace applyPartialMove
+  rw [getField_setField]
+  by_cases hi : i < fs.length
+  · simp [hi]
+  · have hnone : getField fs i = false := by
+      simp [getField, List.getD, List.getElem?_eq_none (Nat.le_of_not_lt hi)]
+    simp [hi, hnone]
+
+theorem applyPartialMove_preserves_other_field (fs : FieldMask) (i j : Nat) (hne : i ≠ j) :
+    getField (applyPartialMove fs i) j = getField fs j := by
+  unfold applyPartialMove
+  rw [getField_setField]
+  simp [hne]
+
+theorem remainingDrops_zero_iff_all_false (fs : FieldMask) :
+    remainingDrops fs = 0 ↔ fs.all (fun b => !b) = true := by
+  induction fs with
+  | nil => simp [remainingDrops]
+  | cons f rest ih =>
+    cases f <;> simp [remainingDrops, ih]
+
 end V2Kb1PartialMoveAndReplace

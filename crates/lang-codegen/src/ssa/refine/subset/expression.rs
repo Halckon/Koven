@@ -672,9 +672,9 @@ impl Checker<'_, '_> {
         let admitted = match self.inputs.builtin_display(target, ty) {
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
-                    || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
-                        && self.inputs.interpolated_class_string_field(operand)
-                        && self.field_loan_receiver(expression, true) == Some(ty))
+                    || (self.inputs.interpolated_class_string_field(operand)
+                        && (self.field_loan_receiver(expression, true) == Some(ty)
+                            || self.interpolated_value_class_string_field(expression, ty)))
                     || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
                         && self
                             .inputs

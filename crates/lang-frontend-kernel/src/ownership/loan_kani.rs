@@ -210,3 +210,100 @@ fn loan_write_error_precedence_for_shared_readonly_and_element() {
         }
     }
 }
+
+/// 整值 `receiver = true` 参数忽略 `root.mutable`，仅由根能力决定：
+/// `Owned`/`Exclusive` 必放行，`Shared` 必报 `LOAN_IMMUTABLE`，`Captured` 必报 `IMMUTABLE_CAPTURE`。
+#[kani::proof]
+fn loan_write_error_receiver_flag_exact_root_capability_contract() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: any_root(),
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: None,
+        element: None,
+        receiver: true,
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    match root.root {
+        Root::Owned | Root::Exclusive => assert!(err.is_none()),
+        Root::Shared => assert!(is_loan_immutable(err)),
+        Root::Captured => assert!(is_immutable_capture(err)),
+    }
+}
+
+/// `FieldAccess::Payload` 字段写忽略 `root.mutable` 与 `receiver`，仅由根能力决定结果。
+#[kani::proof]
+fn loan_write_error_payload_field_ignores_mutability_for_all_roots() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: any_root(),
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: Some(FieldPlace {
+            field: Field {
+                owner: 0,
+                span: Span { start: 0, end: 1 },
+                ty: 0,
+            },
+            access: FieldAccess::Payload,
+        }),
+        element: None,
+        receiver: kani::any(),
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    match root.root {
+        Root::Owned | Root::Exclusive => assert!(err.is_none()),
+        Root::Shared => assert!(is_loan_immutable(err)),
+        Root::Captured => assert!(is_immutable_capture(err)),
+    }
+}
+
+/// `Owned`/`Exclusive` 根上的 `FieldAccess::Inline` 字段写（无元素投影）：放行当且仅当 `root.mutable == true`，否则必报 `LOAN_IMMUTABLE`。
+#[kani::proof]
+fn loan_write_error_inline_field_matches_root_mutability_for_owned_and_exclusive() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: if kani::any() {
+            Root::Owned
+        } else {
+            Root::Exclusive
+        },
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: Some(FieldPlace {
+            field: Field {
+                owner: 0,
+                span: Span { start: 0, end: 1 },
+                ty: 0,
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: None,
+        receiver: kani::any(),
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    if root.mutable {
+        assert!(err.is_none());
+    } else {
+        assert!(is_loan_immutable(err));
+    }
+}

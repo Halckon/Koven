@@ -409,3 +409,237 @@ fun main(): Unit {
         b"value class enum keys\n",
     );
 }
+
+#[test]
+fn concrete_generic_value_keys_with_string_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Wrap<T>(val value: T)
+value class Outer(val key: Wrap<String>, val label: String)
+
+fun main(): Unit {
+    var table = mutableMapOf<Wrap<String>, Int>()
+    table.put(Wrap("alpha".clone()), 10)
+    table.put(Wrap("beta".clone()), 20)
+    table.put(Wrap("alpha".clone()), 11)
+    println("${table.get(Wrap("alpha".clone())) ?: -1} ${table.get(Wrap("beta".clone())) ?: -1} ${table.get(Wrap("gamma".clone())) ?: -1}")
+    val removed = table.remove(Wrap("beta".clone()))
+    println("${removed ?: -1} ${table.get(Wrap("beta".clone())) ?: -1}")
+
+    var outer = mutableMapOf<Outer, Int>()
+    outer.put(Outer(Wrap("k".clone()), "one".clone()), 7)
+    outer.put(Outer(Wrap("k".clone()), "two".clone()), 8)
+    println("${outer.get(Outer(Wrap("k".clone()), "one".clone())) ?: -1} ${outer.get(Outer(Wrap("k".clone()), "two".clone())) ?: -1}")
+}
+"#,
+        b"11 20 -1\n20 -1\n7 8\n",
+    );
+}
+
+#[test]
+fn concrete_generic_enum_keys_with_string_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"enum class Key<T> {
+    Code(value: T),
+    Empty
+}
+
+fun main(): Unit {
+    var table = mutableMapOf<Key<String>, Int>()
+    table.put(Key.Code("alpha".clone()), 10)
+    table.put(Key.Code("beta".clone()), 20)
+    table.put(Key.Empty, 30)
+    table.put(Key.Code("alpha".clone()), 11)
+    println("${table.get(Key.Code("alpha".clone())) ?: -1} ${table.get(Key.Code("beta".clone())) ?: -1} ${table.get(Key.Empty) ?: -1} ${table.get(Key.Code("gamma".clone())) ?: -1}")
+    val removed = table.remove(Key.Code("beta".clone()))
+    println("${removed ?: -1} ${table.get(Key.Code("beta".clone())) ?: -1}")
+}
+"#,
+        b"11 20 30 -1\n20 -1\n",
+    );
+}
+
+#[test]
+fn map_remove_elvis_works_in_val_and_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Wrap<T>(val value: T)
+
+fun main(): Unit {
+    var ints = mutableMapOf<Int, Int>()
+    ints.put(1, 10)
+    val hit = ints.remove(1) ?: -1
+    val miss = ints.remove(1) ?: -2
+    println("${hit} ${miss}")
+    ints.put(2, 20)
+    println("${ints.remove(2) ?: -1} ${ints.remove(2) ?: -9}")
+
+    var strings = mutableMapOf<String, Int>()
+    strings.put("a".clone(), 30)
+    println("${strings.remove("a".clone()) ?: -1} ${strings.remove("a".clone()) ?: -9}")
+
+    var wraps = mutableMapOf<Wrap<String>, Int>()
+    wraps.put(Wrap("k".clone()), 40)
+    println("${wraps.remove(Wrap("k".clone())) ?: -1} ${wraps.remove(Wrap("k".clone())) ?: -9}")
+}
+"#,
+        b"10 -2\n20 -9\n30 -9\n40 -9\n",
+    );
+}
+
+#[test]
+fn concrete_generic_enum_keys_with_value_class_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Tag(val a: Int, val b: Boolean)
+enum class Key<T> {
+    Code(value: T),
+    Empty
+}
+
+fun main(): Unit {
+    var table = mutableMapOf<Key<Tag>, Int>()
+    table.put(Key.Code(Tag(5, true)), 10)
+    table.put(Key.Code(Tag(5, false)), 20)
+    table.put(Key.Empty, 30)
+    table.put(Key.Code(Tag(5, true)), 11)
+    println("${table.get(Key.Code(Tag(5, true))) ?: -1} ${table.get(Key.Code(Tag(5, false))) ?: -1} ${table.get(Key.Empty) ?: -1} ${table.get(Key.Code(Tag(6, true))) ?: -1}")
+    val removed = table.remove(Key.Code(Tag(5, false)))
+    println("${removed ?: -1} ${table.get(Key.Code(Tag(5, false))) ?: -1}")
+}
+"#,
+        b"11 20 30 -1\n20 -1\n",
+    );
+}
+
+#[test]
+fn chained_map_remove_elvis_works_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    m.put(2, 20)
+    m.put(3, 30)
+    val a = m.remove(1) ?: m.remove(2) ?: -1
+    val b = m.remove(2) ?: (m.remove(3) ?: -2)
+    val c = m.remove(2) ?: m.remove(3) ?: -3
+    println("${a} ${b} ${c}")
+
+    var s = mutableMapOf<String, Int>()
+    s.put("b".clone(), 40)
+    val ka = "a".clone()
+    val kb = "b".clone()
+    val d = s.remove(ka) ?: s.remove(kb) ?: -4
+    val e = s.remove(kb) ?: s.get(kb) ?: -5
+    println("${d} ${e}")
+}
+"#,
+        b"20 30 -3\n40 -5\n",
+    );
+}
+
+#[test]
+fn inout_mutable_map_put_and_remove_elvis_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun putEntry(inout m: MutableMap<Int, Int>, k: Int, v: Int): Unit {
+    m.put(k, v)
+}
+
+fun takeOrThrow(inout m: MutableMap<Int, Int>, k: Int): Int =
+    m.remove(k) ?: error("missing")
+
+fun takeOrDefault(inout m: MutableMap<Int, Int>, k: Int): Int {
+    val v = m.remove(k) ?: return -1
+    return v
+}
+
+fun putString(inout m: MutableMap<String, Int>, k: String, v: Int): Unit {
+    m.put(k.clone(), v)
+}
+
+fun takeStringOrDefault(inout m: MutableMap<String, Int>, borrow k: String): Int =
+    m.remove(k) ?: -9
+
+fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    putEntry(&m, 1, 10)
+    putEntry(&m, 2, 20)
+    val a = takeOrThrow(&m, 1)
+    val b = takeOrDefault(&m, 1)
+    val c = takeOrDefault(&m, 2)
+    println("${a} ${b} ${c} ${m.size}")
+
+    var s = mutableMapOf<String, Int>()
+    putString(&s, "x".clone(), 42)
+    val d = takeStringOrDefault(&s, "x".clone())
+    val e = takeStringOrDefault(&s, "x".clone())
+    println("${d} ${e} ${s.size}")
+}
+"#,
+        b"10 -1 20 0\n42 -9 0\n",
+    );
+}
+
+#[test]
+fn inout_mutable_map_read_ops_and_subscript_write_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun touchAndRead(inout m: MutableMap<Int, Int>, k: Int, v: Int): Int {
+    val before = m.size
+    val had = if (k in m) 1 else 0
+    m[k] = v
+    val hasAfter = if (m.contains(k) && k !in m == false) 1 else 0
+    val got = m.get(k) ?: -1
+    val sub = m[k] ?: -2
+    val after = m.size
+    return before * 1000 + had * 100 + hasAfter * 10 + after + got + sub
+}
+
+fun readStringKey(inout m: MutableMap<String, Int>, borrow k: String): Int {
+    if (k !in m) {
+        return -1
+    }
+    val viaGet = m.get(k) ?: -2
+    val viaSub = m[k] ?: -3
+    return m.size * 100 + viaGet + viaSub
+}
+
+fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    val r1 = touchAndRead(&m, 1, 5)
+    val r2 = touchAndRead(&m, 1, 7)
+    val r3 = touchAndRead(&m, 2, 3)
+    println("${r1} ${r2} ${r3} ${m.size}")
+
+    var s = mutableMapOf<String, Int>()
+    s["k".clone()] = 11
+    val sr1 = readStringKey(&s, "k".clone())
+    val sr2 = readStringKey(&s, "miss".clone())
+    println("${sr1} ${sr2}")
+}
+"#,
+        b"21 1125 1018 2\n122 -1\n",
+    );
+}
+
+#[test]
+fn concrete_generic_range_map_keys_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class BoxedKey<T>(val item: T)
+enum class RangeKey<T> {
+    Span(range: T),
+    Empty
+}
+
+fun main(): Unit {
+    var m1 = mutableMapOf<BoxedKey<IntRange>, Int>()
+    m1.put(BoxedKey<IntRange>(1..3), 10)
+    m1.put(BoxedKey<IntRange>(1..<4), 11)
+    m1.put(BoxedKey<IntRange>(5..7), 20)
+    println("${m1.size} ${m1.get(BoxedKey<IntRange>(1..3)) ?: -1} ${m1.get(BoxedKey<IntRange>(5..<8)) ?: -1} ${m1.get(BoxedKey<IntRange>(2..3)) ?: -1}")
+
+    var m2 = mutableMapOf<RangeKey<LongRange>, Int>()
+    m2.put(RangeKey.Span(1L..4L), 30)
+    m2.put(RangeKey.Empty, 40)
+    m2.put(RangeKey.Span(1L..<5L), 31)
+    println("${m2.size} ${m2.get(RangeKey.Span(1L..4L)) ?: -1} ${m2.get(RangeKey.Empty) ?: -1} ${m2.get(RangeKey.Span(2L..4L)) ?: -1}")
+}
+"#,
+        b"2 11 20 -1\n2 31 40 -1\n",
+    );
+}

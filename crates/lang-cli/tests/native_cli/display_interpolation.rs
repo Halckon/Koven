@@ -180,3 +180,33 @@ fun main(): Unit {
         b"format 7\nlocal[label=7:4294967297]\nformat 7\ndirect[label=7:4294967297]\nempty\n",
     );
 }
+
+#[test]
+fn value_class_string_field_interpolation_and_generic_display_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class SBox(val v: String) : Display {
+    override fun toString(): String = "SBox(${v})"
+}
+
+value class ExplicitBox(val v: String) : Display {
+    override fun toString(): String = "Explicit(${this.v})"
+}
+
+value class Box<T : Display>(val v: T) : Display {
+    override fun toString(): String = "Box(${v})"
+}
+
+fun <T : Display> show(x: T): String = "${x}"
+
+fun main(): Unit {
+    val s = SBox("alpha".clone())
+    println("${s.v}")
+    println("${s}")
+    println(show(ExplicitBox("beta".clone())))
+    println(show(Box("gamma".clone())))
+    println(show(Box(42)))
+}
+"#,
+        b"alpha\nSBox(alpha)\nExplicit(beta)\nBox(gamma)\nBox(42)\n",
+    );
+}
