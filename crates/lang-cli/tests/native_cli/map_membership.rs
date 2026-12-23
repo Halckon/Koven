@@ -353,7 +353,8 @@ fun main(): Unit {
     if (!negative(miss, table)) { error("!in absent key") }
     println(hit)
     println(miss)
-    println(table.size)
+    if (table.size != 1) { error("map size changed") }
+    println("1")
 }
 "#;
     assert_both_native_entries(&format!("{selectors}{entry}"), b"present\nmissing\n1\n");
