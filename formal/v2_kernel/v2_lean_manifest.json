@@ -67,7 +67,13 @@
       "V2Kb4CapabilityDerivation.deinit_forbids_copyable_and_earlyDrop",
       "V2Kb4CapabilityDerivation.borrowT_transferable_iff_shareable",
       "V2Kb4CapabilityDerivation.arcT_shareable_iff_transferable_and_shareable",
-      "V2Kb4CapabilityDerivation.weak_leaf_axioms"
+      "V2Kb4CapabilityDerivation.weak_leaf_axioms",
+      "V2Kb4CapabilityDerivation.condAnd_unconditional_left",
+      "V2Kb4CapabilityDerivation.condAnd_unconditional_right",
+      "V2Kb4CapabilityDerivation.condAll_nil",
+      "V2Kb4CapabilityDerivation.evalCond_unconditional",
+      "V2Kb4CapabilityDerivation.evalCond_unsat",
+      "V2Kb4CapabilityDerivation.applyDeinitGate_stricterOrEq"
     ]
   },
   {
