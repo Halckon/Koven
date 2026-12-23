@@ -133,6 +133,12 @@ impl Checker<'_, '_> {
         if let Some(symbol) = self.named_container_owner(expression, map_ty, allow_borrow) {
             return Some(symbol);
         }
+        if allow_borrow
+            && let Some(symbol) = self.named_container_binding(expression, map_ty)
+            && self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+        {
+            return Some(symbol);
+        }
         if !allow_borrow {
             return None;
         }

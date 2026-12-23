@@ -675,6 +675,17 @@ pub(in crate::ssa) mod integer {
             }
         }
 
+        fn read_owner_type(function: &Function, entity: EntityId) -> Option<SsaTypeId> {
+            match function.entity(entity)?.ty {
+                EntityType::Value(ty)
+                | EntityType::Loan {
+                    kind: LoanKind::Shared | LoanKind::Exclusive,
+                    target: ty,
+                } => Some(ty),
+                _ => None,
+            }
+        }
+
         pub(in crate::ssa) fn verify_map_operation(
             module: &Module,
             function: &Function,
@@ -711,26 +722,12 @@ pub(in crate::ssa) mod integer {
                         && single_value_result(results) == Some(*map_type)
                 }
                 Operation::MapSize { owner } => {
-                    let owner_type = match function.entity(*owner).map(|e| e.ty) {
-                        Some(EntityType::Value(ty))
-                        | Some(EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: ty,
-                        }) => Some(ty),
-                        _ => None,
-                    };
+                    let owner_type = read_owner_type(function, *owner);
                     owner_type.and_then(|ty| module.map_container(ty)).is_some()
                         && single_value_result(results).is_some_and(|ty| is_koven_int(module, ty))
                 }
                 Operation::MapContains { owner, key } => {
-                    let owner_type = match function.entity(*owner).map(|e| e.ty) {
-                        Some(EntityType::Value(ty))
-                        | Some(EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: ty,
-                        }) => Some(ty),
-                        _ => None,
-                    };
+                    let owner_type = read_owner_type(function, *owner);
                     let Some((_, key_ty, _)) = owner_type.and_then(|ty| module.map_container(ty))
                     else {
                         return false;
@@ -796,14 +793,7 @@ pub(in crate::ssa) mod integer {
                         })
                 }
                 Operation::MapGet { owner, key } => {
-                    let owner_type = match function.entity(*owner).map(|e| e.ty) {
-                        Some(EntityType::Value(ty))
-                        | Some(EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: ty,
-                        }) => Some(ty),
-                        _ => None,
-                    };
+                    let owner_type = read_owner_type(function, *owner);
                     let Some((_, key_ty, val_ty)) =
                         owner_type.and_then(|ty| module.map_container(ty))
                     else {

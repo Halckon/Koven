@@ -575,3 +575,45 @@ fun main(): Unit {
         b"10 -1 20 0\n42 -9 0\n",
     );
 }
+
+#[test]
+fn inout_mutable_map_read_ops_and_subscript_write_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun touchAndRead(inout m: MutableMap<Int, Int>, k: Int, v: Int): Int {
+    val before = m.size
+    val had = if (k in m) 1 else 0
+    m[k] = v
+    val hasAfter = if (m.contains(k) && k !in m == false) 1 else 0
+    val got = m.get(k) ?: -1
+    val sub = m[k] ?: -2
+    val after = m.size
+    return before * 1000 + had * 100 + hasAfter * 10 + after + got + sub
+}
+
+fun readStringKey(inout m: MutableMap<String, Int>, borrow k: String): Int {
+    if (k !in m) {
+        return -1
+    }
+    val viaGet = m.get(k) ?: -2
+    val viaSub = m[k] ?: -3
+    return m.size * 100 + viaGet + viaSub
+}
+
+fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    val r1 = touchAndRead(&m, 1, 5)
+    val r2 = touchAndRead(&m, 1, 7)
+    val r3 = touchAndRead(&m, 2, 3)
+    println("${r1} ${r2} ${r3} ${m.size}")
+
+    var s = mutableMapOf<String, Int>()
+    s["k".clone()] = 11
+    val sr1 = readStringKey(&s, "k".clone())
+    val sr2 = readStringKey(&s, "miss".clone())
+    println("${sr1} ${sr2}")
+}
+"#,
+        b"21 1125 1018 2\n122 -1\n",
+    );
+}
+
