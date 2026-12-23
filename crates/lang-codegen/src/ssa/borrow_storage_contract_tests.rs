@@ -718,10 +718,13 @@ fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_prese
 /// native or Project result. Extract the unchanged authored fixture verbatim.
 #[test]
 fn original_map_field_child_reports_actual_unit_rejection_boundary() {
-    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use lang_frontend::{
-        name_resolution::SymbolKind,
+        name_resolution::{SourceUnitInput, SymbolKind},
         ownership_checking::{BorrowBindingStorage, UnitLoanTarget},
+        source::SourceMap,
+        type_checking::{
+            IntrinsicCallable, UnitTypeKind, complete_compilation_unit_types, standard_environments,
+        },
     };
     const CLI_CASE: &str = include_str!("../../../lang-cli/tests/project_cli/map_borrow_return.rs");
     let source = CLI_CASE
@@ -731,82 +734,142 @@ fn original_map_field_child_reports_actual_unit_rejection_boundary() {
         .split_once("\"#;")
         .expect("the entire original authored source")
         .0;
-    for rooted in [false, true] {
-        let unit = if rooted {
-            UnitSource::analyze_rooted("map-field-child.ko", source)
-        } else {
-            UnitSource::analyze("map-field-child.ko", source)
-        }
-        .expect("original strict Unit source");
-        unit.assert_frontend_clean();
-        assert_eq!(
-            unit.sources().source_text(unit.parsed().source_id()),
-            Ok(source)
-        );
-        let owned = unit.ownership();
-        let actual = owned.borrow_results();
-        let nodes = unit.parsed().ast().expressions();
-        let text_of = |id: lang_frontend::type_checking::UnitExpressionId| {
-            unit.sources()
-                .slice(nodes.get(id.expression()).unwrap().span())
-                .unwrap()
-        };
-        let parent = actual
-            .bindings()
-            .iter()
-            .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
-            .expect("actual direct field parent");
-        let child = actual
-            .bindings()
-            .iter()
-            .find(|fact| text_of(fact.initializer()) == "parent")
-            .expect("actual Shared child");
-        let parent_loan = parent.source_loan().expect("actual requireValue loan");
-        let descriptor = unit
-            .types()
-            .map_require_value(parent_loan.call())
-            .expect("actual Map slot descriptor");
-        assert_eq!(descriptor.receiver(), parent_loan.argument());
-        assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
-        assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
-        assert_eq!(child.parent(), Some(parent.binding()));
-        assert_eq!(child.origin(), parent.origin());
-        assert!(child.source_loan().is_none());
-        assert!(
-            matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
-        );
-        eprintln!(
-            "rooted={rooted}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
-            owned.loans(),
-            actual.ends(),
-            owned.drops()
-        );
-        for legacy_gate in [false, true] {
-            match crate::ssa::unit_lower::validate_bindings(
-                &[unit.parsed()],
-                unit.names(),
-                unit.types(),
-                owned,
-                legacy_gate,
-            ) {
-                Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
-                Err(error) => eprintln!(
-                    "actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
-                    error.span.map(|span| unit.sources().slice(span))
-                ),
-            }
-        }
-        match unit.lower_entry(unit.declaration("main", SymbolKind::Function)) {
-            Ok((program, _)) => {
-                verify_program(&program).unwrap();
-                eprintln!(
-                    "actual original Unit lowering succeeded; no native/Project execution measured"
-                );
-            }
+    // CLI single and project both use rooted inputs with the real standard Pair.
+    // A MemoryDocument cannot take this ordinary rooted support source; do not
+    // alter either source or invent an embedded support identity for this test.
+    const PAIR_PATH: &str = "koven/core/pair.ko";
+    const PAIR: &str = include_str!("../../../lang-std/koven/core/pair.ko");
+    let mut sources = SourceMap::new();
+    let (source_id, file) =
+        super::unit_lower_test_support::parsed(&mut sources, "map-field-child.ko", source);
+    let (pair_id, pair) =
+        super::unit_lower_test_support::parsed(&mut sources, "koven-std/koven/core/pair.ko", PAIR);
+    let inputs = [
+        SourceUnitInput::new("single", "map-field-child.ko", source_id, &file),
+        SourceUnitInput::new("koven-std", PAIR_PATH, pair_id, &pair),
+    ];
+    let (mut name_environment, environment) = standard_environments();
+    name_environment
+        .authorize_pair_source(&sources, pair_id)
+        .unwrap();
+    let (names, typed, ownership) =
+        super::unit_lower_test_support::analyze(&sources, &inputs, &name_environment, &environment);
+    let complete =
+        complete_compilation_unit_types(&sources, &inputs, &names, &environment, typed.types())
+            .expect("strict canonical Pair type admission");
+    assert!(complete.is_same_analysis(typed.types()));
+    assert_eq!(sources.source_text(source_id), Ok(source));
+    assert_eq!(sources.source_text(pair_id), Ok(PAIR));
+    let index = names.names().index();
+    let user_unit = index
+        .source_units()
+        .iter()
+        .find(|unit| unit.source_id() == source_id)
+        .unwrap();
+    let pair_declaration =
+        super::unit_lower_test_support::declaration(&names, "koven.core", "Pair");
+    let standard_pair = index
+        .declarations()
+        .iter()
+        .find(|declaration| declaration.id() == pair_declaration)
+        .unwrap();
+    assert_eq!(standard_pair.name_span().source_id(), pair_id);
+    let construction = typed
+        .types()
+        .map_constructions()
+        .iter()
+        .find(|fact| {
+            fact.expression().source_unit() == user_unit.id()
+                && fact.callable() == IntrinsicCallable::MutableMapOf
+        })
+        .expect("authored non-empty Map constructor");
+    let entry_type = construction.entry_type().expect("checked Pair entry");
+    assert!(matches!(typed.types().types().get(entry_type),
+        Some(UnitTypeKind::Nominal { declaration, arguments })
+            if *declaration == pair_declaration
+                && arguments.as_slice() == [construction.key_type(), construction.value_type()]
+    ));
+    let owned = ownership.ownership();
+    let actual = owned.borrow_results();
+    let nodes = file.ast().expressions();
+    let text_of = |id: lang_frontend::type_checking::UnitExpressionId| {
+        assert_eq!(id.source_unit(), user_unit.id());
+        sources
+            .slice(nodes.get(id.expression()).unwrap().span())
+            .unwrap()
+    };
+    let parent = actual
+        .bindings()
+        .iter()
+        .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
+        .expect("actual direct field parent");
+    let child = actual
+        .bindings()
+        .iter()
+        .find(|fact| text_of(fact.initializer()) == "parent")
+        .expect("actual Shared child");
+    let parent_loan = parent.source_loan().expect("actual requireValue loan");
+    let descriptor = typed
+        .types()
+        .map_require_value(parent_loan.call())
+        .expect("actual Map slot descriptor");
+    assert_eq!(descriptor.receiver(), parent_loan.argument());
+    assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
+    assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
+    assert_eq!(child.parent(), Some(parent.binding()));
+    assert_eq!(child.origin(), parent.origin());
+    assert!(child.source_loan().is_none());
+    assert!(
+        matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
+    );
+    eprintln!(
+        "rooted canonical Pair: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
+        owned.loans(),
+        actual.ends(),
+        owned.drops()
+    );
+    for legacy_gate in [false, true] {
+        match crate::ssa::unit_lower::validate_bindings(
+            &[&file, &pair],
+            &names,
+            typed.types(),
+            owned,
+            legacy_gate,
+        ) {
+            Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
             Err(error) => eprintln!(
-                "actual original Unit rejection={error:?}; source slice={:?}",
-                error.span.map(|span| unit.sources().slice(span))
+                "actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
+                error.span.map(|span| sources.slice(span))
             ),
         }
+    }
+    let main = index
+        .declarations()
+        .iter()
+        .find(|declaration| {
+            declaration.name() == "main"
+                && declaration.kind() == SymbolKind::Function
+                && declaration.source_unit() == user_unit.id()
+        })
+        .expect("authored main");
+    match super::unit_lower::lower_scalar_unit_with_entry(
+        &sources,
+        &inputs,
+        &names,
+        &environment,
+        &typed,
+        &ownership,
+        main.id(),
+    ) {
+        Ok((program, _)) => {
+            verify_program(&program).unwrap();
+            eprintln!(
+                "actual original Unit lowering succeeded; no native/Project execution measured"
+            );
+        }
+        Err(error) => eprintln!(
+            "actual original Unit rejection={error:?}; source slice={:?}",
+            error.span.map(|span| sources.slice(span))
+        ),
     }
 }
