@@ -204,4 +204,83 @@ theorem loanLive_mono_holders (hs1 hs2 : List (Bool × Bool × Origin)) (lid : N
   rcases hlive with ⟨h, hmem, halive, horig⟩
   exact ⟨h, hsub h hmem, halive, horig⟩
 
+-- ============================================================================
+-- Theorem 16–21: Whole-root dominance, origin join laws & `loan::write_error`
+-- ============================================================================
+
+theorem placesOverlap_whole_left (r : Nat) (fs : List Nat) :
+    placesOverlap ⟨r, []⟩ ⟨r, fs⟩ = true := by
+  simp [placesOverlap, isPrefix]
+
+theorem placesOverlap_whole_right (r : Nat) (fs : List Nat) :
+    placesOverlap ⟨r, fs⟩ ⟨r, []⟩ = true := by
+  rw [placesOverlap_symm]
+  exact placesOverlap_whole_left r fs
+
+theorem originJoin_comm_mem (o1 o2 : Origin) (l : Nat) :
+    l ∈ originJoin o1 o2 ↔ l ∈ originJoin o2 o1 := by
+  simp [originJoin, List.mem_append, Or.comm]
+
+theorem originJoin_assoc_mem (o1 o2 o3 : Origin) (l : Nat) :
+    l ∈ originJoin (originJoin o1 o2) o3 ↔ l ∈ originJoin o1 (originJoin o2 o3) := by
+  simp [originJoin, List.append_assoc]
+
+inductive RootKind where
+  | owned
+  | shared
+  | exclusive
+  | captured
+  deriving DecidableEq, Repr
+
+inductive FieldAccessKind where
+  | inline
+  | payload
+  | readOnly
+  deriving DecidableEq, Repr
+
+inductive WriteErr where
+  | loanImmutable
+  | immutableCapture
+  deriving DecidableEq, Repr
+
+/-- Static writability rule (`ownership::loan::write_error`). -/
+def staticWriteError (root : RootKind) (mutable : Bool)
+    (hasElement : Bool) (receiver : Bool) (field : Option FieldAccessKind) : Option WriteErr :=
+  let outerWritable :=
+    if hasElement then true
+    else
+      match field with
+      | none => if receiver then true else mutable
+      | some .inline => mutable
+      | some .payload => true
+      | some .readOnly => false
+  if !outerWritable || root == .shared then
+    some .loanImmutable
+  else if root == .captured then
+    some .immutableCapture
+  else
+    none
+
+theorem writeError_shared_always_immutable (mutable hasElement receiver : Bool)
+    (field : Option FieldAccessKind) :
+    staticWriteError .shared mutable hasElement receiver field = some .loanImmutable := by
+  cases hasElement
+  · cases field with
+    | none => cases receiver <;> cases mutable <;> rfl
+    | some f => cases f <;> cases receiver <;> cases mutable <;> rfl
+  · rfl
+
+theorem writeError_readonly_field_always_immutable (root : RootKind) (mutable receiver : Bool) :
+    staticWriteError root mutable false receiver (some .readOnly) = some .loanImmutable := by
+  cases root <;> cases mutable <;> cases receiver <;> rfl
+
+theorem writeError_element_overrides_mutability_and_readonly
+    (root : RootKind) (mutable receiver : Bool) (field : Option FieldAccessKind) :
+    staticWriteError root mutable true receiver field =
+      match root with
+      | .shared => some .loanImmutable
+      | .captured => some .immutableCapture
+      | .owned | .exclusive => none := by
+  cases root <;> rfl
+
 end V2Kb2Kb3LoanOrigin

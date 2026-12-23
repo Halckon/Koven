@@ -83,3 +83,145 @@ fn return_origin_caller_consume_l0135_recovery_and_l0131_soundness() {
         assert!(moved[c2_local] == Some(c2.span));
     }
 }
+
+#[kani::proof]
+fn return_origin_check_unit_parameter_exactness() {
+    let unit = if kani::any() {
+        super::OriginUnit::Leaf
+    } else {
+        super::OriginUnit::Wrapper
+    };
+    let from: usize = kani::any();
+    kani::assume(from < 2);
+    let actual: usize = kani::any();
+    kani::assume(actual < 2);
+
+    let s0 = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let s1 = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let ret_span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+
+    let sig = super::Signature {
+        parameters: [
+            super::Formal {
+                ty: 0,
+                mode: crate::input::Mode::Shared,
+                span: s0,
+            },
+            super::Formal {
+                ty: 0,
+                mode: crate::input::Mode::Shared,
+                span: s1,
+            },
+        ],
+        from,
+        result: 1,
+    };
+
+    let res = super::check_unit_parameter(unit, &sig, actual, ret_span);
+    if actual == from {
+        assert!(res.is_ok());
+    } else {
+        let expected_decl = if from == 0 { s0 } else { s1 };
+        assert!(matches!(
+            res,
+            Err(super::UnitFailure::Mismatch {
+                unit: u,
+                local,
+                span,
+                declared,
+            }) if u == unit && local == actual && span == ret_span && declared == expected_decl
+        ));
+    }
+}
+
+#[kani::proof]
+fn return_origin_reject_and_two_exit_mismatch_order_independence() {
+    let local: usize = kani::any();
+    let span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let declared = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    assert!(matches!(
+        super::reject(local, span, declared),
+        Failure::Reject {
+            code,
+            local: l,
+            span: s,
+            conflict: Some(c),
+        } if code.len() == b"L0162".len() && code.as_bytes()[0] == b'L' && l == local && s == span && c == declared
+    ));
+
+    // 双出口检查：无论出口在切片中的排列顺序如何，按 (span, actual) 选出的最早 Mismatch 必须一致。
+    let wrapper_from: usize = kani::any();
+    kani::assume(wrapper_from < 2);
+    let a0: usize = kani::any();
+    kani::assume(a0 < 2);
+    let a1: usize = kani::any();
+    kani::assume(a1 < 2);
+    let s0 = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let s1 = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let sig = super::Signature {
+        parameters: [
+            super::Formal {
+                ty: 0,
+                mode: crate::input::Mode::Shared,
+                span: Span { start: 1, end: 2 },
+            },
+            super::Formal {
+                ty: 0,
+                mode: crate::input::Mode::Shared,
+                span: Span { start: 3, end: 4 },
+            },
+        ],
+        from: wrapper_from,
+        result: 1,
+    };
+
+    let eval = |actual: usize, sp: Span| match super::check_unit_parameter(
+        super::OriginUnit::Wrapper,
+        &sig,
+        actual,
+        sp,
+    ) {
+        Err(super::UnitFailure::Mismatch {
+            unit,
+            local,
+            span,
+            declared,
+        }) => Some(((sp, actual), (unit, local, span, declared))),
+        _ => None,
+    };
+
+    let pick = |first: (usize, Span), second: (usize, Span)| match (
+        eval(first.0, first.1),
+        eval(second.0, second.1),
+    ) {
+        (None, None) => None,
+        (Some((_, f)), None) | (None, Some((_, f))) => Some(f),
+        (Some((k0, f0)), Some((k1, f1))) => Some(if k0 <= k1 { f0 } else { f1 }),
+    };
+
+    let forward = pick((a0, s0), (a1, s1));
+    let reversed = pick((a1, s1), (a0, s0));
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.is_none(), a0 == wrapper_from && a1 == wrapper_from);
+}
