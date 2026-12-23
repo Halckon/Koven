@@ -541,6 +541,76 @@ pub(crate) mod integer_range {
             self.values.insert(*result, equal.into());
             Ok(())
         }
+
+        pub(crate) fn lower_integer_range_size(
+            &mut self,
+            range: ValueId,
+            results: &[ValueId],
+        ) -> Result<(), LlvmAdapterError> {
+            let [result] = results else {
+                return Err(invalid_result_count(
+                    "integer Range size",
+                    1,
+                    results.len(),
+                ));
+            };
+            let [first, last, empty] = self.integer_range_fields(range)?;
+            let int_ty = first.get_type();
+            let name = value_name(*result);
+            let max_signed = match int_ty.get_bit_width() {
+                32 => int_ty.const_int(i32::MAX as u64, false),
+                64 => int_ty.const_int(i64::MAX as u64, false),
+                other => {
+                    return Err(LlvmAdapterError::InvalidSsa(format!(
+                        "unsupported integer Range endpoint width {other}"
+                    )));
+                }
+            };
+            let present = self
+                .context
+                .append_basic_block(self.llvm_function, &format!("{name}.nonempty"));
+            let absent = self
+                .context
+                .append_basic_block(self.llvm_function, &format!("{name}.empty"));
+            let ready = self
+                .context
+                .append_basic_block(self.llvm_function, &format!("{name}.ready"));
+            self.builder
+                .build_conditional_branch(empty, absent, present)?;
+            self.builder.position_at_end(present);
+            let span = self
+                .builder
+                .build_int_sub(last, first, &format!("{name}.span"))?;
+            let overflow = self.builder.build_int_compare(
+                IntPredicate::UGE,
+                span,
+                max_signed,
+                &format!("{name}.overflow"),
+            )?;
+            self.dependencies.runtime.abort_if(
+                &self.builder,
+                self.llvm_function,
+                overflow,
+                &name,
+                crate::llvm::runtime::AbortMessage::Text("integer overflow in range size"),
+            )?;
+            let count_block = self.builder.get_insert_block().ok_or_else(|| {
+                LlvmAdapterError::Build("missing range size continuation block".to_owned())
+            })?;
+            let count = self.builder.build_int_add(
+                span,
+                int_ty.const_int(1, false),
+                &format!("{name}.count"),
+            )?;
+            self.builder.build_unconditional_branch(ready)?;
+            self.builder.position_at_end(absent);
+            self.builder.build_unconditional_branch(ready)?;
+            self.builder.position_at_end(ready);
+            let phi = self.builder.build_phi(int_ty, &name)?;
+            phi.add_incoming(&[(&count, count_block), (&int_ty.const_zero(), absent)]);
+            self.values.insert(*result, phi.as_basic_value());
+            Ok(())
+        }
     }
     /// Extract the bounds and emptiness of a verified Range value.
     pub(in crate::llvm) fn fields<'ctx>(

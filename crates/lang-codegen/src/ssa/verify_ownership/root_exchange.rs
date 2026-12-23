@@ -611,6 +611,22 @@ pub(in crate::ssa) mod integer {
             && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
     }
 
+    pub(in crate::ssa) fn range_size(
+        module: &Module,
+        function: &Function,
+        range: ValueId,
+        results: &[EntityType],
+    ) -> bool {
+        let Some(range) = value_type(function, range) else {
+            return false;
+        };
+        let Some(endpoint) = module.integer_range_endpoint(range) else {
+            return false;
+        };
+        module.valid_integer_range_type(range, endpoint)
+            && single_value_result(results) == Some(endpoint)
+    }
+
     pub(in crate::ssa) fn borrowed_generate_contract(
         module: &Module,
         function: &Function,

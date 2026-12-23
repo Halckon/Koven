@@ -707,6 +707,16 @@ impl Facts for Unit<'_> {
                 operation.result_type().index(),
             ]);
         }
+        if let Some(operation) = self.typed.safe_size(id) {
+            let selection = selection.get_or_insert_with(Selection::default);
+            selection.static_callee = true;
+            selection.receivers.push(operation.receiver().expression());
+            selection.types.extend([
+                operation.receiver_type().index(),
+                operation.inner_type().index(),
+                operation.result_type().index(),
+            ]);
+        }
         if let Some(constant) = self
             .typed
             .constants()

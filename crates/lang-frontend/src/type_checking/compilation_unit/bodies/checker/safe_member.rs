@@ -12,8 +12,8 @@ use crate::{
     name_resolution::SourceUnitId,
     source::Span,
     type_checking::{
-        Copyability, TypeCheckingError, UnitExpressionId, UnitSafeMemberDescriptor, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, Copyability, TypeCheckingError, UnitExpressionId, UnitSafeMemberDescriptor,
+        UnitSafeSizeDescriptor, UnitSafeSizeKind, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -100,8 +100,62 @@ impl BodyChecker<'_> {
         Ok(Some(result_type))
     }
 
-    /// SPEC-1301：顺序容器（`List`/`MutableList`/`Array`）与 `Map`/`MutableMap` 的 `r?.size`。
+    /// SPEC-1301 / SPEC-1303：顺序容器与 `Map` 的 `r?.size`、`String` 的 `r?.length`、
+    /// 以及 `IntRange`/`LongRange` 的 `r?.size`。
     pub(super) fn check_safe_size(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        receiver_type: UnitTypeId,
+        name_span: Span,
+    ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
+        let name = self
+            .sources
+            .slice(name_span)
+            .map_err(TypeCheckingError::from)?;
+        let inner = match self.signatures.types().get(receiver_type) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => receiver_type,
+        };
+        let (kind, scalar_ty) = match name {
+            "size" => {
+                if let Some((container, _)) = self.container_parts(inner) {
+                    (UnitSafeSizeKind::Container(container), BuiltinType::Int)
+                } else if self.map_parts(inner).is_some() {
+                    (UnitSafeSizeKind::Map, BuiltinType::Int)
+                } else if self.is_builtin(inner, BuiltinType::IntRange) {
+                    (
+                        UnitSafeSizeKind::IntegerRange(BuiltinType::IntRange),
+                        BuiltinType::Int,
+                    )
+                } else if self.is_builtin(inner, BuiltinType::LongRange) {
+                    (
+                        UnitSafeSizeKind::IntegerRange(BuiltinType::LongRange),
+                        BuiltinType::Long,
+                    )
+                } else {
+                    return Ok(None);
+                }
+            }
+            "length" if self.is_builtin(inner, BuiltinType::String) => {
+                (UnitSafeSizeKind::StringLength, BuiltinType::Int)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(self.record_safe_size(
+            source,
+            expression,
+            receiver,
+            kind,
+            receiver_type,
+            inner,
+            scalar_ty,
+        )))
+    }
+
+    /// SPEC-1303：`String?.isEmpty()`（含非空 `String?.isEmpty()`），结果为 `Boolean?`。
+    pub(super) fn check_safe_string_is_empty(
         &mut self,
         source: SourceUnitId,
         expression: ExpressionId,
@@ -113,7 +167,7 @@ impl BodyChecker<'_> {
             .sources
             .slice(name_span)
             .map_err(TypeCheckingError::from)?
-            != "size"
+            != "isEmpty"
         {
             return Ok(None);
         }
@@ -121,30 +175,48 @@ impl BodyChecker<'_> {
             Some(UnitTypeKind::Nullable(inner)) => *inner,
             _ => receiver_type,
         };
-        let kind = if let Some((container, _)) = self.container_parts(inner) {
-            crate::type_checking::UnitSafeSizeKind::Container(container)
-        } else if self.map_parts(inner).is_some() {
-            crate::type_checking::UnitSafeSizeKind::Map
-        } else {
+        if !self.is_builtin(inner, BuiltinType::String) {
             return Ok(None);
-        };
-        let int_ty = self.builtin(crate::type_checking::BuiltinType::Int);
+        }
+        Ok(Some(self.record_safe_size(
+            source,
+            expression,
+            receiver,
+            UnitSafeSizeKind::StringIsEmpty,
+            receiver_type,
+            inner,
+            BuiltinType::Boolean,
+        )))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_safe_size(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        kind: UnitSafeSizeKind,
+        receiver_type: UnitTypeId,
+        inner_type: UnitTypeId,
+        scalar: BuiltinType,
+    ) -> UnitTypeId {
+        let scalar_ty = self.builtin(scalar);
         let result_type = self
             .signatures
             .types_mut()
-            .intern(UnitTypeKind::Nullable(int_ty));
-        let descriptor = crate::type_checking::UnitSafeSizeDescriptor {
+            .intern(UnitTypeKind::Nullable(scalar_ty));
+        let descriptor = UnitSafeSizeDescriptor {
             expression: UnitExpressionId::new(source, expression),
             receiver: UnitExpressionId::new(source, receiver),
             kind,
             receiver_type,
-            inner_type: inner,
+            inner_type,
             result_type,
         };
         let facts = &mut self.parts.nullable.safe_sizes;
         facts.retain(|fact| fact.expression() != descriptor.expression());
         facts.push(descriptor);
         facts.sort_by_key(|fact| fact.expression());
-        Ok(Some(result_type))
+        result_type
     }
 }

@@ -126,6 +126,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::IntegerRangeConstruct { .. }
             | Operation::IntegerRangeContains { .. }
             | Operation::IntegerRangeEqual { .. }
+            | Operation::IntegerRangeSize { .. }
             | Operation::CheckedIntegerConvert { .. }
             | Operation::IntegerBitwise { .. }
             | Operation::Compare { .. }

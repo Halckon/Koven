@@ -159,6 +159,14 @@ impl Checker<'_, '_> {
             lang_frontend::type_checking::UnitSafeSizeKind::Map => {
                 self.map_kv(inner_type).is_some()
             }
+            lang_frontend::type_checking::UnitSafeSizeKind::StringLength
+            | lang_frontend::type_checking::UnitSafeSizeKind::StringIsEmpty => {
+                self.inputs.typed.types().builtin(lang_frontend::type_checking::BuiltinType::String)
+                    == Some(inner_type)
+            }
+            lang_frontend::type_checking::UnitSafeSizeKind::IntegerRange(range_builtin) => {
+                self.inputs.typed.types().builtin(range_builtin) == Some(inner_type)
+            }
         };
         if !kind_ok {
             return false;

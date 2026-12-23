@@ -207,6 +207,9 @@ pub(super) fn verify_operation(
         Operation::IntegerRangeEqual { left, right } => {
             integer::range_equal(module, function, *left, *right, &results)
         }
+        Operation::IntegerRangeSize { range } => {
+            integer::range_size(module, function, *range, &results)
+        }
         Operation::CheckedIntegerConvert { operand } => {
             integer::checked_conversion_contract(module, function, *operand, &results)
         }

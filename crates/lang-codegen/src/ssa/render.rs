@@ -465,6 +465,10 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str(", ")?;
             write_entity_id(output, EntityId::Value(*right))
         }
+        Operation::IntegerRangeSize { range } => {
+            output.write_str("integer.range.size ")?;
+            write_entity_id(output, EntityId::Value(*range))
+        }
         Operation::CheckedIntegerConvert { operand } => {
             output.write_str("checked.convert ")?;
             write_entity_id(output, EntityId::Value(*operand))

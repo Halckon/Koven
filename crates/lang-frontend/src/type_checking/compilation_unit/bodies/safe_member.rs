@@ -93,13 +93,19 @@ impl CompilationUnitTypes {
     }
 }
 
-/// SPEC-1301：安全 `?.size` 读取的目标内建容器种类。
+/// SPEC-1301 / SPEC-1303：安全 `?.size` / `?.length` / `?.isEmpty()` 读取的目标内建种类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitSafeSizeKind {
     /// `List<T>?` / `MutableList<T>?` / `Array<T>?`（及非空 `?.size`）。
     Container(crate::type_checking::SequentialContainerKind),
     /// `Map<K, V>?` / `MutableMap<K, V>?`（及非空 `?.size`）。
     Map,
+    /// `String?`（及非空 `String`）的 `?.length`（UTF-8 字节数，`Int?`）。
+    StringLength,
+    /// `String?`（及非空 `String`）的 `?.isEmpty()`（`byteLength() == 0`，`Boolean?`）。
+    StringIsEmpty,
+    /// `IntRange?` / `LongRange?`（及非空 `?.size`），结果为 `Int?` / `Long?`。
+    IntegerRange(crate::type_checking::BuiltinType),
 }
 
 /// SPEC-1301：一次容器或 Map `r?.size` 的类型事实（结果为 `Int?`）。

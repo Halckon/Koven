@@ -323,12 +323,14 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    /// SPEC-1301：顺序容器或 Map 的 `r?.size` lowering（判空后在非空边读取长度并包成 `Int?`）。
+    /// SPEC-1301 / SPEC-1303：顺序容器或 Map 的 `r?.size`、`String` 的 `r?.length`/`r?.isEmpty()`、
+    /// 以及 `IntRange`/`LongRange` 的 `r?.size` lowering。
     fn safe_size(
         &mut self,
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<Lowered>, LoweringError> {
+        use lang_frontend::type_checking::{BuiltinType, UnitSafeSizeKind};
         let Some(fact) = self.inputs.typed.safe_size(self.unit(expression)) else {
             return Ok(None);
         };
@@ -359,19 +361,54 @@ impl Builder<'_, '_> {
             self.inputs
                 .typed
                 .types()
-                .builtin(lang_frontend::type_checking::BuiltinType::Int)
+                .builtin(BuiltinType::Int)
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
             span,
         )?;
-        let size_op = |source| match fact.kind() {
-            lang_frontend::type_checking::UnitSafeSizeKind::Container(_) => {
-                ROp::ContainerLength { owner: source }
-            }
-            lang_frontend::type_checking::UnitSafeSizeKind::Map => ROp::MapSize { owner: source },
+        let bool_ty = self.ssa_type(
+            self.inputs
+                .typed
+                .types()
+                .builtin(BuiltinType::Boolean)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            span,
+        )?;
+        let scalar_ty = match fact.kind() {
+            UnitSafeSizeKind::StringIsEmpty => bool_ty,
+            UnitSafeSizeKind::IntegerRange(BuiltinType::LongRange) => self.ssa_type(
+                self.inputs
+                    .typed
+                    .types()
+                    .builtin(BuiltinType::Long)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+                span,
+            )?,
+            _ => int_ty,
+        };
+        let owner = if !non_null
+            && matches!(fact.kind(), UnitSafeSizeKind::IntegerRange(_))
+            && matches!(self.body.slots[owner.0], EntityType::Loan { .. })
+        {
+            let target = self.ssa_type(receiver_type, span)?;
+            self.value(
+                ROp::ReadLoan { loan: owner },
+                EntityType::Value(target),
+                span,
+            )?
+        } else {
+            owner
         };
         if non_null {
-            let size = self.value(size_op(owner), EntityType::Value(int_ty), span)?;
-            let wrapped = self.wrap_safe_result(size, int_ty, nullable, span)?;
+            let value = self.emit_safe_size_value(
+                fact.kind(),
+                owner,
+                inner,
+                int_ty,
+                bool_ty,
+                scalar_ty,
+                span,
+            )?;
+            let wrapped = self.wrap_safe_result(value, scalar_ty, nullable, span)?;
             self.receiver_drops(fact.receiver().expression(), None, span)?;
             return Ok(Some(Lowered::Value(wrapped)));
         }
@@ -393,9 +430,17 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.enter(present);
-        let size = self.value(size_op(view), EntityType::Value(int_ty), span)?;
+        let value = self.emit_safe_size_value(
+            fact.kind(),
+            view,
+            inner,
+            int_ty,
+            bool_ty,
+            scalar_ty,
+            span,
+        )?;
         self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
-        let wrapped = self.wrap_safe_result(size, int_ty, nullable, span)?;
+        let wrapped = self.wrap_safe_result(value, scalar_ty, nullable, span)?;
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
         self.goto(join, span)?;
         self.enter(absent);
@@ -409,5 +454,100 @@ impl Builder<'_, '_> {
         self.enter(join);
         self.receiver_drops(fact.receiver().expression(), None, span)?;
         Ok(Some(Lowered::Value(result)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_safe_size_value(
+        &mut self,
+        kind: lang_frontend::type_checking::UnitSafeSizeKind,
+        source: Slot,
+        inner: SsaTypeId,
+        int_ty: SsaTypeId,
+        bool_ty: SsaTypeId,
+        scalar_ty: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        use lang_frontend::type_checking::UnitSafeSizeKind;
+        match kind {
+            UnitSafeSizeKind::Container(_) => self.value(
+                ROp::ContainerLength { owner: source },
+                EntityType::Value(int_ty),
+                span,
+            ),
+            UnitSafeSizeKind::Map => self.value(
+                ROp::MapSize { owner: source },
+                EntityType::Value(int_ty),
+                span,
+            ),
+            UnitSafeSizeKind::StringLength | UnitSafeSizeKind::StringIsEmpty => {
+                let (loan, temp_borrow) = match self.body.slots[source.0] {
+                    EntityType::Loan { .. } => (source, false),
+                    EntityType::Value(_) => {
+                        let place = self.value(
+                            ROp::RootPlace { owner: source },
+                            EntityType::Place(inner),
+                            span,
+                        )?;
+                        let loan = self.value(
+                            ROp::BorrowBegin {
+                                place,
+                                kind: LoanKind::Shared,
+                            },
+                            EntityType::Loan {
+                                kind: LoanKind::Shared,
+                                target: inner,
+                            },
+                            span,
+                        )?;
+                        (loan, true)
+                    }
+                    EntityType::Place(_) => {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    }
+                };
+                let byte_len = self.value(
+                    ROp::StringByteLength { source: loan },
+                    EntityType::Value(int_ty),
+                    span,
+                )?;
+                if temp_borrow {
+                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                }
+                if kind == UnitSafeSizeKind::StringIsEmpty {
+                    let zero = self.value(
+                        ROp::Constant(crate::ssa::model::ScalarConstant::Integer(0)),
+                        EntityType::Value(int_ty),
+                        span,
+                    )?;
+                    self.value(
+                        ROp::Compare {
+                            operator: crate::ssa::model::ComparisonOperator::Equal,
+                            left: byte_len,
+                            right: zero,
+                        },
+                        EntityType::Value(bool_ty),
+                        span,
+                    )
+                } else {
+                    Ok(byte_len)
+                }
+            }
+            UnitSafeSizeKind::IntegerRange(_) => {
+                let range = match self.body.slots[source.0] {
+                    EntityType::Value(_) => source,
+                    EntityType::Loan { .. } => {
+                        self.value(ROp::ReadLoan { loan: source }, EntityType::Value(inner), span)?
+                    }
+                    EntityType::Place(_) => {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    }
+                };
+                self.value(
+                    ROp::IntegerRangeSize { range },
+                    EntityType::Value(scalar_ty),
+                    span,
+                )
+            }
+        }
     }
 }

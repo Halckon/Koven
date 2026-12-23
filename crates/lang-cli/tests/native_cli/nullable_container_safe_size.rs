@@ -98,3 +98,87 @@ fun main() {
         b"3\n-1\n-1\n2\n-1\n4\n-1\n1\n-1\n-1\n2\n-1\n",
     );
 }
+
+#[test]
+fn nullable_string_safe_length_and_is_empty() {
+    let source = r#"
+fun strLen(s: String?): Int = s?.length ?: -1
+fun strEmpty(s: String?): Boolean = s?.isEmpty() ?: true
+fun nonNullLen(s: String): Int = s?.length ?: -1
+fun nonNullEmpty(s: String): Boolean = s?.isEmpty() ?: true
+
+fun main() {
+    val a: String? = "hi"
+    val b: String? = ""
+    val c: String? = "中"
+    val d: String? = null
+
+    println("${a?.length ?: -1}")
+    println("${b?.length ?: -1}")
+    println("${c?.length ?: -1}")
+    println("${d?.length ?: -1}")
+    println("${a?.isEmpty() ?: true}")
+    println("${b?.isEmpty() ?: true}")
+    println("${d?.isEmpty() ?: true}")
+
+    println("${strLen(a)}")
+    println("${strLen(b)}")
+    println("${strLen(c)}")
+    println("${strLen(d)}")
+    println("${strLen(null)}")
+    println("${strEmpty(a)}")
+    println("${strEmpty(b)}")
+    println("${strEmpty(d)}")
+    println("${strEmpty(null)}")
+
+    println("${nonNullLen("abc")}")
+    println("${nonNullEmpty("")}")
+    println("${nonNullEmpty("x")}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"2\n0\n3\n-1\nfalse\ntrue\ntrue\n2\n0\n3\n-1\n-1\nfalse\ntrue\ntrue\ntrue\n3\ntrue\nfalse\n",
+    );
+}
+
+#[test]
+fn nullable_integer_range_safe_size() {
+    let source = r#"
+fun intRangeSize(r: IntRange?): Int = r?.size ?: -1
+fun longRangeSize(r: LongRange?): Long = r?.size ?: -1L
+fun nonNullIntRangeSize(r: IntRange): Int = r?.size ?: -1
+
+fun main() {
+    val r1: IntRange? = 1..5
+    val r2: IntRange? = 1..<5
+    val r3: IntRange? = 5..1
+    val r4: IntRange? = null
+    val l1: LongRange? = 10L..13L
+    val l2: LongRange? = 10L..<13L
+    val l3: LongRange? = 10L..<10L
+    val l4: LongRange? = null
+
+    println("${r1?.size ?: -1}")
+    println("${r2?.size ?: -1}")
+    println("${r3?.size ?: -1}")
+    println("${r4?.size ?: -1}")
+    println("${l1?.size ?: -1L}")
+    println("${l2?.size ?: -1L}")
+    println("${l3?.size ?: -1L}")
+    println("${l4?.size ?: -1L}")
+
+    println("${intRangeSize(r1)}")
+    println("${intRangeSize(r3)}")
+    println("${intRangeSize(null)}")
+    println("${longRangeSize(l1)}")
+    println("${longRangeSize(l3)}")
+    println("${longRangeSize(null)}")
+    println("${nonNullIntRangeSize(2..4)}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"5\n4\n0\n-1\n4\n3\n0\n-1\n5\n0\n-1\n4\n0\n-1\n3\n",
+    );
+}

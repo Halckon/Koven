@@ -132,6 +132,9 @@ pub(super) enum ROp {
         left: Slot,
         right: Slot,
     },
+    IntegerRangeSize {
+        range: Slot,
+    },
     StringClone {
         source: Slot,
     },

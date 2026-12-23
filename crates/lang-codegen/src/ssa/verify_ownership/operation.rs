@@ -28,6 +28,7 @@ pub(super) fn apply_operation(
         | Operation::IntegerRangeConstruct { .. }
         | Operation::IntegerRangeContains { .. }
         | Operation::IntegerRangeEqual { .. }
+        | Operation::IntegerRangeSize { .. }
         | Operation::CheckedIntegerConvert { .. }
         | Operation::IntegerBitwise { .. }
         | Operation::IntegerNot { .. }

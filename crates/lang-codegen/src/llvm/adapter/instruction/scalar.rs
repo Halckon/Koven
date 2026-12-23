@@ -42,6 +42,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             Operation::IntegerRangeEqual { left, right } => {
                 self.lower_integer_range_equal(*left, *right, &results)?
             }
+            Operation::IntegerRangeSize { range } => {
+                self.lower_integer_range_size(*range, &results)?
+            }
             Operation::CheckedIntegerConvert { operand } => {
                 if !self.lower_float_conversion(*operand, &results)? {
                     self.lower_checked_integer_conversion(*operand, &results)?;

@@ -103,7 +103,8 @@ impl ROp {
             | Self::MapSize { owner: slot }
             | Self::MapResultUnwrap { result: slot }
             | Self::MapIterationFirst { source: slot }
-            | Self::RangeLength { view: slot } => vec![*slot],
+            | Self::RangeLength { view: slot }
+            | Self::IntegerRangeSize { range: slot } => vec![*slot],
             Self::Compare { left, right, .. }
             | Self::Binary { left, right, .. }
             | Self::IntegerBitwise { left, right, .. }
