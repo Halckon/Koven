@@ -52,11 +52,11 @@
 | T1 | override 可收紧类型参数 bound，绕过 `Transferable` 等上界；实测 `Rc` 进入另一线程 | 待修：`signatures/members.rs` 的 `MemberContract` |
 | T2 | override 不比较 `borrow … from` 的种类与来源 | 待修：同上 |
 | T3 | 有主体 `when` 的整数字面量不按主体类型定型 | 待修：`checker/when/selector.rs` |
-| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 待中后端归类 |
+| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者待 Elvis 在途分支合入后修；后者需按收窄类型捕获 |
 | R1 | `MutableList` 移空后析构不释放缓冲区 | 待修：`define_container_drop` 按 length 判断分配 |
 | R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 待修：`container.rs` |
 | R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 待修：`resolver/member_lookup.rs` |
-| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | 待归类 |
+| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 待修；Elvis 实参待在途分支合入；其余登记为未完成迁移 |
 | L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 待修：删除旧实现，保留加固版 |
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 待修 |
 | L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 待修 |
@@ -66,19 +66,26 @@
 | O3 | 经借用返回函数得到的闭包别名不延续内层捕获借用；当前仅 check 误接受 | 待修 |
 | O4 | 循环内新建的共享闭包捕获 Copyable 变量，跨回边写入不报冲突；当前仅 check 误接受 | 待修 |
 | O5 | `this` 作 `own` 实参时 check 以无位置的内部错误退出 | 待修：`dataflow/places.rs` |
-| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 待中后端归类 |
+| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 待修：前两类在 drop planner 与 class 收窄准入，第三类在 `when`、`&&`、循环退出的 `this` 补偿 |
+| C1 | String/`String?` 主体的 `when`，候选可经 `inout` 或赋值改写主体（误编译）；候选移走主体时前端报内部错误 | 待修：候选求值期间主体保持共享借用，冲突报 L0135 |
+| C2 | MoveOnly 值类、枚举与 `T` 的 `v == eat(v)` 通过 check，构建报 InvalidModel | 待修：`uses_string_binary_operands` 只覆盖 String |
+| C3 | MoveOnly 值类、枚举 `==` 右侧提前退出时构建报内部错误 | 待修：`equality_operand_loan` |
 
 L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
-S、T、R 各项由复审者用探针复现，尚未独立复核。r4 切面未交结论。
+S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中外，尚未独立复核。
 
 待用户裁定：
 
 1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
 2. 多个通配导入含同名扩展时，按 Guide 02 判歧义，还是按 Guide 05 用 receiver 筛选。
+3. `List<String>` 元素用于 `==`、拼接、插值等只读运算时报 L0136，Guide 12 未说明只读语境是否豁免。
+
+六个切面的未查范围：真实 LSP 往返与并发、TCP/UDP 收发、线程的 TSan、多模块依赖与 `internal`、
+Linux 宿主与 ASan、Compatibility 与 Refine 逐条对照、大型 Array 初始化闭包。
 
 ## 5. 验收标准
 
-- [ ] 六个切面都有结论，写明已查范围与未查部分
+- [x] 六个切面都有结论，写明已查范围与未查部分
 - [ ] 每个已修缺陷有回归测试，并经独立复核
 - [ ] 未修缺陷写明原因与去向
 - [ ] 合流候选通过受影响 crate 的 fmt、clippy、定向测试与文档门禁
