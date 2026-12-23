@@ -93,3 +93,58 @@ fn field_reborrow_two_arg_conflict_and_writability_contract() {
         }
     }
 }
+
+#[kani::proof]
+fn field_reborrow_step_field_access_rejection_never_mutates_granted() {
+    let parent_mode = if kani::any() { Some(any_mode()) } else { None };
+    let field_mut: bool = kani::any();
+    let mode = any_mode();
+    let root_span = Span { start: 1, end: 2 };
+    let access = Span { start: 10, end: 13 };
+    let prior_span = Span { start: 5, end: 8 };
+
+    let initial = match kani::any::<u8>() % 3 {
+        0 => None,
+        1 => Some((Mode::Shared, prior_span)),
+        _ => Some((Mode::Inout, prior_span)),
+    };
+    let mut granted = initial;
+
+    let res = step_field_access(
+        parent_mode,
+        root_span,
+        field_mut,
+        mode,
+        access,
+        &mut granted,
+    );
+    if res.is_some() {
+        // 任何拒绝都不破坏已有借用记录。
+        assert_eq!(granted, initial);
+    } else if initial.is_none() {
+        assert_eq!(granted, Some((mode, access)));
+    } else {
+        // 已有 Shared 借用叠加 Shared 借用时保留首个借用起点。
+        assert_eq!(initial, Some((Mode::Shared, prior_span)));
+        assert_eq!(mode, Mode::Shared);
+        assert_eq!(granted, initial);
+    }
+}
+
+#[kani::proof]
+fn field_reborrow_valid_argument_spans_requires_ampersand_iff_inout() {
+    let mode = any_mode();
+    let has_amp: bool = kani::any();
+    let root_span = Span { start: 1, end: 2 };
+    let field_span = Span { start: 3, end: 4 };
+    let place = Span { start: 10, end: 13 };
+    let ampersand = has_amp.then_some(Span { start: 9, end: 10 });
+    let arg = Argument {
+        field: 0,
+        place,
+        ampersand,
+    };
+
+    let res = valid_argument_spans(20, root_span, field_span, 8, &arg, mode);
+    assert_eq!(res.is_ok(), has_amp == (mode == Mode::Inout));
+}
