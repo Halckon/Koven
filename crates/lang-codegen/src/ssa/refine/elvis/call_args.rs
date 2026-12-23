@@ -87,8 +87,8 @@ pub(super) fn closed_string_call_arguments(
         })
 }
 
-/// Every actual of the call at `source` is a positional, Copyable scalar literal or
-/// name read: evaluating it cannot mutate caller storage or retire a MoveOnly owner.
+/// Every actual of the call at `source` is a positional, Copyable scalar literal, name,
+/// field read or arithmetic over them: evaluating it cannot mutate caller storage or retire a MoveOnly owner.
 pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: ExpressionId) -> bool {
     let ast = inputs.parsed.ast();
     let types = inputs.typed.types();
@@ -100,13 +100,6 @@ pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: Expressio
         (node.payload(), inputs.typed.call(at(source)))
     else {
         return false;
-    };
-    let simple_read = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => return true,
-            _ => return false,
-        }
     };
     arguments.len() == call.arguments().len()
         && call
@@ -154,7 +147,7 @@ pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: Expressio
                     && inputs.typed.copyability(ty) == Copyability::Copyable
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
-                    && simple_read(actual.value)
+                    && super::position::pure_copyable_read(inputs, actual.value, 0)
             })
 }
 

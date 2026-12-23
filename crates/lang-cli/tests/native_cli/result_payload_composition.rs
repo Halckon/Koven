@@ -117,7 +117,7 @@ fun main() {
 }
 
 #[test]
-fn canonical_result_does_not_use_generic_enum_success_admission() {
+fn result_propagation_still_rejects_function_and_shared_payloads() {
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -128,11 +128,11 @@ fn canonical_result_does_not_use_generic_enum_success_admission() {
     )
     .unwrap();
 
-    for nested in ["Result<Int?, Int>", "Result<Result<Int, Int>, Int>"] {
+    for nested in ["(Int) -> Int", "Rc<Token>"] {
         fs::write(
             &source,
             format!(
-                "fun forward(input: Result<{nested}, Int>): Result<{nested}, Int> {{ return Ok(input?) }}"
+                "class Token(val n: Int)\nfun forward(own input: Result<{nested}, Int>): Result<{nested}, Int> {{ return Ok(input?) }}"
             ),
         )
         .unwrap();

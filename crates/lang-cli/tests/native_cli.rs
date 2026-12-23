@@ -16,6 +16,8 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/mixed_nullable_nominal_equality.rs"]
+mod mixed_nullable_nominal_equality;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_char_code.rs"]
@@ -40,8 +42,12 @@ mod nullable_text_presence;
 mod nullable_when_copyable;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
+#[path = "native_cli/result_closed_payload.rs"]
+mod result_closed_payload;
 #[path = "native_cli/safe_member.rs"]
 mod safe_member;
+#[path = "native_cli/unit_element_writes.rs"]
+mod unit_element_writes;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
