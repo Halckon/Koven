@@ -470,3 +470,60 @@ fun main(): Unit {
         b"ok 15\nerr bad -8\nend\ndrop 6\ndrop 3\ndrop 1\n",
     );
 }
+
+#[test]
+fn inout_method_propagation_ends_borrowed_string_args_before_drop() {
+    assert_both_native_entries(
+        r#"
+fun label(ok: Boolean): Result<String, String> {
+    if (!ok) { return Err("bad label".clone()) }
+    return Ok("lbl".clone())
+}
+fun step(x: Int): Result<Int, String> {
+    if (x < 0) { return Err("neg".clone()) }
+    return Ok(x + 1)
+}
+class Log(var count: Int) {
+    deinit() { println("drop log") }
+    inout fun record(borrow msg: String, n: Int): Int {
+        println(msg)
+        this.count = this.count + n
+        return this.count
+    }
+    inout fun recordTwo(borrow a: String, borrow b: String, n: Int): Int {
+        println("${a}:${b}")
+        this.count = this.count + n
+        return this.count
+    }
+}
+fun single(x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.record("hi".clone(), step(x)?))
+}
+fun two(x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.recordTwo("one".clone(), "two".clone(), step(x)?))
+}
+fun chained(ok: Boolean, x: Int): Result<Int, String> {
+    var log = Log(0)
+    return Ok(log.record(label(ok)?, step(x)?))
+}
+fun show(r: Result<Int, String>): Unit {
+    when (r) {
+        is Ok -> println("ok ${r.success}")
+        is Err -> println(r.error)
+    }
+}
+fun main(): Unit {
+    show(single(5))
+    show(single(-1))
+    show(two(5))
+    show(two(-1))
+    show(chained(true, 5))
+    show(chained(false, 5))
+    show(chained(true, -1))
+}
+"#,
+        b"hi\ndrop log\nok 6\ndrop log\nneg\none:two\ndrop log\nok 6\ndrop log\nneg\nlbl\ndrop log\nok 6\ndrop log\nbad label\ndrop log\nneg\n",
+    );
+}

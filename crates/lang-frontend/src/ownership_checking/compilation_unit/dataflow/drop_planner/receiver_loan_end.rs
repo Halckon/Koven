@@ -534,37 +534,47 @@ impl DropPlanner<'_, '_> {
         if origin.source_unit() != self.checker.source_unit {
             return false;
         }
-        let owner = match fact.target() {
-            UnitReceiverOwnershipTarget::Place(place) => {
-                self.observes_bounded_receiver(fact)
-                    && place.is_root()
-                    && typed.symbol_type(place.root()) == Some(fact.receiver_type())
-                    && self
-                        .checker
-                        .place(origin.expression())
-                        .is_ok_and(|actual| actual.as_ref() == Some(place))
+        let owner_mode = match fact.kind() {
+            UnitReceiverOwnershipKind::SharedLoan => {
+                let owner = match fact.target() {
+                    UnitReceiverOwnershipTarget::Place(place) => {
+                        self.observes_bounded_receiver(fact)
+                            && place.is_root()
+                            && typed.symbol_type(place.root()) == Some(fact.receiver_type())
+                            && self
+                                .checker
+                                .place(origin.expression())
+                                .is_ok_and(|actual| actual.as_ref() == Some(place))
+                    }
+                    UnitReceiverOwnershipTarget::Temporary(temporary) => {
+                        *temporary == origin
+                            && typed.expression_type(origin) == Some(fact.receiver_type())
+                            && self.is_move_only_temporary(origin.expression())
+                    }
+                    UnitReceiverOwnershipTarget::This(_) => false,
+                };
+                owner.then_some(ParameterMode::Borrow)
             }
-            UnitReceiverOwnershipTarget::Temporary(temporary) => {
-                *temporary == origin
-                    && typed.expression_type(origin) == Some(fact.receiver_type())
-                    && self.is_move_only_temporary(origin.expression())
-            }
-            UnitReceiverOwnershipTarget::This(_) => false,
+            UnitReceiverOwnershipKind::ExclusiveLoan => self
+                .observes_exclusive_root_return(fact)
+                .then_some(ParameterMode::Inout),
+            _ => None,
         };
-        owner
-            && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
-            && typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|s| s.nominal())
-                .is_some_and(|class| class.kind() == NominalKind::Class)
+        let Some(expected_mode) = owner_mode else {
+            return false;
+        };
+        typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|s| s.nominal())
+            .is_some_and(|class| class.kind() == NominalKind::Class)
             && self.checker.entered_calls.contains(&call)
             && self.checker.call_dispatch.get(&call) == Some(&true)
             && typed.call(call).is_some_and(|descriptor| {
                 matches!(descriptor.target(), UnitCallTarget::Symbol(_))
                     && descriptor.result_source() == CallableResultSource::Owned
                     && descriptor.receiver().is_some_and(|receiver| {
-                        receiver.mode() == ParameterMode::Borrow
+                        receiver.mode() == expected_mode
                             && !receiver.is_qualified_super()
                             && receiver.origin() == fact.source()
                             && receiver.ty() == fact.receiver_type()
