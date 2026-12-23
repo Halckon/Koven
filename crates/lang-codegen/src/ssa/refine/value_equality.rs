@@ -70,12 +70,18 @@ impl ValueEquality {
         Self::for_type(inputs, left, &mut BTreeSet::new())
     }
 
-    /// Equality plan for a `value class` that owns `String` fields (and/or Copyable fields).
+    /// Equality plan for a MoveOnly `value class` or `enum class` that owns `String` fields/payloads.
     pub(super) fn move_value_class(
         inputs: &RefineInputs<'_>,
         left: UnitTypeId,
         right: UnitTypeId,
     ) -> Option<Self> {
+        let storage = |ty| match inputs.typed.types().get(ty) {
+            Some(UnitTypeKind::EnumCase { root, .. }) => inputs.concrete(*root).unwrap_or(*root),
+            _ => ty,
+        };
+        let left = storage(left);
+        let right = storage(right);
         let typed = inputs.typed;
         let types = typed.types();
         if left != right && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
@@ -89,20 +95,54 @@ impl ValueEquality {
             return None;
         };
         let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
-        if nominal.kind() != NominalKind::ValueClass
-            || typed.copyability(left) == Copyability::Copyable
-        {
+        if typed.copyability(left) == Copyability::Copyable {
             return None;
         }
         let mut active = BTreeSet::new();
-        active.insert(left);
-        let fields = resolve_nominal_runtime_field_types(typed, left, nominal, arguments)
-            .ok()?
-            .into_iter()
-            .map(|field| Some((field, Self::for_move_field(inputs, field, &mut active)?)))
-            .collect::<Option<Vec<_>>>()?;
-        let plan = Self::Fields(fields);
+        let plan = match nominal.kind() {
+            NominalKind::ValueClass => {
+                active.insert(left);
+                let fields = resolve_nominal_runtime_field_types(typed, left, nominal, arguments)
+                    .ok()?
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_move_field(inputs, field, &mut active)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                Self::Fields(fields)
+            }
+            NominalKind::EnumClass => Self::inline_move_enum(inputs, left, nominal, &mut active)?,
+            _ => return None,
+        };
         plan.uses_loans().then_some(plan)
+    }
+
+    fn inline_move_enum(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        nominal: &UnitNominalSignature,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        if typed.copyability(ty) == Copyability::Copyable || !active.insert(ty) {
+            return None;
+        }
+        let payloads = resolve_enum_runtime_payload_types(typed, ty, inputs.span).ok()?;
+        let cases = nominal
+            .enum_cases()
+            .iter()
+            .zip(payloads)
+            .map(|(case, fields)| {
+                let fields = fields
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_move_field(inputs, field, active)?)))
+                    .collect::<Option<_>>()?;
+                Some(EnumCaseEquality {
+                    case: case.type_symbol(),
+                    fields,
+                })
+            })
+            .collect::<Option<_>>()?;
+        active.remove(&ty);
+        Some(Self::Enum(ty, cases))
     }
 
     fn for_move_field(
@@ -118,16 +158,25 @@ impl ValueEquality {
                 arguments,
             } if typed.copyability(ty) != Copyability::Copyable => {
                 let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
-                if nominal.kind() != NominalKind::ValueClass || !active.insert(ty) {
-                    return None;
+                match nominal.kind() {
+                    NominalKind::ValueClass => {
+                        if !active.insert(ty) {
+                            return None;
+                        }
+                        let fields =
+                            resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+                                .ok()?
+                                .into_iter()
+                                .map(|field| {
+                                    Some((field, Self::for_move_field(inputs, field, active)?))
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                        active.remove(&ty);
+                        Some(Self::Fields(fields))
+                    }
+                    NominalKind::EnumClass => Self::inline_move_enum(inputs, ty, nominal, active),
+                    _ => None,
                 }
-                let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
-                    .ok()?
-                    .into_iter()
-                    .map(|field| Some((field, Self::for_move_field(inputs, field, active)?)))
-                    .collect::<Option<Vec<_>>>()?;
-                active.remove(&ty);
-                Some(Self::Fields(fields))
             }
             _ => Self::for_type(inputs, ty, active),
         }

@@ -142,106 +142,6 @@ impl Builder<'_, '_> {
         Ok((loan, temp))
     }
 
-    fn branch_move_value_equality(
-        &mut self,
-        plan: &ValueEquality,
-        left_loan: Slot,
-        right_loan: Slot,
-        (equal, unequal): (BlockRef, BlockRef),
-        span: Span,
-    ) -> Result<(), LoweringError> {
-        match plan {
-            ValueEquality::Always => self.goto(equal, span),
-            ValueEquality::String => {
-                let boolean = self.boolean_type(span)?;
-                let condition = self.value(
-                    ROp::StringEqual {
-                        left: left_loan,
-                        right: right_loan,
-                    },
-                    EntityType::Value(boolean),
-                    span,
-                )?;
-                self.terminate(
-                    RTerm::Branch {
-                        condition,
-                        when_true: equal,
-                        when_false: unequal,
-                    },
-                    span,
-                )
-            }
-            ValueEquality::Fields(fields) => {
-                for (index, (field, field_plan)) in fields.iter().enumerate() {
-                    if matches!(field_plan, ValueEquality::Always) {
-                        continue;
-                    }
-                    let field_ssa = self.ssa_type(*field, span)?;
-                    let left_field = self.value(
-                        ROp::SharedFieldLoan {
-                            base: left_loan,
-                            field: index,
-                        },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: field_ssa,
-                        },
-                        span,
-                    )?;
-                    let right_field = self.value(
-                        ROp::SharedFieldLoan {
-                            base: right_loan,
-                            field: index,
-                        },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: field_ssa,
-                        },
-                        span,
-                    )?;
-                    let next = self.body.block();
-                    let fail = self.body.block();
-                    if field_plan.uses_loans() {
-                        self.branch_move_value_equality(
-                            field_plan,
-                            left_field,
-                            right_field,
-                            (next, fail),
-                            span,
-                        )?;
-                    } else {
-                        let left_val = self.value(
-                            ROp::ReadLoan { loan: left_field },
-                            EntityType::Value(field_ssa),
-                            span,
-                        )?;
-                        let right_val = self.value(
-                            ROp::ReadLoan { loan: right_field },
-                            EntityType::Value(field_ssa),
-                            span,
-                        )?;
-                        self.branch_value_equality(
-                            field_plan,
-                            left_val,
-                            right_val,
-                            (next, fail),
-                            span,
-                        )?;
-                    }
-                    self.block = Some(fail);
-                    self.push(ROp::BorrowEnd { loan: right_field }, Vec::new(), span)?;
-                    self.push(ROp::BorrowEnd { loan: left_field }, Vec::new(), span)?;
-                    self.goto(unequal, span)?;
-                    self.block = Some(next);
-                    self.push(ROp::BorrowEnd { loan: right_field }, Vec::new(), span)?;
-                    self.push(ROp::BorrowEnd { loan: left_field }, Vec::new(), span)?;
-                }
-                self.goto(equal, span)
-            }
-            _ => Err(error(LoweringErrorKind::UnsupportedNode, span)),
-        }
-    }
-
     pub(super) fn branch_value_equality(
         &mut self,
         plan: &ValueEquality,
@@ -932,3 +832,4 @@ impl Builder<'_, '_> {
 
 mod compound;
 pub(in crate::ssa::refine::build) mod field;
+mod move_equality;

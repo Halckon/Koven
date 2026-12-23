@@ -521,3 +521,35 @@ fun main(): Unit {
     );
 }
 
+/// SPEC-1261 (L1)：含 `String` 载荷的 MoveOnly `enum class`（含空 case、混合载荷、嵌套值类与临时构造）支持直接 `==`/`!=`。
+#[test]
+fn move_only_enum_with_string_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Tag(val name: String, val id: Int)
+enum class Msg {
+    Text(body: String),
+    Named(tag: Tag, extra: String),
+    Empty
+}
+
+fun main(): Unit {
+    val a = Msg.Text("hello")
+    val b = Msg.Text("hello")
+    val c = Msg.Text("world")
+    val e = Msg.Empty
+    if (a != b || a == c || a == e || e != Msg.Empty) { error("Msg.Text local") }
+    if (Msg.Text("hi") != Msg.Text("hi") || Msg.Text("hi") == Msg.Text("yo")) { error("Msg.Text temp") }
+
+    val n1 = Msg.Named(Tag("k", 7), "v")
+    val n2 = Msg.Named(Tag("k", 7), "v")
+    val n3 = Msg.Named(Tag("k", 7), "w")
+    val n4 = Msg.Named(Tag("x", 7), "v")
+    if (n1 != n2 || n1 == n3 || n1 == n4 || n1 == a || n1 == e) { error("Msg.Named") }
+    println("move enum string eq ok")
+}
+"#,
+        b"move enum string eq ok\n",
+    );
+}
+
