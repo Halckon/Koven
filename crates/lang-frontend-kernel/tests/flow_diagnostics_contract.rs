@@ -376,3 +376,52 @@ fn flow_diagnostics_dedups_loop_interior_early_return_and_duplicate_backedge_mov
     assert_eq!(errors[1].span, sp(30, 32));
     assert_eq!(errors[1].prior_move, Some(sp(20, 22)));
 }
+
+#[test]
+fn flow_diagnostics_suppresses_loop_backedge_rejection_when_body_has_forward_error() {
+    // b0: Init(0); Goto(1)
+    // b1 (header): Branch(2, 3)
+    // b2 (body): Move(0) @ 10..12; Move(0) @ 14..16 (首轮前向错误); Goto(1)
+    // b3 (exit): Return
+    let input = Input {
+        source_len: 32,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![Local {
+            ty: 0,
+            scoped: false,
+            root: Root::Owned,
+            mutable: false,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![
+            Block {
+                statements: vec![stmt(Op::Init(0), 0, 2)],
+                edge: Edge::Goto(1),
+                span: sp(0, 4),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(2, 3),
+                span: sp(5, 8),
+            },
+            Block {
+                statements: vec![stmt(Op::Move(0), 10, 12), stmt(Op::Move(0), 14, 16)],
+                edge: Edge::Goto(1),
+                span: sp(10, 18),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Return,
+                span: sp(20, 22),
+            },
+        ],
+    };
+
+    let errors = flow_diagnostics(&input).unwrap();
+    // 循环体首轮前向已有 14..16 错误，因此不再额外附加回边诱发的 10..12 错误。
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].code, "MOVE_UNAVAILABLE");
+    assert_eq!(errors[0].span, sp(14, 16));
+    assert_eq!(errors[0].prior_move, Some(sp(10, 12)));
+}

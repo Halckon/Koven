@@ -268,7 +268,21 @@ fn dedup_loop_backedge_rejections(
         }
         let in_interior = |b: usize| natural[b] || !outside[b];
 
-        // 3. 对循环内部由回边诱发（非首轮前向错误）的不可用拒绝按局部去重，仅保留首条重复边移动点。
+        // 3. 与前端 `if self.diagnostics.len() == errors { check_loop_backedge(...) }` 对齐：
+        // 若循环内部首轮前向遍历已产生语义拒绝，则跳过该循环内部的全部回边诱发拒绝；
+        // 否则对循环内部回边诱发的不可用拒绝按局部去重，仅保留首条重复边移动点。
+        let has_forward_error = raw.iter().enumerate().any(|(idx, (b, e))| {
+            !drop_indices.contains(&idx) && in_interior(*b) && is_forward(*b, e)
+        });
+        if has_forward_error {
+            for (idx, (b, e)) in raw.iter().enumerate() {
+                if !drop_indices.contains(&idx) && in_interior(*b) && !is_forward(*b, e) {
+                    drop_indices.insert(idx);
+                }
+            }
+            continue;
+        }
+
         let mut locals: Vec<LocalId> = raw
             .iter()
             .enumerate()

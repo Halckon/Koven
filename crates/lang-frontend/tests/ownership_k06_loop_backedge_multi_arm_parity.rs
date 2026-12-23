@@ -144,3 +144,116 @@ fun whileMoveAndPostLoopReuseBothReported(cond: Boolean): Unit {
         &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
     );
 }
+
+#[test]
+fn k06_loop_backedge_two_locals_for_loop_continue_and_nested_loops_match_frontend() {
+    let text = r#"
+class Handle(val id: Int) { deinit() {} }
+fun eat(own h: Handle): Unit {}
+
+fun whileTwoDistinctLocalsMovedInMultiArms(cond: Boolean, tag: Int): Unit {
+    val a = Handle(1)
+    val b = Handle(2)
+    while (cond) {
+        when (tag) {
+            0 -> {
+                eat(a)
+                return
+            }
+            1 -> eat(a)
+            2 -> {
+                eat(b)
+                return
+            }
+            else -> eat(b)
+        }
+    }
+}
+
+fun forLoopTwoArmsMoveSameHandle(flag: Boolean): Unit {
+    val h = Handle(1)
+    for (i in 0..<3) {
+        if (flag) {
+            eat(h)
+        } else {
+            eat(h)
+        }
+    }
+}
+
+fun loopContinueAndEarlyReturnArmsMoveSameHandle(flag: Boolean, stop: Boolean): Unit {
+    val h = Handle(1)
+    loop {
+        if (stop) {
+            eat(h)
+            return
+        }
+        if (flag) {
+            eat(h)
+            continue
+        }
+        break
+    }
+}
+
+fun forwardDoubleMoveInsideWhilePreservesFirstPassError(cond: Boolean): Unit {
+    val h = Handle(1)
+    while (cond) {
+        eat(h)
+        eat(h)
+    }
+}
+
+fun nestedWhileInnerMultiArmMovesOuterHandle(a: Boolean, b: Boolean, tag: Int): Unit {
+    val h = Handle(1)
+    while (a) {
+        while (b) {
+            when (tag) {
+                0 -> {
+                    eat(h)
+                    return
+                }
+                1 -> eat(h)
+                else -> {}
+            }
+        }
+    }
+}
+"#;
+    let (shadow, k02) = run_suite(text);
+    assert_eq!(
+        shadow_of(&shadow, "whileTwoDistinctLocalsMovedInMultiArms"),
+        &ShadowOutcome::Agree { rejected: true }
+    );
+    assert_eq!(
+        k02_of(&k02, "whileTwoDistinctLocalsMovedInMultiArms"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+    );
+    for name in [
+        "forLoopTwoArmsMoveSameHandle",
+        "loopContinueAndEarlyReturnArmsMoveSameHandle",
+        "nestedWhileInnerMultiArmMovesOuterHandle",
+    ] {
+        assert_eq!(
+            shadow_of(&shadow, name),
+            &ShadowOutcome::Agree { rejected: true },
+            "shadow mismatch for {name}"
+        );
+        assert_eq!(
+            k02_of(&k02, name),
+            &K02Outcome::AgreeDiagnostics { rejected_count: 1 },
+            "k02 mismatch for {name}"
+        );
+    }
+    assert_eq!(
+        shadow_of(
+            &shadow,
+            "forwardDoubleMoveInsideWhilePreservesFirstPassError"
+        ),
+        &ShadowOutcome::Agree { rejected: true }
+    );
+    assert_eq!(
+        k02_of(&k02, "forwardDoubleMoveInsideWhilePreservesFirstPassError"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
+}
