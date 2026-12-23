@@ -728,7 +728,11 @@ fn supports_structural_capability<'a>(
                             && nominal(*declaration)
                                 .is_some_and(|d| d.kind() == NominalKind::ValueClass)))) =>
             {
-                if copyability(field) != Copyability::Copyable {
+                let move_only_value_eq = capability == Capability::Equatable
+                    && context == PayloadContext::ValueClass
+                    && copyability(field) == Copyability::MoveOnly
+                    && nominal(*declaration).is_some_and(|d| d.kind() == NominalKind::ValueClass);
+                if copyability(field) != Copyability::Copyable && !move_only_value_eq {
                     return false;
                 }
                 fields.push((

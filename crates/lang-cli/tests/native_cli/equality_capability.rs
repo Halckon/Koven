@@ -750,3 +750,32 @@ fun main(): Unit {
         b"true,false,true,false,false,false\n",
     );
 }
+
+#[test]
+fn closed_generic_move_only_value_class_satisfies_equatable_bound() {
+    assert_both_native_entries(
+        r#"
+value class Box<T>(val item: T)
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val b1 = Box("a")
+    val b2 = Box("a")
+    val b3 = Box("b")
+    println("${eq(b1, b2)},${eq(b1, b3)}")
+
+    val o1: Box<String?> = Box("hi")
+    val o2: Box<String?> = Box(null)
+    val o3: Box<String?> = Box(null)
+    println("${eq(o1, o1)},${eq(o1, o2)},${eq(o2, o3)}")
+
+    val n1 = Box(Box("x"))
+    val n2 = Box(Box("x"))
+    val n3 = Box(Box("y"))
+    println("${eq(n1, n2)},${eq(n1, n3)}")
+}
+"#,
+        b"true,false\ntrue,false,true\ntrue,false\n",
+    );
+}
