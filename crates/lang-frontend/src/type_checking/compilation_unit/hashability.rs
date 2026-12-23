@@ -403,6 +403,7 @@ fn supports_structural_capability<'a>(
                 };
                 if expected_kind == NominalKind::EnumClass {
                     let mut expanded = BTreeSet::new();
+                    let mut pending_values = Vec::new();
                     if !layout_components(descriptor).all(|template| {
                         resolve_type(template).is_some_and(|actual| {
                             scalar_payload(actual)
@@ -429,13 +430,38 @@ fn supports_structural_capability<'a>(
                                                             | BuiltinType::LongRange
                                                     ))
                                                 )
-                                        )))
+                                        )
+                                        || match types.get(actual) {
+                                            Some(UnitTypeKind::Nominal {
+                                                declaration: nested_decl,
+                                                arguments: nested_args,
+                                            }) if value_payload(actual) => {
+                                                pending_values.push(if nested_args.is_empty() {
+                                                    WorkItem::Type(actual)
+                                                } else {
+                                                    WorkItem::Nominal(
+                                                        *nested_decl,
+                                                        nested_args.clone(),
+                                                        false,
+                                                    )
+                                                });
+                                                true
+                                            }
+                                            Some(UnitTypeKind::Nullable(inner))
+                                                if value_payload(*inner) =>
+                                            {
+                                                pending_values.push(WorkItem::Type(*inner));
+                                                true
+                                            }
+                                            _ => false,
+                                        }))
                                 || (capability == Capability::Equatable
                                     && admit_scalar_enum(actual, &mut expanded))
                         })
                     }) {
                         return false;
                     }
+                    fields.extend(pending_values.into_iter().map(|item| (item, context)));
                     continue;
                 }
                 for field in descriptor.fields() {

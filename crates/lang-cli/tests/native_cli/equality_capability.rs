@@ -459,3 +459,36 @@ fun main(): Unit {
         b"generic enum range equatable ok\n",
     );
 }
+
+/// SPEC-1259 (L1)：闭合泛型 Copyable 枚举携带 Copyable `value class` 与可空 `value class` 载荷满足直接相等与 `<T: Equatable>`。
+#[test]
+fn closed_generic_enum_value_class_payload_satisfies_equatable() {
+    super::assert_both_native_entries(
+        r#"
+value class P(val x: Int, val y: Int)
+enum class BoxE<T> { V(v: T), E }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val a: BoxE<P> = BoxE.V(P(1, 2))
+    val b: BoxE<P> = BoxE.V(P(1, 2))
+    val c: BoxE<P> = BoxE.V(P(1, 3))
+    val e: BoxE<P> = BoxE.E
+    if (a != b || a == c || a == e || !same(a, b) || same(a, c) || same(a, e)) {
+        error("BoxE<P>")
+    }
+
+    val n1: BoxE<P?> = BoxE.V(P(4, 5))
+    val n2: BoxE<P?> = BoxE.V(null)
+    val n3: BoxE<P?> = BoxE.V(P(4, 5))
+    val n4: BoxE<P?> = BoxE.V(null)
+    if (!same(n1, n3) || same(n1, n2) || !same(n2, n4)) {
+        error("BoxE<P?>")
+    }
+    println("generic enum value class equatable ok")
+}
+"#,
+        b"generic enum value class equatable ok\n",
+    );
+}

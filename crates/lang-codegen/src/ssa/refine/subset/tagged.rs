@@ -87,7 +87,6 @@ impl Checker<'_, '_> {
             }
             _ => (None, None, None, None),
         };
-        let inline_value_payloads = signature.type_parameters().is_empty();
         let supported = cases
             .into_iter()
             .zip(signature.enum_cases())
@@ -101,11 +100,10 @@ impl Checker<'_, '_> {
                             Some(UnitTypeKind::Nullable(inner))
                                 if self.nullable_scalar_inner(*inner)
                                     || self.range_type(*inner)
-                                    || (inline_value_payloads
-                                        && self.copyable_enum_value_payload(
-                                            *inner,
-                                            &mut BTreeSet::new(),
-                                        ))
+                                    || self.copyable_enum_value_payload(
+                                        *inner,
+                                        &mut BTreeSet::new(),
+                                    )
                         )
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Err" && nullable_result_error == Some(payload))
@@ -116,8 +114,7 @@ impl Checker<'_, '_> {
                             && result_value_error == Some(payload)
                             && self.value_class_seen(payload, active))
                         || self.copyable_enum_type_seen(payload, active, completed)
-                        || (inline_value_payloads
-                            && self.copyable_enum_value_payload(payload, &mut BTreeSet::new()))
+                        || self.copyable_enum_value_payload(payload, &mut BTreeSet::new())
                 })
             });
         active.remove(&ty);
