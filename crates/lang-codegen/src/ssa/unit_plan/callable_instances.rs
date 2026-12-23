@@ -558,7 +558,8 @@ impl<'a> CallablePlanner<'a> {
                     .or_insert(operand_span);
             }
             if let Some(arms) = self.guarded_borrowed_arms(
-                call.expression(),
+                &current,
+                call,
                 expression,
                 mapping.parameter_index(),
                 operand_span,

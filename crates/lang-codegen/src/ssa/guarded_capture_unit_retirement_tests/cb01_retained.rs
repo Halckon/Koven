@@ -167,6 +167,14 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
             let [_, EntityId::Loan(times)] = first.parameters.as_slice() else {
                 panic!("actual scalar Borrow input")
             };
+            let incoming_scalar_type = function.entity(EntityId::Loan(*times)).unwrap().ty;
+            assert!(matches!(
+                incoming_scalar_type,
+                crate::ssa::model::EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                }
+            ));
             let times_pos = edge
                 .arguments
                 .iter()
@@ -175,6 +183,14 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
             let EntityId::Loan(times) = block.parameters[times_pos] else {
                 panic!("forwarded scalar input")
             };
+            assert_eq!(
+                function.entity(EntityId::Loan(times)).unwrap().ty,
+                incoming_scalar_type
+            );
+            assert_eq!(
+                function.entity(EntityId::Loan(scalar)).unwrap().ty,
+                incoming_scalar_type
+            );
             let scalar_op = instructions
                 .iter()
                 .find(|inst| inst.results == [EntityId::Loan(scalar)])

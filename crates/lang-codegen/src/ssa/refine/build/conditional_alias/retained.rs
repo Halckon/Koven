@@ -81,7 +81,15 @@ impl Builder<'_, '_> {
             .and_then(|key| self.inputs.function_ids.get(key))
             .ok_or_else(missing)?;
         let scalar_root = self.reference(self.span(shape.scalar))?;
-        if !self.borrowed.contains_key(&scalar_root)
+        // An incoming Inout loan is not the proven ordinary Shared formal,
+        // even though the general reborrow helper can read through either.
+        let incoming = *self.borrowed.get(&scalar_root).ok_or_else(missing)?;
+        let scalar_target = self.ssa_type(self.c(scalar_type), self.span(shape.scalar))?;
+        if self.body.slots.get(incoming.0)
+            != Some(&EntityType::Loan {
+                kind: crate::ssa::model::LoanKind::Shared,
+                target: scalar_target,
+            })
             || !matches!(receipt.scalar_loan().target(), UnitLoanTarget::Place(place) if place.root() == scalar_root && place.is_root())
         {
             return Err(missing());
@@ -175,6 +183,14 @@ impl Builder<'_, '_> {
             let scalar_loan = self
                 .reborrow_call_argument(call.expression(), shape.scalar, scalar_type)?
                 .ok_or_else(missing)?;
+            if self.body.slots.get(scalar_loan.0)
+                != Some(&EntityType::Loan {
+                    kind: crate::ssa::model::LoanKind::Shared,
+                    target: scalar_target,
+                })
+            {
+                return Err(missing());
+            }
             let (view_loan, environment_loan) = self.lend_callable_owner(
                 owner,
                 physical,
