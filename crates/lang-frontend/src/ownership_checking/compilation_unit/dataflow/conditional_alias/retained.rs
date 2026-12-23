@@ -1,0 +1,336 @@
+//! Narrow source matcher: immutable pair, read-only print before a two-argument
+//! direct callback consumer, and two original root reads afterwards.
+use super::*;
+use crate::parser::StringPart;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::ownership_checking::compilation_unit) struct RetainedSite {
+    pub(in crate::ownership_checking::compilation_unit) prelude: [StatementId; 4],
+    pub(in crate::ownership_checking::compilation_unit) suffix: StatementId,
+    pub(in crate::ownership_checking::compilation_unit) reads: [UnitExpressionId; 2],
+    pub(in crate::ownership_checking::compilation_unit) scalar: (UnitExpressionId, UnitSymbolId),
+}
+
+impl Checker<'_> {
+    pub(super) fn retained_alias_site(
+        &self,
+        scope: StatementId,
+        elements: &[StatementId],
+    ) -> Option<Site> {
+        let &[
+            a,
+            b,
+            left,
+            right,
+            split_statement,
+            between,
+            call_statement,
+            suffix,
+        ] = elements
+        else {
+            return None;
+        };
+        let ast = self.parsed.ast();
+        let payload = |id| ast.expressions().get(id).ok().map(|n| n.payload());
+        let declaration = |id| {
+            let Statement::LocalVariable { declaration } = ast.statements().get(id).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            Some((*self.marker_symbol(*name)?, *initializer))
+        };
+        let reference = |id| {
+            let node = ast.expressions().get(id).ok()?;
+            matches!(node.payload(), Expression::Name).then_some(())?;
+            self.reference_symbol(node.span())
+        };
+        let statement_expression = |id| {
+            let Statement::Expression { expression } = ast.statements().get(id).ok()?.payload()
+            else {
+                return None;
+            };
+            Some(*expression)
+        };
+        let (a_symbol, a_initializer) = declaration(a)?;
+        let (b_symbol, b_initializer) = declaration(b)?;
+        if a_symbol == b_symbol
+            || !self.is_move_only_variable(a_symbol)
+            || !self.is_move_only_variable(b_symbol)
+        {
+            return None;
+        }
+        self.construction_descriptors
+            .get(&self.unit_expression(a_initializer))?;
+        self.construction_descriptors
+            .get(&self.unit_expression(b_initializer))?;
+        let (left_symbol, left_formation) = declaration(left)?;
+        let (right_symbol, right_formation) = declaration(right)?;
+        let arms = [
+            self.conditional_capture_identity(left_formation)?,
+            self.conditional_capture_identity(right_formation)?,
+        ];
+        if arms[0].source != a_symbol
+            || arms[1].source != b_symbol
+            || left_symbol == right_symbol
+            || !self.is_move_only_variable(left_symbol)
+            || !self.is_move_only_variable(right_symbol)
+        {
+            return None;
+        }
+        let (chosen, split) = declaration(split_statement)?;
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } = payload(split)?
+        else {
+            return None;
+        };
+        let arm_name = |id| {
+            let node = ast.statements().get(id).ok()?;
+            let node = if let Statement::ControlBody { elements } = node.payload() {
+                let [only] = elements.as_slice() else {
+                    return None;
+                };
+                ast.statements().get(*only).ok()?
+            } else {
+                node
+            };
+            let Statement::Expression { expression } = node.payload() else {
+                return None;
+            };
+            reference(*expression)
+        };
+        if self.symbol_kind(reference(*condition)?) != Some(SymbolKind::ValueParameter)
+            || arm_name(*then_branch)? != left_symbol
+            || arm_name(*other)? != right_symbol
+            || !self.is_move_only_variable(chosen)
+            || [left_symbol, right_symbol]
+                .iter()
+                .any(|symbol| self.statement_live_after[split_statement.index()].contains(symbol))
+            || self.statement_live_after[call_statement.index()].contains(&chosen)
+            || !self.statement_live_after[between.index()].contains(&chosen)
+            || ![a_symbol, b_symbol]
+                .iter()
+                .all(|root| self.statement_live_after[call_statement.index()].contains(root))
+        {
+            return None;
+        }
+        let call = statement_expression(call_statement)?;
+        let Expression::Call {
+            callee, arguments, ..
+        } = payload(call)?
+        else {
+            return None;
+        };
+        reference(*callee)?;
+        let [scalar, callback] = arguments.as_slice() else {
+            return None;
+        };
+        if reference(callback.value)? != chosen {
+            return None;
+        }
+        let scalar_symbol = reference(scalar.value)?;
+        if self.symbol_kind(scalar_symbol) != Some(SymbolKind::ValueParameter) {
+            return None;
+        }
+        let typed = self.typed.call(self.unit_expression(call))?;
+        let [first, second] = typed.arguments() else {
+            return None;
+        };
+        if !matches!(typed.target(), UnitCallTarget::Declaration(_))
+            || !typed.instance().type_arguments().is_empty()
+            || typed.aborts()
+            || typed.receiver().is_some()
+            || typed.borrow_return().is_some()
+            || self.typed.types().get(typed.return_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || [*first, *second].iter().enumerate().any(|(i, a)| {
+                a.argument_index() != i
+                    || a.parameter_index() != i
+                    || a.mode() != ParameterMode::Borrow
+                    || a.crosses_thread()
+            })
+            || self.typed.types().get(first.parameter_type())
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            || !matches!(self.typed.types().get(second.parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && self.typed.types().get(*return_type)==Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+        {
+            return None;
+        }
+        let printed = |statement| {
+            let id = statement_expression(statement)?;
+            let fact = self.typed.call(self.unit_expression(id))?;
+            let Expression::Call { arguments, .. } = payload(id)? else {
+                return None;
+            };
+            let [arg] = arguments.as_slice() else {
+                return None;
+            };
+            let Expression::String { parts } = payload(arg.value)? else {
+                return None;
+            };
+            let [parameter] = fact.arguments() else {
+                return None;
+            };
+            if !fact.prints_line()
+                || fact.aborts()
+                || fact.receiver().is_some()
+                || fact.borrow_return().is_some()
+                || self
+                    .typed
+                    .expression_falls_through(self.unit_expression(id))
+                    != Some(true)
+                || self.typed.types().get(fact.return_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || parameter.argument_index() != 0
+                || parameter.parameter_index() != 0
+                || parameter.mode() != ParameterMode::Borrow
+                || parameter.crosses_thread()
+                || parts
+                    .iter()
+                    .any(|part| matches!(part, StringPart::Error(_)))
+            {
+                return None;
+            }
+            Some((
+                id,
+                parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        StringPart::Interpolation { expression, .. } => Some(*expression),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let (start, scalar_reads) = printed(between)?;
+        let [scalar_read] = scalar_reads.as_slice() else {
+            return None;
+        };
+        if reference(*scalar_read)? != scalar_symbol {
+            return None;
+        }
+        let (_, root_reads) = printed(suffix)?;
+        let [a_read, b_read] = root_reads.as_slice() else {
+            return None;
+        };
+        let base = |id, root| {
+            let Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            } = payload(id)?
+            else {
+                return None;
+            };
+            (reference(*receiver)? == root).then(|| self.unit_expression(*receiver))
+        };
+        Some(Site {
+            scope,
+            statements: [split_statement, call_statement],
+            split: self.unit_expression(split),
+            call: self.unit_expression(call),
+            prefix: Some((between, self.unit_expression(start))),
+            preformed: Some([(left, left_symbol), (right, right_symbol)]),
+            idle_provider: None,
+            when_condition: None,
+            view_operand: Some(self.unit_expression(callback.value)),
+            alias: None,
+            initial: chosen,
+            chosen,
+            arms,
+            capture: CapturePolicy::Shared,
+            retained: Some(RetainedSite {
+                prelude: [a, b, left, right],
+                suffix,
+                reads: [base(*a_read, a_symbol)?, base(*b_read, b_symbol)?],
+                scalar: (self.unit_expression(scalar.value), scalar_symbol),
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
+    use crate::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoweringFacts};
+    const SOURCE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko"
+    ));
+    const ESCAPE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_escape_rejected.ko"
+    ));
+    #[test]
+    fn original_retained_alias_uses_real_call_loans_and_later_root_rows() {
+        for rooted in [false, true] {
+            let f = Fixture::standard_source("cb01-original.ko", SOURCE, rooted);
+            let shared = f.shared();
+            assert!(
+                shared.diagnostics().is_empty(),
+                "{:?}",
+                shared.diagnostics()
+            );
+            assert!(shared.deferred().is_empty(), "{:?}", shared.deferred());
+            let call =
+                UnitExpressionId::new(f.source(0), f.expression(0, "invoke(times, selected)"));
+            let proof = shared
+                .retained_alias_view(call)
+                .expect("actual retained continuation");
+            assert!(shared.conditional_alias_view(call).is_none());
+            assert_eq!(shared.retained_alias_cleanup(proof.scope()), Some(proof));
+            assert_eq!(proof.ordered_statements().count(), 8);
+            assert_eq!(proof.callback_slot(), 1);
+            assert_eq!(proof.view_end().call(), call);
+            assert_eq!(proof.scalar_loan().call(), call);
+            assert_ne!(proof.view_end().argument(), proof.scalar_loan().argument());
+            assert_eq!(proof.flat_chosen().point(), UnitDropPoint::CallReturn(call));
+            for (i, row) in proof.skipped_holders().iter().enumerate() {
+                assert_eq!(
+                    row.point(),
+                    UnitDropPoint::BranchEntry {
+                        control: proof.points().0,
+                        branch: i
+                    }
+                );
+                assert_eq!(
+                    row.target(),
+                    UnitDropTarget::Named(proof.preformed()[1 - i].1)
+                );
+                assert!(shared.drops().contains(row));
+            }
+            for (root, row) in proof.arms().iter().zip(proof.root_drops()) {
+                assert_eq!(row.target(), UnitDropTarget::Named(root.1));
+                assert!(matches!(row.point(), UnitDropPoint::AfterExpression(_)));
+                assert_eq!(
+                    shared
+                        .drops()
+                        .iter()
+                        .filter(|actual| actual.target() == row.target())
+                        .count(),
+                    1
+                );
+                assert!(shared.drops().contains(row));
+            }
+            let bad = Fixture::standard_source("cb01-escape.ko", ESCAPE, rooted).shared();
+            assert!(
+                bad.diagnostics()
+                    .iter()
+                    .any(|d| d.code().to_string() == "L0137")
+            );
+            assert!(bad.retained_aliases.is_empty());
+        }
+    }
+}
