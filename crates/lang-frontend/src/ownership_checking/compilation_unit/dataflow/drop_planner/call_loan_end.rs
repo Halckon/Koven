@@ -534,10 +534,13 @@ impl DropPlanner<'_, '_> {
             let Action::EndCallLoan(loan) = &state.pending_loans[index].0 else {
                 continue;
             };
-            if loan.call() != self.checker.unit_expression(call)
-                || !(self.observes_call_loan(loan, LoanKind::Shared, false)
-                    || self.observes_projected_map_print(loan, state))
-            {
+            if loan.call() != self.checker.unit_expression(call) {
+                continue;
+            }
+            // Legacy admission and its publication keep their original path.
+            let ordinary = self.observes_call_loan(loan, LoanKind::Shared, false);
+            let projected_print = !ordinary && self.observes_projected_map_print(loan, state);
+            if !ordinary && !projected_print {
                 continue;
             }
             let named_print_root = self.named_string_print_root(loan);
@@ -591,8 +594,14 @@ impl DropPlanner<'_, '_> {
                     self.partial_resource
                         .record_resource_observation(self.checker, loan, state);
             }
-            self.iteration_actions
-                .push((PlannerDropPoint::CallReturn(call), action));
+            match action {
+                Action::EndCallLoan(loan) if projected_print => {
+                    self.iteration_actions.push_projected_print_end(loan);
+                }
+                action => self
+                    .iteration_actions
+                    .push((PlannerDropPoint::CallReturn(call), action)),
+            }
         }
     }
 
@@ -764,7 +773,7 @@ impl DropPlanner<'_, '_> {
         let mut preceding_call_loan_ends = BTreeMap::<_, usize>::new();
         let mut ends = Vec::new();
         let mut temporary_unwinds = TemporaryArgumentUnwinds::default();
-        for (point, action) in self.iteration_actions.iter() {
+        for ((point, action), projected_print) in self.iteration_actions.iter_direct_call_ends() {
             let key = match point {
                 PlannerDropPoint::CallReturn(call) => (false, call.index()),
                 PlannerDropPoint::ControlTransfer(transfer) => (true, transfer.index()),
@@ -789,6 +798,9 @@ impl DropPlanner<'_, '_> {
                         && self.completed_string_argument(loan);
                     let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0)
                         || propagated_constant
+                        || (!key.0
+                            && projected_print
+                            && loan.call().source_unit() == self.checker.source_unit)
                     {
                         Some(&mut ends)
                     } else if include_supplemental_unwinds && key.0 {

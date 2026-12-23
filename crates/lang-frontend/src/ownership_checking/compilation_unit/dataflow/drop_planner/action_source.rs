@@ -80,6 +80,7 @@ pub(super) struct ActionSource {
     loop_invariants: Vec<loop_invariant::Candidate>,
     loop_returns: Vec<loop_invariant::Returned>,
     records: Vec<Record>,
+    projected_print_ends: BTreeMap<UnitExpressionId, Option<(usize, UnitLoanFact)>>,
     cleanups: usize,
     owned_string_receiver_retirements: BTreeMap<UnitExpressionId, Option<StringReceiverRetirement>>,
     regions: Vec<crate::ownership_checking::compilation_unit::loan_region_validation::Candidate>,
@@ -155,6 +156,7 @@ impl Default for ActionSource {
         Self {
             identity: Arc::new(()),
             records: Vec::new(),
+            projected_print_ends: BTreeMap::new(),
             binding_use_sets: Vec::new(),
             loop_invariants: Vec::new(),
             loop_returns: Vec::new(),
@@ -218,6 +220,66 @@ impl ActionSource {
 
     pub(super) fn push(&mut self, cleanup: (PlannerDropPoint, UnitIterationCleanupAction)) {
         self.push_with_binding_drop(cleanup, None);
+    }
+
+    /// The exact normal-return admission has already consumed the original
+    /// pending token. Keep its append-only record ordinal, not a new loan.
+    pub(super) fn push_projected_print_end(&mut self, loan: UnitLoanFact) {
+        let point = PlannerDropPoint::CallReturn(loan.call().expression());
+        let call = loan.call();
+        let ordinal = self.records.len();
+        self.push((point, UnitIterationCleanupAction::EndCallLoan(loan.clone())));
+        self.projected_print_ends
+            .entry(call)
+            .and_modify(|previous| *previous = None)
+            .or_insert(Some((ordinal, loan)));
+    }
+
+    /// Pair each actual cleanup with its private projected-print admission.
+    /// Any duplicate physical normal End for a certified call invalidates
+    /// the extension, including an ordinary (uncertified) duplicate.
+    pub(super) fn iter_direct_call_ends(
+        &self,
+    ) -> impl Iterator<Item = (&(PlannerDropPoint, UnitIterationCleanupAction), bool)> {
+        let mut counts = BTreeMap::<UnitExpressionId, usize>::new();
+        if !self.projected_print_ends.is_empty() {
+            for record in &self.records {
+                if let Record::Cleanup((
+                    PlannerDropPoint::CallReturn(_),
+                    UnitIterationCleanupAction::EndCallLoan(loan),
+                )) = record
+                    && self.projected_print_ends.contains_key(&loan.call())
+                {
+                    *counts.entry(loan.call()).or_default() += 1;
+                }
+            }
+        }
+        self.records
+            .iter()
+            .enumerate()
+            .filter_map(move |(ordinal, record)| {
+                let Record::Cleanup(cleanup) = record else {
+                    return None;
+                };
+                let certified = match cleanup {
+                    (
+                        PlannerDropPoint::CallReturn(point),
+                        UnitIterationCleanupAction::EndCallLoan(loan),
+                    ) => {
+                        *point == loan.call().expression()
+                            && self
+                                .projected_print_ends
+                                .get(&loan.call())
+                                .is_some_and(|marker| {
+                                    matches!(marker, Some((expected_ordinal, expected_loan))
+                                    if *expected_ordinal == ordinal && expected_loan == loan)
+                                })
+                            && counts.get(&loan.call()) == Some(&1)
+                    }
+                    _ => false,
+                };
+                Some((cleanup, certified))
+            })
     }
 
     pub(super) fn push_with_binding_drop(
@@ -607,7 +669,8 @@ impl ActionSource {
     }
 
     fn has_no_non_region_link_carriers(&self) -> bool {
-        self.binding_use_sets.is_empty()
+        self.projected_print_ends.is_empty()
+            && self.binding_use_sets.is_empty()
             && self.loop_invariants.is_empty()
             && self.loop_returns.is_empty()
             && self.binding_regions.is_empty()
