@@ -336,7 +336,8 @@ pub(super) fn scalar_binary_fallback(
                                     && (matches!(
                                         ast.expressions().get(root).ok().map(|n| n.payload()),
                                         Some(Expression::Literal(_) | Expression::Name)
-                                    ) || super::position::signed_literal(inputs, root).is_some())
+                                    ) || super::position::signed_literal(inputs, root)
+                                        .is_some())
                             }
                             None => {
                                 matches!(

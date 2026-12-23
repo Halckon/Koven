@@ -1,9 +1,5 @@
 //! `MutableMap<K, V>` `.put(k, v)` and `.remove(k)` lowering (owned and `inout` loans).
-use lang_frontend::{
-    ast::ExpressionId,
-    ownership_checking::UnitDropPoint,
-    source::Span,
-};
+use lang_frontend::{ast::ExpressionId, ownership_checking::UnitDropPoint, source::Span};
 
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},

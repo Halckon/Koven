@@ -48,7 +48,9 @@ pub(super) fn verify_map_inout(
             check_map_inout_loan(
                 function, *loan, aliases, reborrows, state, &location, origin, errors,
             );
-            super::map::check_map_read_owner(module, function, *key, state, location, origin, errors);
+            super::map::check_map_read_owner(
+                module, function, *key, state, location, origin, errors,
+            );
         }
         _ => {}
     }

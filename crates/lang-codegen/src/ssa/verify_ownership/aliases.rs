@@ -952,7 +952,8 @@ pub(in crate::ssa) mod map {
             }
             Operation::MapPutInout { .. } | Operation::MapRemoveInout { .. } => {
                 super::map_inout::verify_map_inout(
-                    module, function, operation, aliases, reborrows, state, location, origin, errors,
+                    module, function, operation, aliases, reborrows, state, location, origin,
+                    errors,
                 );
             }
             _ => {}

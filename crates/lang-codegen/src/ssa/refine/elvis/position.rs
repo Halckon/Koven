@@ -934,7 +934,13 @@ pub(super) fn map_lookup_or_remove(
     inputs
         .typed
         .map_get(source)
-        .map(|lookup| (lookup.expression(), lookup.value_type(), lookup.result_type()))
+        .map(|lookup| {
+            (
+                lookup.expression(),
+                lookup.value_type(),
+                lookup.result_type(),
+            )
+        })
         .or_else(|| {
             inputs
                 .typed

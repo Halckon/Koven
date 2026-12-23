@@ -605,7 +605,10 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        let Some(nominal) = typed.signatures().declaration(*declaration).and_then(|s| s.nominal())
+        let Some(nominal) = typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|s| s.nominal())
         else {
             return false;
         };
@@ -619,8 +622,9 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        let Ok(fields) = crate::ssa::unit_plan::resolve_nominal_runtime_field_types(typed, parent_ty, nominal, arguments)
-        else {
+        let Ok(fields) = crate::ssa::unit_plan::resolve_nominal_runtime_field_types(
+            typed, parent_ty, nominal, arguments,
+        ) else {
             return false;
         };
         fields.get(index) == Some(&expected_ty)

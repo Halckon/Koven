@@ -195,17 +195,19 @@ impl SingleReceiverFacts {
         let end = ends.get((*index.get(&(call, exit))?)?)?;
         let receiver = self.receiver(owned, call)?;
         let normal_ok = match end.receiver().kind() {
-            UnitReceiverOwnershipKind::SharedLoan => {
-                self.unique_call_return_end(owned, call)
-                    .is_some_and(|ret| ret.receiver() == end.receiver())
-            }
+            UnitReceiverOwnershipKind::SharedLoan => self
+                .unique_call_return_end(owned, call)
+                .is_some_and(|ret| ret.receiver() == end.receiver()),
             UnitReceiverOwnershipKind::ExclusiveLoan => {
                 end.receiver().is_receiver_reservation()
                     && end.receiver().activation_point() == Some(call)
             }
             _ => false,
         };
-        (end.point() == exit && end.preceding_drops() == 0 && receiver == end.receiver() && normal_ok)
+        (end.point() == exit
+            && end.preceding_drops() == 0
+            && receiver == end.receiver()
+            && normal_ok)
             .then_some(end)
     }
 
