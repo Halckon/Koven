@@ -34,6 +34,8 @@ use crate::ssa::{
     verify::{VerifyErrors, VerifyLocation},
 };
 
+mod n02_caller_owned_when;
+
 const STANDARD_PATH: &str = "koven/algorithms/ranges.ko";
 const STANDARD_TEXT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
