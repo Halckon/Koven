@@ -1338,6 +1338,11 @@
 - [SPEC-1247](1247-v1-boolean-elvis-field-projections.md)：布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影
 - [SPEC-1248](1248-v1-boolean-elvis-nested-checked-elvis.md)：布尔比较 Elvis 回退准入嵌套受检标量 Elvis
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
+- [SPEC-1262](1262-v1-n02-string-when-concat-candidates.md)：String `when` 非字面量 `+` 拼接候选准入
+- [SPEC-1263](1263-v1-n02-string-when-local-val-candidates.md)：String `when` 局部 `val` 候选准入
+- [SPEC-1264](1264-v1-n02-string-when-if-when-candidates.md)：String `when` 的 `if`/`when` 表达式候选准入
+- [SPEC-1265](1265-v1-n02-string-when-elvis-candidates.md)：String `when` 的 Elvis 候选准入
+- [SPEC-1266](1266-v1-n02-string-when-diverging-candidates.md)：String `when` 直接 diverging 候选准入
 - [SPEC-1267](1267-v1-n08-inout-receiver-prefix-string-propagation.md)：`inout` 接收者与前缀 `String` 借用实参配合后缀 `?` 传播
 - [SPEC-1268](1268-v1-l1-enum-nullable-range-equality.md)：Copyable 枚举载荷与内联值类字段支持可空 `IntRange?` / `LongRange?` 构造与相等性
 - [SPEC-1269](1269-v1-l1-enum-nested-value-class-equality.md)：Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性

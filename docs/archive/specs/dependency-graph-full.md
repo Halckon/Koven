@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1113 份）"]
+subgraph Garchive["已完成（archive，1118 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1109,6 +1109,11 @@ subgraph Garchive["已完成（archive，1113 份）"]
   S1247["S1247<br/>布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影"]
   S1248["S1248<br/>布尔比较 Elvis 回退准入嵌套受检标量 Elvis"]
   S1249["S1249<br/>链式 owned 可空调用临时值 Elvis 汇合"]
+  S1262["S1262<br/>String when 非字面量 + 拼接候选准入"]
+  S1263["S1263<br/>String when 局部 val 候选准入"]
+  S1264["S1264<br/>String when 的 if/when 表达式候选准入"]
+  S1265["S1265<br/>String when 的 Elvis 候选准入"]
+  S1266["S1266<br/>String when 直接 diverging 候选准入"]
   S1267["S1267<br/>inout 接收者与前缀 String 借用实参配合后缀 ? 传播"]
   S1268["S1268<br/>Copyable 枚举载荷与内联值类字段支持可空 IntRange? / LongRange? 构造与相等性"]
   S1269["S1269<br/>Copyable 枚举载荷支持递归嵌套的非泛型值类构造与相等性"]
@@ -3861,6 +3866,11 @@ S1126 --> S1127
 | SPEC-1247 | archive | [1247-v1-boolean-elvis-field-projections.md](1247-v1-boolean-elvis-field-projections.md) |
 | SPEC-1248 | archive | [1248-v1-boolean-elvis-nested-checked-elvis.md](1248-v1-boolean-elvis-nested-checked-elvis.md) |
 | SPEC-1249 | archive | [1249-chained-owned-call-elvis.md](1249-chained-owned-call-elvis.md) |
+| SPEC-1262 | archive | [1262-v1-n02-string-when-concat-candidates.md](1262-v1-n02-string-when-concat-candidates.md) |
+| SPEC-1263 | archive | [1263-v1-n02-string-when-local-val-candidates.md](1263-v1-n02-string-when-local-val-candidates.md) |
+| SPEC-1264 | archive | [1264-v1-n02-string-when-if-when-candidates.md](1264-v1-n02-string-when-if-when-candidates.md) |
+| SPEC-1265 | archive | [1265-v1-n02-string-when-elvis-candidates.md](1265-v1-n02-string-when-elvis-candidates.md) |
+| SPEC-1266 | archive | [1266-v1-n02-string-when-diverging-candidates.md](1266-v1-n02-string-when-diverging-candidates.md) |
 | SPEC-1267 | archive | [1267-v1-n08-inout-receiver-prefix-string-propagation.md](1267-v1-n08-inout-receiver-prefix-string-propagation.md) |
 | SPEC-1268 | archive | [1268-v1-l1-enum-nullable-range-equality.md](1268-v1-l1-enum-nullable-range-equality.md) |
 | SPEC-1269 | archive | [1269-v1-l1-enum-nested-value-class-equality.md](1269-v1-l1-enum-nested-value-class-equality.md) |

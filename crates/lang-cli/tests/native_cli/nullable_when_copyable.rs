@@ -375,3 +375,169 @@ fun main(): Unit {
         b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
     );
 }
+
+/// SPEC-1262 (N02)：`String` / `String?` `when` 候选支持非字面量 `+` 拼接表达式。
+#[test]
+fn string_when_supports_non_literal_concat_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun suffix(own tag: String): String {
+    println(tag)
+    return tag
+}
+
+fun matchNonNull(s: String, prefix: String): Int = when (s) {
+    prefix + "-a" -> 1
+    prefix + suffix("-b") -> 2
+    suffix("pre-") + "c" -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, prefix: String): Int = when (s) {
+    null -> -1
+    prefix + "-a" -> 1
+    prefix + suffix("-b") -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("k-a", "k")} ${matchNonNull("k-b", "k")} ${matchNonNull("pre-c", "k")} ${matchNonNull("nope", "k")}")
+    println("${matchNullable(null, "k")} ${matchNullable("k-a", "k")} ${matchNullable("k-b", "k")} ${matchNullable("z", "k")}")
+}
+"#,
+        b"-b\n-b\npre-\n-b\npre-\n1 2 3 0\n-b\n-b\n-1 1 2 0\n",
+    );
+}
+
+#[test]
+fn string_when_supports_local_val_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String, prefix: String): Int {
+    val first = prefix + "-a"
+    val second = "fixed"
+    val code = when (s) {
+        first -> 1
+        second -> 2
+        else -> 0
+    }
+    println(first)
+    return code
+}
+
+fun matchNullable(s: String?, prefix: String): Int {
+    val target = prefix + "-b"
+    val code = when (s) {
+        null -> -1
+        target -> 2
+        else -> 0
+    }
+    return code
+}
+
+fun main(): Unit {
+    println("${matchNonNull("k-a", "k")} ${matchNonNull("fixed", "k")} ${matchNonNull("nope", "k")}")
+    println("${matchNullable(null, "k")} ${matchNullable("k-b", "k")} ${matchNullable("z", "k")}")
+}
+"#,
+        b"k-a
+k-a
+k-a
+1 2 0
+-1 2 0
+",
+    );
+}
+
+#[test]
+fn string_when_supports_if_and_when_expr_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String, flag: Boolean, prefix: String): Int = when (s) {
+    "a" -> 1
+    if (flag) prefix + "-b" else "c" -> 2
+    when (flag) {
+        true -> prefix + "-t"
+        else -> "f"
+    } -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, flag: Boolean, prefix: String): Int = when (s) {
+    null -> -1
+    if (flag) prefix + "-b" else "c" -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a", false, "k")} ${matchNonNull("k-b", true, "k")} ${matchNonNull("c", false, "k")} ${matchNonNull("k-t", true, "k")} ${matchNonNull("nope", false, "k")}")
+    println("${matchNullable(null, true, "k")} ${matchNullable("k-b", true, "k")} ${matchNullable("c", false, "k")} ${matchNullable("z", false, "k")}")
+}
+"#,
+        b"1 2 2 3 0
+-1 2 2 0
+",
+    );
+}
+
+#[test]
+fn string_when_supports_elvis_and_if_diverging_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun opt(flag: Boolean): String? = if (flag) "x" else null
+
+fun boom(msg: String): Nothing {
+    error(msg)
+}
+
+fun matchNonNull(s: String, flag: Boolean): Int = when (s) {
+    "a" -> 1
+    opt(flag) ?: "fallback" -> 2
+    if (flag) boom("hit") else "b" -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, flag: Boolean): Int = when (s) {
+    null -> -1
+    opt(flag) ?: "fallback" -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a", true)} ${matchNonNull("x", true)} ${matchNonNull("fallback", false)} ${matchNonNull("b", false)} ${matchNonNull("z", false)}")
+    println("${matchNullable(null, true)} ${matchNullable("x", true)} ${matchNullable("fallback", false)} ${matchNullable("z", false)}")
+}
+"#,
+        b"1 2 2 3 0
+-1 2 2 0
+",
+    );
+}
+
+#[test]
+fn string_when_supports_direct_diverging_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String): Int = when (s) {
+    "a" -> 1
+    return 9 -> 2
+    else -> 0
+}
+
+fun matchNullable(s: String?): Int = when (s) {
+    null -> -1
+    "ok" -> 2
+    return 7 -> 3
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a")} ${matchNonNull("b")}")
+    println("${matchNullable(null)} ${matchNullable("ok")} ${matchNullable("z")}")
+}
+"#,
+        b"1 9
+-1 2 7
+",
+    );
+}
