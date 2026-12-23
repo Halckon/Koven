@@ -36,7 +36,7 @@ fn original() -> String {
 
 #[test]
 fn original_projected_map_field_child_reports_actual_unit_boundary() {
-    super::diagnose_map_field_binding(&original(), true, true);
+    super::diagnose_map_field_binding(&original(), true, true, false);
 }
 
 #[test]
@@ -49,7 +49,7 @@ fn projected_map_field_parent_only_reports_actual_unit_boundary() {
         source
             .replacen(child_line, "", 1)
             .replacen("println(child)", "println(parent.text)", 1);
-    super::diagnose_map_field_binding(&control, false, true);
+    super::diagnose_map_field_binding(&control, false, true, false);
 }
 
 type Binding = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
@@ -130,4 +130,80 @@ pub(super) fn assert_child_projection(
     eprintln!(
         "diagnostic only: actual member={projection:?}, parent={parent:?}, child={child:?}, child_end={child_end:?}@{child_index}, parent_end={parent_end:?}@{parent_index}"
     );
+}
+
+/// Remove only the key and subsequent borrow scope. Keep the exact nonempty
+/// Packet Map nested inside Table and the original final owner consume.
+#[test]
+fn projected_map_field_constructor_only_reports_actual_unit_route() {
+    let source = original();
+    let borrowing = r#"    val key = "key"
+    block {
+        borrow val parent = table.values.requireValue(key)
+        borrow val child = parent.text
+        println(child)
+    }
+"#;
+    assert_eq!(source.matches(borrowing).count(), 1);
+    let control = source.replacen(borrowing, "", 1);
+    assert!(control.contains(r#"val table = Table(mutableMapOf("key" to Packet("left")))"#));
+    assert!(control.contains("consumeTable(table)"));
+    super::diagnose_map_field_binding(&control, false, true, true);
+}
+
+pub(super) fn report_constructions(
+    sources: &lang_frontend::source::SourceMap,
+    file: &ParsedFile,
+    typed: &CompilationUnitTypes,
+    owned: &lang_frontend::ownership_checking::CompilationUnitOwnership,
+    unit: lang_frontend::name_resolution::SourceUnitId,
+) {
+    for needle in [
+        r#"Packet("left")"#,
+        r#""key" to Packet("left")"#,
+        r#"Table(mutableMapOf("key" to Packet("left")))"#,
+    ] {
+        let matches = file
+            .ast()
+            .expressions()
+            .iter()
+            .filter_map(|(id, node)| {
+                (sources.slice(node.span()) == Ok(needle))
+                    .then_some(UnitExpressionId::new(unit, id))
+            })
+            .collect::<Vec<_>>();
+        let [id] = matches.as_slice() else {
+            panic!("one actual source expression: {needle}")
+        };
+        let descriptor = typed.construction(*id);
+        let plans: Vec<_> = owned
+            .construction_plans()
+            .iter()
+            .filter(|plan| plan.construction() == *id)
+            .collect();
+        eprintln!(
+            "diagnostic only: actual constructor {needle:?}, source={id:?}, descriptor={descriptor:?}, plans={plans:?}"
+        );
+        if let Some(descriptor) = descriptor {
+            assert_eq!(descriptor.expression(), *id);
+            assert_eq!(typed.expression_type(*id), Some(descriptor.result_type()));
+        }
+        for plan in plans {
+            assert_eq!(plan.construction(), *id);
+            for delivery in plan.deliveries() {
+                assert_eq!(delivery.construction(), *id);
+                assert_eq!(delivery.argument().source_unit(), unit);
+                let span = file
+                    .ast()
+                    .expressions()
+                    .get(delivery.argument().expression())
+                    .unwrap()
+                    .span();
+                eprintln!(
+                    "diagnostic only: actual delivery {delivery:?}; argument={:?}",
+                    sources.slice(span)
+                );
+            }
+        }
+    }
 }

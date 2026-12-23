@@ -718,7 +718,7 @@ fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_prese
 /// native or Project result. Extract the unchanged authored fixture verbatim.
 #[test]
 fn original_map_field_child_reports_actual_unit_rejection_boundary() {
-    diagnose_map_field_binding(map_field_child_source(), true, false);
+    diagnose_map_field_binding(map_field_child_source(), true, false, false);
 }
 
 /// Same authored owner, Pair constructor, block and consume. Only remove the
@@ -733,7 +733,7 @@ fn original_map_field_parent_only_reports_actual_unit_boundary() {
         original
             .replacen(child_line, "", 1)
             .replacen("println(child)", "println(parent)", 1);
-    diagnose_map_field_binding(&control, false, false);
+    diagnose_map_field_binding(&control, false, false, false);
 }
 
 fn map_field_child_source() -> &'static str {
@@ -749,7 +749,12 @@ fn map_field_child_source() -> &'static str {
 
 mod projected_map_field;
 
-fn diagnose_map_field_binding(source: &str, with_child: bool, projected: bool) {
+fn diagnose_map_field_binding(
+    source: &str,
+    with_child: bool,
+    projected: bool,
+    constructor_only: bool,
+) {
     use lang_frontend::{
         name_resolution::{SourceUnitInput, SymbolKind},
         ownership_checking::{BorrowBindingStorage, UnitLoanTarget},
@@ -822,76 +827,87 @@ fn diagnose_map_field_binding(source: &str, with_child: bool, projected: bool) {
             .slice(nodes.get(id.expression()).unwrap().span())
             .unwrap()
     };
-    let parent = actual
-        .bindings()
-        .iter()
-        .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
-        .expect("actual direct field parent");
-    let child = actual.bindings().iter().find(|fact| {
-        text_of(fact.initializer()) == if projected { "parent.text" } else { "parent" }
-    });
-    let parent_loan = parent.source_loan().expect("actual requireValue loan");
-    let descriptor = typed
-        .types()
-        .map_require_value(parent_loan.call())
-        .expect("actual Map slot descriptor");
-    assert_eq!(descriptor.receiver(), parent_loan.argument());
-    assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
-    if projected {
-        let [loan] = owned
-            .loans()
+    if constructor_only {
+        assert!(projected && !with_child && actual.bindings().is_empty());
+        projected_map_field::report_constructions(
+            &sources,
+            &file,
+            typed.types(),
+            owned,
+            user_unit.id(),
+        );
+    } else {
+        let parent = actual
+            .bindings()
             .iter()
-            .filter(|loan| {
-                loan.call() == parent_loan.call() && loan.argument() == parent_loan.argument()
-            })
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one actual Map source loan")
-        };
-        assert_eq!(
-            loan.kind(),
-            lang_frontend::ownership_checking::LoanKind::Shared
-        );
-        assert_eq!(loan.target(), parent.origin());
-        assert_eq!(
-            typed.types().symbol_type(parent.binding()),
-            Some(descriptor.value_type())
-        );
-        eprintln!("diagnostic only: Map descriptor={descriptor:?}; loan={loan:?}");
-    }
-    if with_child {
-        let child = child.expect("actual Shared child");
-        assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
-        assert_eq!(child.parent(), Some(parent.binding()));
-        assert_eq!(child.origin(), parent.origin());
-        assert!(child.source_loan().is_none());
+            .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
+            .expect("actual direct field parent");
+        let child = actual.bindings().iter().find(|fact| {
+            text_of(fact.initializer()) == if projected { "parent.text" } else { "parent" }
+        });
+        let parent_loan = parent.source_loan().expect("actual requireValue loan");
+        let descriptor = typed
+            .types()
+            .map_require_value(parent_loan.call())
+            .expect("actual Map slot descriptor");
+        assert_eq!(descriptor.receiver(), parent_loan.argument());
+        assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
         if projected {
-            projected_map_field::assert_child_projection(
-                &file,
-                &names,
-                typed.types(),
-                parent,
-                child,
-                actual.ends(),
+            let [loan] = owned
+                .loans()
+                .iter()
+                .filter(|loan| {
+                    loan.call() == parent_loan.call() && loan.argument() == parent_loan.argument()
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual Map source loan")
+            };
+            assert_eq!(
+                loan.kind(),
+                lang_frontend::ownership_checking::LoanKind::Shared
+            );
+            assert_eq!(loan.target(), parent.origin());
+            assert_eq!(
+                typed.types().symbol_type(parent.binding()),
+                Some(descriptor.value_type())
+            );
+            eprintln!("diagnostic only: Map descriptor={descriptor:?}; loan={loan:?}");
+        }
+        if with_child {
+            let child = child.expect("actual Shared child");
+            assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
+            assert_eq!(child.parent(), Some(parent.binding()));
+            assert_eq!(child.origin(), parent.origin());
+            assert!(child.source_loan().is_none());
+            if projected {
+                projected_map_field::assert_child_projection(
+                    &file,
+                    &names,
+                    typed.types(),
+                    parent,
+                    child,
+                    actual.ends(),
+                );
+            }
+        } else {
+            assert!(child.is_none());
+            assert_eq!(
+                actual.bindings().len(),
+                1,
+                "only the original Map parent binding"
             );
         }
-    } else {
-        assert!(child.is_none());
-        assert_eq!(
-            actual.bindings().len(),
-            1,
-            "only the original Map parent binding"
+        assert!(
+            matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
+        );
+        eprintln!(
+            "rooted canonical Pair projected={projected} with_child={with_child}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
+            owned.loans(),
+            actual.ends(),
+            owned.drops()
         );
     }
-    assert!(
-        matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
-    );
-    eprintln!(
-        "rooted canonical Pair projected={projected} with_child={with_child}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
-        owned.loans(),
-        actual.ends(),
-        owned.drops()
-    );
     for legacy_gate in [false, true] {
         match crate::ssa::unit_lower::validate_bindings(
             &[&file, &pair],
@@ -920,15 +936,21 @@ fn diagnose_map_field_binding(source: &str, with_child: bool, projected: bool) {
                 && declaration.source_unit() == user_unit.id()
         })
         .expect("authored main");
-    match super::unit_lower::lower_scalar_unit_with_entry(
-        &sources,
-        &inputs,
-        &names,
-        &environment,
-        &typed,
-        &ownership,
-        main.id(),
-    ) {
+    let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+        super::unit_lower::lower_scalar_unit_with_entry(
+            &sources,
+            &inputs,
+            &names,
+            &environment,
+            &typed,
+            &ownership,
+            main.id(),
+        )
+    });
+    if constructor_only {
+        eprintln!("diagnostic only: completed actual Refine routes={routes:?}");
+    }
+    match lowered {
         Ok((program, entry)) => {
             verify_program(&program).unwrap();
             if with_child && !projected {
