@@ -47,9 +47,8 @@ pub(super) use range::{
 
 use super::{
     model::{
-        BinaryOperator, ComparisonOperator, EntityId, EntityType, FileCall, Function, Instruction,
-        LoanId, LoanKind, Module, Operation, Ownership, PlaceAccess, SsaTypeId, SsaTypeKind,
-        ValueId,
+        BinaryOperator, ComparisonOperator, EntityId, EntityType, Function, Instruction, LoanKind,
+        Module, Operation, Ownership, PlaceAccess, SsaTypeId, SsaTypeKind, ValueId,
     },
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };

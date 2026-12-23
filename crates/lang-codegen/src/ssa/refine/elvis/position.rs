@@ -1,6 +1,6 @@
 //! Statement positions and call operands supported by Elvis joins.
 use super::{
-    super::super::RefineInputs,
+    super::RefineInputs,
     pure_read::{pure_copyable_read, pure_scalar_argument},
 };
 use lang_frontend::{
