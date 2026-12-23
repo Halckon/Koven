@@ -6,7 +6,7 @@ use lang_frontend_kernel::{
         Argument, Block, Edge, Field, FieldAccess, FieldPlace, Input, Local, Mode, Op, Parameter,
         Root, Span, Statement, TypeClass,
     },
-    ownership::{flow_diagnostics, linear_flow_diagnostics},
+    ownership::{flow_diagnostics, flow_diagnostics_with_quiet, linear_flow_diagnostics},
 };
 
 const fn sp(start: usize, end: usize) -> Span {
@@ -262,4 +262,53 @@ fn flow_diagnostics_does_not_cascade_unavailable_after_borrowed_transfer_init() 
     assert_eq!(errors[0].span, sp(10, 14));
     assert_eq!(errors[1].code, "MOVE_COMPONENT");
     assert_eq!(errors[1].span, sp(20, 28));
+}
+
+#[test]
+fn flow_diagnostics_with_quiet_suppresses_muted_loop_backedge_rejection() {
+    // b0: Init(0); Goto(1)
+    // b1 (header): Branch(2, 3)
+    // b2 (body): Move(0) @ 10..12; Goto(1)
+    // b3 (exit): Return
+    let input = Input {
+        source_len: 32,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![Local {
+            ty: 0,
+            scoped: false,
+            root: Root::Owned,
+            mutable: true,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![
+            Block {
+                statements: vec![stmt(Op::Init(0), 0, 2)],
+                edge: Edge::Goto(1),
+                span: sp(0, 4),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Branch(2, 3),
+                span: sp(5, 8),
+            },
+            Block {
+                statements: vec![stmt(Op::Move(0), 10, 12)],
+                edge: Edge::Goto(1),
+                span: sp(10, 14),
+            },
+            Block {
+                statements: vec![],
+                edge: Edge::Return,
+                span: sp(16, 18),
+            },
+        ],
+    };
+
+    // 未静音时循环回边报 MOVE_UNAVAILABLE；静音循环头 1 后仅首轮检查，无外层拒绝。
+    let unmuted = flow_diagnostics(&input).unwrap();
+    assert_eq!(unmuted.len(), 1);
+    assert_eq!(unmuted[0].code, "MOVE_UNAVAILABLE");
+    let muted = flow_diagnostics_with_quiet(&input, &[1]).unwrap();
+    assert!(muted.is_empty());
 }

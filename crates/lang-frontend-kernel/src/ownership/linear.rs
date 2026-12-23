@@ -41,6 +41,15 @@ pub fn linear_flow_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Fa
 /// 收集全部语义拒绝，并为 `MOVE_UNAVAILABLE` / `LOAN_UNAVAILABLE` 附带唯一可达先前移动点。
 /// 若遇需要联合路径见证的赋值（`needs_witness`）返回 `Unsupported`，保持窄切片入口不变。
 pub fn flow_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
+    flow_diagnostics_with_quiet(input, &[])
+}
+
+/// 同 [`flow_diagnostics`]，另接受需跳过回边传播的静音循环头集合 `quiet`（SPEC-0996：当循环体
+/// 内的 lambda 体或返回来源已有错误时，前端不做该循环的回边检查）。
+pub fn flow_diagnostics_with_quiet(
+    input: &Input,
+    quiet: &[crate::input::BlockId],
+) -> Result<Vec<LinearRejection>, Failure> {
     super::validate_locals(input, true)?;
     if matches!(
         input.blocks.as_slice(),
@@ -52,37 +61,83 @@ pub fn flow_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> 
         return collect_linear_diagnostics(input);
     }
 
-    let mut raw: Vec<(usize, LinearRejection)> = Vec::new();
-    let needs_witness = super::inspect_flow(input, |block_id, block, state| {
-        let mut block_errors: Vec<LinearRejection> = Vec::new();
-        let witness = visit_block(input, block, state, FlowPass::Linear, |statement, event| {
-            if let FlowEvent::Rejected((span, local, code, conflict)) = event {
-                let stmt = &block.statements[statement];
-                if matches!(stmt.op, Op::BorrowOpen { .. })
-                    && code == "LOAN_UNAVAILABLE"
-                    && block_errors.iter().any(|prev| {
-                        prev.local == local
-                            && stmt.span.start <= prev.span.start
-                            && prev.span.end <= stmt.span.end
-                    })
-                {
-                    return;
+    let muted_back: Vec<(crate::input::BlockId, crate::input::BlockId)> = if quiet.is_empty() {
+        Vec::new()
+    } else {
+        crate::graph::back_edges(input)
+            .into_iter()
+            .filter(|(_, header)| quiet.contains(header))
+            .collect()
+    };
+
+    let incoming = if muted_back.is_empty() {
+        crate::graph::flow_entries(
+            input,
+            FlowState::entry(input),
+            |id, state| super::transfer_block(input, &input.blocks[id], state, None).map(|_| ()),
+            super::merge,
+        )?
+    } else {
+        let mut entries: Vec<Option<FlowState>> = vec![None; input.blocks.len()];
+        entries[input.entry] = Some(FlowState::entry(input));
+        let mut pending = std::collections::VecDeque::from([input.entry]);
+        while let Some(id) = pending.pop_front() {
+            let mut state = entries[id].clone().expect("已入队的块必有入口状态");
+            super::transfer_block(input, &input.blocks[id], &mut state, None)?;
+            for next in input.blocks[id].edge.successors() {
+                if muted_back.contains(&(id, next)) {
+                    continue;
                 }
-                block_errors.push(LinearRejection {
-                    statement,
-                    code,
-                    local,
-                    span,
-                    conflict,
-                    prior_move: None,
-                });
+                if super::merge(&mut entries[next], &state) {
+                    pending.push_back(next);
+                }
             }
-        })?;
+        }
+        entries
+    };
+
+    let mut raw: Vec<(usize, LinearRejection)> = Vec::new();
+    let mut needs_witness = false;
+    for (block_id, state) in incoming.into_iter().enumerate() {
+        let Some(mut state) = state else {
+            continue;
+        };
+        let block = &input.blocks[block_id];
+        let mut block_errors: Vec<LinearRejection> = Vec::new();
+        let witness = visit_block(
+            input,
+            block,
+            &mut state,
+            FlowPass::Linear,
+            |statement, event| {
+                if let FlowEvent::Rejected((span, local, code, conflict)) = event {
+                    let stmt = &block.statements[statement];
+                    if matches!(stmt.op, Op::BorrowOpen { .. })
+                        && code == "LOAN_UNAVAILABLE"
+                        && block_errors.iter().any(|prev| {
+                            prev.local == local
+                                && stmt.span.start <= prev.span.start
+                                && prev.span.end <= stmt.span.end
+                        })
+                    {
+                        return;
+                    }
+                    block_errors.push(LinearRejection {
+                        statement,
+                        code,
+                        local,
+                        span,
+                        conflict,
+                        prior_move: None,
+                    });
+                }
+            },
+        )?;
+        needs_witness |= witness;
         for err in block_errors {
             raw.push((block_id, err));
         }
-        Ok(witness)
-    })?;
+    }
 
     if needs_witness {
         return Err(Failure::Unsupported(
@@ -100,7 +155,7 @@ pub fn flow_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> 
     locals_needing_prior.dedup();
 
     for local in locals_needing_prior {
-        let sites = collect_prior_moves_for_local(input, local);
+        let sites = collect_prior_moves_for_local(input, local, &muted_back);
         for (block_id, err) in &mut raw {
             if err.local == local
                 && matches!(err.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
@@ -185,6 +240,7 @@ fn record_prior_witness(
 fn collect_prior_moves_for_local(
     input: &Input,
     local: LocalId,
+    muted_back: &[(crate::input::BlockId, crate::input::BlockId)],
 ) -> std::collections::BTreeMap<(crate::input::BlockId, usize), PriorWitness> {
     use crate::input::{Argument, Mode, TypeClass};
     use std::collections::{BTreeMap, VecDeque};
@@ -273,7 +329,13 @@ fn collect_prior_moves_for_local(
                 Op::BorrowUse(_) | Op::BorrowClose(_) | Op::ThreadCapture { .. } => {}
             }
         }
-        queue.extend(block.edge.successors().map(|next| (next, state)));
+        queue.extend(
+            block
+                .edge
+                .successors()
+                .filter(|&next| !muted_back.contains(&(id, next)))
+                .map(|next| (next, state)),
+        );
     }
     witnesses
 }
