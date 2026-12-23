@@ -508,3 +508,28 @@ fun main(): Unit {
         b"11 20 30 -1\n20 -1\n",
     );
 }
+
+#[test]
+fn chained_map_remove_elvis_works_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    m.put(2, 20)
+    m.put(3, 30)
+    val a = m.remove(1) ?: m.remove(2) ?: -1
+    val b = m.remove(2) ?: (m.remove(3) ?: -2)
+    val c = m.remove(2) ?: m.remove(3) ?: -3
+    println("${a} ${b} ${c}")
+
+    var s = mutableMapOf<String, Int>()
+    s.put("b".clone(), 40)
+    val ka = "a".clone()
+    val kb = "b".clone()
+    val d = s.remove(ka) ?: s.remove(kb) ?: -4
+    val e = s.remove(kb) ?: s.get(kb) ?: -5
+    println("${d} ${e}")
+}
+"#,
+        b"20 30 -3\n40 -5\n",
+    );
+}

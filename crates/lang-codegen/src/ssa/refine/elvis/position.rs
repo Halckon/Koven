@@ -477,14 +477,24 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
         }) && read(lookup.receiver()) && read(lookup.index());
     }
-    if let Some(lookup) = inputs.typed.map_get(id) {
-        let is_named_receiver = lookup.receiver().source_unit() == inputs.source_unit
-            && ungroup(lookup.receiver().expression()).is_ok_and(|r| {
+    if let Some((receiver, key)) = inputs
+        .typed
+        .map_get(id)
+        .map(|lookup| (lookup.receiver(), lookup.key()))
+        .or_else(|| {
+            inputs
+                .typed
+                .map_remove(id)
+                .map(|rem| (rem.receiver(), rem.key()))
+        })
+    {
+        let is_named_receiver = receiver.source_unit() == inputs.source_unit
+            && ungroup(receiver.expression()).is_ok_and(|r| {
                 ast.expressions()
                     .get(r)
                     .is_ok_and(|n| matches!(n.payload(), Expression::Name))
             });
-        return is_named_receiver && read(lookup.receiver()) && read(lookup.key());
+        return is_named_receiver && read(receiver) && read(key);
     }
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());
