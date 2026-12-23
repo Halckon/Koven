@@ -9,6 +9,7 @@ mod direct_unwind;
 mod joins;
 mod nullable_place;
 mod owned_string_print;
+mod projected_map_print;
 mod shared_field_argument;
 
 use lang_frontend::{
@@ -473,6 +474,11 @@ impl Checker<'_, '_> {
         };
         if !self.known.contains(&symbol) {
             return false;
+        }
+        if self.for_borrowed.contains(&symbol)
+            && self.projected_map_print(call, value, parameter, symbol)
+        {
+            return true;
         }
         let sequential_element = self.sequential_elements.contains(&symbol);
         if !sequential_element

@@ -82,6 +82,40 @@ fn exact_owned_field(
     place: &UnitOwnershipPlace,
 ) -> bool {
     let (owned, indexes) = facts;
+    exact_owned_field_with(
+        file,
+        names,
+        typed,
+        owned.formed_owned_locals(),
+        (fact, source, place),
+        |call, receiver, target| {
+            let loans = indexes
+                .map_field_loans
+                .get_or_init(|| LoanIndex::build(owned));
+            loans
+                .0
+                .get(&(call, receiver))
+                .copied()
+                .flatten()
+                .and_then(|ordinal| owned.loans().get(ordinal))
+                .is_some_and(|loan| loan.kind() == LoanKind::Shared && loan.target() == target)
+        },
+    )
+}
+
+fn exact_owned_field_with(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    formed_owned_locals: &[UnitSymbolId],
+    evidence: (
+        &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
+        BorrowSourceLoan<UnitExpressionId>,
+        &UnitOwnershipPlace,
+    ),
+    exact_source: impl FnOnce(UnitExpressionId, UnitExpressionId, &UnitLoanTarget) -> bool,
+) -> bool {
+    let (fact, source, place) = evidence;
     let [field] = place.fields() else {
         return false;
     };
@@ -104,7 +138,7 @@ fn exact_owned_field(
         || place.element().is_some()
         || base.source_unit() != unit
         || !matches!(base_node.payload(), Expression::Name)
-        || owned.formed_owned_locals().binary_search(&root).is_err()
+        || formed_owned_locals.binary_search(&root).is_err()
         || !names
             .names()
             .references_at(unit, base_node.span())
@@ -138,16 +172,162 @@ fn exact_owned_field(
     {
         return false;
     }
-    let loans = indexes
-        .map_field_loans
-        .get_or_init(|| LoanIndex::build(owned));
-    loans
-        .0
-        .get(&(source.call(), receiver))
-        .copied()
-        .flatten()
-        .and_then(|ordinal| owned.loans().get(ordinal))
-        .is_some_and(|loan| loan.kind() == LoanKind::Shared && loan.target() == fact.origin())
+    exact_source(source.call(), receiver, fact.origin())
+}
+
+/// Authenticate the actual payload field without changing the conservative
+/// canonical source lease. Both immediate and persistent child consumers
+/// must additionally establish their own independent retirement contract.
+pub(in crate::ssa) fn projected_string_parent(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    formed_owned_locals: &[UnitSymbolId],
+    parent: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
+    member: UnitExpressionId,
+    exact_source: impl FnOnce(UnitExpressionId, UnitExpressionId, &UnitLoanTarget) -> bool,
+) -> bool {
+    let unit = parent.binding().source_unit();
+    let Some(source) = parent.source_loan() else {
+        return false;
+    };
+    let UnitLoanTarget::Place(place) = parent.origin() else {
+        return false;
+    };
+    let Some(map) = typed.map_require_value(source.call()) else {
+        return false;
+    };
+    let Some(parent_ty) = typed.symbol_type(parent.binding()) else {
+        return false;
+    };
+    let Some(string) = typed.types().builtin(BuiltinType::String) else {
+        return false;
+    };
+    if !file
+        .ast()
+        .expressions()
+        .get(member.expression())
+        .is_ok_and(|node| matches!(node.payload(), Expression::Member { safe: false, .. }))
+    {
+        return false;
+    }
+    let Some(projection) = typed.aggregate_projection(member) else {
+        return false;
+    };
+    let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+        return false;
+    };
+    let Ok(node) = file.ast().expressions().get(receiver.expression()) else {
+        return false;
+    };
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(parent_ty)
+    else {
+        return false;
+    };
+    let Some(nominal) = typed
+        .signatures()
+        .declaration(*declaration)
+        .and_then(|row| row.nominal())
+    else {
+        return false;
+    };
+    if member.source_unit() != unit
+        || receiver.source_unit() != unit
+        || parent.storage() != BorrowBindingStorage::BorrowedStorage
+        || parent.parent().is_some()
+        || parent.initializer() != source.call()
+        || source.call().source_unit() != unit
+        || source.argument().source_unit() != unit
+        || map.key().source_unit() != unit
+        || place.root().source_unit() != unit
+        || place.is_root()
+        || parent.marker_span().source_id() != file.source_id()
+        || projection.expression() != member
+        || projection.kind() != UnitAggregateProjectionKind::Field
+        || projection.ty() != string
+        || typed.expression_type(member) != Some(string)
+        || typed.expression_category(member)
+            != Some(lang_frontend::type_checking::ExpressionCategory::Place)
+        || typed.expression_type(receiver) != Some(parent_ty)
+        || !matches!(node.payload(), Expression::Name)
+        || !matches!(names.names().references_at(unit, node.span()), [reference] if reference.target() == &UnitReferenceTarget::Symbol(parent.binding()))
+        || nominal.kind() != NominalKind::ValueClass
+        || !arguments.is_empty()
+        || !nominal.type_parameters().is_empty()
+        || typed.copyability(parent_ty) != lang_frontend::type_checking::Copyability::MoveOnly
+        || !nominal
+            .fields()
+            .iter()
+            .any(|row| row.symbol() == projection.field() && row.ty() == string)
+        || map.expression() != source.call()
+        || map.receiver() != source.argument()
+        || map.value_type() != parent_ty
+    {
+        return false;
+    }
+    let Some(map_ty) = typed.expression_type(source.argument()) else {
+        return false;
+    };
+    if !matches!(typed.types().get(map_ty), Some(UnitTypeKind::Intrinsic {
+        constructor: IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap, arguments
+    }) if arguments.as_slice() == [map.key_type(), parent_ty])
+    {
+        return false;
+    }
+    let [map_field] = place.fields() else {
+        return false;
+    };
+    let Some(map_projection) = typed.aggregate_projection(source.argument()) else {
+        return false;
+    };
+    let UnitAggregateProjectionReceiver::Expression(base) = map_projection.receiver() else {
+        return false;
+    };
+    let Ok(base_node) = file.ast().expressions().get(base.expression()) else {
+        return false;
+    };
+    if base.source_unit() != unit
+        || !matches!(names.names().references_at(unit, base_node.span()), [reference] if reference.target() == &UnitReferenceTarget::Symbol(place.root()))
+    {
+        return false;
+    }
+    let Some(owner_ty) = typed.symbol_type(place.root()) else {
+        return false;
+    };
+    let Some(UnitTypeKind::Nominal {
+        declaration,
+        arguments,
+    }) = typed.types().get(owner_ty)
+    else {
+        return false;
+    };
+    if !arguments.is_empty()
+        || !typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|row| row.nominal())
+            .is_some_and(|nominal| {
+                nominal.kind() == NominalKind::Class
+                    && nominal.type_parameters().is_empty()
+                    && nominal
+                        .fields()
+                        .iter()
+                        .any(|row| row.symbol() == *map_field && row.ty() == map_ty)
+            })
+    {
+        return false;
+    }
+    exact_owned_field_with(
+        file,
+        names,
+        typed,
+        formed_owned_locals,
+        (parent, source, place),
+        exact_source,
+    )
 }
 
 /// Admit only a stable local String reborrow of an already admitted direct
