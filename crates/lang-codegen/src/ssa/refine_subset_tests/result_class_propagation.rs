@@ -188,14 +188,11 @@ fun f(own x: Result<String, String>, own y: Result<String, String>): Result<Stri
 "#;
     let inout = source.replace("fun join", "inout fun join");
     let (result, routed) = route_result(&inout);
-    assert!(!routed, "an exclusive reservation needs its own proof");
-    assert!(matches!(
-        result,
-        Err(LoweringError {
-            kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
-            ..
-        })
-    ));
+    assert!(
+        routed,
+        "SPEC-1267 admits exclusive receiver reservations during propagation"
+    );
+    assert!(result.is_ok(), "{:?}", result.err());
 
     assert_method_propagation_edges(source);
     let temporary = source

@@ -241,3 +241,314 @@ fun main(): Unit {
         b"true true false false true\ntrue true false true\ntrue true false false true\ntrue true false true\n",
     );
 }
+
+/// SPEC-1270 (L1)：封闭泛型 Copyable `value class` 作为枚举载荷的构造与直接相等性。
+#[test]
+fn enum_generic_value_class_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Box1<T>(val v: T)
+enum class Tok { B(b: Box1<Int>), P(p: Box1<IntRange?>), N(n: Box1<Box1<Int>>), End }
+
+fun main(): Unit {
+    val a = Tok.B(Box1(1))
+    val b = Tok.B(Box1(1))
+    val c = Tok.B(Box1(2))
+    if (a != b || a == c || a == Tok.End) { error("Box1<Int>") }
+
+    val pa = Tok.P(Box1(1..3))
+    val pb = Tok.P(Box1(1..3))
+    val pn = Tok.P(Box1(null))
+    if (pa != pb || pa == pn || pn != Tok.P(Box1(null))) { error("Box1<IntRange?>") }
+
+    val na = Tok.N(Box1(Box1(7)))
+    val nb = Tok.N(Box1(Box1(7)))
+    val nc = Tok.N(Box1(Box1(8)))
+    if (na != nb || na == nc) { error("Box1<Box1<Int>>") }
+
+    println("enum generic value class ok")
+}
+"#,
+        b"enum generic value class ok\n",
+    );
+}
+
+/// SPEC-1271 (L1)：Copyable 枚举载荷与内联值类字段支持可空值类 `P?` 的构造与直接相等性。
+#[test]
+fn enum_nullable_value_class_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class P(val x: Int)
+value class Wrap(val p: P?, val flag: Boolean)
+enum class Tok { Opt(p: P?), W(w: Wrap), End }
+
+fun main(): Unit {
+    val a = Tok.Opt(P(1))
+    val b = Tok.Opt(P(1))
+    val c = Tok.Opt(P(2))
+    val n = Tok.Opt(null)
+    val n2 = Tok.Opt(null)
+    if (a != b || a == c || a == n || n != n2 || a == Tok.End) { error("Tok.Opt") }
+
+    val wa = Tok.W(Wrap(P(7), true))
+    val wb = Tok.W(Wrap(P(7), true))
+    val wc = Tok.W(Wrap(P(8), true))
+    val wn = Tok.W(Wrap(null, true))
+    if (wa != wb || wa == wc || wa == wn || wn != Tok.W(Wrap(null, true))) { error("Tok.W") }
+
+    println("enum nullable value class ok")
+}
+"#,
+        b"enum nullable value class ok\n",
+    );
+}
+
+/// SPEC-1272 (L1)：Copyable 枚举载荷与内联值类字段的可空 `IntRange?`/`LongRange?` 满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_nullable_range_payload_satisfies_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Span(val r: IntRange?)
+enum class Tok { R(r: IntRange?), L(r: LongRange?), S(s: Span), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    if (!same(Tok.R(1..3), Tok.R(1..3)) || same(Tok.R(1..3), Tok.R(null)) || !same(Tok.R(null), Tok.R(null))) {
+        error("Tok.R")
+    }
+    if (!same(Tok.L(1L..3L), Tok.L(1L..3L)) || same(Tok.L(1L..3L), Tok.L(null))) {
+        error("Tok.L")
+    }
+    if (!same(Tok.S(Span(2..5)), Tok.S(Span(2..5))) || same(Tok.S(Span(2..5)), Tok.S(Span(null)))) {
+        error("Tok.S")
+    }
+    println("enum nullable range equatable ok")
+}
+"#,
+        b"enum nullable range equatable ok\n",
+    );
+}
+
+/// SPEC-1273 (L1)：Copyable 枚举载荷中的嵌套非泛型值类与可空值类满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_nested_and_nullable_value_class_satisfy_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Inner(val x: Int, val y: Int)
+value class Outer(val inner: Inner, val opt: Inner?)
+enum class Tok { Nest(o: Outer), Opt(p: Inner?), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val o1 = Tok.Nest(Outer(Inner(1, 2), Inner(3, 4)))
+    val o2 = Tok.Nest(Outer(Inner(1, 2), Inner(3, 4)))
+    val o3 = Tok.Nest(Outer(Inner(1, 2), null))
+    if (!same(o1, o2) || same(o1, o3) || !same(o3, Tok.Nest(Outer(Inner(1, 2), null)))) {
+        error("Tok.Nest")
+    }
+    if (!same(Tok.Opt(Inner(5, 6)), Tok.Opt(Inner(5, 6))) || same(Tok.Opt(Inner(5, 6)), Tok.Opt(null))) {
+        error("Tok.Opt")
+    }
+    if (!same(Tok.Opt(null), Tok.Opt(null)) || same(o1, Tok.End)) {
+        error("Tok.Opt null")
+    }
+    println("enum nested nullable value class equatable ok")
+}
+"#,
+        b"enum nested nullable value class equatable ok\n",
+    );
+}
+
+/// SPEC-1274 (L1)：Copyable 枚举载荷中的封闭泛型值类满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_generic_value_class_payload_satisfies_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Box1<T>(val v: T)
+enum class Tok { B(b: Box1<Int>), P(p: Box1<IntRange?>), N(n: Box1<Box1<Int>>), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    if (!same(Tok.B(Box1(1)), Tok.B(Box1(1))) || same(Tok.B(Box1(1)), Tok.B(Box1(2))) || same(Tok.B(Box1(1)), Tok.End)) {
+        error("Box1<Int>")
+    }
+    if (!same(Tok.P(Box1(1..3)), Tok.P(Box1(1..3))) || same(Tok.P(Box1(1..3)), Tok.P(Box1(null)))) {
+        error("Box1<IntRange?>")
+    }
+    if (!same(Tok.N(Box1(Box1(7))), Tok.N(Box1(Box1(7)))) || same(Tok.N(Box1(Box1(7))), Tok.N(Box1(Box1(8))))) {
+        error("Box1<Box1<Int>>")
+    }
+    println("enum generic value class equatable ok")
+}
+"#,
+        b"enum generic value class equatable ok\n",
+    );
+}
+
+/// SPEC-1275 (L1)：值类内嵌 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+#[test]
+fn value_class_embedded_enum_range_and_nullable_range_satisfy_equatable() {
+    super::assert_both_native_entries(
+        r#"
+enum class Inner { R(r: IntRange), Opt(r: IntRange?), L(l: LongRange?), End }
+value class Wrap(val i: Inner)
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val a = Wrap(Inner.R(1..3))
+    val b = Wrap(Inner.R(1..3))
+    val c = Wrap(Inner.R(1..4))
+    if (!same(a, b) || same(a, c) || same(a, Wrap(Inner.End))) { error("Inner.R") }
+
+    val o1 = Wrap(Inner.Opt(2..5))
+    val o2 = Wrap(Inner.Opt(null))
+    if (!same(o1, Wrap(Inner.Opt(2..5))) || same(o1, o2) || !same(o2, Wrap(Inner.Opt(null)))) {
+        error("Inner.Opt")
+    }
+
+    val l1 = Wrap(Inner.L(10L..20L))
+    if (!same(l1, Wrap(Inner.L(10L..20L))) || same(l1, Wrap(Inner.L(null)))) {
+        error("Inner.L")
+    }
+    println("embedded enum range equatable ok")
+}
+"#,
+        b"embedded enum range equatable ok\n",
+    );
+}
+
+/// SPEC-1276 (L1)：闭合泛型 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+#[test]
+fn closed_generic_enum_range_and_nullable_range_satisfy_equatable() {
+    super::assert_both_native_entries(
+        r#"
+enum class BoxE<T> { V(v: T), E }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val r1: BoxE<IntRange> = BoxE.V(1..3)
+    val r2: BoxE<IntRange> = BoxE.V(1..3)
+    val r3: BoxE<IntRange> = BoxE.V(1..4)
+    val r4: BoxE<IntRange> = BoxE.E
+    if (!same(r1, r2) || same(r1, r3) || same(r1, r4)) { error("BoxE<IntRange>") }
+
+    val o1: BoxE<IntRange?> = BoxE.V(2..5)
+    val o2: BoxE<IntRange?> = BoxE.V(null)
+    val o3: BoxE<IntRange?> = BoxE.V(2..5)
+    val o4: BoxE<IntRange?> = BoxE.V(null)
+    if (!same(o1, o3) || same(o1, o2) || !same(o2, o4)) {
+        error("BoxE<IntRange?>")
+    }
+
+    val l1: BoxE<LongRange> = BoxE.V(10L..20L)
+    val l2: BoxE<LongRange> = BoxE.V(10L..20L)
+    val ln1: BoxE<LongRange?> = BoxE.V(10L..20L)
+    val ln2: BoxE<LongRange?> = BoxE.V(null)
+    val ln3: BoxE<LongRange?> = BoxE.V(10L..20L)
+    if (!same(l1, l2) || !same(ln1, ln3) || same(ln1, ln2)) {
+        error("BoxE<LongRange?>")
+    }
+    println("generic enum range equatable ok")
+}
+"#,
+        b"generic enum range equatable ok\n",
+    );
+}
+
+/// SPEC-1277 (L1)：闭合泛型 Copyable 枚举携带 Copyable `value class` 与可空 `value class` 载荷满足直接相等与 `<T: Equatable>`。
+#[test]
+fn closed_generic_enum_value_class_payload_satisfies_equatable() {
+    super::assert_both_native_entries(
+        r#"
+value class P(val x: Int, val y: Int)
+enum class BoxE<T> { V(v: T), E }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val a: BoxE<P> = BoxE.V(P(1, 2))
+    val b: BoxE<P> = BoxE.V(P(1, 2))
+    val c: BoxE<P> = BoxE.V(P(1, 3))
+    val e: BoxE<P> = BoxE.E
+    if (a != b || a == c || a == e || !same(a, b) || same(a, c) || same(a, e)) {
+        error("BoxE<P>")
+    }
+
+    val n1: BoxE<P?> = BoxE.V(P(4, 5))
+    val n2: BoxE<P?> = BoxE.V(null)
+    val n3: BoxE<P?> = BoxE.V(P(4, 5))
+    val n4: BoxE<P?> = BoxE.V(null)
+    if (!same(n1, n3) || same(n1, n2) || !same(n2, n4)) {
+        error("BoxE<P?>")
+    }
+    println("generic enum value class equatable ok")
+}
+"#,
+        b"generic enum value class equatable ok\n",
+    );
+}
+
+/// SPEC-1278 (L1)：含 `String` 字段的 MoveOnly `value class`（含嵌套值类与临时构造）支持直接 `==`/`!=`。
+#[test]
+fn move_only_value_class_with_string_fields_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Tag(val name: String, val id: Int)
+value class Outer(val tag: Tag, val label: String)
+
+fun main(): Unit {
+    val a = Tag("alpha", 1)
+    val b = Tag("alpha", 1)
+    val c = Tag("beta", 1)
+    val d = Tag("alpha", 2)
+    if (a != b || a == c || a == d) { error("Tag local") }
+    if (Tag("hi", 3) != Tag("hi", 3) || Tag("hi", 3) == Tag("yo", 3)) { error("Tag temp") }
+
+    val o1 = Outer(Tag("k", 7), "v")
+    val o2 = Outer(Tag("k", 7), "v")
+    val o3 = Outer(Tag("k", 7), "w")
+    val o4 = Outer(Tag("x", 7), "v")
+    if (o1 != o2 || o1 == o3 || o1 == o4) { error("Outer nested") }
+    println("move value class string eq ok")
+}
+"#,
+        b"move value class string eq ok\n",
+    );
+}
+
+/// SPEC-1279 (L1)：含 `String` 载荷的 MoveOnly `enum class`（含空 case、混合载荷、嵌套值类与临时构造）支持直接 `==`/`!=`。
+#[test]
+fn move_only_enum_with_string_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Tag(val name: String, val id: Int)
+enum class Msg {
+    Text(body: String),
+    Named(tag: Tag, extra: String),
+    Empty
+}
+
+fun main(): Unit {
+    val a = Msg.Text("hello")
+    val b = Msg.Text("hello")
+    val c = Msg.Text("world")
+    val e = Msg.Empty
+    if (a != b || a == c || a == e || e != Msg.Empty) { error("Msg.Text local") }
+    if (Msg.Text("hi") != Msg.Text("hi") || Msg.Text("hi") == Msg.Text("yo")) { error("Msg.Text temp") }
+
+    val n1 = Msg.Named(Tag("k", 7), "v")
+    val n2 = Msg.Named(Tag("k", 7), "v")
+    val n3 = Msg.Named(Tag("k", 7), "w")
+    val n4 = Msg.Named(Tag("x", 7), "v")
+    if (n1 != n2 || n1 == n3 || n1 == n4 || n1 == a || n1 == e) { error("Msg.Named") }
+    println("move enum string eq ok")
+}
+"#,
+        b"move enum string eq ok\n",
+    );
+}
