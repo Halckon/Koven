@@ -683,7 +683,7 @@ pub(super) fn copyable(input: &Input, local: LocalId) -> bool {
 }
 
 /// `copyable` 只对 `check_flow` 为真：其余入口不表达复制。
-fn validate_locals(input: &Input, copyable: bool) -> Result<(), Failure> {
+pub(crate) fn validate_locals(input: &Input, copyable: bool) -> Result<(), Failure> {
     crate::graph::validate_structure(input)?;
     if input
         .locals

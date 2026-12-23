@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use super::trace::Disposition;
-use super::uniform::{ReturnSlot, merge, summarize, summarize_block};
-use super::{ResourceId, check_effects, replay_block};
+use super::uniform::{ReturnSlot, merge, summarize, summarize_block, summarize_block_tracked};
+use super::{ResourceId, check_effects, replay_block, replay_events};
 use crate::Failure;
 use crate::input::{BlockId, Input, LocalId};
 use crate::ownership::Checked;
@@ -156,6 +156,44 @@ pub(super) fn flow_resources(
             input,
             id,
             &mut owners,
+            |site, kind, owner, slot| at_drop(site, kind, resources(owner, slot)),
+            |owner, slot| Ok(resources(owner, slot)),
+        )? {
+            returns.insert(id, actions);
+        }
+    }
+    Ok(returns)
+}
+
+/// 面向已通过 `check_flow` 的宽切片清理汇总：仅追踪 `tracked` 判定的自有移动专属槽，
+/// 不因不透明 `inout` 调用（如两阶段 receiver）中断槽占用汇总。
+pub(super) fn flow_resources_checked(
+    input: &Input,
+    tracked: impl Fn(LocalId) -> bool + Copy,
+    reachable: &mut Vec<BlockId>,
+    mut at_drop: impl FnMut((BlockId, usize), Disposition, OwnerResources),
+) -> Result<BTreeMap<BlockId, Vec<OwnerResources>>, Failure> {
+    let incoming = crate::graph::flow_entries(
+        input,
+        BTreeMap::<LocalId, Origins>::new(),
+        |id, owners| replay_events(input, id, owners, tracked, Origins::from, |_, _, _, _| {}),
+        |prior, owners| match prior {
+            Some(existing) => merge(existing, owners),
+            None => {
+                *prior = Some(owners.clone());
+                true
+            }
+        },
+    )?;
+    let mut returns = BTreeMap::new();
+    for (id, entry) in incoming.into_iter().enumerate() {
+        let Some(mut owners) = entry else { continue };
+        reachable.push(id);
+        if let Some(actions) = summarize_block_tracked(
+            input,
+            id,
+            &mut owners,
+            tracked,
             |site, kind, owner, slot| at_drop(site, kind, resources(owner, slot)),
             |owner, slot| Ok(resources(owner, slot)),
         )? {
