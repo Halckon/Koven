@@ -68,6 +68,10 @@ pub struct Projection {
     field_reads: Vec<(LocalId, Span, Span)>,
     /// 本函数跟踪槽与 Phase 2 符号的对应表，供只读 K02 清理对照使用。
     symbols: Vec<(UnitSymbolId, LocalId)>,
+    /// 因 Nothing 发散调用（如 `error(...)`）以 `Edge::Return` 结束的块，不产生正常返回析构。
+    diverging_returns: Vec<BlockId>,
+    /// lambda 体内通过 `move` 捕获持有的槽：由闭包对象本身而非单次调用返回析构。
+    owned_captures: Vec<LocalId>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
     pub tracked: usize,
 }
@@ -182,6 +186,8 @@ struct Builder<'a> {
     shared_only: Vec<LocalId>,
     /// 正在求值实参的调用（由外向内）；跳转时已求值的操作数仍交内核检查（见 `abandon_pending`）。
     pending: Vec<PendingCall>,
+    /// 因 Nothing 发散调用以 `Edge::Return` 结束的块。
+    diverging_returns: Vec<BlockId>,
 }
 
 /// 正在求值实参的调用：创建时的循环层数、调用区间，以及已求值的跟踪操作数（同 `CallUnit`）。
@@ -340,6 +346,7 @@ impl<'a> Builder<'a> {
             replacements: Vec::new(),
             field_reads: Vec::new(),
             shared_only: Vec::new(),
+            diverging_returns: Vec::new(),
         };
         (builder.straight, builder.map_argument_straight) = builder.straight_function(false)?;
         builder.exclusive_copyables = builder.exclusive_names()?;
@@ -441,6 +448,8 @@ impl<'a> Builder<'a> {
             replacements: self.replacements,
             field_reads: self.field_reads,
             symbols: self.symbols,
+            diverging_returns: self.diverging_returns,
+            owned_captures: self.owned_captures,
             tracked,
         };
         if let Some(choice) = self.selection {
