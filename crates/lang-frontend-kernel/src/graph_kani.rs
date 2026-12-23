@@ -299,3 +299,19 @@ fn graph_validate_write_root_and_mutability_independence() {
         expected_ok
     );
 }
+
+#[kani::proof]
+fn graph_validate_span_reflexive_and_monotone_in_source_len() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let len1: usize = kani::any();
+    let len2: usize = kani::any();
+    kani::assume(len1 <= len2);
+
+    let span = Span { start, end };
+    if validate_span(span, len1).is_ok() {
+        assert!(validate_span(span, len2).is_ok());
+    }
+    let empty = Span { start: end, end };
+    assert_eq!(validate_span(empty, len1).is_ok(), end <= len1);
+}

@@ -198,3 +198,22 @@ fn cleanup_charge_block_prefixes_additive_over_two_predecessors() {
         assert_eq!(paths[2], c0 + c1);
     }
 }
+
+#[kani::proof]
+fn cleanup_charge_block_prefixes_zero_count_never_fails_or_changes_budget() {
+    let budget: usize = kani::any();
+    let edge = match kani::any::<u8>() % 3 {
+        0 => Edge::Return,
+        1 => Edge::Goto(1),
+        _ => Edge::Branch(1, 2),
+    };
+    let p1: usize = kani::any();
+    let p2: usize = kani::any();
+    let mut paths = [0usize, p1, p2];
+
+    let remaining = charge_block_prefixes(0, edge, &mut paths, budget)
+        .expect("zero prefix count must never exceed budget");
+    assert_eq!(remaining, budget);
+    assert_eq!(paths[1], p1);
+    assert_eq!(paths[2], p2);
+}

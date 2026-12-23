@@ -441,3 +441,25 @@ fn c03_flag_state_machine_two_locals_independent_across_five_steps() {
         assert_eq!(created[j], consumed_or_dropped[j]);
     }
 }
+
+/// `validate_path` 必拒绝空路径及含越界块号的路径，单块路径 `[0]` 通过当且仅当块 0 以 `Edge::Return` 结束。
+#[kani::proof]
+#[kani::unwind(4)]
+fn c03_validate_path_rejects_empty_and_out_of_bounds_block() {
+    let is_ret: bool = kani::any();
+    let edge0 = if is_ret { Edge::Return } else { Edge::Goto(1) };
+    let input = mk_input(
+        vec![
+            mk_block(Vec::new(), edge0),
+            mk_block(Vec::new(), Edge::Return),
+        ],
+        Vec::new(),
+    );
+
+    assert!(validate_path(&input, &[]).is_err());
+    let oob: usize = kani::any();
+    kani::assume(oob >= 2);
+    assert!(validate_path(&input, &[0, oob]).is_err());
+    assert_eq!(validate_path(&input, &[0]).is_ok(), is_ret);
+    std::mem::forget(input);
+}
