@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1104 份）"]
+subgraph Garchive["已完成（archive，1105 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1113,6 +1113,7 @@ subgraph Garchive["已完成（archive，1104 份）"]
   S1282["S1282<br/>可变字段接收者的 MutableList&lt;T&gt; 变更方法支持"]
   S1283["S1283<br/>可变字段接收者的 MutableList&lt;T&gt;.add 支持"]
   S1284["S1284<br/>inout MutableList&lt;T&gt; 元素赋值与复合赋值支持"]
+  S1285["S1285<br/>可变字段接收者的容器元素赋值与复合赋值支持"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3856,6 +3857,7 @@ S1126 --> S1127
 | SPEC-1282 | archive | [1282-mutable-list-field-mutating-ops.md](1282-mutable-list-field-mutating-ops.md) |
 | SPEC-1283 | archive | [1283-mutable-list-field-add.md](1283-mutable-list-field-add.md) |
 | SPEC-1284 | archive | [1284-inout-mutable-list-index-assignment.md](1284-inout-mutable-list-index-assignment.md) |
+| SPEC-1285 | archive | [1285-container-field-index-assignment.md](1285-container-field-index-assignment.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
