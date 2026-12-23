@@ -14,7 +14,7 @@ use lang_frontend_kernel::{
     Failure,
     cleanup::{checked_flow_flags, dag_flags, flow_flags},
     input::{LocalId, Root, TypeClass},
-    ownership::{LinearRejection, linear_flow_diagnostics},
+    ownership::{LinearRejection, flow_diagnostics, linear_flow_diagnostics},
 };
 
 use super::super::{Projection, project_function};
@@ -251,10 +251,28 @@ fn compare_projection(
     }
     let kernel_errors = match linear_flow_diagnostics(&projection.input) {
         Ok(errors) => errors,
-        Err(Failure::Unsupported("linear diagnostics require one returning block"))
-            if rejects.is_empty() =>
-        {
-            return compare_multi_block_accepted(&projection, owned);
+        Err(Failure::Unsupported("linear diagnostics require one returning block")) => {
+            if rejects.is_empty() {
+                return compare_multi_block_accepted(&projection, owned);
+            }
+            match flow_diagnostics(&projection.input) {
+                Ok(errors) => errors,
+                Err(Failure::Unsupported(reason)) => {
+                    return K02Outcome::OutOfK02Scope {
+                        reason: reason.to_owned(),
+                    };
+                }
+                Err(Failure::Invalid(reason)) => {
+                    return K02Outcome::KernelFailed {
+                        reason: format!("invalid: {reason}"),
+                    };
+                }
+                Err(Failure::Reject { code, .. }) => {
+                    return K02Outcome::KernelFailed {
+                        reason: format!("unexpected direct reject: {code}"),
+                    };
+                }
+            }
         }
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {

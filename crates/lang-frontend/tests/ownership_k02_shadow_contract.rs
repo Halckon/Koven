@@ -136,7 +136,7 @@ fun moveAllCleanly(): Unit {
 }
 
 #[test]
-fn k02_branching_accepted_agrees_on_cleanup_and_branching_rejected_stays_out_of_scope() {
+fn k02_branching_accepted_agrees_on_cleanup_and_branching_rejected_agrees_on_diagnostics() {
     let accepted = r#"
 class Token(val id: Int)
 fun take(own t: Token): Unit {}
@@ -170,12 +170,10 @@ fun branchedRejected(flag: Boolean): Unit {
 }
 "#;
     let rows = compare_k02(rejected);
-    let outcome = outcome_of(&rows, "branchedRejected");
-    assert!(
-        matches!(outcome, K02Outcome::OutOfK02Scope { .. }),
-        "{outcome:?}"
+    assert_eq!(
+        outcome_of(&rows, "branchedRejected"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
     );
-    assert!(!outcome.is_divergence());
 }
 
 #[test]
