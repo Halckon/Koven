@@ -173,3 +173,32 @@ fn merge_three_slots_bounded_at_most_three_changes_over_arbitrary_five_steps() {
         assert_eq!(changes, 0);
     }
 }
+
+/// `Empty` 与 `Present` 互异合并必跃迁为 `Maybe`、报告 `changed == true` 并断开 `Rc` 共享；
+/// `Maybe` 自合并必返回 `false` 且保持 `Rc` 共享。
+#[kani::proof]
+fn merge_slots_empty_and_present_yields_maybe_and_reports_changed() {
+    let a = if kani::any() {
+        Availability::Empty
+    } else {
+        Availability::Present
+    };
+    let b = if a == Availability::Empty {
+        Availability::Present
+    } else {
+        Availability::Empty
+    };
+
+    let mut lhs: Slots = vec![a].into();
+    let before = std::rc::Rc::clone(&lhs);
+    let rhs: Slots = vec![b].into();
+
+    assert!(merge_slots(&mut lhs, &rhs));
+    assert_eq!(lhs[0], Availability::Maybe);
+    assert!(!std::rc::Rc::ptr_eq(&lhs, &before));
+
+    let after = std::rc::Rc::clone(&lhs);
+    let maybe_rhs: Slots = vec![Availability::Maybe].into();
+    assert!(!merge_slots(&mut lhs, &maybe_rhs));
+    assert!(std::rc::Rc::ptr_eq(&lhs, &after));
+}

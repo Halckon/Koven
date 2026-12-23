@@ -214,3 +214,25 @@ fn field_values_copyable_reads_arbitrary_count_never_consume_or_reject() {
     assert_eq!(step_field_value_use(None, whole, &mut transferred), None);
     assert_eq!(transferred, Some(whole));
 }
+
+/// 任意非 `Copyable` 字段使用在未转移根上必返回 `PartialMove(field_span)` 且保持 `transferred == None`。
+#[kani::proof]
+fn field_values_non_copyable_field_never_sets_transferred_and_preserves_exact_field_span() {
+    let class = if kani::any() {
+        TypeClass::PureMoveOnly
+    } else {
+        TypeClass::LexicalResource
+    };
+    let field_span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let use_span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let mut transferred = None;
+    let res = step_field_value_use(Some((class, field_span)), use_span, &mut transferred);
+    assert_eq!(res, Some(FieldValueConflict::PartialMove(field_span)));
+    assert!(transferred.is_none());
+}

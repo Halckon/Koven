@@ -193,3 +193,38 @@ fn destructure_all_copyable_root_and_field_uses_never_reject_or_mark_moved() {
         assert_eq!(moved, [None, None]);
     }
 }
+
+/// 词法资源字段首次移出必返回 `UseStep::Handoff(field)` 且仅标记该字段，二次移出必拒绝并保持 `moved` 不变。
+#[kani::proof]
+fn destructure_lexical_resource_handoff_id_matches_field_and_blocks_second_use() {
+    let field: usize = (kani::any::<u8>() % 3) as usize;
+    let s1 = Span { start: 10, end: 12 };
+    let s2 = Span { start: 20, end: 22 };
+    let mut moved: [Option<Span>; 3] = [None; 3];
+
+    let step1 = step_destructure_use(
+        false,
+        Some(field),
+        Some(TypeClass::LexicalResource),
+        &mut moved,
+        s1,
+    );
+    assert_eq!(step1, UseStep::Handoff(field));
+    assert_eq!(moved[field], Some(s1));
+    for i in 0..3 {
+        if i != field {
+            assert!(moved[i].is_none());
+        }
+    }
+
+    let snapshot = moved;
+    let step2 = step_destructure_use(
+        false,
+        Some(field),
+        Some(TypeClass::LexicalResource),
+        &mut moved,
+        s2,
+    );
+    assert_eq!(step2, UseStep::RejectField(s1));
+    assert_eq!(moved, snapshot);
+}
