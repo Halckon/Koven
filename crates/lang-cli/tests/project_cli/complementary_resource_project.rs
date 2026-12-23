@@ -74,3 +74,63 @@ fn assert_project_cleanup(project: &TestProject, manifest: &std::path::Path, std
     assert_eq!(output.stdout, stdout);
     assert_no_build_temporaries(project.path());
 }
+
+fn split_sink_caller() -> String {
+    MAIN_SOURCE
+        .replace(SINK_DECLARATION, "")
+        .replace("sink(first)", "sinkFirst(first)")
+        .replace("sink(second)", "sinkSecond(second)")
+}
+
+fn write_split_sink_sources(project: &TestProject, caller: &str) {
+    project.write("src/Main.ko", caller);
+    project.write(
+        "src/SinkFirst.ko",
+        r#"fun sinkFirst(own item: Guard): Unit { println("take first") }
+"#,
+    );
+    project.write(
+        "src/SinkSecond.ko",
+        r#"fun sinkSecond(own item: Guard): Unit { println("take second") }
+"#,
+    );
+}
+
+#[test]
+fn project_complementary_conditional_resource_resolves_split_sibling_sinks() {
+    let project = TestProject::create("cf01-project-split-sibling-sinks");
+    let manifest = project.manifest(&["src"]);
+    write_split_sink_sources(&project, &split_sink_caller());
+    assert_project_cleanup(
+        &project,
+        &manifest,
+        b"take second\nsecond\njoin\nsentinel\nfirst\ntake first\nfirst\njoin\nsecond\nsentinel\n",
+    );
+}
+
+#[test]
+fn project_complementary_split_sinks_still_reject_maybe_moved_roots() {
+    for reuse in ["sinkFirst(first)", "sinkSecond(second)"] {
+        let project = TestProject::create("cf01-project-split-sibling-maybe-moved");
+        let manifest = project.manifest(&["src"]);
+        let caller = split_sink_caller().replace("println(\"join\")", reuse);
+        write_split_sink_sources(&project, &caller);
+        let executable = project.join("must-not-build");
+        for output in [
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            project_build(&manifest, "main", &executable, None),
+        ] {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("L0131"),
+                "{output:?}"
+            );
+        }
+        assert!(!executable.exists());
+        assert_no_build_temporaries(project.path());
+    }
+}
