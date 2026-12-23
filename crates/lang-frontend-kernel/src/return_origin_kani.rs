@@ -225,3 +225,24 @@ fn return_origin_reject_and_two_exit_mismatch_order_independence() {
     assert_eq!(forward, reversed);
     assert_eq!(forward.is_none(), a0 == wrapper_from && a1 == wrapper_from);
 }
+
+/// 消费与 `source` 不同的局部时不受 `live` 借用阻塞且绝不修改 `moved[source]`，
+/// 借用结束后消费 `source` 必成功并精确记录其消费区间。
+#[kani::proof]
+fn return_origin_caller_consume_distinct_local_never_blocks_or_pollutes_source() {
+    let live: bool = kani::any();
+    let source = arg(0, 10, 12);
+    let other = arg(1, 20, 22);
+    let consume_src = arg(0, 30, 32);
+    let mut moved: [Option<Span>; 2] = [None, None];
+
+    assert_eq!(step_caller_consume(live, source, other, &mut moved), None);
+    assert_eq!(moved[0], None);
+    assert_eq!(moved[1], Some(other.span));
+
+    assert_eq!(
+        step_caller_consume(false, source, consume_src, &mut moved),
+        None
+    );
+    assert_eq!(moved[0], Some(consume_src.span));
+}

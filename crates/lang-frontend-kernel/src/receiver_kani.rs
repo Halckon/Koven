@@ -224,3 +224,21 @@ fn receiver_check_span_order_precedes_immutability_and_exact_reject_codes() {
         }
     }
 }
+
+/// 当 `InnerReturn` 在激活前释放共享借用时，即使操作数与 receiver 同根，
+/// 后续 `check_then_return` 返回 receiver 或任意有效局部均必成功。
+#[kani::proof]
+fn receiver_check_then_return_inner_return_allows_returning_any_local() {
+    let mutability = [true, kani::any::<bool>()];
+    let ret_local: usize = usize::from(kani::any::<bool>());
+    let input = Input {
+        source_len: 15,
+        root_mutability: &mutability,
+        receiver: arg(0, 1, 4, false),
+        operand: arg(0, 5, 8, false),
+        effect: Effect::Shared(SharedEnd::InnerReturn(Span { start: 8, end: 9 })),
+        activation: Span { start: 10, end: 11 },
+    };
+    let returned = arg(ret_local, 12, 14, false);
+    assert!(check_then_return(&input, returned).is_ok());
+}

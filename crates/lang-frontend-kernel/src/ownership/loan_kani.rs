@@ -210,3 +210,30 @@ fn loan_write_error_precedence_for_shared_readonly_and_element() {
         }
     }
 }
+
+/// 整值 `receiver = true` 参数忽略 `root.mutable`，仅由根能力决定：
+/// `Owned`/`Exclusive` 必放行，`Shared` 必报 `LOAN_IMMUTABLE`，`Captured` 必报 `IMMUTABLE_CAPTURE`。
+#[kani::proof]
+fn loan_write_error_receiver_flag_exact_root_capability_contract() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: any_root(),
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: None,
+        element: None,
+        receiver: true,
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    match root.root {
+        Root::Owned | Root::Exclusive => assert!(err.is_none()),
+        Root::Shared => assert!(is_loan_immutable(err)),
+        Root::Captured => assert!(is_immutable_capture(err)),
+    }
+}
