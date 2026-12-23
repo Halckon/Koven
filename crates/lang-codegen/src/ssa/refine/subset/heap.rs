@@ -33,6 +33,7 @@ impl Checker<'_, '_> {
         self.string(ty)
             || self.class_seen(ty, active)
             || self.move_value_class_seen(ty, active)
+            || self.box_enum_type_seen(ty, active)
             || self.container_element_seen(ty, active).is_some()
             || self.map_kv_seen(ty, active).is_some()
             || self.box_payload_seen(ty, active).is_some()

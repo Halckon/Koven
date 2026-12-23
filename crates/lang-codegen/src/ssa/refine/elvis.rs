@@ -350,6 +350,11 @@ pub(super) fn copyable_value_join(
         }
         _ if position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
         _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
+        _ if matches!(kind, UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange))
+            && position::integer_range_literal_fallback(inputs, source, payload) =>
+        {
+            Some(payload)
+        }
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
@@ -874,7 +879,7 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String or concrete class payload.
+/// The owned joins carry a MoveOnly, non-resource String, concrete class, or enum class payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload) != Some(false)
@@ -888,7 +893,9 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
             .signatures()
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::Class),
+            .is_some_and(|nominal| {
+                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+            }),
         _ => false,
     }
 }

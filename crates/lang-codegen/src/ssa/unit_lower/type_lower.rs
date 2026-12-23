@@ -888,7 +888,11 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
                                 )
                                 .is_ok()
                         }
-                        NominalKind::EnumClass => typed.copyability(ty) == Copyability::Copyable,
+                        NominalKind::EnumClass => {
+                            typed.copyability(ty) == Copyability::Copyable
+                                || (nominal.type_parameters().is_empty()
+                                    && typed.is_resource_type(ty) == Some(false))
+                        }
                         _ => false,
                     }
             }),

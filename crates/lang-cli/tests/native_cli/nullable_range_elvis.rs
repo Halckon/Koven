@@ -35,3 +35,35 @@ fun main(): Unit {
         b"true true\ntrue true true true true\n",
     );
 }
+
+#[test]
+fn nullable_range_elvis_literal_rhs() {
+    assert_both_native_entries(
+        r#"
+fun pickIntLit(r: IntRange?): IntRange = r ?: (1..5)
+
+fun pickIntExcl(r: IntRange?): IntRange = r ?: (1..<5)
+
+fun pickIntExpr(r: IntRange?, a: Int, b: Int): IntRange = r ?: (a..b + 1)
+
+fun pickLongLit(r: LongRange?): LongRange = r ?: (10L..20L)
+
+fun main(): Unit {
+    val ri: IntRange? = null
+    val vi = ri ?: (1..5)
+    val rl: LongRange? = null
+    val vl = rl ?: (10L..20L)
+
+    val a = pickIntLit(null)
+    val b = pickIntLit(10..12)
+    val c = pickIntExcl(null)
+    val d = pickIntExpr(null, 2, 4)
+    val e = pickLongLit(null)
+
+    println("${3 in vi} ${5 in vi} ${15L in vl}")
+    println("${1 in a} ${11 in b} ${4 in c} ${5 in c} ${5 in d} ${15L in e}")
+}
+"#,
+        b"true true true\ntrue true true false true true\n",
+    );
+}
