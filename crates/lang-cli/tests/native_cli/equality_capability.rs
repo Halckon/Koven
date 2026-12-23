@@ -241,3 +241,34 @@ fun main(): Unit {
         b"true true false false true\ntrue true false true\ntrue true false false true\ntrue true false true\n",
     );
 }
+
+/// SPEC-1252 (L1)：封闭泛型 Copyable `value class` 作为枚举载荷的构造与直接相等性。
+#[test]
+fn enum_generic_value_class_payload_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Box1<T>(val v: T)
+enum class Tok { B(b: Box1<Int>), P(p: Box1<IntRange?>), N(n: Box1<Box1<Int>>), End }
+
+fun main(): Unit {
+    val a = Tok.B(Box1(1))
+    val b = Tok.B(Box1(1))
+    val c = Tok.B(Box1(2))
+    if (a != b || a == c || a == Tok.End) { error("Box1<Int>") }
+
+    val pa = Tok.P(Box1(1..3))
+    val pb = Tok.P(Box1(1..3))
+    val pn = Tok.P(Box1(null))
+    if (pa != pb || pa == pn || pn != Tok.P(Box1(null))) { error("Box1<IntRange?>") }
+
+    val na = Tok.N(Box1(Box1(7)))
+    val nb = Tok.N(Box1(Box1(7)))
+    val nc = Tok.N(Box1(Box1(8)))
+    if (na != nb || na == nc) { error("Box1<Box1<Int>>") }
+
+    println("enum generic value class ok")
+}
+"#,
+        b"enum generic value class ok\n",
+    );
+}

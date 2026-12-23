@@ -118,13 +118,16 @@ impl Checker<'_, '_> {
         supported
     }
 
-    /// A non-generic value-class payload with Copyable leaf or nested value-class storage.
+    /// A concrete Copyable value-class payload with Copyable leaf or nested value-class storage.
     fn copyable_enum_value_payload(
         &self,
         ty: UnitTypeId,
         active: &mut BTreeSet<UnitTypeId>,
     ) -> bool {
-        if !matches!(self.kind(ty), Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
+        let Some((nominal, arguments)) = self.value_signature(ty) else {
+            return false;
+        };
+        if arguments.len() != nominal.type_parameters().len()
             || self.copyability_of(ty) != Copyability::Copyable
             || !active.insert(ty)
         {

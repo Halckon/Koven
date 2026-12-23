@@ -223,8 +223,7 @@ impl ValueEquality {
         active: &mut BTreeSet<UnitTypeId>,
     ) -> Option<Self> {
         let typed = inputs.typed;
-        if !nominal.type_parameters().is_empty()
-            || !arguments.is_empty()
+        if arguments.len() != nominal.type_parameters().len()
             || typed.copyability(ty) != Copyability::Copyable
             || !active.insert(ty)
         {
