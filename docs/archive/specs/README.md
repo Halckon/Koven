@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1058 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1059 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1340,3 +1340,4 @@
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
 - [SPEC-1262](1262-v1-n02-string-when-concat-candidates.md)：String `when` 非字面量 `+` 拼接候选准入
 - [SPEC-1263](1263-v1-n02-string-when-local-val-candidates.md)：String `when` 局部 `val` 候选准入
+- [SPEC-1264](1264-v1-n02-string-when-if-when-candidates.md)：String `when` 的 `if`/`when` 表达式候选准入
