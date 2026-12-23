@@ -474,7 +474,13 @@ fn supports_structural_capability<'a>(
                     PayloadContext::EmbeddedEnum => {
                         enum_scalar(*builtin)
                             || (*copyable_equality
-                                && (floating(*builtin) || *builtin == BuiltinType::Unit))
+                                && (floating(*builtin)
+                                    || matches!(
+                                        builtin,
+                                        BuiltinType::Unit
+                                            | BuiltinType::IntRange
+                                            | BuiltinType::LongRange
+                                    )))
                     }
                     PayloadContext::ValueClass | PayloadContext::EnumValueClass => {
                         builtin.has_hashable_implementation()
@@ -511,11 +517,10 @@ fn supports_structural_capability<'a>(
                     Some(UnitTypeKind::Builtin(builtin))
                         if enum_scalar(*builtin)
                             || floating(*builtin)
-                            || (context != PayloadContext::EmbeddedEnum
-                                && matches!(
-                                    builtin,
-                                    BuiltinType::IntRange | BuiltinType::LongRange
-                                )) => {}
+                            || matches!(
+                                builtin,
+                                BuiltinType::IntRange | BuiltinType::LongRange
+                            ) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
                     Some(UnitTypeKind::Nominal { .. })

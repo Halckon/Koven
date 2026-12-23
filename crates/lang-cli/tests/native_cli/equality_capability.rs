@@ -387,3 +387,36 @@ fun main(): Unit {
         b"enum generic value class equatable ok\n",
     );
 }
+
+/// SPEC-1257 (L1)：值类内嵌 Copyable 枚举的 `IntRange`/`LongRange` 与 `IntRange?`/`LongRange?` 载荷满足 `<T: Equatable>`。
+#[test]
+fn value_class_embedded_enum_range_and_nullable_range_satisfy_equatable() {
+    super::assert_both_native_entries(
+        r#"
+enum class Inner { R(r: IntRange), Opt(r: IntRange?), L(l: LongRange?), End }
+value class Wrap(val i: Inner)
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val a = Wrap(Inner.R(1..3))
+    val b = Wrap(Inner.R(1..3))
+    val c = Wrap(Inner.R(1..4))
+    if (!same(a, b) || same(a, c) || same(a, Wrap(Inner.End))) { error("Inner.R") }
+
+    val o1 = Wrap(Inner.Opt(2..5))
+    val o2 = Wrap(Inner.Opt(null))
+    if (!same(o1, Wrap(Inner.Opt(2..5))) || same(o1, o2) || !same(o2, Wrap(Inner.Opt(null)))) {
+        error("Inner.Opt")
+    }
+
+    val l1 = Wrap(Inner.L(10L..20L))
+    if (!same(l1, Wrap(Inner.L(10L..20L))) || same(l1, Wrap(Inner.L(null)))) {
+        error("Inner.L")
+    }
+    println("embedded enum range equatable ok")
+}
+"#,
+        b"embedded enum range equatable ok\n",
+    );
+}
