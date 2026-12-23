@@ -109,18 +109,17 @@ impl Builder<'_, '_> {
         [header, body, finished, exit]: [BlockRef; 4],
         span: Span,
     ) -> Result<(), LoweringError> {
+        if !self.mixed_loop_cleanup.as_ref().is_some_and(|state| {
+            state.plan.outer.is_some() && state.plan.carrier().statement == statement
+        }) {
+            return Ok(());
+        }
         self.sync_dead();
-        let Some(state) = self.mixed_loop_cleanup.as_ref() else {
-            return Ok(());
-        };
-        let Some(expected) = state
-            .plan
-            .outer
+        let state = self
+            .mixed_loop_cleanup
             .as_ref()
-            .filter(|_| state.plan.carrier().statement == statement)
-        else {
-            return Ok(());
-        };
+            .ok_or_else(|| invalid(span))?;
+        let expected = state.plan.outer.as_ref().ok_or_else(|| invalid(span))?;
         let Some((_, owner)) = state.outer.binding else {
             return Err(invalid(span));
         };
@@ -187,7 +186,11 @@ impl Builder<'_, '_> {
             .chain((region.first_extra..blocks.len()).map(BlockRef))
             .collect();
         let empty_exit = blocks.get(region.exit.0).is_some_and(|row| {
-            row.has_predecessor && row.statements.is_empty() && row.terminator.is_none()
+            row.has_predecessor
+                && row.statements.is_empty()
+                && row.terminator.is_none()
+                && !row.pinned.iter().any(|slot| slots.contains(slot))
+                && !row.view.is_some_and(|view| slots.contains(&view))
         });
         if state.outer.completed
             || state.outer.post_seen
@@ -216,6 +219,7 @@ impl Builder<'_, '_> {
                     .chain(&stmt.results)
                     .any(|slot| slots.contains(slot))
             }) || row.view.is_some_and(|view| slots.contains(&view))
+                || row.pinned.iter().any(|slot| slots.contains(slot))
                 || row.terminator.as_ref().is_some_and(|(term, _)| {
                     term.operands().iter().any(|slot| slots.contains(slot))
                         || matches!(
@@ -248,7 +252,6 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
         selected: &[(usize, UnitDropTarget, Span)],
     ) -> Result<Option<PostEmission>, LoweringError> {
-        self.sync_dead();
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(None);
         };
@@ -267,6 +270,16 @@ impl Builder<'_, '_> {
                 Err(invalid(self.inputs.span))
             };
         }
+        self.sync_dead();
+        let state = self
+            .mixed_loop_cleanup
+            .as_ref()
+            .ok_or_else(|| invalid(self.inputs.span))?;
+        let expected = state
+            .plan
+            .outer
+            .as_ref()
+            .ok_or_else(|| invalid(self.inputs.span))?;
         let Some((_, owner)) = state.outer.binding else {
             return Err(invalid(self.inputs.span));
         };
