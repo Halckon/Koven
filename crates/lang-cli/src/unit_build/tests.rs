@@ -476,10 +476,7 @@ fn mixed_complementary_sinks_use_actual_project_receipt_and_source_pair() {
             &final_types,
         )
         .expect("actual ordinary ownership");
-        let (typed, owned) = outcome
-            .into_result()
-            .ok()
-            .expect("ordinary analyzed products");
+        let (typed, owned) = outcome.into_result().expect("ordinary analyzed products");
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
         let view =
             prepared_resource_refine_view(sources, &inputs, names, &prepared.types, &typed, &owned)
