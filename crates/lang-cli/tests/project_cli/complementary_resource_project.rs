@@ -108,6 +108,43 @@ fn project_complementary_conditional_resource_resolves_split_sibling_sinks() {
     );
 }
 
+// Exercise both orientations of the existing complementary source proof:
+// one selected declaration belongs to the caller and the other to its sibling.
+fn assert_mixed_source_cleanup(name: &str, local: &str, sibling: &str) {
+    let project = TestProject::create(name);
+    let manifest = project.manifest(&["src"]);
+    let caller = split_sink_caller();
+    project.write("src/Main.ko", &format!("{caller}\n{local}"));
+    project.write("src/Sink.ko", sibling);
+    assert_project_cleanup(
+        &project,
+        &manifest,
+        b"take second\nsecond\njoin\nsentinel\nfirst\ntake first\nfirst\njoin\nsecond\nsentinel\n",
+    );
+}
+
+const MIXED_FIRST_SINK: &str = "fun sinkFirst(own item: Guard): Unit { println(\"take first\") }\n";
+const MIXED_SECOND_SINK: &str =
+    "fun sinkSecond(own item: Guard): Unit { println(\"take second\") }\n";
+
+#[test]
+fn project_complementary_conditional_resource_resolves_local_first_and_sibling_second() {
+    assert_mixed_source_cleanup(
+        "cf01-project-local-first",
+        MIXED_FIRST_SINK,
+        MIXED_SECOND_SINK,
+    );
+}
+
+#[test]
+fn project_complementary_conditional_resource_resolves_sibling_first_and_local_second() {
+    assert_mixed_source_cleanup(
+        "cf01-project-local-second",
+        MIXED_SECOND_SINK,
+        MIXED_FIRST_SINK,
+    );
+}
+
 #[test]
 fn project_complementary_split_sinks_still_reject_maybe_moved_roots() {
     for reuse in ["sinkFirst(first)", "sinkSecond(second)"] {
