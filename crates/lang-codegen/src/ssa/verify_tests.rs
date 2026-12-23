@@ -929,3 +929,44 @@ fn map_key_verifier_checks_all_enum_variants() {
         }
     }
 }
+
+#[test]
+fn nullable_int_map_key_verifier_rejects_niche_and_malformed_registry() {
+    use super::model::MapContainerKind;
+    for malformed_registry in [false, true] {
+        let mut program = Program::default();
+        let module_id = program.add_module("invalid_nullable_key");
+        let module = program.module_mut(module_id).unwrap();
+        let int = module.intern_type(SsaTypeKind::Integer {
+            bits: 32,
+            signed: true,
+        });
+        let key = if malformed_registry {
+            let aggregate = module
+                .add_aggregate_type("malformed_result", vec![int, int])
+                .unwrap();
+            module.map_results.insert(aggregate, int);
+            aggregate
+        } else {
+            module.intern_type(SsaTypeKind::InlineNullable {
+                inner: int,
+                niche: true,
+            })
+        };
+        assert_eq!(module.nullable_int_map_key_payload(key), None);
+        let map = module
+            .add_map_container_type(MapContainerKind::Map, key, int)
+            .unwrap();
+        let errors = verify_program(&program).unwrap_err().errors;
+        assert!(
+            errors.contains(&VerifyError {
+                kind: VerifyErrorKind::InvalidTypeDefinition {
+                    reason: "map key must have a supported Hashable representation",
+                },
+                location: VerifyLocation::Type(map),
+                origin: None,
+            }),
+            "{errors:?}"
+        );
+    }
+}

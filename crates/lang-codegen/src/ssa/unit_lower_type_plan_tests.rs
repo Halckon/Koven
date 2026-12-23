@@ -831,17 +831,25 @@ fn nullable_int_map_key_identity_follows_actual_unit_query_registration() {
             let inputs = [input];
             let (names, typed, owned) =
                 analyze(&sources, &inputs, &name_environment, &type_environment);
-            let (program, _) = lower_scalar_unit_with_entry(
-                &sources,
-                &inputs,
-                &names,
-                &type_environment,
-                &typed,
-                &owned,
-                declaration(&names, "p", "entry"),
-            )
-            .expect("actual Unit map key");
-            let module = &program.modules[0];
+            let (lowered, routes) = crate::ssa::refine::observe_routing(|| {
+                lower_scalar_unit_with_entry(
+                    &sources,
+                    &inputs,
+                    &names,
+                    &type_environment,
+                    &typed,
+                    &owned,
+                    declaration(&names, "p", "entry"),
+                )
+            });
+            let (program, entry) = lowered.expect("actual Unit map key");
+            crate::ssa::verify::verify_program(&program).unwrap();
+            let module = program.module(entry.module()).unwrap();
+            let function = module.function(entry).unwrap();
+            assert!(
+                routes.contains(&function.name),
+                "expected actual Refine route: {routes:?}"
+            );
             let keys = module
                 .types
                 .iter()
