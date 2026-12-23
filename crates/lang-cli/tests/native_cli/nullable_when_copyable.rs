@@ -375,3 +375,36 @@ fun main(): Unit {
         b"-1:0:1:1:2:2:0\n-1:1:0\n1:2:1\nlo\nhi\norder=-1\n",
     );
 }
+
+/// SPEC-1262 (N02)：`String` / `String?` `when` 候选支持非字面量 `+` 拼接表达式。
+#[test]
+fn string_when_supports_non_literal_concat_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun suffix(own tag: String): String {
+    println(tag)
+    return tag
+}
+
+fun matchNonNull(s: String, prefix: String): Int = when (s) {
+    prefix + "-a" -> 1
+    prefix + suffix("-b") -> 2
+    suffix("pre-") + "c" -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, prefix: String): Int = when (s) {
+    null -> -1
+    prefix + "-a" -> 1
+    prefix + suffix("-b") -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("k-a", "k")} ${matchNonNull("k-b", "k")} ${matchNonNull("pre-c", "k")} ${matchNonNull("nope", "k")}")
+    println("${matchNullable(null, "k")} ${matchNullable("k-a", "k")} ${matchNullable("k-b", "k")} ${matchNullable("z", "k")}")
+}
+"#,
+        b"-b\n-b\npre-\n-b\npre-\n1 2 3 0\n-b\n-b\n-1 1 2 0\n",
+    );
+}
