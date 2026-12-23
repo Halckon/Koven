@@ -64,13 +64,26 @@ impl Builder<'_, '_> {
                 Some((left_loan, right_loan)),
             )
         } else {
+            let mixed = ValueEquality::mixed_nullable(
+                self.inputs,
+                self.expression_type(left_expr)?,
+                self.expression_type(right_expr)?,
+            );
             let Some(left) = self.required(left)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let left = match mixed {
+                Some(nullable) => self.adapt(left, left_expr, nullable)?,
+                None => left,
             };
             // Snapshot a Copyable local before a later operand could rebind its slot.
             let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
             let Some(right) = self.required(right)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let right = match mixed {
+                Some(nullable) => self.adapt(right, right_expr, nullable)?,
+                None => right,
             };
             (left, right, None)
         };

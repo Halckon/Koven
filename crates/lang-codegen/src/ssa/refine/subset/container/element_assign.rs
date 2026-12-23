@@ -44,7 +44,6 @@ impl Checker<'_, '_> {
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
             || place_desc.index().source_unit() != self.inputs.source_unit
-            || self.unit(element_ty)
             || self.container_element(container_ty) != Some(element_ty)
             || (!inout_array
                 && !field_container

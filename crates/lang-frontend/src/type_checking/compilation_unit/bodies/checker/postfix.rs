@@ -6,8 +6,9 @@ use crate::{
     name_resolution::{DeclarationId, Namespace, SourceUnitId, UnitReferenceTarget},
     source::Span,
     type_checking::{
-        BuiltinType, Copyability, DeferredReason, NominalKind, UnitExpressionId,
-        UnitResultPropagationDescriptor, UnitTypeId, UnitTypeKind, integer::is_integer_builtin,
+        BuiltinType, Copyability, DeferredReason, IntrinsicTypeConstructor, NominalKind,
+        UnitExpressionId, UnitResultPropagationDescriptor, UnitTypeId, UnitTypeKind,
+        integer::is_integer_builtin,
     },
 };
 
@@ -297,8 +298,12 @@ impl BodyChecker<'_> {
             || nullable_copyable_nominal_success
             || closed_sequence_success
             || nested_result_success
+            || self.closed_result_payload(success_type)
             || self.concrete_copyable_enum_success(success_type, declaration))
-            || !(builtin_payload(error_type) || nullable_scalar_error || nominal_error)
+            || !(builtin_payload(error_type)
+                || nullable_scalar_error
+                || nominal_error
+                || self.closed_result_payload(error_type))
         {
             return None;
         }
@@ -326,6 +331,49 @@ impl BodyChecker<'_> {
             error_case: failure.type_symbol(),
             error_field: error_field.symbol(),
         })
+    }
+
+    /// 具体类型的自有载荷：范围、Map、`T?` 与闭合泛型名义类型。传播只移动整个载荷，
+    /// 与其内部结构无关；函数、视图、Box、Rc 等另有逃逸或共享规则的载荷不在此列。
+    fn closed_result_payload(&self, ty: UnitTypeId) -> bool {
+        let types = self.signatures.types();
+        if !matches!(ConcreteTypes::default().is_concrete(types, ty), Ok(true)) {
+            return false;
+        }
+        let storage = match types.get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        };
+        match types.get(storage) {
+            Some(UnitTypeKind::Builtin(builtin)) => matches!(
+                builtin,
+                BuiltinType::String | BuiltinType::IntRange | BuiltinType::LongRange
+            ),
+            Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+                constructor,
+                IntrinsicTypeConstructor::Array
+                    | IntrinsicTypeConstructor::List
+                    | IntrinsicTypeConstructor::MutableList
+                    | IntrinsicTypeConstructor::Map
+                    | IntrinsicTypeConstructor::MutableMap
+            ),
+            Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                matches!(
+                    self.copyability_of(storage),
+                    Copyability::Copyable | Copyability::MoveOnly
+                ) && self
+                    .signatures
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nominal| {
+                        matches!(
+                            nominal.kind(),
+                            NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass
+                        )
+                    })
+            }
+            _ => false,
+        }
     }
 
     /// A concrete enum uses the existing layout recipe for closed or direct parameter payloads.

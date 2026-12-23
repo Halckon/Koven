@@ -787,21 +787,18 @@ pub(super) fn integer_range_literal_fallback(
 ) -> bool {
     use lang_frontend::type_checking::IntegerRangeOperationKind;
     let at = UnitExpressionId::new(inputs.source_unit, source);
-    inputs
-        .typed
-        .integer_range_operation(at)
-        .is_some_and(|op| {
-            matches!(
-                op.kind(),
-                IntegerRangeOperationKind::Inclusive | IntegerRangeOperationKind::Exclusive
-            ) && inputs.concrete(op.result_type()) == Some(payload)
-                && op.left().source_unit() == inputs.source_unit
-                && op.right().source_unit() == inputs.source_unit
-                && inputs.typed.expression_falls_through(op.left()) == Some(true)
-                && inputs.typed.expression_falls_through(op.right()) == Some(true)
-                && pure_copyable_read(inputs, op.left().expression(), 0)
-                && pure_copyable_read(inputs, op.right().expression(), 0)
-        })
+    inputs.typed.integer_range_operation(at).is_some_and(|op| {
+        matches!(
+            op.kind(),
+            IntegerRangeOperationKind::Inclusive | IntegerRangeOperationKind::Exclusive
+        ) && inputs.concrete(op.result_type()) == Some(payload)
+            && op.left().source_unit() == inputs.source_unit
+            && op.right().source_unit() == inputs.source_unit
+            && inputs.typed.expression_falls_through(op.left()) == Some(true)
+            && inputs.typed.expression_falls_through(op.right()) == Some(true)
+            && pure_copyable_read(inputs, op.left().expression(), 0)
+            && pure_copyable_read(inputs, op.right().expression(), 0)
+    })
 }
 
 /// 构造实参中的纯标量表达式：标量调用、`if`/`when` 与算术，不移动或改写调用方存储。

@@ -510,8 +510,7 @@ impl Checker<'_, '_> {
         container_ty: UnitTypeId,
         element_ty: UnitTypeId,
     ) -> bool {
-        !self.unit(element_ty)
-            && receiver.source_unit() == self.inputs.source_unit
+        receiver.source_unit() == self.inputs.source_unit
             && self.container_element(container_ty) == Some(element_ty)
             && matches!(
                 self.kind(container_ty),
