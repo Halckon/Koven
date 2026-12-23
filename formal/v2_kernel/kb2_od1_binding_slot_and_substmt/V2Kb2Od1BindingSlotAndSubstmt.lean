@@ -113,4 +113,34 @@ theorem later_or_exit_use_stays_live (f : SubStmtLoanFact)
   | mk e l p o =>
     cases e <;> cases l <;> cases p <;> cases o <;> simp_all [loanLiveAtArg]
 
+-- ============================================================================
+-- Theorem 9–13: Exact liveness/OD1 characterizations & strict refinement witness
+-- ============================================================================
+
+theorem loanLiveAtArg_iff (f : SubStmtLoanFact) :
+    loanLiveAtArg f = true ↔
+      f.liveAtStmtExit = true ∨ f.usedInLaterArg = true ∨
+      f.inPendingArgs = true ∨ f.observableDeinit = true := by
+  cases f with
+  | mk e l p o =>
+    cases e <;> cases l <;> cases p <;> cases o <;> simp [loanLiveAtArg]
+
+theorem coarseLoanLive_when_usedEarlier (f : SubStmtLoanFact) :
+    coarseLoanLive f true = true := by
+  simp [coarseLoanLive]
+
+theorem coarseLoanLive_when_not_usedEarlier (f : SubStmtLoanFact) :
+    coarseLoanLive f false = loanLiveAtArg f := by
+  simp [coarseLoanLive]
+
+theorem substmt_strictly_finer_witness :
+    ∃ f : SubStmtLoanFact, loanLiveAtArg f = false ∧ coarseLoanLive f true = true :=
+  ⟨{ liveAtStmtExit := false, usedInLaterArg := false,
+     inPendingArgs := false, observableDeinit := false }, rfl, rfl⟩
+
+theorem od1_forbids_iff_bare_borrow (t : AddrOfTarget) :
+    allowExplicitAddrOf t = false ↔
+      t = .bareBorrowParam ∨ t = .bareInoutParam ∨ t = .bareLocalBorrow := by
+  cases t <;> simp [allowExplicitAddrOf]
+
 end V2Kb2Od1BindingSlotAndSubstmt

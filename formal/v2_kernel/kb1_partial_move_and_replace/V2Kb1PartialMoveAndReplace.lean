@@ -136,4 +136,65 @@ theorem whole_reinit_restores_wholeUse (n : Nat) :
   | zero => rfl
   | succ k ih => simp [allowWholeUse, List.replicate_succ] at ih ⊢
 
+-- ============================================================================
+-- Theorem 9–15: Length preservation, idempotence, commutativity, drop bound &
+--               `replace` invariant preservation
+-- ============================================================================
+
+theorem setField_preserves_length (fs : FieldMask) (i : Nat) (v : Bool) :
+    (setField fs i v).length = fs.length := by
+  induction fs generalizing i with
+  | nil => rfl
+  | cons f rest ih =>
+    cases i with
+    | zero => rfl
+    | succ k => simp [setField, ih k]
+
+theorem applyPartialMove_preserves_length (fs : FieldMask) (i : Nat) :
+    (applyPartialMove fs i).length = fs.length :=
+  setField_preserves_length fs i false
+
+theorem applyPartialMove_idem (fs : FieldMask) (i : Nat) :
+    applyPartialMove (applyPartialMove fs i) i = applyPartialMove fs i := by
+  unfold applyPartialMove
+  induction fs generalizing i with
+  | nil => rfl
+  | cons f rest ih =>
+    cases i with
+    | zero => rfl
+    | succ k => simp [setField, ih k]
+
+theorem applyPartialMove_comm (fs : FieldMask) (i j : Nat) :
+    applyPartialMove (applyPartialMove fs i) j = applyPartialMove (applyPartialMove fs j) i := by
+  unfold applyPartialMove
+  induction fs generalizing i j with
+  | nil => rfl
+  | cons f rest ih =>
+    cases i with
+    | zero =>
+      cases j with
+      | zero => rfl
+      | succ l => rfl
+    | succ k =>
+      cases j with
+      | zero => rfl
+      | succ l => simp [setField, ih k l]
+
+theorem remainingDrops_le_length (fs : FieldMask) :
+    remainingDrops fs ≤ fs.length := by
+  induction fs with
+  | nil => simp [remainingDrops]
+  | cons f rest ih =>
+    cases f <;> simp [remainingDrops] <;> omega
+
+theorem applyReplace_preserves_wholeUse (fs : FieldMask) (i : Nat)
+    (hpres : getField fs i = true) :
+    allowWholeUse (applyReplace fs i) = allowWholeUse fs := by
+  rw [k26_replace_preserves_mask fs i hpres]
+
+theorem applyReplace_preserves_remainingDrops (fs : FieldMask) (i : Nat)
+    (hpres : getField fs i = true) :
+    remainingDrops (applyReplace fs i) = remainingDrops fs := by
+  rw [k26_replace_preserves_mask fs i hpres]
+
 end V2Kb1PartialMoveAndReplace

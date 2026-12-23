@@ -749,7 +749,7 @@ pub(super) fn owned_call_temporary_join(
         RefineBody::Block(body) => top_level_value(inputs, body, expression),
         RefineBody::Expression(body) => {
             ungroup(body) == Some(expression)
-                || position::call_argument(inputs, body, expression)
+                || position::value_or_elvis_chain(inputs, body, expression)
                 || position::expr_body_position(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,

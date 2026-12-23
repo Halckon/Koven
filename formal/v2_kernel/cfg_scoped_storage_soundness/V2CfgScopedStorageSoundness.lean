@@ -403,4 +403,54 @@ theorem t3_joined_path_sound (mask : List Bool) (a : AbsDual) (ops : List Scoped
   | joinLeft hs hv _ ih => exact ih c (compatDual_join_left _ _ _ hc hs hv)
   | joinRight hs hv _ ih => exact ih c (compatDual_join_right _ _ _ hc hs hv)
 
+-- ============================================================================
+-- Algebraic Join-Lattice & Length-Preservation Laws (Merge-Order Independence)
+-- ============================================================================
+
+theorem joinSlot_comm (a b : AbsSlot) : joinSlot a b = joinSlot b a := by
+  cases a <;> cases b <;> rfl
+
+theorem joinSlot_idemp (a : AbsSlot) : joinSlot a a = a := by
+  cases a <;> rfl
+
+theorem joinVec_comm (a b : List AbsSlot) : joinVec a b = joinVec b a := by
+  induction a generalizing b with
+  | nil => cases b <;> rfl
+  | cons x xs ih =>
+    cases b with
+    | nil => rfl
+    | cons y ys => simp [joinVec, joinSlot_comm, ih]
+
+theorem joinVec_idemp (a : List AbsSlot) : joinVec a a = a := by
+  induction a with
+  | nil => rfl
+  | cons x xs ih => simp [joinVec, joinSlot_idemp, ih]
+
+theorem joinDual_comm (a b : AbsDual) : joinDual a b = joinDual b a := by
+  cases a; cases b
+  simp [joinDual, joinVec_comm]
+
+theorem joinDual_idemp (a : AbsDual) : joinDual a a = a := by
+  cases a
+  simp [joinDual, joinVec_idemp]
+
+theorem stepAbs_preserves_lengths (op : ScopedOp) (a : AbsDual) :
+    (stepAbs op a).storage.length = a.storage.length ∧
+    (stepAbs op a).values.length = a.values.length := by
+  cases op <;> simp [stepAbs, setList_length]
+
+theorem stepConc_preserves_lengths (op : ScopedOp) (c : ConcDual) :
+    (stepConc op c).storage.length = c.storage.length ∧
+    (stepConc op c).values.length = c.values.length := by
+  cases op <;> simp [stepConc, setList_length]
+
+theorem trace_preserves_compatDual (ops : List ScopedOp) (c : ConcDual) (a : AbsDual)
+    (hcomp : compatDual c a) :
+    compatDual (ops.foldl (fun s op => stepConc op s) c)
+               (ops.foldl (fun s op => stepAbs op s) a) := by
+  induction ops generalizing c a with
+  | nil => exact hcomp
+  | cons op rest ih =>
+    exact ih (stepConc op c) (stepAbs op a) (step_preserves_compatDual op c a hcomp)
+
 end V2CfgScopedStorageSoundness

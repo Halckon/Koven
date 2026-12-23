@@ -55,6 +55,81 @@ pub struct MixedLoopRetainedCallback {
     pub environment_drop: UnitDropFact,
 }
 
+/// Original typed binding identity of one live same-round spectator.
+#[derive(Clone, Copy, Debug)]
+pub struct MixedLoopPeerBirth {
+    symbol: UnitSymbolId,
+    formation: UnitExpressionId,
+    declaration: Span,
+}
+
+impl MixedLoopPeerBirth {
+    pub(super) fn new(
+        symbol: UnitSymbolId,
+        formation: UnitExpressionId,
+        declaration: Span,
+    ) -> Self {
+        Self {
+            symbol,
+            formation,
+            declaration,
+        }
+    }
+
+    /// Binding identity in the original source unit.
+    pub fn symbol(&self) -> UnitSymbolId {
+        self.symbol
+    }
+    /// Exact typed resource-construction expression.
+    pub fn formation(&self) -> UnitExpressionId {
+        self.formation
+    }
+    /// Span of the local binding name, also the planner retirement origin.
+    pub fn declaration(&self) -> Span {
+        self.declaration
+    }
+}
+
+/// The two same-round spectators in declaration order and their original cleanup
+/// rows per edge in reverse declaration order. The carrier is separately proved.
+#[derive(Debug)]
+pub struct MixedLoopSameRoundPeers {
+    frame: usize,
+    births: [MixedLoopPeerBirth; 2],
+    rows: [[UnitDropFact; 2]; 2],
+}
+
+impl MixedLoopSameRoundPeers {
+    pub(super) fn new(
+        frame: usize,
+        births: [MixedLoopPeerBirth; 2],
+        rows: [[UnitDropFact; 2]; 2],
+    ) -> Self {
+        Self {
+            frame,
+            births,
+            rows,
+        }
+    }
+
+    /// The frontend lexical loop-frame depth, not an SSA block identifier.
+    pub fn frame(&self) -> usize {
+        self.frame
+    }
+    /// Older then younger, in source declaration order.
+    pub fn births(&self) -> &[MixedLoopPeerBirth; 2] {
+        &self.births
+    }
+    /// Younger then older on the natural backedge.
+    pub fn natural_drops(&self) -> &[UnitDropFact; 2] {
+        &self.rows[0]
+    }
+    /// Younger then older on the identified authored continue edge.
+    pub fn continue_drops(&self) -> &[UnitDropFact; 2] {
+        &self.rows[1]
+    }
+}
+
 /// Read-only projection of one observed pair; does not authorize execution.
 #[derive(Debug)]
 pub struct MixedLoopPlan {
@@ -84,8 +159,16 @@ pub struct MixedLoopPlan {
     /// Exact peer birth and the same transaction's separately qualified peer drops.
     /// Present only for the sealed retained-callback continue pair.
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
+    pub(super) same_round_peers: Option<MixedLoopSameRoundPeers>,
     /// Synchronous retained-edge observation, available only on a sealed pair.
     pub retained_callback: Option<MixedLoopRetainedCallback>,
+}
+
+impl MixedLoopPlan {
+    /// Only valid when consuming the plan from the same authenticated ownership transaction.
+    pub fn same_round_peers(&self) -> Option<&MixedLoopSameRoundPeers> {
+        self.same_round_peers.as_ref()
+    }
 }
 
 /// Opaque actual planner observation bound to the exact typed analysis.
@@ -139,7 +222,9 @@ impl MixedLoopCleanupProof {
         root: UnitSymbolId,
         jump: UnitExpressionId,
     ) -> Option<&MixedLoopPlan> {
-        if self.plan.retained_callback.is_some() && self.ordinary.is_none() {
+        if (self.plan.retained_callback.is_some() && self.ordinary.is_none())
+            || (self.plan.same_round_peers.is_some() && self.ownership.is_none())
+        {
             return None;
         }
         (Arc::ptr_eq(&self.typed, typed.analysis_owner())

@@ -166,4 +166,38 @@ theorem weak_leaf_axioms (env : Nat → Cap → Bool) :
     evalCond env (leafCond .weak .shareable) = false := by
   simp [leafCond, evalCond, unconditional]
 
+-- ============================================================================
+-- Theorem 9–15: Preorder laws for `stricterOrEq`, bounds, `condAll` append & leaves
+-- ============================================================================
+
+theorem stricterOrEq_refl (c : Cond) : stricterOrEq c c :=
+  fun _ h => h
+
+theorem stricterOrEq_trans (a b c : Cond)
+    (hab : stricterOrEq a b) (hbc : stricterOrEq b c) :
+    stricterOrEq a c :=
+  fun env h => hbc env (hab env h)
+
+theorem unsat_stricterOrEq_all (c : Cond) : stricterOrEq .unsat c := by
+  intro env h
+  simp [evalCond] at h
+
+theorem all_stricterOrEq_unconditional (c : Cond) : stricterOrEq c unconditional := by
+  intro env _
+  rfl
+
+theorem evalCond_condAll_append (env : Nat → Cap → Bool) (a b : List Cond) :
+    evalCond env (condAll (a ++ b)) = (evalCond env (condAll a) && evalCond env (condAll b)) := by
+  induction a with
+  | nil => simp [condAll, unconditional, evalCond]
+  | cons x xs ih =>
+    simp [condAll, evalCond_condAnd, ih, Bool.and_assoc]
+
+theorem applyDeinitGate_false_noop (cap : Cap) (body : Cond) :
+    applyDeinitGate false cap body = body := rfl
+
+theorem scalar_always_satisfied (env : Nat → Cap → Bool) (cap : Cap) :
+    evalCond env (leafCond .scalar cap) = true := by
+  cases cap <;> rfl
+
 end V2Kb4CapabilityDerivation

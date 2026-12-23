@@ -331,4 +331,58 @@ theorem t2_queue_transfer_bound (B S H n : Nat)
     cases hs
   simpa [cfgPot_replicate_none, Nat.add_assoc] using queue_pops_le_pot _ _ _ _ hwf ht
 
+-- ============================================================================
+-- Theorem 9: Join-semilattice & structural preservation laws
+-- ============================================================================
+
+theorem mergeSlot_assoc (a b c : SlotVal) :
+    mergeSlot (mergeSlot a b) c = mergeSlot a (mergeSlot b c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem mergeSlots_comm (a b : List SlotVal) :
+    mergeSlots a b = mergeSlots b a := by
+  induction a generalizing b with
+  | nil => cases b <;> rfl
+  | cons x xs ih =>
+    cases b with
+    | nil => rfl
+    | cons y ys => simp [mergeSlots, mergeSlot_comm, ih]
+
+theorem mergeSlots_idem (a : List SlotVal) :
+    mergeSlots a a = a := by
+  induction a with
+  | nil => rfl
+  | cons x xs ih => simp [mergeSlots, mergeSlot_idem, ih]
+
+theorem mergeSlots_assoc (a b c : List SlotVal) :
+    mergeSlots (mergeSlots a b) c = mergeSlots a (mergeSlots b c) := by
+  induction a generalizing b c with
+  | nil => simp [mergeSlots]
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [mergeSlots]
+    | cons y ys =>
+      cases c with
+      | nil => simp [mergeSlots]
+      | cons z zs => simp [mergeSlots, mergeSlot_assoc, ih]
+
+theorem updateBlock_idem (inc : List SlotVal) :
+    updateBlock inc (some inc) = some inc := by
+  simp [updateBlock, mergeSlots_idem]
+
+theorem updateCfg_preserves_length (idx : Nat) (inc : List SlotVal)
+    (cfg : List (Option (List SlotVal))) :
+    (updateCfg idx inc cfg).length = cfg.length := by
+  induction cfg generalizing idx with
+  | nil => simp [updateCfg]
+  | cons b bs ih =>
+    cases idx with
+    | zero => rfl
+    | succ k => simp [updateCfg, ih]
+
+theorem validStep_irrefl (W : Nat) (cfg : List (Option (List SlotVal))) :
+    ¬ validStep W cfg cfg := by
+  intro ⟨_, _, _, _, _, hne⟩
+  exact hne rfl
+
 end V2CfgWorklistTermination

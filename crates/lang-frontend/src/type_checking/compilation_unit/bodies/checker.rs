@@ -414,6 +414,7 @@ impl<'a> BodyChecker<'a> {
             self.parts.nullable.when_uses.clear();
             self.parts.retain_ownership_recovery();
             self.parts.integer_range_operations.clear();
+            self.parts.map_descriptors.when_memberships.clear();
         }
         Ok(CompilationUnitTypes::new(
             self.signatures,

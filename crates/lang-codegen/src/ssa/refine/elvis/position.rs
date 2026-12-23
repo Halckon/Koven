@@ -49,9 +49,10 @@ fn statement_value(
     let ast = inputs.parsed.ast();
     let matches_value = |value: ExpressionId| {
         let inner = ungroup_expr(inputs, value);
-        inner == expression
+        value_or_elvis_chain(inputs, inner, expression)
             || call_argument(inputs, inner, expression)
             || interpolation_operand(inputs, inner, expression)
+            || string_concat_operand(inputs, inner, expression)
     };
     match ast.statements().get(statement).map(|node| node.payload()) {
         Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
@@ -135,7 +136,9 @@ pub(super) fn expr_body_position(
     expr: ExpressionId,
     expression: ExpressionId,
 ) -> bool {
-    if interpolation_operand(inputs, expr, expression) || condition_value(inputs, expr, expression)
+    if interpolation_operand(inputs, expr, expression)
+        || string_concat_operand(inputs, expr, expression)
+        || condition_value(inputs, expr, expression)
     {
         return true;
     }
@@ -237,6 +240,31 @@ fn condition_value(
     }
 }
 
+/// N03: 目标表达式是 `root` 本身、`root` 的准入调用实参，或外层 Elvis 右侧链中的一环
+/// （如 `f(a) ?: g(b) ?: "c"` 中内层的 `g(b) ?: "c"`）。
+pub(super) fn value_or_elvis_chain(
+    inputs: &RefineInputs<'_>,
+    mut root: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    for _ in 0..64 {
+        if root == expression || call_argument(inputs, root, expression) {
+            return true;
+        }
+        match ast.expressions().get(root).ok().map(|node| node.payload()) {
+            Some(Expression::Group { expression: inner }) => root = *inner,
+            Some(Expression::Binary {
+                operator: BinaryOperator::Elvis,
+                right,
+                ..
+            }) => root = *right,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// SPEC-0964: `expression` is a positional, unmarked actual of a direct top-level or
 /// external declaration call without receiver or type arguments (possibly nested in
 /// such calls). Every earlier actual is a Copyable literal or name read, so at most
@@ -328,6 +356,64 @@ pub(super) fn interpolation_operand(
         }
         _ => false,
     })
+}
+
+/// N03: `expression` is an operand of a `String` `+` concatenation (left side, or right
+/// side after a plain literal/name/string).
+pub(super) fn string_concat_operand(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let ast = inputs.parsed.ast();
+    let ungroup = |mut id: ExpressionId| loop {
+        match ast.expressions().get(id).ok()?.payload() {
+            Expression::Group { expression } => id = *expression,
+            _ => return Some(id),
+        }
+    };
+    let Some(root) = ungroup(expr) else {
+        return false;
+    };
+    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
+    let is_string = inputs
+        .typed
+        .expression_type(at(root))
+        .and_then(|t| inputs.concrete(t))
+        .is_some_and(|t| {
+            matches!(
+                inputs.typed.types().get(t),
+                Some(UnitTypeKind::Builtin(
+                    lang_frontend::type_checking::BuiltinType::String
+                ))
+            )
+        });
+    if !is_string {
+        return false;
+    }
+    match ast.expressions().get(root).ok().map(|node| node.payload()) {
+        Some(Expression::Binary {
+            left,
+            operator: BinaryOperator::Add,
+            right,
+            ..
+        }) => {
+            ungroup(*left) == Some(expression)
+                || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
+                || (ungroup(*right) == Some(expression)
+                    && ungroup(*left).is_some_and(|l| {
+                        ast.expressions().get(l).is_ok_and(|n| {
+                            matches!(
+                                n.payload(),
+                                Expression::Literal(_)
+                                    | Expression::Name
+                                    | Expression::String { .. }
+                            )
+                        })
+                    }))
+        }
+        _ => false,
+    }
 }
 
 /// Prefixes may only wrap a literal, never an effectful operand.

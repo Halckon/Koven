@@ -193,4 +193,43 @@ theorem k20_flow_target_rejects_allOrigins_and_local (p v : Nat) :
     validFlowTarget (.allOrigins p) = false ∧ validFlowTarget (.localVar v) = false := by
   exact ⟨rfl, rfl⟩
 
+-- ============================================================================
+-- Theorem 8–13: Non-local reflexivity, contract refinement transitivity & flow targets
+-- ============================================================================
+
+theorem covers_paramSelf_refl (p : Nat) :
+    covers (.paramSelf p) (.paramSelf p) = true := by
+  simp [covers]
+
+theorem covers_allOrigins_refl (p : Nat) :
+    covers (.allOrigins p) (.allOrigins p) = true := by
+  simp [covers]
+
+theorem covers_fieldPath_refl (p : Nat) (path : List Nat) :
+    covers (.fieldPath p path) (.fieldPath p path) = true := by
+  simp [covers, isPrefix_refl]
+
+theorem contractRefines_nil_left (sigDecls : List OriginSel) :
+    contractRefines [] sigDecls = true := rfl
+
+theorem contractRefines_trans (a b c : List OriginSel)
+    (hab : contractRefines a b = true) (hbc : contractRefines b c = true) :
+    contractRefines a c = true := by
+  unfold contractRefines at hab ⊢
+  rw [List.all_eq_true] at hab ⊢
+  intro d hd
+  exact k12_contract_refinement_sound b c d hbc (hab d hd)
+
+theorem coveredByList_append (d1 d2 : List OriginSel) (actual : OriginSel) :
+    coveredByList (d1 ++ d2) actual = (coveredByList d1 actual || coveredByList d2 actual) := by
+  simp [coveredByList, List.any_append]
+
+theorem validFlowTarget_iff (s : OriginSel) :
+    validFlowTarget s = true ↔ (∃ p, s = .paramSelf p) ∨ (∃ p path, s = .fieldPath p path) := by
+  cases s with
+  | paramSelf p => simp [validFlowTarget]
+  | fieldPath p path => simp [validFlowTarget]
+  | allOrigins _ => simp [validFlowTarget]
+  | localVar _ => simp [validFlowTarget]
+
 end V2Kb3OriginContractRefinement

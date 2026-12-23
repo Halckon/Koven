@@ -316,4 +316,57 @@ theorem f5_nested_loop_safe (outer inner : List Op) (inv : List AbsSlot)
   have hcomp := loop_fixpoint_preserves_compat outer inv houter k c hc
   exact f5_loop_fixpoint_soundness inner inv hinner_fix hinner_acc m (iterConc outer k c) hcomp
 
+-- ============================================================================
+-- Theorem 9–15: Antisymmetry, length preservation, and iteration composition
+-- ============================================================================
+
+theorem leSlot_antisymm (a b : AbsSlot) (hab : leSlot a b) (hba : leSlot b a) : a = b := by
+  cases a <;> cases b <;> simp [leSlot] at hab hba <;> rfl
+
+theorem stepConc_preserves_length (op : Op) (c : List ConcSlot) :
+    (stepConc op c).length = c.length := by
+  cases op <;> simp [stepConc, setList_length]
+
+theorem stepAbs_preserves_length (op : Op) (a : List AbsSlot) :
+    (stepAbs op a).length = a.length := by
+  cases op <;> simp [stepAbs, setList_length]
+
+theorem runConc_preserves_length (ops : List Op) (c : List ConcSlot) :
+    (runConc ops c).length = c.length := by
+  induction ops generalizing c with
+  | nil => rfl
+  | cons op rest ih =>
+    simp only [runConc, ih, stepConc_preserves_length]
+
+theorem runAbs_preserves_length (ops : List Op) (a : List AbsSlot) :
+    (runAbs ops a).length = a.length := by
+  induction ops generalizing a with
+  | nil => rfl
+  | cons op rest ih =>
+    simp only [runAbs, ih, stepAbs_preserves_length]
+
+theorem iterConc_preserves_length (body : List Op) (k : Nat) (c : List ConcSlot) :
+    (iterConc body k c).length = c.length := by
+  induction k generalizing c with
+  | zero => rfl
+  | succ k ih =>
+    simp only [iterConc, ih, runConc_preserves_length]
+
+theorem iterConc_add (body : List Op) (k m : Nat) (c : List ConcSlot) :
+    iterConc body (k + m) c = iterConc body m (iterConc body k c) := by
+  induction k generalizing c with
+  | zero => simp [iterConc]
+  | succ k ih =>
+    rw [Nat.succ_add]
+    simp only [iterConc]
+    exact ih (runConc body c)
+
+theorem safeIterConc_add (body : List Op) (k m : Nat) (c : List ConcSlot) :
+    safeIterConc body (k + m) c = (safeIterConc body k c && safeIterConc body m (iterConc body k c)) := by
+  induction k generalizing c with
+  | zero => simp [safeIterConc, iterConc]
+  | succ k ih =>
+    rw [Nat.succ_add]
+    simp only [safeIterConc, iterConc, ih (runConc body c), Bool.and_assoc]
+
 end V2CfgLoopFixpointSoundness

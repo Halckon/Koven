@@ -277,4 +277,69 @@ theorem t5_map_merge_strict (xs ys : List OwnerSite) (hlen : xs.length = ys.leng
         · have := ih ys hlen ht
           omega
 
+-- ============================================================================
+-- Theorem 8–16: Preorder laws, non-generic `7 * D` specialization & `mergeSite` algebra
+-- ============================================================================
+
+theorem entryTightened_refl (a : CondEntry) : entryTightened a a := by
+  cases a with
+  | mk u m =>
+    cases u <;> simp [entryTightened]
+
+theorem entryTightened_trans (a b c : CondEntry)
+    (hab : entryTightened a b) (hbc : entryTightened b c) :
+    entryTightened a c := by
+  cases a with
+  | mk au am =>
+    cases b with
+    | mk bu bm =>
+      cases c with
+      | mk cu cm =>
+        cases au <;> cases bu <;> cases cu <;> simp [entryTightened] at hab hbc ⊢ <;> omega
+
+theorem tableTightened_refl (t : List CondEntry) : tableTightened t t := by
+  induction t with
+  | nil => trivial
+  | cons x xs ih => exact ⟨entryTightened_refl x, ih⟩
+
+theorem tableTightened_trans (a b c : List CondEntry)
+    (hab : tableTightened a b) (hbc : tableTightened b c) :
+    tableTightened a c := by
+  induction a generalizing b c with
+  | nil =>
+    cases b with
+    | nil =>
+      cases c with
+      | nil => trivial
+      | cons _ _ => cases hbc
+    | cons _ _ => cases hab
+  | cons x xs ih =>
+    cases b with
+    | nil => cases hab
+    | cons y ys =>
+      cases c with
+      | nil => cases hbc
+      | cons z zs =>
+        exact ⟨entryTightened_trans x y z hab.1 hbc.1, ih ys zs hab.2 hbc.2⟩
+
+theorem kb4_gfp_non_generic_decl_bound (D n : Nat) (sEnd : List CondEntry)
+    (ht : TightenTrace n (List.replicate (7 * D) { unsat := false, missingReqs := 0 }) sEnd) :
+    n ≤ 7 * D := by
+  have h := kb4_gfp_generic_decl_bound D 0 n sEnd (by simpa using ht)
+  simpa using h
+
+theorem originStep_refl (a : OriginSummary) : originStep a a :=
+  ⟨Nat.le_refl _, Nat.le_refl _, id⟩
+
+theorem originStep_trans (a b c : OriginSummary)
+    (hab : originStep a b) (hbc : originStep b c) :
+    originStep a c :=
+  ⟨Nat.le_trans hab.1 hbc.1, Nat.le_trans hab.2.1 hbc.2.1, fun h => hab.2.2 (hbc.2.2 h)⟩
+
+theorem mergeSite_comm (a b : OwnerSite) : mergeSite a b = mergeSite b a := by
+  rcases a with _ | ⟨_ | _, _ | _⟩ <;> rcases b with _ | ⟨_ | _, _ | _⟩ <;> rfl
+
+theorem mergeSite_idem (a : OwnerSite) : mergeSite a a = a := by
+  rcases a with _ | ⟨_ | _, _ | _⟩ <;> rfl
+
 end V2Kb4FixedPoint

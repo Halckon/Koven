@@ -152,4 +152,43 @@ theorem shared_shareable_closure_is_transferable (env : List CaptureEntry)
   rcases h e hmem with ⟨hm, hs⟩
   simp [entryTransferable, hm, hs]
 
+-- ============================================================================
+-- Theorem 8–13: `hasFrom` invariance, environment composition & escape necessity
+-- ============================================================================
+
+theorem allowClosureEscape_ignores_hasFrom (env : List CaptureEntry) (b1 b2 : Bool) :
+    allowClosureEscape env b1 = allowClosureEscape env b2 := rfl
+
+theorem closureCopyable_append (e1 e2 : List CaptureEntry) :
+    closureCopyable (e1 ++ e2) = (closureCopyable e1 && closureCopyable e2) := by
+  simp [closureCopyable, List.all_append]
+
+theorem closureEscapable_append (e1 e2 : List CaptureEntry) :
+    closureEscapable (e1 ++ e2) = (closureEscapable e1 && closureEscapable e2) := by
+  simp [closureEscapable, List.all_append]
+
+theorem closureTransferable_append (e1 e2 : List CaptureEntry) :
+    closureTransferable (e1 ++ e2) = (closureTransferable e1 && closureTransferable e2) := by
+  simp [closureTransferable, List.all_append]
+
+theorem escapable_closure_has_only_byValue_captures (env : List CaptureEntry)
+    (hesc : closureEscapable env = true) :
+    ∀ e ∈ env, e.mode = .byValue ∧ e.valEscapable = true := by
+  unfold closureEscapable at hesc
+  rw [List.all_eq_true] at hesc
+  intro e hmem
+  have h := hesc e hmem
+  cases hm : e.mode <;> simp [entryEscapable, hm] at h
+  exact ⟨rfl, h⟩
+
+theorem byValue_non_copyable_blocks_copyable (env : List CaptureEntry) (e : CaptureEntry)
+    (hmem : e ∈ env) (hv : e.mode = .byValue) (hnc : e.valCopyable = false) :
+    closureCopyable env = false := by
+  unfold closureCopyable
+  cases h : env.all entryCopyable
+  · rfl
+  · rw [List.all_eq_true] at h
+    have he := h e hmem
+    simp [entryCopyable, hv, hnc] at he
+
 end V2Kb2ClosureCaptureAndEscape

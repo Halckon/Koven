@@ -351,6 +351,7 @@ pub(crate) use mixed_loop_cleanup::prepare_final_unit;
 pub use mixed_loop_cleanup::prepare_mixed_loop_cleanup as check_with_mixed_loop_cleanup;
 #[doc(hidden)]
 pub use mixed_loop_cleanup::{
-    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopPlan, MixedLoopRetainedCallback,
-    MixedLoopTransfer, prepare_mixed_loop_cleanup,
+    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopPeerBirth, MixedLoopPlan,
+    MixedLoopRetainedCallback, MixedLoopSameRoundPeers, MixedLoopTransfer,
+    prepare_mixed_loop_cleanup,
 };

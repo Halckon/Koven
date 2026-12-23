@@ -145,4 +145,35 @@ theorem k4_disjoint_children_never_suspend (a : AccessKind) (children : List Chi
     simp only [parentSuspendedConflict, List.any_cons, hc, Bool.and_false, Bool.false_and, Bool.false_or]
     exact ih hcs
 
+-- ============================================================================
+-- Theorem 9–13: Activation characterization, phase monotonicity & shared children
+-- ============================================================================
+
+theorem activationAllowed_iff_nil (ls : List LoanKind) :
+    activationAllowed ls = true ↔ ls = [] := by
+  cases ls <;> simp [activationAllowed]
+
+theorem accessConflicts_mono_phase (a : AccessKind)
+    (_h : accessConflicts a (effectiveKind .reserved) = true) :
+    accessConflicts a (effectiveKind .active) = true := by
+  exact k21_active_forbids_all_access a
+
+theorem parentSuspendedConflict_append (a : AccessKind) (c1 c2 : List ChildLoan) :
+    parentSuspendedConflict a (c1 ++ c2) =
+      (parentSuspendedConflict a c1 || parentSuspendedConflict a c2) := by
+  simp [parentSuspendedConflict, List.any_append]
+
+theorem k4_shared_children_allow_read_and_sharedBorrow (children : List ChildLoan)
+    (hsh : ∀ c ∈ children, c.kind = .shared) :
+    parentSuspendedConflict .read children = false ∧
+    parentSuspendedConflict .sharedBorrow children = false := by
+  constructor <;>
+  · induction children with
+    | nil => rfl
+    | cons c cs ih =>
+      have hc : c.kind = .shared := hsh c (List.mem_cons_self c cs)
+      have hcs : ∀ x ∈ cs, x.kind = .shared := fun x hx => hsh x (List.mem_cons_of_mem c hx)
+      simp only [parentSuspendedConflict, List.any_cons, hc, accessConflicts, Bool.and_false, Bool.false_or]
+      exact ih hcs
+
 end V2Kb2TwoPhaseAndReborrow
