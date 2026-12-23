@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1104 份）"]
+subgraph Garchive["已完成（archive，1105 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1113,6 +1113,7 @@ subgraph Garchive["已完成（archive，1104 份）"]
   S1268["S1268<br/>L20 嵌套 Elvis 准入纯标量表达式操作数"]
   S1269["S1269<br/>N08 inout 可变接收者方法前序借用临时 String 后的 Result 传播"]
   S1270["S1270<br/>N08 具名 EnumCase（含 Result）String 字段直接插值"]
+  S1271["S1271<br/>L20 嵌套 Elvis 准入内层发散右侧"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3856,6 +3857,7 @@ S1126 --> S1127
 | SPEC-1268 | archive | [1268-v1-l20-nested-elvis-scalar-expression-operands.md](1268-v1-l20-nested-elvis-scalar-expression-operands.md) |
 | SPEC-1269 | archive | [1269-v1-n08-inout-receiver-result-propagation.md](1269-v1-n08-inout-receiver-result-propagation.md) |
 | SPEC-1270 | archive | [1270-v1-n08-enum-case-string-field-interpolation.md](1270-v1-n08-enum-case-string-field-interpolation.md) |
+| SPEC-1271 | archive | [1271-v1-l20-nested-elvis-diverging-rhs.md](1271-v1-l20-nested-elvis-diverging-rhs.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
