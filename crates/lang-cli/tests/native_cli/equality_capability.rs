@@ -587,3 +587,30 @@ fun main(): Unit {
         b"true,false,true,true\ntrue,false,true\ntrue,false,true,false\n",
     );
 }
+
+#[test]
+fn move_only_nullable_value_class_fields_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+value class Outer(val holder: Holder?)
+
+fun main(): Unit {
+    val h1 = Holder(Tag("x"))
+    val h2 = Holder(Tag("x"))
+    val h3 = Holder(Tag("y"))
+    val h4 = Holder(null)
+    val h5 = Holder(null)
+    println("${h1 == h2},${h1 == h3},${h1 == h4},${h4 == h5}")
+
+    val o1 = Outer(Holder(Tag("x")))
+    val o2 = Outer(Holder(Tag("x")))
+    val o3 = Outer(Holder(null))
+    val o4 = Outer(null)
+    println("${o1 == o2},${o1 == o3},${o3 == o4},${o4 == Outer(null)}")
+}
+"#,
+        b"true,false,false,true\ntrue,false,false,true\n",
+    );
+}
