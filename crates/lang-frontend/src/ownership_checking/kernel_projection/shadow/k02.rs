@@ -12,8 +12,8 @@ use crate::{
 };
 use lang_frontend_kernel::{
     Failure,
-    cleanup::{dag_flags, flow_flags},
-    input::{LocalId, TypeClass},
+    cleanup::{checked_flow_flags, dag_flags, flow_flags},
+    input::{LocalId, Root, TypeClass},
     ownership::{LinearRejection, linear_flow_diagnostics},
 };
 
@@ -277,7 +277,10 @@ fn compare_projection(
         return compare_multi_diagnostics(&kernel_errors, &rejects);
     }
 
-    let plan = match dag_flags(&projection.input) {
+    let plan = match dag_flags(&projection.input).or_else(|err| match err {
+        Failure::Unsupported(_) => checked_flow_flags(&projection.input),
+        other => Err(other),
+    }) {
         Ok(plan) => plan,
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {
@@ -407,6 +410,9 @@ fn compare_cleanup(
         let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
             continue;
         };
+        if projection.input.locals[local].root != Root::Owned {
+            continue;
+        }
         match projection.input.types[projection.input.locals[local].ty] {
             TypeClass::LexicalResource => frontend_lexical.push(sym),
             TypeClass::PureMoveOnly => frontend_immediate.push(sym),
@@ -457,10 +463,15 @@ fn compare_multi_block_accepted(
         }
     }
 
-    let plan = match dag_flags(&projection.input).or_else(|err| match err {
-        Failure::Unsupported(_) => flow_flags(&projection.input),
-        other => Err(other),
-    }) {
+    let plan = match dag_flags(&projection.input)
+        .or_else(|err| match err {
+            Failure::Unsupported(_) => flow_flags(&projection.input),
+            other => Err(other),
+        })
+        .or_else(|err| match err {
+            Failure::Unsupported(_) => checked_flow_flags(&projection.input),
+            other => Err(other),
+        }) {
         Ok(plan) => plan,
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {
@@ -532,6 +543,9 @@ fn compare_multi_block_cleanup(
         let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
             continue;
         };
+        if projection.input.locals[local].root != Root::Owned {
+            continue;
+        }
         match projection.input.types[projection.input.locals[local].ty] {
             TypeClass::LexicalResource => frontend_lexical.push(sym),
             TypeClass::PureMoveOnly => frontend_immediate.push(sym),
