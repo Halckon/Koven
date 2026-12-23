@@ -160,7 +160,7 @@ impl Builder<'_, '_> {
         let inout_array = if let Some(parent) = self.inout_loan(symbol) {
             if self
                 .inputs
-                .inout_array_element_formal(self.unit(root_target))
+                .inout_mutable_element_formal(self.unit(root_target))
                 != Some(symbol)
             {
                 return Err(error(LoweringErrorKind::MissingFact, span));

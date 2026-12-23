@@ -456,3 +456,36 @@ fun main(): Unit {
         b"3,3\n10,20,2\n2\ndrop:b\ndrop:a\n",
     );
 }
+
+#[test]
+fn inout_mutable_list_index_and_compound_assignment_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun setAt(inout xs: MutableList<Int>, i: Int, v: Int): Unit {
+    xs[i] = v
+}
+
+fun bumpAt(inout xs: MutableList<Int>, i: Int, d: Int): Unit {
+    xs[i] += d
+}
+
+fun scaleDouble(inout xs: MutableList<Double>, i: Int, f: Double): Unit {
+    xs[i] *= f
+    xs[i] = xs[i] + 0.5
+}
+
+fun main(): Unit {
+    var xs = mutableListOf(1, 2, 3)
+    setAt(&xs, 1, 20)
+    bumpAt(&xs, 1, 5)
+    bumpAt(&xs, 0, 9)
+    println("${xs[0]},${xs[1]},${xs[2]}")
+
+    var ds = mutableListOf(2.0, 4.0)
+    scaleDouble(&ds, 0, 3.0)
+    println("${ds[0]},${ds[1]}")
+}
+"#,
+        b"10,25,3\n6.5,4.0\n",
+    );
+}
