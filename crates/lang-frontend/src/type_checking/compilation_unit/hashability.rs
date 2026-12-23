@@ -502,7 +502,13 @@ fn supports_structural_capability<'a>(
                 }
                 match types.get(*inner) {
                     Some(UnitTypeKind::Builtin(builtin))
-                        if enum_scalar(*builtin) || floating(*builtin) => {}
+                        if enum_scalar(*builtin)
+                            || floating(*builtin)
+                            || (context != PayloadContext::EmbeddedEnum
+                                && matches!(
+                                    builtin,
+                                    BuiltinType::IntRange | BuiltinType::LongRange
+                                )) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
                     Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
@@ -554,6 +560,10 @@ fn supports_structural_capability<'a>(
                                             if enum_scalar(*builtin)
                                                 || (floating(*builtin)
                                                     && (embedded || *floating_enum_payload))
+                                                || matches!(
+                                                    builtin,
+                                                    BuiltinType::IntRange | BuiltinType::LongRange
+                                                )
                                     )
                                 }
                                 _ => false,

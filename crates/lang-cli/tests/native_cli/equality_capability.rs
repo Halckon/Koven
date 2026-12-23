@@ -302,3 +302,30 @@ fun main(): Unit {
         b"enum nullable value class ok\n",
     );
 }
+
+/// SPEC-1254 (L1)：Copyable 枚举载荷与内联值类字段的可空 `IntRange?`/`LongRange?` 满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_nullable_range_payload_satisfies_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Span(val r: IntRange?)
+enum class Tok { R(r: IntRange?), L(r: LongRange?), S(s: Span), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    if (!same(Tok.R(1..3), Tok.R(1..3)) || same(Tok.R(1..3), Tok.R(null)) || !same(Tok.R(null), Tok.R(null))) {
+        error("Tok.R")
+    }
+    if (!same(Tok.L(1L..3L), Tok.L(1L..3L)) || same(Tok.L(1L..3L), Tok.L(null))) {
+        error("Tok.L")
+    }
+    if (!same(Tok.S(Span(2..5)), Tok.S(Span(2..5))) || same(Tok.S(Span(2..5)), Tok.S(Span(null)))) {
+        error("Tok.S")
+    }
+    println("enum nullable range equatable ok")
+}
+"#,
+        b"enum nullable range equatable ok\n",
+    );
+}
