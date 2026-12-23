@@ -141,7 +141,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// SPEC-1301：顺序容器或 Map 的 `r?.size` 准入（支持具名 owned 局部或共享 Borrow 形参，含非空 receiver）。
+    /// SPEC-1315：顺序容器或 Map 的 `r?.size` 准入（支持具名 owned 局部或共享 Borrow 形参，含非空 receiver）。
     pub(super) fn safe_size(&mut self, expression: ExpressionId) -> bool {
         let Some(fact) = self.inputs.typed.safe_size(self.id(expression)) else {
             return false;

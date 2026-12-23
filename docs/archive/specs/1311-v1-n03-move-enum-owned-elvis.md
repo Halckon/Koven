@@ -1,4 +1,4 @@
-# SPEC-1297：MoveOnly `enum class` 的 owned Elvis 汇合
+# SPEC-1311：MoveOnly `enum class` 的 owned Elvis 汇合
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对非泛型非资源 MoveOnly `enum class` 可空类型及 owned Elvis 汇合准入时 · **唯一真源**：本片范围与实测结果
 

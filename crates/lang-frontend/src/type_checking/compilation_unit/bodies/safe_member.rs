@@ -93,7 +93,7 @@ impl CompilationUnitTypes {
     }
 }
 
-/// SPEC-1301 / SPEC-1303：安全 `?.size` / `?.length` / `?.isEmpty()` 读取的目标内建种类。
+/// SPEC-1315 / SPEC-1317：安全 `?.size` / `?.length` / `?.isEmpty()` 读取的目标内建种类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnitSafeSizeKind {
     /// `List<T>?` / `MutableList<T>?` / `Array<T>?`（及非空 `?.size`）。
@@ -108,7 +108,7 @@ pub enum UnitSafeSizeKind {
     IntegerRange(crate::type_checking::BuiltinType),
 }
 
-/// SPEC-1301：一次容器或 Map `r?.size` 的类型事实（结果为 `Int?`）。
+/// SPEC-1315：一次容器或 Map `r?.size` 的类型事实（结果为 `Int?`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitSafeSizeDescriptor {
     pub(crate) expression: UnitExpressionId,

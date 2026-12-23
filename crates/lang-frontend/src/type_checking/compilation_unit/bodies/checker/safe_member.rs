@@ -100,7 +100,7 @@ impl BodyChecker<'_> {
         Ok(Some(result_type))
     }
 
-    /// SPEC-1301 / SPEC-1303：顺序容器与 `Map` 的 `r?.size`、`String` 的 `r?.length`、
+    /// SPEC-1315 / SPEC-1317：顺序容器与 `Map` 的 `r?.size`、`String` 的 `r?.length`、
     /// 以及 `IntRange`/`LongRange` 的 `r?.size`。
     pub(super) fn check_safe_size(
         &mut self,
@@ -154,7 +154,7 @@ impl BodyChecker<'_> {
         )))
     }
 
-    /// SPEC-1303：`String?.isEmpty()`（含非空 `String?.isEmpty()`），结果为 `Boolean?`。
+    /// SPEC-1317：`String?.isEmpty()`（含非空 `String?.isEmpty()`），结果为 `Boolean?`。
     pub(super) fn check_safe_string_is_empty(
         &mut self,
         source: SourceUnitId,

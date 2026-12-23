@@ -319,7 +319,7 @@ impl BodyChecker<'_> {
                 falls_through: receiver_result.falls_through,
             });
         }
-        // SPEC-1301：顺序容器或 Map receiver（可空或不可空）的 `?.size` 读取。
+        // SPEC-1315：顺序容器或 Map receiver（可空或不可空）的 `?.size` 读取。
         if safe
             && !receiver_pending
             && let Some(ty) =

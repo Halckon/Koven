@@ -1356,11 +1356,11 @@
 - [SPEC-1277](1277-v1-l1-generic-enum-value-class-payload-equatable.md)：闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界
 - [SPEC-1278](1278-v1-l1-move-value-class-string-equality.md)：含 `String` 字段的 MoveOnly `value class` 支持直接 `==`/`!=`
 - [SPEC-1279](1279-v1-l1-move-enum-string-equality.md)：含 `String` 载荷的 MoveOnly `enum class` 支持直接 `==`/`!=`
-- [SPEC-1296](1296-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
-- [SPEC-1297](1297-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
-- [SPEC-1298](1298-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
-- [SPEC-1299](1299-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
-- [SPEC-1300](1300-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
-- [SPEC-1301](1301-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
-- [SPEC-1302](1302-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
-- [SPEC-1303](1303-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
+- [SPEC-1310](1310-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
+- [SPEC-1311](1311-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
+- [SPEC-1312](1312-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+- [SPEC-1313](1313-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
+- [SPEC-1314](1314-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
+- [SPEC-1315](1315-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
+- [SPEC-1316](1316-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
+- [SPEC-1317](1317-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`

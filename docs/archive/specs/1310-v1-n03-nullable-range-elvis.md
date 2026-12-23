@@ -1,4 +1,4 @@
-# SPEC-1296：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
+# SPEC-1310：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `IntRange?` / `LongRange?` 局部变量与形参 Elvis 准入时 · **唯一真源**：本片范围与实测结果
 

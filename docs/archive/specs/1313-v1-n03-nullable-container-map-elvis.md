@@ -1,4 +1,4 @@
-# SPEC-1299：非资源顺序容器与 Map 的可空 owned Elvis 汇合
+# SPEC-1313：非资源顺序容器与 Map 的可空 owned Elvis 汇合
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `List<T>?` / `MutableList<T>?` / `Array<T>?` / `Map<K, V>?` / `MutableMap<K, V>?` 的可空存储与 owned Elvis 汇合准入时 · **唯一真源**：本片范围与实测结果
 

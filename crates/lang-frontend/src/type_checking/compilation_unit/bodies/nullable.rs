@@ -122,7 +122,7 @@ pub(crate) struct UnitNullableFacts {
     >,
     /// SPEC-0931：`r?.field` 的 Copyable 字段读取事实。
     pub(crate) safe_members: Vec<super::UnitSafeMemberDescriptor>,
-    /// SPEC-1301：顺序容器或 Map 的 `r?.size` 读取事实。
+    /// SPEC-1315：顺序容器或 Map 的 `r?.size` 读取事实。
     pub(crate) safe_sizes: Vec<super::UnitSafeSizeDescriptor>,
 }
 
