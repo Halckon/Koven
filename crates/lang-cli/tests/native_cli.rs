@@ -116,6 +116,8 @@ mod collection_reverse;
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
 mod nullable_channel;
+#[path = "native_cli/nullable_move_only_enum.rs"]
+mod nullable_move_only_enum;
 #[path = "native_cli/nullable_integer_equality.rs"]
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
