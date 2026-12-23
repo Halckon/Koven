@@ -4,7 +4,8 @@
 mod boolean;
 mod joins;
 mod nullable;
-use std::collections::{BTreeMap, BTreeSet};
+mod string;
+use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -202,7 +203,7 @@ impl Builder<'_, '_> {
             if entry.else_span.is_some() {
                 falls_through = false;
                 self.goto(body, entry.span)?;
-                intersect_temporaries(&mut matched_temporaries, &self.temporaries);
+                joins::intersect_temporaries(&mut matched_temporaries, &self.temporaries);
             }
             let selector_count = self
                 .inputs
@@ -311,7 +312,7 @@ impl Builder<'_, '_> {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
                     }
                     self.drops(match_point)?;
-                    intersect_temporaries(&mut matched_temporaries, &self.temporaries);
+                    joins::intersect_temporaries(&mut matched_temporaries, &self.temporaries);
                     if selector_count == 1
                         && let Some(WhenSubject::BorrowedTag { loan, symbol }) = subject
                         && let Some(root) = root
@@ -456,7 +457,7 @@ impl Builder<'_, '_> {
                 self.drops(exit_point)?;
                 self.sync_dead();
                 if let Some(cur) = self.block {
-                    intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
+                    joins::intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
                     if resource.is_some() {
                         *arms
                             .get_mut(index)
@@ -504,7 +505,7 @@ impl Builder<'_, '_> {
             })?;
             self.sync_dead();
             if let Some(cur) = self.block {
-                intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
+                joins::intersect_temporaries(&mut continuing_temporaries, &self.temporaries);
                 predecessors.push(PredecessorBranch {
                     block: cur,
                     views: self.active_views.clone(),
@@ -791,6 +792,7 @@ impl Builder<'_, '_> {
                 self.node(condition)?.0,
                 Expression::Literal(lang_frontend::parser::LiteralKind::Null)
             );
+        let mut candidate_loan = None;
         let operation = if null {
             match self.body.slots[subject.0] {
                 EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
@@ -800,9 +802,10 @@ impl Builder<'_, '_> {
         } else {
             let candidate =
                 if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
-                    // Observe the caller's loan. An owned read of MoveOnly String would be invalid.
-                    self.borrowed_string_loan(condition)?
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, condition_span))?
+                    let (loan, scoped) =
+                        self.string_when_name_candidate(condition, condition_span)?;
+                    candidate_loan = scoped;
+                    loan
                 } else {
                     let Some(value) = self.required(condition)? else {
                         return Ok(());
@@ -834,8 +837,14 @@ impl Builder<'_, '_> {
             }
         };
         let equal = self.value(operation, EntityType::Value(boolean), condition_span)?;
+        if let Some(loan) = candidate_loan {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), condition_span)?;
+        }
         if let Some(completed) = completed.filter(|_| !null) {
             self.drops(completed)?;
+            if matches!(self.node(condition)?.0, Expression::Name) {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(condition)))?;
+            }
         }
         self.terminate(
             RTerm::Branch {
@@ -982,13 +991,4 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         self.ssa_type(boolean, span)
     }
-}
-
-fn intersect_temporaries(
-    merged: &mut Option<BTreeMap<UnitExpressionId, Slot>>,
-    edge: &BTreeMap<UnitExpressionId, Slot>,
-) {
-    merged
-        .get_or_insert_with(|| edge.clone())
-        .retain(|id, slot| edge.get(id) == Some(slot));
 }

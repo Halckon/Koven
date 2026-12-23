@@ -51,3 +51,12 @@ impl Builder<'_, '_> {
         Ok(true)
     }
 }
+
+pub(super) fn intersect_temporaries(
+    merged: &mut Option<std::collections::BTreeMap<lang_frontend::type_checking::UnitExpressionId, super::super::Slot>>,
+    edge: &std::collections::BTreeMap<lang_frontend::type_checking::UnitExpressionId, super::super::Slot>,
+) {
+    merged
+        .get_or_insert_with(|| edge.clone())
+        .retain(|id, slot| edge.get(id) == Some(slot));
+}

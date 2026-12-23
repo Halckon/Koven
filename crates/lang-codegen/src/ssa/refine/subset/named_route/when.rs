@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::UnitSymbolId,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{ConstructionRootKind, LoanKind, RcOwnershipEffectKind},
     parser::{Expression, WhenCondition, WhenEntry},
     type_checking::{
@@ -612,15 +612,42 @@ impl Checker<'_, '_> {
         };
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
-            // Only declared shared parameters have the comparison lifetime checked here.
+            // Declared shared parameters and owned local String bindings can be borrowed
+            // directly for the duration of the comparison.
             Expression::Name => {
                 self.inputs.function_item.is_some()
-                    && self.borrowed_string_name(expression)
-                    && self.reference(expression).is_some_and(|symbol| {
-                        self.inputs.parameters.contains(&symbol)
-                            && self.inputs.typed.symbol_type(symbol)
-                                == self.inputs.typed.types().builtin(BuiltinType::String)
-                    })
+                    && ((self.borrowed_string_name(expression)
+                        && self.reference(expression).is_some_and(|symbol| {
+                            self.inputs.parameters.contains(&symbol)
+                                && self.inputs.typed.symbol_type(symbol)
+                                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                        }))
+                        || (self.inputs.typed.non_null_use(self.id(expression)).is_none()
+                            && self.reference(expression).is_some_and(|symbol| {
+                                symbol.source_unit() == self.inputs.source_unit
+                                    && self
+                                        .inputs
+                                        .names
+                                        .names()
+                                        .source_units()
+                                        .get(symbol.source_unit().index())
+                                        .and_then(|unit| {
+                                            unit.resolution()
+                                                .symbols()
+                                                .get(symbol.symbol().index())
+                                        })
+                                        .is_some_and(|declared| {
+                                            declared.kind() == SymbolKind::Variable
+                                        })
+                                    && self
+                                        .inputs
+                                        .owned
+                                        .formed_owned_locals()
+                                        .binary_search(&symbol)
+                                        .is_ok()
+                                    && self.inputs.typed.symbol_type(symbol)
+                                        == self.inputs.typed.types().builtin(BuiltinType::String)
+                            })))
             }
             Expression::String { .. } => self.expression(expression),
             Expression::Call { .. }

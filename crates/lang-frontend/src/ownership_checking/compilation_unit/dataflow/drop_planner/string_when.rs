@@ -75,13 +75,16 @@ impl DropPlanner<'_, '_> {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
-                        if self.is_string_expression(candidate)
+                        if !self.checker.is_constant_use(candidate)
+                            && self.is_string_expression(candidate)
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
-                            && self.checker.symbol_kind(symbol)
+                            && ((self.checker.symbol_kind(symbol)
                                 == Some(SymbolKind::ValueParameter)
-                            && self.checker.bindings.get(&symbol).is_some_and(|binding| {
-                                binding.kind() == OwnershipBindingKind::Shared
-                            })
+                                && self.checker.bindings.get(&symbol).is_some_and(|binding| {
+                                    binding.kind() == OwnershipBindingKind::Shared
+                                }))
+                                || (self.checker.symbol_kind(symbol) == Some(SymbolKind::Variable)
+                                    && !self.checker.bindings.contains_key(&symbol)))
                             && self
                                 .checker
                                 .typed

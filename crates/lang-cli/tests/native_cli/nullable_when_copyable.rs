@@ -408,3 +408,43 @@ fun main(): Unit {
         b"-b\n-b\npre-\n-b\npre-\n1 2 3 0\n-b\n-b\n-1 1 2 0\n",
     );
 }
+
+#[test]
+fn string_when_supports_local_val_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String, prefix: String): Int {
+    val first = prefix + "-a"
+    val second = "fixed"
+    val code = when (s) {
+        first -> 1
+        second -> 2
+        else -> 0
+    }
+    println(first)
+    return code
+}
+
+fun matchNullable(s: String?, prefix: String): Int {
+    val target = prefix + "-b"
+    val code = when (s) {
+        null -> -1
+        target -> 2
+        else -> 0
+    }
+    return code
+}
+
+fun main(): Unit {
+    println("${matchNonNull("k-a", "k")} ${matchNonNull("fixed", "k")} ${matchNonNull("nope", "k")}")
+    println("${matchNullable(null, "k")} ${matchNullable("k-b", "k")} ${matchNullable("z", "k")}")
+}
+"#,
+        b"k-a
+k-a
+k-a
+1 2 0
+-1 2 0
+",
+    );
+}
