@@ -486,6 +486,9 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());
     }
+    if let Some(safe) = inputs.typed.safe_size(id) {
+        return read(safe.receiver());
+    }
     if let Some(projection) = inputs.typed.aggregate_projection(id)
         && projection.kind() == UnitAggregateProjectionKind::Field
         && let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()

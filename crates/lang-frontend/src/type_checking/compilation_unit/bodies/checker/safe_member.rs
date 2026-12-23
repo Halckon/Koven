@@ -99,4 +99,52 @@ impl BodyChecker<'_> {
         facts.sort_by_key(|fact| fact.expression());
         Ok(Some(result_type))
     }
+
+    /// SPEC-1301：顺序容器（`List`/`MutableList`/`Array`）与 `Map`/`MutableMap` 的 `r?.size`。
+    pub(super) fn check_safe_size(
+        &mut self,
+        source: SourceUnitId,
+        expression: ExpressionId,
+        receiver: ExpressionId,
+        receiver_type: UnitTypeId,
+        name_span: Span,
+    ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
+        if self
+            .sources
+            .slice(name_span)
+            .map_err(TypeCheckingError::from)?
+            != "size"
+        {
+            return Ok(None);
+        }
+        let inner = match self.signatures.types().get(receiver_type) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => receiver_type,
+        };
+        let kind = if let Some((container, _)) = self.container_parts(inner) {
+            crate::type_checking::UnitSafeSizeKind::Container(container)
+        } else if self.map_parts(inner).is_some() {
+            crate::type_checking::UnitSafeSizeKind::Map
+        } else {
+            return Ok(None);
+        };
+        let int_ty = self.builtin(crate::type_checking::BuiltinType::Int);
+        let result_type = self
+            .signatures
+            .types_mut()
+            .intern(UnitTypeKind::Nullable(int_ty));
+        let descriptor = crate::type_checking::UnitSafeSizeDescriptor {
+            expression: UnitExpressionId::new(source, expression),
+            receiver: UnitExpressionId::new(source, receiver),
+            kind,
+            receiver_type,
+            inner_type: inner,
+            result_type,
+        };
+        let facts = &mut self.parts.nullable.safe_sizes;
+        facts.retain(|fact| fact.expression() != descriptor.expression());
+        facts.push(descriptor);
+        facts.sort_by_key(|fact| fact.expression());
+        Ok(Some(result_type))
+    }
 }

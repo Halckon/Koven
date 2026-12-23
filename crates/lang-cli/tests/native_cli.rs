@@ -18,6 +18,10 @@ mod nullable_elvis_extended;
 mod nullable_enum_move_elvis;
 #[path = "native_cli/nullable_container_elvis.rs"]
 mod nullable_container_elvis;
+#[path = "native_cli/nullable_char_code.rs"]
+mod nullable_char_code;
+#[path = "native_cli/nullable_container_safe_size.rs"]
+mod nullable_container_safe_size;
 #[path = "native_cli/nullable_range_elvis.rs"]
 mod nullable_range_elvis;
 #[path = "native_cli/nullable_subject_join.rs"]

@@ -9,14 +9,14 @@ use super::*;
 use crate::ssa::model::LoanKind;
 
 impl Builder<'_, '_> {
-    /// 有安全成员事实时 lowering 该表达式；否则返回 `None` 交给普通路径。
+    /// 有安全成员或安全 `.size` 事实时 lowering 该表达式；否则返回 `None` 交给普通路径。
     pub(super) fn safe_member(
         &mut self,
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<Lowered>, LoweringError> {
         let Some(fact) = self.inputs.typed.safe_member(self.unit(expression)) else {
-            return Ok(None);
+            return self.safe_size(expression, span);
         };
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         if fact.receiver().source_unit() != self.inputs.source_unit {
@@ -321,5 +321,93 @@ impl Builder<'_, '_> {
             self.temporaries.retain(|_, slot| *slot != owner);
         }
         Ok(())
+    }
+
+    /// SPEC-1301：顺序容器或 Map 的 `r?.size` lowering（判空后在非空边读取长度并包成 `Int?`）。
+    fn safe_size(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Option<Lowered>, LoweringError> {
+        let Some(fact) = self.inputs.typed.safe_size(self.unit(expression)) else {
+            return Ok(None);
+        };
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if fact.receiver().source_unit() != self.inputs.source_unit {
+            return Err(invalid());
+        }
+        let mut receiver = fact.receiver().expression();
+        while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
+            receiver = inner;
+        }
+        let (Expression::Name, receiver_span) = self.node(receiver)? else {
+            return Err(invalid());
+        };
+        let symbol = self.reference(receiver_span)?;
+        let owner = self
+            .borrowed
+            .get(&symbol)
+            .or_else(|| self.bindings.get(&symbol))
+            .copied()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let receiver_type = self.c(fact.receiver_type());
+        let inner_type = self.c(fact.inner_type());
+        let non_null = receiver_type == inner_type;
+        let inner = self.ssa_type(inner_type, span)?;
+        let nullable = self.ssa_type(self.c(fact.result_type()), span)?;
+        let int_ty = self.ssa_type(
+            self.inputs
+                .typed
+                .types()
+                .builtin(lang_frontend::type_checking::BuiltinType::Int)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            span,
+        )?;
+        let size_op = |source| match fact.kind() {
+            lang_frontend::type_checking::UnitSafeSizeKind::Container(_) => {
+                ROp::ContainerLength { owner: source }
+            }
+            lang_frontend::type_checking::UnitSafeSizeKind::Map => ROp::MapSize { owner: source },
+        };
+        if non_null {
+            let size = self.value(size_op(owner), EntityType::Value(int_ty), span)?;
+            let wrapped = self.wrap_safe_result(size, int_ty, nullable, span)?;
+            self.receiver_drops(fact.receiver().expression(), None, span)?;
+            return Ok(Some(Lowered::Value(wrapped)));
+        }
+        let result = self.body.slot(EntityType::Value(nullable));
+        let present = self.body.block();
+        let absent = self.body.block();
+        let join = self.body.block();
+        let view = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        self.enter(present);
+        let size = self.value(size_op(view), EntityType::Value(int_ty), span)?;
+        self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+        let wrapped = self.wrap_safe_result(size, int_ty, nullable, span)?;
+        self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+        self.goto(join, span)?;
+        self.enter(absent);
+        let null = self.value(
+            ROp::NullableNull { nullable },
+            EntityType::Value(nullable),
+            span,
+        )?;
+        self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.goto(join, span)?;
+        self.enter(join);
+        self.receiver_drops(fact.receiver().expression(), None, span)?;
+        Ok(Some(Lowered::Value(result)))
     }
 }

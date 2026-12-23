@@ -229,6 +229,10 @@ pub(super) fn copyable_value_join(
                 .typed
                 .safe_member(at(source))
                 .is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
+            || inputs
+                .typed
+                .safe_size(at(source))
+                .is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
             || position::copyable_control_lhs(inputs, source, wrapper, payload));
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式

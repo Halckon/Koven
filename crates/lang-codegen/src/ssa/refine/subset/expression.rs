@@ -320,6 +320,9 @@ impl Checker<'_, '_> {
         if self.inputs.typed.safe_member(id).is_some() {
             return self.safe_member(expression);
         }
+        if self.inputs.typed.safe_size(id).is_some() {
+            return self.safe_size(expression);
+        }
         match node.payload().clone() {
             Expression::Group { expression } => self.expression(expression),
             Expression::Literal(LiteralKind::Integer(_)) => self.integer_type(ty),
