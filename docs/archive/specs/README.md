@@ -1337,3 +1337,4 @@
 - [SPEC-1246](1246-v1-elvis-if-when-block-val-fallback.md)：Copyable Elvis `if`/`when` 回退分支准入纯局部 `val` 块
 - [SPEC-1247](1247-v1-boolean-elvis-field-projections.md)：布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影
 - [SPEC-1248](1248-v1-boolean-elvis-nested-checked-elvis.md)：布尔比较 Elvis 回退准入嵌套受检标量 Elvis
+- [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
