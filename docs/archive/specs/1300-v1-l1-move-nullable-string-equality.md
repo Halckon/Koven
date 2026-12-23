@@ -1,4 +1,4 @@
-# SPEC-1286：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
+# SPEC-1300：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `value_equality.rs` 与 `build/value/move_equality.rs` 对含 `String?` 字段/载荷的 MoveOnly 值类与枚举相等性降低时 · **唯一真源**：本片范围与实测结果
 

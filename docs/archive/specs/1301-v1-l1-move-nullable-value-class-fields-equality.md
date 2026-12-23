@@ -1,4 +1,4 @@
-# SPEC-1287：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
+# SPEC-1301：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `verify.rs`、`llvm/adapter/map.rs` 与 `value_equality.rs` 对非 niche `InlineNullable<Aggregate>` 借用分支与相等性降低时 · **唯一真源**：本片范围与实测结果
 

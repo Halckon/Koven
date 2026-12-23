@@ -1,4 +1,4 @@
-# SPEC-1289：泛型 `T: Equatable` 函数体支持 MoveOnly `value class` / `enum class` 的 `==`/`!=`
+# SPEC-1303：泛型 `T: Equatable` 函数体支持 MoveOnly `value class` / `enum class` 的 `==`/`!=`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `subset/expression.rs` 与 `build/value.rs` 对借用 MoveOnly `Equatable` 参数相等性降低时 · **唯一真源**：本片范围与实测结果
 

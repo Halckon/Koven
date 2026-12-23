@@ -1,4 +1,4 @@
-# SPEC-1292：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
+# SPEC-1306：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `hashability.rs` 的 `supports_structural_capability` 对 MoveOnly 值类浮点字段 `Equatable` 准入时 · **唯一真源**：本片范围与实测结果
 
