@@ -186,7 +186,7 @@ direct-call end，原样 native 单文件因此报 MissingFact，未到 Project�
 
 只核销一个不变外层具名 owner + 一个 fresh carrier + 同源、普通一元同步 Shared 读取的共同尾部，
 不开放跨外层代际重新生成、替换、多外根、新 peer/回调、读取与 Break/return 的任意组合。
-当前合流 `9ce9552d` 另含 BR collector 变更，仍需其实际合流冒烟/门禁；上述结果归属 88f6 与 35b，
+历史合流 `9ce9552d` 当时另含 BR collector 变更，尚待其实际合流冒烟/门禁；后继合批见下节。上述结果归属 88f6 与 35b，
 不相加为最终树验收，不是 PR/main 交付、实际 Project route、双宿主或 D10 全局退役证据。
 
 **其余历史窄片的独立定向记录（未计入最终合批）：**
@@ -220,7 +220,36 @@ direct-call end，原样 native 单文件因此报 MissingFact，未到 Project�
   parent binding 后续词法结束独立。两种 binding 准入均 Ok，但实际 projected Unit 仍在原
   `mutableMapOf("key" to Packet("left"))` 报 UnsupportedNode，诊断通过不等于后端或原生通过。
   日志 `e23-br04-pub-71e38389.qgd63h9_/01–03.log`；仅前端 publication 阶段有证据。
-  当前最终合流仍待实际严格 Unit/SSA、原 child 全链和双入口正反验收，不核销新投影组合或 D10 退役。
+  该历史树仍待实际严格 Unit/SSA、原 child 全链和双入口正反验收；后继有界验收见下节，不核销一般投影组合或 D10 退役。
+
+### 2026-12-24 合流交付前的本地验收
+
+基线 main `769de5c30673e9f06264bdff1c2cdbaffc0742be`（#979）。确切合流
+`ef51dfd732eb2727cab085fe04d6644c3befd7c5`（tree `456aeb52059d843c37fe1dd49eff06c076ae90c4`）
+macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 各一条 exact selector、各 1/1；
+先通过 01，后续恢复 02–12，未重跑 01。计数不含历史诊断或历史窄片。
+
+| 日志 | 实际定向验收（选择器末段） | 本地证据边界 |
+| --- | --- | --- |
+| 01–02 · BR-04 | `projected_map_field_parent_only_reports_actual_unit_boundary`、`original_projected_map_field_child_reports_actual_unit_boundary` | 原样 parent-only 与 child 实际普通 Unit lowering、Refine/物理 loan、唯一 CallReturn 与独立词法结束，严格验证通过；不是 Project 路由。 |
+| 03–05 · BR-04 | `map_field_result_projected_child_ends_before_consuming_its_owner`、`map_field_result_projected_child_prevents_consuming_its_owner_before_child_use`、`map_field_result_child_ends_before_consuming_its_owner` | 原投影 child 双入口正例、L0135 负控及旧具名 Name 邻控通过。 |
+| 06、07、12 · LP-01 | `mixed_loop_outer_common_borrow_seals_actual_call_return_on_original_generation`、`mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup`、`lp01_common_outer_borrow_emits_actual_prepared_refine_chain_and_both_cleanup_edges` | FE 原代际封存、原样双入口行为、prepared Refine 真实共同尾部及双清理边通过；不把 prepared 路径等同于普通 Unit/Project 路由普查。 |
+| 08–09 · #979 邻控 | `value_class_string_field_interpolation_and_generic_display_on_both_entries`、`inout_mutable_map_read_ops_and_subscript_write_work_on_both_entries` | ValueClass 插值/Display 与 inout Map 读写的双入口行为通过。 |
+| 10–11 · N02 | `owned_active_enum_interpolation_borrows_each_payload_and_retains_owner`、`retained_active_enum_case_borrow_formal_uses_same_live_root_and_ends_before_drop` | 原插值双入口与实际 Unit 同活根 Borrow formal 通过；不放开一般活动载荷、rematch 或跨作用域借用。 |
+
+同一 ef51 树 workspace all-target Check EXIT 0，三 crate all-target strict Clippy（`-D warnings`）EXIT 101，
+实际报 `invariant_outer.rs` 的 `nonminimal_bool`。后继 `60b8b4d90277b4369d27d3f50d82dbd0afa03fa9`
+（tree `e398baa25f725ab22127452b264f63db54c1411f`）仅一处 +2/-2 等价布尔表达式修正：
+否定 `is_some_and` 改为 `is_none_or`，独立静态复审确认 None、Some(None)、Some(Some) 判定及求值一致，
+其余 9501 路径 mode/blob 相同。子树实际 workspace all-target Check、`lang-frontend` / `lang-codegen` /
+`lang-cli` all-target strict Clippy 均 EXIT 0（`60b8-workspace-check-resume.log`、
+`60b8-strict-clippy-resume.log`），首次中断的 Check 无终态，不计通过。12 项行为/结构证据仍归属 ef51，
+未在等价 lint 子树重复运行。
+
+以上仅核销 BR 同源 Map 字段具名投影 child 与 LP 单不变 outer + fresh carrier + 同源一元同步 Shared
+共同尾部的此有界组合；历史 CB-01 9/9 与 N02 5/5 保持原树归属。所有权边界见
+[E2 清单](../ownership-contracts/coverage-checklist.md)。尚非 PR/main 交付、实际 Project 路由、
+全量语料、双宿主或 Compatibility/D10 退役证据。
 
 **仍未完成核销（不要重复上述已经验证的窄片）**：
 
