@@ -122,3 +122,105 @@ fn receiver_check_then_return_precedence_and_move_contract() {
         assert!(res.is_ok());
     }
 }
+
+#[kani::proof]
+fn receiver_valid_span_step_monotonicity_and_rollback_on_error() {
+    let prev: usize = kani::any();
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let source_len: usize = kani::any();
+
+    let mut cursor = prev;
+    let res = super::valid_span_step(Span { start, end }, &mut cursor, source_len);
+    let expected_ok = start >= prev && start < end && end <= source_len;
+
+    assert_eq!(res.is_ok(), expected_ok);
+    if expected_ok {
+        assert_eq!(cursor, end);
+        assert!(cursor > prev);
+    } else {
+        assert!(matches!(res, Err(Failure::Invalid(_))));
+        assert_eq!(cursor, prev);
+    }
+}
+
+#[kani::proof]
+fn receiver_check_span_order_precedes_immutability_and_exact_reject_codes() {
+    let source_len: usize = kani::any();
+    let rec_start: usize = kani::any();
+    let rec_end: usize = kani::any();
+    let op_start: usize = kani::any();
+    let op_end: usize = kani::any();
+    let act_start: usize = kani::any();
+    let act_end: usize = kani::any();
+
+    let mutable: bool = kani::any();
+    let same_local: bool = kani::any();
+    let effect_tag: u8 = kani::any();
+    kani::assume(effect_tag < 3);
+
+    let effect = match effect_tag {
+        0 => Effect::Move,
+        1 => Effect::Shared(SharedEnd::CallReturn),
+        _ => Effect::Shared(SharedEnd::InnerReturn(Span {
+            start: op_end,
+            end: act_start,
+        })),
+    };
+
+    let mutability = [mutable, true];
+    let op_local = if same_local { 0 } else { 1 };
+    let input = Input {
+        source_len,
+        root_mutability: &mutability,
+        receiver: arg(0, rec_start, rec_end, false),
+        operand: arg(op_local, op_start, op_end, false),
+        effect,
+        activation: Span {
+            start: act_start,
+            end: act_end,
+        },
+    };
+
+    let rec_ok = rec_start < rec_end && rec_end <= source_len;
+    let op_ok = op_start >= rec_end && op_start < op_end && op_end <= source_len;
+    let inner_ok = match effect {
+        Effect::Shared(SharedEnd::InnerReturn(s)) => {
+            s.start >= op_end && s.start < s.end && s.end <= source_len
+        }
+        _ => true,
+    };
+    let prev_before_act = match effect {
+        Effect::Shared(SharedEnd::InnerReturn(s)) => s.end,
+        _ => op_end,
+    };
+    let act_ok = act_start >= prev_before_act && act_start < act_end && act_end <= source_len;
+    let spans_ok = rec_ok && op_ok && inner_ok && act_ok;
+
+    let res = check(&input);
+    if !spans_ok {
+        assert!(matches!(res, Err(Failure::Invalid(_))));
+    } else if !mutable {
+        assert!(matches!(res, Err(Failure::Unsupported(_))));
+    } else if !same_local {
+        assert!(res.is_ok());
+    } else {
+        match effect {
+            Effect::Move => {
+                assert!(matches!(
+                    res,
+                    Err(Failure::Reject { code, .. }) if code.len() == b"LOAN_CONFLICT".len()
+                ));
+            }
+            Effect::Shared(SharedEnd::CallReturn) => {
+                assert!(matches!(
+                    res,
+                    Err(Failure::Reject { code, .. }) if code.len() == b"LOAN_ACTIVATION_CONFLICT".len()
+                ));
+            }
+            Effect::Shared(SharedEnd::InnerReturn(_)) => {
+                assert!(res.is_ok());
+            }
+        }
+    }
+}
