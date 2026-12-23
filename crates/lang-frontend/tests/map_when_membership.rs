@@ -340,3 +340,90 @@ fn borrowed_string_map_when_authenticates_actual_incoming_names_only() {
         );
     }
 }
+
+/// Scope tests deliberately inspect the actual typed selector, not an inferred
+/// native route. Lambda borrowing has its own lifetime/admission boundary.
+#[test]
+fn borrowed_string_map_when_does_not_publish_outer_or_nonformal_operands() {
+    let cases = [
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean { val nested: () -> Boolean = { when (word) { in table -> true; else -> false } }; return when (word) { in table -> true; else -> false } }",
+            1,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean { val nested: (String) -> Boolean = { key -> when (key) { in table -> true; else -> false } }; return false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, own table: Map<String, Int>): Boolean = when (word) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, inout table: MutableMap<String, Int>): Boolean = when (word) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when ((word)) { in table -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) { in (table) -> true; else -> false }",
+            0,
+        ),
+        (
+            "fun f(borrow word: String, table: Map<String, Int>): Boolean = when (word) { in table, !in table -> true; else -> false }",
+            0,
+        ),
+    ];
+    for (text, expected) in cases {
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("when-map.ko", text).unwrap();
+        let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+        assert!(
+            parsed.diagnostics().is_empty(),
+            "{text}: {:?}",
+            parsed.diagnostics()
+        );
+        let (environment, types) = standard_environments();
+        for input in [
+            SourceUnitInput::new("root", "when-map.ko", source, &parsed),
+            SourceUnitInput::memory_document(source, &parsed),
+        ] {
+            let inputs = [input];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+                .unwrap()
+                .validate()
+                .expect("actual names");
+            let raw = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+            let unit = names.names().index().source_units()[0].id();
+            let mut admitted = Vec::new();
+            for (id, node) in parsed.ast().expressions().iter() {
+                if let Expression::When { entries, .. } = node.payload() {
+                    for (entry, arm) in entries.iter().enumerate() {
+                        for alternative in 0..arm.conditions.len() {
+                            if raw
+                                .map_when_membership(
+                                    UnitExpressionId::new(unit, id),
+                                    entry,
+                                    alternative,
+                                )
+                                .is_some()
+                            {
+                                admitted.push(node.span().start());
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(admitted.len(), expected, "{text}");
+            if expected == 1 {
+                assert_eq!(
+                    admitted[0],
+                    text.rfind("when (word)").unwrap(),
+                    "only the enclosing declaration's actual formals qualify"
+                );
+            }
+        }
+    }
+}

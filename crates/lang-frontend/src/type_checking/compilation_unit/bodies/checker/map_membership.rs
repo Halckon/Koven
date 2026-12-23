@@ -192,7 +192,7 @@ impl BodyChecker<'_> {
                 .kind();
             (symbol.source_unit() == source
                 && kind == SymbolKind::ValueParameter
-                && self.indexes.shared_function_formals.contains(&symbol)
+                && self.shared_map_when_formals.contains(&symbol)
                 && self.signatures.symbol_type(symbol) == Some(expected))
             .then_some(symbol)
         };

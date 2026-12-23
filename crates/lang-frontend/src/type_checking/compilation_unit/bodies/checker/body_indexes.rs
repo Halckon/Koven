@@ -10,17 +10,12 @@ pub(super) struct BodyIndexes<'a> {
     pub(super) references: BTreeMap<(SourceUnitId, usize, usize, u8), UnitReferenceTarget>,
     pub(super) symbols_by_span: BTreeMap<(SourceUnitId, usize, usize, u8), UnitSymbolId>,
     pub(super) stable_flow_symbols: BTreeSet<UnitSymbolId>,
-    pub(super) shared_function_formals: BTreeSet<UnitSymbolId>,
     pub(super) constant_declaration_count: usize,
     pub(super) constructor_while_callables: Vec<ConstructorWhileCallables>,
 }
 
 impl<'a> BodyIndexes<'a> {
-    pub(super) fn new(
-        names: &CompilationUnitNames,
-        files: &[&'a ParsedFile],
-        signatures: &CompilationUnitSignatures,
-    ) -> Self {
+    pub(super) fn new(names: &CompilationUnitNames, files: &[&'a ParsedFile]) -> Self {
         #[cfg(test)]
         replay_cost::INDEX_BUILDS.set(replay_cost::INDEX_BUILDS.get() + 1);
         let references = names
@@ -78,16 +73,7 @@ impl<'a> BodyIndexes<'a> {
                     .count()
             })
             .sum();
-        let shared_function_formals = signatures
-            .declarations()
-            .iter()
-            .filter_map(|declaration| declaration.callable())
-            .flat_map(|callable| callable.parameters())
-            .filter(|parameter| parameter.mode() == ParameterMode::Borrow)
-            .filter_map(|parameter| parameter.symbol())
-            .collect();
         Self {
-            shared_function_formals,
             syntactic_boolean_outcomes,
             expression_uses,
             references,

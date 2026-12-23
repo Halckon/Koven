@@ -27,8 +27,23 @@ impl BodyChecker<'_> {
             .iter()
             .filter(|parameter| parameter.mode() == ParameterMode::Inout)
             .filter_map(|parameter| parameter.symbol().map(|symbol| (symbol, parameter.ty())));
+        let mut formals = BTreeSet::new();
+        if matches!(
+            callable.target(),
+            crate::type_checking::UnitCallableTarget::Declaration(_)
+        ) {
+            formals.extend(
+                callable
+                    .parameters()
+                    .iter()
+                    .filter(|parameter| parameter.mode() == ParameterMode::Borrow)
+                    .filter_map(|parameter| parameter.symbol()),
+            );
+        }
+        let previous_map_formals = std::mem::replace(&mut self.shared_map_when_formals, formals);
         let result =
             self.check_function_body(source, form, callable.return_type(), inout_parameters);
+        self.shared_map_when_formals = previous_map_formals;
         if let Some(returns) = self.pending_callable_returns.take() {
             let target = match callable.target() {
                 crate::type_checking::UnitCallableTarget::Declaration(id) => {
