@@ -214,3 +214,19 @@ fn input_element_index_known_order_and_unknown_extremum() {
     assert!(kb < u);
     assert!(u == u && !(u < u) && !(u < ka));
 }
+
+#[kani::proof]
+fn input_local_replaceable_false_for_shared_and_captured_regardless_of_mutability() {
+    let root = if kani::any() {
+        Root::Shared
+    } else {
+        Root::Captured
+    };
+    let local = Local {
+        ty: kani::any(),
+        mutable: kani::any(),
+        scoped: kani::any(),
+        root,
+    };
+    assert!(!local.replaceable());
+}

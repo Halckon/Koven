@@ -471,3 +471,17 @@ fn borrows_holder_whole_root_overlaps_any_field_chain() {
         assert!(!priority);
     }
 }
+
+#[kani::proof]
+fn borrows_check_sequence_non_borrow_ops_always_ok_for_any_held_state() {
+    let held = [any_availability()];
+    let op = match kani::any::<u8>() % 6 {
+        0 => Op::Init(0),
+        1 => Op::Move(0),
+        2 => Op::MoveCapture(0),
+        3 => Op::StorageLive(0),
+        4 => Op::StorageDead(0),
+        _ => Op::ReplaceFresh(0),
+    };
+    assert!(check_sequence(&op, &held).is_ok());
+}

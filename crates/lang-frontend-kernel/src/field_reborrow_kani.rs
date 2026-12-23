@@ -242,3 +242,34 @@ fn field_reborrow_three_shared_same_field_always_succeeds_and_keeps_first_origin
     );
     assert_eq!(granted, Some((Mode::Shared, s0)));
 }
+
+/// 当父模式为 `Some(Mode::Shared)` 时，任何 `Mode::Inout` 均必被拒绝为 `UnwritableInout(root_span)`，
+/// 而任何无冲突的 `Mode::Shared` 均必通过，且与 `field_mut` 无关。
+#[kani::proof]
+fn field_reborrow_shared_parent_rejects_every_inout_and_accepts_every_shared() {
+    let field_mut: bool = kani::any();
+    let mode = any_mode();
+    let root_span = Span { start: 1, end: 2 };
+    let access = Span { start: 10, end: 13 };
+    let mut granted = None;
+
+    let res = step_field_access(
+        Some(Mode::Shared),
+        root_span,
+        field_mut,
+        mode,
+        access,
+        &mut granted,
+    );
+    match mode {
+        Mode::Inout => {
+            assert_eq!(res, Some((ConflictKind::UnwritableInout, root_span)));
+            assert!(granted.is_none());
+        }
+        Mode::Shared => {
+            assert!(res.is_none());
+            assert_eq!(granted, Some((Mode::Shared, access)));
+        }
+        Mode::Own => unreachable!(),
+    }
+}
