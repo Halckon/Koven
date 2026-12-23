@@ -484,3 +484,27 @@ fun main(): Unit {
         b"10 -2\n20 -9\n30 -9\n40 -9\n",
     );
 }
+
+#[test]
+fn concrete_generic_enum_keys_with_value_class_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Tag(val a: Int, val b: Boolean)
+enum class Key<T> {
+    Code(value: T),
+    Empty
+}
+
+fun main(): Unit {
+    var table = mutableMapOf<Key<Tag>, Int>()
+    table.put(Key.Code(Tag(5, true)), 10)
+    table.put(Key.Code(Tag(5, false)), 20)
+    table.put(Key.Empty, 30)
+    table.put(Key.Code(Tag(5, true)), 11)
+    println("${table.get(Key.Code(Tag(5, true))) ?: -1} ${table.get(Key.Code(Tag(5, false))) ?: -1} ${table.get(Key.Empty) ?: -1} ${table.get(Key.Code(Tag(6, true))) ?: -1}")
+    val removed = table.remove(Key.Code(Tag(5, false)))
+    println("${removed ?: -1} ${table.get(Key.Code(Tag(5, false))) ?: -1}")
+}
+"#,
+        b"11 20 30 -1\n20 -1\n",
+    );
+}

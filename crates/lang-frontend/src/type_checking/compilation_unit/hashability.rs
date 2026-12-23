@@ -401,10 +401,32 @@ fn supports_structural_capability<'a>(
                             scalar_payload(actual)
                                 || (*is_root
                                     && capability == Capability::Hashable
-                                    && matches!(
+                                    && (matches!(
                                         types.get(actual),
                                         Some(UnitTypeKind::Builtin(BuiltinType::String))
-                                    ))
+                                    ) || matches!(
+                                        types.get(actual),
+                                        Some(UnitTypeKind::Nominal {
+                                            declaration: value_decl,
+                                            arguments: value_args,
+                                        }) if value_args.is_empty()
+                                            && nominal(*value_decl).is_some_and(|value| {
+                                                value.kind() == NominalKind::ValueClass
+                                                    && value.type_parameters().is_empty()
+                                                    && value.fields().iter().all(|field| {
+                                                        matches!(
+                                                            types.get(field.ty()),
+                                                            Some(UnitTypeKind::Builtin(builtin))
+                                                                if enum_scalar(*builtin)
+                                                                    || matches!(
+                                                                        builtin,
+                                                                        BuiltinType::IntRange
+                                                                            | BuiltinType::LongRange
+                                                                    )
+                                                        )
+                                                    })
+                                            })
+                                    )))
                                 || (*copyable_equality
                                     && (nullable_scalar_payload(actual)
                                         || matches!(

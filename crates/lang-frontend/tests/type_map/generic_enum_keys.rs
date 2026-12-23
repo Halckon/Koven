@@ -159,6 +159,10 @@ fn concrete_generic_enum_keys_reject_unsupported_payloads() {
             "enum class Inner { Code(value: Int), Empty }\nenum class Key<T> { Code(value: Inner), Empty }",
             "Key<Int>",
         ),
+        (
+            "value class Bad(val x: Double)\nenum class Key<T> { Code(value: T), Empty }",
+            "Key<Bad>",
+        ),
     ] {
         let source = format!(
             "{declarations}\n\
@@ -222,6 +226,23 @@ fn concrete_generic_enum_keys_with_string_payload_satisfy_hashable_admission() {
             return mapOf<Key<String>, Int>()
         }
         fun mutable(): MutableMap<Key<String>, Int> = mutableMapOf<Key<String>, Int>()
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn concrete_generic_enum_keys_with_value_class_payload_satisfy_hashable_admission() {
+    let source = r#"
+        value class Tag(val a: Int, val b: Boolean)
+        enum class Key<T> { Code(value: T), Empty }
+        fun <K: Hashable> accept(key: K): Unit {}
+        fun collection(key: Key<Tag>): Map<Key<Tag>, Int> {
+            accept(key)
+            return mapOf<Key<Tag>, Int>()
+        }
+        fun mutable(): MutableMap<Key<Tag>, Int> = mutableMapOf<Key<Tag>, Int>()
     "#;
     for typed in checked_entries(source).1 {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());

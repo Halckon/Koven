@@ -87,7 +87,6 @@ impl Checker<'_, '_> {
             }
             _ => (None, None, None, None),
         };
-        let inline_value_payloads = signature.type_parameters().is_empty();
         let supported = cases
             .into_iter()
             .zip(signature.enum_cases())
@@ -109,7 +108,7 @@ impl Checker<'_, '_> {
                             && result_value_error == Some(payload)
                             && self.value_class_seen(payload, active))
                         || self.copyable_enum_type_seen(payload, active, completed)
-                        || (inline_value_payloads && self.copyable_enum_value_payload(payload))
+                        || self.copyable_enum_value_payload(payload)
                 })
             });
         active.remove(&ty);
