@@ -399,6 +399,12 @@ fn supports_structural_capability<'a>(
                     if !layout_components(descriptor).all(|template| {
                         resolve_type(template).is_some_and(|actual| {
                             scalar_payload(actual)
+                                || (*is_root
+                                    && capability == Capability::Hashable
+                                    && matches!(
+                                        types.get(actual),
+                                        Some(UnitTypeKind::Builtin(BuiltinType::String))
+                                    ))
                                 || (*copyable_equality
                                     && (nullable_scalar_payload(actual)
                                         || matches!(
@@ -621,7 +627,10 @@ fn supports_structural_capability<'a>(
             } if context == PayloadContext::ValueClass
                 || (context == PayloadContext::Enum && field == ty) =>
             {
-                if context == PayloadContext::Enum && copyability(field) != Copyability::Copyable {
+                if context == PayloadContext::Enum
+                    && !(capability == Capability::Hashable && field == ty)
+                    && copyability(field) != Copyability::Copyable
+                {
                     return false;
                 }
                 fields.push((

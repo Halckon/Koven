@@ -434,3 +434,26 @@ fun main(): Unit {
         b"11 20 -1\n20 -1\n7 8\n",
     );
 }
+
+#[test]
+fn concrete_generic_enum_keys_with_string_payloads_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"enum class Key<T> {
+    Code(value: T),
+    Empty
+}
+
+fun main(): Unit {
+    var table = mutableMapOf<Key<String>, Int>()
+    table.put(Key.Code("alpha".clone()), 10)
+    table.put(Key.Code("beta".clone()), 20)
+    table.put(Key.Empty, 30)
+    table.put(Key.Code("alpha".clone()), 11)
+    println("${table.get(Key.Code("alpha".clone())) ?: -1} ${table.get(Key.Code("beta".clone())) ?: -1} ${table.get(Key.Empty) ?: -1} ${table.get(Key.Code("gamma".clone())) ?: -1}")
+    val removed = table.remove(Key.Code("beta".clone()))
+    println("${removed ?: -1} ${table.get(Key.Code("beta".clone())) ?: -1}")
+}
+"#,
+        b"11 20 30 -1\n20 -1\n",
+    );
+}

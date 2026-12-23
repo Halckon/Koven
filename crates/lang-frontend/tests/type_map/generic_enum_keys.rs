@@ -151,7 +151,6 @@ fn concrete_generic_enum_keys_share_signature_constructor_and_bound_admission() 
 fn concrete_generic_enum_keys_reject_unsupported_payloads() {
     for (declarations, key) in [
         ("enum class Key<T> { Code(value: T), Empty }", "Key<Float>"),
-        ("enum class Key<T> { Code(value: T), Empty }", "Key<String>"),
         (
             "value class Inner<T>(val value: T)\nenum class Key<T> { Code(value: Inner<T>), Empty }",
             "Key<Int>",
@@ -207,6 +206,22 @@ fn enum_equatable_bounds_accept_closed_generic_floating_payloads() {
         fun checkFloat(x: Holder<Sample<Float, Double>>, y: Sample<Float, Double>): Boolean = same(x.item, y)
         fun checkMixed(x: Holder<Response<Long, Double>>, y: Response<Long, Double>): Boolean = same(x.item, y)
         fun checkSibling(x: Holder<Response<Double, Cause>>, y: Response<Double, Cause>): Boolean = same(x.item, y)
+    "#;
+    for typed in checked_entries(source).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn concrete_generic_enum_keys_with_string_payload_satisfy_hashable_admission() {
+    let source = r#"
+        enum class Key<T> { Code(value: T), Empty }
+        fun <K: Hashable> accept(key: K): Unit {}
+        fun collection(key: Key<String>): Map<Key<String>, Int> {
+            accept(key)
+            return mapOf<Key<String>, Int>()
+        }
+        fun mutable(): MutableMap<Key<String>, Int> = mutableMapOf<Key<String>, Int>()
     "#;
     for typed in checked_entries(source).1 {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
