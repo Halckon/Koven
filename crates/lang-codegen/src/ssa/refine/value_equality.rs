@@ -113,9 +113,7 @@ impl ValueEquality {
                     .collect::<Option<Vec<_>>>()?;
                 Self::Fields(fields)
             }
-            NominalKind::EnumClass => {
-                Self::inline_move_enum(inputs, target, nominal, &mut active)?
-            }
+            NominalKind::EnumClass => Self::inline_move_enum(inputs, target, nominal, &mut active)?,
             _ => return None,
         };
         let plan = match nullable_inner {
@@ -164,7 +162,8 @@ impl ValueEquality {
         match typed.types().get(ty)? {
             UnitTypeKind::Builtin(BuiltinType::String) => Some(Self::String),
             UnitTypeKind::Nullable(inner)
-                if typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                if typed.types().get(*inner)
+                    == Some(&UnitTypeKind::Builtin(BuiltinType::String))
                     || typed.copyability(*inner) != Copyability::Copyable =>
             {
                 Some(Self::Nullable(

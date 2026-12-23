@@ -927,14 +927,17 @@ impl Checker<'_, '_> {
                 if uses_loans {
                     let inner = checker.ungrouped(expr);
                     if matches!(
-                        checker.inputs.parsed.ast().expressions().get(inner).map(|n| n.payload()),
+                        checker
+                            .inputs
+                            .parsed
+                            .ast()
+                            .expressions()
+                            .get(inner)
+                            .map(|n| n.payload()),
                         Ok(Expression::Name | Expression::This)
-                    ) && checker
-                        .reference(inner)
-                        .is_some_and(|sym| {
-                            checker.known.contains(&sym) && !checker.callables.contains(&sym)
-                        })
-                    {
+                    ) && checker.reference(inner).is_some_and(|sym| {
+                        checker.known.contains(&sym) && !checker.callables.contains(&sym)
+                    }) {
                         return true;
                     }
                 }

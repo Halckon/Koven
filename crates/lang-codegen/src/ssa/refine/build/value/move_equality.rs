@@ -165,7 +165,13 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.block = Some(right_some_ne);
-        self.push(ROp::BorrowEnd { loan: right_view_ne }, Vec::new(), span)?;
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_ne,
+            },
+            Vec::new(),
+            span,
+        )?;
         self.goto(unequal, span)?;
 
         self.block = Some(left_some);
@@ -209,14 +215,32 @@ impl Builder<'_, '_> {
                 EntityType::Value(inner_ssa),
                 span,
             )?;
-            self.branch_value_equality(inner_plan, left_val, right_val, (inner_eq, inner_ne), span)?;
+            self.branch_value_equality(
+                inner_plan,
+                left_val,
+                right_val,
+                (inner_eq, inner_ne),
+                span,
+            )?;
         }
         self.block = Some(inner_eq);
-        self.push(ROp::BorrowEnd { loan: right_view_cmp }, Vec::new(), span)?;
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_cmp,
+            },
+            Vec::new(),
+            span,
+        )?;
         self.push(ROp::BorrowEnd { loan: left_view }, Vec::new(), span)?;
         self.goto(equal, span)?;
         self.block = Some(inner_ne);
-        self.push(ROp::BorrowEnd { loan: right_view_cmp }, Vec::new(), span)?;
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_cmp,
+            },
+            Vec::new(),
+            span,
+        )?;
         self.push(ROp::BorrowEnd { loan: left_view }, Vec::new(), span)?;
         self.goto(unequal, span)
     }
