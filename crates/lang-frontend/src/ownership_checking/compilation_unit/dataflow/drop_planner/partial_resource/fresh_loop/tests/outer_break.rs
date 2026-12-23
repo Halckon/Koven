@@ -5,7 +5,7 @@ use super::*;
 fn mixed_loop_outer_break_requires_actual_exit_receipt_and_original_retirement() {
     use crate::ownership_checking::{MixedLoopTransfer, UnitDropPoint, UnitDropTarget};
     const SOURCE: &str = include_str!(
-        "../../../../../../../../../conformance/refine-extended/pending/lp01_outer_live_fresh_carrier.ko"
+        "../../../../../../../../../../conformance/refine-extended/pending/lp01_outer_live_fresh_carrier.ko"
     );
     let jump = r#"if (i == 3) { println("jump"); continue }"#;
     assert_eq!(SOURCE.matches(jump).count(), 1);
