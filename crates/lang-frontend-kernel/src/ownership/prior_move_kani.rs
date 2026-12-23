@@ -141,3 +141,31 @@ fn prior_move_entry_admits_at_most_three_times_over_arbitrary_five_steps() {
     }
     assert!(admitted <= 3);
 }
+
+/// 任意三个状态 `(s1, s2, s3)` 按不同排列顺序进入 `Entry::admit`，最终 `(available, unavailable)` 严格一致。
+#[kani::proof]
+fn prior_move_entry_three_state_order_independence() {
+    let s1 = any_state();
+    let s2 = any_state();
+    let s3 = any_state();
+
+    let mut e123 = Entry::default();
+    let _ = e123.admit(s1);
+    let _ = e123.admit(s2);
+    let _ = e123.admit(s3);
+
+    let mut e321 = Entry::default();
+    let _ = e321.admit(s3);
+    let _ = e321.admit(s2);
+    let _ = e321.admit(s1);
+
+    let mut e213 = Entry::default();
+    let _ = e213.admit(s2);
+    let _ = e213.admit(s1);
+    let _ = e213.admit(s3);
+
+    assert_eq!(e123.available, e321.available);
+    assert_eq!(e123.unavailable, e321.unavailable);
+    assert_eq!(e123.available, e213.available);
+    assert_eq!(e123.unavailable, e213.unavailable);
+}

@@ -187,3 +187,30 @@ fn field_values_partial_moves_preserve_root_for_subsequent_whole_move() {
     assert_eq!(step_field_value_use(None, whole, &mut transferred), None);
     assert_eq!(transferred, Some(whole));
 }
+
+/// 连续四次 `Copyable` 字段读取绝不拒绝也不消费根，随后整值交付仍可成功并锁定转移源区间。
+#[kani::proof]
+#[kani::unwind(6)]
+fn field_values_copyable_reads_arbitrary_count_never_consume_or_reject() {
+    let mut transferred = None;
+    let spans = [
+        (Span { start: 1, end: 2 }, Span { start: 10, end: 12 }),
+        (Span { start: 3, end: 4 }, Span { start: 14, end: 16 }),
+        (Span { start: 5, end: 6 }, Span { start: 18, end: 20 }),
+        (Span { start: 7, end: 8 }, Span { start: 22, end: 24 }),
+    ];
+    for (f_span, u_span) in spans {
+        assert_eq!(
+            step_field_value_use(
+                Some((TypeClass::Copyable, f_span)),
+                u_span,
+                &mut transferred
+            ),
+            None
+        );
+        assert!(transferred.is_none());
+    }
+    let whole = Span { start: 30, end: 32 };
+    assert_eq!(step_field_value_use(None, whole, &mut transferred), None);
+    assert_eq!(transferred, Some(whole));
+}

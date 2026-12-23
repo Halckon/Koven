@@ -167,3 +167,32 @@ fn uniform_slot_merge_bounded_two_changes_for_arbitrary_sequence() {
     }
     assert!(changes <= 2);
 }
+
+/// 连续两次与空前驱 `None` 合并必幂等，且对 `Known(r)` / `MaybeOwned(r)` 保持资源身份不退化为 `Multiple`。
+#[kani::proof]
+fn uniform_slot_merge_with_none_is_idempotent_and_preserves_identity() {
+    let initial = any_slot();
+    let mut slot = initial;
+
+    let first = slot.merge_predecessor(None);
+    let second = slot.merge_predecessor(None);
+    assert!(!second);
+
+    match initial {
+        Slot::Known(r) => {
+            assert!(first);
+            assert_eq!(slot, Slot::MaybeOwned(r));
+            assert_eq!(slot_rank(slot), 1);
+        }
+        Slot::MaybeOwned(r) => {
+            assert!(!first);
+            assert_eq!(slot, Slot::MaybeOwned(r));
+            assert_eq!(slot_rank(slot), 1);
+        }
+        Slot::Multiple => {
+            assert!(!first);
+            assert_eq!(slot, Slot::Multiple);
+            assert_eq!(slot_rank(slot), 2);
+        }
+    }
+}
