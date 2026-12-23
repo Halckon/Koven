@@ -10,6 +10,8 @@ mod build_outputs;
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/elvis_fallback_operands.rs"]
+mod elvis_fallback_operands;
 #[path = "native_cli/elvis_value_delivery.rs"]
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]

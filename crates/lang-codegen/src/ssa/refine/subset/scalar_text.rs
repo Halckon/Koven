@@ -587,13 +587,53 @@ impl Checker<'_, '_> {
             || effect.result_type() != descriptor.result_type()
             || effect.kind() != descriptor.kind()
             || descriptor.receiver().source_unit() != self.inputs.source_unit
-            || !self.string(self.c(descriptor.receiver_type()))
-            || !self.string(self.c(descriptor.result_type()))
         {
             return false;
         }
         let receiver = descriptor.receiver().expression();
         let receiver_ty = self.c(descriptor.receiver_type());
+        let result_ty = self.c(descriptor.result_type());
+        if descriptor.is_safe() {
+            let Some(UnitTypeKind::Nullable(inner)) = self.kind(result_ty) else {
+                return false;
+            };
+            let inner = self.c(*inner);
+            if !self.string(inner) {
+                return false;
+            }
+            let non_null = receiver_ty == inner;
+            if !non_null && receiver_ty != result_ty {
+                return false;
+            }
+            self.note_nullable(receiver_ty);
+            self.note_nullable(result_ty);
+            if non_null {
+                return self.string_clone_receiver(expression, receiver, receiver_ty);
+            }
+            let root = self.ungrouped(receiver);
+            if matches!(
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(root)
+                    .map(|node| node.payload()),
+                Ok(Expression::Name)
+            ) && let Some(symbol) = self.reference(root)
+                && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+            {
+                let ok =
+                    self.known.contains(&symbol) && self.inputs.is_nullable_string(receiver_ty);
+                self.migrated |= ok;
+                return ok;
+            }
+            let ok = self.expression(receiver);
+            self.migrated |= ok;
+            return ok;
+        }
+        if !self.string(receiver_ty) || !self.string(result_ty) {
+            return false;
+        }
         self.string_clone_receiver(expression, receiver, receiver_ty)
     }
 

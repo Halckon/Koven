@@ -777,21 +777,30 @@ pub(super) fn owned_call_temporary_join(
     }
     let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
     let nullable = inputs.concrete(inputs.typed.expression_type(at(left))?)?;
-    let call = inputs.typed.call(at(source))?;
+    let safe_string_clone = inputs.typed.string_operation(at(source)).is_some_and(|op| {
+        op.is_safe()
+            && op.expression() == at(source)
+            && inputs.concrete(op.result_type()) == Some(nullable)
+    });
+    let ordinary_call = !safe_string_clone
+        && inputs.typed.call(at(source)).is_some_and(|call| {
+            matches!(call.target(), UnitCallTarget::Declaration(_))
+                && call.receiver().is_none()
+                && call.instance().type_arguments().is_empty()
+                && !call.aborts()
+                && call.result_source() == CallableResultSource::Owned
+                && inputs.concrete(call.return_type()) == Some(nullable)
+                && inputs.owned.call_may_dispatch(at(source)) == Some(true)
+                && (call.arguments().is_empty()
+                    || call_args::closed_string_call_arguments(inputs, source)
+                    || call_args::shared_string_argument(inputs, source).is_some())
+        });
+    let safe_call = !safe_string_clone && is_safe_call_temporary(inputs, source, left, nullable);
     let unplanned = !inputs
         .owned
         .drops()
         .iter()
         .any(|drop| drop.target() == UnitDropTarget::Temporary(at(source)));
-    let ordinary_call = matches!(call.target(), UnitCallTarget::Declaration(_))
-        && call.receiver().is_none()
-        && call.instance().type_arguments().is_empty()
-        && !call.aborts()
-        && call.result_source() == CallableResultSource::Owned
-        && inputs.concrete(call.return_type()) == Some(nullable)
-        && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty() || call_args::closed_string_call_arguments(inputs, source));
-    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
     (inputs.typed.types().get(nullable) == Some(&UnitTypeKind::Nullable(payload))
         && inputs
             .typed
@@ -801,7 +810,7 @@ pub(super) fn owned_call_temporary_join(
         && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(at(source)) == Some(true)
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && (ordinary_call || safe_call)
+        && (ordinary_call || safe_call || safe_string_clone)
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
         && !fallback_moves_place(inputs, right)

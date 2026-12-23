@@ -5,7 +5,7 @@ use lang_frontend::{
     ownership_checking::ConstructionRootKind,
     parser::Expression,
     type_checking::{
-        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
+        Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitConstructionTarget,
         UnitEnumCaseSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
@@ -68,11 +68,7 @@ impl Checker<'_, '_> {
                     self.kind(*success),
                     Some(UnitTypeKind::Nullable(inner))
                         if self.nullable_scalar_inner(*inner)
-                            || (self.unit(*inner)
-                                && (self.kind(*error) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-                                    || self.nullable_scalar_inner(*error)
-                                    || self.unit(*error)
-                                    || nullable_error.is_some()))
+                            || self.unit(*inner)
                             || (non_generic_value(*inner) && self.value_class_seen(*inner, active))
                             || self.copyable_enum_type_seen(*inner, active, completed)
                 )

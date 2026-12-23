@@ -157,3 +157,53 @@ pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: Expressio
                     && simple_read(actual.value)
             })
 }
+
+/// The single named `String` / `String?` root is borrowed by the left call only.
+pub(super) fn shared_string_argument(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+) -> Option<()> {
+    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
+    let ast = inputs.parsed.ast();
+    let types = inputs.typed.types();
+    let Expression::Call { arguments, .. } = ast.expressions().get(source).ok()?.payload() else {
+        return None;
+    };
+    let ([actual], [arg]) = (
+        arguments.as_slice(),
+        inputs.typed.call(at(source))?.arguments(),
+    ) else {
+        return None;
+    };
+    let operand = at(actual.value);
+    let root = crate::ssa::borrow_result_support::ungroup(inputs.parsed, actual.value, inputs.span)
+        .ok()?;
+    let node = ast.expressions().get(root).ok()?;
+    let span = node.span();
+    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
+    let ty = inputs.concrete(arg.parameter_type())?;
+    let is_string = |t: lang_frontend::type_checking::UnitTypeId| {
+        types.get(t) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+    };
+    let string_param = is_string(ty)
+        || matches!(types.get(ty), Some(UnitTypeKind::Nullable(inner)) if is_string(*inner));
+    let actual_ty = inputs.concrete(inputs.typed.expression_type(operand)?)?;
+    let actual_matches = actual_ty == ty
+        || matches!(
+            types.get(ty),
+            Some(UnitTypeKind::Nullable(inner)) if actual_ty == *inner
+        );
+    (string_param
+        && actual_matches
+        && matches!(node.payload(), Expression::Name)
+        && actual.mode_marker.is_none()
+        && actual.named_prefix.is_none()
+        && arg.argument_index() == 0
+        && arg.parameter_index() == 0
+        && arg.mode() == ParameterMode::Borrow
+        && !arg.crosses_thread()
+        && inputs.typed.expression_falls_through(operand) == Some(true)
+        && inputs.owned.call_argument_completed(operand)
+        && inputs.has_shared_call_place(at(source), operand, symbol, &[]))
+    .then_some(())
+}

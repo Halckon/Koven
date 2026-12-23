@@ -770,9 +770,11 @@ pub(super) fn copyable_construction_fallback(
         return false;
     }
     match ast.expressions().get(source).map(|node| node.payload()) {
-        Ok(Expression::Call { arguments, .. }) => arguments
-            .iter()
-            .all(|arg| arg.mode_marker.is_none() && pure_copyable_read(inputs, arg.value, 0)),
+        Ok(Expression::Call { arguments, .. }) => arguments.iter().all(|arg| {
+            arg.mode_marker.is_none()
+                && (pure_copyable_read(inputs, arg.value, 0)
+                    || pure_scalar_argument(inputs, arg.value))
+        }),
         Ok(Expression::Member { .. }) => true,
         _ => false,
     }
@@ -802,7 +804,21 @@ pub(super) fn integer_range_literal_fallback(
         })
 }
 
-fn pure_copyable_read(inputs: &RefineInputs<'_>, expr: ExpressionId, depth: usize) -> bool {
+/// 构造实参中的纯标量表达式：标量调用、`if`/`when` 与算术，不移动或改写调用方存储。
+fn pure_scalar_argument(inputs: &RefineInputs<'_>, expr: ExpressionId) -> bool {
+    let expr = ungroup_expr(inputs, expr);
+    inputs
+        .typed
+        .expression_type(UnitExpressionId::new(inputs.source_unit, expr))
+        .and_then(|ty| inputs.concrete(ty))
+        .is_some_and(|ty| scalar_binary_fallback(inputs, expr, ty))
+}
+
+pub(super) fn pure_copyable_read(
+    inputs: &RefineInputs<'_>,
+    expr: ExpressionId,
+    depth: usize,
+) -> bool {
     if depth > 16 {
         return false;
     }
