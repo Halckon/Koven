@@ -192,3 +192,45 @@ fn caller_contains_monotonic_under_outer_expansion() {
         assert!(contains(outer2, inner));
     }
 }
+
+/// 借用已结束（`live == false`）但目标槽位已有移动记录时，`step_caller_consume`
+/// 必报 `PriorMove(prior)` 且不修改 `moved` 数组。
+#[kani::proof]
+fn caller_step_consume_prior_move_blocks_even_when_borrow_ended() {
+    let source_local: usize = usize::from(kani::any::<bool>());
+    let arg_local: usize = usize::from(kani::any::<bool>());
+    let prior = Span { start: 3, end: 4 };
+    let source = make_arg(source_local, 1, 2);
+    let arg = make_arg(arg_local, 5, 6);
+    let mut moved: [Option<Span>; 2] = [None, None];
+    moved[arg_local] = Some(prior);
+    let snapshot = moved;
+
+    let res = step_caller_consume(false, source, arg, &mut moved);
+    assert_eq!(res, Some(CallerConflict::PriorMove(prior)));
+    assert_eq!(moved, snapshot);
+}
+
+/// `contains` 对非空内区间收缩保持单调：`inner2 ⊆ inner` 且 `contains(outer, inner)`
+/// 必蕴含 `contains(outer, inner2)`。
+#[kani::proof]
+fn caller_contains_monotonic_under_inner_shrinking() {
+    let outer = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let inner = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let inner2 = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    kani::assume(
+        inner.start <= inner2.start && inner2.end <= inner.end && inner2.start < inner2.end,
+    );
+    if contains(outer, inner) {
+        assert!(contains(outer, inner2));
+    }
+}

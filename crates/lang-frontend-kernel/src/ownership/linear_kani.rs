@@ -644,3 +644,65 @@ fn linear_prior_entry_unknown_is_absorbing() {
     );
     assert_eq!(entry.admit(PriorState::Available), None);
 }
+
+/// 连续两次执行 `FlowEvent::Forget` 保持幂等：不产生错误且后续 `MOVE_UNAVAILABLE` 无 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_repeated_forget_is_idempotent() {
+    let local: usize = usize::from(kani::any::<bool>());
+    let s_move = any_span();
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(local), s_move),
+            dummy_stmt(Op::Move(local), s_rej),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let mut collector = LinearCollector::new(2);
+    collector.observe(&block, 0, FlowEvent::Moved(local, s_move));
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    assert!(collector.errors.is_empty());
+
+    collector.observe(
+        &block,
+        1,
+        FlowEvent::Rejected((s_rej, local, "MOVE_UNAVAILABLE", None)),
+    );
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// 空基本块或单块 `Edge::Goto` 输入必被 `single_returning_block` 拒绝（`Unsupported`）。
+#[kani::proof]
+#[kani::unwind(4)]
+fn linear_single_returning_block_rejects_empty_and_goto() {
+    let is_empty: bool = kani::any();
+    let blocks = if is_empty {
+        vec![]
+    } else {
+        vec![Block {
+            statements: vec![],
+            edge: Edge::Goto(0),
+            span: Span { start: 0, end: 1 },
+        }]
+    };
+    let input = Input {
+        source_len: 8,
+        types: vec![TypeClass::PureMoveOnly],
+        locals: vec![],
+        callees: vec![],
+        entry: 0,
+        blocks,
+    };
+    assert!(matches!(
+        single_returning_block(&input),
+        Err(Failure::Unsupported(_))
+    ));
+    std::mem::forget(input);
+}

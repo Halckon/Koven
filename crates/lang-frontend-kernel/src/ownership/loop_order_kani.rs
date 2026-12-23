@@ -368,3 +368,80 @@ fn loop_order_natural_loop_two_arm_backedges_isolate_arms() {
     std::mem::forget(inside);
     std::mem::forget(preds);
 }
+
+/// 4 块环（`0 -> 1 -> 2 -> 3 -> 1`）中，回边源在 `{2, 3}` 内任取时，`header` 与 `source`
+/// 恒属于 `natural_loop`，且 preheader `0` 恒被排除。
+#[kani::proof]
+#[kani::unwind(8)]
+fn loop_order_natural_loop_header_and_source_always_included() {
+    use super::natural_loop;
+
+    let src_is_three: bool = kani::any();
+    let preds: [Vec<usize>; 4] = if src_is_three {
+        [vec![], vec![0, 3], vec![1], vec![2]]
+    } else {
+        [vec![], vec![0, 2], vec![1], vec![2]]
+    };
+    let source = if src_is_three { 3 } else { 2 };
+    let inside = natural_loop(&preds, source, 1);
+
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert!(inside[source]);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}
+
+/// 3 语句块 `[Move(0), stmt1, stmt2]` 中，`reinitialized(&input, 0, 0, 0)` 为真
+/// 当且仅当 `stmt1` 或 `stmt2` 是目标为 `0` 的重初始化操作。
+#[kani::proof]
+#[kani::unwind(6)]
+fn loop_order_reinitialized_accepts_only_target_match_after_index() {
+    let t1: usize = usize::from(kani::any::<bool>());
+    let t2: usize = usize::from(kani::any::<bool>());
+    let (op1, r1) = any_op(t1);
+    let (op2, r2) = any_op(t2);
+
+    let input = Input {
+        source_len: 12,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![
+                Statement {
+                    op: Op::Move(0),
+                    span: dummy_span(),
+                },
+                Statement {
+                    op: op1,
+                    span: dummy_span(),
+                },
+                Statement {
+                    op: op2,
+                    span: dummy_span(),
+                },
+            ],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+
+    let expected = (r1 && t1 == 0) || (r2 && t2 == 0);
+    assert_eq!(reinitialized(&input, 0, 0, 0), expected);
+    std::mem::forget(input);
+}
