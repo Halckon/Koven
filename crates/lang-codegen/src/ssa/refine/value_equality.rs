@@ -19,6 +19,7 @@ pub(super) enum ValueEquality {
     Always,
     Scalar,
     Range,
+    String,
     Nullable(UnitTypeId, Box<ValueEquality>),
     Fields(Vec<(UnitTypeId, ValueEquality)>),
     Enum(UnitTypeId, Vec<EnumCaseEquality>),
@@ -67,6 +68,81 @@ impl ValueEquality {
             return None;
         }
         Self::for_type(inputs, left, &mut BTreeSet::new())
+    }
+
+    /// Equality plan for a `value class` that owns `String` fields (and/or Copyable fields).
+    pub(super) fn move_value_class(
+        inputs: &RefineInputs<'_>,
+        left: UnitTypeId,
+        right: UnitTypeId,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        let types = typed.types();
+        if left != right && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
+            return None;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = types.get(left)?
+        else {
+            return None;
+        };
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        if nominal.kind() != NominalKind::ValueClass
+            || typed.copyability(left) == Copyability::Copyable
+        {
+            return None;
+        }
+        let mut active = BTreeSet::new();
+        active.insert(left);
+        let fields = resolve_nominal_runtime_field_types(typed, left, nominal, arguments)
+            .ok()?
+            .into_iter()
+            .map(|field| Some((field, Self::for_move_field(inputs, field, &mut active)?)))
+            .collect::<Option<Vec<_>>>()?;
+        let plan = Self::Fields(fields);
+        plan.uses_loans().then_some(plan)
+    }
+
+    fn for_move_field(
+        inputs: &RefineInputs<'_>,
+        ty: UnitTypeId,
+        active: &mut BTreeSet<UnitTypeId>,
+    ) -> Option<Self> {
+        let typed = inputs.typed;
+        match typed.types().get(ty)? {
+            UnitTypeKind::Builtin(BuiltinType::String) => Some(Self::String),
+            UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } if typed.copyability(ty) != Copyability::Copyable => {
+                let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+                if nominal.kind() != NominalKind::ValueClass || !active.insert(ty) {
+                    return None;
+                }
+                let fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)
+                    .ok()?
+                    .into_iter()
+                    .map(|field| Some((field, Self::for_move_field(inputs, field, active)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                active.remove(&ty);
+                Some(Self::Fields(fields))
+            }
+            _ => Self::for_type(inputs, ty, active),
+        }
+    }
+
+    pub(super) fn uses_loans(&self) -> bool {
+        match self {
+            Self::String => true,
+            Self::Fields(fields) => fields.iter().any(|(_, plan)| plan.uses_loans()),
+            Self::Nullable(_, plan) => plan.uses_loans(),
+            Self::Enum(_, cases) => cases
+                .iter()
+                .any(|case| case.fields.iter().any(|(_, plan)| plan.uses_loans())),
+            _ => false,
+        }
     }
 
     pub(super) fn requires_discriminant(&self) -> bool {

@@ -492,3 +492,32 @@ fun main(): Unit {
         b"generic enum value class equatable ok\n",
     );
 }
+
+/// SPEC-1260 (L1)：含 `String` 字段的 MoveOnly `value class`（含嵌套值类与临时构造）支持直接 `==`/`!=`。
+#[test]
+fn move_only_value_class_with_string_fields_equality_on_both_entries() {
+    super::assert_both_native_entries(
+        r#"
+value class Tag(val name: String, val id: Int)
+value class Outer(val tag: Tag, val label: String)
+
+fun main(): Unit {
+    val a = Tag("alpha", 1)
+    val b = Tag("alpha", 1)
+    val c = Tag("beta", 1)
+    val d = Tag("alpha", 2)
+    if (a != b || a == c || a == d) { error("Tag local") }
+    if (Tag("hi", 3) != Tag("hi", 3) || Tag("hi", 3) == Tag("yo", 3)) { error("Tag temp") }
+
+    val o1 = Outer(Tag("k", 7), "v")
+    val o2 = Outer(Tag("k", 7), "v")
+    val o3 = Outer(Tag("k", 7), "w")
+    val o4 = Outer(Tag("x", 7), "v")
+    if (o1 != o2 || o1 == o3 || o1 == o4) { error("Outer nested") }
+    println("move value class string eq ok")
+}
+"#,
+        b"move value class string eq ok\n",
+    );
+}
+

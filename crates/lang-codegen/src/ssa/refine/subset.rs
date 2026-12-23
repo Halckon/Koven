@@ -528,6 +528,7 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
                 )
             {
                 compares_discriminants = ValueEquality::nominal(inputs, left, right)
+                    .or_else(|| ValueEquality::move_value_class(inputs, left, right))
                     .is_some_and(|plan| plan.requires_discriminant());
             }
             let id = UnitExpressionId::new(inputs.source_unit, expression);
