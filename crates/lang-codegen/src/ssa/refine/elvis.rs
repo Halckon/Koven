@@ -318,11 +318,9 @@ pub(super) fn copyable_value_join(
         Expression::Binary {
             left,
             operator: BinaryOperator::Elvis,
-            right,
             ..
         } if scalar
             && inputs.typed.expression_falls_through(at(*left)) == Some(true)
-            && inputs.typed.expression_falls_through(at(*right)) == Some(true)
             && position::nested_scalar_source(inputs, ungroup(*left)?) =>
         {
             Some(payload)

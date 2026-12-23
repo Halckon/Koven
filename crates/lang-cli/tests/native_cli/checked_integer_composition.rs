@@ -182,3 +182,48 @@ fun main(): Unit {
 ",
     );
 }
+
+#[test]
+fn l20_nested_elvis_supports_diverging_rhs_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun checkedReturn(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: return -99
+
+fun checkedThreeDeepReturn(a: Int, b: Int, c: Int, d: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: b.checkedTimes(d) ?: return -77
+
+fun lookupReturn(xs: List<Int>, i: Int, j: Int): Int =
+    xs.getOrNull(i) ?: xs.getOrNull(j + 1) ?: return -1
+
+fun convertReturn(x: Long, y: Long): Int =
+    x.toIntOrNull() ?: (y + 1L).toIntOrNull() ?: return -5
+
+fun loopBreak(xs: List<Int>): Int {
+    var total = 0
+    var i = 0
+    while (i < 5) {
+        val v = xs.getOrNull(i) ?: xs.getOrNull(i + 1) ?: break
+        total = total + v
+        i = i + 1
+    }
+    return total
+}
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${checkedReturn(2147483647, 1, 5)} ${checkedReturn(-2147483648, -1, 5)} ${checkedReturn(3, 4, 5)}")
+    println("${checkedThreeDeepReturn(-2147483648, -2, 5, 3)} ${checkedThreeDeepReturn(-2147483648, -2, 5, 2000000000)}")
+    println("${lookupReturn(xs, 5, 0)} ${lookupReturn(xs, 5, 5)}")
+    println("${convertReturn(999999999999L, 41L)} ${convertReturn(999999999999L, 999999999999L)}")
+    println("${loopBreak(xs)}")
+}
+"#,
+        b"2147483641 -99 7
+-6 -77
+20 -1
+42 -5
+30
+",
+    );
+}
