@@ -15,7 +15,7 @@ mod slots;
 mod linear;
 mod loop_order;
 mod prior_move;
-pub use linear::{LinearRejection, linear_diagnostics};
+pub use linear::{LinearRejection, linear_diagnostics, linear_flow_diagnostics};
 pub use prior_move::{common_prior_move, unique_prior_move};
 
 /// 已通过整值所有权检查的输入，只能由 [`analyze`] 构造。
