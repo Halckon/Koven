@@ -1,4 +1,4 @@
-# SPEC-1294：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+# SPEC-1308：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：维护 `type_lower.rs` 与 `subset/heap.rs` 对可空 MoveOnly `enum class?` 内联空值表示准入时 · **唯一真源**：本片范围与实测结果
 

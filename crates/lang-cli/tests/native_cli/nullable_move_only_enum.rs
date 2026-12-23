@@ -1,4 +1,4 @@
-//! SPEC-1294：可空 MoveOnly `enum class?` 的局部变量初始化、判空、非空断言与值类字段存储。
+//! SPEC-1308：可空 MoveOnly `enum class?` 的局部变量初始化、判空、非空断言与值类字段存储。
 use super::assert_both_native_entries;
 
 #[test]

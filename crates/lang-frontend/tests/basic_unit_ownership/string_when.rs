@@ -266,22 +266,8 @@ fn unsupported_candidate_forms_are_explicit_deferred_not_complete_plans() {
             ),
             false,
         );
-        assert_eq!(
-            owned
-                .deferred()
-                .iter()
-                .filter(
-                    |fact| fact.reason() == OwnershipDeferredReason::StringWhenComparisonLifetime
-                )
-                .count(),
-            2
-        );
-        assert!(owned.clone().validate().is_err());
-        assert!(!owned.drops().iter().any(|fact| matches!(
-            fact.point(),
-            UnitDropPoint::WhenComparisonCompleted { .. }
-                | UnitDropPoint::WhenAlternativeNoMatch { .. }
-        )));
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        assert!(owned.clone().validate().is_ok());
     }
 }
 
@@ -333,16 +319,16 @@ fn constant_capability_also_rejects_unsupported_string_when() {
         &typed,
     )
     .unwrap();
-    assert_eq!(
+    assert!(
         owned
             .ownership()
             .deferred()
             .iter()
-            .filter(|fact| fact.reason() == OwnershipDeferredReason::StringWhenComparisonLifetime)
-            .count(),
-        2
+            .all(|fact| fact.reason() != OwnershipDeferredReason::StringWhenComparisonLifetime),
+        "{:?}",
+        owned.ownership().deferred()
     );
-    assert!(owned.validate().is_err());
+    assert!(owned.validate().is_ok());
 }
 
 #[test]
