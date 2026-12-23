@@ -463,3 +463,21 @@ fn c03_validate_path_rejects_empty_and_out_of_bounds_block() {
     assert_eq!(validate_path(&input, &[0]).is_ok(), is_ret);
     std::mem::forget(input);
 }
+
+/// 在双块顺序 CFG（`0 -> 1 -> Return`）上，`validate_path` 必拒绝非入口起点 `[1]` 与非返回终点 `[0]`，且必接受完整路径 `[0, 1]`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn c03_validate_path_rejects_wrong_entry_or_non_return_tail() {
+    let input = mk_input(
+        vec![
+            mk_block(Vec::new(), Edge::Goto(1)),
+            mk_block(Vec::new(), Edge::Return),
+        ],
+        Vec::new(),
+    );
+
+    assert!(validate_path(&input, &[1]).is_err());
+    assert!(validate_path(&input, &[0]).is_err());
+    assert!(validate_path(&input, &[0, 1]).is_ok());
+    std::mem::forget(input);
+}

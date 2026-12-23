@@ -270,3 +270,40 @@ fn loan_write_error_payload_field_ignores_mutability_for_all_roots() {
         Root::Captured => assert!(is_immutable_capture(err)),
     }
 }
+
+/// `Owned`/`Exclusive` 根上的 `FieldAccess::Inline` 字段写（无元素投影）：放行当且仅当 `root.mutable == true`，否则必报 `LOAN_IMMUTABLE`。
+#[kani::proof]
+fn loan_write_error_inline_field_matches_root_mutability_for_owned_and_exclusive() {
+    let root = Local {
+        ty: 0,
+        scoped: kani::any(),
+        root: if kani::any() {
+            Root::Owned
+        } else {
+            Root::Exclusive
+        },
+        mutable: kani::any(),
+    };
+    let argument = Argument {
+        local: 0,
+        span: Span { start: 0, end: 1 },
+        field: Some(FieldPlace {
+            field: Field {
+                owner: 0,
+                span: Span { start: 0, end: 1 },
+                ty: 0,
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: None,
+        receiver: kani::any(),
+        name: None,
+    };
+
+    let err = write_error(&root, &argument);
+    if root.mutable {
+        assert!(err.is_none());
+    } else {
+        assert!(is_loan_immutable(err));
+    }
+}
