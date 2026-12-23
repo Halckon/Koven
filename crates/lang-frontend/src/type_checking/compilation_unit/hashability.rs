@@ -511,7 +511,10 @@ fn supports_structural_capability<'a>(
                                 )) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
-                    Some(UnitTypeKind::Nominal { .. }) if context == PayloadContext::ValueClass => {
+                    Some(UnitTypeKind::Nominal { .. })
+                        if context == PayloadContext::ValueClass
+                            || (context == PayloadContext::Enum && value_payload(*inner)) =>
+                    {
                         fields.push((WorkItem::Type(*inner), context))
                     }
                     _ => return false,
@@ -540,36 +543,51 @@ fn supports_structural_capability<'a>(
                         if embedded && !*copyable_equality {
                             return false;
                         }
-                        if !descriptor
-                            .fields()
-                            .iter()
-                            .all(|field| match types.get(field.ty()) {
+                        for field in descriptor.fields() {
+                            match types.get(field.ty()) {
                                 Some(UnitTypeKind::Builtin(builtin)) => {
-                                    enum_scalar(*builtin)
+                                    let ok = enum_scalar(*builtin)
                                         || (floating(*builtin)
                                             && (embedded || *floating_enum_payload))
                                         || matches!(
                                             builtin,
                                             BuiltinType::IntRange | BuiltinType::LongRange
-                                        )
+                                        );
+                                    if !ok {
+                                        return false;
+                                    }
                                 }
                                 Some(UnitTypeKind::Nullable(inner)) if *copyable_equality => {
-                                    matches!(
-                                        types.get(*inner),
-                                        Some(UnitTypeKind::Builtin(builtin))
-                                            if enum_scalar(*builtin)
+                                    match types.get(*inner) {
+                                        Some(UnitTypeKind::Builtin(builtin)) => {
+                                            let ok = enum_scalar(*builtin)
                                                 || (floating(*builtin)
                                                     && (embedded || *floating_enum_payload))
                                                 || matches!(
                                                     builtin,
                                                     BuiltinType::IntRange | BuiltinType::LongRange
-                                                )
-                                    )
+                                                );
+                                            if !ok {
+                                                return false;
+                                            }
+                                        }
+                                        Some(UnitTypeKind::Nominal { .. })
+                                            if !embedded && value_payload(*inner) =>
+                                        {
+                                            fields.push((WorkItem::Type(*inner), context));
+                                        }
+                                        _ => return false,
+                                    }
                                 }
-                                _ => false,
-                            })
-                        {
-                            return false;
+                                Some(UnitTypeKind::Nominal { .. })
+                                    if !embedded
+                                        && *copyable_equality
+                                        && value_payload(field.ty()) =>
+                                {
+                                    fields.push((WorkItem::Type(field.ty()), context));
+                                }
+                                _ => return false,
+                            }
                         }
                     }
                     NominalKind::ValueClass => {

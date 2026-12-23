@@ -329,3 +329,34 @@ fun main(): Unit {
         b"enum nullable range equatable ok\n",
     );
 }
+
+/// SPEC-1255 (L1)：Copyable 枚举载荷中的嵌套非泛型值类与可空值类满足 `<T: Equatable>` 上界。
+#[test]
+fn enum_nested_and_nullable_value_class_satisfy_equatable_bound() {
+    super::assert_both_native_entries(
+        r#"
+value class Inner(val x: Int, val y: Int)
+value class Outer(val inner: Inner, val opt: Inner?)
+enum class Tok { Nest(o: Outer), Opt(p: Inner?), End }
+
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+
+fun main(): Unit {
+    val o1 = Tok.Nest(Outer(Inner(1, 2), Inner(3, 4)))
+    val o2 = Tok.Nest(Outer(Inner(1, 2), Inner(3, 4)))
+    val o3 = Tok.Nest(Outer(Inner(1, 2), null))
+    if (!same(o1, o2) || same(o1, o3) || !same(o3, Tok.Nest(Outer(Inner(1, 2), null)))) {
+        error("Tok.Nest")
+    }
+    if (!same(Tok.Opt(Inner(5, 6)), Tok.Opt(Inner(5, 6))) || same(Tok.Opt(Inner(5, 6)), Tok.Opt(null))) {
+        error("Tok.Opt")
+    }
+    if (!same(Tok.Opt(null), Tok.Opt(null)) || same(o1, Tok.End)) {
+        error("Tok.Opt null")
+    }
+    println("enum nested nullable value class equatable ok")
+}
+"#,
+        b"enum nested nullable value class equatable ok\n",
+    );
+}
