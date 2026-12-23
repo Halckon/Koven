@@ -130,6 +130,49 @@ impl MixedLoopSameRoundPeers {
     }
 }
 
+/// A single ordinary Shared argument loan of the already-existing outer owner.
+/// Constructed only from the actual pending loan and checked CallReturn cut;
+/// never a closure/environment receipt or independent lowering authority.
+#[derive(Clone, Debug)]
+pub struct MixedLoopOuterBorrow {
+    call: UnitExpressionId,
+    argument: UnitExpressionId,
+    callee: DeclarationId,
+    loan: UnitLoanFact,
+}
+
+impl MixedLoopOuterBorrow {
+    pub(super) fn new(
+        call: UnitExpressionId,
+        argument: UnitExpressionId,
+        callee: DeclarationId,
+        loan: UnitLoanFact,
+    ) -> Self {
+        Self {
+            call,
+            argument,
+            callee,
+            loan,
+        }
+    }
+    /// Exact common-tail call.
+    pub fn call(&self) -> UnitExpressionId {
+        self.call
+    }
+    /// Its actual source argument.
+    pub fn argument(&self) -> UnitExpressionId {
+        self.argument
+    }
+    /// Its selected ordinary declaration.
+    pub fn callee(&self) -> DeclarationId {
+        self.callee
+    }
+    /// The actual shared root-place loan, ended at this call's normal return.
+    pub fn loan(&self) -> &UnitLoanFact {
+        &self.loan
+    }
+}
+
 /// The preheader owner has one immutable source identity. This pending value is
 /// private: only the complete original planner row stream can seal retirement.
 #[derive(Debug)]
@@ -141,6 +184,7 @@ pub(super) struct MixedLoopOuterPending {
     function_body: UnitStatementId,
     frame: usize,
     break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+    common_borrow: Option<MixedLoopOuterBorrow>,
 }
 
 impl MixedLoopOuterPending {
@@ -151,6 +195,7 @@ impl MixedLoopOuterPending {
         resource: UnitTypeId,
         function_body: UnitStatementId,
         frame: usize,
+        common_borrow: Option<MixedLoopOuterBorrow>,
     ) -> Self {
         Self {
             symbol,
@@ -160,6 +205,7 @@ impl MixedLoopOuterPending {
             function_body,
             frame,
             break_exit: None,
+            common_borrow,
         }
     }
 
@@ -174,6 +220,16 @@ impl MixedLoopOuterPending {
             || post_drop.value_origin() != self.declaration
             || self.symbol.source_unit() != self.formation.source_unit()
             || self.symbol.source_unit() != self.function_body.source_unit()
+            || self.common_borrow.as_ref().is_some_and(|borrow| {
+                self.break_exit.is_some()
+                    || borrow.call.source_unit() != self.symbol.source_unit()
+                    || borrow.argument.source_unit() != self.symbol.source_unit()
+                    || borrow.loan.call() != borrow.call
+                    || borrow.loan.argument() != borrow.argument
+                    || borrow.loan.kind() != super::LoanKind::Shared
+                    || !matches!(borrow.loan.target(), super::UnitLoanTarget::Place(place)
+                        if place.is_root() && place.root() == self.symbol)
+            })
         {
             return None;
         }
@@ -186,6 +242,7 @@ impl MixedLoopOuterPending {
             frame: self.frame,
             post_drop,
             break_exit: self.break_exit,
+            common_borrow: self.common_borrow.clone(),
         })
     }
 }
@@ -202,6 +259,7 @@ pub struct MixedLoopInvariantOuter {
     frame: usize,
     post_drop: UnitDropFact,
     break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+    common_borrow: Option<MixedLoopOuterBorrow>,
 }
 
 impl MixedLoopInvariantOuter {
@@ -233,6 +291,10 @@ impl MixedLoopInvariantOuter {
     /// None for the original Continue route. Never a synthesized exit phi.
     pub fn break_exit(&self) -> Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)> {
         self.break_exit
+    }
+    /// The unique authenticated common-tail ordinary shared read, if present.
+    pub fn common_borrow(&self) -> Option<&MixedLoopOuterBorrow> {
+        self.common_borrow.as_ref()
     }
     /// The actual single planner row, not a synthesized cleanup obligation.
     pub fn post_drop(&self) -> UnitDropFact {
