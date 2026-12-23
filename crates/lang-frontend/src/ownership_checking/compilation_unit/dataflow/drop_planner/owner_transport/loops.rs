@@ -560,7 +560,7 @@ impl DropPlanner<'_, '_> {
             } else {
                 TransferExit::Break
             };
-            probe.transfer(
+            probe.diagnostic_transfer(
                 self.checker,
                 self.owner_controls.current(),
                 (role, id),
@@ -765,7 +765,7 @@ impl DropPlanner<'_, '_> {
             let continued = self.statement(body, &mut body_state);
             #[cfg(test)]
             if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
-                probe.natural(
+                probe.diagnostic_natural(
                     id,
                     matches!(continued, Ok(true)),
                     &body_state,
@@ -877,7 +877,29 @@ impl DropPlanner<'_, '_> {
         if self.checker.non_fallthrough_whiles.contains(&id.index()) {
             return Ok(false);
         }
+        #[cfg(test)]
+        let exit_frontier = self.facts.len();
+        #[cfg(test)]
+        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+            probe.diagnostic_exit(
+                (id, condition),
+                (self.scope_depth, &self.loop_boundaries),
+                state,
+                &[],
+                false,
+            );
+        }
         self.drop_root_loop_exit(id, condition, state);
+        #[cfg(test)]
+        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+            probe.diagnostic_exit(
+                (id, condition),
+                (self.scope_depth, &self.loop_boundaries),
+                state,
+                &self.facts[exit_frontier..],
+                true,
+            );
+        }
         self.no_carry_exit_cleaned(id, state);
         self.complete_loop_invariant_observation(loop_lineage, state);
         if collecting

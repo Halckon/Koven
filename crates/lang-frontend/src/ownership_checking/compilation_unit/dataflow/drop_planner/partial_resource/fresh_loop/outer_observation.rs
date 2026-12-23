@@ -3,6 +3,9 @@
 use super::*;
 use crate::ownership_checking::mixed_loop_cleanup::MixedLoopOuterPending;
 
+#[cfg(test)]
+mod break_diagnostic;
+
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Probe {
     outer: ResourceBirth,
     carrier: ResourceBirth,
@@ -16,6 +19,8 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     continued: bool,
     natural: bool,
     refused: bool,
+    #[cfg(test)]
+    break_diagnostic: Option<break_diagnostic::Evidence>,
 }
 
 impl Probe {
@@ -119,6 +124,8 @@ impl Probe {
                 continued: false,
                 natural: false,
                 refused: false,
+                #[cfg(test)]
+                break_diagnostic: None,
             })
         });
         let probe = candidates.next()?;
