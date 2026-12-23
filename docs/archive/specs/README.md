@@ -1383,3 +1383,5 @@
 - [SPEC-1305](1305-v1-l1-top-level-nullable-move-equatable-bound.md)：顶层可空 MoveOnly 值类满足 `Equatable` 上界
 - [SPEC-1306](1306-v1-l1-move-value-float-equatable-bound.md)：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
 - [SPEC-1307](1307-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
+- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
