@@ -95,6 +95,8 @@ impl DropPlanner<'_, '_> {
                     }
                     Expression::String { .. }
                     | Expression::Call { .. }
+                    | Expression::If { .. }
+                    | Expression::When { .. }
                     | Expression::Binary {
                         operator: crate::parser::BinaryOperator::Add,
                         ..

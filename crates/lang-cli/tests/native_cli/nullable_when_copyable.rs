@@ -448,3 +448,34 @@ k-a
 ",
     );
 }
+
+#[test]
+fn string_when_supports_if_and_when_expr_candidates_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun matchNonNull(s: String, flag: Boolean, prefix: String): Int = when (s) {
+    "a" -> 1
+    if (flag) prefix + "-b" else "c" -> 2
+    when (flag) {
+        true -> prefix + "-t"
+        else -> "f"
+    } -> 3
+    else -> 0
+}
+
+fun matchNullable(s: String?, flag: Boolean, prefix: String): Int = when (s) {
+    null -> -1
+    if (flag) prefix + "-b" else "c" -> 2
+    else -> 0
+}
+
+fun main(): Unit {
+    println("${matchNonNull("a", false, "k")} ${matchNonNull("k-b", true, "k")} ${matchNonNull("c", false, "k")} ${matchNonNull("k-t", true, "k")} ${matchNonNull("nope", false, "k")}")
+    println("${matchNullable(null, true, "k")} ${matchNullable("k-b", true, "k")} ${matchNullable("c", false, "k")} ${matchNullable("z", false, "k")}")
+}
+"#,
+        b"1 2 2 3 0
+-1 2 2 0
+",
+    );
+}

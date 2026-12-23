@@ -651,6 +651,8 @@ impl Checker<'_, '_> {
             }
             Expression::String { .. } => self.expression(expression),
             Expression::Call { .. }
+            | Expression::If { .. }
+            | Expression::When { .. }
             | Expression::Binary {
                 operator: lang_frontend::parser::BinaryOperator::Add,
                 ..
