@@ -15,7 +15,7 @@ mod slots;
 mod linear;
 mod loop_order;
 mod prior_move;
-pub use linear::{LinearRejection, linear_diagnostics, linear_flow_diagnostics};
+pub use linear::{LinearRejection, flow_diagnostics, linear_diagnostics, linear_flow_diagnostics};
 pub use prior_move::{common_prior_move, unique_prior_move};
 
 /// 已通过整值所有权检查的输入，只能由 [`analyze`] 构造。
@@ -292,8 +292,8 @@ fn visit_block(
         // Copyable 值的复制不是移出（K4）。
         if let Some((local, at, code)) = borrowed_move_source(input, stmt) {
             emit(Rejected((at, local, code, None)));
-            // 与其余交付一致，失败归因到来源，Own 形参槽按交付成功继续，不在另一侧派生空槽错误。
-            if let Op::BindOwn { to, .. } = stmt.op {
+            // 与其余交付一致，失败归因到来源，Own 形参槽与初始化目标槽按交付成功继续，不在另一侧派生空槽错误。
+            if let Op::BindOwn { to, .. } | Op::Transfer { to, .. } = stmt.op {
                 emit(Forget(to));
                 set_slot(&mut state.values, to, Availability::Present);
             }

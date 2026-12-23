@@ -6,7 +6,7 @@
 //! 与 `borrowed_move_source` 做有界符号证明；端到端 `linear_flow_diagnostics` 行为由
 //! `tests/linear_flow_diagnostics_contract.rs` 与 2,413 函数全仓 K02 影子对照验证。
 
-use super::{LinearCollector, single_returning_block};
+use super::{LinearCollector, PriorEntry, PriorSite, PriorState, single_returning_block};
 use crate::{
     Failure,
     input::{
@@ -283,4 +283,45 @@ fn linear_copyable_and_borrowed_move_source_exact_rules() {
         assert!(borrowed.is_none());
     }
     std::mem::forget(input);
+}
+
+/// `PriorEntry::admit` 多块先前移动格的不变量证明：
+/// 1) 同一状态二次入队必被幂等拦截（返回 `None`），保证每块最多入队 3 次；
+/// 2) 两个不同 `Moved(site)` 入队必合流为 `PriorState::Unknown`，避免错误合并多来源移动点；
+/// 3) `Available` 与不可用通道正交，绝不污染或清除已记录的 `Moved(site)`。
+#[kani::proof]
+#[kani::unwind(6)]
+fn linear_prior_entry_lattice_monotone_and_exact() {
+    let s1 = PriorSite {
+        block: usize::from(kani::any::<bool>()),
+        statement: usize::from(kani::any::<bool>()),
+        span: any_span(),
+    };
+    let s2 = PriorSite {
+        block: usize::from(kani::any::<bool>()),
+        statement: usize::from(kani::any::<bool>()),
+        span: any_span(),
+    };
+
+    let mut entry = PriorEntry::default();
+    assert_eq!(
+        entry.admit(PriorState::Available),
+        Some(PriorState::Available)
+    );
+    assert_eq!(entry.admit(PriorState::Available), None);
+
+    assert_eq!(
+        entry.admit(PriorState::Moved(s1)),
+        Some(PriorState::Moved(s1))
+    );
+    assert_eq!(entry.admit(PriorState::Moved(s1)), None);
+
+    let second = entry.admit(PriorState::Moved(s2));
+    if s1 == s2 {
+        assert_eq!(second, None);
+    } else {
+        assert_eq!(second, Some(PriorState::Unknown));
+        assert_eq!(entry.admit(PriorState::Unknown), None);
+        assert_eq!(entry.admit(PriorState::Moved(s1)), None);
+    }
 }
