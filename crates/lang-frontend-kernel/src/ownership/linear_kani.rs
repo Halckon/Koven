@@ -592,3 +592,55 @@ fn linear_collector_forget_unknown_or_clean_local_is_noop() {
     std::mem::forget(block);
     std::mem::forget(collector);
 }
+
+/// 任何非 `MOVE_UNAVAILABLE`/`LOAN_UNAVAILABLE` 的拒绝码即使紧跟同局部 `Moved` 事件，
+/// `LinearCollector::observe` 也绝不附带 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_non_move_code_ignores_prior_move() {
+    let s_move = any_span();
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(0), s_move),
+            dummy_stmt(Op::Move(0), s_rej),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+    let code = match kani::any::<u8>() % 3 {
+        0 => "MOVE_BORROWED",
+        1 => "LOAN_CONFLICT",
+        _ => "ILLEGAL_OWNED_CAPTURE",
+    };
+
+    let mut collector = LinearCollector::new(1);
+    collector.observe(&block, 0, FlowEvent::Moved(0, s_move));
+    collector.observe(&block, 1, FlowEvent::Rejected((s_rej, 0, code, None)));
+
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// `PriorEntry::admit` 中 `PriorState::Unknown` 是不可用通道的吸收元：
+/// 一旦入队 `Unknown`，后续任意 `Moved` 或 `Unknown` 均返回 `None`，但正交的 `Available` 仍可入队一次。
+#[kani::proof]
+#[kani::unwind(6)]
+fn linear_prior_entry_unknown_is_absorbing() {
+    let site = PriorSite {
+        block: usize::from(kani::any::<bool>()),
+        statement: usize::from(kani::any::<bool>()),
+        span: any_span(),
+    };
+    let mut entry = PriorEntry::default();
+    assert_eq!(entry.admit(PriorState::Unknown), Some(PriorState::Unknown));
+    assert_eq!(entry.admit(PriorState::Unknown), None);
+    assert_eq!(entry.admit(PriorState::Moved(site)), None);
+    assert_eq!(
+        entry.admit(PriorState::Available),
+        Some(PriorState::Available)
+    );
+    assert_eq!(entry.admit(PriorState::Available), None);
+}

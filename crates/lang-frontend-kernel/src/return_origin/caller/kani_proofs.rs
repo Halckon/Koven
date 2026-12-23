@@ -156,3 +156,39 @@ fn caller_contains_antisymmetric() {
         assert_eq!(a, b);
     }
 }
+
+/// 借用存活期间，消费与借用源不同的未移动局部不会触发冲突，且仅标记该参数槽位。
+#[kani::proof]
+fn caller_step_consume_live_borrow_other_local_never_blocks() {
+    let source_local: usize = usize::from(kani::any::<bool>());
+    let arg_local = 1 - source_local;
+    let source = make_arg(source_local, 1, 2);
+    let arg = make_arg(arg_local, 5, 6);
+    let mut moved: [Option<Span>; 2] = [None, None];
+
+    let res = step_caller_consume(true, source, arg, &mut moved);
+    assert_eq!(res, None);
+    assert_eq!(moved[source_local], None);
+    assert_eq!(moved[arg_local], Some(arg.span));
+}
+
+/// `contains` 对外区间扩张保持单调：`outer ⊆ outer2` 且 `contains(outer, inner)` 必蕴含 `contains(outer2, inner)`。
+#[kani::proof]
+fn caller_contains_monotonic_under_outer_expansion() {
+    let outer = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let outer2 = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    let inner = Span {
+        start: kani::any::<u8>() as usize,
+        end: kani::any::<u8>() as usize,
+    };
+    kani::assume(outer2.start <= outer.start && outer.end <= outer2.end);
+    if contains(outer, inner) {
+        assert!(contains(outer2, inner));
+    }
+}

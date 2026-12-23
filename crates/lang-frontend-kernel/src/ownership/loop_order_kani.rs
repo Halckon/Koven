@@ -296,3 +296,75 @@ fn loop_order_natural_loop_self_loop_contains_only_header() {
     std::mem::forget(inside);
     std::mem::forget(preds);
 }
+
+/// 后续唯一语句虽为重初始化操作，但若目标局部不同于查询局部，则 `reinitialized` 恒返回 `false`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn loop_order_reinitialized_ignores_non_target_reinit() {
+    let queried: usize = usize::from(kani::any::<bool>());
+    let target = 1 - queried;
+    let (op, _) = any_op(target);
+
+    let input = Input {
+        source_len: 8,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![
+                Statement {
+                    op: Op::Move(queried),
+                    span: dummy_span(),
+                },
+                Statement {
+                    op,
+                    span: dummy_span(),
+                },
+            ],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+
+    assert!(!reinitialized(&input, 0, 0, queried));
+    std::mem::forget(input);
+}
+
+/// 双分支回边环（`0 -> 1 -> {2, 3}`，`2 -> 1`、`3 -> 1`）中，沿任一回边计算的 `natural_loop`
+/// 仅包含 `header` 与该回边源分支，绝不包含 `preheader` 或另一独立分支。
+#[kani::proof]
+#[kani::unwind(8)]
+fn loop_order_natural_loop_two_arm_backedges_isolate_arms() {
+    use super::natural_loop;
+
+    let use_right: bool = kani::any();
+    let preds: [Vec<usize>; 4] = [
+        vec![],        // 0: preheader
+        vec![0, 2, 3], // 1: header
+        vec![1],       // 2: left arm
+        vec![1],       // 3: right arm
+    ];
+    let source = if use_right { 3 } else { 2 };
+    let inside = natural_loop(&preds, source, 1);
+
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert_eq!(inside[2], !use_right);
+    assert_eq!(inside[3], use_right);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}
