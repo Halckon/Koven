@@ -179,4 +179,80 @@ theorem cleanupOrder_length_eq_liveCount (slots : List TempSlot) :
   | cons s rest ih =>
     cases h : s.live <;> simp [cleanupOrder, liveCount, h, ih] <;> omega
 
+-- ============================================================================
+-- Theorem 7–13: Semilattice laws for `joinAvail`, bounds, length preservation,
+--               and exact multi-step drop accounting
+-- ============================================================================
+
+theorem joinAvail_comm (a b : Avail) : joinAvail a b = joinAvail b a := by
+  cases a <;> cases b <;> rfl
+
+theorem joinAvail_assoc (a b c : Avail) :
+    joinAvail (joinAvail a b) c = joinAvail a (joinAvail b c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem joinAvail_idem (a : Avail) : joinAvail a a = a := by
+  cases a <;> rfl
+
+theorem liveCount_le_length (slots : List TempSlot) :
+    liveCount slots ≤ slots.length := by
+  induction slots with
+  | nil => simp [liveCount]
+  | cons s rest ih =>
+    cases h : s.live <;> simp [liveCount, h] <;> omega
+
+theorem applyDrop_preserves_length (d : Nat) (slots slots' : List TempSlot)
+    (h : applyDrop d slots = some slots') :
+    slots'.length = slots.length := by
+  induction slots generalizing slots' with
+  | nil => simp [applyDrop] at h
+  | cons s rest ih =>
+    unfold applyDrop at h
+    by_cases hm : (s.id == d && s.live) = true
+    · simp only [hm, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      rfl
+    · simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
+      cases hr : applyDrop d rest with
+      | none => simp [hr] at h
+      | some rest' =>
+        simp only [hr, Option.some.injEq] at h
+        subst h
+        simp [ih rest' hr]
+
+theorem execCleanup_preserves_length (acts : List Nat) (slots slots' : List TempSlot)
+    (h : execCleanup acts slots = some slots') :
+    slots'.length = slots.length := by
+  induction acts generalizing slots with
+  | nil =>
+    simp only [execCleanup, Option.some.injEq] at h
+    subst h
+    rfl
+  | cons a rest ih =>
+    unfold execCleanup at h
+    cases hd : applyDrop a slots with
+    | none => simp [hd] at h
+    | some mid =>
+      simp only [hd] at h
+      exact (ih mid h).trans (applyDrop_preserves_length a slots mid hd)
+
+theorem execCleanup_decrements_liveCount (acts : List Nat) (slots slots' : List TempSlot)
+    (h : execCleanup acts slots = some slots') :
+    liveCount slots' + acts.length = liveCount slots := by
+  induction acts generalizing slots with
+  | nil =>
+    simp only [execCleanup, Option.some.injEq] at h
+    subst h
+    simp
+  | cons a rest ih =>
+    unfold execCleanup at h
+    cases hd : applyDrop a slots with
+    | none => simp [hd] at h
+    | some mid =>
+      simp only [hd] at h
+      have h1 := applyDrop_decrements_liveCount_by_one a slots mid hd
+      have h2 := ih mid h
+      simp only [List.length_cons]
+      omega
+
 end V2Kb1BreakAndTemporaryCleanup

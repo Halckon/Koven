@@ -310,4 +310,35 @@ theorem compatSlot_join_right (c : ConcSlot) (a b : AbsSlot) (h : compatSlot c b
   rw [joinSlot_comm]
   exact compatSlot_join_left c b a h
 
+-- ============================================================================
+-- Theorem 11–17: Partial-order laws for `leSlot`, `joinSlot` LUB, monotonicity,
+--                and state length preservation
+-- ============================================================================
+
+theorem leSlot_refl (a : AbsSlot) : leSlot a a := by
+  cases a <;> trivial
+
+theorem leSlot_antisymm (a b : AbsSlot) (hab : leSlot a b) (hba : leSlot b a) : a = b := by
+  cases a <;> cases b <;> simp [leSlot] at hab hba <;> rfl
+
+theorem leSlot_trans (a b c : AbsSlot) (hab : leSlot a b) (hbc : leSlot b c) :
+    leSlot a c := by
+  cases a <;> cases b <;> cases c <;> simp [leSlot] at hab hbc ⊢
+
+theorem joinSlot_lub (a b c : AbsSlot) (ha : leSlot a c) (hb : leSlot b c) :
+    leSlot (joinSlot a b) c := by
+  cases a <;> cases b <;> cases c <;> simp [leSlot, joinSlot] at ha hb ⊢
+
+theorem compatSlot_le_mono (c : ConcSlot) (a b : AbsSlot)
+    (hc : compatSlot c a) (hle : leSlot a b) : compatSlot c b := by
+  cases c <;> cases a <;> cases b <;> simp [compatSlot, leSlot] at hc hle ⊢
+
+theorem stepConc_preserves_length (op : Op) (c : List ConcSlot) :
+    (stepConc op c).length = c.length := by
+  cases op <;> simp [stepConc, setList_length]
+
+theorem stepAbs_preserves_length (op : Op) (a : List AbsSlot) :
+    (stepAbs op a).length = a.length := by
+  cases op <;> simp [stepAbs, setList_length]
+
 end V2CfgAcyclicSoundness

@@ -199,4 +199,54 @@ theorem guard_acquire_and_deinit_roundtrip (s s' : RefCellState) :
       · simp [hex, hcnt] at h
     · simp [hex] at h
 
+-- ============================================================================
+-- Theorem 12–17: Exact drop/acquire characterizations and count transitions
+-- ============================================================================
+
+theorem canDropRefCell_iff (s : RefCellState) :
+    canDropRefCell s = true ↔ s.exclusiveHeld = false ∧ s.sharedCount = 0 := by
+  cases s with
+  | mk cnt ex =>
+    cases ex <;> simp [canDropRefCell]
+
+theorem canDrop_implies_tryBorrowMut_some (s : RefCellState)
+    (h : canDropRefCell s = true) :
+    tryBorrowMut s = some { s with exclusiveHeld := true } := by
+  have ⟨hex, hcnt⟩ := (canDropRefCell_iff s).mp h
+  simp [tryBorrowMut, hex, hcnt]
+
+theorem shared_guard_blocks_exclusive_borrow (s : RefCellState) (hpos : s.sharedCount > 0) :
+    tryBorrowMut s = none := by
+  have hne : (s.sharedCount != 0) = true := by
+    simp [bne_iff_ne]
+    omega
+  simp [tryBorrowMut, hne]
+
+theorem tryBorrowShared_increments_sharedCount (s s' : RefCellState)
+    (h : tryBorrowShared s = some s') :
+    s'.sharedCount = s.sharedCount + 1 ∧ s'.exclusiveHeld = false := by
+  unfold tryBorrowShared at h
+  cases hex : s.exclusiveHeld
+  · simp only [hex, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, rfl⟩
+  · simp [hex] at h
+
+theorem releaseShared_decrements_sharedCount (s s' : RefCellState)
+    (h : releaseShared s = some s') :
+    s'.sharedCount + 1 = s.sharedCount ∧ s'.exclusiveHeld = s.exclusiveHeld := by
+  unfold releaseShared at h
+  cases hcnt : s.sharedCount
+  · simp [hcnt] at h
+  · simp only [hcnt, Nat.succ_ne_zero, beq_iff_eq, ↓reduceIte, Option.some.injEq] at h
+    subst h
+    exact ⟨by simp [hcnt], rfl⟩
+
+theorem fresh_refcell_wf_and_droppable :
+    wfRefCell { sharedCount := 0, exclusiveHeld := false } ∧
+    canDropRefCell { sharedCount := 0, exclusiveHeld := false } = true := by
+  constructor
+  · intro h; cases h
+  · rfl
+
 end V2Kb1RcWeakRefcellGuard

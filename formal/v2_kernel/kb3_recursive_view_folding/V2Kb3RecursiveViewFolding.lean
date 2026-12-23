@@ -110,4 +110,42 @@ theorem foldedCovers_monotone (fp d1 d2 actual : List Nat)
     foldedCovers fp d1 actual = true := by
   exact isPrefix_trans d1 d2 (foldPath fp actual) hle hcov
 
+-- ============================================================================
+-- Theorem 7–12: Length contraction, non-prefix invariance & coverage soundness
+-- ============================================================================
+
+theorem isPrefix_le_length (a b : List Nat) (h : isPrefix a b = true) :
+    a.length ≤ b.length := by
+  induction a generalizing b with
+  | nil => simp
+  | cons x xs ih =>
+    cases b with
+    | nil => cases h
+    | cons y ys =>
+      simp only [isPrefix, Bool.and_eq_true] at h
+      have hsub := ih ys h.2
+      simp only [List.length_cons]
+      omega
+
+theorem foldPath_length_le (fp p : List Nat) :
+    (foldPath fp p).length ≤ p.length :=
+  isPrefix_le_length (foldPath fp p) p (foldPath_is_prefix_of_actual fp p)
+
+theorem foldPath_nil_prefix (p : List Nat) :
+    foldPath [] p = [] := by
+  simp [foldPath, isPrefix]
+
+theorem foldPath_eq_self_of_not_prefix (fp p : List Nat) (h : isPrefix fp p = false) :
+    foldPath fp p = p := by
+  simp [foldPath, h]
+
+theorem foldedCovers_implies_actual_prefix (fp decl actual : List Nat)
+    (h : foldedCovers fp decl actual = true) :
+    isPrefix decl actual = true :=
+  isPrefix_trans decl (foldPath fp actual) actual h (foldPath_is_prefix_of_actual fp actual)
+
+theorem foldedCovers_refl_foldPath (fp actual : List Nat) :
+    foldedCovers fp (foldPath fp actual) actual = true :=
+  isPrefix_refl (foldPath fp actual)
+
 end V2Kb3RecursiveViewFolding

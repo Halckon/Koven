@@ -241,4 +241,52 @@ theorem fs_deinit_or_double_fault_aborts (inDeinit alreadyUnwinding : Bool)
     classifyFailure inDeinit alreadyUnwinding = .abortProcess := by
   cases inDeinit <;> cases alreadyUnwinding <;> simp_all [classifyFailure]
 
+-- ============================================================================
+-- Theorem 11–16: Aliasing symmetry, mutable write permission, cleanup length
+--                preservation & exact normal-propagation characterization
+-- ============================================================================
+
+theorem aliasingSafe_symm (p1 p2 : Provenance) (op1 op2 : MemOp) (cell : CellAccessState) :
+    aliasingSafe p1 p2 op1 op2 cell = aliasingSafe p2 p1 op2 op1 cell := by
+  unfold aliasingSafe
+  by_cases h : p1.allocId = p2.allocId
+  · have h1 : (p1.allocId != p2.allocId) = false := by simp [h]
+    have h2 : (p2.allocId != p1.allocId) = false := by simp [h]
+    cases op1 <;> cases op2 <;> simp [h1, h2]
+  · have h1 : (p1.allocId != p2.allocId) = true := bne_iff_ne.mpr h
+    have h2 : (p2.allocId != p1.allocId) = true := bne_iff_ne.mpr (Ne.symm h)
+    simp [h1, h2]
+
+theorem writePermitted_mutable_always (p : Provenance) (cell : CellAccessState)
+    (hmut : p.isMutable = true) :
+    writePermitted p cell = true := by
+  simp [writePermitted, hmut]
+
+theorem liveObligationCount_le_length (stack : List OwnerEntry) :
+    liveObligationCount stack ≤ stack.length := by
+  induction stack with
+  | nil => simp [liveObligationCount]
+  | cons e rest ih =>
+    cases h : e.stillOwned <;> simp [liveObligationCount, h] <;> omega
+
+theorem applyOneDrop_preserves_length (dropId : Nat) (stack : List OwnerEntry) :
+    (applyOneDrop dropId stack).length = stack.length := by
+  induction stack with
+  | nil => rfl
+  | cons e rest ih =>
+    unfold applyOneDrop
+    by_cases h : (e.id == dropId) = true <;> simp [h, ih]
+
+theorem applyCleanupActions_preserves_length (acts : List Nat) (stack : List OwnerEntry) :
+    (applyCleanupActions acts stack).length = stack.length := by
+  induction acts generalizing stack with
+  | nil => rfl
+  | cons a rest ih =>
+    simp only [applyCleanupActions, ih, applyOneDrop_preserves_length]
+
+theorem classifyFailure_normal_iff (inDeinit alreadyUnwinding : Bool) :
+    classifyFailure inDeinit alreadyUnwinding = .normalPropagate ↔
+      inDeinit = false ∧ alreadyUnwinding = false := by
+  cases inDeinit <;> cases alreadyUnwinding <;> simp [classifyFailure]
+
 end V2U0AliasingFailureSafety
