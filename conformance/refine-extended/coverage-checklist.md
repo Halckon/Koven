@@ -76,15 +76,20 @@ lang-frontend、lang-codegen、lang-cli 的 all-target Clippy（`-D warnings`）
 未运行双平台 CI、未推送，不代表全量或主干交付。
 
 **交付状态与固定基线复验。** [#958](https://github.com/Halckon/Koven/pull/958)
-实际合入 `38a575aa2`（tree `585a8dd7`）。以下两批在 `77e3a1bc` 固定基线上独立新鲜构建，
-不等同当前交付候选或主干的验收。
+实际合入 `38a575aa2`（tree `585a8dd7`）。以下两批为 `77e3a1bc` 固定基线的历史独立新鲜构建，
+不等同后续 PR 或主干验收。
 
 | 本地候选 | 已核验 | 未核销 |
 | --- | --- | --- |
-| A · `1d93c761` / tree `d23240c7` | **30/30**：前端 5、Unit SSA 6、原生 19。覆盖 Map/Range 选择器、N08、RHS 提前退出及 6 个既有交界保护（共享打印、枚举、String 缩窄/拼接）。 | 未验证当前主干、Project 实际路由或双平台 CI；未推送。 |
-| B · LP-01 `98bbe97f` / tree `31649262` | **8/8**：前端 4、SSA 2、原生 2。双入口核对 `i == 3` 保留项 continue 和 `i == 2` 已转移项 continue，并保留旧两根邻接对照；同轮资源顺序与已转移项不重复析构均由原样输出断言覆盖。 | 不覆盖旧 `i >= 3`、任意多根或跨轮，未合入、未测 Project 实际路由或双平台 CI。 |
+| A · `1d93c761` / tree `d23240c7` | **30/30**：前端 5、Unit SSA 6、原生 19。覆盖 Map/Range 选择器、N08、RHS 提前退出及 6 个既有交界保护（共享打印、枚举、String 缩窄/拼接）。 | 该历史候选未独立推送；未验证当前主干、Project 实际路由或双平台 CI。 |
+| B · LP-01 `98bbe97f` / tree `31649262` | **8/8**：前端 4、SSA 2、原生 2。双入口核对 `i == 3` 保留项 continue 和 `i == 2` 已转移项 continue，并保留旧两根邻接对照；同轮资源顺序与已转移项不重复析构均由原样输出断言覆盖。 | 不覆盖旧 `i >= 3`、任意多根或跨轮；该历史候选未独立合入、未测 Project 实际路由或双平台 CI。 |
 
 A、B 各有专属 target/build，38 项不重复累加到旧树证据；不能据此核销 Compatibility 退役。
+
+[#969](https://github.com/Halckon/Koven/pull/969) 已合入 `6202aa37`；PR head `5c2d943a`
+（tree `e09aca02`）另有 workspace check、三 crate all-target Clippy（`-D warnings`）和
+**10/10** 定向（前端/Unit 4、原生 6）证据。Linux Code CI 与 F6 通过，macOS 作业取消，
+不能作双宿主或合入树全量验收。原生行为不等同 Project 实际 lowering 路由。
 
 ### 后续组合探针（仅测试、待运行）
 
