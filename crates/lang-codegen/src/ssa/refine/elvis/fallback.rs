@@ -547,7 +547,7 @@ pub(super) fn boolean_fallback(
                     }
                 }
                 UnitTypeKind::Nominal { .. } => {
-                    super::position::pure_copyable_read(inputs, root, 0)
+                    super::pure_read::pure_copyable_read(inputs, root, 0)
                         || super::position::copyable_construction_fallback(inputs, root, ty)
                 }
                 _ => false,

@@ -1,4 +1,4 @@
-//! SPEC-1308 (N03)：Copyable Elvis 右侧的纯标量调用、`if`、名义与 String 相等。
+//! SPEC-1318 (N03)：Copyable Elvis 右侧的纯标量调用、`if`、名义与 String 相等。
 use super::assert_both_native_entries;
 
 #[test]

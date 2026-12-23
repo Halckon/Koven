@@ -147,7 +147,7 @@ pub(super) fn scalar_call_arguments(inputs: &RefineInputs<'_>, source: Expressio
                     && inputs.typed.copyability(ty) == Copyability::Copyable
                     && inputs.typed.expression_falls_through(expression) == Some(true)
                     && inputs.owned.call_argument_completed(expression)
-                    && super::position::pure_copyable_read(inputs, actual.value, 0)
+                    && super::pure_read::pure_copyable_read(inputs, actual.value, 0)
             })
 }
 

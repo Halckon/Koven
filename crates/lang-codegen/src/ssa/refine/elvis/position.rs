@@ -1,5 +1,8 @@
 //! Statement positions and call operands supported by Elvis joins.
-use super::super::RefineInputs;
+use super::{
+    super::super::RefineInputs,
+    pure_read::{pure_copyable_read, pure_scalar_argument},
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
@@ -35,7 +38,7 @@ pub(in crate::ssa::refine) fn top_level_value(
         .any(|statement| statement_value(inputs, *statement, expression))
 }
 
-fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> ExpressionId {
+pub(super) fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> ExpressionId {
     crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).unwrap_or(expr)
 }
 
@@ -799,88 +802,6 @@ pub(super) fn integer_range_literal_fallback(
             && pure_copyable_read(inputs, op.left().expression(), 0)
             && pure_copyable_read(inputs, op.right().expression(), 0)
     })
-}
-
-/// 构造实参中的纯标量表达式：标量调用、`if`/`when` 与算术，不移动或改写调用方存储。
-fn pure_scalar_argument(inputs: &RefineInputs<'_>, expr: ExpressionId) -> bool {
-    let expr = ungroup_expr(inputs, expr);
-    inputs
-        .typed
-        .expression_type(UnitExpressionId::new(inputs.source_unit, expr))
-        .and_then(|ty| inputs.concrete(ty))
-        .is_some_and(|ty| scalar_binary_fallback(inputs, expr, ty))
-}
-
-pub(super) fn pure_copyable_read(
-    inputs: &RefineInputs<'_>,
-    expr: ExpressionId,
-    depth: usize,
-) -> bool {
-    if depth > 16 {
-        return false;
-    }
-    let ast = inputs.parsed.ast();
-    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    let Ok(expr) = crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span)
-    else {
-        return false;
-    };
-    let Some(ty) = inputs
-        .typed
-        .expression_type(at(expr))
-        .and_then(|ty| inputs.concrete(ty))
-    else {
-        return false;
-    };
-    if inputs.typed.copyability(ty) != Copyability::Copyable
-        || inputs.typed.expression_falls_through(at(expr)) != Some(true)
-    {
-        return false;
-    }
-    match ast.expressions().get(expr).map(|node| node.payload()) {
-        Ok(Expression::Literal(_) | Expression::Name) => true,
-        Ok(Expression::Member { .. }) => {
-            inputs
-                .typed
-                .aggregate_projection(at(expr))
-                .is_some_and(|projection| {
-                    projection.kind() == UnitAggregateProjectionKind::Field
-                        && inputs.concrete(projection.ty()) == Some(ty)
-                        && matches!(
-                            projection.receiver(),
-                            UnitAggregateProjectionReceiver::Expression(receiver)
-                                if receiver.source_unit() == inputs.source_unit
-                                    && pure_copyable_read(inputs, receiver.expression(), depth + 1)
-                        )
-                })
-        }
-        Ok(Expression::Prefix {
-            operator: PrefixOperator::Plus | PrefixOperator::Minus | PrefixOperator::Not,
-            operand,
-            ..
-        }) => pure_copyable_read(inputs, *operand, depth + 1),
-        Ok(Expression::Binary {
-            left,
-            operator:
-                BinaryOperator::Add
-                | BinaryOperator::Subtract
-                | BinaryOperator::Multiply
-                | BinaryOperator::Divide
-                | BinaryOperator::Remainder
-                | BinaryOperator::Shl
-                | BinaryOperator::Shr
-                | BinaryOperator::Ushr
-                | BinaryOperator::BitwiseAnd
-                | BinaryOperator::BitwiseXor
-                | BinaryOperator::BitwiseOr,
-            right,
-            ..
-        }) => {
-            pure_copyable_read(inputs, *left, depth + 1)
-                && pure_copyable_read(inputs, *right, depth + 1)
-        }
-        _ => false,
-    }
 }
 
 /// N03: 任意 Copyable 可空左侧配发散右侧（`return` / `break` / `continue` / `error(...)`）。
