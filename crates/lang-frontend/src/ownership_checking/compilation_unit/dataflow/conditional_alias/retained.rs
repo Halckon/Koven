@@ -141,7 +141,11 @@ impl Checker<'_> {
             return None;
         }
         let scalar_symbol = reference(scalar.value)?;
-        if self.symbol_kind(scalar_symbol) != Some(SymbolKind::ValueParameter) {
+        if self.symbol_kind(scalar_symbol) != Some(SymbolKind::ValueParameter)
+            || !self.bindings.get(&scalar_symbol).is_some_and(|binding| {
+                binding.kind() == crate::ownership_checking::OwnershipBindingKind::Shared
+            })
+        {
             return None;
         }
         let typed = self.typed.call(self.unit_expression(call))?;
@@ -331,6 +335,78 @@ mod tests {
                     .any(|d| d.code().to_string() == "L0137")
             );
             assert!(bad.retained_aliases.is_empty());
+        }
+    }
+
+    #[test]
+    fn retained_alias_requires_original_shared_scalar_formal() {
+        for rooted in [false, true] {
+            for mode in ["own", "inout"] {
+                // Preserve the exact eight authored statements, change only
+                // the scalar parameter's mode. No caller is needed to test its
+                // real source-level ownership binding and loan contract.
+                let probe = SOURCE.split_once("fun main(): Unit").unwrap().0.replace(
+                    "fun probe(left: Boolean, times: Int)",
+                    &format!("fun probe(left: Boolean, {mode} times: Int)"),
+                );
+                let source = format!("{probe}fun main(): Unit {{}}");
+                let fixture = Fixture::standard_source("cb01-scalar-mode.ko", &source, rooted);
+                let shared = fixture.shared();
+                assert!(
+                    shared.diagnostics().is_empty(),
+                    "{mode}: {:?}",
+                    shared.diagnostics()
+                );
+                let call = UnitExpressionId::new(
+                    fixture.source(0),
+                    fixture.expression(0, "invoke(times, selected)"),
+                );
+                assert!(
+                    shared.retained_alias_view(call).is_none(),
+                    "{mode} scalar is outside this receipt"
+                );
+                let raw = fixture.dataflow(&fixture.parts(&shared));
+                assert!(
+                    raw.retained_aliases.is_empty(),
+                    "no private retained proof for {mode}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn retained_alias_publication_requires_unique_original_holder_rows() {
+        for (index, duplicate) in [
+            (0, false),
+            (1, false),
+            (2, false),
+            (0, true),
+            (1, true),
+            (2, true),
+        ] {
+            let fixture = Fixture::standard_source("cb01-final-rows.ko", SOURCE, false);
+            let shared = fixture.shared();
+            let raw = fixture.dataflow(&fixture.parts(&shared));
+            let [receipt] = raw.retained_aliases.as_slice() else {
+                panic!("actual bounded receipt")
+            };
+            let [left, right] = receipt.skipped_holders;
+            let row = [left, right, receipt.flat_chosen][index];
+            let mut drops = raw.drops;
+            let original = drops
+                .iter()
+                .position(|actual| *actual == row)
+                .expect("actual ordinary published row");
+            if duplicate {
+                drops.push(row);
+            } else {
+                drops.remove(original);
+            }
+            let published=crate::ownership_checking::compilation_unit::retained_alias_cleanup::RetainedAliases::build(true,raw.retained_aliases,&drops);
+            assert!(
+                published.is_empty(),
+                "row {index}, duplicated={duplicate}: late mismatch must fail closed"
+            );
         }
     }
 }

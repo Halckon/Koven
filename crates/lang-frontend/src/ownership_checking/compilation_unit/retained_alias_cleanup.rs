@@ -113,7 +113,7 @@ impl RetainedAliases {
         self.by_scope.is_empty()
     }
 
-    pub(super) fn build(
+    pub(in crate::ownership_checking::compilation_unit) fn build(
         enabled: bool,
         receipts: Vec<RetainedReceipt>,
         drops: &[UnitDropFact],
@@ -121,14 +121,24 @@ impl RetainedAliases {
         if !enabled || receipts.is_empty() {
             return Self::default();
         }
-        let roots: std::collections::BTreeSet<_> = receipts
+        let relevant: std::collections::BTreeSet<_> = receipts
             .iter()
-            .flat_map(|r| r.witness.site.arms.iter().map(|arm| arm.source))
+            .flat_map(|r| {
+                r.witness.site.arms.iter().map(|arm| arm.source).chain(
+                    r.skipped_holders
+                        .iter()
+                        .chain(std::iter::once(&r.flat_chosen))
+                        .filter_map(|row| match row.target() {
+                            UnitDropTarget::Named(symbol) => Some(symbol),
+                            _ => None,
+                        }),
+                )
+            })
             .collect();
         let mut rows: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in drops {
             if let UnitDropTarget::Named(symbol) = row.target()
-                && roots.contains(&symbol)
+                && relevant.contains(&symbol)
             {
                 rows.entry(symbol).or_default().push(*row);
             }
@@ -136,6 +146,28 @@ impl RetainedAliases {
         let mut out = Self::default();
         for receipt in receipts {
             let candidate = (|| {
+                // Raw planner deltas do not by themselves authorize publication:
+                // subsequent filtering may prune, duplicate or contradict a row.
+                let unique_original = |expected: UnitDropFact| {
+                    let UnitDropTarget::Named(symbol) = expected.target() else {
+                        return false;
+                    };
+                    let Some(candidates) = rows.get(&symbol) else {
+                        return false;
+                    };
+                    let mut at_point = candidates
+                        .iter()
+                        .filter(|row| row.point() == expected.point());
+                    at_point.next() == Some(&expected) && at_point.next().is_none()
+                };
+                if !receipt
+                    .skipped_holders
+                    .into_iter()
+                    .chain([receipt.flat_chosen])
+                    .all(unique_original)
+                {
+                    return None;
+                }
                 let site = receipt.witness.site;
                 let retained = site.retained?;
                 let unit = site.split.source_unit();
