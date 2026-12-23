@@ -553,6 +553,22 @@ impl DropPlanner<'_, '_> {
         self.finish_jump_iteration(id, state)?;
         self.no_carry_transfer_after(id, is_continue, state);
         self.finish_owner_loop_jump(id, is_continue, state);
+        #[cfg(test)]
+        if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+            let role = if is_continue {
+                TransferExit::Continue
+            } else {
+                TransferExit::Break
+            };
+            probe.transfer(
+                self.checker,
+                self.owner_controls.current(),
+                (role, id),
+                &self.loop_boundaries,
+                state,
+                &self.facts[frontier..],
+            );
+        }
         if let Some(watch) = &mut self.partial_resource.fresh_loop {
             let role = if is_continue {
                 TransferExit::Continue
@@ -721,6 +737,10 @@ impl DropPlanner<'_, '_> {
             };
             self.advance_loop_invariant_observation(&mut loop_lineage, &body_state, 1, true);
             self.no_carry_exit_begin(id, body, &body_state);
+            #[cfg(test)]
+            if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+                probe.begin(id, body, self.scope_depth, &body_state);
+            }
             let watch = if self.loop_boundaries.is_empty() {
                 super::super::partial_resource::fresh_loop::Watch::begin(
                     self.checker,
@@ -743,6 +763,15 @@ impl DropPlanner<'_, '_> {
                 super::origin_probe::WhileRole::BodyEnter,
             );
             let continued = self.statement(body, &mut body_state);
+            #[cfg(test)]
+            if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
+                probe.natural(
+                    id,
+                    matches!(continued, Ok(true)),
+                    &body_state,
+                    &self.facts[frontier..],
+                );
+            }
             let watch = std::mem::replace(&mut self.partial_resource.fresh_loop, outer);
             if matches!(continued, Ok(true))
                 && let Some(receipt) = watch.and_then(|watch| {

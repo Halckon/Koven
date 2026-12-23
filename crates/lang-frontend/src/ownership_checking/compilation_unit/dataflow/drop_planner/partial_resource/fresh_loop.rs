@@ -8,6 +8,8 @@ use crate::{
 
 use crate::ownership_checking::PreparedLoopResource;
 mod guard;
+#[cfg(test)]
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod outer_observation;
 mod retained_callback;
 use guard::GuardedTransfer;
 

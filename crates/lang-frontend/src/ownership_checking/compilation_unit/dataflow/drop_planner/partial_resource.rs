@@ -374,6 +374,8 @@ pub(super) struct Preparation {
     pub(super) when_arm: Option<super::control::WhenArm>,
     sites: Option<BTreeMap<UnitExpressionId, Site>>,
     pub(super) fresh_loop: Option<Box<fresh_loop::Watch>>,
+    #[cfg(test)]
+    pub(super) outer_probe: Option<Box<fresh_loop::outer_observation::Probe>>,
     pub(super) mixed_loop_plans: Option<
         Vec<(
             UnitOwnershipDeferredFact,
@@ -540,6 +542,10 @@ impl Preparation {
             [Some(_), None] if matches!(incoming.values.len(), 1..=3) => None,
             _ => return,
         };
+        #[cfg(test)]
+        if let (Some(arms), Some(probe)) = (explicit, self.outer_probe.as_mut()) {
+            probe.split(checker, control, arms, incoming, states);
+        }
         if let Some(arms) = explicit
             && let Some(watch) = self
                 .fresh_loop
