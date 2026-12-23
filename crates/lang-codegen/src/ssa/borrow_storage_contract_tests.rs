@@ -868,7 +868,7 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
             legacy_gate,
         ) {
             Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
-            Err(error) => eprintln!(
+            Err(error) => panic!(
                 "actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
                 error.span.map(|span| sources.slice(span))
             ),
@@ -892,13 +892,43 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
         &ownership,
         main.id(),
     ) {
-        Ok((program, _)) => {
+        Ok((program, entry)) => {
             verify_program(&program).unwrap();
+            if with_child {
+                let function = program.modules[0].function(entry).unwrap();
+                let instructions = &function.instructions;
+                let map_slot = instructions
+                    .iter()
+                    .find(|instruction| {
+                        matches!(instruction.operation, Operation::MapRequireValue { .. })
+                    })
+                    .expect("actual Map slot loan");
+                let [EntityId::Loan(parent_loan)] = map_slot.results.as_slice() else {
+                    panic!("one Map slot result");
+                };
+                let child = instructions.iter()
+                    .find(|instruction| matches!(instruction.operation, Operation::SharedReborrow { source } if source == *parent_loan))
+                    .expect("child reborrows the actual slot");
+                let [EntityId::Loan(child_loan)] = child.results.as_slice() else {
+                    panic!("one child loan");
+                };
+                let end = |loan| {
+                    instructions.iter().position(|instruction| matches!(instruction.operation, Operation::BorrowEnd { loan: ended } if ended == loan)).expect("actual loan end")
+                };
+                let consume = instructions
+                    .iter()
+                    .position(|instruction| {
+                        matches!(instruction.operation, Operation::DirectCall { .. })
+                            && sources.slice(instruction.origin.span()) == Ok("consumeTable(table)")
+                    })
+                    .expect("actual later owner consume");
+                assert!(end(*child_loan) < end(*parent_loan) && end(*parent_loan) < consume);
+            }
             eprintln!(
                 "actual original Unit lowering succeeded; no native/Project execution measured"
             );
         }
-        Err(error) => eprintln!(
+        Err(error) => panic!(
             "actual original Unit rejection={error:?}; source slice={:?}",
             error.span.map(|span| sources.slice(span))
         ),

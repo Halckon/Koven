@@ -141,10 +141,11 @@ fn has_dedicated_binding_path(
     file: &lang_frontend::parser::ParsedFile,
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
+    facts: (&dyn UnitPreflightFacts, &ScopeIndexes<'_>),
     fact: &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
     observes_returned_field: bool,
 ) -> Result<bool, LoweringError> {
+    let (owned, _) = facts;
     let UnitLoanTarget::Place(place) = fact.origin() else {
         return Ok(false);
     };
@@ -158,7 +159,7 @@ fn has_dedicated_binding_path(
     let parent = fact.parent();
     if let Some(source) = fact.source_loan() {
         return Ok(map_field_binding::admitted(
-            file, names, typed, owned, fact, source, place,
+            file, names, typed, facts, fact, source, place,
         ));
     }
     if observes_returned_field
@@ -191,8 +192,10 @@ fn has_dedicated_binding_path(
         }
     }
     if !place.is_root() {
-        if parent.is_some() {
-            return Ok(false);
+        if let Some(parent) = parent {
+            return Ok(map_field_binding::admitted_child(
+                file, names, typed, facts, fact, parent, place,
+            ));
         }
         let expression = crate::ssa::borrow_result_support::ungroup(
             file,
@@ -290,6 +293,7 @@ struct ScopeIndexes<'facts> {
     derived_breaks: std::collections::HashMap<UnitSymbolId, Option<derived_break::Control>>,
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
+    map_field_loans: std::cell::OnceCell<map_field_binding::LoanIndex>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
     fatal_bodies: fatal_range_arm::Bodies,
     fresh_list_borrows: std::cell::OnceCell<
@@ -914,7 +918,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     file,
                     names,
                     typed,
-                    owned,
+                    (owned, &scope_indexes),
                     fact,
                     nullable.uses_returned_field(fact.binding()),
                 )? =>
