@@ -220,7 +220,13 @@
       "V2Kb3OriginContractRefinement.k12_contract_refinement_sound",
       "V2Kb3OriginContractRefinement.k20_flow_target_rejects_allOrigins_and_local",
       "V2Kb3OriginContractRefinement.wrapper_forward_preserves_param_origin",
-      "V2Kb3OriginContractRefinement.two_exit_mismatch_order_indep"
+      "V2Kb3OriginContractRefinement.two_exit_mismatch_order_indep",
+      "V2Kb3OriginContractRefinement.covers_local_left_false",
+      "V2Kb3OriginContractRefinement.covers_distinct_param_false",
+      "V2Kb3OriginContractRefinement.coveredByList_nil_false",
+      "V2Kb3OriginContractRefinement.contractRefines_append_left",
+      "V2Kb3OriginContractRefinement.mismatchKeyLe_refl",
+      "V2Kb3OriginContractRefinement.pickEarliestMismatch_idem"
     ]
   },
   {
