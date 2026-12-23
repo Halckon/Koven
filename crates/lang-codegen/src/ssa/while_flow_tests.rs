@@ -98,8 +98,8 @@ fun entry(): Unit {
     }
 }
 
-/// Observe the original public N02 fixture at the sealed Unit boundary. This
-/// diagnostic does not assert successful lowering, native behavior, or Project route.
+/// Assert the original public N02 fixture lowers at the sealed Unit boundary.
+/// Native behavior and actual Project route are separate evidence.
 #[test]
 fn original_borrowed_enum_loop_reports_actual_unit_boundary() {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
@@ -131,13 +131,8 @@ fn original_borrowed_enum_loop_reports_actual_unit_boundary() {
         } else {
             UnitSource::analyze("borrowed-enum-loop.ko", &text)
         };
-        let unit = match admitted {
-            Ok(unit) => unit,
-            Err(error) => {
-                eprintln!("rooted={rooted}: strict frontend admission={error:?}");
-                continue;
-            }
-        };
+        let unit = admitted
+            .unwrap_or_else(|error| panic!("rooted={rooted}: strict frontend admission={error:?}"));
         unit.assert_frontend_clean();
         assert_eq!(
             unit.sources().source_text(unit.parsed().source_id()),
@@ -153,18 +148,15 @@ fn original_borrowed_enum_loop_reports_actual_unit_boundary() {
         for name in ["main", "inspect"] {
             let declaration = unit.declaration(name, SymbolKind::Function);
             let item = unit.declaration_span(declaration);
-            match unit.lower_entry(declaration) {
-                Ok((program, _)) => {
-                    let verified = verify_program(&program);
-                    eprintln!(
-                        "rooted={rooted} entry={name} item={item:?}: SSA verify={verified:?}"
-                    );
-                }
-                Err(error) => eprintln!(
+            let (program, _) = unit.lower_entry(declaration).unwrap_or_else(|error| {
+                panic!(
                     "rooted={rooted} entry={name} item={item:?}: Unit lowering={error:?}; source slice={:?}",
                     error.span.map(|span| unit.sources().slice(span))
-                ),
-            }
+                )
+            });
+            verify_program(&program).unwrap_or_else(|error| {
+                panic!("rooted={rooted} entry={name} item={item:?}: SSA verify={error:?}")
+            });
         }
     }
 }

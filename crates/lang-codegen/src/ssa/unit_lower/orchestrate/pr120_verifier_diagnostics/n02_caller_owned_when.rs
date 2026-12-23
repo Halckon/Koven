@@ -1,4 +1,4 @@
-//! Original N02 Unit verification diagnostic; no new observer, route or feature.
+//! Original N02 Unit verification regression; no new observer, route or feature.
 use super::{Capture, lower_observed};
 use lang_frontend::{
     analysis::analyze_basic_unit_ownership,
@@ -125,19 +125,6 @@ fn original_n02_main_caller_owned_when_reports_final_verifier_and_controls() {
                 panic!("exactly one authored source");
             };
             assert_eq!(source_unit.source_id(), source);
-            let entry = view
-                .names()
-                .names()
-                .index()
-                .declarations()
-                .iter()
-                .find(|d| {
-                    d.name() == "main"
-                        && d.kind() == SymbolKind::Function
-                        && d.source_unit() == source_unit.id()
-                })
-                .expect("original main root")
-                .id();
             eprintln!("case={label} rooted={rooted}: strict frontend clean");
             for row in view.ownership().drops() {
                 let UnitDropPoint::AfterExpression(id) = row.point() else {
@@ -175,17 +162,50 @@ fn original_n02_main_caller_owned_when_reports_final_verifier_and_controls() {
             }
             // The pre-existing private Capture is passed to the same ordinary
             // lower_unit_impl; observe its original verifier call, never replay it.
-            let mut capture = Capture::default();
-            let lowered = lower_observed(&view, entry, &mut capture);
-            eprintln!(
-                "case={label} rooted={rooted}: lowered={:?}; verify_calls={}; verifier_ok={:?}\n{}",
-                lowered.as_ref().map(|(_, entry)| *entry),
-                capture.verify_calls,
-                capture.verifier_ok,
-                capture.compact
-            );
-            if capture.verify_calls == 0 {
-                eprintln!("actual final verifier not reached");
+            // Both original roots remain valid independent Unit entries. The
+            // delegated controls change main only and retain their own full proof.
+            let entries: &[&str] = if label == "original" {
+                &["main", "inspect"]
+            } else {
+                &["main"]
+            };
+            for &name in entries {
+                let entry = view
+                    .names()
+                    .names()
+                    .index()
+                    .declarations()
+                    .iter()
+                    .find(|d| {
+                        d.name() == name
+                            && d.kind() == SymbolKind::Function
+                            && d.source_unit() == source_unit.id()
+                    })
+                    .expect("original authored entry")
+                    .id();
+                let mut capture = Capture::default();
+                let lowered = lower_observed(&view, entry, &mut capture);
+                eprintln!(
+                    "case={label} rooted={rooted} entry={name}: lowered={:?}; verify_calls={}; verifier_ok={:?}\n{}",
+                    lowered.as_ref().map(|(_, entry)| *entry),
+                    capture.verify_calls,
+                    capture.verifier_ok,
+                    capture.compact
+                );
+                assert!(
+                    lowered.is_ok(),
+                    "case={label} rooted={rooted} entry={name}: {:?}",
+                    lowered.as_ref().err()
+                );
+                assert_eq!(
+                    capture.verify_calls, 1,
+                    "case={label} rooted={rooted} entry={name}: final verifier must run exactly once"
+                );
+                assert_eq!(
+                    capture.verifier_ok,
+                    Some(true),
+                    "case={label} rooted={rooted} entry={name}: actual final verifier must succeed"
+                );
             }
         }
     }
