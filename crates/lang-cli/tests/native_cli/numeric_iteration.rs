@@ -40,6 +40,12 @@ mod factory_array_formal_return;
 #[test]
 fn factory_int_array_return_copies_element_or_borrow_formal() {
     for (_, source) in factory_array_formal_return::cases() {
-        super::assert_both_native_entries(&source, b"make\nvalue\nmake\nbreak\nmake\nexhausted\n");
+        // The early return visits neither marker, break visits exactly one,
+        // and natural exhaustion visits both remaining elements. Removing
+        // the break must change the exact native oracle.
+        super::assert_both_native_entries(
+            &source,
+            b"make\nvalue\nmake\nvisit\nbreak\nmake\nvisit\nvisit\nexhausted\n",
+        );
     }
 }

@@ -53,7 +53,7 @@ fn factory_int_array_element_and_formal_return_routes() {
                     })
                     .count(),
                 3,
-                "real driver invokes the same worker for return, break and exhaustion"
+                "real driver invokes the same worker for three modes (native output distinguishes the edges)"
             );
             assert_eq!(
                 worker

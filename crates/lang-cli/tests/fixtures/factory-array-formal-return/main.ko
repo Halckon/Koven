@@ -7,6 +7,7 @@ fun f(mode: Int): Int {
     for (item in make(7, 8)) {
         if (item == 7) { continue }
         if (mode == 9) { return mode }
+        println("visit")
         if (mode == 1) { break }
     }
     return 0
