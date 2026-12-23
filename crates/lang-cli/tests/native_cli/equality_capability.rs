@@ -640,3 +640,32 @@ fun main(): Unit {
         b"true,false,false,true,true\ntrue,false,false,true\n",
     );
 }
+
+#[test]
+fn generic_equatable_move_only_value_and_enum_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+enum class Msg {
+    Text(body: String),
+    Empty
+}
+
+fun <T: Equatable> eq(a: T, b: T): Boolean = a == b
+fun <T: Equatable> neq(a: T, b: T): Boolean = a != b
+
+fun main(): Unit {
+    val t1 = Tag("a")
+    val t2 = Tag("a")
+    val t3 = Tag("b")
+    println("${eq(t1, t2)},${eq(t1, t3)},${neq(t1, t3)}")
+
+    val m1: Msg = Msg.Text("hi")
+    val m2: Msg = Msg.Text("hi")
+    val m3: Msg = Msg.Empty
+    println("${eq(m1, m2)},${eq(m1, m3)}")
+}
+"#,
+        b"true,false,true\ntrue,false\n",
+    );
+}

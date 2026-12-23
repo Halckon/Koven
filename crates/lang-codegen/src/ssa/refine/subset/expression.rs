@@ -910,7 +910,7 @@ impl Checker<'_, '_> {
             return self.expression(left);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && self.expression_type(right).is_some_and(|right| {
+            && let Some(plan) = self.expression_type(right).and_then(|right| {
                 super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
                     .or_else(|| {
                         super::super::value_equality::ValueEquality::move_value_class(
@@ -919,11 +919,28 @@ impl Checker<'_, '_> {
                             right,
                         )
                     })
-                    .is_some()
             })
         {
             self.migrated = true;
-            return self.expression(left) && self.expression(right);
+            let uses_loans = plan.uses_loans();
+            let check = |checker: &mut Self, expr: ExpressionId| {
+                if uses_loans {
+                    let inner = checker.ungrouped(expr);
+                    if matches!(
+                        checker.inputs.parsed.ast().expressions().get(inner).map(|n| n.payload()),
+                        Ok(Expression::Name | Expression::This)
+                    ) && checker
+                        .reference(inner)
+                        .is_some_and(|sym| {
+                            checker.known.contains(&sym) && !checker.callables.contains(&sym)
+                        })
+                    {
+                        return true;
+                    }
+                }
+                checker.expression(expr)
+            };
+            return check(self, left) && check(self, right);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self
