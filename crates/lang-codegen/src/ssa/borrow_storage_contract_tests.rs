@@ -718,6 +718,36 @@ fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_prese
 /// native or Project result. Extract the unchanged authored fixture verbatim.
 #[test]
 fn original_map_field_child_reports_actual_unit_rejection_boundary() {
+    diagnose_map_field_binding(map_field_child_source(), true);
+}
+
+/// Same authored owner, Pair constructor, block and consume. Only remove the
+/// child binding and print its parent instead, isolating the legacy gate.
+#[test]
+fn original_map_field_parent_only_reports_actual_unit_boundary() {
+    let original = map_field_child_source();
+    let child_line = "        borrow val child = parent\n";
+    assert_eq!(original.matches(child_line).count(), 1);
+    assert_eq!(original.matches("println(child)").count(), 1);
+    let control =
+        original
+            .replacen(child_line, "", 1)
+            .replacen("println(child)", "println(parent)", 1);
+    diagnose_map_field_binding(&control, false);
+}
+
+fn map_field_child_source() -> &'static str {
+    const CLI_CASE: &str = include_str!("../../../lang-cli/tests/project_cli/map_borrow_return.rs");
+    CLI_CASE
+        .split_once("const FIELD_CHILD: &str = r#\"")
+        .expect("the original public fixture")
+        .1
+        .split_once("\"#;")
+        .expect("the entire original authored source")
+        .0
+}
+
+fn diagnose_map_field_binding(source: &str, with_child: bool) {
     use lang_frontend::{
         name_resolution::{SourceUnitInput, SymbolKind},
         ownership_checking::{BorrowBindingStorage, UnitLoanTarget},
@@ -726,14 +756,6 @@ fn original_map_field_child_reports_actual_unit_rejection_boundary() {
             IntrinsicCallable, UnitTypeKind, complete_compilation_unit_types, standard_environments,
         },
     };
-    const CLI_CASE: &str = include_str!("../../../lang-cli/tests/project_cli/map_borrow_return.rs");
-    let source = CLI_CASE
-        .split_once("const FIELD_CHILD: &str = r#\"")
-        .expect("the original public fixture")
-        .1
-        .split_once("\"#;")
-        .expect("the entire original authored source")
-        .0;
     // CLI single and project both use rooted inputs with the real standard Pair.
     // A MemoryDocument cannot take this ordinary rooted support source; do not
     // alter either source or invent an embedded support identity for this test.
@@ -806,8 +828,7 @@ fn original_map_field_child_reports_actual_unit_rejection_boundary() {
     let child = actual
         .bindings()
         .iter()
-        .find(|fact| text_of(fact.initializer()) == "parent")
-        .expect("actual Shared child");
+        .find(|fact| text_of(fact.initializer()) == "parent");
     let parent_loan = parent.source_loan().expect("actual requireValue loan");
     let descriptor = typed
         .types()
@@ -815,15 +836,25 @@ fn original_map_field_child_reports_actual_unit_rejection_boundary() {
         .expect("actual Map slot descriptor");
     assert_eq!(descriptor.receiver(), parent_loan.argument());
     assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
-    assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
-    assert_eq!(child.parent(), Some(parent.binding()));
-    assert_eq!(child.origin(), parent.origin());
-    assert!(child.source_loan().is_none());
+    if with_child {
+        let child = child.expect("actual Shared child");
+        assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
+        assert_eq!(child.parent(), Some(parent.binding()));
+        assert_eq!(child.origin(), parent.origin());
+        assert!(child.source_loan().is_none());
+    } else {
+        assert!(child.is_none());
+        assert_eq!(
+            actual.bindings().len(),
+            1,
+            "only the original Map parent binding"
+        );
+    }
     assert!(
         matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
     );
     eprintln!(
-        "rooted canonical Pair: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
+        "rooted canonical Pair with_child={with_child}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
         owned.loans(),
         actual.ends(),
         owned.drops()
