@@ -31,6 +31,7 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Diverged);
         };
         let key = self.snapshot_binding_if_name(key_expr, key)?;
+        let key = self.adapt(key, key_expr, self.c(descriptor.key_type()))?;
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
             return Ok(Lowered::Diverged);
@@ -79,6 +80,7 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Diverged);
         };
         let key = self.snapshot_binding_if_name(key_expr, key)?;
+        let key = self.adapt(key, key_expr, self.c(descriptor.key_type()))?;
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
             return Ok(Lowered::Diverged);

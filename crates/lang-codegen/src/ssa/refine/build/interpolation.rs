@@ -160,8 +160,7 @@ impl Builder<'_, '_> {
             // Use the ordinary value path for scalar reads and Copyable enum payloads.
             None
         } else if (!string_receiver
-            || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
-                && self.inputs.interpolated_class_string_field(operand))
+            || self.inputs.interpolated_class_string_field(operand)
             || named_tagged_string_field
             || owned_enum_string
             || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
