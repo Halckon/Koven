@@ -453,3 +453,74 @@ fn linear_loop_backedge_keeper_is_permutation_invariant() {
     let reversed = select_loop_backedge_keeper(&[1, 0], |i| (rows[i].0, &rows[i].1));
     assert_eq!(forward, reversed);
 }
+
+/// `PriorEntry::admit` 对任意 5 步符号状态序列至多放行 3 次（`Available` 1 次 + 不可用通道至多 2 次），
+/// 为多块先前移动工作表提供有界终止上界。
+#[kani::proof]
+#[kani::unwind(8)]
+fn linear_prior_entry_admits_at_most_three_times_for_arbitrary_sequence() {
+    let mut entry = PriorEntry::default();
+    let mut admitted = 0usize;
+    let mut step = 0usize;
+    while step < 5 {
+        let kind: u8 = kani::any();
+        kani::assume(kind < 3);
+        let state = match kind {
+            0 => PriorState::Available,
+            1 => PriorState::Moved(PriorSite {
+                block: usize::from(kani::any::<bool>()),
+                statement: usize::from(kani::any::<bool>()),
+                span: any_span(),
+            }),
+            _ => PriorState::Unknown,
+        };
+        if entry.admit(state).is_some() {
+            admitted += 1;
+        }
+        step += 1;
+    }
+    assert!(admitted <= 3);
+}
+
+/// `select_loop_backedge_keeper` 在 3 候选符号输入下满足三元排列不变性与重复候选幂等性。
+#[kani::proof]
+#[kani::unwind(20)]
+fn linear_loop_backedge_keeper_three_candidates_idempotent_and_order_independent() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    let s2 = any_span();
+    kani::assume(s0 != s1 && s1 != s2 && s0 != s2);
+
+    let make = |stmt: usize, span: Span| -> (bool, LinearRejection) {
+        let in_nat: bool = kani::any();
+        let is_move: bool = kani::any();
+        let is_self: bool = kani::any();
+        (
+            in_nat,
+            LinearRejection {
+                statement: stmt,
+                code: if is_move {
+                    "MOVE_UNAVAILABLE"
+                } else {
+                    "LOAN_UNAVAILABLE"
+                },
+                local: 0,
+                span,
+                conflict: None,
+                prior_move: if is_self { Some(span) } else { None },
+            },
+        )
+    };
+
+    let rows = [make(0, s0), make(1, s1), make(2, s2)];
+    let p012 = select_loop_backedge_keeper(&[0, 1, 2], |i| (rows[i].0, &rows[i].1));
+    let p210 = select_loop_backedge_keeper(&[2, 1, 0], |i| (rows[i].0, &rows[i].1));
+    let p120 = select_loop_backedge_keeper(&[1, 2, 0], |i| (rows[i].0, &rows[i].1));
+    let dup = select_loop_backedge_keeper(&[0, 1, 2, 1], |i| (rows[i].0, &rows[i].1));
+
+    assert_eq!(p012, p210);
+    assert_eq!(p012, p120);
+    assert_eq!(p012, dup);
+}
