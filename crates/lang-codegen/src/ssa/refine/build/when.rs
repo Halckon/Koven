@@ -87,10 +87,7 @@ impl Builder<'_, '_> {
         let nullable_enum_root =
             subject.and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
         let root = match subject {
-            Some(subject) => {
-                let ty = self.expression_type(subject)?;
-                self.is_enum(ty).then_some(ty)
-            }
+            Some(subject) => self.when_enum_root(subject)?,
             None => None,
         };
         let string = subject.is_some_and(|subject| {
@@ -956,6 +953,7 @@ impl Builder<'_, '_> {
                     }) else {
                         return Ok(None);
                     };
+                    self.ensure_named_case_when_owner(expression, owner)?;
                     let integer = self
                         .inputs
                         .typed
@@ -976,7 +974,9 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        Ok(self.required(expression)?.map(WhenSubject::Value))
+        Ok(self
+            .required_when_value(expression)?
+            .map(WhenSubject::Value))
     }
 
     pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {

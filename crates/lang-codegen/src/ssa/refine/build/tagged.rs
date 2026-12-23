@@ -1,5 +1,6 @@
 //! Copyable enums in the refined CFG (SPEC-0356 step 3): case construction, case tests on
 //! the discriminant and smart-cast payload reads through the case's payload place.
+mod when_subject;
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
     name_resolution::UnitSymbolId,

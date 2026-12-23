@@ -99,6 +99,61 @@ impl RefineInputs<'_> {
         .then_some(symbol)
     }
 
+    /// A stable owned local already narrowed to a concrete MoveOnly enum case
+    /// still has its declared root's storage, e.g. after a previous match whose
+    /// other arm diverged. Limit this to the authenticated direct named root.
+    pub(super) fn owned_active_enum_when_subject(
+        &self,
+        expression: ExpressionId,
+    ) -> Option<(UnitTypeId, UnitSymbolId)> {
+        let id = UnitExpressionId::new(self.source_unit, expression);
+        let node = self.parsed.ast().expressions().get(expression).ok()?;
+        if !matches!(node.payload(), Expression::Name) || self.typed.non_null_use(id).is_some() {
+            return None;
+        }
+        let span = node.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        if symbol.source_unit() != self.source_unit
+            || self
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_err()
+            || self.parameters.contains(&symbol)
+        {
+            return None;
+        }
+        let case_ty = self.typed.expression_type(id)?;
+        let UnitTypeKind::EnumCase { root, case } = self.typed.types().get(case_ty)? else {
+            return None;
+        };
+        let root = self.concrete(*root)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(root)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty()
+            || self.typed.copyability(root) != Copyability::MoveOnly
+            || self.concrete(self.typed.symbol_type(symbol)?) != Some(root)
+        {
+            return None;
+        }
+        let nominal = self
+            .typed
+            .signatures()
+            .declaration(*declaration)?
+            .nominal()?;
+        (nominal.kind() == NominalKind::EnumClass
+            && nominal
+                .enum_cases()
+                .iter()
+                .any(|candidate| candidate.type_symbol() == *case))
+        .then_some((root, symbol))
+    }
+
     pub(super) fn positive_enum_case(
         &self,
         condition: &WhenCondition,
