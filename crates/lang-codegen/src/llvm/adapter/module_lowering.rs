@@ -893,7 +893,7 @@ pub(crate) mod nullable {
                 .module
                 .inline_nullable(ty)
                 .map(|(_, niche)| niche)
-                .or_else(|| self.module.map_result_value(ty).map(|_| false));
+                .or_else(|| self.module.presence_payload_type(ty).map(|_| false));
             let Some(niche) = presence_niche else {
                 let handle =
                     self.builder

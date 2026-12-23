@@ -829,6 +829,19 @@ fn verify_non_null_edge(
                     return (class_shape || matches!(handle, Some(SsaTypeKind::SharedOwner { .. })))
                         .then_some(*inner);
                 }
+                if kind == super::model::LoanKind::Shared {
+                    if let Some((inner, true)) = module.inline_nullable(target)
+                        && matches!(
+                            module.type_kind(inner),
+                            Some(SsaTypeKind::SequentialContainer { .. })
+                        )
+                    {
+                        return Some(inner);
+                    }
+                    if let Some(inner) = module.nullable_map_inner(target) {
+                        return Some(inner);
+                    }
+                }
                 module.nullable_string_payload(target)
             }
             _ => None,

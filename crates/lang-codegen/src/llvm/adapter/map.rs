@@ -91,7 +91,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
         let access = PlaceAccess::Loan(source);
         let ty = access_type(self.function, access)?;
         let slot = self.access(access)?;
-        if self.module.map_result_value(ty).is_some() {
+        if self.module.presence_payload_type(ty).is_some() {
             let wrapper = self
                 .dependencies
                 .type_map

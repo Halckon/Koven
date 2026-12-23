@@ -181,10 +181,8 @@ impl Checker<'_, '_> {
         if self.symbol_type(symbol) != Some(receiver_type) || !self.known.contains(&symbol) {
             return false;
         }
-        let non_null = receiver_type == inner_type;
         let mode_ok = match self.parameter_mode(symbol) {
-            None | Some(ParameterMode::Value) => true,
-            Some(ParameterMode::Borrow) => non_null,
+            None | Some(ParameterMode::Value) | Some(ParameterMode::Borrow) => true,
             Some(ParameterMode::Inout) => false,
         };
         if !mode_ok {

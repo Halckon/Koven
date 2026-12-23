@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1124 份）"]
+subgraph Garchive["已完成（archive，1125 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1133,6 +1133,7 @@ subgraph Garchive["已完成（archive，1124 份）"]
   S1299["S1299<br/>非资源顺序容器与 Map 的可空 owned Elvis 汇合"]
   S1300["S1300<br/>可空与非空 Char 的安全成员访问 ?.code"]
   S1301["S1301<br/>顺序容器与 Map 的安全成员访问 ?.size"]
+  S1302["S1302<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3896,6 +3897,7 @@ S1126 --> S1127
 | SPEC-1299 | archive | [1299-v1-n03-nullable-container-map-elvis.md](1299-v1-n03-nullable-container-map-elvis.md) |
 | SPEC-1300 | archive | [1300-v1-n03-nullable-char-safe-code.md](1300-v1-n03-nullable-char-safe-code.md) |
 | SPEC-1301 | archive | [1301-v1-n03-nullable-container-map-safe-size.md](1301-v1-n03-nullable-container-map-safe-size.md) |
+| SPEC-1302 | archive | [1302-v1-n03-nullable-borrowed-container-map-safe-size.md](1302-v1-n03-nullable-borrowed-container-map-safe-size.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

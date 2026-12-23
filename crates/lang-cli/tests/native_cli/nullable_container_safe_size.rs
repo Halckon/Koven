@@ -57,3 +57,44 @@ fun main() {
 "#;
     assert_both_native_entries(source, b"5\n0\n");
 }
+
+#[test]
+fn nullable_container_and_map_borrowed_param_safe_size() {
+    let source = r#"
+fun listSize(xs: List<Int>?): Int = xs?.size ?: -1
+fun mutListSize(xs: MutableList<Int>?): Int = xs?.size ?: -1
+fun arraySize(xs: Array<Int>?): Int = xs?.size ?: -1
+fun mapSize(m: Map<String, Int>?): Int = m?.size ?: -1
+fun mutMapSize(m: MutableMap<String, Int>?): Int = m?.size ?: -1
+
+fun main() {
+    val xs: List<Int>? = listOf(1, 2, 3)
+    val xsNull: List<Int>? = null
+    val ms: MutableList<Int>? = mutableListOf(4, 5)
+    val msNull: MutableList<Int>? = null
+    val arr: Array<Int>? = arrayOf(6, 7, 8, 9)
+    val arrNull: Array<Int>? = null
+    val m: Map<String, Int>? = mapOf(Pair("k", 1))
+    val mNull: Map<String, Int>? = null
+    val mm: MutableMap<String, Int>? = mutableMapOf(Pair("a", 1), Pair("b", 2))
+    val mmNull: MutableMap<String, Int>? = null
+
+    println("${listSize(xs)}")
+    println("${listSize(xsNull)}")
+    println("${listSize(null)}")
+    println("${mutListSize(ms)}")
+    println("${mutListSize(msNull)}")
+    println("${arraySize(arr)}")
+    println("${arraySize(arrNull)}")
+    println("${mapSize(m)}")
+    println("${mapSize(mNull)}")
+    println("${mapSize(null)}")
+    println("${mutMapSize(mm)}")
+    println("${mutMapSize(mmNull)}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"3\n-1\n-1\n2\n-1\n4\n-1\n1\n-1\n-1\n2\n-1\n",
+    );
+}
