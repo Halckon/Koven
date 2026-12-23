@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1058 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1059 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1340,3 +1340,4 @@
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合
 - [SPEC-1267](1267-v1-l20-signed-literal-elvis-if-when-fallbacks.md)：L20 Elvis `if`/`when` 回退准入带符号字面量
 - [SPEC-1268](1268-v1-l20-nested-elvis-scalar-expression-operands.md)：L20 嵌套 Elvis 准入纯标量表达式操作数
+- [SPEC-1269](1269-v1-n08-inout-receiver-result-propagation.md)：N08 `inout` 可变接收者方法前序借用临时 `String` 后的 `Result` 传播
