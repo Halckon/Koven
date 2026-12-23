@@ -215,7 +215,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::MapGet { .. }
             | Operation::MapResultUnwrap { .. }
             | Operation::MapPut { .. }
-            | Operation::MapRemove { .. } => {
+            | Operation::MapPutInout { .. }
+            | Operation::MapRemove { .. }
+            | Operation::MapRemoveInout { .. } => {
                 self.lower_instruction_container(instruction, results)?
             }
             Operation::FieldPlace { .. }

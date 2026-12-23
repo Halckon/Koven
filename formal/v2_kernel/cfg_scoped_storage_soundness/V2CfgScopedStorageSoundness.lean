@@ -453,4 +453,44 @@ theorem trace_preserves_compatDual (ops : List ScopedOp) (c : ConcDual) (a : Abs
   | cons op rest ih =>
     exact ih (stepConc op c) (stepAbs op a) (step_preserves_compatDual op c a hcomp)
 
+-- ============================================================================
+-- Associativity, Absorption, and Return-Closure Preservation Across Joins
+-- ============================================================================
+
+theorem joinSlot_assoc (a b c : AbsSlot) :
+    joinSlot (joinSlot a b) c = joinSlot a (joinSlot b c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem joinSlot_maybe_absorbing_left (a : AbsSlot) : joinSlot .maybe a = .maybe := by
+  cases a <;> rfl
+
+theorem joinSlot_maybe_absorbing_right (a : AbsSlot) : joinSlot a .maybe = .maybe := by
+  cases a <;> rfl
+
+theorem joinVec_assoc (a b c : List AbsSlot) :
+    joinVec (joinVec a b) c = joinVec a (joinVec b c) := by
+  induction a generalizing b c with
+  | nil => simp [joinVec]
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [joinVec]
+    | cons y ys =>
+      cases c with
+      | nil => simp [joinVec]
+      | cons z zs => simp [joinVec, joinSlot_assoc, ih]
+
+theorem joinDual_assoc (a b c : AbsDual) :
+    joinDual (joinDual a b) c = joinDual a (joinDual b c) := by
+  cases a; cases b; cases c
+  simp [joinDual, joinVec_assoc]
+
+theorem returnClosedAbs_joinDual (mask : List Bool) (a b : AbsDual)
+    (hlen : a.storage.length = b.storage.length)
+    (ha : returnClosedAbs mask a) (hb : returnClosedAbs mask b) :
+    returnClosedAbs mask (joinDual a b) := by
+  intro i hsc
+  simp only [joinDual]
+  rw [getA_joinVec a.storage b.storage hlen i, ha i hsc, hb i hsc]
+  rfl
+
 end V2CfgScopedStorageSoundness

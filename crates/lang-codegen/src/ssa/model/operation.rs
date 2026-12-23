@@ -496,8 +496,17 @@ pub(crate) enum Operation {
         key: ValueId,
         value: ValueId,
     },
+    MapPutInout {
+        loan: LoanId,
+        key: ValueId,
+        value: ValueId,
+    },
     MapRemove {
         owner: ValueId,
+        key: EntityId,
+    },
+    MapRemoveInout {
+        loan: LoanId,
         key: EntityId,
     },
     FieldPlace {
@@ -865,9 +874,15 @@ impl Operation {
                 EntityId::Value(*key),
                 EntityId::Value(*value),
             ],
+            Self::MapPutInout { loan, key, value } => vec![
+                EntityId::Loan(*loan),
+                EntityId::Value(*key),
+                EntityId::Value(*value),
+            ],
             Self::MapRemove { owner, key } => {
                 vec![EntityId::Value(*owner), *key]
             }
+            Self::MapRemoveInout { loan, key } => vec![EntityId::Loan(*loan), *key],
             Self::FieldPlace { base, .. } => vec![EntityId::Place(*base)],
             Self::SharedTaggedPayloadLoan { base, .. }
             | Self::SharedFieldLoan { base, .. }

@@ -188,6 +188,10 @@ impl ROp {
                 owner: left,
                 key: right,
             }
+            | Self::MapRemoveInout {
+                loan: left,
+                key: right,
+            }
             | Self::MapRequireValue {
                 source: left,
                 key: right,
@@ -241,6 +245,11 @@ impl ROp {
             }
             | Self::MapPut {
                 owner: source,
+                key: start,
+                value: end,
+            }
+            | Self::MapPutInout {
+                loan: source,
                 key: start,
                 value: end,
             }
@@ -406,6 +415,15 @@ impl ROp {
                 .copied()
                 .chain(element.iter().copied())
                 .collect(),
+
+            Self::MapPutInout { key, value, .. } => vec![*key, *value],
+            Self::MapRemoveInout { key, .. } => {
+                if is_value(key) {
+                    vec![*key]
+                } else {
+                    Vec::new()
+                }
+            }
 
             Self::ProjectedSwap { root, loans } => root.iter().chain(loans).copied().collect(),
             Self::HeapReceiverFieldExchange { loan, replacement }

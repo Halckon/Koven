@@ -283,4 +283,34 @@ theorem writeError_element_overrides_mutability_and_readonly
       | .owned | .exclusive => none := by
   cases root <;> rfl
 
+-- ============================================================================
+-- Theorem 22–27: Recursive field-step congruence, conflict & writability laws
+-- ============================================================================
+
+theorem placesOverlap_cons_same_field (r f : Nat) (s1 s2 : List Nat) :
+    placesOverlap ⟨r, f :: s1⟩ ⟨r, f :: s2⟩ = placesOverlap ⟨r, s1⟩ ⟨r, s2⟩ := by
+  simp [placesOverlap, isPrefix]
+
+theorem accessConflicts_shared_iff_not_read (a : AccessKind) :
+    accessConflicts a .shared = true ↔ a ≠ .read := by
+  cases a <;> decide
+
+theorem holderAlive_false_iff (u obs : Bool) :
+    holderAlive u obs = false ↔ u = false ∧ obs = false := by
+  cases u <;> cases obs <;> decide
+
+theorem loanLive_nil_false (lid : Nat) : ¬ loanLive [] lid := by
+  intro ⟨_, hmem, _, _⟩
+  cases hmem
+
+theorem writeError_owned_or_exclusive_receiver_whole_ok (mutable : Bool) :
+    staticWriteError .owned mutable false true none = none ∧
+    staticWriteError .exclusive mutable false true none = none := by
+  cases mutable <;> exact ⟨rfl, rfl⟩
+
+theorem writeError_payload_field_ignores_mutability (mutable receiver : Bool) :
+    staticWriteError .owned mutable false receiver (some .payload) = none ∧
+    staticWriteError .exclusive mutable false receiver (some .payload) = none := by
+  cases mutable <;> cases receiver <;> exact ⟨rfl, rfl⟩
+
 end V2Kb2Kb3LoanOrigin

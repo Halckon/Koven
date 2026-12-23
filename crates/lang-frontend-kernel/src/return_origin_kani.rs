@@ -225,3 +225,58 @@ fn return_origin_reject_and_two_exit_mismatch_order_independence() {
     assert_eq!(forward, reversed);
     assert_eq!(forward.is_none(), a0 == wrapper_from && a1 == wrapper_from);
 }
+
+/// 消费与 `source` 不同的局部时不受 `live` 借用阻塞且绝不修改 `moved[source]`，
+/// 借用结束后消费 `source` 必成功并精确记录其消费区间。
+#[kani::proof]
+fn return_origin_caller_consume_distinct_local_never_blocks_or_pollutes_source() {
+    let live: bool = kani::any();
+    let source = arg(0, 10, 12);
+    let other = arg(1, 20, 22);
+    let consume_src = arg(0, 30, 32);
+    let mut moved: [Option<Span>; 2] = [None, None];
+
+    assert_eq!(step_caller_consume(live, source, other, &mut moved), None);
+    assert_eq!(moved[0], None);
+    assert_eq!(moved[1], Some(other.span));
+
+    assert_eq!(
+        step_caller_consume(false, source, consume_src, &mut moved),
+        None
+    );
+    assert_eq!(moved[0], Some(consume_src.span));
+}
+
+/// 无活跃借用时对同一局部连续消费两次，首次必成功，二次必报 `PriorMove(first.span)` 且保留首次消费区间。
+#[kani::proof]
+fn return_origin_caller_consume_twice_same_local_always_reports_first_move() {
+    let target: usize = usize::from(kani::any::<bool>());
+    let source = arg(0, 10, 12);
+    let first = arg(target, 20, 22);
+    let second = arg(target, 30, 32);
+    let mut moved: [Option<Span>; 2] = [None, None];
+
+    assert_eq!(step_caller_consume(false, source, first, &mut moved), None);
+    assert_eq!(moved[target], Some(first.span));
+
+    assert_eq!(
+        step_caller_consume(false, source, second, &mut moved),
+        Some(CallerConflict::PriorMove(first.span))
+    );
+    assert_eq!(moved[target], Some(first.span));
+}
+
+/// 当来源借用仍活跃（`live == true`）时，尝试消费来源局部必报 `BorrowedSource(source.span)` 且绝不修改 `moved[source]`。
+#[kani::proof]
+fn return_origin_caller_consume_live_source_always_rejects_and_never_marks_moved() {
+    let source_local = usize::from(kani::any::<bool>());
+    let source = arg(source_local, 10, 12);
+    let attempt = arg(source_local, 20, 22);
+    let prior = kani::any::<bool>().then_some(Span { start: 5, end: 7 });
+    let mut moved: [Option<Span>; 2] = [None, None];
+    moved[source_local] = prior;
+
+    let res = step_caller_consume(true, source, attempt, &mut moved);
+    assert_eq!(res, Some(CallerConflict::BorrowedSource(source.span)));
+    assert_eq!(moved[source_local], prior);
+}
