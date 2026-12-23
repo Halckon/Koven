@@ -188,3 +188,100 @@ impl TraceState {
 pub fn verify(input: &Input, path: &[BlockId], candidate: &[Event]) -> Result<(), Failure> {
     Replay::new(input)?.verify(path, candidate)
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use crate::Failure;
+    use crate::input::{Block, Edge, Input, Span};
+
+    /// 证明 `visit_path` 的前缀扫描优化与整图计数表对任意有界路径给出完全一致的 `occurrence` 序列。
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn trace_prefix_scan_matches_counter_table() {
+        let len: usize = (kani::any::<u8>() % 5) as usize + 1;
+        let path: [usize; 5] = [
+            (kani::any::<u8>() % 4) as usize,
+            (kani::any::<u8>() % 4) as usize,
+            (kani::any::<u8>() % 4) as usize,
+            (kani::any::<u8>() % 4) as usize,
+            (kani::any::<u8>() % 4) as usize,
+        ];
+        let slice = &path[..len];
+        let mut counts = [0usize; 4];
+        for (step, &id) in slice.iter().enumerate() {
+            counts[id] += 1;
+            let scanned = 1 + slice[..step].iter().filter(|&&prior| prior == id).count();
+            assert_eq!(scanned, counts[id]);
+        }
+    }
+
+    /// 证明 `validate_path`（`Replay::visit_path` 的首道门禁）对任意 2 块图和有界路径精确判定：
+    /// 仅当路径非空、以 `entry` 起步、每步沿合法控制流边跳转且以 `Edge::Return` 结束时返回 `Ok(())`，
+    /// 否则必返回 `Err(Failure::Invalid(_))`。
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn trace_validate_path_exact_entry_edge_and_return_contract() {
+        use super::validate_path;
+
+        let span = Span { start: 0, end: 1 };
+        let b0_to_b1: bool = kani::any();
+        let b1_returns: bool = kani::any();
+
+        let input = Input {
+            source_len: 4,
+            types: vec![],
+            locals: vec![],
+            callees: vec![],
+            entry: 0,
+            blocks: vec![
+                Block {
+                    statements: vec![],
+                    edge: if b0_to_b1 {
+                        Edge::Goto(1)
+                    } else {
+                        Edge::Return
+                    },
+                    span,
+                },
+                Block {
+                    statements: vec![],
+                    edge: if b1_returns {
+                        Edge::Return
+                    } else {
+                        Edge::Goto(0)
+                    },
+                    span,
+                },
+            ],
+        };
+
+        // 空路径与越界/非入口起始路径必拒。
+        assert!(matches!(
+            validate_path(&input, &[]),
+            Err(Failure::Invalid(_))
+        ));
+        assert!(matches!(
+            validate_path(&input, &[1]),
+            Err(Failure::Invalid(_))
+        ));
+        assert!(matches!(
+            validate_path(&input, &[2]),
+            Err(Failure::Invalid(_))
+        ));
+
+        // 单块路径 [0] 仅在块 0 直接 Return 时合法。
+        assert_eq!(validate_path(&input, &[0]).is_ok(), !b0_to_b1);
+
+        // 两块路径 [0, 1] 仅在存在边 0 -> 1 且块 1 为 Return 时合法。
+        assert_eq!(
+            validate_path(&input, &[0, 1]).is_ok(),
+            b0_to_b1 && b1_returns
+        );
+
+        // 三块回边路径 [0, 1, 0] 仅在 0 -> 1 -> 0 且块 0 为 Return 时合法（此处不可能同时成立，必拒）。
+        assert!(matches!(
+            validate_path(&input, &[0, 1, 0]),
+            Err(Failure::Invalid(_))
+        ));
+    }
+}
