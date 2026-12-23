@@ -42,6 +42,9 @@ impl Builder<'_, '_> {
                 if let Some(receipt) = self.inputs.owned.previous_pick_cleanup(scope).cloned() {
                     return self.lower_previous_pick(scope, &elements, &receipt, span);
                 }
+                if let Some(receipt) = self.inputs.owned.retained_alias_cleanup(scope).cloned() {
+                    return self.lower_retained_alias(scope, &elements, &receipt, span);
+                }
                 if let Some(receipt) = self.inputs.owned.conditional_alias_cleanup(scope).cloned() {
                     return self.lower_conditional_alias(scope, &elements, &receipt, span);
                 }
