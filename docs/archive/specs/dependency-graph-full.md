@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1112 份）"]
+subgraph Garchive["已完成（archive，1114 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1121,6 +1121,8 @@ subgraph Garchive["已完成（archive，1112 份）"]
   S1276["S1276<br/>L1 闭合泛型枚举非泛型值类载荷 Map 键"]
   S1277["S1277<br/>L20 链式 MutableMap.remove 嵌套 Elvis 汇合"]
   S1278["S1278<br/>inout MutableMap.put 与 remove ?: ... Elvis 汇合"]
+  S1279["S1279<br/>inout MutableMap 只读操作与下标写入"]
+  S1280["S1280<br/>闭合泛型根枚举直含 IntRange/LongRange 载荷 Map 键"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3872,6 +3874,8 @@ S1126 --> S1127
 | SPEC-1276 | archive | [1276-v1-l1-generic-enum-value-payload-map-keys.md](1276-v1-l1-generic-enum-value-payload-map-keys.md) |
 | SPEC-1277 | archive | [1277-v1-l20-chained-map-remove-elvis.md](1277-v1-l20-chained-map-remove-elvis.md) |
 | SPEC-1278 | archive | [1278-v1-l20-inout-mutable-map-put-remove-elvis.md](1278-v1-l20-inout-mutable-map-put-remove-elvis.md) |
+| SPEC-1279 | archive | [1279-v1-l20-inout-mutable-map-read-ops-subscript-write.md](1279-v1-l20-inout-mutable-map-read-ops-subscript-write.md) |
+| SPEC-1280 | archive | [1280-v1-l1-generic-enum-range-map-keys.md](1280-v1-l1-generic-enum-range-map-keys.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

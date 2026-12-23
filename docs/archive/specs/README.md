@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1069 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1070 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1351,3 +1351,4 @@
 - [SPEC-1277](1277-v1-l20-chained-map-remove-elvis.md)：L20 链式 `MutableMap.remove` 嵌套 Elvis 汇合
 - [SPEC-1278](1278-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
 - [SPEC-1279](1279-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
+- [SPEC-1280](1280-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键
