@@ -62,6 +62,12 @@ pub(in crate::ownership_checking::compilation_unit) struct Site {
 }
 
 impl Site {
+    pub(in crate::ownership_checking::compilation_unit) fn view_operand(
+        &self,
+    ) -> Option<UnitExpressionId> {
+        self.view_operand
+    }
+
     pub(in crate::ownership_checking::compilation_unit) fn same_owned_source(&self) -> bool {
         self.capture == CapturePolicy::Owned && self.arms[0].source == self.arms[1].source
     }

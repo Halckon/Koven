@@ -173,11 +173,12 @@ impl RetainedAliases {
                     return None;
                 }
                 let site = receipt.witness.site;
+                let view_operand = site.view_operand();
                 let retained = site.retained?;
                 if retained.callback_slot > 1
                     || receipt.view_end.call() != site.call
                     || receipt.scalar_end.call() != site.call
-                    || Some(receipt.view_end.argument()) != site.view_operand
+                    || Some(receipt.view_end.argument()) != view_operand
                     || receipt.scalar_end.argument() != retained.scalar.0
                     || receipt.scalar_end.argument() == receipt.view_end.argument()
                 {
