@@ -270,6 +270,7 @@ pub(super) fn scalar_binary_fallback(
                         ast.expressions().get(root).ok().map(|n| n.payload()),
                         Some(Expression::Literal(_) | Expression::Name)
                     ) || boolean_fallback(inputs, root, cond_ty)
+                        || scalar_binary_fallback(inputs, root, cond_ty)
                         || super::position::copyable_construction_fallback(inputs, root, cond_ty)
                 };
                 matches!(
@@ -518,8 +519,42 @@ pub(super) fn boolean_fallback(
                     && super::position::nested_scalar_source(inputs, left_root)
                     && scalar_operand_ok(inputs, *right, expected, depth + 1)
             }
+            Some(Expression::Call { .. } | Expression::If { .. }) => {
+                scalar_binary_fallback(inputs, current, expected)
+            }
             _ => false,
         }
+    }
+
+    /// 同型 Copyable 枚举/值类的纯读取，或 String 名称/无插值字面量之间的 `==` / `!=`。
+    fn nominal_or_string_equality(
+        inputs: &RefineInputs<'_>,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> bool {
+        let operand = |expression: ExpressionId| {
+            let root = unwrap_group(inputs, expression);
+            let id = UnitExpressionId::new(inputs.source_unit, root);
+            let ty = inputs.concrete(inputs.typed.expression_type(id)?)?;
+            let pure = match inputs.typed.types().get(ty)? {
+                UnitTypeKind::Builtin(lang_frontend::type_checking::BuiltinType::String) => {
+                    match inputs.parsed.ast().expressions().get(root).ok()?.payload() {
+                        Expression::Name => true,
+                        Expression::String { parts } => parts
+                            .iter()
+                            .all(|part| matches!(part, lang_frontend::parser::StringPart::Text(_))),
+                        _ => false,
+                    }
+                }
+                UnitTypeKind::Nominal { .. } => {
+                    super::position::pure_copyable_read(inputs, root, 0)
+                        || super::position::copyable_construction_fallback(inputs, root, ty)
+                }
+                _ => false,
+            };
+            (pure && inputs.typed.expression_falls_through(id) == Some(true)).then_some(ty)
+        };
+        operand(left).is_some_and(|ty| operand(right) == Some(ty))
     }
 
     fn bool_ok(
@@ -569,6 +604,17 @@ pub(super) fn boolean_fallback(
                 bool_ok(inputs, *left, bool_ty, depth + 1)
                     && bool_ok(inputs, *right, bool_ty, depth + 1)
             }
+            Some(Expression::Call { .. } | Expression::If { .. }) => {
+                scalar_binary_fallback(inputs, current, bool_ty)
+            }
+            Some(Expression::Binary {
+                left,
+                operator:
+                    lang_frontend::parser::BinaryOperator::Equal
+                    | lang_frontend::parser::BinaryOperator::NotEqual,
+                right,
+                ..
+            }) if nominal_or_string_equality(inputs, *left, *right) => true,
             Some(Expression::Binary {
                 left,
                 operator:
