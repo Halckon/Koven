@@ -40,6 +40,8 @@ fn integer_bits_and_signature_shape_examples() {
     assert!(is_supported_map_key_kind(MapKeyKind::SignedInt32));
     assert!(is_supported_map_key_kind(MapKeyKind::OtherMachineInteger));
     assert!(is_supported_map_key_kind(MapKeyKind::StructuralComposite));
+    assert!(is_supported_map_key_kind(MapKeyKind::NullableInt32));
+    assert!(!map_key_requires_member_check(MapKeyKind::NullableInt32));
     assert!(!is_supported_map_key_kind(MapKeyKind::Other));
     assert!(map_key_requires_member_check(
         MapKeyKind::StructuralComposite

@@ -195,3 +195,67 @@ fun main(): Unit {
         b"nested range key order\n",
     );
 }
+
+#[test]
+fn nullable_int_map_keys_inline_presence_retains_null_and_zero() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val missing: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(missing, 11)
+    table.put(zero, 22)
+    table.put(missing, 33)
+    if (table.size != 2 || !table.contains(missing) || !table.contains(zero)) {
+        error("inline nullable key occupancy")
+    }
+    println("inline nullable keys")
+}
+"#,
+        b"inline nullable keys\n",
+    );
+}
+
+#[test]
+fn nullable_int_map_keys_registered_presence_survives_query_growth_remove() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    val missing: Int? = null
+    val zero: Int? = 0
+    var table = mutableMapOf<Int?, Int>()
+    table.put(missing, 11)
+    table.put(zero, 22)
+    table.put(missing, 33)
+    if (table.size != 2 || table.get(missing) != 33 || table.get(zero) != 22) {
+        error("registered nullable keys")
+    }
+    var n = 1
+    while (n <= 60) {
+        val k: Int? = n
+        table.put(k, n)
+        n = n + 1
+    }
+    if (table.size != 62 || table.get(missing) != 33 || table.get(zero) != 22) {
+        error("nullable key growth")
+    }
+    var expected = 1
+    while (expected <= 60) {
+        val k: Int? = expected
+        if (table.get(k) != expected) { error("nullable key lost") }
+        expected = expected + 1
+    }
+    if (table.remove(missing) != 33 || table.contains(missing) || table.get(zero) != 22) {
+        error("nullable key removal")
+    }
+    val frozen = table.consume()
+    if (frozen.contains(missing) || frozen.get(zero) != 22) { error("frozen nullable keys") }
+    val empty = mapOf<Int?, Int>()
+    if (empty.contains(missing)) { error("empty nullable keys") }
+    println("registered nullable keys")
+}
+"#,
+        b"registered nullable keys\n",
+    );
+}
