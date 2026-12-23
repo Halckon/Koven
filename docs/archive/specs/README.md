@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1059 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1060 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1341,3 +1341,4 @@
 - [SPEC-1281](1281-inout-mutable-list-mutating-ops.md)：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
 - [SPEC-1282](1282-mutable-list-field-mutating-ops.md)：可变字段接收者的 `MutableList<T>` 变更方法支持
 - [SPEC-1283](1283-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
+- [SPEC-1284](1284-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
