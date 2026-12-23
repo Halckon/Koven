@@ -282,3 +282,109 @@ fn mixed_loop_continue_cannot_reuse_a_consumed_outer_owner() {
         );
     }
 }
+
+fn invariant_outer_break_source() -> String {
+    let jump = r#"if (i == 3) { println("jump"); continue }"#;
+    assert_eq!(OUTER_LIVE_FRESH_CARRIER.matches(jump).count(), 1);
+    OUTER_LIVE_FRESH_CARRIER.replacen(jump, r#"if (i == 3) { println("jump"); break }"#, 1)
+}
+
+#[test]
+fn mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_break_paths() {
+    let source = invariant_outer_break_source();
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    const TAIL: &str = "outer still live\nread\ndrop outer\ndone\ndrop outer\n";
+    check_entries_with(&body.replace("i < 4", "i < 0"), &entry, TAIL);
+    // Transfer the fresh owner on round 1, then leave the loop. Neither a
+    // second carrier drop nor execution of the final two rounds is allowed.
+    check_entries_with(
+        &body.replace("i == 3", "i == 2"),
+        &entry,
+        &format!("retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\njump\n{TAIL}"),
+    );
+    // Retain the fresh owner on round 2: its single lexical drop takes place
+    // on the actual break edge, not at the post-loop outer owner's boundary.
+    check_entries_with(
+        body,
+        &entry,
+        &format!(
+            "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\nretain\njump\ndrop 2\n{TAIL}"
+        ),
+    );
+}
+
+#[test]
+fn mixed_loop_break_cannot_reuse_a_consumed_outer_owner_after_loop() {
+    let original = invariant_outer_break_source();
+    let jump = r#"if (i == 3) { println("jump"); break }"#;
+    assert_eq!(original.matches(jump).count(), 1);
+    let source = original.replacen(
+        jump,
+        r#"if (i == 3) { println("jump"); sink(outer); break }"#,
+        1,
+    );
+    let read = "show(outer)";
+    assert_eq!(source.matches(read).count(), 1);
+    let outer = source.find(read).unwrap() + "show(".len();
+    let project = TestProject::create("mixed-loop-break-outer-owner-moved");
+    let single = project.join("moved.ko");
+    project.write("moved.ko", &source);
+    let manifest = project.manifest(&["src"]);
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    project.write("src/app/Work.ko", &format!("package app\n{body}"));
+    project.write(
+        "src/app/Main.ko",
+        &format!("package app\nfun main(): Unit{main}"),
+    );
+    // The source still contains the exact original post-loop read. The
+    // consumed incoming break path must not restore that outer generation.
+    for (result, expected_name, source_prefix) in [
+        (
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                single.as_os_str(),
+            ]),
+            "moved.ko",
+            0,
+        ),
+        (
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            "Work.ko",
+            "package app\n".len(),
+        ),
+    ] {
+        assert!(!result.status.success(), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        let start = (source_prefix + outer) as u64;
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .any(|diagnostic| {
+                    let primary = &diagnostic["primary"];
+                    diagnostic["code"] == "L0131"
+                        && primary["source"].as_str().is_some_and(|source| {
+                            std::path::Path::new(source).file_name()
+                                == Some(OsStr::new(expected_name))
+                        })
+                        && primary["byte_start"].as_u64() == Some(start)
+                        && primary["byte_end"].as_u64() == Some(start + "outer".len() as u64)
+                }),
+            "expected L0131 at post-loop read {expected_name}:{start}, got {stderr}"
+        );
+    }
+}
