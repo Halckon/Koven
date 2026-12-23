@@ -718,7 +718,7 @@ fn borrowed_storage_single_and_unit_ordinary_nullable_comparison_uses_real_prese
 /// native or Project result. Extract the unchanged authored fixture verbatim.
 #[test]
 fn original_map_field_child_reports_actual_unit_rejection_boundary() {
-    diagnose_map_field_binding(map_field_child_source(), true);
+    diagnose_map_field_binding(map_field_child_source(), true, false);
 }
 
 /// Same authored owner, Pair constructor, block and consume. Only remove the
@@ -733,7 +733,7 @@ fn original_map_field_parent_only_reports_actual_unit_boundary() {
         original
             .replacen(child_line, "", 1)
             .replacen("println(child)", "println(parent)", 1);
-    diagnose_map_field_binding(&control, false);
+    diagnose_map_field_binding(&control, false, false);
 }
 
 fn map_field_child_source() -> &'static str {
@@ -747,7 +747,9 @@ fn map_field_child_source() -> &'static str {
         .0
 }
 
-fn diagnose_map_field_binding(source: &str, with_child: bool) {
+mod projected_map_field;
+
+fn diagnose_map_field_binding(source: &str, with_child: bool, projected: bool) {
     use lang_frontend::{
         name_resolution::{SourceUnitInput, SymbolKind},
         ownership_checking::{BorrowBindingStorage, UnitLoanTarget},
@@ -825,10 +827,9 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
         .iter()
         .find(|fact| text_of(fact.initializer()) == "table.values.requireValue(key)")
         .expect("actual direct field parent");
-    let child = actual
-        .bindings()
-        .iter()
-        .find(|fact| text_of(fact.initializer()) == "parent");
+    let child = actual.bindings().iter().find(|fact| {
+        text_of(fact.initializer()) == if projected { "parent.text" } else { "parent" }
+    });
     let parent_loan = parent.source_loan().expect("actual requireValue loan");
     let descriptor = typed
         .types()
@@ -836,12 +837,44 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
         .expect("actual Map slot descriptor");
     assert_eq!(descriptor.receiver(), parent_loan.argument());
     assert_eq!(parent.storage(), BorrowBindingStorage::BorrowedStorage);
+    if projected {
+        let [loan] = owned
+            .loans()
+            .iter()
+            .filter(|loan| {
+                loan.call() == parent_loan.call() && loan.argument() == parent_loan.argument()
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual Map source loan")
+        };
+        assert_eq!(
+            loan.kind(),
+            lang_frontend::ownership_checking::LoanKind::Shared
+        );
+        assert_eq!(loan.target(), parent.origin());
+        assert_eq!(
+            typed.types().symbol_type(parent.binding()),
+            Some(descriptor.value_type())
+        );
+        eprintln!("diagnostic only: Map descriptor={descriptor:?}; loan={loan:?}");
+    }
     if with_child {
         let child = child.expect("actual Shared child");
         assert_eq!(child.storage(), BorrowBindingStorage::BorrowedStorage);
         assert_eq!(child.parent(), Some(parent.binding()));
         assert_eq!(child.origin(), parent.origin());
         assert!(child.source_loan().is_none());
+        if projected {
+            projected_map_field::assert_child_projection(
+                &file,
+                &names,
+                typed.types(),
+                parent,
+                child,
+                actual.ends(),
+            );
+        }
     } else {
         assert!(child.is_none());
         assert_eq!(
@@ -854,7 +887,7 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
         matches!(parent.origin(), UnitLoanTarget::Place(place) if place.as_field_path().is_some_and(|fields| fields.len() == 1))
     );
     eprintln!(
-        "rooted canonical Pair with_child={with_child}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
+        "rooted canonical Pair projected={projected} with_child={with_child}: parent={parent:?}; child={child:?}; real loans={:?}; ends={:?}; drops={:?}",
         owned.loans(),
         actual.ends(),
         owned.drops()
@@ -868,6 +901,10 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
             legacy_gate,
         ) {
             Ok(()) => eprintln!("actual binding admission legacy_gate={legacy_gate}: Ok"),
+            Err(error) if projected => eprintln!(
+                "diagnostic only: actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
+                error.span.map(|span| sources.slice(span))
+            ),
             Err(error) => panic!(
                 "actual binding admission legacy_gate={legacy_gate}: {error:?}; source slice={:?}",
                 error.span.map(|span| sources.slice(span))
@@ -894,7 +931,7 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
     ) {
         Ok((program, entry)) => {
             verify_program(&program).unwrap();
-            if with_child {
+            if with_child && !projected {
                 let function = program.modules[0].function(entry).unwrap();
                 let instructions = &function.instructions;
                 let map_slot = instructions
@@ -928,6 +965,10 @@ fn diagnose_map_field_binding(source: &str, with_child: bool) {
                 "actual original Unit lowering succeeded; no native/Project execution measured"
             );
         }
+        Err(error) if projected => eprintln!(
+            "diagnostic only: actual projected Unit rejection={error:?}; source slice={:?}; no feature passage",
+            error.span.map(|span| sources.slice(span))
+        ),
         Err(error) => panic!(
             "actual original Unit rejection={error:?}; source slice={:?}",
             error.span.map(|span| sources.slice(span))
