@@ -614,3 +614,29 @@ fun main(): Unit {
         b"true,false,false,true\ntrue,false,false,true\n",
     );
 }
+
+#[test]
+fn top_level_nullable_move_only_value_class_equality_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+value class Tag(val name: String)
+value class Holder(val tag: Tag?)
+
+fun main(): Unit {
+    val t1: Tag? = Tag("x")
+    val t2: Tag? = Tag("x")
+    val t3: Tag? = Tag("y")
+    val t4: Tag? = null
+    val t5: Tag? = null
+    println("${t1 == t2},${t1 == t3},${t1 == t4},${t4 == t5},${t1 != t4}")
+
+    val h1: Holder? = Holder(Tag("x"))
+    val h2: Holder? = Holder(Tag("x"))
+    val h3: Holder? = Holder(null)
+    val h4: Holder? = null
+    println("${h1 == h2},${h1 == h3},${h1 == h4},${h4 == null}")
+}
+"#,
+        b"true,false,false,true,true\ntrue,false,false,true\n",
+    );
+}

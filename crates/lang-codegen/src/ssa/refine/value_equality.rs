@@ -87,30 +87,40 @@ impl ValueEquality {
         if left != right && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)) {
             return None;
         }
+        let (nullable_inner, target) = match types.get(left)? {
+            UnitTypeKind::Nullable(inner) => (Some(*inner), *inner),
+            _ => (None, left),
+        };
         let UnitTypeKind::Nominal {
             declaration,
             arguments,
-        } = types.get(left)?
+        } = types.get(target)?
         else {
             return None;
         };
         let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
-        if typed.copyability(left) == Copyability::Copyable {
+        if typed.copyability(target) == Copyability::Copyable {
             return None;
         }
         let mut active = BTreeSet::new();
-        let plan = match nominal.kind() {
+        let inner_plan = match nominal.kind() {
             NominalKind::ValueClass => {
-                active.insert(left);
-                let fields = resolve_nominal_runtime_field_types(typed, left, nominal, arguments)
+                active.insert(target);
+                let fields = resolve_nominal_runtime_field_types(typed, target, nominal, arguments)
                     .ok()?
                     .into_iter()
                     .map(|field| Some((field, Self::for_move_field(inputs, field, &mut active)?)))
                     .collect::<Option<Vec<_>>>()?;
                 Self::Fields(fields)
             }
-            NominalKind::EnumClass => Self::inline_move_enum(inputs, left, nominal, &mut active)?,
+            NominalKind::EnumClass => {
+                Self::inline_move_enum(inputs, target, nominal, &mut active)?
+            }
             _ => return None,
+        };
+        let plan = match nullable_inner {
+            Some(inner) => Self::Nullable(inner, Box::new(inner_plan)),
+            None => inner_plan,
         };
         plan.uses_loans().then_some(plan)
     }
