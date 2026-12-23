@@ -91,3 +91,52 @@ fun main(): Unit {
         b"0 10 20\n0 10 20\n0 1\n",
     );
 }
+
+#[test]
+fn nullable_move_only_enum_boxed_payload_and_early_return() {
+    assert_both_native_entries(
+        r#"
+class Boxed(val id: Int)
+
+enum class Msg {
+    Text(s: String),
+    Wrapped(b: Boxed)
+}
+
+fun tagOf(borrow m: Msg): Int {
+    return when (m) {
+        is Msg.Text -> 10
+        is Msg.Wrapped -> 20
+    }
+}
+
+fun earlyReturnStmt(own m: Msg?): Int {
+    when (m) {
+        null -> return -1
+        else -> return tagOf(m)
+    }
+}
+
+fun main(): Unit {
+    val a: Msg? = null
+    val b: Msg? = Msg.Text("hi")
+    val c: Msg? = Msg.Wrapped(Boxed(42))
+    val r1 = when (a) {
+        null -> 0
+        else -> tagOf(a)
+    }
+    val r2 = when (b) {
+        null -> 0
+        else -> tagOf(b)
+    }
+    val r3 = when (c) {
+        null -> 0
+        else -> tagOf(c)
+    }
+    println("${r1} ${r2} ${r3}")
+    println("${earlyReturnStmt(null)} ${earlyReturnStmt(Msg.Text("ok"))} ${earlyReturnStmt(Msg.Wrapped(Boxed(7)))}")
+}
+"#,
+        b"0 10 20\n-1 10 20\n",
+    );
+}
