@@ -834,6 +834,23 @@ pub(in crate::ssa) mod integer {
                         && value_type(function, *value) == Some(val_ty)
                         && single_value_result(results) == value_type(function, *owner)
                 }
+                Operation::MapPutInout { loan, key, value } => {
+                    let Some(EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target,
+                    }) = function.entity(EntityId::Loan(*loan)).map(|e| e.ty)
+                    else {
+                        return false;
+                    };
+                    let Some((MapContainerKind::MutableMap, key_ty, val_ty)) =
+                        module.map_container(target)
+                    else {
+                        return false;
+                    };
+                    results.is_empty()
+                        && value_type(function, *key) == Some(key_ty)
+                        && value_type(function, *value) == Some(val_ty)
+                }
                 Operation::MapRemove { owner, key } => {
                     let Some((kind, key_ty, val_ty)) =
                         value_type(function, *owner).and_then(|ty| module.map_container(ty))
@@ -858,6 +875,30 @@ pub(in crate::ssa) mod integer {
                     } else {
                         false
                     }
+                }
+                Operation::MapRemoveInout { loan, key } => {
+                    let Some(EntityType::Loan {
+                        kind: LoanKind::Exclusive,
+                        target,
+                    }) = function.entity(EntityId::Loan(*loan)).map(|e| e.ty)
+                    else {
+                        return false;
+                    };
+                    let Some((MapContainerKind::MutableMap, key_ty, val_ty)) =
+                        module.map_container(target)
+                    else {
+                        return false;
+                    };
+                    if read_type(function, *key) != Some(key_ty) || results.len() != 1 {
+                        return false;
+                    }
+                    matches!(results[0], EntityType::Value(res_ty)
+                        if module.map_result_value(res_ty) == Some(val_ty)
+                            || (module.map_container(val_ty).is_some()
+                                && module.nullable_map_inner(res_ty) == Some(val_ty))
+                            || (matches!(module.type_kind(val_ty), Some(SsaTypeKind::StringOwner))
+                                && module.inline_nullable(res_ty) == Some((val_ty, true)))
+                            || matches!(module.type_kind(res_ty), Some(SsaTypeKind::NullableHandle { inner }) if *inner == val_ty))
                 }
                 _ => false,
             }

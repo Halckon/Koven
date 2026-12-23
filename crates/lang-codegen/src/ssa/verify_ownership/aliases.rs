@@ -527,6 +527,7 @@ impl AliasRoots {
     }
 }
 
+mod map_inout;
 pub(in crate::ssa) mod provider_lifetime;
 
 pub(in crate::ssa) mod map {
@@ -949,11 +950,16 @@ pub(in crate::ssa) mod map {
                 );
                 check_map_read_owner(module, function, *key, state, location, origin, errors);
             }
+            Operation::MapPutInout { .. } | Operation::MapRemoveInout { .. } => {
+                super::map_inout::verify_map_inout(
+                    module, function, operation, aliases, reborrows, state, location, origin, errors,
+                );
+            }
             _ => {}
         }
     }
 
-    fn check_map_read_owner(
+    pub(super) fn check_map_read_owner(
         module: &Module,
         function: &Function,
         owner: EntityId,

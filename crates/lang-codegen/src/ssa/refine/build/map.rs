@@ -21,6 +21,8 @@ use crate::ssa::{
     refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
+mod inout;
+
 impl Builder<'_, '_> {
     pub(super) fn map_operation(
         &mut self,
@@ -391,53 +393,6 @@ impl Builder<'_, '_> {
         self.required(key)
     }
 
-    pub(super) fn map_put(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .map_put(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let key_expr = descriptor.key().expression();
-        let Some(key) = self.required(key_expr)? else {
-            return Ok(Lowered::Diverged);
-        };
-        let key = self.snapshot_binding_if_name(key_expr, key)?;
-        let value_expr = descriptor.value().expression();
-        let Some(val) = self.required(value_expr)? else {
-            return Ok(Lowered::Diverged);
-        };
-        let value_ty = self.c(descriptor.value_type());
-        let val = self.adapt(val, value_expr, value_ty)?;
-        if self.move_only(self.c(descriptor.key_type())) {
-            self.deliver(key_expr);
-        }
-        if self.move_only(value_ty) {
-            self.deliver(value_expr);
-        }
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::MapPut {
-                owner: binding,
-                key,
-                value: val,
-            },
-            vec![binding],
-            span,
-        )?;
-        self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Unit)
-    }
-
     fn map_consume(
         &mut self,
         expression: ExpressionId,
@@ -553,6 +508,9 @@ impl Builder<'_, '_> {
             .map_remove(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        if let Some(loan) = self.inout_loan(symbol) {
+            return self.map_remove_inout(expression, loan, span);
+        }
         let key_expr = descriptor.key().expression();
         let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
             return Ok(Lowered::Diverged);

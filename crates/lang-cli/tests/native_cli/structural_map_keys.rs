@@ -533,3 +533,45 @@ fn chained_map_remove_elvis_works_on_both_entries() {
         b"20 30 -3\n40 -5\n",
     );
 }
+
+#[test]
+fn inout_mutable_map_put_and_remove_elvis_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"fun putEntry(inout m: MutableMap<Int, Int>, k: Int, v: Int): Unit {
+    m.put(k, v)
+}
+
+fun takeOrThrow(inout m: MutableMap<Int, Int>, k: Int): Int =
+    m.remove(k) ?: error("missing")
+
+fun takeOrDefault(inout m: MutableMap<Int, Int>, k: Int): Int {
+    val v = m.remove(k) ?: return -1
+    return v
+}
+
+fun putString(inout m: MutableMap<String, Int>, k: String, v: Int): Unit {
+    m.put(k.clone(), v)
+}
+
+fun takeStringOrDefault(inout m: MutableMap<String, Int>, borrow k: String): Int =
+    m.remove(k) ?: -9
+
+fun main(): Unit {
+    var m = mutableMapOf<Int, Int>()
+    putEntry(&m, 1, 10)
+    putEntry(&m, 2, 20)
+    val a = takeOrThrow(&m, 1)
+    val b = takeOrDefault(&m, 1)
+    val c = takeOrDefault(&m, 2)
+    println("${a} ${b} ${c} ${m.size}")
+
+    var s = mutableMapOf<String, Int>()
+    putString(&s, "x".clone(), 42)
+    val d = takeStringOrDefault(&s, "x".clone())
+    val e = takeStringOrDefault(&s, "x".clone())
+    println("${d} ${e} ${s.size}")
+}
+"#,
+        b"10 -1 20 0\n42 -9 0\n",
+    );
+}

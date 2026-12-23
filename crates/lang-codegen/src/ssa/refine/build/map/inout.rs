@@ -1,0 +1,137 @@
+//! `MutableMap<K, V>` `.put(k, v)` and `.remove(k)` lowering (owned and `inout` loans).
+use lang_frontend::{
+    ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
+    source::Span,
+};
+
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::EntityType,
+    refine::{
+        body::{ROp, Slot},
+        build::{Builder, Lowered},
+    },
+};
+
+impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn map_put(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let id = self.unit(expression);
+        let descriptor = self
+            .inputs
+            .typed
+            .map_put(id)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        if let Some(loan) = self.inout_loan(symbol) {
+            return self.map_put_inout(expression, loan, span);
+        }
+        let key_expr = descriptor.key().expression();
+        let Some(key) = self.required(key_expr)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let key = self.snapshot_binding_if_name(key_expr, key)?;
+        let value_expr = descriptor.value().expression();
+        let Some(val) = self.required(value_expr)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let value_ty = self.c(descriptor.value_type());
+        let val = self.adapt(val, value_expr, value_ty)?;
+        if self.move_only(self.c(descriptor.key_type())) {
+            self.deliver(key_expr);
+        }
+        if self.move_only(value_ty) {
+            self.deliver(value_expr);
+        }
+        let binding = *self
+            .bindings
+            .get(&symbol)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        self.push(
+            ROp::MapPut {
+                owner: binding,
+                key,
+                value: val,
+            },
+            vec![binding],
+            span,
+        )?;
+        self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Unit)
+    }
+
+    pub(super) fn map_put_inout(
+        &mut self,
+        expression: ExpressionId,
+        loan: Slot,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let id = self.unit(expression);
+        let descriptor = self
+            .inputs
+            .typed
+            .map_put(id)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let key_expr = descriptor.key().expression();
+        let Some(key) = self.required(key_expr)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let key = self.snapshot_binding_if_name(key_expr, key)?;
+        let value_expr = descriptor.value().expression();
+        let Some(val) = self.required(value_expr)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let value_ty = self.c(descriptor.value_type());
+        let val = self.adapt(val, value_expr, value_ty)?;
+        if self.move_only(self.c(descriptor.key_type())) {
+            self.deliver(key_expr);
+        }
+        if self.move_only(value_ty) {
+            self.deliver(value_expr);
+        }
+        self.end_views_of(symbol, span)?;
+        self.push(
+            ROp::MapPutInout {
+                loan,
+                key,
+                value: val,
+            },
+            Vec::new(),
+            span,
+        )?;
+        self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Unit)
+    }
+
+    pub(super) fn map_remove_inout(
+        &mut self,
+        expression: ExpressionId,
+        loan: Slot,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let id = self.unit(expression);
+        let descriptor = self
+            .inputs
+            .typed
+            .map_remove(id)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let key_expr = descriptor.key().expression();
+        let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
+            return Ok(Lowered::Diverged);
+        };
+        self.end_views_of(symbol, span)?;
+        let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
+        let removed = self.body.slot(EntityType::Value(result_ty));
+        self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
+        self.drops(UnitDropPoint::CallReturn(id))?;
+        Ok(Lowered::Value(removed))
+    }
+}
