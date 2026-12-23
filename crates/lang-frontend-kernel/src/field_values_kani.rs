@@ -140,3 +140,16 @@ fn field_values_outcome_conservation_over_three_uses() {
         assert!(rejected_count >= 1);
     }
 }
+
+#[kani::proof]
+fn field_values_first_transfer_origin_is_sticky_across_all_subsequent_uses() {
+    let origin = Span { start: 1, end: 3 };
+    let next_span = Span { start: 10, end: 12 };
+    let field_span = Span { start: 4, end: 6 };
+    let use_kind = any_use_kind(field_span);
+
+    let mut transferred = Some(origin);
+    let res = step_field_value_use(use_kind, next_span, &mut transferred);
+    assert_eq!(res, Some(FieldValueConflict::AlreadyTransferred(origin)));
+    assert_eq!(transferred, Some(origin));
+}
