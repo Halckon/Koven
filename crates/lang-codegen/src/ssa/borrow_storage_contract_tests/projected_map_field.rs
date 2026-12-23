@@ -27,7 +27,7 @@ fn original() -> String {
         ),
     ];
     substitutions
-        .iter()
+        .into_iter()
         .fold(source.to_owned(), |source, (old, new)| {
             assert_eq!(source.matches(old).count(), 1);
             source.replace(old, new)
