@@ -617,3 +617,31 @@ fun main(): Unit {
     );
 }
 
+#[test]
+fn concrete_generic_range_map_keys_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class BoxedKey<T>(val item: T)
+enum class RangeKey<T> {
+    Span(range: T),
+    Empty
+}
+
+fun main(): Unit {
+    var m1 = mutableMapOf<BoxedKey<IntRange>, Int>()
+    m1.put(BoxedKey<IntRange>(1..3), 10)
+    m1.put(BoxedKey<IntRange>(1..<4), 11)
+    m1.put(BoxedKey<IntRange>(5..7), 20)
+    println("${m1.size} ${m1.get(BoxedKey<IntRange>(1..3)) ?: -1} ${m1.get(BoxedKey<IntRange>(5..<8)) ?: -1} ${m1.get(BoxedKey<IntRange>(2..3)) ?: -1}")
+
+    var m2 = mutableMapOf<RangeKey<LongRange>, Int>()
+    m2.put(RangeKey.Span(1L..4L), 30)
+    m2.put(RangeKey.Empty, 40)
+    m2.put(RangeKey.Span(1L..<5L), 31)
+    println("${m2.size} ${m2.get(RangeKey.Span(1L..4L)) ?: -1} ${m2.get(RangeKey.Empty) ?: -1} ${m2.get(RangeKey.Span(2L..4L)) ?: -1}")
+}
+"#,
+        b"2 11 20 -1\n2 31 40 -1\n",
+    );
+}
+
+

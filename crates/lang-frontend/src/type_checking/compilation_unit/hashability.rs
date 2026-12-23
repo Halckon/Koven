@@ -403,7 +403,11 @@ fn supports_structural_capability<'a>(
                                     && capability == Capability::Hashable
                                     && (matches!(
                                         types.get(actual),
-                                        Some(UnitTypeKind::Builtin(BuiltinType::String))
+                                        Some(UnitTypeKind::Builtin(
+                                            BuiltinType::String
+                                                | BuiltinType::IntRange
+                                                | BuiltinType::LongRange
+                                        ))
                                     ) || matches!(
                                         types.get(actual),
                                         Some(UnitTypeKind::Nominal {
