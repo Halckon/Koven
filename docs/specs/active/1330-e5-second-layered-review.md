@@ -45,6 +45,30 @@
 | ID | 问题 | 处置 |
 |---|---|---|
 | B0 | SPEC-0392 §656 初稿每次换算 LSP 位置都扫描全文，绕过 `SourceMap` 检查点 | 登记源码时记录裸 CR 标记 |
+| S1 | 约 2500 项的平坦左结合链或后缀链使名称解析、最终准入线程栈溢出 | 待修：左深高度计入有界预算 |
+| S2 | 格式化删除必要空格：`- -1`→`--1`、`! !b`→`!!b`、`r? .a`→`r?.a` | 待修 |
+| S3 | 换行后的 `::name` 被并入上一条表达式 | 待修：`parser/engine/block.rs` 边界集合 |
+| S4 | `(1⏎+2)`、注释邻接处格式化不幂等 | 待修 |
+| T1 | override 可收紧类型参数 bound，绕过 `Transferable` 等上界；实测 `Rc` 进入另一线程 | 待修：`signatures/members.rs` 的 `MemberContract` |
+| T2 | override 不比较 `borrow … from` 的种类与来源 | 待修：同上 |
+| T3 | 有主体 `when` 的整数字面量不按主体类型定型 | 待修：`checker/when/selector.rs` |
+| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 待中后端归类 |
+| R1 | `MutableList` 移空后析构不释放缓冲区 | 待修：`define_container_drop` 按 length 判断分配 |
+| R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 待修：`container.rs` |
+| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 待修：`resolver/member_lookup.rs` |
+| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | 待归类 |
+| L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 待修：删除旧实现，保留加固版 |
+| L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 待修 |
+| L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 待修 |
+| L4 | when→if 丢穷尽性与 statement 语义；给尾 lambda 加实参名；去括号或 Flip 产生泛型调用歧义；拼接转插值注入 | 待修 |
+
+L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
+S、T、R 各项由复审者用探针复现，尚未独立复核。r3、r4 两个切面未交结论。
+
+待用户裁定：
+
+1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
+2. 多个通配导入含同名扩展时，按 Guide 02 判歧义，还是按 Guide 05 用 receiver 筛选。
 
 ## 5. 验收标准
 
@@ -58,4 +82,6 @@
 
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
+| B0 与 SPEC-0392 §656：frontend `--lib`（source、flow_effects、single_flow_parity）及 5 个集成目标 | 871 通过，0 失败 | macOS arm64 |
+| 同上：`cargo test -p lang-lsp`；两 crate clippy；`F6WhenPrefixJumps.lean` | 421 通过，0 失败；clippy 与 Lean 通过 | Kani 未运行 |
 | 合流候选 | 未执行 | 等待修复 |
