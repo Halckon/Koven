@@ -411,7 +411,13 @@
       "V2Kb1OpenAndDeinitComposition.k25_allows_open_on_local_member_owned_deinit",
       "V2Kb1OpenAndDeinitComposition.open_live_obligations_eq_owned_fields",
       "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks",
-      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one"
+      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_member",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_ownedThis",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_hasDeinit",
+      "V2Kb1OpenAndDeinitComposition.openFieldObligations_append",
+      "V2Kb1OpenAndDeinitComposition.ownedFieldCount_append",
+      "V2Kb1OpenAndDeinitComposition.liveFieldCount_append"
     ]
   },
   {
