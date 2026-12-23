@@ -1,6 +1,6 @@
 //! One ordinary normal-return print of a field borrowed from a live Map slot.
 //! The canonical source lease remains the Map field, not the payload field.
-use super::{DropPlanner, ValueState};
+use super::{Action, DropPlanner, ValueState};
 use crate::{
     name_resolution::SymbolKind,
     ownership_checking::{BorrowBindingStorage, LoanKind, UnitLoanFact, UnitLoanTarget},
@@ -28,7 +28,16 @@ impl DropPlanner<'_, '_> {
             || !state.iterations.is_empty()
             || state.lambda.is_some()
             || !state.pending_borrow_results.is_empty()
+            || !state.pending_temporaries.is_empty()
         {
+            return None;
+        }
+        let [super::super::model::PendingLoan(Action::EndCallLoan(pending), 0, _)] =
+            state.pending_loans.as_slice()
+        else {
+            return None;
+        };
+        if pending != loan {
             return None;
         }
         let checker = self.checker;
