@@ -14,6 +14,8 @@ mod null_only_assertion;
 mod nullable_elvis;
 #[path = "native_cli/nullable_elvis_extended.rs"]
 mod nullable_elvis_extended;
+#[path = "native_cli/nullable_range_elvis.rs"]
+mod nullable_range_elvis;
 #[path = "native_cli/nullable_subject_join.rs"]
 mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]

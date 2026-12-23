@@ -255,6 +255,10 @@ pub(super) fn copyable_value_join(
         }
     } else {
         let inline_payload = scalar
+            || matches!(
+                kind,
+                UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+            )
             || matches!(kind, UnitTypeKind::Nominal { declaration, .. }
             if inputs.typed.signatures().declaration(*declaration)
                 .and_then(|signature| signature.nominal())
