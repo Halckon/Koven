@@ -418,7 +418,7 @@ fun visit(key: Int, m: Map<Int?, String>): Unit {
     }
     if (!m.withValue(key, { item -> println(item) })) { error("missing") }
     if (m.withValue(7, { item -> error("unexpected item") })) { error("unexpected hit") }
-    println(key)
+    println("${key}")
 }
 fun main(): Unit {
     var m = mutableMapOf<Int?, String>()
