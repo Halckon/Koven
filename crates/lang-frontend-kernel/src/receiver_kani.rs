@@ -258,3 +258,24 @@ fn receiver_check_distinct_mutable_receiver_and_operand_always_ok() {
     };
     assert!(check(&input).is_ok());
 }
+
+/// 即使全部根均不可变，越界局部索引或元素投影仍优先返回 `Failure::Invalid` 而非 `Unsupported` 或 `Reject`。
+#[kani::proof]
+fn receiver_check_out_of_bounds_local_or_element_always_invalid_even_when_immutable() {
+    let mutability = [false, false];
+    let rec_local: usize = (kani::any::<u8>() % 3) as usize;
+    let op_local: usize = (kani::any::<u8>() % 3) as usize;
+    let rec_elem: bool = kani::any();
+    let op_elem: bool = kani::any();
+    kani::assume(rec_local >= 2 || op_local >= 2 || rec_elem || op_elem);
+
+    let input = Input {
+        source_len: 12,
+        root_mutability: &mutability,
+        receiver: arg(rec_local, 1, 4, rec_elem),
+        operand: arg(op_local, 5, 8, op_elem),
+        effect: any_effect(Span { start: 8, end: 9 }),
+        activation: Span { start: 10, end: 11 },
+    };
+    assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+}

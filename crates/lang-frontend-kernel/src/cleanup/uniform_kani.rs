@@ -196,3 +196,20 @@ fn uniform_slot_merge_with_none_is_idempotent_and_preserves_identity() {
         }
     }
 }
+
+/// `Known(a)` 与 `Known(b)`、`MaybeOwned(a)` 与 `MaybeOwned(b)` 合并：同源必无变更，异源必一步跃迁至 `Multiple`。
+#[kani::proof]
+fn uniform_slot_merge_known_with_same_resource_noop_and_distinct_reaches_multiple() {
+    let a = any_resource();
+    let b = any_resource();
+
+    let mut known = Slot::Known(a);
+    let k_changed = known.merge_predecessor(Some(&Slot::Known(b)));
+    assert_eq!(k_changed, a != b);
+    assert_eq!(slot_rank(known), if a == b { 0 } else { 2 });
+
+    let mut maybe = Slot::MaybeOwned(a);
+    let m_changed = maybe.merge_predecessor(Some(&Slot::MaybeOwned(b)));
+    assert_eq!(m_changed, a != b);
+    assert_eq!(slot_rank(maybe), if a == b { 1 } else { 2 });
+}

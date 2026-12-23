@@ -169,3 +169,18 @@ fn prior_move_entry_three_state_order_independence() {
     assert_eq!(e123.available, e213.available);
     assert_eq!(e123.unavailable, e213.unavailable);
 }
+
+/// `Available` 通道与不可用通道完全正交：放行 `Available` 绝不改变 `unavailable`，放行不可用状态绝不改变 `available`。
+#[kani::proof]
+fn prior_move_entry_available_never_alters_unavailable_and_vice_versa() {
+    let mut entry = Entry::default();
+    let _ = entry.admit(any_state());
+
+    let unavail_before = entry.unavailable;
+    let _ = entry.admit(State::Available);
+    assert_eq!(entry.unavailable, unavail_before);
+
+    let avail_before = entry.available;
+    let _ = entry.admit(any_unavailable_state());
+    assert_eq!(entry.available, avail_before);
+}
