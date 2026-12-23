@@ -258,7 +258,8 @@ fn dedup_loop_backedge_rejections(
             let mut q = VecDeque::from([input.entry]);
             while let Some(node) = q.pop_front() {
                 for next in input.blocks[node].edge.successors() {
-                    if !outside[next] && !(natural[next] && next != header) {
+                    let in_body = natural[next] && next != header;
+                    if !outside[next] && !in_body {
                         outside[next] = true;
                         q.push_back(next);
                     }
@@ -298,24 +299,10 @@ fn dedup_loop_backedge_rejections(
             if group.len() <= 1 {
                 continue;
             }
-            let keeper = group
-                .iter()
-                .copied()
-                .filter(|&idx| {
-                    let (b, e) = &raw[idx];
-                    natural[*b] && e.code == "MOVE_UNAVAILABLE" && e.prior_move == Some(e.span)
-                })
-                .min_by_key(|&idx| (raw[idx].1.span.start, raw[idx].1.span.end))
-                .or_else(|| {
-                    group
-                        .iter()
-                        .copied()
-                        .filter(|&idx| {
-                            let (b, e) = &raw[idx];
-                            natural[*b] && e.code == "MOVE_UNAVAILABLE"
-                        })
-                        .min_by_key(|&idx| (raw[idx].1.span.start, raw[idx].1.span.end))
-                });
+            let keeper = select_loop_backedge_keeper(&group, |idx| {
+                let (b, e) = &raw[idx];
+                (natural[*b], e)
+            });
             if let Some(keep_idx) = keeper {
                 if raw[keep_idx].1.prior_move.is_none() {
                     raw[keep_idx].1.prior_move = Some(raw[keep_idx].1.span);
@@ -337,6 +324,32 @@ fn dedup_loop_backedge_rejections(
             keep
         });
     }
+}
+
+/// 从同一循环内部回边诱发的不可用拒绝组中选取唯一保留项：
+/// 仅考虑位于自然循环体内的 `MOVE_UNAVAILABLE`，优先选择 `prior_move == Some(span)`
+/// 的自指重复边移动点，并在同类候选中按源码区间 `(start, end)` 取最早者。
+pub(super) fn select_loop_backedge_keeper<'a, F>(group: &[usize], inspect: F) -> Option<usize>
+where
+    F: Fn(usize) -> (bool, &'a LinearRejection),
+{
+    let mut best_self: Option<(usize, usize, usize)> = None;
+    let mut best_any: Option<(usize, usize, usize)> = None;
+    for &idx in group {
+        let (in_natural, err) = inspect(idx);
+        if !in_natural || err.code != "MOVE_UNAVAILABLE" {
+            continue;
+        }
+        let key = (err.span.start, err.span.end);
+        if err.prior_move == Some(err.span) {
+            if best_self.is_none_or(|(_, s, e)| key < (s, e)) {
+                best_self = Some((idx, key.0, key.1));
+            }
+        } else if best_any.is_none_or(|(_, s, e)| key < (s, e)) {
+            best_any = Some((idx, key.0, key.1));
+        }
+    }
+    best_self.or(best_any).map(|(idx, _, _)| idx)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
