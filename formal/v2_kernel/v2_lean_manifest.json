@@ -307,7 +307,13 @@
       "V2Kb3RecursiveViewFolding.foldPath_is_prefix_of_actual",
       "V2Kb3RecursiveViewFolding.decl_foldPrefix_covers_all_deeper",
       "V2Kb3RecursiveViewFolding.sibling_field_isolated_from_fold",
-      "V2Kb3RecursiveViewFolding.foldedCovers_monotone"
+      "V2Kb3RecursiveViewFolding.foldedCovers_monotone",
+      "V2Kb3RecursiveViewFolding.isPrefix_nil_left",
+      "V2Kb3RecursiveViewFolding.isPrefix_cons_nil_false",
+      "V2Kb3RecursiveViewFolding.isPrefix_antisymm",
+      "V2Kb3RecursiveViewFolding.foldPath_self",
+      "V2Kb3RecursiveViewFolding.foldedCovers_nil_decl",
+      "V2Kb3RecursiveViewFolding.foldedCovers_eq_isPrefix_of_not_prefix"
     ]
   },
   {
