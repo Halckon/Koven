@@ -120,6 +120,33 @@ impl Builder<'_, '_> {
         }
         let mut field_loans = Vec::new();
         let mut field_reads = Vec::new();
+        let named_tagged_string_field = target == UnitDisplayTarget::Builtin(BuiltinType::String)
+            && self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some_and(|projection| {
+                    projection.kind()
+                        == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
+                        && matches!(
+                            projection.receiver(),
+                            lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(receiver)
+                                if receiver.source_unit() == self.inputs.source_unit
+                                    && matches!(
+                                        self.inputs
+                                            .typed
+                                            .expression_type(receiver)
+                                            .and_then(|t| self.inputs.typed.types().get(t)),
+                                        Some(lang_frontend::type_checking::UnitTypeKind::EnumCase { .. })
+                                    )
+                                    && self
+                                        .ungrouped_expr(receiver.expression())
+                                        .ok()
+                                        .and_then(|r| self.node(r).ok())
+                                        .is_some_and(|(node, _)| matches!(node, Expression::Name))
+                        )
+                });
         let view = if copyable_scalar
             || self
                 .inputs
@@ -130,6 +157,7 @@ impl Builder<'_, '_> {
         } else if (!string_receiver
             || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
                 && self.inputs.interpolated_class_string_field(operand))
+            || named_tagged_string_field
             || (self.inputs.owned.interpolation_operand_completes(operand) == Some(true)
                 && self.inputs.borrowed_case_field(self.unit(root)).is_some()))
             && self
@@ -145,6 +173,7 @@ impl Builder<'_, '_> {
                 .inputs
                 .owned_result_error_display_payload(self.unit(root), ty)
                 .is_some()
+                || named_tagged_string_field
             {
                 self.borrowed_string_field_loan(root, ty, operand_span)?
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, operand_span))?

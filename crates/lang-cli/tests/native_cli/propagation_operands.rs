@@ -527,3 +527,54 @@ fun main(): Unit {
         b"hi\ndrop log\nok 6\ndrop log\nneg\none:two\ndrop log\nok 6\ndrop log\nneg\nlbl\ndrop log\nok 6\ndrop log\nbad label\ndrop log\nneg\n",
     );
 }
+
+#[test]
+fn result_and_enum_string_field_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+enum class Msg { Info(text: String), Code(n: Int) }
+
+fun num(x: Int): Result<Int, String> {
+    if (x < 0) { return Err("neg".clone()) }
+    return Ok(x)
+}
+
+fun text(x: Int): Result<String, Int> {
+    if (x < 0) { return Err(x) }
+    return Ok("pos".clone())
+}
+
+fun main(): Unit {
+    val r1 = num(-1)
+    when (r1) {
+        is Ok -> println("ok ${r1.success}")
+        is Err -> {
+            println("err ${r1.error}")
+            println("again ${r1.error}")
+        }
+    }
+    val r2 = num(7)
+    when (r2) {
+        is Ok -> println("ok ${r2.success}")
+        is Err -> println("err ${r2.error}")
+    }
+    val r3 = text(1)
+    when (r3) {
+        is Ok -> println("ok ${r3.success}")
+        is Err -> println("err ${r3.error}")
+    }
+    val r4 = text(-3)
+    when (r4) {
+        is Ok -> println("ok ${r4.success}")
+        is Err -> println("err ${r4.error}")
+    }
+    val m = Msg.Info("hello".clone())
+    when (m) {
+        is Msg.Info -> println("info ${m.text}")
+        is Msg.Code -> println("code ${m.n}")
+    }
+}
+"#,
+        b"err neg\nagain neg\nok 7\nok pos\nerr -3\ninfo hello\n",
+    );
+}
