@@ -94,6 +94,81 @@ fun main(): Unit {
     }
 }
 
+// The active MoveOnly payload is borrowed anew in each round and after the loop;
+// neither continue nor break may transfer the enclosing enum owner.
+#[test]
+fn borrowed_active_enum_payload_survives_while_jumps_and_post_loop_read() {
+    const TYPES: &str = r#"
+enum class Message { Text(text: String), Number(n: Int) }
+"#;
+    const VISITOR: &str = r#"
+fun inspect(msg: Message, rounds: Int): Unit {
+    var i = 0
+    while (i < rounds) {
+        i = i + 1
+        when (msg) {
+            is Message.Text -> {
+                println(msg.text)
+                if (i == 1) { continue }
+                if (i == 3) { break }
+                println("natural")
+            }
+            is Message.Number -> println("number ${msg.n}")
+        }
+        println("tail")
+    }
+    when (msg) {
+        is Message.Text -> println("post ${msg.text}")
+        is Message.Number -> println("post ${msg.n}")
+    }
+}
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    val first: Message = Message.Text("payload")
+    val second: Message = Message.Number(17)
+    println("zero")
+    inspect(first, 0)
+    println("four")
+    inspect(first, 4)
+    println("two")
+    inspect(second, 2)
+    when (first) {
+        is Message.Text -> println("owner ${first.text}")
+        is Message.Number -> println("owner ${first.n}")
+    }
+    when (second) {
+        is Message.Text -> println("owner ${second.text}")
+        is Message.Number -> println("owner ${second.n}")
+    }
+}
+"#;
+    let project = TestProject::create("borrowed-enum-while-jumps");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{TYPES}\n{VISITOR}\n{MAIN}"));
+    project.write("src/app/Types.ko", &format!("package app\n{TYPES}\n"));
+    project.write("src/app/Inspect.ko", &format!("package app\n{VISITOR}"));
+    project.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+    let source = project.join("single.ko");
+    for result in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            b"zero\npost payload\nfour\npayload\npayload\nnatural\ntail\npayload\npost payload\ntwo\nnumber 17\ntail\nnumber 17\ntail\npost 17\nowner payload\nowner 17\n"
+        );
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
 #[test]
 fn move_only_enum_display_borrows_implicit_payload_on_both_sides_of_concat() {
     const TYPES: &str = r#"
