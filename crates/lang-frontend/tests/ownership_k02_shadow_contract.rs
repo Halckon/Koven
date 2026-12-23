@@ -375,3 +375,30 @@ fun withMoveClosure(): Int {
         }
     );
 }
+
+#[test]
+fn k02_rejected_loop_lambda_and_return_origin_errors_match_frontend() {
+    let text = r#"
+class R(val v: Int)
+fun eat(own r: R): Unit {}
+fun run(f: () -> Unit): Unit { f() }
+
+fun loopWithLambdaError(c: Boolean, own b: R, y: R): Unit {
+    while (c) {
+        eat(b)
+        run({ eat(y) })
+    }
+}
+
+fun badBorrowReturn(borrow a: R, borrow b: R): borrow R from a = b
+"#;
+    let rows = compare_k02(text);
+    assert_eq!(
+        outcome_of(&rows, "loopWithLambdaError"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
+    assert_eq!(
+        outcome_of(&rows, "badBorrowReturn"),
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
+    );
+}

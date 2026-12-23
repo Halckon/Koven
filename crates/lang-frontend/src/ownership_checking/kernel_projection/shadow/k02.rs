@@ -14,7 +14,9 @@ use lang_frontend_kernel::{
     Failure,
     cleanup::{checked_flow_flags, dag_flags, flow_flags},
     input::{LocalId, Root, TypeClass},
-    ownership::{LinearRejection, flow_diagnostics, linear_flow_diagnostics},
+    ownership::{
+        LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet, linear_flow_diagnostics,
+    },
 };
 
 use super::super::{Projection, project_function};
@@ -239,22 +241,26 @@ fn compare_projection(
         Ok(projection) => projection,
         Err(reason) => return K02Outcome::OutOfK02Scope { reason },
     };
-    if !projection.return_errors.is_empty() {
-        return K02Outcome::OutOfK02Scope {
-            reason: "k02: excludes return-origin errors".into(),
-        };
-    }
     if projection.tracked == 0 {
         return K02Outcome::OutOfK02Scope {
             reason: "k02: no tracked move-only locals".into(),
         };
     }
-    if !projection.lambdas.is_empty() {
-        if rejects.is_empty() {
+    if !projection.lambdas.is_empty() || !projection.return_errors.is_empty() {
+        if rejects.is_empty() && projection.return_errors.is_empty() {
             return compare_multi_block_accepted(&projection, owned);
         }
-        return K02Outcome::OutOfK02Scope {
-            reason: "k02: excludes rejected functions with lambdas".into(),
+        return match collect_projection_diagnostics(&projection) {
+            Ok(errors) => compare_multi_diagnostics(&errors, &rejects),
+            Err(Failure::Unsupported(reason)) => K02Outcome::OutOfK02Scope {
+                reason: reason.to_owned(),
+            },
+            Err(Failure::Invalid(reason)) => K02Outcome::KernelFailed {
+                reason: format!("invalid: {reason}"),
+            },
+            Err(Failure::Reject { code, .. }) => K02Outcome::KernelFailed {
+                reason: format!("unexpected direct reject: {code}"),
+            },
         };
     }
     let kernel_errors = match linear_flow_diagnostics(&projection.input) {
@@ -330,6 +336,132 @@ fn compare_projection(
     }
 
     compare_cleanup(&projection, &plan, owned)
+}
+
+/// 递归收集带 lambda 体与借用返回来源错误的完整多错误列表，按前端捕获跳过规则、静音循环回边
+/// （SPEC-0996）与源码次序对齐。
+fn collect_projection_diagnostics(
+    projection: &Projection,
+) -> Result<Vec<LinearRejection>, Failure> {
+    let mut quiet: Vec<usize> = projection
+        .return_errors
+        .iter()
+        .flat_map(|error| error.loops.iter().copied())
+        .collect();
+    let mut lambda_bodies = Vec::with_capacity(projection.lambdas.len());
+    for lambda in &projection.lambdas {
+        let body = collect_projection_diagnostics(&lambda.projection)?;
+        if !body.is_empty() {
+            quiet.extend_from_slice(&lambda.loops);
+        }
+        lambda_bodies.push(body);
+    }
+
+    let mut outer = if projection.input.locals.is_empty() {
+        Vec::new()
+    } else {
+        flow_diagnostics_with_quiet(&projection.input, &quiet)?
+    };
+
+    for err in &mut outer {
+        if let Some(pair) = &projection.selected_conflicts
+            && let Failure::Reject {
+                code: c1,
+                local: l1,
+                span: s1,
+                conflict: f1,
+            } = pair[1]
+            && err.code == c1
+            && err.local == l1
+            && err.span == s1
+            && err.conflict == f1
+            && let Failure::Reject {
+                code: c0,
+                local: l0,
+                span: s0,
+                conflict: f0,
+            } = pair[0]
+        {
+            err.code = c0;
+            err.local = l0;
+            err.span = s0;
+            err.conflict = f0;
+        }
+        if err.code == "CLOSURE_ESCAPE"
+            && let Some((at, formed)) = projection.selected_escape
+            && at == err.span
+        {
+            err.conflict = Some(formed);
+        }
+        if matches!(err.code, "LOAN_UNAVAILABLE" | "LOAN_CONFLICT")
+            && let Some((_, _, full)) = projection
+                .field_reads
+                .iter()
+                .find(|(root, at, _)| *root == err.local && *at == err.span)
+        {
+            err.span = *full;
+        }
+    }
+    if let Some((at, _)) = projection.selected_escape {
+        let mut kept_selected_escape = false;
+        outer.retain(|err| {
+            if err.code == "CLOSURE_ESCAPE" && err.span == at {
+                if kept_selected_escape {
+                    return false;
+                }
+                kept_selected_escape = true;
+            }
+            true
+        });
+    }
+
+    let failed_captures: Vec<_> = outer
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.code,
+                "MOVE_UNAVAILABLE"
+                    | "LOAN_UNAVAILABLE"
+                    | "LOAN_CONFLICT"
+                    | "MOVE_BORROWED"
+                    | "ILLEGAL_OWNED_CAPTURE"
+            )
+        })
+        .map(|e| e.span)
+        .collect();
+
+    let mut all = outer;
+    for (lambda, body) in projection.lambdas.iter().zip(lambda_bodies) {
+        let skipped = !lambda.looped
+            && failed_captures
+                .iter()
+                .any(|at| lambda.formed.start <= at.start && at.end <= lambda.formed.end);
+        if !skipped {
+            all.extend(body);
+        }
+    }
+
+    for ret_err in &projection.return_errors {
+        if let Failure::Reject {
+            code,
+            local,
+            span,
+            conflict,
+        } = ret_err.failure
+        {
+            all.push(LinearRejection {
+                statement: usize::MAX,
+                code,
+                local,
+                span,
+                conflict,
+                prior_move: None,
+            });
+        }
+    }
+
+    all.sort_by_key(|e| (e.span.start, e.span.end, e.code));
+    Ok(all)
 }
 
 /// 逐条核对 K02 直线流的多错误列表：总数、顺序、完整主区间、诊断码以及冲突/先前移动标签。
