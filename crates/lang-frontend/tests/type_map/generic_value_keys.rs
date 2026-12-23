@@ -92,7 +92,6 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
 #[test]
 fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() {
     for (declaration, field) in [
-        ("", "IntRange?"),
         ("", "String?"),
         ("value class C(val text: String)", "C?"),
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
@@ -120,6 +119,18 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
                 "value"
             );
         }
+    }
+    // SPEC-1272: Copyable nullable `IntRange?` fields now satisfy `Equatable`.
+    let source = "\nvalue class V(val tag: IntRange?, val y: Float)\n\
+                  fun <T: Equatable> compare(x: T): Boolean = x == x\n\
+                  fun valid(value: V): Boolean = compare(value)";
+    let (_, entries) = checked_entries(source);
+    for typed in entries {
+        assert!(
+            typed.diagnostics().is_empty(),
+            "{source}: {:?}",
+            typed.diagnostics()
+        );
     }
 }
 
