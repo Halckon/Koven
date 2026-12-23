@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1132 份）"]
+subgraph Garchive["已完成（archive，1133 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -377,6 +377,7 @@ subgraph Garchive["已完成（archive，1132 份）"]
   S0389["S0389<br/>具名函数引用、共享闭包捕获、可调用视图借用与顺序容器元素操作旧路径退役"]
   S0390["S0390<br/>预置 Linux CI 工具链镜像"]
   S0391["S0391<br/>Codegen 测试诊断落盘与有界失败摘要"]
+  S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S0393["S0393<br/>RangeView、借用结果函数与绑定、Rc 操作及带捕获闭包旧路径退役"]
   S0394["S0394<br/>直接 String.clone() 旧路径退役"]
   S0395["S0395<br/>可空 while 证明视图与借用子项旧路径退役"]
@@ -1144,8 +1145,8 @@ subgraph Garchive["已完成（archive，1132 份）"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S0392["S0392<br/>编译器分层复审与前端合同修复"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+  S1330["S1330<br/>E5 第二轮编译器分层复审"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2256,6 +2257,7 @@ S0372 --> S0952
 S0378 --> S0952
 S0380 --> S0932
 S0392 --> S0788
+S0392 --> S1330
 S0451 --> S0456
 S0456 --> S0457
 S0495 --> S0496
@@ -3148,6 +3150,7 @@ S1126 --> S1127
 | SPEC-0389 | archive | [0389-refine-known-function-shared-capture-container-element-retirement.md](0389-refine-known-function-shared-capture-container-element-retirement.md) |
 | SPEC-0390 | archive | [0390-prebuilt-ci-toolchain.md](0390-prebuilt-ci-toolchain.md) |
 | SPEC-0391 | archive | [0391-codegen-test-diagnostics.md](0391-codegen-test-diagnostics.md) |
+| SPEC-0392 | archive | [0392-compiler-layered-review.md](0392-compiler-layered-review.md) |
 | SPEC-0393 | archive | [0393-refine-range-borrow-result-rc-closure-retirement.md](0393-refine-range-borrow-result-rc-closure-retirement.md) |
 | SPEC-0394 | archive | [0394-refine-string-clone-retirement.md](0394-refine-string-clone-retirement.md) |
 | SPEC-0395 | archive | [0395-refine-nullable-while-retirement.md](0395-refine-nullable-while-retirement.md) |
@@ -3913,8 +3916,8 @@ S1126 --> S1127
 | SPEC-1293 | archive | [1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md) |
 | SPEC-1294 | archive | [1294-v1-l1-generic-enum-range-map-keys.md](1294-v1-l1-generic-enum-range-map-keys.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
-| SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
+| SPEC-1330 | active | [1330-e5-second-layered-review.md](../../specs/active/1330-e5-second-layered-review.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

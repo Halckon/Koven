@@ -166,7 +166,7 @@ KOVENC=target/release/kovenc scripts/conformance_matrix.sh > matrix.tsv
 | `p27_thread` | 前置 `import koven.concurrent.*` | SPEC-0915 起 `koven.concurrent` 需显式导入，原源码报 L0080；SPEC-0963 勘误 | 两种公开入口均输出 `thread\n` |
 
 `p02_interp` 验证 String 插值在两种原生入口输出 `hello k\n`。其他 Display
-格式化规则及实现进度见 [SPEC-0392](../docs/specs/active/0392-compiler-layered-review.md)。
+格式化规则及实现进度见 [SPEC-0392](../docs/archive/specs/0392-compiler-layered-review.md)。
 
 ## 验收程序（V1 目标）
 

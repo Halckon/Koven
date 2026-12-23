@@ -5,5 +5,5 @@
 当前保留 3 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
-- [SPEC-0392: 编译器分层复审与前端合同修复](0392-compiler-layered-review.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
+- [SPEC-1330：E5 第二轮编译器分层复审](1330-e5-second-layered-review.md)。

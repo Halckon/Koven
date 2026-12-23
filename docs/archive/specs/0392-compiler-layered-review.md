@@ -1,10 +1,10 @@
 # SPEC-0392: 编译器分层复审与前端合同修复
 
-> **性质**：变更合同与复审账本 · **状态**：in-progress · **读取时机**：执行 R0–R5 复审或核验结构复审退出条件时 · **唯一真源**：本 Spec 的范围、发现与实际验收；语言语义仍归 Guide
+> **性质**：变更合同与复审账本 · **状态**：done · **读取时机**：追溯首轮分层复审的发现与验收时 · **唯一真源**：本 Spec 的范围、发现与实际验收；语言语义仍归 Guide
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-REVIEW-0392` |
 | 所属 Phase | Phase 0–6 |
 | 语言规范 | 现行 [Guide v0.47](../../guide/README.md) |
@@ -12,7 +12,7 @@
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | 双宿主完整动态验收、后续结构迁移收口与 v1 发布候选冻结尚未成立 |
+| 阻塞项 | 无；首轮未闭合的边界见 §657，由 [SPEC-1330](../../specs/active/1330-e5-second-layered-review.md) 及原属 Spec 承接 |
 | 影响范围 | frontend、codegen、CLI/LSP/标准库的阶段合同与验收；按确认问题最小修复 |
 | 语言语义变更 | 否 |
 
@@ -270,7 +270,7 @@ identifier 调用与精确 `cfg(test)` witness；不扩大扫描器能力，不�
 
 新增门禁由既有codegen完整CI套件自动执行；本片未更改生产代码，未重跑native、sanitizer、
 Linux或远端CI。已迁移helper的生产映射函数逐字不变；剩余旧消费者按上述分流继续处理，
-本片不改变R0–R5退出条件。迁移的所属合同仍为[SPEC-0341](0341-shared-lowering-core.md)，
+本片不改变R0–R5退出条件。迁移的所属合同仍为[SPEC-0341](../../specs/active/0341-shared-lowering-core.md)，
 本页只保留此次复审触发的最小切片与实际验收。
 
 
@@ -307,7 +307,7 @@ L0125 并保留类型形状。真实顺序容器的元素在静态 bound 内仍�
 borrow-return slot、owner 和 verifier 观察。frontend 的 `type_iteration` 和
 `type_range_carrier` 仍保留名字解析失败后的 Single raw 恢复见证。
 
-迁移所属合同见 [SPEC-0341](0341-shared-lowering-core.md)。
+迁移所属合同见 [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)。
 
 
 | 第四切片验证 | 实际结果 |
@@ -2102,7 +2102,7 @@ MemoryDocument helper，与同一测试原有的 Rooted 入口对照，保留原
 本机 `lang-codegen --lib` 依次通过四组迁移测试 23 项、借用结果及 Map require 见证
 7 项、lowering 依赖门禁 14 项，零失败或忽略。codegen 全目标 Clippy、格式、文档、
 尺寸和 diff 检查通过。本批未在本机重跑全量或动态矩阵。
-本批迁移归属 [SPEC-0341](0341-shared-lowering-core.md)。其他旧消费者和 R0–R5 退出条件仍开放。
+本批迁移归属 [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)。其他旧消费者和 R0–R5 退出条件仍开放。
 
 [PR #358 双宿主门禁](https://github.com/Halckon/Koven/actions/runs/42451131543) 在 `babae5a0`
 上通过。两宿主 conformance 均为 137/154，验收程序 0/6，零回归、入口差异或内部错误。
@@ -3655,7 +3655,7 @@ Unit 实际输出在括号后，修正生产者并保留原基准。旧入口的
 先由同一真实恢复入口红测复现。Parser 现在只为缺闭合的 block 保存其实际恢复点，
 按新 StatementId 顺序写入稀疏表。函数体 L0088 共享选择器读取此事实，真实闭合时
 定位右花括号。解析结构和诊断保留，返回类型 label 保留。
-迁移所属合同见 [SPEC-0341](0341-shared-lowering-core.md)。
+迁移所属合同见 [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)。
 
 最终恢复回归覆盖真实闭合、带 CRLF 尾部空白的 EOF，以及词法错误抑制 L0010
 时的 EOF，均核对返回类型 label。复核确认稀疏表有序且型参试探不会写入。
@@ -3674,7 +3674,7 @@ Cargo 下的本机超时原因未定位。[PR #388 精确双宿主 CI](https://g
 
 ## 140. R0/R3 Phase 3 结构与闭包消费者
 
-延续 §123 和 [SPEC-0341](0341-shared-lowering-core.md)。在 `8162d27e` 的
+延续 §123 和 [SPEC-0341](../../specs/active/0341-shared-lowering-core.md)。在 `8162d27e` 的
 Single 基线上验证两对结构与闭包成败夹具，以及 nullable when 的未选分支不移动
 owner 用例。原四份源码、两个失败侧车和 nullable when 输入均保留，使用相同
 环境改走 MemoryDocument 和 Rooted。两种入口均在进入所有权前核对源码身份和
@@ -3908,7 +3908,7 @@ scope/symbol/reference，再建立跨文件引用和声明身份。CLI 与 LSP �
 旧类型、所有权和 codegen 测试入口的归属仍见 §93、§105。保留这组公开 API 的仓外
 兼容性边界，生产 Unit legacy lowering 仍属 R4。
 
-沿用 [SPEC-0341](0341-shared-lowering-core.md) 的消费者迁移。旧 Single 基线
+沿用 [SPEC-0341](../../specs/active/0341-shared-lowering-core.md) 的消费者迁移。旧 Single 基线
 `ownership_nullable_when` 26 项通过。将四项原用例的七条原源码原样转到
 MemoryDocument 和 Rooted。核对真实 Abort body 无正常或循环后继、Copyable
 形参保留 Shared/Exclusive 权限和无 owner drop、合流前后两个不同调用的 Shared
@@ -3922,7 +3922,7 @@ nullable when。零失败、零忽略。前端全目标 Clippy、格式、文档
 
 ## 152. R0/R3 nullable when 清理与构造实参 loan 结束
 
-沿用 [SPEC-0341 的同点结束观察](0341-shared-lowering-core.md#同控制点-call-loan-结束顺序观察2026-11-07)。
+沿用 [SPEC-0341 的同点结束观察](../../specs/active/0341-shared-lowering-core.md#同控制点-call-loan-结束顺序观察2026-11-07)。
 在 `fb5a8dcb` 上，六项旧 nullable when 清理用例中，`outer(Node(), when (...))`
 的 Return 候选在原地查不到结束事件。旧 Single 见证通过，Unit 已形成实际 loan 和
 临时 owner 析构义务。现有 direct 观察谓词没有纳入已完成的构造调用。
@@ -17542,3 +17542,40 @@ Guide 06 要求 L0107 标识条件及主体。对象、视图和 `when (subject)
 止于类型阶段。macOS arm64 本地 `multifile_type_capability_graph` 选择条件测试先红后绿，
 `type_checking` 的 `flow_e5`、`control_join_regressions` 和 `nullable_when_unit::flow` 共 16 项，
 `lang-codegen --lib` 的负例、普通类 / Box / Rc 原生与严格类型拒绝对照共 3 项通过。
+
+## 656. E5 分组 callee 必停证明与 LSP 裸 CR 位置换算
+
+- `flow_effects/syntactic_jumps.rs`：分组、下标与调用结果等其他形态的 callee 先求值自身，再求值全部实参，
+  原来一律按“不会必停”处理。`while ((cond)(x, break)) { x = null }` 因此把不可达循环体的写回算进循环头，
+  误报 L0084，与 `cond(x, break)` 不一致。现统一为 `CalleeAndArguments`，Lean 与 Kani 模型同步。
+- `lang-lsp/src/position_adapter.rs`：LSP 把裸 CR 当作行尾，`SourceMap` 只按 LF 分行。含裸 CR 的文档改用 LSP 分行规则双向换算；
+  其余文档仍走行首与列检查点。是否含裸 CR 在登记源码时记录，换算不重复扫描全文。
+
+验收见 [SPEC-1330](../../specs/active/1330-e5-second-layered-review.md) 的验收表。
+
+## 657. 首轮收尾与移交
+
+本 Spec 以“首轮 R1–R4 结构复审及其确认缺陷的修复”结项。R1–R4 首轮验收见 §519、§523，
+后续前端批次见 §524–656。`done` 不表示 §3 的 R5 门槛成立：v1 发布候选尚未冻结，完整发布复审没有执行。
+
+§655 之后有编号的批次只在 PR 中记账，本账本没有逐节正文。按 PR 标题追溯：
+
+| 编号 | PR | 合并提交 |
+|---|---|---|
+| §655–693 | [#713](https://github.com/Halckon/Koven/pull/713) | `7be09d46f` |
+| §698–705 | [#736](https://github.com/Halckon/Koven/pull/736) | `7d4fb5e73` |
+| §724–751 | [#754](https://github.com/Halckon/Koven/pull/754) | `88ef38547` |
+| §752–782 | [#768](https://github.com/Halckon/Koven/pull/768) | `901c197af` |
+| §783–805 | [#778](https://github.com/Halckon/Koven/pull/778) | `f181e3425` |
+| §806–826 | [#799](https://github.com/Halckon/Koven/pull/799) | `0fb76751c` |
+| §827–871 | [#831](https://github.com/Halckon/Koven/pull/831) | `cab6b9673` |
+| §872–910 | [#837](https://github.com/Halckon/Koven/pull/837) | `bd751a1d4` |
+| §911–934 | [#880](https://github.com/Halckon/Koven/pull/880) | `46b8bd5a4` |
+
+这些 PR 的 §655、§656 与本文件的同号小节不是同一内容。§694–697、§706–723 没有找到对应的 PR 标题，未作追溯。
+
+| 未闭合边界 | 承接 |
+|---|---|
+| R1–R4 对当前主干（Guide v0.99）的再次独立复审 | SPEC-1330 |
+| R0 其他构建配置、间接身份和仓外调用的旧入口核验；Unit 兼容路由退役 | [SPEC-0341](../../specs/active/0341-shared-lowering-core.md) |
+| R5 冻结候选的全链路发布复审 | v1 候选冻结后另立 Spec，路线图 E5 继续跟踪 |

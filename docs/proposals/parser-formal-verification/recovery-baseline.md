@@ -57,7 +57,7 @@ R1 边界归属、R2 推进、R3 资源、R4 词法诊断/错误交接、R5 后�
 
 ## 旧开放项：先收窄，不关闭整类
 
-[SPEC-0392](../../specs/active/0392-compiler-layered-review.md) §80 的三类旧问题在目标源码已有具体回归：
+[SPEC-0392](../../archive/specs/0392-compiler-layered-review.md) §80 的三类旧问题在目标源码已有具体回归：
 
 | 旧项 | 当前见证（只证明该例） |
 |---|---|

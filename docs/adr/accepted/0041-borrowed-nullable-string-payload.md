@@ -44,7 +44,7 @@ shared loan 检查可空存储的 presence。值分支提供的 proof 则关联�
 
 ## 关联
 
-- 相关 Spec：[SPEC-0392](../../specs/active/0392-compiler-layered-review.md)
+- 相关 Spec：[SPEC-0392](../../archive/specs/0392-compiler-layered-review.md)
 - 相关决策：[ADR-0017](../accepted/0017-nullable-handle-ssa-abi.md)、[ADR-0033](../accepted/0033-inline-nullable-representation.md)
 - 取代的 ADR：无
 - 被以下 ADR 取代：无

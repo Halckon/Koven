@@ -87,7 +87,7 @@
 | `SPEC-0361` | [0361-refine-generic-value-class.md](../docs/archive/specs/0361-refine-generic-value-class.md) | `archived` | 1 | `run_ok`: 1 | `t03_vmethod_generic` |
 | `SPEC-0364` | [0364-refine-closures.md](../docs/archive/specs/0364-refine-closures.md) | `archived` | 4 | `run_ok`: 4 | `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `q02_lambda_arg_inline` |
 | `SPEC-0368` | [0368-text-byte-foundation.md](../docs/archive/specs/0368-text-byte-foundation.md) | `archived` | 1 | `run_ok`: 1 | `p16b_result_string` |
-| `SPEC-0392` | [0392-compiler-layered-review.md](../docs/specs/active/0392-compiler-layered-review.md) | `active` | 5 | `run_ok`: 5 | `p02_interp`, `p05_double`, `p06_char`, `p11_interface_bound`, `p42_lambda_mutate` |
+| `SPEC-0392` | [0392-compiler-layered-review.md](../docs/archive/specs/0392-compiler-layered-review.md) | `archived` | 5 | `run_ok`: 5 | `p02_interp`, `p05_double`, `p06_char`, `p11_interface_bound`, `p42_lambda_mutate` |
 | `SPEC-0719` | [0719-inout-mutable-list-field-append.md](../docs/archive/specs/0719-inout-mutable-list-field-append.md) | `archived` | 1 | `run_ok`: 1 | `p40_nested_generic_class` |
 | `SPEC-0814` | [0814-copyable-value-class-equality.md](../docs/archive/specs/0814-copyable-value-class-equality.md) | `archived` | 1 | `run_ok`: 1 | `p35_value_eq` |
 | `SPEC-0818` | [0818-static-companion-native.md](../docs/archive/specs/0818-static-companion-native.md) | `archived` | 1 | `run_ok`: 1 | `p28_companion` |

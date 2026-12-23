@@ -1106,6 +1106,7 @@
 - [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
 - [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
 - [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
+- [SPEC-0392](0392-compiler-layered-review.md)：编译器分层复审首轮与前端合同修复
 - [SPEC-0894](0894-f6-codegen-kernel-refresh-alignment.md)：F6 codegen 内核与 v1 刷新分支语义对齐
 - [SPEC-0655](0655-f6-codegen-direct-field-disjoint-machine-proof.md)：F6 `lang-codegen-kernel/direct_field_disjoint` 直接字段/元素不相交性与常量取反折叠双轨证明
 - [SPEC-0656](0656-f6-codegen-reborrow-end-gate-machine-proof.md)：F6 `lang-codegen-kernel/reborrow_end_gate` 借用结束优先级裁决与唯一来源等价性双轨证明

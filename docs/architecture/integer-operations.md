@@ -41,7 +41,7 @@ LLVM shift 先对 count 与 W-1 相与；signed shr 使用算术右移，unsigne
 `ControlTransfer` 清理点。
 
 细化层按实际前驱进入短路、条件和循环分支。前端保守发布的清理事实按执行点核对，
-只排除已证明不可达的子树或边，继续核验可达路径。 [复审见证](../specs/active/0392-compiler-layered-review.md#26-r4-比较操作数提前退出)
+只排除已证明不可达的子树或边，继续核验可达路径。 [复审见证](../archive/specs/0392-compiler-layered-review.md#26-r4-比较操作数提前退出)
 
 ## Checked 整数转换（SPEC-0327）
 

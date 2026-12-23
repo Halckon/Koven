@@ -176,7 +176,7 @@ Parser 覆盖按语法领域位于 `crates/lang-frontend/tests/parser_*.rs`，ma
 `parse_super` 在 interface、dot、member-name 的 Lexer poison 处消费并保存 Error，不追加同根
 语法诊断。共享 error-postfix 恢复保留 caller stops 与显式分号；`parser_super_recovery` 逐值核对
 后继实参和 statement 的身份。`parser_statement_separators` 覆盖四公共入口、分隔及续行；本轮复审边界见
-[SPEC-0392](../specs/active/0392-compiler-layered-review.md)，不以局部恢复修复声称语法完全一致。
+[SPEC-0392](../archive/specs/0392-compiler-layered-review.md)，不以局部恢复修复声称语法完全一致。
 
 ## 索引式 AST
 
