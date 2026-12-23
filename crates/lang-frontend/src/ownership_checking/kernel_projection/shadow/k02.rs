@@ -12,9 +12,9 @@ use crate::{
 };
 use lang_frontend_kernel::{
     Failure,
-    cleanup::dag_flags,
+    cleanup::{dag_flags, flow_flags},
     input::{LocalId, TypeClass},
-    ownership::{LinearRejection, linear_diagnostics},
+    ownership::{LinearRejection, linear_flow_diagnostics},
 };
 
 use super::super::{Projection, project_function};
@@ -249,8 +249,13 @@ fn compare_projection(
             reason: "k02: no tracked move-only locals".into(),
         };
     }
-    let kernel_errors = match linear_diagnostics(&projection.input) {
+    let kernel_errors = match linear_flow_diagnostics(&projection.input) {
         Ok(errors) => errors,
+        Err(Failure::Unsupported("linear diagnostics require one returning block"))
+            if rejects.is_empty() =>
+        {
+            return compare_multi_block_accepted(&projection, owned);
+        }
         Err(Failure::Unsupported(reason)) => {
             return K02Outcome::OutOfK02Scope {
                 reason: reason.to_owned(),
@@ -408,6 +413,133 @@ fn compare_cleanup(
             _ => {}
         }
     }
+    frontend_immediate.sort_unstable();
+    frontend_immediate.dedup();
+
+    if kernel_lexical != frontend_lexical || kernel_immediate != frontend_immediate {
+        return K02Outcome::CleanupDiffers {
+            kernel_lexical,
+            frontend_lexical,
+            kernel_immediate,
+            frontend_immediate,
+        };
+    }
+
+    K02Outcome::AgreeAcceptedAndCleanup {
+        lexical_drops: kernel_lexical.len(),
+        immediate_releases: kernel_immediate.len(),
+    }
+}
+
+/// 多块且前端接受的函数：先用 `check_flow_in_evaluation_order` 验证接受结论一致，
+/// 再用 `dag_flags`（遇环回退 `flow_flags`）核对具名清理符号集合。
+fn compare_multi_block_accepted(
+    projection: &Projection,
+    owned: &CompilationUnitOwnership,
+) -> K02Outcome {
+    match projection.check() {
+        Ok(()) => {}
+        Err(Failure::Reject { .. }) => {
+            return K02Outcome::VerdictDiffers {
+                kernel_rejected: true,
+                frontend_rejected: false,
+            };
+        }
+        Err(Failure::Unsupported(reason)) => {
+            return K02Outcome::OutOfK02Scope {
+                reason: reason.to_owned(),
+            };
+        }
+        Err(Failure::Invalid(reason)) => {
+            return K02Outcome::KernelFailed {
+                reason: format!("invalid: {reason}"),
+            };
+        }
+    }
+
+    let plan = match dag_flags(&projection.input).or_else(|err| match err {
+        Failure::Unsupported(_) => flow_flags(&projection.input),
+        other => Err(other),
+    }) {
+        Ok(plan) => plan,
+        Err(Failure::Unsupported(reason)) => {
+            return K02Outcome::OutOfK02Scope {
+                reason: format!("cleanup: {reason}"),
+            };
+        }
+        Err(Failure::Invalid(reason)) => {
+            return K02Outcome::KernelFailed {
+                reason: format!("cleanup invalid: {reason}"),
+            };
+        }
+        Err(Failure::Reject { code, .. }) => {
+            return K02Outcome::KernelFailed {
+                reason: format!("cleanup unexpected reject: {code}"),
+            };
+        }
+    };
+
+    if !owned.diagnostics().is_empty() || owned.has_deferred_facts() {
+        return K02Outcome::AgreeAcceptedWithoutUnitDrops;
+    }
+
+    compare_multi_block_cleanup(projection, &plan, owned)
+}
+
+fn compare_multi_block_cleanup(
+    projection: &Projection,
+    plan: &lang_frontend_kernel::cleanup::FlowFlagPlan,
+    owned: &CompilationUnitOwnership,
+) -> K02Outcome {
+    let mut kernel_lexical: Vec<UnitSymbolId> = plan
+        .overwrites
+        .values()
+        .chain(plan.storage_ends.values())
+        .chain(
+            plan.returns
+                .iter()
+                .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                .flat_map(|(_, slots)| slots),
+        )
+        .filter_map(|slot| symbol_of(projection, slot.owner))
+        .collect();
+    kernel_lexical.sort_unstable();
+    kernel_lexical.dedup();
+
+    let mut kernel_immediate: Vec<UnitSymbolId> = plan
+        .immediate
+        .overwrites
+        .values()
+        .chain(plan.immediate.storage_ends.values())
+        .chain(
+            plan.immediate
+                .returns
+                .iter()
+                .filter(|&(block, _)| !projection.diverging_returns.contains(block))
+                .flat_map(|(_, slots)| slots),
+        )
+        .filter_map(|slot| symbol_of(projection, slot.owner))
+        .collect();
+    kernel_immediate.sort_unstable();
+    kernel_immediate.dedup();
+
+    let mut frontend_lexical = Vec::new();
+    let mut frontend_immediate = Vec::new();
+    for drop in owned.drops() {
+        let UnitDropTarget::Named(sym) = drop.target() else {
+            continue;
+        };
+        let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
+            continue;
+        };
+        match projection.input.types[projection.input.locals[local].ty] {
+            TypeClass::LexicalResource => frontend_lexical.push(sym),
+            TypeClass::PureMoveOnly => frontend_immediate.push(sym),
+            _ => {}
+        }
+    }
+    frontend_lexical.sort_unstable();
+    frontend_lexical.dedup();
     frontend_immediate.sort_unstable();
     frontend_immediate.dedup();
 

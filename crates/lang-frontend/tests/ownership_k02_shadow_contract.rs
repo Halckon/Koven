@@ -136,8 +136,8 @@ fun moveAllCleanly(): Unit {
 }
 
 #[test]
-fn k02_branching_functions_stay_out_of_k02_scope_without_false_divergence() {
-    let text = r#"
+fn k02_branching_accepted_agrees_on_cleanup_and_branching_rejected_stays_out_of_scope() {
+    let accepted = r#"
 class Token(val id: Int)
 fun take(own t: Token): Unit {}
 
@@ -148,8 +148,29 @@ fun branched(flag: Boolean): Unit {
     }
 }
 "#;
-    let rows = compare_k02(text);
-    let outcome = outcome_of(&rows, "branched");
+    let rows = compare_k02(accepted);
+    assert_eq!(
+        outcome_of(&rows, "branched"),
+        &K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 0,
+            immediate_releases: 1,
+        }
+    );
+
+    let rejected = r#"
+class Token(val id: Int)
+fun take(own t: Token): Unit {}
+
+fun branchedRejected(flag: Boolean): Unit {
+    val t = Token(1)
+    if (flag) {
+        take(t)
+    }
+    take(t)
+}
+"#;
+    let rows = compare_k02(rejected);
+    let outcome = outcome_of(&rows, "branchedRejected");
     assert!(
         matches!(outcome, K02Outcome::OutOfK02Scope { .. }),
         "{outcome:?}"
