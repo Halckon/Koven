@@ -457,3 +457,30 @@ fun main(): Unit {
         b"11 20 30 -1\n20 -1\n",
     );
 }
+
+#[test]
+fn map_remove_elvis_works_in_val_and_interpolation_on_both_entries() {
+    assert_both_native_entries(
+        r#"value class Wrap<T>(val value: T)
+
+fun main(): Unit {
+    var ints = mutableMapOf<Int, Int>()
+    ints.put(1, 10)
+    val hit = ints.remove(1) ?: -1
+    val miss = ints.remove(1) ?: -2
+    println("${hit} ${miss}")
+    ints.put(2, 20)
+    println("${ints.remove(2) ?: -1} ${ints.remove(2) ?: -9}")
+
+    var strings = mutableMapOf<String, Int>()
+    strings.put("a".clone(), 30)
+    println("${strings.remove("a".clone()) ?: -1} ${strings.remove("a".clone()) ?: -9}")
+
+    var wraps = mutableMapOf<Wrap<String>, Int>()
+    wraps.put(Wrap("k".clone()), 40)
+    println("${wraps.remove(Wrap("k".clone())) ?: -1} ${wraps.remove(Wrap("k".clone())) ?: -9}")
+}
+"#,
+        b"10 -2\n20 -9\n30 -9\n40 -9\n",
+    );
+}

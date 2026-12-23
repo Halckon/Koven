@@ -915,3 +915,20 @@ pub(super) fn result_propagation_fallback(
 }
 
 pub(super) use super::fallback::{boolean_fallback, copyable_control_lhs, scalar_binary_fallback};
+
+/// N03/L20: `Map.get` and `MutableMap.remove` share the same nullable Copyable lookup join.
+pub(super) fn map_lookup_or_remove(
+    inputs: &RefineInputs<'_>,
+    source: UnitExpressionId,
+) -> Option<(UnitExpressionId, UnitTypeId, UnitTypeId)> {
+    inputs
+        .typed
+        .map_get(source)
+        .map(|lookup| (lookup.expression(), lookup.value_type(), lookup.result_type()))
+        .or_else(|| {
+            inputs
+                .typed
+                .map_remove(source)
+                .map(|rem| (rem.expression(), rem.value_type(), rem.result_type()))
+        })
+}
