@@ -315,9 +315,25 @@ pub(super) fn report_projected_parent(
     );
     // These are observations of actual rows, not synthesized certificates.
     // Missing or mismatching end rows are kept explicit, not feature passage.
-    if !exact_end {
-        eprintln!(
-            "diagnostic only: missing or mismatching normal CallReturn loan-end; no direct-call certificate"
-        );
-    }
+    assert!(
+        exact_loan && exact_end,
+        "actual normal short Shared loan must end at CallReturn"
+    );
+    let [parent_end] = owned
+        .borrow_results()
+        .ends()
+        .iter()
+        .filter(|row| row.binding() == parent.binding())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one separate parent binding end")
+    };
+    assert!(
+        matches!(parent_end.point(), UnitDropPoint::AfterStatement(point)
+        if point.source_unit() == call.source_unit())
+    );
+    assert_ne!(parent_end.point(), UnitDropPoint::CallReturn(*call));
+    eprintln!(
+        "diagnostic only: parent remains a separate lexical end {parent_end:?}; backend admission not established"
+    );
 }

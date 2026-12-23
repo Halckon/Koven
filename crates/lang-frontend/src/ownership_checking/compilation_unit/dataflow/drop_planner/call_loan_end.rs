@@ -17,6 +17,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod projected_map_print;
+
 impl DropPlanner<'_, '_> {
     fn direct_call_for_loan(
         &self,
@@ -533,7 +535,8 @@ impl DropPlanner<'_, '_> {
                 continue;
             };
             if loan.call() != self.checker.unit_expression(call)
-                || !self.observes_call_loan(loan, LoanKind::Shared, false)
+                || !(self.observes_call_loan(loan, LoanKind::Shared, false)
+                    || self.observes_projected_map_print(loan, state))
             {
                 continue;
             }
