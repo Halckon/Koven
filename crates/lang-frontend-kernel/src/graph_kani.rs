@@ -252,3 +252,50 @@ fn graph_validate_component_exact_owner_and_flag_contract() {
         expected_ok
     );
 }
+
+#[kani::proof]
+fn graph_validate_write_root_and_mutability_independence() {
+    use super::validate_write;
+    use crate::input::Input;
+
+    let root = any_root();
+    let mutable: bool = kani::any();
+    let root_ty = any_type_class();
+    let has_field: bool = kani::any();
+
+    let input = Input {
+        source_len: 10,
+        types: vec![root_ty, TypeClass::Copyable],
+        locals: vec![Local {
+            ty: 0,
+            mutable,
+            scoped: false,
+            root,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+    let stmt_span = Span { start: 1, end: 8 };
+    let place = Argument {
+        local: 0,
+        span: Span { start: 2, end: 5 },
+        field: has_field.then_some(FieldPlace {
+            field: Field {
+                owner: 0,
+                ty: 1,
+                span: Span { start: 0, end: 1 },
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: None,
+        receiver: false,
+        name: None,
+    };
+
+    let expected_ok = has_field || root_ty == TypeClass::Copyable;
+    assert_eq!(
+        validate_write(&input, place, stmt_span).is_ok(),
+        expected_ok
+    );
+}

@@ -172,3 +172,29 @@ fn cleanup_owned_arguments_filters_only_own_and_preserves_arg_index() {
         }
     }
 }
+
+#[kani::proof]
+fn cleanup_charge_block_prefixes_additive_over_two_predecessors() {
+    let c0: usize = (kani::any::<u8>() % 20) as usize;
+    let c1: usize = (kani::any::<u8>() % 20) as usize;
+    let budget: usize = (kani::any::<u8>() % 50) as usize;
+    let mut paths = [c0, c1, 0usize];
+
+    let r0 = charge_block_prefixes(0, Edge::Goto(2), &mut paths, budget);
+    if c0 > budget {
+        assert!(r0.is_err());
+        return;
+    }
+    let after0 = r0.expect("first predecessor fits");
+    assert_eq!(after0 + c0, budget);
+    assert_eq!(paths[2], c0);
+
+    let r1 = charge_block_prefixes(1, Edge::Goto(2), &mut paths, after0);
+    if c1 > after0 {
+        assert!(r1.is_err());
+    } else {
+        let after1 = r1.expect("second predecessor fits");
+        assert_eq!(after1 + c0 + c1, budget);
+        assert_eq!(paths[2], c0 + c1);
+    }
+}
