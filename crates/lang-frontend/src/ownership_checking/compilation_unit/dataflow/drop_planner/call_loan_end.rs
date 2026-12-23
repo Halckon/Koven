@@ -8,7 +8,7 @@ use crate::{
         UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
         UnitLoanTarget,
     },
-    parser::{Expression, LiteralKind},
+    parser::{Expression, IntegerLiteralKind, LiteralKind},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, ParameterMode, StringOperationKind,
@@ -209,6 +209,140 @@ impl DropPlanner<'_, '_> {
 
     // Shared also admits proven temporary owners and field parents. Exclusive
     // remains root-only; both reuse registered tokens and the existing unwind traversal.
+    /// A bounded ordinary direct borrow of an already completed owned Result.
+    /// This qualifies the existing pending action, not a synthetic loan end.
+    fn observes_owned_result_argument_return(&self, loan: &UnitLoanFact) -> Option<()> {
+        let checker = self.checker;
+        let typed = checker.typed;
+        let call = loan.call();
+        let operand = loan.argument();
+        let consumer = self.direct_call_for_loan(loan, LoanKind::Shared)?;
+        let producer = typed.call(operand)?;
+        let [mapping] = consumer.arguments() else {
+            return None;
+        };
+        let node = checker
+            .parsed
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .ok()?;
+        let Expression::Call { arguments, .. } = node.payload() else {
+            return None;
+        };
+        let [raw] = arguments.as_slice() else {
+            return None;
+        };
+        let expressions = checker.parsed.ast().expressions();
+        let Expression::Call {
+            arguments: producer_arguments,
+            ..
+        } = expressions.get(operand.expression()).ok()?.payload()
+        else {
+            return None;
+        };
+        let result = producer.return_type();
+        if call.source_unit() != checker.source_unit
+            || operand != checker.unit_expression(raw.value)
+            || loan.target() != &UnitLoanTarget::Temporary(operand)
+            || raw.named_prefix.is_some()
+            || raw.mode_marker.is_some()
+            || consumer.expression() != call
+            || producer.expression() != operand
+            || consumer.receiver().is_some()
+            || producer.receiver().is_some()
+            || consumer.aborts()
+            || producer.aborts()
+            || consumer.prints_line()
+            || producer.prints_line()
+            || consumer.text_primitive().is_some()
+            || producer.text_primitive().is_some()
+            || producer_arguments.len() != producer.arguments().len()
+            || !matches!(consumer.target(), UnitCallTarget::Declaration(_))
+            || !matches!(producer.target(), UnitCallTarget::Declaration(_))
+            || !consumer.instance().type_arguments().is_empty()
+            || !producer.instance().type_arguments().is_empty()
+            || producer.result_source() != CallableResultSource::Owned
+            || Some(consumer.return_type()) != typed.types().builtin(BuiltinType::Unit)
+            || checker.call_dispatch.get(&call) != Some(&true)
+            || checker.call_dispatch.get(&operand) != Some(&true)
+            || !checker.completed_arguments.contains(&operand)
+            || mapping.argument_index() != 0
+            || mapping.parameter_index() != 0
+            || mapping.mode() != ParameterMode::Borrow
+            || mapping.category() != ExpressionCategory::Temporary
+            || mapping.crosses_thread()
+            || mapping.parameter_type() != result
+            || typed.expression_type(operand) != Some(result)
+            || typed.expression_category(operand) != Some(ExpressionCategory::Temporary)
+            || typed.copyability(result) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        for (index, (argument, parameter)) in producer_arguments
+            .iter()
+            .zip(producer.arguments())
+            .enumerate()
+        {
+            let expression = checker.unit_expression(argument.value);
+            let literal = match expressions.get(argument.value).ok()?.payload() {
+                Expression::Literal(LiteralKind::Boolean(_)) => BuiltinType::Boolean,
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {
+                    BuiltinType::Int
+                }
+                _ => return None,
+            };
+            let ty = parameter.parameter_type();
+            if argument.named_prefix.is_some()
+                || argument.mode_marker.is_some()
+                || parameter.argument_index() != index
+                || parameter.parameter_index() != index
+                || !matches!(
+                    parameter.mode(),
+                    ParameterMode::Value | ParameterMode::Borrow
+                )
+                || parameter.category() != ExpressionCategory::Temporary
+                || parameter.crosses_thread()
+                || typed.types().get(ty) != Some(&UnitTypeKind::Builtin(literal))
+                || typed.expression_type(expression) != Some(ty)
+                || !checker.completed_arguments.contains(&expression)
+            {
+                return None;
+            }
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(result)?
+        else {
+            return None;
+        };
+        let [success, error] = arguments.as_slice() else {
+            return None;
+        };
+        if *declaration != checker.names.builtin_result_declaration()?
+            || Some(*success) != typed.types().builtin(BuiltinType::Unit)
+            || typed.is_resource_type(*error) != Some(false)
+        {
+            return None;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(*error)?
+        else {
+            return None;
+        };
+        (arguments.is_empty()
+            && typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind()
+                == NominalKind::Class)
+            .then_some(())
+    }
+
     fn observes_call_loan(
         &self,
         loan: &UnitLoanFact,
@@ -273,6 +407,13 @@ impl DropPlanner<'_, '_> {
                             });
                 }
                 Expression::Call { .. } => {
+                    if !control_transfer
+                        && kind == LoanKind::Shared
+                        && operand == loan.argument().expression()
+                        && self.observes_owned_result_argument_return(loan).is_some()
+                    {
+                        return true;
+                    }
                     let expression = self.checker.unit_expression(operand);
                     // The clone's receiver loan ended at its return. The pending
                     // loan borrows the result under the original grouped argument.

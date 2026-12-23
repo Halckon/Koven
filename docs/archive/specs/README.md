@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1049 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1056 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1330,4 +1330,11 @@
 - [SPEC-1239](1239-v1-elvis-scalar-when-fallback.md)：Copyable 标量 Elvis 右侧准入纯标量 `when` 表达式回退
 - [SPEC-1240](1240-v1-elvis-non-scalar-if-when-fallback.md)：非标量 Copyable Elvis 右侧准入 `if` 与 `when` 构造回退
 - [SPEC-1241](1241-v1-elvis-copyable-control-lhs.md)：Copyable Elvis 左侧准入纯 `if` 与 `when` 可空表达式
+- [SPEC-1242](1242-v1-elvis-field-cond-expr-when-subject.md)：Copyable Elvis 回退中的 `if` 条件与 `when` 主语准入字段投影及纯算术
+- [SPEC-1243](1243-v1-elvis-nested-elvis-in-fallback.md)：Copyable 标量 Elvis 回退分支内准入嵌套纯标量 Elvis
+- [SPEC-1244](1244-v1-elvis-scalar-call-expr-args.md)：Copyable 标量 Elvis 回退准入纯标量调用表达式实参
+- [SPEC-1245](1245-v1-elvis-string-concat-operand.md)：自有可空调用 Elvis 准入 `String` 拼接操作数位置
+- [SPEC-1246](1246-v1-elvis-if-when-block-val-fallback.md)：Copyable Elvis `if`/`when` 回退分支准入纯局部 `val` 块
+- [SPEC-1247](1247-v1-boolean-elvis-field-projections.md)：布尔逻辑与比较 Elvis 回退准入 Copyable 字段投影
+- [SPEC-1248](1248-v1-boolean-elvis-nested-checked-elvis.md)：布尔比较 Elvis 回退准入嵌套受检标量 Elvis
 - [SPEC-1249](1249-chained-owned-call-elvis.md)：链式 owned 可空调用临时值 Elvis 汇合

@@ -43,6 +43,8 @@ mod safe_member;
 pub use result_propagation::UnitResultPropagationDescriptor;
 mod recovery;
 mod string;
+mod when_selector;
+pub use when_selector::{UnitMapWhenMembershipDescriptor, UnitWhenSelector};
 
 pub use checker::check_compilation_unit_types;
 pub(crate) use checker::copyability::UnitTransferability;

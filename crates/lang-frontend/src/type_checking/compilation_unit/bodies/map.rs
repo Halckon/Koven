@@ -1,5 +1,9 @@
-use super::{CompilationUnitTypes, UnitExpressionId, UnitTypeId};
+use super::{
+    CompilationUnitTypes, UnitExpressionId, UnitMapWhenMembershipDescriptor, UnitTypeId,
+    UnitWhenSelector,
+};
 use crate::{name_resolution::UnitSymbolId, type_checking::IntrinsicCallable};
+use std::collections::BTreeMap;
 /// source-qualified 消费式 Map 类型移交。
 pub type UnitMapConsumeDescriptor =
     crate::type_checking::MapConsumeDescriptor<UnitExpressionId, UnitTypeId, UnitSymbolId>;
@@ -394,6 +398,7 @@ pub(crate) struct UnitMapDescriptors {
     pub(crate) consumes: Vec<UnitMapConsumeDescriptor>,
     pub(crate) sizes: Vec<UnitMapSizeDescriptor>,
     pub(crate) contains_calls: Vec<UnitMapContainsDescriptor>,
+    pub(super) when_memberships: BTreeMap<UnitWhenSelector, UnitMapWhenMembershipDescriptor>,
     pub(crate) gets: Vec<UnitMapGetDescriptor>,
     pub(crate) requires: Vec<UnitMapRequireValueDescriptor>,
     pub(crate) with_values:
@@ -403,6 +408,19 @@ pub(crate) struct UnitMapDescriptors {
 }
 
 impl CompilationUnitTypes {
+    /// Query authenticated membership at an actual ordinary when selector.
+    #[must_use]
+    pub fn map_when_membership(
+        &self,
+        control: UnitExpressionId,
+        entry: usize,
+        alternative: usize,
+    ) -> Option<&UnitMapWhenMembershipDescriptor> {
+        self.map_descriptors
+            .when_memberships
+            .get(&UnitWhenSelector::new(control, entry, alternative))
+    }
+
     /// 编译单元中所有消费式 Map 类型移交事实。
     #[must_use]
     pub fn map_consumes(&self) -> &[UnitMapConsumeDescriptor] {
