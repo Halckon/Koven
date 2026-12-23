@@ -8,7 +8,7 @@
 
 [#922](https://github.com/Halckon/Koven/pull/922) 已以 `3f11e1b03f74b67e717d1ed6c1d4cc8e879fa207` 合入 main。
 本清单在 main `aaefbdff1ed07a5c852f1713a600e56c27308ba7`（#929）复核；仅核销下表列出的有界切片。
-2026-12-23 最近核对的 main 为 `d11a337be8cae45c59d244231cf00be7d1965bc6`（#972 无本批文件交叠）；#969 已在 `6202aa37` 合入。后文本地增量尚非 main/PR 交付。
+2026-12-23 最近最终候选基线 main 为 `2d67cfb3122bba2565929ab12cfc1401dced9515`（前序 main `d11a337b` 的 #972 无本批文件交叠）；#969 已在 `6202aa37` 合入。后文本地增量尚非 main/PR 交付。
 下列定向结果仍归属历史 PR 候选
 `3a25cfd14fa5b48c096bf9c2b5d130243e590257`，基线 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。
 该树的本地合流定向 16/16，包括 inout 子 loan 清理 1 项、safe member/call 与 Elvis 14 项、
