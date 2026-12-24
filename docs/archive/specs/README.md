@@ -1375,3 +1375,5 @@
 - [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
 - [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
 - [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
+- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
