@@ -888,9 +888,18 @@ impl<'ctx> RuntimeAbi<'ctx> {
         if layout.stride != 0 {
             let free_buffer = self.context.append_basic_block(function, "drop.free");
             let done = self.context.append_basic_block(function, "drop.done");
+            // MutableList 移空后 size 为 0 但仍持有缓冲区，须按 capacity 判断，与扩容释放旧缓冲同口径；
+            // Array/List 的 header 没有 capacity，长度固定，length 即分配的元素数。
+            let allocated = if layout.header.count_fields() == 3 {
+                builder
+                    .build_extract_value(owner, 2, "capacity")?
+                    .into_int_value()
+            } else {
+                length
+            };
             let has_allocation = builder.build_int_compare(
                 IntPredicate::NE,
-                length,
+                allocated,
                 self.size_type.const_zero(),
                 "has_allocation",
             )?;
