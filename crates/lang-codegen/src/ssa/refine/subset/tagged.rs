@@ -293,16 +293,19 @@ impl Checker<'_, '_> {
             .iter()
             .map(|ty| self.c(*ty))
             .collect();
+        let inline_root = plan.root_obligation().is_some_and(|root| {
+            root.construction() == id
+                && self.c(root.result_type()) == result
+                && root.kind() == ConstructionRootKind::Inline
+        });
         let root_ok = if self.enum_type(result) {
+            // 泛型体按 MoveOnly 的 `T` 规划根义务；代入后整体可复制时它是空操作。
             plan.root_obligation().is_none()
-        } else if is_box_enum {
-            plan.root_obligation().is_some_and(|root| {
-                root.construction() == id
-                    && self.c(root.result_type()) == result
-                    && root.kind() == ConstructionRootKind::Inline
-            })
+                || inline_root
+                    && self.inputs.concrete(descriptor.result_type())
+                        != Some(descriptor.result_type())
         } else {
-            false
+            is_box_enum && inline_root
         };
         let identity = root_ok
             && self.expression_type(expression) == Some(result)

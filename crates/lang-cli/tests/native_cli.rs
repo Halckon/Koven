@@ -149,6 +149,8 @@ mod collection_reverse;
 // S3 批次 C：koven.algorithms 原地 sort() 与 sortWith()。
 #[path = "native_cli/collection_sort.rs"]
 mod collection_sort;
+#[path = "native_cli/container_safe_mutation.rs"]
+mod container_safe_mutation;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]

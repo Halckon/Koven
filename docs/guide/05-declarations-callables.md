@@ -152,7 +152,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 1. **成员优先**：receiver 的静态类型存在同名成员（含内建成员与只读属性）时，只按成员解析，扩展不参与，
    也不在成员不适用时回退到扩展。
 2. **可见性**：扩展只在其所在 package 按现行规则显式 import 后可见；未 import 时与不存在相同。例外是 `koven.builtin`
-   发布的[内建只读成员](#内建只读成员)：它们属于内建环境，始终可见。
+   发布的[内建成员](#内建只读成员)：它们属于内建环境，始终可见。
 3. **receiver 匹配**：receiver 的规范化静态类型与声明的 receiver 类型做结构匹配（集合元素位置可解出扩展自身的
    类型参数，规则同[泛型实例化](07-calls-lambdas-closures.md#候选实例化与-bound)）；不做隐式转换、数值 widening、
    子类型匹配或可空解包，`List<T>` 扩展不匹配 `MutableList<T>` receiver，`Map<K, V>` 扩展不匹配 `MutableMap<K, V>` receiver，反之亦然。
@@ -174,6 +174,9 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | `IntRange.size: Int`、`LongRange.size: Long` | 空区间为 `0`，非空区间为 `last - first + 1`；超出结果位宽时 abort `integer overflow in range size` |
 
 receiver 只被借用，可以是局部变量、字面量、临时值、字段或元素。可空 receiver 须用 `?.` 或先判空，见[安全调用](09-nullability-errors.md#安全调用-)。
+
+顺序容器的不 abort 变异成员（`removeAtOrNull`、`tryInsertAt`、`swapOrNull` 等）由同一个包以 `inout` 可信扩展发布，
+同样无需 import；合同见[顺序容器内建成员](12-collections-destructuring.md#索引是-place不是隐式-owned-返回)。
 
 ### 声明形态与分阶段边界
 

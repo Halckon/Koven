@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1175 份）"]
+subgraph Garchive["已完成（archive，1178 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1165,6 +1165,9 @@ subgraph Garchive["已完成（archive，1175 份）"]
   S1324["S1324<br/>MoveOnly 判等操作数的借用与提前退出"]
   S1325["S1325<br/>循环前已不再使用的值只析构一次"]
   S1326["S1326<br/>非空 String 与整数区间的内建只读成员"]
+  S1327["S1327<br/>随机生成覆盖循环携带的外层所有者与只靠 return 退出的循环"]
+  S1328["S1328<br/>顺序容器变异成员的不 abort 版本"]
+  S1329["S1329<br/>Array 与 MutableList 的原地排序"]
   S1350["S1350<br/>通用 lowering 的随机组合程序与独立输出核验"]
   S1351["S1351<br/>已收窄枚举载荷 Map 的 .size 借用与键查询的明确拒绝"]
   S1360["S1360<br/>同步回调内的同步回调借用外层绑定与共享捕获"]
@@ -3979,6 +3982,9 @@ S1126 --> S1127
 | SPEC-1324 | archive | [1324-v1-l1-move-only-equality-early-exit.md](1324-v1-l1-move-only-equality-early-exit.md) |
 | SPEC-1325 | archive | [1325-v1-v4-loop-unused-value-drop.md](1325-v1-v4-loop-unused-value-drop.md) |
 | SPEC-1326 | archive | [1326-v1-n03-core-readonly-members.md](1326-v1-n03-core-readonly-members.md) |
+| SPEC-1327 | archive | [1327-v1-v4-generated-loop-carried.md](1327-v1-v4-generated-loop-carried.md) |
+| SPEC-1328 | archive | [1328-v1-l20-container-safe-mutation.md](1328-v1-l20-container-safe-mutation.md) |
+| SPEC-1329 | archive | [1329-v1-s3-inplace-sort.md](1329-v1-s3-inplace-sort.md) |
 | SPEC-1350 | archive | [1350-v1-v4-generated-general-lowering.md](1350-v1-v4-generated-general-lowering.md) |
 | SPEC-1351 | archive | [1351-v1-n08-map-payload-size-borrow.md](1351-v1-n08-map-payload-size-borrow.md) |
 | SPEC-1360 | archive | [1360-v1-n04-nested-borrowed-callback-captures.md](1360-v1-n04-nested-borrowed-callback-captures.md) |

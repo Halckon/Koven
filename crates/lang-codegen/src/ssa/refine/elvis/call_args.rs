@@ -2,11 +2,14 @@
 use super::super::RefineInputs;
 use lang_frontend::{
     ast::ExpressionId,
-    ownership_checking::OwnershipBindingKind,
+    ownership_checking::{
+        LoanKind, OwnershipBindingKind, UnitLoanTarget, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
+    },
     parser::{CallArgument, Expression, StringPart},
     type_checking::{
-        BuiltinType, Copyability, ExpressionCategory, ParameterMode, UnitCallArgumentDescriptor,
-        UnitExpressionId, UnitTypeKind,
+        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
+        UnitCallArgumentDescriptor, UnitCallTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -220,6 +223,74 @@ fn scalar_argument(
         && inputs.typed.expression_falls_through(expression) == Some(true)
         && inputs.owned.call_argument_completed(expression)
         && super::pure_read::pure_copyable_read(inputs, actual.value, 0)
+}
+
+/// SPEC-1328：独占借用具名位置的直接调用（`xs.removeFirstOrNull()`、`take(&xs)`）。独占借用在
+/// 调用返回时结束且不移走所有者，其余实参只读标量，因此两条分支的清理相同。它会改写调用方
+/// 存储，标量链因此只在无条件求值的左侧接受它；owned 链由出口平衡检查把关，惰性位置也可用。
+pub(super) fn exclusive_place_call(
+    inputs: &RefineInputs<'_>,
+    source: ExpressionId,
+    result: UnitTypeId,
+) -> bool {
+    let id = UnitExpressionId::new(inputs.source_unit, source);
+    let Ok(Expression::Call { arguments, .. }) = inputs
+        .parsed
+        .ast()
+        .expressions()
+        .get(source)
+        .map(|node| node.payload())
+    else {
+        return false;
+    };
+    let Some(call) = inputs.typed.call(id) else {
+        return false;
+    };
+    let receiver = match call.receiver() {
+        None => false,
+        Some(_)
+            if inputs.owned.receiver_fact(id).is_some_and(|fact| {
+                fact.kind() == UnitReceiverOwnershipKind::ExclusiveLoan
+                    && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(_))
+            }) =>
+        {
+            true
+        }
+        Some(_) => return false,
+    };
+    let exclusive = |argument: &UnitCallArgumentDescriptor, value| {
+        argument.mode() == ParameterMode::Inout
+            && inputs.owned.loans().iter().any(|loan| {
+                loan.call() == id
+                    && loan.argument() == UnitExpressionId::new(inputs.source_unit, value)
+                    && loan.kind() == LoanKind::Exclusive
+                    && matches!(loan.target(), UnitLoanTarget::Place(_))
+            })
+    };
+    inputs.typed.expression_category(id) == Some(ExpressionCategory::Temporary)
+        && inputs.typed.expression_falls_through(id) == Some(true)
+        && matches!(
+            call.target(),
+            UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+        )
+        && !call.aborts()
+        && call.result_source() == CallableResultSource::Owned
+        && inputs.concrete(call.return_type()) == Some(result)
+        && inputs.owned.call_may_dispatch(id) == Some(true)
+        && (receiver
+            || call
+                .arguments()
+                .iter()
+                .any(|a| a.mode() == ParameterMode::Inout))
+        && arguments.len() == call.arguments().len()
+        && arguments
+            .iter()
+            .zip(call.arguments())
+            .enumerate()
+            .all(|(index, (actual, argument))| {
+                exclusive(argument, actual.value)
+                    || scalar_argument(inputs, actual, argument, index)
+            })
 }
 
 /// 源码位置与形参位置一致、没有模式标记或具名前缀的同线程实参。
