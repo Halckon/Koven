@@ -348,10 +348,22 @@ impl Checker<'_, '_> {
                     return false;
                 }
                 let receiver_expression = receiver.expression();
+                // MoveOnly 值类临时值按字段链借用，与多级读取同一路径。
                 if typed
                     .aggregate_projection(self.id(self.ungrouped(receiver_expression)))
                     .is_some()
+                    || (self.inputs.field_chain_temporary(expression).is_some()
+                        && self
+                            .expression_type(receiver_expression)
+                            .is_some_and(|ty| self.move_value_class(ty)))
                 {
+                    if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+                        // `mk().p.id`：父对象先求值为临时值，读完叶子后析构。
+                        let admitted = self.shared_field_read_type(expression, Some(parent))
+                            == Some(self.c(projection.ty()));
+                        self.migrated |= admitted;
+                        return admitted;
+                    }
                     // 构造端对整条字段链统一就地借用后按值读取，值类中间层同样适用。
                     let admitted = self
                         .field_loan_receiver(receiver_expression, true)
@@ -363,7 +375,7 @@ impl Checker<'_, '_> {
                 }
                 let constructor = self.ungrouped(receiver_expression);
                 if typed.construction(self.id(constructor)).is_some()
-                    || self.owned_factory_result(constructor)
+                    || self.owned_call_result(constructor)
                 {
                     return self.temporary_field_read(
                         receiver_expression,

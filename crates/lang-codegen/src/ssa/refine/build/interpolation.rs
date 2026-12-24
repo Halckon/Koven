@@ -271,7 +271,7 @@ impl Builder<'_, '_> {
 
     /// `mk().label.text`：父对象只求值一次并登记为临时值，再逐层借用到叶子字段。返回的
     /// 读取序列从父对象到叶子，供调用方在归还借用后重放清理点。
-    fn temporary_field_loan(
+    pub(super) fn temporary_field_loan(
         &mut self,
         leaf: ExpressionId,
         parent: ExpressionId,

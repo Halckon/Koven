@@ -165,6 +165,8 @@ mod nullable_move_only_enum;
 mod nullable_scalar_field;
 #[path = "native_cli/owned_null_guard.rs"]
 mod owned_null_guard;
+#[path = "native_cli/temporary_field_reads.rs"]
+mod temporary_field_reads;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 

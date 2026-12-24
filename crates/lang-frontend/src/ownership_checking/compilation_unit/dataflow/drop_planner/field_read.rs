@@ -46,6 +46,15 @@ impl DropPlanner<'_, '_> {
                 if projection.kind() != UnitAggregateProjectionKind::Field {
                     return Ok(());
                 }
+                // `make().child.x`：child 仍归父对象所有，读完叶子后清理整个父对象。可复制的
+                // 中间值在它自己的读取处已清理过父对象。
+                if typed
+                    .expression_type(self.checker.unit_expression(receiver))
+                    .is_some_and(|ty| typed.copyability(ty) == Copyability::MoveOnly)
+                    && let Some(parent) = self.checker.temporary_field_owner(receiver)?
+                {
+                    constructor = parent.expression();
+                }
                 (projection.ty(), false)
             } else if let Some(safe) = typed.safe_member(unit_field) {
                 // `make().child?.x` 只借用 child。判空的是字段，清理的是完整的非空父对象。
@@ -134,7 +143,9 @@ impl DropPlanner<'_, '_> {
                 .signatures()
                 .declaration(declaration)
                 .and_then(|signature| signature.nominal())
-                .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+                .is_some_and(|nominal| {
+                    matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
+                })
         {
             return Ok(());
         }

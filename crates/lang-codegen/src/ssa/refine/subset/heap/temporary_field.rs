@@ -6,15 +6,28 @@ use lang_frontend::{
 };
 
 impl Checker<'_, '_> {
+    /// 自由函数（没有接收者）返回的自有类实例。
     pub(super) fn owned_factory_result(&self, expression: ExpressionId) -> bool {
-        use lang_frontend::type_checking::{CallableResultSource, UnitCallTarget};
+        use lang_frontend::type_checking::UnitCallTarget;
+        self.owned_call_result(expression)
+            && self
+                .inputs
+                .typed
+                .call(self.id(expression))
+                .is_some_and(|call| {
+                    matches!(call.target(), UnitCallTarget::Declaration(_))
+                        && call.receiver().is_none()
+                })
+    }
+
+    /// 任意调用返回的自有类实例；读完字段后由调用方析构。
+    pub(super) fn owned_call_result(&self, expression: ExpressionId) -> bool {
+        use lang_frontend::type_checking::CallableResultSource;
         self.inputs
             .typed
             .call(self.id(expression))
             .is_some_and(|call| {
-                matches!(call.target(), UnitCallTarget::Declaration(_))
-                    && call.receiver().is_none()
-                    && call.result_source() == CallableResultSource::Owned
+                call.result_source() == CallableResultSource::Owned
                     && self
                         .expression_type(expression)
                         .is_some_and(|ty| self.class(ty))
