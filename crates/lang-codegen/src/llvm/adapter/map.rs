@@ -368,6 +368,36 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.values.insert(*result, new_owner.into());
             }
+            Operation::MapPutInout { loan, key, value } => {
+                let map_ty = access_type(self.function, PlaceAccess::Loan(*loan))?;
+                let pointer = self.access(PlaceAccess::Loan(*loan))?;
+                let name = format!("map.put.inout.i{}", instruction.id.index());
+                let owner_header = self
+                    .builder
+                    .build_load(
+                        self.dependencies.type_map.basic_type(map_ty)?,
+                        pointer,
+                        &format!("{name}.header"),
+                    )?
+                    .into_struct_value();
+                let key_val = self.value(*key)?;
+                let val_val = self.value(*value)?;
+                let updated = map::put(
+                    self.context,
+                    self.llvm,
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.type_map,
+                    self.dependencies.runtime,
+                    self.module,
+                    map_ty,
+                    owner_header,
+                    key_val,
+                    val_val,
+                    &name,
+                )?;
+                self.builder.build_store(pointer, updated)?;
+            }
             Operation::MapRemove { owner, key } => {
                 let [result, removed] = results.as_slice() else {
                     return Err(invalid_result_count("map remove", 2, results.len()));
@@ -389,6 +419,47 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     &value_name(*result),
                 )?;
                 self.values.insert(*result, new_owner.into());
+                let removed_value = if self
+                    .module
+                    .presence_payload_type(value_type(self.function, *removed)?)
+                    .is_some()
+                {
+                    self.build_map_result(*removed, present, removed_value)?
+                } else {
+                    removed_value
+                };
+                self.values.insert(*removed, removed_value);
+            }
+            Operation::MapRemoveInout { loan, key } => {
+                let [removed] = results.as_slice() else {
+                    return Err(invalid_result_count("map remove inout", 1, results.len()));
+                };
+                let map_ty = access_type(self.function, PlaceAccess::Loan(*loan))?;
+                let pointer = self.access(PlaceAccess::Loan(*loan))?;
+                let name = format!("map.remove.inout.i{}", instruction.id.index());
+                let owner_header = self
+                    .builder
+                    .build_load(
+                        self.dependencies.type_map.basic_type(map_ty)?,
+                        pointer,
+                        &format!("{name}.header"),
+                    )?
+                    .into_struct_value();
+                let key_val = self.resolve_map_key(*key)?;
+                let (updated, present, removed_value) = map::remove(
+                    self.context,
+                    self.llvm,
+                    &self.builder,
+                    self.llvm_function,
+                    self.dependencies.type_map,
+                    self.dependencies.runtime,
+                    self.module,
+                    map_ty,
+                    owner_header,
+                    key_val,
+                    &name,
+                )?;
+                self.builder.build_store(pointer, updated)?;
                 let removed_value = if self
                     .module
                     .presence_payload_type(value_type(self.function, *removed)?)

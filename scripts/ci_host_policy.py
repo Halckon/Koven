@@ -13,11 +13,29 @@ import re
 import subprocess
 
 
-VERSION = "2"
+VERSION = "3"
 FRONTEND = re.compile(
     r"crates/lang-frontend/src/(lexer|parser|ownership_checking|type_checking|name_resolution)"
     r"/(?:[a-z0-9_]+/)*[a-z0-9_]+\.rs"
 )
+# Platform-neutral code: typed SSA construction, pure kernels and tests that reach the host only
+# through the same generated program. Each entry is (root, suffix); the rest of the path must not
+# name a sensitive area. LLVM, native, ABI, runtime and CLI build code stay outside this list.
+NEUTRAL_ROOTS = (
+    ("crates/lang-codegen/src/ssa/refine/build/", ".rs"),
+    ("crates/lang-codegen/src/ssa/", ".rs"),
+    ("crates/lang-codegen-kernel/", ".rs"),
+    ("crates/lang-frontend-kernel/", ".rs"),
+    ("crates/lang-frontend/tests/", ".rs"),
+    ("crates/lang-cli/tests/native_cli/", ".rs"),
+    ("crates/lang-cli/tests/project_cli/", ".rs"),
+    ("conformance/", ".ko"),
+    ("conformance/", ".json"),
+    ("formal/", ".lean"),
+    ("scripts/loan_kernel/", ".rs"),
+)
+NEUTRAL_FILES = frozenset(("crates/lang-cli/tests/native_cli.rs", "crates/lang-cli/tests/project_cli.rs",
+                           "scripts/rust-size-policy.json"))
 DOC_ROOTS = ("docs/specs/", "docs/archive/", "docs/architecture/", "docs/development/",
              "docs/adr/", "docs/proposals/", "docs/reviews/")
 ROADMAP_DOCS = frozenset("docs/roadmap/" + name for name in
@@ -45,8 +63,19 @@ def documentation_only(path, mode):
     return path.endswith(".md") and path.rpartition("/")[0] in ("", "docs")
 
 
+def neutral(path):
+    """Longest listed root wins, so `refine/build/` is not read as a build-system path."""
+    if path in NEUTRAL_FILES:
+        return True
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", path):
+        return False
+    roots = [root for root, suffix in NEUTRAL_ROOTS if path.startswith(root) and path.endswith(suffix)]
+    return bool(roots) and not SENSITIVE.search(path[len(max(roots, key=len)):])
+
+
 def portable(path):
-    return documentation_only(path, "100644") or bool(FRONTEND.fullmatch(path) and not SENSITIVE.search(path))
+    return (documentation_only(path, "100644") or neutral(path)
+            or bool(FRONTEND.fullmatch(path) and not SENSITIVE.search(path)))
 
 
 def report(reason, count=None):

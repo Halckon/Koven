@@ -1356,6 +1356,20 @@
 - [SPEC-1277](1277-v1-l1-generic-enum-value-class-payload-equatable.md)：闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界
 - [SPEC-1278](1278-v1-l1-move-value-class-string-equality.md)：含 `String` 字段的 MoveOnly `value class` 支持直接 `==`/`!=`
 - [SPEC-1279](1279-v1-l1-move-enum-string-equality.md)：含 `String` 载荷的 MoveOnly `enum class` 支持直接 `==`/`!=`
+- [SPEC-1281](1281-v1-l20-signed-literal-elvis-if-when-fallbacks.md)：L20 Elvis `if`/`when` 回退准入带符号字面量
+- [SPEC-1282](1282-v1-l20-nested-elvis-scalar-expression-operands.md)：L20 嵌套 Elvis 准入纯标量表达式操作数
+- [SPEC-1283](1283-v1-n08-inout-receiver-result-propagation.md)：N08 `inout` 可变接收者方法前序借用临时 `String` 后的 `Result` 传播
+- [SPEC-1284](1284-v1-n08-enum-case-string-field-interpolation.md)：N08 具名 `EnumCase`（含 `Result`）`String` 字段直接插值
+- [SPEC-1285](1285-v1-l20-nested-elvis-diverging-rhs.md)：L20 嵌套 Elvis 准入内层发散右侧
+- [SPEC-1286](1286-v1-l1-value-class-string-display.md)：L1 值类 `String` 字段直接插值与泛型 `Display` 特化
+- [SPEC-1287](1287-v1-l1-generic-value-string-map-keys.md)：L1 闭合 `MoveOnly` 泛型值类 `String` Map 键
+- [SPEC-1288](1288-v1-l1-generic-enum-string-map-keys.md)：L1 闭合泛型枚举 `String` Map 键
+- [SPEC-1289](1289-v1-l20-map-remove-elvis.md)：L20 `MutableMap.remove` Elvis 汇合与插值
+- [SPEC-1290](1290-v1-l1-generic-enum-value-payload-map-keys.md)：L1 闭合泛型枚举非泛型值类载荷 Map 键
+- [SPEC-1291](1291-v1-l20-chained-map-remove-elvis.md)：L20 链式 `MutableMap.remove` 嵌套 Elvis 汇合
+- [SPEC-1292](1292-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
+- [SPEC-1293](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
+- [SPEC-1294](1294-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键
 - [SPEC-1296](1296-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1297](1297-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1298](1298-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退

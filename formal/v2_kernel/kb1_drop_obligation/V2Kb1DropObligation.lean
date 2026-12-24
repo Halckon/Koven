@@ -367,4 +367,34 @@ theorem uniformSlot_rank_strict_on_change (s : UniformSlot) (o : Option UniformS
     | multiple =>
       cases t <;> simp [mergeUniformSlot] at hne
 
+-- ============================================================================
+-- Theorem 17–22: Cleanup-action bijections & UniformSlot rank monotonicity
+-- ============================================================================
+
+theorem exitCleanup_noDrop_iff_moved (a : Avail) :
+    exitCleanup a = .noDrop ↔ a = .moved := by
+  cases a <;> simp [exitCleanup]
+
+theorem exitCleanup_unconditional_iff_owned (a : Avail) :
+    exitCleanup a = .unconditionalDrop ↔ a = .owned := by
+  cases a <;> simp [exitCleanup]
+
+theorem exitCleanup_conditional_iff_maybeMoved (a : Avail) :
+    exitCleanup a = .conditionalDrop ↔ a = .maybeMoved := by
+  cases a <;> simp [exitCleanup]
+
+theorem runExitCleanup_conditional_never_drops_moved (c : ConcreteState) (h : c ≠ .liveOwned) :
+    (runExitCleanup .conditionalDrop c).2 = 0 := by
+  cases c <;> simp [runExitCleanup] at h ⊢
+
+theorem uniformSlot_rank_le_two (s : UniformSlot) :
+    uniformSlotRank s ≤ 2 := by
+  cases s <;> simp [uniformSlotRank]
+
+theorem uniformSlot_rank_mono (s : UniformSlot) (o : Option UniformSlot) :
+    uniformSlotRank s ≤ uniformSlotRank (mergeUniformSlot s o) := by
+  by_cases h : mergeUniformSlot s o = s
+  · rw [h]; exact Nat.le_refl _
+  · exact Nat.le_of_lt (uniformSlot_rank_strict_on_change s o h)
+
 end V2Kb1DropObligation

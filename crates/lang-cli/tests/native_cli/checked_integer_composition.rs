@@ -99,3 +99,131 @@ fun main(): Unit {
         b"drop\n42\ndrop\nrange\ndrop\noverflow\ndrop\nmissing\n",
     );
 }
+
+#[test]
+fn l20_fallbacks_support_signed_literals_in_if_and_when_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun lookupOrWhen(xs: List<Int>, i: Int): Int = xs.getOrNull(i) ?: when (i) {
+    -1 -> 99
+    else -> 0
+}
+
+fun divOrIf(a: Int, b: Int, flag: Boolean): Int = a.checkedDiv(b) ?: if (flag) -1 else -2
+
+fun divOrWhen(a: Int, b: Int): Int = a.checkedDiv(b) ?: when (b) {
+    0 -> -1
+    else -> -2
+}
+
+fun convertOrIf(x: Long, flag: Boolean): Int = x.toIntOrNull() ?: if (flag) -1 else -2
+
+fun convertOrWhen(x: Long): Int = x.toIntOrNull() ?: when (x) {
+    0L -> 0
+    else -> -9
+}
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${lookupOrWhen(xs, 1)} ${lookupOrWhen(xs, -1)} ${lookupOrWhen(xs, 5)}")
+    println("${divOrIf(10, 2, true)} ${divOrIf(10, 0, true)} ${divOrIf(10, 0, false)}")
+    println("${divOrWhen(10, 2)} ${divOrWhen(10, 0)}")
+    println("${convertOrIf(42L, true)} ${convertOrIf(99999999999L, true)} ${convertOrIf(99999999999L, false)}")
+    println("${convertOrWhen(42L)} ${convertOrWhen(99999999999L)}")
+}
+"#,
+        b"20 99 0
+5 -1 -2
+5 -1
+42 -1 -2
+42 -9
+",
+    );
+}
+
+#[test]
+fn l20_nested_elvis_supports_scalar_expression_operands_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun checkedArg(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: -99
+
+fun checkedRecv(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: (a + 1).checkedMinus(c) ?: -99
+
+fun lookupExprIdx(xs: List<Int>, i: Int, j: Int): Int =
+    xs.getOrNull(i) ?: xs.getOrNull(j + 1) ?: -1
+
+fun convertExprRecv(x: Long, y: Long): Int =
+    x.toIntOrNull() ?: (y + 1L).toIntOrNull() ?: -1
+
+fun checkedThenLookup(xs: List<Int>, a: Int, b: Int, i: Int): Int =
+    a.checkedPlus(b) ?: xs.getOrNull(i + 1) ?: -1
+
+fun convertByteExpr(x: Int, y: Int): Byte =
+    x.toByteOrNull() ?: (y + 1).toByteOrNull() ?: 0.toByte()
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${checkedArg(2147483647, 1, 5)} ${checkedArg(3, 4, 5)}")
+    println("${checkedRecv(10, 2, 5)} ${checkedRecv(10, 2147483647, 5)}")
+    println("${lookupExprIdx(xs, 5, 0)} ${lookupExprIdx(xs, 5, 5)}")
+    println("${convertExprRecv(999999999999L, 41L)} ${convertExprRecv(7L, 41L)}")
+    println("${checkedThenLookup(xs, 2147483647, 1, 0)}")
+    println("${convertByteExpr(999, 41)}")
+}
+"#,
+        b"2147483641 7
+12 6
+20 -1
+42 7
+20
+42
+",
+    );
+}
+
+#[test]
+fn l20_nested_elvis_supports_diverging_rhs_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun checkedReturn(a: Int, b: Int, c: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: return -99
+
+fun checkedThreeDeepReturn(a: Int, b: Int, c: Int, d: Int): Int =
+    a.checkedPlus(b) ?: a.checkedMinus(c + 1) ?: b.checkedTimes(d) ?: return -77
+
+fun lookupReturn(xs: List<Int>, i: Int, j: Int): Int =
+    xs.getOrNull(i) ?: xs.getOrNull(j + 1) ?: return -1
+
+fun convertReturn(x: Long, y: Long): Int =
+    x.toIntOrNull() ?: (y + 1L).toIntOrNull() ?: return -5
+
+fun loopBreak(xs: List<Int>): Int {
+    var total = 0
+    var i = 0
+    while (i < 5) {
+        val v = xs.getOrNull(i) ?: xs.getOrNull(i + 1) ?: break
+        total = total + v
+        i = i + 1
+    }
+    return total
+}
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    println("${checkedReturn(2147483647, 1, 5)} ${checkedReturn(-2147483648, -1, 5)} ${checkedReturn(3, 4, 5)}")
+    println("${checkedThreeDeepReturn(-2147483648, -2, 5, 3)} ${checkedThreeDeepReturn(-2147483648, -2, 5, 2000000000)}")
+    println("${lookupReturn(xs, 5, 0)} ${lookupReturn(xs, 5, 5)}")
+    println("${convertReturn(999999999999L, 41L)} ${convertReturn(999999999999L, 999999999999L)}")
+    println("${loopBreak(xs)}")
+}
+"#,
+        b"2147483641 -99 7
+-6 -77
+20 -1
+42 -5
+30
+",
+    );
+}

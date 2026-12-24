@@ -599,7 +599,9 @@ pub(super) fn verify_operation(
         | Operation::MapWithValue { .. }
         | Operation::MapResultUnwrap { .. }
         | Operation::MapPut { .. }
-        | Operation::MapRemove { .. } => {
+        | Operation::MapPutInout { .. }
+        | Operation::MapRemove { .. }
+        | Operation::MapRemoveInout { .. } => {
             map::verify_map_operation(module, function, &instruction.operation, &results)
         }
         Operation::FieldPlace { base, field } => {

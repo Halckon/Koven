@@ -177,4 +177,41 @@ theorem swap_rejects_slot_and_payload_same_iface (ifaceId siteA siteB : Nat) :
                      .payloadAccess (.anyIface ifaceId) siteB = false := by
   rfl
 
+-- ============================================================================
+-- Theorem 16–21: `packValue` identity, `allowOverwrite` mismatch & `bindGenericInout` laws
+-- ============================================================================
+
+theorem packValue_iface_and_payload (ifaceId payloadTy capMask dropTbl : Nat) :
+    (packValue ifaceId payloadTy capMask dropTbl).ifaceId = ifaceId ∧
+    (packValue ifaceId payloadTy capMask dropTbl).payloadTypeId = payloadTy := by
+  exact ⟨rfl, rfl⟩
+
+theorem allowOverwrite_false_of_ne (dstMode : AccessMode) (dstTy rhsTy : Ty)
+    (hne : dstTy ≠ rhsTy) :
+    allowOverwrite dstMode dstTy rhsTy = false := by
+  unfold allowOverwrite
+  rw [beq_false_of_ne hne]
+  simp
+
+theorem bindGenericInout_slotAccess_unchanged (ty : Ty) (site : Nat) :
+    bindGenericInout .slotAccess ty site = ty := by
+  cases ty <;> rfl
+
+theorem bindGenericInout_openedSkolem_unchanged (mode : AccessMode) (ifaceId s0 site : Nat) :
+    bindGenericInout mode (.openedSkolem ifaceId s0) site = .openedSkolem ifaceId s0 := by
+  cases mode <;> rfl
+
+theorem allowGenericSwap_refl_concrete (mA mB : AccessMode) (id sA sB : Nat) :
+    allowGenericSwap mA (.concrete id) sA mB (.concrete id) sB = true := by
+  simp [allowGenericSwap, bindGenericInout_concrete_unchanged]
+
+theorem allowGenericSwap_distinct_concrete_false (mA mB : AccessMode) (id1 id2 sA sB : Nat)
+    (hne : id1 ≠ id2) :
+    allowGenericSwap mA (.concrete id1) sA mB (.concrete id2) sB = false := by
+  simp only [allowGenericSwap, bindGenericInout_concrete_unchanged]
+  apply beq_false_of_ne
+  intro h
+  injection h with hid
+  exact hne hid
+
 end V2Kb5ExistentialAbstraction

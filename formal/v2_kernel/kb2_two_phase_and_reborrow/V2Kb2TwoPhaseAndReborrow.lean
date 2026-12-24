@@ -203,4 +203,51 @@ theorem receiver_distinct_root_always_allows_activation (se : SharedEnd) :
     activationAllowed (survivingLoansAtActivation false se) = true := by
   cases se <;> rfl
 
+-- ============================================================================
+-- Theorem 17–22: K4 suspension algebra & exact receiver activation iff
+-- ============================================================================
+
+theorem parentSuspendedConflict_nil (a : AccessKind) :
+    parentSuspendedConflict a [] = false := by
+  rfl
+
+theorem k4_live_shared_child_blocks_move_and_excl (children : List ChildLoan)
+    (c : ChildLoan) (hmem : c ∈ children)
+    (hlive : c.live = true) (hov : c.overlapsTarget = true) (hsh : c.kind = .shared) :
+    parentSuspendedConflict .move children = true ∧
+    parentSuspendedConflict .exclusiveBorrow children = true := by
+  constructor <;>
+  · unfold parentSuspendedConflict
+    rw [List.any_eq_true]
+    refine ⟨c, hmem, ?_⟩
+    rw [hlive, hov, hsh]
+    rfl
+
+theorem k4_read_conflict_implies_live_overlapping_exclusive (children : List ChildLoan)
+    (h : parentSuspendedConflict .read children = true) :
+    ∃ c ∈ children, c.live = true ∧ c.overlapsTarget = true ∧ c.kind = .exclusive := by
+  unfold parentSuspendedConflict at h
+  rw [List.any_eq_true] at h
+  rcases h with ⟨c, hmem, hc⟩
+  cases hlive : c.live <;> cases hov : c.overlapsTarget <;> cases hk : c.kind <;>
+    simp [hlive, hov, hk, accessConflicts] at hc
+  exact ⟨c, hmem, hlive, hov, hk⟩
+
+theorem k4_parentSuspendedConflict_mono_sublist (a : AccessKind) (c1 c2 : List ChildLoan)
+    (hsub : ∀ c ∈ c1, c ∈ c2) (h : parentSuspendedConflict a c1 = true) :
+    parentSuspendedConflict a c2 = true := by
+  unfold parentSuspendedConflict at h ⊢
+  rw [List.any_eq_true] at h ⊢
+  rcases h with ⟨c, hmem, hc⟩
+  exact ⟨c, hsub c hmem, hc⟩
+
+theorem activationAllowed_append_iff (l1 l2 : List LoanKind) :
+    activationAllowed (l1 ++ l2) = (activationAllowed l1 && activationAllowed l2) := by
+  cases l1 <;> cases l2 <;> rfl
+
+theorem receiver_activation_iff (sameRoot : Bool) (se : SharedEnd) :
+    activationAllowed (survivingLoansAtActivation sameRoot se) = true ↔
+      sameRoot = false ∨ se = .innerReturn := by
+  cases sameRoot <;> cases se <;> decide
+
 end V2Kb2TwoPhaseAndReborrow

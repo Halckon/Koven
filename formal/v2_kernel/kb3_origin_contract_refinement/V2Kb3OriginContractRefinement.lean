@@ -303,4 +303,37 @@ theorem two_exit_mismatch_order_indep (e1 e2 : Option (Nat × Nat × Nat)) :
               · have ha2 : a2 ≤ a1 := by omega
                 simp [ha, ha2]
 
+-- ============================================================================
+-- Theorem 16–21: Local left-exclusion, refinement append & mismatch idempotence
+-- ============================================================================
+
+theorem covers_local_left_false (v : Nat) (actual : OriginSel) :
+    covers (.localVar v) actual = false := by
+  cases actual <;> rfl
+
+theorem covers_distinct_param_false (p q : Nat) (hne : p ≠ q) :
+    covers (.paramSelf p) (.paramSelf q) = false ∧
+    covers (.allOrigins p) (.allOrigins q) = false := by
+  have h : (p == q) = false := beq_false_of_ne hne
+  simp [covers, h]
+
+theorem coveredByList_nil_false (actual : OriginSel) :
+    coveredByList [] actual = false := by
+  rfl
+
+theorem contractRefines_append_left (a b sig : List OriginSel) :
+    contractRefines (a ++ b) sig = (contractRefines a sig && contractRefines b sig) := by
+  simp [contractRefines, List.all_append]
+
+theorem mismatchKeyLe_refl (k : Nat × Nat × Nat) :
+    mismatchKeyLe k k = true := by
+  rcases k with ⟨s, e, a⟩
+  simp [mismatchKeyLe]
+
+theorem pickEarliestMismatch_idem (e : Option (Nat × Nat × Nat)) :
+    pickEarliestMismatch e e = e := by
+  cases e with
+  | none => rfl
+  | some k => simp [pickEarliestMismatch, mismatchKeyLe_refl]
+
 end V2Kb3OriginContractRefinement

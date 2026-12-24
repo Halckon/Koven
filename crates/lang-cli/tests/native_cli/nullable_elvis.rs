@@ -518,9 +518,13 @@ fun main() { val label = "outer"; val x = 1.checkedDiv(0) ?: (1.checkedPlus(take
         r#"class Boxed(val n: Int)
 fun some(boxed: Boxed): Int? = boxed.n
 fun main() { val box = Boxed(3); val x = 1.checkedDiv(0) ?: (some(box) ?: 7); println("${x}") }"#,
+    ]);
+    // SPEC-1285: diverging RHS inside nested Elvis chains is now supported.
+    assert_both_native_entries(
         r#"fun early(n: Int): Int { return n.checkedDiv(0) ?: (n.checkedDiv(1) ?: return 7) }
 fun main() { println("${early(0)}") }"#,
-    ]);
+        b"0\n",
+    );
 }
 
 fn assert_unsupported_elvis(programs: &[&str]) {

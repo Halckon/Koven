@@ -5,9 +5,11 @@
 ## 合入与发布分开
 
 - 纯文档 PR 和 `main` 推送保留文档与脚本校验、尺寸、依赖和汇总检查，跳过 Rust 编译、测试、编辑器构建和 Preview。独立工作流仍按各自的输入触发。
-- 宿主策略 v2 与 PR 证据复用共用 [文档分类](../../scripts/ci_host_policy.py)。仓库根目录和 `docs/` 直属 Markdown、Spec、归档、架构、开发、ADR、提案、评审目录中的 Markdown 与 SVG，以及由文档门禁校验的路线图文件可走文档路径。移动文件时同时检查新旧路径。
+- `feature/**`、`fix/**` 分支推送不再单独触发 CI；格式、文档、尺寸和依赖检查由同一提交的 PR 运行完成。开 PR 前先在本地跑这些检查。
+- 宿主策略 v3 与 PR 证据复用共用 [文档分类](../../scripts/ci_host_policy.py)。仓库根目录和 `docs/` 直属 Markdown、Spec、归档、架构、开发、ADR、提案、评审目录中的 Markdown 与 SVG，以及由文档门禁校验的路线图文件可走文档路径。移动文件时同时检查新旧路径。
 - Guide、编译器合同、可执行教程、根目录 `LICENSE*` 和 `Cargo.*`、`docs/development/preview-candidate.md` 等脚本或构建输入不享受文档豁免。混合变更按全部路径判定，允许的可移植前端改动保留适用的 Linux 检查。其余非纯文档 `main` 推送至少跑 Linux 主干回归。
-- 平台敏感、身份或历史不完整、无法分类以及带有 `ci:macos` 标签的 PR 保留双宿主。共享 SSA/Refine、ABI、LLVM、runtime、安装包与工具链不推断为可移植。
+- 平台敏感、身份或历史不完整、无法分类以及带有 `ci:macos` 标签的 PR 保留双宿主。ABI、LLVM、native、runtime、网络与 IO、CLI 构建、安装包与工具链不推断为可移植。
+- v3 起，typed SSA 与 Refine、纯内核、形式化证明、conformance 用例、前端测试以及不涉及上述敏感名称的原生测试按平台无关处理，PR 和主干推送只跑 Linux。它们的 macOS 证据来自下述定时双宿主回归，不来自单个 PR。改动可能依赖宿主时，主动加 `ci:macos` 标签。
 - 定时及手动：当前主干每天约北京时间 03:17、15:37 启动完整双宿主回归，实际可能排队。发布前可在所需的 `main` 提交手动运行 CI。定时跑过其他提交、普通 PR 通过或 macOS 被跳过，均不替代确切发布提交的双宿主证据。
 - macOS 合并 D10 与 E2 作业，单用一台 runner、保留两套结论和产物；两套都成功才算通过。普通测试、Clippy 保持独立，Preview 构建和安装验证仍由不同作业执行。
 

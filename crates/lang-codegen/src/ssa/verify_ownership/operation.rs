@@ -685,7 +685,9 @@ pub(super) fn apply_operation(
         | Operation::MapWithValue { .. }
         | Operation::MapResultUnwrap { .. }
         | Operation::MapPut { .. }
-        | Operation::MapRemove { .. } => {
+        | Operation::MapPutInout { .. }
+        | Operation::MapRemove { .. }
+        | Operation::MapRemoveInout { .. } => {
             if let Operation::MapWithValue { action, .. } = instruction.operation {
                 closure::check_borrowed_contents(
                     action,

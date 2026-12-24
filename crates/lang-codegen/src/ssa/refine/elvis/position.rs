@@ -455,10 +455,27 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         };
         match ast.expressions().get(root).map(|node| node.payload()) {
             Ok(Expression::Name | Expression::Literal(_)) => true,
-            Ok(Expression::Prefix { .. }) => matches!(
-                signed_literal(inputs, root),
-                Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
-            ),
+            Ok(Expression::Prefix { .. }) => {
+                matches!(
+                    signed_literal(inputs, root),
+                    Some(LiteralKind::Integer(_) | LiteralKind::Float(_))
+                ) || pure_copyable_read(inputs, root, 0)
+            }
+            Ok(Expression::Binary {
+                operator:
+                    BinaryOperator::Add
+                    | BinaryOperator::Subtract
+                    | BinaryOperator::Multiply
+                    | BinaryOperator::Divide
+                    | BinaryOperator::Remainder
+                    | BinaryOperator::Shl
+                    | BinaryOperator::Shr
+                    | BinaryOperator::Ushr
+                    | BinaryOperator::BitwiseAnd
+                    | BinaryOperator::BitwiseXor
+                    | BinaryOperator::BitwiseOr,
+                ..
+            }) => pure_copyable_read(inputs, root, 0),
             Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
                 super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
             }),
@@ -474,14 +491,24 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
         }) && read(lookup.receiver()) && read(lookup.index());
     }
-    if let Some(lookup) = inputs.typed.map_get(id) {
-        let is_named_receiver = lookup.receiver().source_unit() == inputs.source_unit
-            && ungroup(lookup.receiver().expression()).is_ok_and(|r| {
+    if let Some((receiver, key)) = inputs
+        .typed
+        .map_get(id)
+        .map(|lookup| (lookup.receiver(), lookup.key()))
+        .or_else(|| {
+            inputs
+                .typed
+                .map_remove(id)
+                .map(|rem| (rem.receiver(), rem.key()))
+        })
+    {
+        let is_named_receiver = receiver.source_unit() == inputs.source_unit
+            && ungroup(receiver.expression()).is_ok_and(|r| {
                 ast.expressions()
                     .get(r)
                     .is_ok_and(|n| matches!(n.payload(), Expression::Name))
             });
-        return is_named_receiver && read(lookup.receiver()) && read(lookup.key());
+        return is_named_receiver && read(receiver) && read(key);
     }
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());
@@ -947,6 +974,29 @@ pub(super) fn result_propagation_fallback(
 }
 
 pub(super) use super::fallback::{boolean_fallback, copyable_control_lhs, scalar_binary_fallback};
+
+/// N03/L20: `Map.get` and `MutableMap.remove` share the same nullable Copyable lookup join.
+pub(super) fn map_lookup_or_remove(
+    inputs: &RefineInputs<'_>,
+    source: UnitExpressionId,
+) -> Option<(UnitExpressionId, UnitTypeId, UnitTypeId)> {
+    inputs
+        .typed
+        .map_get(source)
+        .map(|lookup| {
+            (
+                lookup.expression(),
+                lookup.value_type(),
+                lookup.result_type(),
+            )
+        })
+        .or_else(|| {
+            inputs
+                .typed
+                .map_remove(source)
+                .map(|rem| (rem.expression(), rem.value_type(), rem.result_type()))
+        })
+}
 
 fn when_entry_condition_value(
     inputs: &RefineInputs<'_>,
