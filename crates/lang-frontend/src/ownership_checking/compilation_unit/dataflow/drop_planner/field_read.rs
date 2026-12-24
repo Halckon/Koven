@@ -8,6 +8,30 @@ use crate::type_checking::{
 };
 
 impl DropPlanner<'_, '_> {
+    /// 插值操作数需要保留到整个字符串拼好的 MoveOnly 临时值：操作数本身，或
+    /// `mk().label.text` 这类只借用字段时的临时父对象（SPEC-1371）。Copyable 字段在读取后
+    /// 即由 [`Self::drop_copied_field_owner`] 清理父对象，不在此登记。
+    pub(super) fn interpolated_temporary(
+        &self,
+        operand: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
+        if self.is_move_only_temporary(operand) {
+            return Ok(Some(operand));
+        }
+        let typed = self.checker.typed;
+        if !typed
+            .expression_type(self.checker.unit_expression(operand))
+            .is_some_and(|ty| typed.copyability(ty) == Copyability::MoveOnly)
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .checker
+            .temporary_field_owner(operand)?
+            .map(|owner| owner.expression())
+            .filter(|owner| self.is_move_only_temporary(*owner)))
+    }
+
     pub(super) fn drop_copied_field_owner(
         &mut self,
         field: ExpressionId,
