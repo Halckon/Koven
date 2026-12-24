@@ -115,7 +115,7 @@ class GeneratedOwnerCiTests(unittest.TestCase):
             with self.subTest(macos=macos):
                 jobs["changes"] = {"result": "success", "outputs":
                                    {"docs": "true", "rust": "true", "editors": "false", "preview": "false",
-                                    "host_policy_version": "2", "macos": macos}}
+                                    "host_policy_version": "3", "macos": macos}}
                 jobs["test-macos-d10-e2"] = (
                     {"result": "success", "outputs": {"d10": "success", "e2": "success"}}
                     if macos == "true" else {"result": "skipped"}

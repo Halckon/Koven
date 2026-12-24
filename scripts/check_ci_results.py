@@ -15,7 +15,7 @@ def check_results(needs, event, ref, reuse_verified=False):
     for name in ("docs", "rust", "editors", "preview", "macos"):
         if outputs.get(name) not in ("true", "false"):
             errors.append(f"changes.{name} is missing or invalid")
-    if outputs.get("host_policy_version") != "2":
+    if outputs.get("host_policy_version") != "3":
         errors.append("changes.host_policy_version is missing or unsupported")
     manual_or_scheduled = event in ("workflow_dispatch", "schedule")
     macos = outputs.get("macos") == "true"

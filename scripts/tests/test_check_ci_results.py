@@ -37,7 +37,7 @@ def needs(docs_changed="false", rust_changed="false", editors_changed="false",
     jobs["changes"] = {"result": results.get("changes", "success"),
                        "outputs": {"docs": docs_changed, "rust": rust_changed,
                                    "editors": editors_changed, "preview": preview_changed,
-                                   "macos": macos, "host_policy_version": "2"}}
+                                   "macos": macos, "host_policy_version": "3"}}
     return jobs
 
 
