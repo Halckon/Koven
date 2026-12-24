@@ -647,6 +647,9 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         string: bool,
     ) -> bool {
+        if let Some(ok) = self.element_operand(expression) {
+            return ok;
+        }
         if string {
             if self.borrowed_string_name(expression) {
                 return true;

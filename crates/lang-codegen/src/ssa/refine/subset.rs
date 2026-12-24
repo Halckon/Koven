@@ -82,7 +82,7 @@ struct Checker<'i, 'a> {
     callable_ssa_types: BTreeMap<UnitSymbolId, crate::ssa::model::SsaTypeId>,
     /// Expressions lowered in branch form, whose own drop points are never emitted.
     branch_form: BTreeSet<UnitExpressionId>,
-    /// Temporary field parents whose pending loan and cleanup lower together.
+    /// Temporary field parents and element containers whose pending loan and cleanup lower together.
     temporary_field_parents: BTreeSet<UnitExpressionId>,
     /// Source operands whose interpolation borrow ends before a later part can exit.
     interpolation_operands: BTreeSet<UnitExpressionId>,

@@ -1,5 +1,5 @@
 //! AST dispatch after typed operations and the direct short-circuit chain.
-use super::super::places::MemberPlaceRoute;
+use super::super::{ActiveLoanOwner, places::MemberPlaceRoute};
 use super::{
     AccessKind, Checker, Expression, ExpressionId, ExpressionUse, Flows, OwnershipCheckingError,
     State,
@@ -156,6 +156,7 @@ impl Checker<'_> {
                     self.check_call(id, None, &arguments, state)
                 } else if self.uses_string_binary_operands(left, operator, right)
                     || self.is_nominal_comparison(id, left)
+                    || self.reads_element_operand(left, operator, right)?
                 {
                     self.check_binary_read(id, left, right, state)
                 } else {
@@ -251,7 +252,11 @@ impl Checker<'_> {
             .peekable();
         for part in parts {
             if let StringPart::Interpolation { expression, .. } = part {
-                flows = self.chain_expression(flows, expression, ExpressionUse::Read)?;
+                flows = if self.is_element_read(expression)? {
+                    self.chain_element_read(flows, id, expression)?
+                } else {
+                    self.chain_expression(flows, expression, ExpressionUse::Read)?
+                };
                 let operand = self.unit_expression(expression);
                 let completes = flows.next.is_some();
                 if let Some(&(source, requirement)) = planned.peek()
@@ -271,6 +276,11 @@ impl Checker<'_> {
                     break;
                 }
             }
+        }
+        // 元素借用保持到整个字符串完成，正常出口与提前退出各自结束。
+        let owner = ActiveLoanOwner::BinaryRead(self.unit_expression(id));
+        for edge in flows.states_mut() {
+            edge.loans.retain(|loan| loan.owner != owner);
         }
         Ok(flows)
     }

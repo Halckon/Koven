@@ -660,6 +660,11 @@ impl Builder<'_, '_> {
             ) {
                 return Ok(None);
             }
+            if let Some(lowered) =
+                self.element_null_comparison(expression, operand, operator, span)?
+            {
+                return Ok(Some(lowered));
+            }
             let field = self.ungrouped_expr(operand)?;
             if self.inputs.is_nullable_string(operand_ty)
                 && self

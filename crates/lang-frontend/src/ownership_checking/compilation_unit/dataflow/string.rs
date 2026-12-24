@@ -175,9 +175,15 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let before = self.diagnostics.len();
-        let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
+        let left_element = self.is_element_read(left)?;
+        let mut flows = if left_element {
+            self.chain_element_read(Flows::next(state), binary, left)?
+        } else {
+            self.check_expression(left, state, ExpressionUse::Read)?
+        };
         let owner = ActiveLoanOwner::BinaryRead(self.unit_expression(binary));
-        if let Some(next) = flows.next.as_mut()
+        if !left_element
+            && let Some(next) = flows.next.as_mut()
             && self.diagnostics.len() == before
             && !self.is_null_only_expression(left)
         {
@@ -233,7 +239,11 @@ impl Checker<'_> {
                 });
             }
         }
-        let mut flows = self.chain_expression(flows, right, ExpressionUse::Read)?;
+        let mut flows = if self.is_element_read(right)? {
+            self.chain_element_read(flows, binary, right)?
+        } else {
+            self.chain_expression(flows, right, ExpressionUse::Read)?
+        };
         if let Some(next) = flows.next.as_ref()
             && self.diagnostics.len() == before
             && let Some(target) = self.string_binary_field_target(right)?

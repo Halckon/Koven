@@ -679,6 +679,14 @@ impl Checker<'_, '_> {
             return false;
         };
         let admitted = match self.inputs.builtin_display(target, ty) {
+            builtin if let Some(ok) = self.element_operand(expression) => {
+                ok && (builtin == Some(BuiltinType::String)
+                    || self
+                        .inputs
+                        .source_plan
+                        .display_site(self.inputs.source_token, operand)
+                        .is_some())
+            }
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
                     || (self.inputs.interpolated_class_string_field(operand)
@@ -936,7 +944,7 @@ impl Checker<'_, '_> {
             })
         {
             self.migrated = true;
-            return self.expression(left) && self.expression(right);
+            return self.operand(expression, left, false) && self.operand(expression, right, false);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self
