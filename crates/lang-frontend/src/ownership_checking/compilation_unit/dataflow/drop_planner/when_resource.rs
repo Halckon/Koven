@@ -542,6 +542,9 @@ fn independent_initializer(checker: &Checker<'_>, id: ExpressionId, symbol: Unit
 }
 
 #[cfg(test)]
+mod a2_baseline_diagnostic;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ownership_checking::compilation_unit::formed_tests::Fixture;
