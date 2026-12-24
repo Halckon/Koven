@@ -304,10 +304,10 @@ impl RetainedAliases {
                 {
                     return Self::default();
                 }
-                if let Some(first) = proof.first_call() {
-                    if out.by_call.insert(first.call(), proof.scope).is_some() {
-                        return Self::default();
-                    }
+                if let Some(first) = proof.first_call()
+                    && out.by_call.insert(first.call(), proof.scope).is_some()
+                {
+                    return Self::default();
                 }
                 out.by_call.insert(proof.call, proof.scope);
                 out.by_scope.insert(proof.scope, proof);
