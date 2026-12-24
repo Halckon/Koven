@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1176 份）"]
+subgraph Garchive["已完成（archive，1177 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1166,6 +1166,7 @@ subgraph Garchive["已完成（archive，1176 份）"]
   S1324["S1324<br/>MoveOnly 判等操作数的借用与提前退出"]
   S1325["S1325<br/>循环前已不再使用的值只析构一次"]
   S1326["S1326<br/>非空 String 与整数区间的内建只读成员"]
+  S1330["S1330<br/>E5 第二轮编译器分层复审"]
   S1350["S1350<br/>通用 lowering 的随机组合程序与独立输出核验"]
   S1351["S1351<br/>已收窄枚举载荷 Map 的 .size 借用与键查询的明确拒绝"]
   S1360["S1360<br/>同步回调内的同步回调借用外层绑定与共享捕获"]
@@ -1189,7 +1190,6 @@ end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
-  S1330["S1330<br/>E5 第二轮编译器分层复审"]
   S1331["S1331<br/>if 后的 else -&gt; 归外层 when"]
   S1332["S1332<br/>扩展查找按 receiver 筛选"]
   S1333["S1333<br/>MoveOnly 元素用于只读运算"]
@@ -3990,6 +3990,7 @@ S1330 --> S1334
 | SPEC-1324 | archive | [1324-v1-l1-move-only-equality-early-exit.md](1324-v1-l1-move-only-equality-early-exit.md) |
 | SPEC-1325 | archive | [1325-v1-v4-loop-unused-value-drop.md](1325-v1-v4-loop-unused-value-drop.md) |
 | SPEC-1326 | archive | [1326-v1-n03-core-readonly-members.md](1326-v1-n03-core-readonly-members.md) |
+| SPEC-1330 | archive | [1330-e5-second-layered-review.md](1330-e5-second-layered-review.md) |
 | SPEC-1350 | archive | [1350-v1-v4-generated-general-lowering.md](1350-v1-v4-generated-general-lowering.md) |
 | SPEC-1351 | archive | [1351-v1-n08-map-payload-size-borrow.md](1351-v1-n08-map-payload-size-borrow.md) |
 | SPEC-1360 | archive | [1360-v1-n04-nested-borrowed-callback-captures.md](1360-v1-n04-nested-borrowed-callback-captures.md) |
@@ -4011,7 +4012,6 @@ S1330 --> S1334
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
-| SPEC-1330 | active | [1330-e5-second-layered-review.md](../../specs/active/1330-e5-second-layered-review.md) |
 | SPEC-1331 | active | [1331-when-else-ownership.md](../../specs/active/1331-when-else-ownership.md) |
 | SPEC-1332 | active | [1332-extension-lookup-by-receiver.md](../../specs/active/1332-extension-lookup-by-receiver.md) |
 | SPEC-1333 | active | [1333-moveonly-element-reads.md](../../specs/active/1333-moveonly-element-reads.md) |

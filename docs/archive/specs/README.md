@@ -1414,3 +1414,4 @@
 - [SPEC-1405](1405-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
 - [SPEC-1406](1406-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
 - [SPEC-1407](1407-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
+- [SPEC-1330](1330-e5-second-layered-review.md)：E5 第二轮编译器分层复审

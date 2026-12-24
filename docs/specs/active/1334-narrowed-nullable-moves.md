@@ -9,7 +9,7 @@
 | 所属 Phase | Phase 3–5 |
 | 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 09](../../guide/09-nullability-errors.md)、[Guide 07](../../guide/07-calls-lambdas-closures.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md) |
 | 批准依据 | 用户的 E5 持续修复目标；SPEC-1330 §4 登记的 T4、O6、R4 遗留 |
-| 前置 Spec | [SPEC-1330](1330-e5-second-layered-review.md) |
+| 前置 Spec | [SPEC-1330](../../archive/specs/1330-e5-second-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |

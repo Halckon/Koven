@@ -12,7 +12,7 @@
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
-| 阻塞项 | 无；首轮未闭合的边界见 §657，由 [SPEC-1330](../../specs/active/1330-e5-second-layered-review.md) 及原属 Spec 承接 |
+| 阻塞项 | 无；首轮未闭合的边界见 §657，由 [SPEC-1330](1330-e5-second-layered-review.md) 及原属 Spec 承接 |
 | 影响范围 | frontend、codegen、CLI/LSP/标准库的阶段合同与验收；按确认问题最小修复 |
 | 语言语义变更 | 否 |
 
@@ -17551,7 +17551,7 @@ Guide 06 要求 L0107 标识条件及主体。对象、视图和 `when (subject)
 - `lang-lsp/src/position_adapter.rs`：LSP 把裸 CR 当作行尾，`SourceMap` 只按 LF 分行。含裸 CR 的文档改用 LSP 分行规则双向换算；
   其余文档仍走行首与列检查点。是否含裸 CR 在登记源码时记录，换算不重复扫描全文。
 
-验收见 [SPEC-1330](../../specs/active/1330-e5-second-layered-review.md) 的验收表。
+验收见 [SPEC-1330](1330-e5-second-layered-review.md) 的验收表。
 
 ## 657. 首轮收尾与移交
 

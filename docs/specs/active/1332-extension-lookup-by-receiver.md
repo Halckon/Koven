@@ -9,7 +9,7 @@
 | 所属 Phase | Phase 2 |
 | 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 02](../../guide/02-names-files-packages.md)、[Guide 05](../../guide/05-declarations-callables.md#可信扩展声明) |
 | 批准依据 | 2026-12-24 用户对三项裁定建议答复「3个问题都按建议来」 |
-| 前置 Spec | [SPEC-1330](1330-e5-second-layered-review.md) |
+| 前置 Spec | [SPEC-1330](../../archive/specs/1330-e5-second-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |

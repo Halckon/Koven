@@ -6,9 +6,9 @@
   </defs>
   <rect width="136584" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="133072" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="66576" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1176 份）</text>
-  <rect x="133176" y="186" width="1072" height="19468" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="133712" y="206" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <text x="66576" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1177 份）</text>
+  <rect x="133176" y="342" width="1072" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="133712" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="134312" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="134452" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="134656" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1110,7 +1110,7 @@
   <path d="M 17340 156 C 17340 188, 11796 188, 11796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 17868 156 C 17868 188, 2820 812, 2820 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 21036 120 C 21036 152, 5724 188, 5724 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 21156 92 C 77176 92, 77176 248, 133196 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 21036 120 C 21036 152, 13908 188, 13908 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 36612 138 C 36612 170, 3084 188, 3084 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 294 C 3084 326, 2028 344, 2028 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 47700 156 C 47700 188, 3348 188, 3348 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1629,10 +1629,10 @@
   <path d="M 10212 468 C 10212 500, 5724 500, 5724 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5724 624 C 5724 656, 5196 656, 5196 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 780 C 5196 812, 4668 812, 4668 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 133316 276 C 133316 308, 133316 344, 133316 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 133316 276 C 133316 308, 133580 344, 133580 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 133316 276 C 133316 308, 133844 344, 133844 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 133316 276 C 133316 308, 134108 344, 134108 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 248 C 73612 248, 73612 413, 133196 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 248 C 73744 248, 73744 413, 133460 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 248 C 73876 248, 73876 413, 133724 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 248 C 74008 248, 74008 404, 133988 404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -6742,9 +6742,9 @@
   <text x="127956" y="87" text-anchor="middle" font-size="13">SPEC-1326</text>
   <text x="127956" y="105" text-anchor="middle" font-size="13">非空 String 与整数区</text>
   <text x="127956" y="123" text-anchor="middle" font-size="13">间的内建只读成员</text>
-  <rect x="133196" y="220" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="133316" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1330</text>
-  <text x="133316" y="261" text-anchor="middle" font-size="13">E5 第二轮编译器分层复审</text>
+  <rect x="13788" y="220" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="13908" y="243" text-anchor="middle" font-size="13">SPEC-1330</text>
+  <text x="13908" y="261" text-anchor="middle" font-size="13">E5 第二轮编译器分层复审</text>
   <rect x="133196" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="133316" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1331</text>
   <text x="133316" y="417" text-anchor="middle" font-size="13">if 后的 else -&gt; </text>
