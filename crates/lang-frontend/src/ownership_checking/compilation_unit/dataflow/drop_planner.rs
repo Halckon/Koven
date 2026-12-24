@@ -934,7 +934,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .filter(|value| {
                 Some(value.symbol) != protected
                     && !live_after.contains(&value.symbol)
-                    && !self.waits_for_loop_exit(value)
+                    && !Self::waits_for_loop_exit(self.checker, self.loop_spans.last(), value)
             })
             .map(|value| value.symbol)
             .collect::<Vec<_>>();
@@ -949,13 +949,16 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
 
     /// 在最内层循环之前声明、循环内又从未出现的值。它在循环体里始终不存活，
     /// 若在某个分支出口析构，下一轮会再析构一次；统一留给 `LoopExit` 或离开循环的转移。
-    fn waits_for_loop_exit(&self, value: &OwnedValue) -> bool {
-        self.loop_spans.last().is_some_and(|within| {
+    fn waits_for_loop_exit(
+        checker: &Checker<'_>,
+        within: Option<&crate::source::Span>,
+        value: &OwnedValue,
+    ) -> bool {
+        within.is_some_and(|within| {
             let declared_inside = within.start() <= value.declaration.start()
                 && value.declaration.end() <= within.end();
             !declared_inside
-                && !self
-                    .checker
+                && !checker
                     .references_by_span
                     .range((within.start(), 0)..(within.end(), 0))
                     .any(|(_, &symbol)| symbol == value.symbol)
@@ -970,10 +973,27 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
 
     fn drop_loop_exit(&mut self, statement: StatementId, state: &mut ValueState) {
         let live_after = &self.liveness.statement_after[statement.index()];
+        // 内层循环的出口仍在外层循环体内，按外一层循环判断。
+        let own = self
+            .checker
+            .parsed
+            .ast()
+            .statements()
+            .get(statement)
+            .ok()
+            .map(|node| node.span());
+        let enclosing = self
+            .loop_spans
+            .iter()
+            .rev()
+            .find(|span| Some(**span) != own);
         let symbols = state
             .values
             .iter()
-            .filter(|value| !live_after.contains(&value.symbol))
+            .filter(|value| {
+                !live_after.contains(&value.symbol)
+                    && !Self::waits_for_loop_exit(self.checker, enclosing, value)
+            })
             .map(|value| value.symbol)
             .collect::<Vec<_>>();
         for symbol in symbols.into_iter().rev() {
