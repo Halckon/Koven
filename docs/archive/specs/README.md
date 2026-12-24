@@ -1370,6 +1370,11 @@
 - [SPEC-1292](1292-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
 - [SPEC-1293](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
 - [SPEC-1294](1294-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键
+- [SPEC-1295](1295-inout-mutable-list-mutating-ops.md)：`inout MutableList<T>` 变更方法支持（`clear`/`removeAt`/`removeFirst`/`removeLast`/`insertAt`）
+- [SPEC-1296](1296-mutable-list-field-mutating-ops.md)：可变字段接收者的 `MutableList<T>` 变更方法支持
+- [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
+- [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
+- [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
 - [SPEC-1300](1300-v1-l1-move-nullable-string-equality.md)：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
 - [SPEC-1301](1301-v1-l1-move-nullable-value-class-fields-equality.md)：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
 - [SPEC-1302](1302-v1-l1-top-level-nullable-move-value-class-equality.md)：顶层可空 MoveOnly `value class?` 直接 `==`/`!=` 支持

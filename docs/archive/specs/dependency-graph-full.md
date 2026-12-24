@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1140 份）"]
+subgraph Garchive["已完成（archive，1145 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1141,6 +1141,11 @@ subgraph Garchive["已完成（archive，1140 份）"]
   S1292["S1292<br/>inout MutableMap.put 与 remove ?: ... Elvis 汇合"]
   S1293["S1293<br/>inout MutableMap 只读操作与下标写入"]
   S1294["S1294<br/>闭合泛型根枚举直含 IntRange/LongRange 载荷 Map 键"]
+  S1295["S1295<br/>inout MutableList&lt;T&gt; 变更方法支持（clear/removeAt/removeFirst/removeLast/insertAt）"]
+  S1296["S1296<br/>可变字段接收者的 MutableList&lt;T&gt; 变更方法支持"]
+  S1297["S1297<br/>可变字段接收者的 MutableList&lt;T&gt;.add 支持"]
+  S1298["S1298<br/>inout MutableList&lt;T&gt; 元素赋值与复合赋值支持"]
+  S1299["S1299<br/>可变字段接收者的容器元素赋值与复合赋值支持"]
   S1300["S1300<br/>MoveOnly value class / enum class 的可空 String? 字段与载荷支持直接 ==/!="]
   S1301["S1301<br/>MoveOnly value class 的可空与嵌套可空 value class? 字段支持直接 ==/!="]
   S1302["S1302<br/>顶层可空 MoveOnly value class? 直接 ==/!= 支持"]
@@ -3920,6 +3925,11 @@ S1126 --> S1127
 | SPEC-1292 | archive | [1292-v1-l20-inout-mutable-map-put-remove-elvis.md](1292-v1-l20-inout-mutable-map-put-remove-elvis.md) |
 | SPEC-1293 | archive | [1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md) |
 | SPEC-1294 | archive | [1294-v1-l1-generic-enum-range-map-keys.md](1294-v1-l1-generic-enum-range-map-keys.md) |
+| SPEC-1295 | archive | [1295-inout-mutable-list-mutating-ops.md](1295-inout-mutable-list-mutating-ops.md) |
+| SPEC-1296 | archive | [1296-mutable-list-field-mutating-ops.md](1296-mutable-list-field-mutating-ops.md) |
+| SPEC-1297 | archive | [1297-mutable-list-field-add.md](1297-mutable-list-field-add.md) |
+| SPEC-1298 | archive | [1298-inout-mutable-list-index-assignment.md](1298-inout-mutable-list-index-assignment.md) |
+| SPEC-1299 | archive | [1299-container-field-index-assignment.md](1299-container-field-index-assignment.md) |
 | SPEC-1300 | archive | [1300-v1-l1-move-nullable-string-equality.md](1300-v1-l1-move-nullable-string-equality.md) |
 | SPEC-1301 | archive | [1301-v1-l1-move-nullable-value-class-fields-equality.md](1301-v1-l1-move-nullable-value-class-fields-equality.md) |
 | SPEC-1302 | archive | [1302-v1-l1-top-level-nullable-move-value-class-equality.md](1302-v1-l1-top-level-nullable-move-value-class-equality.md) |
