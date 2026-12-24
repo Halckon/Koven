@@ -216,6 +216,58 @@ fn spec1330_when_to_if_preserves_structure_and_typing() {
     ]);
 }
 
+/// SPEC-1331：无 `else` 的 `when` 转成 `if` 后，不能取走外层 `if` 的 `else`。
+#[test]
+fn spec1331_when_to_if_never_takes_an_outer_else() {
+    assert_never_rewritten(&[
+        (
+            "then branch",
+            "fun f(p: Boolean, a: Int) {\n    if (p) when (a) {\n        1 -> println(\"one\")\n    } else println(\"outer\")\n}\n",
+            "when (a)",
+            false,
+            "if (a == 1)",
+        ),
+        (
+            "tail of an else-if chain in a then branch",
+            "fun f(p: Boolean, q: Boolean, a: Int) {\n    if (p) if (q) println(\"q\") else when (a) {\n        1 -> println(\"one\")\n    } else println(\"outer\")\n}\n",
+            "when (a)",
+            false,
+            "if (a == 1)",
+        ),
+    ]);
+}
+
+/// SPEC-1331：`else ->` 归外层 `when`，因此缺 `else` 的 `if` 可直接作为前一分支体。
+#[test]
+fn spec1331_when_if_conversions_keep_else_ownership() {
+    assert_rewritten(&[
+        (
+            "arm if without else becomes a block",
+            "fun f(a: Int, b: Boolean) {\n    when (a) {\n        1 -> if (b) println(\"inner\")\n        else -> println(\"else\")\n    }\n}\n",
+            "when (a)",
+            false,
+            "Convert 'when' to 'if'",
+            "if (a == 1) {\n        if (b) println(\"inner\")\n    } else {",
+        ),
+        (
+            "nested when in front of the outer fallback",
+            "fun f(a: Int, b: Int) {\n    when (a) {\n        1 -> when (b) {\n            2 -> println(\"inner\")\n        }\n        else -> println(\"else\")\n    }\n}\n",
+            "when (b)",
+            false,
+            "Convert 'when' to 'if'",
+            "}\n        else -> println(\"else\")",
+        ),
+        (
+            "braced inner if becomes an arm body",
+            "fun f(a: Boolean, b: Boolean) {\n    if (a) { if (b) println(\"inner\") } else println(\"else\")\n}\n",
+            "if (a)",
+            false,
+            "Replace 'if' with 'when'",
+            "a -> if (b) println(\"inner\")\n        else -> println(\"else\")",
+        ),
+    ]);
+}
+
 /// 无主体 `when` 不传播前驱条件的否定事实。
 #[test]
 fn spec1330_if_to_when_keeps_null_narrowing() {
