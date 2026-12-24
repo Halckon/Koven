@@ -42,7 +42,8 @@ LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早�
 | C9 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入，含具体 Result Copyable enum 字段和 UDP 借入结果标量字段路径。 | 不扩大到所有字段/容器投影；不与 C4 或 Linux fd 合并签收。 |
 | BR-01 / BR-02 / BR-03 / BR-04 · P1 | 递归堆根共享拓宽与 Box 活动载荷已有本地路由证据；索引和 Map 借用返回依赖 E2。E3 BR-01 不等同 E2-BR-01。 | 链表/树、Box、错根及 E2 同份源码优先复用；新的 BR 组合仍待最终边界核对，不重复已有入口。 |
 | E3-01 · 本地 | 候选 `9f677e7e` 基于 `aaefbdff`：构造参数中的 `while` 提前返回；Mac 上 `constructor_while_returns_before_allocation_in_both_public_entries` 精确定向通过 1/1（单文件与分文件 Project）。此前 `5c82aadc` 在 `358a87e9` 上的 1/1 和更旧基线的 13/13 均为历史证据，不作本轮全套或双宿主验收。 | 本地合流 `c955ce0d` 三项定向已通过 3/3；不是全量、双宿主、远端 CI 或合入证据。其余 Compatibility 消费者按 [SPEC-0341 退役登记](../../docs/architecture/unit-retirement-blockers.md) 单列，不随此窄片关闭。 |
-| SC-01 / ABI-01 / FX-01 · P2 | SC-01 独立 `fe8d916` 的 `recoverable_conversion_elvis_reads_only_the_selected_edge` 本机 1/1；此独立证据与 `c955ce0d` 整批 3/3 分开记账。ABI-01 最终跨文件夹具、FX-01 扩展失败边均未核销。 | 只复验实际受影响的交界；ABI-01 确认最终夹具与两处真实实例目标，FX-01 保留已有拒绝证据，不重复直接入口。 |
+| SC-01 / FX-01 · P2 | SC-01 独立 `fe8d916` 的 `recoverable_conversion_elvis_reads_only_the_selected_edge` 本机 1/1；此独立证据与 `c955ce0d` 整批 3/3 分开记账。FX-01 扩展失败边未核销。 | 只复验实际受影响的交界；FX-01 保留已有拒绝证据，不重复直接入口。 |
+| ABI-01 · 有界原项已对账 | [SPEC-1046](../../docs/archive/specs/1046-v2-checked-calls.md) 的 [F02 夹具与 Unit 回归](../../docs/proposals/v2-abi-dependencies.md#f02-首轮直接调用对照)，逐调用核对两个同名 provider 的 Int/Long 实际目标、参数/返回实体、正反输入顺序；[SPEC-1106](../../docs/archive/specs/1106-v2-direct-resource-abi.md) 延伸到两同型资源的真实来源、实际 ABI、返回实体、逆序析构及变异负控。历史合流 `bb85d77df` 定向 3/3，五种普通 Project 正例及 moved-root L0131 负控实测。2026-12-24 对账 main `1128344e` 与 #988 head `c18c205f` 均保留两笔祖先事实，夹具及资源/标量结构回归源码与对应历史版本相同。 | 原跨文件夹具及两个真实同型直接实例的身份与行为已具备历史定向证据，不重复新建、重跑相同用例；普通 Project 行为不证明实际 Refine 路由，当前精确树、其他宿主及更广间接调用、回调/捕获、通用 ABI 不随原项核销。 |
 | SPEC-0333 · 已归档 | [正式 Spec](../../docs/archive/specs/0333-static-map-callers.md) 已归档；[#910](https://github.com/Halckon/Koven/pull/910) 的 12 个原源 × 双入口及 4 个 P24 邻控有 28/28 原生证据。 | 不重复分派或重跑，不代替 MP-01、BR-04 或 C9。 |
 
 NET1 的 Linux fd 验收另见 [SPEC-0971](../../docs/archive/specs/0971-net1-tcp-stream.md)：26 份去重探针 × 双入口的严格 Linux 验收未签收，由 Socket 单列。macOS 行为检查、sanitizer 或软件包不能替代逐世代 fd 证据。
@@ -253,7 +254,7 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 
 **仍未完成核销（不要重复上述已经验证的窄片）**：
 
-- E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01/ABI-01 的实际扩展证据没有在上述批次核销。
+- E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01 的实际扩展证据没有在上述批次核销。ABI-01 原有界直接调用见上表；更广 ABI 组合不随该历史证据核销。
 - E3：本批可空 Range RHS when 与反序具名 Borrow 实际 Unit 邻控已过，不重复；可空 Range RHS 的二元对照、Range 端点 `?` 原错误/副作用顺序、其余两项历史具名 Value Unit 路由仍待确切树定向；上表 BR child 和 N02 的有界功能、Map Unit 来源检查已在各后继确切树实际通过，待最终交付；更一般 BR 投影与活动载荷组合未核销。
 - V1 conformance 应按已启用 Spec → 原 probe/program → oracle → 实际去向核验；静态 75 条覆盖索引不是运行 route census，199 probe + 13 验收程序仍需最终固定树/双入口/适用双宿主完整证据。query_pipeline 的当前真实 Project route 未授权恢复观察桥，历史 Unit/Project 证据不能替代。
 - 最终 E2/E3 清单的原样、扩展与 Spec 补漏应在最终合流后按改动交界定向验证，随后才能对剩余 Compatibility 消费者逐项核销并处理 SPEC-0341 退役；目前不得将整个 E2/E3、Compatibility 或所有平台门禁记为完成。

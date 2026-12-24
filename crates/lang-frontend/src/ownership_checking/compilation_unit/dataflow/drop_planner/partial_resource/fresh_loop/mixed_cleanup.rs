@@ -252,9 +252,9 @@ impl PendingCleanupPair {
             {
                 return None;
             }
-            Some(outer.pending()?)
+            outer.pending()?
         } else {
-            None
+            Vec::new()
         };
         Some((
             UnitOwnershipDeferredFact::new(
@@ -283,7 +283,7 @@ impl PendingCleanupPair {
                 ordered_peer,
                 same_round_peers: self.same_round_peers,
                 outer_pending,
-                invariant_outer: None,
+                invariant_outer: Vec::new(),
                 retained_callback: if watch.callback_retained {
                     Some(watch.callback.as_ref()?.receipt.clone())
                 } else {

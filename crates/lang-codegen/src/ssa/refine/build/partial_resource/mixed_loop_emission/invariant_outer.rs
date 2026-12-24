@@ -137,6 +137,7 @@ fn reachable(
 }
 
 pub(super) struct PostEmission {
+    index: usize,
     block: BlockRef,
     start: usize,
     owner: Slot,
@@ -146,27 +147,16 @@ pub(super) struct PostEmission {
 impl OuterState {
     pub(super) fn finish(
         &self,
-        expected: Option<&InvariantOuter>,
+        expected: &InvariantOuter,
         body: &RefinedBody,
         span: Span,
     ) -> Result<(), LoweringError> {
-        if expected.is_none() {
-            if self.binding.is_none()
-                && self.region.is_none()
-                && self.common_borrow.is_none()
-                && !self.completed
-                && !self.post_seen
-            {
-                return Ok(());
-            }
-            return Err(invalid(span));
-        }
         let Some((allocation, owner)) = self.binding else {
             return Err(invalid(span));
         };
         let drops = body.blocks.iter().flat_map(|block| &block.statements).filter(|row|
             matches!(row.op, ROp::Drop { owner: actual } if actual == owner || actual == allocation)).count();
-        let common = expected.and_then(|outer| outer.common_borrow.as_ref());
+        let common = expected.common_borrow.as_ref();
         if !self.completed
             || self.region.is_some()
             || !self.post_seen
@@ -198,14 +188,40 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(());
         };
-        let Some(expected) = state.plan.outer.as_ref().filter(|outer| outer.root == root) else {
+        let Some(index) = state
+            .plan
+            .outers
+            .iter()
+            .position(|outer| outer.root == root)
+        else {
+            if state.plan.outers.len() == 2
+                && state.plan.carrier().edge.root == root
+                && state.outers.iter().any(|outer| {
+                    outer.binding.is_none_or(|(allocation, bound)| {
+                        [allocation, bound]
+                            .iter()
+                            .any(|slot| [value, owner].contains(slot))
+                    })
+                })
+            {
+                return Err(invalid(span));
+            }
             return Ok(());
         };
+        let expected = &state.plan.outers[index];
+        let outer = &state.outers[index];
         let block = self.current(span)?;
         let rows = &self.body.blocks[block.0].statements;
         let (ty, _) = self.partial_resource_types(owner, span)?;
-        if state.outer.binding.is_some()
-            || state.outer.region.is_some()
+        if outer.binding.is_some()
+            || outer.region.is_some()
+            || state.outers.iter().any(|other| {
+                other.binding.is_some_and(|(allocation, bound)| {
+                    [allocation, bound]
+                        .iter()
+                        .any(|slot| [value, owner].contains(slot))
+                })
+            })
             || !matches!(self.loop_resource, LoopResourcePhase::Idle)
             || formed != expected.formation
             || marker != expected.marker
@@ -228,7 +244,7 @@ impl Builder<'_, '_> {
         self.mixed_loop_cleanup
             .as_mut()
             .ok_or_else(|| invalid(span))?
-            .outer
+            .outers[index]
             .binding = Some((value, owner));
         Ok(())
     }
@@ -240,7 +256,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<(), LoweringError> {
         if !self.mixed_loop_cleanup.as_ref().is_some_and(|state| {
-            state.plan.outer.is_some() && state.plan.carrier().statement == statement
+            !state.plan.outers.is_empty() && state.plan.carrier().statement == statement
         }) {
             return Ok(());
         }
@@ -249,18 +265,23 @@ impl Builder<'_, '_> {
             .mixed_loop_cleanup
             .as_ref()
             .ok_or_else(|| invalid(span))?;
-        let expected = state.plan.outer.as_ref().ok_or_else(|| invalid(span))?;
-        let Some((_, owner)) = state.outer.binding else {
-            return Err(invalid(span));
-        };
         let preheader = self.current(span)?;
         let blocks = [header, body, finished, exit];
         let first_extra = self.body.blocks.len();
-        if state.outer.region.is_some()
-            || state.outer.completed
-            || state.outer.post_seen
-            || self.bindings.get(&expected.root) != Some(&owner)
-            || self.dead.contains(&expected.root)
+        if state.outers.len() != state.plan.outers.len()
+            || state
+                .outers
+                .iter()
+                .zip(&state.plan.outers)
+                .any(|(outer, expected)| {
+                    outer
+                        .binding
+                        .is_none_or(|(_, owner)| self.bindings.get(&expected.root) != Some(&owner))
+                        || outer.region.is_some()
+                        || outer.completed
+                        || outer.post_seen
+                        || self.dead.contains(&expected.root)
+                })
             || blocks.into_iter().collect::<BTreeSet<_>>().len() != 4
             || blocks.iter().any(|block| {
                 *block == preheader
@@ -273,19 +294,21 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
-        self.mixed_loop_cleanup
+        let state = self
+            .mixed_loop_cleanup
             .as_mut()
-            .ok_or_else(|| invalid(span))?
-            .outer
-            .region = Some(Region {
-            preheader,
-            header,
-            body,
-            finished,
-            exit,
-            first_extra,
-            split_join: None,
-        });
+            .ok_or_else(|| invalid(span))?;
+        for outer in &mut state.outers {
+            outer.region = Some(Region {
+                preheader,
+                header,
+                body,
+                finished,
+                exit,
+                first_extra,
+                split_join: None,
+            });
+        }
         Ok(())
     }
 
@@ -299,15 +322,34 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_mut() else {
             return Ok(());
         };
-        if state
-            .plan
-            .outer
-            .as_ref()
-            .is_none_or(|outer| outer.common_borrow.is_none())
-        {
+        if state.plan.outers.len() == 2 {
+            let LoopResourcePhase::Joined {
+                original, carrier, ..
+            } = self.loop_resource
+            else {
+                return Err(invalid(span));
+            };
+            if state.outers.iter().any(|outer| {
+                outer.binding.is_none_or(|(allocation, bound)| {
+                    [allocation, bound]
+                        .iter()
+                        .any(|slot| [original, carrier].contains(slot))
+                })
+            }) {
+                return Err(invalid(span));
+            }
             return Ok(());
         }
-        let region = state.outer.region.as_mut().ok_or_else(|| invalid(span))?;
+        let [expected] = state.plan.outers.as_slice() else {
+            return Ok(());
+        };
+        if expected.common_borrow.is_none() {
+            return Ok(());
+        }
+        let region = state.outers[0]
+            .region
+            .as_mut()
+            .ok_or_else(|| invalid(span))?;
         if region.split_join.replace(join).is_some()
             || [region.header, region.body, region.finished, region.exit].contains(&join)
         {
@@ -324,18 +366,39 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(());
         };
-        let Some(expected) = state
-            .plan
-            .outer
-            .as_ref()
-            .filter(|_| state.plan.carrier().statement == statement)
-        else {
+        if state.plan.carrier().statement != statement || state.plan.outers.is_empty() {
             return Ok(());
-        };
-        let Some(region) = state.outer.region.as_ref() else {
+        }
+        let common_borrows: Vec<_> = state
+            .plan
+            .outers
+            .iter()
+            .zip(&state.outers)
+            .map(|(expected, outer)| self.check_invariant_outer_loop(state, expected, outer, span))
+            .collect::<Result<_, _>>()?;
+        let state = self
+            .mixed_loop_cleanup
+            .as_mut()
+            .ok_or_else(|| invalid(span))?;
+        for (outer, common_borrow) in state.outers.iter_mut().zip(common_borrows) {
+            outer.common_borrow = common_borrow;
+            outer.region = None;
+            outer.completed = true;
+        }
+        Ok(())
+    }
+
+    fn check_invariant_outer_loop(
+        &self,
+        state: &State<'_>,
+        expected: &InvariantOuter,
+        outer: &OuterState,
+        span: Span,
+    ) -> Result<Option<CommonChain>, LoweringError> {
+        let Some(region) = outer.region.as_ref() else {
             return Err(invalid(span));
         };
-        let Some((allocation, owner)) = state.outer.binding else {
+        let Some((allocation, owner)) = outer.binding else {
             return Err(invalid(span));
         };
         let slots = [allocation, owner];
@@ -351,8 +414,8 @@ impl Builder<'_, '_> {
                 && !row.pinned.iter().any(|slot| slots.contains(slot))
                 && !row.view.is_some_and(|view| slots.contains(&view))
         });
-        if state.outer.completed
-            || state.outer.post_seen
+        if outer.completed
+            || outer.post_seen
             || !matches!(self.loop_resource, LoopResourcePhase::Closed)
             || !state.seen_cleanup.complete()
             || state.explicit.is_none_or(|block| !actual.contains(&block))
@@ -371,6 +434,37 @@ impl Builder<'_, '_> {
             || !matches!(blocks[region.finished.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.exit)
         {
             return Err(invalid(span));
+        }
+        if state.plan.outers.len() == 2 {
+            let explicit = state.explicit.ok_or_else(|| invalid(span))?;
+            let natural = state.natural.ok_or_else(|| invalid(span))?;
+            if explicit == natural
+                || !matches!(blocks[region.preheader.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+                || [explicit, natural].iter().any(|block| {
+                    !reachable(blocks, &actual, region.header, region.body, *block, None)
+                        || !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+                })
+                || actual.iter().any(|block| {
+                    blocks[block.0].terminator.as_ref().is_some_and(|(term, _)| {
+                        term.successors().iter().any(|target| {
+                            (*target == region.header && ![explicit, natural].contains(block))
+                                || (*target == region.exit && *block != region.finished)
+                        })
+                    })
+                })
+                || blocks.iter().enumerate().any(|(index, block)| {
+                    let source = BlockRef(index);
+                    !actual.contains(&source) && block.terminator.as_ref().is_some_and(|(term, _)| {
+                        term.successors().iter().any(|target| {
+                            (actual.contains(target)
+                                && !(source == region.preheader && *target == region.header))
+                                || *target == region.exit
+                        })
+                    })
+                })
+            {
+                return Err(invalid(span));
+            }
         }
         let common_borrow = if let Some(expected) = expected.common_borrow.as_ref() {
             let explicit = state.explicit.ok_or_else(|| invalid(span))?;
@@ -418,14 +512,7 @@ impl Builder<'_, '_> {
                 return Err(invalid(span));
             }
         }
-        let state = self
-            .mixed_loop_cleanup
-            .as_mut()
-            .ok_or_else(|| invalid(span))?;
-        state.outer.common_borrow = common_borrow;
-        state.outer.region = None;
-        state.outer.completed = true;
-        Ok(())
+        Ok(common_borrow)
     }
 
     fn check_common_outer_borrow(
@@ -511,23 +598,24 @@ impl Builder<'_, '_> {
         &mut self,
         point: UnitDropPoint,
         selected: &[(usize, UnitDropTarget, Span)],
-    ) -> Result<Option<PostEmission>, LoweringError> {
+    ) -> Result<Vec<PostEmission>, LoweringError> {
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let Some(expected) = state.plan.outer.as_ref() else {
-            return Ok(None);
+        let Some(first) = state.plan.outers.first() else {
+            return Ok(Vec::new());
         };
-        let matching: Vec<_> = selected
-            .iter()
-            .copied()
-            .filter(|(_, target, _)| *target == expected.post.target())
-            .collect();
-        if point != expected.post.point() {
-            return if matching.is_empty() {
-                Ok(None)
-            } else {
+        if point != first.post.point() {
+            return if selected.iter().any(|(_, target, _)| {
+                state
+                    .plan
+                    .outers
+                    .iter()
+                    .any(|outer| outer.post.target() == *target)
+            }) {
                 Err(invalid(self.inputs.span))
+            } else {
+                Ok(Vec::new())
             };
         }
         self.sync_dead();
@@ -535,68 +623,91 @@ impl Builder<'_, '_> {
             .mixed_loop_cleanup
             .as_ref()
             .ok_or_else(|| invalid(self.inputs.span))?;
-        let expected = state
-            .plan
-            .outer
-            .as_ref()
-            .ok_or_else(|| invalid(self.inputs.span))?;
-        let Some((_, owner)) = state.outer.binding else {
-            return Err(invalid(self.inputs.span));
-        };
-        let [(ordinal, _, origin)] = matching.as_slice() else {
-            return Err(invalid(self.inputs.span));
-        };
-        if !state.outer.completed
-            || state.outer.region.is_some()
-            || state.outer.post_seen
-            || self.bindings.get(&expected.root) != Some(&owner)
-            || self.dead.contains(&expected.root)
-            || *ordinal != expected.ordinal
-            || *origin != expected.marker
-            || self.caller_drop_facts().get(*ordinal) != Some(&expected.post)
-        {
-            return Err(invalid(self.inputs.span));
-        }
         let block = self.current(self.inputs.span)?;
-        Ok(Some(PostEmission {
-            block,
-            start: self.body.blocks[block.0].statements.len(),
-            owner,
-            origin: *origin,
-        }))
+        let start = self.body.blocks[block.0].statements.len();
+        let mut receipts = Vec::new();
+        let mut previous = None;
+        for (index, (expected, outer)) in state
+            .plan
+            .outers
+            .iter()
+            .zip(&state.outers)
+            .enumerate()
+            .rev()
+        {
+            let Some((_, owner)) = outer.binding else {
+                return Err(invalid(self.inputs.span));
+            };
+            let mut matching = selected
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, target, _))| *target == expected.post.target());
+            let Some((position, (ordinal, _, origin))) = matching.next() else {
+                return Err(invalid(self.inputs.span));
+            };
+            if matching.next().is_some()
+                || expected.post.point() != point
+                || previous.is_some_and(|earlier| earlier >= position)
+                || !outer.completed
+                || outer.region.is_some()
+                || outer.post_seen
+                || self.bindings.get(&expected.root) != Some(&owner)
+                || self.dead.contains(&expected.root)
+                || *ordinal != expected.ordinal
+                || *origin != expected.marker
+                || self.caller_drop_facts().get(*ordinal) != Some(&expected.post)
+            {
+                return Err(invalid(self.inputs.span));
+            }
+            previous = Some(position);
+            receipts.push(PostEmission {
+                index,
+                block,
+                start,
+                owner,
+                origin: *origin,
+            });
+        }
+        Ok(receipts)
     }
 
     pub(super) fn finish_invariant_outer_post(
         &mut self,
-        receipt: Option<PostEmission>,
+        receipts: Vec<PostEmission>,
     ) -> Result<(), LoweringError> {
-        let Some(receipt) = receipt else {
-            return Ok(());
-        };
-        let rows = self.body.blocks[receipt.block.0]
-            .statements
-            .get(receipt.start..)
-            .ok_or_else(|| invalid(receipt.origin))?;
-        let mut drops = rows
-            .iter()
-            .filter(|row| matches!(row.op, ROp::Drop { owner } if owner == receipt.owner));
-        if self.current(receipt.origin)? != receipt.block
-            || !drops.next().is_some_and(|row| {
-                row.span == receipt.origin
-                    && row.results.is_empty()
-                    && row.loop_tag.is_none()
-                    && row.fresh_loop_tag.is_none()
-                    && row.loan_tag.is_none()
-            })
-            || drops.next().is_some()
-        {
-            return Err(invalid(receipt.origin));
+        let mut previous = None;
+        for receipt in &receipts {
+            let rows = self.body.blocks[receipt.block.0]
+                .statements
+                .get(receipt.start..)
+                .ok_or_else(|| invalid(receipt.origin))?;
+            let mut drops = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| matches!(row.op, ROp::Drop { owner } if owner == receipt.owner));
+            let Some((position, row)) = drops.next() else {
+                return Err(invalid(receipt.origin));
+            };
+            if self.current(receipt.origin)? != receipt.block
+                || previous.is_some_and(|earlier| earlier >= position)
+                || row.span != receipt.origin
+                || !row.results.is_empty()
+                || row.loop_tag.is_some()
+                || row.fresh_loop_tag.is_some()
+                || row.loan_tag.is_some()
+                || drops.next().is_some()
+            {
+                return Err(invalid(receipt.origin));
+            }
+            previous = Some(position);
         }
-        self.mixed_loop_cleanup
-            .as_mut()
-            .ok_or_else(|| invalid(receipt.origin))?
-            .outer
-            .post_seen = true;
+        for receipt in receipts {
+            self.mixed_loop_cleanup
+                .as_mut()
+                .ok_or_else(|| invalid(receipt.origin))?
+                .outers[receipt.index]
+                .post_seen = true;
+        }
         Ok(())
     }
 }

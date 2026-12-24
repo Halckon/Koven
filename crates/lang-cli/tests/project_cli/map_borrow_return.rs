@@ -531,3 +531,121 @@ fn map_field_result_projected_child_prevents_consuming_its_owner_before_child_us
         assert!(stderr.contains("error[L0135]"), "{stderr}");
     }
 }
+
+// Keep the already-tested String slot/child loan unchanged, but compose two
+// stable, resolved class fields from the actual local Table owner. No second
+// lookup, computed receiver, indexing, escape, or use of the parent after
+// forming the child is involved.
+const NESTED_FIELD_CHILD: &str = r#"
+class Bucket(val values: MutableMap<String, String>)
+class Table(val bucket: Bucket)
+fun consumeTable(own table: Table): Unit { println("consumed") }
+fun main(): Unit {
+    val table = Table(Bucket(mutableMapOf("key" to "left")))
+    val key = "key"
+    block {
+        borrow val parent = table.bucket.values.requireValue(key)
+        borrow val child = parent
+        println(child)
+    }
+    consumeTable(table)
+}
+"#;
+
+fn run_nested_map_field_case(label: &str, source: &str, expected: &[u8]) {
+    let dir = TestProject::create(label);
+    dir.write("map.ko", source);
+    dir.write("src/Main.ko", source);
+    let manifest = dir.manifest(&["src"]);
+    for (entry, result) in [
+        (
+            "single",
+            run([OsStr::new("run"), dir.join("map.ko").as_os_str()]),
+        ),
+        (
+            "project",
+            run([
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("main"),
+            ]),
+        ),
+    ] {
+        assert!(result.status.success(), "{label} {entry}: {result:?}");
+        assert_eq!(result.stdout, expected, "{label} {entry}: {result:?}");
+        assert!(result.stderr.is_empty(), "{label} {entry}: {result:?}");
+    }
+}
+
+#[test]
+fn nested_map_field_constructor_and_owner_consumption() {
+    // Isolate the nested owner/Map constructor and its cleanup from every
+    // borrowed-field operation; a failure here is not a loan-witness result.
+    let source = NESTED_FIELD_CHILD.replace(
+        "    val key = \"key\"\n    block {\n        borrow val parent = table.bucket.values.requireValue(key)\n        borrow val child = parent\n        println(child)\n    }\n",
+        "",
+    );
+    assert_ne!(source, NESTED_FIELD_CHILD);
+    run_nested_map_field_case("br04-nested-map-constructor", &source, b"consumed\n");
+}
+
+#[test]
+fn nested_map_field_parent_ends_before_consuming_owner() {
+    // The same field-path borrow with no child. Distinguish initial provider
+    // admission from the subsequent inherited loan lifetime.
+    let source = NESTED_FIELD_CHILD.replace(
+        "        borrow val child = parent\n        println(child)",
+        "        println(parent)",
+    );
+    assert_ne!(source, NESTED_FIELD_CHILD);
+    run_nested_map_field_case("br04-nested-map-parent", &source, b"left\nconsumed\n");
+}
+
+#[test]
+fn nested_map_field_child_ends_before_consuming_owner() {
+    run_nested_map_field_case(
+        "br04-nested-map-child",
+        NESTED_FIELD_CHILD,
+        b"left\nconsumed\n",
+    );
+}
+
+#[test]
+fn nested_map_field_child_rejects_owner_consumption_while_live() {
+    // Change only the order of consume versus the child's last read. The
+    // actual child loan must keep the same outer Table owner protected.
+    let source = NESTED_FIELD_CHILD.replace(
+        "        println(child)\n    }\n    consumeTable(table)",
+        "        consumeTable(table)\n        println(child)\n    }",
+    );
+    assert_ne!(source, NESTED_FIELD_CHILD);
+    let dir = TestProject::create("br04-nested-map-child-live");
+    dir.write("map.ko", &source);
+    dir.write("src/Main.ko", &source);
+    let manifest = dir.manifest(&["src"]);
+    for (entry, result) in [
+        (
+            "single",
+            run([OsStr::new("check"), dir.join("map.ko").as_os_str()]),
+        ),
+        (
+            "project",
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ),
+    ] {
+        assert_eq!(result.status.code(), Some(1), "{entry}: {result:?}");
+        assert!(result.stdout.is_empty(), "{entry}: {result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let first_error = stderr.lines().find(|line| line.starts_with("error["));
+        assert!(
+            first_error.is_some_and(|line| line.starts_with("error[L0135]")),
+            "{entry}: expected overlapping owner consumption L0135, got:\n{stderr}"
+        );
+    }
+}

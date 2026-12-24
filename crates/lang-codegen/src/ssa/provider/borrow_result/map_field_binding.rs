@@ -116,64 +116,106 @@ fn exact_owned_field_with(
     exact_source: impl FnOnce(UnitExpressionId, UnitExpressionId, &UnitLoanTarget) -> bool,
 ) -> bool {
     let (fact, source, place) = evidence;
-    let [field] = place.fields() else {
+    let Some(fields) = place.as_field_path() else {
         return false;
     };
-    let receiver = source.argument();
-    let Some(projection) = typed.aggregate_projection(receiver) else {
-        return false;
-    };
-    let UnitAggregateProjectionReceiver::Expression(base) = projection.receiver() else {
-        return false;
-    };
-    let unit = receiver.source_unit();
-    let nodes = file.ast().expressions();
-    let Ok(base_node) = nodes.get(base.expression()) else {
-        return false;
-    };
-    let root = place.root();
-    if projection.expression() != receiver
-        || projection.kind() != UnitAggregateProjectionKind::Field
-        || projection.field() != *field
-        || place.element().is_some()
-        || base.source_unit() != unit
-        || !matches!(base_node.payload(), Expression::Name)
-        || formed_owned_locals.binary_search(&root).is_err()
-        || !names
-            .names()
-            .references_at(unit, base_node.span())
-            .iter()
-            .any(|reference| reference.target() == &UnitReferenceTarget::Symbol(root))
-    {
-        return false;
-    }
-    let Some(owner_ty) = typed.symbol_type(root) else {
-        return false;
-    };
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(owner_ty)
-    else {
-        return false;
-    };
-    let Some(nominal) = typed
-        .signatures()
-        .declaration(*declaration)
-        .and_then(|item| item.nominal())
-    else {
-        return false;
-    };
-    if nominal.kind() != NominalKind::Class
-        || !arguments.is_empty()
-        || typed.expression_type(base) != Some(owner_ty)
-        || typed.expression_type(receiver) != Some(projection.ty())
-        || !nominal.fields().iter().any(|row| row.symbol() == *field)
-    {
-        return false;
-    }
-    exact_source(source.call(), receiver, fact.origin())
+    stable_owned_field_path(
+        file,
+        names,
+        typed,
+        formed_owned_locals,
+        source.argument(),
+        place.root(),
+        fields,
+    ) && exact_source(source.call(), source.argument(), fact.origin())
 }
+
+/// Walk the existing source-qualified field path all the way back to its
+/// actual formed local. Each step consumes exactly one field identity from
+/// the ordinary ownership place and one matching typed field projection.
+/// This is not a general projected expression/alias or a new receiver ABI.
+fn stable_owned_field_path(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    formed_owned_locals: &[UnitSymbolId],
+    receiver: UnitExpressionId,
+    root: UnitSymbolId,
+    fields: &[UnitSymbolId],
+) -> bool {
+    let unit = receiver.source_unit();
+    if fields.is_empty()
+        || root.source_unit() != unit
+        || formed_owned_locals.binary_search(&root).is_err()
+    {
+        return false;
+    }
+    let nodes = file.ast().expressions();
+    let mut at = receiver;
+    for &field in fields.iter().rev() {
+        let Some(projection) = typed.aggregate_projection(at) else {
+            return false;
+        };
+        let UnitAggregateProjectionReceiver::Expression(base) = projection.receiver() else {
+            return false;
+        };
+        if projection.expression() != at
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || projection.field() != field
+            || base.source_unit() != unit
+            || !nodes
+                .get(at.expression())
+                .is_ok_and(|node| matches!(node.payload(), Expression::Member { safe: false, .. }))
+            || typed.expression_type(at) != Some(projection.ty())
+        {
+            return false;
+        }
+        let Some(base_ty) = typed.expression_type(base) else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = typed.types().get(base_ty)
+        else {
+            return false;
+        };
+        let Some(nominal) = typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|item| item.nominal())
+        else {
+            return false;
+        };
+        if nominal.kind() != NominalKind::Class
+            || !arguments.is_empty()
+            || !nominal.type_parameters().is_empty()
+        {
+            return false;
+        }
+        let mut matched = nominal.fields().iter().filter(|row| row.symbol() == field);
+        if !matched
+            .next()
+            .is_some_and(|row| row.ty() == projection.ty())
+            || matched.next().is_some()
+        {
+            return false;
+        }
+        at = base;
+    }
+    let Ok(node) = nodes.get(at.expression()) else {
+        return false;
+    };
+    matches!(node.payload(), Expression::Name)
+        && typed
+            .symbol_type(root)
+            .is_some_and(|ty| typed.expression_type(at) == Some(ty))
+        && matches!(names.names().references_at(unit, node.span()), [reference]
+            if reference.target() == &UnitReferenceTarget::Symbol(root))
+}
+
+#[cfg(test)]
+mod nested_field_path;
 
 /// Authenticate the actual payload field without changing the conservative
 /// canonical source lease. Both immediate and persistent child consumers
