@@ -11,6 +11,7 @@ inductive BlockLexemeKind where
   | leftParen
   | plus
   | minus
+  | colonColon
   | kwVal
   | kwVar
   | kwWhile
@@ -34,7 +35,7 @@ def unsupportedBlockElement (kind : BlockLexemeKind) : Bool :=
 def blockExprLineBreakBoundary (blockElements : Bool) (kind : BlockLexemeKind) (hasLineBreak : Bool) : Bool :=
   blockElements && hasLineBreak &&
     match kind with
-    | .leftParen | .plus | .minus => true
+    | .leftParen | .plus | .minus | .colonColon => true
     | _ => false
 
 def isExplicitBlockStart
@@ -100,7 +101,7 @@ theorem blockExprLineBreakBoundary_spec
     (blockElements : Bool) (kind : BlockLexemeKind) (hasLineBreak : Bool) :
     blockExprLineBreakBoundary blockElements kind hasLineBreak = true ↔
       blockElements = true ∧ hasLineBreak = true ∧
-        (kind = .leftParen ∨ kind = .plus ∨ kind = .minus) := by
+        (kind = .leftParen ∨ kind = .plus ∨ kind = .minus ∨ kind = .colonColon) := by
   cases blockElements <;> cases kind <;> cases hasLineBreak <;>
     simp [blockExprLineBreakBoundary]
 

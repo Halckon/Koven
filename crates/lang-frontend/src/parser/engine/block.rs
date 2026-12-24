@@ -27,7 +27,7 @@ pub(super) const fn block_expression_line_break_boundary(
         && matches!(
             kind,
             LexemeKind::Token(TokenKind::Symbol(
-                Symbol::LeftParen | Symbol::Plus | Symbol::Minus
+                Symbol::LeftParen | Symbol::Plus | Symbol::Minus | Symbol::ColonColon
             ))
         )
 }
@@ -745,7 +745,12 @@ mod tests {
 
     #[test]
     fn block_expression_line_break_boundary_requires_owner_newline_and_ambiguous_symbol() {
-        for symbol in [Symbol::LeftParen, Symbol::Plus, Symbol::Minus] {
+        for symbol in [
+            Symbol::LeftParen,
+            Symbol::Plus,
+            Symbol::Minus,
+            Symbol::ColonColon,
+        ] {
             let kind = LexemeKind::Token(TokenKind::Symbol(symbol));
             assert!(block_expression_line_break_boundary(true, kind, true));
             assert!(!block_expression_line_break_boundary(false, kind, true));
