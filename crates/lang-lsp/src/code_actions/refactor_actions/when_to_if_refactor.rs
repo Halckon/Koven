@@ -9,7 +9,7 @@ use lang_frontend::{
         BinaryOperator, Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement,
         WhenCondition, WhenEntry,
     },
-    source::{SourceId, SourceMap},
+    source::{SourceId, SourceMap, Span},
     type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
@@ -68,6 +68,10 @@ pub(super) fn add_when_to_if_refactors(
             continue;
         }
         let when_span = node.span();
+        // 无 `else` 的 `if` 会取走紧随其后的外层 `else`；`when` 有花括号，没有这个问题。
+        if !has_else && ends_then_branch_before_else(parsed, when_span) {
+            continue;
+        }
         if !handled.insert((when_span.start(), when_span.end())) {
             continue;
         }
@@ -93,6 +97,28 @@ pub(super) fn add_when_to_if_refactors(
     }
 
     Ok(())
+}
+
+/// `when` 是否恰好收尾某个带 `else` 的 `if` 的 then 分支（含经 `else if` 链间接收尾）。
+fn ends_then_branch_before_else(parsed: &ParsedFile, when_span: Span) -> bool {
+    parsed.ast().expressions().iter().any(|(_, node)| {
+        let Expression::If {
+            then_branch,
+            else_branch: Some(_),
+            ..
+        } = *node.payload()
+        else {
+            return false;
+        };
+        parsed
+            .ast()
+            .statements()
+            .get(then_branch)
+            .is_ok_and(|then_node| {
+                let then_span = then_node.span();
+                then_span.source_id() == when_span.source_id() && then_span.end() == when_span.end()
+            })
+    })
 }
 
 fn build_if_chain_from_when(
