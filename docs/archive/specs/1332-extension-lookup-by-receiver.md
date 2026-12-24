@@ -1,15 +1,15 @@
 # SPEC-1332：扩展查找按 receiver 筛选
 
-> **性质**：交付合同与验收账本 · **状态**：in-progress · **读取时机**：实现或核对本项规则时 · **唯一真源**：本片范围与实测结果
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：追溯本项规则的实现与验收时 · **唯一真源**：本片范围与实测结果
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-GUIDE-1332` |
 | 所属 Phase | Phase 2 |
 | 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 02](../../guide/02-names-files-packages.md)、[Guide 05](../../guide/05-declarations-callables.md#可信扩展声明) |
 | 批准依据 | 2026-12-24 用户对三项裁定建议答复「3个问题都按建议来」 |
-| 前置 Spec | [SPEC-1330](../../archive/specs/1330-e5-second-layered-review.md) |
+| 前置 Spec | [SPEC-1330](1330-e5-second-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |

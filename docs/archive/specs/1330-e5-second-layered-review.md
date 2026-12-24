@@ -55,7 +55,7 @@
 | T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者由 v1 合流分支处理；后者由 [SPEC-1334](../../specs/active/1334-narrowed-nullable-moves.md) 修复 |
 | R1 | `MutableList` 移空后析构不释放缓冲区 | 已修：`define_container_drop` 按 capacity 判断分配 |
 | R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 已修：增长越界时 abort `size overflow` |
-| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 裁定后由 [SPEC-1332](../../specs/active/1332-extension-lookup-by-receiver.md) 修复 |
+| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 裁定后由 [SPEC-1332](1332-extension-lookup-by-receiver.md) 修复 |
 | R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 已修；Elvis 实参由 v1 合流分支处理；其余两项由 [SPEC-1334](../../specs/active/1334-narrowed-nullable-moves.md) 修复 |
 | L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 已修：删除旧实现，保留加固版；相应动作标题随之统一 |
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 已修：整数算术不重结合，也不跨短路移动 |
@@ -75,7 +75,7 @@ L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态
 S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中外，尚未独立复核。
 
 用户于 2026-12-24 按建议裁定，并随 Guide v0.100 启用，依次由 [SPEC-1331](1331-when-else-ownership.md)、
-[SPEC-1332](../../specs/active/1332-extension-lookup-by-receiver.md)、[SPEC-1333](../../specs/active/1333-moveonly-element-reads.md) 交付。裁定前的问题：
+[SPEC-1332](1332-extension-lookup-by-receiver.md)、[SPEC-1333](../../specs/active/1333-moveonly-element-reads.md) 交付。裁定前的问题：
 
 1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
 2. 扩展查找与普通名称规则冲突。Guide 02 规定词法 local 遮蔽文件级绑定、多个通配目标判歧义，
