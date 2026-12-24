@@ -173,6 +173,8 @@ EXIT 0，日志 `e23-d10-stage2-49c4.qcoglunu/01–04.log`）：
 准入仅限单个未使用 Shared String / 具体非资源 class 形参、闭合 typed Int unsuffixed literal / group / checked-arithmetic 表达式树；原来源、类型、正常表达式、无引用和额外调用／清理事实，复用真实 checked emitter 和失败边，不放宽任意 scalar/generic/多形参/调用/条件。阶段二复合控制负例保留。
 4464→bba3 仅改私有结构测试、原生 oracle 不变；原生实测归属 4464，未在 bba3 重跑。阶段一至三各归原树。仍无真实 Project 路由普查、全 corpus、双宿主 CI、PR/main 交付或全局 Compatibility / SPEC-0341 退役结论，旧实现及有效测试继续保留。
 
+最新 Unit 直接 ABI 实际 Refine、Grouped 仍待实际验收、Map 同槽 replacement 未闭合及 #988 未合状态，见 [本轮逐项核销与交付边界](../../conformance/refine-extended/coverage-checklist.md#2026-12-24--本轮逐项核销与交付边界)，不重复累计历史测试。
+
 ### 尚待销账的阶段边界（按依赖分批；不是已完成的开发或新语义合同）
 
 | 顺序 | 可退休范围与仍需的真实证据 |
