@@ -88,6 +88,9 @@ pub(crate) struct UnitCallablePlan {
     addressed_functions: BTreeSet<SourceToken>,
     /// Views formed by completed operands even when a later operand prevents invocation.
     prefix_views: BTreeMap<UnitTypeId, Span>,
+    /// 实际检查过的运行时选择次数；共享的局部只应检查一次。
+    #[cfg(test)]
+    pub(in crate::ssa) callable_join_visits: usize,
 }
 
 impl UnitCallablePlan {
@@ -138,6 +141,8 @@ pub(super) struct CallablePlanner<'a> {
     owned: &'a dyn UnitLoweringFacts,
     runtime_callback_scope: RuntimeCallbackScope,
     borrowed_arm_index: std::cell::OnceCell<Option<BorrowedArmIndex>>,
+    /// 本次规划中每个选择表达式的检查结果；多个分支可共用同一局部，不得重复追溯。
+    callable_joins: BTreeMap<UnitExpressionId, bool>,
     templates: &'a [UnitFunctionTemplate],
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
     scoped_evidence: super::scoped_owned::Evidence,
@@ -161,6 +166,7 @@ impl<'a> CallablePlanner<'a> {
             owned,
             runtime_callback_scope: RuntimeCallbackScope::build(parsed, typed, owned),
             borrowed_arm_index: Default::default(),
+            callable_joins: Default::default(),
             templates,
             by_target,
             scoped_evidence: Default::default(),
