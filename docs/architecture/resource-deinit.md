@@ -41,6 +41,8 @@ ASAP 与 loan 结束顺序继续有回归证据。开放的 opaque closure 仍�
   可缺席 owner，因此带 exact value-origin 的 Unsupported 阻断 native，并保留已有输出文件
 - unit 分支不对称移动 outer resource（含 own 方法的 `this`）发 `ResourceLifetime` deferred，并原子清空可执行 drop facts；
   接口默认方法的 `this` 按编译单元内的实现类判定资源性，泛型模板按单元内出现的实例判定，实例仍含类型参数时须单元内没有任何资源来源才按纯内存处理
+- unit 的 `if` 条件直接判空、绑定不可改写时例外（SPEC-1334）：非空分支消费可空 owner 后，空值分支在
+  `BranchExit` 释放必为 null 的 owner，不触发析构；`&&` 组合、嵌套条件消费与 `var` 仍 deferred
 - 两入口循环内消费外层 resource 的旧循环运输未闭合，同样 deferred；loop 内层资源与未移动外层
   guard 的 break/continue 清理可执行
 
@@ -114,7 +116,8 @@ unit 另支持 Array/List/MutableList 与非泛型 value-class 递归持有普�
 沿这些 reachable storage layouts 注册隐藏 deinit；真实 for 的 nested return 与逐 pointer 析构
 顺序已有 native 证据。single 顺序容器资源元素范围见[顺序迭代](finite-sequential-iteration.md)。
 resource-bearing generic、nullable、Box/Rc、enum wrapper、interface 继承及 closure 路径仍未
-交付通用 native 能力，均保留显式拒绝。类型分类广于此 native 范围。single 仍保留普通
+交付通用 native 能力，均保留显式拒绝。例外是普通 class 的可空 owner：unit 收窄后可按值作实参、
+返回或由 `move` lambda 捕获；绑定到新局部、构造实参与 own 接收者仍为 `UnsupportedNode`。类型分类广于此 native 范围。single 仍保留普通
 instance member 调用和 nested field chain 作为 Borrow 实参的原有限制，不因 deinit 顺带扩展。
 
 原 `Holder<Resource>` 泛型包装拒绝用例现经 strict Unit 入口，保留源码、真实声明身份及

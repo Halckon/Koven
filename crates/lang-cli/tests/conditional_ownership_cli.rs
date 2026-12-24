@@ -1,4 +1,4 @@
-//! SPEC-1330：条件路径上的 owner 交接。前端接受的程序必须能构建，每个 owner 在所有路径上恰好释放一次；
+//! SPEC-1330、SPEC-1334：条件路径上的 owner 交接。前端接受的程序必须能构建，每个 owner 在所有路径上恰好释放一次；
 //! 读取期间改写或移走被读取的值必须报 L0135，而不是求出错误结果或在后端失败。
 //! 每个程序都走单文件与项目两个入口。
 use std::{
@@ -93,12 +93,19 @@ fn assert_runs(source: &str, expected: &str) {
 
 /// `check` 就必须拒绝，且诊断是读取期间的借用冲突。
 fn assert_conflict(source: &str) {
+    assert_rejected(source, "L0135");
+}
+
+fn assert_rejected(source: &str, code: &str) {
     let directory = TempDir::with_program(source);
     for (label, _, checked) in directory.entries("check") {
         let text = [checked.stdout.as_slice(), checked.stderr.as_slice()].concat();
         let text = String::from_utf8_lossy(&text);
         assert_eq!(checked.status.code(), Some(1), "{label}: {source}\n{text}");
-        assert!(text.contains("error[L0135]"), "{label}: {source}\n{text}");
+        assert!(
+            text.contains(&format!("error[{code}]")),
+            "{label}: {source}\n{text}"
+        );
     }
 }
 
@@ -305,4 +312,156 @@ fun main(): Unit {
 "#,
         "5\nmake\nmake\n8 false\n",
     );
+}
+
+/// SPEC-1334 N1：lambda 捕获已收窄为非空的绑定时按内值读取；body 内部才判空的捕获仍接受 null。
+#[test]
+fn lambda_captures_read_the_narrowed_value() {
+    assert_runs(
+        r#"class R(val n: Int) { deinit() { println("drop ${this.n}") } }
+value class V(val a: Int)
+fun add(x: Int?): Int { if (x == null) { return 0 }; val g: (Int) -> Int = { y -> x + y }; return g(2) + g(3) }
+fun local(b: Boolean): Int { val x: Int? = if (b) 7 else null; if (x != null) { val g: () -> Int = { -> x * 2 }; return g() }; return -1 }
+fun apply(f: (Int) -> Int): Int = f(10)
+fun direct(x: Int?): Int = if (x != null) apply({ y -> x + y }) else 0
+fun escape(x: Int?): (Int) -> Int { if (x == null) { error("null") }; return move { y -> x + y } }
+fun moved(own x: R?): Unit { if (x != null) { val g: () -> Int = move { -> x.n }; println("${g()} ${g()}") }; println("tail") }
+fun plain(v: V?, d: Double?): Unit { if (v != null && d != null) { val g: () -> Unit = { -> println("${v.a} ${d}") }; g() } }
+fun inner(x: Int?): Int { val g: () -> Int = { -> if (x != null) x else -5 }; return g() }
+fun turns(x: Int?): Int { if (x == null) { return 0 }; val g: (Int) -> Int = { n -> var s = 0; for (i in 0..<n) { s = s + x }; s }; return g(3) }
+fun owned(own x: R?): Int { if (x == null) { return 0 }; val g: (Int) -> Int = { y -> x.n + y }; return g(2) + g(0) }
+fun lent(x: R?): Int { if (x == null) { return 0 }; val g: (Int) -> Int = { y -> x.n + y }; return g(2) }
+fun text(own x: String?): Unit { if (x != null) { val g: () -> Unit = { -> println(x) }; g(); g() } }
+fun main(): Unit {
+    println("${add(3)} ${add(null)} ${local(true)} ${local(false)} ${direct(1)} ${direct(null)}")
+    val h = escape(3)
+    println("${h(2)} ${inner(4)} ${inner(null)} ${turns(5)}")
+    plain(V(1), 2.5); plain(null, 1.0)
+    println("${owned(R(4))}"); println("${owned(null)}")
+    println("${lent(R(5))}"); println("${lent(null)}")
+    text("a" + "b"); text(null)
+    moved(R(6)); moved(null)
+}
+"#,
+        "11 0 14 -1 11 0\n5 4 -5 15\n1 2.5\ndrop 4\n10\n0\ndrop 5\n7\n0\nab\nab\n6 6\ndrop 6\ntail\ntail\n",
+    );
+}
+
+/// SPEC-1334 N2：非空路径把 class 按值交出并恰好析构一次，空值路径不析构，调用后的语句照常执行。
+#[test]
+fn narrowed_class_is_consumed_by_value_once() {
+    assert_runs(
+        r#"class R(val n: String) { deinit() { println("drop ${this.n}") } }
+class P(val n: String)
+fun eat(own r: R): Unit { println("eat"); println(r.n.clone()) }
+fun eatp(own r: P): Unit { println("eat"); println(r.n.clone()) }
+fun size(own r: R): Int { println("size"); println(r.n.clone()); return 3 }
+fun make(b: Boolean): R? = if (b) R("m" + "k") else null
+fun plain(own o: P?): Unit { if (o != null) eatp(o) }
+fun bare(own o: R?): Unit { if (o != null) eat(o); println("tail") }
+fun flipped(own o: R?): Unit { if (o == null) { println("none") } else { println(o.n); eat(o) }; println("tail") }
+fun local(b: Boolean): Unit { val o = make(b); if ((o != null)) { eat(o) } else { println("none") }; println("tail") }
+fun guard(own o: R?): R { if (o == null) { return R("def") }; return o }
+fun after(own o: R?): Unit { if (o == null) { println("none"); return }; println("mid"); eat(o); println("tail") }
+fun early(own o: R?): Unit { if (o != null) { eat(o); return }; println("tail") }
+fun result(own o: R?): Int { if (o != null) { return size(o) }; return 0 }
+fun value(own o: R?): Int { return if (o != null) size(o) else 0 }
+fun pair(own a: R, own b: R): Unit { println("pair") }
+fun leave(own o: R?, c: Boolean): Unit { if (o != null) { pair(o, if (c) R("z") else return); println("mid") }; println("tail") }
+fun some(own o: R?): Unit { if (o != null) { if (o.n == "u") { eat(o); return }; println("keep") } else { println("none"); return }; println("tail") }
+fun each(): Unit { for (i in 0..<3) { val o = make(i == 1); if (o != null) { eat(o) }; println("i${i}") } }
+fun main(): Unit {
+    plain(P("p" + "")); plain(null)
+    bare(R("a" + "")); bare(null)
+    flipped(R("b")); flipped(null)
+    local(true); local(false)
+    println(guard(R("c")).n); println(guard(null).n)
+    after(R("d")); after(null)
+    early(R("e")); early(null)
+    println("${result(R("f"))} ${result(null)}")
+    println("${value(R("g"))} ${value(null)}")
+    leave(R("s"), true); leave(R("t"), false); leave(null, true)
+    some(R("u")); some(R("w")); some(null)
+    each()
+}
+"#,
+        "eat\np\neat\na\ndrop a\ntail\ntail\nb\neat\nb\ndrop b\ntail\nnone\ntail\neat\nmk\ndrop mk\ntail\nnone\ntail\n\
+         c\ndrop c\ndef\ndrop def\nmid\neat\nd\ndrop d\ntail\nnone\neat\ne\ndrop e\ntail\n\
+         size\nf\ndrop f\n3 0\nsize\ng\ndrop g\n3 0\n\
+         pair\ndrop z\ndrop s\nmid\ntail\ndrop t\ntail\neat\nu\ndrop u\nkeep\ntail\ndrop w\nnone\n\
+         i0\neat\nmk\ndrop mk\ni1\ni2\n",
+    );
+}
+
+/// SPEC-1334 N3：借用枚举的容器载荷可以直接读 `.size`；`in` 接受 `borrow val` 形成的 View。
+#[test]
+fn borrowed_payload_size_and_view_membership() {
+    assert_runs(
+        r#"import koven.algorithms.*
+enum class E { A(xs: List<Int>), M(m: Map<String, Int>), L(xs: MutableList<String>), D(a: Array<Int>), B }
+fun size(e: E): Int = when (e) { is E.A -> e.xs.size; is E.M -> e.m.size; is E.L -> e.xs.size; is E.D -> e.a.size; is E.B -> 0 }
+fun owned(own e: E): Unit { when (e) { is E.A -> println("o ${e.xs.size}"); else -> println("else") } }
+fun member(xs: List<Int>): Boolean { borrow val w = xs.take(2); return 5 in w }
+fun absent(xs: List<Int>): Boolean { borrow val w = xs.take(2); return 5 !in w }
+fun main(): Unit {
+    println("${size(E.A(listOf(1, 2)))} ${size(E.M(mapOf("a" to 1)))} ${size(E.L(mutableListOf("x" + "y")))} ${size(E.D(arrayOf(1, 2, 3)))} ${size(E.B)}")
+    owned(E.A(listOf(1, 2, 3))); owned(E.B)
+    println("${member(listOf(1, 5, 2))} ${member(listOf(1, 2, 5))} ${absent(listOf(1, 5, 2))} ${absent(listOf(1, 2, 5))}")
+}
+"#,
+        "2 1 1 3 0\no 3\nelse\ntrue false false true\n",
+    );
+}
+
+/// 收窄被改写或移动破坏后，捕获与按值消费仍报原诊断，不能沿用旧证明。
+#[test]
+fn broken_narrowing_keeps_its_diagnostic() {
+    let prelude = "class R(val n: Int) { deinit() { println(\"drop\") } }\n\
+                   fun eat(own r: R): Unit { println(\"${r.n}\") }\n";
+    for (body, code) in [
+        (
+            "fun f(own o: R?): Unit { if (o != null) { eat(o); println(\"${o.n}\") } }",
+            "L0131",
+        ),
+        (
+            "fun f(own o: R?): Unit { if (o != null) { eat(o) }; if (o == null) { println(\"n\") } }",
+            "L0131",
+        ),
+        (
+            "fun f(own o: R?): Unit { var p = o; if (p != null) { p = null; eat(p) } }",
+            "L0084",
+        ),
+        (
+            "fun f(x: Int?): Unit { var y = x; if (y != null) { y = null; val g: () -> Int = { -> y + 1 }; println(\"${g()}\") } }",
+            "L0085",
+        ),
+        (
+            "fun f(x: Int?): Unit { var y = x; if (y != null) { val g: () -> Int = { -> y + 1 }; y = null; println(\"${g()}\") } }",
+            "L0085",
+        ),
+    ] {
+        assert_rejected(&format!("{prelude}{body}\nfun main(): Unit {{}}\n"), code);
+    }
+}
+
+/// 空值边清理只覆盖“直接判空、绑定不可改写”。其余不对称消费必须停在明确诊断，不能放行出重复析构。
+#[test]
+fn asymmetric_consumption_beyond_the_null_edge_stays_deferred() {
+    let prelude = "class R(val n: Int) { deinit() { println(\"drop ${this.n}\") } }\n\
+                   fun eat(own r: R): Unit { println(\"${r.n}\") }\n";
+    for body in [
+        "fun f(own o: R?, c: Boolean): Unit { if (o != null) { if (c) eat(o); println(\"mid\") } }",
+        "fun f(own o: R?, c: Boolean): Unit { if (o != null && c) { eat(o) }; println(\"tail\") }",
+        "fun f(own p: R?): Unit { var o = p; if (o != null) { eat(o) } else { o = R(5) }; println(\"tail\") }",
+    ] {
+        let source = format!("{prelude}{body}\nfun main(): Unit {{}}\n");
+        let directory = TempDir::with_program(&source);
+        for (label, executable, built) in directory.entries("build") {
+            let text = String::from_utf8_lossy(&built.stderr);
+            // 单文件与项目入口的失败退出码不同，这里只关心没有产物且原因明确。
+            assert!(!built.status.success(), "{label}: {source}\n{text}");
+            assert!(text.contains("deferred codegen facts"), "{label}: {text}");
+            assert!(!executable.exists(), "{label}: {source}");
+        }
+    }
 }

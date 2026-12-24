@@ -469,7 +469,7 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn shared_container_receiver(
+    pub(super) fn shared_container_receiver(
         &mut self,
         expression: ExpressionId,
         receiver: ExpressionId,

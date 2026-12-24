@@ -4,7 +4,10 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     parser::Expression,
-    type_checking::{Copyability, NominalKind, UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, UnitExpressionId,
+        UnitStatementId, UnitTypeId, UnitTypeKind,
+    },
 };
 
 pub(super) fn source(
@@ -64,4 +67,50 @@ pub(super) fn source(
             .kind()
             == NominalKind::Class)
         .then_some((symbol, inner))
+}
+
+impl RefineInputs<'_> {
+    /// 是否为普通 class；其可空形式与内值共用同一句柄，可在非空边整体移出。
+    pub(super) fn is_class_kind(&self, kind: &UnitTypeKind) -> bool {
+        let UnitTypeKind::Nominal { declaration, .. } = kind else {
+            return false;
+        };
+        self.typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|signature| signature.nominal())
+            .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+    }
+
+    /// SPEC-1334：捕获在 lambda 形成时已收窄且 body 依赖该收窄时，返回其内值类型。
+    /// 只覆盖有共享视图表示的 MoveOnly 内值；其余形状留在明确的不支持诊断。
+    pub(super) fn thunk_entry_narrowing(
+        &self,
+        thunk: &super::RefineThunk,
+        capture: &super::RefineThunkCapture,
+    ) -> Option<UnitTypeId> {
+        let body = UnitStatementId::new(self.source_unit, thunk.body);
+        if capture.captured_view
+            || capture.callable_view.is_some()
+            || !self.typed.lambda_entry_non_null(body, capture.symbol)
+        {
+            return None;
+        }
+        let nullable = self.concrete(capture.ty)?;
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
+            return None;
+        };
+        let kind = self.typed.types().get(inner)?;
+        (self.typed.copyability(inner) == Copyability::Copyable
+            || matches!(
+                kind,
+                UnitTypeKind::Builtin(BuiltinType::String)
+                    | UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::Rc,
+                        ..
+                    }
+            )
+            || self.is_class_kind(kind))
+        .then_some(inner)
+    }
 }

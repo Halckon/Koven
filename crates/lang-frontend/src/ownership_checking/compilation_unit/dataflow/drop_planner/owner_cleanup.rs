@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ownership_checking::{ClosureCaptureEffect, ClosureCaptureMode, UnitClosureCaptureSource},
-    parser::Expression,
+    parser::{Expression, VariableKind},
     source::Span,
 };
 
@@ -160,6 +160,46 @@ impl DropPlanner<'_, '_> {
                 );
                 state.replacements = deferred;
             }
+        }
+    }
+
+    /// SPEC-1334：`if (o != null) consume(o)` 只在非空分支移走 owner。空值分支上的 owner
+    /// 必为 null，在该分支出口释放不会触发 `deinit`，合流后两边都不再持有它。
+    /// 条件不是直接判空，或绑定可能被重新赋值时，不能这样断定，仍交给合流判定。
+    pub(super) fn settle_null_exit(&mut self, control: ExpressionId, exits: [&mut ValueState; 2]) {
+        let nodes = self.checker.parsed.ast().expressions();
+        let Ok(Expression::If { condition, .. }) = nodes.get(control).map(|node| node.payload())
+        else {
+            return;
+        };
+        let mut root = *condition;
+        while let Ok(Expression::Group { expression }) = nodes.get(root).map(|node| node.payload())
+        {
+            root = *expression;
+        }
+        let Some(fact) = self
+            .checker
+            .typed
+            .null_comparison(self.checker.unit_expression(root))
+        else {
+            return;
+        };
+        let symbol = fact.symbol();
+        if self.checker.variable_kinds.get(&symbol) == Some(&VariableKind::Var) {
+            return;
+        }
+        let [then_state, else_state] = exits;
+        let (branch, null_state, present) = if fact.non_null_when_true() {
+            (1, else_state, then_state)
+        } else {
+            (0, then_state, else_state)
+        };
+        if present.position(symbol).is_none() && null_state.position(symbol).is_some() {
+            self.drop_named(
+                PlannerDropPoint::BranchExit { control, branch },
+                symbol,
+                null_state,
+            );
         }
     }
 

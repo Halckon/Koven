@@ -643,18 +643,12 @@ impl RefineInputs<'_> {
         if self.borrowed_narrowing_used_after(symbol, control) {
             return true;
         }
-        // 借用形参的 class 收窄另有形状限制，这里只放行自己持有的 owner。
-        let class = |declaration| {
-            let signature = self.typed.signatures().declaration(declaration);
-            signature
-                .and_then(|signature| signature.nominal())
-                .map(|nominal| nominal.kind())
-                == Some(lang_frontend::type_checking::NominalKind::Class)
-        };
-        self.owned.binding_kind(symbol).is_none()
-            && self.narrowing_used_after(symbol, control, |kind| {
-                matches!(kind, UnitTypeKind::Nominal { declaration, .. } if class(*declaration))
-            })
+        // 借用形参的 class 收窄另有形状限制，这里只放行局部与 `own` 形参持有的 owner。
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
+        matches!(
+            self.owned.binding_kind(symbol),
+            None | Some(OwnershipBindingKind::Owned)
+        ) && self.narrowing_used_after(symbol, control, |kind| self.is_class_kind(kind))
     }
 
     pub(super) fn narrowing_used_after(
@@ -680,8 +674,8 @@ impl RefineInputs<'_> {
         })
     }
 
-    /// The active proof may be consumed only for the frontend's exact whole-root move.
-    pub(super) fn narrowed_string_delivery(
+    /// A String or class proof may be consumed only for the frontend's exact whole-root move.
+    pub(super) fn narrowed_owner_delivery(
         &self,
         call: UnitExpressionId,
         argument: UnitExpressionId,
@@ -693,8 +687,9 @@ impl RefineInputs<'_> {
 
         if call.source_unit() != self.source_unit
             || argument.source_unit() != self.source_unit
-            || self.typed.types().get(parameter)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            || !self.typed.types().get(parameter).is_some_and(|kind| {
+                *kind == UnitTypeKind::Builtin(BuiltinType::String) || self.is_class_kind(kind)
+            })
             || self.typed.nullable_when_use(argument).is_some()
         {
             return None;
@@ -719,7 +714,8 @@ impl RefineInputs<'_> {
             || self.typed.symbol_type(symbol) != Some(proof.declared_type())
             || self
                 .concrete(proof.declared_type())
-                .is_none_or(|ty| !self.is_nullable_string(ty))
+                .and_then(|ty| self.typed.types().get(ty))
+                != Some(&UnitTypeKind::Nullable(parameter))
         {
             return None;
         }

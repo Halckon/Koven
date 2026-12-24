@@ -225,9 +225,16 @@ impl Checker<'_, '_> {
             && self.expression_type(expression).is_some_and(|ty| {
                 matches!(self.kind(ty), Some(UnitTypeKind::Builtin(BuiltinType::Int)))
             })
-            && (self.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
-                    && self.expression(recv_expr)));
+            && if self
+                .inputs
+                .has_shared_field_operand_loan(expression, recv_expr)
+            {
+                self.shared_container_size_field(recv_expr, map_ty)
+            } else {
+                self.named_map_owner(recv_expr, map_ty, true).is_some()
+                    || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
+                        && self.expression(recv_expr))
+            };
         self.migrated |= ok;
         ok
     }

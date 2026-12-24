@@ -6,7 +6,9 @@ use crate::{
     name_resolution::{Namespace, SourceUnitId, UnitReferenceTarget, UnitSymbolId},
     parser::Expression,
     source::Span,
-    type_checking::{DeferredReason, ParameterMode, UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        DeferredReason, ParameterMode, UnitExpressionId, UnitStatementId, UnitTypeId, UnitTypeKind,
+    },
 };
 
 use super::call_writeback::PendingCallableReturns;
@@ -386,10 +388,16 @@ impl BodyChecker<'_> {
         self.current_return_span = return_span;
         self.callable_loop_bases.push(self.loop_depth);
         let body_diagnostics = self.diagnostics.len();
+        let body_uses = self.parts.nullable.non_null_uses.len();
         // An outer Borrow formal is not an actual incoming parameter of this lambda.
         let previous_map_formals = std::mem::take(&mut self.shared_map_when_formals);
         let result = self.check_lambda_value_body(source, body, expected, return_span, return_type);
         self.shared_map_when_formals = previous_map_formals;
+        self.record_lambda_entry_non_null(
+            UnitStatementId::new(source, body),
+            body_uses,
+            &previous_flow,
+        );
         if let (Some(origin), Ok(checked)) = (writeback_origin, &result)
             && !self.is_error(checked.ty)
         {

@@ -1,6 +1,7 @@
 //! The closure family in the refined CFG (SPEC-0364, SPEC-0365, SPEC-0370, ADR-0034):
 //! lambda thunk bodies, local callable bindings, calls through callable views or local
 //! callables, and Borrow String/field loans in closure bodies.
+mod entry_narrowing;
 mod invoke;
 mod loans;
 mod result_auxiliary;
@@ -310,6 +311,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::InvalidModel, self.inputs.span));
         }
         self.bind_parameters(parameter_entities, &[])?;
+        self.narrow_captures(thunk)?;
         self.drops(UnitDropPoint::LambdaEntry(thunk.expression))
     }
 
@@ -830,6 +832,8 @@ impl Builder<'_, '_> {
                 |op, ty, span| self.value(op, ty, span),
             ),
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
+                // 收窄后的 owner 整体移入环境，条件打开的内值视图必须先结束。
+                self.end_views_of(symbol, span)?;
                 self.sync_dead();
                 self.dead.insert(symbol);
                 self.bindings
