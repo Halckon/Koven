@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1160 份）"]
+subgraph Garchive["已完成（archive，1164 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1169,6 +1169,10 @@ subgraph Garchive["已完成（archive，1160 份）"]
   S1320["S1320<br/>名义值的 T? == T 混合判等"]
   S1321["S1321<br/>Unit 元素的追加、插入与替换"]
   S1322["S1322<br/>可空内联载荷的借用收窄与合流边界修复"]
+  S1360["S1360<br/>同步回调内的同步回调借用外层绑定与共享捕获"]
+  S1361["S1361<br/>普通闭包以共享借用捕获当前接收者"]
+  S1362["S1362<br/>带主体的 when 选择函数引用"]
+  S1363["S1363<br/>运行时选出的函数引用直接作 Borrow 回调实参"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3968,6 +3972,10 @@ S1126 --> S1127
 | SPEC-1320 | archive | [1320-v1-l1-mixed-nullable-nominal-equality.md](1320-v1-l1-mixed-nullable-nominal-equality.md) |
 | SPEC-1321 | archive | [1321-v1-l20-unit-element-writes.md](1321-v1-l20-unit-element-writes.md) |
 | SPEC-1322 | archive | [1322-v1-n03-nullable-inline-boundaries.md](1322-v1-n03-nullable-inline-boundaries.md) |
+| SPEC-1360 | archive | [1360-v1-n04-nested-borrowed-callback-captures.md](1360-v1-n04-nested-borrowed-callback-captures.md) |
+| SPEC-1361 | archive | [1361-v1-n04-shared-receiver-capture.md](1361-v1-n04-shared-receiver-capture.md) |
+| SPEC-1362 | archive | [1362-v1-n04-subject-when-callable-selection.md](1362-v1-n04-subject-when-callable-selection.md) |
+| SPEC-1363 | archive | [1363-v1-n04-selected-callable-borrow-argument.md](1363-v1-n04-selected-callable-borrow-argument.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
