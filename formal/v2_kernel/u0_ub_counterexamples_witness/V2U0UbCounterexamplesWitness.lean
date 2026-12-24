@@ -171,4 +171,35 @@ theorem checkUbFree_iff (r : AccessRequest) :
       · exact Or.inl rfl
       · exact Or.inr (h7 hs)
 
+-- ============================================================================
+-- Theorem 17–22: Additional general rejection laws & `safeBaseline` properties
+-- ============================================================================
+
+theorem ub_oob_general_rejected (r : AccessRequest)
+    (h : r.allocSize < r.offset + r.accessBytes) :
+    checkUbFree r = false := by
+  unfold checkUbFree
+  have hle : ¬(r.offset + r.accessBytes ≤ r.allocSize) := by omega
+  simp [hle]
+
+theorem ub_unaligned_general_rejected (r : AccessRequest)
+    (h : (r.addr + r.offset) % r.align ≠ 0) :
+    checkUbFree r = false := by
+  unfold checkUbFree
+  have hb : ((r.addr + r.offset) % r.align == 0) = false := beq_false_of_ne h
+  simp [hb]
+
+theorem ubFree_implies_not_oob (r : AccessRequest) (h : checkUbFree r = true) :
+    r.offset ≤ r.allocSize ∧ r.accessBytes ≤ r.allocSize := by
+  have ⟨_, hbound, _, _, _⟩ := ubFree_implies_alive_and_inbounds_and_aligned r h
+  omega
+
+theorem ubFree_implies_no_aliased_write (r : AccessRequest) (h : checkUbFree r = true) :
+    r.hasAliasedWriteConflict = false :=
+  (ubFree_implies_alive_and_inbounds_and_aligned r h).2.2.2.2
+
+theorem safeBaseline_offset_zero : safeBaseline.offset = 0 := rfl
+
+theorem safeBaseline_aligned : (safeBaseline.addr + safeBaseline.offset) % safeBaseline.align = 0 := rfl
+
 end V2U0UbCounterexamplesWitness

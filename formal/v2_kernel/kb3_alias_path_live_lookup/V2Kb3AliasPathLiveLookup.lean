@@ -204,4 +204,44 @@ theorem replaceOwner_other (L : Ledger) (oid k : Nat) (newOrigins : List Nat)
   have hb : (k == oid) = false := beq_false_of_ne hne
   simp [replaceOwner, hb]
 
+-- ============================================================================
+-- Theorem 12–17: Empty ledger, idempotent replace, target merge & append lookup
+-- ============================================================================
+
+theorem emptyLedger_apply_nil (oid : Nat) :
+    emptyLedger oid = [] := rfl
+
+theorem replaceOwner_idempotent (L : Ledger) (oid : Nat) (a b : List Nat) :
+    replaceOwner (replaceOwner L oid a) oid b = replaceOwner L oid b := by
+  funext k
+  unfold replaceOwner
+  by_cases h : (k == oid) = true <;> simp [h]
+
+theorem mergeTargets_nil_targets (L : Ledger) (newOrigins : List Nat) :
+    mergeTargets L [] newOrigins = L := by
+  funext k
+  simp [mergeTargets]
+
+theorem mergeTargets_preserves_existing (L : Ledger) (targets : List Nat)
+    (newOrigins : List Nat) (oid oldLid : Nat)
+    (htgt : oid ∈ targets) (hold : oldLid ∈ L oid) :
+    oldLid ∈ mergeTargets L targets newOrigins oid := by
+  simp [mergeTargets, htgt, hold]
+
+theorem writeOrigins_flow_single_preserves_existing (L : Ledger) (oid oldLid : Nat)
+    (newOrigins : List Nat) (hold : oldLid ∈ L oid) :
+    oldLid ∈ writeOrigins true L [oid] newOrigins oid := by
+  simp [writeOrigins, mergeTargets, hold]
+
+theorem mem_liveLookup_append_iff (L : Ledger) (t1 t2 : List Nat) (lid : Nat) :
+    lid ∈ liveLookup L (t1 ++ t2) ↔ lid ∈ liveLookup L t1 ∨ lid ∈ liveLookup L t2 := by
+  simp only [mem_liveLookup_iff, List.mem_append]
+  constructor
+  · rintro ⟨oid, h1 | h2, hmem⟩
+    · exact Or.inl ⟨oid, h1, hmem⟩
+    · exact Or.inr ⟨oid, h2, hmem⟩
+  · rintro (⟨oid, h1, hmem⟩ | ⟨oid, h2, hmem⟩)
+    · exact ⟨oid, Or.inl h1, hmem⟩
+    · exact ⟨oid, Or.inr h2, hmem⟩
+
 end V2Kb3AliasPathLiveLookup

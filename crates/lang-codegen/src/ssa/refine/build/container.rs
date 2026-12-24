@@ -21,6 +21,7 @@ use crate::ssa::{
 };
 
 mod get_or_null;
+mod mutate;
 mod sequential_membership;
 mod swap;
 
@@ -757,7 +758,27 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::CallReturn(id))?;
             return Ok(Lowered::Unit);
         }
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
+        let receiver = descriptor.receiver().expression();
+        if self.inputs.is_field_projection(receiver) {
+            let field_loans = self.nested_owner_loans(receiver, span)?;
+            let loan = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            self.push(
+                ROp::ContainerAppendInout { loan, element },
+                Vec::new(),
+                span,
+            )?;
+            for owner_loan in field_loans.into_iter().rev() {
+                self.end_owner_loan(owner_loan, span)?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+            self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
+            self.drops(UnitDropPoint::CallReturn(id))?;
+            return Ok(Lowered::Unit);
+        }
+        let symbol = self.named_container_symbol(receiver, span)?;
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
             self.push(
@@ -779,163 +800,6 @@ impl Builder<'_, '_> {
                 span,
             )?;
         }
-        self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Unit)
-    }
-
-    fn container_clear(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .container_clear(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(ROp::ContainerClear { owner: binding }, vec![binding], span)?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Unit)
-    }
-
-    fn container_remove_at(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .container_remove_at(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &[],
-            IndexReceiver::Other,
-        )?
-        else {
-            return Ok(Lowered::Diverged);
-        };
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
-        let removed = self.body.slot(EntityType::Value(element_ty));
-        self.push(
-            ROp::ContainerRemoveAt {
-                owner: binding,
-                index,
-            },
-            vec![removed, binding],
-            span,
-        )?;
-        self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Value(removed))
-    }
-
-    fn container_remove_first(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .container_remove_first(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
-        let removed = self.body.slot(EntityType::Value(element_ty));
-        self.push(
-            ROp::ContainerRemoveFirst { owner: binding },
-            vec![removed, binding],
-            span,
-        )?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Value(removed))
-    }
-
-    fn container_remove_last(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .container_remove_last(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
-        let removed = self.body.slot(EntityType::Value(element_ty));
-        self.push(
-            ROp::ContainerRemoveLast { owner: binding },
-            vec![removed, binding],
-            span,
-        )?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Value(removed))
-    }
-
-    fn container_insert_at(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .container_insert_at(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let index_expr = descriptor.index().expression();
-        let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
-        else {
-            return Ok(Lowered::Diverged);
-        };
-        let index = self.snapshot_binding_if_name(index_expr, index)?;
-        let element_expr = descriptor.element().expression();
-        let Some(element) = self.required_element(element_expr)? else {
-            return Ok(Lowered::Diverged);
-        };
-        let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
-        self.deliver(element_expr);
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        self.push(
-            ROp::ContainerInsertAt {
-                owner: binding,
-                index,
-                element,
-            },
-            vec![binding],
-            span,
-        )?;
-        self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;
         self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Unit)

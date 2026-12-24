@@ -172,4 +172,31 @@ theorem s2_usedLater_or_loan_retained (b : FrameBinding)
 theorem k19_non_borrow_always_allowed (isCell : Bool) :
     allowBorrowFlowTarget false isCell = true := rfl
 
+-- ============================================================================
+-- Theorem 17–22: Exact S0/S6/K19 laws & suspend frame cleanup append
+-- ============================================================================
+
+theorem allowSuspendOp_iff (fk : FuncKind) :
+    allowSuspendOp fk = true ↔ fk = .suspend ∨ fk = .parallelSuspend := by
+  cases fk <;> simp [allowSuspendOp]
+
+theorem mustDropBeforeSuspend_requires_owned (b : FrameBinding) (h : b.owned = false) :
+    mustDropBeforeSuspend b = false := by
+  cases b; simp_all [mustDropBeforeSuspend]
+
+theorem retainedInFrame_false_of_not_owned_unused_unloaned (b : FrameBinding)
+    (hown : b.owned = false) (hused : b.usedLater = false) (hloan : b.hasActiveLoan = false) :
+    retainedInFrame b = false := by
+  cases b; simp_all [retainedInFrame]
+
+theorem suspendCleanupCount_nil : suspendCleanupCount [] = 0 := rfl
+
+theorem suspendCleanupCount_append (f1 f2 : List FrameBinding) :
+    suspendCleanupCount (f1 ++ f2) = suspendCleanupCount f1 + suspendCleanupCount f2 := by
+  simp [suspendCleanupCount, List.filter_append, List.length_append]
+
+theorem parallelSuspendOk_cons (b : FrameBinding) (rest : List FrameBinding) :
+    parallelSuspendOk (b :: rest) =
+      ((!retainedInFrame b || b.transferable) && parallelSuspendOk rest) := rfl
+
 end V2Kb6Kb8CellSuspend

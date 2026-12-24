@@ -156,18 +156,26 @@ impl Builder<'_, '_> {
             .typed
             .element_place(self.unit(root_target))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        let inout_array = if let Some(parent) = self.inout_loan(symbol) {
-            if self
-                .inputs
-                .inout_array_element_formal(self.unit(root_target))
-                != Some(symbol)
-            {
-                return Err(error(LoweringErrorKind::MissingFact, span));
-            }
-            Some(parent)
+        let receiver = descriptor.receiver();
+        let receiver_expr = receiver.expression();
+        let is_field = self.inputs.is_field_projection(receiver_expr);
+        let (symbol, inout_array) = if is_field {
+            (None, None)
         } else {
-            None
+            let symbol = self.named_container_symbol(receiver_expr, span)?;
+            let parent = if let Some(parent) = self.inout_loan(symbol) {
+                if self
+                    .inputs
+                    .inout_mutable_element_formal(self.unit(root_target))
+                    != Some(symbol)
+                {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
+                Some(parent)
+            } else {
+                None
+            };
+            (Some(symbol), parent)
         };
         let Some(index) = self.lower_index_with_receiver(
             descriptor.index().expression(),
@@ -184,7 +192,24 @@ impl Builder<'_, '_> {
         // 元素槽位定位与边界检查必须先于 RHS 求值，否则 RHS 副作用会在越界 abort 前生效。
         let element_ty = self.c(descriptor.element_type());
         let ssa_element_ty = self.ssa_type(element_ty, span)?;
-        let current = if let Some(parent) = inout_array {
+        let current = if is_field {
+            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+            let parent = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            let read_loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
+            let value = self.value(
+                ROp::ReadLoan { loan: read_loan },
+                EntityType::Value(ssa_element_ty),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan: read_loan }, Vec::new(), span)?;
+            for field_loan in field_loans.into_iter().rev() {
+                self.end_owner_loan(field_loan, span)?;
+            }
+            value
+        } else if let Some(parent) = inout_array {
             let read_loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
             let value = self.value(
                 ROp::ReadLoan { loan: read_loan },
@@ -194,6 +219,7 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan: read_loan }, Vec::new(), span)?;
             value
         } else {
+            let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let initial_owner = *self
                 .bindings
                 .get(&symbol)
@@ -219,7 +245,27 @@ impl Builder<'_, '_> {
         };
         self.deliver(value);
         let result = self.scalar_compound_arithmetic(current, right, element_ty, operator, span)?;
-        if let Some(parent) = inout_array {
+        if is_field {
+            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+            let parent = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            let loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
+            self.push(
+                ROp::LoanMutate {
+                    loan,
+                    value: result,
+                },
+                Vec::new(),
+                span,
+            )?;
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            for field_loan in field_loans.into_iter().rev() {
+                self.end_owner_loan(field_loan, span)?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(receiver))?;
+        } else if let Some(parent) = inout_array {
             let loan = self.borrow_exclusive_element(parent, index, ssa_element_ty, span)?;
             self.push(
                 ROp::LoanMutate {
@@ -232,6 +278,7 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         } else {
             // RHS 可能重新绑定容器变量，写回必须使用 RHS 之后的绑定。
+            let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let write_owner = *self
                 .bindings
                 .get(&symbol)
