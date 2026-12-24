@@ -4,10 +4,10 @@ use super::{Checker, RefineBody};
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
-    parser::{Expression, IntegerLiteralKind, LiteralKind, Statement},
+    parser::{Expression, IntegerLiteralKind, LiteralKind, PrefixOperator, Statement},
     type_checking::{
-        BuiltinType, CallableResultSource, ExpressionCategory, ParameterMode, UnitCallTarget,
-        UnitCallableTarget, UnitTypeKind,
+        BuiltinType, CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
+        UnitCallTarget, UnitCallableTarget, UnitTypeKind,
     },
 };
 
@@ -127,13 +127,61 @@ impl Checker<'_, '_> {
         let [ok, error] = arguments.as_slice() else {
             return None;
         };
-        let (_, type_arguments) = self.class_signature(*error)?;
         if Some(*declaration) != inputs.names.builtin_result_declaration()
-            || !self.unit(*ok)
-            || !type_arguments.is_empty()
             || inputs.typed.is_resource_type(*error) != Some(false)
         {
             return None;
+        }
+        let scalar_string = matches!(
+            self.kind(*ok),
+            Some(UnitTypeKind::Builtin(
+                BuiltinType::Int | BuiltinType::Boolean
+            ))
+        ) && self.string(*error)
+            && self.copyability_of(*ok) == Copyability::Copyable
+            && self.copyability_of(*error) == Copyability::MoveOnly
+            && inputs.typed.is_resource_type(*ok) == Some(false);
+        if scalar_string {
+            // Independently bind the caller and both ordinary call sites to
+            // their already-registered source identities. No new source plan
+            // entries or special callable ABI are permitted by this receipt.
+            let UnitCallableTarget::Declaration(owner) =
+                inputs.source_plan.source(inputs.source_token)?.target()
+            else {
+                return None;
+            };
+            let owner_decl = inputs
+                .names
+                .names()
+                .index()
+                .declarations()
+                .get(owner.index())?;
+            if owner_decl.source_unit() != inputs.source_unit
+                || Some(owner_decl.root()) != inputs.function_item
+            {
+                return None;
+            }
+            for descriptor in [consumer, producer] {
+                let UnitCallTarget::Declaration(target) = descriptor.target() else {
+                    return None;
+                };
+                let token = inputs.source_plan.checked_registered_direct_source(
+                    owner,
+                    inputs.source_token,
+                    descriptor.expression(),
+                    target,
+                )?;
+                let key = inputs.source_plan.source(token)?;
+                if !inputs.function_ids.contains_key(key) {
+                    return None;
+                }
+            }
+        } else {
+            // Keep the previous Unit/nonresource ordinary class carrier.
+            let (_, type_arguments) = self.class_signature(*error)?;
+            if !self.unit(*ok) || !type_arguments.is_empty() {
+                return None;
+            }
         }
         if producer_arguments.len() != producer.arguments().len() {
             return None;
@@ -146,6 +194,19 @@ impl Checker<'_, '_> {
             let literal_type = match node.payload() {
                 Expression::Literal(LiteralKind::Boolean(_)) => BuiltinType::Boolean,
                 Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {
+                    BuiltinType::Int
+                }
+                Expression::Prefix {
+                    operator: PrefixOperator::Minus,
+                    operand: literal,
+                    ..
+                } if scalar_string
+                    && matches!(
+                        ast.expressions().get(*literal).ok()?.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                    && inputs.typed.expression_type(self.id(*literal)) == Some(ty) =>
+                {
                     BuiltinType::Int
                 }
                 _ => return None,

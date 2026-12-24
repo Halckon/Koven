@@ -1,5 +1,6 @@
 //! Exact ordinary use of the post-clear nullable wrapper.
 use super::*;
+use crate::ssa::lowering_support::callable_instances::SourceToken;
 use lang_frontend::{
     name_resolution::{DeclarationId, UnitSymbolId},
     parser::{FunctionBody, FunctionForm, Item, StringPart},
@@ -137,7 +138,7 @@ pub(super) fn check(
 
     for &(statement, effect) in &tail.prefix {
         if static_output(inputs, effect, Some(statement)).is_none() {
-            closed_static_output_call(inputs, effect, statement)?;
+            closed_static_output_call(inputs, effect, statement, inputs.source_token, None, 1)?;
         }
     }
     for &effect in &tail.suffix {
@@ -149,11 +150,16 @@ pub(super) fn check(
 /// A nullary local procedure can retain its real direct dispatch if every
 /// statement in its resolved definition is certified by the same closed
 /// static-output rule. This is a body proof, not an inferred effect from
-/// the name, the Unit result, or the absence of arguments.
+/// the name, the Unit result, or the absence of arguments. At most one
+/// additional resolved local call level may be inspected; deeper or cyclic
+/// calls cannot discharge the bounded proof.
 fn closed_static_output_call(
     inputs: &RefineInputs<'_>,
     expression: ExpressionId,
     statement: UnitStatementId,
+    caller: SourceToken,
+    caller_declaration: Option<DeclarationId>,
+    remaining_nested_calls: u8,
 ) -> Option<()> {
     let ast = inputs.parsed.ast();
     let id = UnitExpressionId::new(inputs.source_unit, expression);
@@ -171,7 +177,7 @@ fn closed_static_output_call(
     let UnitCallTarget::Declaration(target) = call.target() else {
         return None;
     };
-    let site = inputs.source_plan.call_site(inputs.source_token, id)?;
+    let site = inputs.source_plan.call_site(caller, id)?;
     let key = site.dispatch_key()?;
     if !matches!(
         ast.expressions().get(*callee).ok()?.payload(),
@@ -191,6 +197,18 @@ fn closed_static_output_call(
         || key.target() != UnitCallableTarget::Declaration(target)
         || !inputs.function_ids.contains_key(key)
     {
+        return None;
+    }
+    // The body belongs to the frozen dispatch source, not to the source
+    // instance that requested this proof. For a lexical nested call also
+    // authenticate the enclosing declaration; neither lookup creates a route.
+    let callee_source = match caller_declaration {
+        Some(owner) => inputs
+            .source_plan
+            .checked_registered_direct_source(owner, caller, id, target)?,
+        None => inputs.source_plan.registered_direct_source(caller, id)?,
+    };
+    if inputs.source_plan.source(callee_source) != Some(key) {
         return None;
     }
     let declared = inputs
@@ -231,11 +249,17 @@ fn closed_static_output_call(
         else {
             return None;
         };
-        static_output(
-            inputs,
-            *expression,
-            Some(UnitStatementId::new(inputs.source_unit, local)),
-        )?;
+        let local = UnitStatementId::new(inputs.source_unit, local);
+        if static_output(inputs, *expression, Some(local)).is_none() {
+            closed_static_output_call(
+                inputs,
+                *expression,
+                local,
+                callee_source,
+                Some(target),
+                remaining_nested_calls.checked_sub(1)?,
+            )?;
+        }
     }
     let index = inputs.drop_index?;
     let loans = inputs.owned.loans();

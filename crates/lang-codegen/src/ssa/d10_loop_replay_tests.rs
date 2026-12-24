@@ -5,7 +5,7 @@ use lang_frontend::{
 };
 use std::collections::BTreeSet;
 
-fn replay(
+pub(super) fn replay(
     function: &model::Function,
     control: lang_frontend::source::Span,
     condition_origin: lang_frontend::source::Span,
