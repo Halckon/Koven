@@ -262,6 +262,52 @@ fun main(): Unit {
     }
 }
 
+// The same narrowed owner is delivered to a root-typed ordinary Borrow formal.
+#[test]
+fn retained_active_enum_case_can_be_passed_to_root_borrow_formal() {
+    const TYPES: &str = r#"
+enum class Msg { Pair2(a: String, b: String), Quit }
+"#;
+    const MAIN: &str = r#"
+fun main(): Unit {
+    val m: Msg = Msg.Pair2("left", "right")
+    when (m) {
+        is Msg.Pair2 -> println("${m.a}|${m.b}|${m.a}")
+        is Msg.Quit -> error("wrong case")
+    }
+    report(m)
+}
+"#;
+    const REPORT: &str = r#"fun report(m: Msg): Unit {
+    when (m) {
+        is Msg.Pair2 -> println(m.b)
+        is Msg.Quit -> error("wrong case")
+    }
+}
+"#;
+    let project = TestProject::create("owned-enum-delegated-rematch");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{TYPES}\n{MAIN}\n{REPORT}"));
+    project.write("src/app/Types.ko", &format!("package app\n{TYPES}"));
+    project.write("src/app/Main.ko", &format!("package app\n{MAIN}"));
+    project.write("src/app/Report.ko", &format!("package app\n{REPORT}"));
+    let source = project.join("single.ko");
+    for result in [
+        run([OsStr::new("run"), source.as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert_eq!(result.stdout, b"left|right|left\nright\n");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
 #[test]
 fn active_case_borrow_does_not_expose_inactive_or_owned_payloads() {
     const WRONG_CASE: &str = r#"

@@ -16,11 +16,28 @@ pub(super) fn expected(
     tail: &[ExpressionId],
     root: UnitSymbolId,
 ) -> Option<GuardedTransfer> {
+    expected_with_common_borrow(checker, tail, root, None)
+}
+
+pub(super) fn expected_with_common_borrow(
+    checker: &Checker<'_>,
+    tail: &[ExpressionId],
+    root: UnitSymbolId,
+    common: Option<UnitExpressionId>,
+) -> Option<GuardedTransfer> {
     let ast = checker.parsed.ast();
     let plain = |id| static_output(checker, id).is_some() || scalar_write(checker, id, root);
     let mut guarded = None;
     let unit = |id| checker.unit_expression(id);
+    let mut saw_common = false;
     for &id in tail {
+        if common == Some(unit(id)) {
+            if saw_common || guarded.is_some() {
+                return None;
+            }
+            saw_common = true;
+            continue;
+        }
         if plain(id) {
             continue;
         }
@@ -83,7 +100,9 @@ pub(super) fn expected(
             role,
         });
     }
-    guarded
+    (saw_common == common.is_some())
+        .then_some(guarded)
+        .flatten()
 }
 
 fn guard_condition(checker: &Checker<'_>, expression: ExpressionId, root: UnitSymbolId) -> bool {

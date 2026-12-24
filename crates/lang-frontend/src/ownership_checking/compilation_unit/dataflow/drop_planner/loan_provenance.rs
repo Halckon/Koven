@@ -88,6 +88,7 @@ pub(super) struct LoanProvenance {
     pub(super) borrow_bindings: BTreeSet<UnitSymbolId>,
     bindings_by_initializer: BTreeMap<UnitExpressionId, Vec<usize>>,
     bindings_by_symbol: BTreeMap<UnitSymbolId, usize>,
+    ambiguous_binding_symbols: BTreeSet<UnitSymbolId>,
 }
 
 impl LoanProvenance {
@@ -108,10 +109,13 @@ impl LoanProvenance {
             }
         }
         let mut borrow_bindings = BTreeSet::new();
+        let mut ambiguous_binding_symbols = BTreeSet::new();
         let mut bindings_by_initializer = BTreeMap::<_, Vec<_>>::new();
 
         for (index, binding) in checker.borrow_results.bindings().iter().enumerate() {
-            borrow_bindings.insert(binding.binding());
+            if !borrow_bindings.insert(binding.binding()) {
+                ambiguous_binding_symbols.insert(binding.binding());
+            }
             // Normalize only the lookup key through transparent Groups. The
             // published binding keeps its original initializer identity.
             let initializer = checker
@@ -128,6 +132,7 @@ impl LoanProvenance {
             iteration_providers,
             borrow_bindings,
             bindings_by_initializer,
+            ambiguous_binding_symbols,
             bindings_by_symbol: binding_symbol_index(
                 checker
                     .borrow_results
@@ -210,6 +215,21 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
     ) -> Option<&'a UnitBorrowBinding> {
         let index = *self.loan_provenance().bindings_by_symbol.get(&symbol)?;
         self.checker.borrow_results.bindings().get(index)
+    }
+
+    /// A new exact receipt may not inherit the historical first-match semantics.
+    pub(super) fn unique_borrow_binding_by_symbol(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<&'a UnitBorrowBinding> {
+        if self
+            .loan_provenance()
+            .ambiguous_binding_symbols
+            .contains(&symbol)
+        {
+            return None;
+        }
+        self.borrow_binding_by_symbol(symbol)
     }
 }
 

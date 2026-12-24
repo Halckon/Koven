@@ -3,8 +3,13 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
+mod dead_callable_returning_if;
 mod factory_array_formal_return;
 mod first_class_range_when;
+mod loop_replay;
+mod mixed_linear;
+mod n08_inout_propagation;
+mod read_then_clear_nested;
 mod result_temporary_borrow;
 mod v1_delivery;
 

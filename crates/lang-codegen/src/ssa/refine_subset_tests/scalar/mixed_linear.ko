@@ -1,0 +1,7 @@
+fun linear(x: Int): Int = x + 1
+fun compat_tag(s: String): Int = 1
+fun main(): Unit {
+var marker: Int = 0
+val previous = replace(&marker, 1)
+if (previous == 0 && marker == 1 && linear(40) == 41 && compat_tag("ok") == 1) { println("mixed-linear-ok") }
+}

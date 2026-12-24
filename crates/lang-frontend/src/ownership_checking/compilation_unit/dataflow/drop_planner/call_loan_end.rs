@@ -5,10 +5,10 @@ use crate::{
     name_resolution::SymbolKind,
     ownership_checking::{
         ClosureCaptureEffect, ClosureCaptureMode, LoanKind, UnitClosureCaptureSource,
-        UnitDirectCallLoanEndFact, UnitIterationCleanupAction as Action, UnitLoanFact,
-        UnitLoanTarget,
+        UnitDirectCallLoanEndFact, UnitDropTarget, UnitIterationCleanupAction as Action,
+        UnitLoanFact, UnitLoanTarget,
     },
-    parser::{Expression, IntegerLiteralKind, LiteralKind},
+    parser::{Expression, IntegerLiteralKind, LiteralKind, PrefixOperator},
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, ParameterMode, StringOperationKind,
@@ -16,6 +16,14 @@ use crate::{
     },
 };
 use std::collections::BTreeMap;
+
+mod projected_map_print;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnedResultTemporaryKind {
+    UnitClass,
+    ScalarString,
+}
 
 impl DropPlanner<'_, '_> {
     fn direct_call_for_loan(
@@ -211,7 +219,10 @@ impl DropPlanner<'_, '_> {
     // remains root-only; both reuse registered tokens and the existing unwind traversal.
     /// A bounded ordinary direct borrow of an already completed owned Result.
     /// This qualifies the existing pending action, not a synthetic loan end.
-    fn observes_owned_result_argument_return(&self, loan: &UnitLoanFact) -> Option<()> {
+    fn observes_owned_result_argument_return(
+        &self,
+        loan: &UnitLoanFact,
+    ) -> Option<OwnedResultTemporaryKind> {
         let checker = self.checker;
         let typed = checker.typed;
         let call = loan.call();
@@ -279,6 +290,89 @@ impl DropPlanner<'_, '_> {
         {
             return None;
         }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(result)?
+        else {
+            return None;
+        };
+        let [success, error] = arguments.as_slice() else {
+            return None;
+        };
+        if *declaration != checker.names.builtin_result_declaration()?
+            || typed.is_resource_type(*error) != Some(false)
+        {
+            return None;
+        }
+        let kind = if matches!(
+            typed.types().get(*success),
+            Some(UnitTypeKind::Builtin(
+                BuiltinType::Int | BuiltinType::Boolean
+            ))
+        ) && Some(*error) == typed.types().builtin(BuiltinType::String)
+            && typed.copyability(*success) == Copyability::Copyable
+            && typed.copyability(*error) == Copyability::MoveOnly
+            && typed.is_resource_type(*success) == Some(false)
+        {
+            // Use the one actual source-qualified Shared argument registration
+            // and contract, not a loan inferred from the Result's type.
+            let [contract] = checker.contracts_by_call.get(&call)?.as_slice() else {
+                return None;
+            };
+            let [registered] = self
+                .pending_loan_registrations
+                .get()?
+                .get(&(call, operand))?
+                .as_slice()
+            else {
+                return None;
+            };
+            let producer_node = expressions.get(operand.expression()).ok()?;
+            if *registered != loan
+                || contract.call() != call
+                || contract.argument() != operand
+                || contract.parameter_index() != 0
+                || contract.parameter_type() != result
+                || contract.category() != ExpressionCategory::Temporary
+                || contract.kind() != super::UnitCallArgumentOwnershipKind::SharedLoan
+                || contract.crosses_thread()
+                || contract.argument_span() != producer_node.span()
+                || contract.call_span() != node.span()
+                || contract.loan_begin_span() != loan.begin_span()
+                || contract.parameter_span() != loan.parameter_span()
+                || loan.begin_span() != producer_node.span()
+                || loan.end_span() != node.span()
+                || !checker.entered_calls.contains(&call)
+                || !checker.entered_calls.contains(&operand)
+            {
+                return None;
+            }
+            OwnedResultTemporaryKind::ScalarString
+        } else {
+            // Keep the previous Unit/nonresource ordinary class admission.
+            if Some(*success) != typed.types().builtin(BuiltinType::Unit) {
+                return None;
+            }
+            let UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            } = typed.types().get(*error)?
+            else {
+                return None;
+            };
+            if !arguments.is_empty()
+                || typed
+                    .signatures()
+                    .declaration(*declaration)?
+                    .nominal()?
+                    .kind()
+                    != NominalKind::Class
+            {
+                return None;
+            }
+            OwnedResultTemporaryKind::UnitClass
+        };
         for (index, (argument, parameter)) in producer_arguments
             .iter()
             .zip(producer.arguments())
@@ -288,6 +382,20 @@ impl DropPlanner<'_, '_> {
             let literal = match expressions.get(argument.value).ok()?.payload() {
                 Expression::Literal(LiteralKind::Boolean(_)) => BuiltinType::Boolean,
                 Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {
+                    BuiltinType::Int
+                }
+                Expression::Prefix {
+                    operator: PrefixOperator::Minus,
+                    operand: literal,
+                    ..
+                } if kind == OwnedResultTemporaryKind::ScalarString
+                    && matches!(
+                        expressions.get(*literal).ok()?.payload(),
+                        Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                    )
+                    && typed.expression_type(checker.unit_expression(*literal))
+                        == typed.types().builtin(BuiltinType::Int) =>
+                {
                     BuiltinType::Int
                 }
                 _ => return None,
@@ -310,37 +418,7 @@ impl DropPlanner<'_, '_> {
                 return None;
             }
         }
-        let UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } = typed.types().get(result)?
-        else {
-            return None;
-        };
-        let [success, error] = arguments.as_slice() else {
-            return None;
-        };
-        if *declaration != checker.names.builtin_result_declaration()?
-            || Some(*success) != typed.types().builtin(BuiltinType::Unit)
-            || typed.is_resource_type(*error) != Some(false)
-        {
-            return None;
-        }
-        let UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        } = typed.types().get(*error)?
-        else {
-            return None;
-        };
-        (arguments.is_empty()
-            && typed
-                .signatures()
-                .declaration(*declaration)?
-                .nominal()?
-                .kind()
-                == NominalKind::Class)
-            .then_some(())
+        Some(kind)
     }
 
     fn observes_call_loan(
@@ -532,10 +610,28 @@ impl DropPlanner<'_, '_> {
             let Action::EndCallLoan(loan) = &state.pending_loans[index].0 else {
                 continue;
             };
-            if loan.call() != self.checker.unit_expression(call)
-                || !self.observes_call_loan(loan, LoanKind::Shared, false)
-            {
+            if loan.call() != self.checker.unit_expression(call) {
                 continue;
+            }
+            // Legacy admission and its publication keep their original path.
+            let ordinary = self.observes_call_loan(loan, LoanKind::Shared, false);
+            let projected_print = !ordinary && self.observes_projected_map_print(loan, state);
+            if !ordinary && !projected_print {
+                continue;
+            }
+            if self.observes_owned_result_argument_return(loan)
+                == Some(OwnedResultTemporaryKind::ScalarString)
+            {
+                let mut temporaries = state
+                    .pending_temporaries
+                    .iter()
+                    .filter(|pending| pending.control == call);
+                if !temporaries.next().is_some_and(|pending| {
+                    pending.holds_borrowed_temporary(call, loan.argument().expression())
+                }) || temporaries.next().is_some()
+                {
+                    continue;
+                }
             }
             let named_print_root = self.named_string_print_root(loan);
             if let Some(root) = named_print_root
@@ -588,8 +684,14 @@ impl DropPlanner<'_, '_> {
                     self.partial_resource
                         .record_resource_observation(self.checker, loan, state);
             }
-            self.iteration_actions
-                .push((PlannerDropPoint::CallReturn(call), action));
+            match action {
+                Action::EndCallLoan(loan) if projected_print => {
+                    self.iteration_actions.push_projected_print_end(loan);
+                }
+                action => self
+                    .iteration_actions
+                    .push((PlannerDropPoint::CallReturn(call), action)),
+            }
         }
     }
 
@@ -761,7 +863,8 @@ impl DropPlanner<'_, '_> {
         let mut preceding_call_loan_ends = BTreeMap::<_, usize>::new();
         let mut ends = Vec::new();
         let mut temporary_unwinds = TemporaryArgumentUnwinds::default();
-        for (point, action) in self.iteration_actions.iter() {
+        let mut actions = self.iteration_actions.iter_direct_call_ends().peekable();
+        while let Some(((point, action), projected_print)) = actions.next() {
             let key = match point {
                 PlannerDropPoint::CallReturn(call) => (false, call.index()),
                 PlannerDropPoint::ControlTransfer(transfer) => (true, transfer.index()),
@@ -784,8 +887,30 @@ impl DropPlanner<'_, '_> {
                             .constant_temporary_origin(loan.argument().expression())
                             .is_some()
                         && self.completed_string_argument(loan);
-                    let destination = if self.observes_call_loan(loan, LoanKind::Shared, key.0)
-                        || propagated_constant
+                    let scalar_string = !key.0
+                        && self.observes_owned_result_argument_return(loan)
+                            == Some(OwnedResultTemporaryKind::ScalarString);
+                    // This new bounded receipt is emitted only for the exact
+                    // actual end followed by its existing unconditional drop.
+                    // A single lookahead preserves the linear cleanup traversal.
+                    let exact_result_drop = !scalar_string
+                        || (*count == 0
+                            && *loan_count == 0
+                            && matches!(
+                                actions.peek(),
+                                Some(((next_point, Action::Drop(drop)), _))
+                                    if next_point == point
+                                        && drop.point() == point.into_unit(self.checker.source_unit)
+                                        && drop.target() == UnitDropTarget::Temporary(loan.argument())
+                                        && drop.value_origin() == loan.begin_span()
+                                        && !drop.is_conditional_temporary()
+                            ));
+                    let destination = if exact_result_drop
+                        && (self.observes_call_loan(loan, LoanKind::Shared, key.0)
+                            || propagated_constant
+                            || (!key.0
+                                && projected_print
+                                && loan.call().source_unit() == self.checker.source_unit))
                     {
                         Some(&mut ends)
                     } else if include_supplemental_unwinds && key.0 {

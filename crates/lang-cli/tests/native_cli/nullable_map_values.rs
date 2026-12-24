@@ -232,3 +232,32 @@ fun main(): Unit {
         b"visit:0\ntail:0\nvisit:1\nhit:1\ntail:1\nvisit:2\ntail:2\nvisit:3\nhit:3\ntail:3\nsize:4\n",
     );
 }
+
+#[test]
+fn map_tuple_string_presence_inner_while_continue_preserves_outer_provider() {
+    assert_both_native_entries(
+        r#"
+fun main(): Unit {
+    var table = mutableMapOf<Int, String?>()
+    table.put(0, null)
+    table.put(1, "one".clone())
+    table.put(2, null)
+    table.put(3, "three".clone())
+    val frozen = table.consume()
+    for ((key, value) in frozen) {
+        println("visit:${key}")
+        var budget = 2
+        while (value != null && budget > 0) {
+            println("hit:${key}")
+            budget = budget - 1
+            if (budget > 0) { continue }
+            println("inner-tail:${key}")
+        }
+        println("tail:${key}")
+    }
+    println("size:${frozen.size}")
+}
+"#,
+        b"visit:0\ntail:0\nvisit:1\nhit:1\nhit:1\ninner-tail:1\ntail:1\nvisit:2\ntail:2\nvisit:3\nhit:3\nhit:3\ninner-tail:3\ntail:3\nsize:4\n",
+    );
+}

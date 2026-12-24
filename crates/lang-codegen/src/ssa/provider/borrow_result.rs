@@ -18,6 +18,7 @@ mod lexical_marker;
 mod local_range_binding;
 mod loop_observers;
 mod map_field_binding;
+pub(in crate::ssa) use map_field_binding::projected_string_parent;
 #[cfg(test)]
 mod marker_scope_work;
 mod named_range_tail;
