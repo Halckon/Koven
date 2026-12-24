@@ -145,7 +145,7 @@ fn assert_exact(
 fn frozen_roots_reject_with_exact_source_diagnostics() {
     let expected = [
         Some(("L0080", 40, 46, "fooBar")),
-        Some(("L0080", 44, 50, "length")),
+        Some(("L0080", 44, 50, "extent")),
         None,
         Some(("L0085", 32, 33, "?")),
     ];

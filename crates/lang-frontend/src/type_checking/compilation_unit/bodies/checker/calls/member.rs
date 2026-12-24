@@ -242,7 +242,7 @@ impl BodyChecker<'_> {
             Some(UnitTypeKind::Builtin(_))
         ) {
             // 内建标量没有源码成员；内建成员（数值转换等）已在更早的专用入口处理（成员优先）。
-            return Ok(self.extension_candidates(source, receiver_type, name_span));
+            return self.extension_candidates(source, receiver_type, name_span);
         }
         if let Some(candidates) = self.channel_member_candidates(receiver_type, name_span)? {
             return Ok(candidates);
@@ -261,7 +261,7 @@ impl BodyChecker<'_> {
         };
         let Some((owner_declaration, owner_arguments)) = self.nominal_type_parts(lookup_type)
         else {
-            return Ok(self.extension_candidates(source, receiver_type, name_span));
+            return self.extension_candidates(source, receiver_type, name_span);
         };
         let owner = self
             .signatures

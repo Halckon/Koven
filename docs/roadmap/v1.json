@@ -1178,9 +1178,15 @@
         "1404",
         "1405",
         "1406",
-        "1407"
+        "1407",
+        "1318",
+        "1322",
+        "1323",
+        "1326",
+        "1372",
+        "1373"
       ],
-      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0946 让普通类的直接可空 Copyable 标量字段复用内联存在位布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。SPEC-0921 接通直接调用临时值作 Elvis 左侧：Copyable 标量，以及 String 或普通类负载在顶层 val 初始化、return 与表达式体中的汇合。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（lambda 内仍不准入）。SPEC-0964 把 owned 汇合扩展到循环体与调用实参位置，并在回退读取另一收窄局部时按两条边出口对齐视图。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；临时 receiver、方法调用与链式 `?.` 待后继。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（循环与 lambda 内仍不准入）。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；SPEC-0954 接通可空普通类的直接调用临时值作 `?.` receiver 读取 Copyable 字段，临时值在汇合后析构一次；PR #927 补齐安全方法调用的临时值、链式调用、扩展与 Elvis 对照。 SPEC-1052 补齐具名根和 this 的普通类字段接收者及借入具名类实参的调用结果 Elvis。 SPEC-1059 构造或普通调用返回的临时父对象支持经字段投影执行安全读取，判空后先归还借用再释放父对象。 SPEC-1063 具名 Box 的值类载荷支持可空标量字段的 Elvis 与可空类字段的安全成员读取，借用结束后仍可拆箱。 SPEC-1072 可空 Unit 元素支持替换、追加与插入。下标值在右侧求值前确定，正常写入前保持目标活跃。 SPEC-1071 同型标量 Elvis 支持逐层回退，表达式体形参只沿返回值右链延伸。 SPEC-1076 普通自有局部、own 或共享形参可读取可复制值类的可空值类与枚举字段，共享读取后归还借用。 SPEC-1087 接通函数块末尾显式返回中的可空标量形参回退。SPEC-1090 允许 Unit 下标读取交给普通类和值类的 Unit? 字段，保留存在位和越界检查。 SPEC-1095 支持可空 Unit 和顺序集合可复制元素的非空断言，越界先于空值中止。 SPEC-1100 断言操作数提前退出时保留原有跳转和清理，不再发出不可达的判空与提取。 SPEC-1102 下标必然退出时先归还本次字段投影借用，保留退出清理并跳过不可达的元素读取，支持 MoveOnly 元素。 SPEC-1107 顺序容器字段的下标分支可在移交或替换父对象后退出，继续执行的分支仍按原顺序检查下标和读取元素。 SPEC-1110 顺序容器字段下标的短路条件和无主体 when 条件若在实参中退出，可先交付父对象。跳过该条件时仍按原位置读取。 SPEC-1112 接通直接构造和普通调用返回的临时可复制值类读取 Unit? 与可空标量字段，隔离兄弟实参的空值类型。 SPEC-1139 扩展 Copyable 值类/枚举局部与直返形参 Elvis 及带符号浮点字面量回退。 SPEC-1140 接通嵌套标量 Elvis 链中的具名 Map 查询、安全成员/方法调用与字段投影，并按序释放被跳过分支的所有者。 SPEC-1142 接通 Copyable value class? 与非空 value class 形参（borrow/own/inout）的 ?. 安全成员访问及链式/Elvis 组合。 SPEC-1143 为值类/普通类/枚举/Box 构造器实参传播期望可空类型，修复 `Outer(null)` 等构造位置 `null` 字面量降级缺口。 SPEC-1219 支持 Boolean? Elvis 右侧纯逻辑非、标量比较与逻辑与/或回退。 SPEC-1400 在 Elvis inline_payload 准入中补齐 IntRange 与 LongRange，打通局部 IntRange?/LongRange? 与形参的 Elvis 汇合。 SPEC-1401 打通非泛型非资源 MoveOnly enum class 的可空存储与 owned Elvis 汇合。 SPEC-1402 支持 IntRange?/LongRange? Elvis 右侧区间字面量回退（`..`/`..<`）。 SPEC-1403 打通非资源顺序容器（List/MutableList/Array）与 Map/MutableMap 的可空存储与 owned Elvis 汇合。 SPEC-1404 打通 Char?/Char 的 `?.code` 安全成员访问。 SPEC-1405 打通顺序容器与 Map 的 owned 局部/非空 Borrow 形参 `?.size` 安全成员访问。 SPEC-1406 放宽 `NullableLoanBranch` 至 `InlineNullable` 顺序容器与 `$nullable.map.t<index>` 聚合，打通可空容器/Map `Borrow` 形参 `?.size`。 SPEC-1407 复用 `UnitSafeSizeKind`/`UnitSafeSizeDescriptor` 并新增 `Operation::IntegerRangeSize`，打通 `String?.length`（UTF-8 字节数）、`String?.isEmpty()`、`IntRange?.size` 与 `LongRange?.size` 并同步 Guide 09/12（不升版本）；调用点非空→可空容器/Map 实参拓宽与判空后借用递归字段读取（E3）仍保留为后继边界。"
+      "note": "SPEC-0891 接通表达式函数体中 Copyable 可空标量参数的 Elvis。SPEC-0764 复用普通类的直接可空自引用字段布局。SPEC-0946 让普通类的直接可空 Copyable 标量字段复用内联存在位布局。SPEC-0778 在局部初始化和返回中交付 Unit? 的存在位。SPEC-0779 接通具名普通类所有者到同类型可空共享 Borrow 形参。SPEC-0758 恢复普通局部 val Int? 到带符号字面量回退。SPEC-0760 接通标量 Map 查询接 Elvis，SPEC-0843 与 SPEC-0845 用同一分支路径接通整数 Range、Copyable 值类与枚举。SPEC-0839 接通具名 owned String? 判空早退后的共享读取。SPEC-0920 接通具名 owned 可空 MoveOnly 局部（String 或普通类）在函数体顶层 val 初始化与 return 位置的 Elvis 汇合。SPEC-0921 接通直接调用临时值作 Elvis 左侧：Copyable 标量，以及 String 或普通类负载在顶层 val 初始化、return 与表达式体中的汇合。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（lambda 内仍不准入）。SPEC-0964 把 owned 汇合扩展到循环体与调用实参位置，并在回退读取另一收窄局部时按两条边出口对齐视图。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；临时 receiver、方法调用与链式 `?.` 待后继。SPEC-0922 把这两类 owned 汇合的位置扩展到语句位置 if/else、无 subject 的 when 分支与嵌套 block 内（循环与 lambda 内仍不准入）。判空后的借用递归字段读取仍待 E3。 Guide v0.76 定义安全调用 `?.` 与 L0175；SPEC-0931 交付可空与不可空名义 receiver 的 Copyable 字段定型，以及具名 owned 局部与可空普通类借用形参 receiver 的 native 读取（含 Elvis 左侧），conformance z27_safe_call 晋级 run_ok；SPEC-0954 接通可空普通类的直接调用临时值作 `?.` receiver 读取 Copyable 字段，临时值在汇合后析构一次；PR #927 补齐安全方法调用的临时值、链式调用、扩展与 Elvis 对照。 SPEC-1052 补齐具名根和 this 的普通类字段接收者及借入具名类实参的调用结果 Elvis。 SPEC-1059 构造或普通调用返回的临时父对象支持经字段投影执行安全读取，判空后先归还借用再释放父对象。 SPEC-1063 具名 Box 的值类载荷支持可空标量字段的 Elvis 与可空类字段的安全成员读取，借用结束后仍可拆箱。 SPEC-1072 可空 Unit 元素支持替换、追加与插入。下标值在右侧求值前确定，正常写入前保持目标活跃。 SPEC-1071 同型标量 Elvis 支持逐层回退，表达式体形参只沿返回值右链延伸。 SPEC-1076 普通自有局部、own 或共享形参可读取可复制值类的可空值类与枚举字段，共享读取后归还借用。 SPEC-1087 接通函数块末尾显式返回中的可空标量形参回退。SPEC-1090 允许 Unit 下标读取交给普通类和值类的 Unit? 字段，保留存在位和越界检查。 SPEC-1095 支持可空 Unit 和顺序集合可复制元素的非空断言，越界先于空值中止。 SPEC-1100 断言操作数提前退出时保留原有跳转和清理，不再发出不可达的判空与提取。 SPEC-1102 下标必然退出时先归还本次字段投影借用，保留退出清理并跳过不可达的元素读取，支持 MoveOnly 元素。 SPEC-1107 顺序容器字段的下标分支可在移交或替换父对象后退出，继续执行的分支仍按原顺序检查下标和读取元素。 SPEC-1110 顺序容器字段下标的短路条件和无主体 when 条件若在实参中退出，可先交付父对象。跳过该条件时仍按原位置读取。 SPEC-1112 接通直接构造和普通调用返回的临时可复制值类读取 Unit? 与可空标量字段，隔离兄弟实参的空值类型。 SPEC-1139 扩展 Copyable 值类/枚举局部与直返形参 Elvis 及带符号浮点字面量回退。 SPEC-1140 接通嵌套标量 Elvis 链中的具名 Map 查询、安全成员/方法调用与字段投影，并按序释放被跳过分支的所有者。 SPEC-1142 接通 Copyable value class? 与非空 value class 形参（borrow/own/inout）的 ?. 安全成员访问及链式/Elvis 组合。 SPEC-1143 为值类/普通类/枚举/Box 构造器实参传播期望可空类型，修复 `Outer(null)` 等构造位置 `null` 字面量降级缺口。 SPEC-1219 支持 Boolean? Elvis 右侧纯逻辑非、标量比较与逻辑与/或回退。 SPEC-1400 在 Elvis inline_payload 准入中补齐 IntRange 与 LongRange，打通局部 IntRange?/LongRange? 与形参的 Elvis 汇合。 SPEC-1401 打通非泛型非资源 MoveOnly enum class 的可空存储与 owned Elvis 汇合。 SPEC-1402 支持 IntRange?/LongRange? Elvis 右侧区间字面量回退（`..`/`..<`）。 SPEC-1403 打通非资源顺序容器（List/MutableList/Array）与 Map/MutableMap 的可空存储与 owned Elvis 汇合。 SPEC-1404 打通 Char?/Char 的 `?.code` 安全成员访问。 SPEC-1405 打通顺序容器与 Map 的 owned 局部/非空 Borrow 形参 `?.size` 安全成员访问。 SPEC-1406 放宽 `NullableLoanBranch` 至 `InlineNullable` 顺序容器与 `$nullable.map.t<index>` 聚合，打通可空容器/Map `Borrow` 形参 `?.size`。 SPEC-1407 复用 `UnitSafeSizeKind`/`UnitSafeSizeDescriptor` 并新增 `Operation::IntegerRangeSize`，打通 `String?.length`（UTF-8 字节数）、`String?.isEmpty()`、`IntRange?.size` 与 `LongRange?.size` 并同步 Guide 09/12（不升版本）；调用点非空→可空容器/Map 实参拓宽与判空后借用递归字段读取（E3）仍保留为后继边界。 SPEC-1318 允许 Copyable Elvis 右侧使用纯标量调用、if 与名义/String 判等，并接通 String?.clone()。 SPEC-1322 接通借用形参容器与值类可空判空后的读取、Map? 调用临时值的发散回退和可空 String 元素的 ?.clone()。 SPEC-1323 让 ?: return 之后与闭包捕获中的判空证明继续可用。SPEC-1372、1373 接通分支内回退调用、Unit? 回退与可空 String 字段的 ?.clone()。 SPEC-1326 以 koven.builtin 内建扩展补齐非空 String.length、String.isEmpty() 与 IntRange/LongRange.size，并让 ?. 接受临时值、字段与元素 receiver。"
     },
     {
       "id": "N04",
@@ -1214,13 +1220,18 @@
         "1117",
         "1157",
         "1159",
-        "1213"
+        "1213",
+        "1360",
+        "1361",
+        "1362",
+        "1363",
+        "1323"
       ],
       "links": [
         "architecture/borrowed-closure-escape.md",
         "adr/accepted/0034-refine-closures-and-callable-views.md"
       ],
-      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1135 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1136 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。 SPEC-1157 支持同步可变捕获 map 返回 Unit 并生成 List<Unit>。 SPEC-1159 支持同步可变捕获回调返回可复制纯标量 value class（含 fold 累加器）。 SPEC-1213 将同步可变捕获 map 返回值扩展至可复制纯标量 value class（含嵌套聚合，覆盖 List、View、Array、MutableList）。"
+      "note": "ADR-0034（2026-10-28 接受）：Borrow 函数参数为 callable view，逃逸分析三层；SPEC-0363 修复 closure 经外层 binding 持有时的 scope 逃逸漏报。SPEC-0364 步 1–3：SSA callable view、规划器取消 Borrow 回调单态化、细化层经 view 调用与直接实参 lambda（p17、p17b、q02），以及工厂返回 move 闭包（p18，frontend 事实由 SPEC-0365 提供），均两模式通过；SPEC-0370 将 lambda thunk 体与局部 callable 绑定迁入细化层并移除旧路径 thunk 捕获清理与参数单态化查询。Guide v0.52 启用仅唯一顶层普通函数的引用，由 SPEC-0837 验收原 q03。SPEC-0852 接通 query_pipeline 中具名泛型类列表字段与裸函数引用的同步共享调用。其余 Value 模式函数参数与闭包存储（按 ADR-0034 第 4 节留到 T1 前决定）。 SPEC-1062 普通函数值支持同步共享 Unit 实参。 SPEC-1077 同步函数值支持按值 Unit 实参，涵盖顶层函数引用、lambda、已成型的本地移动闭包与提前退出。函数值自身的按值传递和逃逸存储仍受限。 SPEC-1084 接通移动闭包的共享 Unit 参数。调用不消费所捕获的资源。 SPEC-1109 同步列表初始化器可借用局部 Int 计数器。调用结束后，调用方可以继续读写计数器。 SPEC-1113 将同步映射的局部计数器写回扩展到 Array<Int> 与 MutableList<Int>。 SPEC-1135 在 refine 层接通 inout 整数及同步回调独占捕获的复合赋值。 SPEC-1136 将同步映射独占捕获与生成扩展到全部 12 种非 Unit 标量基元（含跨类型映射）。 SPEC-1116 将 inout 与同步回调独占捕获的复合赋值扩展到 Float 与 Double。 SPEC-1117 放开同步 map 独占捕获对输入元素类型的标量限制，支持共享借用 String、MoveOnly class 与 value class 生成标量 List。 SPEC-1157 支持同步可变捕获 map 返回 Unit 并生成 List<Unit>。 SPEC-1159 支持同步可变捕获回调返回可复制纯标量 value class（含 fold 累加器）。 SPEC-1213 将同步可变捕获 map 返回值扩展至可复制纯标量 value class（含嵌套聚合，覆盖 List、View、Array、MutableList）。 SPEC-1360–1363 接通同步回调的嵌套捕获、Borrow 接收者的共享 this 捕获、带主体 when 选择函数值与已选函数值作 Borrow 实参。"
     },
     {
       "id": "N05",
@@ -1331,9 +1342,12 @@
         "1065",
         "1074",
         "1081",
-        "1101"
+        "1101",
+        "1319",
+        "1351",
+        "1374"
       ],
-      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。SPEC-0961 让 Result 活动载荷等字段投影作 Borrow 方法 receiver 时就地借出字段；元素字段作调用实参归 E3，准入边界改报 L0164/L0136。SPEC-0945 接通具名 owned 局部 Result 活动 String? 载荷的直接判空借用。SPEC-0947 让 object 成员调用（如 `File.readText`）与 `?` 同处一个函数时走 Refine。原 config_parse 已通过双宿主、双入口及 Linux ASan/LSan 验收。 SPEC-1053 让有前缀的插值在 `?` 成功时继续，失败时交付错误并清理前缀。 SPEC-1056 接通顺序集合遍历中的 `?` 和前序临时 String 已借给直接调用时的后续实参传播。 SPEC-1065 具名普通类的共享方法支持借用前序临时 String 后在后续实参中传播，含同一接收者的嵌套调用。 SPEC-1074 支持 Map 借用遍历及有完整退出事实的混合嵌套。SPEC-1081 接通临时普通类的共享方法与嵌套实参传播。可变接收者和仍有独立借用绑定的遍历继续受限。 SPEC-1101 在普通调用的后续实参提前返回或传播错误时，先归还已经借入的 String.clone 结果再释放副本。"
+      "note": "SPEC-0862/0867 候选通过 Int、String、标量和有界拥有型枚举错误的传播验收。SPEC-0866 接通作为 `Result<Int, E>` 错误载荷的非泛型 Copyable 值类。SPEC-0756 接通非泛型 Copyable 枚举的成功值。SPEC-0876 接通 getOrNull 下标传播的接收者清理。SPEC-0905 交付完整的内联可空标量成功值。SPEC-0781/0785 验收 String 错误载体的可空 Unit 和 String 成功值。SPEC-0784 将裸 Unit 交付给 Result 的可空 Unit 成功字段。SPEC-0797 接通 Copyable Result<Unit?, Int> 的存在位、源复用和原错误。SPEC-0789 将可空 String 接到既有错误准入。SPEC-0727 接通具闭合元素类型的顺序容器成功值。SPEC-0740 接通非泛型 Copyable 值类成功载荷。SPEC-0742/0749 接通完整可空字段与分组传播后的直接字段读取。SPEC-0822 接通一层内建嵌套载体及具体 Copyable 泛型枚举成功值。SPEC-0825 接通活动分支中普通返回完整载体。SPEC-0838 复用既有迭代事实接通活动 Ok 的直接顺序容器字段。SPEC-0840 接通借用迭代元素的直接 String 字段同步共享读取。SPEC-0961 让 Result 活动载荷等字段投影作 Borrow 方法 receiver 时就地借出字段；元素字段作调用实参归 E3，准入边界改报 L0164/L0136。SPEC-0945 接通具名 owned 局部 Result 活动 String? 载荷的直接判空借用。SPEC-0947 让 object 成员调用（如 `File.readText`）与 `?` 同处一个函数时走 Refine。原 config_parse 已通过双宿主、双入口及 Linux ASan/LSan 验收。 SPEC-1053 让有前缀的插值在 `?` 成功时继续，失败时交付错误并清理前缀。 SPEC-1056 接通顺序集合遍历中的 `?` 和前序临时 String 已借给直接调用时的后续实参传播。 SPEC-1065 具名普通类的共享方法支持借用前序临时 String 后在后续实参中传播，含同一接收者的嵌套调用。 SPEC-1074 支持 Map 借用遍历及有完整退出事实的混合嵌套。SPEC-1081 接通临时普通类的共享方法与嵌套实参传播。可变接收者和仍有独立借用绑定的遍历继续受限。 SPEC-1101 在普通调用的后续实参提前返回或传播错误时，先归还已经借入的 String.clone 结果再释放副本。 SPEC-1319 让 ? 传播任意闭合自有载荷（容器、Map、Range、闭合泛型名义类型及其可空形式），函数、View、Box 与 Rc 载荷仍未接通。 SPEC-1351 借用已收窄的 Map 载荷读取 .size。SPEC-1374 直接读取已收窄值类载荷的字段。"
     },
     {
       "id": "N09",
@@ -1416,9 +1430,11 @@
         "1223",
         "1224",
         "1225",
-        "1308"
+        "1308",
+        "1320",
+        "1324"
       ],
-      "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0863/0865 接通八种整数和有限结构值类 Map 键。SPEC-0868 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0860 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。 SPEC-0896（Guide v0.66）接通 `<T : Equatable>` 上界并登记 L0161； SPEC-0897 按 Guide 03 对普通 class、未约束 T、Rc/Map/函数类型的 == 报 L0085。 SPEC-0900 接通 Comparable 上界（整数原生）；SPEC-0962 接通 Char、浮点实例的原生运行与 String 排序（UTF-8 字节序），Comparable 无 compareTo 成员。 SPEC-1047 对齐可空标量 Equatable 上界及 object、View 比较诊断。 SPEC-1055 让含浮点、可空标量及部分内嵌枚举字段的 Copyable 值类满足 Equatable 上界，比较时从实际字段、元素和载荷识别不可判等类型。嵌套枚举及更广的泛型载荷上界仍不完整。 SPEC-1069 Copyable 值类内已闭合泛型枚举的整数、Boolean 与 Char 载荷支持 Equatable 上界，未扩大 Map 键范围。 SPEC-1075 含可空值类或枚举字段的 Copyable 值类，Equatable 上界按实际载荷判定。Hashable 和 Map 键准入不变。 SPEC-1091 对齐枚举直接比较和 Equatable 上界，包含内联浮点值类及一次展开的标量子枚举。Hashable 与 Map 键范围不变。 SPEC-1108 非泛型 Copyable 枚举支持直接 Float 和 Double 载荷的相等、不等及 Equatable 上界。正负零相等，NaN 与自身不等。 SPEC-1137 扩展闭合泛型 Copyable 枚举根的直接 Float/Double 载荷判等与 Equatable 上界，保持 Hashable/Map 键 L0161 拒绝。 SPEC-1138 接通 Copyable 值类嵌套直接浮点 Copyable 枚举字段（非泛型、闭合泛型与可空）的判等与 Equatable 上界。 SPEC-1220 补齐 Unit 直接与泛型 <T : Equatable> 的 == / != 降级（按序求值两侧并返回常量布尔）。 SPEC-1221 补齐 IntRange 与 LongRange 的 <T : Equatable> 与直接 == / != 降级（含半开与空区间）。 SPEC-1222 补齐可空 Copyable value class 与 enum class 的直接 == / != 降级。 SPEC-1223 放行可空 Copyable value class 与 enum class 满足泛型 <T : Equatable> 上界。 SPEC-1224 将 IntRange? 与 LongRange? 纳入内联可空类型布局，打通局部槽位与判空。 SPEC-1225 补齐 IntRange? 与 LongRange? 的直接 ==/!= 与泛型 <T : Equatable> 上界。",
+      "note": "SPEC-0814 接通 Copyable value class 的声明顺序结构比较，原 p35 在两个入口双宿主通过。SPEC-0815 接通八种可空整数的等值比较。SPEC-0747 接通 Boolean 和 Char 的同型可空及混合等值比较。SPEC-0863/0865 接通八种整数和有限结构值类 Map 键。SPEC-0868 接通按升序序列等值匹配的整数 Range 键，固定 Linux 的当前合流已通过 Range 和含 Range 的结构键双入口原生验收。SPEC-0821 接通非泛型 Copyable 枚举的 Map 键。SPEC-0823 复用既有 owner 路径接通含 String 的非泛型枚举 Map 键。SPEC-0827 接通含非泛型结构值类的 MoveOnly 枚举键，String 可由其他变体或值类字段持有。SPEC-0828 复用现有值类投影读取 Copyable 枚举字段。SPEC-0829 接通 0826 布局所支持的 Copyable 枚举结构键。SPEC-0844 提交闭合 Copyable 泛型值类的直接字段键验收。SPEC-0860 恢复具体 Copyable 枚举的嵌套结构等值。SPEC-0847 接通非泛型值类根中的闭合泛型值类字段。其余结构键和通用显示仍需后续切片。SPEC-0848 接通闭合 Copyable 泛型枚举根键的直接整数、Boolean、Char 载荷。 SPEC-0896（Guide v0.66）接通 `<T : Equatable>` 上界并登记 L0161； SPEC-0897 按 Guide 03 对普通 class、未约束 T、Rc/Map/函数类型的 == 报 L0085。 SPEC-0900 接通 Comparable 上界（整数原生）；SPEC-0962 接通 Char、浮点实例的原生运行与 String 排序（UTF-8 字节序），Comparable 无 compareTo 成员。 SPEC-1047 对齐可空标量 Equatable 上界及 object、View 比较诊断。 SPEC-1055 让含浮点、可空标量及部分内嵌枚举字段的 Copyable 值类满足 Equatable 上界，比较时从实际字段、元素和载荷识别不可判等类型。嵌套枚举及更广的泛型载荷上界仍不完整。 SPEC-1069 Copyable 值类内已闭合泛型枚举的整数、Boolean 与 Char 载荷支持 Equatable 上界，未扩大 Map 键范围。 SPEC-1075 含可空值类或枚举字段的 Copyable 值类，Equatable 上界按实际载荷判定。Hashable 和 Map 键准入不变。 SPEC-1091 对齐枚举直接比较和 Equatable 上界，包含内联浮点值类及一次展开的标量子枚举。Hashable 与 Map 键范围不变。 SPEC-1108 非泛型 Copyable 枚举支持直接 Float 和 Double 载荷的相等、不等及 Equatable 上界。正负零相等，NaN 与自身不等。 SPEC-1137 扩展闭合泛型 Copyable 枚举根的直接 Float/Double 载荷判等与 Equatable 上界，保持 Hashable/Map 键 L0161 拒绝。 SPEC-1138 接通 Copyable 值类嵌套直接浮点 Copyable 枚举字段（非泛型、闭合泛型与可空）的判等与 Equatable 上界。 SPEC-1220 补齐 Unit 直接与泛型 <T : Equatable> 的 == / != 降级（按序求值两侧并返回常量布尔）。 SPEC-1221 补齐 IntRange 与 LongRange 的 <T : Equatable> 与直接 == / != 降级（含半开与空区间）。 SPEC-1222 补齐可空 Copyable value class 与 enum class 的直接 == / != 降级。 SPEC-1223 放行可空 Copyable value class 与 enum class 满足泛型 <T : Equatable> 上界。 SPEC-1224 将 IntRange? 与 LongRange? 纳入内联可空类型布局，打通局部槽位与判空。 SPEC-1225 补齐 IntRange? 与 LongRange? 的直接 ==/!= 与泛型 <T : Equatable> 上界。 SPEC-1320 接通值类与枚举的 T? 与 T 混合判等。 SPEC-1324 让 MoveOnly 判等的操作数统一按借用规划，右侧可以提前退出。",
       "links": [
         "proposals/v1-freeze-decisions.md"
       ]
@@ -1440,7 +1456,9 @@
         "0824",
         "0826",
         "0751",
-        "1053"
+        "1053",
+        "1370",
+        "1371"
       ],
       "note": "依赖 L1。SPEC-0824 使用普通活动字段读取及现有短共享调用接通标准 Copyable Result 的名义字段插值。SPEC-0826 接通普通 Copyable 枚举的内联值类及活动字段插值。SPEC-0839 接通原 text_log_summary 的受限可空 String 续流对照。原 text_log_summary 已通过双宿主、双入口及 Linux ASan/LSan 验收。SPEC-0751 接通具名自有标准 Result 的活动 Err 名义载荷插值。 SPEC-1053 验收显式 Display、嵌套插值、错误短路与逆序析构。"
     },
@@ -1766,9 +1784,10 @@
         "1161",
         "1217",
         "1218",
-        "1219"
+        "1219",
+        "1321"
       ],
-      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。 SPEC-1092 支持具名顺序容器的 getOrNull 作嵌套回退，命中前一项时跳过下一次索引求值。 SPEC-1140 扩展嵌套标量 Elvis 链中的具名 Map 查询、安全成员/调用与字段投影。 SPEC-1158 允许 Copyable Elvis 右侧使用接收者（及可选实参）为字面量或名称读取的非空受检标量转换调用（如 toByte/toShort/toUByte/toUShort）。 SPEC-1217 允许 Copyable 标量 Elvis 右侧使用纯标量算术二元/一元回退表达式（如 a.checkedDiv(b) ?: (a + 1)、x ?: (-y + 10)），保持短路求值与默认溢出检查。 SPEC-1218 扩展至顶层一元 +/- 与整数位运算（shl/shr/ushr/and/xor/or）。 SPEC-1219 支持 Boolean? Elvis 右侧纯逻辑非、标量比较与逻辑与/或回退。"
+      "note": "Guide v0.50 启用 Copyable 顺序容器 getOrNull。SPEC-0873 验收整数索引、可空元素与值类路径。SPEC-0874 验收 Unit、现有布局可表示的 Copyable 枚举和整数 Range。SPEC-0904 接通标量查找的 Elvis，SPEC-0841 接通现有布局的 Copyable 值类、枚举和整数 Range。未覆盖的索引形状、不可达右侧布局规划及更广布局继续跟踪。Map 可空标量的 withValue 三态见 SPEC-0870。整数 OrNull 转换见 SPEC-0817，五个 checked 整数成员见 SPEC-0819。 SPEC-1053 接通 getOrNull 的标量回退、五种整数检查运算和整数间 OrNull 转换直接参与 Elvis。更广的 API 与回退仍按现行 Guide 分别跟踪。 SPEC-1060 补齐 Float、Double 到 Int、Long、UInt、ULong 和 Int 到 Char 的 OrNull 转换直接接 Elvis，保持单次求值及按需回退。 SPEC-1071 可空标量转换与受检运算可作为嵌套回退，外层非空时不执行内层操作。 SPEC-1092 支持具名顺序容器的 getOrNull 作嵌套回退，命中前一项时跳过下一次索引求值。 SPEC-1140 扩展嵌套标量 Elvis 链中的具名 Map 查询、安全成员/调用与字段投影。 SPEC-1158 允许 Copyable Elvis 右侧使用接收者（及可选实参）为字面量或名称读取的非空受检标量转换调用（如 toByte/toShort/toUByte/toUShort）。 SPEC-1217 允许 Copyable 标量 Elvis 右侧使用纯标量算术二元/一元回退表达式（如 a.checkedDiv(b) ?: (a + 1)、x ?: (-y + 10)），保持短路求值与默认溢出检查。 SPEC-1218 扩展至顶层一元 +/- 与整数位运算（shl/shr/ushr/and/xor/or）。 SPEC-1219 支持 Boolean? Elvis 右侧纯逻辑非、标量比较与逻辑与/或回退。 SPEC-1321 接通 Unit 元素的 add、insertAt 与下标替换。"
     },
     {
       "id": "L14",
@@ -2136,7 +2155,9 @@
       ],
       "title": "M4b 随机生成扩展到 E3 之后的通用 lowering",
       "specs": [
-        "0269"
+        "0269",
+        "1350",
+        "1325"
       ],
       "links": [
         "proposals/native-safety-validation.md"

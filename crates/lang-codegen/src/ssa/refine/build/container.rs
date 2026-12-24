@@ -492,6 +492,8 @@ impl Builder<'_, '_> {
             }
         } else if let Some(loan) = self.this_receiver_loan(receiver)? {
             (loan, Vec::new(), Vec::new())
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             if let Some(source) = self.inout_loan(symbol) {
                 let loan = self.value(

@@ -136,7 +136,7 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 维度 | 允许集合 |
 |---|---|
 | 声明来源 | 只限可信标准源，沿用现行可信身份判定；package、源码名或文件路径不能充当来源证明 |
-| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`、`Map<K, V>`、`MutableMap<K, V>`（v0.91），以及仅限扩展属性的 `koven.time.Duration`（v0.96）；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
+| receiver 类型 | 八种整数、`Float`、`Double`、`Char`、`Boolean`、`String`、`Array<T>`、`List<T>`、`MutableList<T>`、`View<T>`、`Map<K, V>`、`MutableMap<K, V>`（v0.91），以及仅限扩展属性的 `koven.time.Duration`（v0.96）、`IntRange` 与 `LongRange`；集合的元素、键与值类型可为具体类型或该扩展自身的类型参数（键仍受 `Map` 的 `Hashable` 准入） |
 | 成员种类 | 扩展函数；无存储只读计算扩展属性（`val R.name: T get() = e`，v0.96；仅顶层解析，无 backing field、无 block getter、无 setter、无 `var`） |
 | receiver mode | 允许 `borrow`（扩展函数位于 `fun` 前；扩展属性隐式为 `borrow`，`val` 前不写 receiver mode）；以及仅限 `Array<T>`、`MutableList<T>` 扩展函数且返回普通 owned 值的 `inout`（位于 `fun` 前）；`borrow` 以 Borrow 交付，`inout` 以独占 `Inout` 交付 |
 | 结果 | 普通 owned 值；对 N1a 范围扩展函数使用的 `carrier_return`（`from this`）；或仅对 `Array<T>`、`List<T>`、`MutableList<T>`、`View<T>` 的 `borrow` 扩展函数使用的 `borrow_return`（`borrow T from this`） |
@@ -151,8 +151,9 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 
 1. **成员优先**：receiver 的静态类型存在同名成员（含内建成员与只读属性）时，只按成员解析，扩展不参与，
    也不在成员不适用时回退到扩展。
-2. **可见性**：扩展只在其所在 package 按现行规则显式 import 后可见；未 import 时与不存在相同。可见扩展按成员名
-   收集，同名的 local、参数和非扩展顶层声明既不参与也不遮蔽它；这些名称的普通引用规则不变。
+2. **可见性**：扩展只在其所在 package 按现行规则显式 import 后可见；未 import 时与不存在相同。例外是 `koven.builtin`
+   发布的[内建只读成员](#内建只读成员)：它们属于内建环境，始终可见。可见扩展按成员名收集，同名的 local、参数和非扩展
+   顶层声明既不参与也不遮蔽它；这些名称的普通引用规则不变。
 3. **receiver 匹配**：receiver 的规范化静态类型与声明的 receiver 类型做结构匹配（集合元素位置可解出扩展自身的
    类型参数，规则同[泛型实例化](07-calls-lambdas-closures.md#候选实例化与-bound)）；不做隐式转换、数值 widening、
    子类型匹配或可空解包，`List<T>` 扩展不匹配 `MutableList<T>` receiver，`Map<K, V>` 扩展不匹配 `MutableMap<K, V>` receiver，反之亦然。
@@ -163,6 +164,18 @@ v0.89 起，现有 N1a 范围扩展与 Guide 13 String 扩展统一为同一项�
 | 错误码 | 稳定含义 | primary |
 |---|---|---|
 | L0176 | 非可信标准源声明扩展 | 扩展声明的 receiver 类型 |
+
+#### 内建只读成员
+
+`koven.builtin` 以可信扩展发布下列只读成员，它们属于内建环境，两种模式都无需 import：
+
+| 成员 | 结果 |
+|---|---|
+| `String.length: Int` | UTF-8 字节数，等于 `koven.text.byteLength()`；不是字符数，也没有 UTF-16 层 |
+| `String.isEmpty(): Boolean` | 字节数为 `0` |
+| `IntRange.size: Int`、`LongRange.size: Long` | 空区间为 `0`，非空区间为 `last - first + 1`；超出结果位宽时 abort `integer overflow in range size` |
+
+receiver 只被借用，可以是局部变量、字面量、临时值、字段或元素。可空 receiver 须用 `?.` 或先判空，见[安全调用](09-nullability-errors.md#安全调用-)。
 
 ### 声明形态与分阶段边界
 

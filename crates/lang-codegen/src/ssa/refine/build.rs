@@ -43,7 +43,6 @@ mod receiver_field_replace;
 mod receiver_join;
 mod result_propagation;
 mod safe_call;
-mod safe_extension_property;
 mod safe_member;
 mod shared_wrapper;
 

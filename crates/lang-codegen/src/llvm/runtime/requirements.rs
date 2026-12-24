@@ -111,7 +111,7 @@ impl RuntimeRequirements {
                         requirements.needs_abort = true;
                         requirements.needs_free = true;
                     }
-                    Operation::SharedRetain { .. } => {
+                    Operation::SharedRetain { .. } | Operation::IntegerRangeSize { .. } => {
                         requirements.needs_abort = true;
                     }
                     Operation::LoanReplace { value, .. } => {

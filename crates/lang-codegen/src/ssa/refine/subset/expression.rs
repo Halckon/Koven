@@ -391,7 +391,8 @@ impl Checker<'_, '_> {
                 safe: true,
                 ..
             } if self.inputs.typed.call(id).is_some() => {
-                self.safe_extension_property(expression, receiver)
+                // 扩展属性是零实参的扩展调用。
+                self.safe_call(expression, receiver, &[])
             }
             Expression::Member { .. } if self.object_name(expression) => {
                 self.migrated = true;
@@ -693,8 +694,7 @@ impl Checker<'_, '_> {
             Some(BuiltinType::String) => {
                 self.borrowed_string_name(expression)
                     || (self.inputs.interpolated_class_string_field(operand)
-                        && (self.field_loan_receiver(expression, true) == Some(ty)
-                            || self.interpolated_value_class_string_field(expression, ty)))
+                        && self.interpolated_string_field(expression, ty))
                     || (target == UnitDisplayTarget::Builtin(BuiltinType::String)
                         && self
                             .inputs

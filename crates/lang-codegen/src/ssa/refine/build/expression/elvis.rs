@@ -47,6 +47,7 @@ impl Builder<'_, '_> {
         )?;
 
         let control = self.unit(expression);
+        let unit = self.is_unit(payload);
         self.enter(present);
         let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.push(ROp::Alias { source: payload }, vec![result], span)?;
@@ -54,13 +55,23 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(absent);
-        let fallback = self.required(right)?.ok_or_else(invalid)?;
+        let fallback = if unit {
+            self.required_unit(right)?
+        } else {
+            self.required(right)?
+        }
+        .ok_or_else(invalid)?;
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
         self.goto(join, span)?;
 
         self.enter(join);
-        Ok(Lowered::Value(result))
+        // 零大小结果只参与控制流，不产生需要交付的槽位。
+        Ok(if unit {
+            Lowered::Unit
+        } else {
+            Lowered::Value(result)
+        })
     }
 
     pub(super) fn returning_scalar_elvis(
@@ -124,6 +135,13 @@ impl Builder<'_, '_> {
             EntityType::Value(inner),
             span,
         )?;
+        // 右侧必定离开，继续执行即证明左侧变量非空，后续读取沿用该载荷。
+        let root = self.ungrouped_expr(left)?;
+        if let (Expression::Name, name) = self.node(root)?
+            && let Ok(symbol) = self.reference(name)
+        {
+            self.record_narrowing(symbol, value, span)?;
+        }
         self.drops(UnitDropPoint::BranchExit {
             control: self.unit(expression),
             branch: 0,
@@ -159,7 +177,7 @@ impl Builder<'_, '_> {
                     crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual }
                         | crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }
                 ) if *actual == inner
-            );
+            ) || self.types.nullable_maps.get(&wrapper) == Some(&inner);
             if !valid_wrapper {
                 return Err(reject());
             }

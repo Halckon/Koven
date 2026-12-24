@@ -143,12 +143,18 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn callable_branch_statement(&mut self, statement: lang_frontend::ast::StatementId) -> bool {
+    pub(in crate::ssa::refine::subset) fn callable_branch_statement(
+        &mut self,
+        statement: lang_frontend::ast::StatementId,
+    ) -> bool {
         let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
             return false;
         };
         match node.payload().clone() {
-            lang_frontend::parser::Statement::Expression { expression } => {
+            lang_frontend::parser::Statement::Expression { expression }
+                // An arm such as `return value` leaves before the join and forms no callable.
+                if self.statement_may_continue(statement) =>
+            {
                 self.callable_value_expr(expression)
             }
             lang_frontend::parser::Statement::Block { elements }
@@ -164,7 +170,8 @@ impl Checker<'_, '_> {
                         return true;
                     }
                 }
-                if let Ok(last_node) = self.inputs.parsed.ast().statements().get(last)
+                if self.statement_may_continue(last)
+                    && let Ok(last_node) = self.inputs.parsed.ast().statements().get(last)
                     && let lang_frontend::parser::Statement::Expression { expression } =
                         last_node.payload()
                 {
@@ -264,6 +271,23 @@ impl Checker<'_, '_> {
                 }
                 let ok = has_else && self.callable_ssa_type(root).is_some();
                 self.migrated |= ok;
+                self.has_refine_only_when |= ok;
+                ok
+            }
+            // The ordinary subject rules decide the arms; the join still requires one layout.
+            Expression::When {
+                subject: Some(subject),
+                entries,
+                ..
+            } => {
+                let ok = self
+                    .inputs
+                    .nullable_when_descriptor(self.id(root))
+                    .is_none()
+                    && self.expression_type(root).is_some_and(|ty| {
+                        self.view_or_function(ty) && self.subject_when(root, ty, subject, &entries)
+                    })
+                    && self.callable_ssa_type(root).is_some();
                 self.has_refine_only_when |= ok;
                 ok
             }

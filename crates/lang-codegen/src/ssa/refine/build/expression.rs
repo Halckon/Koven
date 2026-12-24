@@ -289,7 +289,7 @@ impl Builder<'_, '_> {
                 safe: true,
                 ..
             } if self.inputs.typed.call(id).is_some() => {
-                self.safe_extension_property(expression, receiver, span)
+                self.safe_call(expression, receiver, &[], span)
             }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
@@ -789,12 +789,10 @@ impl Builder<'_, '_> {
             let loan_boundary = self.pending_call_loans.len();
             for operand in [left, right] {
                 if let Some(read) = self.element_operand_loan(operand)? {
-                    let ElementRead::Loan((loan, created, reads)) = read else {
+                    let ElementRead::Loan(read) = read else {
                         return Ok(Lowered::Diverged);
                     };
-                    self.pending_call_loans.extend(created);
-                    operands.push(loan);
-                    view_reads.extend(reads);
+                    operands.push(self.hold_element_loan(read, &mut view_reads));
                     continue;
                 }
                 if matches!(

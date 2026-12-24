@@ -302,7 +302,11 @@ impl Builder<'_, '_> {
                         capture.span,
                     )?;
                     self.capture_loans.push(child);
-                    self.borrowed.insert(capture.symbol, child);
+                    if self.inputs.is_receiver_capture(capture.symbol) {
+                        self.receiver = Some(child);
+                    } else {
+                        self.borrowed.insert(capture.symbol, child);
+                    }
                 } else {
                     self.borrowed.insert(capture.symbol, parent);
                 }
@@ -803,7 +807,12 @@ impl Builder<'_, '_> {
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, span));
                 }
-                if let Some(source) = self.borrowed.get(&symbol).copied() {
+                let held = if self.inputs.is_receiver_capture(symbol) {
+                    self.receiver
+                } else {
+                    self.borrowed.get(&symbol).copied()
+                };
+                if let Some(source) = held {
                     return self.value(ROp::SharedReborrow { source }, shared, span);
                 }
                 let owner = *self

@@ -25,7 +25,6 @@ mod range_borrow;
 mod reference_scaling_probe;
 mod result_temporary_borrow;
 mod safe_call;
-mod safe_extension_property;
 mod safe_member;
 mod scalar_text;
 mod scoped_transfer;

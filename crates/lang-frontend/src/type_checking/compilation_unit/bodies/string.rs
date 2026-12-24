@@ -31,12 +31,14 @@ pub enum UnitInterpolationPart {
     Exit(UnitExpressionId),
 }
 
-/// Phase 2 已确认 builtin String receiver 的显式复制操作。
+/// Phase 2 已确认 builtin String（或安全调用下的 `String?`）receiver 的显式复制操作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitStringOperationDescriptor {
     expression: UnitExpressionId,
     receiver: UnitExpressionId,
     receiver_type: UnitTypeId,
+    result_type: UnitTypeId,
+    safe: bool,
 }
 impl UnitStringOperationDescriptor {
     pub(crate) const fn new(
@@ -48,6 +50,22 @@ impl UnitStringOperationDescriptor {
             expression,
             receiver,
             receiver_type,
+            result_type: receiver_type,
+            safe: false,
+        }
+    }
+    pub(crate) const fn new_safe(
+        expression: UnitExpressionId,
+        receiver: UnitExpressionId,
+        receiver_type: UnitTypeId,
+        result_type: UnitTypeId,
+    ) -> Self {
+        Self {
+            expression,
+            receiver,
+            receiver_type,
+            result_type,
+            safe: true,
         }
     }
     /// 返回产生独立 owner 的调用表达式。
@@ -60,15 +78,20 @@ impl UnitStringOperationDescriptor {
     pub const fn receiver(self) -> UnitExpressionId {
         self.receiver
     }
-    /// 返回已绑定的 builtin String 类型。
+    /// 返回已绑定的 receiver 类型（非安全为 `String`，安全调用可为 `String` 或 `String?`）。
     #[must_use]
     pub const fn receiver_type(self) -> UnitTypeId {
         self.receiver_type
     }
-    /// 返回新 owner 的 String 类型。
+    /// 返回新 owner 的结果类型（非安全为 `String`，安全调用为 `String?`）。
     #[must_use]
     pub const fn result_type(self) -> UnitTypeId {
-        self.receiver_type
+        self.result_type
+    }
+    /// 是否为安全调用 `?.clone()`。
+    #[must_use]
+    pub const fn is_safe(self) -> bool {
+        self.safe
     }
     /// 返回稳定 intrinsic 身份，不由下游重新解释成员名。
     #[must_use]

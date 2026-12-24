@@ -31,6 +31,17 @@ impl Builder<'_, '_> {
         ))
     }
 
+    /// 把元素借用登记到运算完成为止，右侧提前退出时由同一清理归还。
+    pub(in crate::ssa::refine::build) fn hold_element_loan(
+        &mut self,
+        (loan, created, reads): ProjectionLoan,
+        view_reads: &mut Vec<ExpressionId>,
+    ) -> Slot {
+        self.pending_call_loans.extend(created);
+        view_reads.extend(reads);
+        loan
+    }
+
     /// 可空元素与 `null` 比较只读取判空标记，读后立即归还借用。
     pub(in crate::ssa::refine::build) fn element_null_comparison(
         &mut self,

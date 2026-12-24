@@ -47,6 +47,9 @@ SPEC-1330 复审发现这些程序在构建时报 MissingFact 或 UnsupportedNod
 复现中另见的既有限制，与窄化无关，本片未改：`own r: R` 的 String 字段直接用于 `println` 或插值；嵌套 lambda 捕获外层局部；
 不同分支返回不同闭包、直接调用返回的临时闭包；对借用枚举形参写 `if (e is E.A)`；泛型资源 class 按值传参；`in` 作用于字段或载荷中的 Map。
 
+旧断言改动：v1 合流分支的 `early_return_narrowed_local_field_stays_unsupported` 要求提前返回收窄后的字段插值保持不支持；
+本片放开该收窄后它可以正确构建，改为 `early_return_narrowed_owner_lends_its_string_field`，断言输出与析构次数。
+
 ## 5. 验收标准
 
 - [x] N1–N3 各有双入口原生用例，修前失败

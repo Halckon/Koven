@@ -274,6 +274,7 @@ impl Checker<'_, '_> {
         let ok = (self
             .named_container_binding(receiver, container_ty)
             .is_some()
+            || self.narrowed_borrowed_container(receiver, container_ty)
             || self.expression(receiver))
             && self
                 .inputs
@@ -511,8 +512,7 @@ impl Checker<'_, '_> {
         container_ty: UnitTypeId,
         element_ty: UnitTypeId,
     ) -> bool {
-        !self.unit(element_ty)
-            && receiver.source_unit() == self.inputs.source_unit
+        receiver.source_unit() == self.inputs.source_unit
             && self.container_element(container_ty) == Some(element_ty)
             && matches!(
                 self.kind(container_ty),
@@ -567,6 +567,23 @@ impl Checker<'_, '_> {
             return None;
         }
         Some(symbol)
+    }
+
+    /// 判空后的借用形参容器：读取沿用判空边建立的共享视图。
+    fn narrowed_borrowed_container(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        self.inputs
+            .typed
+            .non_null_use(self.id(self.ungrouped(receiver)))
+            .is_some_and(|proof| {
+                self.view_symbols.contains(&proof.symbol())
+                    && self.inputs.borrowed_nullable_inline_inner(proof.symbol())
+                        == Some(container_ty)
+                    && self.c(proof.narrowed_type()) == container_ty
+            })
     }
 
     pub(super) fn is_int_index(&self, expression: ExpressionId) -> bool {

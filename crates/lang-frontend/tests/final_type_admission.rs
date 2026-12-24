@@ -26,7 +26,7 @@ const FROZEN: &[(&str, &str, Option<DeferredReason>)] = &[
     ),
     (
         include_str!("fixtures/final-type-admission-0319/r02_bogus_member_str.ko"),
-        "s.length",
+        "s.extent",
         Some(DeferredReason::MemberAccess),
     ),
     (

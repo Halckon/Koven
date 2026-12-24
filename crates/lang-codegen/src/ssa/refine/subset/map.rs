@@ -11,8 +11,9 @@ use lang_frontend::{
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitMapContainsForm, UnitTypeId, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode,
+        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId,
+        UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -239,6 +240,22 @@ impl Checker<'_, '_> {
         ok
     }
 
+    /// `r.success` 一类已收窄 case 的 Map 载荷：查询尚无对应的借用降级，必须明确拒绝，
+    /// 否则构建器会把载荷当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
+    fn map_payload_receiver(&self, receiver: ExpressionId) -> bool {
+        let id = self.id(self.ungrouped(receiver));
+        let Some(projection) = self.inputs.typed.aggregate_projection(id) else {
+            return false;
+        };
+        let UnitAggregateProjectionReceiver::Expression(owner) = projection.receiver() else {
+            return false;
+        };
+        self.inputs
+            .typed
+            .expression_type(owner)
+            .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::EnumCase { .. })))
+    }
+
     fn map_contains(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.map_contains(id) else {
@@ -260,7 +277,7 @@ impl Checker<'_, '_> {
         }
         let owner = |checker: &mut Self| {
             checker.named_map_owner(recv_expr, map_ty, true).is_some()
-                || checker.expression(recv_expr)
+                || (!checker.map_payload_receiver(recv_expr) && checker.expression(recv_expr))
         };
         let key = descriptor.key().expression();
         let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
@@ -446,7 +463,8 @@ impl Checker<'_, '_> {
             || !(self
                 .named_map_owner(receiver.expression(), map_ty, true)
                 .is_some()
-                || self.expression(receiver.expression()))
+                || (!self.map_payload_receiver(receiver.expression())
+                    && self.expression(receiver.expression())))
         {
             return false;
         }

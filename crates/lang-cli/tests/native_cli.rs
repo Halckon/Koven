@@ -6,14 +6,28 @@ mod borrowed_class_field_argument;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/builtin_members.rs"]
+mod builtin_members;
+#[path = "native_cli/callable_join_argument.rs"]
+mod callable_join_argument;
+#[path = "native_cli/callable_when_subject.rs"]
+mod callable_when_subject;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/elvis_fallback_operands.rs"]
+mod elvis_fallback_operands;
 #[path = "native_cli/elvis_value_delivery.rs"]
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/mixed_nullable_nominal_equality.rs"]
+mod mixed_nullable_nominal_equality;
+#[path = "native_cli/narrowing_after_exit.rs"]
+mod narrowing_after_exit;
+#[path = "native_cli/nested_borrowed_callbacks.rs"]
+mod nested_borrowed_callbacks;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_char_code.rs"]
@@ -30,6 +44,8 @@ mod nullable_elvis_extended;
 mod nullable_enum_move_elvis;
 #[path = "native_cli/nullable_range_elvis.rs"]
 mod nullable_range_elvis;
+#[path = "native_cli/nullable_storage_boundaries.rs"]
+mod nullable_storage_boundaries;
 #[path = "native_cli/nullable_subject_join.rs"]
 mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]
@@ -38,10 +54,18 @@ mod nullable_text_presence;
 mod nullable_when_copyable;
 #[path = "native_cli/parameterized_main.rs"]
 mod parameterized_main;
+#[path = "native_cli/receiver_capture_closure.rs"]
+mod receiver_capture_closure;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
+#[path = "native_cli/result_closed_payload.rs"]
+mod result_closed_payload;
+#[path = "native_cli/run_exit_status.rs"]
+mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
 mod safe_member;
+#[path = "native_cli/unit_element_writes.rs"]
+mod unit_element_writes;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -312,6 +336,8 @@ mod enum_payload_consume;
 mod lambda_return_inference;
 #[path = "native_cli/process_exit.rs"]
 mod process_exit;
+#[path = "native_cli/text_field_reads.rs"]
+mod text_field_reads;
 #[path = "native_cli/thread_frontend.rs"]
 mod thread_frontend;
 #[path = "native_cli/thread_native.rs"]
@@ -748,118 +774,6 @@ fn assert_both_native_streams_with_child_timeout(
         assert_eq!(launched.status.code(), Some(0), "{label}: {launched:?}");
         assert_eq!(launched.stdout, stdout, "{label}");
         assert_eq!(launched.stderr, stderr, "{label}: {launched:?}");
-    }
-}
-
-/// SPEC-0355: `kovenc run` forwards the program's exit status, reporting SIGABRT as
-/// 128 + 6 like a POSIX shell, and passes the abort report through unchanged.
-#[test]
-fn run_forwards_abort_report_and_signal_status() {
-    let directory = TestDirectory::create();
-    let source = directory.join("abort.ko");
-    let text = "fun main(): Unit {\n  println(\"before\")\n  error(\"stop here\")\n}\n";
-    fs::write(&source, text).expect("source write");
-    let executed = run([OsStr::new("run"), source.as_os_str()]);
-    assert_eq!(executed.status.code(), Some(134), "{executed:?}");
-    assert_eq!(executed.stdout, b"before\n");
-    let column = text.lines().nth(2).unwrap().find("error").unwrap() + 1;
-    assert_eq!(
-        String::from_utf8_lossy(&executed.stderr),
-        format!(
-            "abort: stop here\n  at {}:3:{column}\n",
-            source.to_str().unwrap()
-        )
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn run_preserves_child_status_and_surviving_stream_after_broken_pipe() {
-    use std::{io::pipe, process::Stdio};
-
-    fn broken_pipe() -> Stdio {
-        let (reader, writer) = pipe().unwrap();
-        drop(reader);
-        Stdio::from(writer)
-    }
-
-    let directory = TestDirectory::create();
-    fs::create_dir(directory.join("src")).unwrap();
-    let source = directory.join("src/main.ko");
-    let manifest = directory.join("project.toml");
-    fs::write(
-        &manifest,
-        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
-    )
-    .unwrap();
-    let temp = directory.join("run-tmp");
-    fs::create_dir(&temp).unwrap();
-
-    for arguments in [
-        &[source.as_os_str()][..],
-        &[
-            OsStr::new("--project"),
-            manifest.as_os_str(),
-            OsStr::new("--entry"),
-            OsStr::new("main"),
-        ],
-    ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_kovenc"));
-        command.arg("run").args(arguments).env("TMPDIR", &temp);
-
-        fs::write(
-            &source,
-            "fun main(): Unit {\n  println(\"before\")\n  error(\"stop here\")\n}\n",
-        )
-        .unwrap();
-        let output = command.stderr(broken_pipe()).output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(128 + libc::SIGABRT),
-            "{output:?}"
-        );
-        assert_eq!(output.stdout, b"before\n", "{output:?}");
-
-        let output = command
-            .stdout(broken_pipe())
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(128 + libc::SIGABRT),
-            "{output:?}"
-        );
-        assert!(
-            output.stderr.starts_with(b"abort: stop here\n"),
-            "{output:?}"
-        );
-
-        fs::write(&source, "fun main(): Unit { println(\"done\") }\n").unwrap();
-        let output = command.output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(output.stderr.is_empty(), "{output:?}");
-
-        fs::write(&source, "fun main(): Unit { missing() }\n").unwrap();
-        let output = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let output = command.stderr(broken_pipe()).output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{output:?}");
-
-        // 系统链接器也使用 TMPDIR。这里只检查 kovenc 拥有的运行目录。
-        let run_directories = fs::read_dir(&temp)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .filter(|name| {
-                let name = name.to_string_lossy();
-                name.starts_with("koven-run-") || name.starts_with("koven-project-run-")
-            })
-            .collect::<Vec<_>>();
-        assert!(run_directories.is_empty(), "{run_directories:?}");
     }
 }
 

@@ -214,6 +214,14 @@ impl RefineInputs<'_> {
         }
     }
 
+    /// The environment slot identity of this body's receiver (SPEC-1361): the classifier's
+    /// declaration symbol, which no value capture can use.
+    pub(super) fn is_receiver_capture(&self, symbol: UnitSymbolId) -> bool {
+        self.receiver.is_some_and(|receiver| {
+            self.names.names().declaration_symbol(receiver.owner) == Some(symbol)
+        })
+    }
+
     /// A capture's origin span may be the nested reference that caused it
     /// to be captured. The owning closure, not the nested thunk, drops it.
     pub(super) fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {
@@ -401,6 +409,48 @@ impl RefineInputs<'_> {
             .declaration(*declaration)?
             .nominal()?;
         (nominal.kind() == NominalKind::Class).then_some(inner)
+    }
+
+    /// 共享借用形参判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
+    pub(super) fn borrowed_nullable_inline_inner(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind,
+            type_checking::{IntrinsicTypeConstructor, NominalKind},
+        };
+        if !self
+            .parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
+        {
+            return None;
+        }
+        let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
+            return None;
+        };
+        let inline = match self.typed.types().get(inner)? {
+            UnitTypeKind::Intrinsic { constructor, .. } => matches!(
+                constructor,
+                IntrinsicTypeConstructor::Array
+                    | IntrinsicTypeConstructor::List
+                    | IntrinsicTypeConstructor::MutableList
+            ),
+            UnitTypeKind::Nominal { declaration, .. } => matches!(
+                self.typed
+                    .signatures()
+                    .declaration(*declaration)?
+                    .nominal()?
+                    .kind(),
+                NominalKind::ValueClass | NominalKind::EnumClass
+            ),
+            _ => false,
+        };
+        inline.then_some(inner)
     }
 
     /// Recognize the separately checked lexical loan of a same-source,
@@ -620,6 +670,7 @@ impl RefineInputs<'_> {
     ) -> bool {
         let class = self
             .borrowed_nullable_class_inner(symbol)
+            .or_else(|| self.borrowed_nullable_inline_inner(symbol))
             .and_then(|inner| self.typed.types().get(inner));
         self.narrowing_used_after(symbol, control, |kind| {
             class == Some(kind)
@@ -672,80 +723,6 @@ impl RefineInputs<'_> {
                     .get(use_id.expression())
                     .is_ok_and(|use_node| use_node.span().start() >= control.end())
         })
-    }
-
-    /// A String or class proof may be consumed only for the frontend's exact whole-root move.
-    pub(super) fn narrowed_owner_delivery(
-        &self,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-        parameter: UnitTypeId,
-    ) -> Option<UnitSymbolId> {
-        use lang_frontend::ownership_checking::{
-            UnitCallArgumentOwnershipKind, UnitValueDeliveryKind,
-        };
-
-        if call.source_unit() != self.source_unit
-            || argument.source_unit() != self.source_unit
-            || !self.typed.types().get(parameter).is_some_and(|kind| {
-                *kind == UnitTypeKind::Builtin(BuiltinType::String) || self.is_class_kind(kind)
-            })
-            || self.typed.nullable_when_use(argument).is_some()
-        {
-            return None;
-        }
-        let expressions = self.parsed.ast().expressions();
-        let span = expressions.get(argument.expression()).ok()?.span();
-        let root =
-            crate::ssa::borrow_result_support::ungroup(self.parsed, argument.expression(), span)
-                .ok()?;
-        let node = expressions.get(root).ok()?;
-        if !matches!(node.payload(), Expression::Name) {
-            return None;
-        }
-        let symbol = *self
-            .references
-            .get(&(node.span().start(), node.span().end()))?;
-        let proof = self
-            .typed
-            .non_null_use(UnitExpressionId::new(self.source_unit, root))?;
-        if proof.symbol() != symbol
-            || self.concrete(proof.narrowed_type()) != Some(parameter)
-            || self.typed.symbol_type(symbol) != Some(proof.declared_type())
-            || self
-                .concrete(proof.declared_type())
-                .and_then(|ty| self.typed.types().get(ty))
-                != Some(&UnitTypeKind::Nullable(parameter))
-        {
-            return None;
-        }
-        let mut contracts = self
-            .owned
-            .call_argument_contracts_for(call)
-            .filter(|contract| contract.argument() == argument);
-        let contract = contracts.next()?;
-        if contracts.next().is_some()
-            || contract.kind() != UnitCallArgumentOwnershipKind::Value
-            || contract.category() != ExpressionCategory::Place
-            || self.concrete(contract.parameter_type()) != Some(parameter)
-            || contract.crosses_thread()
-        {
-            return None;
-        }
-        let mut deliveries = self
-            .owned
-            .value_deliveries()
-            .iter()
-            .filter(|delivery| delivery.call() == call && delivery.argument() == argument);
-        let delivery = deliveries.next()?;
-        (deliveries.next().is_none()
-            && delivery.kind() == UnitValueDeliveryKind::Move
-            && delivery.span() == span
-            && delivery.parameter_span() == contract.parameter_span()
-            && delivery
-                .place()
-                .is_some_and(|place| place.is_root() && place.root() == symbol))
-        .then_some(symbol)
     }
 
     /// Whether one live owned class root may lend its unchanged handle slot to a

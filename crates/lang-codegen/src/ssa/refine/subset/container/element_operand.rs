@@ -42,7 +42,13 @@ impl Checker<'_, '_> {
                 .map(|node| node.payload()),
             Ok(Expression::Name | Expression::This)
         ) && self.reference(root).is_some_and(|symbol| {
-            self.known.contains(&symbol) && !self.callables.contains(&symbol)
+            // `inout` 形参的可空值与枚举没有可供比较的共享视图。
+            let inline_inout = self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+                && self.symbol_type(symbol).is_some_and(|ty| {
+                    matches!(self.kind(ty), Some(UnitTypeKind::Nullable(_)))
+                        || self.box_enum_type(ty)
+                });
+            self.known.contains(&symbol) && !self.callables.contains(&symbol) && !inline_inout
         });
         (uses_loans && named) || self.operand(binary, operand, false)
     }

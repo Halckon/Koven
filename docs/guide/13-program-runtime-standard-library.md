@@ -189,7 +189,7 @@ String 的既有核心操作如下；本版新增表面见[文本字节与严格
 - 标准 `error(message: String): Nothing` 必须先按普通求值/借用规则形成 message，再进入既有
   abort effect；输出与失败边界遵守 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
 
-除下文明确启用的文本表面（包括仅经 `buildString` 作用域受控提供的 `StringBuilder`，用户不可直接构造，L0143）外，不发布`length`、任意索引、通用可变 buffer、用户构造器、intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和[Guide04](04-expressions-operators.md) 的已启用规则；实现不足必须明确拒绝，不能用旧禁令取消规范。
+除[内建只读成员](05-declarations-callables.md#内建只读成员)与下文明确启用的文本表面（包括仅经 `buildString` 作用域受控提供的 `StringBuilder`，用户不可直接构造，L0143）外，不发布任意索引、通用可变 buffer、用户构造器、intern 或隐式共享。Display 与字符串插值沿用 [Guide03](03-types-generics.md#值语义能力) 和[Guide04](04-expressions-operators.md) 的已启用规则；实现不足必须明确拒绝，不能用旧禁令取消规范。
 
 ### 运行时和编译阶段边界
 

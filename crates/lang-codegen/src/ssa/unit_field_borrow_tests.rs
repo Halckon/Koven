@@ -188,8 +188,9 @@ fn unit_field_borrow_concrete_generic_local_uses_verified_field_loan() {
     }
 }
 
+/// SPEC-1371：多层字段、自有值类与 `own` 形参的字段都只借给这一次调用，所有者保持原清理。
 #[test]
-fn unit_field_borrow_keeps_nested_inline_and_owned_parameter_boundaries() {
+fn unit_field_borrow_lends_nested_inline_and_owned_parameter_fields() {
     for (shape, source) in [
         (
             "nested local projection",
@@ -205,16 +206,12 @@ fn unit_field_borrow_keeps_nested_inline_and_owned_parameter_boundaries() {
         ),
     ] {
         for constants in [false, true] {
-            assert_eq!(
-                lower(source, constants)
-                    .err()
-                    .unwrap_or_else(|| panic!(
-                        "{shape} unexpectedly lowered (constants={constants})"
-                    ))
-                    .kind,
-                LoweringErrorKind::UnsupportedNode,
-                "{shape}, constants={constants}"
-            );
+            let (program, entry) = lower(source, constants)
+                .unwrap_or_else(|error| panic!("{shape}, constants={constants}: {error:?}"));
+            crate::ssa::verify::verify_program(&program).expect("nested field loan verifies");
+            let llvm = crate::llvm::render_verified_program_with_entry(&program, entry)
+                .expect("nested field loan LLVM");
+            link_and_run(&llvm, "", b"text\n");
         }
     }
 }

@@ -65,13 +65,26 @@ impl Builder<'_, '_> {
             }
             (loans[0], loans[1])
         } else {
+            let mixed = ValueEquality::mixed_nullable(
+                self.inputs,
+                self.expression_type(left_expr)?,
+                self.expression_type(right_expr)?,
+            );
             let Some(left) = self.required(left)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let left = match mixed {
+                Some(nullable) => self.adapt(left, left_expr, nullable)?,
+                None => left,
             };
             // Snapshot a Copyable local before a later operand could rebind its slot.
             let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
             let Some(right) = self.required(right)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let right = match mixed {
+                Some(nullable) => self.adapt(right, right_expr, nullable)?,
+                None => right,
             };
             (left, right)
         };
@@ -541,6 +554,16 @@ impl Builder<'_, '_> {
                     .typed
                     .box_value_receiver(self.unit(receiver))
                     .is_some()
+                {
+                    return self.read_projected_field(expression, span);
+                }
+                // `h.m.c`：中间的 MoveOnly 值类字段不能整体取值，只沿字段链借用并读取叶子。
+                if self
+                    .inputs
+                    .typed
+                    .aggregate_projection(self.unit(receiver))
+                    .is_some()
+                    && self.move_only(self.expression_type(receiver)?)
                 {
                     return self.read_projected_field(expression, span);
                 }

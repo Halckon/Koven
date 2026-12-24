@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1064 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1175 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1376,8 +1376,6 @@
 - [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
 - [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
 - [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
-- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
-- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
 - [SPEC-1300](1300-v1-l1-move-nullable-string-equality.md)：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
 - [SPEC-1301](1301-v1-l1-move-nullable-value-class-fields-equality.md)：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
 - [SPEC-1302](1302-v1-l1-top-level-nullable-move-value-class-equality.md)：顶层可空 MoveOnly `value class?` 直接 `==`/`!=` 支持
@@ -1386,6 +1384,28 @@
 - [SPEC-1305](1305-v1-l1-top-level-nullable-move-equatable-bound.md)：顶层可空 MoveOnly 值类满足 `Equatable` 上界
 - [SPEC-1306](1306-v1-l1-move-value-float-equatable-bound.md)：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
 - [SPEC-1307](1307-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
+- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
+- [SPEC-1318](1318-v1-n03-elvis-pure-fallback-operands.md)：Copyable Elvis 右侧的纯标量调用、`if` 与名义/String 判等，以及 `String?.clone()`
+- [SPEC-1319](1319-v1-n08-closed-result-payload-propagation.md)：`?` 传播任意闭合自有载荷
+- [SPEC-1320](1320-v1-l1-mixed-nullable-nominal-equality.md)：名义值的 `T? == T` 混合判等
+- [SPEC-1321](1321-v1-l20-unit-element-writes.md)：`Unit` 元素的追加、插入与替换
+- [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)：可空内联载荷的借用收窄与合流边界修复
+- [SPEC-1323](1323-v1-n03-narrowing-after-exit.md)：发散 Elvis 之后与闭包捕获中的判空证明
+- [SPEC-1324](1324-v1-l1-move-only-equality-early-exit.md)：MoveOnly 判等操作数的借用与提前退出
+- [SPEC-1325](1325-v1-v4-loop-unused-value-drop.md)：循环前已不再使用的值只析构一次
+- [SPEC-1326](1326-v1-n03-core-readonly-members.md)：非空 `String` 与整数区间的内建只读成员
+- [SPEC-1350](1350-v1-v4-generated-general-lowering.md)：通用 lowering 的随机组合程序与独立输出核验
+- [SPEC-1351](1351-v1-n08-map-payload-size-borrow.md)：已收窄枚举载荷 Map 的 `.size` 借用与键查询的明确拒绝
+- [SPEC-1360](1360-v1-n04-nested-borrowed-callback-captures.md)：同步回调内的同步回调借用外层绑定与共享捕获
+- [SPEC-1361](1361-v1-n04-shared-receiver-capture.md)：普通闭包以共享借用捕获当前接收者
+- [SPEC-1362](1362-v1-n04-subject-when-callable-selection.md)：带主体的 `when` 选择函数引用
+- [SPEC-1363](1363-v1-n04-selected-callable-borrow-argument.md)：运行时选出的函数引用直接作 Borrow 回调实参
+- [SPEC-1370](1370-v1-l2-value-class-scalar-field-chains.md)：值类与混合字段链里的标量字段直接读取
+- [SPEC-1371](1371-v1-l2-nested-string-field-borrows.md)：字段链里的 `String` 借给插值与同步调用
+- [SPEC-1372](1372-v1-n03-elvis-branch-local-calls.md)：可空回退里的分支内调用与 `Unit?` 回退
+- [SPEC-1373](1373-v1-n03-nullable-string-field-clone.md)：`owner.field?.clone()` 就地借用可空 `String` 字段
+- [SPEC-1374](1374-v1-n08-result-payload-value-fields.md)：窄化 `Result` 载荷里的值类字段直接读取
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退

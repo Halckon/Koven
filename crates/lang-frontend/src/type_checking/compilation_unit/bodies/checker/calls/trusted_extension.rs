@@ -10,8 +10,32 @@ impl BodyChecker<'_> {
         source: SourceUnitId,
         ty: UnitTypeId,
         name: Span,
-    ) -> bool {
-        !self.extension_candidates(source, ty, name).is_empty()
+    ) -> Result<bool, CompilationUnitTypeError> {
+        Ok(!self.extension_candidates(source, ty, name)?.is_empty())
+    }
+
+    /// 按优先级返回成员名可见的扩展：内建只读成员（`koven.builtin`，无需 import）、显式来源、wildcard 来源。
+    /// 各层互不混合，因此 `import koven.builtin.*` 之类的重复来源不会制造歧义。
+    fn extension_tiers(
+        &self,
+        source: SourceUnitId,
+        name: Span,
+    ) -> Result<[Vec<DeclarationId>; 3], CompilationUnitTypeError> {
+        let spelling = self.sources.slice(name).map_err(TypeCheckingError::from)?;
+        let declarations = self.names.index().declarations();
+        let builtin = self
+            .indexes
+            .builtin_members
+            .iter()
+            .copied()
+            .filter(|id| declarations[id.index()].name() == spelling)
+            .collect();
+        let [explicit, wildcard] = self
+            .names
+            .extension_lookup(source, name)
+            .map_or([&[][..]; 2], |lookup| lookup.tiers())
+            .map(<[DeclarationId]>::to_vec);
+        Ok([builtin, explicit, wildcard])
     }
 
     /// 可见扩展先按 receiver 类型淘汰；匹配者中有同 package 或 exact import 来源时不看 wildcard，
@@ -21,18 +45,15 @@ impl BodyChecker<'_> {
         source: SourceUnitId,
         ty: UnitTypeId,
         name: Span,
-    ) -> Vec<CallCandidate> {
-        let Some(lookup) = self.names.extension_lookup(source, name) else {
-            return Vec::new();
-        };
-        for declarations in lookup.tiers() {
-            let mut candidates = self.range_extension_candidates(ty, declarations);
-            candidates.extend(self.trusted_extension_candidates(ty, declarations));
+    ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
+        for declarations in self.extension_tiers(source, name)? {
+            let mut candidates = self.range_extension_candidates(ty, &declarations);
+            candidates.extend(self.trusted_extension_candidates(ty, &declarations));
             if !candidates.is_empty() {
-                return candidates;
+                return Ok(candidates);
             }
         }
-        Vec::new()
+        Ok(Vec::new())
     }
 
     fn trusted_extension_candidates(
@@ -91,10 +112,7 @@ impl BodyChecker<'_> {
         } else {
             receiver_type
         };
-        let Some(lookup) = self.names.extension_lookup(source, name) else {
-            return Ok(None);
-        };
-        let tiers = lookup.tiers().map(<[DeclarationId]>::to_vec);
+        let tiers = self.extension_tiers(source, name)?;
         let mut matched = Vec::new();
         let mut non_inference_failures = Vec::new();
         for declarations in tiers {

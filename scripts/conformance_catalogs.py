@@ -466,7 +466,7 @@ SEMANTIC_ORACLE_DERIVATIONS: dict[str, str] = {
     "q19_deep_return_cleanup": "f(true) drops inner b ('b') then outer a ('a') on early return; f(false) drops a ('a') -> 'b\\na\\na\\n'",
     "q20_replace_field": "replace(&b.s, 'new') returns previous field value 'old' and updates b.s to 'new'",
     "r01_bogus_member": "calling nonexistent method Int.fooBar() emits UNRESOLVED_NAME L0080",
-    "r02_bogus_member_str": "accessing nonexistent property String.length emits UNRESOLVED_NAME L0080",
+    "r02_bogus_member_str": "accessing nonexistent property String.extent emits UNRESOLVED_NAME L0080",
     "s01_result_builtin": "builtin Result.Ok(1) is resolved without import (SPEC-0349); main prints 'result-builtin'",
     "s04_question_on_nullable": "postfix ? applied to nullable Int? (instead of Result) emits INVALID_OPERAND_TYPES L0085",
     "t05_map_loop_continue": "for-loop skips 'b' via continue and counts 'a' twice -> m.get('a') == 2 prints 'map-continue'",

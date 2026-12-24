@@ -1,0 +1,14 @@
+package koven.builtin
+
+// 内建环境的只读成员：无需 import，仍是普通可信扩展。长度统一为 UTF-8 字节数。
+val String.length: Int get() = textByteLength(this)
+
+borrow fun String.isEmpty(): Boolean = textByteLength(this) == 0
+
+val IntRange.size: Int get() = intRangeSize(this)
+
+val LongRange.size: Long get() = longRangeSize(this)
+
+private fun intRangeSize(range: IntRange): Int = (range?.size)!!
+
+private fun longRangeSize(range: LongRange): Long = (range?.size)!!
