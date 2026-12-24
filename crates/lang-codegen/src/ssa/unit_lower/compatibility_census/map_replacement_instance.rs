@@ -71,7 +71,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
                         );
                     }
                 }
-                continue;
+                panic!("original legal Map replacement must admit ordinary Unit frontend");
             }
         };
         unit.assert_frontend_clean();
@@ -140,7 +140,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
                     "map-replacement-instance\t{layout}\tlowering-rejected\t{:?}\tspan={:?}\tpartial-routes={routes:?}\tdynamic-instance=unavailable",
                     error.kind, error.span
                 );
-                continue;
+                panic!("original Map replacement must lower through ordinary Unit");
             }
         };
         verify_program(&program).expect("actual ordinary Unit program must verify");
@@ -166,6 +166,13 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
             [route] => *route,
             _ => panic!("conflicting actual entry route evidence: {completed:?}"),
         };
+        assert_eq!(route, "refine", "actual unchanged Map replacement route");
+        crate::llvm::render_verified_program(&program).expect("actual Refine LLVM");
+        physical_rebind::assert_same_round_replacement(
+            module,
+            function,
+            [span_of(old.0), span_of(new.0)],
+        );
         println!(
             "map-replacement-instance\t{layout}\t{route}\t{function_id:?}\t{span:?}\tdynamic-instance=unproven"
         );
@@ -205,9 +212,122 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
                 }
             }
         }
-        // This diagnostic deliberately cannot replace the historical dynamic
-        // formation/address/slot oracle or certify the other five source cases.
+        // The actual physical SSA witness is restricted to this original key-to-value
+        // Break case. The historical Single dynamic address oracle and other five
+        // cases are retained independently.
     }
 }
 
 mod admission_controls;
+mod physical_rebind;
+
+/// A directly used old environment cannot be retired at its declaration.
+/// The new bounded fresh-slot authorization must not claim this different
+/// reference/cleanup contract.
+#[test]
+fn map_rebind_with_prior_callable_use_is_not_the_bounded_retired_slot() {
+    use lang_frontend::{
+        ownership_checking::{UnitDropPoint, UnitDropTarget},
+        parser::Statement,
+        type_checking::{UnitCallTarget, UnitExpressionId, UnitStatementId},
+    };
+    let source = original_source().replacen("}; saved = (", "}; saved(); saved = (", 1);
+    assert_ne!(source, original_source());
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("safety-rebuild-prior-use.ko", &source)
+        } else {
+            UnitSource::analyze("safety-rebuild-prior-use.ko", &source)
+        }
+        .expect("the prior callable use is an ordinary legal source");
+        unit.assert_frontend_clean();
+        let owned = unit.ownership();
+        let typed = unit.types();
+        let [plan] = owned.map_iterations() else {
+            panic!("one actual Map provider")
+        };
+        let scope = plan.descriptor().statement().source_unit();
+        let ast = unit.parsed().ast();
+        let provider = ast
+            .statements()
+            .get(plan.descriptor().statement().statement())
+            .unwrap();
+        let Statement::For { body, .. } = provider.payload() else {
+            panic!("actual Map for")
+        };
+        let Statement::Block { elements } = ast.statements().get(*body).unwrap().payload() else {
+            panic!("actual loop body")
+        };
+        let [declaration, prior, _, _, terminal] = elements.as_slice() else {
+            panic!("additional direct use only")
+        };
+        let original = UnitDropPoint::AfterStatement(UnitStatementId::new(scope, *declaration));
+        let mut calls = Vec::new();
+        for statement in [prior, terminal] {
+            let Statement::Expression { expression } =
+                ast.statements().get(*statement).unwrap().payload()
+            else {
+                panic!("actual direct invocation")
+            };
+            let call = UnitExpressionId::new(scope, *expression);
+            assert_eq!(
+                typed.call(call).unwrap().target(),
+                UnitCallTarget::FunctionValue
+            );
+            calls.push(call);
+        }
+        assert_ne!(calls[0], calls[1]);
+        let prior_drop = UnitDropPoint::CallReturn(calls[0]);
+        let saved: Vec<_> = owned
+            .drops()
+            .iter()
+            .filter_map(|drop| {
+                if drop.point() == prior_drop
+                    && let UnitDropTarget::Named(symbol) = drop.target()
+                {
+                    Some(symbol)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let [saved] = saved.as_slice() else {
+            panic!("old environment actually retires after prior invocation: {saved:?}")
+        };
+        assert!(
+            !owned
+                .drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(*saved)
+                    && drop.point() == original)
+        );
+        // Exact source has five body elements and the old owner retires after
+        // its real call, not the declaration; it cannot satisfy either anchor.
+        let work = unit.declaration("run", SymbolKind::Function);
+        let (result, routes) = observe(|| unit.lower_entry(work));
+        match result {
+            Ok((program, entry)) => {
+                verify_program(&program).expect("successful route must verify");
+                let function = program
+                    .module(entry.module())
+                    .unwrap()
+                    .function(entry)
+                    .unwrap();
+                assert_eq!(function.origin, Origin::Source(unit.declaration_span(work)));
+                let span = function.origin.span();
+                let key = (function.name.clone(), span.start(), span.end());
+                let actual: Vec<_> = routes
+                    .iter()
+                    .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                    .collect();
+                assert!(actual.len() <= 1);
+                println!(
+                    "map prior use rooted={rooted} actual={actual:?}; bounded old-declaration anchor is unavailable"
+                );
+            }
+            Err(error) => println!(
+                "map prior use rooted={rooted} SSA-lowering={error:?}; route unavailable partial={routes:?}"
+            ),
+        }
+    }
+}
