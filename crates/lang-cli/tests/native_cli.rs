@@ -22,6 +22,8 @@ mod elvis_value_delivery;
 mod enum_case_borrow;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
+#[path = "native_cli/narrowing_after_exit.rs"]
+mod narrowing_after_exit;
 #[path = "native_cli/nested_borrowed_callbacks.rs"]
 mod nested_borrowed_callbacks;
 #[path = "native_cli/null_only_assertion.rs"]

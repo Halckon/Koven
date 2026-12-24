@@ -167,11 +167,12 @@ impl Builder<'_, '_> {
             return Ok(None);
         };
         let loan = self.lend(owner, LoanKind::Shared, span)?;
-        let unit_expr = self.unit(expression);
+        // 带括号的操作数由前端以最内层表达式登记清理目标。
+        let targets = [self.unit(expression), self.unit(inner)].map(UnitDropTarget::Temporary);
         let has_drop_fact = self
             .caller_drop_facts()
             .iter()
-            .any(|fact| fact.target() == UnitDropTarget::Temporary(unit_expr));
+            .any(|fact| targets.contains(&fact.target()));
         let temp = (!has_drop_fact).then_some((expression, owner));
         Ok(Some((loan, temp)))
     }

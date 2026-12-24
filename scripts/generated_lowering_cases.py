@@ -10,7 +10,7 @@ if __package__:
 else:
     import generated_lowering as ir
 
-GENERATOR_VERSION = "generated-lowering-v1"
+GENERATOR_VERSION = "generated-lowering-v2"
 MAX_DRAFTS = 200
 
 COPYABLE = ("Int", "Long", "Boolean", "Pt", "Col", "Wrap<Int>")
@@ -28,20 +28,7 @@ FAMILIES = ("elvis", "propagate", "equality", "unit-element", "resource-element"
 
 # 已确认但尚未修复的缺陷：生成器避开该形态，门禁仍逐次运行最小复现并要求原样失败。
 # 复现一旦改变结果即报错；届时删除条目以重新放开生成域，并提升 GENERATOR_VERSION。
-KNOWN_DEFECTS = {
-    "elvis-exit-narrowed-read": dict(
-        fingerprint=("build", "lowering_error", "MissingFact"), stdout="4 4\n0\n",
-        source='''fun pick(own o: Int?): Int {
-    val v = o ?: return 0
-    println("${o} ${v}")
-    return v
-}
-fun main(): Unit {
-    val present = pick(4)
-    println("${pick(null)}")
-}
-'''),
-}
+KNOWN_DEFECTS = {}
 
 
 class Draw:
@@ -362,7 +349,6 @@ class Builder:
                 if narrowed is not None:
                     # Guide 09：发散回退之后同一 place 保留非空事实，不再是可空左侧。
                     narrowed.ty = ty
-                    narrowed.moved = "elvis-exit-narrowed-read" in KNOWN_DEFECTS
         elif 2 <= style < 5 and (call_fallback or self.pending()):
             right = ["call", self.fallback(ty), [self.integer()]]
         elif style in (5, 6) and ty == "Int":

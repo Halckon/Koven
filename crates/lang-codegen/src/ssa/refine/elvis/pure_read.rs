@@ -32,6 +32,10 @@ pub(super) fn pure_copyable_read(
     else {
         return false;
     };
+    // 带符号字面量整体定型，内层数字没有独立的类型事实。
+    if super::position::signed_literal(inputs, expr).is_some() {
+        return true;
+    }
     let Some(ty) = inputs
         .typed
         .expression_type(at(expr))

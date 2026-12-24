@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
 from scripts import check_generated_lowering as check
 from scripts import generated_lowering as ir
@@ -107,7 +108,7 @@ class GeneratorTests(unittest.TestCase):
         encoded = json.dumps(cases, sort_keys=True).encode()
         # 改变生成结果必须同时提升 GENERATOR_VERSION，否则旧报告中的种子无法对应源码。
         self.assertEqual((generator.GENERATOR_VERSION, hashlib.sha256(encoded).hexdigest()),
-                         ("generated-lowering-v1", "9a29f9d5fd188583477ce1d84d5f9a2b2e7f7263bb4cc19380298610d1edbeb0"))
+                         ("generated-lowering-v2", "934651377cefdab84c0de3a43ca4d51ab5872d8081e0cfb76f51f753266f86fe"))
 
     def test_default_scale_reaches_every_required_family(self):
         features = {feature for index in range(240) for feature in generator.generate(1, index)["features"]}
@@ -213,7 +214,11 @@ class VerdictTests(unittest.TestCase):
         self.assertIn("no passing case", check.summarize(silent, 1)["problems"][0])
 
     def test_known_defect_must_reproduce_with_the_same_fingerprint(self):
-        known = generator.KNOWN_DEFECTS["elvis-exit-narrowed-read"]
+        # 清单为空时仍须守住复核规则，因此用固定样例而不是真实条目。
+        known = dict(fingerprint=("build", "lowering_error", "MissingFact"), stdout="", source="")
+        patch = unittest.mock.patch.dict(generator.KNOWN_DEFECTS, {"sample": known}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
 
         class Fake:
             def check_source(self, source, stdout, name):
