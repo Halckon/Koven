@@ -79,6 +79,17 @@ impl BodyChecker<'_> {
                             Some(UnitTypeKind::Nullable(_))
                         )
                 });
+                // 普通条件等价于 `subject == condition`，单侧整数字面量因此随主体定型
+                // （Guide 03）；主体自身也是字面量时两侧各按默认规则定型。
+                let expected = match subject_operand {
+                    Some((operand, subject))
+                        if !is_null
+                            && self.contextual_integer_types(source, operand)?.is_empty() =>
+                    {
+                        self.literal_operand_expected(source, *expression, subject)?
+                    }
+                    _ => expected,
+                };
                 let result =
                     self.check_expression(source, *expression, expected, None, return_type)?;
                 let valid = if let Some(subject) = subject {
