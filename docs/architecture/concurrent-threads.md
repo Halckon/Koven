@@ -13,7 +13,8 @@
   automatic/exact 声明 → exact 导出 → wildcard 查找，exact 冲突报 L0150、wildcard 歧义报 L0151，都在内建
   环境之前。原语只在该源内解析。未授权的同名 package 不获得导出。
 - **thread**：授权源以普通泛型签名声明 `thread`；推导与 `Transferable` 上界复用泛型调用路径。unit 调用候选只对
-  授权源中的这一声明给第 0 形参加跨线程 effect，L0139 复用既有 capture 检查。
+  授权源中的这一声明和 `Sender.send` 的 value 形参加跨线程 effect，L0139 复用既有 capture 检查；
+  `::name` 及其 `val` 别名没有环境，可直接交付。
 - **Thread<T>**：`IntrinsicTypeConstructor::Thread`，MoveOnly、不可转移、确定不满足 Equatable，资源分类见
   [资源生命周期](resource-deinit.md)。`join()` 由 `thread_join_receivers` 发布按值消费的接收者，最终准入与所有权
   合同复用 `Box.unbox` 的接收者路径。
@@ -21,7 +22,8 @@
   （`checker/channel.rs`）。`Sender<T>`/`Receiver<T>` 为 MoveOnly、非资源、`Transferable` 随 `T`、确定不满足
   Equatable、不可构造。`send`/`clone`/`receive` 由 `calls/channel_members.rs` 产出 External 目标、借用接收者的
   普通候选，成员符号名含 `.`（`Sender.send` 等），只按接收者类型选择。
-- **线程 lowering**（切片 2）：调用描述符的 `crosses_thread()` 识别受信 `thread` 调用点（`ssa/thread_spawn.rs`）；
+- **线程 lowering**（切片 2）：目标为源码声明且 `crosses_thread()` 的实参识别受信 `thread` 调用点（`ssa/thread_spawn.rs`），
+  `send` 的目标是 External，不进入该路径；
   规划器跳过 `thread` 函数体的实例化。资源闭包须匹配已派发的跨线程实参、完成的交付与同源闭包进入事实，才能规划返回值的析构。
   refine 在调用点对 lambda 字面量形成具体闭包并生成 `ThreadSpawn`，`join`
   生成 `ThreadJoin`。SSA 类型 `Thread { result }` 布局为 `{size_t 句柄, 启动包指针}`；启动包 `{T 结果槽, C 闭包}`

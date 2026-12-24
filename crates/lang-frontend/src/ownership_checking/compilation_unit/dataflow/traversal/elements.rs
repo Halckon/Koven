@@ -234,6 +234,7 @@ impl Checker<'_> {
                 scoped_rows.as_mut(),
                 &mut checked,
             );
+            self.release_unborrowed_closures(&mut checked);
             if proved
                 && let Some(site) = &alias
                 && let Some(candidate) =

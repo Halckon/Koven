@@ -542,6 +542,7 @@ impl Checker<'_> {
         {
             self.release_last_closure_use(expression, &mut flows)?;
         }
+        self.release_unborrowed_closures(&mut flows);
         #[cfg(test)]
         let before = super::super::tests::selected_capture_probe::call_input(&flows);
         self.finish_named_callable_prefix(

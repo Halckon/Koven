@@ -336,6 +336,8 @@ pub enum UnitValueDeliverySource {
         /// 保持投影值存活的 owner expression。
         owner: UnitExpressionId,
     },
+    /// 当前 callable 的整个 `this` receiver。
+    This(DeclarationId),
 }
 
 /// 一个已经由 body-local 数据流确认的 Value argument delivery。
@@ -435,7 +437,8 @@ impl UnitValueDeliveryFact {
         match &self.source {
             UnitValueDeliverySource::Place(place) => Some(place),
             UnitValueDeliverySource::Temporary(_)
-            | UnitValueDeliverySource::BorrowedProjection { .. } => None,
+            | UnitValueDeliverySource::BorrowedProjection { .. }
+            | UnitValueDeliverySource::This(_) => None,
         }
     }
 
