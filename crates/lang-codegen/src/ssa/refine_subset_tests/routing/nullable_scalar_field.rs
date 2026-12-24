@@ -483,11 +483,21 @@ fun main() {
 }
 
 #[test]
-fn temporary_value_field_does_not_copy_a_move_only_owner() {
-    let source = r#"class Guard
+fn temporary_value_field_borrows_and_drops_a_move_only_owner_once() {
+    let source = r#"class Guard { deinit() { println("drop") } }
 value class Holder(val item: Unit?, val guard: Guard)
-fun f(): Unit? = Holder(null, Guard()).item"#;
-    assert!(!route(source).1);
+fun f(): Unit? = Holder(null, Guard()).item
+fun main() {
+    if (f() != null) { error("bad") }
+    println("after")
+}
+"#;
+    assert!(route(source).1);
+    // SPEC-1366：字段经借用读出，父对象整体析构一次，不会因复制所有者而析构两次。
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("drop\nafter\n".to_owned(), Some(0))
+    );
 }
 
 #[test]
