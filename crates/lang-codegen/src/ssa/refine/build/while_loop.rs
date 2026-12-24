@@ -102,19 +102,22 @@ impl Builder<'_, '_> {
         self.fresh_loop_boundary(2, span)?;
         // The condition's pending outer operands also reach the loop exit.
         let exit_temporaries = self.temporaries.clone();
+        let exit_views = self.active_views.clone();
         if self.body.blocks[body_block.0].has_predecessor {
             let mark = self.enter(body_block);
             self.loops.push(LoopFrame {
                 statement,
                 continue_target: header,
                 exit,
-                views: mark,
                 loans: self.pending_call_loans.len(),
                 index_loans: self.index_receiver_loans.len(),
                 broken: false,
                 seq_for: None,
                 map_for: None,
             });
+            for view in &mut self.active_views[mark..] {
+                view.loop_depth += 1;
+            }
             self.enter_loop_resource(
                 statement,
                 self.unit(condition),
@@ -194,6 +197,7 @@ impl Builder<'_, '_> {
         let facts = self.collect_drops(exit_point);
         if self.body.blocks[finished.0].has_predecessor {
             // The condition-false edge drops here; each break drops on its own path.
+            self.active_views = exit_views;
             let mark = self.enter(finished);
             self.leave_unclaimed(mark, span)?;
             self.emit_drops(&facts)?;
@@ -204,6 +208,8 @@ impl Builder<'_, '_> {
             self.arm_boundary(arm_carry.as_ref(), span)?;
             self.owner_false_edge(statement, exit, span)?;
             self.goto(exit, span)?;
+        } else {
+            self.active_views = self.break_views.remove(&exit).unwrap_or_default();
         }
         self.finish_invariant_outer_loop(statement, span)?;
         if !self.body.blocks[exit.0].has_predecessor {

@@ -785,6 +785,7 @@ impl Builder<'_, '_> {
                 target,
                 borrowed_source: None,
                 when_scope: Some((control, owner)),
+                loop_depth: self.loops.len(),
             });
         } else {
             // A temporary has no symbol/use witness. End its unused proof, retaining

@@ -408,6 +408,7 @@ impl Builder<'_, '_> {
                     target: body,
                     borrowed_source,
                     when_scope: None,
+                    loop_depth: self.loops.len(),
                 });
             }
             if let Some((case, slot)) = selected_case {
@@ -418,6 +419,7 @@ impl Builder<'_, '_> {
                     target: body,
                     borrowed_source: None,
                     when_scope: None,
+                    loop_depth: self.loops.len(),
                 });
             }
             if matches!(subject, Some(WhenSubject::Nullable { .. })) {

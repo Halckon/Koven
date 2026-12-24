@@ -48,12 +48,14 @@ impl Builder<'_, '_> {
 
         let control = self.unit(expression);
         let unit = self.is_unit(payload);
+        let entry = JoinViews::capture(self);
         self.enter(present);
         let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.push(ROp::Alias { source: payload }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
         self.goto(join, span)?;
 
+        entry.restore(self);
         self.enter(absent);
         let fallback = if unit {
             self.required_unit(right)?
@@ -115,16 +117,12 @@ impl Builder<'_, '_> {
         // A return emits control-transfer cleanup from the existing loop frame.
         // Those drops and loan ends belong only to the null successor.
         let views = self.active_views.clone();
-        let loop_views: Vec<_> = self.loops.iter().map(|frame| frame.views).collect();
         let call_loans = self.pending_call_loans.clone();
         let ranges = self.short_ranges.clone();
         let temporaries = self.temporaries.clone();
         self.block = Some(null);
         self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
         self.active_views = views;
-        for (frame, views) in self.loops.iter_mut().zip(loop_views) {
-            frame.views = views;
-        }
         self.pending_call_loans = call_loans;
         self.short_ranges = ranges;
         self.temporaries = temporaries;
@@ -199,7 +197,6 @@ impl Builder<'_, '_> {
         )?;
 
         let views = self.active_views.clone();
-        let loop_views: Vec<_> = self.loops.iter().map(|frame| frame.views).collect();
         let call_loans = self.pending_call_loans.clone();
         let ranges = self.short_ranges.clone();
         let remaining = self.temporaries.clone();
@@ -212,9 +209,6 @@ impl Builder<'_, '_> {
         self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
 
         self.active_views = views;
-        for (frame, views) in self.loops.iter_mut().zip(loop_views) {
-            frame.views = views;
-        }
         self.pending_call_loans = call_loans;
         self.short_ranges = ranges;
         self.temporaries = remaining;
@@ -404,15 +398,14 @@ impl Builder<'_, '_> {
     }
 }
 
-/// SPEC-0964: the views active on one owned Elvis edge, with the enclosing loops' view
-/// marks and the loans of earlier call arguments. The null edge may end a narrowed view
+/// SPEC-0964: the views active on one owned Elvis edge and the loans of earlier call
+/// arguments. The null edge may end a narrowed view
 /// inside the fallback (its binding's last use) when the frontend ends the same binding
 /// on the present edge's branch exit, so the join compares the two exits with each
 /// other rather than with the entry state. Pending argument loans (an Elvis passed as a
 /// later call argument) stay untouched on both edges.
 struct JoinViews {
     views: Vec<View>,
-    loop_marks: Vec<usize>,
     call_loans: Vec<Slot>,
 }
 
@@ -420,7 +413,6 @@ impl JoinViews {
     fn capture(builder: &Builder<'_, '_>) -> Self {
         Self {
             views: builder.active_views.clone(),
-            loop_marks: builder.loops.iter().map(|frame| frame.views).collect(),
             call_loans: builder.pending_call_loans.clone(),
         }
     }
@@ -428,13 +420,10 @@ impl JoinViews {
     /// Rewinds to the entry state before lowering the second edge.
     fn restore(&self, builder: &mut Builder<'_, '_>) {
         builder.active_views.clone_from(&self.views);
-        for (frame, mark) in builder.loops.iter_mut().zip(&self.loop_marks) {
-            frame.views = *mark;
-        }
         builder.pending_call_loans.clone_from(&self.call_loans);
     }
 
-    /// Both edges reach the join with the same active views and loop marks.
+    /// Both edges reach the join with the same active views.
     fn matches(&self, builder: &Builder<'_, '_>) -> bool {
         builder.active_views.len() == self.views.len()
             && builder
@@ -442,11 +431,6 @@ impl JoinViews {
                 .iter()
                 .zip(&self.views)
                 .all(|(left, right)| left.symbol == right.symbol && left.slot == right.slot)
-            && builder
-                .loops
-                .iter()
-                .map(|frame| frame.views)
-                .eq(self.loop_marks.iter().copied())
             && builder.pending_call_loans == self.call_loans
     }
 }

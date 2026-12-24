@@ -23,7 +23,7 @@ use lang_frontend::{
     },
 };
 
-use super::{Builder, LoopFrame, Lowered, MapForFrame, SeqForFrame, View};
+use super::{Builder, LoopFrame, Lowered, MapForFrame, SeqForFrame};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{BinaryOperator, ComparisonOperator, EntityType, LoanKind, ScalarConstant},
@@ -94,7 +94,6 @@ impl Builder<'_, '_> {
             statement,
             continue_target: header,
             exit,
-            views: mark,
             loans: self.pending_call_loans.len(),
             index_loans: self.index_receiver_loans.len(),
             broken: false,
@@ -115,6 +114,7 @@ impl Builder<'_, '_> {
             self.block = None;
             return Ok(Lowered::Diverged);
         }
+        self.active_views = self.break_views.remove(&exit).unwrap_or_default();
         let mark = self.enter(exit);
         self.leave_unclaimed(mark, span)?;
         Ok(Lowered::Unit)
@@ -188,7 +188,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?
             .to_vec();
         self.end_index_receiver_loans(&abandoned_indices, span)?;
-        let views_boundary = frame.views.min(self.active_views.len());
+        let views_boundary = self.outer_loop_views();
         while self.active_views.len() > views_boundary {
             let view = self.active_views.pop().expect("views boundary checked");
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
@@ -198,9 +198,10 @@ impl Builder<'_, '_> {
         if !is_break {
             self.prepare_loop_backedge(frame, span)?;
         }
+        let mut exit_views = self.active_views.clone();
         if is_break && frame.seq_for.is_none() && frame.map_for.is_none() {
             // This path leaves the loop: owners dying at `LoopExit` drop here, ending any
-            // outer view of theirs; the views stay registered for the other paths.
+            // outer view of theirs; the other paths restore their own views.
             for (_, target, fact_span) in
                 self.collect_drops(UnitDropPoint::LoopExit(frame.statement))
             {
@@ -213,22 +214,19 @@ impl Builder<'_, '_> {
                 if !self.dead.insert(symbol) {
                     continue;
                 }
-                let outer: Vec<View> = self.active_views[..views_boundary]
-                    .iter()
-                    .rev()
-                    .copied()
-                    .collect();
-                for view in outer {
-                    if view.symbol == symbol {
-                        self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), fact_span)?;
-                    }
+                for view in exit_views.iter().rev().filter(|view| view.symbol == symbol) {
+                    self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), fact_span)?;
                 }
+                exit_views.retain(|view| view.symbol != symbol);
                 let owner = *self
                     .bindings
                     .get(&symbol)
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, fact_span))?;
                 self.push(ROp::Drop { owner }, Vec::new(), fact_span)?;
             }
+        }
+        if is_break {
+            self.break_views.insert(frame.exit, exit_views);
         }
         let (target, jump_span) = if is_break {
             let jump_span = if frame.map_for.is_some() {
@@ -559,7 +557,6 @@ impl Builder<'_, '_> {
             statement: statement_id,
             continue_target: header,
             exit,
-            views: mark,
             loans: self.pending_call_loans.len(),
             index_loans: self.index_receiver_loans.len(),
             broken: false,
@@ -600,6 +597,7 @@ impl Builder<'_, '_> {
             .and_then(|plans| plans.get(&statement_id))
             .cloned();
         let exhausted_temporaries = self.temporaries.clone();
+        let outer_views = self.active_views[..mark].to_vec();
         let reached = if let Some((owner, call_span)) = retained {
             self.retained_provider_body(owner, call_span, loop_body, guarded.is_some(), span)?
         } else if let Some(guarded) = guarded {
@@ -613,6 +611,7 @@ impl Builder<'_, '_> {
         }
 
         self.temporaries = exhausted_temporaries;
+        self.active_views = outer_views;
         let mark = self.enter(exhausted);
         self.leave_unclaimed(mark, span)?;
         self.drops(UnitDropPoint::LoopExit(statement_id))?;
@@ -800,7 +799,6 @@ impl Builder<'_, '_> {
             statement: statement_id,
             continue_target: header,
             exit,
-            views: mark,
             loans: self.pending_call_loans.len(),
             index_loans: self.index_receiver_loans.len(),
             broken: false,
@@ -816,6 +814,7 @@ impl Builder<'_, '_> {
             }),
         });
         let exhausted_temporaries = self.temporaries.clone();
+        let outer_views = self.active_views[..mark].to_vec();
         let reached = self.statement(loop_body)? != Lowered::Diverged;
         self.leave(mark, span)?;
         if reached {
@@ -823,6 +822,7 @@ impl Builder<'_, '_> {
         }
 
         self.temporaries = exhausted_temporaries;
+        self.active_views = outer_views;
         let mark = self.enter(exhausted);
         self.leave_unclaimed(mark, span)?;
         self.drops(UnitDropPoint::LoopExit(statement_id))?;

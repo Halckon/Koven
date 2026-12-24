@@ -170,6 +170,17 @@ pub(in crate::ssa::refine::build) mod receiver {
                                 .filter(|read| *read != indexed.expression()),
                         );
                         loan
+                    } else if let OwnerRef::Expression(expression) = owner
+                        && let Some((loan, created, reads)) = self.borrowed_rc_payload_loan(
+                            expression,
+                            self.c(receiver.ty()),
+                            begin_span,
+                        )?
+                    {
+                        // `rc.value.method()` 与 `rc.value` 作 Borrow 实参一样，借用载荷而不移出。
+                        loans = created;
+                        receiver_reads.extend(reads);
+                        loan
                     } else {
                         let loan = self.owner_loan(owner, LoanKind::Shared, begin_span)?;
                         let loan = self.shared_operand(loan, begin_span)?;

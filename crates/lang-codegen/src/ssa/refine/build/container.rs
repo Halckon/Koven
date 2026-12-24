@@ -563,6 +563,8 @@ impl Builder<'_, '_> {
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
             self.field_projection_loan(receiver, self.span(receiver))?
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed

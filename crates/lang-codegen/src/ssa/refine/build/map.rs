@@ -362,9 +362,6 @@ impl Builder<'_, '_> {
         let symbol = self.named_container_symbol(receiver, span)?;
         if let Some(view) = self.narrowed_view(receiver)? {
             self.active_views.retain(|v| v.slot != view);
-            for frame in &mut self.loops {
-                frame.views = frame.views.min(self.active_views.len());
-            }
             let wrapper = *self
                 .bindings
                 .get(&symbol)

@@ -230,6 +230,7 @@ impl Builder<'_, '_> {
         )?;
 
         let outer_pending_loans = self.pending_call_loans.clone();
+        let outer_views = self.active_views.clone();
         let dead_before_present = self.dead.clone();
         self.enter(present);
         self.pending_call_loans.push(view);
@@ -298,6 +299,7 @@ impl Builder<'_, '_> {
             self.dead = dead_before_present;
         }
         self.pending_call_loans = outer_pending_loans;
+        self.active_views = outer_views;
 
         self.enter(absent);
         // 若 `present` 分支内对短路求值实参所引用的外层 MoveOnly 具名绑定执行了最后一次使用析构，
@@ -623,6 +625,7 @@ impl Builder<'_, '_> {
         )?;
 
         let outer_pending_loans = self.pending_call_loans.clone();
+        let outer_views = self.active_views.clone();
         self.enter(present);
         self.pending_call_loans.push(view);
         let raw = if builtin == BuiltinType::String {
@@ -650,6 +653,7 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
         self.goto(join, span)?;
         self.pending_call_loans = outer_pending_loans;
+        self.active_views = outer_views;
 
         self.enter(absent);
         let null = self.value(

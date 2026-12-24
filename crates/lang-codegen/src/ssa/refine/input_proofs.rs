@@ -695,6 +695,11 @@ impl RefineInputs<'_> {
         self.borrowed_narrowing_used_after(symbol, control)
     }
 
+    /// 自有局部或 `own` 形参的非空证明在此控制之后仍被读取；载荷类型不限。
+    pub(super) fn owned_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
+        self.narrowing_used_after(symbol, control, |_| true)
+    }
+
     pub(super) fn narrowing_used_after(
         &self,
         symbol: UnitSymbolId,

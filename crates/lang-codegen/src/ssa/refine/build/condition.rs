@@ -22,7 +22,7 @@ mod logical;
 mod map_presence;
 pub(super) use entry_drops::index_if_entry_drops;
 
-use logical::{BorrowedProofEdges, ConditionInput, ConditionViews};
+use logical::{ConditionInput, ConditionViews, ProofEdges};
 
 impl Builder<'_, '_> {
     /// Ends the current block with a branch to `when_true` / `when_false`.
@@ -54,8 +54,8 @@ impl Builder<'_, '_> {
             when_true,
             when_false,
             ConditionViews {
-                ordinary: true,
-                borrowed: BorrowedProofEdges::Both,
+                ordinary: ProofEdges::Both,
+                borrowed: ProofEdges::Both,
             },
             Some(control_span),
             false,
@@ -156,6 +156,7 @@ impl Builder<'_, '_> {
             let drops_owner = operand_drops.iter().any(|(_, target, _)| {
                 *target == lang_frontend::ownership_checking::UnitDropTarget::Named(fact.symbol())
             });
+            self.end_views_dropped_by(&operand_drops)?;
             let nullable_ty = self.c(fact.nullable_type());
             let nullable_ssa = self.ssa_type(nullable_ty, span)?;
             let Some(UnitTypeKind::Nullable(inner)) = self.inputs.typed.types().get(nullable_ty)
@@ -254,6 +255,7 @@ impl Builder<'_, '_> {
                         target: on_non_null,
                         borrowed_source: Some(source),
                         when_scope: None,
+                        loop_depth: self.loops.len(),
                     });
                     return Ok(());
                 }
@@ -357,10 +359,7 @@ impl Builder<'_, '_> {
                     span,
                 )?;
                 self.record_narrowing(fact.symbol(), narrowed, span)?;
-            } else if !views.ordinary
-                || (!fact.non_null_when_true() && control_span.is_none())
-                || drops_owner
-            {
+            } else if !views.ordinary.allows(fact.non_null_when_true()) || drops_owner {
                 // Outside a view-opening condition or when the owner dies right after the
                 // test, its proof ends immediately before the drop.
                 self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
@@ -372,6 +371,7 @@ impl Builder<'_, '_> {
                     target: on_non_null,
                     borrowed_source: None,
                     when_scope: None,
+                    loop_depth: self.loops.len(),
                 });
             }
             self.emit_drops(&operand_drops)?;

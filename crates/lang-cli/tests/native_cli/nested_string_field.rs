@@ -1,5 +1,5 @@
 //! SPEC-1371：字段链里的 `String` 就地借给插值与同步调用。
-use super::{assert_both_native_entries, assert_build_unsupported};
+use super::assert_both_native_entries;
 
 #[test]
 fn nested_string_fields_are_borrowed_in_place() {
@@ -143,16 +143,17 @@ fun main() {
     );
 }
 
-/// 可空局部经提前返回收窄后，其字段还没有可借用的视图，保留结构化拒绝。
+/// 可空局部经提前返回收窄后，字段沿用判空建立的共享视图读取，所有者仍只析构一次（SPEC-1364）。
 #[test]
-fn early_return_narrowed_local_field_stays_unsupported() {
-    assert_build_unsupported(
-        r#"class A(val s: String)
+fn early_return_narrowed_local_field_is_borrowed_from_the_guard() {
+    assert_both_native_entries(
+        r#"class A(val s: String) { deinit() { println("drop ${this.s}") } }
 fun main() {
     val a: A? = A("l")
     if (a == null) { return }
     println("${a.s}")
 }
 "#,
+        b"l\ndrop l\n",
     );
 }

@@ -14,7 +14,6 @@ pub(super) struct LoopFrame {
     pub(super) statement: UnitStatementId,
     pub(super) continue_target: BlockRef,
     pub(super) exit: BlockRef,
-    pub(super) views: usize,
     pub(super) loans: usize,
     pub(super) index_loans: usize,
     pub(super) broken: bool,
@@ -55,6 +54,8 @@ pub(super) struct View {
     pub(super) borrowed_source: Option<Slot>,
     /// A nullable When proof retains its actual control and owner, never just a name.
     pub(super) when_scope: Option<(UnitExpressionId, Slot)>,
+    /// 视图激活时外围的循环层数；跳出循环时据此只归还循环内的视图。
+    pub(super) loop_depth: usize,
 }
 
 // Untagged historical paths retain their symbol-based cleanup contract.

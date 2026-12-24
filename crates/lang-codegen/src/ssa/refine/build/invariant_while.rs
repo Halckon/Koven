@@ -138,7 +138,7 @@ impl Builder<'_, '_> {
             || frame.map_for.is_some()
             || frame.statement.source_unit() != self.inputs.source_unit
             || frame.loans != self.pending_call_loans.len()
-            || frame.views != self.active_views.len()
+            || self.outer_loop_views() != self.active_views.len()
             || selected != Some((expression, kind))
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
@@ -221,7 +221,7 @@ impl Builder<'_, '_> {
                 frame.statement.statement(),
             ) != Some(expression)
             || frame.loans != self.pending_call_loans.len()
-            || frame.views != self.active_views.len()
+            || self.outer_loop_views() != self.active_views.len()
             || frame.seq_for.is_some()
             || frame.map_for.is_some()
         {

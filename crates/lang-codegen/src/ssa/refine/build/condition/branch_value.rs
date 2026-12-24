@@ -14,17 +14,20 @@ impl Builder<'_, '_> {
         views.retain(|view| {
             if inherited.iter().any(|outer| outer.slot == view.slot)
                 || (self.shared_nullable_proof(view)
-                    && self.inputs.nullable_handle_narrowing_used_after(view.symbol, span))
+                    && self
+                        .inputs
+                        .nullable_handle_narrowing_used_after(view.symbol, span))
                 || (keep_owned
                     && view.when_scope.is_none()
                     && self.bindings.contains_key(&view.symbol)
                     && matches!(
                         self.body.slots[view.slot.0],
-                        EntityType::Loan { kind: LoanKind::Shared, target }
-                            if matches!(self.types.ssa_types.get(target.index()),
-                                Some(crate::ssa::model::SsaTypeKind::StringOwner | crate::ssa::model::SsaTypeKind::SharedOwner { .. }))
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }
                     )
-                    && self.inputs.nullable_handle_narrowing_used_after(view.symbol, span))
+                    && self.inputs.owned_narrowing_used_after(view.symbol, span))
             {
                 true
             } else {

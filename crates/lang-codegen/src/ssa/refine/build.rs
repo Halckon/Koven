@@ -174,6 +174,8 @@ pub(super) struct Builder<'i, 'a> {
     this_dead: bool,
     dead_block: Option<BlockRef>,
     entry_dead: BTreeMap<BlockRef, BTreeSet<UnitSymbolId>>,
+    /// 每个循环出口上，`break` 边留下的外层视图。
+    break_views: BTreeMap<BlockRef, Vec<View>>,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Loans created for call arguments/receiver that are currently active in the AST evaluation stack.
     pending_call_loans: Vec<Slot>,
@@ -744,7 +746,9 @@ impl Builder<'_, '_> {
             .drain(..)
             .partition(|view| view.target == block);
         self.pending_views = pending;
-        self.active_views.extend(entered);
+        let loop_depth = self.loops.len();
+        self.active_views
+            .extend(entered.into_iter().map(|view| View { loop_depth, ..view }));
         mark
     }
 
@@ -762,19 +766,32 @@ impl Builder<'_, '_> {
 
     /// Drops the tracked active views of `symbol` already consumed by `NullableTake`.
     pub(super) fn consume_views_of(&mut self, symbol: UnitSymbolId) {
-        let mut kept = Vec::new();
-        for view in self.active_views.drain(..) {
-            if view.symbol == symbol {
-                for frame in &mut self.loops {
-                    if frame.views > kept.len() {
-                        frame.views -= 1;
-                    }
-                }
-            } else {
-                kept.push(view);
+        self.active_views.retain(|view| view.symbol != symbol);
+    }
+
+    /// 最内层循环之外的活动视图数；它们排在循环内视图之前。
+    pub(super) fn outer_loop_views(&self) -> usize {
+        self.active_views
+            .iter()
+            .take_while(|view| view.loop_depth < self.loops.len())
+            .count()
+    }
+
+    /// 分叉后每条出边都会析构这些所有者：先在公共前驱归还其视图，各边才一致。
+    pub(super) fn end_views_dropped_by(
+        &mut self,
+        facts: &[(
+            usize,
+            lang_frontend::ownership_checking::UnitDropTarget,
+            Span,
+        )],
+    ) -> Result<(), LoweringError> {
+        for (_, target, span) in facts {
+            if let lang_frontend::ownership_checking::UnitDropTarget::Named(symbol) = target {
+                self.end_views_of(*symbol, *span)?;
             }
         }
-        self.active_views = kept;
+        Ok(())
     }
 
     /// Views must not outlive their owner: end them before it is dropped or moved.
@@ -809,11 +826,6 @@ impl Builder<'_, '_> {
             if view.symbol == symbol && frames::matches_view_backing(backing, view.borrowed_source)
             {
                 ended.push(view);
-                for frame in &mut self.loops {
-                    if frame.views > kept.len() {
-                        frame.views -= 1;
-                    }
-                }
             } else {
                 kept.push(view);
             }

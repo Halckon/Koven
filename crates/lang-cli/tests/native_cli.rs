@@ -163,6 +163,8 @@ mod nullable_map_values;
 mod nullable_move_only_enum;
 #[path = "native_cli/nullable_scalar_field.rs"]
 mod nullable_scalar_field;
+#[path = "native_cli/owned_null_guard.rs"]
+mod owned_null_guard;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 
