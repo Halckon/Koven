@@ -2,6 +2,9 @@ use crate::test_support::diagnostics::assert_diagnostic;
 #[path = "native_entry_tests.rs"]
 mod entry_tests;
 
+#[path = "native_container_buffer_tests.rs"]
+mod container_buffer_tests;
+
 #[path = "native_rc_share_chain_tests.rs"]
 mod rc_share_chain_tests;
 
