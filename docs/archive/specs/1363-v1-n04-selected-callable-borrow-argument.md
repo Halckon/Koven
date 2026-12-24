@@ -44,6 +44,9 @@ macOS arm64，LLVM 21.1.8。三个正例在基点二进制上均报 `Unsupported
 | 相关 SSA 单测 | `cargo test --locked --offline -p lang-codegen --lib -- --test-threads 4 closure capture callable callback lambda known_function nested_formal unit_plan_tests when_join`（四片合并后一次运行） | `509 passed; 0 failed; 8 ignored`（ignored 均为仓库标注的 CI-only 用例，未运行） |
 | 静态检查 | `cargo clippy --locked --offline -p lang-frontend -p lang-codegen -p lang-cli --tests -- -D warnings`（四片合并后一次运行） | 退出码 0，无警告 |
 
+合入前复审补充：多层选择共用同一局部时，汇合检查原来每层翻倍（18 层选择链编译 15.5 秒）。现按表达式缓存结果，
+30 层为 2.1 秒；`shared_selection_locals_are_checked_once_each` 断言检查次数随层数线性增长。
+
 ## 未运行项
 
 - 全仓 `cargo test`、远端 CI（含 Linux 宿主）、ASan/LSan 与 `/usr/bin/leaks` 检查均未运行。

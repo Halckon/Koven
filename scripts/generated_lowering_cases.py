@@ -10,7 +10,7 @@ if __package__:
 else:
     import generated_lowering as ir
 
-GENERATOR_VERSION = "generated-lowering-v2"
+GENERATOR_VERSION = "generated-lowering-v3"
 MAX_DRAFTS = 200
 
 COPYABLE = ("Int", "Long", "Boolean", "Pt", "Col", "Wrap<Int>")
@@ -272,6 +272,8 @@ class Builder:
     # --- 语句片段 ---
     def nested(self, statements=3, *, loop=False, leave=0, bindings=()):
         """生成一个子块；`loop` 表示 break/continue 在此合法。"""
+        # Guide 09：块内建立的非空事实不随退出带到外层，外层绑定的静态类型须复原。
+        outer = [(item, item.ty) for scope in self.scopes for item in scope]
         self.serial += 1
         self.blocks.append(self.serial)
         self.scopes.append([])
@@ -288,6 +290,8 @@ class Builder:
         self.loops -= loop
         self.scopes.pop()
         self.blocks.pop()
+        for item, ty in outer:
+            item.ty = ty
         return body
 
     def sequence(self, count):

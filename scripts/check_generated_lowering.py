@@ -204,6 +204,9 @@ def main(argv=None):
     parser.add_argument("--minimize-seconds", type=float, default=60, help="每种缺陷指纹的缩减预算，0 关闭")
     parser.add_argument("--replay", type=Path, help="重放证据目录中的 cases.json")
     args = parser.parse_args(argv)
+    if args.seed < 0:
+        # 种子会拼入函数名，负号不是合法标识符。
+        parser.error("--seed must be non-negative")
     root = args.artifacts.resolve()
     root.mkdir(parents=True, exist_ok=False)
     started = time.monotonic()
