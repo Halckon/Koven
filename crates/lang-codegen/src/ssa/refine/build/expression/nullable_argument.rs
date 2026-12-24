@@ -477,6 +477,40 @@ impl Builder<'_, '_> {
         Ok(value)
     }
 
+    /// `x` 已判空而返回类型就是它声明的可空类型：原样移交整个绑定，不拆开再装回。
+    pub(in crate::ssa::refine::build) fn returned_nullable_binding(
+        &mut self,
+        value: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let mut operands = vec![value];
+        let mut root = value;
+        while let (Expression::Group { expression }, _) = self.node(root)? {
+            root = expression;
+            operands.push(root);
+        }
+        let Some(fact) = self.inputs.typed.non_null_use(self.unit(root)) else {
+            return Ok(None);
+        };
+        let symbol = fact.symbol();
+        self.sync_dead();
+        if !matches!(self.node(root)?.0, Expression::Name)
+            || self.c(fact.declared_type()) != self.inputs.return_type
+            || !self.move_only(self.c(fact.narrowed_type()))
+            || self.dead.contains(&symbol)
+            || self.borrowed.contains_key(&symbol)
+            || self.active_view(symbol).is_none()
+        {
+            return Ok(None);
+        }
+        let Some(&owner) = self.bindings.get(&symbol) else {
+            return Ok(None);
+        };
+        for operand in operands.into_iter().rev() {
+            self.finish_expression(operand, super::Lowered::Value(owner))?;
+        }
+        Ok(Some(owner))
+    }
+
     fn take_nullable_argument(
         &mut self,
         argument: ExpressionId,

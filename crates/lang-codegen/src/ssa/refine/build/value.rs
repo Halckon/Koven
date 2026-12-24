@@ -847,7 +847,11 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                let lowered = self.expression_for_storage(value, self.inputs.return_type);
+                let lowered = match self.returned_nullable_binding(value) {
+                    Ok(Some(owner)) => Ok(Lowered::Value(owner)),
+                    Ok(None) => self.expression_for_storage(value, self.inputs.return_type),
+                    Err(error) => Err(error),
+                };
                 self.expected_nullable = saved_expected;
                 let result = match lowered? {
                     Lowered::Value(slot) => {
