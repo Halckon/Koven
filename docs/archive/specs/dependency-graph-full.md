@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1145 份）"]
+subgraph Garchive["已完成（archive，1147 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1146,6 +1146,8 @@ subgraph Garchive["已完成（archive，1145 份）"]
   S1297["S1297<br/>可变字段接收者的 MutableList&lt;T&gt;.add 支持"]
   S1298["S1298<br/>inout MutableList&lt;T&gt; 元素赋值与复合赋值支持"]
   S1299["S1299<br/>可变字段接收者的容器元素赋值与复合赋值支持"]
+  S1308["S1308<br/>可空 MoveOnly enum class? 构造、判空、!! 解包与值类字段存储"]
+  S1309["S1309<br/>可空 MoveOnly 枚举两分支 when 支持"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -3930,6 +3932,8 @@ S1126 --> S1127
 | SPEC-1297 | archive | [1297-mutable-list-field-add.md](1297-mutable-list-field-add.md) |
 | SPEC-1298 | archive | [1298-inout-mutable-list-index-assignment.md](1298-inout-mutable-list-index-assignment.md) |
 | SPEC-1299 | archive | [1299-container-field-index-assignment.md](1299-container-field-index-assignment.md) |
+| SPEC-1308 | archive | [1308-v1-l1-nullable-move-enum-construction.md](1308-v1-l1-nullable-move-enum-construction.md) |
+| SPEC-1309 | archive | [1309-v1-n02-nullable-move-enum-when.md](1309-v1-n02-nullable-move-enum-when.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

@@ -1375,6 +1375,8 @@
 - [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
 - [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
 - [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
+- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退

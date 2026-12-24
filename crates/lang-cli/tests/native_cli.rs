@@ -1,13 +1,19 @@
 //! SPEC-0190 真实 `kovenc build/run` 单文件进程验收。
 
+#[path = "native_cli/borrowed_class_field_argument.rs"]
+mod borrowed_class_field_argument;
 #[path = "support/numeric_iteration_run.rs"]
 mod bounded_iteration_run;
+#[path = "support/build_outputs.rs"]
+mod build_outputs;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
 #[path = "native_cli/elvis_value_delivery.rs"]
 mod elvis_value_delivery;
+#[path = "native_cli/enum_case_borrow.rs"]
+mod enum_case_borrow;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_char_code.rs"]
@@ -32,18 +38,10 @@ mod nullable_text_presence;
 mod nullable_when_copyable;
 #[path = "native_cli/parameterized_main.rs"]
 mod parameterized_main;
-#[path = "native_cli/safe_member.rs"]
-mod safe_member;
-
-#[path = "support/build_outputs.rs"]
-mod build_outputs;
-
-#[path = "native_cli/borrowed_class_field_argument.rs"]
-mod borrowed_class_field_argument;
-#[path = "native_cli/enum_case_borrow.rs"]
-mod enum_case_borrow;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
+#[path = "native_cli/safe_member.rs"]
+mod safe_member;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -132,6 +130,8 @@ mod nullable_channel;
 mod nullable_integer_equality;
 #[path = "native_cli/nullable_map_values.rs"]
 mod nullable_map_values;
+#[path = "native_cli/nullable_move_only_enum.rs"]
+mod nullable_move_only_enum;
 #[path = "native_cli/nullable_scalar_field.rs"]
 mod nullable_scalar_field;
 #[path = "native_cli/value_class_equality.rs"]
