@@ -377,6 +377,7 @@ impl Checker<'_> {
         {
             return Ok(false);
         }
+        self.record_loop_access(ActiveLoanTarget::Place(canonical), access, primary, state);
         Ok(true)
     }
 }

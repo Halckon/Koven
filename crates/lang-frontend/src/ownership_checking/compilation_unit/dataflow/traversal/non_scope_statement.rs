@@ -101,7 +101,7 @@ impl Checker<'_> {
                 state.origins.attach(&self.callable_sources.arena);
                 let headers = state.origins.begin_loop();
                 let entry = state.clone();
-                let body = self.check_statement(body, state)?;
+                let mut body = self.check_statement(body, state)?;
                 for state in [body.next.as_ref(), body.continues.as_deref()]
                     .into_iter()
                     .flatten()
@@ -111,6 +111,9 @@ impl Checker<'_> {
                 if self.diagnostics.len() == errors {
                     self.check_loop_backedge(body_id, body_id, &body)?;
                     self.check_loop_capture_transport(id, body_id, &entry, &body)?;
+                    if self.diagnostics.len() == errors {
+                        self.check_loop_carried_captures(id, body_id, &entry, &mut body)?;
+                    }
                 }
                 // Preserve the analyzed successor, not the presence of a syntactic break.
                 self.loop_has_exit.insert(id.index(), body.breaks.is_some());

@@ -39,7 +39,8 @@ ASAP 与 loan 结束顺序继续有回归证据。开放的 opaque closure 仍�
 
 - single 条件移动的 surviving owner 仍发布词法出口 conditional fact；现有 backend 不会执行该
   可缺席 owner，因此带 exact value-origin 的 Unsupported 阻断 native，并保留已有输出文件
-- unit 分支不对称移动 outer resource 发 `ResourceLifetime` deferred，并原子清空可执行 drop facts
+- unit 分支不对称移动 outer resource（含 own 方法的 `this`）发 `ResourceLifetime` deferred，并原子清空可执行 drop facts；
+  接口默认方法的 `this` 按编译单元内的实现类判定资源性，泛型模板在单元内没有任何资源来源时才按纯内存处理
 - 两入口循环内消费外层 resource 的旧循环运输未闭合，同样 deferred；loop 内层资源与未移动外层
   guard 的 break/continue 清理可执行
 
