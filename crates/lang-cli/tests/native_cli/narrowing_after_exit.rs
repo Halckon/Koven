@@ -185,3 +185,42 @@ fun main(): Unit {
         b"loop 1\nloop 2\n1\n01\n11\nab\ndrop t\n1\nt\ndrop t\n9\n",
     );
 }
+
+/// SPEC-1318：回退分支里的最后一次借用不能让跳过它的那条路径漏掉析构。
+#[test]
+fn values_last_used_by_an_elvis_fallback_are_dropped_on_both_paths() {
+    assert_both_native_entries(
+        r#"fun found(present: Boolean): Int? {
+    if (present) { return 3 }
+    return null
+}
+fun known(present: Boolean): Boolean? {
+    if (present) { return false }
+    return null
+}
+fun choice(present: Boolean): Int {
+    val text = "a" + "b"
+    return found(present) ?: (if (text == "ab") 5 else 7)
+}
+fun comparison(present: Boolean): Boolean {
+    val text = "a" + "b"
+    return known(present) ?: (text == "ab")
+}
+fun early(inside: Boolean): Int {
+    val text = "a" + "b"
+    if (inside) {
+        val value = found(false) ?: (if (inside) 5 else 7)
+        return value
+    }
+    println(text)
+    return 9
+}
+fun main(): Unit {
+    println("${choice(true)} ${choice(false)}")
+    println("${comparison(true)} ${comparison(false)}")
+    println("${early(true)} ${early(false)}")
+}
+"#,
+        b"3 5\nfalse true\nab\n5 9\n",
+    );
+}

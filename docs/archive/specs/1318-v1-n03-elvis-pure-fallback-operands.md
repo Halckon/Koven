@@ -19,6 +19,8 @@
 - `String?.clone()` 与非空 `String?.clone()` 返回 `String?`，原值保留。
 - owned Elvis 左侧的直接调用可以借用具名 `String` 实参。
 
+Copyable 回退能正常结束时，所有权规划在两条边都登记分支析构；否则回退里最后一次借用的资源在跳过回退的路径上没有析构，编译以内部错误结束（随机门禁种子 43 发现）。
+
 ### 显式边界（未纳入本片）
 
 - 字段接收者的 `k.s?.clone()` 不在本片。
@@ -38,6 +40,7 @@ macOS arm64，LLVM 21.1.8。
 | 双入口回归 | `native_cli elvis_fallback_operands` | 10 passed |
 | 双入口回归 | `native_cli elvis_value_delivery` | 全部通过，含本片 2 个用例 |
 | 前端事实 | `lang-frontend --test string_clone` | 19 passed |
+| 分支析构 | `native_cli narrowing_after_exit` 的 `values_last_used_by_an_elvis_fallback_are_dropped_on_both_paths` | 通过 |
 
 合流批次的全量结果见 [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)。
 
