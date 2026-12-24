@@ -71,8 +71,10 @@ fn nested_callback_formal_is_reborrowed_from_this_invocation() {
     );
 }
 
+/// SPEC-1360: a binding the parent already borrows is reborrowed from the parent's own
+/// environment; the same-typed callback parameter must not stand in for it.
 #[test]
-fn nested_callback_formal_does_not_admit_same_typed_enclosing_binding() {
+fn nested_callback_reborrows_an_enclosing_binding_from_the_parent_environment() {
     let other = SOURCE
         .replace(
             "fun run(xs: List<Int>)",
@@ -81,9 +83,45 @@ fn nested_callback_formal_does_not_admit_same_typed_enclosing_binding() {
         .replace("y <= x", "y <= other");
     let unit = UnitSource::analyze("nested-other.ko", &other).unwrap();
     unit.assert_frontend_clean();
-    let error = unit
+    let (program, entry) = unit
         .lower_entry(unit.declaration("run", SymbolKind::Function))
-        .err()
-        .expect("a different outer source must not use the parameter route");
-    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+        .expect("the parent lends its shared capture to the child");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+    let module = program.module(entry.module()).unwrap();
+    let formation = |function: &crate::ssa::model::Function| {
+        let mut constructors =
+            function
+                .instructions
+                .iter()
+                .filter_map(|inst| match &inst.operation {
+                    Operation::ClosureConstruct {
+                        thunk, captures, ..
+                    } => Some((*thunk, captures.clone())),
+                    _ => None,
+                });
+        let found = constructors.next().unwrap();
+        assert!(constructors.next().is_none());
+        found
+    };
+    let (parent_id, _) = formation(module.function(entry).unwrap());
+    let parent = module.function(parent_id).unwrap();
+    let [EntityId::Loan(_), EntityId::Loan(x)] = parent.blocks[0].parameters.as_slice() else {
+        panic!("outer environment plus borrowed x");
+    };
+    let (_, captures) = formation(parent);
+    let [ClosureCaptureOperand::Shared(captured)] = captures.as_slice() else {
+        panic!("one shared capture");
+    };
+    let source = parent
+        .instructions
+        .iter()
+        .find_map(|inst| match inst.operation {
+            Operation::SharedReborrow { source } if inst.results == [EntityId::Loan(*captured)] => {
+                Some(source)
+            }
+            _ => None,
+        })
+        .expect("the child stores a reborrow");
+    assert_ne!(source, *x);
 }

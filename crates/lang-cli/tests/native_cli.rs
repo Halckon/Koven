@@ -6,6 +6,10 @@ mod borrowed_class_field_argument;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/callable_join_argument.rs"]
+mod callable_join_argument;
+#[path = "native_cli/callable_when_subject.rs"]
+mod callable_when_subject;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
@@ -18,6 +22,8 @@ mod elvis_value_delivery;
 mod enum_case_borrow;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
+#[path = "native_cli/nested_borrowed_callbacks.rs"]
+mod nested_borrowed_callbacks;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_char_code.rs"]
@@ -42,6 +48,8 @@ mod nullable_subject_join;
 mod nullable_text_presence;
 #[path = "native_cli/nullable_when_copyable.rs"]
 mod nullable_when_copyable;
+#[path = "native_cli/receiver_capture_closure.rs"]
+mod receiver_capture_closure;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
 #[path = "native_cli/result_closed_payload.rs"]

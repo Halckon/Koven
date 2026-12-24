@@ -12,6 +12,7 @@ pub(super) mod guarded_layout;
 pub(super) mod local_nullable;
 mod nested;
 pub(super) mod nested_planned;
+pub(super) mod receiver_capture;
 mod refine_callables;
 #[cfg(test)]
 mod scoped_nested_callable;
