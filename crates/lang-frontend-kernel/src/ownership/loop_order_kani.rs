@@ -238,3 +238,210 @@ fn loop_order_natural_loop_nested_inner_is_subset_of_outer() {
     std::mem::forget(inner);
     std::mem::forget(preds);
 }
+
+/// 单语句块在索引 0 处无后续语句，因此无论首条语句操作与查询局部为何，`reinitialized` 恒返回 `false`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn loop_order_reinitialized_single_stmt_block_always_false() {
+    let target: usize = usize::from(kani::any::<bool>());
+    let queried: usize = usize::from(kani::any::<bool>());
+    let (op, _) = any_op(target);
+    let input = Input {
+        source_len: 4,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![Statement {
+                op,
+                span: dummy_span(),
+            }],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+    assert!(!reinitialized(&input, 0, 0, queried));
+    std::mem::forget(input);
+}
+
+/// 自环（`header == source`）的 `natural_loop` 仅包含 `header` 本身，排除 preheader 与出口块。
+#[kani::proof]
+#[kani::unwind(6)]
+fn loop_order_natural_loop_self_loop_contains_only_header() {
+    use super::natural_loop;
+
+    let preds: [Vec<usize>; 3] = [
+        vec![],     // 0: preheader
+        vec![0, 1], // 1: self-loop header
+        vec![1],    // 2: exit
+    ];
+    let inside = natural_loop(&preds, 1, 1);
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert!(!inside[2]);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}
+
+/// 后续唯一语句虽为重初始化操作，但若目标局部不同于查询局部，则 `reinitialized` 恒返回 `false`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn loop_order_reinitialized_ignores_non_target_reinit() {
+    let queried: usize = usize::from(kani::any::<bool>());
+    let target = 1 - queried;
+    let (op, _) = any_op(target);
+
+    let input = Input {
+        source_len: 8,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![
+                Statement {
+                    op: Op::Move(queried),
+                    span: dummy_span(),
+                },
+                Statement {
+                    op,
+                    span: dummy_span(),
+                },
+            ],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+
+    assert!(!reinitialized(&input, 0, 0, queried));
+    std::mem::forget(input);
+}
+
+/// 双分支回边环（`0 -> 1 -> {2, 3}`，`2 -> 1`、`3 -> 1`）中，沿任一回边计算的 `natural_loop`
+/// 仅包含 `header` 与该回边源分支，绝不包含 `preheader` 或另一独立分支。
+#[kani::proof]
+#[kani::unwind(8)]
+fn loop_order_natural_loop_two_arm_backedges_isolate_arms() {
+    use super::natural_loop;
+
+    let use_right: bool = kani::any();
+    let preds: [Vec<usize>; 4] = [
+        vec![],        // 0: preheader
+        vec![0, 2, 3], // 1: header
+        vec![1],       // 2: left arm
+        vec![1],       // 3: right arm
+    ];
+    let source = if use_right { 3 } else { 2 };
+    let inside = natural_loop(&preds, source, 1);
+
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert_eq!(inside[2], !use_right);
+    assert_eq!(inside[3], use_right);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}
+
+/// 4 块环（`0 -> 1 -> 2 -> 3 -> 1`）中，回边源在 `{2, 3}` 内任取时，`header` 与 `source`
+/// 恒属于 `natural_loop`，且 preheader `0` 恒被排除。
+#[kani::proof]
+#[kani::unwind(8)]
+fn loop_order_natural_loop_header_and_source_always_included() {
+    use super::natural_loop;
+
+    let src_is_three: bool = kani::any();
+    let preds: [Vec<usize>; 4] = if src_is_three {
+        [vec![], vec![0, 3], vec![1], vec![2]]
+    } else {
+        [vec![], vec![0, 2], vec![1], vec![2]]
+    };
+    let source = if src_is_three { 3 } else { 2 };
+    let inside = natural_loop(&preds, source, 1);
+
+    assert!(!inside[0]);
+    assert!(inside[1]);
+    assert!(inside[source]);
+    std::mem::forget(inside);
+    std::mem::forget(preds);
+}
+
+/// 3 语句块 `[Move(0), stmt1, stmt2]` 中，`reinitialized(&input, 0, 0, 0)` 为真
+/// 当且仅当 `stmt1` 或 `stmt2` 是目标为 `0` 的重初始化操作。
+#[kani::proof]
+#[kani::unwind(6)]
+fn loop_order_reinitialized_accepts_only_target_match_after_index() {
+    let t1: usize = usize::from(kani::any::<bool>());
+    let t2: usize = usize::from(kani::any::<bool>());
+    let (op1, r1) = any_op(t1);
+    let (op2, r2) = any_op(t2);
+
+    let input = Input {
+        source_len: 12,
+        types: vec![TypeClass::LexicalResource],
+        locals: vec![
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+            Local {
+                ty: 0,
+                scoped: false,
+                root: Root::Owned,
+                mutable: true,
+            },
+        ],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![Block {
+            statements: vec![
+                Statement {
+                    op: Op::Move(0),
+                    span: dummy_span(),
+                },
+                Statement {
+                    op: op1,
+                    span: dummy_span(),
+                },
+                Statement {
+                    op: op2,
+                    span: dummy_span(),
+                },
+            ],
+            edge: Edge::Return,
+            span: dummy_span(),
+        }],
+    };
+
+    let expected = (r1 && t1 == 0) || (r2 && t2 == 0);
+    assert_eq!(reinitialized(&input, 0, 0, 0), expected);
+    std::mem::forget(input);
+}

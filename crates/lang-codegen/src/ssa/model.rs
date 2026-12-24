@@ -421,7 +421,9 @@ mod error;
 pub(crate) use error::ModelError;
 #[path = "model/operation.rs"]
 mod operation;
-pub(crate) use operation::{FileCall, NetCall, Operation, ScalarConstant, ScopedOwningBody};
+pub(crate) use operation::{
+    FileCall, MutableListMutationKind, NetCall, Operation, ScalarConstant, ScopedOwningBody,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Instruction {

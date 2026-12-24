@@ -62,10 +62,10 @@ class HostPolicyTests(unittest.TestCase):
                  "--github-output", str(outputs)], env=env,
                 cwd=self.repo,
             ))
-        self.assertEqual(result["policy_version"], "2")
+        self.assertEqual(result["policy_version"], "3")
         self.assertEqual(result["macos_required"], result["tier"] == DUAL)
         self.assertEqual(outputs.read_text().splitlines(), [
-            "previous=value", "policy_version=2",
+            "previous=value", "policy_version=3",
             f"macos_required={str(result['macos_required']).lower()}",
             f"tier={result['tier']}", f"reason={result['reason']}",
         ])
@@ -185,10 +185,28 @@ class HostPolicyTests(unittest.TestCase):
 
     def test_paths(self):
         for path in ("docs/proposals/syntax.md", PARSER,
-                     "crates/lang-frontend/src/ownership_checking/loan.rs"):
+                     "crates/lang-frontend/src/ownership_checking/loan.rs",
+                     "crates/lang-codegen/src/ssa/refine/a.rs",
+                     "crates/lang-codegen/src/ssa/refine/build/tagged.rs",
+                     "crates/lang-codegen/src/ssa/unit_lower/type_lower.rs",
+                     "crates/lang-frontend-kernel/src/loan.rs",
+                     "crates/lang-cli/tests/native_cli.rs",
+                     "crates/lang-cli/tests/native_cli/elvis_value_delivery.rs",
+                     "crates/lang-cli/tests/project_cli/mixed_loop_cleanup.rs",
+                     "conformance/probes/p01.ko", "formal/parser/f6/F6.lean",
+                     "scripts/rust-size-policy.json"):
             self.assertTrue(policy.portable(path), path)
         for path in ("docs/guide/01.md", "docs/tutorials/a.md", "docs/development/preview-candidate.md",
-                     "docs/compiler-specs/README.md", "crates/lang-codegen/src/ssa/refine/a.rs",
+                     "docs/compiler-specs/README.md",
+                     # Host-dependent code keeps both hosts, inside and outside the neutral roots.
+                     "crates/lang-codegen/src/ssa/unit_plan/runtime_layout.rs",
+                     "crates/lang-codegen/src/ssa/unit_lower_tests/direct_resource_abi.rs",
+                     "crates/lang-codegen/src/ssa/build/link.rs",
+                     "crates/lang-codegen/src/llvm/adapter/map.rs", "crates/lang-codegen/src/native.rs",
+                     "crates/lang-codegen/src/ssa/refine/Cargo.toml",
+                     "crates/lang-cli/tests/native_cli/net_timeout.rs",
+                     "crates/lang-cli/src/unit_build.rs", "conformance/run.sh",
+                     "crates/lang-codegen/src/ssa/refine/a\nb.rs",
                      "crates/lang-frontend/src/parser/native.rs", ".github/workflows/ci.yml",
                      "scripts/setup.sh", "rust-toolchain.toml", "crates/lang-std/socket.ko",
                      "crates/lang-frontend/src/parser/foo\nbar.rs", "mystery.rs"):
