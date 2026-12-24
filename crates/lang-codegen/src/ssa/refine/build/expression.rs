@@ -17,7 +17,7 @@ use lang_frontend::{
     type_checking::{ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered, View};
+use super::{Builder, Lowered, View, container::element_operand::ElementRead};
 use crate::ssa::{
     expression_core::parse_float_literal,
     integer::{bitwise_operator, checked_operator, comparison_operator},
@@ -788,6 +788,15 @@ impl Builder<'_, '_> {
             let mut field_presence = None;
             let loan_boundary = self.pending_call_loans.len();
             for operand in [left, right] {
+                if let Some(read) = self.element_operand_loan(operand)? {
+                    let ElementRead::Loan((loan, created, reads)) = read else {
+                        return Ok(Lowered::Diverged);
+                    };
+                    self.pending_call_loans.extend(created);
+                    operands.push(loan);
+                    view_reads.extend(reads);
+                    continue;
+                }
                 if matches!(
                     self.inputs.shared_field_operand_target(expression, operand),
                     Some(

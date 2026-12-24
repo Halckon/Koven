@@ -5,7 +5,8 @@
 [SPEC-0980](../archive/specs/0980-collection-algorithms-batch-a.md) 的四类 receiver 都有
 `map`、`fold`、`contains`、`indexOf`。`transforms.ko` 只取得可信扩展身份。
 [View.map](../archive/specs/1050-view-map-initializer.md) 位于已获范围下标权限的 `ranges.ko`，
-直接借用 `this[index]`。导入规则不变，普通源码不能依此使用视图下标或存储视图。
+直接借用 `this[index]`。导入规则不变，普通源码不能依此存储视图；
+视图下标仅在比较、`+` 与插值中借用 MoveOnly 元素时对普通源码开放（[SPEC-1333](../specs/active/1333-moveonly-element-reads.md)）。
 
 - `fold`、`contains`、`indexOf` 把 receiver 作为 Borrow 实参转交私有顶层函数。`contains` 检查 `indexOf` 的结果是否非负。
 - 可信扩展的 receiver 模板参与 lambda 结果类型补解。`map` 通过同步列表初始化器按升序调用回调，

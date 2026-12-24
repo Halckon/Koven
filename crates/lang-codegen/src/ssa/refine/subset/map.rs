@@ -646,6 +646,9 @@ impl Checker<'_, '_> {
             return self.operand(binary, expression, true);
         }
         self.note_nullable(ty);
+        if let Some(ok) = self.element_operand(expression) {
+            return ok;
+        }
         if let Some(target) = self.inputs.shared_field_operand_target(binary, expression) {
             let temporary = match target {
                 lang_frontend::ownership_checking::UnitLoanTarget::Place(_) => None,
@@ -703,6 +706,10 @@ impl Checker<'_, '_> {
                 return false;
             };
             let inner = *inner;
+            if let Some(ok) = self.element_operand(operand) {
+                self.note_nullable(ty);
+                return ok;
+            }
             if self.string(inner) {
                 #[cfg(test)]
                 field_presence_work::probe();

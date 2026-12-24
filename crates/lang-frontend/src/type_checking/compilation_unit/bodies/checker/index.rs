@@ -4,10 +4,11 @@ use crate::{
     ast::ExpressionId,
     diagnostic::codes,
     name_resolution::SourceUnitId,
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, DeferredReason, SequentialContainerKind,
-        TypeCheckingError, UnitElementPlaceDescriptor, UnitExpressionId, UnitTypeId,
+        BuiltinType, CompilationUnitTypeError, Copyability, DeferredReason,
+        SequentialContainerKind, TypeCheckingError, UnitElementPlaceDescriptor, UnitExpressionId,
+        UnitTypeId,
     },
 };
 
@@ -30,6 +31,45 @@ impl BodyChecker<'_> {
             return Ok(result);
         }
         self.check_sequential_index(expression, receiver, index, return_type, checked, deferred)
+    }
+
+    pub(super) fn note_read_only_operands(
+        &mut self,
+        source: SourceUnitId,
+        operator: BinaryOperator,
+        operands: [ExpressionId; 2],
+    ) -> Result<(), CompilationUnitTypeError> {
+        if operator.reads_operands_in_place() {
+            for operand in operands {
+                self.note_read_only_operand(source, operand)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 登记比较、`+` 或插值的下标操作数；分组括号透明，须在检查该操作数之前调用。
+    pub(super) fn note_read_only_operand(
+        &mut self,
+        source: SourceUnitId,
+        mut operand: ExpressionId,
+    ) -> Result<(), CompilationUnitTypeError> {
+        loop {
+            let node = self
+                .file(source)
+                .ast()
+                .expressions()
+                .get(operand)
+                .map_err(TypeCheckingError::from)?;
+            match node.payload() {
+                Expression::Group { expression } => operand = *expression,
+                Expression::Index { .. } => {
+                    self.read_only_subscripts
+                        .insert(UnitExpressionId::new(source, operand));
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            }
+        }
     }
 
     pub(super) fn check_subscript_operand(
@@ -67,14 +107,16 @@ impl BodyChecker<'_> {
         let source = expression.source_unit();
         let target = if let Some((container, element)) = self.container_parts(receiver_result.ty) {
             Some((Some(container), element))
-        } else if self
-            .environment
-            .is_authorized_range_source(self.file(source).source_id())
-            && let Some(crate::type_checking::UnitTypeKind::Intrinsic {
-                constructor: crate::type_checking::IntrinsicTypeConstructor::View,
-                arguments,
-            }) = self.signatures.types().get(receiver_result.ty)
+        } else if let Some(crate::type_checking::UnitTypeKind::Intrinsic {
+            constructor: crate::type_checking::IntrinsicTypeConstructor::View,
+            arguments,
+        }) = self.signatures.types().get(receiver_result.ty)
             && arguments.len() == 1
+            && (self
+                .environment
+                .is_authorized_range_source(self.file(source).source_id())
+                || (self.read_only_subscripts.contains(&expression)
+                    && self.copyability_of(arguments[0]) == Copyability::MoveOnly))
         {
             Some((None, arguments[0]))
         } else {

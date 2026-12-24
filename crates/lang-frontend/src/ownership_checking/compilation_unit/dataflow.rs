@@ -29,6 +29,7 @@ mod indexed_borrow_correlation;
 mod indexed_caller_identity;
 mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
+mod element_read;
 mod elvis;
 mod escape_witness;
 mod flow;

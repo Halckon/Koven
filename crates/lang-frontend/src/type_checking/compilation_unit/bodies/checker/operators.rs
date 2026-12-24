@@ -159,6 +159,7 @@ impl BodyChecker<'_> {
             operator_span,
             right,
         } = expression;
+        self.note_read_only_operands(source, operator, [left, right])?;
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr

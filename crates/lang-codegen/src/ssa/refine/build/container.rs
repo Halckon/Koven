@@ -20,6 +20,7 @@ use crate::ssa::{
     refine::body::{ROp, Slot},
 };
 
+pub(super) mod element_operand;
 mod get_or_null;
 mod mutate;
 mod sequential_membership;

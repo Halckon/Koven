@@ -112,6 +112,7 @@ impl BodyChecker<'_> {
                     }
                 }
                 StringPart::Interpolation { expression, .. } => {
+                    self.note_read_only_operand(source, expression)?;
                     let result = flow.check(self, source, expression, None, None, return_type)?;
                     let operand = UnitExpressionId::new(source, expression);
                     let step = if self.is_error(result.ty)
