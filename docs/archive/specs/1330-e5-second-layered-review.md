@@ -52,11 +52,11 @@
 | T1 | override 可收紧类型参数 bound，绕过 `Transferable` 等上界；实测 `Rc` 进入另一线程 | 已修：`signatures/members/contract.rs` 比较上界 |
 | T2 | override 不比较 `borrow … from` 的种类与来源 | 已修：同上，另比较结果来源与函数类型参数模式 |
 | T3 | 有主体 `when` 的整数字面量不按主体类型定型 | 已修；`-(8)` 沿用现有规则，不算字面量 |
-| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者由 v1 合流分支处理；后者由 [SPEC-1334](../../specs/active/1334-narrowed-nullable-moves.md) 修复 |
+| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者由 v1 合流分支处理；后者由 [SPEC-1334](1334-narrowed-nullable-moves.md) 修复 |
 | R1 | `MutableList` 移空后析构不释放缓冲区 | 已修：`define_container_drop` 按 capacity 判断分配 |
 | R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 已修：增长越界时 abort `size overflow` |
 | R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 裁定后由 [SPEC-1332](1332-extension-lookup-by-receiver.md) 修复 |
-| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 已修；Elvis 实参由 v1 合流分支处理；其余两项由 [SPEC-1334](../../specs/active/1334-narrowed-nullable-moves.md) 修复 |
+| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 已修；Elvis 实参由 v1 合流分支处理；其余两项由 [SPEC-1334](1334-narrowed-nullable-moves.md) 修复 |
 | L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 已修：删除旧实现，保留加固版；相应动作标题随之统一 |
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 已修：整数算术不重结合，也不跨短路移动 |
 | L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 已修：只在能证明类型不依赖上下文时提供 |
@@ -66,7 +66,7 @@
 | O3 | 经借用返回函数得到的闭包别名不延续内层捕获借用；当前仅 check 误接受 | 已修：借用结束后才释放闭包环境 |
 | O4 | 循环内新建的共享闭包捕获 Copyable 变量，跨回边写入不报冲突；当前仅 check 误接受 | 已修：回边上的新捕获参与下一轮与 `break` 出口的冲突检查 |
 | O5 | `this` 作 `own` 实参时 check 以无位置的内部错误退出 | 已修：登记 `this` 的交付事实 |
-| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 已修自赋值、窄化后经 `return` 或 `if` 尾部返回、非资源 `this` 的合流；其余按值消费由 [SPEC-1334](../../specs/active/1334-narrowed-nullable-moves.md) 修复，仍不支持的形状在该 Spec 登记并给出明确诊断 |
+| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 已修自赋值、窄化后经 `return` 或 `if` 尾部返回、非资源 `this` 的合流；其余按值消费由 [SPEC-1334](1334-narrowed-nullable-moves.md) 修复，仍不支持的形状在该 Spec 登记并给出明确诊断 |
 | C1 | String/`String?` 主体的 `when`，候选可经 `inout` 或赋值改写主体（误编译）；候选移走主体时前端报内部错误 | 已修：候选求值期间主体保持共享借用，冲突报 L0135 |
 | C2 | MoveOnly 值类、枚举与 `T` 的 `v == eat(v)` 通过 check，构建报 InvalidModel | 已修：左侧在右侧求值期间受读取保护，冲突报 L0135 |
 | C3 | MoveOnly 值类、枚举 `==` 右侧提前退出时构建报内部错误 | 由 v1 合流分支处理：`equality_operand_loan` |

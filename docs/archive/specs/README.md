@@ -1418,3 +1418,4 @@
 - [SPEC-1331](1331-when-else-ownership.md)：`if` 后的 `else ->` 归外层 `when`
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
+- [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费

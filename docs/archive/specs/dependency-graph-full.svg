@@ -6,9 +6,9 @@
   </defs>
   <rect width="135792" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="133072" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="66576" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1180 份）</text>
-  <rect x="133176" y="342" width="280" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="133316" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <text x="66576" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1181 份）</text>
+  <rect x="133176" y="7050" width="280" height="12604" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="133316" y="7070" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="133520" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="133660" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="133864" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1632,7 +1632,7 @@
   <path d="M 13908 276 C 13908 308, 10476 344, 10476 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13908 276 C 13908 308, 10740 344, 10740 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13908 276 C 13908 308, 11004 344, 11004 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14028 248 C 73612 248, 73612 404, 133196 404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 13908 276 C 13908 308, 11268 344, 11268 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -6757,9 +6757,9 @@
   <text x="11004" y="399" text-anchor="middle" font-size="13">SPEC-1333</text>
   <text x="11004" y="417" text-anchor="middle" font-size="13">MoveOnly 元素用于只</text>
   <text x="11004" y="435" text-anchor="middle" font-size="13">读运算</text>
-  <rect x="133196" y="376" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="133316" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1334</text>
-  <text x="133316" y="417" text-anchor="middle" font-size="13">窄化后的可空值捕获与按值消费</text>
+  <rect x="11148" y="376" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="11268" y="399" text-anchor="middle" font-size="13">SPEC-1334</text>
+  <text x="11268" y="417" text-anchor="middle" font-size="13">窄化后的可空值捕获与按值消费</text>
   <rect x="128100" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="128220" y="87" text-anchor="middle" font-size="13">SPEC-1350</text>
   <text x="128220" y="105" text-anchor="middle" font-size="13">通用 lowering 的随</text>
