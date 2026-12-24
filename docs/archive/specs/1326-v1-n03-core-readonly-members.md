@@ -39,4 +39,7 @@
 
 macOS arm64，LLVM 21.1.8。
 
-@@RESULT@@
+- 合流候选 `6a52ec4a8`：fmt、workspace clippy、`lang-frontend`、`lang-codegen`（4369 条）、`lang-lsp` 全量通过；conformance 探针 199/199、程序 13/13，无回归；已知限制页通过。
+- 随机门禁种子 40–47 共 1920 例：1883 通过，37 明确未实现，0 缺陷。
+- 其后把四个超过 1000 行的文件按职责拆开（纯搬移），`native_cli` 定向 369 条通过，含本片用例。
+- `native_cli` 全量、Linux 与 ASan/LSan 未在本机跑完，由合并候选 CI 覆盖。
