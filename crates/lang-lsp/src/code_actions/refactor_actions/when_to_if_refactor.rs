@@ -4,26 +4,30 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    name_resolution::SourceUnitId,
     parser::{
         BinaryOperator, Expression, FunctionBody, FunctionForm, Item, ParsedFile, Statement,
         WhenCondition, WhenEntry,
     },
     source::{SourceId, SourceMap},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
 use crate::position_adapter::{PositionMappingError, span_range};
 
 use super::{
-    super::{build_single_file_edit, ranges_overlap},
+    super::{build_single_file_edit, equivalence_guards::branch_tail, ranges_overlap},
     if_to_when_refactor::line_indent,
 };
 
 /// 针对光标落在 `when` 关键字上的可安全转换 `when` 表达式，提供 `Convert 'when' to 'if'` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_when_to_if_refactors(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -46,12 +50,22 @@ pub(super) fn add_when_to_if_refactors(
         if keyword_span.source_id() != source_id {
             continue;
         }
-        let kw_range = span_range(sources, *keyword_span)?;
-        if !ranges_overlap(kw_range, requested_range) {
+        // 触发范围覆盖 `when (subject)` 头部。
+        let subject_node = subject.and_then(|id| parsed.ast().expressions().get(id).ok());
+        let mut header_range = span_range(sources, *keyword_span)?;
+        if let Some(subject_node) = subject_node {
+            header_range.end = span_range(sources, subject_node.span())?.end;
+        }
+        if !ranges_overlap(header_range, requested_range) {
             continue;
         }
         let has_else = entries.iter().any(|e| e.else_span.is_some());
-        if !has_else && !is_statement_position_expr(parsed, when_id, 0) {
+        let is_statement = is_statement_position_expr(parsed, when_id, 0);
+        if !has_else && !is_statement {
+            continue;
+        }
+        if is_statement && !arms_join_as_if(typed, parsed, source_unit, when_id, entries, has_else)
+        {
             continue;
         }
         let when_span = node.span();
@@ -161,6 +175,42 @@ fn build_if_chain_from_when(
     }
 
     Some(out)
+}
+
+/// 语句位置的 `when` 不要求分支类型一致，也可因穷尽而不落空；`if` 链则要求带 `else` 的
+/// 每一层分支可 join，且缺少 `else` 时总有落空路径。只在两者一致时允许转换。
+fn arms_join_as_if(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    when_id: ExpressionId,
+    entries: &[WhenEntry],
+    has_else: bool,
+) -> bool {
+    let kind_of = |id| {
+        typed
+            .expression_type(UnitExpressionId::new(source_unit, id))
+            .and_then(|ty| typed.types().get(ty))
+    };
+    let nothing = UnitTypeKind::Builtin(BuiltinType::Nothing);
+    let unit = UnitTypeKind::Builtin(BuiltinType::Unit);
+    if !has_else && kind_of(when_id) == Some(&nothing) {
+        return false;
+    }
+    let mut joined: Option<&UnitTypeKind> = (!has_else && entries.len() > 1).then_some(&unit);
+    for entry in entries {
+        // 末项不是表达式的分支结果为 `Unit`。
+        let Some(kind) = branch_tail(parsed, entry.body).map_or(Some(&unit), kind_of) else {
+            return false;
+        };
+        if *kind == nothing {
+            continue;
+        }
+        if **joined.get_or_insert(kind) != *kind {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_pure_repeatable_subject(parsed: &ParsedFile, mut expr_id: ExpressionId) -> bool {
@@ -346,7 +396,11 @@ fn format_when_body_as_block(
 
 /// 值上下文中无 `else` 的穷尽 `when`（如 `enum`/`Boolean`）不可直接转为无 `else` 的 `if-else if`（会报 `L0057`/`L0084`）。
 /// 仅在可证明处于语句上下文时放行无 `else` 的 `when` 转换。
-fn is_statement_position_expr(parsed: &ParsedFile, expr_id: ExpressionId, depth: usize) -> bool {
+pub(super) fn is_statement_position_expr(
+    parsed: &ParsedFile,
+    expr_id: ExpressionId,
+    depth: usize,
+) -> bool {
     if depth >= 16 {
         return false;
     }
@@ -373,10 +427,11 @@ fn is_statement_position_stmt(parsed: &ParsedFile, stmt_id: StatementId, depth: 
         matches!(
             item.payload(),
             Item::Function {
-                form: FunctionForm::Explicit {
-                    body: FunctionBody::Block(block_id),
-                    ..
-                },
+                form: FunctionForm::ImplicitUnitBlock(block_id)
+                    | FunctionForm::Explicit {
+                        body: FunctionBody::Block(block_id),
+                        ..
+                    },
                 ..
             } if *block_id == stmt_id
         )
@@ -386,7 +441,9 @@ fn is_statement_position_stmt(parsed: &ParsedFile, stmt_id: StatementId, depth: 
     }
     for (parent_sid, stmt) in parsed.ast().statements().iter() {
         match stmt.payload() {
-            Statement::Block { elements } | Statement::ControlBody { elements } => {
+            Statement::Block { elements }
+            | Statement::ControlBody { elements }
+            | Statement::LambdaBody { elements } => {
                 if let Some(pos) = elements.iter().position(|&id| id == stmt_id) {
                     if pos + 1 < elements.len() {
                         return true;

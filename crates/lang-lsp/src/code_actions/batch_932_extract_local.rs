@@ -16,13 +16,19 @@ use lang_frontend::{
         BuiltinType, CompilationUnitTypes, ParameterMode, UnitExpressionId, UnitTypeKind,
     },
 };
-use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Uri};
+use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edits, type_may_have_deinit};
+use super::{
+    build_single_file_edits,
+    equivalence_guards::{
+        contains_checked_arithmetic, is_checked_arithmetic, type_is_context_free,
+    },
+    type_may_have_deinit,
+};
 use crate::{
     completion::intrinsic_members::is_copyable_type,
     definition::callable_signature_for_target,
-    position_adapter::{PositionMappingError, span_range, utf16_position},
+    position_adapter::{PositionMappingError, byte_offset, span_range, utf16_position},
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -43,10 +49,10 @@ pub(super) fn add_extract_local_actions(
     if requested_range.start == requested_range.end {
         return Ok(());
     }
-    let Some(raw_start) = utf16_position_to_byte(text, requested_range.start) else {
-        return Ok(());
-    };
-    let Some(raw_end) = utf16_position_to_byte(text, requested_range.end) else {
+    let (Ok(Some(raw_start)), Ok(Some(raw_end))) = (
+        byte_offset(sources, source_id, requested_range.start),
+        byte_offset(sources, source_id, requested_range.end),
+    ) else {
         return Ok(());
     };
     if raw_start >= raw_end || raw_end > text.len() {
@@ -76,7 +82,7 @@ pub(super) fn add_extract_local_actions(
     }
 
     // Guard: never hoist an expression past earlier side-effecting subexpressions in the same statement.
-    if hoisting_reorders_side_effects(parsed, source_id, stmt_span, expr_span) {
+    if hoisting_reorders_side_effects(typed, parsed, source_unit, source_id, stmt_span, expr_span) {
         return Ok(());
     }
 
@@ -240,23 +246,10 @@ fn is_extractable_expression(
         return false;
     }
 
-    // Contextual literal guard: extracting `1` when expected type is `Long` (or float literal
-    // when expected type is not `Double`) changes its inferred type in `val value = 1`.
-    match expr_node.payload() {
-        Expression::Literal(LiteralKind::Integer(_))
-            if !matches!(
-                ty_kind,
-                UnitTypeKind::Builtin(BuiltinType::Int) | UnitTypeKind::IntegerLiteral(_)
-            ) =>
-        {
-            return false;
-        }
-        Expression::Literal(LiteralKind::Float(_))
-            if !matches!(ty_kind, UnitTypeKind::Builtin(BuiltinType::Double)) =>
-        {
-            return false;
-        }
-        _ => {}
+    // Contextual type guard: `val value = ...` 没有期望类型，依赖实参/赋值上下文的表达式
+    // （`Long` 位置的 `-1`、`List<Long>` 位置的 `listOf(1)`）提取后会推断成别的类型。
+    if !type_is_context_free(typed, parsed, source_unit, expr_id) {
+        return false;
     }
 
     // Resource destruction-order guard (§930–932): extracting a resource (or unproved generic
@@ -487,7 +480,9 @@ fn crosses_conditional_or_deferred_boundary(
 }
 
 fn hoisting_reorders_side_effects(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     stmt_span: Span,
     expr_span: Span,
@@ -520,7 +515,9 @@ fn hoisting_reorders_side_effects(
             _ => {}
         }
     }
-    if !extracted_has_effects && !extracted_observes_state {
+    // 整数溢出 abort 不读写状态，但不能越过更早的副作用提前发生。
+    let extracted_may_trap = contains_checked_arithmetic(typed, parsed, source_unit, expr_span);
+    if !extracted_has_effects && !extracted_observes_state && !extracted_may_trap {
         return false;
     }
 
@@ -566,7 +563,9 @@ fn hoisting_reorders_side_effects(
             node.payload(),
             Expression::Name | Expression::Member { .. } | Expression::Index { .. }
         );
-        if (extracted_observes_state && earlier_has_effects)
+        let earlier_may_trap = is_checked_arithmetic(typed, parsed, source_unit, id);
+        if ((extracted_observes_state || extracted_may_trap) && earlier_has_effects)
+            || (extracted_has_effects && earlier_may_trap)
             || (extracted_has_effects && (earlier_has_effects || earlier_reads_state))
         {
             return true;
@@ -687,29 +686,4 @@ fn trim_byte_range(text: &str, mut start: usize, mut end: usize) -> (usize, usiz
         end -= 1;
     }
     (start, end)
-}
-
-fn utf16_position_to_byte(text: &str, pos: Position) -> Option<usize> {
-    let mut line_start = 0usize;
-    let mut cur_line = 0u32;
-    while cur_line < pos.line {
-        let nl = text[line_start..].find('\n')?;
-        line_start += nl + 1;
-        cur_line += 1;
-    }
-    let line_end = text[line_start..]
-        .find('\n')
-        .map_or(text.len(), |nl| line_start + nl);
-    let line_str = &text[line_start..line_end];
-    let mut utf16 = 0u32;
-    for (byte_idx, ch) in line_str.char_indices() {
-        if utf16 == pos.character {
-            return Some(line_start + byte_idx);
-        }
-        utf16 += ch.len_utf16() as u32;
-        if utf16 > pos.character {
-            return None;
-        }
-    }
-    (utf16 == pos.character).then_some(line_end)
 }

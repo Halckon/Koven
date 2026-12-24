@@ -1,5 +1,5 @@
 //! SPEC-0392 §854–§856 端到端 LSP 集成测试：
-//! - §854 `Replace 'when' with 'if'` 重构（支持无主体 `when` 与纯主体 `when(x)`，排除含副作用调用主体）
+//! - §854 `Convert 'when' to 'if'` 重构（支持无主体 `when` 与纯主体 `when(x)`，排除含副作用调用主体）
 //! - §855 De Morgan 布尔重构（`Replace '&&' with '||'` / `Replace '||' with '&&'`，智能消去双重否定与比较取反）
 //! - §856 `textDocument/declaration`（`override` 方法声明与调用点直达接口声明，普通符号解析到声明处）
 
@@ -221,7 +221,7 @@ fn request_code_actions(
         .collect()
 }
 
-/// SPEC-0392 §854: `Replace 'when' with 'if'` 支持无主体与纯主体 `when`，排除调用主体。
+/// SPEC-0392 §854: `Convert 'when' to 'if'` 支持无主体与纯主体 `when`，排除调用主体。
 #[test]
 fn replace_when_with_if_converts_subjectless_and_pure_subject_when() {
     let text = concat!(
@@ -239,6 +239,7 @@ fn replace_when_with_if_converts_subjectless_and_pure_subject_when() {
         "    }\n",
         "    val impure = when (nextCode()) {\n",
         "        1 -> 100\n",
+        "        2 -> 150\n",
         "        else -> 200\n",
         "    }\n",
         "    return sign + bucket + impure\n",
@@ -255,15 +256,18 @@ fn replace_when_with_if_converts_subjectless_and_pure_subject_when() {
     let actions1 = request_code_actions(&client, 2, &uri, pos1);
     let replace1 = actions1
         .iter()
-        .find(|a| a.title == "Replace 'when' with 'if'")
-        .expect("expected Replace 'when' with 'if' on subjectless when");
+        .find(|a| a.title == "Convert 'when' to 'if'")
+        .expect("expected Convert 'when' to 'if' on subjectless when");
     assert_eq!(replace1.kind, Some(CodeActionKind::REFACTOR_REWRITE));
     let edited1 = apply_edits(
         text,
         &extract_edits_for(replace1.edit.as_ref().unwrap(), &uri),
     );
     assert!(
-        edited1.contains("val sign = if (x > 0) 1 else if (x < 0) -1 else 0"),
+        edited1.contains(concat!(
+            "val sign = if (x > 0) {\n        1\n    } else if (x < 0) {\n",
+            "        -1\n    } else {\n        0\n    }",
+        )),
         "unexpected edited1:\n{edited1}"
     );
     let check1 = open_doc(&client, &test_uri("when_to_if_check1.ko"), &edited1);
@@ -278,15 +282,17 @@ fn replace_when_with_if_converts_subjectless_and_pure_subject_when() {
     let actions2 = request_code_actions(&client, 3, &uri, pos2);
     let replace2 = actions2
         .iter()
-        .find(|a| a.title == "Replace 'when' with 'if'")
-        .expect("expected Replace 'when' with 'if' on pure subject when");
+        .find(|a| a.title == "Convert 'when' to 'if'")
+        .expect("expected Convert 'when' to 'if' on pure subject when");
     let edited2 = apply_edits(
         text,
         &extract_edits_for(replace2.edit.as_ref().unwrap(), &uri),
     );
     assert!(
-        edited2
-            .contains("val bucket = if (code == 1) 10 else if (code == 2 || code == 3) 20 else 30"),
+        edited2.contains(concat!(
+            "val bucket = if (code == 1) {\n        10\n",
+            "    } else if (code == 2 || code == 3) {\n        20\n    } else {\n        30\n    }",
+        )),
         "unexpected edited2:\n{edited2}"
     );
     let check2 = open_doc(&client, &test_uri("when_to_if_check2.ko"), &edited2);
@@ -300,9 +306,7 @@ fn replace_when_with_if_converts_subjectless_and_pure_subject_when() {
     let pos3 = pos_of(text, "when (nextCode())");
     let actions3 = request_code_actions(&client, 4, &uri, pos3);
     assert!(
-        actions3
-            .iter()
-            .all(|a| a.title != "Replace 'when' with 'if'"),
+        actions3.iter().all(|a| a.title != "Convert 'when' to 'if'"),
         "must not offer when->if for impure call subject: {actions3:?}"
     );
 
@@ -331,17 +335,17 @@ fn de_morgan_refactor_transforms_and_or_with_smart_negation() {
         (
             2,
             "&& y < 10",
-            "Replace '&&' with '||'",
+            "Apply De Morgan's law",
             "val c1 = x <= 0 || y >= 10",
         ),
-        (3, "&& !b", "Replace '&&' with '||'", "val c2 = !(a || b)"),
+        (3, "&& !b", "Apply De Morgan's law", "val c2 = !(a || b)"),
         (
             4,
             "|| b\n",
             "Replace '||' with '&&'",
             "val c3 = !(!a && !b)",
         ),
-        (5, "|| b)", "Replace '||' with '&&'", "val c4 = !a && !b"),
+        (5, "|| b)", "Apply De Morgan's law", "val c4 = !a && !b"),
     ] {
         let pos = pos_of(text, needle);
         let actions = request_code_actions(&client, req_id, &uri, pos);

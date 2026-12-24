@@ -13,12 +13,10 @@ mod call_mode_actions;
 mod concrete_member_body_actions;
 mod destructuring_actions;
 mod diagnostic_quickfixes;
-mod if_refactor;
+mod equivalence_guards;
 mod immutable_place_actions;
-mod inline_variable_refactor;
 mod interface_stubs;
 mod mutability_refactor;
-mod named_args_refactor;
 mod named_argument_actions;
 mod null_safety_refactors;
 mod organize_imports;
@@ -408,6 +406,8 @@ pub(crate) fn code_actions(
         )?;
     }
 
+    let first_refactor = actions.len();
+
     // 2. Refactor: Unified REFACTOR_REWRITE dispatcher (PR #837) + PR #880 refactors.
     if allow_refactor
         && let Some(typed) = snapshot.typed()
@@ -462,81 +462,13 @@ pub(crate) fn code_actions(
         )?;
     }
 
-    // 2a. Refactor: Invert 'if', replace 'if'/'when', merge nested 'if', De Morgan, string interpolation, named args (SPEC-0392 §840-§871).
+    // 2a. Refactor: string concatenation -> interpolation (SPEC-0392 §857).
     if allow_refactor && let Some(parsed) = parsed_file {
-        if_refactor::add_invert_if_refactor_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        if_refactor::add_replace_if_with_when_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        if_refactor::add_replace_when_with_if_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        if_refactor::add_merge_nested_if_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        binary_refactor::add_de_morgan_refactor_actions(
-            parsed,
-            sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
         binary_refactor::add_string_concat_to_interpolation_actions(
             snapshot,
             source_unit,
             parsed,
             sources,
-            source_id,
-            text,
-            uri,
-            doc_version,
-            requested_range,
-            supports_document_changes,
-            &mut actions,
-        )?;
-        named_args_refactor::add_named_arguments_refactor_actions(
-            snapshot,
-            parsed,
-            sources,
-            source_unit,
             source_id,
             text,
             uri,
@@ -566,24 +498,12 @@ pub(crate) fn code_actions(
     }
 
     // 2c. Refactor (inline): Inline local `val` variable (SPEC-0392 §861 & §930).
-    if allow_inline && let Some(parsed) = parsed_file {
-        if let Some(typed) = snapshot.typed() {
-            batch_930_inline_local::add_inline_local_actions(
-                typed,
-                names,
-                parsed,
-                sources,
-                source_unit,
-                source_id,
-                text,
-                uri,
-                doc_version,
-                requested_range,
-                supports_document_changes,
-                &mut actions,
-            )?;
-        }
-        inline_variable_refactor::add_inline_variable_refactor_actions(
+    if allow_inline
+        && let Some(typed) = snapshot.typed()
+        && let Some(parsed) = parsed_file
+    {
+        batch_930_inline_local::add_inline_local_actions(
+            typed,
             names,
             parsed,
             sources,
@@ -619,6 +539,14 @@ pub(crate) fn code_actions(
         )?;
     }
 
+    equivalence_guards::retain_syntax_preserving_refactors(
+        sources,
+        source_id,
+        text,
+        uri,
+        first_refactor,
+        &mut actions,
+    );
     Ok(actions)
 }
 

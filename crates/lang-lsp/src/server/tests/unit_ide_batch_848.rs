@@ -443,7 +443,7 @@ fn flip_binary_expression_swaps_operands_and_respects_non_commutative_ops() {
     shutdown_server(&client, handle);
 }
 
-/// SPEC-0392 §850: `Replace 'if' with 'when'` 重构支持 `if/else` 与 `if/else if/else` 阶梯并产出合法代码。
+/// SPEC-0392 §850: `if/else` 提供 `Replace 'if' with 'when'`，`else if` 阶梯提供 `Convert 'if' to 'when'`，并产出合法代码。
 #[test]
 fn replace_if_with_when_converts_if_else_and_else_if_ladders() {
     let text = concat!(
@@ -470,8 +470,8 @@ fn replace_if_with_when_converts_if_else_and_else_if_ladders() {
     let actions_ladder = request_code_actions(&client, 2, &uri, pos_ladder);
     let replace_ladder = actions_ladder
         .iter()
-        .find(|a| a.title == "Replace 'if' with 'when'")
-        .expect("expected Replace 'if' with 'when' on else-if ladder");
+        .find(|a| a.title == "Convert 'if' to 'when'")
+        .expect("expected Convert 'if' to 'when' on else-if ladder");
     assert_eq!(replace_ladder.kind, Some(CodeActionKind::REFACTOR_REWRITE));
     let edited_ladder = apply_edits(
         text,
