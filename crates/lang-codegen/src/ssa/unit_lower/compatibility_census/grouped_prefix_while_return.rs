@@ -23,6 +23,7 @@ fn original_source(test: &str) -> &'static str {
 
 #[test]
 fn original_grouped_prefix_while_return_reports_actual_ordinary_route() {
+    let mut failed = Vec::new();
     for (test, grouped) in [
         (
             "fn grouped_call_argument_while_return_uses_the_same_prefix_owner()",
@@ -139,17 +140,41 @@ fn original_grouped_prefix_while_return_reports_actual_ordinary_route() {
                 "grouped-prefix-while grouped={grouped} rooted={rooted} call={call:?} prefix={prefix:?} continuation={continuation:?} dispatch={:?} loans={loans:?} ends={ends:?} drops={drops:?}",
                 owned.call_may_dispatch(call)
             );
-            let (lowered, routes) =
-                observe(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+            let lower =
+                || observe(|| unit.lower_entry(unit.declaration("main", SymbolKind::Function)));
+            // Inspect the same ordinary lowering invocation, not an injected SSA
+            // model or a second verifier run. An absent snapshot means failure
+            // before the final verifier, not an inferred verification error.
+            #[cfg(feature = "loan-observation-test-support")]
+            let ((lowered, routes), snapshots) =
+                crate::ssa::unit_lower::orchestrate::observe_final_verifier(lower);
+            #[cfg(not(feature = "loan-observation-test-support"))]
+            let (lowered, routes) = lower();
+            #[cfg(feature = "loan-observation-test-support")]
+            println!(
+                "grouped-prefix-final-verifier grouped={grouped} rooted={rooted} calls={}",
+                snapshots.len()
+            );
             let (program, entry) = match lowered {
                 Ok(value) => value,
                 Err(error) => {
                     println!(
                         "grouped-prefix-while grouped={grouped} rooted={rooted} SSA-rejected={error:?}; route=unavailable, completed-partial={routes:?}"
                     );
-                    panic!("original source must lower through ordinary Unit");
+                    #[cfg(feature = "loan-observation-test-support")]
+                    for (ordinal, snapshot) in snapshots.iter().enumerate() {
+                        println!(
+                            "grouped-prefix-final-verifier grouped={grouped} rooted={rooted} ordinal={ordinal}\n{snapshot}"
+                        );
+                    }
+                    failed.push((grouped, rooted, error));
+                    // Diagnose all four exact inputs before failing this strict
+                    // test; never count a missing Program as a migrated route.
+                    continue;
                 }
             };
+            #[cfg(feature = "loan-observation-test-support")]
+            assert_eq!(snapshots.len(), 1, "one actual final verifier invocation");
             crate::ssa::verify::verify_program(&program)
                 .expect("successful default Unit must verify");
             let module = program.module(entry.module()).unwrap();
@@ -220,6 +245,10 @@ fn original_grouped_prefix_while_return_reports_actual_ordinary_route() {
             }
         }
     }
+    assert!(
+        failed.is_empty(),
+        "original sources must lower through ordinary Unit: {failed:?}"
+    );
 }
 
 /// Preserve the exact two frontend negative controls from
