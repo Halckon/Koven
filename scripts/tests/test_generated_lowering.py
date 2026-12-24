@@ -1,4 +1,4 @@
-"""SPEC-1350：随机 lowering 程序的参考解释器、生成器与裁决合同。
+"""SPEC-1350、1327：随机 lowering 程序的参考解释器、生成器与裁决合同。
 
 golden 输出由 Guide 09/10/12 的规则手算；不得用解释器或编译器输出回填。
 """
@@ -64,6 +64,26 @@ class OracleTests(unittest.TestCase):
             ["print", ["str", "after"]]])
         self.assertEqual(output, ["drop g0", "drop g1", "after", "drop outer"])
 
+    def test_loop_reassignment_drops_each_old_value_once_and_keeps_the_last(self):
+        output = execute([
+            ["var", "g", None, resource("first", 9)],
+            ["for", "i", ["int", 0], ["int", 3], [
+                ["if", ["bin", ">", ["var", "i"], ["int", 0]],
+                 [["assign", "g", ["new", "Res", [["interp", ["g", ["var", "i"]]], ["var", "i"]]]]], []],
+                ["print", ["interp", ["round ", ["field", "g", "n"]]]]]],
+            ["print", ["interp", ["after ", ["field", "g", "n"]]]]])
+        self.assertEqual(output, ["round 9", "drop first", "round 1", "drop g1", "round 2", "after 2", "drop g2"])
+
+    def test_loop_whose_only_exit_is_return_drops_outer_values_on_that_exit(self):
+        output = execute([
+            ["val", "outer", None, resource("outer")], ["var", "i", None, ["int", 0]],
+            ["loop", [
+                ["assign", "i", ["bin", "+", ["var", "i"], ["int", 1]]],
+                ["val", "g", None, ["new", "Res", [["interp", ["g", ["var", "i"]]], ["var", "i"]]]],
+                ["if", ["bin", ">", ["var", "i"], ["int", 1]], [["return", ["var", "i"]]], []]]]],
+            ret="Int", calls=[["print", ["interp", [["call", "f", []]]]]])
+        self.assertEqual(output, ["drop g1", "drop g2", "drop outer", "2"])
+
     def test_list_writes_drop_old_element_and_owner_drops_from_high_index(self):
         output = execute([
             ["val", "kept", None, resource("kept")],
@@ -108,7 +128,7 @@ class GeneratorTests(unittest.TestCase):
         encoded = json.dumps(cases, sort_keys=True).encode()
         # 改变生成结果必须同时提升 GENERATOR_VERSION，否则旧报告中的种子无法对应源码。
         self.assertEqual((generator.GENERATOR_VERSION, hashlib.sha256(encoded).hexdigest()),
-                         ("generated-lowering-v2", "934651377cefdab84c0de3a43ca4d51ab5872d8081e0cfb76f51f753266f86fe"))
+                         ("generated-lowering-v3", "6a92b25c017a520e502f32961fa44969d62cef6a961a6d0952e5a8a15d11f863"))
 
     def test_default_scale_reaches_every_required_family(self):
         features = {feature for index in range(240) for feature in generator.generate(1, index)["features"]}

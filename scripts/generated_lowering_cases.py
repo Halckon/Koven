@@ -1,4 +1,4 @@
-"""SPEC-1350：由确定性种子组合 v1 近期能力的随机案例生成器。
+"""SPEC-1350、1327：由确定性种子组合 v1 近期能力的随机案例生成器。
 
 只产出 generated_lowering 的结构化 IR；合法性由生成期作用域/移动跟踪加参考解释器
 试运行共同保证，越出生成域的草稿换下一个子流重试，不向编译器提交。
@@ -10,7 +10,7 @@ if __package__:
 else:
     import generated_lowering as ir
 
-GENERATOR_VERSION = "generated-lowering-v2"
+GENERATOR_VERSION = "generated-lowering-v3"
 MAX_DRAFTS = 200
 
 COPYABLE = ("Int", "Long", "Boolean", "Pt", "Col", "Wrap<Int>")
@@ -24,7 +24,7 @@ PAYLOADS = ("Int", "Long", "Boolean", "String", "Pt", "Col", "Wrap<Int>", "Wrap<
 EQUALITY = (*COPYABLE, "String")
 # 每个能力族至少要有一个案例实际通过，否则“全部未实现”会伪装成绿灯。
 FAMILIES = ("elvis", "propagate", "equality", "unit-element", "resource-element", "inout-list",
-            "exit:return", "exit:break", "exit:continue")
+            "exit:return", "exit:break", "exit:continue", "carried", "endless")
 
 # 已确认但尚未修复的缺陷：生成器避开该形态，门禁仍逐次运行最小复现并要求原样失败。
 # 复现一旦改变结果即报错；届时删除条目以重新放开生成域，并提升 GENERATOR_VERSION。
@@ -302,7 +302,7 @@ class Builder:
             if self.returns.startswith("Result<"):
                 fragments += [self.propagate] * 4
             if len(self.blocks) < 4:
-                fragments += [self.branch, self.branch, self.looping, self.looping]
+                fragments += [self.branch, self.branch, self.looping, self.looping, self.carried, self.endless]
             body += self.draw.pick(fragments)()
         return body or self.guard()
 
@@ -525,6 +525,39 @@ class Builder:
         if kind == "while":
             return [*head, ["while", ["bin", "<", ["var", name], ["int", bound]], [step, *body]]]
         return [*head, ["loop", [step, ["if", ["bin", ">", ["var", name], ["int", bound]], [["break"]], []], *body]]]
+
+    def carried(self):
+        """外层 `var` 在循环内有条件或无条件重赋，循环结束后仍读取：旧值恰好析构一次，新值跨轮保留。"""
+        self.features.add("carried")
+        name, index = self.fresh("g"), self.fresh("i")
+        variable = self.declare(name, "Res", mutable=True)
+        variable.locked = True
+        first = self.make("Res", self.integer())
+        assign = ["assign", name, self.make("Res", ["var", index])]
+        body = self.nested(2, loop=True, bindings=[(index, "Int")])
+        if self.draw.chance(50):
+            assign = ["if", ["bin", self.draw.pick(("==", ">")), ["var", index], ["int", self.draw.below(3)]], [assign], []]
+        body.insert(0 if self.draw.chance(50) else len(body), assign)
+        variable.locked = False
+        return [["var", name, None, first],
+                ["for", index, ["int", 0], ["int", self.draw.below(4)], body], *self.show("Res", name)]
+
+    def endless(self):
+        """没有 `break` 的 `loop`：唯一出口是 `return`，函数末尾不可达。"""
+        self.features.add("endless")
+        name = self.fresh(f"{self.prefix}spin")
+        saved = self.scopes, self.blocks, self.loops, self.returns
+        self.serial += 1
+        self.scopes, self.blocks = [[Variable("k", "Int", self.serial, owned=False)]], [self.serial]
+        self.loops, self.returns = 0, "Int"
+        owner, index = self.guard(), self.fresh("i")
+        step = ["assign", index, ["bin", "+", ["var", index], ["int", 1]]]
+        body = self.nested(2)
+        leave = ["if", ["bin", ">", ["var", index], ["int", self.draw.below(3)]], self.leave(), []]
+        self.scopes, self.blocks, self.loops, self.returns = saved
+        self.functions[name] = {"params": [["", "k", "Int"]], "ret": "Int", "body": [
+            *owner, ["var", index, None, ["int", 0]], ["loop", [step, *body, leave]]]}
+        return self.bind("Int", ["call", name, [self.integer()]])
 
     # --- 案例 ---
     def case(self, identity):
