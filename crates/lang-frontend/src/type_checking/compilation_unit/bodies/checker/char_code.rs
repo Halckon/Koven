@@ -19,7 +19,7 @@ use crate::{
 use super::{BodyChecker, ExpressionCheck};
 
 impl BodyChecker<'_> {
-    /// `c.code`：非安全访问、receiver 已定型为 `Char` 时发布 Char→Int 转换。
+    /// `c.code` 与 `c?.code`：receiver 为 `Char`（或安全访问下的 `Char?`）时发布 Char→Int 转换。
     pub(super) fn char_code_member(
         &mut self,
         expression: UnitExpressionId,
@@ -29,10 +29,7 @@ impl BodyChecker<'_> {
         safe: bool,
         receiver_pending: bool,
     ) -> Result<Option<UnitTypeId>, CompilationUnitTypeError> {
-        if safe
-            || receiver_pending
-            || self.signatures.types().get(receiver_type)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Char))
+        if receiver_pending
             || self
                 .sources
                 .slice(name_span)
@@ -41,8 +38,26 @@ impl BodyChecker<'_> {
         {
             return Ok(None);
         }
-        let result = self.builtin(BuiltinType::Int);
-        self.publish_code_point(expression, receiver, receiver_type, result);
+        let is_char = match self.signatures.types().get(receiver_type) {
+            Some(UnitTypeKind::Builtin(BuiltinType::Char)) => true,
+            Some(UnitTypeKind::Nullable(inner)) if safe => {
+                self.signatures.types().get(*inner)
+                    == Some(&UnitTypeKind::Builtin(BuiltinType::Char))
+            }
+            _ => false,
+        };
+        if !is_char {
+            return Ok(None);
+        }
+        let int_ty = self.builtin(BuiltinType::Int);
+        let result = if safe {
+            self.signatures
+                .types_mut()
+                .intern(UnitTypeKind::Nullable(int_ty))
+        } else {
+            int_ty
+        };
+        self.publish_code_point(expression, receiver, receiver_type, result, safe);
         Ok(Some(result))
     }
 
@@ -123,6 +138,7 @@ impl BodyChecker<'_> {
             UnitExpressionId::new(source, argument.value),
             code,
             result,
+            false,
         );
         Ok(Some(ExpressionCheck {
             ty: result,
@@ -136,19 +152,21 @@ impl BodyChecker<'_> {
         receiver: UnitExpressionId,
         receiver_type: UnitTypeId,
         result_type: UnitTypeId,
+        safe: bool,
     ) {
         self.parts
             .expression_categories
             .insert(expression, ExpressionCategory::Temporary);
-        self.parts
-            .integer_operations
-            .push(UnitIntegerOperationDescriptor::new(
+        self.parts.integer_operations.push(
+            UnitIntegerOperationDescriptor::new(
                 expression,
                 receiver,
                 None,
                 receiver_type,
                 result_type,
                 IntegerOperationKind::CheckedConvert,
-            ));
+            )
+            .with_safe(safe),
+        );
     }
 }

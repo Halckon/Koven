@@ -23,7 +23,7 @@ use crate::ssa::{
 };
 
 mod invariant_outer;
-pub(super) use invariant_outer::InvariantOuter;
+pub(super) use invariant_outer::{CommonBorrow, InvariantOuter};
 
 pub(super) struct Retained {
     pub(super) arm: usize,
@@ -553,7 +553,13 @@ impl<'proof> MixedLoopInput<'proof> {
         };
 
         let outer = match plan.invariant_outer() {
-            Some(outer) => Some(InvariantOuter::checked(input, plan, outer, *function_body)?),
+            Some(outer) => Some(InvariantOuter::checked(
+                input,
+                plan,
+                outer,
+                *function_body,
+                caller,
+            )?),
             None => None,
         };
         Some(Self {

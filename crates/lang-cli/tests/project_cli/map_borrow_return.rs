@@ -466,3 +466,68 @@ fn map_field_result_child_prevents_consuming_its_owner_before_child_use() {
         assert!(stderr.contains("error[L0135]"), "{stderr}");
     }
 }
+
+// Compose the existing direct Map field result with the ordinary projection
+// of a stored value-class payload. Do not read the parent again after forming
+// the child: the projected loan alone must keep the actual Map owner live.
+fn projected_map_field_child() -> String {
+    let source = FIELD_CHILD
+        .replace(
+            "class Table(val values: MutableMap<String, String>)",
+            "value class Packet(val text: String)\nclass Table(val values: MutableMap<String, Packet>)",
+        )
+        .replace(r#"mutableMapOf("key" to "left")"#, r#"mutableMapOf("key" to Packet("left"))"#)
+        .replace("borrow val child = parent", "borrow val child = parent.text");
+    assert_ne!(source, FIELD_CHILD);
+    source
+}
+
+#[test]
+fn map_field_result_projected_child_ends_before_consuming_its_owner() {
+    let source = projected_map_field_child();
+    let dir = TestProject::create("br04-map-field-projected-child");
+    dir.write("map.ko", &source);
+    dir.write("src/Main.ko", &source);
+    let manifest = dir.manifest(&["src"]);
+    for result in [
+        run([OsStr::new("run"), dir.join("map.ko").as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+        ]),
+    ] {
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"left\nconsumed\n", "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}
+
+#[test]
+fn map_field_result_projected_child_prevents_consuming_its_owner_before_child_use() {
+    let positive = projected_map_field_child();
+    let source = positive.replace(
+        "        println(child)\n    }\n    consumeTable(table)",
+        "        consumeTable(table)\n        println(child)\n    }",
+    );
+    assert_ne!(source, positive);
+    let dir = TestProject::create("br04-map-field-projected-child-live");
+    dir.write("map.ko", &source);
+    dir.write("src/Main.ko", &source);
+    let manifest = dir.manifest(&["src"]);
+    for result in [
+        run([OsStr::new("check"), dir.join("map.ko").as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+    ] {
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("error[L0135]"), "{stderr}");
+    }
+}

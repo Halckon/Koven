@@ -70,10 +70,12 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
         fun badOptional(table: Map<Optional, Int>, item: Optional): Unit { hashed(item) }
         fun invalid(measure: Measure, named: Named, choice: Choice, labelled: Labelled): Unit {
             hashed(measure)
-            compare(named)
+            hashed(named)
             hashed(choice)
             compare(labelled)
         }
+        // SPEC-1306: a MoveOnly value class with floating fields satisfies `Equatable`, not `Hashable`.
+        fun accepted(named: Named): Boolean = compare(named)
     "#;
     let (sources, entries) = checked_entries(source);
     for typed in entries {
@@ -92,8 +94,6 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
 #[test]
 fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() {
     for (declaration, field) in [
-        ("", "String?"),
-        ("value class C(val text: String)", "C?"),
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
         (
             "value class C<T>(val x: T)\nenum class E { Item(c: C<Double>), Empty }",
@@ -121,16 +121,41 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
         }
     }
     // SPEC-1272: Copyable nullable `IntRange?` fields now satisfy `Equatable`.
-    let source = "\nvalue class V(val tag: IntRange?, val y: Float)\n\
-                  fun <T: Equatable> compare(x: T): Boolean = x == x\n\
-                  fun valid(value: V): Boolean = compare(value)";
-    let (_, entries) = checked_entries(source);
-    for typed in entries {
-        assert!(
-            typed.diagnostics().is_empty(),
-            "{source}: {:?}",
-            typed.diagnostics()
+    // SPEC-1304/1306: MoveOnly value classes with `String?` or nullable MoveOnly value class
+    // fields next to a floating field satisfy `Equatable`, but the floating field keeps them
+    // out of `Hashable` and `Map` keys.
+    for (declaration, field) in [
+        ("", "IntRange?"),
+        ("", "String?"),
+        ("value class C(val text: String)", "C?"),
+    ] {
+        let source = format!(
+            "{declaration}\nvalue class V(val tag: {field}, val y: Float)\n\
+             fun <T: Equatable> compare(x: T): Boolean = x == x\n\
+             fun valid(value: V): Boolean = compare(value)"
         );
+        let (_, entries) = checked_entries(&source);
+        for typed in entries {
+            assert!(
+                typed.diagnostics().is_empty(),
+                "{source}: {:?}",
+                typed.diagnostics()
+            );
+        }
+        let source = format!(
+            "{declaration}\nvalue class V(val tag: {field}, val y: Float)\n\
+             fun <K: Hashable> hashed(key: K): Unit {{}}\n\
+             fun invalid(table: Map<V, Int>, value: V): Unit {{ hashed(value) }}"
+        );
+        let (sources, entries) = checked_entries(&source);
+        for typed in entries {
+            let diagnostics = typed.diagnostics();
+            assert_eq!(diagnostics.len(), 2, "{source}: {diagnostics:?}");
+            for (diagnostic, primary) in diagnostics.iter().zip(["V", "value"]) {
+                assert_eq!(diagnostic.code().to_string(), "L0161");
+                assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), primary);
+            }
+        }
     }
 }
 

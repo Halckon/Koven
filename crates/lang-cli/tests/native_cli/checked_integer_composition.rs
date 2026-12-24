@@ -227,3 +227,31 @@ fun main(): Unit {
 ",
     );
 }
+
+/// SPEC-1285: a failed nested scalar Elvis continues the actual loop rather
+/// than exiting it; later inner and outer hits still execute the common tail.
+#[test]
+fn l20_nested_elvis_continue_skips_only_missed_rounds_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun loopContinue(xs: List<Int>): Unit {
+    var total = 0
+    var hits = 0
+    var i = -3
+    while (i < 2) {
+        i = i + 1
+        val v = xs.getOrNull(i) ?: xs.getOrNull(i + 1) ?: continue
+        total = total + v
+        hits = hits + 1
+    }
+    println("${total} ${hits}")
+}
+
+fun main(): Unit {
+    val xs = listOf(10, 20)
+    loopContinue(xs)
+}
+"#,
+        b"40 3\n",
+    );
+}

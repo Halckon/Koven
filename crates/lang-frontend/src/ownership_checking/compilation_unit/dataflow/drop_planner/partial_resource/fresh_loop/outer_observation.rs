@@ -1,7 +1,9 @@
 //! A narrow outer-local invariant observed on real planner edges.
 //! No cleanup authority until a complete original lexical row is sealed.
 use super::*;
-use crate::ownership_checking::mixed_loop_cleanup::MixedLoopOuterPending;
+use crate::ownership_checking::{MixedLoopOuterBorrow, mixed_loop_cleanup::MixedLoopOuterPending};
+
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod common_borrow;
 
 #[cfg(test)]
 mod break_diagnostic;
@@ -20,6 +22,9 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     transfer_seen: bool,
     natural: bool,
     refused: bool,
+    common: Option<common_borrow::Site>,
+    common_seen: bool,
+    common_receipt: Option<MixedLoopOuterBorrow>,
     #[cfg(test)]
     break_diagnostic: Option<break_diagnostic::Evidence>,
 }
@@ -76,10 +81,6 @@ impl Probe {
             if original.3.source_id() != row.span().source_id()
                 || original.3.end() >= row.span().start()
                 || checker.ordinary_condition_outcomes(condition) != (true, true)
-                || checker
-                    .references_by_span
-                    .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
-                    .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == outer)
             {
                 return None;
             }
@@ -108,8 +109,28 @@ impl Probe {
                 .copied()
                 .map(expression)
                 .collect::<Option<Vec<_>>>()?;
-            let guard = guard::expected(checker, &tail, carrier)?;
-            if !matches!(guard.role, TransferExit::Continue | TransferExit::Break) {
+            let common = common_borrow::Site::find(checker, outer, &tail);
+            let mut references = checker
+                .references_by_span
+                .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
+                .filter_map(|(&(start, end), symbol)| {
+                    (end <= row.span().end() && *symbol == outer).then_some((start, end))
+                });
+            if common.is_some_and(|site| {
+                references.next() != Some((site.argument_span.start(), site.argument_span.end()))
+            }) || references.next().is_some()
+            {
+                return None;
+            }
+            let guard = guard::expected_with_common_borrow(
+                checker,
+                &tail,
+                carrier,
+                common.map(|site| site.call),
+            )?;
+            if !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                || (common.is_some() && guard.role != TransferExit::Continue)
+            {
                 return None;
             }
             Some(Self {
@@ -126,12 +147,19 @@ impl Probe {
                 transfer_seen: false,
                 natural: false,
                 refused: false,
+                common,
+                common_seen: false,
+                common_receipt: None,
                 #[cfg(test)]
                 break_diagnostic: None,
             })
         });
         let probe = candidates.next()?;
         candidates.next().is_none().then_some(probe)
+    }
+
+    pub(super) fn guard(&self) -> GuardedTransfer {
+        self.guard
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn begin(
@@ -254,6 +282,7 @@ impl Probe {
             return;
         }
         if self.transfer_seen
+            || !self.common_ready()
             || self.split.is_none()
             || role != self.guard.role
             || !matches!(role, TransferExit::Continue | TransferExit::Break)
@@ -282,6 +311,7 @@ impl Probe {
             return;
         }
         if self.natural
+            || !self.common_ready()
             || self.split.is_none()
             || !self.transfer_seen
             || !reached
@@ -340,7 +370,12 @@ impl Probe {
     }
 
     pub(super) fn pending(&self) -> Option<MixedLoopOuterPending> {
-        if self.refused || !self.natural || !self.transfer_seen || self.split.is_none() {
+        if self.refused
+            || !self.common_ready()
+            || !self.natural
+            || !self.transfer_seen
+            || self.split.is_none()
+        {
             return None;
         }
         let (symbol, formation, resource, declaration) = self.outer;
@@ -351,6 +386,7 @@ impl Probe {
             resource,
             UnitStatementId::new(symbol.source_unit(), self.function_body),
             self.entry.as_ref()?.scope_depth,
+            self.common_receipt.clone(),
         ))
     }
 

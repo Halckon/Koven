@@ -25,6 +25,28 @@ impl Checker<'_, '_> {
         Some(ok)
     }
 
+    /// 名义相等的一侧：借用比较可直接引用已知的具名 owner，其余操作数按通用规则准入。
+    pub(in crate::ssa::refine::subset) fn nominal_equality_operand(
+        &mut self,
+        binary: ExpressionId,
+        operand: ExpressionId,
+        uses_loans: bool,
+    ) -> bool {
+        let root = self.ungrouped(operand);
+        let named = matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(root)
+                .map(|node| node.payload()),
+            Ok(Expression::Name | Expression::This)
+        ) && self.reference(root).is_some_and(|symbol| {
+            self.known.contains(&symbol) && !self.callables.contains(&symbol)
+        });
+        (uses_loans && named) || self.operand(binary, operand, false)
+    }
+
     fn element_operand_place(
         &mut self,
         element: &BorrowedElement,

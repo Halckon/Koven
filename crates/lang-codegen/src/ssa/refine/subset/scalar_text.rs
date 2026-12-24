@@ -1,6 +1,7 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
 mod receiver_routes;
+mod unused_shared_literal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{
@@ -23,7 +24,7 @@ impl Checker<'_, '_> {
             && self.inputs.static_self.is_none()
             && self.inputs.borrow_return.is_none()
             && self.inputs.carrier_return.is_none()
-            && self.linear_scalar_parameters()
+            && (self.linear_scalar_parameters() || self.unused_shared_closed_scalar_signature())
             && (self.scalar(self.inputs.return_type) || self.unit(self.inputs.return_type))
             && match self.inputs.body {
                 RefineBody::Expression(expression) => self.linear_scalar_expression(expression),
@@ -245,9 +246,11 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 value_or_exit
-                    && self.linear_scalar_expression(*condition)
-                    && self.linear_scalar_statement(*then_branch)
-                    && else_branch.is_none_or(|branch| self.linear_scalar_statement(branch))
+                    && (self.linear_scalar_returning_if(expression)
+                        || self.linear_scalar_expression(*condition)
+                            && self.linear_scalar_statement(*then_branch)
+                            && else_branch
+                                .is_none_or(|branch| self.linear_scalar_statement(branch)))
             }
             Expression::Call { arguments, .. } => {
                 value_or_exit
@@ -373,9 +376,30 @@ impl Checker<'_, '_> {
             return false;
         };
         match node.payload() {
-            Statement::Block { elements } | Statement::ControlBody { elements } => elements
-                .iter()
-                .all(|element| self.linear_scalar_statement(*element)),
+            Statement::Block { elements } | Statement::ControlBody { elements } => {
+                for element in elements {
+                    if !self.linear_scalar_statement(*element) {
+                        return false;
+                    }
+                    if !self.statement_may_continue(*element)
+                        && self
+                            .inputs
+                            .parsed
+                            .ast()
+                            .statements()
+                            .get(*element)
+                            .is_ok_and(|node| {
+                                matches!(node.payload(), Statement::Expression { expression }
+                                if self.linear_scalar_returning_if(*expression))
+                            })
+                    {
+                        // Only the same exact terminating-if proof can omit
+                        // the unexecuted suffix in this shape trigger.
+                        break;
+                    }
+                }
+                true
+            }
             Statement::While {
                 condition, body, ..
             } => self.linear_scalar_expression(*condition) && self.linear_scalar_statement(*body),
@@ -521,12 +545,12 @@ impl Checker<'_, '_> {
                 descriptor.receiver().expression(),
                 descriptor.argument().map(UnitExpressionId::expression),
                 descriptor.safe(),
-            ) || (!descriptor.safe()
-                && descriptor.argument().is_none()
+            ) || (descriptor.argument().is_none()
                 && code_point_matches(
                     self.inputs.parsed,
                     expression,
                     descriptor.receiver().expression(),
+                    descriptor.safe(),
                 )))
             && self.expression(descriptor.receiver().expression())
             && descriptor
@@ -929,11 +953,12 @@ impl Checker<'_, '_> {
 
 pub(in crate::ssa::refine) mod control;
 
-/// SPEC-0883：`c.code`（非安全成员访问）或 `Char(code)`（名字 callee、唯一普通实参）。
+/// SPEC-0883 / SPEC-1404：`c.code`、`c?.code` 或 `Char(code)`。
 fn code_point_matches(
     parsed: &lang_frontend::parser::ParsedFile,
     expression: ExpressionId,
     receiver: ExpressionId,
+    expected_safe: bool,
 ) -> bool {
     let Ok(node) = parsed.ast().expressions().get(expression) else {
         return false;
@@ -941,15 +966,15 @@ fn code_point_matches(
     match node.payload() {
         Expression::Member {
             receiver: actual,
-            safe: false,
+            safe,
             ..
-        } => *actual == receiver,
+        } => *actual == receiver && *safe == expected_safe,
         Expression::Call {
             callee,
             type_arguments,
             arguments,
             ..
-        } => {
+        } if !expected_safe => {
             type_arguments.is_empty()
                 && matches!(arguments.as_slice(), [argument] if argument.value == receiver
                     && argument.named_prefix.is_none() && argument.mode_marker.is_none())

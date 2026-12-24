@@ -476,11 +476,6 @@ fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
             "Outer.Number(1.0)",
             "Outer.Empty",
         ),
-        (
-            "enum class Outer { Text(text: String), Empty }",
-            "Outer.Text(\"owned\".clone())",
-            "Outer.Empty",
-        ),
     ] {
         let directory = TestDirectory::create();
         let source = directory.join("main.ko");
@@ -514,6 +509,13 @@ fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
         assert!(!comparison.exists());
         assert!(!directory.join("comparison.dSYM").exists());
     }
+    // SPEC-1279: MoveOnly enum `String` payload equality is now supported.
+    assert_both_native_entries(
+        "enum class Outer { Text(text: String), Empty }\n\
+         fun equal(left: Outer, right: Outer): Boolean = left == right\n\
+         fun main(): Unit { if (equal(Outer.Text(\"owned\".clone()), Outer.Empty)) { println(\"equal\") } }",
+        b"",
+    );
 }
 
 #[test]

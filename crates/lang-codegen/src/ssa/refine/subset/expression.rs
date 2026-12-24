@@ -320,6 +320,9 @@ impl Checker<'_, '_> {
         if self.inputs.typed.safe_member(id).is_some() {
             return self.safe_member(expression);
         }
+        if self.inputs.typed.safe_size(id).is_some() {
+            return self.safe_size(expression);
+        }
         match node.payload().clone() {
             Expression::Group { expression } => self.expression(expression),
             Expression::Literal(LiteralKind::Integer(_)) => self.integer_type(ty),
@@ -931,7 +934,7 @@ impl Checker<'_, '_> {
             return self.expression(left);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && self.expression_type(right).is_some_and(|right| {
+            && let Some(plan) = self.expression_type(right).and_then(|right| {
                 super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
                     .or_else(|| {
                         super::super::value_equality::ValueEquality::move_value_class(
@@ -940,11 +943,13 @@ impl Checker<'_, '_> {
                             right,
                         )
                     })
-                    .is_some()
             })
         {
             self.migrated = true;
-            return self.operand(expression, left, false) && self.operand(expression, right, false);
+            let uses_loans = plan.uses_loans();
+            return [left, right]
+                .into_iter()
+                .all(|operand| self.nominal_equality_operand(expression, operand, uses_loans));
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self

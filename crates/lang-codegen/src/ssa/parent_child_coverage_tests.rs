@@ -343,6 +343,9 @@ fn extra_plain_statement_keeps_partial_dependency_without_complete_region() {
 
 mod temporary_route {
     //! Ordinary source-only P1 route capability; no native execution or faults.
+    //! The explicit block return keeps the scalar callee in Compatibility: the
+    //! closed unused-Shared Int expression route is independently exercised
+    //! by `refine_subset_tests::scalar::unused_shared_closed`.
     use crate::ssa::loan_region_ssa_tests::*;
 
     #[test]
@@ -356,8 +359,7 @@ mod temporary_route {
     }
 
     fn check(require_receipt: bool) {
-        let text =
-            "fun inspect(value: String): Int = 1\nfun run(): Unit { inspect(\"temporary\") }";
+        let text = "fun inspect(value: String): Int { return 1 }\nfun run(): Unit { inspect(\"temporary\") }";
         let mut sources = SourceMap::new();
         let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "temporary.ko", text);
         let (environment, types) = standard_environments();
@@ -422,7 +424,7 @@ mod temporary_route {
         for (case, text) in [
             "fun inspect(): Int = 1\nfun run(): Unit { inspect() }",
             "fun inspect(value: String): Boolean = true\nfun run(): Unit { inspect(\"a\") }",
-            "fun inspect(value: String): Int = 1\nfun run(flag: Boolean): Unit { inspect(\"a\") }",
+            "fun inspect(value: String): Int { return 1 }\nfun run(flag: Boolean): Unit { inspect(\"a\") }",
         ]
         .into_iter()
         .enumerate()
@@ -503,6 +505,8 @@ mod temporary_route {
 #[cfg(feature = "loan-observation-test-support")]
 mod temporary_receipts {
     //! Bounded ordinary temporary literal results; real off products are never edited before lowering.
+    //! An explicit block return preserves the one-constant Compatibility callee
+    //! while the actual temporary Borrow caller uses Refine in both products.
     use crate::ssa::loan_region_ssa_tests::*;
     use lang_frontend::ownership_checking::{
         check_compilation_unit_ownership, legacy_ownership_eq, with_loan_observation,
@@ -512,7 +516,7 @@ mod temporary_receipts {
     fn temporary_int_unit_and_empty_string_preserve_real_observer_off_products() {
         for (text, result_count, expected_bytes) in [
             (
-                "fun inspect(value: String): Int = 1\nfun run(): Unit { inspect(\"temporary\") }",
+                "fun inspect(value: String): Int { return 1 }\nfun run(): Unit { inspect(\"temporary\") }",
                 1,
                 b"temporary".as_slice(),
             ),
@@ -522,7 +526,7 @@ mod temporary_receipts {
                 b"temporary".as_slice(),
             ),
             (
-                "fun inspect(value: String): Int = 1\nfun run(): Unit { inspect(\"\") }",
+                "fun inspect(value: String): Int { return 1 }\nfun run(): Unit { inspect(\"\") }",
                 1,
                 b"".as_slice(),
             ),

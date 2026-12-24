@@ -335,7 +335,22 @@ impl Watch {
             .copied()
             .map(expression)
             .collect::<Option<Vec<_>>>()?;
-        let expected = guard::expected(checker, &tail, root);
+        // Resolve the bounded invariant before choosing the guard; a single
+        // authenticated common Borrow call is not an ordinary tail expression.
+        let outer_candidate = match entry.values.as_slice() {
+            [value] if checker.mixed_loop.is_some() && peer.is_none() && second_peer.is_none() => {
+                Some(outer_observation::Probe::checked(
+                    checker,
+                    value.symbol,
+                    root,
+                )?)
+            }
+            _ => None,
+        };
+        let expected = outer_candidate
+            .as_ref()
+            .map(outer_observation::Probe::guard)
+            .or_else(|| guard::expected(checker, &tail, root));
         let callback_site = if checker.mixed_loop.is_some()
             && expected.is_some_and(|guard| guard.role == TransferExit::Continue)
         {
@@ -350,16 +365,15 @@ impl Watch {
         // separately observed invariant's exact bounded shape may proceed.
         let outer = match entry.values.as_slice() {
             [] => None,
-            [value]
-                if checker.mixed_loop.is_some()
-                    && peer.is_none()
-                    && second_peer.is_none()
-                    && callback_site.is_none()
-                    && expected.is_some_and(|guard| {
-                        matches!(guard.role, TransferExit::Continue | TransferExit::Break)
-                    }) =>
+            [_] if checker.mixed_loop.is_some()
+                && peer.is_none()
+                && second_peer.is_none()
+                && callback_site.is_none()
+                && expected.is_some_and(|guard| {
+                    matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                }) =>
             {
-                let mut probe = outer_observation::Probe::checked(checker, value.symbol, root)?;
+                let mut probe = outer_candidate?;
                 probe.begin(statement, body, enclosing_depth, entry);
                 if !probe.ready() {
                     return None;

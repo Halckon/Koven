@@ -131,6 +131,10 @@ pub(crate) enum Operation {
         left: ValueId,
         right: ValueId,
     },
+    /// SPEC-1407: element count of an `IntRange` or `LongRange`; aborts on endpoint-width overflow.
+    IntegerRangeSize {
+        range: ValueId,
+    },
     /// Exact-width integer operations; shift counts are masked by width - 1.
     IntegerBitwise {
         operator: IntegerBitwiseOperator,
@@ -669,6 +673,7 @@ impl Operation {
             Self::IntegerRangeEqual { left, right } => {
                 vec![EntityId::Value(*left), EntityId::Value(*right)]
             }
+            Self::IntegerRangeSize { range } => vec![EntityId::Value(*range)],
             Self::DirectCall {
                 receiver,
                 arguments,

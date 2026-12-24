@@ -208,6 +208,9 @@ impl Emitter<'_> {
                 left: self.value(*left, span)?,
                 right: self.value(*right, span)?,
             },
+            ROp::IntegerRangeSize { range } => Operation::IntegerRangeSize {
+                range: self.value(*range, span)?,
+            },
             ROp::StringClone { source } => Operation::StringClone {
                 source: loan(self.get(*source, span)?, span)?,
             },

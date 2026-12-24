@@ -62,6 +62,22 @@ enum Operand {
 }
 
 fn assert_int_value_return(source: &str, factory: bool, operand: Operand) {
+    let stdout: &[u8] = if factory {
+        b"make\nvalue\nmake\nbreak\nmake\nexhausted\n"
+    } else {
+        b"value\nbreak\nexhausted\n"
+    };
+    assert_int_value_return_with_stdout(source, factory, operand, stdout);
+}
+
+fn assert_int_value_return_with_stdout(
+    source: &str,
+    factory: bool,
+    operand: Operand,
+    expected_stdout: &[u8],
+) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = expected_stdout;
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("mixed-array-value-return.ko", source)
@@ -256,12 +272,7 @@ fn assert_int_value_return(source: &str, factory: bool, operand: Operand) {
                 assert_success, run_counted_allocations_in_order,
             };
             let run = run_counted_allocations_in_order(&llvm, &[0, 1, 2]);
-            let stdout: &[u8] = if factory {
-                b"make\nvalue\nmake\nbreak\nmake\nexhausted\n"
-            } else {
-                b"value\nbreak\nexhausted\n"
-            };
-            assert_success(&run, stdout);
+            assert_success(&run, expected_stdout);
         }
         #[cfg(not(target_os = "macos"))]
         assert!(!llvm.is_empty());
@@ -281,4 +292,51 @@ fn literal_int_array_mixed_value_return_does_not_admit_other_return_operands() {
     let (lowered, routed) = super::route(&changed);
     assert!(!routed, "a computed operand is outside this slice");
     verify_program(&lowered.expect("the previous route still handles this program")).unwrap();
+}
+
+const FACTORY_FORMAL_ORIGINAL: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../lang-cli/tests/fixtures/factory-array-formal-return/main.ko"
+));
+
+#[test]
+fn factory_int_array_copies_the_borrow_formal_before_closing_its_provider() {
+    // The exact public fixture has a visible break-vs-exhaustion oracle.
+    // Independently require the ordinary Refine worker and real SSA cleanup
+    // of its factory argument loans and provider, without ending the formal.
+    assert_int_value_return_with_stdout(
+        FACTORY_FORMAL_ORIGINAL,
+        true,
+        Operand::Formal,
+        b"make\nvalue\nmake\nvisit\nbreak\nmake\nvisit\nvisit\nexhausted\n",
+    );
+}
+
+#[test]
+fn factory_int_array_mixed_value_return_does_not_admit_computed_operands() {
+    let changed = FACTORY_FORMAL_ORIGINAL.replace("return mode", "return mode + 0");
+    assert_ne!(changed, FACTORY_FORMAL_ORIGINAL);
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("factory-array-computed-return.ko", &changed)
+        } else {
+            UnitSource::analyze("factory-array-computed-return.ko", &changed)
+        }
+        .unwrap();
+        unit.assert_frontend_clean();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = observe_routing(|| unit.lower_entry(main));
+        let (program, entry) = lowered.expect("the retained route still handles this program");
+        verify_program(&program).unwrap();
+        let module = program.module(entry.module()).unwrap();
+        let worker = module
+            .functions
+            .iter()
+            .find(|function| function.name.contains(".f."))
+            .unwrap();
+        assert!(
+            !routes.contains(&worker.name),
+            "computed operand remains outside this slice"
+        );
+    }
 }

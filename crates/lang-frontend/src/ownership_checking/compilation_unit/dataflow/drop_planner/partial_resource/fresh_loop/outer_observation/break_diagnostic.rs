@@ -110,6 +110,9 @@ impl Probe {
                 transfer_seen: false,
                 natural: false,
                 refused: false,
+                common: None,
+                common_seen: false,
+                common_receipt: None,
                 break_diagnostic: Some(Evidence {
                     condition,
                     explicit: None,

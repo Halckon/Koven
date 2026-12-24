@@ -208,6 +208,11 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
   MoveOnly 字段（如 `String` 字段 `u?.name`）会形成条件借用结果，本版不定义，Phase 2 以 L0175
   拒绝（primary 为该表达式）；需要时先显式判空，再在非空 view 上读取。
 - 需要 `inout` 或可变 receiver 的方法不能经 `?.` 调用。
+- 对于内建非 nominal 类型，v1 已支持以下只读安全成员（同样接纳非空 receiver 并返回可空结果，具名绑定按 Borrow 读取）：
+  - `String?.length: Int?`：UTF-8 字节数（与 `koven.text.byteLength()` 一致，无 UTF-16 层）；
+  - `String?.isEmpty(): Boolean?`：等价于字节长度为 `0`；
+  - `IntRange?.size: Int?`、`LongRange?.size: Long?`：空区间返回 `0`，非空区间按端点位宽受检计算 `last - first + 1`（溢出时触发 abort `integer overflow in range size`）；
+  - `Array<T>?.size` / `List<T>?.size` / `MutableList<T>?.size` / `Map<K, V>?.size` / `MutableMap<K, V>?.size`：均为 `Int?`。
 
 | 代码 | 含义 | 定位 |
 |---|---|---|

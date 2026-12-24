@@ -23,6 +23,7 @@ Display、stderr、`koven.math`、构造 expected-first、浮点常量、浮点�
 | 路径 | 内容 |
 |---|---|
 | `probes/*.ko` | 199 个独立小程序（含 154 个历史基线种子与 45 个后基线 `z` 批次探针），成功时打印明确输出 |
+| [v1-spec-coverage.md](v1-spec-coverage.md) | v1 任务、Guide / Spec、已有行为 oracle 与实际 lowering 路由的静态对账入口；固定语料分母不变 |
 | `expectations.json` | 199 个 probe 与 13 个验收程序的机器可读期望（强 oracle、`oracle_origin` 溯源标注、`all_diagnostics` 多诊断码列表、源文件 SHA-256 与 `v046_baseline_exempt` 历史基线豁免标注） |
 | `baseline-aef3f4f8.tsv` | 154 个历史种子 probe 在 PR #120 head `aef3f4f8` 上的冻结结果（来源见下文） |
 | `programs/<name>/main.ko` | 13 个验收程序（V1 目标） |
