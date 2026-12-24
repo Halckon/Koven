@@ -6629,40 +6629,40 @@
   <text x="121356" y="123" text-anchor="middle" font-size="13">ange/LongRange</text>
   <text x="121356" y="141" text-anchor="middle" font-size="13"> 载荷 Map 键</text>
   <rect x="121500" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="121620" y="87" text-anchor="middle" font-size="13">SPEC-1296</text>
+  <text x="121620" y="87" text-anchor="middle" font-size="13">SPEC-1400</text>
   <text x="121620" y="105" text-anchor="middle" font-size="13">可空 IntRange? 与</text>
   <text x="121620" y="123" text-anchor="middle" font-size="13"> LongRange? 局部</text>
   <text x="121620" y="141" text-anchor="middle" font-size="13">与形参 Elvis 支持</text>
   <rect x="121764" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="121884" y="87" text-anchor="middle" font-size="13">SPEC-1297</text>
+  <text x="121884" y="87" text-anchor="middle" font-size="13">SPEC-1401</text>
   <text x="121884" y="105" text-anchor="middle" font-size="13">MoveOnly enum </text>
   <text x="121884" y="123" text-anchor="middle" font-size="13">class 的 owned </text>
   <text x="121884" y="141" text-anchor="middle" font-size="13">Elvis 汇合</text>
   <rect x="122028" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="122148" y="87" text-anchor="middle" font-size="13">SPEC-1298</text>
+  <text x="122148" y="87" text-anchor="middle" font-size="13">SPEC-1402</text>
   <text x="122148" y="105" text-anchor="middle" font-size="13">可空 IntRange? /</text>
   <text x="122148" y="123" text-anchor="middle" font-size="13"> LongRange? El</text>
   <text x="122148" y="141" text-anchor="middle" font-size="13">vis 右侧支持区间字面量…</text>
   <rect x="122292" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="122412" y="87" text-anchor="middle" font-size="13">SPEC-1299</text>
+  <text x="122412" y="87" text-anchor="middle" font-size="13">SPEC-1403</text>
   <text x="122412" y="105" text-anchor="middle" font-size="13">非资源顺序容器与 Map 的</text>
   <text x="122412" y="123" text-anchor="middle" font-size="13">可空 owned Elvis</text>
   <text x="122412" y="141" text-anchor="middle" font-size="13"> 汇合</text>
   <rect x="122556" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="122676" y="87" text-anchor="middle" font-size="13">SPEC-1300</text>
+  <text x="122676" y="87" text-anchor="middle" font-size="13">SPEC-1404</text>
   <text x="122676" y="105" text-anchor="middle" font-size="13">可空与非空 Char 的安全</text>
   <text x="122676" y="123" text-anchor="middle" font-size="13">成员访问 ?.code</text>
   <rect x="122820" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="122940" y="87" text-anchor="middle" font-size="13">SPEC-1301</text>
+  <text x="122940" y="87" text-anchor="middle" font-size="13">SPEC-1405</text>
   <text x="122940" y="105" text-anchor="middle" font-size="13">顺序容器与 Map 的安全成</text>
   <text x="122940" y="123" text-anchor="middle" font-size="13">员访问 ?.size</text>
   <rect x="123084" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="123204" y="87" text-anchor="middle" font-size="13">SPEC-1302</text>
+  <text x="123204" y="87" text-anchor="middle" font-size="13">SPEC-1406</text>
   <text x="123204" y="105" text-anchor="middle" font-size="13">顺序容器与 Map 的可空 </text>
   <text x="123204" y="123" text-anchor="middle" font-size="13">Borrow 形参安全成员访</text>
   <text x="123204" y="141" text-anchor="middle" font-size="13">问 ?.size</text>
   <rect x="123348" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="123468" y="87" text-anchor="middle" font-size="13">SPEC-1303</text>
+  <text x="123468" y="87" text-anchor="middle" font-size="13">SPEC-1407</text>
   <text x="123468" y="105" text-anchor="middle" font-size="13">可空与非空 String 的</text>
   <text x="123468" y="123" text-anchor="middle" font-size="13"> ?.length、?.is</text>
   <text x="123468" y="141" text-anchor="middle" font-size="13">Empty() 与 Int…</text>

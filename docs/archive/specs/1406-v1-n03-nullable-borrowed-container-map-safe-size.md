@@ -1,4 +1,4 @@
-# SPEC-1302：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
+# SPEC-1406：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `xs: List<Int>?` / `MutableList<Int>?` / `Array<Int>?` / `m: Map<K, V>?` / `MutableMap<K, V>?` 等可空借用形参上的 `?.size` 与 `NullableLoanBranch` 准入时 · **唯一真源**：本片范围与实测结果
 

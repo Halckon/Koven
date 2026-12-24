@@ -926,7 +926,7 @@ impl Checker<'_, '_> {
 
 pub(in crate::ssa::refine) mod control;
 
-/// SPEC-0883 / SPEC-1300：`c.code`、`c?.code` 或 `Char(code)`。
+/// SPEC-0883 / SPEC-1404：`c.code`、`c?.code` 或 `Char(code)`。
 fn code_point_matches(
     parsed: &lang_frontend::parser::ParsedFile,
     expression: ExpressionId,

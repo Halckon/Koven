@@ -131,7 +131,7 @@ pub(crate) enum Operation {
         left: ValueId,
         right: ValueId,
     },
-    /// SPEC-1303: element count of an `IntRange` or `LongRange`; aborts on endpoint-width overflow.
+    /// SPEC-1407: element count of an `IntRange` or `LongRange`; aborts on endpoint-width overflow.
     IntegerRangeSize {
         range: ValueId,
     },

@@ -1370,11 +1370,11 @@
 - [SPEC-1292](1292-v1-l20-inout-mutable-map-put-remove-elvis.md)：L20 `inout MutableMap.put` 与 `remove ?: ...` Elvis 汇合
 - [SPEC-1293](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md)：L20 `inout MutableMap` 只读操作与下标写入
 - [SPEC-1294](1294-v1-l1-generic-enum-range-map-keys.md)：L1 闭合泛型根枚举直含 `IntRange`/`LongRange` 载荷 Map 键
-- [SPEC-1296](1296-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
-- [SPEC-1297](1297-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
-- [SPEC-1298](1298-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
-- [SPEC-1299](1299-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
-- [SPEC-1300](1300-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
-- [SPEC-1301](1301-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
-- [SPEC-1302](1302-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
-- [SPEC-1303](1303-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
+- [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
+- [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
+- [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+- [SPEC-1403](1403-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
+- [SPEC-1404](1404-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
+- [SPEC-1405](1405-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
+- [SPEC-1406](1406-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
+- [SPEC-1407](1407-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
