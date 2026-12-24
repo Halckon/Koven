@@ -20,15 +20,19 @@ use super::{BodyChecker, CallCandidate, ExpressionCheck};
 pub(super) enum SafeMemberCandidates {
     Candidates(Vec<CallCandidate>),
     Rejected(ExpressionCheck),
+    Intrinsic(ExpressionCheck),
 }
 
 impl BodyChecker<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn safe_member_call_candidates(
         &mut self,
         source: SourceUnitId,
+        call_expression: ExpressionId,
         call_span: Span,
         receiver: ExpressionId,
         name_span: Span,
+        call_arguments_empty: bool,
         return_type: UnitTypeId,
     ) -> Result<SafeMemberCandidates, CompilationUnitTypeError> {
         if self.is_resolved_package_receiver(source, receiver)? {
@@ -60,6 +64,20 @@ impl BodyChecker<'_> {
         };
         if self.is_builtin(inner_type, BuiltinType::Nothing) {
             return Ok(SafeMemberCandidates::Candidates(Vec::new()));
+        }
+        if call_arguments_empty
+            && let Some(result_type) = self.check_safe_string_is_empty(
+                source,
+                call_expression,
+                receiver,
+                receiver_result.ty,
+                name_span,
+            )?
+        {
+            return Ok(SafeMemberCandidates::Intrinsic(ExpressionCheck {
+                ty: result_type,
+                falls_through: receiver_result.falls_through,
+            }));
         }
         let all =
             self.member_call_candidates_for_receiver_type(source, inner_type, None, name_span)?;
@@ -195,11 +213,13 @@ impl BodyChecker<'_> {
     pub(super) fn collect_member_candidates(
         &mut self,
         source: SourceUnitId,
+        call_expression: ExpressionId,
         call_span: Span,
         callee: ExpressionId,
         receiver: ExpressionId,
         name_span: Span,
         safe: bool,
+        type_arguments_empty: bool,
         arguments: &[CallArgument],
         return_type: UnitTypeId,
     ) -> Result<SafeMemberCandidates, CompilationUnitTypeError> {
@@ -208,8 +228,15 @@ impl BodyChecker<'_> {
                 self.member_call_candidates(source, receiver, name_span, return_type)?,
             ));
         }
-        let outcome =
-            self.safe_member_call_candidates(source, call_span, receiver, name_span, return_type)?;
+        let outcome = self.safe_member_call_candidates(
+            source,
+            call_expression,
+            call_span,
+            receiver,
+            name_span,
+            type_arguments_empty && arguments.is_empty(),
+            return_type,
+        )?;
         if matches!(outcome, SafeMemberCandidates::Rejected(_)) {
             self.check_recovery_call_arguments(source, callee, arguments, return_type)?;
         }
