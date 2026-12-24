@@ -157,8 +157,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     when_to_if_refactor::add_when_to_if_refactors(
+        typed,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,
@@ -206,10 +208,8 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     redundant_parens_refactor::add_redundant_parens_refactors(
-        typed,
         parsed,
         sources,
-        source_unit,
         source_id,
         text,
         uri,

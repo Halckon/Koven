@@ -20,7 +20,9 @@ use lang_frontend::{
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
 use crate::{
-    code_actions::{build_single_file_edits, ranges_overlap},
+    code_actions::{
+        build_single_file_edits, equivalence_guards::contains_checked_arithmetic, ranges_overlap,
+    },
     position_adapter::{PositionMappingError, span_range},
 };
 
@@ -99,7 +101,9 @@ pub(super) fn add_flip_binary_refactors(
         if matches!(
             operator,
             BinaryOperator::LogicalAnd | BinaryOperator::LogicalOr
-        ) && logical_operands_have_narrowing_dependency(parsed, left, right, text)
+        ) && (logical_operands_have_narrowing_dependency(parsed, left, right, text)
+            // 短路保护着右侧：可能 abort 的整数运算换到左侧后会无条件求值。
+            || contains_checked_arithmetic(typed, parsed, source_unit, node.span()))
         {
             continue;
         }
@@ -191,6 +195,8 @@ fn flippable_operator(op: BinaryOperator) -> Option<(&'static str, &'static str)
 }
 
 /// 仅放行可证明无副作用、无短路改变且无除零/越界/解包陷阱的操作数。
+///
+/// 整数溢出不在此判定内：只有跨短路边界移动操作数时才可观察，由调用方另行检查。
 pub(super) fn is_provably_pure_operand(
     parsed: &ParsedFile,
     expr_id: ExpressionId,

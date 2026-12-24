@@ -120,13 +120,33 @@ pub(super) fn add_de_morgan_refactors(
         if is_direct_negated_child(parsed, bin_id) {
             continue;
         }
-        let Some(lhs_inner) = strip_logical_not(parsed, left) else {
-            continue;
-        };
-        let Some(rhs_inner) = strip_logical_not(parsed, right) else {
-            continue;
-        };
         let bin_span = node.span();
+        let (Some(lhs_inner), Some(rhs_inner)) = (
+            strip_logical_not(parsed, left),
+            strip_logical_not(parsed, right),
+        ) else {
+            // 两侧没有可同时提取的 `!`：整体双重取反（SPEC-0392 §855）。
+            let new_op = flip_logical_op(op);
+            let negate = |operand| {
+                negate_operand_for_logical(typed, parsed, source_unit, text, operand, new_op)
+            };
+            if let (Some(lhs), Some(rhs)) = (negate(left), negate(right)) {
+                let (old, new) = (logical_op_str(op), logical_op_str(new_op));
+                let replacement = format!("!({lhs} {new} {rhs})");
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: format!("Replace '{old}' with '{new}'"),
+                    kind: Some(CodeActionKind::REFACTOR_REWRITE),
+                    edit: Some(build_single_file_edit(
+                        uri,
+                        doc_version,
+                        TextEdit::new(span_range(sources, bin_span)?, replacement),
+                        supports_document_changes,
+                    )),
+                    ..CodeAction::default()
+                }));
+            }
+            continue;
+        };
         if !handled.insert((bin_span.start(), bin_span.end())) {
             continue;
         }

@@ -323,4 +323,5 @@ mod unit_ide_pr768_review;
 mod unit_ide_pr778_review;
 mod unit_ide_pr799_review;
 mod unit_ide_pr837_review;
+mod unit_ide_spec1330_review;
 mod unit_ide_stubs_and_hover;
