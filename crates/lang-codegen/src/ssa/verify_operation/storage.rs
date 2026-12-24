@@ -145,7 +145,7 @@ pub(super) fn nullable_loan_presence_contract(
                 Some(SsaTypeKind::InlineNullable { .. }) => {
                     lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::InlineNullable
                 }
-                _ if module.map_result_value(target).is_some() => {
+                _ if module.presence_payload_type(target).is_some() => {
                     lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::MapResult
                 }
                 _ => lang_codegen_kernel::storage_op_contract::NullableLoanTargetKind::Other,

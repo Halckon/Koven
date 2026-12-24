@@ -652,7 +652,14 @@ impl Checker<'_, '_> {
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
-        let needs_local_destructuring = self.scope_has_potentially_repeating_while()
+        // 判空后的来源只有 Refine 能降级，不存在可退回的旧循环路线。
+        let narrowed_source = self
+            .inputs
+            .typed
+            .non_null_use(self.id(self.ungrouped(source)))
+            .is_some();
+        let needs_local_destructuring = !narrowed_source
+            && self.scope_has_potentially_repeating_while()
             && if is_temporary {
                 !self.scope_requires_refine_without_when()
             } else {

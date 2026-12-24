@@ -358,6 +358,14 @@ impl Checker<'_, '_> {
                             .is_some_and(|ty| self.move_value_class(ty)))
                 {
                     if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+                        // 只有构造与调用的临时值登记了析构；`(if … ).p.id` 等没有。
+                        if self
+                            .expression_type(parent.expression())
+                            .is_none_or(|ty| self.copyability_of(ty) == Copyability::MoveOnly)
+                            && !self.inputs.is_call(self.ungrouped(parent.expression()))
+                        {
+                            return false;
+                        }
                         // `mk().p.id`：父对象先求值为临时值，读完叶子后析构。
                         let admitted = self.shared_field_read_type(expression, Some(parent))
                             == Some(self.c(projection.ty()));

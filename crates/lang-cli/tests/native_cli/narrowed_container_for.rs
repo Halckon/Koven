@@ -132,3 +132,44 @@ fun main(): Unit {
         b"bc\n10\ndrop 2\ndrop 1\ndrop 4\ndrop 3\ncleared\n",
     );
 }
+
+/// 函数里有 `while` 时，遍历判空后的来源不得退回只支持非空来源的旧路线。
+#[test]
+fn an_unrelated_while_does_not_disable_the_iteration() {
+    assert_both_native_entries(
+        r#"class Token(val id: Int) { deinit() { println("free ${this.id}") } }
+fun tokens(size: Int): List<Token>? { if (size == 0) { return null }
+    return listOf(Token(2), Token(3)) }
+fun total(own xs: List<Token>?): Int { var i = 0
+    if (xs == null) { return 0 }
+    for (x in xs) { i += x.id }
+    while (i < 9) { i += 1 }
+    return i }
+fun nested(xs: List<Int>?): Int { var i = 0
+    if (xs == null) { return 0 }
+    while (i < 5) { for (x in xs) { i += x } }
+    return i }
+fun main(): Unit {
+    println("${total(tokens(2))} ${total(tokens(0))}")
+    println("${nested(listOf(1, 2))} ${nested(null)}")
+}
+"#,
+        b"free 3\nfree 2\n9 0\n6 0\n",
+    );
+}
+
+/// 借用的 `Map?` 可以只判空而不读取内容。
+#[test]
+fn a_borrowed_nullable_map_can_be_tested_alone() {
+    assert_both_native_entries(
+        r#"fun missing(m: Map<Int, Int>?): Boolean { return m == null }
+fun score(m: Map<Int, Int>?, n: Map<Int, Int>?): Int { if (m == null || n == null) { return 1 }
+    return 0 }
+fun main(): Unit {
+    println("${missing(mapOf(1 to 2))} ${missing(null)}")
+    println("${score(mapOf(1 to 2), mapOf(3 to 4))} ${score(mapOf(1 to 2), null)}")
+}
+"#,
+        b"false true\n0 1\n",
+    );
+}

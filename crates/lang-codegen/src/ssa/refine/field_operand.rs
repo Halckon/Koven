@@ -153,6 +153,15 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// 构造或调用表达式。
+    pub(super) fn is_call(&self, expression: ExpressionId) -> bool {
+        self.parsed
+            .ast()
+            .expressions()
+            .get(expression)
+            .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
+    }
+
     /// 共享或独占形参、已形成的自有局部，或 `own` 形参：读取其字段时所有者必定存在。
     fn readable_owner(&self, symbol: lang_frontend::name_resolution::UnitSymbolId) -> bool {
         let owned = self.owned;
