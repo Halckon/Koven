@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1178 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1179 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1403,6 +1403,7 @@
 - [SPEC-1361](1361-v1-n04-shared-receiver-capture.md)：普通闭包以共享借用捕获当前接收者
 - [SPEC-1362](1362-v1-n04-subject-when-callable-selection.md)：带主体的 `when` 选择函数引用
 - [SPEC-1363](1363-v1-n04-selected-callable-borrow-argument.md)：运行时选出的函数引用直接作 Borrow 回调实参
+- [SPEC-1364](1364-v1-n03-owned-null-guard.md)：自有局部判空后的读取
 - [SPEC-1370](1370-v1-l2-value-class-scalar-field-chains.md)：值类与混合字段链里的标量字段直接读取
 - [SPEC-1371](1371-v1-l2-nested-string-field-borrows.md)：字段链里的 `String` 借给插值与同步调用
 - [SPEC-1372](1372-v1-n03-elvis-branch-local-calls.md)：可空回退里的分支内调用与 `Unit?` 回退

@@ -249,14 +249,8 @@ impl Builder<'_, '_> {
                         self.goto(target, span)?;
                     }
                     self.finish_drops(&operand_drops);
-                    self.pending_views.push(super::View {
-                        symbol: fact.symbol(),
-                        slot: view,
-                        target: on_non_null,
-                        borrowed_source: Some(source),
-                        when_scope: None,
-                        loop_depth: self.loops.len(),
-                    });
+                    let view = self.guard_view(fact.symbol(), view, on_non_null, Some(source));
+                    self.pending_views.push(view);
                     return Ok(());
                 }
                 let bool_ty = self.ssa_type(self.expression_type(expression)?, span)?;
@@ -365,14 +359,8 @@ impl Builder<'_, '_> {
                 self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
             } else {
                 // The view stays live in the branch it enters; Borrow uses read through it.
-                self.pending_views.push(super::View {
-                    symbol: fact.symbol(),
-                    slot: view,
-                    target: on_non_null,
-                    borrowed_source: None,
-                    when_scope: None,
-                    loop_depth: self.loops.len(),
-                });
+                let view = self.guard_view(fact.symbol(), view, on_non_null, None);
+                self.pending_views.push(view);
             }
             self.emit_drops(&operand_drops)?;
             self.entry_dead

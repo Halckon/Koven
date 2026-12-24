@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1178 份）"]
+subgraph Garchive["已完成（archive，1179 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1174,6 +1174,7 @@ subgraph Garchive["已完成（archive，1178 份）"]
   S1361["S1361<br/>普通闭包以共享借用捕获当前接收者"]
   S1362["S1362<br/>带主体的 when 选择函数引用"]
   S1363["S1363<br/>运行时选出的函数引用直接作 Borrow 回调实参"]
+  S1364["S1364<br/>自有局部判空后的读取"]
   S1370["S1370<br/>值类与混合字段链里的标量字段直接读取"]
   S1371["S1371<br/>字段链里的 String 借给插值与同步调用"]
   S1372["S1372<br/>可空回退里的分支内调用与 Unit? 回退"]
@@ -3991,6 +3992,7 @@ S1126 --> S1127
 | SPEC-1361 | archive | [1361-v1-n04-shared-receiver-capture.md](1361-v1-n04-shared-receiver-capture.md) |
 | SPEC-1362 | archive | [1362-v1-n04-subject-when-callable-selection.md](1362-v1-n04-subject-when-callable-selection.md) |
 | SPEC-1363 | archive | [1363-v1-n04-selected-callable-borrow-argument.md](1363-v1-n04-selected-callable-borrow-argument.md) |
+| SPEC-1364 | archive | [1364-v1-n03-owned-null-guard.md](1364-v1-n03-owned-null-guard.md) |
 | SPEC-1370 | archive | [1370-v1-l2-value-class-scalar-field-chains.md](1370-v1-l2-value-class-scalar-field-chains.md) |
 | SPEC-1371 | archive | [1371-v1-l2-nested-string-field-borrows.md](1371-v1-l2-nested-string-field-borrows.md) |
 | SPEC-1372 | archive | [1372-v1-n03-elvis-branch-local-calls.md](1372-v1-n03-elvis-branch-local-calls.md) |

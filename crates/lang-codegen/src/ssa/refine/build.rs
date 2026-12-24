@@ -769,6 +769,24 @@ impl Builder<'_, '_> {
         self.active_views.retain(|view| view.symbol != symbol);
     }
 
+    /// 判空或分支证明在当前循环层激活的视图。
+    fn guard_view(
+        &self,
+        symbol: UnitSymbolId,
+        slot: Slot,
+        target: BlockRef,
+        borrowed_source: Option<Slot>,
+    ) -> View {
+        View {
+            symbol,
+            slot,
+            target,
+            borrowed_source,
+            when_scope: None,
+            loop_depth: self.loops.len(),
+        }
+    }
+
     /// 最内层循环之外的活动视图数；它们排在循环内视图之前。
     pub(super) fn outer_loop_views(&self) -> usize {
         self.active_views

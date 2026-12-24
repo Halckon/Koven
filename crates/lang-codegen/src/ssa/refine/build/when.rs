@@ -402,25 +402,13 @@ impl Builder<'_, '_> {
                 .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
                 && let Some((symbol, slot, borrowed_source)) = string_view
             {
-                self.active_views.push(View {
-                    symbol,
-                    slot,
-                    target: body,
-                    borrowed_source,
-                    when_scope: None,
-                    loop_depth: self.loops.len(),
-                });
+                let view = self.guard_view(symbol, slot, body, borrowed_source);
+                self.active_views.push(view);
             }
             if let Some((case, slot)) = selected_case {
                 self.borrowed_cases.push((case, slot));
-                self.active_views.push(View {
-                    symbol: case.symbol,
-                    slot,
-                    target: body,
-                    borrowed_source: None,
-                    when_scope: None,
-                    loop_depth: self.loops.len(),
-                });
+                let view = self.guard_view(case.symbol, slot, body, None);
+                self.active_views.push(view);
             }
             if matches!(subject, Some(WhenSubject::Nullable { .. })) {
                 self.enter_nullable_when_arm(subject, index, body, span)?;
