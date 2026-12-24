@@ -194,10 +194,7 @@ fn stable_owned_field_path(
             return false;
         }
         let mut matched = nominal.fields().iter().filter(|row| row.symbol() == field);
-        if !matched
-            .next()
-            .is_some_and(|row| row.ty() == projection.ty())
-            || matched.next().is_some()
+        if matched.next().is_none_or(|row| row.ty() != projection.ty()) || matched.next().is_some()
         {
             return false;
         }
