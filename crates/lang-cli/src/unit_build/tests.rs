@@ -900,9 +900,26 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
 
     let single = super::ResourceIntake::Single.allows(&view);
     let project_allowed = super::ResourceIntake::Project(project).allows(&view);
-    assert!(single);
-    // Observe the same policy used before native object emission. Never
-    // treat admission as successful SSA, or freeze today's rejection.
+    assert!(single && project_allowed);
+    // Keep the real sealed receipt but change the host capability alone.
+    // Neither missing/wrong builtin identity nor a different user can admit it.
+    for (users, builtin_result) in [
+        (vec![*user], None),
+        (vec![*user], Some(*user)),
+        (vec![builtin], Some(builtin)),
+    ] {
+        let wrong = crate::project_build::ProjectResourceSources {
+            user_pair: project.user_pair,
+            complementary_user_triple: project.complementary_user_triple,
+            users,
+            standard: project.standard.clone(),
+            production_loop_roots: project.production_loop_roots.clone(),
+            builtin_result,
+        };
+        assert!(!super::ResourceIntake::Project(&wrong).allows(&view));
+    }
+    // Observe actual frontend admission before native object emission;
+    // this test makes no claim about SSA or native execution.
     let actual = super::check_project_unit_frontend(snapshot, &prepared.types, Some(project));
     eprintln!(
         "active Err Project receipt: control={:?} payload={:?} root={:?} user={user:?} builtin={builtin:?} result_test={:?} bound_test={:?} single={single} project={project_allowed} frontend={}",
@@ -916,20 +933,9 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
             Err(error) => error.to_string(),
         },
     );
-    match actual {
-        Ok(checked) => {
-            assert!(project_allowed);
-            assert!(matches!(
-                checked.products,
-                super::CheckedProducts::PreparedResource { .. }
-            ));
-        }
-        Err(error) => {
-            assert!(!project_allowed);
-            assert!(
-                matches!(error, UnitBuildError::IncompleteOwnership),
-                "{error:?}"
-            );
-        }
-    }
+    let checked = actual.expect("authenticated actual Project frontend");
+    assert!(matches!(
+        checked.products,
+        super::CheckedProducts::PreparedResource { .. }
+    ));
 }
