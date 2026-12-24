@@ -634,13 +634,27 @@ impl RefineInputs<'_> {
         })
     }
 
-    /// String or Rc narrowing (plus a borrowed nullable class formal) used after this control.
+    /// String, Rc or class narrowing used after this control.
     pub(super) fn nullable_handle_narrowing_used_after(
         &self,
         symbol: UnitSymbolId,
         control: Span,
     ) -> bool {
-        self.borrowed_narrowing_used_after(symbol, control)
+        if self.borrowed_narrowing_used_after(symbol, control) {
+            return true;
+        }
+        // 借用形参的 class 收窄另有形状限制，这里只放行自己持有的 owner。
+        let class = |declaration| {
+            let signature = self.typed.signatures().declaration(declaration);
+            signature
+                .and_then(|signature| signature.nominal())
+                .map(|nominal| nominal.kind())
+                == Some(lang_frontend::type_checking::NominalKind::Class)
+        };
+        self.owned.binding_kind(symbol).is_none()
+            && self.narrowing_used_after(symbol, control, |kind| {
+                matches!(kind, UnitTypeKind::Nominal { declaration, .. } if class(*declaration))
+            })
     }
 
     pub(super) fn narrowing_used_after(

@@ -433,6 +433,15 @@ impl Checker<'_, '_> {
                 };
                 self.view_symbols.extend(when_true);
                 let (reaches_then, reaches_else) = self.condition_outcomes(condition);
+                // 结果类型与函数返回类型一致时，分支尾部可以移走已收窄的 owner，与 `return` 相同。
+                if ty == self.inputs.return_type && self.copyability_of(ty) == Copyability::MoveOnly
+                {
+                    for branch in [Some(then_branch), else_branch].into_iter().flatten() {
+                        let tail = self.callable_branch_tail(branch);
+                        self.owner_tails
+                            .extend(tail.map(|tail| self.id(self.ungrouped(tail))));
+                    }
+                }
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
                 let then_ok = !reaches_then || self.statement(then_branch);
@@ -653,7 +662,7 @@ impl Checker<'_, '_> {
             && self.copyability_of(narrowed) == Copyability::MoveOnly
             && (self.c(fact.declared_type()) == self.inputs.return_type
                 || (narrowed == self.inputs.return_type
-                    && self.string(narrowed)
+                    && (self.string(narrowed) || self.class(narrowed))
                     && !self.is_map_remove_symbol(symbol)))
     }
 
@@ -822,8 +831,12 @@ impl Checker<'_, '_> {
         match self.inputs.typed.non_null_use(self.id(expression)) {
             // Only Copyable inners are narrowed by value in the migrated subset.
             Some(fact) => {
+                let narrowed = self.c(fact.narrowed_type());
                 fact.symbol() == symbol
-                    && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::Copyable
+                    && (self.copyability_of(narrowed) == Copyability::Copyable
+                        || (narrowed == self.inputs.return_type
+                            && self.owner_tails.contains(&self.id(expression))
+                            && self.returned_nullable_owner(expression)))
             }
             None => true,
         }

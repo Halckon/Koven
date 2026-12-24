@@ -154,7 +154,9 @@ impl Checker<'_> {
                     self.check_map_membership(id, left, right, state)
                 } else if let Some(arguments) = self.sequential_membership_arguments(id) {
                     self.check_call(id, None, &arguments, state)
-                } else if self.uses_string_binary_operands(left, operator, right) {
+                } else if self.uses_string_binary_operands(left, operator, right)
+                    || self.is_nominal_comparison(id, left)
+                {
                     self.check_binary_read(id, left, right, state)
                 } else {
                     let flows = self.check_expression(left, state, ExpressionUse::Read)?;
