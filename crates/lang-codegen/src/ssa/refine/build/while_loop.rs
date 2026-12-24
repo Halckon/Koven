@@ -102,6 +102,8 @@ impl Builder<'_, '_> {
         self.fresh_loop_boundary(2, span)?;
         // The condition's pending outer operands also reach the loop exit.
         let exit_temporaries = self.temporaries.clone();
+        let exit_pending_loans = self.pending_call_loans.clone();
+        let exit_short_ranges = self.short_ranges.clone();
         if self.body.blocks[body_block.0].has_predecessor {
             let mark = self.enter(body_block);
             self.loops.push(LoopFrame {
@@ -145,6 +147,18 @@ impl Builder<'_, '_> {
             let frame = self.loops.pop().expect("while frame pushed above");
             self.leave(mark, span)?;
             self.invariant_while_body_end(invariant.as_ref(), body_block, reached, span)?;
+            // An early Return retires pending call loans on its own path. When
+            // the body has no continuing or break edge, the condition-false
+            // predecessor alone supplies the exit: it still holds these loans.
+            if !reached
+                && !frame.broken
+                && self.body.blocks[finished.0].has_predecessor
+                && self.pending_call_loans.is_empty()
+                && !exit_pending_loans.is_empty()
+            {
+                self.pending_call_loans = exit_pending_loans;
+                self.short_ranges = exit_short_ranges;
+            }
             if reached {
                 self.loop_receipt_boundary(invariant.as_ref(), 3, span)?;
                 let cb = self.cb_backedge(statement, header, span)?;
