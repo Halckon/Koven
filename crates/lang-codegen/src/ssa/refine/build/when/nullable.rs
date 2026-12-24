@@ -98,8 +98,7 @@ impl Builder<'_, '_> {
                 self.temporaries.insert(*operand, owner);
             }
         }
-        let presence_only = nullable_when::refined_owned_string_presence_only(inputs, source.plan)
-            || nullable_when::owned_class_replacement_target(inputs, source.plan).is_some();
+        let presence_only = nullable_when::refined_owned_string_presence_only(inputs, source.plan);
         let proof = (!presence_only).then(|| {
             self.body.slot(EntityType::Loan {
                 kind: LoanKind::Shared,
@@ -784,7 +783,7 @@ impl Builder<'_, '_> {
                 slot: proof,
                 target,
                 borrowed_source: None,
-                when_scope: Some((control, owner)),
+                when_scope: (!inputs.ordinary_when(control)).then_some((control, owner)),
                 loop_depth: self.loops.len(),
             });
         } else {

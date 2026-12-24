@@ -662,7 +662,7 @@ impl Checker<'_, '_> {
                     && self.view_symbols.contains(&symbol)
                     && self.copyability_of(narrowed) == Copyability::MoveOnly
                     && self.storage_type(narrowed)
-                    && self.inputs.typed.nullable_when_use(self.id(root)).is_none()
+                    && self.inputs.scoped_when_use(self.id(root)).is_none()
                     && !self.is_map_remove_symbol(symbol)
             })
             .map(|fact| fact.symbol());

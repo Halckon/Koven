@@ -173,6 +173,8 @@ mod nullable_map_values;
 mod nullable_move_only_enum;
 #[path = "native_cli/nullable_scalar_field.rs"]
 mod nullable_scalar_field;
+#[path = "native_cli/nullable_when_arm.rs"]
+mod nullable_when_arm;
 #[path = "native_cli/owned_null_guard.rs"]
 mod owned_null_guard;
 #[path = "native_cli/temporary_field_reads.rs"]

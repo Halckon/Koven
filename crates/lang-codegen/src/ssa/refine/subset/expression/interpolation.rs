@@ -111,7 +111,7 @@ impl Checker<'_, '_> {
     fn interpolation_proof_operand(&self, expression: ExpressionId, ty: UnitTypeId) -> bool {
         let root = self.ungrouped(expression);
         let id = self.id(root);
-        self.inputs.typed.nullable_when_use(id).is_none()
+        self.inputs.scoped_when_use(id).is_none()
             && self.inputs.typed.non_null_use(id).is_some_and(|fact| {
                 self.c(fact.narrowed_type()) == ty
                     && self.reference(root) == Some(fact.symbol())

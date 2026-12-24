@@ -685,7 +685,7 @@ impl Checker<'_, '_> {
             && self.reference(root) == Some(fact.symbol())
             && self.known.contains(&fact.symbol())
             && self.view_symbols.contains(&fact.symbol());
-        if ok && self.inputs.typed.nullable_when_use(id).is_some() {
+        if ok && self.inputs.scoped_when_use(id).is_some() {
             self.when_view_reads.insert(id);
         }
         Some(ok)

@@ -520,7 +520,7 @@ impl Builder<'_, '_> {
         if !self.move_only(self.c(fact.narrowed_type())) {
             return Ok(None);
         }
-        let view = if let Some(witness) = self.inputs.typed.nullable_when_use(self.unit(root)) {
+        let view = if let Some(witness) = self.inputs.scoped_when_use(self.unit(root)) {
             self.active_views
                 .iter()
                 .rev()

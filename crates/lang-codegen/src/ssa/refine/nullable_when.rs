@@ -1,29 +1,22 @@
 //! Shared read-only provenance checks for nullable When admission and construction.
 //! This borrows the analysis owner's plan; it does not create frontend facts or owners.
-#[path = "nullable_when/factory_overwrite.rs"]
-mod factory_overwrite;
-pub(super) use factory_overwrite::owned_class_factory_overwrite_target;
-
-#[path = "nullable_when/read_then_clear.rs"]
-mod read_then_clear;
-pub(super) use read_then_clear::owned_class_observe_then_clear_target;
-pub(super) use read_then_clear::static_output;
+#[path = "nullable_when/static_output.rs"]
+mod static_output;
+pub(super) use static_output::static_output;
 
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        BorrowBindingStorage, ConstructionRootKind, OwnershipBindingKind,
-        UnitCallArgumentOwnershipKind, UnitDropPoint, UnitLoanTarget,
-        UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        BorrowBindingStorage, OwnershipBindingKind, UnitCallArgumentOwnershipKind, UnitDropPoint,
+        UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
-    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition, WhenEntry},
+    parser::{Expression, LiteralKind, Statement, WhenCondition, WhenEntry},
     type_checking::{
         BuiltinType, CallableResultSource, CompilationUnitTypes, Copyability, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, NullableWhenSubjectCategory, ParameterMode,
-        UnitCallTarget, UnitConstructionTarget, UnitExpressionId, UnitNullableWhenDescriptor,
-        UnitNullableWhenDomain, UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        UnitCallTarget, UnitExpressionId, UnitNullableWhenDescriptor, UnitNullableWhenDomain,
+        UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -97,144 +90,6 @@ fn owned_string_presence_candidate(
         && typed.types().get(descriptor.inner_type())
             == Some(&UnitTypeKind::Builtin(BuiltinType::String))
         && plan.uses().is_empty()
-}
-
-/// The initial narrowed target is a write, not an actual payload read. In
-/// this slice the selected non-null arm directly starts by replacing it.
-pub(super) fn owned_class_replacement_target(
-    inputs: &RefineInputs<'_>,
-    plan: &UnitNullableWhenOwnershipPlan,
-) -> Option<UnitExpressionId> {
-    let descriptor = plan.descriptor();
-    let root = descriptor.stable_symbol()?;
-    if descriptor.source_category() != NullableWhenSubjectCategory::OwnedRoot
-        || !plan.uses().is_empty()
-        || !matches!(
-            inputs.typed.types().get(inputs.concrete(descriptor.inner_type())?),
-            Some(UnitTypeKind::Nominal { declaration, .. })
-                if inputs.typed.signatures().declaration(*declaration)
-                    .and_then(|entry| entry.nominal())
-                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-        )
-    {
-        return None;
-    }
-    let [_, arm] = descriptor.entries() else {
-        return None;
-    };
-    let ast = inputs.parsed.ast();
-    let Statement::ControlBody { elements } =
-        ast.statements().get(arm.body().statement()).ok()?.payload()
-    else {
-        return None;
-    };
-    let Statement::Expression { expression } =
-        ast.statements().get(*elements.first()?).ok()?.payload()
-    else {
-        return None;
-    };
-    let Expression::Assignment {
-        operator: AssignmentOperator::Assign,
-        target,
-        value,
-        ..
-    } = ast.expressions().get(*expression).ok()?.payload()
-    else {
-        return None;
-    };
-    if !matches!(
-        ast.expressions().get(*target).ok()?.payload(),
-        Expression::Name
-    ) {
-        return None;
-    }
-    let value_id = UnitExpressionId::new(inputs.source_unit, *value);
-    match ast.expressions().get(*value).ok()?.payload() {
-        Expression::Name => {}
-        Expression::Literal(LiteralKind::Null) => {
-            let inner = inputs.concrete(descriptor.inner_type())?;
-            if inputs.typed.is_resource_type(inner) != Some(false)
-                || !matches!(
-                    inputs.typed.types().get(inner),
-                    Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty()
-                )
-                || inputs.typed.expression_type(value_id) != Some(descriptor.nullable_type())
-            {
-                return None;
-            }
-        }
-        Expression::Call { arguments, .. } if arguments.is_empty() => {
-            checked_empty_replacement_construction(inputs, descriptor.inner_type(), value_id)?;
-        }
-        _ => return None,
-    }
-    let assignment = inputs
-        .typed
-        .assignment(UnitExpressionId::new(inputs.source_unit, *expression))?;
-    if assignment.target() != UnitExpressionId::new(inputs.source_unit, *target)
-        || assignment.value() != value_id
-    {
-        return None;
-    }
-    let target = assignment.target();
-    let mut uses = inputs.nullable_when_uses(descriptor.expression());
-    let use_ = uses.next()?;
-    if uses.next().is_some()
-        || use_.reference() != target
-        || use_.expression() != target
-        || use_.symbol() != root
-        || use_.entry_index() != 1
-        || use_.body() != arm.body()
-        || use_.subject() != descriptor.subject()
-        || Some(use_.source_generation()) != descriptor.source_generation()
-        || assignment.operator() != AssignmentOperator::Assign
-        || assignment.target_type() != descriptor.nullable_type()
-        || !assignment.falls_through()
-        || !inputs.has_named_drop_at(UnitDropPoint::AfterExpression(descriptor.subject()), root)
-    {
-        return None;
-    }
-    Some(target)
-}
-
-// Only an empty primary constructor is in this slice. A general call or
-// constructor operand can access the old storage, diverge, or introduce
-// additional obligations; none can rely on the write-only evidence here.
-fn checked_empty_replacement_construction(
-    inputs: &RefineInputs<'_>,
-    inner: UnitTypeId,
-    value: UnitExpressionId,
-) -> Option<()> {
-    let typed = inputs.typed;
-    let inner = inputs.concrete(inner)?;
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(inner)
-    else {
-        return None;
-    };
-    let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
-    let construction = typed.construction(value)?;
-    let plan = inputs.unique_construction_plan(value)?;
-    let root = plan.root_obligation()?;
-    (nominal.kind() == NominalKind::Class
-        && arguments.is_empty()
-        && nominal.fields().is_empty()
-        && typed.is_resource_type(inner) == Some(false)
-        && construction.expression() == value
-        && construction.target() == UnitConstructionTarget::Nominal(*declaration)
-        && construction.instance().type_arguments().is_empty()
-        && construction.arguments().is_empty()
-        && inputs.concrete(construction.result_type()) == Some(inner)
-        && typed.expression_falls_through(value) == Some(true)
-        && plan.target() == construction.target()
-        && plan.deliveries().is_empty()
-        && plan.terminating_operand().is_none()
-        && root.kind() == ConstructionRootKind::HeapOwner
-        && root.construction() == value
-        && inputs.concrete(root.result_type()) == Some(inner))
-    .then_some(())
 }
 
 pub(super) struct Source<'a> {
@@ -393,6 +248,7 @@ pub(super) fn source<'i, 'a>(
         _ => None,
     };
     if loan_kind.is_some()
+        && !inputs.ordinary_when(control)
         && (!inputs
             .concrete(descriptor.inner_type())
             .is_some_and(|inner| {

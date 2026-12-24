@@ -172,7 +172,7 @@ impl Builder<'_, '_> {
         let inputs = self.inputs;
         let call = self.unit(call_expression);
         let argument_id = self.unit(argument);
-        let Some(witness) = inputs.typed.nullable_when_use(argument_id) else {
+        let Some(witness) = inputs.scoped_when_use(argument_id) else {
             return Ok(None);
         };
         // The ordinary call path uses the Copyable value already narrowed on this edge.
@@ -271,7 +271,7 @@ impl Builder<'_, '_> {
         let mut current = argument;
         loop {
             let id = self.unit(current);
-            let actual = inputs.typed.nullable_when_use(id).ok_or_else(missing)?;
+            let actual = inputs.scoped_when_use(id).ok_or_else(missing)?;
             if actual.expression() != id
                 || actual.reference() != witness.reference()
                 || actual.control() != witness.control()

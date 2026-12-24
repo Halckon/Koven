@@ -519,7 +519,7 @@ impl Checker<'_, '_> {
         container_ty: UnitTypeId,
     ) -> bool {
         let id = self.id(self.ungrouped(receiver));
-        self.inputs.typed.nullable_when_use(id).is_none()
+        self.inputs.scoped_when_use(id).is_none()
             && self.inputs.typed.non_null_use(id).is_some_and(|proof| {
                 self.view_symbols.contains(&proof.symbol())
                     && self.owned_proof(proof.symbol())
