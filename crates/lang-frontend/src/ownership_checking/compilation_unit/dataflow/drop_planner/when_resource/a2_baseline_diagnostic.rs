@@ -197,20 +197,18 @@ fn original_joined_result_reports_active_err_receipt_boundary() {
             assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             assert_eq!(flow.deferred, [marker]);
             assert_eq!(owned.deferred(), &[marker]);
-            for row in [planner_receipt, published, checked].into_iter().flatten() {
+            assert!(raw_move, "active payload must supply its real move");
+            for row in [
+                planner_receipt.expect("active payload must have a raw planner receipt"),
+                published.expect("active payload must have a published receipt"),
+                checked.expect("active payload must have a checked receipt"),
+            ] {
                 assert_eq!(row.marker, marker);
                 assert_eq!(row.root(), root_symbol);
                 assert_eq!(row.payload(), expression(field_text));
                 assert_eq!(row.consumed_entry(), 0);
                 assert_eq!(row.retained_entry(), 1);
                 assert_eq!(row.continuation(), expression(r#"println("joined")"#));
-            }
-            if !is_err {
-                assert!(
-                    raw_move,
-                    "the original retained control must supply its real move"
-                );
-                assert!(checked.is_some(), "the existing Ok control must seal");
             }
             assert!(
                 owned.validate().is_err(),
