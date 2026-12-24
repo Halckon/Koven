@@ -786,3 +786,150 @@ fn mirrored_split_complementary_sinks_use_actual_three_source_receipt() {
     );
     assert!(super::ResourceIntake::Project(project).allows(&view));
 }
+
+#[test]
+fn original_joined_active_err_reports_actual_project_resource_intake() {
+    use crate::{project_build::prepare_project_unit, project_command::TemporaryDirectory};
+    use lang_frontend::{
+        analysis::analyze_final_basic_unit_ownership,
+        ownership_checking::{OwnershipDeferredReason, prepared_resource_refine_view},
+        type_checking::{UnitTypeKind, complete_compilation_unit_types},
+    };
+    use std::fs;
+
+    // Read the actual native fixture's exact substitution, not a synthetic
+    // receipt or a different source pretending to be builtin Result.
+    const NATIVE_TEST: &str = include_str!("../../tests/native_cli/enum_payload_consume.rs");
+    let substitution = NATIVE_TEST
+        .split_once("fn joined_local_result_active_err_source() -> String {")
+        .unwrap()
+        .1;
+    let arm = |binding| {
+        substitution
+            .split_once(binding)
+            .unwrap()
+            .1
+            .split_once("\"#;")
+            .unwrap()
+            .0
+    };
+    let old = arm("let old = r#\"");
+    let inverse = arm("let inverse = r#\"");
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/joined_local_result.ko");
+    assert_eq!(fixture.matches(old).count(), 1);
+    let program = fixture.replace(old, inverse);
+    let dir = TemporaryDirectory::create().expect("actual project temporary directory");
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.ko"), &program).unwrap();
+    let manifest = dir.path().join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"native-entry\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    let prepared = prepare_project_unit(&manifest, &[], false).expect("actual project input");
+    let snapshot = &prepared.snapshot;
+    let sources = snapshot.sources();
+    let inputs = snapshot.inputs();
+    let names = snapshot.validated_names().expect("actual validated names");
+    let project = prepared
+        .resource_sources
+        .as_ref()
+        .expect("actual source registration");
+    let [user] = prepared.root_sources.as_slice() else {
+        panic!("sole actual production source");
+    };
+    assert_eq!(sources.source_text(*user), Ok(program.as_str()));
+    assert_eq!(project.users.as_slice(), [*user]);
+    assert!(project.complementary_user_triple.is_none());
+    let builtin = project
+        .builtin_result
+        .expect("actual authorized builtin Result source");
+    assert_ne!(builtin, *user);
+    assert!(project.standard.contains(&builtin));
+
+    let raw = check_compilation_unit_types(sources, &inputs, names, &prepared.types)
+        .expect("actual project types");
+    let final_types =
+        complete_compilation_unit_types(sources, &inputs, names, &prepared.types, &raw)
+            .expect("actual final types")
+            .to_owned_receipt();
+    let (outcome, _) = analyze_final_basic_unit_ownership(
+        sources,
+        &inputs,
+        names,
+        &prepared.types,
+        raw,
+        &final_types,
+    )
+    .expect("actual ordinary ownership");
+    let (typed, owned) = outcome.into_result().expect("actual analyzed products");
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let view =
+        prepared_resource_refine_view(sources, &inputs, names, &prepared.types, &typed, &owned)
+            .expect("same actual analysis")
+            .expect("sealed receipt before host policy");
+    let row = view.when_resource().expect("actual when resource");
+    let index = names.names().index();
+    let caller = row.callable().source_unit();
+    assert_eq!(index.source_units()[caller.index()].source_id(), *user);
+    assert_eq!(row.original().source_id(), *user);
+    assert!(view.callers().is_empty());
+    assert!(
+        matches!(owned.deferred(), [marker] if marker.expression() == row.control()
+        && marker.reason() == OwnershipDeferredReason::ResourceLifetime)
+    );
+    let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().types().get(row.resource())
+    else {
+        panic!("actual Result nominal");
+    };
+    assert_eq!(
+        names.names().builtin_result_declaration(),
+        Some(*declaration)
+    );
+    let owner = &index.declarations()[declaration.index()];
+    assert_eq!(owner.id(), *declaration);
+    assert_ne!(owner.source_unit(), caller);
+    assert_eq!(
+        index.source_units()[owner.source_unit().index()].source_id(),
+        builtin
+    );
+    assert_eq!(owner.name_span().source_id(), builtin);
+    assert!(row.result_test().is_none() && row.bound_test().is_none());
+    assert!(row.ordered_preceding().next().is_none());
+
+    let single = super::ResourceIntake::Single.allows(&view);
+    let project_allowed = super::ResourceIntake::Project(project).allows(&view);
+    assert!(single);
+    // Observe the same policy used before native object emission. Never
+    // treat admission as successful SSA, or freeze today's rejection.
+    let actual = super::check_project_unit_frontend(snapshot, &prepared.types, Some(project));
+    eprintln!(
+        "active Err Project receipt: control={:?} payload={:?} root={:?} user={user:?} builtin={builtin:?} result_test={:?} bound_test={:?} single={single} project={project_allowed} frontend={}",
+        row.control(),
+        row.payload(),
+        row.root(),
+        row.result_test(),
+        row.bound_test(),
+        match &actual {
+            Ok(_) => "admitted".to_owned(),
+            Err(error) => error.to_string(),
+        },
+    );
+    match actual {
+        Ok(checked) => {
+            assert!(project_allowed);
+            assert!(matches!(
+                checked.products,
+                super::CheckedProducts::PreparedResource { .. }
+            ));
+        }
+        Err(error) => {
+            assert!(!project_allowed);
+            assert!(
+                matches!(error, UnitBuildError::IncompleteOwnership),
+                "{error:?}"
+            );
+        }
+    }
+}
