@@ -37,8 +37,8 @@ macOS arm64，LLVM 21.1.8，debug `kovenc`。
 
 | 验收项 | 实测结果 |
 |---|---|
-| `python3 -m unittest scripts.tests.test_generated_lowering` | 20 条通过 |
-| 种子 1–8 共 1920 案例 | 1884 通过、36 未实现、0 缺陷；含 `carried` 的 531 例、含 `endless` 的 553 例通过；`carried` 的循环上界与条件随机，部分案例运行时未实际重赋 |
-| 灵敏度对照：未含 SPEC-1322–1325 修复的旧编译器，240 案例 | 命令失败，报出 41 个缺陷 |
+| `python3 -m unittest scripts.tests.test_generated_lowering` | 22 条通过 |
+| 种子 1–8 共 1920 案例 | 1879 通过、41 未实现、0 缺陷；含 `carried` 的 542 例、含 `endless` 的 551 例通过；`carried` 的循环上界与条件随机，部分案例运行时未实际重赋 |
+| 灵敏度对照（合入 `v3` 修正前的生成器）：未含 SPEC-1322–1325 修复的旧编译器，240 案例 | 命令失败，报出 41 个缺陷 |
 
 Linux、ASan/LSan 未运行。

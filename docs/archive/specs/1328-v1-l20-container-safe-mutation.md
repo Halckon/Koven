@@ -38,7 +38,7 @@ macOS arm64，LLVM 21.1.8，SPEC-1327–1329 合流候选。
 
 | 验收项 | 实测结果 |
 |---|---|
-| `native_cli` 定向：`container_safe_mutation`、`elvis`、`collection_` | 195 条通过 |
+| `native_cli` 定向：`container_safe_mutation`、`elvis`、`collection_`、`enum_`、`result_`、`builtin_members` | 379 条通过 |
 | `lang-codegen` 的 `refine` 单元测试 | 625 条通过，60 条原本标为忽略、未运行 |
 | `lang-cli` 单元测试（含标准源身份） | 107 条通过 |
 | 离线所有权内核 CI 任务的全部步骤 | 通过 |
