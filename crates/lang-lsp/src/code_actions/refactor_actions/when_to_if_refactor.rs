@@ -64,8 +64,7 @@ pub(super) fn add_when_to_if_refactors(
         if !has_else && !is_statement {
             continue;
         }
-        if is_statement && !arms_join_as_if(typed, parsed, source_unit, when_id, entries, has_else)
-        {
+        if is_statement && !arms_join_as_if(typed, parsed, source_unit, entries, has_else) {
             continue;
         }
         let when_span = node.span();
@@ -183,7 +182,6 @@ fn arms_join_as_if(
     typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     source_unit: SourceUnitId,
-    when_id: ExpressionId,
     entries: &[WhenEntry],
     has_else: bool,
 ) -> bool {
@@ -194,10 +192,8 @@ fn arms_join_as_if(
     };
     let nothing = UnitTypeKind::Builtin(BuiltinType::Nothing);
     let unit = UnitTypeKind::Builtin(BuiltinType::Unit);
-    if !has_else && kind_of(when_id) == Some(&nothing) {
-        return false;
-    }
     let mut joined: Option<&UnitTypeKind> = (!has_else && entries.len() > 1).then_some(&unit);
+    let mut completes = has_else;
     for entry in entries {
         // 末项不是表达式的分支结果为 `Unit`。
         let Some(kind) = branch_tail(parsed, entry.body).map_or(Some(&unit), kind_of) else {
@@ -206,11 +202,13 @@ fn arms_join_as_if(
         if *kind == nothing {
             continue;
         }
+        completes = true;
         if **joined.get_or_insert(kind) != *kind {
             return false;
         }
     }
-    true
+    // 穷尽且各分支都不正常结束的 `when` 不会落空，去掉穷尽性后会多出一条落空路径。
+    completes
 }
 
 fn is_pure_repeatable_subject(parsed: &ParsedFile, mut expr_id: ExpressionId) -> bool {

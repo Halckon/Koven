@@ -113,7 +113,7 @@ fn partially_consumed_resource_this_is_deferred_like_a_named_owner() {
     for resource in [
         "class A { deinit() {}",
         "class A(val guard: Guard) {",
-        "class A<T>(val value: T) {",
+        "fun use(): Unit { A<Guard>(Guard()).run(true) }\nclass A<T>(val value: T) {",
         "enum class A { One(guard: Guard), Nil;",
     ] {
         for body in CONDITIONAL_CONSUMERS {
@@ -141,6 +141,28 @@ fn interface_default_this_is_deferred_only_when_an_implementor_holds_a_resource(
     defers_resource(&program("class A(val guard: Guard) : Finish {"));
     // 无关的资源 class 不影响纯内存实现。
     accepts(&program("class A(val name: String) : Finish {"));
+}
+
+/// 泛型接收者按实际实例判定：无关资源不影响纯内存实例，资源实例或无法列举的实例仍须拒绝。
+#[test]
+fn generic_this_is_classified_by_its_instances() {
+    let program = |uses: &str| {
+        format!(
+            "fun tick(): Unit {{}}\nclass Guard {{ deinit() {{}} }}\n\
+             class A<T>(val value: T) {{\n own fun finish(): Unit {{}}\n\
+             own fun run(flag: Boolean): Unit {{ if (flag) {{ this.finish() }}; tick() }} }}\n{uses}"
+        )
+    };
+    accepts(&program(
+        "fun main(): Unit { A<Int>(1).run(true); A<String>(\"a\").run(false) }",
+    ));
+    // 从未实例化的模板不会运行，不能让整个编译单元被拒绝。
+    accepts(&program(""));
+    defers_resource(&program("fun main(): Unit { A<Guard>(Guard()).run(true) }"));
+    defers_resource(&program(
+        "fun <U> go(own value: U): Unit { A<U>(value).run(true) }\n\
+         fun main(): Unit { go<Guard>(Guard()) }",
+    ));
 }
 
 #[test]

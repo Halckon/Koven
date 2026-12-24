@@ -439,19 +439,18 @@ fn add_names_to_call_arguments_refactor_inserts_parameter_names_and_skips_alread
     );
 
     // 3. Negative check: already-named call must NOT offer the action.
-    for (req_id, needle) in [(4, "port = 443")] {
-        let acts = request_code_actions(
-            &client,
-            req_id,
-            &uri,
-            pos_of(&after2, needle),
-            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
-        );
-        assert!(
-            !acts.iter().any(|a| a.title == "Add argument names to call"),
-            "must not offer Add argument names to call at `{needle}`, got: {acts:?}"
-        );
-    }
+    let needle = "port = 443";
+    let acts = request_code_actions(
+        &client,
+        4,
+        &uri,
+        pos_of(&after2, needle),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    assert!(
+        !acts.iter().any(|a| a.title == "Add argument names to call"),
+        "must not offer Add argument names to call at `{needle}`, got: {acts:?}"
+    );
 
     shutdown_server(&client, handle);
 }

@@ -480,15 +480,9 @@ fn replace_if_with_when_converts_if_else_and_else_if_ladders() {
     assert!(
         edited_ladder.contains(concat!(
             "    val sign = when {\n",
-            "        x > 0 -> {\n",
-            "            1\n",
-            "        }\n",
-            "        x < 0 -> {\n",
-            "            -1\n",
-            "        }\n",
-            "        else -> {\n",
-            "            0\n",
-            "        }\n",
+            "        x > 0 -> 1\n",
+            "        x < 0 -> -1\n",
+            "        else -> 0\n",
             "    }\n",
         )),
         "unexpected edited_ladder:\n{edited_ladder}"

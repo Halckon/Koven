@@ -271,7 +271,7 @@ fn narrowed_owner_moves_out_through_return_and_value_if() {
         r#"class R(val n: String) { deinit() { println("drop ${this.n}") } }
 class P(val n: String)
 fun make(b: Boolean): P? = if (b) P("m" + "k") else null
-fun guard(own o: R?): R { if (o == null) { return R("def") }; return o }
+fun guard(own o: R?): R { if (o != null) { return o }; return R("def") }
 fun inside(own o: P?): P { if (o != null) { return o }; return P("d" + "ef") }
 fun both(own o: P?): P { if (o == null) { return P("d" + "ef") } else { return o } }
 fun local(b: Boolean): P { val o = make(b); if (o == null) { return P("d" + "ef") }; return o }

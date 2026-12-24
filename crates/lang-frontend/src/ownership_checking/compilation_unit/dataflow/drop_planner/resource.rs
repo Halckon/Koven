@@ -75,7 +75,22 @@ impl DropPlanner<'_, '_> {
                             .any(|field| self.may_hold_resource(field.ty()))
                 });
         }
-        // 泛型模板：整个编译单元不存在任何资源来源时，任何实例都是纯内存。
+        // 泛型模板：每个实例都会作为类型出现在编译单元中，全部可判定时以实例为准。
+        // 实例仍含类型参数时无法逐一列举，退回到“单元内不存在任何资源来源”。
+        if let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(ty) {
+            let instances = (0..typed.types().len())
+                .map(UnitTypeId::new)
+                .filter(|&instance| {
+                    instance != ty
+                        && matches!(typed.types().get(instance),
+                            Some(UnitTypeKind::Nominal { declaration: other, .. }) if other == declaration)
+                })
+                .map(|instance| typed.is_resource_type(instance))
+                .collect::<Option<Vec<_>>>();
+            if let Some(instances) = instances {
+                return instances.contains(&true);
+            }
+        }
         nominals().any(|nominal| nominal.has_deinit())
             || (0..typed.types().len()).any(|index| {
                 matches!(

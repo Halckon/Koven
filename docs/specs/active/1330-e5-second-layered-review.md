@@ -45,31 +45,31 @@
 | ID | 问题 | 处置 |
 |---|---|---|
 | B0 | SPEC-0392 §656 初稿每次换算 LSP 位置都扫描全文，绕过 `SourceMap` 检查点 | 登记源码时记录裸 CR 标记 |
-| S1 | 约 2500 项的平坦左结合链或后缀链使名称解析、最终准入线程栈溢出 | 待修：左深高度计入有界预算 |
-| S2 | 格式化删除必要空格：`- -1`→`--1`、`! !b`→`!!b`、`r? .a`→`r?.a` | 待修 |
-| S3 | 换行后的 `::name` 被并入上一条表达式 | 待修：`parser/engine/block.rs` 边界集合 |
-| S4 | `(1⏎+2)`、注释邻接处格式化不幂等 | 待修 |
-| T1 | override 可收紧类型参数 bound，绕过 `Transferable` 等上界；实测 `Rc` 进入另一线程 | 待修：`signatures/members.rs` 的 `MemberContract` |
-| T2 | override 不比较 `borrow … from` 的种类与来源 | 待修：同上 |
-| T3 | 有主体 `when` 的整数字面量不按主体类型定型 | 待修：`checker/when/selector.rs` |
-| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者待 Elvis 在途分支合入后修；后者需按收窄类型捕获 |
-| R1 | `MutableList` 移空后析构不释放缓冲区 | 待修：`define_container_drop` 按 length 判断分配 |
-| R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 待修：`container.rs` |
+| S1 | 约 2500 项的平坦左结合链或后缀链使名称解析、最终准入线程栈溢出 | 已修：文件入口按左深高度套用 1024 层预算；1025 层以上的平坦链改报资源错误，此前约 2000 项仍能编译 |
+| S2 | 格式化删除必要空格：`- -1`→`--1`、`! !b`→`!!b`、`r? .a`→`r?.a` | 已修：格式化保留分隔两个 token 所需的空格 |
+| S3 | 换行后的 `::name` 被并入上一条表达式 | 已修：`::` 加入块元素边界，Lean/Kani 模型同步 |
+| S4 | `(1⏎+2)`、注释邻接处格式化不幂等 | 已修：同 S2 |
+| T1 | override 可收紧类型参数 bound，绕过 `Transferable` 等上界；实测 `Rc` 进入另一线程 | 已修：`signatures/members/contract.rs` 比较上界 |
+| T2 | override 不比较 `borrow … from` 的种类与来源 | 已修：同上，另比较结果来源与函数类型参数模式 |
+| T3 | 有主体 `when` 的整数字面量不按主体类型定型 | 已修；`-(8)` 沿用现有规则，不算字面量 |
+| T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者由 v1 合流分支处理；后者未修，需按收窄类型捕获 |
+| R1 | `MutableList` 移空后析构不释放缓冲区 | 已修：`define_container_drop` 按 capacity 判断分配 |
+| R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 已修：增长越界时 abort `size overflow` |
 | R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 不修：现有验收用例要求遮蔽，见待裁定 2 |
-| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 待修；Elvis 实参待在途分支合入；其余登记为未完成迁移 |
-| L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 待修：删除旧实现，保留加固版 |
-| L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 待修 |
-| L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 待修 |
-| L4 | when→if 丢穷尽性与 statement 语义；给尾 lambda 加实参名；去括号或 Flip 产生泛型调用歧义；拼接转插值注入 | 待修 |
-| O1 | `own this` 被条件消费时，未消费路径提前析构资源（误编译） | 待修：`merge_resource_states` 未比较 `this` |
-| O2 | `Sender.send` 不检查 value 的 `Transferable` | 待修：`channel_members.rs` |
-| O3 | 经借用返回函数得到的闭包别名不延续内层捕获借用；当前仅 check 误接受 | 待修 |
-| O4 | 循环内新建的共享闭包捕获 Copyable 变量，跨回边写入不报冲突；当前仅 check 误接受 | 待修 |
-| O5 | `this` 作 `own` 实参时 check 以无位置的内部错误退出 | 待修：`dataflow/places.rs` |
-| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 待修：前两类在 drop planner 与 class 收窄准入，第三类在 `when`、`&&`、循环退出的 `this` 补偿 |
-| C1 | String/`String?` 主体的 `when`，候选可经 `inout` 或赋值改写主体（误编译）；候选移走主体时前端报内部错误 | 待修：候选求值期间主体保持共享借用，冲突报 L0135 |
-| C2 | MoveOnly 值类、枚举与 `T` 的 `v == eat(v)` 通过 check，构建报 InvalidModel | 待修：`uses_string_binary_operands` 只覆盖 String |
-| C3 | MoveOnly 值类、枚举 `==` 右侧提前退出时构建报内部错误 | 待修：`equality_operand_loan` |
+| R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 已修；Elvis 实参由 v1 合流分支处理；其余登记为未完成迁移 |
+| L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 已修：删除旧实现，保留加固版；相应动作标题随之统一 |
+| L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 已修：整数算术不重结合，也不跨短路移动 |
+| L3 | 去类型标注、内联、提取局部变量丢失上下文类型 | 已修：只在能证明类型不依赖上下文时提供 |
+| L4 | when→if 丢穷尽性与 statement 语义；给尾 lambda 加实参名；去括号或 Flip 产生泛型调用歧义；拼接转插值注入 | 已修：改写结果重新解析，新增诊断、泛型调用或丢失注释时不提供 |
+| O1 | `own this` 被条件消费时，未消费路径提前析构资源（误编译） | 已修：资源接收者只被部分路径消费时明确拒绝 |
+| O2 | `Sender.send` 不检查 value 的 `Transferable` | 已修：报 L0139，`::name` 及其 `val` 别名除外 |
+| O3 | 经借用返回函数得到的闭包别名不延续内层捕获借用；当前仅 check 误接受 | 已修：借用结束后才释放闭包环境 |
+| O4 | 循环内新建的共享闭包捕获 Copyable 变量，跨回边写入不报冲突；当前仅 check 误接受 | 已修：回边上的新捕获参与下一轮与 `break` 出口的冲突检查 |
+| O5 | `this` 作 `own` 实参时 check 以无位置的内部错误退出 | 已修：登记 `this` 的交付事实 |
+| O6 | MoveOnly 变量条件自赋值、窄化后的可空 class 按值消费、条件分支内 own 方法消费 `this`：check 通过，构建报 InvalidModel | 已修自赋值、窄化后经 `return` 或 `if` 尾部返回、非资源 `this` 的合流；其余按值消费（如 `eat(o)`）及带 `deinit` 的 `if (o == null) { return … }; return o` 改报 UnsupportedNode |
+| C1 | String/`String?` 主体的 `when`，候选可经 `inout` 或赋值改写主体（误编译）；候选移走主体时前端报内部错误 | 已修：候选求值期间主体保持共享借用，冲突报 L0135 |
+| C2 | MoveOnly 值类、枚举与 `T` 的 `v == eat(v)` 通过 check，构建报 InvalidModel | 已修：左侧在右侧求值期间受读取保护，冲突报 L0135 |
+| C3 | MoveOnly 值类、枚举 `==` 右侧提前退出时构建报内部错误 | 由 v1 合流分支处理：`equality_operand_loan` |
 
 L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
 S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中外，尚未独立复核。
