@@ -95,6 +95,8 @@ struct Checker<'i, 'a> {
     loops: usize,
     /// Whether the current statement is inside an if with two reachable outcomes.
     in_runtime_if_arm: bool,
+    /// Tails of a value `if` that deliver a MoveOnly result; a narrowed owner may move there.
+    owner_tails: BTreeSet<UnitExpressionId>,
     /// Routing gate: the function uses a construct whose family moved to this layer.
     migrated: bool,
     /// A validated local destructuring in this callable requires refinement.
@@ -152,6 +154,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         nullable: false,
         loops: 0,
         in_runtime_if_arm: false,
+        owner_tails: BTreeSet::new(),
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
@@ -477,6 +480,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         nullable: false,
         loops: 0,
         in_runtime_if_arm: false,
+        owner_tails: BTreeSet::new(),
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,

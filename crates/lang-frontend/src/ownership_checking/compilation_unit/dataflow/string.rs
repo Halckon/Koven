@@ -75,6 +75,62 @@ impl Checker<'_> {
                         && nullable_text_or_generic(right)))
     }
 
+    /// 非 Copyable 值的比较只读取两侧，左侧须保持可用直到右侧求值结束（Guide 10）。
+    /// 类型参数可能实例化为 MoveOnly，在模板里同样按需要保护处理。
+    pub(super) fn is_nominal_comparison(&self, binary: ExpressionId, left: ExpressionId) -> bool {
+        let comparison = matches!(
+            self.parsed
+                .ast()
+                .expressions()
+                .get(binary)
+                .map(|node| node.payload()),
+            Ok(Expression::Binary {
+                operator: BinaryOperator::Equal
+                    | BinaryOperator::NotEqual
+                    | BinaryOperator::Less
+                    | BinaryOperator::LessEqual
+                    | BinaryOperator::Greater
+                    | BinaryOperator::GreaterEqual,
+                ..
+            })
+        );
+        comparison && self.needs_read_protection(left)
+    }
+
+    /// Copyable 值读取后已是独立副本；其余值在后续表达式求值期间仍是原 owner。
+    fn needs_read_protection(&self, expression: ExpressionId) -> bool {
+        self.typed
+            .expression_type(self.unit_expression(expression))
+            .is_some_and(|ty| {
+                matches!(
+                    self.typed.copyability(ty),
+                    Copyability::MoveOnly | Copyability::Unknown
+                )
+            })
+    }
+
+    /// `when` 主体只求值一次，候选不得移动或改写它（Guide 06）。
+    pub(super) fn when_subject_loan(
+        &self,
+        control: ExpressionId,
+        subject: ExpressionId,
+        state: &State,
+    ) -> Result<Option<ActiveLoan>, OwnershipCheckingError> {
+        if !self.needs_read_protection(subject) {
+            return Ok(None);
+        }
+        let Some(place) = self.place(subject)? else {
+            return Ok(None);
+        };
+        Ok(Some(ActiveLoan {
+            owner: ActiveLoanOwner::WhenSubject(self.unit_expression(control)),
+            target: ActiveLoanTarget::Place(self.canonical_borrow_place(&place, state)),
+            kind: LoanKind::Shared,
+            reserved: false,
+            origin: self.parsed.ast().expressions().get(subject)?.span(),
+        }))
+    }
+
     pub(super) fn is_null_only_expression(&self, expression: ExpressionId) -> bool {
         let kind = self
             .typed
@@ -97,7 +153,7 @@ impl Checker<'_> {
     ) -> Result<Flows, OwnershipCheckingError> {
         let before = self.diagnostics.len();
         let mut flows = self.check_expression(left, state, ExpressionUse::Read)?;
-        let owner = ActiveLoanOwner::StringBinary(self.unit_expression(binary));
+        let owner = ActiveLoanOwner::BinaryRead(self.unit_expression(binary));
         if let Some(next) = flows.next.as_mut()
             && self.diagnostics.len() == before
             && !self.is_null_only_expression(left)
@@ -128,7 +184,12 @@ impl Checker<'_> {
                     self.publish_string_binary_field_loan(binary, left, field)?;
                     (false, None)
                 }
-                None => (false, self.place(left)?.filter(|place| place.is_root())),
+                None => (
+                    false,
+                    self.place(left)?.filter(|place| {
+                        place.is_root() || self.is_nominal_comparison(binary, left)
+                    }),
+                ),
             };
             if let Some(place) = target {
                 // The operator reads the completed left operand after evaluating the right.

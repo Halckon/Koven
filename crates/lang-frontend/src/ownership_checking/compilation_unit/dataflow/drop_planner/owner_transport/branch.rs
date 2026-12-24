@@ -462,6 +462,9 @@ impl DropPlanner<'_, '_> {
         }
         self.partial_resource
             .discard_unsealed_if(self.checker.unit_expression(id));
+        if branch_states.len() == 2 {
+            self.settle_replaced_exits(id, &[0, 1], &mut branch_states);
+        }
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);

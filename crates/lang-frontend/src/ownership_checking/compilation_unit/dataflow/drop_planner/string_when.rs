@@ -188,6 +188,7 @@ impl DropPlanner<'_, '_> {
         let usage = self.control_result_usage(id);
         let mut remaining = Some(state.clone());
         let mut exits = Vec::new();
+        let mut exit_branches = Vec::new();
         let last = candidates
             .last()
             .map(|&(entry, alternative, _)| (entry, alternative));
@@ -285,12 +286,14 @@ impl DropPlanner<'_, '_> {
             if evaluated? {
                 self.drop_branch_exit(id, entry_index, &mut branch);
                 exits.push(branch);
+                exit_branches.push(entry_index);
             }
         }
         if let Some(mut implicit) = remaining {
             self.drop_branch_entry(id, entries.len(), &[], &mut implicit);
             self.drop_branch_exit(id, entries.len(), &mut implicit);
             exits.push(implicit);
+            exit_branches.push(entries.len());
         }
         // No admitted candidate can diverge. Check every
         // source-required named/temporary obligation, including forbidden extra targets.
@@ -324,6 +327,7 @@ impl DropPlanner<'_, '_> {
             });
         }
         let continues = !exits.is_empty();
+        self.settle_replaced_exits(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         Ok(Some(continues))
     }

@@ -127,6 +127,42 @@ impl DropPlanner<'_, '_> {
         }
     }
 
+    /// 赋值右侧推迟释放目标旧值。若只有部分分支移走了旧值，合流后不再有唯一 owner 可交给
+    /// 赋值提交，因此仍持有它的分支在出口释放。各分支都未移走时照旧由提交释放。
+    pub(super) fn settle_replaced_exits(
+        &mut self,
+        control: ExpressionId,
+        branches: &[usize],
+        exits: &mut [ValueState],
+    ) {
+        debug_assert_eq!(branches.len(), exits.len());
+        let Some(replacements) = exits.first().map(|state| state.replacements.clone()) else {
+            return;
+        };
+        for symbol in replacements {
+            let retained = exits
+                .iter()
+                .filter(|state| state.position(symbol).is_some())
+                .count();
+            if retained == 0 || retained == exits.len() {
+                continue;
+            }
+            for (branch, state) in branches.iter().zip(exits.iter_mut()) {
+                // 分支结果已求值；暂时解除推迟，其余保护条件仍由 drop_named_asap 判断。
+                let deferred = std::mem::take(&mut state.replacements);
+                self.drop_named_asap(
+                    PlannerDropPoint::BranchExit {
+                        control,
+                        branch: *branch,
+                    },
+                    symbol,
+                    state,
+                );
+                state.replacements = deferred;
+            }
+        }
+    }
+
     pub(super) fn drop_owned_value(
         &mut self,
         point: PlannerDropPoint,

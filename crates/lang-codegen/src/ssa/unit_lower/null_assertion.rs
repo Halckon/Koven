@@ -5,7 +5,7 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::NonNullAssertionTransferKind,
     source::Span,
-    type_checking::{BuiltinType, UnitExpressionId, UnitTypeKind},
+    type_checking::{BuiltinType, Copyability, UnitExpressionId, UnitTypeKind},
 };
 
 use super::{
@@ -30,6 +30,19 @@ impl UnitExpressionLowerer<'_> {
         let Some(fact) = self.typed.non_null_use(id) else {
             return Ok(value);
         };
+        // 兼容路线没有“从可空 owner 取出内值”的操作；只有原样返回整个可空值才成立。
+        // 其他消费若继续下传包装值，会产出类型不符的 SSA。
+        if self.typed.copyability(fact.narrowed_type()) == Copyability::MoveOnly
+            && resolve_concrete_type(
+                self.typed,
+                fact.declared_type(),
+                self.substitutions,
+                self.static_self,
+                span,
+            )? != self.return_type
+        {
+            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+        }
         if self.typed.types().get(fact.narrowed_type())
             != Some(&UnitTypeKind::Builtin(BuiltinType::Char))
         {
