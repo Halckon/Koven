@@ -300,13 +300,12 @@ impl Checker<'_, '_> {
         owner_type: UnitTypeId,
         is_this: bool,
         inline_nullable: bool,
-        floating: bool,
         field_symbol: lang_frontend::name_resolution::UnitSymbolId,
     ) -> bool {
         self.migrated = true;
         (!inline_nullable || !is_this)
             && (self.value_class(owner_type)
-                || (!floating && !inline_nullable && self.move_value_class(owner_type)))
+                || (!inline_nullable && self.move_value_class(owner_type)))
             && self
                 .value_signature(owner_type)
                 .is_some_and(|(nominal, args)| {

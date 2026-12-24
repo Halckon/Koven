@@ -352,14 +352,14 @@ impl Checker<'_, '_> {
                     .aggregate_projection(self.id(self.ungrouped(receiver_expression)))
                     .is_some()
                 {
-                    let Some(owner) = self.field_loan_receiver(receiver_expression, true) else {
-                        return false;
-                    };
-                    if !self.class_field(owner, projection.field()) {
-                        return false;
-                    }
-                    self.migrated = true;
-                    return true;
+                    // 构造端对整条字段链统一就地借用后按值读取，值类中间层同样适用。
+                    let admitted = self
+                        .field_loan_receiver(receiver_expression, true)
+                        .is_some_and(|owner| self.class_field(owner, projection.field()))
+                        || self.shared_field_read_type(expression, None)
+                            == Some(self.c(projection.ty()));
+                    self.migrated |= admitted;
+                    return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
                 if typed.construction(self.id(constructor)).is_some()

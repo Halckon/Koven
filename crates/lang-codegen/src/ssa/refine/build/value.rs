@@ -549,6 +549,16 @@ impl Builder<'_, '_> {
                 {
                     return self.read_projected_field(expression, span);
                 }
+                // `h.m.c`：中间的 MoveOnly 值类字段不能整体取值，只沿字段链借用并读取叶子。
+                if self
+                    .inputs
+                    .typed
+                    .aggregate_projection(self.unit(receiver))
+                    .is_some()
+                    && self.move_only(self.expression_type(receiver)?)
+                {
+                    return self.read_projected_field(expression, span);
+                }
                 let non_null_use = self.inputs.typed.non_null_use(self.unit(receiver));
                 let owner_type = match non_null_use {
                     Some(fact) => self.c(fact.narrowed_type()),

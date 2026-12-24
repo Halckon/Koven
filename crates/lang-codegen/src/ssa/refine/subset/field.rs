@@ -21,7 +21,7 @@ use lang_frontend::{
 };
 
 use super::{Checker, receiver::Owner};
-use crate::ssa::{lowering_support::is_float_builtin, refine::RefineBody};
+use crate::ssa::refine::RefineBody;
 
 impl Checker<'_, '_> {
     /// Uncalled siblings do not contribute local storage types to this callable's plan.
@@ -877,16 +877,13 @@ impl Checker<'_, '_> {
             return false;
         };
         let field_type = self.c(projection.ty());
-        let floating =
-            matches!(self.kind(field_type), Some(UnitTypeKind::Builtin(b)) if is_float_builtin(*b));
         let inline_nullable = self.inline_nullable_field(field_type, projection.receiver());
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_type)
-            || !(self.scalar(field_type)
+            || !(self.nullable_scalar_inner(field_type)
                 || self.range_type(field_type)
                 || self.value_class(field_type)
                 || self.enum_type(field_type)
-                || floating
                 || inline_nullable)
         {
             return false;
@@ -989,12 +986,6 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        self.value_class_field_admitted(
-            owner_type,
-            is_this,
-            inline_nullable,
-            floating,
-            projection.field(),
-        )
+        self.value_class_field_admitted(owner_type, is_this, inline_nullable, projection.field())
     }
 }
