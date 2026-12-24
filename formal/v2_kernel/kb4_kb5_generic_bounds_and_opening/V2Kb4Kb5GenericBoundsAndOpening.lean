@@ -180,4 +180,39 @@ theorem dispatch_exclusive_slot_vs_iface (mode : AccessMode) (ifaceId siteId : N
 theorem monomorphized_rejects_all_ifaces (i j : Nat) :
     satisfiesIfaceBound (.monomorphized i) j = false := rfl
 
+-- ============================================================================
+-- Theorem 12–17: Exact bound characterizations & Skolem self-satisfaction
+-- ============================================================================
+
+theorem boxWellFormed_iff_escapable (p : CapProfile) :
+    boxWellFormed p = true ↔ p.escapable = true := by
+  cases p with
+  | mk e f i tr =>
+    cases e <;> simp [boxWellFormed, satisfiesBound, boxOptOutBound]
+
+theorem viewParamBound_iff (p : CapProfile) :
+    satisfiesBound p viewParamBound = true ↔ p.forgettable = true ∧ p.implicitDrop = true := by
+  cases p with
+  | mk e f i tr =>
+    cases f <;> cases i <;> simp [satisfiesBound, viewParamBound]
+
+theorem defaultParamBound_iff (p : CapProfile) :
+    satisfiesBound p defaultParamBound = true ↔
+      p.escapable = true ∧ p.forgettable = true ∧ p.implicitDrop = true := by
+  cases p with
+  | mk e f i tr =>
+    cases e <;> cases f <;> cases i <;> simp [satisfiesBound, defaultParamBound]
+
+theorem rcWellFormed_iff (p : CapProfile) :
+    rcWellFormed p = true ↔
+      p.escapable = true ∧ p.forgettable = true ∧ p.implicitDrop = true := by
+  exact defaultParamBound_iff p
+
+theorem openedSkolem_satisfies_self (i s : Nat) :
+    satisfiesIfaceBound (.openedSkolem i s) i = true := by
+  simp [satisfiesIfaceBound]
+
+theorem dispatchExistential_payload_supports_no_whole_slot (i s : Nat) :
+    supportsWholeSlotOps (dispatchExistential .payloadAccess i s) = false := rfl
+
 end V2Kb4Kb5GenericBoundsAndOpening

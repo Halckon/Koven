@@ -194,6 +194,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::ProjectedSwap { .. }
             | Operation::ContainerAppend { .. }
             | Operation::ContainerAppendInout { .. }
+            | Operation::ContainerMutateInout { .. }
             | Operation::ContainerClear { .. }
             | Operation::ContainerRemoveAt { .. }
             | Operation::ContainerRemoveFirst { .. }

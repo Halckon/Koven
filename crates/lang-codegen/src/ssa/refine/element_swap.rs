@@ -68,6 +68,23 @@ impl RefineInputs<'_> {
         &self,
         target: UnitExpressionId,
     ) -> Option<UnitSymbolId> {
+        self.inout_element_formal(target, false)
+    }
+
+    /// Find the exact Inout formal for a supported Array or MutableList element
+    /// place used by direct assignment and compound assignment.
+    pub(super) fn inout_mutable_element_formal(
+        &self,
+        target: UnitExpressionId,
+    ) -> Option<UnitSymbolId> {
+        self.inout_element_formal(target, true)
+    }
+
+    fn inout_element_formal(
+        &self,
+        target: UnitExpressionId,
+        allow_mutable_list: bool,
+    ) -> Option<UnitSymbolId> {
         let element = self.typed.element_place(target)?;
         let receiver = element.receiver();
         if target.source_unit() != self.source_unit
@@ -88,13 +105,16 @@ impl RefineInputs<'_> {
         }
         let element = self.concrete(element.element_type())?;
         let UnitTypeKind::Intrinsic {
-            constructor: IntrinsicTypeConstructor::Array,
+            constructor,
             arguments,
         } = self.typed.types().get(container)?
         else {
             return None;
         };
-        (arguments.as_slice() == [element]
+        let container_ok = matches!(constructor, IntrinsicTypeConstructor::Array)
+            || (allow_mutable_list && matches!(constructor, IntrinsicTypeConstructor::MutableList));
+        (container_ok
+            && arguments.as_slice() == [element]
             && matches!(
                 self.typed.types().get(element)?,
                 UnitTypeKind::Builtin(b)

@@ -143,4 +143,44 @@ theorem od1_forbids_iff_bare_borrow (t : AddrOfTarget) :
       t = .bareBorrowParam ∨ t = .bareInoutParam ∨ t = .bareLocalBorrow := by
   cases t <;> simp [allowExplicitAddrOf]
 
+-- ============================================================================
+-- Theorem 14–19: Positive OD1 characterization & sub-statement liveness corollaries
+-- ============================================================================
+
+theorem od1_allows_iff_non_bare (t : AddrOfTarget) :
+    allowExplicitAddrOf t = true ↔
+      t = .ownedLocal ∨ t = .projectedFieldOfBorrow ∨ t = .explicitSlotField := by
+  cases t <;> simp [allowExplicitAddrOf]
+
+theorem loanLiveAtArg_exit_true (f : SubStmtLoanFact) (h : f.liveAtStmtExit = true) :
+    loanLiveAtArg f = true :=
+  later_or_exit_use_stays_live f (Or.inl h)
+
+theorem loanLiveAtArg_laterArg_true (f : SubStmtLoanFact) (h : f.usedInLaterArg = true) :
+    loanLiveAtArg f = true :=
+  later_or_exit_use_stays_live f (Or.inr h)
+
+theorem loanLiveAtArg_false_iff (f : SubStmtLoanFact) :
+    loanLiveAtArg f = false ↔
+      f.liveAtStmtExit = false ∧ f.usedInLaterArg = false ∧
+      f.inPendingArgs = false ∧ f.observableDeinit = false := by
+  cases f with
+  | mk e l p o =>
+    cases e <;> cases l <;> cases p <;> cases o <;> simp [loanLiveAtArg]
+
+theorem coarseLoanLive_false_implies_substmt_false (f : SubStmtLoanFact) (u : Bool)
+    (h : coarseLoanLive f u = false) :
+    loanLiveAtArg f = false := by
+  cases hlive : loanLiveAtArg f
+  · rfl
+  · exfalso
+    have hc := substmt_refines_coarse f u hlive
+    rw [hc] at h
+    cases h
+
+theorem coarseLoanLive_monotone_usedEarlier (f : SubStmtLoanFact)
+    (_ : coarseLoanLive f false = true) :
+    coarseLoanLive f true = true := by
+  simp [coarseLoanLive]
+
 end V2Kb2Od1BindingSlotAndSubstmt

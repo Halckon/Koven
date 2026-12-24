@@ -570,6 +570,15 @@ pub(super) fn apply_operation(
                 module, function, *owner, aliases, state, location, origin, errors,
             );
         }
+        Operation::ContainerMutateInout {
+            loan,
+            index,
+            element,
+            ..
+        } => element_swap::verify_container_mutate_inout(
+            module, function, *loan, *index, *element, aliases, reborrows, state, location, origin,
+            errors,
+        ),
         Operation::ContainerRemoveAt { owner, index } => {
             check_and_consume_container_owner(
                 module,

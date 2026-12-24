@@ -11,8 +11,8 @@ pub(in crate::ssa) use container::list_initializer_thunk;
 use container::{
     container_append_contract, container_clear_contract, container_construct_contract,
     container_element_place_contract, container_generate_contract, container_insert_at_contract,
-    container_length_contract, container_remove_at_contract, container_remove_endpoint_contract,
-    container_replace_contract, container_swap_contract,
+    container_length_contract, container_mutate_inout_contract, container_remove_at_contract,
+    container_remove_endpoint_contract, container_replace_contract, container_swap_contract,
 };
 pub(in crate::ssa) use storage::aggregate_explode_contract;
 use storage::{
@@ -554,6 +554,14 @@ pub(super) fn verify_operation(
                                 && value_type(function, *element) == Some(ty))
                 )
         }
+        Operation::ContainerMutateInout {
+            loan,
+            kind,
+            index,
+            element,
+        } => container_mutate_inout_contract(
+            module, function, *loan, *kind, *index, *element, &results,
+        ),
         Operation::ContainerClear { owner } => {
             container_clear_contract(module, function, *owner, &results)
         }

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1140 份）"]
+subgraph Garchive["已完成（archive，1145 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1141,6 +1141,11 @@ subgraph Garchive["已完成（archive，1140 份）"]
   S1292["S1292<br/>inout MutableMap.put 与 remove ?: ... Elvis 汇合"]
   S1293["S1293<br/>inout MutableMap 只读操作与下标写入"]
   S1294["S1294<br/>闭合泛型根枚举直含 IntRange/LongRange 载荷 Map 键"]
+  S1295["S1295<br/>inout MutableList&lt;T&gt; 变更方法支持（clear/removeAt/removeFirst/removeLast/insertAt）"]
+  S1296["S1296<br/>可变字段接收者的 MutableList&lt;T&gt; 变更方法支持"]
+  S1297["S1297<br/>可变字段接收者的 MutableList&lt;T&gt;.add 支持"]
+  S1298["S1298<br/>inout MutableList&lt;T&gt; 元素赋值与复合赋值支持"]
+  S1299["S1299<br/>可变字段接收者的容器元素赋值与复合赋值支持"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -3920,6 +3925,11 @@ S1126 --> S1127
 | SPEC-1292 | archive | [1292-v1-l20-inout-mutable-map-put-remove-elvis.md](1292-v1-l20-inout-mutable-map-put-remove-elvis.md) |
 | SPEC-1293 | archive | [1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md) |
 | SPEC-1294 | archive | [1294-v1-l1-generic-enum-range-map-keys.md](1294-v1-l1-generic-enum-range-map-keys.md) |
+| SPEC-1295 | archive | [1295-inout-mutable-list-mutating-ops.md](1295-inout-mutable-list-mutating-ops.md) |
+| SPEC-1296 | archive | [1296-mutable-list-field-mutating-ops.md](1296-mutable-list-field-mutating-ops.md) |
+| SPEC-1297 | archive | [1297-mutable-list-field-add.md](1297-mutable-list-field-add.md) |
+| SPEC-1298 | archive | [1298-inout-mutable-list-index-assignment.md](1298-inout-mutable-list-index-assignment.md) |
+| SPEC-1299 | archive | [1299-container-field-index-assignment.md](1299-container-field-index-assignment.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
