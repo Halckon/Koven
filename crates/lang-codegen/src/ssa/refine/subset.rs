@@ -168,6 +168,20 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     };
+    if let RefineBody::Lambda(thunk) = &inputs.body {
+        // 外层已判空的捕获在闭包体内按需重新取得视图；能否按非空读取仍由前端事实决定。
+        checker.view_symbols = thunk
+            .captures
+            .iter()
+            .filter(|capture| {
+                checker.symbol_type(capture.symbol).is_some_and(|ty| {
+                    matches!(checker.kind(ty), Some(UnitTypeKind::Nullable(inner))
+                        if checker.copyability_of(*inner) == Copyability::MoveOnly)
+                })
+            })
+            .map(|capture| capture.symbol)
+            .collect();
+    }
     if let RefineBody::Lambda(parent) = &inputs.body
         && parent.environment.is_some()
         && let [field] = parent.captures.as_slice()

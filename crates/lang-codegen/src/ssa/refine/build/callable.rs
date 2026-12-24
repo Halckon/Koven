@@ -841,6 +841,7 @@ impl Builder<'_, '_> {
             ),
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Move) => {
                 self.sync_dead();
+                self.end_views_of(symbol, span)?;
                 self.dead.insert(symbol);
                 self.bindings
                     .get(&symbol)

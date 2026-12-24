@@ -17,6 +17,7 @@ use lang_frontend::{
 };
 
 use super::Checker;
+use crate::ssa::refine::RefineBody;
 
 mod borrowed_element;
 #[cfg(test)]
@@ -590,7 +591,13 @@ impl Checker<'_, '_> {
         Some(symbol)
     }
 
-    /// 判空后的借用形参或自有局部容器：读取沿用判空边建立的共享视图。
+    /// 当前闭包体捕获的外层绑定。
+    fn captured(&self, symbol: UnitSymbolId) -> bool {
+        matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+            if thunk.captures.iter().any(|capture| capture.symbol == symbol))
+    }
+
+    /// 判空后的借用形参、自有局部或闭包捕获的容器：读取沿用判空边建立的共享视图。
     fn narrowed_container(&self, receiver: ExpressionId, container_ty: UnitTypeId) -> bool {
         self.inputs
             .typed
@@ -598,6 +605,7 @@ impl Checker<'_, '_> {
             .is_some_and(|proof| {
                 self.view_symbols.contains(&proof.symbol())
                     && (self.owned_proof(proof.symbol())
+                        || self.captured(proof.symbol())
                         || self.inputs.borrowed_nullable_inline_inner(proof.symbol())
                             == Some(container_ty))
                     && self.c(proof.narrowed_type()) == container_ty

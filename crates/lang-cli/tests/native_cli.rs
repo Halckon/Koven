@@ -153,6 +153,8 @@ mod collection_sort;
 mod container_safe_mutation;
 #[path = "native_cli/elvis_read_only_fallback.rs"]
 mod elvis_read_only_fallback;
+#[path = "native_cli/narrowed_capture.rs"]
+mod narrowed_capture;
 #[path = "native_cli/narrowed_container_for.rs"]
 mod narrowed_container_for;
 #[path = "native_cli/narrowed_container_mutation.rs"]
