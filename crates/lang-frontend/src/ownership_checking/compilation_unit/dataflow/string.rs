@@ -77,24 +77,26 @@ impl Checker<'_> {
 
     /// 非 Copyable 值的比较只读取两侧，左侧须保持可用直到右侧求值结束（Guide 10）。
     /// 类型参数可能实例化为 MoveOnly，在模板里同样按需要保护处理。
+    /// 与 `null` 比较时右侧没有可移动左侧的求值，沿用原有判空路径。
     pub(super) fn is_nominal_comparison(&self, binary: ExpressionId, left: ExpressionId) -> bool {
-        let comparison = matches!(
-            self.parsed
-                .ast()
-                .expressions()
-                .get(binary)
-                .map(|node| node.payload()),
-            Ok(Expression::Binary {
-                operator: BinaryOperator::Equal
-                    | BinaryOperator::NotEqual
-                    | BinaryOperator::Less
-                    | BinaryOperator::LessEqual
-                    | BinaryOperator::Greater
-                    | BinaryOperator::GreaterEqual,
-                ..
-            })
-        );
-        comparison && self.needs_read_protection(left)
+        let Ok(node) = self.parsed.ast().expressions().get(binary) else {
+            return false;
+        };
+        let Expression::Binary {
+            operator:
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterEqual,
+            right,
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        !self.is_null_only_expression(*right) && self.needs_read_protection(left)
     }
 
     /// Copyable 值读取后已是独立副本；其余值在后续表达式求值期间仍是原 owner。
@@ -131,7 +133,28 @@ impl Checker<'_> {
         }))
     }
 
+    /// 恒为 `null` 的操作数没有需要保护或析构的 owner；上下文可能把字面量定型为 `String?`。
     pub(super) fn is_null_only_expression(&self, expression: ExpressionId) -> bool {
+        let mut leaf = expression;
+        while let Ok(Expression::Group { expression }) = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(leaf)
+            .map(|node| node.payload())
+        {
+            leaf = *expression;
+        }
+        if matches!(
+            self.parsed
+                .ast()
+                .expressions()
+                .get(leaf)
+                .map(|node| node.payload()),
+            Ok(Expression::Literal(LiteralKind::Null))
+        ) {
+            return true;
+        }
         let kind = self
             .typed
             .expression_type(self.unit_expression(expression))
