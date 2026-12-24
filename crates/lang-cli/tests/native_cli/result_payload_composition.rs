@@ -495,3 +495,100 @@ fun main() {
         b"8\nue\nnb-ok\nnb-null\nnb-err\nni:9\n",
     );
 }
+
+/// SPEC-1351：已收窄 `Result` 的 Map 载荷读取 `.size` 只借用载荷；原 `Result` 仍是唯一 owner，
+/// 在循环提前离开与正常作用域结束时各析构一次。
+#[test]
+fn map_payload_size_borrows_the_result_owner() {
+    assert_both_native_entries(
+        r#"class Res(val tag: String) { deinit() { println("drop " + this.tag) } }
+enum class Bag { Full(items: MutableMap<Int, Res>), Empty }
+fun load(k: Int): Result<MutableMap<Int, Res>, String> {
+    if (k == 0) { return Err("missing") }
+    var items = mutableMapOf<Int, Res>()
+    items.put(1, Res("m${k}"))
+    return Ok(items)
+}
+fun fixed(): Result<Map<String, Int>, String> = Ok(mapOf("a" to 1, "b" to 2))
+fun show(own r: Result<MutableMap<Int, Res>, String>): Unit {
+    val guard = Res("guard")
+    when (r) {
+        is Ok -> {
+            println("${r.success.size}")
+            println("${r.success.size + 1}")
+        }
+        is Err -> println(r.error)
+    }
+    println("shown")
+}
+fun main(): Unit {
+    show(load(5))
+    show(load(0))
+    for (i in 1..<4) {
+        val r = load(i)
+        when (r) {
+            is Ok -> {
+                if (r.success.size == i) { continue }
+                println("break")
+                break
+            }
+            is Err -> println(r.error)
+        }
+    }
+    val f = fixed()
+    when (f) {
+        is Ok -> println("${f.success.size}")
+        is Err -> println(f.error)
+    }
+    var items = mutableMapOf<Int, Res>()
+    items.put(7, Res("bag"))
+    val bag = Bag.Full(items)
+    when (bag) {
+        is Bag.Full -> println("${bag.items.size}")
+        is Bag.Empty -> println("empty")
+    }
+    println("end")
+}
+"#,
+        b"1\n2\nshown\ndrop guard\ndrop m5\nmissing\nshown\ndrop guard\n\
+drop m1\nbreak\ndrop m2\n2\n1\nend\ndrop bag\n",
+    );
+}
+
+/// 载荷 Map 的键查询尚未接线：必须明确报未实现，不能产生无效 SSA。
+#[test]
+fn map_payload_queries_are_explicitly_unsupported() {
+    let directory = TestDirectory::create();
+    for (name, query) in [
+        ("contains", r#"println("${r.success.contains("a")}")"#),
+        ("infix", r#"println("${"a" in r.success}")"#),
+        ("index", r#"println("${r.success["a"] ?: -1}")"#),
+        (
+            "get",
+            r#"{ val v = r.success.get("a"); println("${v ?: -1}") }"#,
+        ),
+    ] {
+        let source = directory.join(&format!("{name}.ko"));
+        fs::write(
+            &source,
+            format!(
+                r#"fun load(): Result<Map<String, Int>, String> = Ok(mapOf("a" to 1))
+fun main(): Unit {{
+    val r = load()
+    when (r) {{
+        is Ok -> {query}
+        is Err -> println(r.error)
+    }}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        let executed = run([OsStr::new("run"), source.as_os_str()]);
+        assert_eq!(executed.status.code(), Some(2), "{name}: {executed:?}");
+        assert!(
+            String::from_utf8_lossy(&executed.stderr).contains("UnsupportedNode"),
+            "{name}: {executed:?}"
+        );
+    }
+}
