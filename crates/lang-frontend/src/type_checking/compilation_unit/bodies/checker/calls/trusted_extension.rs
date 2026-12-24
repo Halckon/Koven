@@ -16,13 +16,14 @@ impl BodyChecker<'_> {
             .is_empty())
     }
 
-    pub(super) fn trusted_extension_candidates(
+    /// 已由 import 或同 package 绑定的声明，加上内建环境 `koven.core` 中的同名声明；
+    /// 是否为 receiver 匹配的可信扩展由调用方继续过滤。
+    fn visible_extension_declarations(
         &self,
         source: SourceUnitId,
-        ty: UnitTypeId,
         name: Span,
-    ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
-        let declarations = match self
+    ) -> Result<Vec<DeclarationId>, CompilationUnitTypeError> {
+        let mut declarations = match self
             .names
             .value_lookup_hints()
             .iter()
@@ -31,8 +32,26 @@ impl BodyChecker<'_> {
         {
             Some(UnitReferenceTarget::Declaration(id)) => vec![*id],
             Some(UnitReferenceTarget::OverloadSet(ids)) => ids.clone(),
-            _ => return Ok(Vec::new()),
+            _ => Vec::new(),
         };
+        let name = self.sources.slice(name).map_err(TypeCheckingError::from)?;
+        for id in &self.indexes.core_declarations {
+            if self.names.index().declarations()[id.index()].name() == name
+                && !declarations.contains(id)
+            {
+                declarations.push(*id);
+            }
+        }
+        Ok(declarations)
+    }
+
+    pub(super) fn trusted_extension_candidates(
+        &self,
+        source: SourceUnitId,
+        ty: UnitTypeId,
+        name: Span,
+    ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
+        let declarations = self.visible_extension_declarations(source, name)?;
         let mut candidates = Vec::new();
         for declaration in declarations {
             let Some(callable) = self
@@ -83,17 +102,7 @@ impl BodyChecker<'_> {
         } else {
             receiver_type
         };
-        let declarations = match self
-            .names
-            .value_lookup_hints()
-            .iter()
-            .find(|hint| hint.source_unit() == source && hint.span() == name)
-            .map(|hint| hint.target())
-        {
-            Some(UnitReferenceTarget::Declaration(id)) => vec![*id],
-            Some(UnitReferenceTarget::OverloadSet(ids)) => ids.clone(),
-            _ => return Ok(None),
-        };
+        let declarations = self.visible_extension_declarations(source, name)?;
         let mut matched = Vec::new();
         let mut non_inference_failures = Vec::new();
         for declaration in declarations {

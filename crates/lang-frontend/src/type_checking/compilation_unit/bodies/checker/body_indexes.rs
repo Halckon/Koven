@@ -12,6 +12,8 @@ pub(super) struct BodyIndexes<'a> {
     pub(super) stable_flow_symbols: BTreeSet<UnitSymbolId>,
     pub(super) constant_declaration_count: usize,
     pub(super) constructor_while_callables: Vec<ConstructorWhileCallables>,
+    /// `koven.core` 的顶层声明；其中的可信扩展属于内建环境，成员访问无需 import。
+    pub(super) core_declarations: Vec<DeclarationId>,
 }
 
 impl<'a> BodyIndexes<'a> {
@@ -60,6 +62,17 @@ impl<'a> BodyIndexes<'a> {
             .iter()
             .map(|file| SyntacticBooleanOutcomes::new(file.ast()))
             .collect();
+        let core_declarations = names
+            .index()
+            .declarations()
+            .iter()
+            .filter(|declaration| {
+                names.index().packages()[declaration.package().index()]
+                    .name()
+                    .is_some_and(|package| package.segments() == ["koven", "core"])
+            })
+            .map(|declaration| declaration.id())
+            .collect();
         let constant_declaration_count = names
             .index()
             .source_units()
@@ -80,6 +93,7 @@ impl<'a> BodyIndexes<'a> {
             symbols_by_span,
             stable_flow_symbols: BTreeSet::new(),
             constant_declaration_count,
+            core_declarations,
             constructor_while_callables: (0..files.len()).map(|_| OnceCell::new()).collect(),
         }
     }

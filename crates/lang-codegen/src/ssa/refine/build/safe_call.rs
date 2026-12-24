@@ -106,6 +106,16 @@ impl Builder<'_, '_> {
             receiver_field_loans = created;
             receiver_field_reads = reads;
             Some(loan)
+        } else if self.move_only(receiver_ty)
+            && let Some((loan, created, reads)) =
+                self.borrowed_container_element_loan(receiver, receiver_ty, span)?
+        {
+            self.pending_call_loans.extend(&created);
+            receiver_field_loans = created;
+            receiver_field_reads = reads;
+            // receiver 自身的析构点由 `safe_receiver_drops` 统一处理。
+            receiver_field_reads.retain(|read| *read != receiver);
+            Some(loan)
         } else {
             match self.node(root)? {
                 (Expression::Name, name_span) if self.move_only(receiver_ty) => {

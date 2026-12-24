@@ -391,7 +391,8 @@ impl Checker<'_, '_> {
                 safe: true,
                 ..
             } if self.inputs.typed.call(id).is_some() => {
-                self.safe_extension_property(expression, receiver)
+                // 扩展属性是零实参的扩展调用。
+                self.safe_call(expression, receiver, &[])
             }
             Expression::Member { .. } if self.object_name(expression) => {
                 self.migrated = true;

@@ -289,7 +289,7 @@ impl Builder<'_, '_> {
                 safe: true,
                 ..
             } if self.inputs.typed.call(id).is_some() => {
-                self.safe_extension_property(expression, receiver, span)
+                self.safe_call(expression, receiver, &[], span)
             }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;

@@ -96,7 +96,7 @@ impl Checker<'_, '_> {
         self.note_nullable(result_ty);
         self.migrated = true;
 
-        if !self.safe_call_receiver(receiver, receiver_ty, inner_ty, non_null) {
+        if !self.safe_call_receiver(expression, receiver, receiver_ty, inner_ty, non_null) {
             return false;
         }
 
@@ -119,6 +119,7 @@ impl Checker<'_, '_> {
 
     fn safe_call_receiver(
         &mut self,
+        call: ExpressionId,
         receiver: ExpressionId,
         receiver_ty: lang_frontend::type_checking::UnitTypeId,
         inner_ty: lang_frontend::type_checking::UnitTypeId,
@@ -164,6 +165,12 @@ impl Checker<'_, '_> {
                 })
         {
             return self.shared_field_read_type(receiver, None) == Some(receiver_ty);
+        }
+        // MoveOnly 元素只能就地借用，不能按值取出。
+        if self.copyability_of(receiver_ty) == Copyability::MoveOnly
+            && self.inputs.borrowed_element(self.id(root)).is_some()
+        {
+            return self.borrowed_container_element(call, receiver, receiver_ty);
         }
         self.expression(receiver)
     }

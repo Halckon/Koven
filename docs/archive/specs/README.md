@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1174 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1175 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1393,6 +1393,7 @@
 - [SPEC-1323](1323-v1-n03-narrowing-after-exit.md)：发散 Elvis 之后与闭包捕获中的判空证明
 - [SPEC-1324](1324-v1-l1-move-only-equality-early-exit.md)：MoveOnly 判等操作数的借用与提前退出
 - [SPEC-1325](1325-v1-v4-loop-unused-value-drop.md)：循环前已不再使用的值只析构一次
+- [SPEC-1326](1326-v1-n03-core-readonly-members.md)：非空 `String` 与整数区间的内建只读成员
 - [SPEC-1350](1350-v1-v4-generated-general-lowering.md)：通用 lowering 的随机组合程序与独立输出核验
 - [SPEC-1351](1351-v1-n08-map-payload-size-borrow.md)：已收窄枚举载荷 Map 的 `.size` 借用与键查询的明确拒绝
 - [SPEC-1360](1360-v1-n04-nested-borrowed-callback-captures.md)：同步回调内的同步回调借用外层绑定与共享捕获

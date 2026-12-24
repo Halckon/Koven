@@ -212,6 +212,8 @@ operand、作为 `when` 的 subject、绑定到 `val`/`var`、作为实参或返
   - `String?.length: Int?`：UTF-8 字节数（与 `koven.text.byteLength()` 一致，无 UTF-16 层）；
   - `String?.isEmpty(): Boolean?`：等价于字节长度为 `0`；
   - `IntRange?.size: Int?`、`LongRange?.size: Long?`：空区间返回 `0`，非空区间按端点位宽受检计算 `last - first + 1`（溢出时触发 abort `integer overflow in range size`）；
+  - 上述三组在非空 receiver 上也可用普通 `.` 读取，结果不带可空：`String.length: Int`、`String.isEmpty(): Boolean`、
+    `IntRange.size: Int`、`LongRange.size: Long`，含义相同，见[内建只读成员](05-declarations-callables.md#内建只读成员)；
   - `Array<T>?.size` / `List<T>?.size` / `MutableList<T>?.size` / `Map<K, V>?.size` / `MutableMap<K, V>?.size`：均为 `Int?`。
 
 | 代码 | 含义 | 定位 |

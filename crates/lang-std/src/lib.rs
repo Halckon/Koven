@@ -48,6 +48,11 @@ mod tests {
         );
         let pair = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/pair.ko");
         assert!(pair.is_file(), "内建环境 Pair 必须由标准库 Koven 源码声明");
+        let members = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/members.ko");
+        assert!(
+            members.is_file(),
+            "内建环境的只读成员必须由标准库 Koven 源码声明"
+        );
         let result = Path::new(env!("CARGO_MANIFEST_DIR")).join("koven/core/result.ko");
         assert!(
             result.is_file(),

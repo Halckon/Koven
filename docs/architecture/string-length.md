@@ -27,6 +27,8 @@ SPEC-0972（Guide v0.91）把 `Map`/`MutableMap`（两个类型实参）加入 r
 `koven/algorithms/iteration.ko`（宿主授予范围扩展身份）发布 isEmpty/forEach/any 等成员；refine 容器
 `for` 把可信扩展的 `this` 当作合成 Borrow 形参作为容器根。泛型 `Map<K, V>` 形参尚不能原生降级，
 Map 成员 `build` 以 UnsupportedNode 显式失败（known-limitations `map-algorithms`）。
+`koven/core/members.ko` 由 CLI 授予文本原语身份，发布非空 `String.length`、`String.isEmpty()` 与整数区间 `size`；
+调用侧把 `koven.core` 的同名可信扩展并入候选，因此无需 import（[SPEC-1326](../archive/specs/1326-v1-n03-core-readonly-members.md)）。
 unit lowering 消费五种 typed primitive 事实，分别生成字节读取、共享 UTF-8 扫描与独立复制操作。
 复制复用 String.clone 的分配／空串路径，范围和 UTF-8 失败先于发布新 String。
 

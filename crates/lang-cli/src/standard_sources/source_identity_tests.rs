@@ -25,6 +25,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (TRANSFORMS_PATH, "koven.algorithms"),
         (ITERATION_PATH, "koven.algorithms"),
         (TIME_PATH, "koven.time"),
+        (MEMBERS_PATH, "koven.core"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -73,12 +74,23 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
             transforms,
             iteration,
             time,
+            members,
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration and time sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time and core members sources"
             );
         };
+        // SPEC-1326：内建只读成员只取得文本原语与可信扩展身份，同键用户源不取得。
+        assert_eq!(members.logical_path(), Some(MEMBERS_PATH));
+        assert_ne!(members.source_id(), user);
+        assert_eq!(
+            sources.source_text(members.source_id()).unwrap(),
+            MEMBERS_TEXT
+        );
+        assert!(types.is_authorized_text_source(members.source_id()));
+        assert!(types.is_trusted_extension_source(members.source_id()));
+        assert!(!types.is_authorized_range_source(members.source_id()));
         // L6b：同键用户源不取得时间原语或可信扩展授权。
         assert_eq!(time.logical_path(), Some(TIME_PATH));
         assert_ne!(time.source_id(), user);

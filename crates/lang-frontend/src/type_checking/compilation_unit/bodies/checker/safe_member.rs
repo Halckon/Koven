@@ -10,6 +10,7 @@ use crate::{
     ast::ExpressionId,
     diagnostic::codes,
     name_resolution::SourceUnitId,
+    parser::Expression,
     source::Span,
     type_checking::{
         BuiltinType, Copyability, TypeCheckingError, UnitExpressionId, UnitSafeMemberDescriptor,
@@ -143,6 +144,13 @@ impl BodyChecker<'_> {
             }
             _ => return Ok(None),
         };
+        if matches!(
+            kind,
+            UnitSafeSizeKind::StringLength | UnitSafeSizeKind::IntegerRange(_)
+        ) && self.yields_to_core_extension(source, receiver, name_span)?
+        {
+            return Ok(None);
+        }
         Ok(Some(self.record_safe_size(
             source,
             expression,
@@ -175,7 +183,9 @@ impl BodyChecker<'_> {
             Some(UnitTypeKind::Nullable(inner)) => *inner,
             _ => receiver_type,
         };
-        if !self.is_builtin(inner, BuiltinType::String) {
+        if !self.is_builtin(inner, BuiltinType::String)
+            || self.yields_to_core_extension(source, receiver, name_span)?
+        {
             return Ok(None);
         }
         Ok(Some(self.record_safe_size(
@@ -187,6 +197,39 @@ impl BodyChecker<'_> {
             inner,
             BuiltinType::Boolean,
         )))
+    }
+
+    /// SPEC-1326：内建安全成员只为具名 receiver 发布借用事实；临时值、字段与元素 receiver
+    /// 改由 `koven.core` 的同名可信扩展承接，与 `s?.byteLength()` 走同一条安全调用路径。
+    /// 宿主没有装载该标准源时仍保留内建结果。
+    fn yields_to_core_extension(
+        &self,
+        source: SourceUnitId,
+        receiver: ExpressionId,
+        name_span: Span,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let mut receiver = receiver;
+        let expressions = self.file(source).ast().expressions();
+        loop {
+            match expressions
+                .get(receiver)
+                .map_err(TypeCheckingError::from)?
+                .payload()
+            {
+                Expression::Group { expression } => receiver = *expression,
+                Expression::Name => return Ok(false),
+                _ => break,
+            }
+        }
+        let name = self
+            .sources
+            .slice(name_span)
+            .map_err(TypeCheckingError::from)?;
+        Ok(self
+            .indexes
+            .core_declarations
+            .iter()
+            .any(|id| self.names.index().declarations()[id.index()].name() == name))
     }
 
     #[allow(clippy::too_many_arguments)]
