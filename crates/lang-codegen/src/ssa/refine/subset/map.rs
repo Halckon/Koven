@@ -133,6 +133,12 @@ impl Checker<'_, '_> {
         if let Some(symbol) = self.named_container_owner(expression, map_ty, allow_borrow) {
             return Some(symbol);
         }
+        if allow_borrow
+            && let Some(symbol) = self.named_container_binding(expression, map_ty)
+            && self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+        {
+            return Some(symbol);
+        }
         if !allow_borrow {
             return None;
         }
@@ -284,8 +290,8 @@ impl Checker<'_, '_> {
                 })
             )
             || self
-                .named_container_owner(descriptor.receiver().expression(), map_ty, false)
-                .is_none()
+                .named_container_binding(descriptor.receiver().expression(), map_ty)
+                .is_none_or(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Borrow))
         {
             return false;
         }
@@ -485,8 +491,8 @@ impl Checker<'_, '_> {
                 })
             )
             || self
-                .named_container_owner(descriptor.receiver().expression(), map_ty, false)
-                .is_none()
+                .named_container_binding(descriptor.receiver().expression(), map_ty)
+                .is_none_or(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Borrow))
         {
             return false;
         }

@@ -153,3 +153,86 @@ fn field_values_first_transfer_origin_is_sticky_across_all_subsequent_uses() {
     assert_eq!(res, Some(FieldValueConflict::AlreadyTransferred(origin)));
     assert_eq!(transferred, Some(origin));
 }
+
+/// 连续非 Copyable 字段部分移出拒绝（L0132）绝不消费根，后续整值移出仍可成功并锁定转移源区间。
+#[kani::proof]
+fn field_values_partial_moves_preserve_root_for_subsequent_whole_move() {
+    let c0 = if kani::any() {
+        TypeClass::PureMoveOnly
+    } else {
+        TypeClass::LexicalResource
+    };
+    let c1 = if kani::any() {
+        TypeClass::PureMoveOnly
+    } else {
+        TypeClass::LexicalResource
+    };
+    let f0 = Span { start: 1, end: 2 };
+    let f1 = Span { start: 3, end: 4 };
+    let u0 = Span { start: 10, end: 12 };
+    let u1 = Span { start: 20, end: 22 };
+    let whole = Span { start: 30, end: 32 };
+
+    let mut transferred = None;
+    assert_eq!(
+        step_field_value_use(Some((c0, f0)), u0, &mut transferred),
+        Some(FieldValueConflict::PartialMove(f0))
+    );
+    assert!(transferred.is_none());
+    assert_eq!(
+        step_field_value_use(Some((c1, f1)), u1, &mut transferred),
+        Some(FieldValueConflict::PartialMove(f1))
+    );
+    assert!(transferred.is_none());
+    assert_eq!(step_field_value_use(None, whole, &mut transferred), None);
+    assert_eq!(transferred, Some(whole));
+}
+
+/// 连续四次 `Copyable` 字段读取绝不拒绝也不消费根，随后整值交付仍可成功并锁定转移源区间。
+#[kani::proof]
+#[kani::unwind(6)]
+fn field_values_copyable_reads_arbitrary_count_never_consume_or_reject() {
+    let mut transferred = None;
+    let spans = [
+        (Span { start: 1, end: 2 }, Span { start: 10, end: 12 }),
+        (Span { start: 3, end: 4 }, Span { start: 14, end: 16 }),
+        (Span { start: 5, end: 6 }, Span { start: 18, end: 20 }),
+        (Span { start: 7, end: 8 }, Span { start: 22, end: 24 }),
+    ];
+    for (f_span, u_span) in spans {
+        assert_eq!(
+            step_field_value_use(
+                Some((TypeClass::Copyable, f_span)),
+                u_span,
+                &mut transferred
+            ),
+            None
+        );
+        assert!(transferred.is_none());
+    }
+    let whole = Span { start: 30, end: 32 };
+    assert_eq!(step_field_value_use(None, whole, &mut transferred), None);
+    assert_eq!(transferred, Some(whole));
+}
+
+/// 任意非 `Copyable` 字段使用在未转移根上必返回 `PartialMove(field_span)` 且保持 `transferred == None`。
+#[kani::proof]
+fn field_values_non_copyable_field_never_sets_transferred_and_preserves_exact_field_span() {
+    let class = if kani::any() {
+        TypeClass::PureMoveOnly
+    } else {
+        TypeClass::LexicalResource
+    };
+    let field_span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let use_span = Span {
+        start: kani::any(),
+        end: kani::any(),
+    };
+    let mut transferred = None;
+    let res = step_field_value_use(Some((class, field_span)), use_span, &mut transferred);
+    assert_eq!(res, Some(FieldValueConflict::PartialMove(field_span)));
+    assert!(transferred.is_none());
+}

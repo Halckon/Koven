@@ -560,6 +560,76 @@ impl Checker<'_, '_> {
 
     /// Resolves the projected field type of a single- or multi-hop class/value-class field
     /// projection `r.f1.f2...` that can be borrowed in place.
+    /// Matches a direct `String` field projection on a borrowed or owned `value class`
+    /// receiver inside string interpolation (backed by `ROp::SharedFieldLoan`).
+    pub(super) fn interpolated_value_class_string_field(
+        &mut self,
+        expression: ExpressionId,
+        expected_ty: UnitTypeId,
+    ) -> bool {
+        let root = self.ungrouped(expression);
+        let id = self.id(root);
+        let typed = self.inputs.typed;
+        let Some(projection) = typed.aggregate_projection(id) else {
+            return false;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || self.c(projection.ty()) != expected_ty
+            || self.expression_type_of(id) != Some(expected_ty)
+            || !self.unspecialized(root)
+        {
+            return false;
+        }
+        let parent_ty = match projection.receiver() {
+            UnitAggregateProjectionReceiver::This(declaration) => {
+                self.owner_type(Owner::This(declaration), ParameterMode::Borrow)
+            }
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                if receiver.source_unit() != self.inputs.source_unit {
+                    return false;
+                }
+                let ungrouped = self.ungrouped(receiver.expression());
+                if !self.plain(receiver.expression()) {
+                    return false;
+                }
+                self.owner_type(Owner::Expression(ungrouped), ParameterMode::Borrow)
+            }
+        };
+        let Some(parent_ty) = parent_ty else {
+            return false;
+        };
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = self.kind(parent_ty)
+        else {
+            return false;
+        };
+        let Some(nominal) = typed
+            .signatures()
+            .declaration(*declaration)
+            .and_then(|s| s.nominal())
+        else {
+            return false;
+        };
+        if nominal.kind() != lang_frontend::type_checking::NominalKind::ValueClass {
+            return false;
+        }
+        let Some(index) = nominal
+            .fields()
+            .iter()
+            .position(|field| field.symbol() == projection.field())
+        else {
+            return false;
+        };
+        let Ok(fields) = crate::ssa::unit_plan::resolve_nominal_runtime_field_types(
+            typed, parent_ty, nominal, arguments,
+        ) else {
+            return false;
+        };
+        fields.get(index) == Some(&expected_ty)
+    }
+
     pub(super) fn field_loan_receiver(
         &mut self,
         expression: ExpressionId,

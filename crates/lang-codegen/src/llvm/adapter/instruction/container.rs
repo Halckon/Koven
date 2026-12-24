@@ -491,7 +491,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::MapGet { .. }
             | Operation::MapResultUnwrap { .. }
             | Operation::MapPut { .. }
-            | Operation::MapRemove { .. } => self.lower_map_operation(instruction)?,
+            | Operation::MapPutInout { .. }
+            | Operation::MapRemove { .. }
+            | Operation::MapRemoveInout { .. } => self.lower_map_operation(instruction)?,
             _ => {
                 return Err(unsupported(
                     "internal dispatch invariant violated: operation belongs to another lowering family",

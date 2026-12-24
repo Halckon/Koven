@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1126 份）"]
+subgraph Garchive["已完成（archive，1140 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1127,6 +1127,20 @@ subgraph Garchive["已完成（archive，1126 份）"]
   S1277["S1277<br/>闭合泛型 Copyable 枚举支持 Copyable 值类与可空值类载荷及 Equatable 上界"]
   S1278["S1278<br/>含 String 字段的 MoveOnly value class 支持直接 ==/!="]
   S1279["S1279<br/>含 String 载荷的 MoveOnly enum class 支持直接 ==/!="]
+  S1281["S1281<br/>L20 Elvis if/when 回退准入带符号字面量"]
+  S1282["S1282<br/>L20 嵌套 Elvis 准入纯标量表达式操作数"]
+  S1283["S1283<br/>N08 inout 可变接收者方法前序借用临时 String 后的 Result 传播"]
+  S1284["S1284<br/>N08 具名 EnumCase（含 Result）String 字段直接插值"]
+  S1285["S1285<br/>L20 嵌套 Elvis 准入内层发散右侧"]
+  S1286["S1286<br/>L1 值类 String 字段直接插值与泛型 Display 特化"]
+  S1287["S1287<br/>L1 闭合 MoveOnly 泛型值类 String Map 键"]
+  S1288["S1288<br/>L1 闭合泛型枚举 String Map 键"]
+  S1289["S1289<br/>L20 MutableMap.remove Elvis 汇合与插值"]
+  S1290["S1290<br/>L1 闭合泛型枚举非泛型值类载荷 Map 键"]
+  S1291["S1291<br/>L20 链式 MutableMap.remove 嵌套 Elvis 汇合"]
+  S1292["S1292<br/>inout MutableMap.put 与 remove ?: ... Elvis 汇合"]
+  S1293["S1293<br/>inout MutableMap 只读操作与下标写入"]
+  S1294["S1294<br/>闭合泛型根枚举直含 IntRange/LongRange 载荷 Map 键"]
   S1300["S1300<br/>MoveOnly value class / enum class 的可空 String? 字段与载荷支持直接 ==/!="]
   S1301["S1301<br/>MoveOnly value class 的可空与嵌套可空 value class? 字段支持直接 ==/!="]
   S1302["S1302<br/>顶层可空 MoveOnly value class? 直接 ==/!= 支持"]
@@ -3892,6 +3906,20 @@ S1126 --> S1127
 | SPEC-1277 | archive | [1277-v1-l1-generic-enum-value-class-payload-equatable.md](1277-v1-l1-generic-enum-value-class-payload-equatable.md) |
 | SPEC-1278 | archive | [1278-v1-l1-move-value-class-string-equality.md](1278-v1-l1-move-value-class-string-equality.md) |
 | SPEC-1279 | archive | [1279-v1-l1-move-enum-string-equality.md](1279-v1-l1-move-enum-string-equality.md) |
+| SPEC-1281 | archive | [1281-v1-l20-signed-literal-elvis-if-when-fallbacks.md](1281-v1-l20-signed-literal-elvis-if-when-fallbacks.md) |
+| SPEC-1282 | archive | [1282-v1-l20-nested-elvis-scalar-expression-operands.md](1282-v1-l20-nested-elvis-scalar-expression-operands.md) |
+| SPEC-1283 | archive | [1283-v1-n08-inout-receiver-result-propagation.md](1283-v1-n08-inout-receiver-result-propagation.md) |
+| SPEC-1284 | archive | [1284-v1-n08-enum-case-string-field-interpolation.md](1284-v1-n08-enum-case-string-field-interpolation.md) |
+| SPEC-1285 | archive | [1285-v1-l20-nested-elvis-diverging-rhs.md](1285-v1-l20-nested-elvis-diverging-rhs.md) |
+| SPEC-1286 | archive | [1286-v1-l1-value-class-string-display.md](1286-v1-l1-value-class-string-display.md) |
+| SPEC-1287 | archive | [1287-v1-l1-generic-value-string-map-keys.md](1287-v1-l1-generic-value-string-map-keys.md) |
+| SPEC-1288 | archive | [1288-v1-l1-generic-enum-string-map-keys.md](1288-v1-l1-generic-enum-string-map-keys.md) |
+| SPEC-1289 | archive | [1289-v1-l20-map-remove-elvis.md](1289-v1-l20-map-remove-elvis.md) |
+| SPEC-1290 | archive | [1290-v1-l1-generic-enum-value-payload-map-keys.md](1290-v1-l1-generic-enum-value-payload-map-keys.md) |
+| SPEC-1291 | archive | [1291-v1-l20-chained-map-remove-elvis.md](1291-v1-l20-chained-map-remove-elvis.md) |
+| SPEC-1292 | archive | [1292-v1-l20-inout-mutable-map-put-remove-elvis.md](1292-v1-l20-inout-mutable-map-put-remove-elvis.md) |
+| SPEC-1293 | archive | [1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md](1293-v1-l20-inout-mutable-map-read-ops-subscript-write.md) |
+| SPEC-1294 | archive | [1294-v1-l1-generic-enum-range-map-keys.md](1294-v1-l1-generic-enum-range-map-keys.md) |
 | SPEC-1300 | archive | [1300-v1-l1-move-nullable-string-equality.md](1300-v1-l1-move-nullable-string-equality.md) |
 | SPEC-1301 | archive | [1301-v1-l1-move-nullable-value-class-fields-equality.md](1301-v1-l1-move-nullable-value-class-fields-equality.md) |
 | SPEC-1302 | archive | [1302-v1-l1-top-level-nullable-move-value-class-equality.md](1302-v1-l1-top-level-nullable-move-value-class-equality.md) |

@@ -252,3 +252,76 @@ fn graph_validate_component_exact_owner_and_flag_contract() {
         expected_ok
     );
 }
+
+#[kani::proof]
+fn graph_validate_write_root_and_mutability_independence() {
+    use super::validate_write;
+    use crate::input::Input;
+
+    let root = any_root();
+    let mutable: bool = kani::any();
+    let root_ty = any_type_class();
+    let has_field: bool = kani::any();
+
+    let input = Input {
+        source_len: 10,
+        types: vec![root_ty, TypeClass::Copyable],
+        locals: vec![Local {
+            ty: 0,
+            mutable,
+            scoped: false,
+            root,
+        }],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+    let stmt_span = Span { start: 1, end: 8 };
+    let place = Argument {
+        local: 0,
+        span: Span { start: 2, end: 5 },
+        field: has_field.then_some(FieldPlace {
+            field: Field {
+                owner: 0,
+                ty: 1,
+                span: Span { start: 0, end: 1 },
+            },
+            access: FieldAccess::Inline,
+        }),
+        element: None,
+        receiver: false,
+        name: None,
+    };
+
+    let expected_ok = has_field || root_ty == TypeClass::Copyable;
+    assert_eq!(
+        validate_write(&input, place, stmt_span).is_ok(),
+        expected_ok
+    );
+}
+
+#[kani::proof]
+fn graph_validate_span_reflexive_and_monotone_in_source_len() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let len1: usize = kani::any();
+    let len2: usize = kani::any();
+    kani::assume(len1 <= len2);
+
+    let span = Span { start, end };
+    if validate_span(span, len1).is_ok() {
+        assert!(validate_span(span, len2).is_ok());
+    }
+    let empty = Span { start: end, end };
+    assert_eq!(validate_span(empty, len1).is_ok(), end <= len1);
+}
+
+/// 任意倒置区间（`start > end`）无论 `source_len` 为何，`validate_span` 必返回 `Err`。
+#[kani::proof]
+fn graph_validate_span_inverted_always_rejected() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let source_len: usize = kani::any();
+    kani::assume(start > end);
+    assert!(validate_span(Span { start, end }, source_len).is_err());
+}

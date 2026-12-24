@@ -193,7 +193,7 @@ pub(super) fn copyable_value_join(
             }
     };
     let source = ungroup(left)?;
-    let map_lookup = inputs.typed.map_get(at(source));
+    let map_lookup = position::map_lookup_or_remove(inputs, at(source));
     let indexed_lookup = inputs.typed.container_get_or_null(at(source));
     let mut local_slot = false;
     let field_projection = lookup_payload_supported()
@@ -244,11 +244,11 @@ pub(super) fn copyable_value_join(
             // A returning index exits before a lookup result can reach the fallback.
             return Some(payload);
         }
-    } else if let Some(lookup) = map_lookup {
+    } else if let Some((expr, value_ty, result_ty)) = map_lookup {
         if !lookup_payload_supported()
-            || lookup.expression() != at(source)
-            || inputs.concrete(lookup.value_type()) != Some(payload)
-            || inputs.concrete(lookup.result_type()) != Some(wrapper)
+            || expr != at(source)
+            || inputs.concrete(value_ty) != Some(payload)
+            || inputs.concrete(result_ty) != Some(wrapper)
             || inputs.typed.expression_falls_through(at(left)) != Some(true)
         {
             return None;
@@ -322,11 +322,9 @@ pub(super) fn copyable_value_join(
         Expression::Binary {
             left,
             operator: BinaryOperator::Elvis,
-            right,
             ..
         } if scalar
             && inputs.typed.expression_falls_through(at(*left)) == Some(true)
-            && inputs.typed.expression_falls_through(at(*right)) == Some(true)
             && position::nested_scalar_source(inputs, ungroup(*left)?) =>
         {
             Some(payload)

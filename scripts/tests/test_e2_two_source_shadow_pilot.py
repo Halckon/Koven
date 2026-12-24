@@ -1944,7 +1944,8 @@ class Pr465MergedReviewP2RegressionContracts(unittest.TestCase):
             marker = self.pilot.CI_TIER_MARKER_RE.fullmatch(f"{tier} p1-{mode}")
             self.assertEqual(marker.group(2), "c"*40)
             self.assertIsNotNone(self.pilot.CI_TIER_MARKER_RE.fullmatch(f"{tier} p2-{mode}"))
-        for invalid in (tier, tier + " p1-unknown", tier + " p3-dual", legacy + " p1-dual"):
+            self.assertIsNotNone(self.pilot.CI_TIER_MARKER_RE.fullmatch(f"{tier} p3-{mode}"))
+        for invalid in (tier, tier + " p1-unknown", tier + " p4-dual", legacy + " p1-dual"):
             self.assertIsNone(self.pilot.CI_EVIDENCE_MARKER_RE.fullmatch(invalid))
             self.assertIsNone(self.pilot.CI_TIER_MARKER_RE.fullmatch(invalid))
 

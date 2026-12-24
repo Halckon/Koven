@@ -266,4 +266,39 @@ theorem execFieldCleanup_decrements_liveFieldCount (acts : List Nat) (fs fs' : L
       simp only [List.length_cons]
       omega
 
+-- ============================================================================
+-- Theorem 14–19: Required positive admission predicates & list-append homomorphisms
+-- ============================================================================
+
+theorem allowOpenReceiver_requires_member (m : OpenReceiverMeta) (h : m.isMember = false) :
+    allowOpenReceiver m = false := by
+  cases m; simp_all [allowOpenReceiver]
+
+theorem allowOpenReceiver_requires_ownedThis (m : OpenReceiverMeta) (h : m.isOwnedThis = false) :
+    allowOpenReceiver m = false := by
+  cases m; simp_all [allowOpenReceiver]
+
+theorem allowOpenReceiver_requires_hasDeinit (m : OpenReceiverMeta) (h : m.hasDeinit = false) :
+    allowOpenReceiver m = false := by
+  cases m; simp_all [allowOpenReceiver]
+
+theorem openFieldObligations_append (a b : List FieldKind) :
+    openFieldObligations (a ++ b) = openFieldObligations a ++ openFieldObligations b := by
+  induction a with
+  | nil => rfl
+  | cons f rest ih => cases f <;> simp [openFieldObligations, ih]
+
+theorem ownedFieldCount_append (a b : List FieldKind) :
+    ownedFieldCount (a ++ b) = ownedFieldCount a + ownedFieldCount b := by
+  induction a with
+  | nil => simp [ownedFieldCount]
+  | cons f rest ih => cases f <;> simp [ownedFieldCount, ih, Nat.add_assoc]
+
+theorem liveFieldCount_append (a b : List FieldObligation) :
+    liveFieldCount (a ++ b) = liveFieldCount a + liveFieldCount b := by
+  induction a with
+  | nil => simp [liveFieldCount]
+  | cons f rest ih =>
+    cases h : f.live <;> simp [liveFieldCount, h, ih, Nat.add_assoc]
+
 end V2Kb1OpenAndDeinitComposition

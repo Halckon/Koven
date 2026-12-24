@@ -18,7 +18,13 @@
       "V2Kb1DropObligation.uniformSlot_merge_comm",
       "V2Kb1DropObligation.uniformSlot_merge_assoc",
       "V2Kb1DropObligation.uniformSlot_merge_none_comm",
-      "V2Kb1DropObligation.uniformSlot_rank_strict_on_change"
+      "V2Kb1DropObligation.uniformSlot_rank_strict_on_change",
+      "V2Kb1DropObligation.exitCleanup_noDrop_iff_moved",
+      "V2Kb1DropObligation.exitCleanup_unconditional_iff_owned",
+      "V2Kb1DropObligation.exitCleanup_conditional_iff_maybeMoved",
+      "V2Kb1DropObligation.runExitCleanup_conditional_never_drops_moved",
+      "V2Kb1DropObligation.uniformSlot_rank_le_two",
+      "V2Kb1DropObligation.uniformSlot_rank_mono"
     ]
   },
   {
@@ -41,7 +47,13 @@
       "V2Kb2Kb3LoanOrigin.originJoin_assoc_mem",
       "V2Kb2Kb3LoanOrigin.writeError_shared_always_immutable",
       "V2Kb2Kb3LoanOrigin.writeError_readonly_field_always_immutable",
-      "V2Kb2Kb3LoanOrigin.writeError_element_overrides_mutability_and_readonly"
+      "V2Kb2Kb3LoanOrigin.writeError_element_overrides_mutability_and_readonly",
+      "V2Kb2Kb3LoanOrigin.placesOverlap_cons_same_field",
+      "V2Kb2Kb3LoanOrigin.accessConflicts_shared_iff_not_read",
+      "V2Kb2Kb3LoanOrigin.holderAlive_false_iff",
+      "V2Kb2Kb3LoanOrigin.loanLive_nil_false",
+      "V2Kb2Kb3LoanOrigin.writeError_owned_or_exclusive_receiver_whole_ok",
+      "V2Kb2Kb3LoanOrigin.writeError_payload_field_ignores_mutability"
     ]
   },
   {
@@ -55,7 +67,13 @@
       "V2Kb4CapabilityDerivation.deinit_forbids_copyable_and_earlyDrop",
       "V2Kb4CapabilityDerivation.borrowT_transferable_iff_shareable",
       "V2Kb4CapabilityDerivation.arcT_shareable_iff_transferable_and_shareable",
-      "V2Kb4CapabilityDerivation.weak_leaf_axioms"
+      "V2Kb4CapabilityDerivation.weak_leaf_axioms",
+      "V2Kb4CapabilityDerivation.condAnd_unconditional_left",
+      "V2Kb4CapabilityDerivation.condAnd_unconditional_right",
+      "V2Kb4CapabilityDerivation.condAll_nil",
+      "V2Kb4CapabilityDerivation.evalCond_unconditional",
+      "V2Kb4CapabilityDerivation.evalCond_unsat",
+      "V2Kb4CapabilityDerivation.applyDeinitGate_stricterOrEq"
     ]
   },
   {
@@ -69,7 +87,13 @@
       "V2Kb5ExistentialAbstraction.swap_accepts_two_slot_accesses",
       "V2Kb5ExistentialAbstraction.opened_payload_never_matches_concrete_or_any",
       "V2Kb5ExistentialAbstraction.same_preserves_access_mode",
-      "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric"
+      "V2Kb5ExistentialAbstraction.modeRefines_slot_to_payload_asymmetric",
+      "V2Kb5ExistentialAbstraction.packValue_iface_and_payload",
+      "V2Kb5ExistentialAbstraction.allowOverwrite_false_of_ne",
+      "V2Kb5ExistentialAbstraction.bindGenericInout_slotAccess_unchanged",
+      "V2Kb5ExistentialAbstraction.bindGenericInout_openedSkolem_unchanged",
+      "V2Kb5ExistentialAbstraction.allowGenericSwap_refl_concrete",
+      "V2Kb5ExistentialAbstraction.allowGenericSwap_distinct_concrete_false"
     ]
   },
   {
@@ -95,7 +119,13 @@
       "V2CfgWorklistTermination.priorMove_admit_available_idem",
       "V2CfgWorklistTermination.priorMove_admit_unknown_absorbing",
       "V2CfgWorklistTermination.priorMove_admit_comm",
-      "V2CfgWorklistTermination.priorMove_admit_pot_strict_decrease"
+      "V2CfgWorklistTermination.priorMove_admit_pot_strict_decrease",
+      "V2CfgWorklistTermination.mergeSlot_maybe_left",
+      "V2CfgWorklistTermination.mergeSlot_maybe_right",
+      "V2CfgWorklistTermination.slotPot_le_one",
+      "V2CfgWorklistTermination.priorEntryPot_le_three",
+      "V2CfgWorklistTermination.priorMove_admit_none_preserves_entry",
+      "V2CfgWorklistTermination.priorMove_admit_pot_le"
     ]
   },
   {
@@ -116,7 +146,13 @@
       "V2CfgAcyclicSoundness.joinSlot_assoc",
       "V2CfgAcyclicSoundness.joinSlot_idem",
       "V2CfgAcyclicSoundness.compatSlot_join_left",
-      "V2CfgAcyclicSoundness.compatSlot_join_right"
+      "V2CfgAcyclicSoundness.compatSlot_join_right",
+      "V2CfgAcyclicSoundness.joinSlot_maybe_left",
+      "V2CfgAcyclicSoundness.joinSlot_maybe_right",
+      "V2CfgAcyclicSoundness.acceptAbs_nil",
+      "V2CfgAcyclicSoundness.safeConc_nil",
+      "V2CfgAcyclicSoundness.checkAbs_read_move_drop_eq",
+      "V2CfgAcyclicSoundness.compatState_refl_empty"
     ]
   },
   {
@@ -186,7 +222,12 @@
       "V2CfgLoopFixpointSoundness.leSlot_trans",
       "V2CfgLoopFixpointSoundness.leState_refl",
       "V2CfgLoopFixpointSoundness.leState_trans",
-      "V2CfgLoopFixpointSoundness.f5_nested_loop_safe"
+      "V2CfgLoopFixpointSoundness.f5_nested_loop_safe",
+      "V2CfgLoopFixpointSoundness.iterConc_succ_right",
+      "V2CfgLoopFixpointSoundness.safeIterConc_succ_right",
+      "V2CfgLoopFixpointSoundness.f5_loop_prefix_safe",
+      "V2CfgLoopFixpointSoundness.f5_loop_suffix_safe",
+      "V2CfgLoopFixpointSoundness.f5_loop_fixpoint_weaken"
     ]
   },
   {
@@ -203,7 +244,13 @@
       "V2Kb3OriginContractRefinement.k12_contract_refinement_sound",
       "V2Kb3OriginContractRefinement.k20_flow_target_rejects_allOrigins_and_local",
       "V2Kb3OriginContractRefinement.wrapper_forward_preserves_param_origin",
-      "V2Kb3OriginContractRefinement.two_exit_mismatch_order_indep"
+      "V2Kb3OriginContractRefinement.two_exit_mismatch_order_indep",
+      "V2Kb3OriginContractRefinement.covers_local_left_false",
+      "V2Kb3OriginContractRefinement.covers_distinct_param_false",
+      "V2Kb3OriginContractRefinement.coveredByList_nil_false",
+      "V2Kb3OriginContractRefinement.contractRefines_append_left",
+      "V2Kb3OriginContractRefinement.mismatchKeyLe_refl",
+      "V2Kb3OriginContractRefinement.pickEarliestMismatch_idem"
     ]
   },
   {
@@ -220,7 +267,13 @@
       "V2Kb2TwoPhaseAndReborrow.k4_disjoint_children_never_suspend",
       "V2Kb2TwoPhaseAndReborrow.receiver_innerReturn_allows_activation",
       "V2Kb2TwoPhaseAndReborrow.receiver_callReturn_same_root_blocks_activation",
-      "V2Kb2TwoPhaseAndReborrow.receiver_distinct_root_always_allows_activation"
+      "V2Kb2TwoPhaseAndReborrow.receiver_distinct_root_always_allows_activation",
+      "V2Kb2TwoPhaseAndReborrow.parentSuspendedConflict_nil",
+      "V2Kb2TwoPhaseAndReborrow.k4_live_shared_child_blocks_move_and_excl",
+      "V2Kb2TwoPhaseAndReborrow.k4_read_conflict_implies_live_overlapping_exclusive",
+      "V2Kb2TwoPhaseAndReborrow.k4_parentSuspendedConflict_mono_sublist",
+      "V2Kb2TwoPhaseAndReborrow.activationAllowed_append_iff",
+      "V2Kb2TwoPhaseAndReborrow.receiver_activation_iff"
     ]
   },
   {
@@ -234,7 +287,12 @@
       "V2Kb1PartialMoveAndReplace.k26_replace_requires_empty",
       "V2Kb1PartialMoveAndReplace.k26_replace_preserves_mask",
       "V2Kb1PartialMoveAndReplace.all_moved_implies_zero_remainingDrops",
-      "V2Kb1PartialMoveAndReplace.whole_reinit_restores_wholeUse"
+      "V2Kb1PartialMoveAndReplace.whole_reinit_restores_wholeUse",
+      "V2Kb1PartialMoveAndReplace.getField_setField",
+      "V2Kb1PartialMoveAndReplace.allowPartialMove_false_after_move",
+      "V2Kb1PartialMoveAndReplace.allowReplace_false_after_move",
+      "V2Kb1PartialMoveAndReplace.applyPartialMove_preserves_other_field",
+      "V2Kb1PartialMoveAndReplace.remainingDrops_zero_iff_all_false"
     ]
   },
   {
@@ -249,7 +307,13 @@
       "V2Kb3RecursiveViewFolding.foldPath_is_prefix_of_actual",
       "V2Kb3RecursiveViewFolding.decl_foldPrefix_covers_all_deeper",
       "V2Kb3RecursiveViewFolding.sibling_field_isolated_from_fold",
-      "V2Kb3RecursiveViewFolding.foldedCovers_monotone"
+      "V2Kb3RecursiveViewFolding.foldedCovers_monotone",
+      "V2Kb3RecursiveViewFolding.isPrefix_nil_left",
+      "V2Kb3RecursiveViewFolding.isPrefix_cons_nil_false",
+      "V2Kb3RecursiveViewFolding.isPrefix_antisymm",
+      "V2Kb3RecursiveViewFolding.foldPath_self",
+      "V2Kb3RecursiveViewFolding.foldedCovers_nil_decl",
+      "V2Kb3RecursiveViewFolding.foldedCovers_eq_isPrefix_of_not_prefix"
     ]
   },
   {
@@ -262,7 +326,13 @@
       "V2Kb2ClosureCaptureAndEscape.shared_only_closure_is_copyable",
       "V2Kb2ClosureCaptureAndEscape.non_shareable_shared_capture_blocks_transferable",
       "V2Kb2ClosureCaptureAndEscape.non_transferable_val_or_excl_blocks_transferable",
-      "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable"
+      "V2Kb2ClosureCaptureAndEscape.shared_shareable_closure_is_transferable",
+      "V2Kb2ClosureCaptureAndEscape.entryCopyable_shared_true",
+      "V2Kb2ClosureCaptureAndEscape.entryCopyable_exclusive_false",
+      "V2Kb2ClosureCaptureAndEscape.entryEscapable_byValue_iff",
+      "V2Kb2ClosureCaptureAndEscape.closureCopyable_cons",
+      "V2Kb2ClosureCaptureAndEscape.closureEscapable_cons",
+      "V2Kb2ClosureCaptureAndEscape.closureTransferable_cons"
     ]
   },
   {
@@ -280,7 +350,13 @@
       "V2CfgScopedStorageSoundness.return_closed_sound",
       "V2CfgScopedStorageSoundness.compatDual_join_left",
       "V2CfgScopedStorageSoundness.compatDual_join_right",
-      "V2CfgScopedStorageSoundness.t3_joined_path_sound"
+      "V2CfgScopedStorageSoundness.t3_joined_path_sound",
+      "V2CfgScopedStorageSoundness.joinSlot_assoc",
+      "V2CfgScopedStorageSoundness.joinSlot_maybe_absorbing_left",
+      "V2CfgScopedStorageSoundness.joinSlot_maybe_absorbing_right",
+      "V2CfgScopedStorageSoundness.joinVec_assoc",
+      "V2CfgScopedStorageSoundness.joinDual_assoc",
+      "V2CfgScopedStorageSoundness.returnClosedAbs_joinDual"
     ]
   },
   {
@@ -292,7 +368,13 @@
       "V2Kb1BreakAndTemporaryCleanup.move_then_break_joins_exit_to_maybeMoved",
       "V2Kb1BreakAndTemporaryCleanup.mid_expr_fail_zero_leaks_and_lifo",
       "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_length_eq_liveCount",
-      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one"
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_decrements_liveCount_by_one",
+      "V2Kb1BreakAndTemporaryCleanup.joinAvail_maybeMoved_absorbing_left",
+      "V2Kb1BreakAndTemporaryCleanup.joinAvail_maybeMoved_absorbing_right",
+      "V2Kb1BreakAndTemporaryCleanup.cleanupOrder_append",
+      "V2Kb1BreakAndTemporaryCleanup.liveCount_append",
+      "V2Kb1BreakAndTemporaryCleanup.applyDrop_rejects_empty",
+      "V2Kb1BreakAndTemporaryCleanup.execCleanup_append"
     ]
   },
   {
@@ -347,7 +429,13 @@
       "V2Kb1OpenAndDeinitComposition.k25_allows_open_on_local_member_owned_deinit",
       "V2Kb1OpenAndDeinitComposition.open_live_obligations_eq_owned_fields",
       "V2Kb1OpenAndDeinitComposition.open_field_cleanup_zero_leaks",
-      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one"
+      "V2Kb1OpenAndDeinitComposition.applyFieldDrop_decrements_liveFieldCount_by_one",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_member",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_ownedThis",
+      "V2Kb1OpenAndDeinitComposition.allowOpenReceiver_requires_hasDeinit",
+      "V2Kb1OpenAndDeinitComposition.openFieldObligations_append",
+      "V2Kb1OpenAndDeinitComposition.ownedFieldCount_append",
+      "V2Kb1OpenAndDeinitComposition.liveFieldCount_append"
     ]
   },
   {
