@@ -28,17 +28,21 @@ impl Checker<'_, '_> {
                 return false;
             }
         }
+        let check_call =
+            |checker: &mut Self, site: super::super::conditional_alias::RetainedCallShape| {
+                checker.expression(site.scalar)
+                    && checker.reference(site.callback) == Some(proof.bindings().1)
+                    && checker.call(site.call.expression(), &[site.scalar, site.callback])
+            };
         let ok = self.expression(shape.condition)
             && proof
                 .between()
                 .iter()
                 .all(|statement| self.statement(statement.statement()))
-            && self.expression(shape.scalar)
-            && self.reference(shape.callback) == Some(proof.bindings().1)
-            && self.call(
-                proof.points().1.expression(),
-                &[shape.scalar, shape.callback],
-            )
+            && shape.first.is_none_or(|(site, print)| {
+                check_call(self, site) && self.statement(print.statement())
+            })
+            && check_call(self, shape.terminal)
             && proof
                 .suffix()
                 .iter()

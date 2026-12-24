@@ -184,7 +184,8 @@ pub use compilation_unit::{
     UnitComputedCalleeCleanup, UnitConditionalAliasCleanup, UnitGuardedCaptureLayout,
     UnitMapCallbackChoice, UnitNamedCallableArm, UnitNamedCallableCleanup,
     UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup,
-    UnitPreviousPickCleanup, UnitReplacementChoiceCleanup, UnitRetainedConditionalAliasCleanup,
+    UnitPreviousPickCleanup, UnitReplacementChoiceCleanup, UnitRetainedAliasFirstCall,
+    UnitRetainedConditionalAliasCleanup,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

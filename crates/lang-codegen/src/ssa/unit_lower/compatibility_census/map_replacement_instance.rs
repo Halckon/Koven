@@ -209,3 +209,5 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
         // formation/address/slot oracle or certify the other five source cases.
     }
 }
+
+mod admission_controls;

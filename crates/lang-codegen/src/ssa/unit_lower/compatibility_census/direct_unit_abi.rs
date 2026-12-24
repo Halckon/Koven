@@ -1,13 +1,17 @@
 //! Actual ordinary Unit routing of the two historical forced direct-Unit controls.
 use super::{UnitSource, observe};
 use crate::ssa::{
-    model::{EntityId, Function, Operation, Origin, Program, SsaTypeKind, TerminatorKind},
+    model::{
+        EntityId, EntityType, Function, LoanKind, Operation, Origin, Program, ScalarConstant,
+        SsaTypeKind, TerminatorKind,
+    },
     verify::verify_program,
 };
 use lang_frontend::{
     name_resolution::SymbolKind,
+    ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
     parser::Expression,
-    type_checking::{BuiltinType, UnitCallTarget, UnitExpressionId},
+    type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitItemId},
 };
 
 fn original(path: &str) -> String {
@@ -83,16 +87,12 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
             ("rooted", UnitSource::analyze_rooted(path, &text)),
             ("memory", UnitSource::analyze(path, &text)),
         ] {
-            let unit = match analyzed {
-                Ok(unit) => unit,
-                Err(error) => {
-                    println!(
-                        "unit-abi-default\t{path}\t{layout}\tfrontend-rejected\t{:?}",
-                        error.report.diagnostics
-                    );
-                    continue;
-                }
-            };
+            let unit = analyzed.unwrap_or_else(|error| {
+                panic!(
+                    "{path} {layout}: original Unit frontend rejected: {:?}",
+                    error.report
+                )
+            });
             unit.assert_frontend_clean();
             assert_eq!(
                 unit.sources().source_text(unit.parsed().source_id()),
@@ -147,6 +147,19 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                 assert_eq!(UnitExpressionId::new(source, arguments[0].value), inner);
                 assert_eq!((arg.argument_index(), arg.parameter_index()), (0, 0));
                 assert_eq!(arg.parameter_type(), unit_ty);
+                assert_eq!(arg.mode(), ParameterMode::Borrow);
+                let [loan] = unit.ownership().loans() else {
+                    panic!("one actual source argument loan");
+                };
+                assert_eq!(loan.call(), outer);
+                assert_eq!(loan.argument(), inner);
+                assert_eq!(loan.target(), &UnitLoanTarget::Temporary(inner));
+                assert_eq!(
+                    loan.kind(),
+                    lang_frontend::ownership_checking::LoanKind::Shared
+                );
+                assert!(unit.ownership().drops().is_empty());
+                assert!(unit.ownership().direct_call_loan_ends().is_empty());
                 assert!(unit.ownership().call_argument_completed(inner));
                 for call in [inner, outer] {
                     assert!(unit.ownership().call_site_was_entered(call));
@@ -160,16 +173,9 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                 );
             }
             let (lowered, routes) = observe(|| unit.lower_entry(entry));
-            let (program, function_id) = match lowered {
-                Ok(value) => value,
-                Err(error) => {
-                    println!(
-                        "unit-abi-default\t{path}\t{layout}\tlowering-rejected\t{:?}\t{:?}\tpartial={routes:?}",
-                        error.kind, error.span
-                    );
-                    continue;
-                }
-            };
+            let (program, function_id) = lowered.unwrap_or_else(|error| {
+                panic!("{path} {layout}: original Unit lowering rejected: {error:?}, {routes:?}")
+            });
             verify_program(&program).expect("actual ordinary Unit program verifies");
             crate::llvm::render_verified_program(&program)
                 .expect("actual ordinary Unit LLVM verifies");
@@ -177,7 +183,7 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
             let caller = module.function(function_id).unwrap();
             assert_eq!(caller.origin, Origin::Source(entry_span));
             // Bind every emitted source callable to its real declaration, not to a
-            // route substring or assumed ABI. The observed route can remain unknown.
+            // route substring or assumed ABI. Every original callable must now refine.
             for name in if nested {
                 vec!["entry", "produce", "ignore"]
             } else {
@@ -202,11 +208,8 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                     .iter()
                     .filter_map(|(&route, names)| names.contains(&key).then_some(route))
                     .collect::<Vec<_>>();
-                let route = match completed.as_slice() {
-                    [] => "unclassified",
-                    [route] => *route,
-                    _ => panic!("conflicting actual route: {completed:?}"),
-                };
+                assert_eq!(completed.as_slice(), ["refine"], "{path} {layout} {name}");
+                let route = completed[0];
                 let signature = unit
                     .types()
                     .signatures()
@@ -222,16 +225,61 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                         Some(formal.ty()),
                         unit.types().types().builtin(BuiltinType::Unit)
                     );
+                    let declared = &unit.names().names().index().declarations()[decl.index()];
+                    let symbol = formal.symbol().unwrap();
+                    assert_eq!(formal.name(), Some("item"));
+                    assert_eq!(formal.mode(), ParameterMode::Borrow);
+                    assert_eq!(symbol.source_unit(), declared.source_unit());
+                    assert_eq!(unit.types().symbol_type(symbol), Some(formal.ty()));
+                    assert_eq!(
+                        unit.ownership().binding_kind(symbol),
+                        Some(OwnershipBindingKind::Shared)
+                    );
+                    let point = UnitDropPoint::FunctionEntry(UnitItemId::new(
+                        declared.source_unit(),
+                        declared.root(),
+                    ));
+                    assert!(
+                        !unit
+                            .ownership()
+                            .drops()
+                            .iter()
+                            .any(|drop| drop.point() == point
+                                || drop.target() == UnitDropTarget::Named(symbol))
+                    );
                 } else {
                     assert!(signature.parameters().is_empty());
                 }
                 println!("unit-abi-signature\t{layout}\t{name}\t{signature:?}");
                 let params = report_formals(&program, function);
                 if unit_parameter {
-                    assert!(params.len() <= 1, "authored single Unit input");
-                    for parameter in params {
-                        assert_unit_entity(&program, function, parameter);
-                    }
+                    let [input @ EntityId::Loan(_)] = params.as_slice() else {
+                        panic!("the observed ABI retains one actual incoming Shared Unit loan")
+                    };
+                    assert_unit_entity(&program, function, *input);
+                    assert!(matches!(
+                        function.entity(*input).unwrap().ty,
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            ..
+                        }
+                    ));
+                    let [literal] = function.instructions.as_slice() else {
+                        panic!("untouched formal, no synthetic read, cleanup or loan end")
+                    };
+                    assert!(matches!(
+                        literal.operation,
+                        Operation::Constant(ScalarConstant::Integer(0))
+                    ));
+                    assert_eq!(unit.sources().slice(literal.origin.span()), Ok("0"));
+                    let [EntityId::Value(value)] = literal.results.as_slice() else {
+                        panic!("one literal result")
+                    };
+                    let [block] = function.blocks.as_slice() else {
+                        panic!("one literal body block")
+                    };
+                    assert!(matches!(&block.terminator.as_ref().unwrap().kind,
+                        TerminatorKind::Return { values } if values.as_slice() == [*value]));
                 } else {
                     assert!(params.is_empty());
                 }
@@ -289,33 +337,69 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                     .unwrap()
                     .parameters
                     .as_slice();
-                assert_eq!(args.len(), formals.len());
-                for (&arg, &formal) in args.iter().zip(formals) {
-                    assert_unit_entity(&program, caller, arg);
-                    assert_eq!(
-                        caller.entity(arg).unwrap().ty,
-                        outer_fn.entity(formal).unwrap().ty
-                    );
-                    let defs = caller
+                let [arg @ EntityId::Loan(loan)] = args.as_slice() else {
+                    panic!("one actual caller Shared Unit operand")
+                };
+                let [formal @ EntityId::Loan(_)] = formals else {
+                    panic!("one actual callee Shared Unit formal")
+                };
+                assert_unit_entity(&program, caller, *arg);
+                assert_eq!(
+                    caller.entity(*arg).unwrap().ty,
+                    outer_fn.entity(*formal).unwrap().ty
+                );
+                let definition = |entity| {
+                    let [(index, inst)] = caller
                         .instructions
                         .iter()
                         .enumerate()
-                        .filter(|(_, inst)| inst.results.contains(&arg))
-                        .collect::<Vec<_>>();
-                    println!(
-                        "unit-abi-operand\t{layout}\targ={arg:?}\tformal={formal:?}\tdefs={defs:#?}"
-                    );
-                    let [(defined, _)] = defs.as_slice() else {
-                        panic!("one actual Unit operand definition")
+                        .filter(|(_, inst)| inst.results.contains(&entity))
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one actual definition of {entity:?}")
                     };
-                    assert!(produce_at < defined && defined < ignore_at);
-                    if let EntityId::Loan(loan) = arg {
-                        let [end] = caller.instructions.iter().enumerate().filter_map(|(at, inst)|
-                            matches!(inst.operation, Operation::BorrowEnd { loan: ended } if ended == loan).then_some(at))
-                            .collect::<Vec<_>>()[..] else { panic!("one completed ordinary Unit argument loan end") };
-                        assert!(*ignore_at < end);
-                    }
-                }
+                    assert_eq!(unit.sources().slice(inst.origin.span()), Ok("produce()"));
+                    (index, inst)
+                };
+                let (borrow_at, borrow) = definition(*arg);
+                let Operation::BorrowBegin {
+                    place,
+                    kind: LoanKind::Shared,
+                } = borrow.operation
+                else {
+                    panic!("actual Shared argument acquisition")
+                };
+                let (root_at, root) = definition(EntityId::Place(place));
+                let Operation::RootPlace { owner } = root.operation else {
+                    panic!("actual temporary Unit root")
+                };
+                let (constant_at, constant) = definition(EntityId::Value(owner));
+                assert!(matches!(
+                    constant.operation,
+                    Operation::Constant(ScalarConstant::Unit)
+                ));
+                assert_unit_entity(&program, caller, EntityId::Value(owner));
+                assert!(
+                    produce_at < &constant_at
+                        && constant_at < root_at
+                        && root_at < borrow_at
+                        && &borrow_at < ignore_at
+                );
+                let [ending] = caller.instructions.iter().enumerate().filter_map(|(at, inst)|
+                    matches!(inst.operation, Operation::BorrowEnd { loan: ended } if ended == *loan).then_some(at))
+                    .collect::<Vec<_>>()[..] else { panic!("one actual caller loan end") };
+                assert!(*ignore_at < ending);
+                assert_eq!(
+                    unit.sources()
+                        .slice(caller.instructions[ending].origin.span()),
+                    Ok("ignore(produce())")
+                );
+                assert!(
+                    caller
+                        .instructions
+                        .iter()
+                        .all(|inst| !matches!(inst.operation, Operation::Drop { .. }))
+                );
                 let [EntityId::Value(returned)] = ignore.results.as_slice() else {
                     panic!("one Int result of actual ignore")
                 };
@@ -332,8 +416,60 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
                     .collect::<Vec<_>>();
                 assert!(matches!(returns.as_slice(), [values] if values.as_slice() == [*returned]));
             }
-            // No retirement decision follows from this diagnostic. The original
-            // forced positive and rejection fixtures are separate and unchanged.
+            // This strict proof covers only these two ordinary Unit shapes. The
+            // original forced positive and rejection fixtures remain unchanged.
         }
+    }
+    assert_condition_remains_outside_closed_unit_route();
+}
+
+/// A result-equivalent but non-closed body was not authorized by this proof.
+fn assert_condition_remains_outside_closed_unit_route() {
+    let path = "test/unit-condition.ko";
+    let text = "package test\nfun entry(item: Unit): Int = if (true) 0 else 1";
+    for unit in [
+        UnitSource::analyze_rooted(path, text),
+        UnitSource::analyze(path, text),
+    ] {
+        let unit = unit.unwrap_or_else(|error| panic!("{:?}", error.report));
+        unit.assert_frontend_clean();
+        let declaration = unit.declaration("entry", SymbolKind::Function);
+        let origin = Origin::Source(unit.declaration_span(declaration));
+        let (lowered, routes) = observe(|| unit.lower_entry(declaration));
+        let (program, entry) = lowered.expect("existing ordinary conditional route");
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert_eq!(function.origin, origin);
+        let key = (
+            function.name.clone(),
+            origin.span().start(),
+            origin.span().end(),
+        );
+        let completed = routes
+            .iter()
+            .filter_map(|(&route, names)| names.contains(&key).then_some(route))
+            .collect::<Vec<_>>();
+        assert_eq!(completed.as_slice(), ["compatibility"], "{routes:?}");
+        let params = report_formals(&program, function);
+        let [input @ EntityId::Loan(_)] = params.as_slice() else {
+            panic!("real Shared Unit formal")
+        };
+        assert_unit_entity(&program, function, *input);
+        assert!(matches!(
+            function.entity(*input).unwrap().ty,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                ..
+            }
+        ));
+        assert!(function.instructions.iter().all(|inst| !matches!(
+            inst.operation,
+            Operation::Drop { .. } | Operation::BorrowEnd { .. }
+        )));
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
     }
 }
