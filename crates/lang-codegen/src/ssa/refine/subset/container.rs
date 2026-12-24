@@ -160,7 +160,7 @@ impl Checker<'_, '_> {
                         argument.named_prefix.is_none()
                             && argument.mode_marker.is_none()
                             && self.adaptable_element(argument.value, element_ty)
-                            && self.expression(argument.value)
+                            && self.delivered(argument.value)
                     })
             }
             ContainerConstructionKind::RuntimeLength => {
@@ -403,7 +403,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let element = descriptor.element().expression();
-        let ok = self.adaptable_element(element, element_ty) && self.expression(element);
+        let ok = self.adaptable_element(element, element_ty) && self.delivered(element);
         self.migrated |= ok;
         ok
     }
@@ -488,7 +488,7 @@ impl Checker<'_, '_> {
         let ok = self.is_int_index(index)
             && self.expression(index)
             && self.adaptable_element(element, element_ty)
-            && self.expression(element);
+            && self.delivered(element);
         self.migrated |= ok;
         ok
     }

@@ -87,7 +87,7 @@ impl Checker<'_, '_> {
                             Some(UnitTypeKind::Builtin(BuiltinType::Nothing))
                         )
                     }));
-            if !replacement_supported || !self.expression(value) {
+            if !replacement_supported || !self.delivered(value) {
                 return false;
             }
         }

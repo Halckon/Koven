@@ -480,26 +480,13 @@ impl Builder<'_, '_> {
             {
                 return Ok(value);
             }
-            if self.move_only(narrowed) && self.active_view(symbol).is_some() {
-                if self.c(fact.declared_type()) == self.inputs.return_type {
-                    return self
-                        .bindings
-                        .get(&symbol)
-                        .copied()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span));
-                }
-                if narrowed == self.inputs.return_type {
-                    let owner = self
-                        .bindings
-                        .get(&symbol)
-                        .copied()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let proof = self
-                        .active_view(symbol)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let ty = self.ssa_type(narrowed, span)?;
-                    return self.take_nullable_owner(symbol, owner, proof, ty, span);
-                }
+            if self.move_only(narrowed)
+                && let Some(proof) = self.active_view(symbol)
+                && let Some(&owner) = self.bindings.get(&symbol)
+            {
+                // 借用读取先走 `narrowed_view`；按值读到这里就是整体移走。
+                let ty = self.ssa_type(narrowed, span)?;
+                return self.take_nullable_owner(symbol, owner, proof, ty, span);
             }
             return Err(error(LoweringErrorKind::MissingFact, span));
         }

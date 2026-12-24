@@ -278,7 +278,7 @@ impl Checker<'_, '_> {
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
-                    && self.expression(value.expression())
+                    && self.delivered(value.expression())
             });
         self.migrated |= supported && checked_arms;
         supported

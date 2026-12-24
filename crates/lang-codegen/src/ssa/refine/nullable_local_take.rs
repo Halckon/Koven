@@ -4,7 +4,7 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
     parser::Expression,
-    type_checking::{Copyability, NominalKind, UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{Copyability, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 pub(super) fn source(
@@ -24,8 +24,8 @@ pub(super) fn source(
     };
     let span = node.span();
     let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    if inputs.parameters.contains(&symbol)
-        || inputs
+    if !inputs.parameters.contains(&symbol)
+        && inputs
             .owned
             .formed_owned_locals()
             .binary_search(&symbol)
@@ -41,27 +41,11 @@ pub(super) fn source(
     let inner = inputs.concrete(declared)?;
     let wrapper = inputs.concrete(inputs.typed.symbol_type(symbol)?)?;
     let types = inputs.typed.types();
-    let UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    } = types.get(inner)?
-    else {
-        return None;
-    };
     (symbol == fact.symbol()
         && inputs.concrete(fact.declared_type())? == wrapper
         && inputs.concrete(fact.narrowed_type())? == inner
         && inputs.concrete(inputs.typed.expression_type(at(expression))?)? == inner
         && types.get(wrapper) == Some(&UnitTypeKind::Nullable(inner))
-        && inputs.typed.copyability(inner) == Copyability::MoveOnly
-        && inputs.typed.is_resource_type(inner) == Some(false)
-        && arguments.is_empty()
-        && inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)?
-            .nominal()?
-            .kind()
-            == NominalKind::Class)
+        && inputs.typed.copyability(inner) == Copyability::MoveOnly)
         .then_some((symbol, inner))
 }

@@ -724,7 +724,7 @@ impl RefineInputs<'_> {
     }
 
     /// The active proof may be consumed only for the frontend's exact whole-root move.
-    pub(super) fn narrowed_string_delivery(
+    pub(super) fn narrowed_owner_delivery(
         &self,
         call: UnitExpressionId,
         argument: UnitExpressionId,
@@ -736,8 +736,7 @@ impl RefineInputs<'_> {
 
         if call.source_unit() != self.source_unit
             || argument.source_unit() != self.source_unit
-            || self.typed.types().get(parameter)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::String))
+            || self.typed.copyability(parameter) != Copyability::MoveOnly
             || self.typed.nullable_when_use(argument).is_some()
         {
             return None;
@@ -762,7 +761,8 @@ impl RefineInputs<'_> {
             || self.typed.symbol_type(symbol) != Some(proof.declared_type())
             || self
                 .concrete(proof.declared_type())
-                .is_none_or(|ty| !self.is_nullable_string(ty))
+                .and_then(|ty| self.typed.types().get(ty))
+                != Some(&UnitTypeKind::Nullable(parameter))
         {
             return None;
         }

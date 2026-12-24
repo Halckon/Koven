@@ -157,11 +157,10 @@ impl Checker<'_, '_> {
             return self.callable_local(symbol, initializer, kind == VariableKind::Val);
         }
         self.migrated |= self.class_has_deinit(declared) || self.range_type(declared);
-        let take = kind == VariableKind::Val
-            && super::super::nullable_local_take::source(self.inputs, initializer, declared)
-                .is_some_and(|(origin, _)| {
-                    self.known.contains(&origin) && self.view_symbols.remove(&origin)
-                });
+        let take = super::super::nullable_local_take::source(self.inputs, initializer, declared)
+            .is_some_and(|(origin, _)| {
+                self.known.contains(&origin) && self.view_symbols.remove(&origin)
+            });
         self.migrated |= take;
         let supported = (self.unit(declared)
             || self.storage_type(declared)
@@ -169,7 +168,7 @@ impl Checker<'_, '_> {
             || self
                 .expression_type(initializer)
                 .is_some_and(|ty| self.nothing(ty)))
-            && (take || self.expression(initializer));
+            && (take || self.delivered(initializer));
         self.migrated |= supported
             && kind == VariableKind::Val
             && self.unused_owned_result_val(statement, symbol, name_span, initializer_id, declared);
@@ -295,7 +294,7 @@ impl Checker<'_, '_> {
             }
             Some(_) => false,
         };
-        let ok = mode_ok && self.expression(value);
+        let ok = mode_ok && self.delivered(value);
         if ok
             && self.parameter_mode(symbol) == Some(ParameterMode::Inout)
             && self.copyability_of(target_ty) == Copyability::MoveOnly
@@ -373,7 +372,7 @@ impl Checker<'_, '_> {
                                     .any(|field| field.symbol() == projection.field())
                         }))
             });
-        if !owner_ok || !self.expression(value) {
+        if !owner_ok || !self.delivered(value) {
             return false;
         }
         self.replacements.insert(assignment_id);
@@ -865,7 +864,7 @@ impl Checker<'_, '_> {
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
-                    && self.expression(value.expression())
+                    && self.delivered(value.expression())
             })
     }
 

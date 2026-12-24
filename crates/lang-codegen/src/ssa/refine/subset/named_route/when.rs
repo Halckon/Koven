@@ -101,7 +101,7 @@ impl Checker<'_, '_> {
                     && root.kind() == ConstructionRootKind::SharedOwner
             })
             && self.expression_type(value.expression()) == Some(payload)
-            && self.expression(value.expression())
+            && self.delivered(value.expression())
     }
 
     pub(in crate::ssa::refine::subset) fn rc_operation_on_owner(
