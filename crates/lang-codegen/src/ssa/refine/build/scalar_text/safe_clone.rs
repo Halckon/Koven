@@ -51,7 +51,26 @@ impl Builder<'_, '_> {
         };
         // 容器元素只在本次判空与复制期间借出，两条边各自归还。
         let element = self.borrowed_container_element_loan(receiver, receiver_ty, span)?;
-        let owner = if let Some(loan) = borrowed_loan {
+        // `owner.field?.clone()` 就地借用可空字段，汇合后先归还字段借用再退役所有者。
+        let field = if borrowed_loan.is_none()
+            && self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some()
+        {
+            Some(
+                self.borrowed_string_field_loan(receiver, receiver_ty, span)?
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            )
+        } else {
+            None
+        };
+        let (field_loans, field_reads, field_loan) = match field {
+            Some((loan, created, reads)) => (created, reads, Some(loan)),
+            None => (Vec::new(), Vec::new(), None),
+        };
+        let owner = if let Some(loan) = borrowed_loan.or(field_loan) {
             loan
         } else if let Some((loan, _, _)) = &element {
             *loan
@@ -123,7 +142,13 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(join);
+        for loan in field_loans.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.drops(UnitDropPoint::CallReturn(id))?;
+        for read in field_reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
         for read in element.into_iter().flat_map(|(_, _, reads)| reads) {
             self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;

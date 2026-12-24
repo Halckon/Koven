@@ -157,6 +157,11 @@ pub(super) fn scalar_binary_fallback(
                                                 inputs.source_unit,
                                                 actual.value,
                                             );
+                                            if super::call_args::branch_local_argument(
+                                                inputs, actual, arg, index,
+                                            ) {
+                                                return true;
+                                            }
                                             actual.mode_marker.is_none()
                                                 && actual.named_prefix.is_none()
                                                 && arg.argument_index() == index

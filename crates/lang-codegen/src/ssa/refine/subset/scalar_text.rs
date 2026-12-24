@@ -1,6 +1,7 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
 mod receiver_routes;
+mod safe_clone;
 mod string_clone;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -595,55 +596,7 @@ impl Checker<'_, '_> {
         let receiver_ty = self.c(descriptor.receiver_type());
         let result_ty = self.c(descriptor.result_type());
         if descriptor.is_safe() {
-            let Some(UnitTypeKind::Nullable(inner)) = self.kind(result_ty) else {
-                return false;
-            };
-            let inner = self.c(*inner);
-            if !self.string(inner) {
-                return false;
-            }
-            let non_null = receiver_ty == inner;
-            if !non_null && receiver_ty != result_ty {
-                return false;
-            }
-            self.note_nullable(receiver_ty);
-            self.note_nullable(result_ty);
-            if non_null {
-                return self.string_clone_receiver(expression, receiver, receiver_ty);
-            }
-            let root = self.ungrouped(receiver);
-            if matches!(
-                self.inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(root)
-                    .map(|node| node.payload()),
-                Ok(Expression::Name)
-            ) && let Some(symbol) = self.reference(root)
-                && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
-            {
-                let ok =
-                    self.known.contains(&symbol) && self.inputs.is_nullable_string(receiver_ty);
-                self.migrated |= ok;
-                return ok;
-            }
-            // 容器元素是借出的位置，不能当作自有临时值判空后释放。
-            let ok = if matches!(
-                self.inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(root)
-                    .map(|node| node.payload()),
-                Ok(Expression::Index { .. })
-            ) {
-                self.borrowed_container_element(expression, receiver, receiver_ty)
-            } else {
-                self.expression(receiver)
-            };
-            self.migrated |= ok;
-            return ok;
+            return self.safe_string_clone(expression, receiver, receiver_ty, result_ty);
         }
         if !self.string(receiver_ty) || !self.string(result_ty) {
             return false;
