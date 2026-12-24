@@ -102,9 +102,13 @@ impl Builder<'_, '_> {
         self.fresh_loop_boundary(2, span)?;
         // The condition's pending outer operands also reach the loop exit.
         let exit_temporaries = self.temporaries.clone();
-        let exit_pending_loans = self.pending_call_loans.clone();
-        let exit_short_ranges = self.short_ranges.clone();
         if self.body.blocks[body_block.0].has_predecessor {
+            // Only an actual condition-false edge with unfinished call
+            // operands needs a loan snapshot; ordinary loops do not copy
+            // the short-Range registry, which retains earlier acquisitions.
+            let exit_pending = (self.body.blocks[finished.0].has_predecessor
+                && !self.pending_call_loans.is_empty())
+            .then(|| (self.pending_call_loans.clone(), self.short_ranges.clone()));
             let mark = self.enter(body_block);
             self.loops.push(LoopFrame {
                 statement,
@@ -154,10 +158,10 @@ impl Builder<'_, '_> {
                 && !frame.broken
                 && self.body.blocks[finished.0].has_predecessor
                 && self.pending_call_loans.is_empty()
-                && !exit_pending_loans.is_empty()
+                && let Some((loans, short_ranges)) = exit_pending
             {
-                self.pending_call_loans = exit_pending_loans;
-                self.short_ranges = exit_short_ranges;
+                self.pending_call_loans = loans;
+                self.short_ranges = short_ranges;
             }
             if reached {
                 self.loop_receipt_boundary(invariant.as_ref(), 3, span)?;
