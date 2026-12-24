@@ -467,11 +467,18 @@ pub(in crate::ssa) fn declare(
                         capture.reference_span(),
                     ));
                 }
-                let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
-                    return Err(lowering_error(
-                        LoweringErrorKind::UnsupportedNode,
-                        capture.reference_span(),
-                    ));
+                let (symbol, borrow_kind) = match capture.source() {
+                    UnitClosureCaptureSource::Symbol(symbol) => (symbol, capture.borrow_kind()),
+                    // The frontend rejects writes through a captured receiver.
+                    UnitClosureCaptureSource::This => (
+                        receiver_capture::slot(names, typed, capture).ok_or_else(|| {
+                            lowering_error(
+                                LoweringErrorKind::UnsupportedNode,
+                                capture.reference_span(),
+                            )
+                        })?,
+                        Some(lang_frontend::ownership_checking::LoanKind::Shared),
+                    ),
                 };
                 if (capture.mode() == ClosureCaptureMode::Owned
                     && (!descriptor.move_owned()
@@ -755,7 +762,7 @@ pub(in crate::ssa) fn declare(
                     callable_view,
                     concrete_view_source,
                     mode: capture.mode(),
-                    borrow_kind: capture.borrow_kind(),
+                    borrow_kind,
                     effect: capture.effect(),
                     span: capture.reference_span(),
                 });

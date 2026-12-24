@@ -214,6 +214,14 @@ impl RefineInputs<'_> {
         }
     }
 
+    /// The environment slot identity of this body's receiver (SPEC-1361): the classifier's
+    /// declaration symbol, which no value capture can use.
+    pub(super) fn is_receiver_capture(&self, symbol: UnitSymbolId) -> bool {
+        self.receiver.is_some_and(|receiver| {
+            self.names.names().declaration_symbol(receiver.owner) == Some(symbol)
+        })
+    }
+
     /// A capture's origin span may be the nested reference that caused it
     /// to be captured. The owning closure, not the nested thunk, drops it.
     pub(super) fn is_enclosing_capture_drop(&self, target: UnitDropTarget) -> bool {

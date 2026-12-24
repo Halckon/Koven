@@ -40,6 +40,8 @@ mod nullable_subject_join;
 mod nullable_text_presence;
 #[path = "native_cli/nullable_when_copyable.rs"]
 mod nullable_when_copyable;
+#[path = "native_cli/receiver_capture_closure.rs"]
+mod receiver_capture_closure;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
 #[path = "native_cli/safe_member.rs"]
