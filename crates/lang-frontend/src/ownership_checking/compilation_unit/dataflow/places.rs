@@ -317,6 +317,15 @@ impl Checker<'_> {
             }
         }
         let Some(place) = self.place(expression)? else {
+            // `f(make().x)`：可复制字段从临时父对象复制出来，父对象仍按读取处清理。
+            if kind == UnitValueDeliveryKind::Copy
+                && let Some(owner) = self.temporary_field_owner(expression)?
+            {
+                return Ok(Some((
+                    kind,
+                    UnitValueDeliverySource::BorrowedProjection { owner },
+                )));
+            }
             if self.is_element_field_projection(expression)? {
                 // SPEC-0961: no named place represents a field after an index.
                 // A MoveOnly field would leave a hole in the element (Guide 12);

@@ -1,0 +1,111 @@
+//! SPEC-1366：直接读取调用结果的字段；临时父对象读完即析构一次。
+use super::assert_both_native_entries;
+
+const HELPERS: &str = r#"class Res(val id: Int) {
+    deinit() { println("drop ${this.id}") }
+}
+class Node(val item: Res)
+class Tree(val node: Node)
+value class Tagged(val item: Res, val n: Int)
+value class Text(val s: String, val n: Int)
+class Maker(val base: Int) {
+    fun res(i: Int): Res = Res(this.base + i)
+    fun node(i: Int): Node = Node(Res(this.base + i))
+    fun tree(i: Int): Tree = Tree(Node(Res(this.base + i)))
+    fun tagged(i: Int): Tagged = Tagged(Res(this.base + i), i)
+    fun first(): Int = this.res(1).id
+}
+object Factory {
+    fun res(i: Int): Res = Res(i)
+}
+fun res(i: Int): Res = Res(i)
+fun node(i: Int): Node = Node(Res(i))
+fun text(i: Int): Text = Text("a" + "b", i)
+fun number(value: Int): Int? { if (value > 0) { return value }
+    return null }
+"#;
+
+fn check(body: &str, expected: &[u8]) {
+    assert_both_native_entries(&format!("{HELPERS}{body}"), expected);
+}
+
+/// 成员方法、`object` 方法与临时接收者的结果和自由函数一样可以直接读字段。
+#[test]
+fn method_results_expose_their_fields_and_drop_once() {
+    check(
+        r#"fun main(): Unit {
+    val m = Maker(10)
+    val a = m.res(1).id
+    println("a ${a}")
+    val b = (m.res(2)).id + Factory.res(3).id
+    println("b ${b}")
+    println("${Maker(20).first()}")
+    if (m.res(4).id == 14 && m.res(5).id > 14) { println("both") }
+    var i = 0
+    while (m.res(i).id < 11) { i += 1 }
+    println("i ${i}")
+}
+"#,
+        b"drop 11\na 11\ndrop 12\ndrop 3\nb 15\ndrop 21\n21\ndrop 14\ndrop 15\nboth\ndrop 10\ndrop 11\ni 1\n",
+    );
+}
+
+/// 多级读取只析构最外层临时父对象；括号不改变清理目标。
+#[test]
+fn nested_field_reads_drop_the_whole_temporary_parent() {
+    check(
+        r#"fun main(): Unit {
+    val m = Maker(10)
+    val a = node(1).item.id
+    println("a ${a}")
+    val b = ((m.tree(2)).node.item).id
+    println("b ${b}")
+    val c = Node(Res(3)).item.id
+    println("c ${c}")
+}
+"#,
+        b"drop 1\na 1\ndrop 12\nb 12\ndrop 3\nc 3\n",
+    );
+}
+
+/// 含不可复制字段的值类临时值按字段链借用，不整体复制。
+#[test]
+fn move_only_value_class_results_expose_scalar_fields() {
+    check(
+        r#"fun main(): Unit {
+    val m = Maker(10)
+    val a = m.tagged(1).n
+    println("a ${a}")
+    val b = m.tagged(2).item.id
+    println("b ${b}")
+    println("${text(3).n} ${text(4).s}")
+}
+"#,
+        b"drop 11\na 1\ndrop 12\nb 12\n3 ab\n",
+    );
+}
+
+/// 可复制字段可按值交给 `own` 形参、构造、容器和赋值；后续实参提前退出也只析构一次。
+#[test]
+fn temporary_fields_are_delivered_by_value() {
+    check(
+        r#"class Box2(val n: Int?)
+fun add(own a: Int, own b: Int): Int = a + b
+fun early(value: Int): Int { return add(res(1).id, number(value) ?: return 0) }
+fun inside(value: Int): Int { return res(number(value) ?: return 0).id }
+fun main(): Unit {
+    println("${add(node(1).item.id, res(2).id)}")
+    val box = Box2(res(3).id)
+    println("${box.n ?: 0}")
+    var xs = mutableListOf(0)
+    xs.add(res(4).id)
+    xs[0] = res(5).id
+    println("${xs[0]} ${xs[1]}")
+    val some: Int? = node(6).item.id
+    println("${some ?: 0}")
+    println("${early(7)} ${early(0)} ${inside(8)} ${inside(0)}")
+}
+"#,
+        b"drop 1\ndrop 2\n3\ndrop 3\n3\ndrop 4\ndrop 5\n5 4\ndrop 6\n6\ndrop 1\ndrop 1\ndrop 8\n8 0 8 0\n",
+    );
+}
