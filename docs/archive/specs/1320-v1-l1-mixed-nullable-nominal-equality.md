@@ -26,7 +26,11 @@ Guide 03 允许 `==` / `!=` 比较 `T` 与 `T?`。本片让值类与枚举的混
 
 macOS arm64，LLVM 21.1.8。
 
-@@RESULT@@
+| 验收项 | 目标与过滤器 | 实测结果 |
+|---|---|---|
+| 双入口回归 | `native_cli mixed_nullable_nominal_equality` | 1 passed |
+
+合流批次的全量结果见 [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)。
 
 ## 未运行项
 

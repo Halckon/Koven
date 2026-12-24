@@ -37,7 +37,12 @@
 
 macOS arm64，LLVM 21.1.8。
 
-@@RESULT@@
+| 验收项 | 目标与过滤器 | 实测结果 |
+|---|---|---|
+| 双入口回归 | `native_cli result_closed_payload` | 2 passed，覆盖 9 种载荷 |
+| 双入口回归 | `native_cli result_payload_composition` | 全部通过 |
+
+合流批次的全量结果见 [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)。
 
 ## 未运行项
 

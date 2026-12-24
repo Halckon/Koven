@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1159 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1160 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1397,3 +1397,4 @@
 - [SPEC-1319](1319-v1-n08-closed-result-payload-propagation.md)：`?` 传播任意闭合自有载荷
 - [SPEC-1320](1320-v1-l1-mixed-nullable-nominal-equality.md)：名义值的 `T? == T` 混合判等
 - [SPEC-1321](1321-v1-l20-unit-element-writes.md)：`Unit` 元素的追加、插入与替换
+- [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)：可空内联载荷的借用收窄与合流边界修复

@@ -21,7 +21,8 @@
 
 ### 显式边界（未纳入本片）
 
-- 左侧直接调用的实参是字段读取或运算（如 `opt(h.n) ?: 0`）时，准入见本片实测；字段接收者的 `k.s?.clone()` 不在本片。
+- 字段接收者的 `k.s?.clone()` 不在本片。
+- 左侧直接调用的标量实参可以是字段读取或纯标量运算（如 `opt(h.n) ?: 0`），已在本片覆盖。
 
 ## 验收
 
@@ -32,7 +33,13 @@
 
 macOS arm64，LLVM 21.1.8。
 
-@@RESULT@@
+| 验收项 | 目标与过滤器 | 实测结果 |
+|---|---|---|
+| 双入口回归 | `native_cli elvis_fallback_operands` | 10 passed |
+| 双入口回归 | `native_cli elvis_value_delivery` | 全部通过，含本片 2 个用例 |
+| 前端事实 | `lang-frontend --test string_clone` | 19 passed |
+
+合流批次的全量结果见 [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)。
 
 ## 未运行项
 
