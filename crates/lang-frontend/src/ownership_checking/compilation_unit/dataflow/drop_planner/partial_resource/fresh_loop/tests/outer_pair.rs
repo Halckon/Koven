@@ -1,6 +1,10 @@
 //! The two original outer roots remain separate until their actual lexical retirement.
 use super::*;
-use crate::ownership_checking::{MixedLoopTransfer, UnitDropPoint, UnitDropTarget};
+use crate::{
+    name_resolution::SymbolKind,
+    ownership_checking::{MixedLoopTransfer, UnitDropPoint, UnitDropTarget},
+    parser::NameMarker,
+};
 
 const SOURCE: &str = include_str!(
     "../../../../../../../../../../conformance/refine-extended/pending/lp01_two_invariant_outer_fresh_carrier.ko"
@@ -64,7 +68,120 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
             assert_eq!(plan.split, (control, 1));
             assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
             assert_eq!(plan.guard.3, qualify("continue"));
-            assert_eq!(plan.generation.0, fixture.local(0, "item"));
+            // Find the real work body and its actual While before finding
+            // bindings. The equally named show(item: Guard) formal is not
+            // the variable born inside this loop.
+            let unit = fixture.source(0);
+            let file = &fixture.parsed[0];
+            let ast = file.ast();
+            let [work] = fixture
+                .names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .filter(|row| {
+                    row.name() == "work"
+                        && row.kind() == SymbolKind::Function
+                        && row.source_unit() == unit
+                        && file.roots().contains(&row.root())
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one authored work declaration")
+            };
+            assert_eq!(plan.caller, UnitItemId::new(unit, work.root()));
+            let Item::Function {
+                form:
+                    FunctionForm::Explicit {
+                        body: FunctionBody::Block(body),
+                        ..
+                    },
+                ..
+            } = ast.items().get(work.root()).unwrap().payload()
+            else {
+                panic!("real work body")
+            };
+            let elements = |scope| match ast.statements().get(scope).unwrap().payload() {
+                Statement::Block { elements } | Statement::ControlBody { elements } => {
+                    elements.as_slice()
+                }
+                _ => panic!("ordinary lexical body"),
+            };
+            let [loop_site] = elements(*body)
+                .iter()
+                .copied()
+                .filter(|stmt| {
+                    matches!(
+                        ast.statements().get(*stmt).unwrap().payload(),
+                        Statement::While { .. }
+                    )
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one authored work loop")
+            };
+            let Statement::While {
+                condition,
+                body: loop_body,
+                ..
+            } = ast.statements().get(loop_site).unwrap().payload()
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                plan.loop_scope,
+                (
+                    UnitStatementId::new(unit, loop_site),
+                    UnitExpressionId::new(unit, *condition),
+                    UnitStatementId::new(unit, *loop_body)
+                )
+            );
+            let resolution = fixture.names.names().source_units()[unit.index()].resolution();
+            let local = |scope, name: &str, formation| {
+                let [marker] = elements(scope)
+                    .iter()
+                    .filter_map(|stmt| {
+                        let Statement::LocalVariable { declaration } =
+                            ast.statements().get(*stmt).ok()?.payload()
+                        else {
+                            return None;
+                        };
+                        let Item::Variable {
+                            name: NameMarker::Present(marker),
+                            initializer,
+                            ..
+                        } = ast.items().get(*declaration).ok()?.payload()
+                        else {
+                            return None;
+                        };
+                        (fixture.sources.slice(*marker) == Ok(name)
+                            && UnitExpressionId::new(unit, *initializer) == formation)
+                            .then_some(*marker)
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("unique actual lexical variable {name}")
+                };
+                let [symbol] = resolution
+                    .symbols()
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.name() == name
+                            && symbol.kind() == SymbolKind::Variable
+                            && !symbol.is_synthetic()
+                            && symbol.span() == marker
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual local binding for {name}")
+                };
+                UnitSymbolId::new(unit, symbol.id())
+            };
+            assert_eq!(
+                plan.generation.0,
+                local(*loop_body, "item", qualify(r#"Guard("drop ${i}")"#))
+            );
             assert_eq!(plan.generation.1, qualify(r#"Guard("drop ${i}")"#));
             assert_eq!(
                 plan.points,
@@ -83,7 +200,8 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                 (older, "older", r#"Guard("drop older")"#),
                 (younger, "younger", r#"Guard("drop younger")"#),
             ] {
-                assert_eq!(receipt.symbol(), fixture.local(0, name));
+                assert_eq!(receipt.symbol(), local(*body, name, qualify(formation)));
+                assert_eq!(receipt.function_body(), UnitStatementId::new(unit, *body));
                 assert_eq!(receipt.formation(), qualify(formation));
                 assert_eq!(fixture.sources.slice(receipt.declaration()), Ok(name));
                 assert_eq!(receipt.resource(), plan.generation.3);
