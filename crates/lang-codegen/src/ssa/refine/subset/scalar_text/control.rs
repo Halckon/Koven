@@ -7,7 +7,9 @@ use lang_frontend::{
     ownership_checking::UnitShortCircuitRhs,
     parser::{BinaryOperator, Expression, Item, PrefixOperator, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitStatementId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, ParameterMode, UnitCallTarget, UnitExpressionId, UnitStatementId, UnitTypeKind,
+    },
 };
 
 use super::super::{Checker, RefineInputs, accepts_with_loop_route};
@@ -57,6 +59,91 @@ fn has_loop_route_candidate(inputs: &RefineInputs<'_>) -> bool {
 }
 
 impl Checker<'_, '_> {
+    /// A narrow linear trigger for a direct Boolean call whose only argument
+    /// returns an Int from the current callable. Its ordinary typed/ownership
+    /// frontier proves that neither if edge nor a following statement runs.
+    /// The normal Checker still validates the evaluated prefix and all drops.
+    pub(super) fn linear_scalar_returning_if(&self, expression: ExpressionId) -> bool {
+        let ast = self.inputs.parsed.ast();
+        let id = self.id(expression);
+        let Ok(node) = ast.expressions().get(expression) else {
+            return false;
+        };
+        let Expression::If {
+            condition,
+            else_branch: None,
+            ..
+        } = node.payload()
+        else {
+            return false;
+        };
+        let condition_id = self.id(*condition);
+        let typed = self.inputs.typed;
+        let owned = self.inputs.owned;
+        if self.inputs.constant_owned.is_some()
+            || !self
+                .expression_type(expression)
+                .is_some_and(|ty| self.unit(ty))
+            || typed.expression_falls_through(id) != Some(false)
+            || self.condition_outcomes(*condition) != (false, false)
+            || typed.expression_falls_through(condition_id) != Some(false)
+            || !owned.call_site_was_entered(condition_id)
+            || owned.call_may_dispatch(condition_id) != Some(false)
+            || self
+                .inputs
+                .source_plan
+                .call_site(self.inputs.source_token, condition_id)
+                .is_none_or(|site| site.dispatch_key().is_some())
+        {
+            return false;
+        }
+        let Some(call) = typed.call(condition_id) else {
+            return false;
+        };
+        let Ok(condition_node) = ast.expressions().get(*condition) else {
+            return false;
+        };
+        let Expression::Call { arguments, .. } = condition_node.payload() else {
+            return false;
+        };
+        let ([argument], [mapping]) = (arguments.as_slice(), call.arguments()) else {
+            return false;
+        };
+        if !matches!(call.target(), UnitCallTarget::Declaration(_))
+            || call.receiver().is_some()
+            || call.borrow_return().is_some()
+            || call.aborts()
+            || !call.instance().type_arguments().is_empty()
+            || self.kind(self.c(call.return_type()))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
+            || mapping.argument_index() != 0
+            || mapping.parameter_index() != 0
+            || mapping.mode() != ParameterMode::Borrow
+            || mapping.crosses_thread()
+            || self.kind(self.c(mapping.parameter_type()))
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+        {
+            return false;
+        }
+        let argument_id = self.id(argument.value);
+        let Ok(argument) = ast.expressions().get(argument.value) else {
+            return false;
+        };
+        let Expression::Return {
+            value: Some(value), ..
+        } = argument.payload()
+        else {
+            return false;
+        };
+        let value_id = self.id(*value);
+        typed.expression_falls_through(argument_id) == Some(false)
+            && !owned.call_argument_completed(argument_id)
+            && typed.expression_falls_through(value_id) == Some(true)
+            && self.expression_type(*value) == Some(self.inputs.return_type)
+            && self.kind(self.inputs.return_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+            && self.linear_scalar_expression(*condition)
+    }
+
     pub(in crate::ssa::refine::subset) fn check_while(
         &mut self,
         condition: ExpressionId,

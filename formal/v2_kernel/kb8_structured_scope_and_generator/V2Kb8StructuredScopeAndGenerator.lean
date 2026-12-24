@@ -128,4 +128,32 @@ theorem allowYieldOrigin_iff (o : YieldOrigin) :
 theorem lending_gen_advance_eq_drop (live : Bool) :
     allowLendingGenAdvance live = allowLendingGenDrop live := rfl
 
+-- ============================================================================
+-- Theorem 16–21: Scope successor/failure, yield & lending-generator iff laws
+-- ============================================================================
+
+theorem scopeCleanupSafe_succ_right (i : Nat) :
+    scopeCleanupSafe i (i + 1) = true := by
+  simp [scopeCleanupSafe]
+
+theorem scopeCleanupSafe_false_iff (src scope : Nat) :
+    scopeCleanupSafe src scope = false ↔ scope ≤ src := by
+  simp [scopeCleanupSafe]
+
+theorem allowYieldSite_true_only_suspend_non_deinit (inSusp inDeinit : Bool)
+    (h : allowYieldSite inSusp inDeinit = true) :
+    inSusp = true := by
+  exact (allowYieldSite_iff inSusp inDeinit).mp h |>.1
+
+theorem allowYieldSite_in_deinit_always_false (inSusp : Bool) :
+    allowYieldSite inSusp true = false := by
+  cases inSusp <;> rfl
+
+theorem allowYieldOrigin_declared_true (pid : Nat) :
+    allowYieldOrigin (.declaredSource pid) = true := rfl
+
+theorem lending_gen_blocks_iff_live (live : Bool) :
+    allowLendingGenAdvance live = false ↔ live = true := by
+  cases live <;> simp [allowLendingGenAdvance]
+
 end V2Kb8StructuredScopeAndGenerator

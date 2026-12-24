@@ -133,4 +133,32 @@ theorem observable_defers_drop_to_scope_exit :
     (planSingleBranchMove true).dropAtScopeExitIfFlag = true :=
   ⟨rfl, rfl⟩
 
+-- ============================================================================
+-- Theorem 13–18: Exact `k22CallSiteSafe` characterization & branch-drop bounds
+-- ============================================================================
+
+theorem k22CallSiteSafe_iff (obs : Bool) (src holder : Nat) :
+    k22CallSiteSafe obs src holder = true ↔ obs = false ∨ src < holder := by
+  cases obs <;> simp [k22CallSiteSafe, failureOrderSafe]
+
+theorem k22CallSiteSafe_false_iff (obs : Bool) (src holder : Nat) :
+    k22CallSiteSafe obs src holder = false ↔ obs = true ∧ holder ≤ src := by
+  cases obs <;> simp [k22CallSiteSafe, failureOrderSafe] <;> omega
+
+theorem branchDrops_moved_always_zero (obs : Bool) :
+    branchDrops (planSingleBranchMove obs) true = 0 := by
+  cases obs <;> rfl
+
+theorem branchDrops_kept_always_one (obs : Bool) :
+    branchDrops (planSingleBranchMove obs) false = 1 := by
+  cases obs <;> rfl
+
+theorem branchDrops_le_one (obs moved : Bool) :
+    branchDrops (planSingleBranchMove obs) moved ≤ 1 := by
+  cases obs <;> cases moved <;> decide
+
+theorem failureOrderSafe_iff_lt (src holder : Nat) :
+    failureOrderSafe src holder = true ↔ src < holder := by
+  simp [failureOrderSafe]
+
 end V2Kb1EarlyDropCompensationAndFailureOrder

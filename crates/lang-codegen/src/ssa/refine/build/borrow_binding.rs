@@ -664,6 +664,13 @@ impl Builder<'_, '_> {
         call_arg_span: Span,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        if self
+            .inputs
+            .owned_active_enum_root_argument(call, value_expression, parameter_type)
+            .is_some()
+        {
+            self.ensure_named_case_when_owner(value_expression, value)?;
+        }
         let value = self.adapt_borrowed(value, value_expression, parameter_type)?;
         self.body.later_aux_plans.later_operand(
             call,

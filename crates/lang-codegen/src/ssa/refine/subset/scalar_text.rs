@@ -3,6 +3,7 @@
 mod receiver_routes;
 mod safe_clone;
 mod string_clone;
+mod unused_shared_literal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     parser::{
@@ -25,7 +26,7 @@ impl Checker<'_, '_> {
             && self.inputs.static_self.is_none()
             && self.inputs.borrow_return.is_none()
             && self.inputs.carrier_return.is_none()
-            && self.linear_scalar_parameters()
+            && (self.linear_scalar_parameters() || self.unused_shared_closed_scalar_signature())
             && (self.scalar(self.inputs.return_type) || self.unit(self.inputs.return_type))
             && match self.inputs.body {
                 RefineBody::Expression(expression) => self.linear_scalar_expression(expression),
@@ -247,9 +248,11 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 value_or_exit
-                    && self.linear_scalar_expression(*condition)
-                    && self.linear_scalar_statement(*then_branch)
-                    && else_branch.is_none_or(|branch| self.linear_scalar_statement(branch))
+                    && (self.linear_scalar_returning_if(expression)
+                        || self.linear_scalar_expression(*condition)
+                            && self.linear_scalar_statement(*then_branch)
+                            && else_branch
+                                .is_none_or(|branch| self.linear_scalar_statement(branch)))
             }
             Expression::Call { arguments, .. } => {
                 value_or_exit
@@ -375,9 +378,30 @@ impl Checker<'_, '_> {
             return false;
         };
         match node.payload() {
-            Statement::Block { elements } | Statement::ControlBody { elements } => elements
-                .iter()
-                .all(|element| self.linear_scalar_statement(*element)),
+            Statement::Block { elements } | Statement::ControlBody { elements } => {
+                for element in elements {
+                    if !self.linear_scalar_statement(*element) {
+                        return false;
+                    }
+                    if !self.statement_may_continue(*element)
+                        && self
+                            .inputs
+                            .parsed
+                            .ast()
+                            .statements()
+                            .get(*element)
+                            .is_ok_and(|node| {
+                                matches!(node.payload(), Statement::Expression { expression }
+                                if self.linear_scalar_returning_if(*expression))
+                            })
+                    {
+                        // Only the same exact terminating-if proof can omit
+                        // the unexecuted suffix in this shape trigger.
+                        break;
+                    }
+                }
+                true
+            }
             Statement::While {
                 condition, body, ..
             } => self.linear_scalar_expression(*condition) && self.linear_scalar_statement(*body),

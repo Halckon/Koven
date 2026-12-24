@@ -158,3 +158,90 @@ fn consumer_dependency_cross_source_keeps_external_parameter_spans() {
         }
     }
 }
+
+/// Mechanical private marker test. Reuses an actual checked loan; these
+/// deliberately altered tapes test publication rejection, not source
+/// admission. The original Map projection has its independent Unit test.
+#[test]
+fn projected_print_marker_requires_one_exact_normal_record() {
+    let fixture = Fixture::new(&[(
+        "root.ko",
+        r#"fun run(): Unit { val owner = "kept"; println(owner) }"#,
+    )]);
+    let shared = fixture.shared();
+    assert!(shared.clone().validate().is_ok());
+    let [loan] = shared.loans() else {
+        panic!("actual original print operand");
+    };
+    let point = PlannerDropPoint::CallReturn(loan.call().expression());
+    let actual = (point, UnitIterationCleanupAction::EndCallLoan(loan.clone()));
+    let count = |source: &ActionSource| {
+        source
+            .iter_direct_call_ends()
+            .filter(|(_, marked)| *marked)
+            .count()
+    };
+    let original = || {
+        let mut source = ActionSource::default();
+        let _ = source.begin(loan.clone());
+        source.push_projected_print_end(loan.clone());
+        source
+    };
+    let source = original();
+    assert_eq!(count(&source), 1);
+    assert!(!source.has_no_link_carriers());
+    assert_eq!(source.iter().collect::<Vec<_>>(), [&actual]);
+
+    for duplicate_marked in [false, true] {
+        let mut duplicate = original();
+        if duplicate_marked {
+            duplicate.push_projected_print_end(loan.clone());
+        } else {
+            duplicate.push(actual.clone());
+        }
+        assert_eq!(count(&duplicate), 0);
+        assert_eq!(duplicate.iter().count(), 2);
+    }
+
+    let mut ordinary = ActionSource::default();
+    ordinary.push(actual.clone());
+    assert_eq!(count(&ordinary), 0);
+    assert!(ordinary.has_no_link_carriers());
+
+    let mut missing = original();
+    let _ = missing.records.pop();
+    assert_eq!(count(&missing), 0);
+    // The original ordinal now names an actual unwind row in this test-only
+    // corruption. Even the same loan cannot use the normal-return marker.
+    missing.push((
+        PlannerDropPoint::ControlTransfer(loan.call().expression()),
+        UnitIterationCleanupAction::EndCallLoan(loan.clone()),
+    ));
+    assert_eq!(count(&missing), 0);
+}
+
+#[test]
+fn projected_print_marker_does_not_substitute_a_different_checked_operand() {
+    let fixture = Fixture::new(&[(
+        "root.ko",
+        r#"fun inspect(a: String, b: String): Unit {}
+fun run(): Unit { val a = "left"; val b = "right"; inspect(a, b) }"#,
+    )]);
+    let shared = fixture.shared();
+    assert!(shared.clone().validate().is_ok());
+    let [first, second] = shared.loans() else {
+        panic!("two real operands of one checked call");
+    };
+    assert_eq!(first.call(), second.call());
+    assert_ne!(first.argument(), second.argument());
+    let mut source = ActionSource::default();
+    source.push_projected_print_end(first.clone());
+    assert!(source.iter_direct_call_ends().any(|(_, marked)| marked));
+    // Test-only mutation of the exact ordinal and same qualified call:
+    // replacing its loan identity must not inherit the original marker.
+    source.records[0] = Record::Cleanup((
+        PlannerDropPoint::CallReturn(second.call().expression()),
+        UnitIterationCleanupAction::EndCallLoan(second.clone()),
+    ));
+    assert!(!source.iter_direct_call_ends().any(|(_, marked)| marked));
+}

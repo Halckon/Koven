@@ -76,17 +76,10 @@ fn factory_int_array_element_and_formal_return_routes() {
             let [route] = completed.as_slice() else {
                 panic!("{layout} {operand}: exactly one completed worker route: {completed:?}");
             };
-            assert!(
-                matches!(
-                    *route,
-                    "refine" | "compatibility" | "legacy-no-refine-entry"
-                ),
-                "unexpected completed route: {route}"
+            assert_eq!(
+                *route, "refine",
+                "{layout} {operand}: the actual factory Array worker must use Refine"
             );
-            if operand == "element" {
-                assert_eq!(*route, "refine", "known factory element-return control");
-            }
-            // The formal-return route is measured, not declared in advance.
             println!(
                 "factory-array-return\t{layout}\t{operand}\t{route}\t{}\t{}\t{}",
                 worker.name,

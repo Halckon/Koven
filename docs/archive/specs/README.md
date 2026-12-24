@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1164 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1173 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1398,7 +1398,16 @@
 - [SPEC-1320](1320-v1-l1-mixed-nullable-nominal-equality.md)：名义值的 `T? == T` 混合判等
 - [SPEC-1321](1321-v1-l20-unit-element-writes.md)：`Unit` 元素的追加、插入与替换
 - [SPEC-1322](1322-v1-n03-nullable-inline-boundaries.md)：可空内联载荷的借用收窄与合流边界修复
+- [SPEC-1323](1323-v1-n03-narrowing-after-exit.md)：发散 Elvis 之后与闭包捕获中的判空证明
+- [SPEC-1324](1324-v1-l1-move-only-equality-early-exit.md)：MoveOnly 判等操作数的借用与提前退出
+- [SPEC-1350](1350-v1-v4-generated-general-lowering.md)：通用 lowering 的随机组合程序与独立输出核验
+- [SPEC-1351](1351-v1-n08-map-payload-size-borrow.md)：已收窄枚举载荷 Map 的 `.size` 借用与键查询的明确拒绝
 - [SPEC-1360](1360-v1-n04-nested-borrowed-callback-captures.md)：同步回调内的同步回调借用外层绑定与共享捕获
 - [SPEC-1361](1361-v1-n04-shared-receiver-capture.md)：普通闭包以共享借用捕获当前接收者
 - [SPEC-1362](1362-v1-n04-subject-when-callable-selection.md)：带主体的 `when` 选择函数引用
 - [SPEC-1363](1363-v1-n04-selected-callable-borrow-argument.md)：运行时选出的函数引用直接作 Borrow 回调实参
+- [SPEC-1370](1370-v1-l2-value-class-scalar-field-chains.md)：值类与混合字段链里的标量字段直接读取
+- [SPEC-1371](1371-v1-l2-nested-string-field-borrows.md)：字段链里的 `String` 借给插值与同步调用
+- [SPEC-1372](1372-v1-n03-elvis-branch-local-calls.md)：可空回退里的分支内调用与 `Unit?` 回退
+- [SPEC-1373](1373-v1-n03-nullable-string-field-clone.md)：`owner.field?.clone()` 就地借用可空 `String` 字段
+- [SPEC-1374](1374-v1-n08-result-payload-value-fields.md)：窄化 `Result` 载荷里的值类字段直接读取

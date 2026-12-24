@@ -524,3 +524,185 @@ fn linear_loop_backedge_keeper_three_candidates_idempotent_and_order_independent
     assert_eq!(p012, p120);
     assert_eq!(p012, dup);
 }
+
+/// 空候选切片，或所有候选均不在自然循环内 / 均为 `LOAN_UNAVAILABLE` 时，
+/// `select_loop_backedge_keeper` 必返回 `None`。
+#[kani::proof]
+#[kani::unwind(12)]
+fn linear_loop_backedge_keeper_empty_or_non_natural_returns_none() {
+    use super::{LinearRejection, select_loop_backedge_keeper};
+
+    let s0 = any_span();
+    let s1 = any_span();
+    let r0 = LinearRejection {
+        statement: 0,
+        code: if kani::any() {
+            "MOVE_UNAVAILABLE"
+        } else {
+            "LOAN_UNAVAILABLE"
+        },
+        local: 0,
+        span: s0,
+        conflict: None,
+        prior_move: Some(s0),
+    };
+    let r1 = LinearRejection {
+        statement: 1,
+        code: "LOAN_UNAVAILABLE",
+        local: 0,
+        span: s1,
+        conflict: None,
+        prior_move: Some(s1),
+    };
+    let rows = [(false, r0), (kani::any::<bool>(), r1)];
+
+    assert_eq!(
+        select_loop_backedge_keeper(&[], |i| (rows[i].0, &rows[i].1)),
+        None
+    );
+    assert_eq!(
+        select_loop_backedge_keeper(&[0, 1], |i| (rows[i].0, &rows[i].1)),
+        None
+    );
+}
+
+/// 在干净的 `LinearCollector` 上执行 `FlowEvent::Forget` 不产生错误，且后续 `MOVE_UNAVAILABLE` 必无 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_forget_unknown_or_clean_local_is_noop() {
+    let local: usize = usize::from(kani::any::<bool>());
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![dummy_stmt(Op::Move(local), s_rej)],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let mut collector = LinearCollector::new(2);
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    assert!(collector.errors.is_empty());
+
+    collector.observe(
+        &block,
+        0,
+        FlowEvent::Rejected((s_rej, local, "MOVE_UNAVAILABLE", None)),
+    );
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// 任何非 `MOVE_UNAVAILABLE`/`LOAN_UNAVAILABLE` 的拒绝码即使紧跟同局部 `Moved` 事件，
+/// `LinearCollector::observe` 也绝不附带 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_non_move_code_ignores_prior_move() {
+    let s_move = any_span();
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(0), s_move),
+            dummy_stmt(Op::Move(0), s_rej),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+    let code = match kani::any::<u8>() % 3 {
+        0 => "MOVE_BORROWED",
+        1 => "LOAN_CONFLICT",
+        _ => "ILLEGAL_OWNED_CAPTURE",
+    };
+
+    let mut collector = LinearCollector::new(1);
+    collector.observe(&block, 0, FlowEvent::Moved(0, s_move));
+    collector.observe(&block, 1, FlowEvent::Rejected((s_rej, 0, code, None)));
+
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// `PriorEntry::admit` 中 `PriorState::Unknown` 是不可用通道的吸收元：
+/// 一旦入队 `Unknown`，后续任意 `Moved` 或 `Unknown` 均返回 `None`，但正交的 `Available` 仍可入队一次。
+#[kani::proof]
+#[kani::unwind(6)]
+fn linear_prior_entry_unknown_is_absorbing() {
+    let site = PriorSite {
+        block: usize::from(kani::any::<bool>()),
+        statement: usize::from(kani::any::<bool>()),
+        span: any_span(),
+    };
+    let mut entry = PriorEntry::default();
+    assert_eq!(entry.admit(PriorState::Unknown), Some(PriorState::Unknown));
+    assert_eq!(entry.admit(PriorState::Unknown), None);
+    assert_eq!(entry.admit(PriorState::Moved(site)), None);
+    assert_eq!(
+        entry.admit(PriorState::Available),
+        Some(PriorState::Available)
+    );
+    assert_eq!(entry.admit(PriorState::Available), None);
+}
+
+/// 连续两次执行 `FlowEvent::Forget` 保持幂等：不产生错误且后续 `MOVE_UNAVAILABLE` 无 `prior_move`。
+#[kani::proof]
+#[kani::unwind(24)]
+fn linear_collector_repeated_forget_is_idempotent() {
+    let local: usize = usize::from(kani::any::<bool>());
+    let s_move = any_span();
+    let s_rej = any_span();
+    let block = Block {
+        statements: vec![
+            dummy_stmt(Op::Move(local), s_move),
+            dummy_stmt(Op::Move(local), s_rej),
+        ],
+        edge: Edge::Return,
+        span: Span { start: 0, end: 32 },
+    };
+
+    let mut collector = LinearCollector::new(2);
+    collector.observe(&block, 0, FlowEvent::Moved(local, s_move));
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    collector.observe(&block, 0, FlowEvent::Forget(local));
+    assert!(collector.errors.is_empty());
+
+    collector.observe(
+        &block,
+        1,
+        FlowEvent::Rejected((s_rej, local, "MOVE_UNAVAILABLE", None)),
+    );
+    assert_eq!(collector.errors.len(), 1);
+    assert_eq!(collector.errors[0].prior_move, None);
+    std::mem::forget(block);
+    std::mem::forget(collector);
+}
+
+/// 空基本块或单块 `Edge::Goto` 输入必被 `single_returning_block` 拒绝（`Unsupported`）。
+#[kani::proof]
+#[kani::unwind(4)]
+fn linear_single_returning_block_rejects_empty_and_goto() {
+    let is_empty: bool = kani::any();
+    let blocks = if is_empty {
+        vec![]
+    } else {
+        vec![Block {
+            statements: vec![],
+            edge: Edge::Goto(0),
+            span: Span { start: 0, end: 1 },
+        }]
+    };
+    let input = Input {
+        source_len: 8,
+        types: vec![TypeClass::PureMoveOnly],
+        locals: vec![],
+        callees: vec![],
+        entry: 0,
+        blocks,
+    };
+    assert!(matches!(
+        single_returning_block(&input),
+        Err(Failure::Unsupported(_))
+    ));
+    std::mem::forget(input);
+}

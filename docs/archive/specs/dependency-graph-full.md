@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1164 份）"]
+subgraph Garchive["已完成（archive，1173 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1169,10 +1169,19 @@ subgraph Garchive["已完成（archive，1164 份）"]
   S1320["S1320<br/>名义值的 T? == T 混合判等"]
   S1321["S1321<br/>Unit 元素的追加、插入与替换"]
   S1322["S1322<br/>可空内联载荷的借用收窄与合流边界修复"]
+  S1323["S1323<br/>发散 Elvis 之后与闭包捕获中的判空证明"]
+  S1324["S1324<br/>MoveOnly 判等操作数的借用与提前退出"]
+  S1350["S1350<br/>通用 lowering 的随机组合程序与独立输出核验"]
+  S1351["S1351<br/>已收窄枚举载荷 Map 的 .size 借用与键查询的明确拒绝"]
   S1360["S1360<br/>同步回调内的同步回调借用外层绑定与共享捕获"]
   S1361["S1361<br/>普通闭包以共享借用捕获当前接收者"]
   S1362["S1362<br/>带主体的 when 选择函数引用"]
   S1363["S1363<br/>运行时选出的函数引用直接作 Borrow 回调实参"]
+  S1370["S1370<br/>值类与混合字段链里的标量字段直接读取"]
+  S1371["S1371<br/>字段链里的 String 借给插值与同步调用"]
+  S1372["S1372<br/>可空回退里的分支内调用与 Unit? 回退"]
+  S1373["S1373<br/>owner.field?.clone() 就地借用可空 String 字段"]
+  S1374["S1374<br/>窄化 Result 载荷里的值类字段直接读取"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3972,10 +3981,19 @@ S1126 --> S1127
 | SPEC-1320 | archive | [1320-v1-l1-mixed-nullable-nominal-equality.md](1320-v1-l1-mixed-nullable-nominal-equality.md) |
 | SPEC-1321 | archive | [1321-v1-l20-unit-element-writes.md](1321-v1-l20-unit-element-writes.md) |
 | SPEC-1322 | archive | [1322-v1-n03-nullable-inline-boundaries.md](1322-v1-n03-nullable-inline-boundaries.md) |
+| SPEC-1323 | archive | [1323-v1-n03-narrowing-after-exit.md](1323-v1-n03-narrowing-after-exit.md) |
+| SPEC-1324 | archive | [1324-v1-l1-move-only-equality-early-exit.md](1324-v1-l1-move-only-equality-early-exit.md) |
+| SPEC-1350 | archive | [1350-v1-v4-generated-general-lowering.md](1350-v1-v4-generated-general-lowering.md) |
+| SPEC-1351 | archive | [1351-v1-n08-map-payload-size-borrow.md](1351-v1-n08-map-payload-size-borrow.md) |
 | SPEC-1360 | archive | [1360-v1-n04-nested-borrowed-callback-captures.md](1360-v1-n04-nested-borrowed-callback-captures.md) |
 | SPEC-1361 | archive | [1361-v1-n04-shared-receiver-capture.md](1361-v1-n04-shared-receiver-capture.md) |
 | SPEC-1362 | archive | [1362-v1-n04-subject-when-callable-selection.md](1362-v1-n04-subject-when-callable-selection.md) |
 | SPEC-1363 | archive | [1363-v1-n04-selected-callable-borrow-argument.md](1363-v1-n04-selected-callable-borrow-argument.md) |
+| SPEC-1370 | archive | [1370-v1-l2-value-class-scalar-field-chains.md](1370-v1-l2-value-class-scalar-field-chains.md) |
+| SPEC-1371 | archive | [1371-v1-l2-nested-string-field-borrows.md](1371-v1-l2-nested-string-field-borrows.md) |
+| SPEC-1372 | archive | [1372-v1-n03-elvis-branch-local-calls.md](1372-v1-n03-elvis-branch-local-calls.md) |
+| SPEC-1373 | archive | [1373-v1-n03-nullable-string-field-clone.md](1373-v1-n03-nullable-string-field-clone.md) |
+| SPEC-1374 | archive | [1374-v1-n08-result-payload-value-fields.md](1374-v1-n08-result-payload-value-fields.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

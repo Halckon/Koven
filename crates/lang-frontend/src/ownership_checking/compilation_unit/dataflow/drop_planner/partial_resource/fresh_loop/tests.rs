@@ -880,3 +880,4 @@ fn mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligation
 }
 
 mod outer_break;
+mod outer_common_borrow;

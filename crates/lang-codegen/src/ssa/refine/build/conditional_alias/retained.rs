@@ -64,9 +64,15 @@ impl Builder<'_, '_> {
             }
         }
         let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
-        let [scalar, callback] = descriptor.arguments() else {
+        let [first, second] = descriptor.arguments() else {
             return Err(missing());
         };
+        let (scalar, callback) = match receipt.callback_slot() {
+            0 => (second, first),
+            1 => (first, second),
+            _ => return Err(missing()),
+        };
+        let callback_first = receipt.callback_slot() == 0;
         let scalar_type = scalar.parameter_type();
         let view = *self
             .inputs
@@ -178,38 +184,55 @@ impl Builder<'_, '_> {
                 .get(&arms[index].0)
                 .ok_or_else(missing)?
                 .callable;
-            // Lexical operand order is scalar then callback. Both are shared,
-            // the scalar is reborrowed from its actual incoming formal.
-            let scalar_loan = self
-                .reborrow_call_argument(call.expression(), shape.scalar, scalar_type)?
-                .ok_or_else(missing)?;
-            if self.body.slots.get(scalar_loan.0)
-                != Some(&EntityType::Loan {
-                    kind: crate::ssa::model::LoanKind::Shared,
-                    target: scalar_target,
-                })
-            {
-                return Err(missing());
-            }
-            let (view_loan, environment_loan) = self.lend_callable_owner(
-                owner,
-                physical,
-                view,
-                self.span(shape.callback),
-                call_span,
-            )?;
+            // Form the two real Shared loans in authenticated lexical order.
+            // The scalar is reborrowed from its actual incoming formal.
+            let scalar_loan = |builder: &mut Self| {
+                let loan = builder
+                    .reborrow_call_argument(call.expression(), shape.scalar, scalar_type)?
+                    .ok_or_else(missing)?;
+                if builder.body.slots.get(loan.0)
+                    != Some(&EntityType::Loan {
+                        kind: crate::ssa::model::LoanKind::Shared,
+                        target: scalar_target,
+                    })
+                {
+                    return Err(missing());
+                }
+                Ok(loan)
+            };
+            let callback_span = self.span(shape.callback);
+            let view_loan = |builder: &mut Self| {
+                builder.lend_callable_owner(owner, physical, view, callback_span, call_span)
+            };
+            let (scalar_loan, (view_loan, environment_loan)) = if callback_first {
+                let view = view_loan(self)?;
+                (scalar_loan(self)?, view)
+            } else {
+                (scalar_loan(self)?, view_loan(self)?)
+            };
             self.push(
                 ROp::DirectCall {
                     callee,
                     receiver: None,
-                    arguments: vec![scalar_loan, view_loan],
+                    arguments: if callback_first {
+                        vec![view_loan, scalar_loan]
+                    } else {
+                        vec![scalar_loan, view_loan]
+                    },
                 },
                 Vec::new(),
                 call_span,
             )?;
+            // End in reverse lexical order, preserving view-before-parent and
+            // both loan ends before the existing selected-holder drop.
+            if callback_first {
+                self.end_short_call_loan(scalar_loan, call_span)?;
+            }
             self.end_short_call_loan(view_loan, call_span)?;
             self.end_short_call_loan(environment_loan, call_span)?;
-            self.end_short_call_loan(scalar_loan, call_span)?;
+            if !callback_first {
+                self.end_short_call_loan(scalar_loan, call_span)?;
+            }
             self.sync_dead();
             if !self.dead.insert(holder)
                 || !self.dead.contains(&skipped)

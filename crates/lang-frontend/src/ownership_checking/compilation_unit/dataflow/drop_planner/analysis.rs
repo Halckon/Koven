@@ -1,5 +1,6 @@
 //! One real planner traversal and its complete publication, including opt-in observations.
 use super::*;
+use crate::ownership_checking::{UnitDropPoint, UnitIterationCleanupAction};
 
 pub(super) fn plan_with_observations(
     checker: &Checker<'_>,
@@ -212,9 +213,28 @@ pub(super) fn finish_analyzed_planner(
             && prepared_loop_resources.is_empty()
             && let Some(capture) = checker.mixed_loop
         {
+            // The original source is refused by ordinary publication. For
+            // this one already-authenticated common-tail borrow only, seal
+            // the exact completed action point before the tape is discarded.
+            let completed_outer_ends = capture
+                .common_outer_end_candidate(checker.typed, &deferred)
+                .and_then(|loan| {
+                    let point = UnitDropPoint::CallReturn(loan.call());
+                    let mut actions =
+                        planner.iteration_actions.iter().filter_map(|(at, action)| {
+                            (at.into_unit(checker.source_unit) == point).then_some(action)
+                        });
+                    if actions.next() != Some(&UnitIterationCleanupAction::EndCallLoan(loan))
+                        || actions.next().is_some()
+                    {
+                        return None;
+                    }
+                    Some(planner.direct_call_unwinds().0)
+                });
             capture.record_rejected_evidence(
                 checker.typed,
                 &deferred,
+                completed_outer_ends,
                 || {
                     planner
                         .facts

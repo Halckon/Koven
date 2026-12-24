@@ -249,4 +249,61 @@ theorem fresh_refcell_wf_and_droppable :
   · intro h; cases h
   · rfl
 
+-- ============================================================================
+-- Theorem 18–23: Exact transition postconditions & drop-blocking corollaries
+-- ============================================================================
+
+theorem tryBorrowShared_some_iff (s : RefCellState) :
+    tryBorrowShared s = some { s with sharedCount := s.sharedCount + 1 } ↔
+      s.exclusiveHeld = false := by
+  cases s with
+  | mk cnt ex =>
+    cases ex <;> simp [tryBorrowShared]
+
+theorem tryBorrowMut_sets_exclusive (s s' : RefCellState)
+    (h : tryBorrowMut s = some s') :
+    s'.exclusiveHeld = true ∧ s'.sharedCount = 0 := by
+  unfold tryBorrowMut at h
+  cases hex : s.exclusiveHeld
+  · cases hcnt : s.sharedCount
+    · simp only [hex, hcnt, bne_self_eq_false, Bool.or_false, Bool.false_eq_true, ↓reduceIte,
+        Option.some.injEq] at h
+      subst h
+      exact ⟨rfl, rfl⟩
+    · simp [hex, hcnt] at h
+  · simp [hex] at h
+
+theorem releaseMut_clears_exclusive (s s' : RefCellState)
+    (h : releaseMut s = some s') :
+    s'.exclusiveHeld = false ∧ s'.sharedCount = s.sharedCount := by
+  unfold releaseMut at h
+  cases hex : s.exclusiveHeld
+  · simp [hex] at h
+  · simp only [hex, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, rfl⟩
+
+theorem canDrop_after_releaseMut_of_wf (s s' : RefCellState)
+    (hwf : wfRefCell s) (h : releaseMut s = some s') :
+    canDropRefCell s' = true := by
+  have ⟨hex', hcnt'⟩ := releaseMut_clears_exclusive s s' h
+  unfold releaseMut at h
+  cases hex : s.exclusiveHeld
+  · simp [hex] at h
+  · have hzero : s.sharedCount = 0 := hwf hex
+    rw [canDropRefCell_iff]
+    exact ⟨hex', hcnt'.trans hzero⟩
+
+theorem tryBorrowShared_blocks_canDrop (s s' : RefCellState)
+    (h : tryBorrowShared s = some s') :
+    canDropRefCell s' = false := by
+  have ⟨hinc, _⟩ := tryBorrowShared_increments_sharedCount s s' h
+  exact refcell_drop_blocked_while_borrowed s' (Or.inr (by omega))
+
+theorem tryBorrowMut_blocks_canDrop (s s' : RefCellState)
+    (h : tryBorrowMut s = some s') :
+    canDropRefCell s' = false := by
+  have ⟨hex', _⟩ := tryBorrowMut_sets_exclusive s s' h
+  exact refcell_drop_blocked_while_borrowed s' (Or.inl hex')
+
 end V2Kb1RcWeakRefcellGuard

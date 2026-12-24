@@ -2125,7 +2125,7 @@ def iso_duration_seconds(started: str | None, completed: str | None) -> float | 
 # Historical metrics can read either marker; this is not a reuse decision.
 _CI_IDENTITY = r"PR([1-9][0-9]*) [0-9a-f]{40} [0-9a-f]{40} ([0-9a-f]{40}) [0-9a-f]{64}"
 CI_EVIDENCE_MARKER_RE = re.compile(rf"^Code CI Evidence v1 {_CI_IDENTITY}$")
-CI_TIER_MARKER_RE = re.compile(rf"^Code CI Evidence v2 {_CI_IDENTITY} p[12]-(?:linux|dual)$")
+CI_TIER_MARKER_RE = re.compile(rf"^Code CI Evidence v2 {_CI_IDENTITY} p[123]-(?:linux|dual)$")
 MAC_SUITES = "Targeted Tests D10 & E2 (macos-15)"
 CI_ARTIFACT_MERGE_SHA_RE = re.compile(
     r"^(?:word-frequency|conformance|native-sanitizers|generated-owners)-(?:Linux|macOS)-([0-9a-f]{40})$"

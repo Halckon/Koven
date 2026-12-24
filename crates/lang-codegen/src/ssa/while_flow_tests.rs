@@ -163,6 +163,8 @@ fn original_borrowed_enum_loop_reports_actual_unit_boundary() {
 
 mod owned_enum_active_rematch;
 
+mod owned_enum_delegated_rematch;
+
 #[test]
 fn observe_nullable_storage_and_while_boundaries() {
     let sources = [
