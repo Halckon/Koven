@@ -8,11 +8,10 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1177 份"))
+ARCH(("已完成<br/>archive 1178 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
-  S1331["S1331<br/>if 后的 else -&gt; 归外层 when"]
   S1332["S1332<br/>扩展查找按 receiver 筛选"]
   S1333["S1333<br/>MoveOnly 元素用于只读运算"]
   S1334["S1334<br/>窄化后的可空值捕获与按值消费"]
@@ -39,7 +38,6 @@ ARCH --> S0339
 ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
-ARCH --> S1331
 ARCH --> S1332
 ARCH --> S1333
 ARCH --> S1334
@@ -51,7 +49,6 @@ ARCH --> S1334
 |---|---|---|
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
-| SPEC-1331 | active | [1331-when-else-ownership.md](active/1331-when-else-ownership.md) |
 | SPEC-1332 | active | [1332-extension-lookup-by-receiver.md](active/1332-extension-lookup-by-receiver.md) |
 | SPEC-1333 | active | [1333-moveonly-element-reads.md](active/1333-moveonly-element-reads.md) |
 | SPEC-1334 | active | [1334-narrowed-nullable-moves.md](active/1334-narrowed-nullable-moves.md) |
@@ -63,4 +60,4 @@ ARCH --> S1334
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1177 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1178 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

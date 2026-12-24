@@ -74,7 +74,7 @@
 L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
 S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中外，尚未独立复核。
 
-用户于 2026-12-24 按建议裁定，并随 Guide v0.100 启用，依次由 [SPEC-1331](../../specs/active/1331-when-else-ownership.md)、
+用户于 2026-12-24 按建议裁定，并随 Guide v0.100 启用，依次由 [SPEC-1331](1331-when-else-ownership.md)、
 [SPEC-1332](../../specs/active/1332-extension-lookup-by-receiver.md)、[SPEC-1333](../../specs/active/1333-moveonly-element-reads.md) 交付。裁定前的问题：
 
 1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
