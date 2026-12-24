@@ -124,6 +124,13 @@ impl Builder<'_, '_> {
             EntityType::Value(inner),
             span,
         )?;
+        // 右侧必定离开，继续执行即证明左侧变量非空，后续读取沿用该载荷。
+        let root = self.ungrouped_expr(left)?;
+        if let (Expression::Name, name) = self.node(root)?
+            && let Ok(symbol) = self.reference(name)
+        {
+            self.record_narrowing(symbol, value, span)?;
+        }
         self.drops(UnitDropPoint::BranchExit {
             control: self.unit(expression),
             branch: 0,

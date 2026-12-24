@@ -475,6 +475,11 @@ impl Builder<'_, '_> {
                 return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
             }
             let narrowed = self.c(fact.narrowed_type());
+            if !self.move_only(narrowed)
+                && let Some(value) = self.captured_non_null_copy(symbol, narrowed, span)?
+            {
+                return Ok(value);
+            }
             if self.move_only(narrowed) && self.active_view(symbol).is_some() {
                 if self.c(fact.declared_type()) == self.inputs.return_type {
                     return self

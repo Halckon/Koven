@@ -50,8 +50,20 @@ impl Builder<'_, '_> {
         let uses_loans = plan.uses_loans();
         let mut owned_temps = Vec::new();
         let (left, right, loans) = if uses_loans {
-            let (left_loan, left_temp) = self.equality_operand_loan(left, span)?;
-            let (right_loan, right_temp) = self.equality_operand_loan(right, span)?;
+            let Some((left_loan, left_temp)) = self.equality_operand_loan(left, span)? else {
+                return Ok(Lowered::Diverged);
+            };
+            // 右侧可能提前退出：左侧借用须登记，出口才能先归还借用再析构其 owner。
+            if left_loan.scoped {
+                self.pending_call_loans.push(left_loan.loan);
+            }
+            let Some((right_loan, right_temp)) = self.equality_operand_loan(right, span)? else {
+                return Ok(Lowered::Diverged);
+            };
+            if left_loan.scoped {
+                self.pending_call_loans
+                    .retain(|&active| active != left_loan.loan);
+            }
             if let Some(temp) = left_temp {
                 owned_temps.push(temp);
             }
@@ -131,28 +143,29 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
+    /// 判等操作数的共享借用；操作数不返回时为 `None`。
     fn equality_operand_loan(
         &mut self,
         expression: ExpressionId,
         span: Span,
-    ) -> Result<(field::OwnerLoan, Option<(ExpressionId, Slot)>), LoweringError> {
+    ) -> Result<Option<(field::OwnerLoan, Option<(ExpressionId, Slot)>)>, LoweringError> {
         let mut inner = expression;
         while let (Expression::Group { expression: next }, _) = self.node(inner)? {
             inner = next;
         }
         if matches!(self.node(inner)?.0, Expression::Name | Expression::This) {
-            return Ok((
+            return Ok(Some((
                 self.owner_loan(
                     field::OwnerRef::Expression(expression),
                     LoanKind::Shared,
                     span,
                 )?,
                 None,
-            ));
+            )));
         }
-        let owner = self
-            .required(expression)?
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(owner) = self.required(expression)? else {
+            return Ok(None);
+        };
         let loan = self.lend(owner, LoanKind::Shared, span)?;
         let unit_expr = self.unit(expression);
         let has_drop_fact = self
@@ -160,7 +173,7 @@ impl Builder<'_, '_> {
             .iter()
             .any(|fact| fact.target() == UnitDropTarget::Temporary(unit_expr));
         let temp = (!has_drop_fact).then_some((expression, owner));
-        Ok((loan, temp))
+        Ok(Some((loan, temp)))
     }
 
     pub(super) fn branch_value_equality(
