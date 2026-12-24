@@ -151,3 +151,168 @@ inout fun <T> MutableList<T>.reverse(): Unit {
         right = right - 1
     }
 }
+
+// S3 批次 C：原地排序（堆排序，O(n log n) 最坏时间、O(1) 额外空间、零拷贝不 drop、不保证稳定性）。
+private fun <T : Comparable> isLess(a: T, b: T): Boolean = a < b
+
+private fun <T : Comparable> siftDownArray(inout xs: Array<T>, start: Int, end: Int): Unit {
+    var root = start
+    while (root < end / 2) {
+        val left = root * 2 + 1
+        var largest = root
+        if (isLess(xs[largest], xs[left])) {
+            largest = left
+        }
+        val right = left + 1
+        if (right < end && isLess(xs[largest], xs[right])) {
+            largest = right
+        }
+        if (largest == root) {
+            return
+        }
+        xs.swap(root, largest)
+        root = largest
+    }
+}
+
+inout fun <T : Comparable> Array<T>.sort(): Unit {
+    val n = this.size
+    if (n <= 1) {
+        return
+    }
+    var start = n / 2 - 1
+    while (start >= 0) {
+        siftDownArray(&this, start, n)
+        start = start - 1
+    }
+    var end = n - 1
+    while (end > 0) {
+        this.swap(0, end)
+        siftDownArray(&this, 0, end)
+        end = end - 1
+    }
+}
+
+private fun <T : Comparable> siftDownList(inout xs: MutableList<T>, start: Int, end: Int): Unit {
+    var root = start
+    while (root < end / 2) {
+        val left = root * 2 + 1
+        var largest = root
+        if (isLess(xs[largest], xs[left])) {
+            largest = left
+        }
+        val right = left + 1
+        if (right < end && isLess(xs[largest], xs[right])) {
+            largest = right
+        }
+        if (largest == root) {
+            return
+        }
+        xs.swap(root, largest)
+        root = largest
+    }
+}
+
+inout fun <T : Comparable> MutableList<T>.sort(): Unit {
+    val n = this.size
+    if (n <= 1) {
+        return
+    }
+    var start = n / 2 - 1
+    while (start >= 0) {
+        siftDownList(&this, start, n)
+        start = start - 1
+    }
+    var end = n - 1
+    while (end > 0) {
+        this.swap(0, end)
+        siftDownList(&this, 0, end)
+        end = end - 1
+    }
+}
+
+private fun <T> siftDownArrayWith(
+    inout xs: Array<T>,
+    start: Int,
+    end: Int,
+    comparator: (T, T) -> Int
+): Unit {
+    var root = start
+    while (root < end / 2) {
+        val left = root * 2 + 1
+        var largest = root
+        if (comparator(xs[largest], xs[left]) < 0) {
+            largest = left
+        }
+        val right = left + 1
+        if (right < end && comparator(xs[largest], xs[right]) < 0) {
+            largest = right
+        }
+        if (largest == root) {
+            return
+        }
+        xs.swap(root, largest)
+        root = largest
+    }
+}
+
+inout fun <T> Array<T>.sortWith(comparator: (T, T) -> Int): Unit {
+    val n = this.size
+    if (n <= 1) {
+        return
+    }
+    var start = n / 2 - 1
+    while (start >= 0) {
+        siftDownArrayWith(&this, start, n, comparator)
+        start = start - 1
+    }
+    var end = n - 1
+    while (end > 0) {
+        this.swap(0, end)
+        siftDownArrayWith(&this, 0, end, comparator)
+        end = end - 1
+    }
+}
+
+private fun <T> siftDownListWith(
+    inout xs: MutableList<T>,
+    start: Int,
+    end: Int,
+    comparator: (T, T) -> Int
+): Unit {
+    var root = start
+    while (root < end / 2) {
+        val left = root * 2 + 1
+        var largest = root
+        if (comparator(xs[largest], xs[left]) < 0) {
+            largest = left
+        }
+        val right = left + 1
+        if (right < end && comparator(xs[largest], xs[right]) < 0) {
+            largest = right
+        }
+        if (largest == root) {
+            return
+        }
+        xs.swap(root, largest)
+        root = largest
+    }
+}
+
+inout fun <T> MutableList<T>.sortWith(comparator: (T, T) -> Int): Unit {
+    val n = this.size
+    if (n <= 1) {
+        return
+    }
+    var start = n / 2 - 1
+    while (start >= 0) {
+        siftDownListWith(&this, start, n, comparator)
+        start = start - 1
+    }
+    var end = n - 1
+    while (end > 0) {
+        this.swap(0, end)
+        siftDownListWith(&this, 0, end, comparator)
+        end = end - 1
+    }
+}

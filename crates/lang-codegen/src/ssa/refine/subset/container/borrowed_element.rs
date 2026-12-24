@@ -39,10 +39,14 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver.expression();
-        let symbol = self.named_container_owner(receiver, container_ty, true);
-        if descriptor.range && symbol.is_none() {
+        let owner = self.named_container_owner(receiver, container_ty, true);
+        if descriptor.range && owner.is_none() {
             return false;
         }
+        let symbol = owner.or_else(|| {
+            self.named_container_binding(receiver, container_ty)
+                .filter(|&symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
+        });
         let projected = self.borrowed_container_enum_field(receiver);
         let index = descriptor.index.expression();
         if projected.is_some() {

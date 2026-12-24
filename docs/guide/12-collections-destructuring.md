@@ -667,6 +667,8 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | 成员 | 签名 | 合同 |
 |---|---|---|
 | `reverse` | `inout fun <T> Array<T>.reverse(): Unit`、`inout fun <T> MutableList<T>.reverse(): Unit` | 就地反转元素顺序（零复制、零析构，支持 `MoveOnly`）；空或单元素容器为空操作 |
+| `sort` | `inout fun <T : Comparable> Array<T>.sort(): Unit`、`inout fun <T : Comparable> MutableList<T>.sort(): Unit` | 按 `<` 升序就地排序（O(n log n) 最坏时间、O(1) 额外空间、零复制不析构，支持 `String` 等 `MoveOnly` 可比较类型；不保证稳定性）；空或单元素容器为空操作 |
+| `sortWith` | `inout fun <T> Array<T>.sortWith(comparator: (T, T) -> Int): Unit`、`inout fun <T> MutableList<T>.sortWith(comparator: (T, T) -> Int): Unit` | 按 `comparator(a, b) < 0` 升序就地排序（零复制不析构，支持任意 `MoveOnly` 元素；不保证稳定性）；回调以 `Borrow` 接收两元素，执行期间阻止对同一容器的其他访问 |
 
 ### 回调合同
 
@@ -689,6 +691,6 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 ### 非目标
 
-`filter`、`sorted()`、`reversed()`、其余原地算法（`sort` 系列、`retainAll`/`removeAll`）、
+`filter`、`sorted()`、`reversed()`、其余原地算法（`retainAll`/`removeAll`）、
 `MoveOnly` 累加器的 `fold`、
 其他 Map 高层成员均不在本版。`String` 的 `length`、`isEmpty()` 与 `IntRange` / `LongRange` 的 `size` 不属于本包，是无需 import 的[内建只读成员](05-declarations-callables.md#内建只读成员)。用户源码仍不能声明扩展（L0176）。

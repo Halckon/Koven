@@ -146,6 +146,9 @@ mod collection_swap;
 // S3 批次 B：inout 可信扩展与 koven.algorithms 原地 reverse()。
 #[path = "native_cli/collection_reverse.rs"]
 mod collection_reverse;
+// S3 批次 C：koven.algorithms 原地 sort() 与 sortWith()。
+#[path = "native_cli/collection_sort.rs"]
+mod collection_sort;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_channel.rs"]
