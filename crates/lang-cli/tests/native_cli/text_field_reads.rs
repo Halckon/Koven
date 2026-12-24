@@ -4,6 +4,7 @@ use std::{ffi::OsStr, fs};
 
 mod elvis_branch_local_calls;
 mod nested_string_field;
+mod nullable_field_clone;
 mod value_field_reads;
 
 /// 前端接受、原生未实现：必须是结构化的 `UnsupportedNode`，而不是内部模型错误。
