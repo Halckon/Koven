@@ -17,7 +17,7 @@
 - `carried`：循环前声明的 `var`（含带 `deinit` 的类）在 `for` 体内被重新赋值，循环结束后继续读取。参考解释器核对每次覆盖时旧值的析构次序。
 - `endless`：没有 `break`、唯一出口是 `return` 的 `loop`，循环之后没有可达代码。
 
-生成器版本升为 `generated-lowering-v3`，内容哈希随之更新；裁决规则不变。
+生成器版本升为 `generated-lowering-v4`，内容哈希随之更新；裁决规则不变。
 
 ### 显式边界
 

@@ -13,11 +13,29 @@ impl CallablePlanner<'_> {
     /// a known function (planned from its address), or a nested join of those. A local `val`
     /// stands for its initializer; any other name without an origin stays unknown.
     pub(super) fn is_planned_callable_join(
-        &self,
+        &mut self,
         parsed: &ParsedFile,
         argument: UnitExpressionId,
         span: Span,
     ) -> Result<bool, LoweringError> {
+        if let Some(&planned) = self.callable_joins.get(&argument) {
+            return Ok(planned);
+        }
+        let planned = self.check_callable_join(parsed, argument, span)?;
+        self.callable_joins.insert(argument, planned);
+        Ok(planned)
+    }
+
+    fn check_callable_join(
+        &mut self,
+        parsed: &ParsedFile,
+        argument: UnitExpressionId,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        #[cfg(test)]
+        {
+            self.plan.callable_join_visits += 1;
+        }
         let missing = || lowering_error(LoweringErrorKind::MissingFact, span);
         let root = crate::ssa::borrow_result_support::ungroup(parsed, argument.expression(), span)?;
         let node = parsed
