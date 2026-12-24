@@ -108,7 +108,22 @@ class GeneratorTests(unittest.TestCase):
         encoded = json.dumps(cases, sort_keys=True).encode()
         # 改变生成结果必须同时提升 GENERATOR_VERSION，否则旧报告中的种子无法对应源码。
         self.assertEqual((generator.GENERATOR_VERSION, hashlib.sha256(encoded).hexdigest()),
-                         ("generated-lowering-v2", "934651377cefdab84c0de3a43ca4d51ab5872d8081e0cfb76f51f753266f86fe"))
+                         ("generated-lowering-v3", "776219fbf678ccd21ef3de03515d504266f394e6848d867fb8f1a9675d7a5b83"))
+
+    def test_non_null_fact_inside_a_block_does_not_reach_the_outer_scope(self):
+        # `if (b) { val v = p ?: return 0 }` 之后 p 仍可空；当成 Int 使用会把正确的拒绝误报为缺陷。
+        builder = generator.Builder(generator.Draw(1, 0, 0), "s1c0")
+        outer = builder.declare("p", "Int?")
+
+        def narrow(_count):
+            outer.ty = "Int"
+            self.assertEqual([item.name for item in builder.visible("Int")], ["p"])
+            return []
+
+        with unittest.mock.patch.object(builder, "sequence", narrow):
+            builder.nested()
+        self.assertEqual(builder.visible("Int"), [])
+        self.assertEqual([item.name for item in builder.visible("Int?")], ["p"])
 
     def test_default_scale_reaches_every_required_family(self):
         features = {feature for index in range(240) for feature in generator.generate(1, index)["features"]}
@@ -232,6 +247,15 @@ class VerdictTests(unittest.TestCase):
             fake.error = error
             with self.subTest(error=error):
                 self.assertEqual(len(check.recheck_known(fake)), len(generator.KNOWN_DEFECTS))
+
+    def test_negative_seed_is_rejected_before_any_artifact_is_written(self):
+        with tempfile.TemporaryDirectory() as parent:
+            artifacts = Path(parent) / "evidence"
+            with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as raised:
+                check.main(["--artifacts", str(artifacts), "--seed", "-1"])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("non-negative", stderr.getvalue())
+            self.assertFalse(artifacts.exists())
 
     def test_command_reports_a_compiler_that_prints_the_wrong_output(self):
         with tempfile.TemporaryDirectory() as directory:
