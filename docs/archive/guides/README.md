@@ -89,3 +89,4 @@
 - [v0.96 完整规范快照](v0.96/README.md)，保留启用 koven.net 公开超时重载与 `NetErrorKind.TimedOut` 前的十六页。
 - [v0.97 完整规范快照](v0.97/README.md)，保留启用 koven.net 区间读写、`connectHost` 与 UDP 发送的带时限重载前的十六页。
 - [v0.98 完整规范快照](v0.98/README.md)，保留启用 koven.net 主机名解析的带时限重载前的十六页。
+- [v0.99 完整规范快照](v0.99/README.md)，保留启用 `else ->` 归属、扩展查找与元素只读运算前的十六页。

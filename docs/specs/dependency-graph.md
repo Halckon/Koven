@@ -13,6 +13,9 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1330["S1330<br/>E5 第二轮编译器分层复审"]
+  S1331["S1331<br/>if 后的 else -&gt; 归外层 when"]
+  S1332["S1332<br/>扩展查找按 receiver 筛选"]
+  S1333["S1333<br/>MoveOnly 元素用于只读运算"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -26,6 +29,9 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S1330 --> S1331
+S1330 --> S1332
+S1330 --> S1333
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -46,6 +52,9 @@ ARCH --> S1330
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1330 | active | [1330-e5-second-layered-review.md](active/1330-e5-second-layered-review.md) |
+| SPEC-1331 | active | [1331-when-else-ownership.md](active/1331-when-else-ownership.md) |
+| SPEC-1332 | active | [1332-extension-lookup-by-receiver.md](active/1332-extension-lookup-by-receiver.md) |
+| SPEC-1333 | active | [1333-moveonly-element-reads.md](active/1333-moveonly-element-reads.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

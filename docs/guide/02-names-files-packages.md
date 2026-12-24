@@ -1,8 +1,8 @@
-# Koven v0.99：名称、文件、Package 与 Import
+# Koven v0.100：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.99） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.99 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -193,9 +193,10 @@ package 名称阶段负责。文件内查询的
   不同 exact target 绑定到同一命名空间/本地名是错误。跨 package 的同名函数不会因两个
   exact import 自动合并为 overload set。
 - 当前文件或同 package 自动可见声明若与 exact import 的本地绑定同名，是明确冲突而不是
-  静默遮蔽；词法 local 仍按本页单文件规则遮蔽文件级绑定。
+  静默遮蔽；词法 local 仍按本页单文件规则遮蔽文件级绑定。`receiver.name` 形式的扩展调用与扩展属性
+  读取不做普通值名称查询，因此不受同名 local、参数或非扩展顶层声明遮蔽，见[扩展查找](05-declarations-callables.md#可信扩展声明)。
 - exact import 比 wildcard 候选优先。多个 wildcard 只有在某个名称被实际查询且仍指向多个
-  可见 target 时才产生歧义；未使用的潜在冲突不报错。没有隐式 prelude wildcard import。
+  可见 target 时才产生歧义；未使用的潜在冲突不报错。同名扩展先按 receiver 类型筛选，不匹配的不参与歧义判断。没有隐式 prelude wildcard import。
   编译器显式注入的 builtin/prelude environment 也不视为源码 import，不产生 import reference。
 
 ### 限定名称解析
