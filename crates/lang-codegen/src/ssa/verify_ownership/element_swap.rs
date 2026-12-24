@@ -28,7 +28,9 @@ pub(super) fn check_provider(
     let kind = match lang_codegen_kernel::element_swap_gate::check_element_provider(
         state.loans.contains(&loan),
         loan_kind(function, loan) == LoanKind::Exclusive,
-        inout::is_parameter_loan(function, reborrows, loan),
+        inout::is_parameter_loan(function, reborrows, loan)
+            || receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
+            || is_exclusive_field_loan(function, reborrows, loan),
     ) {
         lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {
             VerifyErrorKind::LoanInactive { loan }
@@ -89,7 +91,10 @@ fn borrow_conflicts(
     }
     state.loans.iter().any(|loan| {
         lang_codegen_kernel::element_swap_gate::loan_borrow_conflicts(
-            provider.is_some_and(|provider| reborrows.same_origin(provider, *loan)),
+            provider.is_some_and(|provider| {
+                reborrows.same_origin(provider, *loan)
+                    || reborrows.has_exact_ancestor(provider, *loan)
+            }),
             aliases.overlap(EntityId::Place(place), EntityId::Loan(*loan)),
             aliases
                 .direct_fields
@@ -438,19 +443,32 @@ pub(super) fn loan_parameter_requirement(
         Operation::LoanReplace { .. } if !is_owned_field_loan(function, dependencies, loan) => {
             Some("LoanReplace requires an Inout parameter loan or a direct owned heap field loan")
         }
-        Operation::ContainerAppendInout { .. }
+        Operation::ContainerAppendInout { .. } | Operation::ContainerMutateInout { .. }
             if !receiver_field_exchange::is_current_receiver_field_loan(
                 function,
                 dependencies,
                 loan,
-            ) =>
+            ) && !is_exclusive_field_loan(function, dependencies, loan) =>
         {
             Some(
-                "ContainerAppendInout requires an Inout parameter loan or a direct current receiver field loan",
+                "ContainerAppendInout requires an Inout parameter loan or a direct mutable field loan",
             )
         }
         _ => None,
     }
+}
+
+fn is_exclusive_field_loan(
+    function: &Function,
+    reborrows: &ReborrowDependencies,
+    loan: LoanId,
+) -> bool {
+    reborrows.flows.origins.get(&loan).is_some_and(|origins| {
+        !origins.is_empty()
+            && origins.iter().all(|origin| {
+                receiver_field_exchange::exclusive_field_base(function, *origin).is_some()
+            })
+    })
 }
 
 fn is_owned_field_loan(
@@ -557,5 +575,64 @@ pub(super) fn verify_container_swap(
             }
         }
         EntityId::Place(_) => unreachable!("operation contract rejects a place owner"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_container_mutate_inout(
+    module: &Module,
+    function: &Function,
+    loan: LoanId,
+    index: Option<ValueId>,
+    element: Option<ValueId>,
+    aliases: &AliasRoots,
+    reborrows: &ReborrowDependencies,
+    state: &mut BlockState,
+    location: VerifyLocation,
+    origin: &crate::ssa::model::Origin,
+    errors: &mut Vec<VerifyError>,
+) {
+    let valid_loan =
+        receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
+            || inout::is_parameter_loan(function, reborrows, loan)
+            || is_exclusive_field_loan(function, reborrows, loan);
+    if !valid_loan {
+        errors.push(error(
+            VerifyErrorKind::OperationContract {
+                reason: "ContainerMutateInout requires an Inout parameter loan or a direct mutable field loan",
+            },
+            location.clone(),
+            origin,
+        ));
+    }
+    if !state.loans.contains(&loan) {
+        errors.push(error(
+            VerifyErrorKind::LoanInactive { loan },
+            location.clone(),
+            origin,
+        ));
+    } else if let Some(dependent) = reborrows.active_descendant(loan, aliases, state) {
+        errors.push(error(
+            VerifyErrorKind::LoanDependencyActive {
+                parent: loan,
+                dependent,
+            },
+            location.clone(),
+            origin,
+        ));
+    }
+    for value in index.into_iter().chain(element) {
+        consume_value(
+            module,
+            function,
+            value,
+            aliases,
+            state,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            location.clone(),
+            origin,
+            errors,
+        );
     }
 }

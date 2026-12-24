@@ -277,6 +277,44 @@ impl RuntimeRequirements {
                             })?;
                         requirements.collect_drop_type(module, element)?;
                     }
+                    Operation::ContainerMutateInout { loan, kind, .. } => {
+                        use crate::ssa::model::MutableListMutationKind as K;
+                        let Some(container) = function
+                            .entity(EntityId::Loan(loan))
+                            .map(|data| data.ty.semantic_type())
+                        else {
+                            return Err(LlvmAdapterError::InvalidSsa(
+                                "container mutate inout loan type is missing".to_owned(),
+                            ));
+                        };
+                        match kind {
+                            K::InsertAt => {
+                                requirements.needs_allocation = true;
+                                requirements.needs_free = true;
+                                requirements.needs_abort = true;
+                                requirements.container_allocations.insert(container);
+                                let (_, element) =
+                                    module.sequential_container(container).ok_or_else(|| {
+                                        LlvmAdapterError::InvalidSsa(
+                                            "insertAt owner 不是顺序容器".to_owned(),
+                                        )
+                                    })?;
+                                requirements.collect_drop_type(module, element)?;
+                            }
+                            K::Clear => {
+                                let (_, element) =
+                                    module.sequential_container(container).ok_or_else(|| {
+                                        LlvmAdapterError::InvalidSsa(
+                                            "clear owner 不是顺序容器".to_owned(),
+                                        )
+                                    })?;
+                                requirements.collect_drop_type(module, element)?;
+                            }
+                            K::RemoveAt | K::RemoveFirst | K::RemoveLast => {
+                                requirements.needs_abort = true;
+                            }
+                        }
+                    }
                     Operation::ContainerRemoveAt { .. }
                     | Operation::ContainerRemoveFirst { .. }
                     | Operation::ContainerRemoveLast { .. }

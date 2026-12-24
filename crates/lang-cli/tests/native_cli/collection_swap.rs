@@ -317,3 +317,217 @@ fun main(): Unit {
     assert_eq!(ran.status.code(), Some(0), "project run: {ran:?}");
     assert_eq!(ran.stdout, expected, "project stdout: {ran:?}");
 }
+
+#[test]
+fn inout_mutable_list_mutating_ops_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+fun mutateInts(inout xs: MutableList<Int>): Unit {
+    xs.insertAt(0, 9)
+    val a = xs.removeFirst()
+    val b = xs.removeLast()
+    val c = xs.removeAt(1)
+    xs.clear()
+    println("${a},${b},${c},${xs.size}")
+}
+
+fun mutateTokens(inout xs: MutableList<Token>): Unit {
+    xs.insertAt(1, Token("mid"))
+    val first = xs.removeFirst()
+    val last = xs.removeLast()
+    val mid = xs.removeAt(0)
+    println("${first.label},${last.label},${mid.label},${xs.size}")
+    xs.insertAt(0, Token("leftover"))
+    xs.clear()
+}
+
+fun main(): Unit {
+    var ints = mutableListOf(1, 2, 3, 4)
+    mutateInts(&ints)
+
+    var tokens = mutableListOf(Token("a"), Token("b"))
+    mutateTokens(&tokens)
+}
+"#,
+        b"9,4,2,0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
+    );
+}
+
+#[test]
+fn mutable_list_field_mutating_ops_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+class Holder(var xs: MutableList<Int>) {
+    inout fun reset(): Unit {
+        this.xs.clear()
+    }
+}
+
+class Outer(var inner: Holder)
+
+class TokenHolder(var ts: MutableList<Token>)
+
+fun editInts(inout h: Holder): Unit {
+    h.xs.insertAt(0, 9)
+    val a = h.xs.removeFirst()
+    val b = h.xs.removeLast()
+    val c = h.xs.removeAt(0)
+    println("${a},${b},${c},${h.xs.size}")
+}
+
+fun editTokens(inout h: TokenHolder): Unit {
+    h.ts.insertAt(1, Token("mid"))
+    val first = h.ts.removeFirst()
+    val last = h.ts.removeLast()
+    val mid = h.ts.removeAt(0)
+    println("${first.label},${last.label},${mid.label},${h.ts.size}")
+    h.ts.insertAt(0, Token("leftover"))
+    h.ts.clear()
+}
+
+fun main(): Unit {
+    var h = Holder(mutableListOf(1, 2, 3))
+    editInts(&h)
+    h.reset()
+    println("${h.xs.size}")
+
+    var outer = Outer(Holder(mutableListOf(10, 20)))
+    outer.inner.xs.insertAt(1, 15)
+    println("${outer.inner.xs.removeAt(1)},${outer.inner.xs.size}")
+    outer.inner.xs.clear()
+    println("${outer.inner.xs.size}")
+
+    var th = TokenHolder(mutableListOf(Token("a"), Token("b")))
+    editTokens(&th)
+}
+"#,
+        b"9,3,1,1\n0\n15,2\n0\na,b,mid,0\ndrop:leftover\ndrop:mid\ndrop:b\ndrop:a\n",
+    );
+}
+
+#[test]
+fn mutable_list_field_add_works_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Token(val label: String) {
+    deinit() {
+        println("drop:${this.label}")
+    }
+}
+
+class Holder(var xs: MutableList<Int>)
+class Outer(var inner: Holder)
+class TokenHolder(var ts: MutableList<Token>)
+
+fun pushInt(inout h: Holder, v: Int): Unit {
+    h.xs.add(v)
+}
+
+fun pushToken(inout h: TokenHolder, own t: Token): Unit {
+    h.ts.add(t)
+}
+
+fun main(): Unit {
+    var h = Holder(mutableListOf(1, 2))
+    pushInt(&h, 3)
+    println("${h.xs[2]},${h.xs.size}")
+
+    var o = Outer(Holder(mutableListOf(10)))
+    o.inner.xs.add(20)
+    println("${o.inner.xs[0]},${o.inner.xs[1]},${o.inner.xs.size}")
+
+    var th = TokenHolder(mutableListOf(Token("a")))
+    pushToken(&th, Token("b"))
+    println("${th.ts.size}")
+}
+"#,
+        b"3,3\n10,20,2\n2\ndrop:b\ndrop:a\n",
+    );
+}
+
+#[test]
+fn inout_mutable_list_index_and_compound_assignment_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+fun setAt(inout xs: MutableList<Int>, i: Int, v: Int): Unit {
+    xs[i] = v
+}
+
+fun bumpAt(inout xs: MutableList<Int>, i: Int, d: Int): Unit {
+    xs[i] += d
+}
+
+fun scaleDouble(inout xs: MutableList<Double>, i: Int, f: Double): Unit {
+    xs[i] *= f
+    xs[i] = xs[i] + 0.5
+}
+
+fun main(): Unit {
+    var xs = mutableListOf(1, 2, 3)
+    setAt(&xs, 1, 20)
+    bumpAt(&xs, 1, 5)
+    bumpAt(&xs, 0, 9)
+    println("${xs[0]},${xs[1]},${xs[2]}")
+
+    var ds = mutableListOf(2.0, 4.0)
+    scaleDouble(&ds, 0, 3.0)
+    println("${ds[0]},${ds[1]}")
+}
+"#,
+        b"10,25,3\n6.5,4.0\n",
+    );
+}
+
+#[test]
+fn container_field_index_and_compound_assignment_work_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class ArrayHolder(var xs: Array<Int>) {
+    inout fun setSelf(i: Int, v: Int): Unit {
+        this.xs[i] = v
+    }
+}
+class ListHolder(var xs: MutableList<Int>)
+class Outer(var inner: ListHolder)
+
+fun editArray(inout h: ArrayHolder): Unit {
+    h.xs[0] = 10
+    h.xs[1] += 5
+}
+
+fun editList(inout h: ListHolder): Unit {
+    h.xs[0] = 100
+    h.xs[1] += 20
+}
+
+fun main(): Unit {
+    var ah = ArrayHolder(arrayOf(1, 2, 3))
+    editArray(&ah)
+    ah.setSelf(2, 30)
+    println("${ah.xs[0]},${ah.xs[1]},${ah.xs[2]}")
+
+    var lh = ListHolder(mutableListOf(1, 2, 3))
+    editList(&lh)
+    println("${lh.xs[0]},${lh.xs[1]},${lh.xs[2]}")
+
+    var outer = Outer(ListHolder(mutableListOf(7, 8)))
+    outer.inner.xs[0] = 70
+    outer.inner.xs[1] += 2
+    println("${outer.inner.xs[0]},${outer.inner.xs[1]}")
+}
+"#,
+        b"10,7,30\n100,22,3\n70,10\n",
+    );
+}
