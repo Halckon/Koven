@@ -233,7 +233,7 @@ impl Checker<'_, '_> {
                         && self.known.contains(&witness.symbol())
                         && self.view_symbols.contains(&witness.symbol())
                         && (self.c(witness.inner_type()) == parameter
-                            || super::super::nullable_when::widens_string_argument(
+                            || super::super::nullable_when::widens_borrow_argument(
                                 self.inputs,
                                 witness,
                                 mode,

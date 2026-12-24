@@ -52,8 +52,8 @@ pub(super) fn matches_non_null_arm(
             .is_some_and(|arm| arm.body() == witness.body())
 }
 
-/// A synchronous String observation can use either the payload or its niche nullable ABI.
-pub(super) fn widens_string_argument(
+/// A synchronous borrow can use either the payload or its niche nullable ABI.
+pub(super) fn widens_borrow_argument(
     inputs: &RefineInputs<'_>,
     witness: UnitNullableWhenUseWitness,
     mode: ParameterMode,
@@ -61,7 +61,7 @@ pub(super) fn widens_string_argument(
 ) -> bool {
     mode == ParameterMode::Borrow
         && inputs.concrete(witness.nullable_type()) == Some(parameter)
-        && inputs.string_borrow_adaptation(witness.expression(), parameter)
+        && inputs.niche_borrow_adaptation(witness.expression(), parameter)
 }
 
 /// An owned String slot with no payload use needs only its nullable tag test.

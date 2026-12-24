@@ -151,6 +151,8 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_read_only_fallback.rs"]
+mod elvis_read_only_fallback;
 #[path = "native_cli/narrowed_container_for.rs"]
 mod narrowed_container_for;
 #[path = "native_cli/narrowed_container_mutation.rs"]
@@ -159,6 +161,8 @@ mod narrowed_container_mutation;
 mod narrowed_owner_move;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_borrow_argument.rs"]
+mod nullable_borrow_argument;
 #[path = "native_cli/nullable_channel.rs"]
 mod nullable_channel;
 #[path = "native_cli/nullable_integer_equality.rs"]

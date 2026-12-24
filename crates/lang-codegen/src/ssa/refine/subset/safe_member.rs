@@ -184,7 +184,17 @@ impl Checker<'_, '_> {
             Ok(Expression::Name)
         );
         if !is_name {
-            return false;
+            // 调用得到的可空容器：判空后借用读取，汇合后按其临时值清理事实析构。
+            let temporary = self.inputs.temporary_receiver(fact.receiver(), receiver)
+                && self.copyability_of(receiver_type) == Copyability::MoveOnly
+                && self.storage_type(receiver_type)
+                && self.expression(fact.receiver().expression());
+            if temporary {
+                self.note_nullable(receiver_type);
+                self.note_nullable(self.c(fact.result_type()));
+                self.migrated = true;
+            }
+            return temporary;
         }
         let Some(symbol) = self.reference(receiver) else {
             return false;

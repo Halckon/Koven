@@ -68,20 +68,10 @@ impl Builder<'_, '_> {
                 }
             }
             (Expression::Call { .. }, _) => {
-                // 不经 `required`：其 AfterExpression drop 须推迟到读取完成或两条边汇合之后。
-                let source = fact.receiver().expression();
-                let owner = match self.expression_inner(source)? {
-                    Lowered::Value(owner) => owner,
-                    Lowered::Diverged => return Ok(Some(Lowered::Diverged)),
-                    Lowered::Unit => return Err(invalid()),
-                };
-                self.register_temporary(source, owner)?;
-                if self.move_only(receiver_type)
-                    && self.temporaries.get(&fact.receiver()) != Some(&owner)
-                {
-                    return Err(invalid());
+                match self.unread_temporary(fact.receiver().expression(), span)? {
+                    Some(owner) => owner,
+                    None => return Ok(Some(Lowered::Diverged)),
                 }
-                owner
             }
             _ if !self.move_only(receiver_type) => {
                 let source = fact.receiver().expression();
@@ -282,6 +272,28 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// 求值调用 receiver 并登记临时值；`None` 表示不返回。不经 `required`：其
+    /// AfterExpression drop 须推迟到读取完成或两条边汇合之后。
+    fn unread_temporary(
+        &mut self,
+        source: ExpressionId,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let owner = match self.expression_inner(source)? {
+            Lowered::Value(owner) => owner,
+            Lowered::Diverged => return Ok(None),
+            Lowered::Unit => return Err(invalid()),
+        };
+        self.register_temporary(source, owner)?;
+        if self.move_only(self.expression_type(source)?)
+            && self.temporaries.get(&self.unit(source)) != Some(&owner)
+        {
+            return Err(invalid());
+        }
+        Ok(Some(owner))
+    }
+
     /// 判空汇合后从叶到根归还借用，再消费 receiver、分组与父级读取的最后使用事实。
     fn receiver_drops(
         &mut self,
@@ -342,16 +354,21 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
             receiver = inner;
         }
-        let (Expression::Name, receiver_span) = self.node(receiver)? else {
+        let owner = if let (Expression::Name, receiver_span) = self.node(receiver)? {
+            let symbol = self.reference(receiver_span)?;
+            self.borrowed
+                .get(&symbol)
+                .or_else(|| self.bindings.get(&symbol))
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+        } else if self.inputs.temporary_receiver(fact.receiver(), receiver) {
+            match self.unread_temporary(fact.receiver().expression(), span)? {
+                Some(owner) => owner,
+                None => return Ok(Some(Lowered::Diverged)),
+            }
+        } else {
             return Err(invalid());
         };
-        let symbol = self.reference(receiver_span)?;
-        let owner = self
-            .borrowed
-            .get(&symbol)
-            .or_else(|| self.bindings.get(&symbol))
-            .copied()
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver_type = self.c(fact.receiver_type());
         let inner_type = self.c(fact.inner_type());
         let non_null = receiver_type == inner_type;
