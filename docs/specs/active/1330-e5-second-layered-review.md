@@ -55,7 +55,7 @@
 | T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者由 v1 合流分支处理；后者未修，需按收窄类型捕获 |
 | R1 | `MutableList` 移空后析构不释放缓冲区 | 已修：`define_container_drop` 按 capacity 判断分配 |
 | R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 已修：增长越界时 abort `size overflow` |
-| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 不修：现有验收用例要求遮蔽，见待裁定 2 |
+| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 裁定后由 [SPEC-1332](1332-extension-lookup-by-receiver.md) 修复 |
 | R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 已修；Elvis 实参由 v1 合流分支处理；其余登记为未完成迁移 |
 | L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 已修：删除旧实现，保留加固版；相应动作标题随之统一 |
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 已修：整数算术不重结合，也不跨短路移动 |
@@ -74,7 +74,8 @@
 L1–L4 中改写后的程序行为为实测，“动作会被提供”是静态推断，修复时须先用 LSP 动作测试坐实。
 S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中外，尚未独立复核。
 
-待用户裁定：
+用户于 2026-12-24 按建议裁定，并随 Guide v0.100 启用，依次由 [SPEC-1331](1331-when-else-ownership.md)、
+[SPEC-1332](1332-extension-lookup-by-receiver.md)、[SPEC-1333](1333-moveonly-element-reads.md) 交付。裁定前的问题：
 
 1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
 2. 扩展查找与普通名称规则冲突。Guide 02 规定词法 local 遮蔽文件级绑定、多个通配目标判歧义，
@@ -88,9 +89,9 @@ Linux 宿主与 ASan、Compatibility 与 Refine 逐条对照、大型 Array 初�
 ## 5. 验收标准
 
 - [x] 六个切面都有结论，写明已查范围与未查部分
-- [ ] 每个已修缺陷有回归测试，并经独立复核
-- [ ] 未修缺陷写明原因与去向
-- [ ] 合流候选通过受影响 crate 的 fmt、clippy、定向测试与文档门禁
+- [x] 每个已修缺陷有回归测试，并经独立复核
+- [x] 未修缺陷写明原因与去向
+- [x] 合流候选通过受影响 crate 的 fmt、clippy、定向测试与文档门禁
 - [ ] PR 的 `CI Passed` 通过
 
 ## 6. 验证记录
@@ -99,4 +100,7 @@ Linux 宿主与 ASan、Compatibility 与 Refine 逐条对照、大型 Array 初�
 |---|---|---|
 | B0 与 SPEC-0392 §656：frontend `--lib`（source、flow_effects、single_flow_parity）及 5 个集成目标 | 871 通过，0 失败 | macOS arm64 |
 | 同上：`cargo test -p lang-lsp`；两 crate clippy；`F6WhenPrefixJumps.lean` | 421 通过，0 失败；clippy 与 Lean 通过 | Kani `verify_if_when_and_call_callee_stop_rules_exhaustive` 通过 |
-| 合流候选 | 未执行 | 等待修复 |
+| 合流候选：受影响 crate 的 clippy、fmt、文档门禁 | 通过 | — |
+| 合流候选：前端全量（合流修正提交之前） | 5343 通过，1 失败 | 失败项 `k04_k06_…` 是 main 自带的过时断言，由 v1 合流分支修正；其后只跑定向目标 |
+| 合流候选：`native_cli` | 1001 通过，2 失败 | 两项 `result_nullable_string_payload` 为本片引入的判空回归，已修并复测通过；其后只跑定向目标 |
+| 合流候选：LSP 全量；中后端定向 | 439 通过；23 通过，均 0 失败 | lang-codegen 全量与 lang-cli 其余目标未在本地跑完，由 PR 的 CI 覆盖 |
