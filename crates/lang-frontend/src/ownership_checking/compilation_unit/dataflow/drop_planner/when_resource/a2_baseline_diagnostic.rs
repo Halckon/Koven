@@ -29,8 +29,11 @@ fn original_joined_result_reports_active_err_receipt_boundary() {
         (false, original, "r.success"),
         (true, active_err.as_str(), "r.error"),
     ] {
-        for rooted in [false, true] {
-            let fixture = Fixture::standard_source("main.ko", text, rooted);
+        // A real Result provider is an ordinary additional rooted source.
+        // Match the established FE single-file and project source layouts,
+        // not the single-source-only MemoryDocument key.
+        for source_root in ["single", "src"] {
+            let fixture = Fixture::standard_result_source("main.ko", text, source_root);
             let unit = fixture.source(0);
             let ast = fixture.parsed[0].ast();
             assert_eq!(
@@ -184,7 +187,7 @@ fn original_joined_result_reports_active_err_receipt_boundary() {
             let marker =
                 UnitOwnershipDeferredFact::new(control, OwnershipDeferredReason::ResourceLifetime);
             println!(
-                "active-err-baseline rooted={rooted} err={is_err} first-parameter-gate={first_parameter_gate} raw-move={raw_move} marker={marker:?} raw-markers={:?} published-markers={:?} raw-receipt={} published-receipt={} checked-receipt={}",
+                "active-err-baseline root={source_root} err={is_err} first-parameter-gate={first_parameter_gate} raw-move={raw_move} marker={marker:?} raw-markers={:?} published-markers={:?} raw-receipt={} published-receipt={} checked-receipt={}",
                 flow.deferred,
                 owned.deferred(),
                 planner_receipt.is_some(),
