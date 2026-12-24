@@ -197,6 +197,28 @@ impl Builder<'_, '_> {
             .map_size(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
+        let map_ty = self.c(descriptor.map_type());
+        // `r.success.size`：从已收窄 case 的载荷借用 Map，不把它当作独立 owner。
+        if self
+            .inputs
+            .has_shared_field_operand_loan(expression, receiver)
+            && self.is_enum_projection(self.ungrouped_expr(receiver)?)
+        {
+            let (owner, created, field_receivers) = self
+                .borrowed_string_field_loan(receiver, map_ty, span)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
+            let result = self.value(ROp::MapSize { owner }, EntityType::Value(result_ty), span)?;
+            for loan in created.into_iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            self.drops(UnitDropPoint::CallReturn(id))?;
+            for parent in field_receivers {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+            return Ok(Lowered::Value(result));
+        }
         let view = self.narrowed_view(receiver)?;
         let (owner, drop_receiver) = if let Some(view) = view {
             (view, true)
