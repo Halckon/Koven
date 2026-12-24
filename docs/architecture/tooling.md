@@ -84,7 +84,7 @@ definition 直接消费已保存的 name/type target，不重新解析 package/i
 
 `lang_frontend::formatting::format_source` 先运行生产 Lexer 和 file Parser；任一语言诊断都会阻止部分
 格式化结果。成功路径复用 lexeme slice，规范 horizontal whitespace 和四空格缩进，同时保持 comment、
-string segment 与 LF/CRLF 字节。它不排序声明、不折行、不合并空行。
+string segment 与 LF/CRLF 字节。会粘连成另一 token 的相邻对（如 `- -`、`! !`、`? .`）始终保留空格。它不排序声明、不折行、不合并空行。
 
 实现入口是 `crates/lang-frontend/src/formatting.rs`；对应覆盖位于 frontend 的 `formatting` 和 CLI
 的 `format_cli` integration suites。

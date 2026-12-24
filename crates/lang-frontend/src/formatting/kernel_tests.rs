@@ -62,6 +62,23 @@ fn spacing_priority_and_contextual_operator_hierarchy_hold() {
         false,
         true
     ));
+    // 会粘连成另一 token 的相邻对优先于全部抑制规则。
+    for (previous, current) in [
+        (Symbol::Bang, Symbol::Bang),
+        (Symbol::Plus, Symbol::Plus),
+        (Symbol::Minus, Symbol::Minus),
+        (Symbol::Question, Symbol::Dot),
+        (Symbol::Question, Symbol::ColonColon),
+    ] {
+        assert!(space_between_tokens(
+            TokenKind::Symbol(previous),
+            TokenKind::Symbol(current),
+            None,
+            true,
+            true,
+            false
+        ));
+    }
     // Unary minus suppresses space after `-` even when pending space is true.
     assert!(!space_between_tokens(
         TokenKind::Symbol(Symbol::Minus),
