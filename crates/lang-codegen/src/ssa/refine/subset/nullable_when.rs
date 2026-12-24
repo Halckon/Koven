@@ -78,6 +78,7 @@ impl Checker<'_, '_> {
             let inner = self.c(descriptor.inner_type());
             descriptor.expression().source_unit() == self.inputs.source_unit
                 && (self.class(inner)
+                    || self.box_enum_type(inner)
                     || self.box_payload(inner).is_some()
                     || self.rc_payload(inner).is_some())
                 && super::super::nullable_when::source(self.inputs, descriptor.expression())
@@ -315,6 +316,7 @@ impl Checker<'_, '_> {
             self.copyability_of(nullable) == Copyability::MoveOnly
                 && self.copyability_of(inner) == Copyability::MoveOnly
                 && (self.class(inner)
+                    || self.box_enum_type(inner)
                     || self.box_payload(inner).is_some()
                     || self.rc_payload(inner).is_some()
                     || source.loan_kind.is_some() && self.string(inner)

@@ -1375,6 +1375,8 @@
 - [SPEC-1297](1297-mutable-list-field-add.md)：可变字段接收者的 `MutableList<T>.add` 支持
 - [SPEC-1298](1298-inout-mutable-list-index-assignment.md)：`inout MutableList<T>` 元素赋值与复合赋值支持
 - [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
+- [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
+- [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
 - [SPEC-1300](1300-v1-l1-move-nullable-string-equality.md)：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
 - [SPEC-1301](1301-v1-l1-move-nullable-value-class-fields-equality.md)：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
 - [SPEC-1302](1302-v1-l1-top-level-nullable-move-value-class-equality.md)：顶层可空 MoveOnly `value class?` 直接 `==`/`!=` 支持
