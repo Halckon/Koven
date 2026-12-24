@@ -56,7 +56,9 @@ impl Checker<'_> {
             && operand(left).is_some()
             && operand(right).is_some()
             && self.is_move_only_value(left)
-            && self.is_move_only_value(right)
+            && (self.is_move_only_value(right)
+                // 右侧整体发散（`v == return …`）：左侧临时值仍由提前退出的出口清理。
+                || operand(right) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {
             return true;
         }

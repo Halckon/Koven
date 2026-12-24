@@ -261,3 +261,32 @@ fun main(): Unit {
         b"j0\ns1\n00\n10\nend\ns2\nend\n",
     );
 }
+
+/// 判等右侧整体发散时没有比较可做，但左侧已经求值的临时值仍要在出口析构。
+#[test]
+fn move_only_equality_with_a_diverging_right_side_cleans_the_left() {
+    assert_both_native_entries(
+        r#"value class Label(val text: String)
+enum class Mark { Named(text: String), Empty }
+fun make(): Label = Label("a" + "b")
+fun temporary(): Int {
+    val same = make() == return 7
+    return 1
+}
+fun owned(own label: Label): Int {
+    val same = label != return 8
+    return 1
+}
+fun mark(): Int {
+    if (Mark.Named("a" + "b") == return 9) { return 2 }
+    return 1
+}
+fun looped(): Int {
+    while (true) { val same = make() == break }
+    return 10
+}
+fun main(): Unit { println("${temporary()} ${owned(make())} ${mark()} ${looped()}") }
+"#,
+        b"7 8 9 10\n",
+    );
+}
