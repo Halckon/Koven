@@ -428,7 +428,6 @@ impl Checker<'_, '_> {
         let Some(owner) = owner.filter(|owner| self.class_field(*owner, projection.field())) else {
             return false;
         };
-        self.note_when_field_read(projection.receiver(), owner);
         if self
             .class_signature(owner)
             .is_some_and(|(_, arguments)| !arguments.is_empty())

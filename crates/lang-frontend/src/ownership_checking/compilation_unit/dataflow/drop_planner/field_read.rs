@@ -32,6 +32,27 @@ impl DropPlanner<'_, '_> {
             .filter(|owner| self.is_move_only_temporary(*owner)))
     }
 
+    /// `call()?.size`、`call()?.length` 只读取长度；调用得到的容器或文本在读取后析构一次。
+    fn drop_measured_temporary(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> Result<(), OwnershipCheckingError> {
+        let nodes = self.checker.parsed.ast().expressions();
+        let mut owner = receiver;
+        while let Expression::Group { expression } = nodes.get(owner)?.payload() {
+            owner = *expression;
+        }
+        let node = nodes.get(owner)?;
+        if matches!(node.payload(), Expression::Call { .. }) && self.is_move_only_temporary(owner) {
+            self.push_fact(PlannerDropFact::new(
+                PlannerDropPoint::AfterExpression(receiver),
+                PlannerDropTarget::Temporary(owner),
+                node.span(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn drop_copied_field_owner(
         &mut self,
         field: ExpressionId,
@@ -39,6 +60,9 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
+        if typed.safe_size(unit_field).is_some() {
+            return self.drop_measured_temporary(receiver);
+        }
         let mut constructor = receiver;
         // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =

@@ -6,6 +6,7 @@ mod copyable_fallback;
 mod fallback;
 mod position;
 mod pure_read;
+mod read_only;
 use super::{RefineBody, RefineInputs};
 use call_args::scalar_call_arguments;
 use lang_frontend::{
@@ -329,6 +330,9 @@ pub(super) fn copyable_value_join(
         || call_temporary
         || field_projection;
     let source = ungroup(right)?;
+    if !unit && read_only::read_only_fallback(inputs, source) {
+        return Some(payload);
+    }
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
         // Both callers check the inner join recursively. Its left side now runs

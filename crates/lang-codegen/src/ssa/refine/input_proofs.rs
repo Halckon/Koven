@@ -739,7 +739,7 @@ impl RefineInputs<'_> {
         if call.source_unit() != self.source_unit
             || argument.source_unit() != self.source_unit
             || self.typed.copyability(parameter) != Copyability::MoveOnly
-            || self.typed.nullable_when_use(argument).is_some()
+            || self.scoped_when_use(argument).is_some()
         {
             return None;
         }

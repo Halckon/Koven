@@ -53,7 +53,6 @@ pub(crate) mod multi_receipt;
 #[deny(dead_code)]
 pub(crate) mod nested_receipt;
 mod nullable_local_take;
-mod nullable_place_argument;
 mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;

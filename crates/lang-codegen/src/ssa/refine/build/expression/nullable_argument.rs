@@ -29,53 +29,6 @@ pub(super) enum WhenArgument {
 }
 
 impl Builder<'_, '_> {
-    /// Reuse the handle slot of the exact checked root, without moving its owner.
-    pub(super) fn nullable_heap_place_argument(
-        &mut self,
-        call: UnitExpressionId,
-        argument: ExpressionId,
-        parameter: UnitTypeId,
-    ) -> Result<Option<(Slot, Slot)>, LoweringError> {
-        let root = self.ungrouped_expr(argument)?;
-        let (payload, root_span) = self.node(root)?;
-        if !matches!(payload, Expression::Name) {
-            return Ok(None);
-        }
-        let parameter = self.c(parameter);
-        let Ok(symbol) = self.reference(root_span) else {
-            return Ok(None);
-        };
-        let Some(inner) =
-            self.inputs
-                .nullable_heap_place_borrow(call, self.unit(argument), symbol, parameter)
-        else {
-            return Ok(None);
-        };
-        let span = self.span(argument);
-        let source_ty = self.ssa_type(inner, span)?;
-        let target = self.ssa_type(parameter, span)?;
-        let owner = self.owner_name(root, root_span)?;
-        if self.bindings.get(&symbol) != Some(&owner)
-            || self.borrowed.contains_key(&symbol)
-            || self.dead.contains(&symbol)
-            || self.body.slots.get(owner.0) != Some(&EntityType::Value(source_ty))
-        {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        }
-        let source = self
-            .lend(owner, crate::ssa::model::LoanKind::Shared, span)?
-            .loan;
-        let view = self.value(
-            ROp::SharedReborrow { source },
-            EntityType::Loan {
-                kind: crate::ssa::model::LoanKind::Shared,
-                target,
-            },
-            span,
-        )?;
-        Ok(Some((view, source)))
-    }
-
     /// Lend the original String storage as a non-null String? without creating an owner.
     pub(in crate::ssa::refine::build) fn nullable_string_place_argument(
         &mut self,
@@ -102,11 +55,7 @@ impl Builder<'_, '_> {
         let parameter = self.c(parameter);
         if !self
             .inputs
-            .string_borrow_adaptation(self.unit(argument), parameter)
-            && self
-                .inputs
-                .nullable_class_argument_inner(self.unit(argument), parameter)
-                .is_none()
+            .niche_borrow_adaptation(self.unit(argument), parameter)
         {
             return Ok(None);
         }
@@ -116,12 +65,7 @@ impl Builder<'_, '_> {
             return Ok(None);
         }
         let symbol = self.reference(root_span)?;
-        if !self.inputs.string_nullable_place_borrow(
-            self.unit(call),
-            self.unit(argument),
-            symbol,
-            parameter,
-        ) && !self.inputs.class_nullable_place_borrow(
+        if !self.inputs.nullable_place_borrow(
             self.unit(call),
             self.unit(argument),
             symbol,
@@ -151,6 +95,32 @@ impl Builder<'_, '_> {
             span,
         )?;
         Ok(Some((view, local)))
+    }
+
+    /// 字段或元素按 `lent` 借出后，改成形参的同布局可空视图；新视图一并登记归还。
+    pub(super) fn widen_lent_view(
+        &mut self,
+        loan: Slot,
+        lent: UnitTypeId,
+        parameter: UnitTypeId,
+        created: &mut Vec<Slot>,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let parameter = self.c(parameter);
+        if lent == parameter {
+            return Ok(loan);
+        }
+        let target = self.ssa_type(parameter, span)?;
+        let view = self.value(
+            ROp::SharedReborrow { source: loan },
+            EntityType::Loan {
+                kind: crate::ssa::model::LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        created.push(view);
+        Ok(view)
     }
 
     pub(super) fn narrowed_owner_argument(
@@ -202,7 +172,7 @@ impl Builder<'_, '_> {
         let inputs = self.inputs;
         let call = self.unit(call_expression);
         let argument_id = self.unit(argument);
-        let Some(witness) = inputs.typed.nullable_when_use(argument_id) else {
+        let Some(witness) = inputs.scoped_when_use(argument_id) else {
             return Ok(None);
         };
         // The ordinary call path uses the Copyable value already narrowed on this edge.
@@ -270,7 +240,7 @@ impl Builder<'_, '_> {
         };
         let node_span = self.span(argument);
         let parameter = self.c(parameter);
-        let widened = nullable_when::widens_string_argument(inputs, witness, mode, parameter);
+        let widened = nullable_when::widens_borrow_argument(inputs, witness, mode, parameter);
         if fact.call() != call
             || fact.argument() != argument_id
             || fact.witness() != witness
@@ -301,7 +271,7 @@ impl Builder<'_, '_> {
         let mut current = argument;
         loop {
             let id = self.unit(current);
-            let actual = inputs.typed.nullable_when_use(id).ok_or_else(missing)?;
+            let actual = inputs.scoped_when_use(id).ok_or_else(missing)?;
             if actual.expression() != id
                 || actual.reference() != witness.reference()
                 || actual.control() != witness.control()

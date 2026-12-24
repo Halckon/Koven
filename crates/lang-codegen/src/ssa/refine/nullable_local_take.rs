@@ -35,7 +35,7 @@ pub(super) fn source(
     }
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
     let fact = inputs.typed.non_null_use(at(root))?;
-    if inputs.typed.nullable_when_use(at(root)).is_some() {
+    if inputs.scoped_when_use(at(root)).is_some() {
         return None;
     }
     let inner = inputs.concrete(declared)?;
