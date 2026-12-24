@@ -434,10 +434,15 @@ impl DropPlanner<'_, '_> {
             }
             Expression::Break { .. } => {
                 self.finish_iteration(point, Exit::Break(expression_id), state);
+                // `break` 落在外层循环体内：外层循环从未提到的值留给外层出口。
+                let enclosing = self.loop_spans.iter().rev().nth(1);
                 let candidates = state
                     .values
                     .iter()
-                    .filter(|value| !self.live_after(point).contains(&value.symbol))
+                    .filter(|value| {
+                        !self.live_after(point).contains(&value.symbol)
+                            && !Self::waits_for_loop_exit(self.checker, enclosing, value)
+                    })
                     .map(|value| value.symbol)
                     .collect::<Vec<_>>();
                 for symbol in candidates.into_iter().rev() {

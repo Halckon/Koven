@@ -19,15 +19,7 @@ use super::RefineInputs;
 
 enum ResultCaseScope {
     Err,
-    Ok,
     Both,
-}
-
-#[derive(Clone, Copy)]
-enum ResultCarrierRead {
-    ExistingContract,
-    ActiveLocalValueWithInactiveString,
-    ActiveCopyablePayload,
 }
 
 impl RefineInputs<'_> {
@@ -270,7 +262,7 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
-        self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Err)
+        self.owned_result_payload(operand, ty, ResultCaseScope::Err)
             .map(|(projection, _)| projection)
     }
 
@@ -280,8 +272,7 @@ impl RefineInputs<'_> {
         operand: UnitExpressionId,
         ty: UnitTypeId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
-        let (projection, symbol) =
-            self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Both)?;
+        let (projection, symbol) = self.owned_result_payload(operand, ty, ResultCaseScope::Both)?;
         let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(ty)? else {
             return None;
         };
@@ -309,127 +300,22 @@ impl RefineInputs<'_> {
         if !self.is_nullable_string(ty) {
             return None;
         }
-        self.owned_result_payload(operand, ty, Copyability::MoveOnly, ResultCaseScope::Both)
+        self.owned_result_payload(operand, ty, ResultCaseScope::Both)
             .map(|(projection, _)| projection)
-    }
-
-    /// One concrete Copyable inline value-class snapshot from an active owned local Ok.
-    pub(super) fn owned_local_result_success_value_class(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-    ) -> bool {
-        self.owned_local_result_value_class_with(
-            operand,
-            ty,
-            ResultCaseScope::Ok,
-            ResultCarrierRead::ActiveLocalValueWithInactiveString,
-        )
-    }
-
-    /// One concrete Copyable inline value-class snapshot from an active owned local Err.
-    pub(super) fn owned_local_result_error_value_class(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-    ) -> bool {
-        self.owned_local_result_value_class_with(
-            operand,
-            ty,
-            ResultCaseScope::Err,
-            ResultCarrierRead::ActiveLocalValueWithInactiveString,
-        )
-    }
-
-    /// Explicitly copy only the active, Copyable inline payload. The owned
-    /// Result may be MoveOnly because its other variant contains a resource.
-    pub(super) fn owned_local_result_success_value_class_payload_read(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-    ) -> bool {
-        self.owned_local_result_value_class_with(
-            operand,
-            ty,
-            ResultCaseScope::Ok,
-            ResultCarrierRead::ActiveCopyablePayload,
-        )
-    }
-
-    fn owned_local_result_value_class_with(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-        cases: ResultCaseScope,
-        carrier_read: ResultCarrierRead,
-    ) -> bool {
-        let Some((_, symbol)) =
-            self.owned_result_payload_with(operand, ty, Copyability::Copyable, cases, carrier_read)
-        else {
-            return false;
-        };
-        let Some(UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        }) = self.typed.types().get(ty)
-        else {
-            return false;
-        };
-        arguments.is_empty()
-            && self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok()
-            && self
-                .typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .is_some_and(|nominal| nominal.kind() == NominalKind::ValueClass)
     }
 
     fn owned_result_payload(
         &self,
         operand: UnitExpressionId,
         ty: UnitTypeId,
-        copyability: Copyability,
         cases: ResultCaseScope,
-    ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
-        self.owned_result_payload_with(
-            operand,
-            ty,
-            copyability,
-            cases,
-            ResultCarrierRead::ExistingContract,
-        )
-    }
-
-    fn owned_result_payload_with(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-        copyability: Copyability,
-        cases: ResultCaseScope,
-        carrier_read: ResultCarrierRead,
     ) -> Option<(UnitAggregateProjectionDescriptor, UnitSymbolId)> {
         let types = self.typed.types();
         // 载荷为具名类型，或 nullable String（判空经字段借用读取，见 SPEC-0945）。
-        let scope_ok = match carrier_read {
-            ResultCarrierRead::ExistingContract => true,
-            ResultCarrierRead::ActiveCopyablePayload => {
-                copyability == Copyability::Copyable && matches!(cases, ResultCaseScope::Ok)
-            }
-            ResultCarrierRead::ActiveLocalValueWithInactiveString => {
-                copyability == Copyability::Copyable
-                    && matches!(cases, ResultCaseScope::Ok | ResultCaseScope::Err)
-            }
-        };
-        if !scope_ok
-            || operand.source_unit() != self.source_unit
+        if operand.source_unit() != self.source_unit
             || !(matches!(types.get(ty), Some(UnitTypeKind::Nominal { .. }))
                 || self.is_nullable_string(ty))
-            || self.typed.copyability(ty) != copyability
+            || self.typed.copyability(ty) != Copyability::MoveOnly
         {
             return None;
         }
@@ -460,28 +346,7 @@ impl RefineInputs<'_> {
         let [success, error] = arguments.as_slice() else {
             return None;
         };
-        let carrier_copyability = self.typed.copyability(carrier);
-        // Only the C4 local-Ok/Err snapshot accepts an inactive String here.
-        // The C9 policy is reached solely by the explicit Copyable enum-field route.
-        let inactive = match cases {
-            ResultCaseScope::Ok | ResultCaseScope::Both => *error,
-            ResultCaseScope::Err => *success,
-        };
-        let inactive_string = matches!(
-            carrier_read,
-            ResultCarrierRead::ActiveLocalValueWithInactiveString
-        ) && carrier_copyability == Copyability::MoveOnly
-            && matches!(
-                types.get(inactive),
-                Some(UnitTypeKind::Builtin(BuiltinType::String))
-            );
-        let admits_noncopyable_carrier =
-            inactive_string || matches!(carrier_read, ResultCarrierRead::ActiveCopyablePayload);
-        if Some(*declaration) != self.names.builtin_result_declaration()
-            || (copyability == Copyability::Copyable
-                && carrier_copyability != Copyability::Copyable
-                && !admits_noncopyable_carrier)
-        {
+        if Some(*declaration) != self.names.builtin_result_declaration() {
             return None;
         }
         let variant = self
@@ -493,7 +358,7 @@ impl RefineInputs<'_> {
             .iter()
             .find(|variant| variant.type_symbol() == *case)?;
         let selected = match (variant.name(), cases) {
-            ("Ok", ResultCaseScope::Ok | ResultCaseScope::Both) => *success,
+            ("Ok", ResultCaseScope::Both) => *success,
             ("Err", ResultCaseScope::Err | ResultCaseScope::Both) => *error,
             _ => return None,
         };
@@ -515,12 +380,6 @@ impl RefineInputs<'_> {
         (field.symbol() == projection.field()
             && matches!(owner.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
-            && (!inactive_string
-                || self
-                    .owned
-                    .formed_owned_locals()
-                    .binary_search(&symbol)
-                    .is_ok())
             && (self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
                 || self
                     .owned

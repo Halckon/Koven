@@ -115,9 +115,8 @@ impl Builder<'_, '_> {
             arguments,
         }) = types.get(result_ty)
             && Some(*declaration) == self.inputs.names.builtin_result_declaration()
-            && let [success, failure] = arguments.as_slice()
+            && let [success, _] = arguments.as_slice()
             && matches!(types.get(*success), Some(UnitTypeKind::Nullable(inner)) if self.is_unit(*inner))
-            && types.get(*failure) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
         {
             Some(*success)
         } else {

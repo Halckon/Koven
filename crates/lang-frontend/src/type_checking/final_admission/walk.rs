@@ -875,8 +875,7 @@ impl<F: Facts> Checker<'_, F> {
                             && !(*safe
                                 && crate::type_checking::integer::integer_member(name).is_some())
                             || matches!(receiver_kind, Some(Shape::Builtin(BuiltinType::String)))
-                                && name != "clone"
-                                && !(*safe && matches!(name, "length" | "isEmpty"));
+                                && name != "clone";
                     // SPEC-0890：失败调用传入的 callee 壳（recovery）已有实参或调用级根因，
                     // 成员本身存在，不再追加“no such member”级联。
                     if closed_missing && !recovery {

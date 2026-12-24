@@ -4,7 +4,10 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::Expression,
     source::Span,
-    type_checking::{BuiltinType, UnitDisplayTarget, UnitExpressionId, UnitInterpolationPart},
+    type_checking::{
+        BuiltinType, UnitAggregateProjectionReceiver, UnitDisplayTarget, UnitExpressionId,
+        UnitInterpolationPart,
+    },
 };
 
 use super::{Builder, Lowered, field::OwnerLoan};
@@ -174,7 +177,18 @@ impl Builder<'_, '_> {
                         == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
                 })
         {
-            let (loan, created, reads) = if owned_enum_string
+            let (loan, created, reads) = if let Some(parent) = string_receiver
+                .then(|| self.inputs.field_chain_temporary(root))
+                .flatten()
+            {
+                let Some(projected) = self.temporary_field_loan(root, parent.expression())? else {
+                    for expression in expressions.into_iter().rev() {
+                        self.finish_expression(expression, Lowered::Diverged)?;
+                    }
+                    return Ok(false);
+                };
+                projected
+            } else if owned_enum_string
                 || named_tagged_string_field
                 || self
                     .inputs
@@ -253,6 +267,77 @@ impl Builder<'_, '_> {
             }
         }
         Ok(true)
+    }
+
+    /// `mk().label.text`：父对象只求值一次并登记为临时值，再逐层借用到叶子字段。返回的
+    /// 读取序列从父对象到叶子，供调用方在归还借用后重放清理点。
+    fn temporary_field_loan(
+        &mut self,
+        leaf: ExpressionId,
+        parent: ExpressionId,
+    ) -> Result<Option<super::callable::ProjectionLoan>, LoweringError> {
+        let mut fields = Vec::new();
+        let mut reads = Vec::new();
+        let mut current = leaf;
+        let evaluated = self.ungrouped_expr(parent)?;
+        while current != evaluated {
+            let span = self.span(current);
+            let missing = || error(LoweringErrorKind::MissingFact, span);
+            let projection = self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(current))
+                .ok_or_else(missing)?;
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                return Err(missing());
+            };
+            fields.push((projection, receiver.expression(), span));
+            let mut root = receiver.expression();
+            reads.push(root);
+            while let (Expression::Group { expression }, _) = self.node(root)? {
+                root = expression;
+                reads.push(root);
+            }
+            current = root;
+        }
+        fields.reverse();
+        reads.reverse();
+        let owner = match self.expression_inner(evaluated)? {
+            Lowered::Value(owner) => owner,
+            Lowered::Diverged => return Ok(None),
+            Lowered::Unit => {
+                return Err(error(LoweringErrorKind::InvalidModel, self.span(parent)));
+            }
+        };
+        self.register_temporary(parent, owner)?;
+        let base = self.lend(owner, LoanKind::Shared, self.span(parent))?;
+        let mut loan = base.loan;
+        let mut created = Vec::from_iter(base.scoped.then_some(base.loan));
+        for (projection, receiver, span) in fields {
+            let owner_type = self.expression_type(receiver)?;
+            let field = *self
+                .types
+                .field_indices
+                .get(&(owner_type, projection.field()))
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let op = if self.is_value_class(owner_type) {
+                ROp::SharedFieldLoan { base: loan, field }
+            } else {
+                ROp::SharedHeapFieldLoan { base: loan, field }
+            };
+            loan = self.value(
+                op,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            created.push(loan);
+        }
+        Ok(Some((loan, created, reads)))
     }
 
     fn display_receiver_view(

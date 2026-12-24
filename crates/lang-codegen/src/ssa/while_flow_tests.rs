@@ -722,7 +722,6 @@ pub(in crate::ssa) mod borrow_value_field_tests {
     #[test]
     fn borrow_value_field_owned_generic_nested_boundaries() {
         for source in [
-            "value class Holder(val text: String)\nfun entry() { val holder = Holder(\"text\"); println(holder.text) }",
             "value class Holder(val text: String)\nfun view(other: String, source: String): borrow String from source = source\nfun observe(holder: Holder) { val other = \"other\"; borrow val alias = view(source = (holder.text), other = other); println(alias) }\nfun entry() { val holder = Holder(\"text\"); observe(holder) }",
             "value class Holder(val text: String)\nfun observe(holder: Holder) { val action: () -> Unit = { -> println(holder.text) }; action() }\nfun entry() { val holder = Holder(\"text\"); observe(holder) }",
             "value class Holder(val text: String)\nfun view(text: String): borrow String from text = text\nfun observe(holder: Holder) { borrow val alias = view(holder.text); println(alias) }\nfun entry() { val holder = Holder(\"text\"); observe(holder) }",

@@ -1,6 +1,8 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
 mod receiver_routes;
+mod safe_clone;
+mod string_clone;
 mod unused_shared_literal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -611,58 +613,19 @@ impl Checker<'_, '_> {
             || effect.result_type() != descriptor.result_type()
             || effect.kind() != descriptor.kind()
             || descriptor.receiver().source_unit() != self.inputs.source_unit
-            || !self.string(self.c(descriptor.receiver_type()))
-            || !self.string(self.c(descriptor.result_type()))
         {
             return false;
         }
         let receiver = descriptor.receiver().expression();
         let receiver_ty = self.c(descriptor.receiver_type());
+        let result_ty = self.c(descriptor.result_type());
+        if descriptor.is_safe() {
+            return self.safe_string_clone(expression, receiver, receiver_ty, result_ty);
+        }
+        if !self.string(receiver_ty) || !self.string(result_ty) {
+            return false;
+        }
         self.string_clone_receiver(expression, receiver, receiver_ty)
-    }
-
-    pub(super) fn string_clone_receiver(
-        &mut self,
-        expression: ExpressionId,
-        receiver: ExpressionId,
-        receiver_ty: UnitTypeId,
-    ) -> bool {
-        if self.borrowed_string_name(receiver)
-            || self.borrowed_rc_payload(expression, receiver, receiver_ty)
-            || self.borrowed_container_element(expression, receiver, receiver_ty)
-        {
-            self.migrated = true;
-            return true;
-        }
-        if let Some(ok) = self.string_proof_operand(receiver) {
-            self.migrated |= ok;
-            return ok;
-        }
-        let temporary_parent = match self
-            .inputs
-            .shared_display_receiver(self.id(expression), self.id(receiver))
-        {
-            Some(lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Temporary(
-                owner,
-            )) => Some(*owner),
-            _ => None,
-        };
-        let active_payload = self
-            .inputs
-            .typed
-            .aggregate_projection(self.id(self.ungrouped(receiver)))
-            .is_some_and(|field| {
-                self.c(field.ty()) == receiver_ty && self.borrowed_enum_payload(field) == Some(true)
-            });
-        if active_payload
-            || self.shared_field_read_type(receiver, temporary_parent) == Some(receiver_ty)
-        {
-            self.migrated = true;
-            return true;
-        }
-        let ok = self.expression(receiver);
-        self.migrated |= ok;
-        ok
     }
 
     pub(super) fn operand(

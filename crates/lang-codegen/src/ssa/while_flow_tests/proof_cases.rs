@@ -590,6 +590,10 @@ fn owned_local_field_borrow_distinguishes_siblings_from_unclosed_projections() {
             "sibling loan during replace",
             "class Holder(val first: String, var second: String)\nfun inspect(text: String, own other: String): Unit { println(text)\nprintln(other) }\nfun entry(): Unit {\nval holder = Holder(\"first\", \"second\")\ninspect(holder.first, replace(&holder.second, \"next\"))\n}",
         ),
+        (
+            "borrow result over a value-class parameter field",
+            "value class Holder(val text: String)\nfun view(text: String): borrow String from text = text\nfun observe(holder: Holder) { borrow val alias = view(holder.text); println(alias) }\nfun entry(): Unit { observe(Holder(\"text\")) }",
+        ),
     ];
     let sources = cases.map(|(_, source)| source.to_owned());
     let outcomes = collect_sources(&sources)
@@ -605,11 +609,12 @@ fn owned_local_field_borrow_distinguishes_siblings_from_unclosed_projections() {
             result
         })
         .collect::<Vec<_>>();
-    assert_eq!(outcomes.len(), 12);
+    assert_eq!(outcomes.len(), 14);
     for (index, result) in outcomes.into_iter().enumerate() {
         let case = index / 2;
         let (shape, _) = cases[case];
-        if case == 1 || case >= 4 {
+        // 只有把字段借用延长到调用之后的形状仍未实现（SPEC-1371）。
+        if case < 6 {
             let program = expect(result, shape);
             expect(verify_program(&program), "field ownership verifies");
             expect(

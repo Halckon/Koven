@@ -691,4 +691,4 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 `filter`、`sorted()`、`reversed()`、其余原地算法（`sort` 系列、`retainAll`/`removeAll`）、
 `MoveOnly` 累加器的 `fold`、
-非空 `String` 的普通 `.isEmpty()` 扩展及其他 Map 高层成员均不在本版（`String?.length`、`String?.isEmpty()` 与 `IntRange?.size` / `LongRange?.size` 作为内建安全成员见[空安全与错误值](09-nullability-errors.md#安全调用-)）。用户源码仍不能声明扩展（L0176）。
+其他 Map 高层成员均不在本版。`String` 的 `length`、`isEmpty()` 与 `IntRange` / `LongRange` 的 `size` 不属于本包，是无需 import 的[内建只读成员](05-declarations-callables.md#内建只读成员)。用户源码仍不能声明扩展（L0176）。

@@ -282,6 +282,10 @@ impl Builder<'_, '_> {
         }
         let receiver = descriptor.receiver().expression();
         let receiver_ty = self.c(descriptor.receiver_type());
+        if descriptor.is_safe() {
+            let result_ty = self.c(descriptor.result_type());
+            return self.clone_safe_string(expression, receiver, receiver_ty, result_ty, span);
+        }
         self.clone_borrowed_string(expression, receiver, receiver_ty, span)
     }
 
@@ -293,7 +297,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
-        let ty = self.ssa_type(self.expression_type(expression)?, span)?;
+        let ty = self.ssa_type(receiver_ty, span)?;
         let mut ungrouped = receiver;
         while let (Expression::Group { expression: inner }, _) = self.node(ungrouped)? {
             ungrouped = inner;
@@ -883,6 +887,7 @@ impl Builder<'_, '_> {
 }
 
 pub(in crate::ssa::refine::build) mod replacement;
+mod safe_clone;
 
 /// 前端数学运算到 SSA 浮点运算符的一一对应。
 fn math_operator(

@@ -132,18 +132,15 @@ fun whenInsideWhileMovesOuterTwoArms(cond: Boolean, tag: Int): Unit {
         k02_of(&k02, "whenInsideWhileMovesOuterSingleArm"),
         &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
     );
-    // 真实发现的 K02 多错分歧：双方均拒绝（verdict 一致），但循环内两条 when 分支均消费同一外部句柄时，
-    // 内核 flow_diagnostics 沿回边不动点报 2 条 L0131，而前端只报 1 条；在此显式锁定该已知分歧待后续收敛。
+    // 循环内两条 when 分支均消费同一外部句柄，但第一条随即返回、不经回边：
+    // 只有第二条的移动会在下一轮重复，内核与前端都只报 1 条 L0131（#978 收敛了原先的 2 对 1 分歧）。
     assert_eq!(
         shadow_of(&shadow, "whenInsideWhileMovesOuterTwoArms"),
         &ShadowOutcome::Agree { rejected: true }
     );
     assert_eq!(
         k02_of(&k02, "whenInsideWhileMovesOuterTwoArms"),
-        &K02Outcome::DiagnosticCountDiffers {
-            kernel: 2,
-            frontend: 1,
-        }
+        &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
     );
 }
 

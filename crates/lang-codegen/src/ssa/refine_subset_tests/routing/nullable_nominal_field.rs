@@ -95,7 +95,6 @@ fn optional_projection_stays_bounded_to_named_copyable_roots() {
         "fun f(inout row: Row): Point? = row.point",
         "fun f(row: Row?): Point? = if (row != null) row.point else null",
         "fun view(row: Row): borrow Row from row = row\nfun f(row: Row): Point? { borrow val v = view(row); return v.point }",
-        "value class Outer(val row: Row)\nfun f(outer: Outer): Point? = outer.row.point",
         "value class Packet(val guard: Guard, val point: Point?)\nfun f(p: Packet): Point? = p.point",
     ] {
         let source = format!(
@@ -103,6 +102,26 @@ fn optional_projection_stays_bounded_to_named_copyable_roots() {
         );
         assert!(!route(&source).1, "{body}");
     }
+}
+
+/// SPEC-1370：Copyable 值类链上的可空叶子只复制读取，存在与缺值都保持原值。
+#[test]
+fn nested_copyable_value_class_projects_its_optional_leaf() {
+    let source = r#"
+value class Point(val x: Double)
+value class Row(val point: Point?)
+value class Outer(val row: Row)
+fun f(outer: Outer): Point? = outer.row.point
+fun main() {
+    val present = f(Outer(Row(Point(1.5))))
+    if (present != null) { println("${present.x}") }
+    if (f(Outer(Row(null))) == null) { println("none") }
+}
+"#;
+    assert_eq!(
+        crate::ssa::refine_tests::run(source),
+        ("1.5\nnone\n".to_owned(), Some(0))
+    );
 }
 
 #[test]

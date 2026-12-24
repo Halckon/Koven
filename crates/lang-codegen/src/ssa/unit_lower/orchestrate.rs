@@ -841,7 +841,7 @@ pub(super) fn emit_thunk(
         function_item: None,
         body: crate::ssa::refine::RefineBody::Lambda(closure::refine_thunk(plan)),
         return_type: plan.return_type,
-        receiver: None,
+        receiver: closure::receiver_capture::thunk_receiver(context.names, context.typed, plan),
         parameters: plan.parameter_symbols.clone(),
         modes: plan.parameter_modes.clone(),
         span: plan.span,

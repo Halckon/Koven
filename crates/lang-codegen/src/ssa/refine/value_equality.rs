@@ -40,6 +40,7 @@ impl ValueEquality {
             Some(UnitTypeKind::EnumCase { root, .. }) => inputs.concrete(*root).unwrap_or(*root),
             _ => ty,
         };
+        let mixed = Self::mixed_nullable(inputs, left, right);
         let left = storage(left);
         let right = storage(right);
         let types = inputs.typed.types();
@@ -61,13 +62,34 @@ impl ValueEquality {
             }
             _ => false,
         };
-        if !supported(left)
-            || (left != right
+        let compared = mixed.unwrap_or(left);
+        if !supported(compared)
+            || (mixed.is_none()
+                && left != right
                 && types.get(right) != Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
         {
             return None;
         }
-        Self::for_type(inputs, left, &mut BTreeSet::new())
+        Self::for_type(inputs, compared, &mut BTreeSet::new())
+    }
+
+    /// `T?` 与 `T` 比较时的公共可空类型；两侧同型或无关时返回 `None`。
+    pub(super) fn mixed_nullable(
+        inputs: &RefineInputs<'_>,
+        left: UnitTypeId,
+        right: UnitTypeId,
+    ) -> Option<UnitTypeId> {
+        let types = inputs.typed.types();
+        let wraps = |outer, inner| {
+            types.get(outer) == Some(&UnitTypeKind::Nullable(inner)) && inner != outer
+        };
+        if wraps(left, right) {
+            Some(left)
+        } else if wraps(right, left) {
+            Some(right)
+        } else {
+            None
+        }
     }
 
     /// Equality plan for a MoveOnly `value class` or `enum class` that owns `String` fields/payloads.

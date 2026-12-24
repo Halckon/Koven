@@ -51,6 +51,17 @@ impl Checker<'_> {
                 .expression_type(original)
                 .and_then(|ty| self.typed.types().get(ty))
         };
+        // 与 `null` 字面量比较不是两侧借用，由 `drop_nullable_comparison_temporary` 清理。
+        if eq
+            && operand(left).is_some()
+            && operand(right).is_some()
+            && self.is_move_only_value(left)
+            && (self.is_move_only_value(right)
+                // 右侧整体发散（`v == return …`）：左侧临时值仍由提前退出的出口清理。
+                || operand(right) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing)))
+        {
+            return true;
+        }
         let string = |kind: Option<&UnitTypeKind>| match kind {
             Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
             Some(UnitTypeKind::Nullable(inner)) if eq => {
@@ -73,6 +84,35 @@ impl Checker<'_> {
                     && self.is_nullable_builtin(right, BuiltinType::Nothing))
                     || (self.is_nullable_builtin(left, BuiltinType::Nothing)
                         && nullable_text_or_generic(right)))
+    }
+
+    /// MoveOnly 值类、枚举或类型参数（含可空）的 `==` 与 String 一样只借用两侧：
+    /// 左侧须活到右侧求值结束，右侧提前退出时也由该出口清理。
+    fn is_move_only_value(&self, expression: ExpressionId) -> bool {
+        let types = self.typed.types();
+        let Some(ty) = self.typed.expression_type(self.unit_expression(expression)) else {
+            return false;
+        };
+        let value = match types.get(ty) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => ty,
+        };
+        self.typed.copyability(ty) == Copyability::MoveOnly
+            && match types.get(value) {
+                Some(UnitTypeKind::Nominal { declaration, .. }) => self
+                    .typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nominal| {
+                        matches!(
+                            nominal.kind(),
+                            NominalKind::ValueClass | NominalKind::EnumClass
+                        )
+                    }),
+                Some(UnitTypeKind::TypeParameter(_) | UnitTypeKind::StaticSelf(_)) => true,
+                _ => false,
+            }
     }
 
     pub(super) fn is_null_only_expression(&self, expression: ExpressionId) -> bool {

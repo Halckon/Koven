@@ -11,6 +11,7 @@ mod borrow_forward_transport;
 mod borrow_result;
 mod borrow_transport;
 mod bounded_forward_plan;
+mod branch_exit;
 mod branch_forward_scope;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
@@ -343,6 +344,8 @@ struct DropPlanner<'a, 'checker> {
     facts: Vec<PlannerDropFact>,
     conditional_receiver_facts: Vec<PlannerConditionalReceiverDropFact>,
     loop_boundaries: Vec<usize>,
+    /// 从外到内的循环语句范围，用于判断外层值是否在循环内出现过。
+    loop_spans: Vec<crate::source::Span>,
     scope_depth: usize,
     binding_depths: BTreeMap<UnitSymbolId, usize>,
 }
@@ -509,6 +512,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             facts: Vec::new(),
             conditional_receiver_facts: Vec::new(),
             loop_boundaries: Vec::new(),
+            loop_spans: Vec::new(),
             scope_depth: 0,
             binding_depths: BTreeMap::new(),
         }
@@ -717,12 +721,24 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Statement::While {
                 condition, body, ..
-            } => self.owner_while_statement(id, condition, body, state),
-            Statement::For { source, body, .. } => self.iteration(id, source, body, state),
+            } => {
+                self.enter_loop_span(id)?;
+                let continues = self.owner_while_statement(id, condition, body, state);
+                self.loop_spans.pop();
+                continues
+            }
+            Statement::For { source, body, .. } => {
+                self.enter_loop_span(id)?;
+                let continues = self.iteration(id, source, body, state);
+                self.loop_spans.pop();
+                continues
+            }
             Statement::Loop { body, .. } => {
                 let mut body_state = state.clone();
                 self.loop_boundaries.push(self.scope_depth);
+                self.enter_loop_span(id)?;
                 self.statement(body, &mut body_state)?;
+                self.loop_spans.pop();
                 self.loop_boundaries.pop();
                 let has_exit = self
                     .checker
@@ -899,46 +915,6 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             .retain(|borrow| borrow.loop_depth < loop_depth);
         self.drop_pending_temporaries(point, state, |pending| pending.loop_depth >= loop_depth);
         self.drop_scope_values(point, state, |value_depth| value_depth > depth);
-    }
-
-    fn drop_branch_exit(&mut self, control: ExpressionId, branch: usize, state: &mut ValueState) {
-        self.drop_branch_exit_preserving(control, branch, state, None);
-    }
-
-    fn drop_branch_exit_preserving(
-        &mut self,
-        control: ExpressionId,
-        branch: usize,
-        state: &mut ValueState,
-        protected: Option<UnitSymbolId>,
-    ) {
-        let live_after = &self.liveness.expression_after[control.index()];
-        let symbols = state
-            .values
-            .iter()
-            .filter(|value| Some(value.symbol) != protected && !live_after.contains(&value.symbol))
-            .map(|value| value.symbol)
-            .collect::<Vec<_>>();
-        for symbol in symbols.into_iter().rev() {
-            self.drop_named_asap(
-                PlannerDropPoint::BranchExit { control, branch },
-                symbol,
-                state,
-            );
-        }
-    }
-
-    fn drop_loop_exit(&mut self, statement: StatementId, state: &mut ValueState) {
-        let live_after = &self.liveness.statement_after[statement.index()];
-        let symbols = state
-            .values
-            .iter()
-            .filter(|value| !live_after.contains(&value.symbol))
-            .map(|value| value.symbol)
-            .collect::<Vec<_>>();
-        for symbol in symbols.into_iter().rev() {
-            self.drop_named_asap(PlannerDropPoint::LoopExit(statement), symbol, state);
-        }
     }
 
     fn live_after(&self, point: PlannerDropPoint) -> &std::collections::BTreeSet<UnitSymbolId> {

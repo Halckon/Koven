@@ -147,7 +147,7 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
         mut left: ExpressionId,
-        mut right: ExpressionId,
+        right: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
         let Some(result) = self.typed.expression_type(self.unit_expression(expression)) else {
             return Ok(false);
@@ -160,20 +160,13 @@ impl Checker<'_> {
         {
             return Ok(false);
         }
-        // In a Copyable chain the inner lookup borrows its receiver only on a miss.
+        // A completing Copyable fallback may borrow a binding for the last time.
         let copyability = self.typed.copyability(result);
         if copyability == Copyability::Copyable {
-            let expressions = self.parsed.ast().expressions();
-            while let Expression::Group { expression } = expressions.get(right)?.payload() {
-                right = *expression;
-            }
-            return Ok(matches!(
-                expressions.get(right)?.payload(),
-                Expression::Binary {
-                    operator: crate::parser::BinaryOperator::Elvis,
-                    ..
-                }
-            ));
+            return Ok(self
+                .typed
+                .expression_falls_through(self.unit_expression(right))
+                == Some(true));
         }
         // SPEC-0964: the backend itself retires a MoveOnly call temporary.
         if copyability != Copyability::MoveOnly {

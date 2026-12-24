@@ -244,6 +244,8 @@ pub(in crate::ssa) fn intern_body_scalar_types(
                     == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
             })
             || requires_enum_discriminant(parsed, typed, expression)?
+            // `?.isEmpty()` 比较字节长度，`?.size` 判断溢出；源码里未必另有 Int 或 Boolean。
+            || typed.safe_size(expression).is_some()
         {
             for builtin in [BuiltinType::Int, BuiltinType::Boolean] {
                 let ty = typed

@@ -83,9 +83,12 @@ impl SignatureCollector<'_> {
     /// receiver 类型集合：八种整数、Float、Double、Char、Boolean、String，
     /// 单参数的 Array/List/MutableList/View（元素可为具体类型或类型参数），v0.91 双参数的
     /// Map/MutableMap（键值同样可为具体类型或类型参数；键的 Hashable 准入由既有 Map 类型检查负责），
-    /// 以及 v0.96 仅限扩展属性的 `koven.time.Duration`。
+    /// 以及仅限扩展属性的 `koven.time.Duration`（v0.96）与 `IntRange`/`LongRange`。
     fn is_trusted_extension_receiver(&self, ty: UnitTypeId, is_property: bool) -> bool {
         match self.types.get(ty) {
+            Some(UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)) => {
+                is_property
+            }
             Some(UnitTypeKind::Builtin(builtin)) => matches!(
                 builtin,
                 BuiltinType::Byte
