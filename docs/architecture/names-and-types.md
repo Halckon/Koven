@@ -138,7 +138,7 @@ SourceUnitInput
 
 `SourceRootIdentity + LogicalSourcePath` 构成稳定 source key；package、可见性、exact/alias/wildcard import
 和限定名都在共同 index 上解析。`DeclarationId` 标识 unit declaration，`UnitSymbolId` 标识局部或成员
-binding。稳定产物按逻辑 source key 和源码身份排序，不以 `SourceId` 或调用方输入顺序为语义。
+binding。稳定产物按逻辑 source key 和源码身份排序，不以 `SourceId` 或调用方输入顺序为语义。 `receiver.name` 不做普通值名称查询。名称阶段只按成员名收集可见扩展，发布 `UnitExtensionLookup`（显式来源与 wildcard 来源两层），不判歧义；类型阶段得到 receiver 类型后逐层筛选，显式层有匹配者就不看 wildcard 层，选择结果只由调用描述符给出。同 package 可见的扩展与 exact import 同属显式层，二者同名本来就是 L0150。
 
 validated wrapper 只在对应阶段无诊断且身份链一致时产生。混用另一份 index、names、SourceMap 或
 environment 会在遍历前返回内部错误。

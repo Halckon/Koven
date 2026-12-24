@@ -69,6 +69,15 @@ pub(super) fn collect_used_bare_bindings<'a>(
             _ => {}
         }
     }
+    // `receiver.name` 不是裸名引用，但它让扩展的 import 成为必需。此处不看 receiver 是否匹配：
+    // 类型检查可能因其他错误未完成，宁可少报未使用，也不删掉仍需要的 import。
+    for lookup in names.extension_lookups() {
+        let span = lookup.span();
+        if lookup.source_unit() == source_unit && span.source_id() == source_id {
+            let spelling = &text[span.start()..span.end()];
+            used_bare_bindings.extend(lookup.explicit().iter().map(|id| (*id, spelling)));
+        }
+    }
     used_bare_bindings
 }
 
@@ -483,3 +492,6 @@ fn unused_import_delete_edits(
         String::new(),
     )])
 }
+
+#[cfg(test)]
+mod tests;

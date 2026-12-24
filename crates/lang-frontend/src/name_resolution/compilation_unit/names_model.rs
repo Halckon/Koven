@@ -142,6 +142,56 @@ impl UnitNameReference {
     }
 }
 
+/// `receiver.name` 成员名处可见的扩展声明，尚未按 receiver 类型筛选。
+///
+/// 它不是已解析引用；最终选择哪个扩展以类型阶段发布的调用描述符为准。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitExtensionLookup {
+    source_unit: SourceUnitId,
+    span: Span,
+    explicit: Vec<DeclarationId>,
+    wildcard: Vec<DeclarationId>,
+}
+impl UnitExtensionLookup {
+    pub(super) const fn new(
+        source_unit: SourceUnitId,
+        span: Span,
+        explicit: Vec<DeclarationId>,
+        wildcard: Vec<DeclarationId>,
+    ) -> Self {
+        Self {
+            source_unit,
+            span,
+            explicit,
+            wildcard,
+        }
+    }
+    /// 返回成员名所属 source unit。
+    #[must_use]
+    pub const fn source_unit(&self) -> SourceUnitId {
+        self.source_unit
+    }
+    /// 返回成员名 Identifier Span。
+    #[must_use]
+    pub const fn span(&self) -> Span {
+        self.span
+    }
+    /// 返回同 package 或 exact import 可见的扩展。
+    #[must_use]
+    pub fn explicit(&self) -> &[DeclarationId] {
+        &self.explicit
+    }
+    /// 返回 wildcard import 可见的扩展；仅当 [`Self::explicit`] 无 receiver 匹配者时参与选择。
+    #[must_use]
+    pub fn wildcard(&self) -> &[DeclarationId] {
+        &self.wildcard
+    }
+    /// 按查找优先级返回两层候选。
+    pub(crate) fn tiers(&self) -> [&[DeclarationId]; 2] {
+        [&self.explicit, &self.wildcard]
+    }
+}
+
 /// 一个 source unit 的文件局部名称产物。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceUnitNames {
@@ -174,7 +224,7 @@ pub struct CompilationUnitNames {
     source_units: Vec<SourceUnitNames>,
     declaration_symbols: BTreeMap<DeclarationId, UnitSymbolId>,
     references: Vec<UnitNameReference>,
-    value_lookup_hints: Vec<UnitNameReference>,
+    extension_lookups: BTreeMap<(SourceUnitId, usize, usize), UnitExtensionLookup>,
     builtin_result: Option<DeclarationId>,
     builtin_display: Option<DeclarationId>,
     builtin_pair: Option<DeclarationId>,
@@ -193,7 +243,7 @@ impl CompilationUnitNames {
             source_units,
             declaration_symbols,
             references,
-            value_lookup_hints: Vec::new(),
+            extension_lookups: BTreeMap::new(),
             builtin_result: None,
             builtin_display: None,
             builtin_pair: None,
@@ -232,12 +282,28 @@ impl CompilationUnitNames {
             .get(self.builtin_display?.index())
             .map(|declaration| declaration.name_span().source_id())
     }
-    pub(super) fn with_value_lookup_hints(mut self, hints: Vec<UnitNameReference>) -> Self {
-        self.value_lookup_hints = hints;
+    pub(super) fn with_extension_lookups(mut self, lookups: Vec<UnitExtensionLookup>) -> Self {
+        self.extension_lookups = lookups
+            .into_iter()
+            .map(|lookup| {
+                let span = lookup.span();
+                ((lookup.source_unit(), span.start(), span.end()), lookup)
+            })
+            .collect();
         self
     }
-    pub(crate) fn value_lookup_hints(&self) -> &[UnitNameReference] {
-        &self.value_lookup_hints
+    /// 按源码顺序返回全部有可见扩展候选的成员名。
+    pub fn extension_lookups(&self) -> impl Iterator<Item = &UnitExtensionLookup> {
+        self.extension_lookups.values()
+    }
+    pub(crate) fn extension_lookup(
+        &self,
+        source: SourceUnitId,
+        name: Span,
+    ) -> Option<&UnitExtensionLookup> {
+        self.extension_lookups
+            .get(&(source, name.start(), name.end()))
+            .filter(|lookup| lookup.span() == name)
     }
 
     /// 返回共同拥有的 package/source/declaration index。

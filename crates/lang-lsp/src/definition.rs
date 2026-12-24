@@ -707,10 +707,12 @@ fn call_reference_span(
     ast: &SyntaxAst,
     expression: ExpressionId,
 ) -> Result<Option<Span>, AstError> {
-    let Expression::Call { callee, .. } = ast.expressions().get(expression)?.payload() else {
-        return Ok(None);
-    };
-    identifier_span(ast, *callee)
+    match ast.expressions().get(expression)?.payload() {
+        Expression::Call { callee, .. } => identifier_span(ast, *callee),
+        // 扩展属性读取的调用描述符锚定在 Member 表达式上。
+        Expression::Member { name_span, .. } => Ok(Some(*name_span)),
+        _ => Ok(None),
+    }
 }
 
 fn identifier_span(
