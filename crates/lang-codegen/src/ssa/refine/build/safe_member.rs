@@ -323,7 +323,7 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    /// SPEC-1315 / SPEC-1317：顺序容器或 Map 的 `r?.size`、`String` 的 `r?.length`/`r?.isEmpty()`、
+    /// SPEC-1405 / SPEC-1407：顺序容器或 Map 的 `r?.size`、`String` 的 `r?.length`/`r?.isEmpty()`、
     /// 以及 `IntRange`/`LongRange` 的 `r?.size` lowering。
     fn safe_size(
         &mut self,

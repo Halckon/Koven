@@ -826,13 +826,14 @@ fn destructuring_a_componentless_source_reports_l0172_instead_of_l0165() {
 
 /// SPEC-1195（N03）：可空 `String?` / `Int?` 安全调用不存在的内建成员时报 L0080，
 /// 不再泄漏最终准入的兜底诊断 L0165；`Int?` 上真实存在的 `toLong` 已在 SPEC-1196 中打通并检查通过。
+/// SPEC-1407 起 `String?.length` 是内建安全成员，所以缺失成员改用 `missing`，`length` 移到正例。
 #[test]
 fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     let directory = TestDirectory::create();
     let missing = directory.join("missing.ko");
     fs::write(
         &missing,
-        "fun a(s: String?): Int = s?.size ?: -1\nfun b(s: String?): Int = s?.len() ?: -1\nfun c(x: Int?): Int = x?.missing ?: -1\n",
+        "fun a(s: String?): Int = s?.missing ?: -1\nfun b(s: String?): Int = s?.len() ?: -1\nfun c(x: Int?): Int = x?.missing ?: -1\n",
     )
     .expect("source write");
     let output = kovenc([OsStr::new("check"), missing.as_os_str()]);
@@ -845,7 +846,7 @@ fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     let to_long = directory.join("tolong.ko");
     fs::write(
         &to_long,
-        "fun f(x: Int?): Int { val a = x?.toLong() ?: -1L; return a.toInt() }\n",
+        "fun f(x: Int?): Int { val a = x?.toLong() ?: -1L; return a.toInt() }\nfun g(s: String?): Int = s?.length ?: -1\n",
     )
     .expect("source write");
     let output = kovenc([OsStr::new("check"), to_long.as_os_str()]);

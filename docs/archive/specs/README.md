@@ -1385,14 +1385,6 @@
 - [SPEC-1307](1307-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
 - [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
 - [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
-- [SPEC-1310](1310-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
-- [SPEC-1311](1311-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
-- [SPEC-1312](1312-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
-- [SPEC-1313](1313-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
-- [SPEC-1314](1314-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
-- [SPEC-1315](1315-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
-- [SPEC-1316](1316-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
-- [SPEC-1317](1317-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
 - [SPEC-1318](1318-v1-n03-elvis-pure-fallback-operands.md)：Copyable Elvis 右侧的纯标量调用、`if` 与名义/String 判等，以及 `String?.clone()`
 - [SPEC-1319](1319-v1-n08-closed-result-payload-propagation.md)：`?` 传播任意闭合自有载荷
 - [SPEC-1320](1320-v1-l1-mixed-nullable-nominal-equality.md)：名义值的 `T? == T` 混合判等
@@ -1412,3 +1404,11 @@
 - [SPEC-1372](1372-v1-n03-elvis-branch-local-calls.md)：可空回退里的分支内调用与 `Unit?` 回退
 - [SPEC-1373](1373-v1-n03-nullable-string-field-clone.md)：`owner.field?.clone()` 就地借用可空 `String` 字段
 - [SPEC-1374](1374-v1-n08-result-payload-value-fields.md)：窄化 `Result` 载荷里的值类字段直接读取
+- [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
+- [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
+- [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+- [SPEC-1403](1403-v1-n03-nullable-container-map-elvis.md)：非资源顺序容器与 Map 的可空 owned Elvis 汇合
+- [SPEC-1404](1404-v1-n03-nullable-char-safe-code.md)：可空与非空 `Char` 的安全成员访问 `?.code`
+- [SPEC-1405](1405-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
+- [SPEC-1406](1406-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
+- [SPEC-1407](1407-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`

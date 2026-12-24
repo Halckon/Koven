@@ -1,4 +1,4 @@
-# SPEC-1312：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
+# SPEC-1402：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `IntRange?` / `LongRange?` Elvis 右侧直接使用 `..` / `..<` 表达式的准入时 · **唯一真源**：本片范围与实测结果
 
@@ -12,7 +12,7 @@
 
 ## 目标与边界
 
-补齐 [SPEC-1310](1310-v1-n03-nullable-range-elvis.md) 留下的区间字面量回退缺口：允许 `IntRange?` / `LongRange?` 的 Elvis 右侧直接使用纯 Copyable 端点的闭区间（`..`）与半开区间（`..<`）表达式。
+补齐 [SPEC-1400](1400-v1-n03-nullable-range-elvis.md) 留下的区间字面量回退缺口：允许 `IntRange?` / `LongRange?` 的 Elvis 右侧直接使用纯 Copyable 端点的闭区间（`..`）与半开区间（`..<`）表达式。
 
 - `crates/lang-codegen/src/ssa/refine/elvis/position.rs`：新增 `integer_range_literal_fallback()`，校验 `IntegerRangeOperationKind::Inclusive | Exclusive`、结果类型匹配 `payload`、两端 `falls_through == true` 且满足既有 `pure_copyable_read()`。
 - `crates/lang-codegen/src/ssa/refine/elvis.rs`：在 `copyable_value_join()` 中接入 `integer_range_literal_fallback()`。

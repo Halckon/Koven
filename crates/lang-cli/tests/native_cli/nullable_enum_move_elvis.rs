@@ -1,4 +1,4 @@
-//! SPEC-1311：MoveOnly `enum class` 的 owned Elvis 汇合（形参、局部与发散调用临时值）。
+//! SPEC-1401：MoveOnly `enum class` 的 owned Elvis 汇合（形参、局部与发散调用临时值）。
 use super::assert_both_native_entries;
 
 #[test]

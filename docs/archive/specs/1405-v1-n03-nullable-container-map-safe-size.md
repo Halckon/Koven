@@ -1,4 +1,4 @@
-# SPEC-1315：顺序容器与 Map 的安全成员访问 `?.size`
+# SPEC-1405：顺序容器与 Map 的安全成员访问 `?.size`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `List` / `MutableList` / `Array` / `Map` / `MutableMap` 的 `?.size` 安全访问与准入边界时 · **唯一真源**：本片范围与实测结果
 

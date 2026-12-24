@@ -1,4 +1,4 @@
-# SPEC-1317：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
+# SPEC-1407：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
 
 > **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对 `String?.length`（UTF-8 字节数）、`String?.isEmpty()`、`IntRange?.size` 与 `LongRange?.size` 的前端定型、SSA/LLVM 降级及 Guide 同步时 · **唯一真源**：本片范围与实测结果
 
@@ -12,7 +12,7 @@
 
 ## 目标与边界
 
-复用 SPEC-1315/1316 的 `UnitSafeSizeKind` / `UnitSafeSizeDescriptor` 安全成员框架并新增 `Operation::IntegerRangeSize`，打通四组安全成员访问及其与 Elvis 的组合：
+复用 SPEC-1405/1406 的 `UnitSafeSizeKind` / `UnitSafeSizeDescriptor` 安全成员框架并新增 `Operation::IntegerRangeSize`，打通四组安全成员访问及其与 Elvis 的组合：
 
 - `String?.length` / 非空 `String?.length`：返回 `Int?`（UTF-8 字节数，与 `koven.text.byteLength()` 一致）。
 - `String?.isEmpty()` / 非空 `String?.isEmpty()`：返回 `Boolean?`（`byteLength == 0`）。

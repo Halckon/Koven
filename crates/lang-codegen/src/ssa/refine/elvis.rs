@@ -2,6 +2,7 @@
 mod call_args;
 #[cfg(test)]
 mod cleanup_work;
+mod copyable_fallback;
 mod fallback;
 mod position;
 mod pure_read;

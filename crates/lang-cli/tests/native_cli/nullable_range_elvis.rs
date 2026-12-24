@@ -1,4 +1,4 @@
-//! SPEC-1310：可空 `IntRange?` / `LongRange?` 局部变量与形参 Elvis 汇合。
+//! SPEC-1400：可空 `IntRange?` / `LongRange?` 局部变量与形参 Elvis 汇合。
 use super::assert_both_native_entries;
 
 #[test]
