@@ -2,6 +2,7 @@
 use super::{TestDirectory, assert_both_native_entries, run};
 use std::{ffi::OsStr, fs};
 
+mod elvis_branch_local_calls;
 mod nested_string_field;
 mod value_field_reads;
 

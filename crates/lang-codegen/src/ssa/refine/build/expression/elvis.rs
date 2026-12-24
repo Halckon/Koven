@@ -47,6 +47,7 @@ impl Builder<'_, '_> {
         )?;
 
         let control = self.unit(expression);
+        let unit = self.is_unit(payload);
         self.enter(present);
         let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.push(ROp::Alias { source: payload }, vec![result], span)?;
@@ -54,13 +55,23 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
 
         self.enter(absent);
-        let fallback = self.required(right)?.ok_or_else(invalid)?;
+        let fallback = if unit {
+            self.required_unit(right)?
+        } else {
+            self.required(right)?
+        }
+        .ok_or_else(invalid)?;
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
         self.goto(join, span)?;
 
         self.enter(join);
-        Ok(Lowered::Value(result))
+        // 零大小结果只参与控制流，不产生需要交付的槽位。
+        Ok(if unit {
+            Lowered::Unit
+        } else {
+            Lowered::Value(result)
+        })
     }
 
     pub(super) fn returning_scalar_elvis(

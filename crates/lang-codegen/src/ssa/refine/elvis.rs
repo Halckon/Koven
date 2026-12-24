@@ -174,8 +174,10 @@ pub(super) fn copyable_value_join(
     {
         return None;
     }
+    let unit = matches!(kind, UnitTypeKind::Builtin(BuiltinType::Unit));
     let lookup_payload_supported = || {
         scalar
+            || unit
             || match kind {
                 UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange) => true,
                 UnitTypeKind::Nominal { declaration, .. } => inputs
@@ -259,6 +261,7 @@ pub(super) fn copyable_value_join(
         }
     } else {
         let inline_payload = scalar
+            || unit
             || matches!(
                 kind,
                 UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
@@ -346,6 +349,9 @@ pub(super) fn copyable_value_join(
         }
         Expression::Member { .. } if copyable_construction_fallback(inputs, source, payload) => {
             Some(payload)
+        }
+        Expression::Call { .. } if unit => {
+            call_args::unit_call_fallback(inputs, source).then_some(payload)
         }
         _ if scalar && position::result_propagation_fallback(inputs, at(source), payload) => {
             Some(payload)
