@@ -18,8 +18,8 @@ use crate::{
 
 use super::{
     CompilationUnitIndex, CompilationUnitNameError, CompilationUnitNames, DeclarationId, PackageId,
-    SourceUnitId, SourceUnitInput, SourceUnitNames, UnitNameReference, UnitReferenceTarget,
-    UnitSymbolId, index_compilation_unit, ordered_unit_diagnostics,
+    SourceUnitId, SourceUnitInput, SourceUnitNames, UnitExtensionLookup, UnitNameReference,
+    UnitReferenceTarget, UnitSymbolId, index_compilation_unit, ordered_unit_diagnostics,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +54,7 @@ struct UnitResolver<'a> {
     declaration_symbols: BTreeMap<DeclarationId, UnitSymbolId>,
     bindings: Vec<FileBindings>,
     references: Vec<UnitNameReference>,
-    value_lookup_hints: Vec<UnitNameReference>,
+    extension_lookups: Vec<UnitExtensionLookup>,
     diagnostics: Vec<Diagnostic>,
     suppressed_unresolved: Vec<BTreeSet<(usize, usize)>>,
     builtin: Option<builtin::BuiltinResult>,
@@ -158,7 +158,7 @@ impl<'a> UnitResolver<'a> {
             declaration_symbols,
             bindings: (0..unit_count).map(|_| FileBindings::default()).collect(),
             references: Vec::new(),
-            value_lookup_hints: Vec::new(),
+            extension_lookups: Vec::new(),
             diagnostics: Vec::new(),
             suppressed_unresolved: (0..unit_count).map(|_| BTreeSet::new()).collect(),
             builtin,
@@ -175,7 +175,7 @@ impl<'a> UnitResolver<'a> {
         self.resolve_imports()?;
         self.resolve_qualified_paths()?;
         self.resolve_file_references()?;
-        self.resolve_member_lookups()?;
+        self.collect_extension_lookups()?;
 
         let mut all_diagnostics = self.index.diagnostics().to_vec();
         let mut source_units = Vec::with_capacity(self.local.len());
@@ -228,7 +228,7 @@ impl<'a> UnitResolver<'a> {
             self.references,
             diagnostics,
         )
-        .with_value_lookup_hints(self.value_lookup_hints)
+        .with_extension_lookups(self.extension_lookups)
         .with_builtins(builtin_result, self.builtin_display, self.builtin_pair))
     }
 
