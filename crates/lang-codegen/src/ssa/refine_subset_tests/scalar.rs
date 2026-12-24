@@ -260,15 +260,15 @@ fn scalar_checked_arithmetic_still_aborts_instead_of_wrapping_or_dividing_by_zer
 #[test]
 fn refined_linear_and_legacy_branch_helpers_coexist_in_the_native_program() {
     let source = include_str!("scalar/mixed_linear.ko");
-    // The exact original native source is unchanged. One compound-body control
+    // The exact original native source is unchanged. The conditional-body control
     // retains the original refined-to-Compatibility caller coverage.
-    let compound = source.replacen(
+    let conditional = source.replacen(
         "fun compat_tag(s: String): Int = 1",
-        "fun compat_tag(s: String): Int = 1 + 0",
+        "fun compat_tag(s: String): Int = if (true) 1 else 0",
         1,
     );
-    assert_ne!(compound, source);
-    for (candidate, exact_literal) in [(source, true), (compound.as_str(), false)] {
+    assert_ne!(conditional, source);
+    for (candidate, exact_literal) in [(source, true), (conditional.as_str(), false)] {
         let (run, routed) = observe_routing(|| {
             crate::native_tests::emit_link_and_run("mixed_linear.ko", candidate, "main")
         });
@@ -279,7 +279,7 @@ fn refined_linear_and_legacy_branch_helpers_coexist_in_the_native_program() {
         assert_eq!(
             routed.iter().any(|name| name.contains(".compat_tag.d")),
             exact_literal,
-            "only exact literal gets the new narrow trigger: {routed:?}"
+            "closed literal refines; conditional remains outside the closed-body trigger: {routed:?}"
         );
         assert!(
             routed.iter().any(|name| name.contains(".main.d")),

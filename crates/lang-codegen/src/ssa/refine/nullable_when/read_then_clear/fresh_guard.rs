@@ -6,6 +6,7 @@ use lang_frontend::{
     parser::{FunctionBody, FunctionForm, Item, StringPart},
     type_checking::UnitNullableWhenDescriptor,
 };
+use std::collections::BTreeMap;
 
 pub(super) fn check(
     inputs: &RefineInputs<'_>,
@@ -136,9 +137,18 @@ pub(super) fn check(
         return None;
     }
 
+    let mut bodies = StaticOutputBodies::default();
     for &(statement, effect) in &tail.prefix {
         if static_output(inputs, effect, Some(statement)).is_none() {
-            closed_static_output_call(inputs, effect, statement, inputs.source_token, None, 1)?;
+            closed_static_output_call(
+                inputs,
+                effect,
+                statement,
+                inputs.source_token,
+                None,
+                1,
+                &mut bodies,
+            )?;
         }
     }
     for &effect in &tail.suffix {
@@ -146,6 +156,28 @@ pub(super) fn check(
     }
     Some(())
 }
+
+// Valid only during one check, where parsed/typed/owned facts, source plan,
+// and function-id map are immutable. The frozen source token identifies the
+// concrete callee; the declaration and remaining allowance are also explicit.
+// Neither a caller's call site nor its cleanup evidence is cached here.
+#[derive(Default)]
+struct StaticOutputBodies {
+    checked: BTreeMap<(SourceToken, DeclarationId, u8), bool>,
+    #[cfg(test)]
+    work: work::Counts,
+}
+
+#[cfg(test)]
+impl Drop for StaticOutputBodies {
+    fn drop(&mut self) {
+        work::record(self.work);
+    }
+}
+
+#[cfg(test)]
+#[path = "fresh_guard/work.rs"]
+mod work;
 
 /// A nullary local procedure can retain its real direct dispatch if every
 /// statement in its resolved definition is certified by the same closed
@@ -160,6 +192,7 @@ fn closed_static_output_call(
     caller: SourceToken,
     caller_declaration: Option<DeclarationId>,
     remaining_nested_calls: u8,
+    bodies: &mut StaticOutputBodies,
 ) -> Option<()> {
     let ast = inputs.parsed.ast();
     let id = UnitExpressionId::new(inputs.source_unit, expression);
@@ -220,47 +253,6 @@ fn closed_static_output_call(
     if declared.id() != target || declared.source_unit() != inputs.source_unit {
         return None;
     }
-    let Item::Function {
-        extension_receiver: None,
-        parameters,
-        type_parameters,
-        form:
-            FunctionForm::ImplicitUnitBlock(body)
-            | FunctionForm::Explicit {
-                body: FunctionBody::Block(body),
-                ..
-            },
-        ..
-    } = ast.items().get(declared.root()).ok()?.payload()
-    else {
-        return None;
-    };
-    if !parameters.is_empty() || !type_parameters.is_empty() {
-        return None;
-    }
-    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
-        return None;
-    };
-    if elements.is_empty() {
-        return None;
-    }
-    for &local in elements {
-        let Statement::Expression { expression } = ast.statements().get(local).ok()?.payload()
-        else {
-            return None;
-        };
-        let local = UnitStatementId::new(inputs.source_unit, local);
-        if static_output(inputs, *expression, Some(local)).is_none() {
-            closed_static_output_call(
-                inputs,
-                *expression,
-                local,
-                callee_source,
-                Some(target),
-                remaining_nested_calls.checked_sub(1)?,
-            )?;
-        }
-    }
     let index = inputs.drop_index?;
     let loans = inputs.owned.loans();
     let ends = inputs.owned.direct_call_loan_ends();
@@ -277,7 +269,90 @@ fn closed_static_output_call(
         index.emission_rows(point, inputs.owned.drops()).is_empty()
             && index.direct_call_end_rows(point, ends).is_empty()
     })
-    .then_some(())
+    .then_some(())?;
+    #[cfg(test)]
+    {
+        bodies.work.sites += 1;
+    }
+    let cache_key = (callee_source, target, remaining_nested_calls);
+    if let Some(&admissible) = bodies.checked.get(&cache_key) {
+        return admissible.then_some(());
+    }
+    #[cfg(test)]
+    {
+        bodies.work.bodies += 1;
+    }
+    // Every nested inspection decreases depth. No provisional success is
+    // inserted, so recursive calls cannot discharge the bounded proof.
+    let admissible = closed_static_output_body(
+        inputs,
+        declared.root(),
+        callee_source,
+        target,
+        remaining_nested_calls,
+        bodies,
+    )
+    .is_some();
+    bodies.checked.insert(cache_key, admissible);
+    admissible.then_some(())
+}
+
+fn closed_static_output_body(
+    inputs: &RefineInputs<'_>,
+    item: lang_frontend::ast::ItemId,
+    callee_source: SourceToken,
+    target: DeclarationId,
+    remaining_nested_calls: u8,
+    bodies: &mut StaticOutputBodies,
+) -> Option<()> {
+    let ast = inputs.parsed.ast();
+    let Item::Function {
+        extension_receiver: None,
+        parameters,
+        type_parameters,
+        form:
+            FunctionForm::ImplicitUnitBlock(body)
+            | FunctionForm::Explicit {
+                body: FunctionBody::Block(body),
+                ..
+            },
+        ..
+    } = ast.items().get(item).ok()?.payload()
+    else {
+        return None;
+    };
+    if !parameters.is_empty() || !type_parameters.is_empty() {
+        return None;
+    }
+    let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+        return None;
+    };
+    if elements.is_empty() {
+        return None;
+    }
+    for &local in elements {
+        #[cfg(test)]
+        {
+            bodies.work.statements += 1;
+        }
+        let Statement::Expression { expression } = ast.statements().get(local).ok()?.payload()
+        else {
+            return None;
+        };
+        let local = UnitStatementId::new(inputs.source_unit, local);
+        if static_output(inputs, *expression, Some(local)).is_none() {
+            closed_static_output_call(
+                inputs,
+                *expression,
+                local,
+                callee_source,
+                Some(target),
+                remaining_nested_calls.checked_sub(1)?,
+                bodies,
+            )?;
+        }
+    }
+    Some(())
 }
 
 /// The fundamental independently certified effect is this typed intrinsic. Its
