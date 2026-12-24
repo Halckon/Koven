@@ -159,7 +159,7 @@ impl Builder<'_, '_> {
                     crate::ssa::model::SsaTypeKind::NullableHandle { inner: actual }
                         | crate::ssa::model::SsaTypeKind::InlineNullable { inner: actual, .. }
                 ) if *actual == inner
-            );
+            ) || self.types.nullable_maps.get(&wrapper) == Some(&inner);
             if !valid_wrapper {
                 return Err(reject());
             }

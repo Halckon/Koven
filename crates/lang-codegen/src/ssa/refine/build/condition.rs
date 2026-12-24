@@ -182,12 +182,16 @@ impl Builder<'_, '_> {
                         fact.symbol(),
                         inner,
                     );
+                let inline =
+                    self.inputs.borrowed_nullable_inline_inner(fact.symbol()) == Some(inner);
                 if views.borrowed.allows(fact.non_null_when_true())
                     && matches!(
                         self.body.slots[source.0],
                         EntityType::Loan { kind, target } if match self.types.ssa_types.get(target.index()) {
                             Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, niche: true }) =>
                                 *inner == inner_ssa,
+                            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, .. }) =>
+                                *inner == inner_ssa && inline && kind == LoanKind::Shared,
                             Some(crate::ssa::model::SsaTypeKind::NullableHandle { inner }) =>
                                 *inner == inner_ssa && matches!(
                                     self.types.ssa_types.get(inner.index()),
@@ -205,6 +209,7 @@ impl Builder<'_, '_> {
                         .iter()
                         .any(|usage| usage.symbol() == fact.symbol())
                     && (class
+                        || inline
                         || matches!(
                         self.inputs.typed.types().get(inner),
                         Some(

@@ -628,7 +628,20 @@ impl Checker<'_, '_> {
                 self.migrated |= ok;
                 return ok;
             }
-            let ok = self.expression(receiver);
+            // 容器元素是借出的位置，不能当作自有临时值判空后释放。
+            let ok = if matches!(
+                self.inputs
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(root)
+                    .map(|node| node.payload()),
+                Ok(Expression::Index { .. })
+            ) {
+                self.borrowed_container_element(expression, receiver, receiver_ty)
+            } else {
+                self.expression(receiver)
+            };
             self.migrated |= ok;
             return ok;
         }

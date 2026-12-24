@@ -49,8 +49,12 @@ impl Builder<'_, '_> {
             }
             _ => None,
         };
+        // 容器元素只在本次判空与复制期间借出，两条边各自归还。
+        let element = self.borrowed_container_element_loan(receiver, receiver_ty, span)?;
         let owner = if let Some(loan) = borrowed_loan {
             loan
+        } else if let Some((loan, _, _)) = &element {
+            *loan
         } else {
             match self.expression_inner(receiver)? {
                 Lowered::Value(slot) => {
@@ -95,6 +99,13 @@ impl Builder<'_, '_> {
         self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
         let wrapped = self.wrap_safe_result(cloned, inner_ssa, result_ssa, span)?;
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+        let element_loans = element
+            .iter()
+            .flat_map(|(_, created, _)| created.iter().rev().copied())
+            .collect::<Vec<_>>();
+        for &loan in &element_loans {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.goto(join, span)?;
 
         self.enter(absent);
@@ -106,11 +117,17 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.push(ROp::Alias { source: null }, vec![result], span)?;
+        for loan in element_loans {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.goto(join, span)?;
 
         self.enter(join);
         self.drops(UnitDropPoint::CallReturn(id))?;
         self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
+        for read in element.into_iter().flat_map(|(_, _, reads)| reads) {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         Ok(Lowered::Value(result))
     }
 }

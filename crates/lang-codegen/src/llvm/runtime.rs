@@ -888,9 +888,17 @@ impl<'ctx> RuntimeAbi<'ctx> {
         if layout.stride != 0 {
             let free_buffer = self.context.append_basic_block(function, "drop.free");
             let done = self.context.append_basic_block(function, "drop.done");
+            // 可变列表清空或删到零长度后仍持有缓冲区，是否分配只能看容量。
+            let allocated = if layout.header.count_fields() == 3 {
+                builder
+                    .build_extract_value(owner, 2, "capacity")?
+                    .into_int_value()
+            } else {
+                length
+            };
             let has_allocation = builder.build_int_compare(
                 IntPredicate::NE,
-                length,
+                allocated,
                 self.size_type.const_zero(),
                 "has_allocation",
             )?;

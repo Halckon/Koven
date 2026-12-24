@@ -34,6 +34,8 @@ mod nullable_elvis_extended;
 mod nullable_enum_move_elvis;
 #[path = "native_cli/nullable_range_elvis.rs"]
 mod nullable_range_elvis;
+#[path = "native_cli/nullable_storage_boundaries.rs"]
+mod nullable_storage_boundaries;
 #[path = "native_cli/nullable_subject_join.rs"]
 mod nullable_subject_join;
 #[path = "native_cli/nullable_text_presence.rs"]

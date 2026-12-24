@@ -651,6 +651,50 @@ fn copyable_element_drop_skips_element_loop_but_releases_non_empty_buffer() {
     assert_eq!(helper.matches("call void @free").count(), 1);
 }
 
+/// 清空后的可变列表长度为零但仍持有缓冲区，释放判断必须看容量。
+#[test]
+fn mutable_list_drop_releases_by_capacity_instead_of_length() {
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("copyable-container-drop");
+    let module = program.module_mut(module_id).expect("module must exist");
+    let integer = module.intern_type(SsaTypeKind::Integer {
+        bits: 64,
+        signed: true,
+    });
+    let list = module
+        .add_sequential_container_type(SequentialContainerKind::MutableList, integer)
+        .expect("MutableList<Int> must be valid");
+    let (drop_list, entry, parameters) =
+        add_function(module, "drop_list", &[list], Vec::new(), &origin);
+    let function = module
+        .function_mut(drop_list)
+        .expect("drop_list must exist");
+    function
+        .append_instruction(
+            entry,
+            Operation::Drop {
+                owner: parameters[0],
+            },
+            Vec::new(),
+            origin.clone(),
+        )
+        .expect("drop must append");
+    ret(function, entry, Vec::new(), &origin);
+
+    let llvm = render_verified_program(&program).expect("copyable drop LLVM must verify");
+    let helper = llvm
+        .split("define internal void @koven.drop.t1")
+        .nth(1)
+        .expect("container drop helper")
+        .split("}\n")
+        .next()
+        .expect("container drop helper end");
+    assert!(helper.contains("icmp ne i64 %capacity, 0"), "{helper}");
+    assert!(!helper.contains("icmp ne i64 %length, 0"), "{helper}");
+    assert_eq!(helper.matches("call void @free").count(), 1);
+}
+
 #[test]
 fn move_only_zst_drop_preserves_logical_count_without_address_or_free() {
     let origin = origin();

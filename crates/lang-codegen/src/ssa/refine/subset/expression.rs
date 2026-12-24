@@ -939,7 +939,16 @@ impl Checker<'_, '_> {
                             .map(|n| n.payload()),
                         Ok(Expression::Name | Expression::This)
                     ) && checker.reference(inner).is_some_and(|sym| {
-                        checker.known.contains(&sym) && !checker.callables.contains(&sym)
+                        // `inout` 形参的可空值与枚举没有可供比较的共享视图。
+                        let inline_inout = checker.parameter_mode(sym)
+                            == Some(ParameterMode::Inout)
+                            && checker.symbol_type(sym).is_some_and(|ty| {
+                                matches!(checker.kind(ty), Some(UnitTypeKind::Nullable(_)))
+                                    || checker.box_enum_type(ty)
+                            });
+                        checker.known.contains(&sym)
+                            && !checker.callables.contains(&sym)
+                            && !inline_inout
                     }) {
                         return true;
                     }

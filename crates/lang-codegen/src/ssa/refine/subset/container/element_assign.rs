@@ -39,7 +39,9 @@ impl Checker<'_, '_> {
             .inputs
             .inout_mutable_element_formal(target_id)
             .is_some_and(|owner| self.known.contains(&owner));
-        let field_container = self.copyability_of(element_ty) == Copyability::Copyable
+        // 字段路径的替换按元素存储槽降级，`Unit` 没有存储槽。
+        let field_container = !self.unit(element_ty)
+            && self.copyability_of(element_ty) == Copyability::Copyable
             && self.mutable_field_projection(place_desc.receiver().expression(), container_ty);
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit

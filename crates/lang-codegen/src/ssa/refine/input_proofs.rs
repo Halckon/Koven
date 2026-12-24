@@ -403,6 +403,48 @@ impl RefineInputs<'_> {
         (nominal.kind() == NominalKind::Class).then_some(inner)
     }
 
+    /// 共享借用形参判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
+    pub(super) fn borrowed_nullable_inline_inner(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        use lang_frontend::{
+            ownership_checking::OwnershipBindingKind,
+            type_checking::{IntrinsicTypeConstructor, NominalKind},
+        };
+        if !self
+            .parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
+        {
+            return None;
+        }
+        let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
+        let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
+            return None;
+        };
+        let inline = match self.typed.types().get(inner)? {
+            UnitTypeKind::Intrinsic { constructor, .. } => matches!(
+                constructor,
+                IntrinsicTypeConstructor::Array
+                    | IntrinsicTypeConstructor::List
+                    | IntrinsicTypeConstructor::MutableList
+            ),
+            UnitTypeKind::Nominal { declaration, .. } => matches!(
+                self.typed
+                    .signatures()
+                    .declaration(*declaration)?
+                    .nominal()?
+                    .kind(),
+                NominalKind::ValueClass | NominalKind::EnumClass
+            ),
+            _ => false,
+        };
+        inline.then_some(inner)
+    }
+
     /// Recognize the separately checked lexical loan of a same-source,
     /// immutable recursive class field. This is not an incoming nullable formal.
     pub(super) fn lexical_recursive_null_test(
@@ -620,6 +662,7 @@ impl RefineInputs<'_> {
     ) -> bool {
         let class = self
             .borrowed_nullable_class_inner(symbol)
+            .or_else(|| self.borrowed_nullable_inline_inner(symbol))
             .and_then(|inner| self.typed.types().get(inner));
         self.narrowing_used_after(symbol, control, |kind| {
             class == Some(kind)

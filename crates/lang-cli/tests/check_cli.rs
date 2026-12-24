@@ -832,7 +832,7 @@ fn safe_call_missing_builtin_member_reports_l0080_instead_of_l0165() {
     let missing = directory.join("missing.ko");
     fs::write(
         &missing,
-        "fun a(s: String?): Int = s?.length ?: -1\nfun b(s: String?): Int = s?.len() ?: -1\nfun c(x: Int?): Int = x?.missing ?: -1\n",
+        "fun a(s: String?): Int = s?.size ?: -1\nfun b(s: String?): Int = s?.len() ?: -1\nfun c(x: Int?): Int = x?.missing ?: -1\n",
     )
     .expect("source write");
     let output = kovenc([OsStr::new("check"), missing.as_os_str()]);
