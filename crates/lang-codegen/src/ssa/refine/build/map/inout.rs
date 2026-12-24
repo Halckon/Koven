@@ -44,10 +44,8 @@ impl Builder<'_, '_> {
         if self.move_only(value_ty) {
             self.deliver(value_expr);
         }
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let owner = self.mutation_owner(descriptor.receiver().expression(), symbol, span)?;
+        let binding = owner.slot;
         self.push(
             ROp::MapPut {
                 owner: binding,
@@ -57,6 +55,7 @@ impl Builder<'_, '_> {
             vec![binding],
             span,
         )?;
+        self.finish_mutation(owner, span)?;
         self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Unit)

@@ -503,9 +503,10 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
     }
 
-    /// The active proof view for a MoveOnly non-null name use.
+    /// The active proof view for a MoveOnly non-null name use. 自有绑定的视图若因改写或
+    /// 汇合而结束，而前端证明仍然成立，就在此处重新取得。
     pub(super) fn narrowed_view(
-        &self,
+        &mut self,
         expression: ExpressionId,
     ) -> Result<Option<Slot>, LoweringError> {
         let root = self.ungrouped_expr(expression)?;
@@ -531,7 +532,18 @@ impl Builder<'_, '_> {
                 })
                 .map(|view| view.slot)
         } else {
-            self.active_typed_borrow_view(fact.symbol())
+            let symbol = fact.symbol();
+            let inner = self.c(fact.narrowed_type());
+            match self.active_typed_borrow_view(symbol) {
+                None if !self.dead.contains(&symbol) && !self.borrowed.contains_key(&symbol) => {
+                    let Some(&owner) = self.bindings.get(&symbol) else {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    };
+                    let inner = self.ssa_type(inner, span)?;
+                    Some(self.reprove_owner(symbol, owner, inner, span)?)
+                }
+                view => view,
+            }
         };
         view.map(Some)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))

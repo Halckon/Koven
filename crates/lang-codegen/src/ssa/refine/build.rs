@@ -812,6 +812,26 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    /// 归还 `symbol` 除 `kept` 以外的视图；`kept` 随后由拆包操作消耗。
+    fn end_views_of_except(
+        &mut self,
+        symbol: UnitSymbolId,
+        kept: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let ended: Vec<Slot> = self
+            .active_views
+            .iter()
+            .filter(|view| view.symbol == symbol && view.slot != kept)
+            .map(|view| view.slot)
+            .collect();
+        self.active_views.retain(|view| !ended.contains(&view.slot));
+        for loan in ended.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        Ok(())
+    }
+
     /// Views must not outlive their owner: end them before it is dropped or moved.
     pub(super) fn end_views_of(
         &mut self,

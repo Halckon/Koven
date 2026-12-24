@@ -81,6 +81,8 @@ impl Builder<'_, '_> {
         )?;
         self.goto(header, span)?;
         self.block = Some(header);
+        // 条件内重新取得的视图属于本次迭代：循环体末尾与条件为假的边各自归还。
+        let condition_views = self.active_views.len();
         if self.inputs.typed.constructor_while_returns(
             statement,
             self.unit(condition),
@@ -104,7 +106,8 @@ impl Builder<'_, '_> {
         let exit_temporaries = self.temporaries.clone();
         let exit_views = self.active_views.clone();
         if self.body.blocks[body_block.0].has_predecessor {
-            let mark = self.enter(body_block);
+            self.enter(body_block);
+            let mark = condition_views;
             self.loops.push(LoopFrame {
                 statement,
                 continue_target: header,
@@ -200,6 +203,7 @@ impl Builder<'_, '_> {
             self.active_views = exit_views;
             let mark = self.enter(finished);
             self.leave_unclaimed(mark, span)?;
+            self.leave(condition_views, span)?;
             self.emit_drops(&facts)?;
             self.invariant_while_boundary(invariant.as_ref(), span)?;
             self.loop_receipt_boundary(invariant.as_ref(), 4, span)?;

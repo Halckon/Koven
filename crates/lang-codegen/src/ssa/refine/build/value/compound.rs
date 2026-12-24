@@ -220,10 +220,13 @@ impl Builder<'_, '_> {
             value
         } else {
             let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let initial_owner = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let initial_owner = match self.narrowed_view(receiver_expr)? {
+                Some(view) => view,
+                None => *self
+                    .bindings
+                    .get(&symbol)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            };
             let place = self.body.slot(EntityType::Place(ssa_element_ty));
             self.push(
                 ROp::ContainerElementPlace {
@@ -279,19 +282,17 @@ impl Builder<'_, '_> {
         } else {
             // RHS 可能重新绑定容器变量，写回必须使用 RHS 之后的绑定。
             let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let write_owner = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let write_owner = self.mutation_owner(receiver_expr, symbol, span)?;
             self.push(
                 ROp::ContainerReplace {
-                    owner: write_owner,
+                    owner: write_owner.slot,
                     index,
                     value: result,
                 },
                 Vec::new(),
                 span,
             )?;
+            self.finish_mutation(write_owner, span)?;
         }
         let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
