@@ -342,4 +342,38 @@ theorem mergeSite_comm (a b : OwnerSite) : mergeSite a b = mergeSite b a := by
 theorem mergeSite_idem (a : OwnerSite) : mergeSite a a = a := by
   rcases a with _ | ⟨_ | _, _ | _⟩ <;> rfl
 
+-- ============================================================================
+-- Theorem 17–22: Potential helpers, `mergeSite` unit & zero-potential characterization
+-- ============================================================================
+
+theorem entryPot_unsat_zero (m : Nat) :
+    entryPot { unsat := true, missingReqs := m } = 0 := rfl
+
+theorem entryPot_sat_pos (m : Nat) :
+    0 < entryPot { unsat := false, missingReqs := m } := by
+  simp [entryPot]
+  omega
+
+theorem tablePot_nil :
+    tablePot [] = 0 := rfl
+
+theorem tablePot_append (a b : List CondEntry) :
+    tablePot (a ++ b) = tablePot a + tablePot b := by
+  induction a with
+  | nil => simp [tablePot]
+  | cons x xs ih =>
+    change entryPot x + tablePot (xs ++ b) = (entryPot x + tablePot xs) + tablePot b
+    rw [ih]
+    omega
+
+theorem mergeSite_none_none :
+    mergeSite none none = none := rfl
+
+theorem originPot_bounded_zero_iff (maxH maxS : Nat) (s : OriginSummary)
+    (hb : originBounded maxH maxS s) :
+    originPot maxH maxS s = 0 ↔ s.holders = maxH ∧ s.sites = maxS ∧ s.alwaysOwned = false := by
+  rcases hb with ⟨hh, hs⟩
+  unfold originPot
+  cases ha : s.alwaysOwned <;> simp [ha] <;> omega
+
 end V2Kb4FixedPoint

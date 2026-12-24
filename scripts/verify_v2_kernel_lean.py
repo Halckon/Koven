@@ -44,10 +44,17 @@ def verify_slice(entry: dict) -> int:
     axioms_out = res.stdout
 
     seen: set[str] = set()
+    # Lean wraps long `#print axioms` dependency lists across lines; join each entry back onto one line.
+    entries: list[str] = []
     for raw_line in axioms_out.splitlines():
         line = raw_line.strip()
         if not line:
             continue
+        if entries and not line.startswith("'"):
+            entries[-1] = f"{entries[-1]} {line}"
+        else:
+            entries.append(line)
+    for line in entries:
         m_none = re.fullmatch(r"'([^']+)' does not depend on any axioms", line)
         if m_none:
             seen.add(m_none.group(1))

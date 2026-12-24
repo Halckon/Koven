@@ -277,6 +277,44 @@ impl RuntimeRequirements {
                             })?;
                         requirements.collect_drop_type(module, element)?;
                     }
+                    Operation::ContainerMutateInout { loan, kind, .. } => {
+                        use crate::ssa::model::MutableListMutationKind as K;
+                        let Some(container) = function
+                            .entity(EntityId::Loan(loan))
+                            .map(|data| data.ty.semantic_type())
+                        else {
+                            return Err(LlvmAdapterError::InvalidSsa(
+                                "container mutate inout loan type is missing".to_owned(),
+                            ));
+                        };
+                        match kind {
+                            K::InsertAt => {
+                                requirements.needs_allocation = true;
+                                requirements.needs_free = true;
+                                requirements.needs_abort = true;
+                                requirements.container_allocations.insert(container);
+                                let (_, element) =
+                                    module.sequential_container(container).ok_or_else(|| {
+                                        LlvmAdapterError::InvalidSsa(
+                                            "insertAt owner 不是顺序容器".to_owned(),
+                                        )
+                                    })?;
+                                requirements.collect_drop_type(module, element)?;
+                            }
+                            K::Clear => {
+                                let (_, element) =
+                                    module.sequential_container(container).ok_or_else(|| {
+                                        LlvmAdapterError::InvalidSsa(
+                                            "clear owner 不是顺序容器".to_owned(),
+                                        )
+                                    })?;
+                                requirements.collect_drop_type(module, element)?;
+                            }
+                            K::RemoveAt | K::RemoveFirst | K::RemoveLast => {
+                                requirements.needs_abort = true;
+                            }
+                        }
+                    }
                     Operation::ContainerRemoveAt { .. }
                     | Operation::ContainerRemoveFirst { .. }
                     | Operation::ContainerRemoveLast { .. }
@@ -307,15 +345,25 @@ impl RuntimeRequirements {
                         requirements.needs_free = true;
                         requirements.needs_abort = true;
                     }
-                    Operation::MapPut { owner, .. } | Operation::MapRemove { owner, .. } => {
+                    Operation::MapPut { .. }
+                    | Operation::MapPutInout { .. }
+                    | Operation::MapRemove { .. }
+                    | Operation::MapRemoveInout { .. } => {
+                        let owner = match instruction.operation {
+                            Operation::MapPut { owner, .. }
+                            | Operation::MapRemove { owner, .. } => EntityId::Value(owner),
+                            Operation::MapPutInout { loan, .. }
+                            | Operation::MapRemoveInout { loan, .. } => EntityId::Loan(loan),
+                            _ => unreachable!(),
+                        };
                         requirements.needs_allocation = true;
                         requirements.needs_free = true;
                         requirements.needs_abort = true;
-                        let Some(EntityType::Value(container)) =
-                            function.entity(EntityId::Value(owner)).map(|data| data.ty)
+                        let Some(container) =
+                            function.entity(owner).map(|data| data.ty.semantic_type())
                         else {
                             return Err(LlvmAdapterError::InvalidSsa(
-                                "map mutation owner 缺少 value type".to_owned(),
+                                "map mutation owner 缺少类型".to_owned(),
                             ));
                         };
                         let (_, key, value) = module.map_container(container).ok_or_else(|| {
@@ -324,7 +372,10 @@ impl RuntimeRequirements {
                         // put drops the old entry; remove drops only its key and returns V.
                         // These dependencies exist even if every continuation aborts without Drop.
                         requirements.collect_drop_type(module, key)?;
-                        if matches!(instruction.operation, Operation::MapPut { .. }) {
+                        if matches!(
+                            instruction.operation,
+                            Operation::MapPut { .. } | Operation::MapPutInout { .. }
+                        ) {
                             requirements.collect_drop_type(module, value)?;
                         }
                     }

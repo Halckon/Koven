@@ -193,6 +193,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::ProjectedSwap { .. }
             | Operation::ContainerAppend { .. }
             | Operation::ContainerAppendInout { .. }
+            | Operation::ContainerMutateInout { .. }
             | Operation::ContainerClear { .. }
             | Operation::ContainerRemoveAt { .. }
             | Operation::ContainerRemoveFirst { .. }
@@ -214,7 +215,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::MapGet { .. }
             | Operation::MapResultUnwrap { .. }
             | Operation::MapPut { .. }
-            | Operation::MapRemove { .. } => {
+            | Operation::MapPutInout { .. }
+            | Operation::MapRemove { .. }
+            | Operation::MapRemoveInout { .. } => {
                 self.lower_instruction_container(instruction, results)?
             }
             Operation::FieldPlace { .. }

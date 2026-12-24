@@ -522,6 +522,17 @@ impl Emitter<'_> {
                 loan: loan(self.get(*slot, span)?, span)?,
                 element: self.value(*element, span)?,
             },
+            ROp::ContainerMutateInout {
+                loan: slot,
+                kind,
+                index,
+                element,
+            } => Operation::ContainerMutateInout {
+                loan: loan(self.get(*slot, span)?, span)?,
+                kind: *kind,
+                index: index.map(|s| self.value(s, span)).transpose()?,
+                element: element.map(|s| self.value(s, span)).transpose()?,
+            },
             ROp::ContainerClear { owner } => Operation::ContainerClear {
                 owner: self.value(*owner, span)?,
             },
@@ -611,8 +622,21 @@ impl Emitter<'_> {
                 key: self.value(*key, span)?,
                 value: self.value(*value, span)?,
             },
+            ROp::MapPutInout {
+                loan: slot,
+                key,
+                value,
+            } => Operation::MapPutInout {
+                loan: loan(self.get(*slot, span)?, span)?,
+                key: self.value(*key, span)?,
+                value: self.value(*value, span)?,
+            },
             ROp::MapRemove { owner, key } => Operation::MapRemove {
                 owner: self.value(*owner, span)?,
+                key: self.get(*key, span)?,
+            },
+            ROp::MapRemoveInout { loan: slot, key } => Operation::MapRemoveInout {
+                loan: loan(self.get(*slot, span)?, span)?,
                 key: self.get(*key, span)?,
             },
             ROp::MapWithValue {

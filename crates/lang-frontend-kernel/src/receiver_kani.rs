@@ -224,3 +224,58 @@ fn receiver_check_span_order_precedes_immutability_and_exact_reject_codes() {
         }
     }
 }
+
+/// 当 `InnerReturn` 在激活前释放共享借用时，即使操作数与 receiver 同根，
+/// 后续 `check_then_return` 返回 receiver 或任意有效局部均必成功。
+#[kani::proof]
+fn receiver_check_then_return_inner_return_allows_returning_any_local() {
+    let mutability = [true, kani::any::<bool>()];
+    let ret_local: usize = usize::from(kani::any::<bool>());
+    let input = Input {
+        source_len: 15,
+        root_mutability: &mutability,
+        receiver: arg(0, 1, 4, false),
+        operand: arg(0, 5, 8, false),
+        effect: Effect::Shared(SharedEnd::InnerReturn(Span { start: 8, end: 9 })),
+        activation: Span { start: 10, end: 11 },
+    };
+    let returned = arg(ret_local, 12, 14, false);
+    assert!(check_then_return(&input, returned).is_ok());
+}
+
+/// 可变 receiver 与不同局部操作数在合法有序区间下，无论 `Effect` 为 `Move`、`CallReturn` 或 `InnerReturn` 均必通过。
+#[kani::proof]
+fn receiver_check_distinct_mutable_receiver_and_operand_always_ok() {
+    let mutability = [true, kani::any::<bool>()];
+    let effect = any_effect(Span { start: 8, end: 9 });
+    let input = Input {
+        source_len: 12,
+        root_mutability: &mutability,
+        receiver: arg(0, 1, 4, false),
+        operand: arg(1, 5, 8, false),
+        effect,
+        activation: Span { start: 10, end: 11 },
+    };
+    assert!(check(&input).is_ok());
+}
+
+/// 即使全部根均不可变，越界局部索引或元素投影仍优先返回 `Failure::Invalid` 而非 `Unsupported` 或 `Reject`。
+#[kani::proof]
+fn receiver_check_out_of_bounds_local_or_element_always_invalid_even_when_immutable() {
+    let mutability = [false, false];
+    let rec_local: usize = (kani::any::<u8>() % 3) as usize;
+    let op_local: usize = (kani::any::<u8>() % 3) as usize;
+    let rec_elem: bool = kani::any();
+    let op_elem: bool = kani::any();
+    kani::assume(rec_local >= 2 || op_local >= 2 || rec_elem || op_elem);
+
+    let input = Input {
+        source_len: 12,
+        root_mutability: &mutability,
+        receiver: arg(rec_local, 1, 4, rec_elem),
+        operand: arg(op_local, 5, 8, op_elem),
+        effect: any_effect(Span { start: 8, end: 9 }),
+        activation: Span { start: 10, end: 11 },
+    };
+    assert!(matches!(check(&input), Err(Failure::Invalid(_))));
+}

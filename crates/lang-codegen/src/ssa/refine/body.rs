@@ -14,7 +14,7 @@ pub(super) use term::{RAbort, RTerm};
 
 use crate::ssa::model::{
     CheckedArithmeticOperator, ComparisonOperator, EntityType, FileCall, FunctionId,
-    IntegerBitwiseOperator, LoanKind, NetCall, ScalarConstant, SsaTypeId,
+    IntegerBitwiseOperator, LoanKind, MutableListMutationKind, NetCall, ScalarConstant, SsaTypeId,
 };
 
 /// A function-local variable; SSA construction gives it one entity per definition.
@@ -433,6 +433,13 @@ pub(super) enum ROp {
         loan: Slot,
         element: Slot,
     },
+    /// Mutates an `inout MutableList<T>` header in place through its exclusive loan.
+    ContainerMutateInout {
+        loan: Slot,
+        kind: MutableListMutationKind,
+        index: Option<Slot>,
+        element: Option<Slot>,
+    },
     /// Consumes `owner` and clears all elements, returning the updated `MutableList<T>` owner.
     ContainerClear {
         owner: Slot,
@@ -514,9 +521,20 @@ pub(super) enum ROp {
         key: Slot,
         value: Slot,
     },
+    /// Consumes `key` and `value`, updating the `MutableMap<K, V>` header through `loan`.
+    MapPutInout {
+        loan: Slot,
+        key: Slot,
+        value: Slot,
+    },
     /// Consumes `owner` and reads `key`, returning `[updated_owner, removed_result]`.
     MapRemove {
         owner: Slot,
+        key: Slot,
+    },
+    /// Reads `key`, updates the `MutableMap<K, V>` header through `loan`, returning `removed_result`.
+    MapRemoveInout {
+        loan: Slot,
         key: Slot,
     },
     /// Invokes `action` with a shared loan of the value mapped to `key`, returning a Boolean.

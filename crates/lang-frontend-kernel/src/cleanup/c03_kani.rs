@@ -360,3 +360,124 @@ fn c03_is_owned_move_only_and_owned_arguments_filter_field_copies() {
     assert_eq!(consumed, expected_consumed);
     std::mem::forget(input);
 }
+
+/// C03 双槽独立标志机模型：两个资源槽在交错的「初始化 / 移出 / 覆盖 / 离域 / 提前返回」
+/// 任意 5 步轨迹下，`live[i] == flag[i]` 彼此独立成立，按标志释放永不双析构且零泄漏。
+#[kani::proof]
+#[kani::unwind(7)]
+fn c03_flag_state_machine_two_locals_independent_across_five_steps() {
+    let mut live = [false; 2];
+    let mut flag = [false; 2];
+    let mut created = [0u32; 2];
+    let mut consumed_or_dropped = [0u32; 2];
+
+    for _ in 0..5 {
+        let idx = usize::from(kani::any::<bool>());
+        let op: u8 = kani::any();
+        kani::assume(op < 5);
+        match op {
+            // Init
+            0 => {
+                if !live[idx] {
+                    live[idx] = true;
+                    flag[idx] = true;
+                    created[idx] += 1;
+                }
+            }
+            // Move / Own
+            1 => {
+                if live[idx] {
+                    live[idx] = false;
+                    flag[idx] = false;
+                    consumed_or_dropped[idx] += 1;
+                }
+            }
+            // ReplaceFresh
+            2 => {
+                if flag[idx] {
+                    assert!(live[idx], "overwrite drop must hit live slot");
+                    live[idx] = false;
+                    consumed_or_dropped[idx] += 1;
+                }
+                assert!(!live[idx], "overwrite must not leak live slot");
+                live[idx] = true;
+                flag[idx] = true;
+                created[idx] += 1;
+            }
+            // StorageDead
+            3 => {
+                if flag[idx] {
+                    assert!(live[idx], "storage_end drop must hit live slot");
+                    live[idx] = false;
+                    consumed_or_dropped[idx] += 1;
+                }
+                flag[idx] = false;
+            }
+            // EarlyReturn: drop all flagged slots in reverse order
+            _ => {
+                for j in [1usize, 0usize] {
+                    if flag[j] {
+                        assert!(live[j], "early-return drop must hit live slot");
+                        live[j] = false;
+                        consumed_or_dropped[j] += 1;
+                    }
+                    assert!(!live[j]);
+                    assert_eq!(created[j], consumed_or_dropped[j]);
+                }
+                return;
+            }
+        }
+        assert_eq!(live[0], flag[0]);
+        assert_eq!(live[1], flag[1]);
+    }
+
+    for j in [1usize, 0usize] {
+        if flag[j] {
+            assert!(live[j], "return drop must hit live slot");
+            live[j] = false;
+            consumed_or_dropped[j] += 1;
+        }
+        assert!(!live[j]);
+        assert_eq!(created[j], consumed_or_dropped[j]);
+    }
+}
+
+/// `validate_path` 必拒绝空路径及含越界块号的路径，单块路径 `[0]` 通过当且仅当块 0 以 `Edge::Return` 结束。
+#[kani::proof]
+#[kani::unwind(4)]
+fn c03_validate_path_rejects_empty_and_out_of_bounds_block() {
+    let is_ret: bool = kani::any();
+    let edge0 = if is_ret { Edge::Return } else { Edge::Goto(1) };
+    let input = mk_input(
+        vec![
+            mk_block(Vec::new(), edge0),
+            mk_block(Vec::new(), Edge::Return),
+        ],
+        Vec::new(),
+    );
+
+    assert!(validate_path(&input, &[]).is_err());
+    let oob: usize = kani::any();
+    kani::assume(oob >= 2);
+    assert!(validate_path(&input, &[0, oob]).is_err());
+    assert_eq!(validate_path(&input, &[0]).is_ok(), is_ret);
+    std::mem::forget(input);
+}
+
+/// 在双块顺序 CFG（`0 -> 1 -> Return`）上，`validate_path` 必拒绝非入口起点 `[1]` 与非返回终点 `[0]`，且必接受完整路径 `[0, 1]`。
+#[kani::proof]
+#[kani::unwind(4)]
+fn c03_validate_path_rejects_wrong_entry_or_non_return_tail() {
+    let input = mk_input(
+        vec![
+            mk_block(Vec::new(), Edge::Goto(1)),
+            mk_block(Vec::new(), Edge::Return),
+        ],
+        Vec::new(),
+    );
+
+    assert!(validate_path(&input, &[1]).is_err());
+    assert!(validate_path(&input, &[0]).is_err());
+    assert!(validate_path(&input, &[0, 1]).is_ok());
+    std::mem::forget(input);
+}

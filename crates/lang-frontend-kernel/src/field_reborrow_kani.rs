@@ -148,3 +148,128 @@ fn field_reborrow_valid_argument_spans_requires_ampersand_iff_inout() {
     let res = valid_argument_spans(20, root_span, field_span, 8, &arg, mode);
     assert_eq!(res.is_ok(), has_amp == (mode == Mode::Inout));
 }
+
+/// 三实参访问互不相交的三个字段时永不产生 `ConflictingBorrow`，且成功当且仅当每个 `Inout` 字段本身可写且父级非 `Shared`。
+#[kani::proof]
+fn field_reborrow_three_disjoint_fields_never_conflict() {
+    let parent_mode = if kani::any() { Some(any_mode()) } else { None };
+    let root_span = Span { start: 1, end: 2 };
+
+    let modes = [any_mode(), any_mode(), any_mode()];
+    let muts = [
+        kani::any::<bool>(),
+        kani::any::<bool>(),
+        kani::any::<bool>(),
+    ];
+    let spans = [
+        Span { start: 10, end: 12 },
+        Span { start: 14, end: 16 },
+        Span { start: 18, end: 20 },
+    ];
+    let mut granted = [None, None, None];
+
+    for i in 0..3 {
+        let res = step_field_access(
+            parent_mode,
+            root_span,
+            muts[i],
+            modes[i],
+            spans[i],
+            &mut granted[i],
+        );
+        let expect_unwritable =
+            modes[i] == Mode::Inout && (parent_mode == Some(Mode::Shared) || !muts[i]);
+        match res {
+            None => {
+                assert!(!expect_unwritable);
+                assert_eq!(granted[i], Some((modes[i], spans[i])));
+            }
+            Some((ConflictKind::UnwritableInout, origin)) => {
+                assert!(expect_unwritable);
+                assert_eq!(origin, root_span);
+                assert!(granted[i].is_none());
+            }
+            Some((ConflictKind::ConflictingBorrow, _)) => {
+                panic!("disjoint fields must never trigger ConflictingBorrow");
+            }
+        }
+    }
+}
+
+/// 同字段连续三次 `Mode::Shared` 重借与父模式和字段可变性无关，恒成功且保留首个借用起点。
+#[kani::proof]
+fn field_reborrow_three_shared_same_field_always_succeeds_and_keeps_first_origin() {
+    let parent_mode = if kani::any() { Some(any_mode()) } else { None };
+    let field_mut: bool = kani::any();
+    let root_span = Span { start: 1, end: 2 };
+    let s0 = Span { start: 10, end: 12 };
+    let s1 = Span { start: 14, end: 16 };
+    let s2 = Span { start: 18, end: 20 };
+    let mut granted = None;
+
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s0,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s1,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert!(
+        step_field_access(
+            parent_mode,
+            root_span,
+            field_mut,
+            Mode::Shared,
+            s2,
+            &mut granted
+        )
+        .is_none()
+    );
+    assert_eq!(granted, Some((Mode::Shared, s0)));
+}
+
+/// 当父模式为 `Some(Mode::Shared)` 时，任何 `Mode::Inout` 均必被拒绝为 `UnwritableInout(root_span)`，
+/// 而任何无冲突的 `Mode::Shared` 均必通过，且与 `field_mut` 无关。
+#[kani::proof]
+fn field_reborrow_shared_parent_rejects_every_inout_and_accepts_every_shared() {
+    let field_mut: bool = kani::any();
+    let mode = any_mode();
+    let root_span = Span { start: 1, end: 2 };
+    let access = Span { start: 10, end: 13 };
+    let mut granted = None;
+
+    let res = step_field_access(
+        Some(Mode::Shared),
+        root_span,
+        field_mut,
+        mode,
+        access,
+        &mut granted,
+    );
+    match mode {
+        Mode::Inout => {
+            assert_eq!(res, Some((ConflictKind::UnwritableInout, root_span)));
+            assert!(granted.is_none());
+        }
+        Mode::Shared => {
+            assert!(res.is_none());
+            assert_eq!(granted, Some((Mode::Shared, access)));
+        }
+        Mode::Own => unreachable!(),
+    }
+}

@@ -148,4 +148,38 @@ theorem foldedCovers_refl_foldPath (fp actual : List Nat) :
     foldedCovers fp (foldPath fp actual) actual = true :=
   isPrefix_refl (foldPath fp actual)
 
+-- ============================================================================
+-- Theorem 13–18: `isPrefix` base & antisymmetry laws, `foldPath_self` & `foldedCovers`
+-- ============================================================================
+
+theorem isPrefix_nil_left (xs : List Nat) : isPrefix [] xs = true := rfl
+
+theorem isPrefix_cons_nil_false (x : Nat) (xs : List Nat) :
+    isPrefix (x :: xs) [] = false := rfl
+
+theorem isPrefix_antisymm (a b : List Nat)
+    (hab : isPrefix a b = true) (hba : isPrefix b a = true) : a = b := by
+  induction a generalizing b with
+  | nil =>
+    cases b with
+    | nil => rfl
+    | cons _ _ => cases hba
+  | cons x xs ih =>
+    cases b with
+    | nil => cases hab
+    | cons y ys =>
+      simp only [isPrefix, Bool.and_eq_true, beq_iff_eq] at hab hba
+      rw [hab.1, ih ys hab.2 hba.2]
+
+theorem foldPath_self (fp : List Nat) : foldPath fp fp = fp := by
+  simp [foldPath, isPrefix_refl]
+
+theorem foldedCovers_nil_decl (fp actual : List Nat) :
+    foldedCovers fp [] actual = true := rfl
+
+theorem foldedCovers_eq_isPrefix_of_not_prefix (fp decl actual : List Nat)
+    (h : isPrefix fp actual = false) :
+    foldedCovers fp decl actual = isPrefix decl actual := by
+  simp [foldedCovers, foldPath, h]
+
 end V2Kb3RecursiveViewFolding

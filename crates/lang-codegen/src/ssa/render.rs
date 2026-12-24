@@ -798,6 +798,19 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             "container.append_inout",
             &[EntityId::Loan(*loan), EntityId::Value(*element)],
         ),
+        Operation::ContainerMutateInout { kind, .. } => write_op(
+            output,
+            match kind {
+                super::model::MutableListMutationKind::Clear => "container.clear_inout",
+                super::model::MutableListMutationKind::RemoveAt => "container.remove_at_inout",
+                super::model::MutableListMutationKind::RemoveFirst => {
+                    "container.remove_first_inout"
+                }
+                super::model::MutableListMutationKind::RemoveLast => "container.remove_last_inout",
+                super::model::MutableListMutationKind::InsertAt => "container.insert_at_inout",
+            },
+            &operation.entities(),
+        ),
         Operation::ContainerClear { owner } => {
             write_op(output, "container.clear", &[EntityId::Value(*owner)])
         }
@@ -865,7 +878,9 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
         | Operation::MapGet { .. }
         | Operation::MapResultUnwrap { .. }
         | Operation::MapPut { .. }
-        | Operation::MapRemove { .. } => map::write_operation(output, operation),
+        | Operation::MapPutInout { .. }
+        | Operation::MapRemove { .. }
+        | Operation::MapRemoveInout { .. } => map::write_operation(output, operation),
         Operation::FieldPlace { base, field } => {
             output.write_str("field_place ")?;
             write_entity_id(output, EntityId::Place(*base))?;

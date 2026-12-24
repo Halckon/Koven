@@ -401,6 +401,13 @@ pub(crate) enum Operation {
         loan: LoanId,
         element: ValueId,
     },
+    /// Mutate an `inout MutableList<T>` header in place through its exclusive parameter loan.
+    ContainerMutateInout {
+        loan: LoanId,
+        kind: MutableListMutationKind,
+        index: Option<ValueId>,
+        element: Option<ValueId>,
+    },
     ContainerClear {
         owner: ValueId,
     },
@@ -489,8 +496,17 @@ pub(crate) enum Operation {
         key: ValueId,
         value: ValueId,
     },
+    MapPutInout {
+        loan: LoanId,
+        key: ValueId,
+        value: ValueId,
+    },
     MapRemove {
         owner: ValueId,
+        key: EntityId,
+    },
+    MapRemoveInout {
+        loan: LoanId,
         key: EntityId,
     },
     FieldPlace {
@@ -792,6 +808,15 @@ impl Operation {
             Self::ContainerAppendInout { loan, element } => {
                 vec![EntityId::Loan(*loan), EntityId::Value(*element)]
             }
+            Self::ContainerMutateInout {
+                loan,
+                index,
+                element,
+                ..
+            } => std::iter::once(EntityId::Loan(*loan))
+                .chain(index.iter().copied().map(EntityId::Value))
+                .chain(element.iter().copied().map(EntityId::Value))
+                .collect(),
             Self::ContainerClear { owner } => vec![EntityId::Value(*owner)],
             Self::ContainerRemoveAt { owner, index } => {
                 vec![EntityId::Value(*owner), EntityId::Value(*index)]
@@ -849,9 +874,15 @@ impl Operation {
                 EntityId::Value(*key),
                 EntityId::Value(*value),
             ],
+            Self::MapPutInout { loan, key, value } => vec![
+                EntityId::Loan(*loan),
+                EntityId::Value(*key),
+                EntityId::Value(*value),
+            ],
             Self::MapRemove { owner, key } => {
                 vec![EntityId::Value(*owner), *key]
             }
+            Self::MapRemoveInout { loan, key } => vec![EntityId::Loan(*loan), *key],
             Self::FieldPlace { base, .. } => vec![EntityId::Place(*base)],
             Self::SharedTaggedPayloadLoan { base, .. }
             | Self::SharedFieldLoan { base, .. }
@@ -934,3 +965,12 @@ pub(crate) use file::FileCall;
 #[path = "operation/net.rs"]
 mod net;
 pub(crate) use net::NetCall;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MutableListMutationKind {
+    Clear,
+    RemoveAt,
+    RemoveFirst,
+    RemoveLast,
+    InsertAt,
+}
