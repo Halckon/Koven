@@ -474,6 +474,16 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             inputs.span, checker.nullable, checker.migrated,
         );
     }
+    #[cfg(test)]
+    if super::map_replacement_probe::original(inputs) {
+        eprintln!(
+            "map-replacement-subset span={:?} signature={signature} body={body_ok} loop={loop_ok:?} temporary={temporary_ok:?} drops={drops_ok:?} family={family_ok:?} nullable={} migrated={} accepted={accepted} retry={}",
+            inputs.span,
+            checker.nullable,
+            checker.migrated,
+            signature && checker.loop_route_retry,
+        );
+    }
     (accepted, signature && checker.loop_route_retry)
 }
 
