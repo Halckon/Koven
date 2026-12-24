@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use lang_frontend::ast::ExpressionId;
 use lang_frontend::ownership_checking::OwnershipBindingKind;
 use lang_frontend::type_checking::{
-    BuiltinType, CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+    CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
     UnitAggregateProjectionReceiver, UnitCallTarget, UnitNominalSignature, UnitTypeId,
     UnitTypeKind,
 };
@@ -32,92 +32,6 @@ impl Checker<'_, '_> {
             .declaration(*declaration)?
             .nominal()?;
         (nominal.kind() == NominalKind::ValueClass).then(|| (nominal, arguments.clone()))
-    }
-
-    /// Use the ordinary active enum-payload read before projecting its
-    /// inline field. A Copyable enum field needs only a Copyable active
-    /// payload, not a Copyable Result carrier.
-    pub(super) fn selected_result_value_field(
-        &mut self,
-        inner: ExpressionId,
-        owner_type: UnitTypeId,
-        field_type: UnitTypeId,
-    ) -> bool {
-        let id = self.id(inner);
-        ((self.scalar(field_type)
-            && (self
-                .inputs
-                .owned_local_result_success_value_class(id, owner_type)
-                || self
-                    .inputs
-                    .owned_local_result_error_value_class(id, owner_type)
-                || self.borrowed_result_ok_int_field(inner, owner_type, field_type)))
-            || (self.enum_type(field_type)
-                && self
-                    .inputs
-                    .owned_local_result_success_value_class_payload_read(id, owner_type)))
-            && self.enum_projection(inner)
-    }
-
-    /// Reuse the active borrowed-case proof for a Copyable value snapshot,
-    /// without treating the shared Result formal itself as an owned local.
-    fn borrowed_result_ok_int_field(
-        &self,
-        inner: ExpressionId,
-        owner_type: UnitTypeId,
-        field_type: UnitTypeId,
-    ) -> bool {
-        if !matches!(
-            self.kind(field_type),
-            Some(UnitTypeKind::Builtin(BuiltinType::Int))
-        ) || self.copyability_of(owner_type) != Copyability::Copyable
-            || !self
-                .value_signature(owner_type)
-                .is_some_and(|(_, arguments)| arguments.is_empty())
-        {
-            return false;
-        }
-        let Some(proof) = self.inputs.borrowed_case_field(self.id(inner)) else {
-            return false;
-        };
-        if !self.borrowed_cases.contains(&proof.case)
-            || !self
-                .inputs
-                .parameters
-                .iter()
-                .zip(&self.inputs.modes)
-                .any(|(formal, mode)| {
-                    *formal == proof.case.symbol && *mode == ParameterMode::Borrow
-                })
-        {
-            return false;
-        }
-        let Some(UnitTypeKind::Nominal {
-            declaration,
-            arguments,
-        }) = self.kind(proof.case.root)
-        else {
-            return false;
-        };
-        let [success, _] = arguments.as_slice() else {
-            return false;
-        };
-        Some(*declaration) == self.inputs.names.builtin_result_declaration()
-            && self.c(*success) == owner_type
-            && self
-                .inputs
-                .typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|sig| sig.nominal())
-                .is_some_and(|nominal| {
-                    nominal.enum_cases().iter().any(|case| {
-                        case.type_symbol() == proof.case.case
-                            && case.name() == "Ok"
-                            && proof.index == 0
-                            && case.payloads().len() == 1
-                    })
-                })
     }
 
     /// Concrete field types of a value class, in declaration order.

@@ -917,12 +917,9 @@ impl Checker<'_, '_> {
                     if inline_nullable || !self.value_class(owner_type) {
                         return false;
                     }
-                    // Copy the exact active inline payload using the same enum
-                    // projection as an explicit local snapshot. The outer field
-                    // read continues through ordinary aggregate projection.
-                    let copies_result_payload =
-                        self.selected_result_value_field(inner, owner_type, field_type);
-                    if !copies_result_payload && !self.value_projection(inner) {
+                    // `r.error.v` 与先绑定 `val e = r.error` 再读字段等价：构造端先按普通
+                    // 枚举载荷读取复制活动载荷，再从该值投影字段。
+                    if !self.enum_projection(inner) && !self.value_projection(inner) {
                         return false;
                     }
                     self.migrated = true;
