@@ -664,6 +664,8 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             reads.push(receiver);
             (owner, created, reads)
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed

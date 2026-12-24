@@ -468,11 +468,20 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         self.end_result_bindings(point)?;
-        self.end_all_views(span)?;
-        if self.maybe_finish_partial_resource(point, span)? {
-            return Ok(());
+        // `for` 的来源借用从判空视图再借出，迭代清理归还来源之后才能归还该视图。
+        let sources: Vec<Slot> = self
+            .loops
+            .iter()
+            .filter_map(|frame| {
+                let sequential = frame.seq_for.and_then(|seq| seq.source_view);
+                sequential.or_else(|| frame.map_for.and_then(|map| map.source_view))
+            })
+            .collect();
+        self.end_views_except(&sources, span)?;
+        if !self.maybe_finish_partial_resource(point, span)? {
+            self.drops_after_result_bindings(point)?;
         }
-        self.drops_after_result_bindings(point)
+        self.end_all_views(span)
     }
 
     pub(super) fn end_result_bindings(

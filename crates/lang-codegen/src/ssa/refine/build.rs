@@ -857,7 +857,16 @@ impl Builder<'_, '_> {
 
     /// A control transfer leaves every active view; they end before the terminator.
     pub(super) fn end_all_views(&mut self, span: Span) -> Result<(), LoweringError> {
-        for view in std::mem::take(&mut self.active_views).into_iter().rev() {
+        self.end_views_except(&[], span)
+    }
+
+    /// 归还 `held` 以外的全部视图；`held` 仍被其他借用引用，由调用方稍后归还。
+    fn end_views_except(&mut self, held: &[Slot], span: Span) -> Result<(), LoweringError> {
+        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active_views)
+            .into_iter()
+            .partition(|view| held.contains(&view.slot));
+        self.active_views = kept;
+        for view in ended.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
         }
         Ok(())

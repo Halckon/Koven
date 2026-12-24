@@ -43,10 +43,16 @@ impl Checker<'_, '_> {
         if descriptor.range && owner.is_none() {
             return false;
         }
-        let symbol = owner.or_else(|| {
-            self.named_container_binding(receiver, container_ty)
-                .filter(|&symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
-        });
+        let symbol = owner
+            .or_else(|| {
+                self.named_container_binding(receiver, container_ty)
+                    .filter(|&symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
+            })
+            .or_else(|| {
+                self.narrowed_container(receiver, container_ty)
+                    .then(|| self.reference(self.ungrouped(receiver)))
+                    .flatten()
+            });
         let projected = self.borrowed_container_enum_field(receiver);
         let index = descriptor.index.expression();
         if projected.is_some() {

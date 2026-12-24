@@ -391,11 +391,17 @@ impl Builder<'_, '_> {
         } else {
             match plan.source_access() {
                 UnitIterationSourceAccess::Shared => {
-                    let symbol = self.named_container_symbol(source, span)?;
-                    let caller_loan = *self
-                        .borrowed
-                        .get(&symbol)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    // 判空后的可空形参以视图为来源；调用方的借用指向整个可空包装。
+                    let caller_loan = match self.narrowed_view(source)? {
+                        Some(view) => view,
+                        None => {
+                            let symbol = self.named_container_symbol(source, span)?;
+                            *self
+                                .borrowed
+                                .get(&symbol)
+                                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                        }
+                    };
                     self.value(
                         ROp::SharedReborrow {
                             source: caller_loan,
@@ -463,6 +469,14 @@ impl Builder<'_, '_> {
                 }
                 _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
             }
+        };
+        let source_view = match plan.source_access() {
+            UnitIterationSourceAccess::Shared | UnitIterationSourceAccess::Owned
+                if !is_range_view =>
+            {
+                self.narrowed_view(source)?
+            }
+            _ => None,
         };
         self.end_reassigned_loop_views(span)?;
         let length_op = if is_range_view {
@@ -562,6 +576,7 @@ impl Builder<'_, '_> {
             broken: false,
             seq_for: Some(SeqForFrame {
                 source_loan,
+                source_view,
                 elem_loan,
                 cursor,
                 step,
@@ -658,13 +673,24 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let cursor_ty = self.ssa_type(ulong_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
+        let source_view = match plan.source_access() {
+            UnitIterationSourceAccess::Shared | UnitIterationSourceAccess::Owned => {
+                self.narrowed_view(source)?
+            }
+            _ => None,
+        };
         let (seed, source_loan) = match plan.source_access() {
             UnitIterationSourceAccess::Shared => {
-                let symbol = self.named_container_symbol(source, span)?;
-                let caller_loan = *self
-                    .borrowed
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let caller_loan = match source_view {
+                    Some(view) => view,
+                    None => {
+                        let symbol = self.named_container_symbol(source, span)?;
+                        *self
+                            .borrowed
+                            .get(&symbol)
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                    }
+                };
                 let loan = self.value(
                     ROp::SharedReborrow {
                         source: caller_loan,
@@ -683,7 +709,7 @@ impl Builder<'_, '_> {
                     .bindings
                     .get(&symbol)
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                if let Some(view) = self.narrowed_view(source)? {
+                if let Some(view) = source_view {
                     let loan = self.value(
                         ROp::SharedReborrow { source: view },
                         EntityType::Loan {
@@ -805,6 +831,7 @@ impl Builder<'_, '_> {
             seq_for: None,
             map_for: Some(MapForFrame {
                 source_loan,
+                source_view,
                 key_binding: descriptor.key_binding(),
                 value_binding: descriptor.value_binding(),
                 key_loan,
