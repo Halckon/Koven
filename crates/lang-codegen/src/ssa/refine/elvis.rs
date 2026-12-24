@@ -2,6 +2,7 @@
 mod call_args;
 #[cfg(test)]
 mod cleanup_work;
+mod copyable_fallback;
 mod fallback;
 mod position;
 use super::{RefineBody, RefineInputs};
@@ -229,6 +230,10 @@ pub(super) fn copyable_value_join(
                 .typed
                 .safe_member(at(source))
                 .is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
+            || inputs
+                .typed
+                .safe_size(at(source))
+                .is_some_and(|f| inputs.concrete(f.result_type()) == Some(wrapper))
             || position::copyable_control_lhs(inputs, source, wrapper, payload));
     if call_temporary || field_projection {
         // SPEC-0921 / N03：左侧调用临时值或可空 Copyable 字段投影已由普通表达式
@@ -255,6 +260,10 @@ pub(super) fn copyable_value_join(
         }
     } else {
         let inline_payload = scalar
+            || matches!(
+                kind,
+                UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+            )
             || matches!(kind, UnitTypeKind::Nominal { declaration, .. }
             if inputs.typed.signatures().declaration(*declaration)
                 .and_then(|signature| signature.nominal())
@@ -344,6 +353,13 @@ pub(super) fn copyable_value_join(
         }
         _ if position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
         _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
+        _ if matches!(
+            kind,
+            UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+        ) && position::integer_range_literal_fallback(inputs, source, payload) =>
+        {
+            Some(payload)
+        }
         Expression::Call { arguments, .. } => {
             if copyable_construction_fallback(inputs, source, payload) {
                 return Some(payload);
@@ -868,7 +884,8 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String or concrete class payload.
+/// The owned joins carry a MoveOnly, non-resource String, concrete class, enum class,
+/// sequential container, or map payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload) != Some(false)
@@ -877,12 +894,22 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     }
     match inputs.typed.types().get(payload) {
         Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
+        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+            constructor,
+            lang_frontend::type_checking::IntrinsicTypeConstructor::List
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+        ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
             .signatures()
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::Class),
+            .is_some_and(|nominal| {
+                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+            }),
         _ => false,
     }
 }

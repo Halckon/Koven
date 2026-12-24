@@ -871,6 +871,15 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
             | BuiltinType::IntRange
             | BuiltinType::LongRange,
         )) => true,
+        Some(UnitTypeKind::Intrinsic {
+            constructor:
+                IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::List
+                | IntrinsicTypeConstructor::MutableList,
+            arguments,
+        }) => {
+            matches!(arguments.as_slice(), [element] if is_supported_storage_type(typed, *element))
+        }
         Some(UnitTypeKind::Nominal {
             declaration,
             arguments,

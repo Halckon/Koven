@@ -230,16 +230,19 @@ impl BodyChecker<'_> {
         {
             match self.collect_member_candidates(
                 source,
+                expression,
                 call_span,
                 callee,
                 receiver,
                 name_span,
                 safe,
+                type_arguments.is_empty(),
                 arguments,
                 return_type,
             )? {
                 safe_call::SafeMemberCandidates::Candidates(found) => candidates.extend(found),
-                safe_call::SafeMemberCandidates::Rejected(result) => return Ok(result),
+                safe_call::SafeMemberCandidates::Rejected(result)
+                | safe_call::SafeMemberCandidates::Intrinsic(result) => return Ok(result),
             }
         }
         if candidates.is_empty()

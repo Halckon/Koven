@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1147 份）"]
+subgraph Garchive["已完成（archive，1155 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1156,6 +1156,14 @@ subgraph Garchive["已完成（archive，1147 份）"]
   S1307["S1307<br/>封闭泛型 MoveOnly value class 满足 Equatable 上界"]
   S1308["S1308<br/>可空 MoveOnly enum class? 构造、判空、!! 解包与值类字段存储"]
   S1309["S1309<br/>可空 MoveOnly 枚举两分支 when 支持"]
+  S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
+  S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
+  S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
+  S1403["S1403<br/>非资源顺序容器与 Map 的可空 owned Elvis 汇合"]
+  S1404["S1404<br/>可空与非空 Char 的安全成员访问 ?.code"]
+  S1405["S1405<br/>顺序容器与 Map 的安全成员访问 ?.size"]
+  S1406["S1406<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
+  S1407["S1407<br/>可空与非空 String 的 ?.length、?.isEmpty() 与 IntRange/LongRange 的 ?.size"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3942,6 +3950,14 @@ S1126 --> S1127
 | SPEC-1307 | archive | [1307-v1-l1-generic-move-value-equatable-bound.md](1307-v1-l1-generic-move-value-equatable-bound.md) |
 | SPEC-1308 | archive | [1308-v1-l1-nullable-move-enum-construction.md](1308-v1-l1-nullable-move-enum-construction.md) |
 | SPEC-1309 | archive | [1309-v1-n02-nullable-move-enum-when.md](1309-v1-n02-nullable-move-enum-when.md) |
+| SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
+| SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
+| SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
+| SPEC-1403 | archive | [1403-v1-n03-nullable-container-map-elvis.md](1403-v1-n03-nullable-container-map-elvis.md) |
+| SPEC-1404 | archive | [1404-v1-n03-nullable-char-safe-code.md](1404-v1-n03-nullable-char-safe-code.md) |
+| SPEC-1405 | archive | [1405-v1-n03-nullable-container-map-safe-size.md](1405-v1-n03-nullable-container-map-safe-size.md) |
+| SPEC-1406 | archive | [1406-v1-n03-nullable-borrowed-container-map-safe-size.md](1406-v1-n03-nullable-borrowed-container-map-safe-size.md) |
+| SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-0392 | active | [0392-compiler-layered-review.md](../../specs/active/0392-compiler-layered-review.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
