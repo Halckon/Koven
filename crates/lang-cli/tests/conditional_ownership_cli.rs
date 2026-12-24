@@ -5,7 +5,7 @@ use std::{
     ffi::OsStr,
     fs,
     path::PathBuf,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -72,22 +72,29 @@ fn assert_runs(source: &str, expected: &str) {
         );
         #[cfg(target_os = "macos")]
         {
-            let checked = Command::new("/usr/bin/leaks")
+            // macOS 15 上 `leaks` 退出后被测进程仍可能残留并握着输出端；用管道等 EOF 会永远挂起，
+            // 因此报告写入文件，只等 `leaks` 自身退出（与 `native_cli/macos_leaks.rs` 相同）。
+            let report_path = directory.0.join(format!("{label}.leaks"));
+            Command::new("/usr/bin/leaks")
                 .args([
                     OsStr::new("--atExit"),
                     OsStr::new("--"),
                     executable.as_os_str(),
                 ])
-                .output()
+                .stdin(Stdio::null())
+                .stdout(fs::File::create(&report_path).unwrap())
+                .stderr(Stdio::null())
+                .status()
                 .unwrap();
-            let report = String::from_utf8_lossy(&checked.stdout);
+            let report = fs::read(&report_path).unwrap();
+            let report = String::from_utf8_lossy(&report);
             assert!(
                 report.contains(" 0 leaks for 0 total leaked bytes"),
                 "{label}: {source}\n{report}"
             );
         }
         #[cfg(not(target_os = "macos"))]
-        let _ = OsStr::new("");
+        let _ = (OsStr::new(""), Stdio::null());
     }
 }
 
