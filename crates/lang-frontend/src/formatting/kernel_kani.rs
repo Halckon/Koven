@@ -1,7 +1,7 @@
 use super::kernel::{
     DelimiterAction, can_end_expression, classify_delimiter_action, closing_symbol,
     delimiters_match, indent_for_top, is_closing, is_contextual_spacing, is_opening, is_operator,
-    is_postfix_open, is_string_join, is_unary_plus_or_minus, needs_space,
+    is_postfix_open, is_string_join, is_unary_plus_or_minus, must_stay_separated, needs_space,
     space_before_comment_after_token, space_between_tokens, suppresses_space_after,
     suppresses_space_before,
 };
@@ -155,7 +155,9 @@ fn verify_spacing_suppression_and_unary_priority_exhaustive() {
             && !is_unary_plus_or_minus(curr, Some(prev))
             && curr_compact);
 
-    if hard_suppress || compact_suppress {
+    if must_stay_separated(prev, curr) {
+        assert!(result);
+    } else if hard_suppress || compact_suppress {
         assert!(!result);
     } else {
         assert_eq!(result, pending_space || needs_space(prev, curr));

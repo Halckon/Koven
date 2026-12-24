@@ -144,21 +144,28 @@ theorem delimiterOpenClose_disjoint_and_bijection_spec (a b c : DelimSym) :
     (delimitersMatchSym a c = true → delimitersMatchSym b c = true → a = b) := by
   cases a <;> cases b <;> cases c <;> decide
 
-def spaceBetweenDecision (hardSuppress compactSuppress pendingSpace needsSpace : Bool) : Bool :=
-  if hardSuppress then
+def spaceBetweenDecision
+    (mustSeparate hardSuppress compactSuppress pendingSpace needsSpace : Bool) : Bool :=
+  if mustSeparate then
+    true
+  else if hardSuppress then
     false
   else if compactSuppress then
     false
   else
     pendingSpace || needsSpace
 
-/-- Theorem 5 (complete finite domain): Any hard suppression (string join, suppress before/after,
+/-- Theorem 5 (complete finite domain): Token pairs that would merge (`!!`, `?.`, `?:`, `++`, `--`)
+    always keep a space; otherwise any hard suppression (string join, suppress before/after,
     postfix open, or unary `+`/`-`) or compact contextual suppression overrides `pendingSpace` and
     `needsSpace`. -/
 theorem spaceBetweenTokens_suppression_priority_spec
     (hardSuppress compactSuppress pendingSpace needsSpace : Bool) :
-    (hardSuppress = true → spaceBetweenDecision hardSuppress compactSuppress pendingSpace needsSpace = false) ∧
-    (compactSuppress = true → spaceBetweenDecision hardSuppress compactSuppress pendingSpace needsSpace = false) := by
+    spaceBetweenDecision true hardSuppress compactSuppress pendingSpace needsSpace = true ∧
+    (hardSuppress = true →
+      spaceBetweenDecision false hardSuppress compactSuppress pendingSpace needsSpace = false) ∧
+    (compactSuppress = true →
+      spaceBetweenDecision false hardSuppress compactSuppress pendingSpace needsSpace = false) := by
   cases hardSuppress <;> cases compactSuppress <;> cases pendingSpace <;> cases needsSpace <;> decide
 
 inductive SpacingOpClass where
@@ -175,11 +182,11 @@ def isOperatorClass : SpacingOpClass → Bool
   | .contextualOp | .otherOp => true
   | .nonOp => false
 
-/-- Theorem 6 (complete finite domain): Without suppression, `spaceBetweenDecision` reduces to
+/-- Theorem 6 (complete finite domain): Without separation or suppression, `spaceBetweenDecision` reduces to
     `pendingSpace || needsSpace`; every contextual-spacing symbol is an operator. -/
 theorem spaceBetweenTokens_fallback_and_contextual_spec
     (op : SpacingOpClass) (pendingSpace needsSpace : Bool) :
-    spaceBetweenDecision false false pendingSpace needsSpace = (pendingSpace || needsSpace) ∧
+    spaceBetweenDecision false false false pendingSpace needsSpace = (pendingSpace || needsSpace) ∧
     (isContextualOp op = true → isOperatorClass op = true) := by
   cases op <;> cases pendingSpace <;> cases needsSpace <;> decide
 
