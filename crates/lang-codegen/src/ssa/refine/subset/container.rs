@@ -393,10 +393,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let named_mutable = self
-            .named_container_binding(receiver, container_ty)
-            .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow));
-        if !named_mutable
+        if !self.mutable_container_binding(receiver, container_ty)
             && self.inputs.container_append_field(id).is_none()
             && !self.mutable_field_projection(receiver, container_ty)
         {
@@ -500,10 +497,34 @@ impl Checker<'_, '_> {
         element_ty: UnitTypeId,
     ) -> bool {
         self.mutable_list_type(receiver, container_ty, element_ty)
-            && (self
-                .named_container_binding(receiver.expression(), container_ty)
-                .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+            && (self.mutable_container_binding(receiver.expression(), container_ty)
                 || self.mutable_field_projection(receiver.expression(), container_ty))
+    }
+
+    /// 可以原地改写的具名容器：自有绑定、`inout` 形参，或判空后的自有可空绑定。
+    pub(super) fn mutable_container_binding(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        self.named_container_binding(receiver, container_ty)
+            .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+            || self.narrowed_owned_container(receiver, container_ty)
+    }
+
+    /// 判空后的自有绑定，且证明来自 `if`/早退而不是 `when` 分支。
+    pub(super) fn narrowed_owned_container(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        let id = self.id(self.ungrouped(receiver));
+        self.inputs.typed.nullable_when_use(id).is_none()
+            && self.inputs.typed.non_null_use(id).is_some_and(|proof| {
+                self.view_symbols.contains(&proof.symbol())
+                    && self.owned_proof(proof.symbol())
+                    && self.c(proof.narrowed_type()) == container_ty
+            })
     }
 
     fn mutable_list_type(

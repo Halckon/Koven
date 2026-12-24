@@ -341,7 +341,7 @@ impl Builder<'_, '_> {
     }
 
     fn display_receiver_view(
-        &self,
+        &mut self,
         root: ExpressionId,
         string_receiver: bool,
     ) -> Result<Option<Slot>, LoweringError> {

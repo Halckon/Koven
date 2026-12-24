@@ -51,7 +51,8 @@ impl Checker<'_, '_> {
                 && !field_container
                 && self
                     .named_container_owner(place_desc.receiver().expression(), container_ty, false)
-                    .is_none())
+                    .is_none()
+                && !self.narrowed_owned_container(place_desc.receiver().expression(), container_ty))
         {
             return false;
         }
@@ -132,7 +133,8 @@ impl Checker<'_, '_> {
                 && !field_container
                 && self
                     .named_container_owner(place_desc.receiver().expression(), container_ty, false)
-                    .is_none())
+                    .is_none()
+                && !self.narrowed_owned_container(place_desc.receiver().expression(), container_ty))
             || !self.compound_rhs_matches(value, element_ty)
         {
             return false;

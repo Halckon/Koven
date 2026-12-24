@@ -465,12 +465,10 @@ impl Builder<'_, '_> {
         let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
             return Ok(Lowered::Diverged);
         };
-        let binding = *self
-            .bindings
-            .get(&symbol)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
+        let owner = self.mutation_owner(descriptor.receiver().expression(), symbol, span)?;
+        let binding = owner.slot;
         self.push(
             ROp::MapRemove {
                 owner: binding,
@@ -479,6 +477,7 @@ impl Builder<'_, '_> {
             vec![binding, removed],
             span,
         )?;
+        self.finish_mutation(owner, span)?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(removed))
     }

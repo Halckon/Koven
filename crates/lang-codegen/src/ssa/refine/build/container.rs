@@ -22,6 +22,7 @@ use crate::ssa::{
 
 mod get_or_null;
 mod mutate;
+pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;
 
@@ -793,10 +794,8 @@ impl Builder<'_, '_> {
                 span,
             )?;
         } else {
-            let binding = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let owner = self.mutation_owner(receiver, symbol, span)?;
+            let binding = owner.slot;
             self.push(
                 ROp::ContainerAppend {
                     owner: binding,
@@ -805,6 +804,7 @@ impl Builder<'_, '_> {
                 vec![binding],
                 span,
             )?;
+            self.finish_mutation(owner, span)?;
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;
