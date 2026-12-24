@@ -48,7 +48,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/pair.ko` | 声明 [Pair](#标准-pair)，按下文内建环境规则无需 import |
-| `koven.core` | `crates/lang-std/koven/core/members.ko` | 声明 String 与整数区间的[内建只读成员](05-declarations-callables.md#内建只读成员)，按下文内建环境规则无需 import |
+| `koven.builtin` | `crates/lang-std/koven/builtin/members.ko` | 声明 String 与整数区间的[内建只读成员](05-declarations-callables.md#内建只读成员)，按下文内建环境规则无需 import |
 
 文本／IO 表面以 [Guide13](13-program-runtime-standard-library.md#文本字节与严格解析) 为准。
 资产路径和可信加载身份由实施 Spec 冻结；缺失实现不得注入占位声明或按用户源码拼写授予特权。

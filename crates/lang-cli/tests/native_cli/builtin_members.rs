@@ -1,4 +1,4 @@
-//! SPEC-1326：内建环境 `koven.core` 的只读成员。非空与可空 receiver 得到同一套名字，且无需 import。
+//! SPEC-1326：内建环境 `koven.builtin` 的只读成员。非空与可空 receiver 得到同一套名字，且无需 import。
 use super::{TestDirectory, assert_both_native_entries, run};
 use std::{ffi::OsStr, fs};
 
@@ -84,6 +84,59 @@ fun main(): Unit {
     );
 }
 
+/// 省略 `this` 的字段与已判空的变量不是普通局部读取，安全访问同样可用。
+#[test]
+fn safe_members_accept_implicit_this_fields_and_narrowed_bindings() {
+    assert_both_native_entries(
+        r#"class Entry(val name: String, val nick: String?, val range: IntRange) {
+    fun lengths(): Int = (name?.length ?: 0) + (nick?.length ?: 10)
+    fun plain(): Int = name.length
+    fun count(): Int = range?.size ?: 0
+}
+fun narrowed(text: String?): Int {
+    if (text != null) { return (text?.length ?: 0) + text.length }
+    return -1
+}
+fun main(): Unit {
+    val entry = Entry("n" + "ame", null, 0..2)
+    println("${entry.lengths()} ${entry.plain()} ${entry.count()}")
+    println("${narrowed("a" + "b")} ${narrowed(null)}")
+}
+"#,
+        b"14 4 3\n4 -1\n",
+    );
+}
+
+/// 内建成员不进入 `koven.core` 的通配导入，也不占用用户 `package koven.core` 中的名字。
+#[test]
+fn builtin_members_do_not_disturb_imports_or_user_names() {
+    assert_both_native_entries(
+        r#"import koven.core.*
+import koven.algorithms.*
+fun length(text: String): Int = 7
+fun main(): Unit {
+    val items = listOf(1, 2)
+    val text = "a" + "b"
+    println("${items.isEmpty()} ${text.isEmpty()} ${length(text)} ${text.length}")
+}
+"#,
+        b"false false 7 2\n",
+    );
+    let directory = TestDirectory::create();
+    let package = directory.join("koven/core");
+    fs::create_dir_all(&package).unwrap();
+    let source = package.join("user.ko");
+    fs::write(
+        &source,
+        "package koven.core\nconst val length: Int = 5\n\
+         fun main(): Unit { println(\"${length} ${\"ab\".length}\") }\n",
+    )
+    .unwrap();
+    let result = run([OsStr::new("run"), source.as_os_str()]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"5 2\n");
+}
+
 /// 超出结果位宽的区间中止，不回绕成负数。
 #[test]
 fn oversized_range_size_aborts() {
@@ -106,7 +159,7 @@ fn oversized_range_size_aborts() {
 
 /// 名字只属于对应 receiver，调用形态不能混用，可空 receiver 仍须判空，用户源码也不能借此声明扩展。
 #[test]
-fn core_members_keep_their_receiver_and_call_shape() {
+fn builtin_members_keep_their_receiver_and_call_shape() {
     let directory = TestDirectory::create();
     let source = directory.join("negative.ko");
     for (label, text, code) in [

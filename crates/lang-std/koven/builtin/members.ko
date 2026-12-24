@@ -1,4 +1,4 @@
-package koven.core
+package koven.builtin
 
 // 内建环境的只读成员：无需 import，仍是普通可信扩展。长度统一为 UTF-8 字节数。
 val String.length: Int get() = textByteLength(this)

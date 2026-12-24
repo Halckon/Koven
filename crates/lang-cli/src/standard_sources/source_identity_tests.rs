@@ -25,7 +25,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         (TRANSFORMS_PATH, "koven.algorithms"),
         (ITERATION_PATH, "koven.algorithms"),
         (TIME_PATH, "koven.time"),
-        (MEMBERS_PATH, "koven.core"),
+        (MEMBERS_PATH, "koven.builtin"),
     ] {
         let mut sources = SourceMap::new();
         let (spelling, expression) = match path {
@@ -78,7 +78,7 @@ fn standard_source_key_collision_preserves_user_diagnostics_and_authority() {
         ] = &descriptors[4..]
         else {
             panic!(
-                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time and core members sources"
+                "Display followed by the appended Path, Pair, stdout, stderr, math, concurrent, file, net, system, transforms, iteration, time and builtin members sources"
             );
         };
         // SPEC-1326：内建只读成员只取得文本原语与可信扩展身份，同键用户源不取得。

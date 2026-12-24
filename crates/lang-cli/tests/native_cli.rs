@@ -6,6 +6,8 @@ mod borrowed_class_field_argument;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/builtin_members.rs"]
+mod builtin_members;
 #[path = "native_cli/callable_join_argument.rs"]
 mod callable_join_argument;
 #[path = "native_cli/callable_when_subject.rs"]
@@ -14,8 +16,6 @@ mod callable_when_subject;
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
-#[path = "native_cli/core_members.rs"]
-mod core_members;
 #[path = "native_cli/elvis_fallback_operands.rs"]
 mod elvis_fallback_operands;
 #[path = "native_cli/elvis_value_delivery.rs"]

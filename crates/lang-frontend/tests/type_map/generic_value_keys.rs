@@ -55,7 +55,7 @@ fn nullable_nominal_fields_share_the_equatable_bound_of_their_stored_value() {
 }
 
 #[test]
-fn floating_value_fields_do_not_widen_hashable_or_enum_layouts() {
+fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
     let source = r#"
         value class Measure(val weight: Double)
         value class Named(val sample: Measure, val label: String)
@@ -81,8 +81,7 @@ fn floating_value_fields_do_not_widen_hashable_or_enum_layouts() {
     for typed in entries {
         let diagnostics = typed.diagnostics();
         let expected = [
-            // SPEC-1306：含浮点的 MoveOnly 值类 `named` 已满足 `Equatable`。
-            "Measure", "Optional", "item", "measure", "choice", "labelled",
+            "Measure", "Optional", "item", "measure", "named", "choice", "labelled",
         ];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {
@@ -118,21 +117,6 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
             assert_eq!(
                 sources.slice(diagnostics[0].primary_span()).unwrap(),
                 "value"
-            );
-        }
-    }
-    // SPEC-1304/1306：MoveOnly 可空字段与浮点字段可以共存，仍按字段结构比较。
-    for (declaration, field) in [("", "String?"), ("value class C(val text: String)", "C?")] {
-        let source = format!(
-            "{declaration}\nvalue class V(val tag: {field}, val y: Float)\n\
-             fun <T: Equatable> compare(x: T): Boolean = x == x\n\
-             fun valid(value: V): Boolean = compare(value)"
-        );
-        for typed in checked_entries(&source).1 {
-            assert!(
-                typed.diagnostics().is_empty(),
-                "{source}: {:?}",
-                typed.diagnostics()
             );
         }
     }

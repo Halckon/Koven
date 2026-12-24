@@ -41,8 +41,8 @@ const ITERATION_PATH: &str = "koven/algorithms/iteration.ko";
 const ITERATION_TEXT: &str = include_str!("../../lang-std/koven/algorithms/iteration.ko");
 const TIME_PATH: &str = "koven/time/time.ko";
 const TIME_TEXT: &str = include_str!("../../lang-std/koven/time/time.ko");
-const MEMBERS_PATH: &str = "koven/core/members.ko";
-const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/core/members.ko");
+const MEMBERS_PATH: &str = "koven/builtin/members.ko";
+const MEMBERS_TEXT: &str = include_str!("../../lang-std/koven/builtin/members.ko");
 const STANDARD_ROOT: &str = "koven-std";
 
 /// 内嵌文本的常驻标准源码（逻辑路径、文本）；`display` 由 frontend 生成，另按 [`DISPLAY_PATH`]

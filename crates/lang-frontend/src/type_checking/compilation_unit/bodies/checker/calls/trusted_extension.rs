@@ -16,7 +16,7 @@ impl BodyChecker<'_> {
             .is_empty())
     }
 
-    /// 已由 import 或同 package 绑定的声明，加上内建环境 `koven.core` 中的同名声明；
+    /// 已由 import 或同 package 绑定的声明，加上内建环境 `koven.builtin` 中的同名声明；
     /// 是否为 receiver 匹配的可信扩展由调用方继续过滤。
     fn visible_extension_declarations(
         &self,
@@ -35,7 +35,7 @@ impl BodyChecker<'_> {
             _ => Vec::new(),
         };
         let name = self.sources.slice(name).map_err(TypeCheckingError::from)?;
-        for id in &self.indexes.core_declarations {
+        for id in &self.indexes.builtin_members {
             if self.names.index().declarations()[id.index()].name() == name
                 && !declarations.contains(id)
             {

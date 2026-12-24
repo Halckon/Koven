@@ -1256,11 +1256,11 @@
     },
     "r02_bogus_member_str": {
       "kind": "compile_fail",
-      "source_sha256": "c4820919e33e78b9dd0f9a1afe1dd9d2f0b932c9c6ba1829750fd553e93c1a9d",
+      "source_sha256": "4e6f6a50f6ad24229bb81967ffbb22e341aa401e3a13cf8082d21c02ef767c61",
       "guide_chapter": "02-names-files-packages.md",
       "diagnostic": "L0080",
       "oracle_origin": "baseline_diagnostic_audited",
-      "oracle_derivation": "accessing nonexistent property String.length emits UNRESOLVED_NAME L0080",
+      "oracle_derivation": "accessing nonexistent property String.extent emits UNRESOLVED_NAME L0080",
       "diagnostic_ranges": [
         [
           "L0080",

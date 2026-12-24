@@ -96,7 +96,14 @@ impl Checker<'_, '_> {
         self.note_nullable(result_ty);
         self.migrated = true;
 
-        if !self.safe_call_receiver(expression, receiver, receiver_ty, inner_ty, non_null) {
+        if !self.safe_call_receiver(
+            expression,
+            receiver,
+            receiver_ty,
+            inner_ty,
+            non_null,
+            is_builtin_display,
+        ) {
             return false;
         }
 
@@ -117,6 +124,7 @@ impl Checker<'_, '_> {
         true
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn safe_call_receiver(
         &mut self,
         call: ExpressionId,
@@ -124,6 +132,7 @@ impl Checker<'_, '_> {
         receiver_ty: lang_frontend::type_checking::UnitTypeId,
         inner_ty: lang_frontend::type_checking::UnitTypeId,
         non_null: bool,
+        is_builtin_display: bool,
     ) -> bool {
         let root = self.ungrouped(receiver);
         if matches!(
@@ -170,7 +179,9 @@ impl Checker<'_, '_> {
         if self.copyability_of(receiver_ty) == Copyability::MoveOnly
             && self.inputs.borrowed_element(self.id(root)).is_some()
         {
-            return self.borrowed_container_element(call, receiver, receiver_ty);
+            // 内建 `toString()` 的构建没有元素借用路径，准入时同样拒绝。
+            return !is_builtin_display
+                && self.borrowed_container_element(call, receiver, receiver_ty);
         }
         self.expression(receiver)
     }
