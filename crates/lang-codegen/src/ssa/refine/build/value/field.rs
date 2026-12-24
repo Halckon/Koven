@@ -262,15 +262,11 @@ impl Builder<'_, '_> {
         } else {
             self.expected_nullable = None;
         }
-        let lowered = if kind == lang_frontend::parser::VariableKind::Val {
-            if let Some((origin, inner)) =
-                crate::ssa::refine::nullable_local_take::source(self.inputs, initializer, declared)
-            {
-                self.take_nullable_local_initializer(initializer, origin, inner)
-                    .map(Lowered::Value)
-            } else {
-                self.expression_for_storage(initializer, declared)
-            }
+        let lowered = if let Some((origin, inner)) =
+            crate::ssa::refine::nullable_local_take::source(self.inputs, initializer, declared)
+        {
+            self.take_nullable_local_initializer(initializer, origin, inner)
+                .map(Lowered::Value)
         } else {
             self.expression_for_storage(initializer, declared)
         };

@@ -322,7 +322,7 @@ impl Checker<'_, '_> {
                     || self
                         .expression_type(value)
                         .is_some_and(|ty| self.nothing(ty)))
-                    && self.expression(value)));
+                    && self.delivered(value)));
         self.migrated |= ok;
         ok
     }
