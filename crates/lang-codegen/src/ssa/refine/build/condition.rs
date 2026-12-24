@@ -201,7 +201,9 @@ impl Builder<'_, '_> {
                                 ) || *inner == inner_ssa && class && kind == LoanKind::Shared
                                     && matches!(self.types.ssa_types.get(inner.index()),
                                         Some(crate::ssa::model::SsaTypeKind::HeapOwner { payload: Some(_), boxed: false, .. })),
-                            _ => self.types.map_results.get(&target) == Some(&inner_ssa),
+                            _ => self.types.map_results.get(&target) == Some(&inner_ssa)
+                                || inline && kind == LoanKind::Shared
+                                    && self.types.nullable_maps.get(&target) == Some(&inner_ssa),
                         }
                     )
                     && self

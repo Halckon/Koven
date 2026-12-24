@@ -25,6 +25,8 @@ pub(super) struct LoopFrame {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SeqForFrame {
     pub(super) source_loan: Slot,
+    /// 来源借自判空视图时的那个视图；须在 `source_loan` 之后归还。
+    pub(super) source_view: Option<Slot>,
     pub(super) elem_loan: Slot,
     pub(super) cursor: Slot,
     pub(super) step: Slot,
@@ -36,6 +38,8 @@ pub(super) struct SeqForFrame {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MapForFrame {
     pub(super) source_loan: Slot,
+    /// 同 [`SeqForFrame::source_view`]。
+    pub(super) source_view: Option<Slot>,
     pub(super) key_binding: UnitSymbolId,
     pub(super) value_binding: UnitSymbolId,
     pub(super) key_loan: Slot,

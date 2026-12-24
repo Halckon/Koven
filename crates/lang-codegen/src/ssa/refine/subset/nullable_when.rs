@@ -41,7 +41,7 @@ impl Checker<'_, '_> {
                 matches!(
                     self.kind(nullable),
                     Some(UnitTypeKind::Nullable(inner))
-                        if self.map_kv(*inner).is_none()
+                        if (mode == Some(ParameterMode::Borrow) || self.map_kv(*inner).is_none())
                             && self.view_inner(*inner)
                             && (mode == Some(ParameterMode::Borrow)
                                 || matches!(self.kind(*inner), Some(UnitTypeKind::Builtin(BuiltinType::String)))

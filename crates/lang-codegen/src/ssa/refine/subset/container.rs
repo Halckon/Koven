@@ -677,7 +677,9 @@ impl Checker<'_, '_> {
             let Some(root) = place_root else {
                 return false;
             };
-            if self.named_container_owner(source, container_ty, true) != Some(root) {
+            let narrowed = self.reference(self.ungrouped(source)) == Some(root)
+                && self.narrowed_container(source, container_ty);
+            if !narrowed && self.named_container_owner(source, container_ty, true) != Some(root) {
                 return false;
             }
         }

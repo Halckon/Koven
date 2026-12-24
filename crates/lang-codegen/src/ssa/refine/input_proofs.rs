@@ -440,6 +440,8 @@ impl RefineInputs<'_> {
                 IntrinsicTypeConstructor::Array
                     | IntrinsicTypeConstructor::List
                     | IntrinsicTypeConstructor::MutableList
+                    | IntrinsicTypeConstructor::Map
+                    | IntrinsicTypeConstructor::MutableMap
             ),
             UnitTypeKind::Nominal { declaration, .. } => matches!(
                 self.typed
