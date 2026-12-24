@@ -1417,3 +1417,4 @@
 - [SPEC-1330](1330-e5-second-layered-review.md)：E5 第二轮编译器分层复审
 - [SPEC-1331](1331-when-else-ownership.md)：`if` 后的 `else ->` 归外层 `when`
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
+- [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
