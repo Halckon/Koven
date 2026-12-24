@@ -16,6 +16,8 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/nested_borrowed_callbacks.rs"]
+mod nested_borrowed_callbacks;
 #[path = "native_cli/null_only_assertion.rs"]
 mod null_only_assertion;
 #[path = "native_cli/nullable_char_code.rs"]
