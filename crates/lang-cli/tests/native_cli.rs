@@ -6,6 +6,8 @@ mod borrowed_class_field_argument;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/callable_when_subject.rs"]
+mod callable_when_subject;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
