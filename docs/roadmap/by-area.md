@@ -171,7 +171,7 @@
 |---|---|---|---|---|---|---|---|
 | ✅ 已交付 | B20 | Linux ASan/LSan 有界接线与资源程序随机生成首片（M4b） | S0 已交付基线 | v1 必做 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) [0269](../archive/specs/0269-generated-resource-programs.md) |
 | ✅ 已交付 | V3 | Linux ASan/LSan 覆盖当前矩阵及验收程序，预期中止单独核验 | P5 验收与发布 | v1 必做 | — | 4 | [0266](../archive/specs/0266-native-sanitizer-wiring.md) [0871](../archive/specs/0871-v3-expected-abort-sanitizers.md) [0872](../archive/specs/0872-v1-run-ok-probe-batches.md) [0875](../archive/specs/0875-v1-run-ok-release-evidence.md) [0812](../archive/specs/0812-linux-program-sanitizer-evidence.md) [0850](../archive/specs/0850-program-sanitizer-witness-layout.md) [0854](../archive/specs/0854-program-sanitizer-export-command.md) [0925](../archive/specs/0925-v1-program-sanitizers.md) [0953](../archive/specs/0953-sanitizer-all-run-ok.md) [0567](../archive/specs/0567-v1-release-evidence.md) |
-| ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | P5 验收与发布 | v1 建议 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [1350](../archive/specs/1350-v1-v4-generated-general-lowering.md) [native-safety-validation](../proposals/native-safety-validation.md) |
+| ☐ 未开始 | V4 | M4b 随机生成扩展到 E3 之后的通用 lowering | P5 验收与发布 | v1 建议 | — | 4 | [0269](../archive/specs/0269-generated-resource-programs.md) [1350](../archive/specs/1350-v1-v4-generated-general-lowering.md) [1325](../archive/specs/1325-v1-v4-loop-unused-value-drop.md) [native-safety-validation](../proposals/native-safety-validation.md) |
 | ⏸ 延后 | X02 | macOS 动态检测、UBSan、外部审计（M4 其余） | X v1 之外 | v1.x | — | 4 | — |
 
 ## 验收、发布与文档

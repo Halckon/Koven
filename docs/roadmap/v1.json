@@ -2150,7 +2150,8 @@
       "title": "M4b 随机生成扩展到 E3 之后的通用 lowering",
       "specs": [
         "0269",
-        "1350"
+        "1350",
+        "1325"
       ],
       "links": [
         "proposals/native-safety-validation.md"

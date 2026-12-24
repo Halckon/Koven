@@ -1,4 +1,5 @@
-//! SPEC-1323/1324：判空证明在 `?: return` 与闭包捕获之后仍可用；MoveOnly 判等的右侧可以提前离开。
+//! SPEC-1323/1324/1325：判空证明在 `?: return` 与闭包捕获之后仍可用；MoveOnly 判等的右侧可以
+//! 提前离开；循环前已不再使用的值只在离开循环时析构一次。
 use super::{TestDirectory, assert_both_native_entries, run};
 use std::{ffi::OsStr, fs};
 
@@ -134,4 +135,53 @@ fn move_only_equality_keeps_the_left_operand_borrowed() {
     );
     assert_ne!(output.status.code(), Some(0), "{text}");
     assert!(text.contains("L0135"), "{text}");
+}
+
+/// `items` 只在另一支使用。循环体内的分支出口若析构它，下一轮就会再析构一次。
+#[test]
+fn values_unused_by_a_loop_are_dropped_once_when_it_ends() {
+    assert_both_native_entries(
+        r#"class Token(val name: String) { deinit() { println("drop ${this.name}") } }
+fun counted(first: Boolean): Unit {
+    val items: MutableList<Int> = mutableListOf(1)
+    if (first) {
+        for (item in items) { println("${item}") }
+    } else {
+        var index = 0
+        loop {
+            index = index + 1
+            if (index > 2) { break }
+            println("loop ${index}")
+        }
+    }
+}
+fun nested(first: Boolean): Unit {
+    val text = "a" + "b"
+    if (first) { println(text) } else {
+        for (outer in 0..<2) {
+            for (inner in 0..<2) {
+                if (inner == 0) { continue }
+                println("${outer}${inner}")
+            }
+        }
+    }
+}
+fun leaving(first: Boolean): Int {
+    val token = Token("t")
+    if (first) { println(token.name) } else {
+        for (index in 0..<3) { if (index == 1) { return index } }
+    }
+    return 9
+}
+fun main(): Unit {
+    counted(false)
+    counted(true)
+    nested(false)
+    nested(true)
+    println("${leaving(false)}")
+    println("${leaving(true)}")
+}
+"#,
+        b"loop 1\nloop 2\n1\n01\n11\nab\ndrop t\n1\nt\ndrop t\n9\n",
+    );
 }

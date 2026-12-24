@@ -343,6 +343,8 @@ struct DropPlanner<'a, 'checker> {
     facts: Vec<PlannerDropFact>,
     conditional_receiver_facts: Vec<PlannerConditionalReceiverDropFact>,
     loop_boundaries: Vec<usize>,
+    /// 从外到内的循环语句范围，用于判断外层值是否在循环内出现过。
+    loop_spans: Vec<crate::source::Span>,
     scope_depth: usize,
     binding_depths: BTreeMap<UnitSymbolId, usize>,
 }
@@ -509,6 +511,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             facts: Vec::new(),
             conditional_receiver_facts: Vec::new(),
             loop_boundaries: Vec::new(),
+            loop_spans: Vec::new(),
             scope_depth: 0,
             binding_depths: BTreeMap::new(),
         }
@@ -717,12 +720,24 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             }
             Statement::While {
                 condition, body, ..
-            } => self.owner_while_statement(id, condition, body, state),
-            Statement::For { source, body, .. } => self.iteration(id, source, body, state),
+            } => {
+                self.enter_loop_span(id)?;
+                let continues = self.owner_while_statement(id, condition, body, state);
+                self.loop_spans.pop();
+                continues
+            }
+            Statement::For { source, body, .. } => {
+                self.enter_loop_span(id)?;
+                let continues = self.iteration(id, source, body, state);
+                self.loop_spans.pop();
+                continues
+            }
             Statement::Loop { body, .. } => {
                 let mut body_state = state.clone();
                 self.loop_boundaries.push(self.scope_depth);
+                self.enter_loop_span(id)?;
                 self.statement(body, &mut body_state)?;
+                self.loop_spans.pop();
                 self.loop_boundaries.pop();
                 let has_exit = self
                     .checker
@@ -916,7 +931,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
         let symbols = state
             .values
             .iter()
-            .filter(|value| Some(value.symbol) != protected && !live_after.contains(&value.symbol))
+            .filter(|value| {
+                Some(value.symbol) != protected
+                    && !live_after.contains(&value.symbol)
+                    && !self.waits_for_loop_exit(value)
+            })
             .map(|value| value.symbol)
             .collect::<Vec<_>>();
         for symbol in symbols.into_iter().rev() {
@@ -926,6 +945,27 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 state,
             );
         }
+    }
+
+    /// 在最内层循环之前声明、循环内又从未出现的值。它在循环体里始终不存活，
+    /// 若在某个分支出口析构，下一轮会再析构一次；统一留给 `LoopExit` 或离开循环的转移。
+    fn waits_for_loop_exit(&self, value: &OwnedValue) -> bool {
+        self.loop_spans.last().is_some_and(|within| {
+            let declared_inside = within.start() <= value.declaration.start()
+                && value.declaration.end() <= within.end();
+            !declared_inside
+                && !self
+                    .checker
+                    .references_by_span
+                    .range((within.start(), 0)..(within.end(), 0))
+                    .any(|(_, &symbol)| symbol == value.symbol)
+        })
+    }
+
+    fn enter_loop_span(&mut self, id: StatementId) -> Result<(), OwnershipCheckingError> {
+        let span = self.checker.parsed.ast().statements().get(id)?.span();
+        self.loop_spans.push(span);
+        Ok(())
     }
 
     fn drop_loop_exit(&mut self, statement: StatementId, state: &mut ValueState) {

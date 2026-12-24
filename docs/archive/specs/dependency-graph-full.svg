@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="135000" height="22084" viewBox="0 0 135000 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="135264" height="22084" viewBox="0 0 135264 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="135000" height="22084" fill="#ffffff"/>
-  <rect x="40" y="30" width="132280" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="66180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1173 份）</text>
-  <rect x="132384" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="132524" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
-  <rect x="132728" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="132868" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
-  <rect x="133072" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="134004" y="362" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
+  <rect width="135264" height="22084" fill="#ffffff"/>
+  <rect x="40" y="30" width="132544" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="66312" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1174 份）</text>
+  <rect x="132648" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="132788" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="132992" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="133132" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
+  <rect x="133336" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="134268" y="362" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
   <path d="M 180 138 C 180 170, 180 188, 180 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 444 344, 444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 180 500, 180 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -976,7 +976,7 @@
   <path d="M 444 6672 C 444 6704, 972 6740, 972 6772" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 444 6672 C 444 6704, 1500 6740, 1500 6772" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 6846 C 972 6878, 1764 6896, 1764 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1884 6974 C 67144 6974, 67144 7130, 132404 7130" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 6974 C 67276 6974, 67276 7130, 132668 7130" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6252 120 C 6252 152, 708 6272, 708 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6252 120 C 6252 152, 2292 188, 2292 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6252 120 C 6252 152, 2556 188, 2556 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1035,7 +1035,7 @@
   <path d="M 180 8268 C 180 8300, 180 8612, 180 8644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8268 C 180 8300, 180 8768, 180 8800" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8268 C 180 8300, 708 8300, 708 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 564 8213 C 66656 8213, 66656 8369, 132748 8369" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 564 8213 C 66788 8213, 66788 8369, 133012 8369" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 444 8250 C 444 8282, 444 8300, 444 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8406 C 180 8438, 180 8456, 180 8488" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7044 138 C 7044 170, 1500 188, 1500 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1071,17 +1071,17 @@
   <path d="M 9156 138 C 9156 170, 6780 188, 6780 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9948 138 C 9948 170, 1764 188, 1764 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 294 C 1500 326, 1236 344, 1236 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 67356 257, 67356 422, 133092 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 67488 257, 67488 422, 133356 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 67620 257, 67620 413, 133620 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 67620 257, 67620 422, 133620 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 67752 257, 67752 413, 133884 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 67884 257, 67884 413, 134148 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 68016 257, 68016 413, 134412 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 68148 257, 68148 422, 134676 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 67012 257, 67012 7130, 132404 7130" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 132404 7130 C 66880 7130, 66880 7277, 1356 7277" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 132404 7130 C 67012 7130, 67012 7286, 1620 7286" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 132404 7130 C 67144 7130, 67144 7286, 1884 7286" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 68148 257, 68148 413, 134676 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 68280 257, 68280 422, 134940 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 67144 257, 67144 7130, 132668 7130" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 132668 7130 C 67012 7130, 67012 7277, 1356 7277" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 132668 7130 C 67144 7130, 67144 7286, 1620 7286" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 132668 7130 C 67276 7130, 67276 7286, 1884 7286" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 10212 120 C 10212 152, 2028 188, 2028 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 276 C 2028 308, 1500 344, 1500 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 276 C 2028 308, 1764 344, 1764 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1099,7 +1099,7 @@
   <path d="M 12324 138 C 12324 170, 11796 188, 11796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13116 156 C 13116 188, 6516 188, 6516 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13908 138 C 13908 170, 7572 188, 7572 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14028 101 C 73216 101, 73216 19601, 132404 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14028 101 C 73348 101, 73348 19601, 132668 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14436 120 C 14436 152, 2820 188, 2820 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14700 138 C 14700 170, 2028 6428, 2028 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14700 138 C 14700 170, 1236 1124, 1236 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1109,7 +1109,7 @@
   <path d="M 15756 156 C 15756 188, 11796 188, 11796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 17340 156 C 17340 188, 11796 188, 11796 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 17868 156 C 17868 188, 2820 812, 2820 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 132404 92 C 69124 92, 69124 248, 5844 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 132668 92 C 69256 92, 69256 248, 5844 248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 36348 138 C 36348 170, 3084 188, 3084 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 294 C 3084 326, 2028 344, 2028 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 47436 156 C 47436 188, 3348 188, 3348 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1254,7 +1254,7 @@
   <path d="M 180 17160 C 180 17192, 180 17192, 180 17224" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17316 C 180 17348, 180 17348, 180 17380" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17472 C 180 17504, 180 17504, 180 17536" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 300 17426 C 66352 17426, 66352 19601, 132404 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 17426 C 66484 17426, 66484 19601, 132668 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17628 C 180 17660, 180 17660, 180 17692" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17784 C 180 17816, 180 17816, 180 17848" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 17940 C 180 17972, 180 17972, 180 18004" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1268,7 +1268,7 @@
   <path d="M 180 19188 C 180 19220, 180 19220, 180 19252" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19344 C 180 19376, 180 19376, 180 19408" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19500 C 180 19532, 180 19532, 180 19564" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 300 19454 C 66352 19454, 66352 19601, 132404 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 19454 C 66484 19454, 66484 19601, 132668 19601" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19656 C 180 19688, 180 19688, 180 19720" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19812 C 180 19844, 180 19844, 180 19876" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 19968 C 180 20000, 180 20000, 180 20032" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -2795,10 +2795,10 @@
   <text x="7044" y="87" text-anchor="middle" font-size="13">SPEC-0291</text>
   <text x="7044" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
   <text x="7044" y="123" text-anchor="middle" font-size="13">序共享存储</text>
-  <rect x="132748" y="8332" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="132868" y="8355" text-anchor="middle" font-size="13" font-weight="600">SPEC-0292</text>
-  <text x="132868" y="8373" text-anchor="middle" font-size="13">链内立即消费序列与 owne</text>
-  <text x="132868" y="8391" text-anchor="middle" font-size="13">d 结果</text>
+  <rect x="133012" y="8332" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="133132" y="8355" text-anchor="middle" font-size="13" font-weight="600">SPEC-0292</text>
+  <text x="133132" y="8373" text-anchor="middle" font-size="13">链内立即消费序列与 owne</text>
+  <text x="133132" y="8391" text-anchor="middle" font-size="13">d 结果</text>
   <rect x="7188" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="7308" y="87" text-anchor="middle" font-size="13">SPEC-0293</text>
   <text x="7308" y="105" text-anchor="middle" font-size="13">PR 普通文档追加提交复用真</text>
@@ -2963,42 +2963,42 @@
   <text x="1236" y="399" text-anchor="middle" font-size="13">SPEC-0333</text>
   <text x="1236" y="417" text-anchor="middle" font-size="13">静态 Map 返回调用的双入</text>
   <text x="1236" y="435" text-anchor="middle" font-size="13">口闭合</text>
-  <rect x="133092" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="133212" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0334</text>
-  <text x="133212" y="417" text-anchor="middle" font-size="13">String nullabl</text>
-  <text x="133212" y="435" text-anchor="middle" font-size="13">e 表示与 Map 组合 A</text>
-  <text x="133212" y="453" text-anchor="middle" font-size="13">BI 前置</text>
   <rect x="133356" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="133476" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0335</text>
-  <text x="133476" y="417" text-anchor="middle" font-size="13">Map Borrow 结果的</text>
-  <text x="133476" y="435" text-anchor="middle" font-size="13"> caller contin</text>
-  <text x="133476" y="453" text-anchor="middle" font-size="13">uation 证明</text>
-  <rect x="133620" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="133740" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0336</text>
-  <text x="133740" y="417" text-anchor="middle" font-size="13">Single 函数值的 ow</text>
-  <text x="133740" y="435" text-anchor="middle" font-size="13">ned Map 结果交付</text>
+  <text x="133476" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0334</text>
+  <text x="133476" y="417" text-anchor="middle" font-size="13">String nullabl</text>
+  <text x="133476" y="435" text-anchor="middle" font-size="13">e 表示与 Map 组合 A</text>
+  <text x="133476" y="453" text-anchor="middle" font-size="13">BI 前置</text>
+  <rect x="133620" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="133740" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0335</text>
+  <text x="133740" y="417" text-anchor="middle" font-size="13">Map Borrow 结果的</text>
+  <text x="133740" y="435" text-anchor="middle" font-size="13"> caller contin</text>
+  <text x="133740" y="453" text-anchor="middle" font-size="13">uation 证明</text>
   <rect x="133884" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="134004" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0337</text>
-  <text x="134004" y="417" text-anchor="middle" font-size="13">Single Map 条件结</text>
-  <text x="134004" y="435" text-anchor="middle" font-size="13">果与重绑 owner 运输</text>
+  <text x="134004" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0336</text>
+  <text x="134004" y="417" text-anchor="middle" font-size="13">Single 函数值的 ow</text>
+  <text x="134004" y="435" text-anchor="middle" font-size="13">ned Map 结果交付</text>
   <rect x="134148" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="134268" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0338</text>
-  <text x="134268" y="417" text-anchor="middle" font-size="13">Never 条件的普通求值与</text>
-  <text x="134268" y="435" text-anchor="middle" font-size="13"> provider 不获取</text>
+  <text x="134268" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0337</text>
+  <text x="134268" y="417" text-anchor="middle" font-size="13">Single Map 条件结</text>
+  <text x="134268" y="435" text-anchor="middle" font-size="13">果与重绑 owner 运输</text>
   <rect x="134412" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="134532" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0339</text>
-  <text x="134532" y="417" text-anchor="middle" font-size="13">Unit 值实参与待决调用求</text>
-  <text x="134532" y="435" text-anchor="middle" font-size="13">值</text>
-  <rect x="134676" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="134796" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0340</text>
-  <text x="134796" y="417" text-anchor="middle" font-size="13">名义类型 nullable </text>
-  <text x="134796" y="435" text-anchor="middle" font-size="13">retest view 的普</text>
-  <text x="134796" y="453" text-anchor="middle" font-size="13">通读取</text>
-  <rect x="132404" y="7084" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="132524" y="7107" text-anchor="middle" font-size="13" font-weight="600">SPEC-0341</text>
-  <text x="132524" y="7125" text-anchor="middle" font-size="13">D10 统一 compila</text>
-  <text x="132524" y="7143" text-anchor="middle" font-size="13">tion-unit 检查与代</text>
-  <text x="132524" y="7161" text-anchor="middle" font-size="13">码生成管线</text>
+  <text x="134532" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0338</text>
+  <text x="134532" y="417" text-anchor="middle" font-size="13">Never 条件的普通求值与</text>
+  <text x="134532" y="435" text-anchor="middle" font-size="13"> provider 不获取</text>
+  <rect x="134676" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="134796" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0339</text>
+  <text x="134796" y="417" text-anchor="middle" font-size="13">Unit 值实参与待决调用求</text>
+  <text x="134796" y="435" text-anchor="middle" font-size="13">值</text>
+  <rect x="134940" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="135060" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0340</text>
+  <text x="135060" y="417" text-anchor="middle" font-size="13">名义类型 nullable </text>
+  <text x="135060" y="435" text-anchor="middle" font-size="13">retest view 的普</text>
+  <text x="135060" y="453" text-anchor="middle" font-size="13">通读取</text>
+  <rect x="132668" y="7084" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="132788" y="7107" text-anchor="middle" font-size="13" font-weight="600">SPEC-0341</text>
+  <text x="132788" y="7125" text-anchor="middle" font-size="13">D10 统一 compila</text>
+  <text x="132788" y="7143" text-anchor="middle" font-size="13">tion-unit 检查与代</text>
+  <text x="132788" y="7161" text-anchor="middle" font-size="13">码生成管线</text>
   <rect x="10092" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="10212" y="87" text-anchor="middle" font-size="13">SPEC-0342</text>
   <text x="10212" y="105" text-anchor="middle" font-size="13">companion 块语法</text>
@@ -3210,9 +3210,9 @@
   <text x="20772" y="87" text-anchor="middle" font-size="13">SPEC-0391</text>
   <text x="20772" y="105" text-anchor="middle" font-size="13">Codegen 测试诊断落盘</text>
   <text x="20772" y="123" text-anchor="middle" font-size="13">与有界失败摘要</text>
-  <rect x="132404" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="132524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0392</text>
-  <text x="132524" y="105" text-anchor="middle" font-size="13">编译器分层复审与前端合同修复</text>
+  <rect x="132668" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="132788" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0392</text>
+  <text x="132788" y="105" text-anchor="middle" font-size="13">编译器分层复审与前端合同修复</text>
   <rect x="20916" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="21036" y="87" text-anchor="middle" font-size="13">SPEC-0393</text>
   <text x="21036" y="105" text-anchor="middle" font-size="13">RangeView、借用结果</text>
@@ -5569,10 +5569,10 @@
   <text x="1500" y="3225" text-anchor="middle" font-size="13">Copyable 跟踪槽只读</text>
   <text x="1500" y="3243" text-anchor="middle" font-size="13">下标与 Copy 模式结构解</text>
   <text x="1500" y="3261" text-anchor="middle" font-size="13">构投影</text>
-  <rect x="132404" y="19564" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="132524" y="19587" text-anchor="middle" font-size="13" font-weight="600">SPEC-1043</text>
-  <text x="132524" y="19605" text-anchor="middle" font-size="13">单个 Int 快照闭包的同步</text>
-  <text x="132524" y="19623" text-anchor="middle" font-size="13">一跳移交与可观察原生验收</text>
+  <rect x="132668" y="19564" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="132788" y="19587" text-anchor="middle" font-size="13" font-weight="600">SPEC-1043</text>
+  <text x="132788" y="19605" text-anchor="middle" font-size="13">单个 Int 快照闭包的同步</text>
+  <text x="132788" y="19623" text-anchor="middle" font-size="13">一跳移交与可观察原生验收</text>
   <rect x="1116" y="8176" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="1236" y="8199" text-anchor="middle" font-size="13">SPEC-1044</text>
   <text x="1236" y="8217" text-anchor="middle" font-size="13">NET3 剩余超时重载</text>
@@ -6768,49 +6768,53 @@
   <text x="129276" y="105" text-anchor="middle" font-size="13">MoveOnly 判等操作数</text>
   <text x="129276" y="123" text-anchor="middle" font-size="13">的借用与提前退出</text>
   <rect x="129420" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="129540" y="87" text-anchor="middle" font-size="13">SPEC-1350</text>
-  <text x="129540" y="105" text-anchor="middle" font-size="13">通用 lowering 的随</text>
-  <text x="129540" y="123" text-anchor="middle" font-size="13">机组合程序与独立输出核验</text>
-  <rect x="129684" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="129804" y="87" text-anchor="middle" font-size="13">SPEC-1351</text>
-  <text x="129804" y="105" text-anchor="middle" font-size="13">已收窄枚举载荷 Map 的 </text>
-  <text x="129804" y="123" text-anchor="middle" font-size="13">.size 借用与键查询的明</text>
-  <text x="129804" y="141" text-anchor="middle" font-size="13">确拒绝</text>
-  <rect x="129948" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="130068" y="87" text-anchor="middle" font-size="13">SPEC-1360</text>
-  <text x="130068" y="105" text-anchor="middle" font-size="13">同步回调内的同步回调借用外层</text>
-  <text x="130068" y="123" text-anchor="middle" font-size="13">绑定与共享捕获</text>
+  <text x="129540" y="87" text-anchor="middle" font-size="13">SPEC-1325</text>
+  <text x="129540" y="105" text-anchor="middle" font-size="13">循环前已不再使用的值只析构一</text>
+  <text x="129540" y="123" text-anchor="middle" font-size="13">次</text>
+  <rect x="129684" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="129804" y="87" text-anchor="middle" font-size="13">SPEC-1350</text>
+  <text x="129804" y="105" text-anchor="middle" font-size="13">通用 lowering 的随</text>
+  <text x="129804" y="123" text-anchor="middle" font-size="13">机组合程序与独立输出核验</text>
+  <rect x="129948" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="130068" y="87" text-anchor="middle" font-size="13">SPEC-1351</text>
+  <text x="130068" y="105" text-anchor="middle" font-size="13">已收窄枚举载荷 Map 的 </text>
+  <text x="130068" y="123" text-anchor="middle" font-size="13">.size 借用与键查询的明</text>
+  <text x="130068" y="141" text-anchor="middle" font-size="13">确拒绝</text>
   <rect x="130212" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="130332" y="87" text-anchor="middle" font-size="13">SPEC-1361</text>
-  <text x="130332" y="105" text-anchor="middle" font-size="13">普通闭包以共享借用捕获当前接</text>
-  <text x="130332" y="123" text-anchor="middle" font-size="13">收者</text>
+  <text x="130332" y="87" text-anchor="middle" font-size="13">SPEC-1360</text>
+  <text x="130332" y="105" text-anchor="middle" font-size="13">同步回调内的同步回调借用外层</text>
+  <text x="130332" y="123" text-anchor="middle" font-size="13">绑定与共享捕获</text>
   <rect x="130476" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="130596" y="87" text-anchor="middle" font-size="13">SPEC-1362</text>
-  <text x="130596" y="105" text-anchor="middle" font-size="13">带主体的 when 选择函数</text>
-  <text x="130596" y="123" text-anchor="middle" font-size="13">引用</text>
+  <text x="130596" y="87" text-anchor="middle" font-size="13">SPEC-1361</text>
+  <text x="130596" y="105" text-anchor="middle" font-size="13">普通闭包以共享借用捕获当前接</text>
+  <text x="130596" y="123" text-anchor="middle" font-size="13">收者</text>
   <rect x="130740" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="130860" y="87" text-anchor="middle" font-size="13">SPEC-1363</text>
-  <text x="130860" y="105" text-anchor="middle" font-size="13">运行时选出的函数引用直接作 </text>
-  <text x="130860" y="123" text-anchor="middle" font-size="13">Borrow 回调实参</text>
+  <text x="130860" y="87" text-anchor="middle" font-size="13">SPEC-1362</text>
+  <text x="130860" y="105" text-anchor="middle" font-size="13">带主体的 when 选择函数</text>
+  <text x="130860" y="123" text-anchor="middle" font-size="13">引用</text>
   <rect x="131004" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="131124" y="87" text-anchor="middle" font-size="13">SPEC-1370</text>
-  <text x="131124" y="105" text-anchor="middle" font-size="13">值类与混合字段链里的标量字段</text>
-  <text x="131124" y="123" text-anchor="middle" font-size="13">直接读取</text>
+  <text x="131124" y="87" text-anchor="middle" font-size="13">SPEC-1363</text>
+  <text x="131124" y="105" text-anchor="middle" font-size="13">运行时选出的函数引用直接作 </text>
+  <text x="131124" y="123" text-anchor="middle" font-size="13">Borrow 回调实参</text>
   <rect x="131268" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="131388" y="87" text-anchor="middle" font-size="13">SPEC-1371</text>
-  <text x="131388" y="105" text-anchor="middle" font-size="13">字段链里的 String 借</text>
-  <text x="131388" y="123" text-anchor="middle" font-size="13">给插值与同步调用</text>
+  <text x="131388" y="87" text-anchor="middle" font-size="13">SPEC-1370</text>
+  <text x="131388" y="105" text-anchor="middle" font-size="13">值类与混合字段链里的标量字段</text>
+  <text x="131388" y="123" text-anchor="middle" font-size="13">直接读取</text>
   <rect x="131532" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="131652" y="87" text-anchor="middle" font-size="13">SPEC-1372</text>
-  <text x="131652" y="105" text-anchor="middle" font-size="13">可空回退里的分支内调用与 U</text>
-  <text x="131652" y="123" text-anchor="middle" font-size="13">nit? 回退</text>
-  <rect x="131796" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="131916" y="87" text-anchor="middle" font-size="13">SPEC-1373</text>
-  <text x="131916" y="105" text-anchor="middle" font-size="13">owner.field?.c</text>
-  <text x="131916" y="123" text-anchor="middle" font-size="13">lone() 就地借用可空 </text>
-  <text x="131916" y="141" text-anchor="middle" font-size="13">String 字段</text>
-  <rect x="132060" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
-  <text x="132180" y="87" text-anchor="middle" font-size="13">SPEC-1374</text>
-  <text x="132180" y="105" text-anchor="middle" font-size="13">窄化 Result 载荷里的</text>
-  <text x="132180" y="123" text-anchor="middle" font-size="13">值类字段直接读取</text>
+  <text x="131652" y="87" text-anchor="middle" font-size="13">SPEC-1371</text>
+  <text x="131652" y="105" text-anchor="middle" font-size="13">字段链里的 String 借</text>
+  <text x="131652" y="123" text-anchor="middle" font-size="13">给插值与同步调用</text>
+  <rect x="131796" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="131916" y="87" text-anchor="middle" font-size="13">SPEC-1372</text>
+  <text x="131916" y="105" text-anchor="middle" font-size="13">可空回退里的分支内调用与 U</text>
+  <text x="131916" y="123" text-anchor="middle" font-size="13">nit? 回退</text>
+  <rect x="132060" y="64" width="240" height="92" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="132180" y="87" text-anchor="middle" font-size="13">SPEC-1373</text>
+  <text x="132180" y="105" text-anchor="middle" font-size="13">owner.field?.c</text>
+  <text x="132180" y="123" text-anchor="middle" font-size="13">lone() 就地借用可空 </text>
+  <text x="132180" y="141" text-anchor="middle" font-size="13">String 字段</text>
+  <rect x="132324" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="132444" y="87" text-anchor="middle" font-size="13">SPEC-1374</text>
+  <text x="132444" y="105" text-anchor="middle" font-size="13">窄化 Result 载荷里的</text>
+  <text x="132444" y="123" text-anchor="middle" font-size="13">值类字段直接读取</text>
 </svg>

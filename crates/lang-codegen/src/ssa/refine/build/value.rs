@@ -19,6 +19,9 @@ use crate::ssa::{
     },
 };
 
+/// 判等操作数的共享借用，以及前端没有登记清理点的临时值。
+type EqualityOperand = (field::OwnerLoan, Option<(ExpressionId, Slot)>);
+
 impl Builder<'_, '_> {
     pub(super) fn nominal_equality(
         &mut self,
@@ -148,7 +151,7 @@ impl Builder<'_, '_> {
         &mut self,
         expression: ExpressionId,
         span: Span,
-    ) -> Result<Option<(field::OwnerLoan, Option<(ExpressionId, Slot)>)>, LoweringError> {
+    ) -> Result<Option<EqualityOperand>, LoweringError> {
         let mut inner = expression;
         while let (Expression::Group { expression: next }, _) = self.node(inner)? {
             inner = next;
