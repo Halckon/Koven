@@ -289,4 +289,48 @@ theorem classifyFailure_normal_iff (inDeinit alreadyUnwinding : Bool) :
       inDeinit = false ∧ alreadyUnwinding = false := by
   cases inDeinit <;> cases alreadyUnwinding <;> simp [classifyFailure]
 
+-- ============================================================================
+-- Theorem 17–22: Cell-write & failure-policy iff laws and absent-drop noop
+-- ============================================================================
+
+theorem al_same_alloc_cell_safe_iff (p : Provenance) (cell : CellAccessState) :
+    aliasingSafe p p .write .read cell = true ↔
+      cell.isCell = true ∧ cell.hasActiveSafeRef = false ∧ cell.hasActiveGuard = false := by
+  cases cell with
+  | mk c r g =>
+    cases c <;> cases r <;> cases g <;> simp [aliasingSafe]
+
+theorem writePermitted_iff (p : Provenance) (cell : CellAccessState) :
+    writePermitted p cell = true ↔
+      p.isMutable = true ∨ (cell.isCell = true ∧ cell.hasActiveSafeRef = false ∧ cell.hasActiveGuard = false) := by
+  cases p with
+  | mk aid m raw =>
+    cases cell with
+    | mk c r g =>
+      cases m <;> cases c <;> cases r <;> cases g <;> simp [writePermitted]
+
+theorem failureCleanupOrder_nil :
+    failureCleanupOrder [] = [] := rfl
+
+theorem failureCleanupOrder_cons_dead (e : OwnerEntry) (rest : List OwnerEntry)
+    (hdead : e.stillOwned = false) :
+    failureCleanupOrder (e :: rest) = failureCleanupOrder rest := by
+  simp [failureCleanupOrder, hdead]
+
+theorem classifyFailure_abort_iff (inDeinit alreadyUnwinding : Bool) :
+    classifyFailure inDeinit alreadyUnwinding = .abortProcess ↔
+      inDeinit = true ∨ alreadyUnwinding = true := by
+  cases inDeinit <;> cases alreadyUnwinding <;> simp [classifyFailure]
+
+theorem applyOneDrop_id_absent_noop (dropId : Nat) (stack : List OwnerEntry)
+    (habs : ∀ e ∈ stack, e.id ≠ dropId) :
+    applyOneDrop dropId stack = stack := by
+  induction stack with
+  | nil => rfl
+  | cons e rest ih =>
+    have hne : (e.id == dropId) = false := beq_false_of_ne (habs e (List.mem_cons_self e rest))
+    have hrest : applyOneDrop dropId rest = rest :=
+      ih (fun x hx => habs x (List.mem_cons_of_mem e hx))
+    simp [applyOneDrop, hne, hrest]
+
 end V2U0AliasingFailureSafety
