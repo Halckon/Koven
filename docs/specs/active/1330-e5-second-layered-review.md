@@ -55,7 +55,7 @@
 | T4 | `x ?: return` 后读原绑定、lambda 捕获窄化形参：check 通过，构建报 MissingFact | 前者待 Elvis 在途分支合入后修；后者需按收窄类型捕获 |
 | R1 | `MutableList` 移空后析构不释放缓冲区 | 待修：`define_container_drop` 按 length 判断分配 |
 | R2 | 容器增长越过 Int 上限不 abort，`size` 变负 | 待修：`container.rs` |
-| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 待修：`resolver/member_lookup.rs` |
+| R3 | 扩展调用被同名局部、参数或非扩展顶层函数遮蔽 | 不修：现有验收用例要求遮蔽，见待裁定 2 |
 | R4 | `D(5L).n`、`f(1 + 2) ?: 0`、借用枚举载荷的 `.size`、`5 in w`（借用 View）：check 通过，构建报 UnsupportedNode | `D(5L).n` 待修；Elvis 实参待在途分支合入；其余登记为未完成迁移 |
 | L1 | 旧 if/when、De Morgan、内联动作绕过加固守卫，改变 NaN、求值次数、析构时机，或产出悬垂 else 与非法代码 | 待修：删除旧实现，保留加固版 |
 | L2 | Flip、去括号、内联把 checked 整数算术当作无副作用或可结合 | 待修 |
@@ -77,7 +77,9 @@ S、T、R 各项由复审者用探针复现，除 R1 由两个切面分别命中
 待用户裁定：
 
 1. `when` 分支体为无 `else` 的 `if` 时，下一行 `else ->` 归 `if` 还是 `when`。
-2. 多个通配导入含同名扩展时，按 Guide 02 判歧义，还是按 Guide 05 用 receiver 筛选。
+2. 扩展查找与普通名称规则冲突。Guide 02 规定词法 local 遮蔽文件级绑定、多个通配目标判歧义，
+   [SPEC-0368](../../archive/specs/0368-text-byte-foundation.md) 等的验收用例据此要求遮蔽；Guide 05 的四步查找不含遮蔽与通配歧义，
+   只按 receiver 筛选。例：`val trim = a.trim()` 之后再写 `a.trim()` 报 L0080；同时通配导入两个标准包时 `xs.contains(3)` 被拒。
 3. `List<String>` 元素用于 `==`、拼接、插值等只读运算时报 L0136，Guide 12 未说明只读语境是否豁免。
 
 六个切面的未查范围：真实 LSP 往返与并发、TCP/UDP 收发、线程的 TSan、多模块依赖与 `internal`、
