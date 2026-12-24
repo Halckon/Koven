@@ -105,3 +105,4 @@ Linux 宿主与 ASan、Compatibility 与 Refine 逐条对照、大型 Array 初�
 | 合流候选：前端全量（合流修正提交之前） | 5343 通过，1 失败 | 失败项 `k04_k06_…` 是 main 自带的过时断言，由 v1 合流分支修正；其后只跑定向目标 |
 | 合流候选：`native_cli` | 1001 通过，2 失败 | 两项 `result_nullable_string_payload` 为本片引入的判空回归，已修并复测通过；其后只跑定向目标 |
 | 合流候选：LSP 全量；中后端定向 | 439 通过；23 通过，均 0 失败 | lang-codegen 全量与 lang-cli 其余目标未在本地跑完，由 PR 的 CI 覆盖 |
+| PR 首轮 CI（b2fd47b26） | 29 项通过；`Targeted Tests (macos-15)` 挂起后取消 | `conditional_ownership_cli` 用管道收 `leaks` 输出，macOS 15 残留进程使其等不到 EOF；已改为写文件，本机 13 通过，macOS 15 由下一轮 CI 确认 |
