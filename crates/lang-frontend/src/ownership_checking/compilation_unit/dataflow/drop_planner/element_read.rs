@@ -29,14 +29,17 @@ impl DropPlanner<'_, '_> {
         Ok((true, Some(StringOperandDrop::Temporary(owner, origin))))
     }
 
-    /// 插值中的元素借用持续到整个字符串完成；具名容器记入 `roots`，由字符串完成点统一析构。
-    pub(super) fn hold_interpolated_element(
+    /// 普通插值操作数按值读取；元素借用则持续到整个字符串完成；具名容器记入 `roots`，由字符串完成点统一析构。
+    pub(super) fn interpolated_operand(
         &mut self,
         string: ExpressionId,
         operand: ExpressionId,
         roots: &mut Vec<crate::name_resolution::UnitSymbolId>,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
+        if !self.checker.is_element_read(operand)? {
+            return self.expression(operand, DropExpressionUse::Read, state);
+        }
         let (continues, held) = self.element_read_operand(operand, state)?;
         match held {
             Some(StringOperandDrop::Named(root)) if continues => {

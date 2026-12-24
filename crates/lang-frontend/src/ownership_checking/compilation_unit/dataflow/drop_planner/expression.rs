@@ -258,13 +258,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 });
                 let mut element_roots = Vec::new();
                 for expression in planned.chain(recovered) {
-                    let element = self.checker.is_element_read(expression)?;
-                    let continues = if element {
-                        self.hold_interpolated_element(id, expression, &mut element_roots, state)?
-                    } else {
-                        self.expression(expression, DropExpressionUse::Read, state)?
-                    };
-                    if !continues {
+                    if !self.interpolated_operand(id, expression, &mut element_roots, state)? {
                         state
                             .pending_temporaries
                             .retain(|pending| pending.control != id);
