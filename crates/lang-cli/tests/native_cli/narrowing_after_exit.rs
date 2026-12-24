@@ -224,3 +224,40 @@ fun main(): Unit {
         b"3 5\nfalse true\nab\n5 9\n",
     );
 }
+
+/// 内层 `for` 的 `break` 仍在外层循环体内，不能替外层析构它从未提到的值。
+#[test]
+fn breaking_an_inner_for_keeps_outer_values_for_the_enclosing_exit() {
+    assert_both_native_entries(
+        r#"fun text(id: Int): String = "s${id}"
+fun first_element(first: Boolean): Unit {
+    val value = text(1)
+    if (first) { println(value) } else {
+        for (outer in 0..<3) {
+            for (inner in 0..<2) { println("j${inner}"); break }
+            return
+        }
+    }
+}
+fun repeated(first: Boolean): Unit {
+    val value = text(2)
+    if (first) { println(value) } else {
+        for (outer in 0..<2) {
+            for (inner in 0..<3) {
+                if (inner == 1) { break }
+                println("${outer}${inner}")
+            }
+        }
+    }
+    println("end")
+}
+fun main(): Unit {
+    first_element(false)
+    first_element(true)
+    repeated(false)
+    repeated(true)
+}
+"#,
+        b"j0\ns1\n00\n10\nend\ns2\nend\n",
+    );
+}

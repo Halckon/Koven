@@ -51,7 +51,13 @@ impl Checker<'_> {
                 .expression_type(original)
                 .and_then(|ty| self.typed.types().get(ty))
         };
-        if eq && self.is_move_only_value(left) && self.is_move_only_value(right) {
+        // 与 `null` 字面量比较不是两侧借用，由 `drop_nullable_comparison_temporary` 清理。
+        if eq
+            && operand(left).is_some()
+            && operand(right).is_some()
+            && self.is_move_only_value(left)
+            && self.is_move_only_value(right)
+        {
             return true;
         }
         let string = |kind: Option<&UnitTypeKind>| match kind {
