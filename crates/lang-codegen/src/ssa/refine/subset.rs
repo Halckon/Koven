@@ -386,46 +386,94 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
     };
     // Use only visited, admitted When nodes to qualify the temporary-source route.
     // The scope scan would also see When nodes after a terminal statement or in a nested callable.
+    // Record the original short-circuit decisions only; never rerun a
+    // gate (drops_supported also counts real visits in test builds).
+    #[cfg(test)]
+    let (mut loop_ok, mut temporary_ok, mut drops_ok, mut family_ok) = (None, None, None, None);
+    #[cfg(test)]
+    macro_rules! visited_gate {
+        ($slot:ident, $gate:expr) => {{
+            let result = $gate;
+            $slot = Some(result);
+            result
+        }};
+    }
+    #[cfg(not(test))]
+    macro_rules! visited_gate {
+        ($slot:ident, $gate:expr) => {
+            $gate
+        };
+    }
     let accepted = signature
         && body_ok
-        && (loop_route == LoopRoute::Existing
-            || checker.loop_route == LoopRoute::Verified
-                && (checker.has_local_destructuring || checker.has_refine_only_when))
-        && (!checker.has_temporary_for_requiring_anchor
-            || checker.has_local_destructuring
-            || checker.has_refine_only_when
-            || checker.has_function_value_call
-            || matches!(inputs.body, RefineBody::Lambda(_))
-            || checker.scope_requires_refine_without_when())
-        && checker.drops_supported()
-        && (checker.nullable
-            || checker.migrated
-            || inputs.loop_resource.is_some()
-            || checker.bounded_receiver_route()
-            || checker.imported_receiver_route().is_some()
-            || checker.imported_resource_receiver_route().is_some()
-            || checker.owned_receiver_sequence_route().is_some()
-            || checker.bounded_named_call().is_some()
-            || checker.bounded_named_class_call().is_some()
-            || checker.bounded_constructed_local_borrow().is_some()
-            || checker.closed_branch_named_string_borrow().is_some()
-            || checker.closed_named_class_moves().is_some()
-            || checker.bounded_temporary_call().is_some()
-            || checker.bounded_result_temporary_borrows().is_some()
-            || checker.bounded_constructed_generic_borrow().is_some()
-            || checker.linear_scalar_body()
-            || checker.borrowed_receiver_field_arithmetic().is_some()
-            || checker.constructed_receiver_scalar_condition().is_some()
-            || checker.borrowed_value_receiver_call_arithmetic().is_some()
-            || checker.borrowed_receiver_static_string()
-            || checker.closed_string_local_output().is_some()
-            || checker.imported_string_field_output().is_some()
-            || checker.imported_string_root_output().is_some()
-            || checker.imported_string_print_then_int_return().is_some()
-            || checker.direct_owned_parameter_identity()
-            || checker.empty_owned_class_sink()
-            || checker.closed_string_binary_return()
-            || checker.qualified_super_string_concat().is_some());
+        && visited_gate!(
+            loop_ok,
+            loop_route == LoopRoute::Existing
+                || checker.loop_route == LoopRoute::Verified
+                    && (checker.has_local_destructuring || checker.has_refine_only_when)
+        )
+        && visited_gate!(
+            temporary_ok,
+            !checker.has_temporary_for_requiring_anchor
+                || checker.has_local_destructuring
+                || checker.has_refine_only_when
+                || checker.has_function_value_call
+                || matches!(inputs.body, RefineBody::Lambda(_))
+                || checker.scope_requires_refine_without_when()
+        )
+        && visited_gate!(drops_ok, checker.drops_supported())
+        && visited_gate!(
+            family_ok,
+            checker.nullable
+                || checker.migrated
+                || inputs.loop_resource.is_some()
+                || checker.bounded_receiver_route()
+                || checker.imported_receiver_route().is_some()
+                || checker.imported_resource_receiver_route().is_some()
+                || checker.owned_receiver_sequence_route().is_some()
+                || checker.bounded_named_call().is_some()
+                || checker.bounded_named_class_call().is_some()
+                || checker.bounded_constructed_local_borrow().is_some()
+                || checker.closed_branch_named_string_borrow().is_some()
+                || checker.closed_named_class_moves().is_some()
+                || checker.bounded_temporary_call().is_some()
+                || checker.bounded_result_temporary_borrows().is_some()
+                || checker.bounded_constructed_generic_borrow().is_some()
+                || checker.linear_scalar_body()
+                || checker.borrowed_receiver_field_arithmetic().is_some()
+                || checker.constructed_receiver_scalar_condition().is_some()
+                || checker.borrowed_value_receiver_call_arithmetic().is_some()
+                || checker.borrowed_receiver_static_string()
+                || checker.closed_string_local_output().is_some()
+                || checker.imported_string_field_output().is_some()
+                || checker.imported_string_root_output().is_some()
+                || checker.imported_string_print_then_int_return().is_some()
+                || checker.direct_owned_parameter_identity()
+                || checker.empty_owned_class_sink()
+                || checker.closed_string_binary_return()
+                || checker.qualified_super_string_concat().is_some()
+        );
+    // Private diagnostic for the two original forced-native prefix/while
+    // fixtures. The ordinary decision is unchanged; no route is admitted here.
+    #[cfg(test)]
+    if inputs.scope_span().is_some_and(|scope| {
+        inputs
+            .sources
+            .source_text(inputs.parsed.source_id())
+            .ok()
+            .and_then(|text| text.get(scope.start()..scope.end()))
+            .is_some_and(|text| {
+                text.contains("fun work(outer: Boolean, flag: Boolean)")
+                    && text.contains("while (flag) { return }")
+                    && (text.contains("consume((\"outer\" + \" loan\"), if (outer)")
+                        || text.contains("consume(\"outer\" + \" loan\", if (outer)"))
+            })
+    }) {
+        eprintln!(
+            "grouped-prefix-admission span={:?} signature={signature} body={body_ok} loop={loop_ok:?} temporary={temporary_ok:?} drops={drops_ok:?} family={family_ok:?} nullable={} migrated={} accepted={accepted}",
+            inputs.span, checker.nullable, checker.migrated,
+        );
+    }
     (accepted, signature && checker.loop_route_retry)
 }
 
