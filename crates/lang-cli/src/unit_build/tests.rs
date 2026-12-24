@@ -528,3 +528,261 @@ fn mixed_complementary_sinks_use_actual_project_receipt_and_source_pair() {
         assert!(super::ResourceIntake::Project(project).allows(&view));
     }
 }
+
+#[test]
+fn mirrored_split_complementary_sinks_use_actual_three_source_receipt() {
+    use crate::{project_build::prepare_project_unit, project_command::TemporaryDirectory};
+    use lang_frontend::{
+        analysis::analyze_final_basic_unit_ownership,
+        name_resolution::{SourceUnitId, SymbolKind, UnitReferenceTarget, UnitSymbolId},
+        ownership_checking::{
+            OwnershipDeferredReason, UnitDropPoint, UnitDropTarget, prepared_resource_refine_view,
+        },
+        parser::{Expression, Statement},
+        type_checking::{
+            ParameterMode, UnitCallTarget, UnitCallableTarget, UnitExpressionId,
+            complete_compilation_unit_types,
+        },
+    };
+    use std::fs;
+
+    // Preserve the authored three-local fixture and mirror only the selected
+    // arm. Distinct production sibling files authenticate the two consumers.
+    const CLI_CASE: &str =
+        include_str!("../../tests/project_cli/complementary_resource_project.rs");
+    let raw = CLI_CASE
+        .split_once("const MAIN_SOURCE: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0;
+    let caller = raw
+        .replace(
+            "fun sink(own item: Guard): Unit { println(\"consume\") }\n",
+            "",
+        )
+        .replace(
+            "sink(first) } else { sink(second)",
+            "sinkSecond(second) } else { sinkFirst(first)",
+        );
+    assert_ne!(caller, raw);
+    assert!(caller.contains("if (takeFirst) { sinkSecond(second) } else { sinkFirst(first) }"));
+    const FIRST: &str = "fun sinkFirst(own item: Guard): Unit { println(\"take first\") }\n";
+    const SECOND: &str = "fun sinkSecond(own item: Guard): Unit { println(\"take second\") }\n";
+    let directory = TemporaryDirectory::create().unwrap();
+    let root = directory.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/Main.ko"), &caller).unwrap();
+    fs::write(root.join("src/SinkFirst.ko"), FIRST).unwrap();
+    fs::write(root.join("src/SinkSecond.ko"), SECOND).unwrap();
+    let manifest = root.join("project.toml");
+    fs::write(&manifest, "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"cf-mirrored-split\"\nsource-roots = [\"src\"]\n").unwrap();
+    let prepared = prepare_project_unit(&manifest, &[], false).expect("actual production project");
+    let snapshot = &prepared.snapshot;
+    let sources = snapshot.sources();
+    let inputs = snapshot.inputs();
+    let names = snapshot.validated_names().unwrap();
+    let index = names.names().index();
+    let source_of = |text: &str| {
+        let [id] = prepared
+            .root_sources
+            .iter()
+            .copied()
+            .filter(|id| sources.source_text(*id) == Ok(text))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real authored source")
+        };
+        id
+    };
+    let [body, first_file, second_file] = [source_of(&caller), source_of(FIRST), source_of(SECOND)];
+    assert!(body != first_file && body != second_file && first_file != second_file);
+    let project = prepared.resource_sources.as_ref().unwrap();
+    let triple = project
+        .complementary_user_triple
+        .expect("real three-source admission");
+    assert!(
+        [body, first_file, second_file]
+            .into_iter()
+            .all(|id| triple.contains(&id))
+    );
+    assert!(project.production_loop_roots.is_none());
+    let raw = check_compilation_unit_types(sources, &inputs, names, &prepared.types).unwrap();
+    let receipt = complete_compilation_unit_types(sources, &inputs, names, &prepared.types, &raw)
+        .unwrap()
+        .to_owned_receipt();
+    let (outcome, _) =
+        analyze_final_basic_unit_ownership(sources, &inputs, names, &prepared.types, raw, &receipt)
+            .unwrap();
+    let (typed, owned) = outcome.into_result().unwrap();
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    let view =
+        prepared_resource_refine_view(sources, &inputs, names, &prepared.types, &typed, &owned)
+            .unwrap()
+            .expect("strict actual complementary resource receipt");
+    let [(caller_item, proof)] = view.callers().iter().collect::<Vec<_>>()[..] else {
+        panic!("one actual caller receipt")
+    };
+    let column = proof.additional_column().expect("second column");
+    assert_eq!(
+        proof.absent_arm(),
+        1,
+        "original older owner is consumed only in else"
+    );
+    assert!(column.consumes_on_opposite_arm());
+    assert_eq!(column.rank(), 0);
+    let unit = caller_item.source_unit();
+    let source_unit = |id: SourceUnitId| {
+        index
+            .source_units()
+            .get(id.index())
+            .filter(|row| row.id() == id)
+            .unwrap()
+            .source_id()
+    };
+    assert_eq!(source_unit(unit), body);
+    let caller_file = inputs
+        .iter()
+        .find(|input| input.source_id() == body)
+        .unwrap()
+        .parsed();
+    let expression = |id: UnitExpressionId| {
+        assert_eq!(id.source_unit(), unit);
+        caller_file
+            .ast()
+            .expressions()
+            .get(id.expression())
+            .unwrap()
+    };
+    let root_name = |id: UnitSymbolId| {
+        assert_eq!(id.source_unit(), unit);
+        let local = names
+            .names()
+            .source_units()
+            .iter()
+            .find(|row| row.source_unit() == unit)
+            .unwrap();
+        let symbol = local
+            .resolution()
+            .symbols()
+            .get(id.symbol().index())
+            .unwrap();
+        assert_eq!(symbol.id(), id.symbol());
+        assert_eq!(symbol.kind(), SymbolKind::Variable);
+        assert!(!symbol.is_synthetic());
+        symbol.name()
+    };
+    assert_eq!(root_name(proof.root()), "first");
+    assert_eq!(root_name(column.root()), "second");
+    assert_ne!(proof.root(), column.root());
+    let assert_call = |call, target, root, spelling, expected_file| {
+        let node = expression(call);
+        assert_eq!(sources.slice(node.span()), Ok(spelling));
+        let Expression::Call { arguments, .. } = node.payload() else {
+            panic!("actual call")
+        };
+        let [arg] = arguments.as_slice() else {
+            panic!("one actual owned arg")
+        };
+        let span = caller_file
+            .ast()
+            .expressions()
+            .get(arg.value)
+            .unwrap()
+            .span();
+        assert!(
+            matches!(names.names().references_at(unit, span), [reference] if reference.target() == &UnitReferenceTarget::Symbol(root))
+        );
+        let UnitCallableTarget::Declaration(id) = target else {
+            panic!("direct declared consumer")
+        };
+        let call = typed.types().call(call).unwrap();
+        assert_eq!(call.target(), UnitCallTarget::Declaration(id));
+        let [formal] = call.arguments() else {
+            panic!("one actual formal")
+        };
+        assert_eq!(formal.mode(), ParameterMode::Value);
+        let declared = index
+            .declarations()
+            .get(id.index())
+            .filter(|row| row.id() == id)
+            .unwrap();
+        assert_eq!(source_unit(declared.source_unit()), expected_file);
+    };
+    assert_call(
+        proof.call(),
+        proof.callee(),
+        proof.root(),
+        "sinkFirst(first)",
+        first_file,
+    );
+    assert_call(
+        column.call(),
+        column.callee(),
+        column.root(),
+        "sinkSecond(second)",
+        second_file,
+    );
+    assert_eq!(column.origin().source_id(), body);
+    let Expression::If {
+        then_branch,
+        else_branch: Some(otherwise),
+        ..
+    } = expression(proof.control()).payload()
+    else {
+        panic!("actual authored conditional")
+    };
+    let arm_call = |arm| {
+        let Statement::ControlBody { elements } =
+            caller_file.ast().statements().get(arm).unwrap().payload()
+        else {
+            panic!("ordinary arm body")
+        };
+        let [statement] = elements.as_slice() else {
+            panic!("one authored call per arm")
+        };
+        let Statement::Expression { expression } = caller_file
+            .ast()
+            .statements()
+            .get(*statement)
+            .unwrap()
+            .payload()
+        else {
+            panic!("actual arm call expression")
+        };
+        UnitExpressionId::new(unit, *expression)
+    };
+    assert_eq!(arm_call(*then_branch), column.call());
+    assert_eq!(arm_call(*otherwise), proof.call());
+    assert!(matches!(
+        expression(proof.returned()).payload(),
+        Expression::Return { value: None, .. }
+    ));
+    assert_eq!(
+        sources.slice(expression(proof.control()).span()),
+        Ok("if (takeFirst) { sinkSecond(second) } else { sinkFirst(first) }")
+    );
+    assert_eq!(
+        sources.slice(expression(proof.returned()).span()),
+        Ok("return")
+    );
+    let ordinary = proof.ordinary().expect("one interposed ordinary cleanup");
+    let UnitDropTarget::Named(sentinel) = ordinary.target() else {
+        panic!("actual ordinary named owner")
+    };
+    assert_eq!(root_name(sentinel), "sentinel");
+    assert_ne!(sentinel, proof.root());
+    assert_ne!(sentinel, column.root());
+    let point = UnitDropPoint::ControlTransfer(proof.returned());
+    assert_eq!(ordinary.point(), point);
+    assert_eq!(ordinary.value_origin().source_id(), body);
+    assert!(!ordinary.is_conditional_temporary());
+    assert!(
+        matches!(owned.drops().iter().filter(|row| row.point() == point).collect::<Vec<_>>()[..], [row] if *row == ordinary)
+    );
+    assert!(
+        matches!(owned.deferred(), [marker] if marker.expression() == proof.control() && marker.reason() == OwnershipDeferredReason::ResourceLifetime)
+    );
+    assert!(super::ResourceIntake::Project(project).allows(&view));
+}

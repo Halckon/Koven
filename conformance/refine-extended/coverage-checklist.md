@@ -258,3 +258,18 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 - E3：本批可空 Range RHS when 与反序具名 Borrow 实际 Unit 邻控已过，不重复；可空 Range RHS 的二元对照、Range 端点 `?` 原错误/副作用顺序、其余两项历史具名 Value Unit 路由仍待确切树定向；上表 BR child 和 N02 的有界功能、Map Unit 来源检查已在各后继确切树实际通过，待最终交付；更一般 BR 投影与活动载荷组合未核销。
 - V1 conformance 应按已启用 Spec → 原 probe/program → oracle → 实际去向核验；静态 75 条覆盖索引不是运行 route census，199 probe + 13 验收程序仍需最终固定树/双入口/适用双宿主完整证据。query_pipeline 的当前真实 Project route 未授权恢复观察桥，历史 Unit/Project 证据不能替代。
 - 最终 E2/E3 清单的原样、扩展与 Spec 补漏应在最终合流后按改动交界定向验证，随后才能对剩余 Compatibility 消费者逐项核销并处理 SPEC-0341 退役；目前不得将整个 E2/E3、Compatibility 或所有平台门禁记为完成。
+
+
+### 2026-12-24 · #980 容器变更方法与字段赋值交界（补漏，待验）
+
+对账 main `ea21b0503` 与本地候选 `ff074f5cf`：`collection_swap.rs` 原测试源码一致。下列历史本机证据只属于 [#980](https://github.com/Halckon/Koven/pull/980) 的归档实施合同，不是本地新候选或最新完整主干的实测，也不证明实际 Project Refine 路由。
+
+| 已有合同 | 复用现有双入口选择器（`native_cli::collection_swap`）及范围 |
+| --- | --- |
+| [SPEC-1295](../../docs/archive/specs/1295-inout-mutable-list-mutating-ops.md) | `inout_mutable_list_mutating_ops_work_on_both_entries`：Int 与带析构 Token 的 remove/insert/clear，归档 6/6。 |
+| [SPEC-1296](../../docs/archive/specs/1296-mutable-list-field-mutating-ops.md) | `mutable_list_field_mutating_ops_work_on_both_entries`：var/inout/this/嵌套字段，同样保留原 MoveOnly 清理，归档 7/7。 |
+| [SPEC-1297](../../docs/archive/specs/1297-mutable-list-field-add.md) | `mutable_list_field_add_works_on_both_entries`：普通及嵌套字段追加，带析构 Token 对照，归档 8/8。 |
+| [SPEC-1298](../../docs/archive/specs/1298-inout-mutable-list-index-assignment.md) | `inout_mutable_list_index_and_compound_assignment_work_on_both_entries`：Int 与 Double 的元素赋值／复合赋值，归档 9/9。 |
+| [SPEC-1299](../../docs/archive/specs/1299-container-field-index-assignment.md) | `container_field_index_and_compound_assignment_work_on_both_entries`：Array/MutableList 字段、this 及嵌套字段，归档 10/10。 |
+
+**新增唯一组合（未运行）：** `nested_inout_list_mutation_completes_receiver_reads_before_activation_on_both_entries` 对照 SPEC-1296/1297，与 [Guide 10 两阶段借用](../../docs/guide/10-ownership-borrowing-drop.md#two-phase-borrows方法接收者两阶段借用) 和 [Guide 12 顺序容器](../../docs/guide/12-collections-destructuring.md) 组合。在 `inout Outer` 内同一稳定嵌套字段 `h.inner.xs` 先 `add(size)`，再 `insertAt(size, xs[0])`：`size` 为独立 Int 临时值，元素按 own 契约复制 Int；并无跨到外层变异调用的同根 Shared loan。第一次输出 `3,2`，第二次由调用方重新读取并输出 `4:7,8,2,7`，两个入口各以 0 退出且 stderr 空。既有 #980 用例与 frontend 两阶段借用负控不删除；不从普通 `swap`/常量实参的证据推定本组合已通过，不放开独占借用活跃期间读写或 `foo(&x, x.size)` 普通实参冲突。新组合只登记未验行为，编译、实际 Unit/Project Refine 路由与清理凭据均未知，不作为缺陷报告或 Compatibility 退役证据。

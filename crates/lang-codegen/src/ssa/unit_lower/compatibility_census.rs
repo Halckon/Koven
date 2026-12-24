@@ -4,6 +4,7 @@ use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
 mod dead_callable_returning_if;
+mod direct_unit_abi;
 mod factory_array_formal_return;
 mod first_class_range_when;
 mod grouped_prefix_while_return;
