@@ -508,3 +508,78 @@ fn lexical_owners_lock_exact_recursion_boundaries_for_every_entry() {
 
     assert_eq!((accepted, rejected), (8, 8));
 }
+
+/// 左结合链与后缀链由循环解析，不消耗递归深度；但后续阶段沿 AST 递归，文件入口的 AST 高度
+/// 仍须落在同一实现预算内。
+#[test]
+fn iterative_left_spines_share_the_exact_recursion_budget() {
+    for (label, suffix, levels) in [
+        ("binary", " + a", 1),
+        ("logical", " && a", 1),
+        ("soft infix", " or a", 1),
+        ("cast", " as T", 1),
+        ("assert", "!!", 1),
+        ("propagate", "?", 1),
+        ("member", ".b", 1),
+        ("safe member", "?.b", 1),
+        ("bound reference", "::b", 1),
+        ("index", "[0]", 1),
+        ("call", "(1)", 1),
+        ("typed call", "<T>(1)", 1),
+        ("member call", ".b()", 2),
+    ] {
+        // 叶子 `a` 自身占一层。
+        let accepted = (RECURSION_LIMIT - 1) / levels;
+        let (sources, source_id) = add_source(format!("val x = a{}", suffix.repeat(accepted)));
+        let parsed = parse_file_twice(&sources, source_id, label);
+        assert!(parsed.diagnostics().is_empty(), "{label}");
+        assert_spine_rejected(format!("val x = a{}", suffix.repeat(accepted + 1)), label);
+    }
+}
+
+/// 多段各自在预算内的左脊经分组、实参、lambda 与控制体嵌套后，总高度仍须累计。
+#[test]
+fn nested_left_spines_accumulate_height_across_owners() {
+    let chain = " + a".repeat(400);
+    for (label, source) in [
+        ("group", format!("(((a{chain}){chain}){chain})")),
+        ("argument", format!("f(f(a{chain}){chain}){chain}")),
+        (
+            "lambda",
+            format!("{{ val x = {{ a{chain} }}{chain}\n x }}{chain}"),
+        ),
+        (
+            "control",
+            format!(
+                "if (b) {{ while (c) {{ a{chain} }} }} else {{ when {{ true -> a{chain}{chain} }}{chain} }}"
+            ),
+        ),
+        (
+            "interpolation",
+            format!("\"${{\"${{a{chain}}}\"{chain}}}\"{chain}"),
+        ),
+    ] {
+        assert_spine_rejected(format!("val x = {source}"), label);
+    }
+    // 相同规模的并列链不累计，避免把总 token 数误当深度。
+    let (sources, source_id) = add_source(format!(
+        "val x = f({})",
+        vec![format!("a{chain}"); 8].join(", ")
+    ));
+    let parsed = parse_file_twice(&sources, source_id, "sibling chains");
+    assert!(parsed.diagnostics().is_empty());
+}
+
+fn assert_spine_rejected(source: String, label: &str) {
+    let (sources, source_id) = add_source(source);
+    let lexed = lex_parser_source_twice(&sources, source_id, label);
+    assert_parser_error_twice(
+        &sources,
+        &lexed,
+        ParserInternalError::NestingLimitExceeded {
+            limit: RECURSION_LIMIT,
+        },
+        label,
+        parse_file,
+    );
+}

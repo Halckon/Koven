@@ -72,7 +72,9 @@ Parser 直接覆盖为 `parser_n1a_frontier`；`type_declaration_frontier` 在 M
 类型与来源接线由 `type_range_*` / `ownership_range_*` 验证，普通借用回归保持。
 
 错误恢复遵守 lexical owner、delimiter 和声明/block 边界；恢复必须单调前进。递归语法在隔离 worker
-栈和固定递归预算内执行，资源边界以内部错误返回。
+栈和固定递归预算内执行，资源边界以内部错误返回。左结合运算符链和后缀链由循环建立，不消耗
+递归深度；`parse_file` 由 `engine/ast_height.rs` 在插入节点时累计 expression 高度，并套用同一
+1024 上限（独立 expression/declaration/block 入口的产物不进入后续阶段，不受此限），使名称、类型与所有权阶段沿左脊递归时不会耗尽宿主栈。
 
 class-family 成员体及非法嵌套 class、companion 的恢复共用该预算。委托目标的字符串错误
 区由声明恢复状态机只消费该 lexical owner。枚举 payload 的显式分号也穿过嵌套 TypeRef

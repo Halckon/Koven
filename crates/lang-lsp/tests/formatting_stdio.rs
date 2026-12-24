@@ -190,3 +190,47 @@ fn deepest_parser_accepted_nesting_does_not_overflow_the_analysis_thread() {
     server.request(2, "textDocument/formatting", formatting);
     server.finish();
 }
+
+#[test]
+fn chain_past_the_parser_budget_is_reported_and_keeps_the_server_alive() {
+    // SPEC-1330：平坦左结合链曾绕过 parser 预算，使名称或类型阶段栈溢出并终止整个服务。
+    let mut server = Server::start();
+    server.request(1, "initialize", json!({"capabilities": {}}));
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": "file:///not-read/chain.ko", "languageId": "koven", "version": 1,
+            "text": format!("fun chain(): Int = 1{}\n", " + 1".repeat(20_000)),
+        }}),
+    );
+    let message = server
+        .messages
+        .recv_timeout(Duration::from_secs(60))
+        .expect("budget report");
+    let Message::Notification(notification) = message else {
+        panic!("expected a log notification, got {message:?}");
+    };
+    assert_eq!(notification.method, "window/logMessage");
+    assert!(
+        notification.params.to_string().contains("recursion budget"),
+        "{:?}",
+        notification.params
+    );
+
+    // 同一进程仍须能处理后续正常文档。
+    let uri = "file:///not-read/after.ko";
+    server.notify(
+        "textDocument/didOpen",
+        json!({"textDocument": {
+            "uri": uri, "languageId": "koven", "version": 1, "text": "val  after=1\n",
+        }}),
+    );
+    let edits = server.request(
+        2,
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": true}}),
+    );
+    assert_ne!(edits, json!([]));
+    server.finish();
+}
