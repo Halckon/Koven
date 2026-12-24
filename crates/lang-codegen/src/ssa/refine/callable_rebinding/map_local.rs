@@ -3,7 +3,6 @@
 //! The generic rebind consumer still requires the actual old slot to be dead
 //! and allocates a separately typed fresh slot.
 use super::*;
-use crate::ssa::model::LoanKind as SsaLoanKind;
 use lang_frontend::{
     ownership_checking::{MapIterationComponent, UnitClosureCaptureSource},
     parser::AssignmentOperator,
@@ -208,7 +207,7 @@ pub(super) fn checked(
         };
         if capture.mode != ClosureCaptureMode::Shared
             || capture.effect != ClosureCaptureEffect::Borrow
-            || capture.borrow_kind != Some(SsaLoanKind::Shared)
+            || capture.borrow_kind != Some(lang_frontend::ownership_checking::LoanKind::Shared)
             || capture.checked_callable_layout
             || capture.captured_view.is_some()
             || Some(capture.unit_ty) != inputs.concrete(ty)
