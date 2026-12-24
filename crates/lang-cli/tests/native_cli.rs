@@ -157,6 +157,8 @@ mod elvis_read_only_fallback;
 mod narrowed_container_for;
 #[path = "native_cli/narrowed_container_mutation.rs"]
 mod narrowed_container_mutation;
+#[path = "native_cli/narrowed_object_mutation.rs"]
+mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
 mod narrowed_owner_move;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]

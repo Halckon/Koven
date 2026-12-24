@@ -39,15 +39,14 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         let mut reassigned = Vec::new();
-        // 循环体内原地改写的容器会换掉视图，进入循环前先归还，体内按需重新取得。
-        let mut mutated = Vec::new();
+        // 循环体内原地改写的容器或对象会换掉视图，进入循环前先归还，体内按需重新取得。
         for (expression, node) in self.inputs.parsed.ast().expressions().iter() {
             let span = node.span();
             if loop_span.source_id() == span.source_id()
                 && loop_span.start() <= span.start()
                 && span.end() <= loop_span.end()
             {
-                mutated.extend(self.mutated_container(expression, node.payload()));
+                reassigned.extend(self.mutated_root(expression, node.payload()));
             }
             if loop_span.source_id() == span.source_id()
                 && loop_span.start() <= span.start()
@@ -59,11 +58,6 @@ impl Builder<'_, '_> {
                 && let Ok((Expression::Name, target_span)) = self.node(*target)
                 && let Ok(symbol) = self.reference(target_span)
             {
-                reassigned.push(symbol);
-            }
-        }
-        for receiver in mutated {
-            if let Ok(symbol) = self.named_container_symbol(receiver, loop_span) {
                 reassigned.push(symbol);
             }
         }

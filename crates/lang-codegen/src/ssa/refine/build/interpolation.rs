@@ -388,6 +388,7 @@ impl Builder<'_, '_> {
                 OwnerLoan {
                     loan: receiver,
                     scoped: false,
+                    narrowed: None,
                 },
                 span,
             )?

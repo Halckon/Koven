@@ -73,9 +73,15 @@ impl Checker<'_, '_> {
                             let view_ok = (self.class(narrowed) || self.move_value_class(narrowed))
                                 && mode == ParameterMode::Borrow
                                 && self.view_symbols.contains(&symbol);
+                            // 自有的可空 `var` 判空后可以独占借用：取出载荷、借用、再装回。
+                            let exclusive_ok = self.class(narrowed)
+                                && mode == ParameterMode::Inout
+                                && self.view_symbols.contains(&symbol)
+                                && self.parameter_mode(symbol).is_none();
                             let copy_ok = self.value_class(narrowed)
                                 && matches!(mode, ParameterMode::Borrow | ParameterMode::Value);
-                            return (fact.symbol() == symbol && (view_ok || copy_ok))
+                            return (fact.symbol() == symbol
+                                && (view_ok || exclusive_ok || copy_ok))
                                 .then_some(narrowed);
                         }
                         let ty = self.symbol_type(symbol)?;
@@ -435,7 +441,11 @@ impl Checker<'_, '_> {
             }
             UnitCallReceiverOrigin::ImplicitThis(declaration) => Owner::This(declaration),
         };
-        let ok = self.owner_type(owner, receiver.mode()) == Some(receiver_ty);
+        let ok = self.owner_type(owner, receiver.mode()) == Some(receiver_ty)
+            // `h.p.bump()`：沿普通 class 字段链逐层独占借用。
+            || matches!(owner, Owner::Expression(expression)
+                if receiver.mode() == ParameterMode::Inout
+                    && self.nested_field_owner(expression) == Some(receiver_ty));
         if receiver.mode() == ParameterMode::Inout
             || self.box_enum_type(receiver_ty)
             || self.move_value_class(receiver_ty)

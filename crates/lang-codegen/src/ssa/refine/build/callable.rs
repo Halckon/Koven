@@ -66,6 +66,7 @@ impl Builder<'_, '_> {
             super::field::OwnerLoan {
                 loan: source,
                 scoped: false,
+                narrowed: None,
             },
             span,
         )?;

@@ -5,7 +5,7 @@ use lang_frontend::{
     ast::ExpressionId, name_resolution::DeclarationId, parser::Expression, source::Span,
 };
 
-use super::super::{Builder, Lowered};
+use super::super::{Builder, Lowered, container::narrowed_owner::MutationOwner};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
@@ -26,6 +26,8 @@ pub(in crate::ssa::refine::build) enum OwnerRef {
 pub(in crate::ssa::refine::build) struct OwnerLoan {
     pub(in crate::ssa::refine::build) loan: Slot,
     pub(in crate::ssa::refine::build) scoped: bool,
+    /// 借的是判空后取出的载荷：归还借用后要装回原绑定。
+    pub(in crate::ssa::refine::build) narrowed: Option<MutationOwner>,
 }
 
 impl Builder<'_, '_> {
@@ -57,9 +59,15 @@ impl Builder<'_, '_> {
                                 return Ok(OwnerLoan {
                                     loan: view,
                                     scoped: false,
+                                    narrowed: None,
                                 });
                             }
-                            return Err(error(LoweringErrorKind::InvalidModel, span));
+                            let symbol = self.reference(expression_span)?;
+                            let narrowed = self.mutation_owner(expression, symbol, span)?;
+                            return Ok(OwnerLoan {
+                                narrowed: Some(narrowed),
+                                ..self.lend(narrowed.slot, kind, span)?
+                            });
                         }
                         if let Ok(symbol) = self.reference(expression_span) {
                             match self.borrowed.get(&symbol).copied() {
@@ -95,6 +103,7 @@ impl Builder<'_, '_> {
                 Ok(OwnerLoan {
                     loan,
                     scoped: false,
+                    narrowed: None,
                 })
             }
             (EntityType::Value(_), LoanKind::Shared) => self.lend(loan, LoanKind::Shared, span),
@@ -118,7 +127,11 @@ impl Builder<'_, '_> {
             EntityType::Loan { kind, target },
             span,
         )?;
-        Ok(OwnerLoan { loan, scoped: true })
+        Ok(OwnerLoan {
+            loan,
+            scoped: true,
+            narrowed: None,
+        })
     }
 
     /// A shared call operand: an exclusive loan held by this function is narrowed to a
@@ -145,6 +158,7 @@ impl Builder<'_, '_> {
         Ok(OwnerLoan {
             loan: reborrow,
             scoped: true,
+            narrowed: None,
         })
     }
 
@@ -157,7 +171,8 @@ impl Builder<'_, '_> {
         if loan.scoped {
             self.push(ROp::BorrowEnd { loan: loan.loan }, Vec::new(), span)?;
         }
-        Ok(())
+        loan.narrowed
+            .map_or(Ok(()), |owner| self.finish_mutation(owner, span))
     }
 
     pub(in crate::ssa::refine::build) fn is_field_target(&self, mut target: ExpressionId) -> bool {

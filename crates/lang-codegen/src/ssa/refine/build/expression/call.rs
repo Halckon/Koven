@@ -149,6 +149,7 @@ impl Builder<'_, '_> {
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
+        let mut narrowed_receiver = None;
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -764,9 +765,10 @@ impl Builder<'_, '_> {
             let callee = forward.as_ref().map_or(callee, |(_, target, _)| *target);
             let (receiver, r_loans) = match receiver {
                 Some(receiver) => {
-                    let (operand, r_loans, r_wb) = self.receiver_at_call(receiver, span)?;
-                    writebacks.extend(r_wb);
-                    (Some(operand), r_loans)
+                    let active = self.receiver_at_call(receiver, span)?;
+                    writebacks.extend(active.writeback);
+                    narrowed_receiver = active.narrowed;
+                    (Some(active.operand), active.loans)
                 }
                 None => (None, Vec::new()),
             };
@@ -852,6 +854,9 @@ impl Builder<'_, '_> {
         }
         for writeback in writebacks {
             self.write_back(writeback)?;
+        }
+        if let Some(owner) = narrowed_receiver {
+            self.finish_mutation(owner, span)?;
         }
         if let Some(callee) = invoked_callee {
             self.drops(UnitDropPoint::AfterExpression(self.unit(callee)))?;

@@ -10,7 +10,10 @@ use lang_frontend::{
     },
 };
 
-use super::{Builder, Lowered, callable::ProjectionLoan, field::OwnerRef};
+use super::{
+    Builder, Lowered, callable::ProjectionLoan, container::narrowed_owner::MutationOwner,
+    field::OwnerRef,
+};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId},
@@ -32,6 +35,14 @@ pub(in crate::ssa::refine::build) mod receiver {
             target: SsaTypeId,
             writeback: super::super::inout::Writeback,
         },
+    }
+
+    /// 调用期间实际使用的接收者，以及归还借用后要做的写回。
+    pub(in crate::ssa::refine::build) struct ActiveReceiver {
+        pub(in crate::ssa::refine::build) operand: Slot,
+        pub(in crate::ssa::refine::build) loans: Vec<Slot>,
+        pub(in crate::ssa::refine::build) writeback: Option<super::super::inout::Writeback>,
+        pub(in crate::ssa::refine::build) narrowed: Option<MutationOwner>,
     }
 
     impl Builder<'_, '_> {
@@ -306,17 +317,45 @@ pub(in crate::ssa::refine::build) mod receiver {
             &mut self,
             receiver: Receiver,
             span: Span,
-        ) -> Result<(Slot, Vec<Slot>, Option<super::super::inout::Writeback>), LoweringError>
-        {
+        ) -> Result<ActiveReceiver, LoweringError> {
             match receiver {
-                Receiver::Ready { operand, loans } => Ok((operand, loans, None)),
+                Receiver::Ready { operand, loans } => Ok(ActiveReceiver {
+                    operand,
+                    loans,
+                    writeback: None,
+                    narrowed: None,
+                }),
                 Receiver::Reserved(owner) => {
+                    if let OwnerRef::Expression(expression) = owner
+                        && self.field_projection(expression).is_some()
+                    {
+                        let chain = self.nested_owner_loans(expression, span)?;
+                        let operand = chain
+                            .last()
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                            .loan;
+                        return Ok(ActiveReceiver {
+                            operand,
+                            loans: chain
+                                .iter()
+                                .filter(|loan| loan.scoped)
+                                .map(|loan| loan.loan)
+                                .collect(),
+                            writeback: None,
+                            narrowed: chain.iter().find_map(|loan| loan.narrowed),
+                        });
+                    }
                     let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
                     let mut loans = Vec::new();
                     if loan.scoped {
                         loans.push(loan.loan);
                     }
-                    Ok((loan.loan, loans, None))
+                    Ok(ActiveReceiver {
+                        operand: loan.loan,
+                        loans,
+                        writeback: None,
+                        narrowed: loan.narrowed,
+                    })
                 }
                 Receiver::ReservedInline {
                     place,
@@ -334,7 +373,12 @@ pub(in crate::ssa::refine::build) mod receiver {
                         },
                         span,
                     )?;
-                    Ok((loan, vec![loan], Some(writeback)))
+                    Ok(ActiveReceiver {
+                        operand: loan,
+                        loans: vec![loan],
+                        writeback: Some(writeback),
+                        narrowed: None,
+                    })
                 }
             }
         }
