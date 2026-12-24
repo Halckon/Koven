@@ -874,6 +874,7 @@ impl Builder<'_, '_> {
             original,
             carrier,
         };
+        self.bind_invariant_outer_split_join(join, span)?;
         Ok(())
     }
 

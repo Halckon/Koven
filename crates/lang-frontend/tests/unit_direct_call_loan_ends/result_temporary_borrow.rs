@@ -120,3 +120,82 @@ fun run(): Unit {{ show({producer}) }}"#
         }
     }
 }
+
+#[test]
+fn scalar_string_result_temporary_receipts_keep_exact_loan_and_drop() {
+    for (success, payload, supported) in [
+        ("Int", "code", true),
+        ("Boolean", "fail", true),
+        ("String", r#""good""#, false),
+    ] {
+        for (arguments, admitted) in [
+            ("true, 7", true),
+            ("false, -7", true),
+            ("true, 3 + 4", false),
+            ("true, -(3 + 4)", false),
+            ("fail = true, code = 7", false),
+            ("true, effect()", false),
+        ] {
+            let producer = format!("make({arguments})");
+            let consumer = format!("show({producer})");
+            let text = format!(
+                r#"fun effect(): Int {{
+    println("side")
+    return 7
+}}
+fun make(fail: Boolean, code: Int): Result<{success}, String> {{
+    if (fail) {{ return Err("bad") }}
+    return Ok({payload})
+}}
+fun show(outcome: Result<{success}, String>): Unit {{}}
+fun run(): Unit {{ {consumer} }}"#
+            );
+            for root in ["single", "src"] {
+                let (snapshot, unit) = observe_with_real_result(&text, root);
+                let sources = snapshot.sources();
+                let matching: Vec<_> = unit
+                    .loans()
+                    .iter()
+                    .filter(|loan| sources.slice(loan.end_span()).ok() == Some(consumer.as_str()))
+                    .collect();
+                let [loan] = matching.as_slice() else {
+                    panic!("{root} {success} {consumer}: one source-qualified loan {matching:?}");
+                };
+                assert_eq!(loan.kind(), LoanKind::Shared);
+                assert_eq!(loan.target(), &UnitLoanTarget::Temporary(loan.argument()));
+                assert_eq!(sources.slice(loan.begin_span()), Ok(producer.as_str()));
+                assert!(unit.call_argument_completed(loan.argument()));
+                assert_eq!(unit.call_may_dispatch(loan.call()), Some(true));
+                assert_eq!(unit.call_may_dispatch(loan.argument()), Some(true));
+                let point = UnitDropPoint::CallReturn(loan.call());
+                let ends: Vec<_> = unit
+                    .direct_call_loan_ends()
+                    .iter()
+                    .filter(|end| end.point() == point || end.loan() == *loan)
+                    .collect();
+                let drops: Vec<_> = unit
+                    .drops()
+                    .iter()
+                    .filter(|drop| drop.point() == point)
+                    .collect();
+                let [drop] = drops.as_slice() else {
+                    panic!("{root} {success} {consumer}: one actual Result drop {drops:?}");
+                };
+                assert_eq!(drop.target(), UnitDropTarget::Temporary(loan.argument()));
+                assert_eq!(drop.value_origin(), loan.begin_span());
+                assert!(!drop.is_conditional_temporary());
+                if admitted && supported {
+                    let [end] = ends.as_slice() else {
+                        panic!("{root} {success} {consumer}: one actual call end {ends:?}");
+                    };
+                    assert_eq!(end.loan(), *loan);
+                    assert_eq!(end.point(), point);
+                    assert_eq!(end.preceding_drops(), 0);
+                    assert_eq!(end.preceding_call_loan_ends(), 0);
+                } else {
+                    assert!(ends.is_empty(), "{root} {success} {consumer}: {ends:?}");
+                }
+            }
+        }
+    }
+}

@@ -590,7 +590,9 @@ mod named_route {
     }
 
     fn check(require_receipt: bool) {
-        let text = "fun inspect(value: String): Int = 1\nfun run(own source: String): Unit { inspect(source) }";
+        // Conditional bodies remain outside the closed unused-Shared Int route.
+        // The caller rather than the callee must supply this migration evidence.
+        let text = "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source) }";
         let mut sources = SourceMap::new();
         let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "named.ko", text);
         let (environment, types) = standard_environments();
@@ -648,10 +650,10 @@ mod named_route {
     #[test]
     fn neighboring_named_shapes_preserve_legacy_routes_without_receipts() {
         for text in [
-            "fun inspect(value: String): Int = 1\nfun run(source: String): Unit { inspect(source) }",
-            "fun inspect(value: String): Int = 1\nfun run(own source: String): Unit { inspect(source); inspect(source) }",
+            "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(source: String): Unit { inspect(source) }",
+            "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source); inspect(source) }",
             "fun inspect(value: String): Boolean = true\nfun run(own source: String): Unit { inspect(source) }",
-            "fun inspect(value: String): Int = 1\nfun run(own source: String, flag: Boolean): Unit { inspect(source) }",
+            "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String, flag: Boolean): Unit { inspect(source) }",
         ] {
             let mut sources = SourceMap::new();
             let (source, parsed) =
@@ -688,8 +690,11 @@ mod named_route {
                 let (program, _) = lowered.unwrap();
                 verify_program(&program).unwrap();
                 crate::llvm::render_verified_program(&program).unwrap();
-                assert!(routing.is_empty());
-                assert!(receipts.is_empty());
+                assert!(routing.is_empty(), "neighboring shape {text}: {routing:?}");
+                assert!(
+                    receipts.is_empty(),
+                    "neighboring shape {text}: {receipts:?}"
+                );
             }
         }
     }
@@ -705,9 +710,12 @@ mod named_receipts {
 
     #[test]
     fn named_int_and_unit_receipts_preserve_real_observer_off_products() {
+        // Use a block return for the Int case: a closed literal expression now
+        // legitimately refines, but the original one-constant callee witness
+        // and observer-off comparison need an independently legacy body.
         for (text, result_count) in [
             (
-                "fun inspect(value: String): Int = 1\nfun run(own source: String): Unit { inspect(source) }",
+                "fun inspect(value: String): Int { return 1 }\nfun run(own source: String): Unit { inspect(source) }",
                 1,
             ),
             (
@@ -818,6 +826,25 @@ mod named_receipts {
                     };
                     assert_ne!(parameter.function(), loan.function());
                     assert_eq!(method.instructions.len(), result_count);
+                    // Preserve the exact single-constant / empty Unit callee,
+                    // including actual result delivery, not a weaker route count.
+                    let values = if result_count == 1 {
+                        let constant = &method.instructions[0];
+                        assert_eq!(
+                            constant.operation,
+                            Operation::Constant(ScalarConstant::Integer(1))
+                        );
+                        let [EntityId::Value(value)] = constant.results.as_slice() else {
+                            panic!("one actual constant result")
+                        };
+                        vec![*value]
+                    } else {
+                        vec![]
+                    };
+                    assert_eq!(
+                        method.blocks[0].terminator.as_ref().unwrap().kind,
+                        TerminatorKind::Return { values }
+                    );
                     if let [receipt] = receipts.as_slice() {
                         assert_eq!(receipt.ids, region.action_ids().collect::<Vec<_>>());
                         assert_eq!(Some(receipt.callable), region.callable());

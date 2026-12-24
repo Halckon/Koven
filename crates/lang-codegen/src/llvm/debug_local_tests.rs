@@ -589,9 +589,7 @@ fn lldb_reads_koven_string_parameter_and_local_values() {
     );
 }
 
-#[test]
-fn compatibility_dwarf_emits_string_struct_and_reassignment_stores() {
-    let source = "\
+const GREET_DEBUG_SOURCE: &str = "\
 fun greet(prefix: String, own suffix: String): String {
     var msg = prefix + \"-\"
     println(msg)
@@ -602,7 +600,9 @@ fun entry() {
     println(greet(\"ko\", \"ven\"))
 }
 ";
-    let unit = UnitSource::analyze("compat_str.ko", source).expect("frontend analysis");
+#[test]
+fn compatibility_dwarf_emits_string_struct_and_reassignment_stores() {
+    let unit = UnitSource::analyze("compat_str.ko", GREET_DEBUG_SOURCE).expect("frontend analysis");
     unit.assert_frontend_clean();
     let entry_decl = unit.declaration(
         "entry",
@@ -625,7 +625,43 @@ fun entry() {
     );
 
     let ir = render_verified_program_with_debug(&program, unit.sources(), entry).expect("debug IR");
-    assert_dwarf_string_layout_and_borrow_param(&ir, "prefix");
+    assert_greet_debug_ir(&ir);
+}
+
+#[test]
+fn default_refine_dwarf_emits_string_struct_and_reassignment_stores() {
+    let unit = UnitSource::analyze("compat_str.ko", GREET_DEBUG_SOURCE).expect("frontend analysis");
+    unit.assert_frontend_clean();
+    let entry_decl = unit.declaration(
+        "entry",
+        lang_frontend::name_resolution::SymbolKind::Function,
+    );
+    let (result, refined_routes) = crate::ssa::observe_routing(|| unit.lower_entry(entry_decl));
+    let (program, entry) = result.expect("ordinary Unit lowering");
+    let greet_decl = unit.declaration(
+        "greet",
+        lang_frontend::name_resolution::SymbolKind::Function,
+    );
+    let greet_origin = crate::ssa::model::Origin::Source(unit.declaration_span(greet_decl));
+    let [greet_fn] = program
+        .modules
+        .iter()
+        .flat_map(|module| &module.functions)
+        .filter(|function| function.origin == greet_origin)
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("exactly one authored greet instance")
+    };
+    let ir = render_verified_program_with_debug(&program, unit.sources(), entry).expect("debug IR");
+    assert_greet_debug_ir(&ir);
+    assert!(
+        refined_routes.contains(&greet_fn.name),
+        "the original greet body must actually lower through Refine: {refined_routes:?}"
+    );
+}
+
+fn assert_greet_debug_ir(ir: &str) {
+    assert_dwarf_string_layout_and_borrow_param(ir, "prefix");
     assert!(
         ir.contains("!DILocalVariable(name: \"suffix\", arg: 2,"),
         "{ir}"
@@ -634,6 +670,6 @@ fun entry() {
     assert_eq!(
         ir.matches(", ptr %dbg.msg,").count(),
         2,
-        "Compatibility mutable `var msg: String` must emit two stores:\n{ir}"
+        "mutable `var msg: String` must emit two stores:\n{ir}"
     );
 }

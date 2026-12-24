@@ -82,6 +82,25 @@ fn ordinary_selected_callback_executes_zero_one_and_two_calls_per_arm() {
 }
 
 #[test]
+fn callback_first_selected_callback_executes_zero_one_and_two_calls_per_arm() {
+    let source = CB01_REPEAT
+        .replace(
+            "fun invoke(times: Int, action: () -> Unit)",
+            "fun invoke(action: () -> Unit, times: Int)",
+        )
+        .replace("invoke(times, selected)", "invoke(selected, times)");
+    assert_ne!(source, CB01_REPEAT);
+    for output in run_cb01("cb01-callback-first", &source) {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"start 0\nowners left/right\nstart 0\nowners left/right\nstart 1\nleft\nowners left/right\nstart 1\nright\nowners left/right\nstart 2\nleft\nleft\nowners left/right\nstart 2\nright\nright\nowners left/right\n"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
 fn ordinary_selected_callback_escape_keeps_the_original_diagnostic() {
     for output in run_cb01("cb01-selected-escape", CB01_ESCAPE) {
         assert!(!output.status.success(), "{output:?}");

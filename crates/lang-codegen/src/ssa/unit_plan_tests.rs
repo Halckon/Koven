@@ -329,6 +329,7 @@ mod body_type_budget {
     }
 }
 mod callable_identity;
+mod lp01_outer_common_borrow;
 mod lp01_retained_callable;
 mod canonical_callables {
     //! Both concrete Function identity and its mode labels remain frontend-owned.

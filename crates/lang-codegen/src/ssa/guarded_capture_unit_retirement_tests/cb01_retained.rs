@@ -8,11 +8,27 @@ const SOURCE: &str = include_str!(
 
 #[test]
 fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
+    assert_retained_delivery(SOURCE, false);
+}
+
+#[test]
+fn callback_first_cb01_retains_both_roots_through_actual_refine_delivery() {
+    let source = SOURCE
+        .replace(
+            "fun invoke(times: Int, action: () -> Unit)",
+            "fun invoke(action: () -> Unit, times: Int)",
+        )
+        .replace("invoke(times, selected)", "invoke(selected, times)");
+    assert_ne!(source, SOURCE);
+    assert_retained_delivery(&source, true);
+}
+
+fn assert_retained_delivery(source: &str, callback_first: bool) {
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("cb01-retained.ko", SOURCE)
+            UnitSource::analyze_rooted("cb01-retained.ko", source)
         } else {
-            UnitSource::analyze("cb01-retained.ko", SOURCE)
+            UnitSource::analyze("cb01-retained.ko", source)
         }
         .expect("original strict Unit");
         unit.assert_frontend_clean();
@@ -124,9 +140,14 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
                     else {
                         return None;
                     };
-                    let [EntityId::Loan(scalar), EntityId::Loan(view)] = arguments.as_slice()
+                    let [EntityId::Loan(first), EntityId::Loan(second)] = arguments.as_slice()
                     else {
                         return None;
+                    };
+                    let (scalar, view) = if callback_first {
+                        (second, first)
+                    } else {
+                        (first, second)
                     };
                     Some((index, *callee, *scalar, *view))
                 })
@@ -219,12 +240,29 @@ fn original_cb01_retains_both_roots_through_actual_refine_delivery() {
             assert!(
                 drop_position(skipped) < print && print < view_index && view_index < call_index
             );
-            assert!(
-                call_index < end(view)
-                    && end(view) < end(parent)
-                    && end(parent) < end(scalar)
-                    && end(scalar) < drop_position(selected)
-            );
+            if callback_first {
+                let scalar_index = instructions
+                    .iter()
+                    .position(|inst| inst.results == [EntityId::Loan(scalar)])
+                    .unwrap();
+                assert!(view_index < scalar_index && scalar_index < call_index);
+                // The independent scalar and callable loans may retire in
+                // either order after dispatch, but the callable view must end
+                // before its parent and neither loan may outlive the holder.
+                assert!(call_index < end(scalar) && end(scalar) < drop_position(selected));
+                assert!(
+                    call_index < end(view)
+                        && end(view) < end(parent)
+                        && end(parent) < drop_position(selected)
+                );
+            } else {
+                assert!(
+                    call_index < end(view)
+                        && end(view) < end(parent)
+                        && end(parent) < end(scalar)
+                        && end(scalar) < drop_position(selected)
+                );
+            }
             assert!(!instructions.iter().any(
                 |inst| matches!(inst.operation, Operation::Drop { owner } if roots.contains(&owner))
             ));

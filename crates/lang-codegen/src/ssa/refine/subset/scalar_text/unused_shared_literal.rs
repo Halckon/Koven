@@ -1,0 +1,229 @@
+//! Closed Int expression proof for an untouched incoming Shared non-scalar formal.
+use super::*;
+use lang_frontend::{
+    name_resolution::SymbolKind,
+    ownership_checking::{OwnershipBindingKind, UnitDropPoint},
+    parser::{FunctionBody, FunctionForm, IntegerLiteralKind, NameMarker, ParameterModeMarker},
+    type_checking::{Copyability, UnitCallableTarget, UnitItemId},
+};
+
+impl Checker<'_, '_> {
+    /// A single concrete Shared incoming parameter may remain unused by an
+    /// ordinary closed Int arithmetic body. No authority is granted to read the
+    /// parameter, to release it, or to widen other non-scalar signatures.
+    pub(super) fn unused_shared_closed_scalar_signature(&self) -> bool {
+        let inputs = self.inputs;
+        let (Some(item), [formal], [ParameterMode::Borrow], RefineBody::Expression(expression)) = (
+            inputs.function_item,
+            inputs.parameters.as_slice(),
+            inputs.modes.as_slice(),
+            &inputs.body,
+        ) else {
+            return false;
+        };
+        if inputs.receiver.is_some()
+            || inputs.static_self.is_some()
+            || inputs.borrow_return.is_some()
+            || inputs.carrier_return.is_some()
+            || !inputs.substitutions.is_empty()
+            || !inputs.callables.is_empty()
+            || inputs.direct_capture_worker.is_some()
+            || inputs.owned.binding_kind(*formal) != Some(OwnershipBindingKind::Shared)
+            || formal.source_unit() != inputs.source_unit
+            || !matches!(
+                inputs.typed.types().get(inputs.return_type),
+                Some(UnitTypeKind::Builtin(BuiltinType::Int))
+            )
+        {
+            return false;
+        }
+        let Some(key) = inputs.source_plan.source(inputs.source_token) else {
+            return false;
+        };
+        let UnitCallableTarget::Declaration(declaration) = key.target() else {
+            return false;
+        };
+        if key.is_specialized() || key.deinit_owner().is_some() {
+            return false;
+        }
+        let Some(selected) = inputs
+            .names
+            .names()
+            .index()
+            .declarations()
+            .get(declaration.index())
+        else {
+            return false;
+        };
+        if selected.id() != declaration
+            || selected.source_unit() != inputs.source_unit
+            || selected.root() != item
+            || selected.kind() != SymbolKind::Function
+        {
+            return false;
+        }
+        let ast = inputs.parsed.ast();
+        let Ok(function) = ast.items().get(item) else {
+            return false;
+        };
+        let Item::Function {
+            extension_receiver: None,
+            type_parameters,
+            parameters,
+            form:
+                FunctionForm::Explicit {
+                    result_source: None,
+                    body:
+                        FunctionBody::Expression {
+                            expression: actual, ..
+                        },
+                    ..
+                },
+            ..
+        } = function.payload()
+        else {
+            return false;
+        };
+        let [parameter] = parameters.as_slice() else {
+            return false;
+        };
+        let NameMarker::Present(marker) = parameter.name else {
+            return false;
+        };
+        if !type_parameters.is_empty()
+            || actual != expression
+            || !matches!(
+                parameter.mode_marker,
+                None | Some(ParameterModeMarker::Borrow(_))
+            )
+        {
+            return false;
+        }
+        let Some(source) = inputs
+            .names
+            .names()
+            .source_units()
+            .get(inputs.source_unit.index())
+        else {
+            return false;
+        };
+        let Some(symbol) = source.resolution().symbols().get(formal.symbol().index()) else {
+            return false;
+        };
+        if symbol.id() != formal.symbol()
+            || symbol.kind() != SymbolKind::ValueParameter
+            || symbol.span() != marker
+            || symbol.is_synthetic()
+        {
+            return false;
+        }
+        let Some(ty) = self.symbol_type(*formal) else {
+            return false;
+        };
+        if inputs.typed.symbol_type(*formal) != Some(ty)
+            || !(self.string(ty) || self.closed_nonresource_class(ty))
+        {
+            return false;
+        }
+        let Ok(root) = ast.expressions().get(*expression) else {
+            return false;
+        };
+        let span = root.span();
+        if inputs
+            .references
+            .range((span.start(), 0)..=(span.end(), usize::MAX))
+            .next()
+            .is_some()
+        {
+            return false;
+        }
+        // Reuse shared scoped / exact-point indices rather than scanning the
+        // whole compilation unit once per eligible function.
+        let Some(index) = inputs.drop_index else {
+            return false;
+        };
+        let facts = inputs.owned.drops();
+        let end_rows = inputs.owned.direct_call_loan_ends();
+        let entry = UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item));
+        index
+            .candidates(inputs.names, inputs.source_unit, function.span(), facts)
+            .is_some_and(|rows| rows.is_empty())
+            && index
+                .conditional_candidates(
+                    inputs.names,
+                    inputs.source_unit,
+                    function.span(),
+                    inputs.owned.conditional_receiver_drops(),
+                )
+                .is_some_and(|rows| rows.is_empty())
+            && index.emission_rows(entry, facts).is_empty()
+            && index.direct_call_end_rows(entry, end_rows).is_empty()
+            && self.closed_int_body(*expression)
+    }
+
+    /// The ordinary scalar builder still checks and emits every arithmetic
+    /// operation (including its process-fatal failure edge). This proof only
+    /// excludes all reads, calls, control effects and new custody in the tree.
+    fn closed_int_body(&self, root: ExpressionId) -> bool {
+        let inputs = self.inputs;
+        let Some(index) = inputs.drop_index else {
+            return false;
+        };
+        let ast = inputs.parsed.ast();
+        let Ok(root_node) = ast.expressions().get(root) else {
+            return false;
+        };
+        let scope = root_node.span();
+        if inputs.typed.copyability(inputs.return_type) != Copyability::Copyable {
+            return false;
+        }
+        let mut pending = vec![root];
+        let mut seen = std::collections::BTreeSet::new();
+        let points_empty = |point| {
+            index.emission_rows(point, inputs.owned.drops()).is_empty()
+                && index
+                    .direct_call_end_rows(point, inputs.owned.direct_call_loan_ends())
+                    .is_empty()
+        };
+        while let Some(expression) = pending.pop() {
+            let Ok(node) = ast.expressions().get(expression) else {
+                return false;
+            };
+            let span = node.span();
+            let id = self.id(expression);
+            if !seen.insert(expression.index())
+                || span.source_id() != scope.source_id()
+                || span.start() < scope.start()
+                || span.end() > scope.end()
+                || inputs.typed.expression_type(id) != Some(inputs.return_type)
+                || inputs.typed.expression_falls_through(id) != Some(true)
+                || inputs.typed.call(id).is_some()
+                || inputs.typed.ownership_primitive(id).is_some()
+                || inputs.typed.construction(id).is_some()
+                || inputs.typed.aggregate_projection(id).is_some()
+                || inputs.typed.result_propagation(id).is_some()
+                || index.call_loan_count(id, inputs.owned.loans()) != 0
+                || index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) != 0
+                || !points_empty(UnitDropPoint::AfterExpression(id))
+            {
+                return false;
+            }
+            match *node.payload() {
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {}
+                Expression::Group { expression } => pending.push(expression),
+                Expression::Binary {
+                    left,
+                    operator,
+                    right,
+                    ..
+                } if crate::ssa::closure::integer::checked_operator(operator).is_some()
+                    && points_empty(UnitDropPoint::AfterBinaryOperands(id)) =>
+                {
+                    pending.extend([right, left]);
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}

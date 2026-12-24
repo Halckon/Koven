@@ -1377,6 +1377,14 @@
 - [SPEC-1299](1299-container-field-index-assignment.md)：可变字段接收者的容器元素赋值与复合赋值支持
 - [SPEC-1308](1308-v1-l1-nullable-move-enum-construction.md)：可空 MoveOnly `enum class?` 构造、判空、`!!` 解包与值类字段存储
 - [SPEC-1309](1309-v1-n02-nullable-move-enum-when.md)：可空 MoveOnly `enum class?` 两分支 `null`/`else` 的 `when` 匹配与窄化借用（N02 收尾）
+- [SPEC-1300](1300-v1-l1-move-nullable-string-equality.md)：MoveOnly `value class` / `enum class` 的可空 `String?` 字段与载荷支持直接 `==`/`!=`
+- [SPEC-1301](1301-v1-l1-move-nullable-value-class-fields-equality.md)：MoveOnly `value class` 的可空与嵌套可空 `value class?` 字段支持直接 `==`/`!=`
+- [SPEC-1302](1302-v1-l1-top-level-nullable-move-value-class-equality.md)：顶层可空 MoveOnly `value class?` 直接 `==`/`!=` 支持
+- [SPEC-1303](1303-v1-l1-generic-equatable-move-equality.md)：泛型 `T: Equatable` 函数体支持 MoveOnly `value class` / `enum class` 的 `==`/`!=`
+- [SPEC-1304](1304-v1-l1-move-nullable-equatable-bound.md)：含 `String?` 或可空 MoveOnly 值类字段的 MoveOnly 类型满足 `Equatable` 上界
+- [SPEC-1305](1305-v1-l1-top-level-nullable-move-equatable-bound.md)：顶层可空 MoveOnly 值类满足 `Equatable` 上界
+- [SPEC-1306](1306-v1-l1-move-value-float-equatable-bound.md)：含浮点字段的 MoveOnly `value class` 满足 `Equatable` 上界
+- [SPEC-1307](1307-v1-l1-generic-move-value-equatable-bound.md)：封闭泛型 MoveOnly `value class` 满足 `Equatable` 上界
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退

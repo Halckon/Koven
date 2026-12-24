@@ -2,21 +2,12 @@
 use super::*;
 use crate::{ssa::model::FunctionId, test_support::diagnostics::assert_eq_diagnostic};
 
+#[path = "scalar/unused_shared_closed.rs"]
+mod unused_shared_closed;
+
 #[test]
-fn scalar_trigger_preserves_non_scalar_signature_boundaries() {
-    for source in [
-        "class Token()\nfun f(t: Token): Int = 1",
-        "fun f(s: String): Int = 1",
-    ] {
-        let (result, routed) = route(source);
-        let program =
-            result.unwrap_or_else(|error| panic!("existing source failed: {source}: {error:?}"));
-        assert!(
-            !routed,
-            "the scalar-only trigger must not widen non-scalar signatures: {source}"
-        );
-        crate::llvm::render_verified_program(&program).expect("existing path still verifies");
-    }
+fn unused_shared_non_scalar_literal_signatures_refine_without_a_broad_gate() {
+    unused_shared_closed::assert_ordinary_routes();
 }
 
 #[test]
@@ -31,13 +22,13 @@ fn non_scalar_signatures_project_routing_and_native_output_are_stable() {
         let (program, _, routed) = lower_project(helper, consumer, reverse);
         for name in ["koven.p.borrow_token.d", "koven.p.borrow_str.d"] {
             assert!(
-                !routed.iter().any(|r| r.starts_with(name)),
+                routed.iter().any(|r| r.starts_with(name)),
                 "{name}: {routed:?}"
             );
         }
         assert!(
             routed.iter().any(|r| r.starts_with("koven.p.own_str.d")),
-            "only the owned String has a checked entry retirement: {routed:?}"
+            "the owned String retains its checked entry retirement: {routed:?}"
         );
         crate::ssa::verify::verify_program(&program).expect("complete SSA/ownership verifier");
         let llvm = crate::llvm::render_verified_program(&program).expect("non-scalar project LLVM");
@@ -268,31 +259,36 @@ fn scalar_checked_arithmetic_still_aborts_instead_of_wrapping_or_dividing_by_zer
 
 #[test]
 fn refined_linear_and_legacy_branch_helpers_coexist_in_the_native_program() {
-    let source = "fun linear(x: Int): Int = x + 1\n\
-                  fun compat_tag(s: String): Int = 1\n\
-                  fun main(): Unit {\n\
-                      var marker: Int = 0\n\
-                      val previous = replace(&marker, 1)\n\
-                      if (previous == 0 && marker == 1 && linear(40) == 41 && compat_tag(\"ok\") == 1) { println(\"mixed-linear-ok\") }\n\
-                  }";
-    let (run, routed) = observe_routing(|| {
-        crate::native_tests::emit_link_and_run("mixed_linear.ko", source, "main")
-    });
-    assert!(
-        routed.iter().any(|name| name.contains(".linear.d")),
-        "{routed:?}"
+    let source = include_str!("scalar/mixed_linear.ko");
+    // The exact original native source is unchanged. The conditional-body control
+    // retains the original refined-to-Compatibility caller coverage.
+    let conditional = source.replacen(
+        "fun compat_tag(s: String): Int = 1",
+        "fun compat_tag(s: String): Int = if (true) 1 else 0",
+        1,
     );
-    assert!(
-        !routed.iter().any(|name| name.contains(".compat_tag.d")),
-        "{routed:?}"
-    );
-    assert!(
-        routed.iter().any(|name| name.contains(".main.d")),
-        "main must refine to cover refined-to-compatibility calls: {routed:?}"
-    );
-    assert!(run.status.success(), "{run:?}");
-    assert_eq!(run.stdout, b"mixed-linear-ok\n");
-    assert!(run.stderr.is_empty(), "{run:?}");
+    assert_ne!(conditional, source);
+    for (candidate, exact_literal) in [(source, true), (conditional.as_str(), false)] {
+        let (run, routed) = observe_routing(|| {
+            crate::native_tests::emit_link_and_run("mixed_linear.ko", candidate, "main")
+        });
+        assert!(
+            routed.iter().any(|name| name.contains(".linear.d")),
+            "{routed:?}"
+        );
+        assert_eq!(
+            routed.iter().any(|name| name.contains(".compat_tag.d")),
+            exact_literal,
+            "closed literal refines; conditional remains outside the closed-body trigger: {routed:?}"
+        );
+        assert!(
+            routed.iter().any(|name| name.contains(".main.d")),
+            "main must refine: {routed:?}"
+        );
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"mixed-linear-ok\n");
+        assert!(run.stderr.is_empty(), "{run:?}");
+    }
 }
 
 #[test]

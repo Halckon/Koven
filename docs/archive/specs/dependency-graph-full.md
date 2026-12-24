@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1147 份）"]
+subgraph Garchive["已完成（archive，1155 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1146,6 +1146,14 @@ subgraph Garchive["已完成（archive，1147 份）"]
   S1297["S1297<br/>可变字段接收者的 MutableList&lt;T&gt;.add 支持"]
   S1298["S1298<br/>inout MutableList&lt;T&gt; 元素赋值与复合赋值支持"]
   S1299["S1299<br/>可变字段接收者的容器元素赋值与复合赋值支持"]
+  S1300["S1300<br/>MoveOnly value class / enum class 的可空 String? 字段与载荷支持直接 ==/!="]
+  S1301["S1301<br/>MoveOnly value class 的可空与嵌套可空 value class? 字段支持直接 ==/!="]
+  S1302["S1302<br/>顶层可空 MoveOnly value class? 直接 ==/!= 支持"]
+  S1303["S1303<br/>泛型 T: Equatable 函数体支持 MoveOnly value class / enum class 的 ==/!="]
+  S1304["S1304<br/>含 String? 或可空 MoveOnly 值类字段的 MoveOnly 类型满足 Equatable 上界"]
+  S1305["S1305<br/>顶层可空 MoveOnly 值类满足 Equatable 上界"]
+  S1306["S1306<br/>含浮点字段的 MoveOnly value class 满足 Equatable 上界"]
+  S1307["S1307<br/>封闭泛型 MoveOnly value class 满足 Equatable 上界"]
   S1308["S1308<br/>可空 MoveOnly enum class? 构造、判空、!! 解包与值类字段存储"]
   S1309["S1309<br/>可空 MoveOnly 枚举两分支 when 支持"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
@@ -3932,6 +3940,14 @@ S1126 --> S1127
 | SPEC-1297 | archive | [1297-mutable-list-field-add.md](1297-mutable-list-field-add.md) |
 | SPEC-1298 | archive | [1298-inout-mutable-list-index-assignment.md](1298-inout-mutable-list-index-assignment.md) |
 | SPEC-1299 | archive | [1299-container-field-index-assignment.md](1299-container-field-index-assignment.md) |
+| SPEC-1300 | archive | [1300-v1-l1-move-nullable-string-equality.md](1300-v1-l1-move-nullable-string-equality.md) |
+| SPEC-1301 | archive | [1301-v1-l1-move-nullable-value-class-fields-equality.md](1301-v1-l1-move-nullable-value-class-fields-equality.md) |
+| SPEC-1302 | archive | [1302-v1-l1-top-level-nullable-move-value-class-equality.md](1302-v1-l1-top-level-nullable-move-value-class-equality.md) |
+| SPEC-1303 | archive | [1303-v1-l1-generic-equatable-move-equality.md](1303-v1-l1-generic-equatable-move-equality.md) |
+| SPEC-1304 | archive | [1304-v1-l1-move-nullable-equatable-bound.md](1304-v1-l1-move-nullable-equatable-bound.md) |
+| SPEC-1305 | archive | [1305-v1-l1-top-level-nullable-move-equatable-bound.md](1305-v1-l1-top-level-nullable-move-equatable-bound.md) |
+| SPEC-1306 | archive | [1306-v1-l1-move-value-float-equatable-bound.md](1306-v1-l1-move-value-float-equatable-bound.md) |
+| SPEC-1307 | archive | [1307-v1-l1-generic-move-value-equatable-bound.md](1307-v1-l1-generic-move-value-equatable-bound.md) |
 | SPEC-1308 | archive | [1308-v1-l1-nullable-move-enum-construction.md](1308-v1-l1-nullable-move-enum-construction.md) |
 | SPEC-1309 | archive | [1309-v1-n02-nullable-move-enum-when.md](1309-v1-n02-nullable-move-enum-when.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |

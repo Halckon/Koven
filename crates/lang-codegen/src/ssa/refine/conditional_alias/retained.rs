@@ -21,7 +21,7 @@ pub(in crate::ssa::refine) fn retained_shape(
 ) -> Option<RetainedShape> {
     let (split, call) = proof.points();
     if proof.scope() != scope
-        || proof.callback_slot() != 1
+        || proof.callback_slot() > 1
         || !proof.ordered_statements().eq(elements
             .iter()
             .copied()
@@ -37,8 +37,13 @@ pub(in crate::ssa::refine) fn retained_shape(
     let expr = |id| ast.expressions().get(id).ok().map(|node| node.payload());
     let (condition, bodies) = alias_if(expr(split.expression())?)?;
     let descriptor = inputs.typed.call(call)?;
-    let [scalar, callback] = descriptor.arguments() else {
+    let [first, second] = descriptor.arguments() else {
         return None;
+    };
+    let (scalar, callback) = match proof.callback_slot() {
+        0 => (second, first),
+        1 => (first, second),
+        _ => return None,
     };
     if !matches!(
         descriptor.target(),
@@ -50,19 +55,17 @@ pub(in crate::ssa::refine) fn retained_shape(
             inputs.typed.types().get(descriptor.return_type()),
             Some(UnitTypeKind::Builtin(BuiltinType::Unit))
         )
-        || [scalar, callback]
-            .into_iter()
-            .enumerate()
-            .any(|(slot, arg)| {
-                arg.mode() != ParameterMode::Borrow
-                    || arg.argument_index() != slot
-                    || arg.parameter_index() != slot
-                    || arg.crosses_thread()
-            })
+        || [first, second].into_iter().enumerate().any(|(slot, arg)| {
+            arg.mode() != ParameterMode::Borrow
+                || arg.argument_index() != slot
+                || arg.parameter_index() != slot
+                || arg.crosses_thread()
+        })
         || !matches!(
             inputs.typed.types().get(scalar.parameter_type()),
             Some(UnitTypeKind::Builtin(BuiltinType::Int))
         )
+        || !matches!(inputs.typed.types().get(callback.parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && inputs.typed.types().get(*return_type) == Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
     {
         return None;
     }
@@ -80,8 +83,18 @@ pub(in crate::ssa::refine) fn retained_shape(
     let Expression::Call { arguments, .. } = expr(call.expression())? else {
         return None;
     };
-    let [scalar, callback] = arguments.as_slice() else {
+    let [first, second] = arguments.as_slice() else {
         return None;
+    };
+    let (scalar, callback) = match proof.callback_slot() {
+        0 if arguments
+            .iter()
+            .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()) =>
+        {
+            (second, first)
+        }
+        1 => (first, second),
+        _ => return None,
     };
     let scalar = scalar.value;
     let callback = callback.value;

@@ -482,9 +482,7 @@ fun main(): Unit {
     }
 }
 
-#[test]
-fn native_skips_a_dead_callable_on_the_unit_compatibility_route() {
-    let source = r#"
+const DEAD_CALLABLE_SOURCE: &str = r#"
 fun apply(action: () -> Unit): Unit { action() }
 fun pred(value: Int): Boolean = value == 7
 fun choose(): Int {
@@ -496,12 +494,46 @@ fun main(): Unit {
     println("ok")
 }
 "#;
+
+#[test]
+fn native_skips_a_dead_callable_on_the_unit_compatibility_route() {
     let output = crate::ssa::with_per_family_lowering(|| {
-        emit_link_and_run("if-callable-reachability.ko", source, "main")
+        emit_link_and_run("if-callable-reachability.ko", DEAD_CALLABLE_SOURCE, "main")
     });
     assert_diagnostic!(output.status.success(), "{output:?}");
     assert_diagnostic!(output.stderr.is_empty(), "{output:?}");
     assert_eq!(output.stdout, b"ok\n");
+}
+
+#[test]
+fn native_skips_a_dead_callable_on_the_default_refine_route() {
+    let (output, routes) = crate::ssa::observe_routing(|| {
+        emit_link_and_run(
+            "if-callable-reachability-refine.ko",
+            DEAD_CALLABLE_SOURCE,
+            "main",
+        )
+    });
+    assert_diagnostic!(output.status.success(), "{output:?}");
+    assert_diagnostic!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"ok\n");
+    assert!(
+        routes.iter().any(|name| name.contains(".choose.d")),
+        "the original returning if-condition must actually use Refine: {routes:?}"
+    );
+}
+
+// A continuing Boolean argument does not authorize skipping the callback.
+#[test]
+fn native_continuing_if_condition_still_dispatches_the_original_callable() {
+    let source = DEAD_CALLABLE_SOURCE
+        .replace("pred(return 7)", "pred(7)")
+        .replace("choose() != 7", "choose() != 2");
+    assert_ne!(source, DEAD_CALLABLE_SOURCE);
+    let output = emit_link_and_run("if-callable-continuing.ko", &source, "main");
+    assert_diagnostic!(output.status.success(), "{output:?}");
+    assert_diagnostic!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(output.stdout, b"dead\nok\n");
 }
 
 #[test]

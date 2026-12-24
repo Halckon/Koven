@@ -35,7 +35,6 @@ enum TemporaryArrayEdges {
     ContinueAndUnitReturn,
     ContinueAndNullableIntReturn,
     ContinueBreakAndIntReturn,
-    LiteralContinueBreakAndIntReturn,
 }
 
 impl Checker<'_, '_> {
@@ -222,7 +221,7 @@ impl Checker<'_, '_> {
         let exact_mixed_int_return =
             |edges| self.standalone_temporary_array_edges(statement, plan, edges);
         if has_int_fallback && literal_source {
-            return exact_mixed_int_return(TemporaryArrayEdges::LiteralContinueBreakAndIntReturn);
+            return exact_mixed_int_return(TemporaryArrayEdges::ContinueBreakAndIntReturn);
         }
         let normal_edges = matches!(plan.exits(), [first, second]
             if matches!((first.kind(), second.kind()),
@@ -387,12 +386,7 @@ impl Checker<'_, '_> {
                     && drop.point() == point && drop.target() == UnitDropTarget::Temporary(source)
                     && !drop.is_conditional_temporary())
         };
-        let literal_int_return = matches!(
-            permitted,
-            TemporaryArrayEdges::LiteralContinueBreakAndIntReturn
-        );
-        let int_return = literal_int_return
-            || matches!(permitted, TemporaryArrayEdges::ContinueBreakAndIntReturn);
+        let int_return = matches!(permitted, TemporaryArrayEdges::ContinueBreakAndIntReturn);
         let nullable_return =
             matches!(permitted, TemporaryArrayEdges::ContinueAndNullableIntReturn);
         let mixed_return =
@@ -507,7 +501,7 @@ impl Checker<'_, '_> {
                                             == Some(true)
                                         && self.reference(*value).is_some_and(|symbol| {
                                             symbol == *binding
-                                                || (literal_int_return
+                                                || (int_return
                                                     && self.exact_array_borrow_int_formal(
                                                         symbol, value_id,
                                                     ))
@@ -562,8 +556,7 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::ContinueAndNullableIntReturn => {
                     !fallthrough && continuing && returning
                 }
-                TemporaryArrayEdges::ContinueBreakAndIntReturn
-                | TemporaryArrayEdges::LiteralContinueBreakAndIntReturn => {
+                TemporaryArrayEdges::ContinueBreakAndIntReturn => {
                     fallthrough && continuing && breaking && returning
                 }
             }

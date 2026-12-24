@@ -227,8 +227,10 @@ pub(super) fn is_equatable_type<'a>(
                             | BuiltinType::LongRange
                     )
             }
-            Some(UnitTypeKind::Nominal { .. }) => {
-                copyability(*inner) == Copyability::Copyable
+            Some(UnitTypeKind::Nominal { declaration, .. }) => {
+                let move_only_value_class = copyability(*inner) != Copyability::Copyable
+                    && nominal(*declaration).is_some_and(|n| n.kind() == NominalKind::ValueClass);
+                (copyability(*inner) == Copyability::Copyable || move_only_value_class)
                     && supports_structural_capability(
                         types,
                         *inner,
@@ -550,7 +552,9 @@ fn supports_structural_capability<'a>(
         match resolved_kind {
             UnitTypeKind::Builtin(builtin) => {
                 let supported = match context {
-                    PayloadContext::ValueClass if floating(*builtin) => *copyable_equality,
+                    PayloadContext::ValueClass if floating(*builtin) => {
+                        *copyable_equality || capability == Capability::Equatable
+                    }
                     PayloadContext::Enum if floating(*builtin) => *floating_enum_payload,
                     PayloadContext::EmbeddedEnum => {
                         enum_scalar(*builtin)
@@ -589,19 +593,28 @@ fn supports_structural_capability<'a>(
                     PayloadContext::ValueClass
                         | PayloadContext::Enum
                         | PayloadContext::EmbeddedEnum
+                        | PayloadContext::MoveOnlyEnum
                 ) =>
             {
-                if !*copyable_equality {
+                let move_only_eq = capability == Capability::Equatable
+                    && (matches!(
+                        types.get(*inner),
+                        Some(UnitTypeKind::Builtin(BuiltinType::String))
+                    ) || (context == PayloadContext::ValueClass && value_payload(*inner)));
+                if !*copyable_equality && !move_only_eq {
                     return false;
                 }
                 match types.get(*inner) {
                     Some(UnitTypeKind::Builtin(builtin))
-                        if enum_scalar(*builtin)
-                            || floating(*builtin)
-                            || matches!(
-                                builtin,
-                                BuiltinType::IntRange | BuiltinType::LongRange
-                            ) => {}
+                        if (*copyable_equality
+                            && (enum_scalar(*builtin)
+                                || floating(*builtin)
+                                || matches!(
+                                    builtin,
+                                    BuiltinType::IntRange | BuiltinType::LongRange
+                                )))
+                            || (capability == Capability::Equatable
+                                && *builtin == BuiltinType::String) => {}
                     // Presence is compared separately. The stored value still needs the
                     // same concrete field and enum payload checks as a present sibling.
                     Some(UnitTypeKind::Nominal { .. })

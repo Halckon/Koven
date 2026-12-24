@@ -388,3 +388,46 @@ fn mixed_loop_break_cannot_reuse_a_consumed_outer_owner_after_loop() {
         );
     }
 }
+
+#[test]
+fn mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup() {
+    // The original show(outer) remains after the loop. Add exactly one
+    // synchronous Borrow call at the common tail before the jump guard:
+    // both carrier choices have already been made, but neither physical
+    // continuation has been selected yet.
+    let anchor = "        take = !take\n";
+    assert_eq!(OUTER_LIVE_FRESH_CARRIER.matches(anchor).count(), 1);
+    let source =
+        OUTER_LIVE_FRESH_CARRIER.replacen(anchor, "        show(outer)\n        take = !take\n", 1);
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    const TAIL: &str = "outer still live\nread\ndrop outer\ndone\ndrop outer\n";
+    // No completed iteration means no loop-body read or fresh resource.
+    check_entries_with(&body.replace("i < 4", "i < 0"), &entry, TAIL);
+    // On the retained continue, the read completes before the fresh owner
+    // retires; on moved rounds the sink has already retired the fresh owner.
+    let retained_continue = concat!(
+        "retain\nread\ndrop outer\nfallthrough\ndrop 0\n",
+        "transfer\ndrop 1\nread\ndrop outer\nfallthrough\n",
+        "retain\nread\ndrop outer\njump\ndrop 2\n",
+        "transfer\ndrop 3\nread\ndrop outer\nfallthrough\n",
+    );
+    check_entries_with(body, &entry, &format!("{retained_continue}{TAIL}"));
+    // Changing only the original guard literal gives the moved continue and
+    // retained natural edges, with exactly one read on each completed round.
+    let moved_continue = concat!(
+        "retain\nread\ndrop outer\nfallthrough\ndrop 0\n",
+        "transfer\ndrop 1\nread\ndrop outer\njump\n",
+        "retain\nread\ndrop outer\nfallthrough\ndrop 2\n",
+        "transfer\ndrop 3\nread\ndrop outer\nfallthrough\n",
+    );
+    check_entries_with(
+        &body.replace("i == 3", "i == 2"),
+        &entry,
+        &format!("{moved_continue}{TAIL}"),
+    );
+}

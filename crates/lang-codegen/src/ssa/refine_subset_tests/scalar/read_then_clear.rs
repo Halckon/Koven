@@ -280,7 +280,7 @@ fn ordinary_static_output_after_clear_does_not_restore_the_old_view() {
     verify_read_then_clear_fresh_guard_impl(
         &before_guard,
         b"unexpected node\nbetween\nclear\nskip\n",
-        Some(r#"println("between")"#),
+        Some((r#"println("between")"#, false)),
     );
 
     let direct = format!(
@@ -290,15 +290,29 @@ fn ordinary_static_output_after_clear_does_not_restore_the_old_view() {
     verify_read_then_clear_fresh_guard_impl(
         &direct,
         b"unexpected node\nbetween\nclear\nskip\n",
-        Some("checkpoint()"),
+        Some(("checkpoint()", false)),
     );
 
     let arbitrary = format!(
         "fun hidden(): Unit {{ println(\"between\") }}\nfun checkpoint(): Unit {{ hidden() }}\n{}",
         before_guard.replace(r#"println("between")"#, "checkpoint()"),
     );
-    let (result, routes) = super::super::routing::routes_from_entry(&arbitrary, "main");
-    let program = result.expect("unknown caller effect remains a legal Compatibility control");
+    verify_read_then_clear_fresh_guard_impl(
+        &arbitrary,
+        b"unexpected node\nbetween\nclear\nskip\n",
+        Some(("checkpoint()", true)),
+    );
+
+    // A deeper chain is legal but falls outside the bounded body proof.
+    let deeper = arbitrary.replace(
+        r#"fun hidden(): Unit { println("between") }"#,
+        r#"fun leaf(): Unit { println("between") }
+fun hidden(): Unit { leaf() }"#,
+    );
+    assert_ne!(arbitrary, deeper);
+    let (result, routes) = super::super::routing::routes_from_entry(&deeper, "main");
+    let program =
+        result.expect("unproved deeper caller effect remains a legal Compatibility control");
     let caller = program.modules[0]
         .functions
         .iter()
@@ -326,7 +340,7 @@ fn verify_read_then_clear_fresh_guard(source: &str, expected_stdout: &[u8]) {
 fn verify_read_then_clear_fresh_guard_impl(
     source: &str,
     expected_stdout: &[u8],
-    intervening: Option<&str>,
+    intervening: Option<(&str, bool)>,
 ) {
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use crate::ssa::model::{EntityId, Operation, TerminatorKind};
@@ -528,7 +542,7 @@ fn verify_read_then_clear_fresh_guard_impl(
         let [(guard, fresh_view)] = guards.as_slice() else {
             panic!("one actual fresh nullable guard, not a folded Boolean");
         };
-        if let Some(intervening) = intervening {
+        if let Some((intervening, nested)) = intervening {
             let direct_target = (intervening == "checkpoint()").then(|| {
                 let target = unit.declaration("checkpoint", SymbolKind::Function);
                 let span = unit.declaration_span(target);
@@ -537,8 +551,40 @@ fn verify_read_then_clear_fresh_guard_impl(
                     .iter()
                     .find(|f| f.origin.span() == span)
                     .expect("the actual closed effect callable was emitted");
-                assert_eq!(
+                let printer = if nested {
+                    let target = unit.declaration("hidden", SymbolKind::Function);
+                    let span = unit.declaration_span(target);
+                    let hidden = module
+                        .functions
+                        .iter()
+                        .find(|f| f.origin.span() == span)
+                        .expect("the actual nested effect callable was emitted");
+                    assert_eq!(
+                        function
+                            .instructions
+                            .iter()
+                            .filter(|inst| unit.sources().slice(inst.origin.span())
+                                == Ok("hidden()")
+                                && matches!(&inst.operation,
+                                    Operation::DirectCall { callee, receiver: None, arguments }
+                                        if *callee == hidden.id && arguments.is_empty())
+                                && inst.results.is_empty())
+                            .count(),
+                        1,
+                        "the intermediate body retains its actual direct dispatch"
+                    );
+                    assert!(
+                        !function
+                            .instructions
+                            .iter()
+                            .any(|inst| matches!(inst.operation, Operation::PrintString { .. }))
+                    );
+                    hidden
+                } else {
                     function
+                };
+                assert_eq!(
+                    printer
                         .instructions
                         .iter()
                         .filter(|inst| matches!(inst.operation, Operation::PrintString { .. }))

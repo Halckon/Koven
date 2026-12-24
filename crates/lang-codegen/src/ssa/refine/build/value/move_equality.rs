@@ -108,6 +108,13 @@ impl Builder<'_, '_> {
                 }
                 self.goto(equal, span)
             }
+            ValueEquality::Nullable(inner, inner_plan) => self.branch_move_nullable_equality(
+                *inner,
+                inner_plan,
+                [left_loan, right_loan],
+                (equal, unequal),
+                span,
+            ),
             ValueEquality::Enum(root, cases) => self.branch_move_enum_equality(
                 *root,
                 cases,
@@ -117,6 +124,125 @@ impl Builder<'_, '_> {
             ),
             _ => Err(error(LoweringErrorKind::UnsupportedNode, span)),
         }
+    }
+
+    fn branch_move_nullable_equality(
+        &mut self,
+        inner: UnitTypeId,
+        inner_plan: &ValueEquality,
+        [left_loan, right_loan]: [Slot; 2],
+        (equal, unequal): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let inner_ssa = self.ssa_type(inner, span)?;
+        let shared = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner_ssa,
+        };
+        let left_null = self.body.block();
+        let left_some = self.body.block();
+        let left_view = self.body.slot(shared);
+        self.body.blocks[left_some.0].view = Some(left_view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: left_loan,
+                when_null: left_null,
+                when_non_null: left_some,
+            },
+            span,
+        )?;
+
+        self.block = Some(left_null);
+        let right_some_ne = self.body.block();
+        let right_view_ne = self.body.slot(shared);
+        self.body.blocks[right_some_ne.0].view = Some(right_view_ne);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: right_loan,
+                when_null: equal,
+                when_non_null: right_some_ne,
+            },
+            span,
+        )?;
+        self.block = Some(right_some_ne);
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_ne,
+            },
+            Vec::new(),
+            span,
+        )?;
+        self.goto(unequal, span)?;
+
+        self.block = Some(left_some);
+        let right_null_ne = self.body.block();
+        let right_some_cmp = self.body.block();
+        let right_view_cmp = self.body.slot(shared);
+        self.body.blocks[right_some_cmp.0].view = Some(right_view_cmp);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: right_loan,
+                when_null: right_null_ne,
+                when_non_null: right_some_cmp,
+            },
+            span,
+        )?;
+        self.block = Some(right_null_ne);
+        self.push(ROp::BorrowEnd { loan: left_view }, Vec::new(), span)?;
+        self.goto(unequal, span)?;
+
+        self.block = Some(right_some_cmp);
+        let inner_eq = self.body.block();
+        let inner_ne = self.body.block();
+        if inner_plan.uses_loans() {
+            self.branch_move_value_equality(
+                inner_plan,
+                left_view,
+                right_view_cmp,
+                (inner_eq, inner_ne),
+                span,
+            )?;
+        } else {
+            let left_val = self.value(
+                ROp::ReadLoan { loan: left_view },
+                EntityType::Value(inner_ssa),
+                span,
+            )?;
+            let right_val = self.value(
+                ROp::ReadLoan {
+                    loan: right_view_cmp,
+                },
+                EntityType::Value(inner_ssa),
+                span,
+            )?;
+            self.branch_value_equality(
+                inner_plan,
+                left_val,
+                right_val,
+                (inner_eq, inner_ne),
+                span,
+            )?;
+        }
+        self.block = Some(inner_eq);
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_cmp,
+            },
+            Vec::new(),
+            span,
+        )?;
+        self.push(ROp::BorrowEnd { loan: left_view }, Vec::new(), span)?;
+        self.goto(equal, span)?;
+        self.block = Some(inner_ne);
+        self.push(
+            ROp::BorrowEnd {
+                loan: right_view_cmp,
+            },
+            Vec::new(),
+            span,
+        )?;
+        self.push(ROp::BorrowEnd { loan: left_view }, Vec::new(), span)?;
+        self.goto(unequal, span)
     }
 
     fn branch_move_enum_equality(

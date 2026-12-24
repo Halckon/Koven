@@ -154,6 +154,108 @@ impl RefineInputs<'_> {
         .then_some((root, symbol))
     }
 
+    /// Borrow a retained, case-refined named owner as its exact public root on a
+    /// checked ordinary Unit call. The owner is not a new case value: the
+    /// existing shared call loan must end before its authenticated named drop.
+    pub(super) fn owned_active_enum_root_argument(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            ownership_checking::{UnitDropPoint, UnitDropTarget},
+            type_checking::{BuiltinType, CallableResultSource, UnitCallableTarget},
+        };
+        let operand = UnitExpressionId::new(self.source_unit, argument);
+        let (root, symbol) = self.owned_active_enum_when_subject(argument)?;
+        if call.source_unit() != self.source_unit || self.concrete(parameter)? != root {
+            return None;
+        }
+        let descriptor = self.typed.call(call)?;
+        let UnitCallTarget::Declaration(target) = descriptor.target() else {
+            return None;
+        };
+        let [formal] = descriptor.arguments() else {
+            return None;
+        };
+        let Expression::Call { arguments, .. } = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(call.expression())
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let [actual] = arguments.as_slice() else {
+            return None;
+        };
+        let site = self.source_plan.call_site(self.source_token, call)?;
+        let dispatch = site.dispatch_key()?;
+        if actual.value != argument
+            || formal.argument_index() != 0
+            || formal.parameter_index() != 0
+            || formal.mode() != ParameterMode::Borrow
+            || self.concrete(formal.parameter_type()) != Some(root)
+            || descriptor.receiver().is_some()
+            || descriptor.result_source() != CallableResultSource::Owned
+            || self
+                .typed
+                .types()
+                .get(self.concrete(descriptor.return_type())?)
+                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+            || !site.delegation().is_empty()
+            || dispatch.target() != UnitCallableTarget::Declaration(target)
+            || dispatch.is_specialized()
+            || !self.function_ids.contains_key(dispatch)
+            || !self.owned.call_site_was_entered(call)
+            || self.owned.call_may_dispatch(call) != Some(true)
+            || !self.owned.call_argument_completed(operand)
+            || self.typed.expression_falls_through(call) != Some(true)
+            || !self.has_shared_call_place(call, operand, symbol, &[])
+        {
+            return None;
+        }
+        let declared = self
+            .names
+            .names()
+            .source_units()
+            .get(symbol.source_unit().index())?
+            .resolution()
+            .symbols()
+            .get(symbol.symbol().index())?;
+        if declared.kind() != SymbolKind::Variable {
+            return None;
+        }
+        let index = self.drop_index?;
+        let loans = self.owned.loans();
+        let loan = index.exact_call_loan(call, operand, loans)?;
+        let point = UnitDropPoint::CallReturn(call);
+        let ends = self.owned.direct_call_loan_ends();
+        let drops = self.owned.drops();
+        let [end] = index.direct_call_end_rows(point, ends) else {
+            return None;
+        };
+        let [drop] = index.emission_rows(point, drops) else {
+            return None;
+        };
+        let (end, drop) = (ends.get(*end)?, drops.get(*drop)?);
+        (index.call_loan_count(call, loans) == 1
+            && index.direct_call_end_count(call, ends) == 1
+            && end.point() == point
+            && end.loan() == loan
+            && end.preceding_drops() == 0
+            && end.preceding_call_loan_ends() == 0
+            && drop.point() == point
+            && drop.target() == UnitDropTarget::Named(symbol)
+            && drop.value_origin() == declared.span()
+            && !drop.is_conditional_temporary())
+        .then_some(symbol)
+    }
+
     pub(super) fn positive_enum_case(
         &self,
         condition: &WhenCondition,

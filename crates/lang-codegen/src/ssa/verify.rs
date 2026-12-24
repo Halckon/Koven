@@ -841,6 +841,14 @@ fn verify_non_null_edge(
                     if let Some(inner) = module.nullable_map_inner(target) {
                         return Some(inner);
                     }
+                    if let Some((inner, _)) = module.inline_nullable(target)
+                        && matches!(
+                            module.type_kind(inner),
+                            Some(SsaTypeKind::Aggregate { .. } | SsaTypeKind::TaggedUnion { .. })
+                        )
+                    {
+                        return Some(inner);
+                    }
                 }
                 module.nullable_string_payload(target)
             }

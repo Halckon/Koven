@@ -25,6 +25,7 @@ pub struct UnitRetainedConditionalAliasCleanup {
     preformed: [(UnitStatementId, UnitSymbolId); 2],
     view_end: UnitLoanFact,
     scalar_end: UnitLoanFact,
+    callback_slot: usize,
     skipped_holders: [UnitDropFact; 2],
     flat_chosen: UnitDropFact,
     root_drops: [UnitDropFact; 2],
@@ -83,7 +84,7 @@ impl UnitRetainedConditionalAliasCleanup {
     pub const fn view_end(&self) -> &UnitLoanFact {
         &self.view_end
     }
-    /// Actual first scalar operand's shared loan, separately authenticated.
+    /// Actual scalar operand's shared loan, separately authenticated.
     pub const fn scalar_loan(&self) -> &UnitLoanFact {
         &self.scalar_end
     }
@@ -101,7 +102,7 @@ impl UnitRetainedConditionalAliasCleanup {
     }
     /// Exact direct call mapping, not a general ABI.
     pub const fn callback_slot(&self) -> usize {
-        1
+        self.callback_slot
     }
 }
 
@@ -172,7 +173,17 @@ impl RetainedAliases {
                     return None;
                 }
                 let site = receipt.witness.site;
+                let view_operand = site.view_operand();
                 let retained = site.retained?;
+                if retained.callback_slot > 1
+                    || receipt.view_end.call() != site.call
+                    || receipt.scalar_end.call() != site.call
+                    || Some(receipt.view_end.argument()) != view_operand
+                    || receipt.scalar_end.argument() != retained.scalar.0
+                    || receipt.scalar_end.argument() == receipt.view_end.argument()
+                {
+                    return None;
+                }
                 let unit = site.split.source_unit();
                 let stmt = |id| UnitStatementId::new(unit, id);
                 let arms = site.arms.map(|arm| (arm.formation, arm.source));
@@ -198,6 +209,7 @@ impl RetainedAliases {
                     preformed: site.preformed?.map(|(id, symbol)| (stmt(id), symbol)),
                     view_end: receipt.view_end,
                     scalar_end: receipt.scalar_end,
+                    callback_slot: retained.callback_slot,
                     skipped_holders: receipt.skipped_holders,
                     flat_chosen: receipt.flat_chosen,
                     root_drops: [root_row(0)?, root_row(1)?],
