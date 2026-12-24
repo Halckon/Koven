@@ -2,6 +2,7 @@
 mod call_args;
 #[cfg(test)]
 mod cleanup_work;
+mod copyable_fallback;
 mod fallback;
 mod position;
 use super::{RefineBody, RefineInputs};
@@ -352,8 +353,10 @@ pub(super) fn copyable_value_join(
         }
         _ if position::scalar_binary_fallback(inputs, source, payload) => Some(payload),
         _ if scalar && position::boolean_fallback(inputs, source, payload) => Some(payload),
-        _ if matches!(kind, UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange))
-            && position::integer_range_literal_fallback(inputs, source, payload) =>
+        _ if matches!(
+            kind,
+            UnitTypeKind::Builtin(BuiltinType::IntRange | BuiltinType::LongRange)
+        ) && position::integer_range_literal_fallback(inputs, source, payload) =>
         {
             Some(payload)
         }

@@ -430,15 +430,8 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.enter(present);
-        let value = self.emit_safe_size_value(
-            fact.kind(),
-            view,
-            inner,
-            int_ty,
-            bool_ty,
-            scalar_ty,
-            span,
-        )?;
+        let value =
+            self.emit_safe_size_value(fact.kind(), view, inner, int_ty, bool_ty, scalar_ty, span)?;
         self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
         let wrapped = self.wrap_safe_result(value, scalar_ty, nullable, span)?;
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
@@ -535,9 +528,11 @@ impl Builder<'_, '_> {
             UnitSafeSizeKind::IntegerRange(_) => {
                 let range = match self.body.slots[source.0] {
                     EntityType::Value(_) => source,
-                    EntityType::Loan { .. } => {
-                        self.value(ROp::ReadLoan { loan: source }, EntityType::Value(inner), span)?
-                    }
+                    EntityType::Loan { .. } => self.value(
+                        ROp::ReadLoan { loan: source },
+                        EntityType::Value(inner),
+                        span,
+                    )?,
                     EntityType::Place(_) => {
                         return Err(error(LoweringErrorKind::InvalidModel, span));
                     }

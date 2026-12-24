@@ -93,10 +93,7 @@ fun main() {
     println("${mutMapSize(mmNull)}")
 }
 "#;
-    assert_both_native_entries(
-        source,
-        b"3\n-1\n-1\n2\n-1\n4\n-1\n1\n-1\n-1\n2\n-1\n",
-    );
+    assert_both_native_entries(source, b"3\n-1\n-1\n2\n-1\n4\n-1\n1\n-1\n-1\n2\n-1\n");
 }
 
 #[test]
@@ -177,8 +174,5 @@ fun main() {
     println("${nonNullIntRangeSize(2..4)}")
 }
 "#;
-    assert_both_native_entries(
-        source,
-        b"5\n4\n0\n-1\n4\n3\n0\n-1\n5\n0\n-1\n4\n0\n-1\n3\n",
-    );
+    assert_both_native_entries(source, b"5\n4\n0\n-1\n4\n3\n0\n-1\n5\n0\n-1\n4\n0\n-1\n3\n");
 }

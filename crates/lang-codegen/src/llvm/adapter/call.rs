@@ -548,11 +548,7 @@ pub(crate) mod integer_range {
             results: &[ValueId],
         ) -> Result<(), LlvmAdapterError> {
             let [result] = results else {
-                return Err(invalid_result_count(
-                    "integer Range size",
-                    1,
-                    results.len(),
-                ));
+                return Err(invalid_result_count("integer Range size", 1, results.len()));
             };
             let [first, last, empty] = self.integer_range_fields(range)?;
             let int_ty = first.get_type();
