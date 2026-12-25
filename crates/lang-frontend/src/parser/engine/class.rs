@@ -170,7 +170,8 @@ impl Parser<'_> {
                     current.span(),
                 )?;
                 let mut end = start;
-                while end < owner_end {
+                // 未闭合插值的恢复终点可以落在尾部空白之后；Eof 仍须留给调用方。
+                while end < owner_end && !matches!(self.current()?.kind(), LexemeKind::Eof) {
                     end = self.bump()?.span().end();
                 }
                 return Ok(NameMarker::Error(self.span(start, end)?));
