@@ -97,11 +97,26 @@ impl Builder<'_> {
             | Expression::SuperMember { .. } => {}
             Expression::Group { expression } => return self.operand_value(*expression, delivery),
             Expression::String { parts } => {
-                for part in parts.clone() {
-                    if let StringPart::Interpolation { expression, .. } = part {
-                        self.read_expr(expression)?;
+                let parts: Vec<_> = parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        StringPart::Interpolation { expression, .. } => Some(*expression),
+                        _ => None,
+                    })
+                    .collect();
+                // 前端把元素字段的借用保留到整个插值结束。
+                let mut held = Vec::new();
+                for (index, &part) in parts.iter().enumerate() {
+                    self.read_expr(part)?;
+                    for &later in &parts[index + 1..] {
+                        let hold = self.hold_element_field_operand(part, later)?;
+                        if !hold.is_empty() {
+                            held.extend(hold);
+                            break;
+                        }
                     }
                 }
+                self.release_reserved(held);
             }
             Expression::Lambda { move_span, .. } => {
                 if self.touches(expr)? {
@@ -156,7 +171,9 @@ impl Builder<'_> {
                     self.finish(Edge::Goto(join));
                     self.current = join;
                 } else if rhs == Rhs::Always {
+                    let held = self.hold_element_field_operand(left, right)?;
                     self.read_expr(right)?;
+                    self.release_reserved(held);
                 } else if self.mentions_closure_hold(right)? {
                     // 不求值的右操作数中提到的闭包局部：前端按实际访问结束持有，宿主按语法提及。
                     return Err("general: skipped operand mentions a closure local".into());
@@ -211,7 +228,7 @@ impl Builder<'_> {
                     self.call_operands(operands, span, true)?;
                 } else if let Some(place) = self.src.typed.element_place(self.src.id(target)) {
                     self.element_assign(target, place, value, span)?;
-                } else {
+                } else if !self.element_field_assign(target, value, span)? {
                     self.assign(target, operator, value, span)?;
                 }
             }

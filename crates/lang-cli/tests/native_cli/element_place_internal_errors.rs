@@ -2,8 +2,8 @@
 //!
 //! 1. 以字段投影作 Borrow 方法 receiver（`h.tag.show()`、`r.error.describe()`）须就地借出字段，
 //!    不得把 MoveOnly 字段按值读出再借用；单文件与 `package app` 两入口原生运行并输出正确。
-//! 2. 顺序容器元素之后的字段作调用实参（`println(entries[1].name)`）在所有权 place 模型中尚无
-//!    表示（归 E3）；准入边界以结构化诊断拒绝，不再报 `invalid compilation-unit argument place`。
+//! 2. 顺序容器元素之后的字段作调用实参（`println(entries[1].name)`）按整个元素借用（SPEC-1380）；
+//!    仍不支持的形状以结构化诊断拒绝，不报 `invalid compilation-unit argument place`。
 use super::*;
 
 #[path = "element_place_internal_errors/field_index_branch.rs"]
