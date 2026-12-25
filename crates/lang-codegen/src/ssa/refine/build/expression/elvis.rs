@@ -65,6 +65,7 @@ impl Builder<'_, '_> {
         .ok_or_else(invalid)?;
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        entry.end_new(self, span)?;
         self.goto(join, span)?;
 
         self.enter(join);
@@ -291,6 +292,7 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
+        entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
         self.goto(join, span)?;
         entry.restore(self);
@@ -376,6 +378,7 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
+        entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
         self.goto(join, span)?;
         entry.restore(self);
@@ -421,6 +424,11 @@ impl JoinViews {
     fn restore(&self, builder: &mut Builder<'_, '_>) {
         builder.active_views.clone_from(&self.views);
         builder.pending_call_loans.clone_from(&self.call_loans);
+    }
+
+    /// Ends the views the fallback obtained for itself; the other edge never had them.
+    fn end_new(&self, builder: &mut Builder<'_, '_>, span: Span) -> Result<(), LoweringError> {
+        builder.end_new_views(&self.views, span)
     }
 
     /// Both edges reach the join with the same active views.

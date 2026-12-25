@@ -281,6 +281,7 @@ impl Builder<'_, '_> {
                 })
                 .collect();
             self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+            self.end_new_views(&outer_views, span)?;
             self.goto(join, span)?;
         } else {
             // `present` 已提前发散：本边未触发的实参临时值析构不会再到达。
