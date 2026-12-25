@@ -18,6 +18,7 @@ pub(in crate::ssa) mod field_exchange;
 #[cfg(test)]
 pub(in crate::ssa) mod field_exchange_tests;
 mod inout;
+mod loan_rebase;
 mod range;
 mod receiver_field_exchange;
 use range::borrow_result;

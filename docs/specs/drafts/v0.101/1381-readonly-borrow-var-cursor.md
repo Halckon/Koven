@@ -12,7 +12,7 @@
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
 | 关联 ADR | [ADR-0029](../../../adr/accepted/0029-ordinary-borrow-result-continuation.md)、[ADR-0048](../../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
-| 阻塞项 | §3.2 的 Guide 增量未启用；§9 的诊断码归属待确认 |
+| 阻塞项 | §3.2 的 Guide 增量未启用 |
 | 影响范围 | `lang-frontend`、`lang-frontend-kernel`、`lang-codegen`、`lang-lsp`、`editors` |
 | 语言语义变更 | 是（新增局部声明形式） |
 
@@ -148,7 +148,7 @@ Guide 15 增加版本继承条目。
 | 作为借用结果返回 | L0162 | 返回表达式 |
 | 被闭包捕获 | L0164；`move` 闭包另有 L0138 | 捕获使用 |
 
-后三类已用 `borrow val` 在 v0.100 编译器上实测（§10）。§3.4 原文把返回和捕获写作 L0163，见 §9。
+后三类已用 `borrow val` 在 v0.100 编译器上实测（§10）。§3.4 原文把返回和捕获写作 L0163，处理见 §9。
 
 ## 4. 非目标
 
@@ -172,7 +172,7 @@ Guide 15 增加版本继承条目。
       换绑后旧别名仍在使用时修改根（L0135）、绑定槽取址（L0134）
 - [ ] 影子对照：以上函数在内核与前端的判定一致，静默丢失为 0
 - [ ] native：空链表、一个节点、三个节点、提前 `break`/`return`、资源节点恰好析构一次；两种入口、两种宿主
-- [ ] SSA verifier 负控：不同根的重新归根、父 loan 先于子 loan 结束均被拒绝
+- [ ] SSA verifier 负控：不同根的重新归根、父 loan 先于子 loan 结束均被拒绝（用例已写，回归与变异检查未完成，见 §10）
 - [ ] Formatter 往返、独立参考差分、TextMate、LSP hover
 - [ ] Architecture 与路线图 S7 同步
 - [ ] 表面语法增量门禁按 §6.1 复核并放行
@@ -225,9 +225,19 @@ Guide 15 增加版本继承条目。
   块参数的来源并集。游标可以用一个 shared loan slot 表示，不需要新的栈槽或 PHI 机制。
 - 难点是父子 loan：`cur.next` 由 `SharedHeapFieldLoan` 从旧 `cur` 派生，旧 loan 是新 loan 的父级，校验器禁止
   父级先结束，循环中会形成无界的父链。
-- 方案：游标声明时建立覆盖整个存活期的根 loan；每次换绑把投影结果重新归到根 loan，再结束中间 loan。
-  归根需要一个新的细化操作和对应 SSA 操作，例如 `LoanRebase { root, source }`。校验条件是 `source` 的存储根
-  集合恰为 `root` 的根，且 `root` 在 `source` 的全部使用期间有效；LLVM 层是指针恒等。
+- 现有操作组合不能表达：不结束旧链，回边报 `ActiveLoanAtExit`；先结束旧链，报 `LoanDependencyActive`；
+  再加一层 `SharedReborrow` 仍以旧链为父级。允许父级先结束属于放宽现有校验，不采用。
+- 方案：游标声明时建立覆盖整个存活期的根 loan；每次换绑执行
+  `SharedLoanRebase { root, source }`，再由子到父结束旧链。该操作只有手工 SSA 使用，没有接 lowering。规则：
+  - `root` 与 `source` 都是活跃的共享 loan，结果类型与 `source` 相同；`Inout` 根先做 `SharedReborrow`。
+  - `root` 须有唯一来源；`source` 的全部来源（含分支与回边并集）都要沿父级到达它，途中只允许
+    `SharedReborrow`、`SharedFieldLoan`、`SharedHeapFieldLoan`、可空 loan 的非空视图和归根结果。借用调用、`Rc` payload、
+    容器元素与捕获引用保守拒绝。
+  - 结果的父级是 `root`，所以 `root` 不能先结束；别名根仍取自 `source`，所以对真实 owner 的写入、移动和析构
+    照常冲突。
+  - LLVM 层是指针恒等。
+- 首批白名单小于 §3.1 规则 1：来源经普通借用调用的换绑（`cur = next(cur)`）还不能归根，lowering 之前须另行
+  论证或给出结构化“未实现”诊断。
 - 它的可靠性依赖规则 4：根冻结期间，从根可达的节点既不释放也不移动。
 - 只接 refine 主路线。旧 `unit_lower` 与既有收据识别器遇到 `BorrowVar` 一律不匹配，不扩展它们。
 
@@ -259,9 +269,9 @@ Guide 15 增加版本继承条目。
 7. [ ] 影子投影 → 验证：静默丢失与内核更严均为 0
    - `kernel_projection/{borrow_local,mod,shadow}.rs`；`mod.rs` 已有 995 行，先把新逻辑放入 `borrow_local.rs`
      的子模块
-8. [ ] SSA → 验证：verifier 正负控
-   - `ssa/model`、`verify_operation/storage.rs`、`verify_ownership/aliases.rs`、LLVM 发射增加重新归根操作；
-     `aliases.rs` 988 行，规则放新子模块
+8. [ ] SSA → 验证：verifier 正负控与手工 SSA 的可执行验证（代码与用例已写，回归、clippy、变异检查未完成）
+   - 规则在 `ssa/verify_ownership/loan_rebase.rs`，类型契约在 `ssa/verify_operation/storage.rs`；`aliases.rs`、
+     `aliases/provider_lifetime.rs`、`closure.rs`、`field_exchange/closure_escape.rs`、渲染与 LLVM 发射各加分支
 9. [ ] refine lowering → 验证：SSA 结构测试后跑 native 验收
    - `refine/build/borrow_binding.rs` 建立根 loan 与游标 slot；`refine/build/expression.rs`（1000 行）只加一行分派到
      新的 `refine/build/borrow_cursor.rs`；`while_loop.rs`、`arm_break.rs` 核对退出边；`refine/subset/` 增加准入；
@@ -287,9 +297,10 @@ Guide 15 增加版本继承条目。
 
 ## 9. 未决问题
 
-1. **返回和捕获用哪个诊断码**。§3.4 写 L0163；`borrow val` 现状是返回 L0162、捕获 L0164（Guide 10 对循环中的
-   借用局部也写明捕获为 L0164）。推荐游标与 `borrow val` 一致；若要统一改成 L0163，应对两种形式一起改并另立
-   Spec。本草案按推荐项书写。
+无阻塞项。以下按此执行，用户可改：
+
+1. **返回和捕获的诊断码与 `borrow val` 一致**：返回 L0162，捕获 L0164，`move` 闭包另有 L0138。§3.4 原文写
+   L0163，但 Guide 10 对循环中的借用局部也写明捕获为 L0164。若要统一改成 L0163，应对两种形式一起改并另立 Spec。
 
 ## 10. 验证记录
 
@@ -303,7 +314,10 @@ Guide 15 增加版本继承条目。
 | Kani：`borrows_rebind_keeps_the_hold_and_requires_the_same_available_root`、`borrows_check_sequence_exact_transitions`、`borrows_transfer_open_close_precedence_and_slot_update` | 3 个证明成功 | 其余 harness 未重跑 |
 | `cargo clippy -p lang-frontend-kernel --all-targets -D warnings`、`cargo check -p lang-frontend`、`cargo check --tests`（`scripts/loan_kernel/rust`） | 通过 | 未跑测试 |
 | `borrow val` 现行诊断（28 个探针，已有的 v0.100 `kovenc check`） | §3.3 后三类、`&`、转换、不相交字段写入、循环后写入均已核对 | 未构建 `lang-cli` |
-| 前端、SSA、native、LSP、编辑器 | 未执行 | 属实施阶段，Guide 未启用 |
+| `lang-codegen --lib loan_rebase`（归根校验器与可执行用例） | 13 项中 12 通过、1 失败 | 失败项是测试断言过严（漏了随后的 `ActiveLoanAtExit`），已改；改后及新增的跨轮次对抗用例未重跑 |
+| 其中 `rebased_cursors_walk_owned_chains_natively`（AArch64 macOS，手工 SSA，`-O0`/`-O2`） | 通过：16 个调用覆盖空链、1–4 节点、`break`/`continue`/提前返回，分配与释放次数相等 | x86_64 Linux 未运行 |
+| `lang-codegen` 相关窄回归、clippy、归根规则的源码变异 | 未完成 | 磁盘低于 15 GB，运行被中止，没有结果 |
+| 前端、lowering、LSP、编辑器 | 未执行 | 属实施阶段，Guide 未启用 |
 
 内核测试与规则的对应：
 
