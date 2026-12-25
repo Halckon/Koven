@@ -3,6 +3,7 @@ use super::{
     loan_rebase_test_support::*,
     model::*,
     verify::{VerifyErrorKind, verify_program},
+    verify_ownership::{AliasRoots, aliases::provider_lifetime},
 };
 
 /// 构造单个函数并校验，返回全部错误种类。
@@ -367,6 +368,72 @@ fn the_root_must_be_live_and_outlive_the_cursor() {
         loan: leaked.unwrap(),
     };
     assert_eq!(missing, [active]);
+}
+
+#[test]
+fn both_liveness_analyses_reject_an_ended_operand() {
+    // 逐块状态与路径敏感世系是两套独立分析，各自都须报告，不能只靠另一套兜底。
+    for end_root in [true, false] {
+        let mut fixture = Fixture::new();
+        let list = fixture.types.list;
+        let mut ended = None;
+        let id = fixture.function("probe", vec![], vec![shared(list)], |b, entry, p| {
+            let whole = b.reborrow(entry, p[0]);
+            let head = b.field(entry, p[0], HEAD);
+            let (operand, root, other) = if end_root {
+                (whole, whole, head)
+            } else {
+                (head, p[0], whole)
+            };
+            b.end(entry, operand);
+            let rebased = b.rebase(entry, root, head);
+            b.end(entry, rebased);
+            b.end(entry, other);
+            b.ret(entry, &[]);
+            ended = Some(loan(operand));
+        });
+        let kind = VerifyErrorKind::LoanInactive {
+            loan: ended.unwrap(),
+        };
+        let function = fixture.program.module(fixture.module).unwrap();
+        let function = function.function(id).unwrap();
+        let mut lineage = Vec::new();
+        provider_lifetime::verify(function, &mut lineage);
+        let all = verify_program(&fixture.program).unwrap_err().errors;
+        let count = |errors: &[super::verify::VerifyError]| {
+            errors.iter().filter(|error| error.kind == kind).count()
+        };
+        assert_eq!((count(&lineage), count(&all)), (1, 2), "{all:?}");
+    }
+}
+
+#[test]
+fn a_rebased_loan_still_aliases_the_real_owner() {
+    // 只看别名、不看 `root` 是否活跃的分析依赖这一事实。
+    let mut fixture = Fixture::new();
+    let mut entities = None;
+    let id = fixture.function("probe", vec![], vec![], |b, entry, _| {
+        let owner = b.list(entry, &[1]);
+        let other = b.list(entry, &[2]);
+        let root = b.borrow(entry, owner, LoanKind::Shared);
+        let head = b.field(entry, root, HEAD);
+        let rebased = b.rebase(entry, root, head);
+        entities = Some((owner, other, rebased));
+        for loan in [rebased, head, root] {
+            b.end(entry, loan);
+        }
+        for owner in [owner, other] {
+            let owner = value(owner);
+            b.effect(entry, Operation::Drop { owner });
+        }
+        b.ret(entry, &[]);
+    });
+    verify_program(&fixture.program).unwrap();
+    let (owner, other, rebased) = entities.unwrap();
+    let function = fixture.program.module(fixture.module).unwrap();
+    let aliases = AliasRoots::compute(function.function(id).unwrap());
+    assert!(aliases.overlap(owner, rebased));
+    assert!(!aliases.overlap(other, rebased));
 }
 
 #[test]
