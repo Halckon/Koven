@@ -121,7 +121,7 @@ fn ownership_error_or_deferred_fact_prevents_partial_materialization_publication
             true,
         ),
         (
-            "package a\nconst val TEXT = \"s\"\nclass Resource {}\nclass Holder(var payload: Resource)\nfun read(): String = TEXT\nfun deferred(holders: List<Holder>): Unit { val projected = holders[0].payload }",
+            "package a\nconst val TEXT = \"s\"\nclass Holder(var items: List<Int>)\nfun read(): String = TEXT\nfun deferred(holders: List<Holder>): Unit { val projected = holders[0].items[0] }",
             false,
         ),
     ] {
