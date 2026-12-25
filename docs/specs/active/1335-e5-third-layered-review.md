@@ -41,9 +41,9 @@
 
 | ID | 问题 | 处置 |
 |---|---|---|
-| N1 | macOS：对端连接后以 RST 关闭，`accept` 误报 InvalidInput 并丢弃连接；远端可触发 | 修复中 |
-| D1 | `Int.MAX_VALUE`、`List.of(1)`、`T.of(1)` 等不存在的关联成员使 check 以内部错误退出 | 修复中 |
-| D2 | L0084、L0116 等诊断输出 `declaration#316`、`UnitTypeId(707)` 等内部编号 | 修复中 |
+| N1 | macOS：对端连接后以 RST 关闭，`accept` 误报 InvalidInput 并丢弃连接；远端可触发 | 已修：选项改在监听器上设置并由流继承，`accept` 之后不再设；独立复核通过 |
+| D1 | `Int.MAX_VALUE`、`List.of(1)`、`T.of(1)` 等不存在的关联成员使 check 以内部错误退出 | 已修：在成员名处报 L0080；独立复核通过 |
+| D2 | L0084、L0116 等诊断输出 `declaration#316`、`UnitTypeId(707)` 等内部编号 | 已修：`type_display.rs` 统一拼写源码类型名，同一诊断内重名才加包名；独立复核通过 |
 | L1 | LSP 一次分析内部失败后丢弃该次变更，此后文档永久失步 | 修复中 |
 | L2 | `for (e in r.success)` 中的字段引用被 rename 静默漏改 | 修复中 |
 | L3 | if→when 改写丢失提前退出的收窄，改后不能编译 | 修复中 |
@@ -52,9 +52,9 @@
 | P1 | `println(#."x")`、`f("a", #."x")` 使 parser 报 invalid lexeme stream，无诊断 | 待修 |
 | P2 | 单文档恢复链四类内部失败：`f{}else`、`class{class`、`enum e{r(public`、`class Shape fun(s Shape)=when{*s.r}is` | 待修 |
 | B1 | 项目含任一 `const val` 时，`m ?: "k"`、`mk() ?: R(1)`：check 通过，构建报 UnsupportedNode | 修复中 |
-| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 与 v1 分支线确认归属 |
+| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 由 v1 分支线修复，合入后复测 |
 | B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 能力缺口，待排 |
-| B4 | 方法、关联函数、函数值返回的临时 class 直接读字段（`P.make().a`）：构建报 InvalidModel | 修复中 |
+| B4 | 方法、关联函数、函数值返回的临时 class 直接读字段（`P.make().a`）：构建报 InvalidModel | 由 v1 分支线 SPEC-1379 修复 |
 | B5 | 两个 class 互相持有可空字段：构建报 UnsupportedNode | 能力缺口，待排 |
 | B6 | 临时值 `is Ok` 作条件；`when (z)` 的 Err 分支读 class 载荷的 String 字段：同上 | 能力缺口，待排 |
 | B7 | 程序任一处实例化 Map 查询后，无关函数的 `mb() ?: return`（`List<Int>?`）报 MissingFact | 修复中 |
@@ -63,7 +63,7 @@
 | B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 修复中 |
 | B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 能力缺口，待排 |
 | B12 | 投影作借用实参：value class 的非 String MoveOnly 字段、两层 class 字段、`Box.value.f`：构建报 UnsupportedNode | 能力缺口，待排 |
-| B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 与 v1 分支线确认归属 |
+| B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 归 v1 分支线 SPEC-1384 |
 
 待裁定（Guide 未写明）：`println` 正文与换行的并发原子性；多线程同时 abort 的 stderr 报告；同包不同文件的同名 `private` 声明；
 macOS 可执行文件逐字节可重现；是否拒绝重命名入口 `main`；
@@ -83,3 +83,5 @@ macOS 可执行文件逐字节可重现；是否拒绝重命名入口 `main`；
 
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
+| N1：`native_cli` net_listener、net_stream、net_timeout；codegen `runtime::net`；两 crate clippy | 51、14 通过，0 失败；clippy 通过 | Linux 由 PR 的 CI 覆盖 |
+| D1、D2：frontend 八个类型与名称目标；`check_cli`、`single_file_analysis_cli`；codegen 相关生成测试；三 crate clippy | 513、24、3 通过，0 失败；clippy 通过 | 全量由 PR 的 CI 覆盖 |
