@@ -280,6 +280,80 @@ fn spec1330_if_to_when_keeps_null_narrowing() {
     )]);
 }
 
+/// SPEC-1335 F4：提前退出的分支会收窄其后代码，`when` 不保证传播，有后续引用时不得转换。
+#[test]
+fn spec1335_if_to_when_keeps_early_exit_narrowing() {
+    assert_never_rewritten(&[
+        (
+            "null guard",
+            "fun f(s: String?): Unit {\n    if (s == null) return\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null -> return",
+        ),
+        (
+            "negated type guard",
+            "enum class S { A(n: Int), B }\nfun f(s: S): Int {\n    if (!(s is S.A)) { return 0 }\n    return s.n\n}\n",
+            "if (",
+            false,
+            "!(s is S.A) ->",
+        ),
+        (
+            "exiting else",
+            "fun f(s: String?): Unit {\n    if (s != null) { println(\"x\") } else { return }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "else-if chain",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { return } else if (n > 3) { println(\"b\") } else { println(\"c\") }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null -> return",
+        ),
+        (
+            "loop exit inside nested block",
+            "fun f(s: String?): Unit {\n    while (true) {\n        if (s == null) { println(\"x\"); break }\n        println(s)\n        break\n    }\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+    ]);
+}
+
+/// 没有提前退出，或其后不再引用被收窄的名字时，转换仍然可用。
+#[test]
+fn spec1335_if_to_when_stays_available_without_flow_narrowing() {
+    let title = "Replace 'if' with 'when'";
+    assert_rewritten(&[
+        (
+            "guarded name unused afterwards",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) return\n    println(\"${n}\")\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> return",
+        ),
+        (
+            "every branch completes",
+            "fun f(s: String?): Boolean {\n    if (s == null) println(\"none\")\n    return s == null\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> println(\"none\")",
+        ),
+        (
+            "name reused in another function",
+            "fun f(s: String?): Unit {\n    if (s == null) return\n}\nfun g(s: String): Unit {\n    println(s)\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> return",
+        ),
+    ]);
+}
+
 /// 内联不能改变求值次数、次序、析构时机或 abort 可达性。
 #[test]
 fn spec1330_inline_preserves_evaluation() {

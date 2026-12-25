@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
+    name_resolution::SourceUnitId,
     parser::{BinaryOperator, Expression, LiteralKind, ParsedFile, PrefixOperator, Statement},
     source::{SourceId, SourceMap, Span},
+    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -25,8 +27,10 @@ use super::{
 /// 为与 `requested_range` 重叠的 `if` 或 `if ... else if` 链生成转 `when` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_if_to_when_refactors(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
+    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -76,7 +80,9 @@ pub(super) fn add_if_to_when_refactors(
     let Ok(root_node) = exprs.get(root_if) else {
         return Ok(());
     };
-    let Some((when_text, branch_count)) = render_if_chain_as_when(parsed, root_if, text) else {
+    let Some((when_text, branch_count)) =
+        render_if_chain_as_when(typed, parsed, source_unit, root_if, text)
+    else {
         return Ok(());
     };
     let edit = build_single_file_edit(
@@ -102,7 +108,9 @@ pub(super) fn add_if_to_when_refactors(
 const MAX_IF_TO_WHEN_BRANCHES: usize = 64;
 
 fn render_if_chain_as_when(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
+    source_unit: SourceUnitId,
     root_if: ExpressionId,
     text: &str,
 ) -> Option<(String, usize)> {
@@ -153,6 +161,17 @@ fn render_if_chain_as_when(
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
 
     if has_duplicate_branch_conditions(parsed, &branches, text) {
+        return None;
+    }
+    if early_exit_narrows_following_code(
+        typed,
+        parsed,
+        source_unit,
+        root_span,
+        &branches,
+        final_else,
+        text,
+    ) {
         return None;
     }
     // Try extracting a shared equality subject (`x == v1`, `x == v2`, ...).
@@ -454,6 +473,76 @@ fn subjectless_when_breaks_branch_narrowing(
         return true;
     }
     false
+}
+
+/// 不正常完成的分支使其后代码只在条件的另一侧可达，被测试的绑定因此收窄；`when` 不保证
+/// 传播该事实。其后（直到所在函数体末尾）仍引用这些绑定时禁止转换。
+fn early_exit_narrows_following_code(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    root_span: Span,
+    branches: &[(ExpressionId, StatementId)],
+    final_else: Option<StatementId>,
+    text: &str,
+) -> bool {
+    let exits = branches
+        .iter()
+        .map(|&(_, body)| body)
+        .chain(final_else)
+        .any(|body| branch_never_completes(typed, parsed, source_unit, body));
+    if !exits {
+        return false;
+    }
+    let mut guards = BranchNarrowingGuards::default();
+    for &(condition, _) in branches {
+        collect_narrowing_guards(parsed, condition, text, 0, &mut guards);
+    }
+    // 收窄可穿过内层块继续生效，因此取包含该 `if` 的最外层函数体。
+    let body_end = parsed
+        .ast()
+        .statements()
+        .iter()
+        .map(|(_, node)| node.span())
+        .filter(|span| {
+            span.source_id() == root_span.source_id()
+                && span.start() <= root_span.start()
+                && root_span.end() <= span.end()
+        })
+        .map(|span| span.end())
+        .max()
+        .unwrap_or(root_span.end());
+    parsed.ast().expressions().iter().any(|(_, node)| {
+        let span = node.span();
+        span.source_id() == root_span.source_id()
+            && root_span.end() <= span.start()
+            && span.end() <= body_end
+            && span_references_guarded(parsed, span, text, &guards)
+    })
+}
+
+/// 分支顺序执行时是否会在某个元素处离开；类型未知时保守返回 `true`。
+fn branch_never_completes(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    statement: StatementId,
+) -> bool {
+    let Ok(node) = parsed.ast().statements().get(statement) else {
+        return true;
+    };
+    match node.payload() {
+        Statement::Expression { expression } => matches!(
+            typed
+                .expression_type(UnitExpressionId::new(source_unit, *expression))
+                .and_then(|ty| typed.types().get(ty)),
+            None | Some(UnitTypeKind::Builtin(BuiltinType::Nothing) | UnitTypeKind::Error)
+        ),
+        Statement::Block { elements } | Statement::ControlBody { elements } => elements
+            .iter()
+            .any(|&element| branch_never_completes(typed, parsed, source_unit, element)),
+        _ => false,
+    }
 }
 
 fn span_references_guarded(
