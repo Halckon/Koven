@@ -299,7 +299,7 @@ fn single_document_rename(
         .into_iter()
         .map(|occ| {
             span_range(sources, occ.span)
-                .map(|range| (uri.clone(), Some(document.version), range))
+                .map(|range| (uri.clone(), Some(document.version()), range))
                 .map_err(|e| RequestError::Internal(e.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;

@@ -71,13 +71,13 @@ typed diagnostics 先由宿主收集，再调用同一 `analyze_basic_unit_owner
 不进入基础 ownership；raw ownership 即使有诊断或 deferred 仍保留，typed recovery 继续导航。
 同轮产物交内部 `UnitAnalysisSnapshot`：先排序完整诊断再建 definition，不增加 CLI 最终类型准入门。
 完整 snapshot 与全部诊断 payload 准备成功、逐项发布成功后才替换内存状态；分析、映射或发送
-失败保留 last-good。已发消息不能撤回，此边界不是 wire 事务。非空诊断批次按 SourceId 建立
+失败保留 last-good。`--workspace-manifest` 的增量同步及单文档模式先提交客户端文本再分析，失败只留下过期快照；过期期间可能依赖过期文件位置的请求返回 `ContentModified`，文本未变的其他源集文件仍可做单文件查询。未启用该选项的显式源集按 ADR-0021 连同 overlay 保留 last-good。已发消息不能撤回，此边界不是 wire 事务。非空诊断批次按 SourceId 建立
 URI 查找索引，主位置和关联位置共享索引。发布仍按配置的 URI 顺序分组，组内保留诊断顺序。
 definition 直接消费已保存的 name/type target，不重新解析 package/import 或 overload。
 
 全文格式化读取已打开 snapshot，复用 frontend 固定样式并返回 UTF-16 编辑；语法错误或未打开文档返回 null，不应用结果或改变既有版本合同。
-`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，含裸 CR 的文档改按 LSP 行尾规则逐行换算（SourceMap 登记源码时记录该标记），拒绝 surrogate pair 中间位置和越界 cursor。rename 遇到 receiver 类型未知的同名成员访问时拒绝。
-实现入口位于 `crates/lang-lsp/src/analysis.rs`、`source_set.rs`、`unit_session.rs`、`definition.rs` 和
+`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，含裸 CR 的文档改按 LSP 行尾规则逐行换算（SourceMap 登记源码时记录该标记），拒绝 surrogate pair 中间位置和越界 cursor。`didChange` 的端点越界、落在 surrogate pair 中间或起止颠倒时无法应用，文档标记为失步，直到全文替换或重新打开。rename 遇到 receiver 类型未知的同名成员访问时拒绝。
+实现入口位于 `crates/lang-lsp/src/analysis.rs`、`open_text.rs`、`source_set.rs`、`unit_session.rs`、`definition.rs` 和
 `diagnostic_adapter.rs`；`single_file_oracle` 以已审 Unit JSON 硬比十一原源完整诊断与逐 UTF-8 边界有序导航，旧基线只留历史，坐标变换独立核验。
 
 ## Formatter

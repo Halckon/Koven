@@ -18,6 +18,7 @@ mod diagnostic_adapter_kernel_tests;
 mod formatting;
 mod ide_features;
 mod navigation_extras;
+mod open_text;
 mod position_adapter;
 mod position_adapter_kernel;
 #[cfg(kani)]

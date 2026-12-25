@@ -14,18 +14,15 @@ use super::{
     publish_unit,
 };
 use crate::{
+    open_text::OpenText,
     unit_session::UnitSession,
     workspace_manifest::{self, WorkspaceManifestError},
 };
 
-fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<String, (i32, String)> {
-    let mut overlays = BTreeMap::new();
-    for (uri_str, doc) in docs {
-        if let Some(text) = doc.text() {
-            overlays.insert(uri_str.clone(), (doc.version(), text.to_owned()));
-        }
-    }
-    overlays
+fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<String, OpenText> {
+    docs.iter()
+        .map(|(uri, doc)| (uri.clone(), doc.open_text().clone()))
+        .collect()
 }
 
 fn is_workspace_reload_event(ev: &lsp_types::FileEvent, state: &SessionState) -> bool {
@@ -147,8 +144,11 @@ pub(super) fn handle_workspace(
             }
         }
         if !closed_updates.is_empty()
-            && let Some(update) = session.prepare_base_refresh_batch(closed_updates)?
+            && let Some(update) = session.base_text(closed_updates)
         {
+            // 先记录磁盘文本：此时若有打开文档使分析失败，这批外部变更也不能丢。
+            session.stage(&update);
+            let update = session.analyze(update)?;
             publish_unit(connection, update.publications())?;
             session.commit(update);
         }
@@ -163,7 +163,7 @@ fn prepare_detached(
     detached
         .into_iter()
         .map(|doc| {
-            let analysis = OpenDocument::analyze(&doc.uri, doc.version, &doc.text)?;
+            let analysis = OpenDocument::analyze(&doc.uri, doc.open)?;
             Ok((doc.uri, analysis))
         })
         .collect()
