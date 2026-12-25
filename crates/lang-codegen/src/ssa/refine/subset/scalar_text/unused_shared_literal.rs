@@ -1,25 +1,28 @@
-//! Closed Int expression proof for an untouched incoming Shared non-scalar formal.
+//! Int expression proof for an untouched incoming Shared non-scalar formal.
 use super::*;
 use lang_frontend::{
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{OwnershipBindingKind, UnitDropPoint},
     parser::{FunctionBody, FunctionForm, IntegerLiteralKind, NameMarker, ParameterModeMarker},
     type_checking::{Copyability, UnitCallableTarget, UnitItemId},
 };
 
 impl Checker<'_, '_> {
-    /// A single concrete Shared incoming parameter may remain unused by an
-    /// ordinary closed Int arithmetic body. No authority is granted to read the
-    /// parameter, to release it, or to widen other non-scalar signatures.
+    /// A concrete Shared incoming parameter may remain unused by an ordinary
+    /// closed Int body, or by one checked Add with a second own Int formal.
+    /// Neither proof permits reading or releasing the incoming Shared loan.
     pub(super) fn unused_shared_closed_scalar_signature(&self) -> bool {
         let inputs = self.inputs;
-        let (Some(item), [formal], [ParameterMode::Borrow], RefineBody::Expression(expression)) = (
-            inputs.function_item,
-            inputs.parameters.as_slice(),
-            inputs.modes.as_slice(),
-            &inputs.body,
-        ) else {
+        let (Some(item), RefineBody::Expression(expression)) = (inputs.function_item, &inputs.body)
+        else {
             return false;
+        };
+        let (formal, owned_scalar) = match (inputs.parameters.as_slice(), inputs.modes.as_slice()) {
+            ([formal], [ParameterMode::Borrow]) => (formal, None),
+            ([formal, scalar], [ParameterMode::Borrow, ParameterMode::Value]) => {
+                (formal, Some(*scalar))
+            }
+            _ => return false,
         };
         if inputs.receiver.is_some()
             || inputs.static_self.is_some()
@@ -84,8 +87,10 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        let [parameter] = parameters.as_slice() else {
-            return false;
+        let (parameter, scalar_parameter) = match (parameters.as_slice(), owned_scalar) {
+            ([parameter], None) => (parameter, None),
+            ([parameter, scalar], Some(_)) => (parameter, Some(scalar)),
+            _ => return false,
         };
         let NameMarker::Present(marker) = parameter.name else {
             return false;
@@ -124,8 +129,9 @@ impl Checker<'_, '_> {
         // Only the unused, source-qualified closed-body proof is missing; no
         // read, drop, loan-end or erasure of that incoming formal is authorized.
         let unused_unit = self.unit(ty) && inputs.typed.copyability(ty) == Copyability::Copyable;
+        let unused_string = self.string(ty);
         if inputs.typed.symbol_type(*formal) != Some(ty)
-            || !(unused_unit || self.string(ty) || self.closed_nonresource_class(ty))
+            || !(unused_unit || unused_string || self.closed_nonresource_class(ty))
         {
             return false;
         }
@@ -133,12 +139,87 @@ impl Checker<'_, '_> {
             return false;
         };
         let span = root.span();
-        if inputs
+        let mut referenced = inputs
             .references
-            .range((span.start(), 0)..=(span.end(), usize::MAX))
-            .next()
-            .is_some()
-        {
+            .range((span.start(), 0)..=(span.end(), usize::MAX));
+        if let Some(scalar) = owned_scalar {
+            // The only additional shape is an unused Shared concrete nonresource
+            // class followed by an explicit own Int used once as the left operand
+            // of the actual checked addition. The Shared owner cannot be read.
+            let Some(scalar_parameter) = scalar_parameter else {
+                return false;
+            };
+            let NameMarker::Present(scalar_marker) = scalar_parameter.name else {
+                return false;
+            };
+            let Some(scalar_symbol) = source.resolution().symbols().get(scalar.symbol().index())
+            else {
+                return false;
+            };
+            let Some(signature) = inputs
+                .typed
+                .signatures()
+                .declaration(declaration)
+                .and_then(|row| row.callable())
+            else {
+                return false;
+            };
+            let [borrowed_formal, owned_formal] = signature.parameters() else {
+                return false;
+            };
+            if !self.closed_nonresource_class(ty)
+                || scalar == *formal
+                || scalar.source_unit() != inputs.source_unit
+                || scalar_symbol.id() != scalar.symbol()
+                || scalar_symbol.kind() != SymbolKind::ValueParameter
+                || scalar_symbol.span() != scalar_marker
+                || scalar_symbol.is_synthetic()
+                || !matches!(
+                    scalar_parameter.mode_marker,
+                    Some(ParameterModeMarker::Own(_))
+                )
+                || inputs.typed.symbol_type(scalar) != Some(inputs.return_type)
+                || self.symbol_type(scalar) != Some(inputs.return_type)
+                || inputs.typed.copyability(inputs.return_type) != Copyability::Copyable
+                || inputs.owned.binding_kind(scalar) != Some(OwnershipBindingKind::Owned)
+                || signature.return_type() != inputs.return_type
+                || borrowed_formal.symbol() != Some(*formal)
+                || borrowed_formal.mode() != ParameterMode::Borrow
+                || borrowed_formal.ty() != ty
+                || owned_formal.symbol() != Some(scalar)
+                || owned_formal.mode() != ParameterMode::Value
+                || owned_formal.ty() != inputs.return_type
+            {
+                return false;
+            }
+            let Expression::Binary {
+                left,
+                operator: BinaryOperator::Add,
+                right,
+                ..
+            } = *root.payload()
+            else {
+                return false;
+            };
+            let (Ok(left_node), Ok(right_node)) =
+                (ast.expressions().get(left), ast.expressions().get(right))
+            else {
+                return false;
+            };
+            let left_span = left_node.span();
+            if !matches!(left_node.payload(), Expression::Name)
+                || !matches!(
+                    right_node.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                )
+                || self.reference(left) != Some(scalar)
+                || !matches!(self.references_at(left_span), [row] if row.target() == &UnitReferenceTarget::Symbol(scalar))
+                || referenced.next() != Some((&(left_span.start(), left_span.end()), &scalar))
+                || referenced.next().is_some()
+            {
+                return false;
+            }
+        } else if referenced.next().is_some() {
             return false;
         }
         // Reuse shared scoped / exact-point indices rather than scanning the
@@ -162,14 +243,24 @@ impl Checker<'_, '_> {
                 .is_some_and(|rows| rows.is_empty())
             && index.emission_rows(entry, facts).is_empty()
             && index.direct_call_end_rows(entry, end_rows).is_empty()
-            && self.closed_int_body(*expression, unused_unit)
+            && self.closed_int_body(
+                *expression,
+                owned_scalar.is_none() && (unused_unit || unused_string),
+                owned_scalar,
+            )
     }
 
     /// The ordinary scalar builder still checks and emits every arithmetic
     /// operation (including its process-fatal failure edge). Only an untouched
-    /// Shared Unit formal may additionally admit a top-level literal If with
-    /// two closed Int tails. No reads, calls or new custody are authorized.
-    fn closed_int_body(&self, root: ExpressionId, allow_unit_if: bool) -> bool {
+    /// Shared Unit or String formal may admit a top-level literal If with
+    /// two closed Int tails. The checked-Add pair reads only its own scalar;
+    /// no Shared reads, calls or new custody are authorized.
+    fn closed_int_body(
+        &self,
+        root: ExpressionId,
+        allow_literal_if: bool,
+        owned_scalar: Option<UnitSymbolId>,
+    ) -> bool {
         let inputs = self.inputs;
         let Some(index) = inputs.drop_index else {
             return false;
@@ -222,6 +313,9 @@ impl Checker<'_, '_> {
             }
             match *node.payload() {
                 Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {}
+                Expression::Name
+                    if owned_scalar
+                        .is_some_and(|scalar| self.reference(expression) == Some(scalar)) => {}
                 Expression::Group { expression } => pending.push(expression),
                 Expression::Binary {
                     left,
@@ -238,7 +332,7 @@ impl Checker<'_, '_> {
                     then_branch,
                     else_branch: Some(else_branch),
                     ..
-                } if allow_unit_if && expression == root => {
+                } if allow_literal_if && expression == root => {
                     let Ok(condition_node) = ast.expressions().get(condition) else {
                         return false;
                     };

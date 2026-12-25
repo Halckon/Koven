@@ -575,12 +575,15 @@ mod receiver_receipts {
     }
 }
 
+#[path = "loan_receipt_tests/named_route_identity.rs"]
+mod named_route_identity;
+
 mod named_route {
     //! Ordinary source-only P3 route capability; no native execution or faults.
     use crate::ssa::loan_region_ssa_tests::*;
 
     #[test]
-    fn named_borrow_caller_uses_refine_without_migrating_callee() {
+    fn named_borrow_caller_and_closed_callee_use_refine() {
         check(false);
     }
 
@@ -590,8 +593,8 @@ mod named_route {
     }
 
     fn check(require_receipt: bool) {
-        // Conditional bodies remain outside the closed unused-Shared Int route.
-        // The caller rather than the callee must supply this migration evidence.
+        // The closed callee now refines independently. The caller still
+        // needs its own real protocol-3 receipt, not the callee's body proof.
         let text = "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source) }";
         let mut sources = SourceMap::new();
         let (source, parsed) = unit_lower_test_support::parsed(&mut sources, "named.ko", text);
@@ -635,20 +638,17 @@ mod named_route {
             let (program, entry) = lowered.unwrap();
             verify_program(&program).unwrap();
             crate::llvm::render_verified_program(&program).unwrap();
-            let caller = program.modules[0].function(entry).unwrap();
             if require_receipt {
                 assert_eq!(receipts.len(), 1, "Complete3 needs a production receipt");
             }
-            assert_eq!(
-                routing.as_slice(),
-                std::slice::from_ref(&caller.name),
-                "only the named Borrow caller should migrate"
+            super::named_route_identity::assert_exact_named_routes(
+                &names, &typed, &parsed, &program, entry, &routing, true,
             );
         }
     }
 
     #[test]
-    fn neighboring_named_shapes_preserve_legacy_routes_without_receipts() {
+    fn neighboring_named_callers_preserve_legacy_routes_without_receipts() {
         for text in [
             "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(source: String): Unit { inspect(source) }",
             "fun inspect(value: String): Int = if (true) 1 else 0\nfun run(own source: String): Unit { inspect(source); inspect(source) }",
@@ -687,10 +687,12 @@ mod named_route {
                             )
                         })
                     });
-                let (program, _) = lowered.unwrap();
+                let (program, entry) = lowered.unwrap();
                 verify_program(&program).unwrap();
                 crate::llvm::render_verified_program(&program).unwrap();
-                assert!(routing.is_empty(), "neighboring shape {text}: {routing:?}");
+                super::named_route_identity::assert_exact_named_routes(
+                    &names, &typed, &parsed, &program, entry, &routing, false,
+                );
                 assert!(
                     receipts.is_empty(),
                     "neighboring shape {text}: {receipts:?}"

@@ -548,7 +548,7 @@ fn assert_closed_unit_literal_condition_routes() {
 
 /// Follow only the actual Boolean-selected edge, forwarding emitted block
 /// arguments. These literal-only witnesses require no arithmetic evaluator.
-fn assert_selected_literal_return(function: &Function, expected: i128) {
+pub(super) fn assert_selected_literal_return(function: &Function, expected: i128) {
     use std::collections::{BTreeMap, BTreeSet};
     let mut values = BTreeMap::<EntityId, ScalarConstant>::new();
     let mut visited = BTreeSet::new();
