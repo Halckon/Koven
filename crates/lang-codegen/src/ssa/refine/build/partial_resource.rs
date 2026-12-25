@@ -17,6 +17,7 @@ mod cleanup;
 mod sequential_close;
 use optional_owner::OwnerPredecessors;
 
+pub(super) mod nullable_lexical;
 pub(super) mod optional_owner;
 mod when_join;
 

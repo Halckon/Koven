@@ -1,4 +1,5 @@
 //! Observe the existing If transitions without changing cleanup or manufacturing a phi.
+use super::super::nullable_lexical_resource::JoinStage;
 use super::*;
 
 impl DropPlanner<'_, '_> {
@@ -372,6 +373,12 @@ impl DropPlanner<'_, '_> {
             super::origin_probe::BranchRole::JoinInputs(branch_states.len()),
         );
         let continues = !branch_states.is_empty();
+        self.observe_nullable_lexical_join(
+            id,
+            (reaches_then, reaches_else),
+            &branch_states,
+            JoinStage::BeforeNullSettle,
+        );
         #[cfg(test)]
         super::super::c1_raw_join_probe::branch(
             self,
@@ -487,7 +494,19 @@ impl DropPlanner<'_, '_> {
             (reaches_then, reaches_else),
             &branch_states,
         );
+        self.observe_nullable_lexical_join(
+            id,
+            (reaches_then, reaches_else),
+            &branch_states,
+            JoinStage::BeforeMerge,
+        );
         *state = self.merge_resource_states(id, branch_states);
+        self.observe_nullable_lexical_join(
+            id,
+            (reaches_then, reaches_else),
+            std::slice::from_ref(state),
+            JoinStage::AfterMerge,
+        );
         #[cfg(test)]
         super::super::c1_raw_join_probe::branch(
             self,

@@ -248,6 +248,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) indexed_borrow_preparation:
         Option<&'a lang_frontend::ownership_checking::IndexedBorrowPreparation>,
     pub(in crate::ssa) sources: &'a SourceMap,
+    pub(in crate::ssa) nullable_lexical_resource: Option<nullable_lexical::Input<'a>>,
     pub(in crate::ssa) when_resource: Option<(
         &'a lang_frontend::ownership_checking::PreparedWhenResource,
         SsaTypeId,
@@ -322,6 +323,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) carrier_return: Option<usize>,
 }
 
+pub(in crate::ssa) mod nullable_lexical;
 mod route;
 #[cfg(test)]
 pub(in crate::ssa) mod route_gate_trace;

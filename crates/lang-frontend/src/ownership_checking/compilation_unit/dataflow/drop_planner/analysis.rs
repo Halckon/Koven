@@ -209,7 +209,17 @@ pub(super) fn finish_analyzed_planner(
         })
         .and_then(|candidate| candidate.seal(checker, &planner.resource_deferred, &planner.facts))
         .map(Box::new);
-    if !matched && when_observation.is_none() {
+    let nullable_lexical_resource = if !matched
+        && deferred.is_empty()
+        && when_observation.is_none()
+        && prepared_partial_resources.is_empty()
+        && prepared_loop_resources.is_empty()
+    {
+        planner.seal_nullable_lexical()
+    } else {
+        None
+    };
+    if !matched && when_observation.is_none() && nullable_lexical_resource.is_none() {
         deferred.extend(planner.resource_deferred.iter().copied());
         if prepared_partial_resources.is_empty()
             && prepared_loop_resources.is_empty()
@@ -271,6 +281,7 @@ pub(super) fn finish_analyzed_planner(
     // is deferred. Keep these original ResourceLifetime markers in recovery.
     deferred.extend(prepared_loop_resources.values().map(|row| row.marker));
     deferred.extend(when_observation.iter().map(|row| row.marker));
+    deferred.extend(nullable_lexical_resource.iter().map(|row| row.marker()));
     let direct_shared = planner.direct_exhaustion.take().and_then(|watch| {
         let mut receipt = watch.result?.ok()?;
         receipt.seal_reader_returns(&planner.iteration_actions)?;
@@ -469,6 +480,7 @@ pub(super) fn finish_analyzed_planner(
         conditional_receiver_drops,
         deferred,
         when_observation,
+        nullable_lexical_resource,
         prepared_partial_resources,
         prepared_loop_resources,
     })

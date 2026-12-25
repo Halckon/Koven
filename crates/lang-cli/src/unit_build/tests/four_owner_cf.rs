@@ -284,7 +284,7 @@ fn fourth_live_owner_split_sinks_preserves_exact_prepared_cleanup() {
             .collect::<Vec<_>>();
         assert_eq!(actual_rows, peers);
         assert!(crate::unit_build::ResourceIntake::Project(project).allows(&view));
-        assert!(!crate::unit_build::ResourceIntake::Single.allows(&view));
+        assert!(!crate::unit_build::ResourceIntake::Single(body).allows(&view));
         check_project_unit_frontend(snapshot, &prepared.types, Some(project)).unwrap();
         emit_unit_object(
             snapshot,
@@ -585,7 +585,7 @@ fn fifth_live_owner_split_sinks_reports_actual_project_admission() {
                 .collect::<Vec<_>>();
             assert_eq!(actual_rows.as_slice(), peers);
             assert!(crate::unit_build::ResourceIntake::Project(project).allows(&view));
-            assert!(!crate::unit_build::ResourceIntake::Single.allows(&view));
+            assert!(!crate::unit_build::ResourceIntake::Single(body).allows(&view));
             checked.expect("actual Project receipt must pass check");
             emitted.expect("actual Project receipt must emit native object");
             let executable = directory.path().join("case");

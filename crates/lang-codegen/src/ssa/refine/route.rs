@@ -3,6 +3,9 @@ use super::*;
 
 /// Deterministic subset precheck; reads typed facts and AST construct kinds only.
 pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
+    if inputs.nullable_lexical_resource.is_some() {
+        return super::nullable_lexical::authenticates(inputs) && subset::accepts(inputs);
+    }
     subset::accepts(inputs)
         || build::first_borrowed_rebind::owned_nested_loop::accepts(inputs)
         || build::first_borrowed_rebind::prior_current::accepts(inputs)
@@ -19,6 +22,29 @@ pub(in crate::ssa) enum CallableRoute {
 /// Qualify the current callable before choosing a lowering path. The compatibility path
 /// supports mixed bodies whose validated facts do not fit the complete refine subset.
 pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
+    // SPEC-1408 is a sealed ordinary-body route. Derived carrier/loop and
+    // worker shortcuts cannot satisfy its source or ordinary subset proof.
+    if inputs.nullable_lexical_resource.is_some() {
+        if !super::nullable_lexical::authenticates(inputs) {
+            #[cfg(test)]
+            super::route_gate_trace::boundary(inputs.span, "nullable-lexical-rejected");
+            return CallableRoute::Compatibility;
+        }
+        if !subset::accepts(inputs) {
+            #[cfg(test)]
+            super::route_gate_trace::boundary(inputs.span, "subset-and-fallback-rejected");
+            return CallableRoute::Compatibility;
+        }
+        #[cfg(test)]
+        if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
+            // Prepared intake rejects ForcedPerFamily, as for other prepared
+            // bodies; the test override cannot grant ordinary authorization.
+            return CallableRoute::ForcedPerFamily;
+        }
+        #[cfg(test)]
+        super::route_gate_trace::boundary(inputs.span, "accepted");
+        return CallableRoute::Refine;
+    }
     if let Some(item) = inputs.function_item {
         let function = lang_frontend::type_checking::UnitItemId::new(inputs.source_unit, item);
         if let Some(plan) = inputs.owned.selected_owned_function(function) {

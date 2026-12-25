@@ -1,4 +1,5 @@
-//! Recovery diagnosis of the first original C1 nullable conditional owner shape.
+//! SPEC-1408: the original raw C1 source and actual prepared two-level nullable carrier.
+mod physical;
 use super::{SymbolKind, UnitSource, observe};
 use crate::native_tests::boxed_enum_tests::unit_source::SourceRejectionKind;
 use lang_frontend::{
@@ -56,8 +57,7 @@ fn original_source() -> String {
 }
 
 #[test]
-#[ignore = "observe original conditional nullable resource recovery, not feature or native acceptance"]
-fn original_c1_nested_nullable_partial_move_observes_resource_gate() {
+fn original_c1_nested_nullable_partial_move_uses_sealed_lexical_resource_route() {
     let source = original_source();
     let path = "c1-nested-nullable.ko";
     for rooted in [false, true] {
@@ -126,6 +126,7 @@ fn original_c1_nested_nullable_partial_move_observes_resource_gate() {
             row
         };
         let f = declaration("f");
+        let main = declaration("main");
         let sink = declaration("eat");
         let unit = f.source_unit();
         assert_eq!(sink.source_unit(), unit);
@@ -325,25 +326,27 @@ fn original_c1_nested_nullable_partial_move_observes_resource_gate() {
             .iter()
             .filter(|row| row.call() == eat)
             .collect::<Vec<_>>();
-        assert!(deliveries.len() <= 1);
-        if let [delivery] = deliveries.as_slice() {
-            assert_eq!(
-                (delivery.argument(), delivery.kind()),
-                (argument, UnitValueDeliveryKind::Move)
-            );
-            assert!(
-                delivery
-                    .place()
-                    .is_some_and(|place| place.is_root() && place.root() == root)
-            );
-        }
+        let [delivery] = deliveries.as_slice() else {
+            panic!("actual prepared root Move")
+        };
+        assert_eq!(
+            (delivery.argument(), delivery.kind()),
+            (argument, UnitValueDeliveryKind::Move)
+        );
+        assert!(
+            delivery
+                .place()
+                .is_some_and(|place| place.is_root() && place.root() == root)
+        );
         let sink_root = formal.symbol().unwrap();
         let drops = owned.drops().iter().filter(|row| matches!(row.target(), UnitDropTarget::Named(symbol) if symbol == root || symbol == sink_root)).collect::<Vec<_>>();
         let markers = owned.deferred();
-        assert!(
-            !markers.is_empty(),
-            "actual recovery must explain rejection"
+        assert_eq!(
+            markers.len(),
+            1,
+            "one covered actual ResourceLifetime marker"
         );
+        assert_eq!(markers[0].expression(), nested);
         for marker in markers {
             assert_eq!(marker.reason(), OwnershipDeferredReason::ResourceLifetime);
             assert_eq!(marker.expression().source_unit(), unit);
@@ -365,23 +368,58 @@ fn original_c1_nested_nullable_partial_move_observes_resource_gate() {
             owned,
         )
         .unwrap();
-        println!(
-            "c1/rooted={rooted} owner={root:?} sink={sink_root:?} outer={outer:?} nested={nested:?} eat={eat:?} arg={argument:?} mid={mid:?} lexical-finish={finish:?} deliveries={deliveries:?} drops={drops:?} dispatch={:?} prepared={:?} ordinary=deferred route=unavailable",
-            owned.call_may_dispatch(eat),
-            view.as_ref().map(|view| (
-                view.callers().keys().collect::<Vec<_>>(),
-                view.when_resource().map(|row| (
-                    row.callable(),
-                    row.control(),
-                    row.root(),
-                    row.exit()
-                )),
-            ))
+        let view = view
+            .expect("actual sealed prepared authority remains separate from ordinary validation");
+        assert!(view.callers().is_empty() && view.when_resource().is_none());
+        let proof = view
+            .nullable_lexical_resource()
+            .expect("SPEC-1408 prepared subtype");
+        assert_eq!(
+            proof.callable(),
+            lang_frontend::type_checking::UnitItemId::new(unit, f.root())
         );
+        assert_eq!(proof.root(), root);
+        assert_eq!(proof.outer(), outer);
+        assert_eq!(proof.inner(), nested);
+        assert_eq!(proof.call(), eat);
+        assert_eq!(proof.argument(), argument);
+        assert_eq!(proof.output(), mid);
+        assert_eq!(proof.body(), finish);
+        assert_eq!(proof.marker(), markers[0]);
         assert!(
-            view.is_none(),
-            "original deferred boundary published prepared authority; reclassify the existing oracle"
+            drops
+                .iter()
+                .all(|row| row.target() != UnitDropTarget::Named(root))
         );
+        // Preserve the original empty main; the sealed source-qualified f
+        // must still be a real lowering consumer, not a dead unvisited fact.
+        let (lowered, completed) = observe(|| {
+            crate::ssa::unit_lower::lower_prepared_resource_unit(&view, main.id(), false, None)
+        });
+        let (program, entry, formatter) =
+            lowered.expect("prepared ordinary f and empty main lower");
+        assert!(formatter.is_none());
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let entry_module = program.module(entry.module()).unwrap();
+        assert_eq!(
+            entry_module.function(entry).unwrap().origin,
+            crate::ssa::model::Origin::Source(ast.items().get(main.root()).unwrap().span())
+        );
+        physical::verify(
+            &program,
+            &completed,
+            span,
+            ast.items().get(sink.root()).unwrap().span(),
+            [
+                span_of(condition),
+                span_of(c),
+                span_of(argument),
+                span_of(eat),
+                span_of(mid),
+            ],
+        );
+        println!("c1/rooted={rooted} actual prepared SSA/LLVM verified; ordinary remains deferred");
         let expected = owned.deferred().to_vec();
         let again = (*recovery.owned)
             .validate()

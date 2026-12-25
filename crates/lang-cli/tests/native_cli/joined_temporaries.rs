@@ -76,6 +76,84 @@ fn a_text_field_keeps_the_joined_owner_until_its_reader_finishes() {
     );
 }
 
+/// SPEC-1379 的 if/when 选择结果也可直接借用 String 字段，且仅构造被选中的父对象。
+#[test]
+fn text_fields_of_if_and_when_owners_keep_only_the_selected_parent() {
+    check(
+        r#"fun marked(id: Int): Named { println("create ${id}"); return name(id) }
+fun viaIf(flag: Boolean): Unit {
+    println((if (flag) { marked(1) } else { marked(2) }).name)
+}
+fun viaWhen(k: Int): Unit {
+    println((when (k) { 1 -> marked(3); else -> marked(4) }).name)
+}
+fun main(): Unit { viaIf(true); viaIf(false); viaWhen(1); viaWhen(0); println("end") }
+"#,
+        b"create 1\nn1\nfree n1\ncreate 2\nn2\nfree n2\ncreate 3\nn3\nfree n3\ncreate 4\nn4\nfree n4\nend\n",
+    );
+}
+
+/// 借用选中临时父对象的字段不允许把 MoveOnly 字段移交给 own 形参。
+#[test]
+fn text_fields_of_if_and_when_owners_cannot_be_moved_out() {
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"joined-text\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    for (name, body) in [
+        (
+            "if",
+            "consume((if (flag) { name(1) } else { name(2) }).name)",
+        ),
+        (
+            "when",
+            "consume((when (k) { 1 -> name(3); else -> name(4) }).name)",
+        ),
+    ] {
+        fs::write(
+            &source,
+            format!("{HELPERS}fun consume(own text: String): Unit {{}}\nfun reject(flag: Boolean, k: Int): Unit {{ {body} }}\nfun main(): Unit {{ reject(true, 1) }}\n"),
+        )
+        .unwrap();
+        for entry in ["single", "project"] {
+            let output = directory.join(format!("{name}-{entry}"));
+            let built = if entry == "single" {
+                run([
+                    OsStr::new("build"),
+                    source.as_os_str(),
+                    OsStr::new("-o"),
+                    output.as_os_str(),
+                ])
+            } else {
+                run([
+                    OsStr::new("build"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                    OsStr::new("--entry"),
+                    OsStr::new("main"),
+                    OsStr::new("-o"),
+                    output.as_os_str(),
+                ])
+            };
+            assert_eq!(built.status.code(), Some(1), "{name}/{entry}: {built:?}");
+            assert!(built.stdout.is_empty(), "{built:?}");
+            assert!(
+                String::from_utf8_lossy(&built.stderr).contains("L0132"),
+                "{name}/{entry}: {built:?}"
+            );
+            assert!(
+                !output.exists(),
+                "{name}/{entry} must not publish an executable"
+            );
+        }
+    }
+}
+
 /// 方法返回后析构接收者；语句位置与循环体内同样恰好一次。
 #[test]
 fn a_method_borrows_the_joined_receiver_until_it_returns() {

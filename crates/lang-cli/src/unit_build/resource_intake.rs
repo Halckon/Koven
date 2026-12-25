@@ -1,18 +1,139 @@
 //! Native retry policy for explicit user-source provenance.
-use super::{SourceId, UnitTypeKind};
+use super::{
+    CheckedUnit, SourceId, TypeEnvironment, UnitBuildError, UnitNameSnapshot, UnitTypeKind,
+    check_unit_frontend_for,
+};
+
+/// Source admission for both single-file check and native commands. The sealed
+/// refinement facts permit frontend completion, not native entry or SSA success.
+pub(crate) fn check_single_unit_frontend<'a>(
+    snapshot: &'a UnitNameSnapshot,
+    type_environment: &TypeEnvironment,
+    source: SourceId,
+) -> Result<CheckedUnit<'a>, UnitBuildError> {
+    check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Single(source))
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum ResourceIntake<'a> {
     Disabled,
-    Single,
+    Single(SourceId),
     Project(&'a crate::project_build::ProjectResourceSources),
 }
 
 impl ResourceIntake<'_> {
+    // This receipt is authorized by the actual user SourceId supplied by the
+    // host. Neither a dependency with the same spelling nor a split-source
+    // capability may grant this independent same-user lexical resource lane.
+    fn allows_nullable_lexical_resource(
+        self,
+        view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+        row: &lang_frontend::ownership_checking::PreparedNullableLexicalResource,
+    ) -> bool {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            type_checking::{UnitCallTarget, UnitCallableTarget},
+        };
+
+        let user = row.original().source_id();
+        let authorized = match self {
+            Self::Disabled => false,
+            Self::Single(source) => source == user,
+            Self::Project(project) => {
+                project.users.as_slice() == [user]
+                    && project.user_pair.is_none()
+                    && project.complementary_user_triple.is_none()
+                    && !project.standard.contains(&user)
+            }
+        };
+        let unit = row.callable().source_unit();
+        let names = view.names().names();
+        let index = names.index();
+        let typed = view.types();
+        if !authorized
+            || !view.callers().is_empty()
+            || view.when_resource().is_some()
+            || row.root().source_unit() != unit
+            || row.call().source_unit() != unit
+            || index
+                .source_units()
+                .get(unit.index())
+                .is_none_or(|source| source.id() != unit || source.source_id() != user)
+            || typed.symbol_type(row.root()) != Some(row.nullable_type())
+            || typed.types().get(row.nullable_type())
+                != Some(&UnitTypeKind::Nullable(row.resource()))
+            || typed.is_resource_type(row.resource()) != Some(true)
+        {
+            return false;
+        }
+        let Some(root) = names
+            .source_units()
+            .get(unit.index())
+            .filter(|source| source.source_unit() == unit)
+            .and_then(|source| {
+                source
+                    .resolution()
+                    .symbols()
+                    .get(row.root().symbol().index())
+            })
+        else {
+            return false;
+        };
+        if root.id() != row.root().symbol()
+            || root.kind() != SymbolKind::ValueParameter
+            || root.span() != row.original()
+        {
+            return false;
+        }
+
+        let Some(UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        }) = typed.types().get(row.resource())
+        else {
+            return false;
+        };
+        let UnitCallableTarget::Declaration(callee) = row.callee() else {
+            return false;
+        };
+        let same_source = |decl: &lang_frontend::name_resolution::UnitDeclaration| {
+            decl.source_unit() == unit && decl.name_span().source_id() == user
+        };
+        let mut callers = index.declarations().iter().filter(|decl| {
+            same_source(decl)
+                && decl.root() == row.callable().item()
+                && decl.kind() == SymbolKind::Function
+        });
+        let Some(caller) = callers.next() else {
+            return false;
+        };
+        arguments.is_empty()
+            && callers.next().is_none()
+            && caller.id() != callee
+            && index
+                .declarations()
+                .get(declaration.index())
+                .is_some_and(|decl| {
+                    decl.id() == *declaration
+                        && same_source(decl)
+                        && decl.kind() == SymbolKind::Classifier
+                })
+            && index
+                .declarations()
+                .get(callee.index())
+                .is_some_and(|decl| {
+                    decl.id() == callee && same_source(decl) && decl.kind() == SymbolKind::Function
+                })
+            && typed.call(row.call()).is_some_and(|call| {
+                call.expression() == row.call()
+                    && call.target() == UnitCallTarget::Declaration(callee)
+            })
+    }
+
     pub(super) fn allows_partial_display_retry(self) -> bool {
         match self {
             Self::Disabled => false,
-            Self::Single => true,
+            Self::Single(_) => true,
             Self::Project(project) => project.complementary_user_triple.is_none(),
         }
     }
@@ -22,7 +143,7 @@ impl ResourceIntake<'_> {
         view: &lang_frontend::ownership_checking::PreparedLoopResourceRefineView<'_, '_>,
     ) -> bool {
         let Self::Project(project) = self else {
-            return matches!(self, Self::Single);
+            return matches!(self, Self::Single(_));
         };
         let Some(production_roots) = &project.production_loop_roots else {
             return false;
@@ -61,8 +182,11 @@ impl ResourceIntake<'_> {
         self,
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     ) -> bool {
+        if let Some(row) = view.nullable_lexical_resource() {
+            return self.allows_nullable_lexical_resource(view, row);
+        }
         let Self::Project(project) = self else {
-            return matches!(self, Self::Single)
+            return matches!(self, Self::Single(_))
                 && !view
                     .callers()
                     .values()

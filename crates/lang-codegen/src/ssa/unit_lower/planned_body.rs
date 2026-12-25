@@ -9,6 +9,8 @@ pub(super) struct PlannedBodyContext<'a> {
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
     pub(super) mixed_loop: Option<super::orchestrate::mixed_loop::Selection<'a>>,
     pub(super) sources: &'a SourceMap,
+    pub(super) nullable_lexical_resource:
+        Option<&'a lang_frontend::ownership_checking::PreparedNullableLexicalResource>,
     pub(super) when_resource: Option<&'a lang_frontend::ownership_checking::PreparedWhenResource>,
     pub(super) partial_resource: Option<
         &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedPartialResource>,
@@ -70,10 +72,28 @@ impl PlannedBodyContext<'_> {
         let mixed_loop = self.mixed_loop.filter(|selection| selection.caller == item);
         let prepared_mixed = mixed_loop.is_some();
         let when_resource = self.when_resource.filter(|row| row.callable() == item);
-        let prepared_resource = when_resource.is_some()
+        let nullable_lexical_resource = self
+            .nullable_lexical_resource
+            .filter(|row| row.callable() == item);
+        let prepared_resource = nullable_lexical_resource.is_some()
+            || when_resource.is_some()
             || partial_resource.is_some()
             || loop_resource.is_some()
             || prepared_mixed;
+        if nullable_lexical_resource.is_some()
+            && (when_resource.is_some()
+                || partial_resource.is_some()
+                || loop_resource.is_some()
+                || prepared_mixed
+                || indexed.is_some()
+                || scoped.is_some()
+                || plan.instance.key().is_specialized())
+        {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                plan.instance.span(),
+            ));
+        }
         let fold_iteration = fold_companion
             .map(|companion| {
                 if prepared_resource || indexed.is_some() || scoped.is_some() {
@@ -341,6 +361,7 @@ impl PlannedBodyContext<'_> {
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,
                 direct_capture_calls: direct_calls,
+                nullable_lexical_resource: nullable_lexical_resource.map(|proof| super::nullable_lexical::prepare(proof, &plan, parsed, typed, (source_plan, function_ids), (module, types))).transpose()?,
                 when_resource: when_resource.map(|proof| {
                     let span = plan.instance.span();
                     let fail = || lowering_error(LoweringErrorKind::InvalidModel, span);

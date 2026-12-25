@@ -133,8 +133,106 @@ fn original_c1_nested_nullable_records_actual_raw_owner_joins() {
             );
             assert_eq!(final_row.deferred, n_after.deferred);
             assert_eq!(analyzed.deferred, final_row.deferred);
-            assert!(analyzed.drops.is_empty());
+            let receipt = analyzed
+                .nullable_lexical_resource
+                .as_deref()
+                .expect("real sealed C1 lexical evidence");
+            assert_eq!(receipt.root(), root);
+            assert_eq!(receipt.inner(), nested);
+            assert_eq!(receipt.outer(), outer);
+            assert_eq!(receipt.removed_null_drop(), *drop);
+            assert_eq!(receipt.marker(), *marker);
+            assert!(!analyzed.drops.contains(drop));
             assert!(analyzed.prepared_partial_resources.is_empty());
         });
+        let owned = fixture.shared();
+        let receipt = owned
+            .checked_nullable_lexical_resource(&fixture.typed)
+            .expect("sole complete prepared C1 receipt");
+        assert_eq!(owned.deferred(), [receipt.marker()]);
+        assert!(owned.diagnostics().is_empty());
+        assert!(owned.clone().validate().is_err());
+        let inputs = fixture.inputs();
+        let view = crate::ownership_checking::prepared_resource_refine_view(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            &owned,
+        )
+        .unwrap()
+        .expect("existing prepared view");
+        assert_eq!(view.nullable_lexical_resource(), Some(receipt));
+        assert!(view.when_resource().is_none());
+        assert!(view.callers().is_empty());
+        for extra in [false, true] {
+            let parts = fixture.prepublication_parts();
+            let mut flow = fixture.dataflow(&parts);
+            let row = flow
+                .nullable_lexical_resource
+                .as_deref()
+                .expect("real planner receipt");
+            let foreign = UnitOwnershipDeferredFact::new(
+                row.output(),
+                OwnershipDeferredReason::ResourceLifetime,
+            );
+            if extra {
+                flow.deferred.push(foreign);
+            } else {
+                flow.deferred.clear();
+            }
+            let markers = flow.deferred.clone();
+            let vetoed = fixture.publish(parts, flow);
+            assert_eq!(vetoed.deferred(), markers.as_slice());
+            assert!(
+                vetoed
+                    .checked_nullable_lexical_resource(&fixture.typed)
+                    .is_none()
+            );
+            assert!(vetoed.validate().is_err());
+        }
+        let parts = fixture.prepublication_parts();
+        let mut flow = fixture.dataflow(&parts);
+        let receipt = flow
+            .nullable_lexical_resource
+            .as_deref()
+            .expect("real sealed original");
+        let marker = receipt.marker();
+        flow.drops.push(receipt.removed_null_drop());
+        let refused = fixture.publish(parts, flow);
+        assert_eq!(refused.deferred(), [marker]);
+        assert!(
+            refused
+                .checked_nullable_lexical_resource(&fixture.typed)
+                .is_none()
+        );
+        assert!(refused.validate().is_err());
+        for (index, changed) in [
+            SOURCE.replace(
+                "if (o != null) { if (c) eat(o); println(\"mid\") }",
+                "if (o != null && c) { eat(o) }; println(\"tail\")",
+            ),
+            SOURCE.replace(
+                "if (c) eat(o); println(\"mid\")",
+                "if (c) { eat(o); println(o.n) }; println(\"mid\")",
+            ),
+            SOURCE.replace(
+                "if (c) eat(o); println(\"mid\")",
+                "if (c) eat(o); println(\"mid\"); println(\"other\")",
+            ),
+            SOURCE.replace("fun f(own o: R?, c: Boolean): Unit { if (o != null) { if (c) eat(o); println(\"mid\") } }", "fun f(own p: R?): Unit { var o = p; if (o != null) { eat(o) } else { o = R(5) }; println(\"tail\") }"),
+        ].into_iter().enumerate() {
+            assert_ne!(changed, SOURCE);
+            let fixture = Fixture::standard_source("c1-negative.ko", &changed, rooted);
+            let owned = fixture.shared();
+            assert!(
+                owned
+                    .checked_nullable_lexical_resource(&fixture.typed)
+                    .is_none()
+            );
+            if index == 1 { assert!(owned.diagnostics().iter().any(|diag| diag.code().to_string() == "L0131")); } else { assert!(!owned.deferred().is_empty()); }
+            assert!(owned.validate().is_err());
+        }
     }
 }

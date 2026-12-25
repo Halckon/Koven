@@ -23,6 +23,7 @@ mod control;
 #[cfg(test)]
 mod lp01_observation;
 mod nested_borrow_return;
+pub(in crate::ownership_checking::compilation_unit) mod nullable_lexical_resource;
 pub(in crate::ownership_checking::compilation_unit) mod when_resource;
 
 mod completed_break;
@@ -189,6 +190,8 @@ pub(super) struct Analysis {
     pub(super) conditional_receiver_drops: Vec<UnitConditionalReceiverDropFact>,
     pub(super) deferred: Vec<UnitOwnershipDeferredFact>,
     pub(super) when_observation: Option<Box<when_resource::PreparedWhenResource>>,
+    pub(super) nullable_lexical_resource:
+        Option<Box<nullable_lexical_resource::PreparedNullableLexicalResource>>,
     pub(super) prepared_partial_resources:
         BTreeMap<UnitExpressionId, super::super::PreparedPartialResource>,
     pub(super) prepared_loop_resources:
@@ -315,6 +318,7 @@ struct DropPlanner<'a, 'checker> {
     private_list_iteration: private_list_iteration::Site,
     resource_deferred: Vec<UnitOwnershipDeferredFact>,
     partial_resource: partial_resource::Preparation,
+    nullable_lexical: nullable_lexical_resource::Observation,
     call_return_copy_source: Option<UnitSymbolId>,
     reselected_assignment: Option<ExpressionId>,
     rc_projection_scope: Option<ExpressionId>,
@@ -452,6 +456,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             private_list_iteration: Default::default(),
             resource_deferred: Vec::new(),
             partial_resource: Default::default(),
+            nullable_lexical: Default::default(),
             call_return_copy_source: None,
             reselected_assignment: None,
             rc_projection_scope: None,
