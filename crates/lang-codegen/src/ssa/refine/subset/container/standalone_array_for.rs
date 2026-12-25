@@ -268,10 +268,15 @@ impl Checker<'_, '_> {
                 || exact_unit_return()
                 || exact_continue_and_unit_return();
         }
-        if !self.standalone_array_owned_call(
-            source,
-            plan.descriptor().source_type(),
-            arguments.len(),
+        if !observed_array_gate!(
+            self,
+            source.expression(),
+            "owned-factory",
+            self.standalone_array_owned_call(
+                source,
+                plan.descriptor().source_type(),
+                arguments.len(),
+            )
         ) {
             return false;
         }
@@ -290,10 +295,23 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::MixedJumps,
             ) || exact_unit_return()
                 || exact_continue_and_unit_return());
-        (normal_edges || explicit_edges)
-            && (arguments.is_empty()
-                || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
-                    && self.standalone_array_scalar_arguments(source, arguments)))
+        observed_array_gate!(
+            self,
+            source.expression(),
+            "provider-exits",
+            normal_edges || explicit_edges
+        ) && (arguments.is_empty()
+            || (observed_array_gate!(
+                self,
+                source.expression(),
+                "provider-cleanup",
+                explicit_edges || self.standalone_temporary_array_cleanup(statement, plan)
+            ) && observed_array_gate!(
+                self,
+                source.expression(),
+                "scalar-arguments",
+                self.standalone_array_scalar_arguments(source, arguments)
+            )))
     }
 
     fn is_exact_nullable_parameter_return(&self, fallback: StatementId, ty: UnitTypeId) -> bool {
@@ -654,17 +672,21 @@ impl Checker<'_, '_> {
             let actual = &arguments[argument.argument_index()];
             let id = self.id(actual.value);
             let ty = self.c(argument.parameter_type());
-            if argument.category() != ExpressionCategory::Temporary
-                || argument.crosses_thread()
-                || inputs.typed.expression_type(id).map(|ty| self.c(ty)) != Some(ty)
-                || inputs.typed.expression_falls_through(id) != Some(true)
-                || !matches!(
-                    self.kind(ty),
-                    Some(UnitTypeKind::Builtin(
-                        BuiltinType::Boolean | BuiltinType::Int
-                    ))
-                )
-            {
+            if !observed_array_gate!(
+                self,
+                source.expression(),
+                "scalar-typed-argument",
+                argument.category() == ExpressionCategory::Temporary
+                    && !argument.crosses_thread()
+                    && inputs.typed.expression_type(id).map(|ty| self.c(ty)) == Some(ty)
+                    && inputs.typed.expression_falls_through(id) == Some(true)
+                    && matches!(
+                        self.kind(ty),
+                        Some(UnitTypeKind::Builtin(
+                            BuiltinType::Boolean | BuiltinType::Int
+                        ))
+                    )
+            ) {
                 return false;
             }
             if argument.mode() == ParameterMode::Value {
@@ -714,17 +736,31 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-            let Some(loan) = index.exact_call_loan(source, id, inputs.owned.loans()) else {
+            let Some(loan) = observed_array_option!(
+                self,
+                source.expression(),
+                "borrow-loan-present",
+                index.exact_call_loan(source, id, inputs.owned.loans())
+            ) else {
                 return false;
             };
-            let Some(end) = exact_ends.remove(&id) else {
+            let Some(end) = observed_array_option!(
+                self,
+                source.expression(),
+                "borrow-end-present",
+                exact_ends.remove(&id)
+            ) else {
                 return false;
             };
-            if loan.kind() != LoanKind::Shared
-                || loan.target() != &UnitLoanTarget::Temporary(id)
-                || end.loan() != loan
-                || end.preceding_drops() != 0
-            {
+            if !observed_array_gate!(
+                self,
+                source.expression(),
+                "borrow-exact-target-and-end",
+                loan.kind() == LoanKind::Shared
+                    && loan.target() == &UnitLoanTarget::Temporary(id)
+                    && end.loan() == loan
+                    && end.preceding_drops() == 0
+            ) {
                 return false;
             }
         }

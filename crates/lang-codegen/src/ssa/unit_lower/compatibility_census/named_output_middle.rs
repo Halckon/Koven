@@ -257,8 +257,8 @@ fn original_named_literal_and_nullary_middle_routes() {
             });
             let call = typed.call(middle).unwrap();
             assert_eq!(typed.expression_falls_through(middle), Some(true));
+            assert_eq!(owned.call_may_dispatch(middle), Some(true));
             if nullary {
-                assert_eq!(owned.call_may_dispatch(middle), Some(true));
                 assert_eq!(
                     call.target(),
                     UnitCallTarget::Declaration(declaration("checkpoint"))
@@ -277,6 +277,24 @@ fn original_named_literal_and_nullary_middle_routes() {
                 assert!(owned.loans().iter().all(|row| row.call() != middle));
             } else {
                 assert!(call.prints_line());
+                let literal = argument(middle);
+                assert_eq!(
+                    unit.sources()
+                        .slice(expressions.get(literal.expression()).unwrap().span()),
+                    Ok(r#""between""#)
+                );
+                assert!(owned.call_argument_completed(literal));
+                let [temporary] = owned
+                    .loans()
+                    .iter()
+                    .filter(|loan| loan.call() == middle)
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one exact literal argument loan");
+                };
+                assert_eq!(temporary.argument(), literal);
+                assert_eq!(temporary.kind(), SourceLoanKind::Shared);
+                assert_eq!(temporary.target(), &UnitLoanTarget::Temporary(literal));
             }
 
             if nullary {
@@ -294,7 +312,7 @@ fn original_named_literal_and_nullary_middle_routes() {
                 );
             }
 
-            let (program, entry, route) = crate::ssa::refine::route_gate_trace::observe(
+            let (program, entry, route) = crate::ssa::refine::route_gate_trace::observe_refine(
                 &[("named-output-middle.ko", f_span.start(), f_span.end())],
                 || {
                     let (lowered, completed) = observe(|| unit.lower_entry(declaration("main")));
@@ -322,10 +340,6 @@ fn original_named_literal_and_nullary_middle_routes() {
                     let [route] = records.as_slice() else {
                         panic!("one actual completed route: {completed:?}");
                     };
-                    assert!(
-                        matches!(*route, "refine" | "compatibility"),
-                        "{completed:?}"
-                    );
                     crate::ssa::refine::route_gate_trace::verify(|path, start, end| {
                         assert_eq!(
                             (path, start, end),

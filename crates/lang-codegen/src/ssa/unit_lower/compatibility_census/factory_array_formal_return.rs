@@ -241,10 +241,43 @@ fn original_grouped_computed_scalar_factory_reports_actual_route_and_cleanup() {
             "computed-factory rooted={rooted} authored-source={source:?}/{source_span:?} exhaustion={exit:?} owner-drop={drop:?}"
         );
 
-        let (lowered, routes) = observe(|| unit.lower_entry(worker));
-        let (program, entry) = lowered.expect("valid ordinary Compatibility control");
-        crate::ssa::verify::verify_program(&program).unwrap();
-        crate::llvm::render_verified_program(&program).unwrap();
+        let worker_span = unit.declaration_span(worker);
+        let (program, entry, routes) = crate::ssa::refine::route_gate_trace::observe(
+            &[("p/main.ko", worker_span.start(), worker_span.end())],
+            || {
+                let (lowered, routes) = observe(|| unit.lower_entry(worker));
+                let (program, entry) = lowered.expect("valid ordinary Compatibility control");
+                crate::ssa::verify::verify_program(&program).unwrap();
+                crate::llvm::render_verified_program(&program).unwrap();
+                let function = program
+                    .module(entry.module())
+                    .unwrap()
+                    .function(entry)
+                    .unwrap();
+                assert_eq!(function.origin, Origin::Source(worker_span));
+                let key = (
+                    function.name.clone(),
+                    worker_span.start(),
+                    worker_span.end(),
+                );
+                let observed: Vec<_> = routes
+                    .iter()
+                    .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                    .collect();
+                let [route] = observed.as_slice() else {
+                    panic!("one actual ordinary route")
+                };
+                crate::ssa::refine::route_gate_trace::verify(|path, start, end| {
+                    assert_eq!(
+                        (path, start, end),
+                        ("p/main.ko", worker_span.start(), worker_span.end())
+                    );
+                    (worker_span, *route)
+                });
+                crate::ssa::refine::route_gate_trace::verify_factory(worker_span, source_span);
+                (program, entry, routes)
+            },
+        );
         let module = program.module(entry.module()).unwrap();
         let function = module.function(entry).unwrap();
         assert_eq!(

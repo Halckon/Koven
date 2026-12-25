@@ -669,7 +669,7 @@ mod recursive_class_refine;
 // Phi IDs are not ownership roots. Check every real input on each block
 // parameter, including backedges; a cycle without the expected concrete
 // producer cannot satisfy the exact singleton root check.
-pub(super) fn from_same_producer(
+pub(in crate::ssa) fn from_same_producer(
     function: &crate::ssa::model::Function,
     actual: EntityId,
     expected: EntityId,

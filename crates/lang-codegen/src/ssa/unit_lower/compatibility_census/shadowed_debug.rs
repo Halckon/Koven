@@ -124,3 +124,541 @@ fn original_shadowed_var_loop_reports_actual_default_route_and_debug_updates() {
     );
     assert_eq!(verified, 2);
 }
+
+#[test]
+fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup() {
+    use crate::ssa::{
+        borrow_memory_test_support::borrowed_cleanup_carrier::{
+            Columns, forward, incoming, parameter, result, transport,
+        },
+        model::{
+            BinaryOperator, ComparisonOperator, EntityId, LoanKind as SsaLoanKind, Operation,
+            ScalarConstant, TerminatorKind,
+        },
+        refine_subset_tests::from_same_producer,
+    };
+    use lang_frontend::{
+        name_resolution::{UnitReferenceTarget, UnitSymbolId},
+        ownership_checking::{
+            LoanKind, OwnershipBindingKind, UnitDropPoint, UnitDropTarget,
+            UnitIterationCleanupAction, UnitIterationExitKind, UnitIterationSourceAccess,
+            UnitLoanTarget,
+        },
+        parser::Statement,
+        type_checking::{BuiltinType, UnitExpressionId, UnitStatementId},
+    };
+    // Apply the exact two replacements from the old routing control to its
+    // source-extracted original. Keep its package prefix and entry f.
+    let text = original_shadowed_loop();
+    assert_eq!(text.matches("var current = a + 1").count(), 1);
+    assert_eq!(text.matches("current = a + 2\n").count(), 1);
+    let text = text
+        .replace(
+            "var current = a + 1",
+            "val held = \"outer\"\n    var current = a + 1",
+        )
+        .replace("current = a + 2\n", "println(held)\n    current = a + 2\n");
+
+    for rooted in [false, true] {
+        let unit = if rooted {
+            UnitSource::analyze_rooted("p/main.ko", &text)
+        } else {
+            UnitSource::analyze("p/main.ko", &text)
+        }
+        .expect("the original live-sibling control remains legal");
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.sources().source_text(unit.parsed().source_id()),
+            Ok(text.as_str())
+        );
+        let declaration = unit.declaration("f", SymbolKind::Function);
+        let span = unit.declaration_span(declaration);
+        let source_unit =
+            unit.names().names().index().declarations()[declaration.index()].source_unit();
+        let names = unit.names().names().source_units()[source_unit.index()].resolution();
+        let typed = unit.types();
+        let owned = unit.ownership();
+        let exact_symbol = |name, start| {
+            let [row] = names
+                .symbols()
+                .iter()
+                .filter(|row| {
+                    row.name() == name
+                        && row.span().source_id() == span.source_id()
+                        && row.span().start() == start
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("unique authored symbol {name} at {start}");
+            };
+            (UnitSymbolId::new(source_unit, row.id()), row.span())
+        };
+        let (held, held_span) = exact_symbol("held", text.find("val held").unwrap() + "val ".len());
+        let (outer, outer_span) =
+            exact_symbol("current", text.find("var current").unwrap() + "var ".len());
+        let (inner, inner_span) =
+            exact_symbol("current", text.find("val current").unwrap() + "val ".len());
+        assert_ne!(held, outer);
+        assert_ne!(held, inner);
+        assert_ne!(outer, inner);
+        assert_eq!(owned.binding_kind(held), Some(OwnershipBindingKind::Owned));
+        assert_eq!(
+            typed.symbol_type(held),
+            typed.types().builtin(BuiltinType::String)
+        );
+        assert_eq!(
+            typed.symbol_type(outer),
+            typed.types().builtin(BuiltinType::Int)
+        );
+        assert_eq!(
+            typed.symbol_type(inner),
+            typed.types().builtin(BuiltinType::Int)
+        );
+        let ast = unit.parsed().ast();
+        let exact = |start, spelling| {
+            let [(id, node)] = ast
+                .expressions()
+                .iter()
+                .filter(|(_, node)| {
+                    node.span().source_id() == span.source_id()
+                        && node.span().start() == start
+                        && unit.sources().slice(node.span()) == Ok(spelling)
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one source expression {spelling}")
+            };
+            (UnitExpressionId::new(source_unit, id), node.span())
+        };
+        let (owned_expr, owned_span) = exact(text.find("\"outer\"").unwrap(), "\"outer\"");
+        let (provider, provider_span) =
+            exact(text.find("arrayOf(\"loop\")").unwrap(), "arrayOf(\"loop\")");
+        let (print, print_span) = exact(text.find("println(held)").unwrap(), "println(held)");
+        let (argument, argument_span) = exact(
+            text.find("println(held)").unwrap() + "println(".len(),
+            "held",
+        );
+        let (write, write_span) = exact(text.find("current = a + 2").unwrap(), "current = a + 2");
+        let (return_expr, _) = exact(text.find("return current").unwrap(), "return current");
+        let [reference] = unit
+            .names()
+            .names()
+            .references_at(source_unit, argument_span)
+        else {
+            panic!("one source-qualified held reference");
+        };
+        assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(held));
+        assert!(typed.call(print).unwrap().prints_line());
+        let [held_loan] = owned
+            .loans()
+            .iter()
+            .filter(|row| row.call() == print && row.argument() == argument)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual held print loan")
+        };
+        assert_eq!(held_loan.kind(), LoanKind::Shared);
+        assert!(
+            matches!(held_loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == held)
+        );
+        let assignment = typed.assignment(write).unwrap();
+        assert!(assignment.falls_through());
+        let target = ast
+            .expressions()
+            .get(assignment.target().expression())
+            .unwrap()
+            .span();
+        let [target_reference] = unit.names().names().references_at(source_unit, target) else {
+            panic!("actual post-loop assignment target");
+        };
+        assert_eq!(
+            target_reference.target(),
+            &UnitReferenceTarget::Symbol(outer)
+        );
+
+        let [plan] = owned
+            .iterations()
+            .iter()
+            .filter(|plan| plan.source() == Some(&UnitLoanTarget::Temporary(provider)))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual temporary Array provider");
+        };
+        assert_eq!(plan.source_access(), UnitIterationSourceAccess::Temporary);
+        let statement = plan.descriptor().statement();
+        let [exit] = plan
+            .exits()
+            .iter()
+            .filter(|exit| exit.kind() == UnitIterationExitKind::Exhaustion)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual exhausted provider")
+        };
+        let actions = exit.actions();
+        let [finish] = actions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, action)| {
+                (*action == UnitIterationCleanupAction::FinishProvider(statement)).then_some(index)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one exact provider finish")
+        };
+        let [end] = actions
+            .iter()
+            .enumerate()
+            .filter_map(|(index, action)| {
+                (*action == UnitIterationCleanupAction::EndSource(statement)).then_some(index)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one exact provider source end")
+        };
+        assert!(finish < end);
+        let [provider_drop] = owned
+            .drops()
+            .iter()
+            .filter(|row| row.target() == UnitDropTarget::Temporary(provider))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one source-qualified Array owner cleanup")
+        };
+        assert_eq!(provider_drop.point(), exit.point());
+        assert_eq!(provider_drop.value_origin(), provider_span);
+        let [held_drop] = owned
+            .drops()
+            .iter()
+            .filter(|row| row.target() == UnitDropTarget::Named(held))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual held owner cleanup")
+        };
+        let [print_statement] = ast.statements().iter().filter_map(|(id, row)|
+            matches!(row.payload(), Statement::Expression { expression } if *expression == print.expression())
+                .then_some(UnitStatementId::new(source_unit, id))
+        ).collect::<Vec<_>>()[..] else { panic!("one actual held print statement") };
+        assert!(
+            matches!(held_drop.point(),
+            UnitDropPoint::CallReturn(id) if id == print)
+                || held_drop.point() == UnitDropPoint::AfterStatement(print_statement)
+                || held_drop.point() == UnitDropPoint::ControlTransfer(return_expr)
+        );
+        assert_ne!(held_drop.point(), provider_drop.point());
+        assert!(
+            matches!(held_drop.value_origin(), origin if origin == held_span || origin == owned_span)
+        );
+        assert!(!held_drop.is_conditional_temporary());
+        println!(
+            "live-held-fe rooted={rooted} held={held:?} source={owned_expr:?}/{owned_span:?} drop={held_drop:?} provider={provider_drop:?}"
+        );
+
+        let (lowered, completed) = observe(|| unit.lower_entry(declaration));
+        let (program, entry) = lowered.expect("original ordinary Compatibility lowers");
+        verify_program(&program).expect("actual default SSA verifies");
+        crate::llvm::render_verified_program(&program).expect("actual structural LLVM verifies");
+        let function = program
+            .module(entry.module())
+            .unwrap()
+            .function(entry)
+            .unwrap();
+        assert_eq!(function.origin, Origin::Source(span));
+        let key = (function.name.clone(), span.start(), span.end());
+        let records: Vec<_> = completed
+            .iter()
+            .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+            .collect();
+        assert_eq!(
+            records,
+            ["compatibility"],
+            "actual ordinary completed route"
+        );
+        let find_local = |symbol, name_span| {
+            let [row] = function
+                .debug_locals
+                .iter()
+                .filter(|row| row.symbol == Some(symbol) && row.origin == Origin::Source(name_span))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("unique exact source debug local")
+            };
+            row
+        };
+        let held_local = find_local(held, held_span);
+        let outer_local = find_local(outer, outer_span);
+        let inner_local = find_local(inner, inner_span);
+        assert_eq!(outer_local.updates.len(), 2);
+        assert_eq!(inner_local.updates.len(), 1);
+        assert_eq!(outer_local.updates[1].origin, Origin::Source(write_span));
+        let same = |actual, expected| from_same_producer(function, actual, expected);
+        let [held_formation] = function.instructions.iter().filter(|row|
+            row.origin == Origin::Source(owned_span) && matches!(&row.operation, Operation::StringLiteral { bytes, .. } if bytes == b"outer"))
+            .collect::<Vec<_>>()[..] else { panic!("one exact owner literal") };
+        let [held_owner @ EntityId::Value(_)] = held_formation.results.as_slice() else {
+            panic!("actual String owner")
+        };
+        assert!(same(held_local.entity, *held_owner));
+        let [construct] = function
+            .instructions
+            .iter()
+            .filter(|row| {
+                row.origin == Origin::Source(provider_span)
+                    && matches!(row.operation, Operation::ContainerConstruct { .. })
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual authored Array construction")
+        };
+        let [provider_owner @ EntityId::Value(_)] = construct.results.as_slice() else {
+            panic!("actual Array owner")
+        };
+        assert_ne!(held_owner, provider_owner);
+        let root_place = |expected| {
+            let [row] = function.instructions.iter().filter(|row| matches!(row.operation, Operation::RootPlace { owner } if same(EntityId::Value(owner), expected)))
+                .collect::<Vec<_>>()[..] else { panic!("one root place for {expected:?}") };
+            let [EntityId::Place(place)] = row.results.as_slice() else {
+                panic!("actual owned root place")
+            };
+            *place
+        };
+        let begin = |expected| {
+            let place = root_place(expected);
+            let [row] = function
+                .instructions
+                .iter()
+                .filter(|row| {
+                    row.operation
+                        == Operation::BorrowBegin {
+                            place,
+                            kind: SsaLoanKind::Shared,
+                        }
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual Shared root acquisition")
+            };
+            let [loan @ EntityId::Loan(_)] = row.results.as_slice() else {
+                panic!("actual root loan")
+            };
+            (row, *loan)
+        };
+        let (_, provider_loan) = begin(*provider_owner);
+        let (held_begin, held_loan) = begin(*held_owner);
+        let [held_print] = function.instructions.iter().filter(|row| row.origin == Origin::Source(print_span)
+            && matches!(row.operation, Operation::PrintString { value } if same(EntityId::Loan(value), held_loan)))
+            .collect::<Vec<_>>()[..] else { panic!("one actual print of the exact held loan") };
+        let cleanup = |entity| {
+            let [row] = function
+                .instructions
+                .iter()
+                .filter(|row| match row.operation {
+                    Operation::BorrowEnd { loan } => same(EntityId::Loan(loan), entity),
+                    Operation::Drop { owner } => same(EntityId::Value(owner), entity),
+                    _ => false,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one cleanup of actual {entity:?}")
+            };
+            row
+        };
+        let (provider_end, provider_drop) = (cleanup(provider_loan), cleanup(*provider_owner));
+        let (held_end, held_drop) = (cleanup(held_loan), cleanup(*held_owner));
+        let [length] = function.instructions.iter().filter(|row| matches!(row.operation, Operation::ContainerLength { owner } if same(owner, provider_loan)))
+            .collect::<Vec<_>>()[..] else { panic!("actual source length") };
+        let [length_value @ EntityId::Value(_)] = length.results.as_slice() else {
+            panic!("actual provider length value")
+        };
+        let [has_next] = function.instructions.iter().filter(|row| matches!(row.operation,
+            Operation::Compare { operator: ComparisonOperator::LessThan, right, .. } if same(EntityId::Value(right), *length_value)))
+            .collect::<Vec<_>>()[..] else { panic!("actual provider condition") };
+        let [EntityId::Value(next)] = has_next.results.as_slice() else {
+            panic!("actual next predicate")
+        };
+        let TerminatorKind::Conditional {
+            condition,
+            when_true,
+            when_false,
+        } = &function
+            .block(has_next.block)
+            .unwrap()
+            .terminator
+            .as_ref()
+            .unwrap()
+            .kind
+        else {
+            panic!("actual provider branch")
+        };
+        assert_eq!(condition, next);
+        assert_ne!(when_true.target, when_false.target);
+
+        // The left operand must be the actual transported cursor, rather
+        // than an unrelated same-typed Int that happens to compare to length.
+        let Operation::Compare {
+            left: cursor,
+            right: snapshot,
+            ..
+        } = has_next.operation
+        else {
+            unreachable!()
+        };
+        let cursor = EntityId::Value(cursor);
+        let snapshot = EntityId::Value(snapshot);
+        let header = has_next.block;
+        let (cursor_header, cursor_slot) =
+            parameter(function, cursor).expect("real header cursor parameter");
+        let (snapshot_header, snapshot_slot) =
+            parameter(function, snapshot).expect("real header length parameter");
+        assert_eq!((cursor_header, snapshot_header), (header, header));
+        assert_ne!(cursor_slot, snapshot_slot);
+        assert_eq!(incoming(function, when_true.target), [(header, when_true)]);
+        let body =
+            forward(function, when_true, &[cursor]).expect("actual header-to-body cursor edge");
+        let [body_cursor @ EntityId::Value(index)] = body.entities.as_slice() else {
+            panic!("one actual body cursor column");
+        };
+        let [element] = function
+            .instructions
+            .iter()
+            .filter(|row| matches!(row.operation, Operation::ContainerElementPlace { .. }))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual provider element projection")
+        };
+        assert_eq!(element.block, when_true.target);
+        let Operation::ContainerElementPlace {
+            owner,
+            index: actual,
+        } = element.operation
+        else {
+            unreachable!()
+        };
+        assert!(same(owner, provider_loan));
+        assert_eq!(actual, *index, "element reads the exact compared cursor");
+
+        // The preheader is the source-length block, not necessarily entry:
+        // the original outer scalar's checked Add may precede the provider.
+        let predecessors = incoming(function, header);
+        let [(preheader, enter)] = predecessors
+            .iter()
+            .copied()
+            .filter(|(block, _)| *block == length.block)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual provider preheader edge")
+        };
+        let [(latch, backedge)] = predecessors
+            .iter()
+            .copied()
+            .filter(|(block, _)| *block != preheader)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one exact loop backedge")
+        };
+        assert_eq!(enter.arguments[snapshot_slot], *length_value);
+        let zero =
+            result(function, enter.arguments[cursor_slot]).expect("actual initial cursor producer");
+        assert_eq!(zero.block, preheader);
+        assert_eq!(zero.origin, length.origin);
+        assert_eq!(
+            zero.operation,
+            Operation::Constant(ScalarConstant::Integer(0))
+        );
+        assert!(same(backedge.arguments[snapshot_slot], *length_value));
+        let advance = result(function, backedge.arguments[cursor_slot])
+            .expect("actual backedge cursor producer");
+        assert_eq!(advance.block, latch);
+        let Operation::Binary {
+            operator: BinaryOperator::Add,
+            left,
+            right,
+        } = advance.operation
+        else {
+            panic!("exact provider cursor increment");
+        };
+        let step = result(function, EntityId::Value(right)).expect("actual provider step producer");
+        assert_eq!(step.block, preheader);
+        assert_eq!(step.origin, length.origin);
+        assert_eq!(
+            step.operation,
+            Operation::Constant(ScalarConstant::Integer(1))
+        );
+        let left = EntityId::Value(left);
+        if left != *body_cursor {
+            let (block, _) =
+                parameter(function, left).expect("transported cursor after body control flow");
+            assert!(
+                transport(
+                    function,
+                    Columns {
+                        block,
+                        entities: vec![left]
+                    },
+                    &body,
+                    None
+                ),
+                "every real incoming cursor column must derive from the exact body cursor"
+            );
+        }
+
+        // Follow the actual exhaustion edge to the successful scalar return.
+        // The only later conditional is checked arithmetic's fatal split;
+        // require its true edge to Abort rather than assume branch polarity.
+        let events = [
+            provider_end.id,
+            provider_drop.id,
+            held_begin.id,
+            held_print.id,
+            held_end.id,
+            held_drop.id,
+        ];
+        let mut actual = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut current = when_false.target;
+        loop {
+            assert!(seen.insert(current), "exhaustion suffix must not cycle");
+            let block = function.block(current).unwrap();
+            actual.extend(
+                block
+                    .instructions
+                    .iter()
+                    .copied()
+                    .filter(|id| events.contains(id)),
+            );
+            match &block.terminator.as_ref().unwrap().kind {
+                TerminatorKind::Branch(edge) => current = edge.target,
+                TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } => {
+                    assert!(block.instructions.iter().any(|id| {
+                        let inst = function.instruction(*id).unwrap();
+                        matches!(inst.operation, Operation::CheckedArithmetic { .. }) &&
+                            matches!(inst.results.as_slice(), [_, EntityId::Value(failure)] if failure == condition)
+                    }));
+                    assert!(matches!(
+                        function
+                            .block(when_true.target)
+                            .unwrap()
+                            .terminator
+                            .as_ref()
+                            .unwrap()
+                            .kind,
+                        TerminatorKind::Abort
+                    ));
+                    current = when_false.target;
+                }
+                TerminatorKind::Return { .. } => break,
+                other => panic!("unexpected exhaustion suffix {other:?}"),
+            }
+        }
+        assert_eq!(
+            actual, events,
+            "provider cleanup before held print and unique retirement"
+        );
+        println!(
+            "live-held rooted={rooted} compatibility actual-function={entry:?}/{span:?} events={actual:?}"
+        );
+    }
+}

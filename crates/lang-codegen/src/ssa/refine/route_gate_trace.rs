@@ -11,6 +11,7 @@ struct Row {
     subset: Vec<GateRow>,
     boundary: Vec<&'static str>,
     chosen: Vec<&'static str>,
+    factory: Vec<(Span, &'static str, bool)>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -69,6 +70,33 @@ pub(in crate::ssa) fn subset(span: Span, gate: (bool, bool, bool), visited: [Opt
 }
 pub(in crate::ssa) fn boundary(span: Span, boundary: &'static str) {
     record(span, |row| row.boundary.push(boundary));
+}
+pub(in crate::ssa) fn factory_gate(
+    scope: Span,
+    provider: Span,
+    stage: &'static str,
+    accepted: bool,
+) {
+    record(scope, |row| row.factory.push((provider, stage, accepted)));
+}
+pub(in crate::ssa) fn verify_factory(scope: Span, provider: Span) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("scoped actual admission observation");
+        let row = trace.rows.get(&scope).expect("actual callable route");
+        let gates = row
+            .factory
+            .iter()
+            .filter(|(span, _, _)| *span == provider)
+            .collect::<Vec<_>>();
+        assert!(trace.verified);
+        assert!(
+            !gates.is_empty(),
+            "no actual provider-specific stage visited: {row:?}"
+        );
+        assert_eq!(gates[0].1, "source-expression");
+        println!("computed-factory provider={provider:?} actual-stages={gates:?}");
+    });
 }
 pub(in crate::ssa) fn chosen(span: Span, route: &CallableRoute) {
     let route = match route {
