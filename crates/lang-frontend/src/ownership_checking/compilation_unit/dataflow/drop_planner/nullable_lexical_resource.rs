@@ -41,63 +41,83 @@ impl PreparedNullableLexicalResource {
     pub fn callable(&self) -> UnitItemId {
         self.callable
     }
+    /// The source-qualified original owned nullable parameter symbol.
     pub fn root(&self) -> UnitSymbolId {
         self.root
     }
+    /// The exact declaration-name span of that original owner.
     pub fn original(&self) -> Span {
         self.original
     }
+    /// The canonical nullable type of the incoming owner.
     pub fn nullable_type(&self) -> UnitTypeId {
         self.nullable_type
     }
+    /// The concrete non-null resource payload type.
     pub fn resource(&self) -> UnitTypeId {
         self.resource
     }
+    /// The authored outer null-comparison If expression.
     pub fn outer(&self) -> UnitExpressionId {
         self.outer
     }
+    /// The authored inner Boolean If expression.
     pub fn inner(&self) -> UnitExpressionId {
         self.inner
     }
+    /// The typed comparison that distinguishes present and null edges.
     pub fn null_condition(&self) -> UnitExpressionId {
         self.null_condition
     }
+    /// The typed Boolean condition of the consumption split.
     pub fn bool_condition(&self) -> UnitExpressionId {
         self.bool_condition
     }
+    /// The exact call that consumes the original resource.
     pub fn call(&self) -> UnitExpressionId {
         self.call
     }
+    /// The source-qualified non-null owning argument of the consume call.
     pub fn argument(&self) -> UnitExpressionId {
         self.argument
     }
+    /// The resolved declaration target of the consume call.
     pub fn callee(&self) -> UnitCallableTarget {
         self.callee
     }
+    /// The exact literal-output call after the inner join.
     pub fn output(&self) -> UnitExpressionId {
         self.output
     }
+    /// The authored function body that owns the lexical cleanup.
     pub fn body(&self) -> UnitStatementId {
         self.body
     }
+    /// The actual lexical cleanup point after the function body.
     pub fn exit(&self) -> UnitDropPoint {
         UnitDropPoint::AfterStatement(self.body)
     }
+    /// The original ResourceLifetime marker accounted for by this receipt.
     pub fn marker(&self) -> UnitOwnershipDeferredFact {
         self.marker
     }
+    /// The exact original raw null-edge drop replaced by lexical cleanup.
     pub fn removed_null_drop(&self) -> UnitDropFact {
         self.removed_null_drop
     }
+    /// The actual predecessor index for the non-null incoming edge.
     pub fn outer_present_arm(&self) -> usize {
         self.outer_present
     }
+    /// The actual predecessor index that consumed the original generation.
     pub fn inner_consumed_arm(&self) -> usize {
         self.inner_consumed
     }
+    /// The complementary predecessor index for the null incoming edge.
     pub fn outer_null_arm(&self) -> usize {
         1 - self.outer_present
     }
+    /// The complementary predecessor index retaining the original generation.
     pub fn inner_retained_arm(&self) -> usize {
         1 - self.inner_consumed
     }
