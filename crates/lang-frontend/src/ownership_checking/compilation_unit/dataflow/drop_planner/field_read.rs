@@ -8,6 +8,24 @@ use crate::type_checking::{
 };
 
 impl DropPlanner<'_, '_> {
+    /// `xs[i].id`：容器所有者存活到字段复制完成，最后一次使用的清理落在成员表达式之后，
+    /// 不落在下标表达式之后。
+    #[inline(never)]
+    pub(super) fn element_copy_field(
+        &mut self,
+        field: ExpressionId,
+        read: super::super::element_field_read::ElementFieldRead,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if !self.expression(read.element, DropExpressionUse::Place, state)? {
+            return Ok(false);
+        }
+        if !self.liveness.expression_after[field.index()].contains(&read.root) {
+            self.drop_named_asap(PlannerDropPoint::AfterExpression(field), read.root, state);
+        }
+        Ok(true)
+    }
+
     /// 插值操作数需要保留到整个字符串拼好的 MoveOnly 临时值：操作数本身，或
     /// `mk().label.text` 这类只借用字段时的临时父对象（SPEC-1371）。Copyable 字段在读取后
     /// 即由 [`Self::drop_copied_field_owner`] 清理父对象，不在此登记。

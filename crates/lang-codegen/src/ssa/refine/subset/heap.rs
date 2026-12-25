@@ -374,6 +374,12 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
+                if typed.element_place(self.id(constructor)).is_some() {
+                    let admitted = self.shared_field_read_type(expression, None)
+                        == Some(self.c(projection.ty()));
+                    self.migrated |= admitted;
+                    return admitted;
+                }
                 if typed.construction(self.id(constructor)).is_some()
                     || self.owned_call_result(constructor)
                 {
