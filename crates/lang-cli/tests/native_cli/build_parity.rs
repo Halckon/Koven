@@ -238,6 +238,8 @@ class Box2(val rows: List<List<Int>>)
 fun cell(b: List<List<Int>>, i: Int, j: Int): Int { return b[i][j] }
 fun inout_cell(inout b: MutableList<MutableList<Int>>): Int { return b[0][0] + b[0].size }
 fun pick(l: List<List<Int>>, c: Boolean): Int { return l[0][if (c) { return 40 } else 0] }
+fun shared(n: Int): Int = n * 2
+fun pick_shared(l: List<List<Int>>, c: Boolean): Int { return shared(l[1][if (c) { return 70 } else 0]) }
 fun main(): Unit {
     val l = listOf(listOf(1), listOf(2, 3))
     println("${l[1][1]} ${l[1].size} ${cell(l, 1, 0)}")
@@ -248,12 +250,13 @@ fun main(): Unit {
     var m = mutableListOf(mutableListOf(3, 4))
     println("${inout_cell(&m)}")
     println("${pick(l, true)} ${pick(l, false)}")
+    println("${shared(l[1][1])} ${shared(d[0][1][0])} ${pick_shared(l, true)} ${pick_shared(l, false)}")
     var i = 0
     while (i < l[1].size) { println("${l[1][i]}")
 i = i + 1 }
 }
 "#,
-    b"3 2 2\n6 2 2\n9 2\n5\n40 1\n2\n3\n",
+    b"3 2 2\n6 2 2\n9 2\n5\n40 1\n6 10 70 4\n2\n3\n",
 );
 
 #[test]

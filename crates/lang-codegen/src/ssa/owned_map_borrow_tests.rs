@@ -658,7 +658,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
     }
 
     #[test]
-    fn named_nested_element_borrow_passes_p3_but_keeps_the_p4_receiver_boundary() {
+    fn named_nested_element_borrow_lowers_through_the_outer_element() {
         use lang_frontend::{
             ownership_checking::{ElementIndexIdentity, LoanKind, UnitLoanTarget},
             type_checking::complete_compilation_unit_types,
@@ -701,7 +701,8 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
                 ElementIndexIdentity::Known(1)
             ]
         );
-        let error = match lower_scalar_unit_with_entry(
+        // 外层 `List<Int>` 是 MoveOnly 元素：内层元素只能沿外层元素的借用投影，不得读出外层。
+        lower_scalar_unit_with_entry(
             &sources,
             &inputs,
             &names,
@@ -709,20 +710,8 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
             &typed,
             &owned,
             declaration(&names, "test", "entry"),
-        ) {
-            Ok(_) => panic!("P3 path support does not grant a nested P4 container owner"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let receiver = text.find("xs[0]").unwrap();
-        assert_eq!(
-            error.span,
-            Some(
-                sources
-                    .span(source, receiver, receiver + "xs[0]".len())
-                    .unwrap()
-            )
-        );
+        )
+        .expect("nested element borrow projects through the outer element loan");
     }
 
     fn function<'a>(module: &'a super::super::model::Module, name: &str) -> &'a Function {

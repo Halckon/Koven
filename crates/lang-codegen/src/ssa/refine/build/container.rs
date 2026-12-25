@@ -682,6 +682,12 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `f(xss[i][j])`：外层元素不可读出，只能沿借用继续投影。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(None);
+            };
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
