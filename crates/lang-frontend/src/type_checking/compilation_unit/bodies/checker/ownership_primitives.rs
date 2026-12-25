@@ -230,11 +230,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     None,
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(explicit),
-                        self.type_name(arg0_result.ty)
-                    ),
+                    self.mismatch_label(explicit, arg0_result.ty),
                 )?;
                 valid = false;
             }
@@ -276,11 +272,7 @@ impl BodyChecker<'_> {
                 "expression type does not match the expected type",
                 primary,
                 None,
-                format!(
-                    "expected {}, found {}",
-                    self.type_name(t),
-                    self.type_name(arg1_result.ty)
-                ),
+                self.mismatch_label(t, arg1_result.ty),
             )?;
             valid = false;
         }
@@ -533,11 +525,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     None,
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(explicit),
-                        self.type_name(arg0_result.ty)
-                    ),
+                    self.mismatch_label(explicit, arg0_result.ty),
                 )?;
                 valid = false;
             }
@@ -559,11 +547,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     None,
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(explicit),
-                        self.type_name(arg1_result.ty)
-                    ),
+                    self.mismatch_label(explicit, arg1_result.ty),
                 )?;
                 valid = false;
             }
@@ -588,11 +572,7 @@ impl BodyChecker<'_> {
                     "expression type does not match the expected type",
                     primary,
                     None,
-                    format!(
-                        "expected {}, found {}",
-                        self.type_name(arg0_result.ty),
-                        self.type_name(arg1_result.ty)
-                    ),
+                    self.mismatch_label(arg0_result.ty, arg1_result.ty),
                 )?;
                 valid = false;
             }

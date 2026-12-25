@@ -916,6 +916,7 @@ impl BodyChecker<'_> {
         right_ty: UnitTypeId,
     ) -> Result<(), CompilationUnitTypeError> {
         let code = codes::catalog()?.resolve(codes::INVALID_OPERAND_TYPES)?;
+        let [left_name, right_name] = self.type_names([left_ty, right_ty]);
         let mut diagnostic = Diagnostic::new(
             self.sources,
             Severity::Error,
@@ -931,7 +932,7 @@ impl BodyChecker<'_> {
                 .get(left)
                 .map_err(TypeCheckingError::from)?
                 .span(),
-            format!("left operand has type {}", self.type_name(left_ty)),
+            format!("left operand has type {left_name}"),
         )?;
         diagnostic.add_label(
             self.sources,
@@ -941,7 +942,7 @@ impl BodyChecker<'_> {
                 .get(right)
                 .map_err(TypeCheckingError::from)?
                 .span(),
-            format!("right operand has type {}", self.type_name(right_ty)),
+            format!("right operand has type {right_name}"),
         )?;
         self.diagnostics.push(diagnostic);
         Ok(())

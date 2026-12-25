@@ -90,7 +90,7 @@ mod value_capabilities;
 mod when;
 mod while_flow;
 
-use super::super::signatures::collect_signatures_with_files;
+use super::super::{signatures::collect_signatures_with_files, type_display::type_names};
 use body_indexes::BodyIndexes;
 use expression_facts::ExpressionExpected;
 use flow::{FlowFacts, FlowKey, FlowVersions};
@@ -859,17 +859,14 @@ impl<'a> BodyChecker<'a> {
             .intern(UnitTypeKind::Deferred(reason))
     }
 
-    pub(super) fn type_name(&self, ty: UnitTypeId) -> String {
-        match self.signatures.types().get(ty) {
-            Some(UnitTypeKind::Builtin(builtin)) => builtin.name().to_owned(),
-            Some(UnitTypeKind::Nullable(inner)) => format!("{}?", self.type_name(*inner)),
-            Some(UnitTypeKind::Nominal { declaration, .. }) => {
-                format!("declaration#{}", declaration.index())
-            }
-            Some(UnitTypeKind::Function { .. }) => "function type".to_owned(),
-            Some(UnitTypeKind::Error) | None => "<error>".to_owned(),
-            Some(kind) => format!("{kind:?}"),
-        }
+    /// 拼写同一条诊断中的一组类型；组内重名时才加包名限定。
+    pub(super) fn type_names<const N: usize>(&self, group: [UnitTypeId; N]) -> [String; N] {
+        type_names(self.signatures.types(), self.names, group)
+    }
+
+    pub(super) fn mismatch_label(&self, expected: UnitTypeId, actual: UnitTypeId) -> String {
+        let [expected, actual] = self.type_names([expected, actual]);
+        format!("expected {expected}, found {actual}")
     }
 
     pub(super) fn emit(
