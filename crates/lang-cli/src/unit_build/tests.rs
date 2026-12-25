@@ -940,3 +940,5 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
         super::CheckedProducts::PreparedResource { .. }
     ));
 }
+
+mod four_owner_cf;

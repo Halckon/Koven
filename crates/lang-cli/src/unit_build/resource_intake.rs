@@ -62,7 +62,11 @@ impl ResourceIntake<'_> {
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     ) -> bool {
         let Self::Project(project) = self else {
-            return matches!(self, Self::Single);
+            return matches!(self, Self::Single)
+                && !view
+                    .callers()
+                    .values()
+                    .any(|proof| proof.complementary_peer_drops().is_some());
         };
         // The dedicated three-source capability is not an ordinary resource,
         // Result, display, or loop admission. A validated view with any other
@@ -261,14 +265,30 @@ impl ResourceIntake<'_> {
                     .all(|id| id.source_unit() == unit)
                     // The validated receipt already equates both origin source IDs.
                     && column.origin().source_id() == body
-                    && proof.ordinary().is_some_and(|row| {
-                        matches!(row.target(), UnitDropTarget::Named(peer)
-                            if peer.source_unit() == unit && peer != proof.root()
-                                && peer != column.root())
-                            && row.point() == UnitDropPoint::ControlTransfer(proof.returned())
-                            && row.value_origin().source_id() == body
-                            && !row.is_conditional_temporary()
-                    })
+                    && {
+                        let valid_peer = |row: lang_frontend::ownership_checking::UnitDropFact| {
+                            matches!(row.target(), UnitDropTarget::Named(peer)
+                                if peer.source_unit() == unit && peer != proof.root()
+                                    && peer != column.root())
+                                && row.point() == UnitDropPoint::ControlTransfer(proof.returned())
+                                && row.value_origin().source_id() == body
+                                && !row.is_conditional_temporary()
+                        };
+                        proof.ordinary().is_some_and(valid_peer)
+                            || (split_siblings && proof.complementary_peer_drops().is_some_and(|rows| {
+                                // Exactly the two- or three-peer complementary receipts.
+                                // The prepared view owns lexical/generation proof; the host
+                                // authenticates every distinct actual source-qualified row.
+                                matches!(rows.len(), 2 | 3)
+                                    && rows.iter().copied().enumerate().all(|(index, row)| {
+                                        valid_peer(row)
+                                            && rows[..index].iter().all(|earlier| {
+                                                earlier.target() != row.target()
+                                                    && earlier.value_origin() != row.value_origin()
+                                            })
+                                    })
+                            }))
+                    }
                     && matches!(markers, [marker]
                         if marker.expression() == proof.control()
                             && marker.reason() == OwnershipDeferredReason::ResourceLifetime);

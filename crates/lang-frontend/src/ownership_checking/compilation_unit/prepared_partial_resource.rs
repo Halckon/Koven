@@ -205,6 +205,13 @@ impl PreparedPartialResource {
             .then_some(*peer)
     }
 
+    /// Two or three unchanged lexical peers of the exact opposite-arm pair,
+    /// in reverse cleanup order between the two conditional carriers.
+    pub fn complementary_peer_drops(&self) -> Option<&[UnitDropFact]> {
+        self.additional.filter(|column| column.opposite)?;
+        matches!(self.ordinary.len(), 2..=3).then_some(self.ordinary.as_slice())
+    }
+
     /// Exact postfix Result expression causing the consuming arm's early Err edge.
     pub fn propagation(&self) -> Option<UnitExpressionId> {
         self.propagation
@@ -333,6 +340,44 @@ impl PreparedPartialResource {
         {
             return false;
         }
+        let complementary_peers = self.complementary_peer_drops();
+        if let Some(rows) = complementary_peers {
+            let Some(column) = self.additional else {
+                return false;
+            };
+            if three
+                || paired
+                || late
+                || self.propagation.is_some()
+                || self.acquisitions.is_some()
+                || self.reinit.is_some()
+                || self.early.is_some()
+                || column.split.is_some()
+                || column.rank != 0
+                || self.preceding != 1 + rows.len()
+                || !rows.iter().enumerate().all(|(index, row)| {
+                    let UnitDropTarget::Named(peer) = row.target() else {
+                        return false;
+                    };
+                    rows[..index].iter().all(|older| {
+                        older.target() != row.target() && older.value_origin() != row.value_origin()
+                    }) && peer.source_unit() == source
+                        && peer != self.root
+                        && peer != column.root
+                        && row.point() == UnitDropPoint::ControlTransfer(self.returned)
+                        && !row.is_conditional_temporary()
+                        && row.value_origin().source_id() == self.original.source_id()
+                        && row.value_origin() != self.original
+                        && row.value_origin() != column.original
+                        && typed
+                            .symbol_type(peer)
+                            .and_then(|ty| typed.is_resource_type(ty))
+                            == Some(true)
+                })
+            {
+                return false;
+            }
+        }
         let ordinary = match (self.ordinary.as_slice(), self.propagation) {
             ([ordinary], _) => {
                 let UnitDropTarget::Named(other) = ordinary.target() else {
@@ -345,6 +390,7 @@ impl PreparedPartialResource {
             }
             ([], Some(_)) => None,
             ([_, _], Some(_)) if three => None,
+            ([_, _] | [_, _, _], None) if complementary_peers.is_some() => None,
             _ => return false,
         };
         let expected_at_close = |id, err: &UnitDropFact, normal: &UnitDropFact| {
@@ -527,7 +573,8 @@ impl PreparedPartialResource {
                             .and_then(|row| row.nominal()),
                         _ => None,
                     };
-                    self.preceding == 2 && column.rank == 0 && self.early.is_none() && self.reinit.is_none()
+                    self.preceding == complementary_peers.map_or(2, |rows| 1 + rows.len())
+                        && column.rank == 0 && self.early.is_none() && self.reinit.is_none()
                         && Some(UnitDropTarget::Named(column.root)) != other && column.root != self.root && column.root.source_unit() == source
                         && (!column.opposite || (column.split.is_none()
                             && self.propagation.is_none() && column.propagation.is_none()

@@ -367,7 +367,7 @@ fn lower_unit_roots_with_display(
             &parsed_by_source,
             names,
             typed,
-            owned,
+            (owned, Some(owned.drops())),
             (nullable_entry_returns.as_ref(), indexed_preparation),
             true,
             &super::borrow_result::IndependentCallbackBodies::default(),
@@ -518,7 +518,7 @@ fn lower_unit_roots_with_display(
                 &parsed_by_source,
                 names,
                 typed,
-                owned,
+                (owned, Some(owned.drops())),
                 (nullable_entry_returns.as_ref(), indexed_preparation),
                 true,
                 &callbacks,
@@ -882,6 +882,15 @@ pub(super) fn emit_thunk(
     let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
     if guarded && result.is_err() {
         return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
+    }
+    #[cfg(test)]
+    if result.is_ok() {
+        super::compatibility_census::generated_routes::completed(
+            super::compatibility_census::generated_routes::Kind::PlannedThunk,
+            plan.thunk,
+            function,
+            &inputs,
+        );
     }
     result
 }

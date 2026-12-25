@@ -853,7 +853,7 @@ fun main(): Unit { f('é'); echo(true); echo(false) }"#;
 }
 
 #[test]
-fn compatibility_shadowed_var_reassignment_updates_outer_debug_local() {
+fn ordinary_shadowed_var_reassignment_updates_outer_debug_local() {
     let source = r#"fun f(a: Int): Int {
     var current = a + 1
     for (label in arrayOf("loop")) {
@@ -869,8 +869,8 @@ fun main(): Unit {
     println("${f(32)}")
 }"#;
     let (program, refined) = route(source);
-    assert!(!refined, "this ordinary loop must use Compatibility");
-    let program = program.expect("Compatibility shadowed reassignment lowers");
+    assert!(refined, "the ordinary sealed scalar/Array loop uses Refine");
+    let program = program.expect("Refine shadowed reassignment lowers");
     let func = program
         .modules
         .iter()
@@ -900,6 +900,23 @@ fun main(): Unit {
         "inner shadowing `val current` must keep only its own declaration update: {:?}",
         currents
     );
+
+    // This new narrow anchor promises only a scalar slot spanning the provider,
+    // not lifetime transport for another owned sibling live across the loop.
+    let fallback_source = source
+        .replace(
+            "var current = a + 1",
+            "val held = \"outer\"\n    var current = a + 1",
+        )
+        .replace("current = a + 2\n", "println(held)\n    current = a + 2\n");
+    let (fallback, refined) = route(&fallback_source);
+    assert!(
+        !refined,
+        "a live owner sibling must not use the scalar anchor"
+    );
+    crate::ssa::verify::verify_program(&fallback.expect("Compatibility control lowers")).unwrap();
+    let run = crate::native_tests::emit_link_and_run("shadowed-array-loop.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&run, b"loop\n34\n");
 }
 
 #[path = "routing_indexed_fields.rs"]

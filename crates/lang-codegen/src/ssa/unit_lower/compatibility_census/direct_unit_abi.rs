@@ -420,56 +420,189 @@ fn original_direct_unit_abi_reports_actual_route_and_argument_identity() {
             // original forced positive and rejection fixtures remain unchanged.
         }
     }
-    assert_condition_remains_outside_closed_unit_route();
+    assert_closed_unit_literal_condition_routes();
 }
 
-/// A result-equivalent but non-closed body was not authorized by this proof.
-fn assert_condition_remains_outside_closed_unit_route() {
+/// Preserve the exact ordinary fixture and its untouched Shared Unit ABI.
+/// A computed/effectful condition remains outside the closed proof.
+fn assert_closed_unit_literal_condition_routes() {
     let path = "test/unit-condition.ko";
-    let text = "package test\nfun entry(item: Unit): Int = if (true) 0 else 1";
-    for unit in [
-        UnitSource::analyze_rooted(path, text),
-        UnitSource::analyze(path, text),
+    let original = "package test\nfun entry(item: Unit): Int = if (true) 0 else 1";
+    let inverse = original.replace("if (true)", "if (false)");
+    let arithmetic = original.replace("if (true) 0 else 1", "if (false) 1 + 2 else 4 - 3");
+    let computed = original.replace("if (true)", "if (1 == 1)");
+    let effectful = "package test\nfun choose(): Boolean { println(\"choose\"); return true }\nfun entry(item: Unit): Int = if (choose()) 0 else 1";
+    for (text, route, selected, checked) in [
+        (original, "refine", Some((true, 0)), false),
+        (inverse.as_str(), "refine", Some((false, 1)), false),
+        (arithmetic.as_str(), "refine", None, true),
+        (computed.as_str(), "compatibility", None, false),
+        (effectful, "compatibility", None, false),
     ] {
-        let unit = unit.unwrap_or_else(|error| panic!("{:?}", error.report));
-        unit.assert_frontend_clean();
-        let declaration = unit.declaration("entry", SymbolKind::Function);
-        let origin = Origin::Source(unit.declaration_span(declaration));
-        let (lowered, routes) = observe(|| unit.lower_entry(declaration));
-        let (program, entry) = lowered.expect("existing ordinary conditional route");
-        let function = program
-            .module(entry.module())
-            .unwrap()
-            .function(entry)
-            .unwrap();
-        assert_eq!(function.origin, origin);
-        let key = (
-            function.name.clone(),
-            origin.span().start(),
-            origin.span().end(),
-        );
-        let completed = routes
-            .iter()
-            .filter_map(|(&route, names)| names.contains(&key).then_some(route))
-            .collect::<Vec<_>>();
-        assert_eq!(completed.as_slice(), ["compatibility"], "{routes:?}");
-        let params = report_formals(&program, function);
-        let [input @ EntityId::Loan(_)] = params.as_slice() else {
-            panic!("real Shared Unit formal")
-        };
-        assert_unit_entity(&program, function, *input);
-        assert!(matches!(
-            function.entity(*input).unwrap().ty,
-            EntityType::Loan {
-                kind: LoanKind::Shared,
-                ..
+        for unit in [
+            UnitSource::analyze_rooted(path, text),
+            UnitSource::analyze(path, text),
+        ] {
+            let unit = unit.unwrap_or_else(|error| panic!("{:?}", error.report));
+            unit.assert_frontend_clean();
+            assert_eq!(
+                unit.sources().source_text(unit.parsed().source_id()),
+                Ok(text)
+            );
+            let declaration = unit.declaration("entry", SymbolKind::Function);
+            let origin = Origin::Source(unit.declaration_span(declaration));
+            let (lowered, routes) = observe(|| unit.lower_entry(declaration));
+            let (program, entry) = lowered.expect("ordinary conditional must lower");
+            let function = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert_eq!(function.origin, origin);
+            let key = (
+                function.name.clone(),
+                origin.span().start(),
+                origin.span().end(),
+            );
+            let completed = routes
+                .iter()
+                .filter_map(|(&path, names)| names.contains(&key).then_some(path))
+                .collect::<Vec<_>>();
+            assert_eq!(completed.as_slice(), [route], "{routes:?}: {text}");
+            let params = report_formals(&program, function);
+            let [input @ EntityId::Loan(_)] = params.as_slice() else {
+                panic!("real Shared Unit formal")
+            };
+            assert_unit_entity(&program, function, *input);
+            assert!(matches!(
+                function.entity(*input).unwrap().ty,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                }
+            ));
+            assert!(function.instructions.iter().all(|inst| !matches!(
+                inst.operation,
+                Operation::Drop { .. } | Operation::BorrowEnd { .. }
+            )));
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+
+            if let Some((condition, expected)) = selected {
+                let [literal] = function
+                    .instructions
+                    .iter()
+                    .filter(|inst| {
+                        matches!(
+                            inst.operation,
+                            Operation::Constant(ScalarConstant::Boolean(_))
+                        )
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual literal Boolean condition")
+                };
+                assert_eq!(
+                    literal.operation,
+                    Operation::Constant(ScalarConstant::Boolean(condition))
+                );
+                assert_eq!(
+                    unit.sources().slice(literal.origin.span()),
+                    Ok(if condition { "true" } else { "false" })
+                );
+                let [EntityId::Value(predicate)] = literal.results.as_slice() else {
+                    panic!("actual condition value")
+                };
+                let TerminatorKind::Conditional {
+                    condition: actual,
+                    when_true,
+                    when_false,
+                } = &function
+                    .block(literal.block)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind
+                else {
+                    panic!("real ordinary If retains the structural branch")
+                };
+                assert_eq!(*actual, *predicate);
+                assert_ne!(when_true.target, when_false.target);
+                assert_selected_literal_return(function, expected);
             }
-        ));
-        assert!(function.instructions.iter().all(|inst| !matches!(
-            inst.operation,
-            Operation::Drop { .. } | Operation::BorrowEnd { .. }
-        )));
-        verify_program(&program).unwrap();
-        crate::llvm::render_verified_program(&program).unwrap();
+            if checked {
+                let arithmetic: Vec<_> = function
+                    .instructions
+                    .iter()
+                    .filter(|inst| matches!(inst.operation, Operation::CheckedArithmetic { .. }))
+                    .map(|inst| unit.sources().slice(inst.origin.span()).unwrap())
+                    .collect();
+                assert_eq!(arithmetic.len(), 2, "both source arithmetic tails remain");
+                assert!(arithmetic.contains(&"1 + 2"));
+                assert!(arithmetic.contains(&"4 - 3"));
+            }
+        }
+    }
+}
+
+/// Follow only the actual Boolean-selected edge, forwarding emitted block
+/// arguments. These literal-only witnesses require no arithmetic evaluator.
+fn assert_selected_literal_return(function: &Function, expected: i128) {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut values = BTreeMap::<EntityId, ScalarConstant>::new();
+    let mut visited = BTreeSet::new();
+    let mut current = function.entry_block().unwrap();
+    loop {
+        assert!(visited.insert(current), "literal If cannot cycle");
+        let block = function.block(current).unwrap();
+        for &id in &block.instructions {
+            let inst = function.instruction(id).unwrap();
+            let Operation::Constant(constant) = &inst.operation else {
+                panic!("unexpected work in closed literal If: {inst:?}")
+            };
+            let [result @ EntityId::Value(_)] = inst.results.as_slice() else {
+                panic!("exactly one literal result")
+            };
+            values.insert(*result, constant.clone());
+        }
+        let edge = match &block.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } => match values.get(&EntityId::Value(*condition)).unwrap() {
+                ScalarConstant::Boolean(true) => when_true,
+                ScalarConstant::Boolean(false) => when_false,
+                other => panic!("actual Boolean predicate expected, got {other:?}"),
+            },
+            TerminatorKind::Branch(edge) => edge,
+            TerminatorKind::Return { values: returned } => {
+                let [value] = returned.as_slice() else {
+                    panic!("one actual Int return")
+                };
+                assert_eq!(
+                    values.get(&EntityId::Value(*value)),
+                    Some(&ScalarConstant::Integer(expected))
+                );
+                return;
+            }
+            other => panic!("unexpected literal If control {other:?}"),
+        };
+        let target = function.block(edge.target).unwrap();
+        assert_eq!(target.parameters.len(), edge.arguments.len());
+        let incoming: Vec<_> = edge
+            .arguments
+            .iter()
+            .map(|arg| values.get(arg).cloned())
+            .collect();
+        for (&parameter, value) in target.parameters.iter().zip(incoming) {
+            if let Some(value) = value {
+                values.insert(parameter, value);
+            } else {
+                values.remove(&parameter);
+            }
+        }
+        current = edge.target;
     }
 }

@@ -10,6 +10,20 @@ use lang_frontend::{
 };
 
 fn original_source() -> String {
+    original_source_for("break")
+}
+
+fn original_source_for(transfer: &str) -> String {
+    original_source_for_component("value", transfer)
+}
+
+fn original_source_for_component(component: &str, transfer: &str) -> String {
+    let previous = match component {
+        "key" => "value",
+        "value" => "key",
+        _ => panic!("original component"),
+    };
+    assert!(matches!(transfer, "break" | "continue" | "return"));
     // Consume the actual shared legacy source generator and prelude, not an
     // altered read/print program or a new cleanup-order fixture.
     let support = include_str!("../../../../../lang-frontend/tests/support/closure_safety.rs");
@@ -33,14 +47,16 @@ fn original_source() -> String {
         .unwrap()
         .0;
     let body = template
-        .replace("{previous}", "key")
-        .replace("{component}", "value")
-        .replace("{transfer}", "break")
+        .replace("{previous}", previous)
+        .replace("{component}", component)
+        .replace("{transfer}", transfer)
         .replace("{{", "{")
         .replace("}}", "}");
     assert_eq!(
         body,
-        "fun run(source: Map<String,String>, flag: Boolean): Unit { for ((key,value) in source) { var saved: () -> Unit = { read(key) }; saved = ({ read(value) }); if (flag) { break }; saved() } }"
+        format!(
+            "fun run(source: Map<String,String>, flag: Boolean): Unit {{ for ((key,value) in source) {{ var saved: () -> Unit = {{ read({previous}) }}; saved = ({{ read({component}) }}); if (flag) {{ {transfer} }}; saved() }} }}"
+        )
     );
     format!("{prelude}{body}\n")
 }
@@ -285,6 +301,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
 }
 
 mod admission_controls;
+mod continue_probe;
 mod physical_rebind;
 
 /// A directly used old environment cannot be retired at its declaration.

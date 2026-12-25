@@ -511,6 +511,117 @@ impl Checker<'_, '_> {
         Some(())
     }
 
+    /// A registered concrete String instance of an Equatable template may
+    /// reuse the same borrowed equality route, without claiming any other
+    /// specialization or introducing an implicit capability implementation.
+    fn concrete_equatable_string_pair(&self, expression: ExpressionId) -> Option<()> {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            ownership_checking::OwnershipBindingKind,
+            type_checking::{Capability, UnitCallableTarget, UnitTypeParameterBound},
+        };
+        let inputs = self.inputs;
+        let [first, second] = inputs.parameters.as_slice() else {
+            return None;
+        };
+        let string = inputs.typed.types().builtin(BuiltinType::String)?;
+        if first == second
+            || inputs.modes.as_slice() != [ParameterMode::Borrow, ParameterMode::Borrow]
+            || inputs.substitutions.len() != 1
+            || !inputs.callables.is_empty()
+            || inputs.direct_capture_worker.is_some()
+            || inputs.return_type != inputs.typed.types().builtin(BuiltinType::Boolean)?
+        {
+            return None;
+        }
+        let key = inputs.source_plan.source(inputs.source_token)?;
+        let UnitCallableTarget::Declaration(declaration) = key.target() else {
+            return None;
+        };
+        if key.type_arguments() != [string]
+            || key.static_self().is_some()
+            || key.deinit_owner().is_some()
+            || !key.callable_arguments().is_empty()
+        {
+            return None;
+        }
+        let declared = inputs
+            .names
+            .names()
+            .index()
+            .declarations()
+            .get(declaration.index())?;
+        if declared.id() != declaration
+            || declared.source_unit() != inputs.source_unit
+            || Some(declared.root()) != inputs.function_item
+            || declared.kind() != SymbolKind::Function
+        {
+            return None;
+        }
+        let signature = inputs
+            .typed
+            .signatures()
+            .declaration(declaration)?
+            .callable()?;
+        let [type_parameter] = signature.type_parameters() else {
+            return None;
+        };
+        let [a, b] = signature.parameters() else {
+            return None;
+        };
+        let bound = inputs.typed.signatures().type_parameter(*type_parameter)?;
+        if bound.symbol() != *type_parameter
+            || bound.bound() != UnitTypeParameterBound::Capability(Capability::Equatable)
+            || inputs.substitutions.get(type_parameter) != Some(&string)
+            || !inputs.typed.signatures().satisfies_equatable_bound(string)
+            || signature.receiver().is_some()
+            || signature.return_type() != inputs.return_type
+        {
+            return None;
+        }
+        let template = a.ty();
+        if inputs.typed.types().get(template) != Some(&UnitTypeKind::TypeParameter(*type_parameter))
+            || b.ty() != template
+            || inputs.concrete(template) != Some(string)
+        {
+            return None;
+        }
+        for (parameter, symbol) in [(a, *first), (b, *second)] {
+            if parameter.symbol() != Some(symbol)
+                || parameter.mode() != ParameterMode::Borrow
+                || inputs.typed.symbol_type(symbol) != Some(template)
+                || inputs.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
+            {
+                return None;
+            }
+        }
+        let ast = inputs.parsed.ast();
+        let Expression::Binary {
+            operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+            left,
+            right,
+            ..
+        } = ast.expressions().get(expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let mut used = Vec::with_capacity(2);
+        for operand in [*left, *right] {
+            let root = self.ungrouped(operand);
+            if inputs.typed.expression_type(self.id(root)) != Some(template)
+                || !matches!(
+                    ast.expressions().get(root).ok()?.payload(),
+                    Expression::Name
+                )
+                || !self.borrowed_string_name(operand)
+            {
+                return None;
+            }
+            used.push(self.reference(root)?);
+        }
+        (used == [*first, *second] || used == [*second, *first]).then_some(())
+    }
+
     /// Use the ordinary String binary emitter without an unrelated route trigger.
     /// Every declared input participates. An owned operand must have a
     /// checked, source-qualified retirement after the binary uses it.
@@ -528,7 +639,8 @@ impl Checker<'_, '_> {
             || inputs.static_self.is_some()
             || inputs.borrow_return.is_some()
             || inputs.carrier_return.is_some()
-            || !inputs.substitutions.is_empty()
+            || (!inputs.substitutions.is_empty()
+                && self.concrete_equatable_string_pair(expression).is_none())
             || inputs.parameters.len() > 2
             || inputs.parameters.len() != inputs.modes.len()
             || !inputs

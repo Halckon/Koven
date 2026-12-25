@@ -1,4 +1,5 @@
 //! Admission for a standalone temporary Array provider.
+mod scalar_surrounding;
 use super::Checker;
 use crate::ssa::refine::RefineBody;
 use lang_frontend::{
@@ -57,26 +58,34 @@ impl Checker<'_, '_> {
         let nullable_int_element = matches!(self.kind(element), Some(UnitTypeKind::Nullable(inner))
             if self.kind(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
                 && self.copyability_of(element) == Copyability::Copyable);
-        let (has_int_fallback, has_nullable_fallback) = match elements.as_slice() {
-            [only] if *only == statement => (false, false),
-            [first, fallback]
-                if *first == statement
-                    && self.kind(self.inputs.return_type)
-                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-                    && self.is_literal_int_return_statement(*fallback) =>
-            {
-                (true, false)
-            }
-            [first, fallback]
-                if *first == statement
-                    && nullable_int_element
-                    && self.c(self.inputs.return_type) == element
-                    && self.is_exact_nullable_parameter_return(*fallback, element) =>
-            {
-                (false, true)
-            }
-            _ => return false,
-        };
+        let (has_int_fallback, has_nullable_fallback, scalar_surrounding) =
+            match elements.as_slice() {
+                [only] if *only == statement => (false, false, false),
+                [first, fallback]
+                    if *first == statement
+                        && self.kind(self.inputs.return_type)
+                            == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                        && self.is_literal_int_return_statement(*fallback) =>
+                {
+                    (true, false, false)
+                }
+                [first, fallback]
+                    if *first == statement
+                        && nullable_int_element
+                        && self.c(self.inputs.return_type) == element
+                        && self.is_exact_nullable_parameter_return(*fallback, element) =>
+                {
+                    (false, true, false)
+                }
+                [prefix, provider, replacement, returned]
+                    if *provider == statement
+                        && self.string(element)
+                        && self.scalar_slot_around_array(*prefix, *replacement, *returned) =>
+                {
+                    (false, false, true)
+                }
+                _ => return false,
+            };
         if !matches!(
             plan.descriptor().binding(),
             UnitSequentialIterationBinding::Name(_)
@@ -127,6 +136,13 @@ impl Checker<'_, '_> {
                         if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
                         })
                 });
+            // A Copyable scalar slot outlives this literal provider without
+            // requiring new owner/loan transport. Keep the extension confined
+            // to normal fallthrough and exhaustion; all other edge families
+            // still require the original standalone shape.
+            if scalar_surrounding {
+                return literal && self.standalone_temporary_array_cleanup(statement, plan);
+            }
             // A direct factory is an independent provenance for the same
             // owned Array ABI. The callee dispatch and its argument cleanup
             // must be proved before opening the exact String provider.

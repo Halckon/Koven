@@ -599,7 +599,7 @@ impl Preparation {
         let Some(earlier) = incoming.values.first() else {
             return;
         };
-        if !matches!(incoming.values.len(), 1..=3) {
+        if !matches!(incoming.values.len(), 1..=5) {
             return;
         }
         let candidate = self
@@ -607,6 +607,17 @@ impl Preparation {
             .get_or_insert_with(|| sites(checker))
             .get(&control)
             .copied();
+        if incoming.values.len() >= 4
+            && (explicit.is_none()
+                || candidate.is_none_or(|site| {
+                    !site.multiple
+                        || site.result.is_some()
+                        || site.sequential.is_some()
+                        || site.early.is_some()
+                }))
+        {
+            return;
+        }
         if let Some(site) = candidate
             && let Some([_, second]) = site.sequential
             && control == second

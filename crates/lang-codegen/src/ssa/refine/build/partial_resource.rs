@@ -117,7 +117,10 @@ impl Builder<'_, '_> {
             || primary.call_span == secondary.call_span
             || primary.point != secondary.point
             || primary.ordinary != secondary.ordinary
-            || primary.ordinary.is_none()
+            || primary.ordinary.is_some() == proof.complementary_peer_drops.is_some()
+            || proof
+                .complementary_peer_drops
+                .is_some_and(|rows| !matches!(rows.len(), 2 | 3))
             || entries[0] == entries[1]
             || exits != entries
             || self.current(span)? != join

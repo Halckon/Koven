@@ -162,13 +162,14 @@ impl Checker<'_, '_> {
                 .is_some_and(|rows| rows.is_empty())
             && index.emission_rows(entry, facts).is_empty()
             && index.direct_call_end_rows(entry, end_rows).is_empty()
-            && self.closed_int_body(*expression)
+            && self.closed_int_body(*expression, unused_unit)
     }
 
     /// The ordinary scalar builder still checks and emits every arithmetic
-    /// operation (including its process-fatal failure edge). This proof only
-    /// excludes all reads, calls, control effects and new custody in the tree.
-    fn closed_int_body(&self, root: ExpressionId) -> bool {
+    /// operation (including its process-fatal failure edge). Only an untouched
+    /// Shared Unit formal may additionally admit a top-level literal If with
+    /// two closed Int tails. No reads, calls or new custody are authorized.
+    fn closed_int_body(&self, root: ExpressionId, allow_unit_if: bool) -> bool {
         let inputs = self.inputs;
         let Some(index) = inputs.drop_index else {
             return false;
@@ -189,26 +190,33 @@ impl Checker<'_, '_> {
                     .direct_call_end_rows(point, inputs.owned.direct_call_loan_ends())
                     .is_empty()
         };
-        while let Some(expression) = pending.pop() {
+        let closed_expression = |expression, expected| {
             let Ok(node) = ast.expressions().get(expression) else {
                 return false;
             };
             let span = node.span();
             let id = self.id(expression);
+            span.source_id() == scope.source_id()
+                && span.start() >= scope.start()
+                && span.end() <= scope.end()
+                && inputs.typed.expression_type(id) == Some(expected)
+                && inputs.typed.expression_falls_through(id) == Some(true)
+                && inputs.typed.call(id).is_none()
+                && inputs.typed.ownership_primitive(id).is_none()
+                && inputs.typed.construction(id).is_none()
+                && inputs.typed.aggregate_projection(id).is_none()
+                && inputs.typed.result_propagation(id).is_none()
+                && index.call_loan_count(id, inputs.owned.loans()) == 0
+                && index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) == 0
+                && points_empty(UnitDropPoint::AfterExpression(id))
+        };
+        while let Some(expression) = pending.pop() {
+            let Ok(node) = ast.expressions().get(expression) else {
+                return false;
+            };
+            let id = self.id(expression);
             if !seen.insert(expression.index())
-                || span.source_id() != scope.source_id()
-                || span.start() < scope.start()
-                || span.end() > scope.end()
-                || inputs.typed.expression_type(id) != Some(inputs.return_type)
-                || inputs.typed.expression_falls_through(id) != Some(true)
-                || inputs.typed.call(id).is_some()
-                || inputs.typed.ownership_primitive(id).is_some()
-                || inputs.typed.construction(id).is_some()
-                || inputs.typed.aggregate_projection(id).is_some()
-                || inputs.typed.result_propagation(id).is_some()
-                || index.call_loan_count(id, inputs.owned.loans()) != 0
-                || index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) != 0
-                || !points_empty(UnitDropPoint::AfterExpression(id))
+                || !closed_expression(expression, inputs.return_type)
             {
                 return false;
             }
@@ -224,6 +232,65 @@ impl Checker<'_, '_> {
                     && points_empty(UnitDropPoint::AfterBinaryOperands(id)) =>
                 {
                     pending.extend([right, left]);
+                }
+                Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(else_branch),
+                    ..
+                } if allow_unit_if && expression == root => {
+                    let Ok(condition_node) = ast.expressions().get(condition) else {
+                        return false;
+                    };
+                    let Expression::Literal(LiteralKind::Boolean(value)) =
+                        *condition_node.payload()
+                    else {
+                        return false;
+                    };
+                    let Some(boolean) = inputs.typed.types().builtin(BuiltinType::Boolean) else {
+                        return false;
+                    };
+                    if !seen.insert(condition.index())
+                        || !closed_expression(condition, boolean)
+                        || inputs.typed.syntactic_if_outcomes(id) != (value, !value)
+                        || inputs.typed.ordinary_boolean_outcomes(self.id(condition))
+                            != (true, true)
+                    {
+                        return false;
+                    }
+                    // Keep the normal If builder and its structural edges.
+                    // Both actual expression tails must independently satisfy
+                    // the same closed checked-Int proof, even the unselected one.
+                    for (branch, statement) in [then_branch, else_branch].into_iter().enumerate() {
+                        let Ok(statement_node) = ast.statements().get(statement) else {
+                            return false;
+                        };
+                        let Statement::Expression { expression: tail } = *statement_node.payload()
+                        else {
+                            return false;
+                        };
+                        let Ok(tail_node) = ast.expressions().get(tail) else {
+                            return false;
+                        };
+                        if statement_node.span() != tail_node.span()
+                            || inputs.statement_falls_through(statement) != Some(true)
+                            || !points_empty(UnitDropPoint::AfterStatement(UnitStatementId::new(
+                                inputs.source_unit,
+                                statement,
+                            )))
+                            || !points_empty(UnitDropPoint::BranchEntry {
+                                control: id,
+                                branch,
+                            })
+                            || !points_empty(UnitDropPoint::BranchExit {
+                                control: id,
+                                branch,
+                            })
+                        {
+                            return false;
+                        }
+                        pending.push(tail);
+                    }
                 }
                 _ => return false,
             }

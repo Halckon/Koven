@@ -90,6 +90,12 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                 [first, _, last, split, _, returned] if parameters.len() == 1 => {
                     (*first, *last, *split, *returned, None)
                 }
+                [first, _, _, last, split, _, returned] if parameters.len() == 1 => {
+                    (*first, *last, *split, *returned, None)
+                }
+                [first, _, _, _, last, split, _, returned] if parameters.len() == 1 => {
+                    (*first, *last, *split, *returned, None)
+                }
                 [first, second, split, dispatch, output, returned] if parameters.len() >= 2 => (
                     *first,
                     *second,
@@ -99,8 +105,8 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                 ),
                 _ => return None,
             };
-            // A one-formal six-statement body is the separate two-column
-            // slice: three lexical owners, two Own calls, one common exit.
+            // One-formal six-to-eight-statement bodies are the separate two-column
+            // slice: bounded lexical owners, two Own calls, one common exit.
             let (first, second, split, returned, early, middle) = match elements.as_slice() {
                 [first, middle, last, _, split, _, returned] if sequence.is_some() => {
                     (*first, *last, *split, *returned, None, Some(*middle))
@@ -110,7 +116,25 @@ pub(super) fn sites(checker: &Checker<'_>) -> BTreeMap<UnitExpressionId, Site> {
                 }
                 _ => (first, second, split, returned, early, None),
             };
-            for statement in [Some(first), middle, Some(second)].into_iter().flatten() {
+            let (middle, extra_middle, third_middle) = match elements.as_slice() {
+                [_, middle, extra, _, _, _, _] if parameters.len() == 1 => {
+                    (Some(*middle), Some(*extra), None)
+                }
+                [_, middle, extra, third, _, _, _, _] if parameters.len() == 1 => {
+                    (Some(*middle), Some(*extra), Some(*third))
+                }
+                _ => (middle, None, None),
+            };
+            for statement in [
+                Some(first),
+                middle,
+                extra_middle,
+                third_middle,
+                Some(second),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 let Statement::LocalVariable { declaration } =
                     ast.statements().get(statement).ok()?.payload()
                 else {

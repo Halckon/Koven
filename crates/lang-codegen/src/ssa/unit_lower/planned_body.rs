@@ -223,6 +223,15 @@ impl PlannedBodyContext<'_> {
                 )
             })
         };
+        #[cfg(test)]
+        crate::ssa::refine::n09_scalar_probe::entry(
+            sources,
+            plan.instance.span(),
+            plan.instance.source_unit(),
+            refine_entry.is_some(),
+        );
+        #[cfg(test)]
+        crate::ssa::refine::route_gate_trace::entry(plan.instance.span(), refine_entry.is_some());
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
         let guarded_captures = self.guarded_captures.get(&plan.id);
         if same_backing && refine_entry.is_none() {
@@ -413,7 +422,7 @@ impl PlannedBodyContext<'_> {
                                 || column.resource()!=proof.resource() || inline_carrier.is_none() { return Err(fail()); }
                             Ok((id,parsed.ast().expressions().get(id.expression()).map_err(|_| fail())?.span()))
                         }).transpose()?;
-                        let point = if propagation.is_some() {
+                        let point = if propagation.is_some() || proof.complementary_peer_drops().is_some() {
                             lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned())
                         } else { ordinary.ok_or_else(fail)?.point() };
                         let key = source_plan.call_site(plan.instance.source_token(), column.call())
@@ -440,6 +449,7 @@ impl PlannedBodyContext<'_> {
                     Ok(crate::ssa::refine::PartialResourceInput {
                         late_peer_errors: proof.late_peer_errors(),
                         three_owner_normal_drops: proof.three_owner_normal_drops(),
+                        complementary_peer_drops: proof.complementary_peer_drops(),
                         propagation_drops: proof.propagation_drops(),
                         carrier_first: proof.carrier_before_ordinary(),
                         second_close_error_drop: proof.second_close_error_drop().copied(),
@@ -568,6 +578,10 @@ impl PlannedBodyContext<'_> {
                 );
             }
             let route = crate::ssa::refine::route(&inputs);
+            #[cfg(test)]
+            crate::ssa::refine::n09_scalar_probe::route(&inputs, &route);
+            #[cfg(test)]
+            crate::ssa::refine::route_gate_trace::chosen(inputs.span, &route);
             #[cfg(test)]
             if crate::ssa::refine::map_replacement_probe::original(&inputs) {
                 let decision = match &route {

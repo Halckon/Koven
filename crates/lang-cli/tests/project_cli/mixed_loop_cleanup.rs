@@ -184,6 +184,22 @@ fn mixed_loop_same_round_three_roots_keep_exact_cleanup_order() {
     );
 }
 
+#[test]
+fn mixed_loop_original_three_roots_threshold_preserves_both_continue_generations() {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
+    );
+    const EXPECTED: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.stdout"
+    );
+    assert_eq!(SOURCE.matches("i >= 3").count(), 1);
+    let (body, main) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("frozen original entry");
+    let entry = format!("fun main(): Unit{main}");
+    check_entries_with(body, &entry, EXPECTED);
+}
+
 const OUTER_LIVE_FRESH_CARRIER: &str = include_str!(
     "../../../../conformance/refine-extended/pending/lp01_outer_live_fresh_carrier.ko"
 );
