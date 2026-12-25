@@ -135,12 +135,45 @@ impl UnitSession {
             .any(|source| source.uri().as_str() == uri)
     }
 
-    /// 判断是否存在以指定目录前缀开头的受管源 URI（用于目录删除时的热重载判定）。
-    pub(crate) fn contains_uri_prefix(&self, prefix: &str) -> bool {
+    /// 当前打开的源集文档 URI。
+    pub(crate) fn open_uris(&self) -> impl Iterator<Item = &str> {
+        self.overlays.keys().map(String::as_str)
+    }
+
+    /// 把磁盘事件的 URI 换成源集当前使用的拼写。
+    pub(crate) fn source_uri(&self, uri: &Uri) -> Option<Uri> {
+        if self.contains_uri(uri) {
+            return Some(uri.clone());
+        }
+        self.config.uri_on_disk(uri).cloned()
+    }
+
+    /// 客户端以另一种拼写打开源集文件时改用客户端的 URI，返回被替换的旧 URI。
+    /// 该文件已经打开时不替换：两份编辑器文本不能写进同一个 overlay。
+    pub(crate) fn adopt_client_uri(&mut self, uri: &Uri) -> Option<Uri> {
+        if self.contains_uri(uri) {
+            return None;
+        }
+        let known = self.config.uri_on_disk(uri)?;
+        if self.overlays.contains_key(known.as_str()) {
+            return None;
+        }
+        let replaced = self.config.adopt_uri(uri)?;
+        if self.disk_backed_uris.remove(replaced.as_str()) {
+            self.disk_backed_uris.insert(uri.as_str().to_owned());
+        }
+        Some(replaced)
+    }
+
+    /// 判断是否存在位于指定目录下的受管源（用于目录删除时的热重载判定）。
+    pub(crate) fn contains_directory(&self, directory: &Uri) -> bool {
+        let raw = directory.as_str();
+        let prefix = format!("{}/", raw.strip_suffix('/').unwrap_or(raw));
         self.config
             .sources()
             .iter()
-            .any(|source| source.uri().as_str().starts_with(prefix))
+            .any(|source| source.uri().as_str().starts_with(&prefix))
+            || self.config.contains_disk_directory(directory)
     }
 
     /// 返回首个 base-only publication 集合。

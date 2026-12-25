@@ -44,12 +44,7 @@ fn is_workspace_reload_event(ev: &lsp_types::FileEvent, state: &SessionState) ->
     if ev.typ == FileChangeType::DELETED
         && let SessionState::Unit { session, .. } = state
     {
-        let prefix = if uri.ends_with('/') {
-            uri.to_owned()
-        } else {
-            format!("{uri}/")
-        };
-        return session.contains_uri_prefix(&prefix);
+        return session.contains_directory(&ev.uri);
     }
     false
 }
@@ -132,14 +127,14 @@ pub(super) fn handle_workspace(
     if let SessionState::Unit { session, .. } = state {
         let mut closed_updates = Vec::new();
         for ev in params.changes {
-            if session.contains_uri(&ev.uri)
-                && let Some(path) = workspace_manifest::file_uri_to_path(&ev.uri)
+            if let Some(uri) = session.source_uri(&ev.uri)
+                && let Some(path) = workspace_manifest::file_uri_to_path(&uri)
                 && let Ok(disk_text) = std::fs::read_to_string(&path)
             {
-                if session.open_document_version(&ev.uri).is_some() {
-                    session.refresh_open_base_text(&ev.uri, disk_text);
+                if session.open_document_version(&uri).is_some() {
+                    session.refresh_open_base_text(&uri, disk_text);
                 } else {
-                    closed_updates.push((ev.uri, disk_text));
+                    closed_updates.push((uri, disk_text));
                 }
             }
         }
@@ -177,7 +172,7 @@ fn reload(
     member: &Value,
 ) -> Result<(), NotificationError> {
     let discovered = discover(initialize_params, member).map_err(NotificationError::Discovery)?;
-    let Some(new_config) = discovered else {
+    let Some(mut new_config) = discovered else {
         if let SessionState::Unit { session, fallback } = state {
             let (open_docs, closed_uris) = session.partition_uris();
             let detached = prepare_detached(open_docs)?;
@@ -196,6 +191,10 @@ fn reload(
         }
         return Ok(());
     };
+    // 重新发现得到的是默认拼写，打开的文档继续使用客户端的 URI。
+    for uri in state.open_uris() {
+        new_config.adopt_uri(&uri);
+    }
     match state {
         SessionState::Unit { session, fallback } => {
             let extra_overlays = collect_open_overlays(fallback);

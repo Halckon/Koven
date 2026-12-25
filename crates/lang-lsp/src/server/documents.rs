@@ -99,4 +99,18 @@ impl SessionState {
             _ => documents.get(uri).is_some_and(|document| !document.current),
         }
     }
+
+    /// 全部打开文档的 URI；源集内的排在最后，同一文件有多种拼写时以它为准。
+    pub(super) fn open_uris(&self) -> Vec<Uri> {
+        let (session, documents) = match self {
+            Self::SingleDocument(documents) => (None, documents),
+            Self::Unit { session, fallback } => (Some(session), fallback),
+        };
+        documents
+            .keys()
+            .map(String::as_str)
+            .chain(session.into_iter().flat_map(|session| session.open_uris()))
+            .filter_map(|uri| uri.parse().ok())
+            .collect()
+    }
 }

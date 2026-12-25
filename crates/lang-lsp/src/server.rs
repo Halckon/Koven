@@ -15,8 +15,8 @@ use lsp_types::{
     GotoDefinitionParams, GotoDefinitionResponse, InitializeParams, InitializeResult, Location,
     LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Uri,
     notification::{
-        DidChangeConfiguration, DidChangeWatchedFiles, DidCloseTextDocument, DidSaveTextDocument,
-        Exit, LogMessage, Notification as LspNotification, PublishDiagnostics,
+        DidChangeConfiguration, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
+        DidSaveTextDocument, Exit, LogMessage, Notification as LspNotification, PublishDiagnostics,
     },
     request::{
         Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, Formatting, GotoDefinition,
@@ -398,6 +398,14 @@ fn handle_notification(
                 return Ok(());
             }
             let doc_uri = notification_document_uri(&notification);
+            if options.workspace_manifest
+                && notification.method == DidOpenTextDocument::METHOD
+                && let Some(uri) = &doc_uri
+                && let Some(replaced) = session.adopt_client_uri(uri)
+            {
+                // 旧拼写不再发布，先清空其上的诊断。
+                publish(connection, replaced, None, Vec::new())?;
+            }
             let in_session = doc_uri
                 .as_ref()
                 .is_some_and(|uri| session.contains_uri(uri));
