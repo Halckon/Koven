@@ -309,6 +309,21 @@ impl Checker<'_, '_> {
                         return false;
                     }
                     let root = self.ungrouped(receiver_expr.expression());
+                    // 已判空的绑定以整体移走的方式交给 `own fun`，与移入新局部相同。
+                    if fact.kind() == UnitReceiverOwnershipKind::Move
+                        && let Some((symbol, _)) = crate::ssa::refine::nullable_local_take::source(
+                            self.inputs,
+                            receiver_expr.expression(),
+                            receiver_ty,
+                        )
+                    {
+                        let ok = matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                            if place.is_root() && place.root() == symbol)
+                            && self.known.contains(&symbol)
+                            && self.view_symbols.remove(&symbol);
+                        self.migrated |= ok;
+                        return ok;
+                    }
                     let target_ok = match fact.kind() {
                         UnitReceiverOwnershipKind::Move => {
                             match fact.target() {
