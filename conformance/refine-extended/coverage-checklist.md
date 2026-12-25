@@ -358,3 +358,16 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 同树 `9bf38663` 最新定向 named 中间调用、原 owner 短借用后消费及 owning-call 结果返回三项各 1/1；Factory grouped computed scalar 的诊断实际通过但仍 Compatibility，held sibling 测试断言失败，C1 原样诊断仍 deferred（不是产品实现通过）。后继 `e398ab7a` 已合流 Factory 凭据窄修复及 held/C1 诊断修正，本段记录时它们仍待该确切树的真实验证，不将旧诊断结果计为新功能核销。
 
 **下一步建议（待独立评审与明确授权，未实现）：** 真实 Project 同对象 route 证据应使用现存 `project_build::emit_project_object` / `prepare_project_unit`、`unit_build::emit_unit_object` 与生产共用 native program/plan、原子对象发射。仅在测试构建启用最小跨 crate 观察，把现有每函数成功发射事件（来源、FunctionId、生成实例归类、实际路由）与一次真实 `app.main` manifest/entry、同一原子发布对象的内容哈希、链接输入和执行输出绑定；禁止再 lower 一次、强制路由、默认公开模式或按名称推断。如果确切最终树的同对象证据已经存在且输入与影响边界一致，直接复用，无需重复 stdout。尚无同树证据的合法程序才入待补账；未获新观察授权仍记未知，不以普通/仿真 Project 图代替。只有真实同对象路由、有效旧共享消费者/拒绝 oracle、最终固定树两入口及适用双宿主完整验收逐项成立，才可关闭 D10/SPEC-0341 或删除剩余 Compatibility。
+
+### 2026-12-26 · Factory 凭据收口与 held owner 实测
+
+| 本地确切候选与实测 | 已观察结果（不是新增功能计数） | 剩余边界 |
+| --- | --- | --- |
+| `2015a8ed99619f38ba384d55bb0f7aebd128898b`（tree `a66a31bcd04d7720dc585edfb5f54a78851d2688`），12/12 项 EXIT 0 | strict FE/CG Clippy、fmt/diff/行数，C1 原始 planner 定向、computed scalar 两项 FE、两项普查、held 基线与 Factory 两项；Factory 原始 `make((0 + 0))` 两普通 Unit 布局实际 Refine/SSA/LLVM、真实调用参数 Shared loan 与原 CallReturn 凭据；实际 scalar end 6 < provider end 18 < owner drop 19（各布局均核实指令归属及正常耗尽）；旧 grouped 正负对照随实际规则更新通过。 | 这是 computed scalar 借用实参正常调用退出的有界 FE 凭据与下游依据，错来源仍拒绝；不外推任意 factory、loan 或退出组合。held sibling 在本树仍实际 Compatibility（两布局原物理清理均通过）；C1 原诊断成功但实际仍 deferred。 |
+| `2cbf9adf00dd0d9c45a2a925c72bdce98aa2c360`（tree `72368a2e4a3e2b39e70f9b00e497c1879f9b3148`），8/9 项 EXIT 0 | workspace all-target Check、strict CG Clippy、fmt/diff/行数、两项普查及 `ordinary_shadowed_var_reassignment_updates_outer_debug_local` 通过。新 held 原样 rooted=false 的真实普通 Refine 完成事件、SSA/LLVM 与全部 entry/subset gates 已确认；独立定向 native/routing 原样、精确输出与合法 in-loop held 额外使用的 Compatibility 负控通过。 | held 严格双布局物理 oracle 在第一布局的 debug local 唯一来源断言（shadowed_debug.rs:425）失败（EXIT 101），尚未到该测试物理清理或第二布局；不能将其旧 Compatibility 物理记录计到新 Refine。只允许独立 literal String 一次 Shared print + 精确正常 provider 耗尽，后继修正测试身份并实测前不核销 held。 |
+
+`2cbf9adf` 实际普通 census：261 ordinary Refine + 15 真实生成 Refine；两个 canonical 布局各 243 ordinary（用户85 / 标准库158）+22 真实生成（用户6 / 标准库16），合计 486+44。observed Compatibility / legacy / 剩余未分类均为 0，合法及拒绝 case 分布保持既有基线。证据 SHA-256 ordinary `1eaf5c23e4f14bc349136d01e6a726ed98d0161dc215ca6f192ecb19cd1458c3`、canonical `a58be8eab17a4d29be14628a582310e4cc56985f80c7b08a4e918b10238611de`。此处不与 9bf/179 历史计数累加，不从有限普查推定全部扩展邻控或实际 CLI Project 路由。
+
+C1 原始两层判空内分支消费仍为真实前端 ResourceLifetime deferred；`2015a8ed` 捕获未发布 planner 状态，参阅 [E2 当前对账](../ownership-contracts/coverage-checklist.md#2026-12-25-e2-当前对账)。该局部合同的独立本地 draft `7b93675b` 尚未启用或交付，不随当前修复合入。Factory 与 C1 实测原始日志 SHA-256 分别为 `20f1107fb2961159d7e45401e547a06d4f5a9cbd4f9ca0a9cd118e6e16250474` 与 `1fb5796bd21a74dc5c9c15056723c0a7e7439026010f225c67df10b97ea12543`；held 严格失败与 native/routing 通过日志分别为 `6e7ffe8d99decd0b83b8c4297aea04b5d1e55c5d571175fecdd2c970cc4bdd44` / `b2e8953b1551f48ef6f41f247d30028d37eaba0bf6b4ec93541ca4a2e4deeb01`。
+
+上述均为 #992 后的本地确切树，不是 main 或 PR 交付，也没有新的 13 个真实 Project 同对象 routes + stdout 全量证据。前节的 13 项仍为未核验，观察桥候选未经新的明确授权不恢复；D10/SPEC-0341 及其剩余 Compatibility 不得据此整体关闭。

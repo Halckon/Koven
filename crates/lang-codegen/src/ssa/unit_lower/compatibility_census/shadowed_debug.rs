@@ -2,6 +2,7 @@
 //! The sibling routing test keeps an owned-live-prefix Compatibility negative.
 use super::{SymbolKind, UnitSource, observe};
 use crate::ssa::{model::Origin, verify::verify_program};
+mod scalar_producers;
 
 fn original_shadowed_loop() -> String {
     let tests = include_str!("../../refine_subset_tests/routing.rs");
@@ -132,8 +133,8 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             Columns, forward, incoming, parameter, result, transport,
         },
         model::{
-            BinaryOperator, ComparisonOperator, EntityId, LoanKind as SsaLoanKind, Operation,
-            ScalarConstant, TerminatorKind,
+            BinaryOperator, CheckedArithmeticOperator, ComparisonOperator, EntityId, EntityType,
+            LoanKind as SsaLoanKind, Operation, ScalarConstant, SsaTypeKind, TerminatorKind,
         },
         refine_subset_tests::from_same_producer,
     };
@@ -143,8 +144,8 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction,
             UnitIterationExitKind, UnitIterationSourceAccess, UnitLoanTarget,
         },
-        parser::Statement,
-        type_checking::{BuiltinType, UnitExpressionId, UnitStatementId},
+        parser::{BinaryOperator as AstBinaryOperator, Expression, Item, NameMarker, Statement},
+        type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitStatementId},
     };
     // Apply the exact two replacements from the old routing control to its
     // source-extracted original. Keep its package prefix and entry f.
@@ -197,6 +198,24 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             exact_symbol("current", text.find("var current").unwrap() + "var ".len());
         let (inner, inner_span) =
             exact_symbol("current", text.find("val current").unwrap() + "val ".len());
+        let (scalar, scalar_span) = exact_symbol("a", text.find("a: Int").unwrap());
+        let int = typed.types().builtin(BuiltinType::Int).unwrap();
+        let signature = typed
+            .signatures()
+            .declaration(declaration)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [formal] = signature.parameters() else {
+            panic!("one actual source formal")
+        };
+        assert_eq!(formal.symbol(), Some(scalar));
+        assert_eq!(formal.mode(), ParameterMode::Borrow);
+        assert_eq!(formal.ty(), int);
+        assert_eq!(typed.symbol_type(scalar), Some(int));
+        assert_eq!(unit.sources().slice(scalar_span), Ok("a"));
+        assert_eq!(signature.return_type(), int);
+        assert!(signature.receiver().is_none());
         assert_ne!(held, outer);
         assert_ne!(held, inner);
         assert_ne!(outer, inner);
@@ -246,7 +265,58 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             "held",
         );
         let (write, write_span) = exact(text.find("current = a + 2").unwrap(), "current = a + 2");
-        let (return_expr, _) = exact(text.find("return current").unwrap(), "return current");
+        let (return_expr, return_span) =
+            exact(text.find("return current").unwrap(), "return current");
+        let Expression::Return {
+            value: Some(return_value),
+            ..
+        } = ast
+            .expressions()
+            .get(return_expr.expression())
+            .unwrap()
+            .payload()
+        else {
+            panic!("authored scalar return")
+        };
+        let returned_span = ast.expressions().get(*return_value).unwrap().span();
+        let [returned_ref] = unit
+            .names()
+            .names()
+            .references_at(source_unit, returned_span)
+        else {
+            panic!("actual return lexical reference")
+        };
+        assert_eq!(returned_ref.target(), &UnitReferenceTarget::Symbol(outer));
+        assert_eq!(
+            typed.expression_type(UnitExpressionId::new(source_unit, *return_value)),
+            Some(int)
+        );
+        let initializer_at = |name_span| {
+            let [initializer] = ast
+                .items()
+                .iter()
+                .filter_map(|(_, row)| match row.payload() {
+                    Item::Variable {
+                        name: NameMarker::Present(name),
+                        initializer,
+                        ..
+                    } if *name == name_span => Some(*initializer),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one authored local initializer")
+            };
+            UnitExpressionId::new(source_unit, initializer)
+        };
+        let authored_adds = [
+            exact(text.find("a + 1").unwrap(), "a + 1"),
+            exact(text.find("a + 10").unwrap(), "a + 10"),
+            exact(text.find("a + 2").unwrap(), "a + 2"),
+        ];
+        assert_eq!(initializer_at(outer_span), authored_adds[0].0);
+        assert_eq!(initializer_at(inner_span), authored_adds[1].0);
+
         let [reference] = unit
             .names()
             .names()
@@ -282,6 +352,7 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
         assert_eq!(held_end.preceding_call_loan_ends(), 0);
         let assignment = typed.assignment(write).unwrap();
         assert!(assignment.falls_through());
+        assert_eq!(assignment.value(), authored_adds[2].0);
         let target = ast
             .expressions()
             .get(assignment.target().expression())
@@ -415,24 +486,235 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             .unwrap()
             .function(entry)
             .unwrap();
+        println!(
+            "live-held rooted={rooted} actual debug locals={:?}",
+            function.debug_locals
+        );
         let find_local = |symbol, name_span| {
+            // Ordinary Refine records an exact lexical origin and unique Slot
+            // updates. DebugLocal::symbol is the Compatibility reassignment
+            // lookup field, not a required Refine tag. Verify the authored
+            // source identity independently before accepting the row.
+            let name = unit
+                .sources()
+                .slice(name_span)
+                .expect("authored local name");
             let [row] = function
                 .debug_locals
                 .iter()
-                .filter(|row| row.symbol == Some(symbol) && row.origin == Origin::Source(name_span))
+                .filter(|row| row.origin == Origin::Source(name_span))
                 .collect::<Vec<_>>()[..]
             else {
-                panic!("unique exact source debug local")
+                panic!("unique source debug local {symbol:?}/{name_span:?}")
             };
+            assert_eq!(row.name, name);
+            assert!(row.arg_index.is_none());
+            assert!(row.symbol.is_none_or(|actual| actual == symbol));
+            let initial = row.updates.first().expect("actual lexical Slot definition");
+            assert_eq!(initial.origin, row.origin);
+            assert_eq!(initial.entity, row.entity);
+            assert!(function.entity(initial.entity).is_some());
             row
         };
         let held_local = find_local(held, held_span);
         let outer_local = find_local(outer, outer_span);
         let inner_local = find_local(inner, inner_span);
+        assert_ne!(held_local.entity, outer_local.entity);
+        assert_ne!(held_local.entity, inner_local.entity);
+        assert_ne!(outer_local.entity, inner_local.entity);
         assert_eq!(outer_local.updates.len(), 2);
         assert_eq!(inner_local.updates.len(), 1);
         assert_eq!(outer_local.updates[1].origin, Origin::Source(write_span));
+        assert_ne!(outer_local.updates[1].entity, inner_local.entity);
         let same = |actual, expected| from_same_producer(function, actual, expected);
+        // Validate the physical producers independently of debug metadata.
+        // The three authored additions have distinct source spans and literal
+        // operands but the same real Int parameter root across loop transport.
+        let module = program.module(entry.module()).unwrap();
+        let is_int = |entity| {
+            let actual = function
+                .entity(entity)
+                .expect("actual SSA debug/operand entity");
+            matches!(actual.ty, EntityType::Value(ty) if module.type_kind(ty) == Some(&SsaTypeKind::Integer { bits: 32, signed: true }))
+        };
+        let input = scalar_producers::shared_int_input(module, function);
+        let updates = [
+            &outer_local.updates[0],
+            &inner_local.updates[0],
+            &outer_local.updates[1],
+        ];
+        scalar_producers::log_scalar_ir(rooted, function);
+        let mut authenticated_reads = Vec::new();
+        let mut sums = Vec::new();
+        for (((expression, expression_span), literal), update) in
+            authored_adds.into_iter().zip([1_i128, 10, 2]).zip(updates)
+        {
+            let Expression::Binary {
+                left,
+                operator: AstBinaryOperator::Add,
+                right,
+                ..
+            } = ast
+                .expressions()
+                .get(expression.expression())
+                .unwrap()
+                .payload()
+            else {
+                panic!("exact authored checked addition")
+            };
+            let lhs = ast.expressions().get(*left).unwrap();
+            let rhs = ast.expressions().get(*right).unwrap();
+            assert!(matches!(lhs.payload(), Expression::Name));
+            assert_eq!(unit.sources().slice(lhs.span()), Ok("a"));
+            assert_eq!(
+                unit.sources().slice(rhs.span()).unwrap(),
+                literal.to_string()
+            );
+            let [referenced] = unit.names().names().references_at(source_unit, lhs.span()) else {
+                panic!("one actual source-qualified input use")
+            };
+            assert_eq!(referenced.target(), &UnitReferenceTarget::Symbol(scalar));
+            for operand in [
+                expression,
+                UnitExpressionId::new(source_unit, *left),
+                UnitExpressionId::new(source_unit, *right),
+            ] {
+                assert_eq!(typed.expression_type(operand), Some(int));
+            }
+            let [add] = function
+                .instructions
+                .iter()
+                .filter(|row| {
+                    row.origin == Origin::Source(expression_span)
+                        && matches!(
+                            row.operation,
+                            Operation::CheckedArithmetic {
+                                operator: CheckedArithmeticOperator::Add,
+                                ..
+                            }
+                        )
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual source Add {expression_span:?}")
+            };
+            let Operation::CheckedArithmetic {
+                left: physical_left,
+                right: physical_right,
+                ..
+            } = add.operation
+            else {
+                unreachable!()
+            };
+            let [constant] = function
+                .instructions
+                .iter()
+                .filter(|row| {
+                    row.origin == Origin::Source(rhs.span())
+                        && row.operation == Operation::Constant(ScalarConstant::Integer(literal))
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("exact authored literal producer {:?}", rhs.span())
+            };
+            let [literal_value @ EntityId::Value(_)] = constant.results.as_slice() else {
+                panic!("actual literal")
+            };
+            let read = scalar_producers::exact_input_read(
+                function,
+                EntityId::Value(physical_left),
+                input,
+                lhs.span(),
+                &authenticated_reads,
+            );
+            assert!(is_int(read));
+            authenticated_reads.push(read);
+            assert!(same(EntityId::Value(physical_right), *literal_value));
+            assert!(
+                is_int(EntityId::Value(physical_left)) && is_int(EntityId::Value(physical_right))
+            );
+            let [produced @ EntityId::Value(_), EntityId::Value(failure)] = add.results.as_slice()
+            else {
+                panic!("actual checked sum and failure")
+            };
+            assert!(is_int(*produced));
+            let TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } = &function
+                .block(add.block)
+                .unwrap()
+                .terminator
+                .as_ref()
+                .unwrap()
+                .kind
+            else {
+                panic!("actual overflow split")
+            };
+            assert_eq!(condition, failure);
+            assert_ne!(when_true.target, when_false.target);
+            assert_eq!(
+                function
+                    .block(when_true.target)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind,
+                TerminatorKind::Abort
+            );
+            let success = function.block(when_false.target).unwrap();
+            assert_eq!(incoming(function, success.id), [(add.block, when_false)]);
+            // A local Alias is emitted immediately at this normal successor.
+            // If represented by a live block parameter, authenticate the exact
+            // incoming column rather than allowing a same-type operand.
+            assert_eq!(update.block, Some(success.id));
+            if let Some(after) = update.after_instruction {
+                assert!(success.instructions.contains(&after));
+            }
+            assert!(is_int(update.entity));
+            assert!(same(update.entity, *produced));
+            if update.entity != *produced {
+                let (block, slot) =
+                    parameter(function, update.entity).expect("actual Add successor column");
+                assert_eq!(block, success.id);
+                assert_eq!(when_false.arguments.get(slot), Some(produced));
+            }
+            assert!(!same(read, *produced));
+            assert!(!same(*literal_value, *produced));
+            sums.push(*produced);
+        }
+        assert_eq!(sums.len(), 3);
+        assert_ne!(sums[0], sums[1]);
+        assert_ne!(sums[0], sums[2]);
+        assert_ne!(sums[1], sums[2]);
+        let [actual_return] = function
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                let term = block.terminator.as_ref()?;
+                matches!(term.kind, TerminatorKind::Return { .. }).then_some(term)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual normal return")
+        };
+        assert_eq!(actual_return.origin, Origin::Source(return_span));
+        let TerminatorKind::Return { values } = &actual_return.kind else {
+            unreachable!()
+        };
+        let [returned] = values.as_slice() else {
+            panic!("one actual returned Int")
+        };
+        let returned = EntityId::Value(*returned);
+        assert!(is_int(returned));
+        assert!(same(returned, sums[2]));
+        assert!(same(outer_local.updates[1].entity, sums[2]));
+        assert!(!same(returned, sums[0]) && !same(returned, sums[1]));
+        println!(
+            "live-held rooted={rooted} verified scalar input={input:?} sums={sums:?} return={returned:?}"
+        );
         let [held_formation] = function.instructions.iter().filter(|row|
             row.origin == Origin::Source(owned_span) && matches!(&row.operation, Operation::StringLiteral { bytes, .. } if bytes == b"outer"))
             .collect::<Vec<_>>()[..] else { panic!("one exact owner literal") };
