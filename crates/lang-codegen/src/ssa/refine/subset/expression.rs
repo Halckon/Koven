@@ -800,6 +800,8 @@ impl Checker<'_, '_> {
             }
             if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
                 .is_some()
+                || super::super::elvis::named_owner_exit(self.inputs, expression, left, right)
+                    .is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
