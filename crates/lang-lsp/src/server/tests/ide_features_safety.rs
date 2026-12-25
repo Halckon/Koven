@@ -511,3 +511,58 @@ fun other(): Int = 3
         .expect("server thread")
         .expect("server result");
 }
+
+/// SPEC-1335 F3：receiver 类型未知的同名成员访问可能就是目标的引用，不得给出漏改的编辑。
+#[test]
+fn rename_rejects_same_name_member_access_with_unresolved_receiver() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+    let source = "value class E(val key: String, val n: Int) {\n    fun show(): Int = this.n\n}\n\
+        fun use(e: E): String = e.key\n\
+        fun broken(): Unit {\n    for (e in absent.items) {\n        println(e.key)\n        println(\"${e.show()}\")\n    }\n}\n\
+        fun local(): Int {\n    val key = 1\n    return key\n}\n";
+    let uri: lsp_types::Uri = "file:///spec1335/rename.ko".parse().expect("uri");
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::json!({"textDocument": {
+            "uri": uri, "languageId": "koven", "version": 1, "text": source
+        }}),
+    );
+    receive_diagnostics(&client);
+    for (needle, occurrence, complete) in [
+        ("key", 0, false),
+        ("show", 0, false),
+        // 没有同名的未解析访问。
+        ("n: Int", 0, true),
+        // 局部变量不能经成员语法引用，不受同名成员访问影响。
+        ("key", 3, true),
+    ] {
+        send_request(
+            &client,
+            RequestId::from(9),
+            "textDocument/rename",
+            serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position_of(source, needle, occurrence),
+                "newName": "zq9"
+            }),
+        );
+        let response = receive_response(&client).response_result;
+        match (complete, response) {
+            (true, Ok(edit)) => assert!(!edit.is_null(), "{needle}#{occurrence}"),
+            (false, Err(error)) => assert!(
+                error.message.contains("cannot safely rename while"),
+                "{needle}#{occurrence}: {}",
+                error.message
+            ),
+            (_, other) => panic!("{needle}#{occurrence}: {other:?}"),
+        }
+    }
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server result");
+}

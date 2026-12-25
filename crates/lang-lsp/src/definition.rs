@@ -5,14 +5,15 @@ use std::{collections::BTreeMap, error::Error, fmt};
 use lang_frontend::{
     ast::{AstError, ExpressionId},
     name_resolution::{
-        CompilationUnitNames, DeclarationId, SourceUnitId, UnitNameReference, UnitReferenceTarget,
-        UnitSymbolId,
+        CompilationUnitNames, DeclarationId, SourceUnitId, SymbolKind, UnitNameReference,
+        UnitReferenceTarget, UnitSymbolId,
     },
     parser::{Expression, ParsedFile, SyntaxAst},
     source::{SourceMap, Span},
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind,
-        UnitCallTarget, UnitCallableSignature, UnitCallableTarget, UnitTypeKind,
+        UnitCallTarget, UnitCallableSignature, UnitCallableTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -31,6 +32,10 @@ pub(crate) struct UnitDefinitionIndex {
     entries: Vec<UnitDefinitionEntry>,
     override_links: Vec<(TargetKey, TargetKey)>,
     non_renamable_targets: Vec<TargetKey>,
+    /// 可经 `receiver.name` 引用的声明，按 key 有序。
+    member_targets: Vec<TargetKey>,
+    /// receiver 类型未知、因此没有目标的成员访问名称。
+    unresolved_members: Vec<Span>,
 }
 
 struct UnitDefinitionEntry {
@@ -269,6 +274,10 @@ impl UnitDefinitionIndex {
         }
 
         let embedded = names.builtin_display_source();
+        let member_targets = collect_member_targets(names, typed)?;
+        let unresolved_members = typed.map_or_else(Vec::new, |typed| {
+            collect_unresolved_members(parsed, names, typed, &entries)
+        });
         override_links.sort_unstable();
         override_links.dedup();
         non_renamable_targets.sort_unstable();
@@ -294,6 +303,8 @@ impl UnitDefinitionIndex {
             entries,
             override_links,
             non_renamable_targets,
+            member_targets,
+            unresolved_members,
         })
     }
 
@@ -469,6 +480,17 @@ impl UnitDefinitionIndex {
         {
             return Ok(None);
         }
+        // receiver 类型未知的同名访问可能正是目标的引用；漏改会静默破坏程序，只能拒绝。
+        if target_keys
+            .iter()
+            .any(|key| self.member_targets.binary_search(key).is_ok())
+            && self
+                .unresolved_members
+                .iter()
+                .any(|&span| span_slice(sources, span) == Some(cursor_text))
+        {
+            return Err(RenameError::IncompleteAnalysis);
+        }
         let mut occurrences = Vec::new();
         for entry in &self.entries {
             let intersects = entry.targets.iter().any(|t| {
@@ -503,6 +525,117 @@ impl UnitDefinitionIndex {
             occurrences,
         }))
     }
+}
+
+/// 收集字段、方法、enum case 与扩展等可用成员语法引用的声明；局部变量和参数不在其中。
+fn collect_member_targets(
+    names: &CompilationUnitNames,
+    typed: Option<&CompilationUnitTypes>,
+) -> Result<Vec<TargetKey>, DefinitionIndexError> {
+    let mut keys = Vec::new();
+    for source in names.source_units() {
+        for symbol in source.resolution().symbols() {
+            if matches!(symbol.kind(), SymbolKind::Field | SymbolKind::EnumVariant) {
+                keys.push((
+                    source.source_unit(),
+                    symbol.span().start(),
+                    symbol.span().end(),
+                ));
+            }
+        }
+    }
+    for declaration in typed
+        .into_iter()
+        .flat_map(|typed| typed.signatures().declarations())
+    {
+        let members = declaration.nominal().into_iter().flat_map(|nominal| {
+            nominal
+                .members()
+                .iter()
+                .chain(nominal.companion_members().iter())
+        });
+        let extension = declaration
+            .callable()
+            .filter(|callable| callable.receiver().is_some());
+        for callable in members.chain(extension) {
+            let target = unit_callable_target(names, callable.target())?;
+            keys.push((target.source_unit, target.span.start(), target.span.end()));
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
+}
+
+/// 收集没有定义目标、且 receiver 类型缺失或仍待恢复的成员访问。
+/// receiver 类型已知时（例如内建容器成员），没有目标说明它与源码声明无关。
+fn collect_unresolved_members(
+    parsed: &[ParsedFile],
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    entries: &BTreeMap<TargetKey, (Span, Vec<UnitDefinitionTarget>)>,
+) -> Vec<Span> {
+    let mut unresolved = Vec::new();
+    for (source, file) in names.index().source_units().iter().zip(parsed) {
+        let unit = source.id();
+        for (_, node) in file.ast().expressions().iter() {
+            let Expression::Member {
+                receiver,
+                name_span,
+                ..
+            } = node.payload()
+            else {
+                continue;
+            };
+            let key = (unit, name_span.start(), name_span.end());
+            if entries
+                .get(&key)
+                .is_some_and(|(_, targets)| !targets.is_empty())
+            {
+                continue;
+            }
+            let known = match typed.expression_type(UnitExpressionId::new(unit, *receiver)) {
+                Some(ty) => type_is_known(typed, ty),
+                // 类型名与包名没有表达式类型，按名称解析结果判断。
+                None => file
+                    .ast()
+                    .expressions()
+                    .get(*receiver)
+                    .is_ok_and(|node| names_a_type_or_package(names, unit, node.span())),
+            };
+            if !known {
+                unresolved.push(*name_span);
+            }
+        }
+    }
+    unresolved
+}
+
+fn type_is_known(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    match typed.types().get(ty) {
+        None | Some(UnitTypeKind::Error | UnitTypeKind::Deferred(_)) => false,
+        Some(UnitTypeKind::Nullable(inner)) => type_is_known(typed, *inner),
+        Some(_) => true,
+    }
+}
+
+/// receiver 末段是否解析到类型、包或外部名称，而不是类型未知的值。
+fn names_a_type_or_package(
+    names: &CompilationUnitNames,
+    unit: SourceUnitId,
+    receiver: Span,
+) -> bool {
+    names.references().iter().any(|reference| {
+        reference.source_unit() == unit
+            && receiver.start() <= reference.span().start()
+            && reference.span().end() == receiver.end()
+            && matches!(
+                reference.target(),
+                UnitReferenceTarget::Declaration(_)
+                    | UnitReferenceTarget::Package(_)
+                    | UnitReferenceTarget::External(_)
+            )
+    })
 }
 
 fn index_callable_result_source(
