@@ -24,5 +24,9 @@
 ### 显式边界（未纳入本片）
 
 - `inout` 形参（含 `removeAtOrNull` 等 `inout` 扩展接收者）收到判空后的容器，仍无法编译。
-- `when (x) { null -> …; else -> x.add(…) }` 的分支内改写，仍无法编译。
-- `y?.size ?: x.size` 这类以容器属性作回退，非空的 `x` 也无法编译。
+- `when (x) { null -> …; else -> x.add(…) }` 的分支内改写由 [SPEC-1376](1376-v1-n03-nullable-when-arms.md) 交付。
+- `y?.size ?: x.size` 这类以容器属性作回退由 [SPEC-1369](1369-v1-n03-read-only-elvis-fallback.md) 交付。
+
+## 验收
+
+`native_cli narrowed_container_mutation`（5 例）：每种改写对后续读取可见、只在一条分支改写、循环内每次改写后重新读取、改写后移走或置空、资源元素各析构一次。
