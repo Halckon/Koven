@@ -636,7 +636,8 @@ impl Checker<'_, '_> {
         };
         let needs_local_destructuring = self.scope_has_potentially_repeating_while()
             && if is_temporary {
-                !self.scope_requires_refine_without_when()
+                !self.constructs_nullable_elements(source)
+                    && !self.scope_requires_refine_without_when()
             } else {
                 !self.scope_requires_refine()
             };
@@ -763,6 +764,7 @@ impl Checker<'_, '_> {
         // A propagation in a sibling loop or nested callable cannot qualify it.
         self.has_temporary_for_requiring_anchor |= ok
             && is_temporary
+            && !self.constructs_nullable_elements(source)
             && !self.record_temporary_iteration_exits(plan)
             && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
@@ -770,6 +772,19 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         ok
+    }
+
+    /// 就地构造的可空元素容器要先把元素转换为可空表示，旧循环路线没有这一步。
+    fn constructs_nullable_elements(&self, source: ExpressionId) -> bool {
+        self.inputs
+            .typed
+            .container_construction(self.id(self.ungrouped(source)))
+            .is_some_and(|construction| {
+                matches!(
+                    self.kind(self.c(construction.element_type())),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+            })
     }
 
     pub(super) fn span_has_control_transfer(&self, span: Span) -> bool {

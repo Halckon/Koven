@@ -129,6 +129,39 @@ fun main(): Unit {
     b"7 5\nfallback\ntext\n5 7\n0 text\n2 text\n",
 );
 
+/// `for` 直接遍历就地构造的可空元素容器，含提前返回与外层 `while`。
+const TEMPORARY_NULLABLE_FOR: Program = (
+    "for_nullable",
+    r#"
+class Tag(val name: String)
+fun text(s: String?): Unit { println("${s == null}") }
+fun tag(t: Tag?): Unit { println("${t == null}") }
+fun num(k: Int): Int? = if (k == 0) null else k
+fun early(c: Boolean): Unit {
+    for (x in listOf(num(0), num(2))) {
+        println("${x == null}")
+        if (c) { return }
+    }
+    println("end")
+}
+fun loops(): Unit {
+    var i = 0
+    while (i < 2) {
+        for (x in arrayOf<Int?>(null, i)) { println("w${x != null}") }
+        i = i + 1
+    }
+}
+fun main(): Unit {
+    for (x in listOf<String?>("a" + "b", null)) { text(x) }
+    for (x in mutableListOf<Tag?>(Tag("t" + "g"), null)) { tag(x) }
+    early(true)
+    early(false)
+    loops()
+}
+"#,
+    b"false\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\nend\nwfalse\nwtrue\nwfalse\nwtrue\n",
+);
+
 #[test]
 fn diverging_elvis_accepts_map_result_representation() {
     assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
@@ -144,10 +177,15 @@ fn const_unit_lowers_owned_elvis() {
     assert_both_native_entries(CONST_UNIT_ELVIS.1, CONST_UNIT_ELVIS.2);
 }
 
+#[test]
+fn for_iterates_temporary_nullable_container() {
+    assert_both_native_entries(TEMPORARY_NULLABLE_FOR.1, TEMPORARY_NULLABLE_FOR.2);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn build_parity_programs_report_zero_leaks() {
-    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE, CONST_UNIT_ELVIS];
+    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE, CONST_UNIT_ELVIS, TEMPORARY_NULLABLE_FOR];
     let failures = super::macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
