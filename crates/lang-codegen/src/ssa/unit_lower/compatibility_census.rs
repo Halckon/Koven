@@ -19,6 +19,7 @@ mod map_replacement_instance;
 mod mixed_linear;
 mod n08_inout_propagation;
 mod n09_scalar_condition;
+mod named_output_middle;
 mod nested_while_break;
 mod ordinary_neighbor_routes;
 mod read_then_clear_nested;
