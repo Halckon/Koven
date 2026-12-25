@@ -114,6 +114,114 @@ impl Checker<'_, '_> {
         checked().is_some()
     }
 
+    /// An independently formed literal String crosses the ordinary provider
+    /// without being touched until one authenticated synchronous Shared print
+    /// retires it. This proof only supplements the scalar surrounding shape;
+    /// the exact provider edges and all ordinary subset gates remain mandatory.
+    pub(super) fn independent_held_string(
+        &self,
+        local: StatementId,
+        observer: StatementId,
+    ) -> bool {
+        use lang_frontend::{
+            name_resolution::UnitReferenceTarget, ownership_checking::UnitDropTarget,
+            parser::StringPart, type_checking::ExpressionCategory,
+        };
+        let checked = || -> Option<()> {
+            let inputs = self.inputs;
+            if inputs.function_item.is_none()
+                || inputs.receiver.is_some()
+                || inputs.static_self.is_some()
+                || inputs.borrow_return.is_some()
+                || inputs.carrier_return.is_some()
+                || !inputs.substitutions.is_empty()
+            {
+                return None;
+            }
+            let ast = inputs.parsed.ast();
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(local).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name: NameMarker::Present(name),
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::String { parts, .. } =
+                ast.expressions().get(*initializer).ok()?.payload()
+            else {
+                return None;
+            };
+            let id = self.id(*initializer);
+            let ty = self.expression_type(*initializer)?;
+            if !self.string(ty)
+                || self.copyability_of(ty) != Copyability::MoveOnly
+                || !parts.iter().all(|part| matches!(part, StringPart::Text(_)))
+                || inputs.typed.expression_category(id) != Some(ExpressionCategory::Temporary)
+                || inputs.typed.expression_falls_through(id) != Some(true)
+            {
+                return None;
+            }
+            let (symbol, argument) = self.closed_string_print_receipt(observer, *name, ty)?;
+            if !self.known.contains(&symbol) || self.parameter_mode(symbol).is_some() {
+                return None;
+            }
+            let scope = inputs.scope_span()?;
+            let names = inputs.names.names();
+            let units = names.index().source_units();
+            let unit = units.get(inputs.source_unit.index())?;
+            let refs = names.references();
+            // Range only this function in the canonical source-qualified
+            // reference order, not every declaration in the compilation unit.
+            let start = refs.partition_point(|reference| {
+                let r = &units[reference.source_unit().index()];
+                (r.key(), reference.span().start(), reference.span().end())
+                    < (unit.key(), scope.start(), scope.start())
+            });
+            let end = refs[start..].partition_point(|reference| {
+                let r = &units[reference.source_unit().index()];
+                (r.key(), reference.span().start(), reference.span().end())
+                    <= (unit.key(), scope.end(), scope.end())
+            });
+            let expected = ast.expressions().get(argument.expression()).ok()?.span();
+            let mut uses = refs[start..start + end]
+                .iter()
+                .filter(|reference| reference.target() == &UnitReferenceTarget::Symbol(symbol));
+            let only = uses.next()?;
+            if uses.next().is_some()
+                || only.source_unit() != inputs.source_unit
+                || only.span() != expected
+                || expected.source_id() != scope.source_id()
+            {
+                return None;
+            }
+            // The shared print receipt checks its own exact CallReturn row.
+            // Reject any competing owner drop somewhere else in this scope.
+            let drops = inputs.owned.drops();
+            let rows =
+                inputs
+                    .drop_index?
+                    .candidates(inputs.names, inputs.source_unit, scope, drops)?;
+            (rows
+                .into_iter()
+                .filter(|&ordinal| {
+                    drops
+                        .get(ordinal)
+                        .is_some_and(|drop| drop.target() == UnitDropTarget::Named(symbol))
+                })
+                .count()
+                == 1)
+                .then_some(())
+        };
+        checked().is_some()
+    }
+
     /// Shape only: exclude calls, owners and nested control flow from the
     /// surrounding expressions. The ordinary checker authenticates operators.
     fn plain_scalar_value(&self, expression: ExpressionId) -> bool {

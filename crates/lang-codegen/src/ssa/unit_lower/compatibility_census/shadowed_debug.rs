@@ -268,6 +268,18 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
         assert!(
             matches!(held_loan.target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == held)
         );
+        let held_ends: Vec<_> = owned
+            .direct_call_loan_ends()
+            .iter()
+            .filter(|row| row.loan() == held_loan)
+            .collect();
+        println!("live-held rooted={rooted} actual Shared call-end rows={held_ends:?}");
+        let [held_end] = held_ends.as_slice() else {
+            panic!("one actual independent held call-end receipt")
+        };
+        assert_eq!(held_end.point(), UnitDropPoint::CallReturn(print));
+        assert_eq!(held_end.preceding_drops(), 0);
+        assert_eq!(held_end.preceding_call_loan_ends(), 0);
         let assignment = typed.assignment(write).unwrap();
         assert!(assignment.falls_through());
         let target = ast
@@ -371,7 +383,7 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             &[("p/main.ko", span.start(), span.end())],
             || {
                 let (lowered, completed) = observe(|| unit.lower_entry(declaration));
-                let (program, entry) = lowered.expect("original ordinary Compatibility lowers");
+                let (program, entry) = lowered.expect("original ordinary Refine lowers");
                 verify_program(&program).expect("actual default SSA verifies");
                 crate::llvm::render_verified_program(&program)
                     .expect("actual structural LLVM verifies");
@@ -393,11 +405,8 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
                     assert_eq!((path, start, end), ("p/main.ko", span.start(), span.end()));
                     (span, *route)
                 });
-                assert_eq!(
-                    records,
-                    ["compatibility"],
-                    "actual ordinary completed route"
-                );
+                crate::ssa::refine::route_gate_trace::verify_factory(span, provider_span);
+                assert_eq!(records, ["refine"], "actual ordinary completed route");
                 (program, entry)
             },
         );
@@ -691,7 +700,7 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             "provider cleanup before held print and unique retirement"
         );
         println!(
-            "live-held rooted={rooted} compatibility actual-function={entry:?}/{span:?} events={actual:?}"
+            "live-held rooted={rooted} refine actual-function={entry:?}/{span:?} events={actual:?}"
         );
     }
 }

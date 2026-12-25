@@ -84,6 +84,19 @@ impl Checker<'_, '_> {
                 {
                     (false, false, true)
                 }
+                [held, prefix, provider, observer, replacement, returned]
+                    if *provider == statement
+                        && self.string(element)
+                        && self.scalar_slot_around_array(*prefix, *replacement, *returned)
+                        && observed_array_gate!(
+                            self,
+                            plan.descriptor().source().expression(),
+                            "independent-held-string",
+                            self.independent_held_string(*held, *observer)
+                        ) =>
+                {
+                    (false, false, true)
+                }
                 _ => return false,
             };
         if !matches!(

@@ -901,18 +901,29 @@ fun main(): Unit {
         currents
     );
 
-    // This new narrow anchor promises only a scalar slot spanning the provider,
-    // not lifetime transport for another owned sibling live across the loop.
-    let fallback_source = source
+    // One independently retired literal String, used only after exhaustion.
+    let held_source = source
         .replace(
             "var current = a + 1",
             "val held = \"outer\"\n    var current = a + 1",
         )
         .replace("current = a + 2\n", "println(held)\n    current = a + 2\n");
-    let (fallback, refined) = route(&fallback_source);
+    let (held, refined) = route(&held_source);
+    assert!(refined, "independent held owner uses Refine");
+    crate::ssa::verify::verify_program(&held.expect("held-owner Refine lowers")).unwrap();
+    let held_run =
+        crate::native_tests::emit_link_and_run("shadowed-array-held.ko", &held_source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&held_run, b"loop\nouter\n34\n");
+    // Same outer shape, but a sibling read during the loop is not independent.
+    let shared_inside = held_source.replace(
+        "println(label)",
+        "println(label)\n            println(held)",
+    );
+    assert_ne!(shared_inside, held_source);
+    let (fallback, refined) = route(&shared_inside);
     assert!(
         !refined,
-        "a live owner sibling must not use the scalar anchor"
+        "a sibling borrowed inside the provider is not independent"
     );
     crate::ssa::verify::verify_program(&fallback.expect("Compatibility control lowers")).unwrap();
     let run = crate::native_tests::emit_link_and_run("shadowed-array-loop.ko", source, "main");
