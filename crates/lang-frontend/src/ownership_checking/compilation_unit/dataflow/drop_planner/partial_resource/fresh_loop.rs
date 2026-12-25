@@ -190,7 +190,7 @@ impl Watch {
         if checker.constant_control
             || !checker.diagnostics.is_empty()
             || (!entry.values.is_empty()
-                && (checker.mixed_loop.is_none() || entry.values.len() != 1))
+                && (checker.mixed_loop.is_none() || entry.values.len() > 2))
             || !settled(entry)
             || checker.ordinary_condition_outcomes(condition) != (true, true)
             || !crate::ownership_checking::compilation_unit::prepared_loop_resource::is_runtime_guard_shape(
@@ -342,6 +342,17 @@ impl Watch {
                 Some(outer_observation::Probe::checked(
                     checker,
                     value.symbol,
+                    None,
+                    root,
+                )?)
+            }
+            [older, younger]
+                if checker.mixed_loop.is_some() && peer.is_none() && second_peer.is_none() =>
+            {
+                Some(outer_observation::Probe::checked(
+                    checker,
+                    older.symbol,
+                    Some(younger.symbol),
                     root,
                 )?)
             }
@@ -365,13 +376,14 @@ impl Watch {
         // separately observed invariant's exact bounded shape may proceed.
         let outer = match entry.values.as_slice() {
             [] => None,
-            [_] if checker.mixed_loop.is_some()
-                && peer.is_none()
-                && second_peer.is_none()
-                && callback_site.is_none()
-                && expected.is_some_and(|guard| {
-                    matches!(guard.role, TransferExit::Continue | TransferExit::Break)
-                }) =>
+            [_] | [_, _]
+                if checker.mixed_loop.is_some()
+                    && peer.is_none()
+                    && second_peer.is_none()
+                    && callback_site.is_none()
+                    && expected.is_some_and(|guard| {
+                        matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                    }) =>
             {
                 let mut probe = outer_candidate?;
                 probe.begin(statement, body, enclosing_depth, entry);

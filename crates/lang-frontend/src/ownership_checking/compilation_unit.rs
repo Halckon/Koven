@@ -107,7 +107,7 @@ mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
 mod retained_alias_cleanup;
-pub use retained_alias_cleanup::UnitRetainedConditionalAliasCleanup;
+pub use retained_alias_cleanup::{UnitRetainedAliasFirstCall, UnitRetainedConditionalAliasCleanup};
 mod previous_pick_cleanup;
 pub use previous_pick_cleanup::{UnitPreviousChoiceCleanup, UnitPreviousPickCleanup};
 mod constant;

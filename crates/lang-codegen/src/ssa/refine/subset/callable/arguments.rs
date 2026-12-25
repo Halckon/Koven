@@ -58,7 +58,7 @@ impl Checker<'_, '_> {
             modes.insert(0, (None, receiver.mode(), self.c(receiver.ty()), 0));
         }
         let mut reaches_operand = true;
-        modes
+        let admitted = modes
             .into_iter()
             .all(|(index, mode, parameter, parameter_index)| {
                 if !reaches_operand {
@@ -277,6 +277,10 @@ impl Checker<'_, '_> {
                     self.note_nullable(parameter);
                 }
                 admitted
-            })
+            });
+        if admitted && !self.migrated && iteration.is_none() && nested.is_empty() {
+            self.migrated |= self.completed_direct_prefix_unwind(call, values).is_some();
+        }
+        admitted
     }
 }
