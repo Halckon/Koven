@@ -2,10 +2,10 @@
 
 use super::*;
 
-type Reported = (String, String, String, Vec<String>);
+pub(super) type Reported = (String, String, String, Vec<String>);
 
 /// 按 `(逻辑路径, 源码)` 建立 unit，返回每条诊断的 `(code, message, primary 源码, labels)`。
-fn report(files: &[(&str, &str)]) -> Vec<Reported> {
+pub(super) fn report(files: &[(&str, &str)]) -> Vec<Reported> {
     let mut sources = SourceMap::new();
     let parsed_files = files
         .iter()
@@ -172,6 +172,46 @@ fn same_named_types_are_qualified_by_package_only_when_ambiguous() {
             format!("{header}class String(val v: Int)\nfun f(): Unit {{ val a: String = \"x\" }}");
         assert_eq!(mismatch_label(&[(path, &text)]), expected);
     }
+}
+
+/// SPEC-1338：同包同名的 `private` 类型只能靠所在文件区分，否则 `expected`/`found` 完全相同。
+#[test]
+fn same_package_private_types_are_told_apart_by_file() {
+    let library = (
+        "app/b.ko",
+        "package app\nprivate class X(val v: Int)\ninternal fun other(): X = X(1)\n\
+         internal fun others(): List<X> = listOf(X(1))",
+    );
+    for (statement, expected) in [
+        (
+            "val a: X = other()",
+            "expected app.X (app/a.ko), found app.X (app/b.ko)",
+        ),
+        (
+            "val a: List<X> = others()",
+            "expected List<app.X (app/a.ko)>, found List<app.X (app/b.ko)>",
+        ),
+        ("val a: Int = other()", "expected Int, found X"),
+    ] {
+        let main =
+            format!("package app\nprivate class X(val v: Int)\nfun f(): Unit {{ {statement} }}");
+        let main = ("app/a.ko", main.as_str());
+        assert_eq!(mismatch_label(&[main, library]), expected);
+        assert_eq!(mismatch_label(&[library, main]), expected);
+    }
+
+    // 默认包没有包名可加，路径仍须区分。
+    let label = mismatch_label(&[
+        (
+            "a.ko",
+            "private class X(val v: Int)\nfun f(): Unit { val a: X = other() }",
+        ),
+        (
+            "b.ko",
+            "private class X(val v: Int)\ninternal fun other(): X = X(1)",
+        ),
+    ]);
+    assert_eq!(label, "expected X (a.ko), found X (b.ko)");
 }
 
 #[test]

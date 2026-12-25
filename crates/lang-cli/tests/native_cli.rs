@@ -179,6 +179,8 @@ mod deferred_member_diagnostic;
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
+#[path = "native_cli/file_private_names.rs"]
+mod file_private_names;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]

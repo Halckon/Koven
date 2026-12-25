@@ -140,6 +140,8 @@ mod dispatch_receivers;
 mod expression_tails;
 #[path = "multifile_type_checking/external_calls.rs"]
 mod external_calls;
+#[path = "multifile_type_checking/file_private_names.rs"]
+mod file_private_names;
 #[path = "multifile_type_checking/generics.rs"]
 mod generics;
 #[path = "multifile_type_checking/initializers.rs"]

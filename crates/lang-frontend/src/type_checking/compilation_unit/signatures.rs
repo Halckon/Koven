@@ -555,7 +555,9 @@ impl<'a> SignatureCollector<'a> {
         &mut self,
         declarations: &[UnitDeclarationSignature],
     ) -> Result<(), CompilationUnitTypeError> {
-        for (primary, first) in duplicate_top_level_shapes(declarations, &self.types) {
+        for (primary, first) in
+            duplicate_top_level_shapes(self.names.index(), declarations, &self.types)
+        {
             self.emit_with_label(
                 codes::DUPLICATE_CALLABLE_SHAPE,
                 "duplicate callable signature",
