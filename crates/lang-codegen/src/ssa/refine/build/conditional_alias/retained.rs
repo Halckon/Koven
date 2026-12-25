@@ -1,5 +1,6 @@
 //! Two already formed concrete environments; the captured roots survive both arms.
 use super::*;
+use crate::ssa::refine::conditional_alias::RetainedCallShape;
 use lang_frontend::ownership_checking::UnitRetainedConditionalAliasCleanup;
 
 impl Builder<'_, '_> {
@@ -34,7 +35,7 @@ impl Builder<'_, '_> {
             || !self.interpolation_owners.is_empty()
             || roots[0] == roots[1]
             || holder_symbols[0] == holder_symbols[1]
-            || self.reference(self.span(shape.callback))? != chosen
+            || self.reference(self.span(shape.terminal.callback))? != chosen
         {
             return Err(missing());
         }
@@ -63,42 +64,20 @@ impl Builder<'_, '_> {
                 return Err(missing());
             }
         }
-        let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
-        let [first, second] = descriptor.arguments() else {
-            return Err(missing());
-        };
-        let (scalar, callback) = match receipt.callback_slot() {
-            0 => (second, first),
-            1 => (first, second),
-            _ => return Err(missing()),
-        };
-        let callback_first = receipt.callback_slot() == 0;
-        let scalar_type = scalar.parameter_type();
-        let view = *self
-            .inputs
-            .views
-            .get(&self.c(callback.parameter_type()))
-            .ok_or_else(missing)?;
-        let callee = *self
-            .inputs
-            .source_plan
-            .call_site(self.inputs.source_token, call)
-            .and_then(|site| site.dispatch_key())
-            .and_then(|key| self.inputs.function_ids.get(key))
-            .ok_or_else(missing)?;
-        let scalar_root = self.reference(self.span(shape.scalar))?;
-        // An incoming Inout loan is not the proven ordinary Shared formal,
-        // even though the general reborrow helper can read through either.
-        let incoming = *self.borrowed.get(&scalar_root).ok_or_else(missing)?;
-        let scalar_target = self.ssa_type(self.c(scalar_type), self.span(shape.scalar))?;
-        if self.body.slots.get(incoming.0)
-            != Some(&EntityType::Loan {
-                kind: crate::ssa::model::LoanKind::Shared,
-                target: scalar_target,
-            })
-            || !matches!(receipt.scalar_loan().target(), UnitLoanTarget::Place(place) if place.root() == scalar_root && place.is_root())
-        {
-            return Err(missing());
+        if let Some(first) = receipt.first_call() {
+            for point in [
+                UnitDropPoint::CallReturn(first.call()),
+                UnitDropPoint::AfterExpression(first.call()),
+                UnitDropPoint::AfterStatement(first.statement()),
+                UnitDropPoint::AfterExpression(first.scalar_loan().argument()),
+                UnitDropPoint::AfterExpression(first.view_end().argument()),
+                UnitDropPoint::AfterExpression(receipt.scalar_loan().argument()),
+                UnitDropPoint::AfterExpression(receipt.view_end().argument()),
+            ] {
+                if !self.collect_drops(point).is_empty() {
+                    return Err(missing());
+                }
+            }
         }
         let flat = receipt.flat_chosen();
         let point = UnitDropPoint::CallReturn(call);
@@ -184,55 +163,36 @@ impl Builder<'_, '_> {
                 .get(&arms[index].0)
                 .ok_or_else(missing)?
                 .callable;
-            // Form the two real Shared loans in authenticated lexical order.
-            // The scalar is reborrowed from its actual incoming formal.
-            let scalar_loan = |builder: &mut Self| {
-                let loan = builder
-                    .reborrow_call_argument(call.expression(), shape.scalar, scalar_type)?
-                    .ok_or_else(missing)?;
-                if builder.body.slots.get(loan.0)
-                    != Some(&EntityType::Loan {
-                        kind: crate::ssa::model::LoanKind::Shared,
-                        target: scalar_target,
-                    })
+            if let Some((first, between)) = shape.first {
+                if self.reference(self.span(first.callback))? != chosen {
+                    return Err(missing());
+                }
+                // Keep the selected concrete holder live across the first
+                // normal call, its loan ends, and the independently certified print.
+                self.emit_retained_alias_call(first, owner, physical, span)?;
+                self.sync_dead();
+                if self.dead.contains(&holder)
+                    || !self.dead.contains(&skipped)
+                    || roots.iter().any(|root| self.dead.contains(root))
+                    || self.statement(between.statement())? != Lowered::Unit
+                    || self.bindings != bindings_before
+                    || self.temporaries != temporaries_before
+                    || !self.active_views.is_empty()
+                    || !self.pending_views.is_empty()
+                    || !self.pending_call_loans.is_empty()
+                    || !self.interpolation_owners.is_empty()
                 {
                     return Err(missing());
                 }
-                Ok(loan)
-            };
-            let callback_span = self.span(shape.callback);
-            let view_loan = |builder: &mut Self| {
-                builder.lend_callable_owner(owner, physical, view, callback_span, call_span)
-            };
-            let (scalar_loan, (view_loan, environment_loan)) = if callback_first {
-                let view = view_loan(self)?;
-                (scalar_loan(self)?, view)
-            } else {
-                (scalar_loan(self)?, view_loan(self)?)
-            };
-            self.push(
-                ROp::DirectCall {
-                    callee,
-                    receiver: None,
-                    arguments: if callback_first {
-                        vec![view_loan, scalar_loan]
-                    } else {
-                        vec![scalar_loan, view_loan]
-                    },
-                },
-                Vec::new(),
-                call_span,
-            )?;
-            // End in reverse lexical order, preserving view-before-parent and
-            // both loan ends before the existing selected-holder drop.
-            if callback_first {
-                self.end_short_call_loan(scalar_loan, call_span)?;
+                self.sync_dead();
+                if self.dead.contains(&holder)
+                    || !self.dead.contains(&skipped)
+                    || roots.iter().any(|root| self.dead.contains(root))
+                {
+                    return Err(missing());
+                }
             }
-            self.end_short_call_loan(view_loan, call_span)?;
-            self.end_short_call_loan(environment_loan, call_span)?;
-            if !callback_first {
-                self.end_short_call_loan(scalar_loan, call_span)?;
-            }
+            self.emit_retained_alias_call(shape.terminal, owner, physical, span)?;
             self.sync_dead();
             if !self.dead.insert(holder)
                 || !self.dead.contains(&skipped)
@@ -290,5 +250,115 @@ impl Builder<'_, '_> {
         }
         self.leave_unclaimed(mark, span)?;
         Ok(Lowered::Unit)
+    }
+
+    // Both sites independently re-authenticate their typed direct dispatch.
+    // A literal gets the ordinary Copyable argument's actual temporary place,
+    // not a loan copied from the first site's incoming Shared formal.
+    fn emit_retained_alias_call(
+        &mut self,
+        site: RetainedCallShape,
+        owner: Slot,
+        physical: crate::ssa::model::SsaTypeId,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let call = site.call;
+        let call_span = self.span(call.expression());
+        let descriptor = self.inputs.typed.call(call).ok_or_else(missing)?;
+        let [first, second] = descriptor.arguments() else {
+            return Err(missing());
+        };
+        let (scalar, callback) = match site.callback_slot {
+            0 => (second, first),
+            1 => (first, second),
+            _ => return Err(missing()),
+        };
+        let callback_first = site.callback_slot == 0;
+        let scalar_type = scalar.parameter_type();
+        let view = *self
+            .inputs
+            .views
+            .get(&self.c(callback.parameter_type()))
+            .ok_or_else(missing)?;
+        let callee = *self
+            .inputs
+            .source_plan
+            .call_site(self.inputs.source_token, call)
+            .and_then(|site| site.dispatch_key())
+            .and_then(|key| self.inputs.function_ids.get(key))
+            .ok_or_else(missing)?;
+        let scalar_span = self.span(site.scalar);
+        let scalar_target = self.ssa_type(self.c(scalar_type), scalar_span)?;
+        let scalar_loan = |builder: &mut Self| {
+            let loan = if let Some(root) = site.scalar_root {
+                if builder.reference(scalar_span)? != root {
+                    return Err(missing());
+                }
+                let incoming = *builder.borrowed.get(&root).ok_or_else(missing)?;
+                if builder.body.slots.get(incoming.0)
+                    != Some(&EntityType::Loan {
+                        kind: crate::ssa::model::LoanKind::Shared,
+                        target: scalar_target,
+                    })
+                {
+                    return Err(missing());
+                }
+                builder
+                    .reborrow_call_argument(call.expression(), site.scalar, scalar_type)?
+                    .ok_or_else(missing)?
+            } else {
+                let value = builder.required(site.scalar)?.ok_or_else(missing)?;
+                builder.named_argument_loan(
+                    call,
+                    site.scalar,
+                    value,
+                    scalar_type,
+                    scalar_span,
+                    call_span,
+                )?
+            };
+            if builder.body.slots.get(loan.0)
+                != Some(&EntityType::Loan {
+                    kind: crate::ssa::model::LoanKind::Shared,
+                    target: scalar_target,
+                })
+            {
+                return Err(missing());
+            }
+            Ok(loan)
+        };
+        let callback_span = self.span(site.callback);
+        let view_loan = |builder: &mut Self| {
+            builder.lend_callable_owner(owner, physical, view, callback_span, call_span)
+        };
+        let (scalar_loan, (view_loan, environment_loan)) = if callback_first {
+            let view = view_loan(self)?;
+            (scalar_loan(self)?, view)
+        } else {
+            (scalar_loan(self)?, view_loan(self)?)
+        };
+        self.push(
+            ROp::DirectCall {
+                callee,
+                receiver: None,
+                arguments: if callback_first {
+                    vec![view_loan, scalar_loan]
+                } else {
+                    vec![scalar_loan, view_loan]
+                },
+            },
+            Vec::new(),
+            call_span,
+        )?;
+        if callback_first {
+            self.end_short_call_loan(scalar_loan, call_span)?;
+        }
+        self.end_short_call_loan(view_loan, call_span)?;
+        self.end_short_call_loan(environment_loan, call_span)?;
+        if !callback_first {
+            self.end_short_call_loan(scalar_loan, call_span)?;
+        }
+        Ok(())
     }
 }
