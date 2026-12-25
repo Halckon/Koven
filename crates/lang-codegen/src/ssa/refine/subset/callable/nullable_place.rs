@@ -15,7 +15,8 @@ impl Checker<'_, '_> {
     ) -> bool {
         let lent = self.inputs.lent_borrow_type(self.id(value), parameter);
         let admitted = (lent == parameter || self.storage_type(parameter))
-            && (self.borrowed_string_field(call, value, lent)
+            && (self.element_field_argument(call, value, lent)
+                || self.borrowed_string_field(call, value, lent)
                 || self.borrowed_container_element(call, value, lent));
         if admitted && lent != parameter {
             self.note_nullable(parameter);

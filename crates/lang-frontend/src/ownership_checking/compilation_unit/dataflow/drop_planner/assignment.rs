@@ -87,7 +87,10 @@ impl DropPlanner<'_, '_> {
         {
             return self.map_assignment(id, target, state);
         }
-        if let Some(descriptor) = self.checker.element_place_descriptor(target)? {
+        // `xs[i].f = v` 与元素替换的求值和容器清理相同，只是旧值为元素里的字段。
+        let field = self.checker.proven_element_field(target);
+        let element = field.map_or(target, |field| field.element);
+        if let Some(descriptor) = self.checker.element_place_descriptor(element)? {
             if !self.expression(
                 descriptor.receiver().expression(),
                 DropExpressionUse::Place,
@@ -100,7 +103,11 @@ impl DropPlanner<'_, '_> {
             {
                 return Ok(false);
             }
-            if self.checker.typed.copyability(descriptor.element_type()) == Copyability::MoveOnly {
+            if field.is_some() {
+                self.replaced_field(id, target, operator, value)?;
+            } else if self.checker.typed.copyability(descriptor.element_type())
+                == Copyability::MoveOnly
+            {
                 self.push_fact(PlannerDropFact::new(
                     PlannerDropPoint::AfterReplacement(id),
                     PlannerDropTarget::ReplacedElement(id),
@@ -109,7 +116,7 @@ impl DropPlanner<'_, '_> {
             }
             if let Some(temporary) = self
                 .checker
-                .temporary_element_owner(target)?
+                .temporary_element_owner(element)?
                 .map(UnitExpressionId::expression)
             {
                 self.push_fact(PlannerDropFact::new(
@@ -122,7 +129,7 @@ impl DropPlanner<'_, '_> {
                         .get(temporary)?
                         .span(),
                 ));
-            } else if let Some(place) = self.checker.place(target)?
+            } else if let Some(place) = self.checker.place(element)?
                 && !self.liveness.expression_after[id.index()].contains(&place.root())
             {
                 self.drop_named_asap(PlannerDropPoint::AfterExpression(id), place.root(), state);
@@ -172,15 +179,13 @@ impl DropPlanner<'_, '_> {
         self.commit_normal_assignment(id, target, operator, value, (closure, closure_asap), state)
     }
 
-    /// The RHS already completed normally; commit without evaluating it again.
-    pub(super) fn commit_normal_assignment(
+    /// 登记被普通 `=` 替换的 MoveOnly 字段旧值；返回本次赋值是否为正常完成的替换。
+    fn replaced_field(
         &mut self,
         id: ExpressionId,
         target: ExpressionId,
         operator: AssignmentOperator,
         value: ExpressionId,
-        (closure, closure_asap): (Option<ExpressionId>, Option<bool>),
-        state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         let assignment = UnitExpressionId::new(self.checker.source_unit, id);
         let assignment_target = UnitExpressionId::new(self.checker.source_unit, target);
@@ -211,6 +216,22 @@ impl DropPlanner<'_, '_> {
                 self.checker.parsed.ast().expressions().get(target)?.span(),
             ));
         }
+        Ok(replacement)
+    }
+
+    /// The RHS already completed normally; commit without evaluating it again.
+    pub(super) fn commit_normal_assignment(
+        &mut self,
+        id: ExpressionId,
+        target: ExpressionId,
+        operator: AssignmentOperator,
+        value: ExpressionId,
+        (closure, closure_asap): (Option<ExpressionId>, Option<bool>),
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let assignment = UnitExpressionId::new(self.checker.source_unit, id);
+        let assignment_value = UnitExpressionId::new(self.checker.source_unit, value);
+        let replacement = self.replaced_field(id, target, operator, value)?;
         if let Some(place) = self.checker.place(target)?
             && place.is_root()
         {

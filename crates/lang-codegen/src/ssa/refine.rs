@@ -25,6 +25,8 @@ mod container_append;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
+#[cfg(test)]
+pub(in crate::ssa) mod map_replacement_probe;
 mod nested_body_receipt;
 mod nested_exit_receipt;
 mod nested_resume_receipt;
@@ -36,6 +38,7 @@ pub(crate) mod bounded_receipt;
 pub(crate) mod branch_receipt;
 pub(crate) mod child_receipt;
 mod display;
+mod element_field_path;
 mod element_operand;
 mod element_swap;
 mod elvis;

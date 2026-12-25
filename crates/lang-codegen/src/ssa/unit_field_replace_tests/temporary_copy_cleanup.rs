@@ -361,8 +361,9 @@ fn non_dispatching_factory_calls_release_only_their_evaluated_prefixes() {
 
 mod constructor_prefix;
 
+/// SPEC-1375：临时父对象的 `String` 字段经借用参与比较，不移出字段；父对象在比较后析构一次。
 #[test]
-fn direct_temporary_move_only_field_read_remains_unsupported() {
+fn direct_temporary_move_only_field_is_compared_in_place() {
     for receiver in [
         "Bundle(\"owned\", 7)",
         "(Bundle(\"owned\", 7))",
@@ -372,14 +373,38 @@ fn direct_temporary_move_only_field_read_remains_unsupported() {
             let source = format!(
                 "class Bundle(val text: String, val count: Int)\nfun entry(): Boolean = {receiver}.text == \"owned\""
             );
-            let error = lower(&source, constants)
-                .err()
-                .expect("temporary MoveOnly field read is not guessed into an owned read");
-            assert_eq!(
-                error.kind,
-                LoweringErrorKind::UnsupportedNode,
-                "{source}, constants={constants}: {error:?}"
+            let (program, _) = lower(&source, constants).expect("temporary String field compares");
+            verify_program(&program).unwrap();
+            let instructions = &entry(&program).instructions;
+            let owner = instructions
+                .iter()
+                .find_map(|i| match (&i.operation, i.results.as_slice()) {
+                    (Operation::HeapAllocate { .. }, [EntityId::Value(owner)]) => Some(*owner),
+                    _ => None,
+                })
+                .expect("one constructor evaluation");
+            let positions = |matches: &dyn Fn(&Operation) -> bool| {
+                instructions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, i)| matches(&i.operation).then_some(at))
+                    .collect::<Vec<_>>()
+            };
+            let drops = positions(&|operation| *operation == Operation::Drop { owner });
+            let ends = positions(&|operation| matches!(operation, Operation::BorrowEnd { .. }));
+            let [drop] = drops.as_slice() else {
+                panic!("the parent drops exactly once: {source}");
+            };
+            assert!(
+                !ends.is_empty() && ends.iter().any(|end| end < drop),
+                "the field loan ends before its parent drops: {source}"
             );
+            assert!(
+                positions(&|operation| matches!(operation, Operation::HeapFieldRead { .. }))
+                    .is_empty(),
+                "the field is borrowed, never read out as an owner: {source}"
+            );
+            crate::llvm::render_verified_program(&program).unwrap();
         }
     }
 }

@@ -84,6 +84,9 @@ impl Checker<'_, '_> {
         operator: AssignmentOperator,
         value: ExpressionId,
     ) -> bool {
+        if let Some(path) = self.inputs.element_field_path(target) {
+            return self.element_field_assignment(assignment, target, operator, value, &path);
+        }
         use super::receiver::Owner;
         use lang_frontend::type_checking::{
             UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,

@@ -208,6 +208,8 @@ mod comparable_scalar_text;
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_fields.rs"]
+mod element_fields;
 #[path = "native_cli/element_place_internal_errors.rs"]
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]

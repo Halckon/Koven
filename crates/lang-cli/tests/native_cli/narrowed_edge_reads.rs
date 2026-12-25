@@ -91,3 +91,53 @@ fun main(): Unit { var r = Res(4)
         b"drop 4\n683\n8\ndrop 8\n",
     );
 }
+
+/// 只在一条边上求值的操作数改写了外层对象：该边消费旧视图，另一条边须在汇合前归还它。
+#[test]
+fn a_conditional_operand_may_mutate_a_narrowed_owner() {
+    check(
+        r#"class Part(var n: Int) { inout fun add(k: Int): Int { this.n += k
+    return this.n } }
+class Hold(var part: Part, var xs: MutableList<Int>)
+fun res(id: Int): Res? { if (id == 0) { return null }
+    return Res(id) }
+fun hold(n: Int): Hold? { if (n == 0) { return null }
+    return Hold(Part(n), mutableListOf(n, 7)) }
+fun fallback(id: Int): Unit { var v = nums(3)
+    if (v == null) { return }
+    val r = res(id) ?: Res(v.removeAt(2))
+    println("${r.id} ${v.size}") }
+fun argument(m: Adder?): Unit { var h = hold(1)
+    if (h == null) { return }
+    val sum = m?.plus(h.part.add(6)) ?: 9
+    println("${sum} ${h.part.n}") }
+fun main(): Unit { fallback(4)
+    fallback(0)
+    argument(adder(5))
+    argument(adder(0))
+    var h = hold(3)
+    if (h == null) { return }
+    println("${h.part.add(h.xs[1])} ${h.part.n}") }
+"#,
+        b"4 3\ndrop 4\n2 2\ndrop 2\n12 7\n9 1\n10 10\n",
+    );
+}
+
+/// 每次只在一侧改写时，两条边的视图状态必须在汇合处一致，否则校验状态逐次翻倍直到超限。
+#[test]
+fn repeated_conditional_mutations_stay_linear_to_verify() {
+    let steps = "    if (h.part.n > 3) { h.part.bump() }\n".repeat(30);
+    check(
+        &format!(
+            r#"class Part(var n: Int) {{ inout fun bump(): Unit {{ this.n += 1 }} }}
+class Hold(var part: Part)
+fun hold(n: Int): Hold? {{ if (n == 0) {{ return null }}
+    return Hold(Part(n)) }}
+fun main(): Unit {{ var h = hold(4)
+    if (h == null) {{ return }}
+{steps}    println("${{h.part.n}}") }}
+"#
+        ),
+        b"34\n",
+    );
+}

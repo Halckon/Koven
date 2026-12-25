@@ -10,6 +10,9 @@ use lang_frontend::{
     type_checking::{check_compilation_unit_types, standard_environments},
 };
 
+#[path = "general_element_access/fields.rs"]
+mod fields;
+
 const PRE: &str = "class R(val n: Int)
 fun take(own xs: MutableList<R>) {}
 fun takeR(own r: R) {}
@@ -431,6 +434,19 @@ fn assert_moved_direct_index(source: &str, name: &str, index: &str) {
     assert_moved_index_with_root(source, name, index, "xs");
 }
 
+/// 首条诊断是 L0131，且标在 `tail`（`.字段名 }`）里的字段名上。
+fn assert_moved_field_name(source: &str, tail: &str) {
+    let owned = check(source, "f", ShadowOutcome::Agree { rejected: true });
+    let first = &owned.diagnostics()[0];
+    assert_eq!(first.code().to_string(), "L0131");
+    let start = source.rfind(tail).unwrap() + 1;
+    let span = first.primary_span();
+    assert_eq!(
+        (span.start(), span.end()),
+        (start, start + tail.len() - ".".len() - " }".len())
+    );
+}
+
 #[test]
 fn moving_the_parent_during_index_evaluation_invalidates_the_field_read() {
     let source = "class H(val xs: List<Int>)
@@ -537,23 +553,13 @@ fn field_chain(element: &str, read: &str) -> String {
 }
 
 #[test]
-fn a_projected_field_only_evaluates_the_intermediate_element_address() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let source = field_chain("E", "h.xs[take(h)].n");
-    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
-    assert!(
-        owned
-            .deferred()
-            .iter()
-            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
-    );
-
-    for read in [
-        "(h.xs[take(h)]).n",
-        "h.xs[take(h)].ys[0]",
-        "h.xs[0].ys[take(h)]",
-    ] {
+fn a_projected_copy_field_reads_the_element_at_the_field() {
+    // SPEC-1375：可复制字段在字段名处按整个元素取值，下标移走根后应拒绝。
+    for read in ["h.xs[take(h)].n", "(h.xs[take(h)]).n"] {
+        assert_moved_field_name(&field_chain("E", read), ".n }");
+    }
+    // 字段之后再取下标时，中间元素仍只求地址。
+    for read in ["h.xs[take(h)].ys[0]", "h.xs[0].ys[take(h)]"] {
         compare(&field_chain("E", read), "f", false);
     }
 }
@@ -630,9 +636,9 @@ fn nested_size_uses_the_first_failing_receiver_without_changing_ordinary_reads()
                fun f(own h: H) { eat((h.xs[take(h)])) }\n";
     assert_moved_index(own, "f", "h.xs[take(h)]");
     assert_moved_index(&field_chain("Int", "(h.xs[take(h)])"), "f", "h.xs[take(h)]");
-    // 同名用户字段不建立内建 size 的共享借用。
+    // 同名用户字段不建立内建 size 的共享借用，诊断标在字段名上。
     let named = field_chain("E", "(h.xs[take(h)]).size").replace("val n:", "val size:");
-    compare(&named, "f", false);
+    assert_moved_field_name(&named, ".size }");
 }
 
 fn direct_chain(element: &str, read: &str) -> String {
@@ -644,23 +650,13 @@ fn direct_chain(element: &str, read: &str) -> String {
 }
 
 #[test]
-fn direct_root_projected_field_only_evaluates_the_intermediate_element_address() {
-    use lang_frontend::ownership_checking::OwnershipDeferredReason;
-
-    let source = direct_chain("E", "xs[take(xs)].n");
-    let owned = check(&source, "f", ShadowOutcome::Agree { rejected: false });
-    assert!(
-        owned
-            .deferred()
-            .iter()
-            .any(|d| d.reason() == OwnershipDeferredReason::IndexPlace)
-    );
-
-    for read in [
-        "(xs[take(xs)]).n",
-        "xs[take(xs)].ys[0]",
-        "xs[0].ys[take(xs)]",
-    ] {
+fn direct_root_projected_copy_field_reads_the_element_at_the_field() {
+    // SPEC-1375：可复制字段在字段名处按整个元素取值，下标移走根后应拒绝。
+    for read in ["xs[take(xs)].n", "(xs[take(xs)]).n"] {
+        assert_moved_field_name(&direct_chain("E", read), ".n }");
+    }
+    // 字段之后再取下标时，中间元素仍只求地址。
+    for read in ["xs[take(xs)].ys[0]", "xs[0].ys[take(xs)]"] {
         compare(&direct_chain("E", read), "f", false);
     }
 }
@@ -725,7 +721,7 @@ fn direct_root_index_operand_and_grouped_size_receiver_keep_exact_spans() {
     assert_moved_direct_index(own_arg, "f", "xs[take(xs)]");
     assert_moved_direct_index(&direct_chain("Int", "(xs[take(xs)])"), "f", "xs[take(xs)]");
     let named = direct_chain("E", "(xs[take(xs)]).size").replace("val n:", "val size:");
-    compare(&named, "f", false);
+    assert_moved_field_name(&named, ".size }");
 }
 
 #[test]
@@ -750,14 +746,11 @@ fn exclusive_capture_checks_element_read_at_the_terminal_site() {
         "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0][0]; g() }",
         "class H(var xs: MutableList<MutableList<Int>>)\nfun f() { var h = H(mutableListOf(mutableListOf(1))); val g = { h = H(mutableListOf(mutableListOf(2))) }; val v = h.xs[0].size; g() }",
         "fun take(own y: List<Int>): Int = 0\nfun f(own y: List<Int>) { val _ = take(y); var xs = mutableListOf(1); val g = { xs = mutableListOf(2) }; val v = xs[take(y)]; g() }",
-    ] {
-        compare(source, "f", true);
-    }
-    for source in [
+        // SPEC-1375：可复制的元素字段同样在终点读取整个元素。
         "class Box(val n: Int)\nfun f() { var xs = mutableListOf(Box(1)); val g = { xs = mutableListOf(Box(2)) }; val v = xs[0].n; g() }",
         "class Box(val n: Int)\nclass H(var xs: MutableList<Box>)\nfun f() { var h = H(mutableListOf(Box(1))); val g = { h = H(mutableListOf(Box(2))) }; val v = h.xs[0].n; g() }",
     ] {
-        compare(source, "f", false);
+        compare(source, "f", true);
     }
 }
 

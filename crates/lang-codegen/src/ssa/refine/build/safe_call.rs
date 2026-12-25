@@ -249,6 +249,7 @@ impl Builder<'_, '_> {
         let receiver_root_unit = self.unit(root);
         let mut present_view_reads = Vec::new();
         let mut newly_dead_in_present = Vec::new();
+        let present_falls_through = present_outcome.is_some();
         if let Some((wrapped, view_reads)) = present_outcome {
             present_view_reads = view_reads;
             self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
@@ -300,6 +301,12 @@ impl Builder<'_, '_> {
             self.dead = dead_before_present;
         }
         self.pending_call_loans = outer_pending_loans;
+        // 实参改写已判空的对象会消费它的视图，汇合后只保留两条边都还持有的。
+        let joined_views = if present_falls_through {
+            self.active_views.clone()
+        } else {
+            outer_views.clone()
+        };
         self.active_views = outer_views;
 
         self.enter(absent);
@@ -319,6 +326,7 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.end_new_views(&joined_views, span)?;
         self.goto(join, span)?;
 
         self.enter(join);

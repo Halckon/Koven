@@ -322,6 +322,10 @@ impl Checker<'_, '_> {
         target: ExpressionId,
         value: ExpressionId,
     ) -> bool {
+        if let Some(path) = self.inputs.element_field_path(target) {
+            let operator = AssignmentOperator::Assign;
+            return self.element_field_assignment(assignment, target, operator, value, &path);
+        }
         self.migrated = true;
         let typed = self.inputs.typed;
         let (assignment_id, target_id) = (self.id(assignment), self.id(target));

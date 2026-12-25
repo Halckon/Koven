@@ -111,3 +111,55 @@ fn ordinary_selected_callback_escape_keeps_the_original_diagnostic() {
         );
     }
 }
+
+// A repeated invocation inside one callee is distinct from borrowing the same
+// prebound selected holder at two ordinary synchronous caller sites.
+fn cb01_two_sync_sites() -> String {
+    let first = "    invoke(times, selected)\n";
+    assert_eq!(CB01_REPEAT.matches(first).count(), 1);
+    let source = CB01_REPEAT.replace(
+        first,
+        "    invoke(times, selected)\n    println(\"between\")\n    invoke(2, selected)\n",
+    );
+    let (prefix, _) = source.split_once("\nfun main(): Unit").unwrap();
+    format!("{prefix}\nfun main(): Unit {{\n    probe(true, 1)\n    probe(false, 0)\n}}\n")
+}
+
+#[test]
+fn prebound_selected_callback_reused_at_two_synchronous_call_sites() {
+    let source = cb01_two_sync_sites();
+    for output in run_cb01("cb01-two-sync-sites", &source) {
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"start 1\nleft\nbetween\nleft\nleft\nowners left/right\nstart 0\nbetween\nright\nright\nowners left/right\n"
+        );
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn prebound_selected_callback_rejects_consumption_between_synchronous_sites() {
+    let positive = cb01_two_sync_sites();
+    let owners = "    println(\"owners ${a.marker}/${b.marker}\")\n";
+    assert_eq!(positive.matches(owners).count(), 1);
+    let source = positive.replace(owners, "");
+    let marker = "    println(\"between\")\n";
+    assert_eq!(source.matches(marker).count(), 1);
+    for root in ["a", "b"] {
+        // No post-move owner read: the captured root must stay live solely
+        // because the next synchronous Borrow of selected has not happened.
+        let negative = format!(
+            "fun take(own p: Payload): Unit {{}}\n{}",
+            source.replace(marker, &format!("{marker}    take({root})\n"))
+        );
+        for output in run_cb01(&format!("cb01-live-between-{root}"), &negative) {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("L0135"),
+                "{output:?}"
+            );
+        }
+    }
+}

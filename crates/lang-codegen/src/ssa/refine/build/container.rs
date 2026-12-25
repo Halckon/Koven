@@ -650,6 +650,11 @@ impl Builder<'_, '_> {
         }
         let receiver = descriptor.receiver.expression();
         let receiver_root = self.ungrouped_expr(receiver)?;
+        // 字段容器只能经所属对象的共享借用取得；可复制元素先复制，才不会与接收者对同一对象
+        // 另一字段的独占借用冲突（`h.p.add(h.xs[0])`）。
+        if self.inputs.is_field_projection(receiver) && !self.move_only(parameter) {
+            return Ok(None);
+        }
         let (owner, mut created, mut reads) = if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let view = *self
@@ -666,6 +671,13 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             reads.push(receiver);
             (owner, created, reads)
+        } else if self.inputs.move_only_element(receiver).is_some() {
+            let container_ty = self.expression_type(receiver)?;
+            let Some(outer) = self.borrowed_container_element_loan(receiver, container_ty, span)?
+            else {
+                return Ok(None);
+            };
+            outer
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {

@@ -304,6 +304,7 @@ impl Builder<'_, '_> {
         self.dead.insert(symbol);
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        absent_exit.end_new(self, span)?;
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
@@ -399,6 +400,7 @@ impl Builder<'_, '_> {
         }
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        absent_exit.end_new(self, span)?;
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
@@ -453,7 +455,8 @@ impl JoinViews {
         builder.pending_call_loans.clone_from(&self.call_loans);
     }
 
-    /// Ends the views the fallback obtained for itself; the other edge never had them.
+    /// Ends the views this edge holds beyond the captured ones: views the fallback obtained
+    /// for itself, or outer views the fallback consumed by mutating their owner.
     fn end_new(&self, builder: &mut Builder<'_, '_>, span: Span) -> Result<(), LoweringError> {
         builder.end_new_views(&self.views, span)
     }

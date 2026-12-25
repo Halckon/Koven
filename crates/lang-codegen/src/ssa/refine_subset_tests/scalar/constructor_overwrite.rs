@@ -262,6 +262,11 @@ fun three("#,
         )
         .replace("three(pick())", "three(pick(3))");
     assert_ne!(deeper_input, nested_input);
+    // Retain the next depth boundary; do not infer a recursive call-chain proof.
+    let third_producer = deeper_input
+        .replace("fun pick(", "fun seed(): Int = 3\nfun pick(")
+        .replace("pick(3)", "pick(seed())");
+    assert_ne!(third_producer, deeper_input);
     for rooted in [false, true] {
         assert_effectful_overwrite(&source, rooted, "make(three() + 4)", Some(7));
         // Verify both emitted edges without executing process Abort locally.
@@ -270,6 +275,8 @@ fun three("#,
         assert_computed_factory_route(&nested_input, rooted, Some("three(pick())"));
         assert_effectful_overwrite(&nested_input, rooted, "make(three(pick()) + 4)", Some(7));
         assert_computed_factory_route(&deeper_input, rooted, Some("three(pick(3))"));
+        assert_effectful_overwrite(&deeper_input, rooted, "make(three(pick(3)) + 4)", Some(7));
+        assert_computed_factory_route(&third_producer, rooted, Some("three(pick(seed()))"));
     }
 }
 
@@ -602,6 +609,7 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
                 | "make(three() + 4)"
                 | "make(three(3) + 4)"
                 | "make(three(pick()) + 4)"
+                | "make(three(pick(3)) + 4)"
         ) {
             use crate::ssa::model::CheckedArithmeticOperator;
             let operation = unique_incoming_value_definition(f, *argument);
@@ -629,7 +637,10 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
                 );
             } else if matches!(
                 rhs_text,
-                "make(three() + 4)" | "make(three(3) + 4)" | "make(three(pick()) + 4)"
+                "make(three() + 4)"
+                    | "make(three(3) + 4)"
+                    | "make(three(pick()) + 4)"
+                    | "make(three(pick(3)) + 4)"
             ) {
                 let producer =
                     unit.declaration_span(unit.declaration("three", SymbolKind::Function));
@@ -651,7 +662,10 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
                         Operation::Constant(ScalarConstant::Integer(3)),
                     );
                     "three(3)"
-                } else if rhs_text == "make(three(pick()) + 4)" {
+                } else if matches!(
+                    rhs_text,
+                    "make(three(pick()) + 4)" | "make(three(pick(3)) + 4)"
+                ) {
                     let [argument @ EntityId::Value(_)] = arguments.as_slice() else {
                         panic!("nested producer's actual Value ABI input");
                     };
@@ -664,20 +678,32 @@ fn assert_effectful_overwrite(source: &str, rooted: bool, rhs_text: &str, value:
                     else {
                         panic!("actual inner producer feeds the outer Value ABI");
                     };
-                    assert!(arguments.is_empty());
+                    let (nested_text, outer_text) = if rhs_text == "make(three(pick(3)) + 4)" {
+                        let [literal @ EntityId::Value(_)] = arguments.as_slice() else {
+                            panic!("one real nested Value argument");
+                        };
+                        assert_eq!(
+                            unique_incoming_value_definition(f, *literal).operation,
+                            Operation::Constant(ScalarConstant::Integer(3)),
+                        );
+                        ("pick(3)", "three(pick(3))")
+                    } else {
+                        assert!(arguments.is_empty());
+                        ("pick()", "three(pick())")
+                    };
                     assert_eq!(
                         module.function(*callee).unwrap().origin.span(),
                         unit.declaration_span(unit.declaration("pick", SymbolKind::Function))
                     );
                     assert_eq!(
                         unit.sources().slice(origin.origin.span()).unwrap(),
-                        "pick()"
+                        nested_text
                     );
                     assert_eq!(f.instructions.iter().filter(|row| {
                         matches!(row.operation, Operation::DirectCall { callee: target, .. } if target == *callee)
                     }).count(), 1);
                     nested_call = Some(origin.id);
-                    "three(pick())"
+                    outer_text
                 } else {
                     assert!(arguments.is_empty());
                     "three()"

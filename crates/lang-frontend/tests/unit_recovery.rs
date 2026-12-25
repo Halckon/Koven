@@ -386,3 +386,179 @@ fn effectful_builtin_function_value_has_the_exact_existing_internal_boundary() {
         other => panic!("expected only the existing effectful function-value boundary: {other:?}"),
     }
 }
+
+#[test]
+fn unrelated_type_error_revokes_grouped_borrow_handoff_and_transport_in_recovery() {
+    use lang_frontend::ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget};
+
+    // Exact established grouped binding shape from unit_direct_call_loan_ends.
+    const GOOD: &str = "package demo\n\
+        fun view(source: String): borrow String from source = source\n\
+        fun run(): Unit { val owner = \"kept\"; borrow val item = ((view(owner))); println(item) }\n";
+    // Reuse the ordinary unrelated L0084 source from the indexed CLI failure fixture.
+    // Do not expect the indexed special final-admission path in raw recovery.
+    for layout in ["memory", "rooted", "sibling", "sibling-reversed"] {
+        for invalid in [false, true] {
+            let unrelated = if invalid {
+                "fun unrelated(): String = 1\n"
+            } else {
+                "fun unrelated(): String = \"fine\"\n"
+            };
+            let mut sources = SourceMap::new();
+            let excluded = sources.add_source("excluded", "# absent").unwrap();
+            let separate = layout.starts_with("sibling");
+            let primary = sources
+                .add_source(
+                    "Borrow.ko",
+                    if separate {
+                        GOOD.to_owned()
+                    } else {
+                        format!("{GOOD}{unrelated}")
+                    },
+                )
+                .unwrap();
+            assert_ne!(primary, excluded);
+            let bad_source = if separate {
+                sources
+                    .add_source("Unrelated.ko", format!("package demo\n{unrelated}"))
+                    .unwrap()
+            } else {
+                primary
+            };
+            let mut descriptors = if layout == "memory" {
+                vec![UnitSourceDescriptor::memory_document(primary)]
+            } else {
+                vec![UnitSourceDescriptor::new("root", "demo/Borrow.ko", primary)]
+            };
+            if separate {
+                descriptors.push(UnitSourceDescriptor::new(
+                    "root",
+                    "demo/Unrelated.ko",
+                    bad_source,
+                ));
+            }
+            if layout == "sibling-reversed" {
+                descriptors.reverse();
+            }
+            let (names, environment) = standard_environments();
+            let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
+            assert!(snapshot.names().diagnostics().is_empty());
+            let names = snapshot.validated_names().expect("clean name prefix");
+            let (typed, owned) = analyze_unit_recovery(&snapshot, &environment)
+                .expect("ordinary recovery, not an internal error");
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{layout}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(
+                owned.deferred().is_empty(),
+                "{layout}: {:?}",
+                owned.deferred()
+            );
+            if invalid {
+                let text = snapshot.sources().source_text(bad_source).unwrap();
+                let context = "fun unrelated(): String = 1";
+                let occurrences = text.match_indices(context).collect::<Vec<_>>();
+                let [occurrence] = occurrences.as_slice() else {
+                    panic!("one unrelated expression in {layout}");
+                };
+                let start = occurrence.0 + context.len() - 1;
+                let span = snapshot
+                    .sources()
+                    .span(bad_source, start, start + 1)
+                    .unwrap();
+                assert_diagnostics(typed.diagnostics(), &[("L0084", span)]);
+                assert_eq!(typed.body_diagnostics(), typed.diagnostics());
+                assert!(typed.signatures().clone().validate().is_ok());
+
+                // Quiet ownership diagnostics do not grant a consuming stage
+                // any successful source-qualified loan or transport.
+                assert_no_capability(&typed, &owned);
+                assert_no_execution_facts(&typed, &owned);
+                assert!(owned.borrow_call_handoffs().is_empty(), "{layout}");
+                assert!(owned.borrow_binding_transports().is_empty(), "{layout}");
+                assert!(owned.borrow_call_transports().is_empty(), "{layout}");
+                assert!(owned.borrow_forward_transports().is_empty(), "{layout}");
+                assert!(owned.borrow_call_prefix_ends().is_empty(), "{layout}");
+                assert!(owned.direct_call_loan_ends().is_empty(), "{layout}");
+            } else {
+                assert_diagnostics(typed.diagnostics(), &[]);
+                let source = names
+                    .names()
+                    .index()
+                    .source_units()
+                    .iter()
+                    .find(|source| source.source_id() == primary)
+                    .unwrap();
+                let file = snapshot
+                    .parsed_files()
+                    .iter()
+                    .find(|file| file.source_id() == primary)
+                    .unwrap();
+                let unit = source.id();
+                let [handoff] = owned.borrow_call_handoffs() else {
+                    panic!("{layout}: healthy recovery must publish the actual handoff");
+                };
+                let [transport] = owned.borrow_binding_transports() else {
+                    panic!("{layout}: healthy recovery must publish the actual transport");
+                };
+                let loan = handoff.source_loan();
+                assert_eq!(handoff.binding(), transport.binding());
+                assert_eq!(transport.source_loan(), loan);
+                assert_eq!(loan.kind(), LoanKind::Shared);
+                assert_eq!(loan.call().source_unit(), unit);
+                assert_eq!(loan.argument().source_unit(), unit);
+                assert_eq!(handoff.binding().source_unit(), unit);
+                let call = file
+                    .ast()
+                    .expressions()
+                    .get(loan.call().expression())
+                    .unwrap();
+                let arg = file
+                    .ast()
+                    .expressions()
+                    .get(loan.argument().expression())
+                    .unwrap();
+                assert_eq!(snapshot.sources().slice(call.span()), Ok("view(owner)"));
+                assert_eq!(snapshot.sources().slice(arg.span()), Ok("owner"));
+                assert_eq!(loan.begin_span(), arg.span());
+                assert_eq!(loan.end_span(), call.span());
+                assert_eq!(
+                    snapshot.sources().slice(loan.parameter_span().unwrap()),
+                    Ok("source: String")
+                );
+                let resolution = names
+                    .names()
+                    .source_units()
+                    .iter()
+                    .find(|local| local.source_unit() == unit)
+                    .unwrap()
+                    .resolution();
+                let binding = &resolution.symbols()[handoff.binding().symbol().index()];
+                assert_eq!(binding.id(), handoff.binding().symbol());
+                assert_eq!(binding.name(), "item");
+                let UnitLoanTarget::Place(place) = loan.target() else {
+                    panic!("{layout}: actual owned root");
+                };
+                assert!(place.is_root());
+                assert_eq!(place.root().source_unit(), unit);
+                assert!(owned.loans().contains(loan));
+                assert_eq!(
+                    transport.handoff_point(),
+                    UnitDropPoint::CallReturn(loan.call())
+                );
+                let UnitDropPoint::AfterStatement(statement) = transport.point() else {
+                    panic!("{layout}: actual last use");
+                };
+                assert_eq!(statement.source_unit(), unit);
+                let node = file.ast().statements().get(statement.statement()).unwrap();
+                assert_eq!(snapshot.sources().slice(node.span()), Ok("println(item)"));
+                assert_ne!(transport.point(), transport.handoff_point());
+                let typed = typed.validate().expect("healthy typed capability");
+                assert!(owned.is_compatible_with(&typed));
+                owned.validate().expect("healthy ownership capability");
+            }
+        }
+    }
+}

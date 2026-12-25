@@ -366,8 +366,8 @@ pub struct MixedLoopPlan {
     /// Present only for the sealed retained-callback continue pair.
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
     pub(super) same_round_peers: Option<MixedLoopSameRoundPeers>,
-    pub(super) outer_pending: Option<MixedLoopOuterPending>,
-    pub(super) invariant_outer: Option<MixedLoopInvariantOuter>,
+    pub(super) outer_pending: Vec<MixedLoopOuterPending>,
+    pub(super) invariant_outer: Vec<MixedLoopInvariantOuter>,
     /// Synchronous retained-edge observation, available only on a sealed pair.
     pub retained_callback: Option<MixedLoopRetainedCallback>,
 }
@@ -380,7 +380,16 @@ impl MixedLoopPlan {
 
     /// The separately sealed preheader owner, if this plan has one.
     pub fn invariant_outer(&self) -> Option<&MixedLoopInvariantOuter> {
-        self.invariant_outer.as_ref()
+        match self.invariant_outer.as_slice() {
+            [outer] => Some(outer),
+            _ => None,
+        }
+    }
+
+    /// Exact source declaration order of the sealed loop-invariant owners.
+    /// Two entries are admitted only for the narrow ordinary Continue pair.
+    pub fn invariant_outers(&self) -> &[MixedLoopInvariantOuter] {
+        &self.invariant_outer
     }
 
     /// Called only on the private staged plan after the actual ordinary exit
@@ -390,7 +399,9 @@ impl MixedLoopPlan {
         statement: UnitStatementId,
         condition: UnitExpressionId,
     ) -> Option<()> {
-        let pending = self.outer_pending.as_mut()?;
+        let [pending] = self.outer_pending.as_mut_slice() else {
+            return None;
+        };
         if self.transfer != MixedLoopTransfer::Break
             || (statement, condition) != (self.loop_scope.0, self.loop_scope.1)
             || pending.break_exit.is_some()
@@ -402,27 +413,55 @@ impl MixedLoopPlan {
     }
 
     fn seal_outer(&mut self, drops: &[UnitDropFact]) -> Option<()> {
-        if let Some(pending) = self.outer_pending.take() {
-            if self.invariant_outer.is_some()
+        let pending = std::mem::take(&mut self.outer_pending);
+        if !pending.is_empty() {
+            if !self.invariant_outer.is_empty()
+                || pending.len() > 2
                 || self.same_round_peers.is_some()
                 || self.ordered_peer.is_some()
                 || self.retained_callback.is_some()
-                || !match self.transfer {
-                    MixedLoopTransfer::Continue => pending.break_exit.is_none(),
-                    MixedLoopTransfer::Break => {
-                        pending.break_exit
-                            == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
-                    }
-                    MixedLoopTransfer::Return => false,
-                }
                 || self.actions.iter().any(|rows| !rows.is_empty())
-                || pending.symbol == self.generation.0
-                || pending.formation == self.generation.1
-                || pending.resource != self.generation.3
+                || pending.iter().any(|outer| {
+                    outer.symbol == self.generation.0
+                        || outer.formation == self.generation.1
+                        || outer.resource != self.generation.3
+                        || !match self.transfer {
+                            MixedLoopTransfer::Continue => outer.break_exit.is_none(),
+                            MixedLoopTransfer::Break => {
+                                outer.break_exit
+                                    == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
+                            }
+                            MixedLoopTransfer::Return => false,
+                        }
+                })
             {
                 return None;
             }
-            self.invariant_outer = Some(pending.seal(drops)?);
+            if let [older, younger] = pending.as_slice()
+                && (self.transfer != MixedLoopTransfer::Continue
+                    || older.symbol == younger.symbol
+                    || older.formation == younger.formation
+                    || older.declaration.source_id() != younger.declaration.source_id()
+                    || older.declaration.start() >= younger.declaration.start()
+                    || older.frame != younger.frame
+                    || older.function_body != younger.function_body
+                    || older.common_borrow.is_some()
+                    || younger.common_borrow.is_some())
+            {
+                return None;
+            }
+            let sealed = pending
+                .iter()
+                .map(|outer| outer.seal(drops))
+                .collect::<Option<Vec<_>>>()?;
+            if let [older, younger] = sealed.as_slice() {
+                let older_index = drops.iter().position(|row| *row == older.post_drop)?;
+                let younger_index = drops.iter().position(|row| *row == younger.post_drop)?;
+                if younger_index >= older_index {
+                    return None;
+                }
+            }
+            self.invariant_outer = sealed;
         }
         Some(())
     }
@@ -461,7 +500,7 @@ impl MixedLoopCleanupProof {
         owned: &CompilationUnitOwnership,
     ) -> Option<&MixedLoopPlan> {
         // Old consumers have not authenticated the outer binding/edges.
-        if self.plan.invariant_outer().is_some() {
+        if !self.plan.invariant_outer.is_empty() {
             return None;
         }
         self.validated_plan_with_invariant_outer(typed, final_types, owned)
@@ -475,9 +514,9 @@ impl MixedLoopCleanupProof {
         final_types: &UnitFinalTypeReceipt,
         owned: &CompilationUnitOwnership,
     ) -> Option<&MixedLoopPlan> {
-        if self.plan.outer_pending.is_some()
+        if !self.plan.outer_pending.is_empty()
             || (self.plan.retained_callback.is_some() && self.ordinary.is_none())
-            || self.plan.invariant_outer().is_some_and(|outer| {
+            || self.plan.invariant_outers().iter().any(|outer| {
                 !owned
                     .drops()
                     .iter()
@@ -486,6 +525,19 @@ impl MixedLoopCleanupProof {
             })
         {
             return None;
+        }
+        if let [older, younger] = self.plan.invariant_outers() {
+            let older = owned
+                .drops()
+                .iter()
+                .position(|row| *row == older.post_drop)?;
+            let younger = owned
+                .drops()
+                .iter()
+                .position(|row| *row == younger.post_drop)?;
+            if younger >= older {
+                return None;
+            }
         }
         (owned.is_compatible_with(typed)
             && self.matches_ownership(owned)
@@ -503,7 +555,7 @@ impl MixedLoopCleanupProof {
         root: UnitSymbolId,
         jump: UnitExpressionId,
     ) -> Option<&MixedLoopPlan> {
-        if self.plan.invariant_outer().is_some() {
+        if !self.plan.invariant_outer.is_empty() {
             return None;
         }
         self.for_site_with_invariant_outer(typed, final_types, caller, root, jump)
@@ -518,9 +570,9 @@ impl MixedLoopCleanupProof {
         root: UnitSymbolId,
         jump: UnitExpressionId,
     ) -> Option<&MixedLoopPlan> {
-        if self.plan.outer_pending.is_some()
+        if !self.plan.outer_pending.is_empty()
             || (self.plan.retained_callback.is_some() && self.ordinary.is_none())
-            || ((self.plan.same_round_peers.is_some() || self.plan.invariant_outer().is_some())
+            || ((self.plan.same_round_peers.is_some() || !self.plan.invariant_outer.is_empty())
                 && self.ownership.is_none())
         {
             return None;
@@ -619,7 +671,7 @@ impl Capture {
         Some(
             row.plan
                 .outer_pending
-                .as_ref()?
+                .first()?
                 .common_borrow
                 .as_ref()?
                 .loan
@@ -645,7 +697,7 @@ impl Capture {
             if let Some(borrow) = row
                 .plan
                 .outer_pending
-                .as_mut()
+                .first_mut()
                 .and_then(|outer| outer.common_borrow.as_mut())
             {
                 let Some(ends) = completed_outer_ends.as_deref() else {

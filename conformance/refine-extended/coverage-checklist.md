@@ -42,7 +42,8 @@ LP-01 实际边两根清理，均为单文件及 Project 原生入口。更早�
 | C9 · P1 | [#918](https://github.com/Halckon/Koven/pull/918) 已合入，含具体 Result Copyable enum 字段和 UDP 借入结果标量字段路径。 | 不扩大到所有字段/容器投影；不与 C4 或 Linux fd 合并签收。 |
 | BR-01 / BR-02 / BR-03 / BR-04 · P1 | 递归堆根共享拓宽与 Box 活动载荷已有本地路由证据；索引和 Map 借用返回依赖 E2。E3 BR-01 不等同 E2-BR-01。 | 链表/树、Box、错根及 E2 同份源码优先复用；新的 BR 组合仍待最终边界核对，不重复已有入口。 |
 | E3-01 · 本地 | 候选 `9f677e7e` 基于 `aaefbdff`：构造参数中的 `while` 提前返回；Mac 上 `constructor_while_returns_before_allocation_in_both_public_entries` 精确定向通过 1/1（单文件与分文件 Project）。此前 `5c82aadc` 在 `358a87e9` 上的 1/1 和更旧基线的 13/13 均为历史证据，不作本轮全套或双宿主验收。 | 本地合流 `c955ce0d` 三项定向已通过 3/3；不是全量、双宿主、远端 CI 或合入证据。其余 Compatibility 消费者按 [SPEC-0341 退役登记](../../docs/architecture/unit-retirement-blockers.md) 单列，不随此窄片关闭。 |
-| SC-01 / ABI-01 / FX-01 · P2 | SC-01 独立 `fe8d916` 的 `recoverable_conversion_elvis_reads_only_the_selected_edge` 本机 1/1；此独立证据与 `c955ce0d` 整批 3/3 分开记账。ABI-01 最终跨文件夹具、FX-01 扩展失败边均未核销。 | 只复验实际受影响的交界；ABI-01 确认最终夹具与两处真实实例目标，FX-01 保留已有拒绝证据，不重复直接入口。 |
+| SC-01 / FX-01 · P2 | SC-01 独立 `fe8d916` 的 `recoverable_conversion_elvis_reads_only_the_selected_edge` 本机 1/1；此独立证据与 `c955ce0d` 整批 3/3 分开记账。FX-01 扩展失败边未核销。 | 只复验实际受影响的交界；FX-01 保留已有拒绝证据，不重复直接入口。 |
+| ABI-01 · 有界原项已对账 | [SPEC-1046](../../docs/archive/specs/1046-v2-checked-calls.md) 的 [F02 夹具与 Unit 回归](../../docs/proposals/v2-abi-dependencies.md#f02-首轮直接调用对照)，逐调用核对两个同名 provider 的 Int/Long 实际目标、参数/返回实体、正反输入顺序；[SPEC-1106](../../docs/archive/specs/1106-v2-direct-resource-abi.md) 延伸到两同型资源的真实来源、实际 ABI、返回实体、逆序析构及变异负控。历史合流 `bb85d77df` 定向 3/3，五种普通 Project 正例及 moved-root L0131 负控实测。2026-12-24 对账 main `1128344e` 与 #988 head `c18c205f` 均保留两笔祖先事实，夹具及资源/标量结构回归源码与对应历史版本相同。 | 原跨文件夹具及两个真实同型直接实例的身份与行为已具备历史定向证据，不重复新建、重跑相同用例；普通 Project 行为不证明实际 Refine 路由，当前精确树、其他宿主及更广间接调用、回调/捕获、通用 ABI 不随原项核销。 |
 | SPEC-0333 · 已归档 | [正式 Spec](../../docs/archive/specs/0333-static-map-callers.md) 已归档；[#910](https://github.com/Halckon/Koven/pull/910) 的 12 个原源 × 双入口及 4 个 P24 邻控有 28/28 原生证据。 | 不重复分派或重跑，不代替 MP-01、BR-04 或 C9。 |
 
 NET1 的 Linux fd 验收另见 [SPEC-0971](../../docs/archive/specs/0971-net1-tcp-stream.md)：26 份去重探针 × 双入口的严格 Linux 验收未签收，由 Socket 单列。macOS 行为检查、sanitizer 或软件包不能替代逐世代 fd 证据。
@@ -253,7 +254,58 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 
 **仍未完成核销（不要重复上述已经验证的窄片）**：
 
-- E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01/ABI-01 的实际扩展证据没有在上述批次核销。
+- E2：更一般的跨源合流、多根跨轮清理及超出本地已验 common-tail 窄片的外层 Borrow/peer/回调组合、宽松预绑定/回调来源（保持逃逸拒绝）；BR 的一般投影、跨源或后续借用组合和 FX-01 的实际扩展证据没有在上述批次核销。ABI-01 原有界直接调用见上表；更广 ABI 组合不随该历史证据核销。
 - E3：本批可空 Range RHS when 与反序具名 Borrow 实际 Unit 邻控已过，不重复；可空 Range RHS 的二元对照、Range 端点 `?` 原错误/副作用顺序、其余两项历史具名 Value Unit 路由仍待确切树定向；上表 BR child 和 N02 的有界功能、Map Unit 来源检查已在各后继确切树实际通过，待最终交付；更一般 BR 投影与活动载荷组合未核销。
 - V1 conformance 应按已启用 Spec → 原 probe/program → oracle → 实际去向核验；静态 75 条覆盖索引不是运行 route census，199 probe + 13 验收程序仍需最终固定树/双入口/适用双宿主完整证据。query_pipeline 的当前真实 Project route 未授权恢复观察桥，历史 Unit/Project 证据不能替代。
 - 最终 E2/E3 清单的原样、扩展与 Spec 补漏应在最终合流后按改动交界定向验证，随后才能对剩余 Compatibility 消费者逐项核销并处理 SPEC-0341 退役；目前不得将整个 E2/E3、Compatibility 或所有平台门禁记为完成。
+
+
+### 2026-12-24 · #980 容器变更方法与字段赋值交界（补漏，待验）
+
+对账 main `ea21b0503` 与本地候选 `ff074f5cf`：`collection_swap.rs` 原测试源码一致。下列历史本机证据只属于 [#980](https://github.com/Halckon/Koven/pull/980) 的归档实施合同，不是本地新候选或最新完整主干的实测，也不证明实际 Project Refine 路由。
+
+| 已有合同 | 复用现有双入口选择器（`native_cli::collection_swap`）及范围 |
+| --- | --- |
+| [SPEC-1295](../../docs/archive/specs/1295-inout-mutable-list-mutating-ops.md) | `inout_mutable_list_mutating_ops_work_on_both_entries`：Int 与带析构 Token 的 remove/insert/clear，归档 6/6。 |
+| [SPEC-1296](../../docs/archive/specs/1296-mutable-list-field-mutating-ops.md) | `mutable_list_field_mutating_ops_work_on_both_entries`：var/inout/this/嵌套字段，同样保留原 MoveOnly 清理，归档 7/7。 |
+| [SPEC-1297](../../docs/archive/specs/1297-mutable-list-field-add.md) | `mutable_list_field_add_works_on_both_entries`：普通及嵌套字段追加，带析构 Token 对照，归档 8/8。 |
+| [SPEC-1298](../../docs/archive/specs/1298-inout-mutable-list-index-assignment.md) | `inout_mutable_list_index_and_compound_assignment_work_on_both_entries`：Int 与 Double 的元素赋值／复合赋值，归档 9/9。 |
+| [SPEC-1299](../../docs/archive/specs/1299-container-field-index-assignment.md) | `container_field_index_and_compound_assignment_work_on_both_entries`：Array/MutableList 字段、this 及嵌套字段，归档 10/10。 |
+
+**新增唯一组合（未运行）：** `nested_inout_list_mutation_completes_receiver_reads_before_activation_on_both_entries` 对照 SPEC-1296/1297，与 [Guide 10 两阶段借用](../../docs/guide/10-ownership-borrowing-drop.md#two-phase-borrows方法接收者两阶段借用) 和 [Guide 12 顺序容器](../../docs/guide/12-collections-destructuring.md) 组合。在 `inout Outer` 内同一稳定嵌套字段 `h.inner.xs` 先 `add(size)`，再 `insertAt(size, xs[0])`：`size` 为独立 Int 临时值，元素按 own 契约复制 Int；并无跨到外层变异调用的同根 Shared loan。第一次输出 `3,2`，第二次由调用方重新读取并输出 `4:7,8,2,7`，两个入口各以 0 退出且 stderr 空。既有 #980 用例与 frontend 两阶段借用负控不删除；不从普通 `swap`/常量实参的证据推定本组合已通过，不放开独占借用活跃期间读写或 `foo(&x, x.size)` 普通实参冲突。新组合只登记未验行为，编译、实际 Unit/Project Refine 路由与清理凭据均未知，不作为缺陷报告或 Compatibility 退役证据。
+
+### 2026-12-24 · 本轮逐项核销与交付边界
+
+**PR 与 main 分账：** [#988](https://github.com/Halckon/Koven/pull/988) 截至本次对账仍 open，head
+`68747ae854a30f8b90e3ff316c9671af0b8f2f52`（基线 `ea21b0503c08d6a3306a70335b437698a735ad8e`）。
+该确切候选 macOS 定向 18/18（workspace all-target Check、CG/CLI all-target strict Clippy（原有 `lang-codegen/loan-observation-test-support` feature、`-D warnings`）、16 个定向 selector，独立日志 `e23-pr988-review-68747ae8.po32yph_/01–18` EXIT 0）；
+[F6](https://github.com/Halckon/Koven/actions/runs/51514381598) success，[Code CI](https://github.com/Halckon/Koven/actions/runs/51514381599) queued（未通过）。
+对账时 main 已到 `dd0857c607ee82d727e030d5622e288f3a1a0bdd`；下列后继候选皆基于 #988 当时确切树，本地证据不等于最新 main 证据，不属于 #988 已推送内容。
+
+**后继本地验收分树计数（均位于 `e23-next-23-f5de8a8e.ojj6uyav/`；每个日志是一个 gate 或 exact selector，并非用户功能数；下列本地 Check 为默认全工作区 all-target，strict Clippy 为原有 `lang-codegen/loan-observation-test-support` feature、FE/CG/CLI all-target `-D warnings`，不代表默认公开观察桥）：**
+
+- `c008371ae39c1e52bcd4024c4888af37dcc1654e`（tree `18d572a2fc1e70b7bf2fff8e55664500205cef0b`）`run-c008371a/01–02` 两 gate EXIT 0；03–25 定向 **22/23**。唯一 03 EXIT 101 是 LP 前端 fixture 用全文件同名 `item` 选择时误把 `show(item: Guard)` 形参计入，原真实两臂原生、负控与旧邻控（04–06）均 EXIT 0。保留原失败日志。
+- `3f4e0280344c0a4b1439d0822f8a0d3cff5d7c2b`（tree `45657bc56e7790c1e6b8c2c8940a8c2ef36e5502`）`run-3f4e0280/01–04` **4/4**：workspace all-target Check、strict Clippy、03 LP 唯一余项按 work 函数／实际 While／局部 NameMarker 与 initializer 重新核对成功；04 是 Grouped prefix 实际 gate 扩充诊断（普通路由仍 Compatibility），非功能迁移。22 个旧 selector 未为测试身份修正重复执行。
+- `26acbf020af9ae53459374954859c8ca9a99b994`（tree `cbeb2008e710a56216796bc0ad1cc23061e6a663`）`run-26acbf02/01–16` **16/16**：前两项 workspace all-target Check、FE/CG/CLI all-target strict Clippy，后 14 项为 CB-01 修复及邻控、Unit 直接 ABI 与 Map 诊断控制；实际结果均 EXIT 0。不是全量或双宿主 CI。
+
+| 清单条目 | 本轮实际证据、局部核销范围 | 余项 |
+| --- | --- | --- |
+| E2 LP-01 | c008 04–06 两不变 outer + 一 fresh carrier 的双入口自然落尾/continue、0/2/4、L0131 和旧单根；3f4 03 原代际、实际两退出边、独立 source/frame 与逆序 post-drop 已封存。本窄片本地核销。 | 更一般跨轮或额外 peer/借用/回调/return 组合未核销；不从原生输出推定 Project 路由。 |
+| E2 BR-04 | c008 07–09 两层真实具名 Map 字段来源与 parent/child、实际同根借用回收及负控；20–21 原 Packet 投影 child Unit/双入口邻控。两者分别核销。 | 新嵌套 Map 的 child 是继承 String 的具名重借用，不等同任意深字段或 Packet 投影；一般跨源 / 任意形态未启用。 |
+| E2 CF-01 | c008 24–25 三 authored source 的真实互补臂镜像：首 lexical owner `absent_arm=1`、两实际 typed sibling targets、唯一 sentinel 普通 return drop / host admission，以及双臂 Project 实际输出、L0131 再消费拒绝。 | 本窄片本地核销；第四 live owner、任意跨源 CFG 或 dependency/test 源不随之放开，不称 Project route census。 |
+| E2 FX-01 | c008 12 `unrelated_type_error_revokes_grouped_borrow_handoff_and_transport_in_recovery`，同/兄弟文件 L0084 与健康 grouped Borrow 真凭据的 recovery 反证；错误路径不发布可供下游消费的成功凭据。 | 此窄片本地核销，不推定所有 indexed 恢复、任意错误或全 Unit 能力。 |
+| E2/E3 CB-01 | c008 10–11 实际两调用点生命周期与捕获定位；26ac 03–05 FE 两站与旧 slot1/slot0，06–08 实际普通 Unit 两布局 Refine/SSA/LLVM，09–13 双入口两站输出与中间 L0135、旧 0/1/2 次、旧 callback-first 与 L0137 逃逸拒绝。首站 Shared formal/真实 view 各自退役→中间 print；末站新的 Int literal 临时 borrow 与真实 view 结束后才 drop 同一 selected 具体环境，根寿命直到原 suffix。本窄片本地核销。 | 仅 slot1 的两站同一非泛型同步 consumer；不放开存储、返回、逃逸、任意站点数或 ABI；原单站 slot0/1 仍独立。 |
+| E3 N08 / V1 #980 | c008 17–19 Result scalar/临时 loan、实际 Refine 与错误负控；22 `nested_inout_list_mutation_completes_receiver_reads_before_activation_on_both_entries` 原新增 SPEC-1296/1297 组合真实双入口通过， 更新上节「未运行」状态；旧既有 Spec 不重复跑。 | 更一般独占重叠与整个 Spec 组合仍不能外推，当前只记录本地证据。 |
+| D10 · Unit ABI | 26ac 14 `original_direct_unit_abi_reports_actual_route_and_argument_identity` 实际 **8 个函数/布局 route 观察**（entry fixture 2、entry/produce/ignore 6）均普通 Refine，真实源/formal/调用实体/SSA 验证与 LLVM；15 旧 unused Shared 闭合 Int 和负控仍通过。 | 此 Unit 直接 ABI 窄片核销，不等同 8 个测试或整个 ABI/退役，不删旧强制路径 oracle。 |
+| D10 · Grouped / Map | c008 14–16 concat prefix 真实 FE receipt 与拒绝对照通过、原 grouped/plain 的 `work` 两布局实际 Compatibility；3f4 04 actual gate 诊断同样 Compatibility。c008 13 原 Map replacement/break 两布局 `UnsupportedNode`，无动态实例且仅见部分 `read` Compatibility；26ac 16 三控制 provider-direct-read/single-key-capture/distinct-local-environments × 两布局共 **6 个实际 Refine 观察**。 | Grouped 局部修复 `0f09ce75d3fa5c76cdc916e43c01efda6fcf502f` 与 `4d199d51dcabba316b1b5b35c96aa1e7669a3767` 静态待验，此处不记已迁移；Map 同槽替换待诊断，6 个控制不包含原 replacement。 |
+
+**继续收口：** 上表只改明确发生的局部核销状态；其余上文原样／扩展清单与 V1 Spec 补漏仍按原契约逐项验证，不重跑已证实且未受影响的切片，也不将诊断通过作为实现通过。待 Grouped/Map 实际结果与后继主干变化对齐，后续合批才可请求 PR。全 Compatibility/D10 / SPEC-0341 仍需实际 route census（含生成函数和未归类项）、有效旧测试迁移、原样/扩展/Spec 补漏固定树及适用双入口和双宿主验收；不恢复未经授权的 Project route 观察桥，不以硬拒绝代替实现，不按 LOC 直接删除旧代码。
+
+### 2026-12-24 · #988 已交付与后继验收更新
+
+- 上一节 PR 状态为历史快照。[#988](https://github.com/Halckon/Koven/pull/988) 已合入 main `bccbf1596a7032f36df519f79274ecb827d0c66a`（原 head `68747ae854a30f8b90e3ff316c9671af0b8f2f52`）。原 F6 通过，Code CI 其余 Linux/macOS 作业通过；唯一 macOS Preview Independent Consumer [作业](https://github.com/Halckon/Koven/actions/runs/51514381599/job/159220015759) 取消，导致两个汇总门禁 failure。Fei 14:55 授权仅跳过这一取消项后合入，并非双平台全绿。合入后的 main [Code](https://github.com/Halckon/Koven/actions/runs/51531009403) / [F6](https://github.com/Halckon/Koven/actions/runs/51531009422) 初见均 in_progress，不计通过。
+- 后继本地确切 `9d683657b286cbb398f0bc5679aa94ff74efed1b`（tree `5d082a18bc4ca841710a3903187a20d8bbf6dc07`），日志 `e23-next-23-f5de8a8e.ojj6uyav/run-9d683657/01–11`：Docs structural、workspace all-target Check、FE/CG/CLI all-target strict Clippy（同上 feature）三 gate EXIT 0；04–11 八次定向命令计 **9/10 测试**（11 含三个测试，04 一项失败）。不与前树累计为新增能力数，也非全量验收。
+- Grouped：04 原 grouped/rooted 的 family gate 已准入，completed-partial 观察 work/main 为 Refine、consume 为 Compatibility；实际 SSA LoweringError InvalidModel 后停止，普通路由不可用，另一布局未完成。05 named/effectful prefix 拒绝邻控通过。这不是 Grouped 迁移完成。
+- Map：06 原 replacement 在 memory/rooted 均观察 rebind gate 现有与新物理类型不同，body=false，选择 Compatibility，随后 UnsupportedNode（仅有部分 read Compatibility，dynamic instance unavailable）。这是首个已知 admission 缺口的诊断证据，非实现通过；旧六个邻控和原 replacement 仍分账。
+- 已受影响的窄回归随树复验：07 N08 temporary call-return、08 CB-01 两同步站、09 N02 rematch、10 N02 caller-owned final verifier 均 1/1；11 nullable MoveOnly enum 3/3。未扩展已核销范围。
+- 新本地 `f0988d6869390264a92535f214a489d89c1ad266`（tree `cfa772cb0f84791611633a8c660173a2987ec506`，与 54d 同树并已包含上述 main 合入）仍是后继候选，strict Map 同槽及 A2 待验，未归入上述 9/10；待真实本轮日志再核销。D10 全退役仍须完成真实 route census 与有效旧测试迁移，不因 #988 合入或局部诊断成功撤销 Compatibility。

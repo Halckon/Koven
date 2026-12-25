@@ -122,6 +122,14 @@ impl Checker<'_, '_> {
         let receiver = descriptor.receiver().expression();
         let known = if self.inputs.is_field_projection(receiver) {
             self.stable_index_field_type(receiver) == Some(container_ty)
+        } else if self
+            .inputs
+            .typed
+            .element_place(self.id(self.ungrouped(receiver)))
+            .is_some()
+        {
+            // `xs[i][j].id`：外层元素同样只在读取期间借用。
+            self.element_field_parent(receiver) == Some(container_ty)
         } else {
             self.named_container_binding(receiver, container_ty)
                 .is_some()

@@ -8,8 +8,21 @@ pub(in crate::ownership_checking::compilation_unit) struct RetainedSite {
     pub(in crate::ownership_checking::compilation_unit) prelude: [StatementId; 4],
     pub(in crate::ownership_checking::compilation_unit) suffix: StatementId,
     pub(in crate::ownership_checking::compilation_unit) reads: [UnitExpressionId; 2],
-    pub(in crate::ownership_checking::compilation_unit) scalar: (UnitExpressionId, UnitSymbolId),
+    pub(in crate::ownership_checking::compilation_unit) scalar:
+        (UnitExpressionId, Option<UnitSymbolId>),
+    pub(in crate::ownership_checking::compilation_unit) first: Option<FirstSite>,
     pub(in crate::ownership_checking::compilation_unit) callback_slot: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::ownership_checking::compilation_unit) struct FirstSite {
+    pub(in crate::ownership_checking::compilation_unit) statement: StatementId,
+    pub(in crate::ownership_checking::compilation_unit) call: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) scalar: (UnitExpressionId, UnitSymbolId),
+    pub(in crate::ownership_checking::compilation_unit) callback: UnitExpressionId,
+    pub(in crate::ownership_checking::compilation_unit) callback_slot: usize,
+    pub(in crate::ownership_checking::compilation_unit) following_print:
+        (StatementId, UnitExpressionId),
 }
 
 impl Checker<'_> {
@@ -18,19 +31,35 @@ impl Checker<'_> {
         scope: StatementId,
         elements: &[StatementId],
     ) -> Option<Site> {
-        let &[
-            a,
-            b,
-            left,
-            right,
-            split_statement,
-            between,
-            call_statement,
-            suffix,
-        ] = elements
-        else {
-            return None;
-        };
+        let (a, b, left, right, split_statement, between, preceding, call_statement, suffix) =
+            match *elements {
+                [a, b, left, right, split, between, call, suffix] => {
+                    (a, b, left, right, split, between, None, call, suffix)
+                }
+                [
+                    a,
+                    b,
+                    left,
+                    right,
+                    split,
+                    between,
+                    first,
+                    middle,
+                    last,
+                    suffix,
+                ] => (
+                    a,
+                    b,
+                    left,
+                    right,
+                    split,
+                    between,
+                    Some((first, middle)),
+                    last,
+                    suffix,
+                ),
+                _ => return None,
+            };
         let ast = self.parsed.ast();
         let payload = |id| ast.expressions().get(id).ok().map(|n| n.payload());
         let declaration = |id| {
@@ -127,65 +156,121 @@ impl Checker<'_> {
         {
             return None;
         }
-        let call = statement_expression(call_statement)?;
-        let Expression::Call {
-            callee, arguments, ..
-        } = payload(call)?
-        else {
-            return None;
-        };
-        reference(*callee)?;
-        let [first, second] = arguments.as_slice() else {
-            return None;
-        };
-        let (scalar, callback, callback_slot) = match (
-            reference(first.value)? == chosen,
-            reference(second.value)? == chosen,
-        ) {
-            (false, true) => (first, second, 1),
-            (true, false)
-                if arguments
+        let parse_call = |statement| {
+            let call = statement_expression(statement)?;
+            let Expression::Call {
+                callee, arguments, ..
+            } = payload(call)?
+            else {
+                return None;
+            };
+            reference(*callee)?;
+            if preceding.is_some()
+                && arguments
                     .iter()
-                    .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()) =>
+                    .any(|arg| arg.named_prefix.is_some() || arg.mode_marker.is_some())
             {
-                (second, first, 0)
+                return None;
             }
-            _ => return None,
+            let [first, second] = arguments.as_slice() else {
+                return None;
+            };
+            let (scalar, callback, callback_slot) = match (
+                reference(first.value) == Some(chosen),
+                reference(second.value) == Some(chosen),
+            ) {
+                (false, true) => (first, second, 1),
+                (true, false)
+                    if arguments
+                        .iter()
+                        .all(|arg| arg.named_prefix.is_none() && arg.mode_marker.is_none()) =>
+                {
+                    (second, first, 0)
+                }
+                _ => return None,
+            };
+            let scalar_symbol = reference(scalar.value);
+            if let Some(symbol) = scalar_symbol {
+                if self.symbol_kind(symbol) != Some(SymbolKind::ValueParameter)
+                    || !self.bindings.get(&symbol).is_some_and(|binding| {
+                        binding.kind() == crate::ownership_checking::OwnershipBindingKind::Shared
+                    })
+                {
+                    return None;
+                }
+            } else if !matches!(
+                payload(scalar.value)?,
+                Expression::Literal(crate::parser::LiteralKind::Integer(
+                    crate::parser::IntegerLiteralKind::Unsuffixed
+                ))
+            ) {
+                return None;
+            }
+            let typed = self.typed.call(self.unit_expression(call))?;
+            let [first, second] = typed.arguments() else {
+                return None;
+            };
+            if !matches!(typed.target(), UnitCallTarget::Declaration(_))
+                || (preceding.is_some()
+                    && self
+                        .typed
+                        .expression_type(self.unit_expression(scalar.value))
+                        != Some([first, second][1 - callback_slot].parameter_type()))
+                || !typed.instance().type_arguments().is_empty()
+                || typed.aborts()
+                || typed.receiver().is_some()
+                || typed.borrow_return().is_some()
+                || self.typed.types().get(typed.return_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+                || [*first, *second].iter().enumerate().any(|(i, a)| {
+                    a.argument_index() != i
+                        || a.parameter_index() != i
+                        || a.mode() != ParameterMode::Borrow
+                        || a.crosses_thread()
+                })
+                || self
+                    .typed
+                    .types()
+                    .get([first, second][1 - callback_slot].parameter_type())
+                    != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                || !matches!(self.typed.types().get([first, second][callback_slot].parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && self.typed.types().get(*return_type)==Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
+            {
+                return None;
+            }
+            Some((
+                call,
+                scalar.value,
+                scalar_symbol,
+                callback.value,
+                callback_slot,
+                typed.target(),
+            ))
         };
-        let scalar_symbol = reference(scalar.value)?;
-        if self.symbol_kind(scalar_symbol) != Some(SymbolKind::ValueParameter)
-            || !self.bindings.get(&scalar_symbol).is_some_and(|binding| {
-                binding.kind() == crate::ownership_checking::OwnershipBindingKind::Shared
-            })
-        {
-            return None;
-        }
-        let typed = self.typed.call(self.unit_expression(call))?;
-        let [first, second] = typed.arguments() else {
-            return None;
+        let (call, scalar, scalar_symbol, callback, callback_slot, target) =
+            parse_call(call_statement)?;
+        let first_call = if let Some((first, middle)) = preceding {
+            let (call, scalar, symbol, callback, slot, first_target) = parse_call(first)?;
+            let symbol = symbol?;
+            // The exact two-site contract keeps the original Shared formal first
+            // and a Copyable integer literal last, with the same actual consumer.
+            if scalar_symbol.is_some()
+                || first_target != target
+                || slot != callback_slot
+                || slot != 1
+                || !self.statement_live_after[first.index()].contains(&chosen)
+                || !self.statement_live_after[middle.index()].contains(&chosen)
+                || ![a_symbol, b_symbol].iter().all(|root| {
+                    self.statement_live_after[first.index()].contains(root)
+                        && self.statement_live_after[middle.index()].contains(root)
+                })
+            {
+                return None;
+            }
+            Some((first, middle, call, scalar, symbol, callback, slot))
+        } else {
+            scalar_symbol?;
+            None
         };
-        if !matches!(typed.target(), UnitCallTarget::Declaration(_))
-            || !typed.instance().type_arguments().is_empty()
-            || typed.aborts()
-            || typed.receiver().is_some()
-            || typed.borrow_return().is_some()
-            || self.typed.types().get(typed.return_type())
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
-            || [*first, *second].iter().enumerate().any(|(i, a)| {
-                a.argument_index() != i
-                    || a.parameter_index() != i
-                    || a.mode() != ParameterMode::Borrow
-                    || a.crosses_thread()
-            })
-            || self
-                .typed
-                .types()
-                .get([first, second][1 - callback_slot].parameter_type())
-                != Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-            || !matches!(self.typed.types().get([first, second][callback_slot].parameter_type()), Some(UnitTypeKind::Function { parameters, return_type, .. }) if parameters.is_empty() && self.typed.types().get(*return_type)==Some(&UnitTypeKind::Builtin(BuiltinType::Unit)))
-        {
-            return None;
-        }
         let printed = |statement| {
             let id = statement_expression(statement)?;
             let fact = self.typed.call(self.unit_expression(id))?;
@@ -236,9 +321,30 @@ impl Checker<'_> {
         let [scalar_read] = scalar_reads.as_slice() else {
             return None;
         };
-        if reference(*scalar_read)? != scalar_symbol {
+        if Some(reference(*scalar_read)?)
+            != first_call
+                .map(|(_, _, _, _, symbol, _, _)| symbol)
+                .or(scalar_symbol)
+        {
             return None;
         }
+        let first =
+            if let Some((statement, middle, call, scalar, symbol, callback, slot)) = first_call {
+                let (print, reads) = printed(middle)?;
+                if !reads.is_empty() {
+                    return None;
+                }
+                Some(FirstSite {
+                    statement,
+                    call: self.unit_expression(call),
+                    scalar: (self.unit_expression(scalar), symbol),
+                    callback: self.unit_expression(callback),
+                    callback_slot: slot,
+                    following_print: (middle, self.unit_expression(print)),
+                })
+            } else {
+                None
+            };
         let (_, root_reads) = printed(suffix)?;
         let [a_read, b_read] = root_reads.as_slice() else {
             return None;
@@ -265,7 +371,7 @@ impl Checker<'_> {
             preformed: Some([(left, left_symbol), (right, right_symbol)]),
             idle_provider: None,
             when_condition: None,
-            view_operand: Some(self.unit_expression(callback.value)),
+            view_operand: Some(self.unit_expression(callback)),
             alias: None,
             initial: chosen,
             chosen,
@@ -275,7 +381,8 @@ impl Checker<'_> {
                 prelude: [a, b, left, right],
                 suffix,
                 reads: [base(*a_read, a_symbol)?, base(*b_read, b_symbol)?],
-                scalar: (self.unit_expression(scalar.value), scalar_symbol),
+                scalar: (self.unit_expression(scalar), scalar_symbol),
+                first,
                 callback_slot,
             }),
         })
@@ -473,6 +580,80 @@ mod tests {
                         .count(),
                     1
                 );
+                assert!(shared.drops().contains(row));
+            }
+        }
+    }
+
+    #[test]
+    fn two_sync_sites_seal_original_operands_and_only_the_terminal_holder_drop() {
+        let source =
+            super::super::super::tests::selected_capture_probe::cb01_two_sync_sites_source();
+        for rooted in [false, true] {
+            let fixture = Fixture::standard_source("cb01-two-sites.ko", &source, rooted);
+            let unit = fixture.source(0);
+            let first =
+                UnitExpressionId::new(unit, fixture.expression(0, "invoke(times, selected)"));
+            let last = UnitExpressionId::new(unit, fixture.expression(0, "invoke(2, selected)"));
+            let shared = fixture.shared();
+            assert!(shared.diagnostics().is_empty());
+            assert!(shared.deferred().is_empty());
+            let proof = shared
+                .retained_alias_view(last)
+                .expect("sealed actual two-site continuation");
+            let initial = proof.first_call().unwrap();
+            assert_eq!(initial.call(), first);
+            assert_eq!(shared.retained_alias_view(first), Some(proof));
+            assert_eq!(shared.retained_alias_cleanup(proof.scope()), Some(proof));
+            assert_eq!(proof.ordered_statements().count(), 10);
+            assert_eq!(initial.callback_slot(), 1);
+            assert_eq!(proof.callback_slot(), 1);
+            assert_eq!(proof.points().1, last);
+            let chosen = fixture.local(0, "selected");
+            for loan in [
+                initial.view_end(),
+                initial.scalar_loan(),
+                proof.view_end(),
+                proof.scalar_loan(),
+            ] {
+                assert_eq!(
+                    shared
+                        .loans()
+                        .iter()
+                        .filter(|actual| *actual == loan)
+                        .count(),
+                    1
+                );
+            }
+            assert!(
+                matches!(initial.scalar_loan().target(),UnitLoanTarget::Place(place) if place.is_root() && place.root()!=chosen)
+            );
+            assert!(
+                matches!(proof.scalar_loan().target(),UnitLoanTarget::Temporary(arg) if *arg==proof.scalar_loan().argument())
+            );
+            for loan in [initial.view_end(), proof.view_end()] {
+                assert!(
+                    matches!(loan.target(),UnitLoanTarget::Place(place) if place.is_root()&&place.root()==chosen)
+                );
+            }
+            assert_eq!(proof.flat_chosen().point(), UnitDropPoint::CallReturn(last));
+            assert_eq!(
+                shared
+                    .drops()
+                    .iter()
+                    .filter(|row| row.target() == UnitDropTarget::Named(chosen))
+                    .collect::<Vec<_>>(),
+                vec![&proof.flat_chosen()]
+            );
+            assert!(
+                shared
+                    .drops()
+                    .iter()
+                    .all(|row| row.point() != UnitDropPoint::CallReturn(first))
+            );
+            for (row, member) in proof.root_drops().iter().zip(["a.marker", "b.marker"]) {
+                let read = UnitExpressionId::new(unit, fixture.expression(0, member));
+                assert_eq!(row.point(), UnitDropPoint::AfterExpression(read));
                 assert!(shared.drops().contains(row));
             }
         }

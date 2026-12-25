@@ -120,8 +120,12 @@ impl Checker<'_, '_> {
         let Some(ty) = self.symbol_type(*formal) else {
             return false;
         };
+        // Unit already has an ordinary incoming Shared loan in the physical ABI.
+        // Only the unused, source-qualified closed-body proof is missing; no
+        // read, drop, loan-end or erasure of that incoming formal is authorized.
+        let unused_unit = self.unit(ty) && inputs.typed.copyability(ty) == Copyability::Copyable;
         if inputs.typed.symbol_type(*formal) != Some(ty)
-            || !(self.string(ty) || self.closed_nonresource_class(ty))
+            || !(unused_unit || self.string(ty) || self.closed_nonresource_class(ty))
         {
             return false;
         }
