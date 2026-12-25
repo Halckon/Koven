@@ -78,9 +78,9 @@ impl DropPlanner<'_, '_> {
                 || signature.return_type() != consumer.return_type()
                 || formal.mode() != ParameterMode::Borrow
                 || formal.ty() != int
-                || !formal
+                || formal
                     .symbol()
-                    .is_some_and(|symbol| symbol.source_unit() == declared.source_unit())
+                    .is_none_or(|symbol| symbol.source_unit() != declared.source_unit())
                 || contract.parameter_span() != Some(formal.span())
                 || consumer.expression() != call
                 || consumer.receiver().is_some()

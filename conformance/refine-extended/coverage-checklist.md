@@ -332,3 +332,29 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 | D10 退役 / SPEC-0341 | [SPEC-1376](../../docs/archive/specs/1376-v1-n03-nullable-when-arms.md) 在 #992 已交付一般非空 when 视图：旧只写/先读再置空/工厂覆盖的专用识别删除。保留新的普通判空 lowering 与有效旧源码 oracle，不复活旧 fresh_guard、递归深度/DAG 证明或已退役模块。不删除仍有消费者的 Compatibility，共享设施与有效测试仍需逐项核销；当前树两项普查、实受影响定向、原生双入口与双宿主验收仍待实测。 |
 
 以上本地旧 e40 成果与 #992 的已交付范围分别记录；当前合流尚未形成新的通过证据或 PR。没有任何依据宣称全 E2/E3/D10 已完成。
+
+### 2026-12-25 · D10 冻结验收程序与真实 Project 路由缺口
+
+#992 后本地确切候选 `9bf3866318ea729770c2c006f9f1725d2104a66f`（tree `bef2d1e7f33d58ec9663746bc6de71894f1fc312`）普通 Unit、canonical 两项实际普查均 EXIT 0；不是当前主干的直接实测，也不是后继 `e398ab7a` 的实测。下表为冻结 13 个原样验收程序的真实发射实例，不是 13 次 native 或 Project 路由验收。`+` 后为以真实生成事件、源码根、FunctionId 入边核验的生成 Refine 实例，非按角色推定。canonical 数字为每个布局分别观察到的相同计数，含被调用的标准库实例；对应两图都经 SSA、LLVM 核验。普通、canonical 合计的 observed Compatibility、legacy、剩余未分类均为 0。
+
+| 冻结程序 | 9bf 实际 Unit / canonical 图 Refine 实例 | 原样公开 Project 行为历史证据 | 当前真实 Project 同对象 route + 输出 |
+| --- | --- | --- | --- |
+| `config_parse` | canonical basic 12 | d899 双入口精确 stdout | 未核验 |
+| `dag_refcount` | ordinary 6 | c073 历史双宿主全量 | 未核验 |
+| `enum_resource_custody` | canonical prepared-resource 4 | d899 双入口精确 stdout | 未核验 |
+| `expr_eval` | canonical basic 13 | d899 双入口精确 stdout | 未核验 |
+| `linked_stack` | ordinary 10 | c073 历史双宿主全量；原样双入口定向历史验收 | 未核验 |
+| `net_listener_lifecycle` | canonical basic 26+1 | d899 双入口精确 stdout | 未核验 |
+| `query_pipeline` | ordinary 9+3 | c073 历史双宿主全量；d44 历史实际 Project 精确输出 | 未核验（历史 9 Refine、3 生成未分类） |
+| `raii_state_machine` | ordinary 5 | c073 历史双宿主全量 | 未核验 |
+| `text_log_summary` | canonical constant 19+4 | d899 双入口精确 stdout | 未核验 |
+| `text_pipeline_v2` | canonical basic 30+5 | d899 双入口精确 stdout | 未核验 |
+| `varint_codec` | canonical basic 8 | d899 双入口精确 stdout | 未核验 |
+| `word_count` | ordinary 2 | c073 历史双宿主全量 | 未核验 |
+| `worker_pipeline` | canonical basic 4+3 | d899 双入口精确 stdout | 未核验 |
+
+证据分账：`9bf38663` ordinary / canonical 日志 SHA-256 分别为 `55c53a89109b30827d190920802854fc1a360ff7f46ee127520440ff9819f6b8` / `fd0fedc6dac705c2d5f95713c5077b662ea6770eefd2b5907c2a230a209e1406`。上述 d899693e 历史公开回归的 8 个程序均由同一 Darwin arm64 CLI（SHA-256 `95a019e396d85c5f1204c6b7d45549adef05f56ec4854ba4d4b472694fa11ae7`）运行冻结源码及 `package app` 前置头变换、`--project project.toml --entry app.main`，原始 stdout、stderr、状态与源码哈希相互绑定；不含路由发射记录。c073 的 13/13 双宿主历史全量是历史行为验收，不是当前树。历史 `250f7324` #938 两种双文件变体曾认证实际 Refine、同一发射/发布/链接对象及输出，非冻结 13；`d44eb19c` 的 `query_pipeline` 历史同对象部分证据不能补齐生成实例或当前树。旧观察桥没有交付当前源码，不恢复未经授权的接口。现有普通/标准库 canonical graph 使用真实源和路由观察，但没有经过 CLI Project manifest/entry 真实入口，也不产生链接对象，不能与另一次 stdout 合并成同对象见证。
+
+同树 `9bf38663` 最新定向 named 中间调用、原 owner 短借用后消费及 owning-call 结果返回三项各 1/1；Factory grouped computed scalar 的诊断实际通过但仍 Compatibility，held sibling 测试断言失败，C1 原样诊断仍 deferred（不是产品实现通过）。后继 `e398ab7a` 已合流 Factory 凭据窄修复及 held/C1 诊断修正，本段记录时它们仍待该确切树的真实验证，不将旧诊断结果计为新功能核销。
+
+**下一步建议（待独立评审与明确授权，未实现）：** 真实 Project 同对象 route 证据应使用现存 `project_build::emit_project_object` / `prepare_project_unit`、`unit_build::emit_unit_object` 与生产共用 native program/plan、原子对象发射。仅在测试构建启用最小跨 crate 观察，把现有每函数成功发射事件（来源、FunctionId、生成实例归类、实际路由）与一次真实 `app.main` manifest/entry、同一原子发布对象的内容哈希、链接输入和执行输出绑定；禁止再 lower 一次、强制路由、默认公开模式或按名称推断。如果确切最终树的同对象证据已经存在且输入与影响边界一致，直接复用，无需重复 stdout。尚无同树证据的合法程序才入待补账；未获新观察授权仍记未知，不以普通/仿真 Project 图代替。只有真实同对象路由、有效旧共享消费者/拒绝 oracle、最终固定树两入口及适用双宿主完整验收逐项成立，才可关闭 D10/SPEC-0341 或删除剩余 Compatibility。
