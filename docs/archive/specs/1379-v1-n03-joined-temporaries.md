@@ -33,3 +33,15 @@ Elvis、`if`、`when`、`!!` 选出的自有临时值，可以像调用结果一
 ## 验收
 
 `native_cli joined_temporaries`（7 例）：字段、文本、方法、容器、遍历的析构次序，分支提前离开，以及移走外层资源时的拒绝。
+
+## 本地实测
+
+macOS arm64，LLVM 21.1.8；1365–1369 与 1375–1379 并入 Guide v0.100 主干后一起运行，只选相关用例，其余交给 PR 的 CI。
+
+| 检查 | 结果 |
+|---|---|
+| `lang-cli` 定向：`conditional_ownership_cli` 全部；`native_cli` 的判空、汇合临时值、元素、字段读取用例 | 13 过；142 过，0 败（其中 1 条锁定旧限制的断言改为正例后复跑通过） |
+| `lang-codegen` 定向：`refine_subset_tests`、`nullable_when` | 393 过，0 败 |
+| `lang-frontend` 定向：元素读取、析构规划、字段读取 | 573 过，0 败 |
+| 合流前后二进制对照 826 个程序 | 523 个输出一致，6 个由拒绝变为可用，无回归 |
+| 三个 crate 的 clippy | 通过 |

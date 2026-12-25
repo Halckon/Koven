@@ -115,6 +115,20 @@ impl Builder<'_> {
         member: UnitExpressionId,
         receiver: ExpressionId,
     ) -> Result<(), String> {
+        // 可复制的元素字段在成员处按整个元素取值（SPEC-1375），诊断标在末级字段名上。
+        if let Some(element) = self.copied_element_field(member)?
+            && let Some((local, recheck)) = self.element_address(element)?
+        {
+            if recheck {
+                let Expression::Member { name_span, .. } =
+                    *self.src.expression(member.expression())?.payload()
+                else {
+                    return Err("general: field fact without a member".into());
+                };
+                self.recheck_element(local, element, bytes(name_span))?;
+            }
+            return Ok(());
+        }
         if let Some(field) = self.src.typed.aggregate_projection(member)
             && field.receiver()
                 == UnitAggregateProjectionReceiver::Expression(self.src.id(receiver))
@@ -140,16 +154,56 @@ impl Builder<'_> {
             return Ok(false);
         };
         if recheck {
-            let end = self.src.expression(self.ungroup(expr)?)?.span().end();
-            let at = Span {
-                start: end - 1,
-                end,
-            };
-            self.read(local, at);
-            self.field_reads
-                .push((local, at, bytes(self.src.expression(expr)?.span())));
+            let reported = bytes(self.src.expression(expr)?.span());
+            self.recheck_element(local, expr, reported)?;
         }
         Ok(true)
+    }
+
+    /// 在 `element` 的 `]` 处复核所属根，诊断区间取 `reported`。
+    fn recheck_element(
+        &mut self,
+        local: LocalId,
+        element: ExpressionId,
+        reported: Span,
+    ) -> Result<(), String> {
+        let end = self.src.expression(self.ungroup(element)?)?.span().end();
+        let at = Span {
+            start: end - 1,
+            end,
+        };
+        self.read(local, at);
+        self.field_reads.push((local, at, reported));
+        Ok(())
+    }
+
+    /// `xs[i].child.id`：叶子可复制时，字段链起点处的元素下标表达式。
+    fn copied_element_field(
+        &self,
+        member: UnitExpressionId,
+    ) -> Result<Option<ExpressionId>, String> {
+        let typed = self.src.typed;
+        if !typed
+            .expression_type(member)
+            .is_some_and(|ty| typed.copyability(ty) == Copyability::Copyable)
+        {
+            return Ok(None);
+        }
+        let mut current = member;
+        loop {
+            let Some(UnitAggregateProjectionReceiver::Expression(receiver)) = typed
+                .aggregate_projection(current)
+                .filter(|field| field.kind() == UnitAggregateProjectionKind::Field)
+                .map(|field| field.receiver())
+            else {
+                return Ok(None);
+            };
+            let receiver = self.src.id(self.ungroup(receiver.expression())?);
+            if typed.element_place(receiver).is_some() {
+                return Ok(Some(receiver.expression()));
+            }
+            current = receiver;
+        }
     }
 
     /// 直接名称或字段链后的连续下标先由内到外求地址。中间元素作 receiver 时不取值，

@@ -971,19 +971,14 @@ fn temporary_root_field_receiver_is_a_structured_diagnostic() {
     );
 }
 
+/// SPEC-1377：具名对象字段上的 `inout` 方法沿字段独占借用，改写对后续读取可见。
 #[test]
-fn named_field_inout_receiver_stays_outside_the_borrow_route() {
+fn named_field_inout_receiver_mutates_the_field_in_place() {
     let program = format!(
         "{RECEIVER_PRELUDE}fun main(): Unit {{\n    var h = Holder(Tag(1))\n    h.tag.bump()\n    val v = h.tag.show()\n    println(\"${{v}}\")\n}}\n"
     );
-    for output in run_single_and_project("check", &program) {
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-    }
     for output in run_single_and_project("run", &program) {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_ne!(output.status.code(), Some(0), "{output:?}");
-        assert!(stderr.contains("UnsupportedNode"), "{stderr}");
-        assert!(!stderr.contains("argument place"), "{stderr}");
-        assert!(!stderr.contains("InvalidModel"), "{stderr}");
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(output.stdout, b"2\n", "{output:?}");
     }
 }

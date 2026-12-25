@@ -170,3 +170,35 @@ fn narrowed_owner_moves_once_per_iteration() {
         b"kept 2\ntake 4\ndrop 4\ndrop 5\nend\ndrop 2\ndrop 1\n",
     );
 }
+
+/// `own fun` 接管判空后的接收者：每条路径析构一次，空值路径不调用。
+#[test]
+fn an_own_method_consumes_the_narrowed_receiver_once() {
+    check(
+        r#"class Job(val id: Int) { deinit() { println("end ${this.id}") }
+    own fun run(): Int { return this.id * 10 }
+    own fun with(own item: Res, n: Int): Int { return this.id + item.id + n } }
+class Note(val text: String) { own fun open(): String { return this.text.clone() } }
+fun job(id: Int): Job? { if (id == 0) { return null }
+    return Job(id) }
+fun note(id: Int): Note? { if (id == 0) { return null }
+    return Note("n${id}") }
+fun early(own j: Job?): Int { if (j == null) { return -1 }
+    return j.run() }
+fun local(id: Int): Int { val j = job(id)
+    if (j != null) { return (j).with(Res(5), 1) }
+    return -2 }
+fun main(): Unit {
+    println("${early(job(1))}")
+    println("${early(null)}")
+    println("${local(2)}")
+    println("${local(0)}")
+    val n = note(3)
+    if (n == null) { return }
+    println(n.open())
+    println("done")
+}
+"#,
+        b"end 1\n10\n-1\ndrop 5\nend 2\n8\n-2\nn3\ndone\n",
+    );
+}
