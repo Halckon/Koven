@@ -9,9 +9,12 @@ use super::{
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
-    ownership_checking::{LoanKind, UnitLoanFact, UnitLoanTarget, UnitOwnershipPlace},
+    ownership_checking::{
+        LoanKind, UnitClosureCaptureDescriptor, UnitClosureCaptureSource, UnitLoanFact,
+        UnitLoanTarget, UnitOwnershipPlace,
+    },
     parser::{BinaryOperator, Expression},
-    type_checking::{Copyability, UnitExpressionId},
+    type_checking::{Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeKind},
 };
 
 impl Checker<'_> {
@@ -147,6 +150,31 @@ impl Checker<'_> {
         operand: ExpressionId,
     ) -> Result<Option<UnitExpressionId>, OwnershipCheckingError> {
         self.temporary_projection_owner(self.element_read_root(operand)?)
+    }
+
+    /// 原生闭包环境不能保存 `View` 描述符的借用，具名形参的捕获须在检查阶段拒绝（SPEC-1336）。
+    /// 可信扩展的接收者 `this` 只供标准库的列表初始化器使用，由专门的同步路径承载。
+    pub(super) fn captures_view_parameter(
+        &self,
+        capture: &UnitClosureCaptureDescriptor,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let UnitClosureCaptureSource::Symbol(symbol) = capture.source() else {
+            return Ok(false);
+        };
+        let is_view = self
+            .typed
+            .symbol_type(symbol)
+            .and_then(|ty| self.typed.types().get(ty))
+            .is_some_and(|ty| {
+                matches!(
+                    ty,
+                    UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::View,
+                        ..
+                    }
+                )
+            });
+        Ok(is_view && self.sources.slice(capture.reference_span())? != "this")
     }
 
     fn element_read_root(

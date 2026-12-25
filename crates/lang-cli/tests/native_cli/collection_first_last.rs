@@ -5,6 +5,9 @@ use super::*;
 // SPEC-1333：同为容器元素的就地借用读取，由只读运算触发。
 #[path = "collection_first_last/element_reads.rs"]
 mod element_reads;
+// SPEC-1336：`View` 的 Copyable 元素按值读取，与 `List` 对照。
+#[path = "collection_first_last/view_element_reads.rs"]
+mod view_element_reads;
 
 #[test]
 fn first_and_last_work_on_array_list_mutable_list_and_view_with_copyable_and_move_only() {
@@ -197,20 +200,23 @@ fun main(): Unit {
         "expected borrow escape diagnostic, got: {stderr}"
     );
 
-    // 4. User code indexing View<T> directly remains rejected.
+    // 4. 用户源码仍不能取出 View 的 MoveOnly 元素；Copyable 元素的取值见 view_element_reads（SPEC-1336）。
     let view_index = directory.join("view_index.ko");
     fs::write(
         &view_index,
         r#"
 import koven.algorithms.*
 fun main(): Unit {
-    val xs = listOf(1, 2)
+    val xs = listOf("a", "b")
     borrow val v = xs.take(1)
-    println("${v[0]}")
+    val taken = v[0]
+    println(taken)
 }
 "#,
     )
     .unwrap();
     let out = run([OsStr::new("check"), view_index.as_os_str()]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("error[L0165]"), "{stderr}");
 }

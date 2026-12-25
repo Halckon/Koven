@@ -64,7 +64,7 @@ impl Checker<'_, '_> {
         typed.container_construction(id).is_some()
             || typed.container_size(id).is_some()
             || typed.container_get_or_null(id).is_some()
-            || typed.element_place(id).is_some()
+            || self.inputs.value_element(id).is_some()
             || typed.container_append(id).is_some()
             || typed.container_clear(id).is_some()
             || typed.container_remove_at(id).is_some()
@@ -87,7 +87,7 @@ impl Checker<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression);
         }
-        if typed.element_place(id).is_some() {
+        if self.inputs.value_element(id).is_some() {
             return self.container_index(expression);
         }
         if typed.container_append(id).is_some() {
@@ -333,7 +333,7 @@ impl Checker<'_, '_> {
 
     fn container_index(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some((descriptor, range)) = self.inputs.value_element(id) else {
             return false;
         };
         let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
@@ -345,10 +345,15 @@ impl Checker<'_, '_> {
             Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
             Copyability::Unknown | Copyability::Error => false,
         };
+        let container_element = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || container_element != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
             || !supported
         {

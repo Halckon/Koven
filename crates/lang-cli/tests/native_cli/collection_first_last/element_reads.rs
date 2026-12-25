@@ -248,7 +248,7 @@ fn out_of_bounds_element_reads_abort_before_the_operator() {
     }
 }
 
-/// 只有只读运算放开用户代码的 `View` 下标；取出值与 Copyable 元素仍按原合同拒绝。
+/// MoveOnly 元素的 `View` 下标只用于只读运算，取出值仍被拒绝；Copyable 元素见 `view_element_reads`（SPEC-1336）。
 #[test]
 fn view_subscripts_outside_read_only_operators_stay_rejected() {
     let directory = TestDirectory::create();
