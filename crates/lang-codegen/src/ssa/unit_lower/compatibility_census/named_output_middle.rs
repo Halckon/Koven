@@ -140,7 +140,6 @@ fn original_named_literal_and_nullary_middle_routes() {
     );
     assert_ne!(negative, effectful);
     let mut verified = 0;
-    let mut failures = Vec::new();
     for (label, source, nullary) in [
         ("literal", literal.as_str(), false),
         ("nullary", effectful.as_str(), true),
@@ -295,19 +294,48 @@ fn original_named_literal_and_nullary_middle_routes() {
                 );
             }
 
-            let (lowered, completed) = observe(|| unit.lower_entry(declaration("main")));
-            let (program, entry) = match lowered {
-                Ok(pair) => pair,
-                Err(error) => {
-                    println!(
-                        "named-output {label} rooted={rooted} actual-rejection={error:?} partial={completed:?}"
+            let (program, entry, route) = crate::ssa::refine::route_gate_trace::observe(
+                &[("named-output-middle.ko", f_span.start(), f_span.end())],
+                || {
+                    let (lowered, completed) = observe(|| unit.lower_entry(declaration("main")));
+                    let (program, entry) = lowered.unwrap_or_else(|error| {
+                        panic!(
+                            "named-output {label} rooted={rooted} actual-rejection={error:?} partial={completed:?}"
+                        )
+                    });
+                    crate::ssa::verify::verify_program(&program).unwrap();
+                    crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+                    let module = program.module(entry.module()).unwrap();
+                    let [function] = module
+                        .functions
+                        .iter()
+                        .filter(|f| f.origin == Origin::Source(f_span))
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one actual authored f");
+                    };
+                    let key = (function.name.clone(), f_span.start(), f_span.end());
+                    let records = completed
+                        .iter()
+                        .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                        .collect::<Vec<_>>();
+                    let [route] = records.as_slice() else {
+                        panic!("one actual completed route: {completed:?}");
+                    };
+                    assert!(
+                        matches!(*route, "refine" | "compatibility"),
+                        "{completed:?}"
                     );
-                    failures.push((label, rooted));
-                    continue;
-                }
-            };
-            crate::ssa::verify::verify_program(&program).unwrap();
-            crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+                    crate::ssa::refine::route_gate_trace::verify(|path, start, end| {
+                        assert_eq!(
+                            (path, start, end),
+                            ("named-output-middle.ko", f_span.start(), f_span.end())
+                        );
+                        (f_span, *route)
+                    });
+                    (program, entry, *route)
+                },
+            );
             let module = program.module(entry.module()).unwrap();
             let emitted = |name| {
                 let origin = Origin::Source(unit.declaration_span(declaration(name)));
@@ -322,18 +350,6 @@ fn original_named_literal_and_nullary_middle_routes() {
                 function
             };
             let f = emitted("f");
-            let key = (f.name.clone(), f_span.start(), f_span.end());
-            let records = completed
-                .iter()
-                .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
-                .collect::<Vec<_>>();
-            let [route] = records.as_slice() else {
-                panic!("one actual completed route: {completed:?}");
-            };
-            assert!(
-                matches!(*route, "refine" | "compatibility"),
-                "{completed:?}"
-            );
             println!(
                 "named-output {label} rooted={rooted} actual-route={route} f={:?}",
                 f.id()
@@ -410,9 +426,5 @@ fn original_named_literal_and_nullary_middle_routes() {
             verified += 1;
         }
     }
-    assert!(
-        failures.is_empty(),
-        "original verified shapes regressed: {failures:?}"
-    );
     assert_eq!(verified, 4);
 }

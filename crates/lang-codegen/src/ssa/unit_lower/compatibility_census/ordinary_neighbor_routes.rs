@@ -424,12 +424,57 @@ fn original_unused_borrowed_class_with_owned_scalar_reports_actual_route() {
             abort.terminator.as_ref().unwrap().kind,
             TerminatorKind::Abort
         );
+        assert_ne!(when_true.target, when_false.target);
         let success = function.block(when_false.target).unwrap();
-        assert_eq!(
-            success.terminator.as_ref().unwrap().kind,
-            TerminatorKind::Return {
-                values: vec![*value]
+        let TerminatorKind::Return { values } = &success.terminator.as_ref().unwrap().kind else {
+            panic!("actual normal Add successor returns");
+        };
+        let [returned] = values.as_slice() else {
+            panic!("one actual scalar result")
+        };
+        use crate::ssa::borrow_memory_test_support::borrowed_cleanup_carrier::{
+            incoming, parameter,
+        };
+        let predecessors = incoming(function, success.id);
+        let [(predecessor, edge)] = predecessors.as_slice() else {
+            panic!("only the successful checked arithmetic edge may enter this block");
+        };
+        assert_eq!(*predecessor, add.block);
+        assert_eq!(*edge, when_false);
+        assert_eq!(edge.arguments.len(), success.parameters.len());
+
+        // The ordinary emitter allocates live successor parameters before it
+        // emits instructions. Return may therefore read the transported Add
+        // result, not the result's defining ValueId. Authenticate its exact
+        // live column on the actual false (no overflow) edge. The preceding
+        // verifier also checks dominance for a directly returned Add result.
+        let exact_result = |candidate| {
+            let candidate = EntityId::Value(candidate);
+            let produced = EntityId::Value(*value);
+            if candidate == produced {
+                return true;
             }
+            parameter(function, candidate).is_some_and(|(target, slot)| {
+                target == success.id
+                    && edge.arguments.get(slot) == Some(&produced)
+                    && function.entity(candidate).unwrap().ty
+                        == function.entity(produced).unwrap().ty
+            })
+        };
+        assert!(
+            !exact_result(*scalar),
+            "same-type incoming operand is not the sum"
+        );
+        assert!(
+            !exact_result(right),
+            "same-type literal operand is not the sum"
+        );
+        assert!(
+            exact_result(*returned),
+            "return must deliver the actual Add result"
+        );
+        println!(
+            "borrowed-scalar-result rooted={rooted} produced={value:?} returned={returned:?} edge={edge:?}"
         );
         let key = (function.name.clone(), span.start(), span.end());
         let observed: Vec<_> = routes
