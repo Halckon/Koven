@@ -1,0 +1,78 @@
+//! SPEC-1335：`check` 通过的程序在 `build` 中不得以内部错误失败。每个程序走单文件与项目两个入口，
+//! 断言输出；macOS 另以 `leaks` 核对堆值恰好释放（重复释放会使程序异常退出）。
+use super::assert_both_native_entries;
+
+type Program = (&'static str, &'static str, &'static [u8]);
+
+/// 同程序另有同型 Map 移除时，可空值改用 MapResult 表示；`return` / `continue` / `break`
+/// 三种早退仍须识别它，空值边只退役空包装。
+const ELVIS_MAP_RESULT: Program = (
+    "elvis_map",
+    r#"
+class Tag(val name: String)
+fun list(c: Boolean): List<Int>? = if (c) listOf(1, 2) else null
+fun text(c: Boolean): String? = if (c) "te" + "xt" else null
+fun tag(c: Boolean): Tag? = if (c) Tag("t" + "ag") else null
+fun viaReturn(c: Boolean): Unit {
+    val kept = "k" + "ept"
+    val r = list(c) ?: return
+    println("${r.size} " + kept)
+}
+fun viaText(c: Boolean): Int {
+    val r = text(c) ?: return 0
+    println(r)
+    return 1
+}
+fun viaTag(c: Boolean): Unit {
+    val r = tag(c) ?: return
+    println(r.name)
+}
+fun viaLoops(): Unit {
+    for (i in 0..<3) {
+        val r = list(i != 1) ?: continue
+        println("c${i} ${r[1]}")
+    }
+    for (i in 0..<3) {
+        val r = list(i == 0) ?: break
+        println("b${i} ${r[0]}")
+    }
+}
+fun size(l: List<Int>): Unit { println("${l[0]}") }
+fun lookups(): Unit {
+    var a = mutableMapOf<Int, List<Int>>()
+    a.put(1, listOf(5))
+    val x = a.remove(1)
+    if (x != null) { size(x) }
+    var b = mutableMapOf<Int, String>()
+    b.put(1, "s" + "v")
+    println("${b.remove(2) == null}")
+    var c = mutableMapOf<Int, Tag>()
+    c.put(1, Tag("m" + "t"))
+    val z = c.remove(1)
+    if (z != null) { println(z.name) }
+}
+fun main(): Unit {
+    viaReturn(true)
+    viaReturn(false)
+    println("${viaText(true) + viaText(false)}")
+    viaTag(true)
+    viaTag(false)
+    viaLoops()
+    lookups()
+}
+"#,
+    b"2 kept\ntext\n1\ntag\nc0 2\nc2 2\nb0 1\n5\ntrue\nmt\n",
+);
+
+#[test]
+fn diverging_elvis_accepts_map_result_representation() {
+    assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn build_parity_programs_report_zero_leaks() {
+    let programs = [ELVIS_MAP_RESULT];
+    let failures = super::macos_leaks::check_programs("", &programs, &[]);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
