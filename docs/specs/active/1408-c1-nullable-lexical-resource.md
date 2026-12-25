@@ -12,7 +12,7 @@
 | 前置 Spec | [SPEC-0943](../../archive/specs/0943-conditional-resource-observation.md)；[SPEC-1376](../../archive/specs/1376-v1-n03-nullable-when-arms.md)（均只授权各自已归档的有界边界） |
 | 前置 ADR | [ADR-0017](../../adr/accepted/0017-nullable-handle-ssa-abi.md) |
 | 关联 ADR | [ADR-0032](../../adr/accepted/0032-ownership-refinement-layer.md) |
-| 阻塞项 | FE sealed receipt 与实际 Refine 两级同型 owner transport、CLI host 及精确实测尚未完成；不允许仅删 marker 或扩大现有 gate |
+| 阻塞项 | 有界本地 FE/Refine/CLI 定向实测已通过；待最终固定树的受影响全量验收、真实 Project 同对象路由、适用双宿主验收及交付；不允许仅删 marker 或扩大现有 gate |
 | 影响范围 | `lang-frontend`、`lang-codegen`、`lang-cli`，现有单文件/Project/SSA 验收 |
 | 语言语义变更 | 否。不修改 Guide、公开语法、ABI、nullable 表示或新诊断码 |
 
@@ -100,9 +100,9 @@ CLI host 边界为 `lang-cli/src/unit_build/resource_intake.rs::ResourceIntake::
 | 一般化任意多根/多层 CFG 条件 owner lattice | 长期可统一，但无当前实现/验收证据支持，不在本片。 |
 | 复用原 carrier 协议，sealed 原 nullable root 的两级同型合流 | 推荐，前提是实际同型 MoveOnly CFG transport、原 lexical hook 与唯一 source-aware consumer 均可认证；任一点不成立则保留原拒绝，回到审查。 |
 
-按批准的范围拆两个独立 donor：FE 先交 sealed fact、真实 raw 边和 lexical finish 证据（无 CG 授权旁路）；CG 在同一合同接口及真实 SEAL 上交 source-aware 两级 transport；主 agent 合流、一次串行构建/验证。不得将任一 donor 的局部成功当端到端通过。本 Spec 已获批准；两端必须各自保留上述 fail-closed 边界，不允许独立实现扩展范围。当前尚未完成生产实现或验收。任何超出该窄片的需要另行评审。
+按批准的范围拆两个独立 donor：FE 先交 sealed fact、真实 raw 边和 lexical finish 证据（无 CG 授权旁路）；CG 在同一合同接口及真实 SEAL 上交 source-aware 两级 transport；主 agent 合流、一次串行构建/验证。不得将任一 donor 的局部成功当端到端通过。本 Spec 已获批准；两端必须各自保留上述 fail-closed 边界，不允许独立实现扩展范围。本地有界实现和定向验收已完成（见 §7）；正式交付及其余全量验收未完成。任何超出该窄片的需要另行评审。
 
-## 6. 验收矩阵（以下是拟议测试，不是实测）
+## 6. 验收合同（实际定向结果见 §7）
 
 | 层 | 正例 | 保留/新增反例 |
 |---|---|---|
@@ -111,16 +111,26 @@ CLI host 边界为 `lang-cli/src/unit_build/resource_intake.rs::ResourceIntake::
 | 公开 native 两入口 | 只替换原空 main 为 `f(null,false); f(R(1),false); f(R(2),true)`，精确 stdout `mid\ndrop 1\n2\ndrop 2\nmid\n`；null 无输出，retain 在 mid 后 drop，consume sink 中 drop 后 mid；exit0、空 stderr，可将 null/true 追加同一测试，不多开重复验证。 | inner true `eat(o)` 后再读 `o.n` 明确 L0131，两入口拒绝无 executable；原另外两个 deferred 保持原诊断与不生成 executable。不扩大已有 Guide、Socket、任意 CFG、循环/回调/多根。 |
 | 合流 gates | 一次串行定向 FE/CG/CLI，workspace check、strict Clippy、受影响旧两根资源控制、#992 nullable_when_arm 四原生与普通/canonical census；所有结果按确切树归属。 | 不把旧 ordinary/canonical zero Compatibility census 当本项不存在（该合法源先被拒绝）；不重复旧历史、不纳入 Socket FD、不宣称全局 D10/E2/E3 退役。 |
 
-现阶段只有 §1 的真实拒绝与原始 planner 观察证据；新实现、测试和批准后验收尚未执行。独立前端与 SSA/LLVM 审查已确认本实施范围，事实类型/接口名称为内部候选，合流时仍应按实际接口核对。
+§1 为批准前的历史拒绝，不能覆盖 §7 的真实本地结果。独立前端与 SSA/LLVM 审查已确认本实施范围；当前内部凭据为 `PreparedNullableLexicalResource`，不改变既有公开语言表面。
 
 
 ## 7. 分工及实施验收账本
 
-- [ ] FE：同源真实候选、两层边与 lexical finish witness，封闭且排他的 prepared receipt，原 marker restored 和原 null-edge row 精确替换；保持普通 gate、L0131 与其他拒绝不变。
-- [ ] CG：按 sealed 身份唯一实际 consumer、完整 actual predecessors、两级同型 CFG owner transport 和唯一 lexical cleanup；严格源身份与 SSA/LLVM 反例，原未调用 `f` 的空 main 实际 lowering。
-- [ ] CLI host：同源 Single、唯一实际用户 Project 的准入与 Disabled/跨源/triple-special 拒绝；保留所有旧 receipt scopes。
-- [ ] CLI 原样：两个入口实际 `check`/build/run，stdout 与空 stderr、退出码、没有遗留产物；只晋级原三组中的第一形状，另外两条原 deferred 和独立 nested L0131 check/build 无 executable 仍成立。
-- [ ] 合流：唯一串行 slot 完成 §6 对应新旧最窄测试、workspace all-target check、三 crate strict Clippy、格式/行数/文档门禁；remote CI 与最终合入另记，不重复历史计数。
+- [x] FE：同源真实候选、两层边与 lexical finish witness，封闭且排他的 prepared receipt，原 marker restored 和原 null-edge row 精确替换；保持普通 gate、L0131 与其他拒绝不变。
+- [x] CG：按 sealed 身份唯一实际 consumer、完整 actual predecessors、两级同型 CFG owner transport 和唯一 lexical cleanup；严格源身份与 SSA/LLVM 反例，原未调用 `f` 的空 main 实际 lowering。
+- [x] CLI host：同源 Single、唯一实际用户 Project 的准入与 Disabled/跨源/triple-special 拒绝；保留所有旧 receipt scopes。
+- [x] CLI 原样：两个入口实际 `check`/build/run，stdout 与空 stderr、退出码、没有遗留产物；只晋级原三组中的第一形状，另外两条原 deferred 和独立 nested L0131 check/build 无 executable 仍成立。
+- [ ] 合流：已完成定向 13 组分树验收（下列证据）；其余受影响全量普查、最终固定树格式/行数/文档门禁、remote CI 与最终合入另记，不重复历史计数。
 - [ ] 验收账本、实现事实与清单按确切 tree/实际 log 更新；正式 done/归档、库存和依赖图迁移必须待真实验收及主 agent 确认，不据批准或局部 test 宣称完成。
 
-当前批准前历史原始拒绝的证据见 §1；上列为批准后的待验收项。无 native/SSA 新通过、PR、main 合入或双宿主发布证据。表面语法门禁 N/A（无语法变化）；不纳入 Socket FD 检查。所有后续提交以本 Spec 为界。
+### 2026-12-26 · 实际本地实施与定向验收
+
+官方 main 仍为 `127ac7f784cc437371824f0f7dd882f6d7856c58`（#992）。本地合流 `cc213bc41cff8c4c595cc252030d82a6c6c66bb9` 的初次 workspace check 因 SPEC-1379 测试实参类型失败；修复该测试及 FE 公共 getter 文档后，确切候选 `9ce3f7601994905bc0c37221454927e00a7e89a2`（tree `c663fa0756e5073f2d67a326d057f81912435d7b`）实际 **12/13 EXIT 0**：workspace all-target check、三 crate strict Clippy、CG 原样/拒绝/既有 scoped gate、CLI host/CF4/CF5、公开 C1 正负两项及 SPEC-1379 两项 native 回归。唯一失败为 FE 重复移动负例误把 Int 直接传给 String println，实际 L0084 span188..191；该轮首布局原样 receipt 已成功，不能把整个 FE 项记为通过。
+
+确切后继 `fe13d5931232e684a595462f6f625ba61e7fa244`（tree `3770d40124476a2795422bca9b6c636da98179fa`）只修改负例 `println(o.n)` 为与公开 CLI 一致的 `println("\${o.n}")`，不改生产代码、原正例或 L0131 断言；实际仅重跑此前失败 FE 项，**1/1 EXIT 0**，两布局各七条真实 raw 事件、sealed receipt、原 marker restored、raw null-edge row 精确替换、反例及普通 validate 拒绝均通过。12 个未受影响的组仍归前树实际证据，合计定向 13 组核销，不称后树全量重跑。
+
+CG 原样两布局实测相同确切源 inner marker span163..176；实际唯一 f 为 F2，内层 B5/V5、外层 B6/V6，同型 carrier；sink i1、literal output i8、lexical Drop i11，真实 source-aware Refine、SSA 和 LLVM 验证均通过，ordinary 仍 deferred。数字 ID 只为本次追溯。CLI 真实 single/Project 正例 check/build/执行四条输入（null false/true、retain、consume）准确 stdout `mid\ndrop 1\n2\ndrop 2\nmid\n`、exit0、stderr 空，两个原邻例仍 deferred；独立 L0131 两入口 check/build 不生成 executable。CF4/5 旧 host 回归及两个 SPEC-1379 合侧/负侧 native 控制同轮通过。
+
+可核验原日志 SHA-256（前树）：CG 原样 `4dc200dc9545290c44e58cc440830331cfcd8a3acbe5d766a92417e29b0d2f04`，CG 结构负控 `c69a84204e793ef6510c14b4ccdc0bb852c4574989ba0f7ca6980234262c63e5`，CLI host `8332c61749abbebcb0687957772dc02f0c7522abb6e4bb0c412ecf55cb59596f`，公开原样 `73031da3f349cb366c59e179cccf60796a2a2fc3286673f692d464465cd24310`，公开 L0131 `5810b9b05a9f32f904c8e78a12c166b91840b58ea5a2bec0862c0e29af08d34d`；前树失败 FE `471f2cdd81810cc02da626e7bcad18bbec3660dc55680667d5d1b3a2d8f46cf2`；后树实测 FE `81a13234cbe9ae8d1bbb1f602207000a3983e0f0ef9b78afee691c84a571755d`，日志清单 SHA-256 `6c3148cbd58497dd52fb131d5eb8915a5acc6c8ff69453e36c2dc4aa25e83b66`。
+
+该 Spec 保持 approved、active（原用户授权未变），不是 released/done/归档，不启用新 Guide。以上只核销本有界 C1，不外推任意多层/跨源合流、逃逸或动态 owner；后续另做真实 Project 同一对象 route + 输出的 13 冻结程序普查（当前仍未知），不由普通/标准库 canonical 图推定。当前未创建新 PR、未合入 main、未完成本候选双宿主发布。D10/SPEC-0341 不随之关闭。表面语法门禁 N/A（无语法变化）；不纳入 Socket FD。所有后续提交以本 Spec 为界。
