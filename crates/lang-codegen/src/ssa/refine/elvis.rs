@@ -743,11 +743,13 @@ pub(super) fn named_owned_parameter_join(
     if !branch_exits_balanced(inputs, expression, right, Some(symbol)) {
         return None;
     }
-    owned_join_payload(inputs, payload).then_some((symbol, payload))
+    // 具名资源所有者在右侧边上的析构尚未规划，仍不准入。
+    (inputs.typed.is_resource_type(payload) == Some(false) && owned_join_payload(inputs, payload))
+        .then_some((symbol, payload))
 }
 
 /// SPEC-0921: an owned nullable call temporary joins with a falling-through fallback of
-/// the same MoveOnly, non-resource payload. The call is a direct top-level declaration
+/// the same MoveOnly payload. The call is a direct top-level declaration
 /// call with scalar actuals; the Elvis is a statement-level `val` initializer or
 /// `return` value outside any loop or lambda, or the whole expression body. The frontend hands the temporary to the Elvis
 /// without planning any cleanup, so the null edge must retire the empty wrapper itself.
@@ -907,11 +909,11 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String, concrete class, enum class,
-/// sequential container, or map payload.
+/// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
+/// container, or map payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
-        || inputs.typed.is_resource_type(payload) != Some(false)
+        || inputs.typed.is_resource_type(payload).is_none()
     {
         return false;
     }

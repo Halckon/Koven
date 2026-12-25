@@ -71,6 +71,21 @@ impl DropPlanner<'_, '_> {
         Ok(())
     }
 
+    /// Elvis、`if`、`when` 与 `!!` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
+    fn is_joined_value(&self, expression: ExpressionId) -> Result<bool, OwnershipCheckingError> {
+        let node = self.checker.parsed.ast().expressions().get(expression)?;
+        Ok(matches!(
+            node.payload(),
+            Expression::If { .. }
+                | Expression::When { .. }
+                | Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: crate::parser::BinaryOperator::Elvis,
+                    ..
+                }
+        ))
+    }
+
     pub(super) fn drop_copied_field_owner(
         &mut self,
         field: ExpressionId,
@@ -158,14 +173,16 @@ impl DropPlanner<'_, '_> {
             declaration
         } else {
             let unit = self.checker.unit_expression(constructor);
-            let Some(call) = self.checker.typed.call(unit) else {
-                return Ok(());
+            let owned = match self.checker.typed.call(unit) {
+                Some(call) => {
+                    matches!(
+                        call.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    ) && call.result_source() == CallableResultSource::Owned
+                }
+                None => self.is_joined_value(constructor)?,
             };
-            if !matches!(
-                call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            ) || call.result_source() != CallableResultSource::Owned
-            {
+            if !owned {
                 return Ok(());
             }
             let Some(UnitTypeKind::Nominal { declaration, .. }) = self

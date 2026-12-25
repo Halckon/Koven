@@ -1,6 +1,7 @@
 //! Do not repurpose null assertion lowering: a returning null edge must clean up.
 use super::*;
 use lang_frontend::name_resolution::UnitSymbolId;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Builder<'_, '_> {
     pub(super) fn copyable_elvis_join(
@@ -275,6 +276,7 @@ impl Builder<'_, '_> {
             span,
         )?;
         let control = self.unit(expression);
+        let outer = self.bindings.clone();
         // The null edge keeps the original wrapper available to RHS calls. Only
         // the already planned RHS edges can release it.
         self.enter(absent);
@@ -294,6 +296,7 @@ impl Builder<'_, '_> {
         }
         entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
+        let absent_dead = self.dead.clone();
         self.goto(join, span)?;
         entry.restore(self);
         self.enter(present);
@@ -304,6 +307,7 @@ impl Builder<'_, '_> {
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
+        self.require_same_owners(&outer, &absent_dead, span)?;
         self.goto(join, span)?;
         self.enter(join);
         Ok(Lowered::Value(result))
@@ -362,15 +366,17 @@ impl Builder<'_, '_> {
             span,
         )?;
         let control = self.unit(expression);
+        let outer = self.bindings.clone();
         self.enter(absent);
         // This edge proves the wrapper holds no payload to destroy.
         self.push(ROp::Drop { owner }, Vec::new(), span)?;
-        self.temporaries.clear();
+        // 右侧里的 `?` 或跳转离开整个外层表达式，出口要析构先前操作数的临时值。
+        self.temporaries.clone_from(&outer_temporaries);
         let fallback = self.required(right)?.ok_or_else(invalid)?;
         self.deliver(right);
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
-        if !self.temporaries.is_empty()
+        if self.temporaries != outer_temporaries
             || !self.pending_views.is_empty()
             || self.pending_call_loans != entry.call_loans
             || !self.short_ranges.is_empty()
@@ -380,6 +386,8 @@ impl Builder<'_, '_> {
         }
         entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
+        self.sync_dead();
+        let absent_dead = self.dead.clone();
         self.goto(join, span)?;
         entry.restore(self);
         self.enter(present);
@@ -394,10 +402,29 @@ impl Builder<'_, '_> {
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
+        self.require_same_owners(&outer, &absent_dead, span)?;
         self.goto(join, span)?;
         self.enter(join);
         self.temporaries = outer_temporaries;
         Ok(Lowered::Value(result))
+    }
+
+    /// 右侧移走的外层绑定须在另一条边上也已析构。frontend 不为资源类型登记该析构，此时按未实现
+    /// 拒绝，否则跳过右侧的路径会泄漏它。
+    fn require_same_owners(
+        &mut self,
+        outer: &BTreeMap<UnitSymbolId, Slot>,
+        absent_dead: &BTreeSet<UnitSymbolId>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.sync_dead();
+        if absent_dead
+            .symmetric_difference(&self.dead)
+            .any(|symbol| outer.contains_key(symbol))
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        Ok(())
     }
 }
 

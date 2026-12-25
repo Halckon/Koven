@@ -306,6 +306,7 @@ impl Builder<'_, '_> {
                 .typed
                 .construction(self.unit(*expression))
                 .is_some()
+                || self.inputs.is_joined_value(*expression)
                 || self
                     .inputs
                     .typed

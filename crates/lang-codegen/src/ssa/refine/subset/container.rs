@@ -367,7 +367,7 @@ impl Checker<'_, '_> {
                         .is_some_and(|symbol| {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
-                || (self.unit(element_ty)
+                || (self.copyability_of(element_ty) == Copyability::Copyable
                     && self.inputs.typed.expression_category(descriptor.receiver())
                         == Some(ExpressionCategory::Temporary)
                     && self.expression(receiver))
@@ -801,8 +801,10 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
+        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
         self.has_temporary_for_requiring_anchor |= ok
             && is_temporary
+            && !self.inputs.is_joined_value(self.ungrouped(source))
             && !self.record_temporary_iteration_exits(plan)
             && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {

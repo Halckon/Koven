@@ -6,7 +6,7 @@ use lang_frontend::{
         LoanKind, OwnershipBindingKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess,
         UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
@@ -110,8 +110,8 @@ impl RefineInputs<'_> {
                         }
                     }
                     // 临时父对象只求值一次，由前端登记的清理点在片段追加后退役。
-                    Expression::Call { .. }
-                        if self.typed.expression_category(root_id)
+                    _ if self.is_retired_parent(root)
+                        && self.typed.expression_category(root_id)
                             == Some(ExpressionCategory::Temporary) => {}
                     _ => return None,
                 }
@@ -158,13 +158,35 @@ impl RefineInputs<'_> {
         })
     }
 
-    /// 构造或调用表达式。
-    pub(super) fn is_call(&self, expression: ExpressionId) -> bool {
+    /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。
+    pub(super) fn is_retired_parent(&self, expression: ExpressionId) -> bool {
+        self.is_joined_value(expression)
+            || self
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
+    }
+
+    /// Elvis、`if`、`when` 与 `!!` 选出的值，由该表达式独占。
+    pub(super) fn is_joined_value(&self, expression: ExpressionId) -> bool {
         self.parsed
             .ast()
             .expressions()
             .get(expression)
-            .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
+            .is_ok_and(|node| {
+                matches!(
+                    node.payload(),
+                    Expression::If { .. }
+                        | Expression::When { .. }
+                        | Expression::NonNullAssert { .. }
+                        | Expression::Binary {
+                            operator: BinaryOperator::Elvis,
+                            ..
+                        }
+                )
+            })
     }
 
     /// `t.q`：`t` 是已收窄到某个 case 的自有局部或 `own` 形参，`q` 是其 MoveOnly 载荷。

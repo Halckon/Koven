@@ -358,11 +358,13 @@ impl Checker<'_, '_> {
                             .is_some_and(|ty| self.move_value_class(ty)))
                 {
                     if let Some(parent) = self.inputs.field_chain_temporary(expression) {
-                        // 只有构造与调用的临时值登记了析构；`(if … ).p.id` 等没有。
+                        // 只读取已登记析构的临时父对象。
                         if self
                             .expression_type(parent.expression())
                             .is_none_or(|ty| self.copyability_of(ty) == Copyability::MoveOnly)
-                            && !self.inputs.is_call(self.ungrouped(parent.expression()))
+                            && !self
+                                .inputs
+                                .is_retired_parent(self.ungrouped(parent.expression()))
                         {
                             return false;
                         }
@@ -390,6 +392,10 @@ impl Checker<'_, '_> {
                 }
                 if typed.construction(self.id(constructor)).is_some()
                     || self.owned_call_result(constructor)
+                    || (self.inputs.is_joined_value(constructor)
+                        && self
+                            .expression_type(constructor)
+                            .is_some_and(|ty| self.class(ty)))
                 {
                     return self.temporary_field_read(
                         receiver_expression,
