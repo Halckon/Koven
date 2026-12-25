@@ -326,6 +326,7 @@ AST 形状提前伪造结论。
 - `when (shape) { is Shape.Circle -> ... }` 是外部作用域的规范写法；enum 自身方法内允许
   `when (this) { is Circle -> ... }`。无 payload case 也可在普通条件写 `Shape.Point` / `Point`，
   按 case value 与 subject 做等值比较；有 payload case 的构造器名称本身不是一个 case value。
+  泛型 enum 的这种条件从 subject 类型取得类型实参，不必显式书写。
 - `x != null` / `x == null` 为稳定 nullable key 建立非空/为空事实。事实只能收窄，不能改变
   声明类型或写回类型；赋值仍按声明类型检查。循环回边、未知 call 的副作用和 lambda 捕获
   使用保守 kill，不实现完整 SSA 数据流或 NLL。

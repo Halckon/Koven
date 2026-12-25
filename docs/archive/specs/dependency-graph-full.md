@@ -1196,6 +1196,8 @@ subgraph Gactive["现行 active"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1335["S1335<br/>E5 第三轮复审：上轮未查范围"]
   S1336["S1336<br/>View 的 Copyable 元素下标与 List 一致"]
+  S1337["S1337<br/>并发 println 与多线程 abort 的输出"]
+  S1338["S1338<br/>同包不同文件的同名 private 与泛型 enum 值形式 case"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2831,6 +2833,8 @@ S1330 --> S1333
 S1330 --> S1334
 S1330 --> S1335
 S1333 --> S1336
+S1335 --> S1337
+S1335 --> S1338
 ```
 
 ## 节点链接
@@ -4022,6 +4026,8 @@ S1333 --> S1336
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |
 | SPEC-1336 | active | [1336-view-copyable-index.md](../../specs/active/1336-view-copyable-index.md) |
+| SPEC-1337 | active | [1337-concurrent-output.md](../../specs/active/1337-concurrent-output.md) |
+| SPEC-1338 | active | [1338-file-private-names-enum-when.md](../../specs/active/1338-file-private-names-enum-when.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
