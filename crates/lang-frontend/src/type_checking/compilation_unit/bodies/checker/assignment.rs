@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-use super::{BodyChecker, ExpressionCheck, while_flow::PendingControlSite};
+use super::{BodyChecker, ExpressionCheck, flow::FlowKey, while_flow::PendingControlSite};
 
 pub(super) struct AssignmentExpression {
     pub(super) expression: ExpressionId,
@@ -102,10 +102,12 @@ impl BodyChecker<'_> {
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let target_completes =
             self.has_pending_expression_exit(source, assignment.target, target_result)?;
+        let narrowed = self.narrowed_target_root(source, assignment.target);
         let mut value =
             self.check_loop_paths(target_result.falls_through, target_completes, |checker| {
                 checker.check_expression(source, assignment.value, expected, None, return_type)
             })?;
+        self.require_unchanged_target_root(source, narrowed, value.falls_through)?;
         let completes = target_completes
             && self.has_pending_expression_exit(source, assignment.value, value)?;
         self.note_pending_exit(
@@ -159,6 +161,7 @@ impl BodyChecker<'_> {
                 || self.field_compound_target(source, target, target_type, target_result.ty));
         let checks_storage = operator == AssignmentOperator::Assign || compound_statement;
         let deferred = self.deferred_facts.len();
+        let narrowed = self.narrowed_target_root(source, target);
         let value_result =
             self.check_loop_paths(target_result.falls_through, target_exits, |checker| {
                 checker.check_expression(
@@ -171,6 +174,7 @@ impl BodyChecker<'_> {
                     return_type,
                 )
             })?;
+        self.require_unchanged_target_root(source, narrowed, value_result.falls_through)?;
         let falls_through = target_result.falls_through && value_result.falls_through;
         let flow_key = self.stable_flow_key(source, target);
         if falls_through && let Some(key) = flow_key {
@@ -261,6 +265,57 @@ impl BodyChecker<'_> {
             ty: self.builtin(BuiltinType::Unit),
             falls_through,
         })
+    }
+
+    /// 目标经由已判空的绑定访问时（`p.n`、`xs[i]`），该绑定的名称表达式与当前版本。
+    fn narrowed_target_root(
+        &self,
+        source: SourceUnitId,
+        target: ExpressionId,
+    ) -> Option<(ExpressionId, FlowKey, u64)> {
+        let ast = self.file(source).ast();
+        let mut root = target;
+        let mut projected = false;
+        loop {
+            match ast.expressions().get(root).ok()?.payload() {
+                Expression::Group { expression } => root = *expression,
+                Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
+                    projected = true;
+                    root = *receiver;
+                }
+                Expression::Name if projected => break,
+                _ => return None,
+            }
+        }
+        let id = UnitExpressionId::new(source, root);
+        let uses = &self.parts.nullable.non_null_uses;
+        if !uses.iter().any(|usage| usage.expression() == id) {
+            return None;
+        }
+        let key = self.flow_root(source, root)?;
+        Some((root, key, self.flow_version(key)))
+    }
+
+    /// 右侧给目标的根重新赋值会终止它的非空证明（Guide 09），写入时不能再沿用。
+    fn require_unchanged_target_root(
+        &mut self,
+        source: SourceUnitId,
+        narrowed: Option<(ExpressionId, FlowKey, u64)>,
+        completes: bool,
+    ) -> Result<(), CompilationUnitTypeError> {
+        let Some((root, key, version)) = narrowed else {
+            return Ok(());
+        };
+        if completes && self.flow_version(key) != version {
+            let node = self.file(source).ast().expressions().get(root);
+            let span = node.map_err(TypeCheckingError::from)?.span();
+            self.emit(
+                codes::FINAL_TYPE_ANALYSIS_INCOMPLETE,
+                "assignment target is no longer proven non-null after its value is evaluated",
+                span,
+            )?;
+        }
+        Ok(())
     }
 
     pub(super) fn replacement_value_pending(
