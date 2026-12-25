@@ -566,3 +566,150 @@ fn rename_rejects_same_name_member_access_with_unresolved_receiver() {
         .expect("server thread")
         .expect("server result");
 }
+
+/// receiver 类型已知但调用或访问有误时同样没有目标，漏改会让两处名称分叉。
+#[test]
+fn rename_rejects_same_name_member_access_without_a_target() {
+    const TYPES: &str = "class Q(val key: Int) {\n    fun kk(a: Int): Int = a\n    \
+        companion { fun make(a: Int): Int = a }\n}\n";
+    let rename = |body: &str, needle: &str| {
+        let source = format!("{TYPES}{body}\n");
+        let (server, client) = Connection::memory();
+        let server_thread = thread::spawn(|| run(server));
+        initialize(&client);
+        let uri = "file:///spec1335/rename.ko";
+        send_notification(
+            &client,
+            DidOpenTextDocument::METHOD,
+            serde_json::json!({"textDocument": {
+                "uri": uri, "languageId": "koven", "version": 1, "text": source
+            }}),
+        );
+        receive_diagnostics(&client);
+        send_request(
+            &client,
+            RequestId::from(9),
+            "textDocument/rename",
+            serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position_of(&source, needle, 0),
+                "newName": "zq9"
+            }),
+        );
+        let response = receive_response(&client).response_result;
+        shutdown(&client);
+        server_thread
+            .join()
+            .expect("server thread")
+            .expect("server result");
+        response
+    };
+    let mut accepted = Vec::new();
+    for (body, needle) in [
+        ("fun m(b: Q): Unit { b.kk(\"x\") }", "kk"),
+        ("fun m(b: Q): Unit { b.kk() }", "kk"),
+        ("fun m(b: Q?): Unit { b?.kk(\"x\") }", "kk"),
+        ("fun m(b: Q?): Unit { b.kk(1) }", "kk"),
+        ("fun m(b: Q?): Unit { b.key }", "key"),
+        ("fun m(b: Q): Unit { val g = b::kk }", "kk"),
+        ("fun m(): Unit { val g = Q::kk }", "kk"),
+        ("fun m(): Unit { val g = absent::kk }", "kk"),
+        ("fun m(): Unit { Q.make(\"x\") }", "make"),
+        (
+            "interface I { fun go(a: Int): Int }\nfun <T : I> m(t: T): Int = t.go(\"x\")",
+            "go",
+        ),
+    ] {
+        if rename(body, needle).is_ok() {
+            accepted.push(body);
+        }
+    }
+    assert!(accepted.is_empty(), "漏改：{accepted:#?}");
+    for (body, needle, edits) in [
+        ("fun m(b: Q?): Unit { val r = b?.kk(1) }", "kk", 2),
+        ("fun m(): Unit { Q.make(1) }", "make", 2),
+        // 内建 receiver 的同名成员与源码声明无关。
+        (
+            "value class Z(val size: Int)\nfun m(l: List<Int>, z: Z): Int = l.size + z.size",
+            "size",
+            2,
+        ),
+    ] {
+        let edit = rename(body, needle).unwrap_or_else(|error| panic!("{body}: {error:?}"));
+        let changes = edit["changes"]["file:///spec1335/rename.ko"]
+            .as_array()
+            .map_or(0, Vec::len);
+        assert_eq!(changes, edits, "{body}: {edit}");
+    }
+}
+
+/// 入口按名称选择，改名会让程序无法构建；其余名为 `main` 的符号照常改名。
+#[test]
+fn rename_rejects_only_the_entry_main() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+    for (index, (source, occurrence, is_entry)) in [
+        ("fun main(): Unit { }\n", 0, true),
+        ("fun main(args: Array<String>): Unit { }\n", 0, true),
+        (
+            "fun main(): Result<Unit, String> { return Ok(Unit) }\n",
+            0,
+            true,
+        ),
+        // 从调用点发起同样会改掉入口声明。
+        ("fun main(): Unit { }\nfun f(): Unit { main() }\n", 1, true),
+        ("class Q { fun main(): Unit { } }\n", 0, false),
+        (
+            "fun f(): Int {\n    val main = 1\n    return main\n}\n",
+            0,
+            false,
+        ),
+        ("fun f(main: Int): Int = main\n", 0, false),
+        // 签名不合法的同名函数不会被选为入口。
+        ("fun main(a: Int): Int = a\n", 0, false),
+        ("fun <T> main(): Unit { }\n", 0, false),
+        ("fun main(): Int = 1\n", 0, false),
+        ("fun main(own args: Array<String>): Unit { }\n", 0, false),
+        ("fun Int.main(): Unit { }\n", 0, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let uri = format!("file:///spec1335/main{index}.ko");
+        send_notification(
+            &client,
+            DidOpenTextDocument::METHOD,
+            serde_json::json!({"textDocument": {
+                "uri": uri, "languageId": "koven", "version": 1, "text": source
+            }}),
+        );
+        receive_diagnostics(&client);
+        for method in ["textDocument/prepareRename", "textDocument/rename"] {
+            send_request(
+                &client,
+                RequestId::from(9),
+                method,
+                serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": position_of(source, "main", occurrence),
+                    "newName": "zq9"
+                }),
+            );
+            match (is_entry, receive_response(&client).response_result) {
+                (true, Err(error)) => assert!(
+                    error.message.contains("program entry function `main`"),
+                    "{method} {source}: {}",
+                    error.message
+                ),
+                (false, Ok(value)) => assert!(!value.is_null(), "{method} {source}"),
+                (_, other) => panic!("{method} {source}: {other:?}"),
+            }
+        }
+    }
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server result");
+}

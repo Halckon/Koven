@@ -238,6 +238,7 @@ fn map_rename_error(error: RenameError) -> RequestError {
         | RenameError::IncompleteAnalysis
         | RenameError::SharedOverloadReference
         | RenameError::AliasReference
+        | RenameError::EntryPoint
         | RenameError::BindingConflict
         | RenameError::StaleClosedFile(_) => RequestError::InvalidParams(error.to_string()),
         RenameError::Position(p) => map_position_error(p),

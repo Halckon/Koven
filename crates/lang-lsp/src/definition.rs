@@ -34,8 +34,10 @@ pub(crate) struct UnitDefinitionIndex {
     non_renamable_targets: Vec<TargetKey>,
     /// 可经 `receiver.name` 引用的声明，按 key 有序。
     member_targets: Vec<TargetKey>,
-    /// receiver 类型未知、因此没有目标的成员访问名称。
+    /// 可能引用源码声明却没有目标的成员访问名称。
     unresolved_members: Vec<Span>,
+    /// 按名称选择的入口函数，改名会让程序失去入口。
+    entry_points: Vec<TargetKey>,
 }
 
 struct UnitDefinitionEntry {
@@ -305,6 +307,9 @@ impl UnitDefinitionIndex {
             non_renamable_targets,
             member_targets,
             unresolved_members,
+            entry_points: typed
+                .map(|typed| crate::entry_point::entry_points(names, typed))
+                .unwrap_or_default(),
         })
     }
 
@@ -473,6 +478,12 @@ impl UnitDefinitionIndex {
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        if target_keys
+            .iter()
+            .any(|key| self.entry_points.contains(key))
+        {
+            return Err(RenameError::EntryPoint);
+        }
         self.expand_override_targets(&mut target_keys);
         if target_keys
             .iter()
@@ -480,7 +491,7 @@ impl UnitDefinitionIndex {
         {
             return Ok(None);
         }
-        // receiver 类型未知的同名访问可能正是目标的引用；漏改会静默破坏程序，只能拒绝。
+        // 没有目标的同名访问可能正是该声明的引用；漏改会静默破坏程序，只能拒绝。
         if target_keys
             .iter()
             .any(|key| self.member_targets.binary_search(key).is_ok())
@@ -567,8 +578,8 @@ fn collect_member_targets(
     Ok(keys)
 }
 
-/// 收集没有定义目标、且 receiver 类型缺失或仍待恢复的成员访问。
-/// receiver 类型已知时（例如内建容器成员），没有目标说明它与源码声明无关。
+/// 收集没有定义目标、又不能证明与源码声明无关的成员访问与 callable 引用。
+/// 调用有误（实参、可空性）或 receiver 类型未知时都没有目标；只有内建类型与包 receiver 可以排除。
 fn collect_unresolved_members(
     parsed: &[ParsedFile],
     names: &CompilationUnitNames,
@@ -579,13 +590,19 @@ fn collect_unresolved_members(
     for (source, file) in names.index().source_units().iter().zip(parsed) {
         let unit = source.id();
         for (_, node) in file.ast().expressions().iter() {
-            let Expression::Member {
-                receiver,
-                name_span,
-                ..
-            } = node.payload()
-            else {
-                continue;
+            let (receiver, name_span) = match node.payload() {
+                Expression::Member {
+                    receiver,
+                    name_span,
+                    ..
+                }
+                | Expression::CallableReference {
+                    receiver: Some(receiver),
+                    name_span,
+                    ..
+                } => (Some(*receiver), *name_span),
+                Expression::SuperMember { name_span, .. } => (None, *name_span),
+                _ => continue,
             };
             let key = (unit, name_span.start(), name_span.end());
             if entries
@@ -594,33 +611,54 @@ fn collect_unresolved_members(
             {
                 continue;
             }
-            let known = match typed.expression_type(UnitExpressionId::new(unit, *receiver)) {
-                Some(ty) => type_is_known(typed, ty),
-                // 类型名与包名没有表达式类型，按名称解析结果判断。
-                None => file
-                    .ast()
-                    .expressions()
-                    .get(*receiver)
-                    .is_ok_and(|node| names_a_type_or_package(names, unit, node.span())),
-            };
-            if !known {
-                unresolved.push(*name_span);
+            let unrelated = receiver.is_some_and(|receiver| {
+                match typed.expression_type(UnitExpressionId::new(unit, receiver)) {
+                    Some(ty) => is_builtin_receiver(names, typed, ty),
+                    // 类型名与包名没有表达式类型，按名称解析结果判断。
+                    None => file
+                        .ast()
+                        .expressions()
+                        .get(receiver)
+                        .is_ok_and(|node| names_builtin_or_package(names, unit, node.span())),
+                }
+            });
+            if !unrelated {
+                unresolved.push(name_span);
             }
         }
     }
     unresolved
 }
 
-fn type_is_known(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+/// receiver 是否为内建类型；内嵌标准库声明的名义类型也算内建。
+fn is_builtin_receiver(
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    ty: UnitTypeId,
+) -> bool {
     match typed.types().get(ty) {
-        None | Some(UnitTypeKind::Error | UnitTypeKind::Deferred(_)) => false,
-        Some(UnitTypeKind::Nullable(inner)) => type_is_known(typed, *inner),
-        Some(_) => true,
+        Some(UnitTypeKind::Nullable(inner)) => is_builtin_receiver(names, typed, *inner),
+        Some(UnitTypeKind::Nominal { declaration, .. }) => is_embedded(names, *declaration),
+        Some(
+            UnitTypeKind::Builtin(_)
+            | UnitTypeKind::Function { .. }
+            | UnitTypeKind::Intrinsic { .. }
+            | UnitTypeKind::Capability(_)
+            | UnitTypeKind::IntegerLiteral(_),
+        ) => true,
+        _ => false,
     }
 }
 
-/// receiver 末段是否解析到类型、包或外部名称，而不是类型未知的值。
-fn names_a_type_or_package(
+fn is_embedded(names: &CompilationUnitNames, declaration: DeclarationId) -> bool {
+    names.index().declarations().iter().any(|item| {
+        item.id() == declaration
+            && Some(item.name_span().source_id()) == names.builtin_display_source()
+    })
+}
+
+/// receiver 末段是否解析到包、外部名称或内建类型名。
+fn names_builtin_or_package(
     names: &CompilationUnitNames,
     unit: SourceUnitId,
     receiver: Span,
@@ -629,12 +667,11 @@ fn names_a_type_or_package(
         reference.source_unit() == unit
             && receiver.start() <= reference.span().start()
             && reference.span().end() == receiver.end()
-            && matches!(
-                reference.target(),
-                UnitReferenceTarget::Declaration(_)
-                    | UnitReferenceTarget::Package(_)
-                    | UnitReferenceTarget::External(_)
-            )
+            && match reference.target() {
+                UnitReferenceTarget::Declaration(declaration) => is_embedded(names, *declaration),
+                UnitReferenceTarget::Package(_) | UnitReferenceTarget::External(_) => true,
+                _ => false,
+            }
     })
 }
 

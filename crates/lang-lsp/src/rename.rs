@@ -32,6 +32,7 @@ pub(crate) enum RenameError {
     IncompleteAnalysis,
     SharedOverloadReference,
     AliasReference,
+    EntryPoint,
     BindingConflict,
     StaleClosedFile(String),
     Position(PositionMappingError),
@@ -53,6 +54,9 @@ impl fmt::Display for RenameError {
             Self::AliasReference => {
                 f.write_str("cannot rename declaration through an explicit import alias")
             }
+            Self::EntryPoint => f.write_str(
+                "cannot rename the program entry function `main`: the toolchain selects the entry by this name",
+            ),
             Self::BindingConflict => {
                 f.write_str("rename would cause a name conflict or alter symbol bindings")
             }
