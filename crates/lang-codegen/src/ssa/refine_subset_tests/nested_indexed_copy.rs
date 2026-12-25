@@ -1,8 +1,7 @@
 //! Read through one ordered heap field following one checked List index.
 use crate::{
     native_tests::boxed_enum_tests::{
-        assert_success, run_counted_allocations,
-        unit_source::{SourceRejectionKind, UnitSource},
+        assert_success, run_counted_allocations, unit_source::UnitSource,
     },
     ssa::{
         model::{EntityId, LoanKind, Operation, Origin, PlaceAccess, TerminatorKind},
@@ -11,8 +10,24 @@ use crate::{
 };
 use lang_frontend::{
     name_resolution::SymbolKind,
-    ownership_checking::{OwnershipDeferredReason, UnitDropPoint, UnitDropTarget},
+    ownership_checking::{UnitDropPoint, UnitDropTarget},
 };
+
+/// The narrow indexed receipt is absent, yet every allocation is still released once.
+fn assert_ordinary_read(name: &str, source: &str, allocations: usize, expected: &[u8]) {
+    let unit = UnitSource::analyze(name, source).unwrap();
+    unit.assert_frontend_clean();
+    assert!(!unit.ownership().drops().iter().any(|drop| {
+        matches!(drop.point(), UnitDropPoint::AfterExpression(member)
+            if unit.ownership().indexed_copy_field_owner(member).is_some())
+    }));
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (program, entry) = unit
+        .lower_entry(main)
+        .expect("ordinary element read lowers");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    assert_success(&run_counted_allocations(&llvm, allocations), expected);
+}
 
 #[test]
 fn nested_indexed_copy_field_closes_child_then_element_before_owner() {
@@ -187,19 +202,8 @@ class Holder(val nested: Middle)",
             "Holder(Leaf(17)), Holder(Leaf(41))",
             "Holder(Middle(Leaf(17))), Holder(Middle(Leaf(41)))",
         );
-    let rejected = UnitSource::analyze("deeper-indexed-copy.ko", &deeper)
-        .err()
-        .expect("two intermediate hops still deferred");
-    let SourceRejectionKind::IncompleteBasicOwnership(rejected) = rejected.kind else {
-        panic!("deeper path has no executable ownership");
-    };
-    assert!(
-        rejected
-            .owned
-            .deferred()
-            .iter()
-            .any(|fact| fact.reason() == OwnershipDeferredReason::IndexPlace)
-    );
+    // Deeper paths have no narrow receipt and use the ordinary element field read (SPEC-1375).
+    assert_ordinary_read("deeper-indexed-copy.ko", &deeper, 7, b"selected\n");
 }
 
 #[test]
@@ -333,18 +337,9 @@ fun main(): Unit {
     let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
     assert_success(&run_counted_allocations(&llvm, 5), b"detached\n");
 
-    let outside = source.replace("return copied + 1", "return i + 1");
-    let rejected = UnitSource::analyze("indexed-copy-unused-local.ko", &outside)
-        .err()
-        .expect("unproved local continuation stays deferred");
-    let SourceRejectionKind::IncompleteBasicOwnership(rejected) = rejected.kind else {
-        panic!("copy permission cannot escape its sealed continuation");
-    };
-    assert!(
-        rejected
-            .owned
-            .deferred()
-            .iter()
-            .any(|fact| fact.reason() == OwnershipDeferredReason::IndexPlace)
-    );
+    // Without the sealed continuation the same read takes the ordinary route (SPEC-1375).
+    let outside = source
+        .replace("return copied + 1", "return i + 1")
+        .replace("1) == 42", "1) == 2");
+    assert_ordinary_read("indexed-copy-unused-local.ko", &outside, 5, b"detached\n");
 }

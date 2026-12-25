@@ -107,6 +107,8 @@ mod container_get_or_null_copyable_nullable;
 #[path = "native_cli/mutable_list_delivery.rs"]
 mod mutable_list_delivery;
 
+#[path = "native_cli/everyday_reads.rs"]
+mod everyday_reads;
 #[path = "native_cli/final_type_admission.rs"]
 mod final_type_admission;
 

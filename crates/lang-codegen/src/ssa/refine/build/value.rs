@@ -573,6 +573,11 @@ impl Builder<'_, '_> {
                     .typed
                     .aggregate_projection(self.unit(receiver))
                     .is_some()
+                    || self
+                        .inputs
+                        .typed
+                        .element_place(self.unit(receiver))
+                        .is_some()
                     || self.inputs.field_chain_temporary(expression).is_some())
                     && self.move_only(self.expression_type(receiver)?)
                 {

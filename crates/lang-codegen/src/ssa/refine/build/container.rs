@@ -657,7 +657,7 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (view, Vec::new(), Vec::new())
         } else if self.is_enum_projection(receiver_root)
-            || (self.is_unit(parameter) && self.inputs.is_field_projection(receiver))
+            || self.inputs.is_field_projection(receiver)
         {
             let container_ty = self.expression_type(receiver)?;
             let (owner, created, mut reads) = self

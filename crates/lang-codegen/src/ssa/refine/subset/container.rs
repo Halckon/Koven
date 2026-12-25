@@ -598,7 +598,11 @@ impl Checker<'_, '_> {
     }
 
     /// 判空后的借用形参、自有局部或闭包捕获的容器：读取沿用判空边建立的共享视图。
-    fn narrowed_container(&self, receiver: ExpressionId, container_ty: UnitTypeId) -> bool {
+    pub(super) fn narrowed_container(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
         self.inputs
             .typed
             .non_null_use(self.id(self.ungrouped(receiver)))
