@@ -215,7 +215,7 @@ fn original_c1_nested_nullable_records_actual_raw_owner_joins() {
             ),
             SOURCE.replace(
                 "if (c) eat(o); println(\"mid\")",
-                "if (c) { eat(o); println(o.n) }; println(\"mid\")",
+                "if (c) { eat(o); println(\"${o.n}\") }; println(\"mid\")",
             ),
             SOURCE.replace(
                 "if (c) eat(o); println(\"mid\")",
