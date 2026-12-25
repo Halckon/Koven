@@ -8,8 +8,18 @@
 
 [#922](https://github.com/Halckon/Koven/pull/922) 已以 `3f11e1b03f74b67e717d1ed6c1d4cc8e879fa207` 合入 main。
 本清单在 main `aaefbdff1ed07a5c852f1713a600e56c27308ba7`（#929）复核；仅核销下表列出的有界切片。
-2026-12-23 最近最终候选基线 main 为 `2d67cfb3122bba2565929ab12cfc1401dced9515`（前序 main `d11a337b` 的 #972 无本批文件交叠）；#969 已在 `6202aa37` 合入。后文本地增量尚非 main/PR 交付。
-CF/LP/BR/FX/CB 有界核销见 [2026-12-24 本轮逐项核销与交付边界](../refine-extended/coverage-checklist.md#2026-12-24--本轮逐项核销与交付边界)。#988 已合入 main `bccbf1596a7032f36df519f79274ecb827d0c66a`，原 macOS Preview Independent Consumer 取消须与通过的作业分账，并非双宿主全绿；后继 #991 为待合入 PR。详见 [#988 已交付与后继验收更新](../refine-extended/coverage-checklist.md#2026-12-24--988-已交付与后继验收更新)，不重复累计下表历史证据。
+2026-12-23 历史最终候选基线 main 为 `2d67cfb3122bba2565929ab12cfc1401dced9515`（前序 main `d11a337b` 的 #972 无本批文件交叠）；#969 已在 `6202aa37` 合入。后文本地增量尚非 main/PR 交付。
+CF/LP/BR/FX/CB 有界核销见 [2026-12-24 本轮逐项核销与交付边界](../refine-extended/coverage-checklist.md#2026-12-24--本轮逐项核销与交付边界)。#988 已合入 main `bccbf1596a7032f36df519f79274ecb827d0c66a`，原 macOS Preview Independent Consumer 取消须与通过的作业分账，并非双宿主全绿；#991 已合入 main（见下节）；详见 [#988 已交付与后继验收更新](../refine-extended/coverage-checklist.md#2026-12-24--988-已交付与后继验收更新)，不重复累计下表历史证据。
+
+### 2026-12-25 E2 当前对账
+
+- **主干交付边界：** [#991](https://github.com/Halckon/Koven/pull/991) 已合入 e40f70ad1ec6599637ecd33e05cae3db30aef7ca，与交付 head 558f77d0 同树。原 PR Code CI 的 macOS 取消与 Linux/F6 通过仍分账，不算双宿主全绿。其后 [#992](https://github.com/Halckon/Koven/pull/992) 合入 127ac7f784cc437371824f0f7dd882f6d7856c58（tree 1b4d224667966ee44c0e9e31f2b57b8c269fdbdc），属于另一路 V1 交付。下面旧基线本地证据不自动成为 #992 主干证据。
+- **CF-01：** 四 live owner 原两镜像的历史真实缺口已由本地 97fff8acd3d293aa24a7914a59f0813405a1c4bb 定向 5/5 核销；第五 live owner 初次诊断 84b7d018 仍为 deferred、Project 无 object，后继本地 bfa40b3f4a569c2b19eb056a53f968c761e757f0 7/7（含两 gate 与其他对照）验证两镜像三实源码 Project 互补 receipt、真实三个 peer 逆声明清理、原生精确输出；Single 明确拒绝该 receipt，重复移动 L0131 的 check/emit 拒绝且无 object。此仅为该本地 Project 切片，不授权更一般跨源 CFG、任意根数或 Single。在 #992 的退出清理交界上尚待本次确切候选复验。
+- **N09：** #917 既有 receiver 借用返回维持已交付。后续 borrow val 标量在 caller 条件表达式中的组合曾在 84b7d018 两入口 run UnsupportedNode、bfa40b3f 两布局在入口前拒绝 kept == 42；旧 e40 基线的本地 1797354f2a11f8cc14c87dc5fef183bf1872583f 已验证该原样两公开入口 native 和 L0135 同根存活负控；两普通 Unit 布局实际 Refine/SSA/LLVM（各原诊断/原生 selector 1/1）。这是本地有界修复，尚非最新主干交付；确切证据见 [E3 当前对账](../refine-extended/coverage-checklist.md#2026-12-25-当前对账与历史本地验收)。
+- **剩余：** LP/BR/FX/CB 仍以既有有界证据及原负控为准，更多根、跨轮/跨源、多层回调和存储/返回/逃逸不随上述局部完成而核销。[SPEC-1376](../../docs/archive/specs/1376-v1-n03-nullable-when-arms.md) 已将可空 when 非空臂接入普通判空视图；该 Spec 明列仅一臂移走带 deinit 的资源且后续继续的前端 deferred 边界，仍属 E2/E3 条件析构，不能据 N03 的已交付范围宣称全部 E2 退役。
+
+### 历史验收分树证据
+
 下列定向结果仍归属历史 PR 候选
 `3a25cfd14fa5b48c096bf9c2b5d130243e590257`，基线 `c073a06954da56174d26c2ce40f44c3f9e2bc463`。
 该树的本地合流定向 16/16，包括 inout 子 loan 清理 1 项、safe member/call 与 Elvis 14 项、
