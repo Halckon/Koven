@@ -96,6 +96,9 @@ impl Checker<'_> {
             Copyability::Error if self.typed.copyability_error_is_diagnostic(ty) => {
                 return Ok(());
             }
+            Copyability::Unknown | Copyability::Error if self.typed.has_rejected_signatures() => {
+                return Ok(());
+            }
             Copyability::Unknown | Copyability::Error => {
                 return Err(OwnershipCheckingError::InvalidUnitArgumentType {
                     source_unit: self.source_unit.index(),

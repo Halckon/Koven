@@ -272,10 +272,11 @@ impl<'a> SignatureCollector<'a> {
             let mut fields = Vec::new();
             if let Some(constructor) = &classifier.primary_constructor {
                 for field in &constructor.fields {
+                    // 缺名字段没有 symbol，但其类型引用仍属于布局检查的真实输入。
+                    let ty = self.resolve_type_ref(source, field.type_ref)?;
                     let Some(symbol) = self.marker_symbol(source, field.name) else {
                         continue;
                     };
-                    let ty = self.resolve_type_ref(source, field.type_ref)?;
                     self.symbol_types.insert(symbol, ty);
                     fields.push(UnitFieldSignature::new(
                         symbol,
@@ -380,9 +381,17 @@ impl<'a> SignatureCollector<'a> {
                 .find(|variant| variant.span == case.span())
                 .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
             let mut payloads = Vec::new();
-            for (parameter, symbol) in variant.parameters.iter().zip(case.payloads()) {
-                let unit_symbol = UnitSymbolId::new(source, *symbol);
+            let mut symbols = case.payloads().iter();
+            for parameter in &variant.parameters {
                 let ty = self.resolve_type_ref(source, parameter.type_ref)?;
+                // 名称阶段只为有名 payload 建立 symbol；按位置配对会让其后的类型错位。
+                if !matches!(parameter.name, NameMarker::Present(_)) {
+                    continue;
+                }
+                let symbol = symbols
+                    .next()
+                    .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
+                let unit_symbol = UnitSymbolId::new(source, *symbol);
                 self.symbol_types.insert(unit_symbol, ty);
                 payloads.push(UnitFieldSignature::new(
                     unit_symbol,

@@ -205,6 +205,12 @@ impl CompilationUnitTypes {
         matches!(self.types().get(ty), Some(UnitTypeKind::Error))
     }
 
+    /// 名称、解析或签名阶段已报错。此时无法证明 copyability 的类型（未完成的 Deferred、被拒绝的
+    /// interface 值等）只说明该值没有可靠的 move/copy 效果；上游无诊断时仍按缺失事实处理。
+    pub(crate) fn has_rejected_signatures(&self) -> bool {
+        !self.signatures().is_valid()
+    }
+
     /// Only the existing copyability producer may prove an Error entirely caused
     /// by actual Error nodes. This is not a capability or execution-fact witness.
     pub(crate) fn copyability_error_is_diagnostic(&self, ty: UnitTypeId) -> bool {
