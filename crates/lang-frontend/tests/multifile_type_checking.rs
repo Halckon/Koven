@@ -190,3 +190,5 @@ mod group_null_comparison;
 mod construction_completion;
 #[path = "multifile_type_checking/control_completion.rs"]
 mod control_completion;
+#[path = "multifile_type_checking/type_diagnostics.rs"]
+mod type_diagnostics;

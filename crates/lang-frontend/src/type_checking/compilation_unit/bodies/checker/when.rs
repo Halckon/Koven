@@ -837,7 +837,7 @@ impl BodyChecker<'_> {
                     Some(first),
                     format!(
                         "previous branches have common type {}",
-                        self.type_name(current)
+                        self.type_names([current, branch_ty])[0]
                     ),
                 )?;
                 failed = true;
