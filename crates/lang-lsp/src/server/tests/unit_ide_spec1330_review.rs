@@ -319,6 +319,55 @@ fn spec1335_if_to_when_keeps_early_exit_narrowing() {
             false,
             "s == null ->",
         ),
+        (
+            "nested when statement",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) {\n        when {\n            n > 1 -> return\n            else -> return\n        }\n    }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "else holding an exiting when",
+            "fun f(s: String?, n: Int): Unit {\n    if (s != null) { println(\"a\") } else { when (n) { 1 -> return\n else -> return } }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "initializer return",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { val q: Int = return }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "argument return",
+            "fun f(s: String?, n: Int): Unit {\n    if (s == null) { println(return) }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "initializer abort",
+            "fun f(s: String?): Unit {\n    if (s == null) { val q: Int = error(\"x\") }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "argument abort",
+            "fun f(s: String?): Unit {\n    if (s == null) { println(error(\"x\")) }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
+        (
+            "endless loop",
+            "fun f(s: String?): Unit {\n    if (s == null) { loop { } }\n    println(s)\n}\n",
+            "if (",
+            false,
+            "s == null ->",
+        ),
     ]);
 }
 
@@ -350,6 +399,14 @@ fn spec1335_if_to_when_stays_available_without_flow_narrowing() {
             false,
             title,
             "s == null -> return",
+        ),
+        (
+            "return belongs to a nested lambda",
+            "fun use(f: () -> Int): Unit { println(\"${f()}\") }\nfun f(s: String?): Boolean {\n    if (s == null) use({ return 1 })\n    return s == null\n}\n",
+            "if (",
+            false,
+            title,
+            "s == null -> use({ return 1 })",
         ),
     ]);
 }

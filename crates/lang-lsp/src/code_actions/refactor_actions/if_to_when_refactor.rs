@@ -475,7 +475,7 @@ fn subjectless_when_breaks_branch_narrowing(
     false
 }
 
-/// 不正常完成的分支使其后代码只在条件的另一侧可达，被测试的绑定因此收窄；`when` 不保证
+/// 可能不正常完成的分支使其后代码只在条件的另一侧可达，被测试的绑定因此收窄；`when` 不保证
 /// 传播该事实。其后（直到所在函数体末尾）仍引用这些绑定时禁止转换。
 fn early_exit_narrows_following_code(
     typed: &CompilationUnitTypes,
@@ -490,7 +490,10 @@ fn early_exit_narrows_following_code(
         .iter()
         .map(|&(_, body)| body)
         .chain(final_else)
-        .any(|body| branch_never_completes(typed, parsed, source_unit, body));
+        .any(|body| {
+            contains_exit(typed, parsed, source_unit, body)
+                || branch_never_completes(typed, parsed, source_unit, body)
+        });
     if !exits {
         return false;
     }
@@ -519,6 +522,57 @@ fn early_exit_narrows_following_code(
             && span.end() <= body_end
             && span_references_guarded(parsed, span, text, &guards)
     })
+}
+
+/// 分支内（不含嵌套 lambda 自身）是否有跳转、`Nothing` 表达式或 `loop`。
+/// 它们可以藏在 initializer、实参或嵌套 `when` 中，逐一证明是否必经不值得，一律视为可能退出。
+fn contains_exit(
+    typed: &CompilationUnitTypes,
+    parsed: &ParsedFile,
+    source_unit: SourceUnitId,
+    branch: StatementId,
+) -> bool {
+    let ast = parsed.ast();
+    let Ok(branch) = ast.statements().get(branch) else {
+        return true;
+    };
+    let branch = branch.span();
+    let within = |outer: Span, inner: Span| {
+        outer.source_id() == inner.source_id()
+            && outer.start() <= inner.start()
+            && inner.end() <= outer.end()
+    };
+    let mut exits: Vec<_> = ast
+        .statements()
+        .iter()
+        .filter(|(_, node)| matches!(node.payload(), Statement::Loop { .. }))
+        .map(|(_, node)| node.span())
+        .filter(|&span| within(branch, span))
+        .collect();
+    let mut lambdas = Vec::new();
+    for (id, node) in ast.expressions().iter() {
+        if !within(branch, node.span()) {
+            continue;
+        }
+        match node.payload() {
+            Expression::Return { .. } | Expression::Break { .. } | Expression::Continue { .. } => {
+                exits.push(node.span());
+            }
+            Expression::Lambda { .. } => lambdas.push(node.span()),
+            _ if typed
+                .expression_type(UnitExpressionId::new(source_unit, id))
+                .is_some_and(|ty| {
+                    typed.types().get(ty) == Some(&UnitTypeKind::Builtin(BuiltinType::Nothing))
+                }) =>
+            {
+                exits.push(node.span());
+            }
+            _ => {}
+        }
+    }
+    exits
+        .iter()
+        .any(|&exit| !lambdas.iter().any(|&lambda| within(lambda, exit)))
 }
 
 /// 分支顺序执行时是否会在某个元素处离开；类型未知时保守返回 `true`。
