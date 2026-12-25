@@ -75,3 +75,34 @@ fn a_move_closure_owns_the_narrowed_binding() {
         b"4 4\nend\ndrop 3\n",
     );
 }
+
+/// 首次读取可以只发生在部分分支；没有读取的调用不影响后续调用，也不改变析构次数。
+#[test]
+fn a_capture_may_be_first_read_on_one_branch_only() {
+    check(
+        r#"fun lent(): Unit {
+    val r = res(5)
+    if (r == null) { return }
+    val pick: (Int) -> Int = { n -> if (n > 1) { r.id } else { 0 } }
+    val both: (Int) -> Int = { n -> var t = 0
+        if (n > 1) { t = r.id }
+        t + r.id }
+    println("${pick(1)} ${pick(2)} ${pick(1)} ${pick(3)} ${both(1)} ${both(2)}")
+    println("${r.id}")
+}
+fun moved(own r: Res?, read: Boolean): Int {
+    if (r == null) { return -1 }
+    val pick: (Int) -> Int = move { n -> if (n > 1) { r.id } else { 0 } }
+    if (read) { return pick(2) }
+    return pick(1)
+}
+fun main(): Unit {
+    lent()
+    println("${moved(res(1), true)}")
+    println("${moved(res(2), false)}")
+    println("${moved(null, true)}")
+}
+"#,
+        b"0 5 0 5 5 10\n5\ndrop 5\ndrop 1\n1\ndrop 2\n0\n-1\n",
+    );
+}
