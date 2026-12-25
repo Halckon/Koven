@@ -35,7 +35,7 @@ impl Builder<'_, '_> {
             .inputs
             .map_when_selector(site, subject_expression, condition)
         {
-            return self.map_when_contains(fact, value, (matched, next), span);
+            return self.map_when_contains(fact, value, subject_expression, (matched, next), span);
         }
         let fact = self
             .inputs
@@ -128,7 +128,7 @@ impl Builder<'_, '_> {
     }
 
     /// 主体值作为 `element` 借用；主体为非空而元素可空时只放宽外层可空性。
-    fn when_subject_element(
+    pub(in crate::ssa::refine::build) fn when_subject_element(
         &mut self,
         subject: Slot,
         expression: ExpressionId,

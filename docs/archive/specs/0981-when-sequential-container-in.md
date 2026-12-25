@@ -21,7 +21,7 @@
 | Q4 | 可空与 enum subject 不特殊处理：`Int?` 只匹配元素可空的容器 |
 | Q5 | 已穷尽后再写 `in` 条件不报 L0110 |
 | Q6 | 右侧不可 `in`（`in 5`、`in "abc"`）进入最终准入 L0165，与二元形态一致，不新增诊断 |
-| Q7 | `when` 中的 Map 与 Range 值另开 SPEC-1389 |
+| Q7 | `when` 中的 Map 与 Range 值另开 [SPEC-1389](1389-when-map-range-membership.md) |
 | Q8 | 实施前保持 approved；完成后直接归档 |
 
 ## 实现

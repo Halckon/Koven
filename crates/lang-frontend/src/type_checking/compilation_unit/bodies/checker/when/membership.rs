@@ -1,10 +1,7 @@
 //! subjectful `when` 的 `in c` / `!in c` 条件：整数 Range、Map 与顺序容器（SPEC-0981）。
 //! 该条件不贡献覆盖，也不建立流事实。
 use super::{selector::WhenConditionCheck, *};
-use crate::{
-    parser::BinaryOperator,
-    type_checking::{UnitWhenSelector, integer_range::select_range_operation},
-};
+use crate::type_checking::UnitWhenSelector;
 
 impl BodyChecker<'_> {
     /// subject 先于全部条件独立定型；`c` 不从 subject 取得 expected type。
@@ -53,7 +50,7 @@ impl BodyChecker<'_> {
         if !rhs.falls_through || self.is_error(rhs.ty) || self.is_deferred(rhs.ty) {
             return Ok(true);
         }
-        if self.range_width_mismatch(subject.1, negated, rhs.ty) {
+        if self.range_subject_mismatch(subject.1, rhs.ty) {
             let label = self.expression_span(source, subject.0)?;
             self.emit_maybe_label(
                 codes::INVALID_WHEN_CONDITION,
@@ -86,23 +83,20 @@ impl BodyChecker<'_> {
         Ok(false)
     }
 
-    // The nullable selector has the same endpoint type contract on its present path.
-    fn range_width_mismatch(&self, subject: UnitTypeId, negated: bool, range: UnitTypeId) -> bool {
-        let operator = if negated {
-            BinaryOperator::NotIn
-        } else {
-            BinaryOperator::In
+    /// Range 的端点类型必须等于主体类型；`Int?` / `Long?` 主体按其非空值比较。
+    fn range_subject_mismatch(&self, subject: UnitTypeId, range: UnitTypeId) -> bool {
+        let endpoint = match self.builtin_kind(range) {
+            Some(BuiltinType::IntRange) => BuiltinType::Int,
+            Some(BuiltinType::LongRange) => BuiltinType::Long,
+            _ => return false,
         };
-        let kind = match self.signatures.types().get(subject) {
-            Some(UnitTypeKind::Nullable(inner)) => self.builtin_kind(*inner),
-            _ => self.builtin_kind(subject),
+        if self.is_error(subject) || self.is_deferred(subject) {
+            return false;
+        }
+        let subject = match self.signatures.types().get(subject) {
+            Some(UnitTypeKind::Nullable(inner)) => *inner,
+            _ => subject,
         };
-        kind.filter(|kind| matches!(kind, BuiltinType::Int | BuiltinType::Long))
-            .is_some_and(|kind| {
-                matches!(
-                    select_range_operation(operator, Some(kind), self.builtin_kind(range)),
-                    Some(None)
-                )
-            })
+        !self.is_builtin(subject, BuiltinType::Nothing) && !self.is_builtin(subject, endpoint)
     }
 }

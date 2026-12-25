@@ -300,6 +300,32 @@ fn temporary_containers_are_dropped_at_their_own_comparison() {
     }
 }
 
+/// SPEC-1389：端点类型与主体不同的 Range 报 L0107；可空 Range / Map 不自动解包，留给最终准入。
+#[test]
+fn range_and_map_operands_are_checked_against_the_subject() {
+    for (subject, range) in [
+        ("1.5", "1..3"),
+        ("\"a\"", "1..3"),
+        ("true", "1L..3L"),
+        ("1", "1L..3L"),
+    ] {
+        for operator in ["in", "!in"] {
+            let checked = check(&format!(
+                "fun f(): Int = when ({subject}) {{ {operator} {range} -> 1; else -> 2 }}\n"
+            ));
+            assert_eq!(checked.rows, [row("L0107", operator, Some(subject))]);
+        }
+    }
+    let checked = check("fun f(x: Int?): Int = when (x) { in 1..3 -> 1; else -> 2 }\n");
+    assert_eq!(checked.rows, []);
+    for right in ["IntRange?", "Map<Int, Int>?"] {
+        let checked = check(&format!(
+            "fun f(r: {right}): Int = when (1) {{ in r -> 1; else -> 2 }}\n"
+        ));
+        assert_eq!(checked.rows, [row("L0165", "r", None)], "{right}");
+    }
+}
+
 /// 判定期间主体保持借用，`c` 不得移走或独占它；就地产生的视图没有可证明的接收位置。
 #[test]
 fn conflicting_uses_of_the_subject_are_rejected_while_it_is_borrowed() {

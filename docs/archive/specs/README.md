@@ -1422,6 +1422,7 @@
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
 - [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的日常读写
+- [SPEC-1389](1389-when-map-range-membership.md)：`when` 分支条件中的 Map 键与 Range 值
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
