@@ -1,7 +1,7 @@
 //! Physical Shared scalar input evidence for the authored shadowed-local test.
 use crate::ssa::{
     model::{
-        EntityId, EntityType, Function, LoanKind, Module, Operation, Origin, PlaceAccess,
+        BlockId, EntityId, EntityType, Function, LoanKind, Module, Operation, Origin, PlaceAccess,
         ScalarConstant, SsaTypeKind,
     },
     refine_subset_tests::from_same_producer,
@@ -90,5 +90,44 @@ pub(super) fn log_scalar_ir(rooted: bool, function: &Function) {
             .iter()
             .map(|block| (block.id, &block.parameters, &block.terminator))
             .collect::<Vec<_>>()
+    );
+}
+
+/// A normal sequential provider materializes step 1 in the same preheader
+/// and at the same source origin as length/initial cursor. The real latch Add
+/// may receive it via live block-parameter columns, including both inner
+/// branch edges and the loop backedge. A direct instruction result is not
+/// necessary, but every incoming path must have this one concrete root.
+pub(super) fn verify_provider_step(
+    function: &Function,
+    preheader: BlockId,
+    provider_origin: &Origin,
+    actual_rhs: EntityId,
+) {
+    let [step] = function
+        .instructions
+        .iter()
+        .filter(|row| {
+            row.block == preheader
+                && &row.origin == provider_origin
+                && row.operation == Operation::Constant(ScalarConstant::Integer(1))
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("unique source-bound actual provider step at {provider_origin:?}")
+    };
+    let [seed @ EntityId::Value(_)] = step.results.as_slice() else {
+        panic!("actual provider step scalar")
+    };
+    println!(
+        "live-held actual provider step RHS={actual_rhs:?}, preheader root={seed:?}/{provider_origin:?}"
+    );
+    assert_eq!(
+        function.entity(actual_rhs).unwrap().ty,
+        function.entity(*seed).unwrap().ty
+    );
+    assert!(
+        from_same_producer(function, actual_rhs, *seed),
+        "actual latch RHS must derive only from this provider step"
     );
 }

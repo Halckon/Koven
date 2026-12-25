@@ -900,12 +900,11 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
         else {
             panic!("exact provider cursor increment");
         };
-        let step = result(function, EntityId::Value(right)).expect("actual provider step producer");
-        assert_eq!(step.block, preheader);
-        assert_eq!(step.origin, length.origin);
-        assert_eq!(
-            step.operation,
-            Operation::Constant(ScalarConstant::Integer(1))
+        scalar_producers::verify_provider_step(
+            function,
+            preheader,
+            &length.origin,
+            EntityId::Value(right),
         );
         let left = EntityId::Value(left);
         if left != *body_cursor {
