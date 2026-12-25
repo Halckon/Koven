@@ -923,7 +923,8 @@ impl Checker<'_, '_> {
                 || is_extension
                 || sealed_receiver
                 || descriptor.text_primitive().is_some()
-                || self.named_nothing_call(descriptor));
+                || self.named_nothing_call(descriptor)
+                || (!self.migrated && self.direct_companion_factory_call(expression)));
         ok
     }
 
