@@ -371,3 +371,11 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 C1 原始两层判空内分支消费仍为真实前端 ResourceLifetime deferred；`2015a8ed` 捕获未发布 planner 状态，参阅 [E2 当前对账](../ownership-contracts/coverage-checklist.md#2026-12-25-e2-当前对账)。该局部合同的独立本地 draft `7b93675b` 尚未启用或交付，不随当前修复合入。Factory 与 C1 实测原始日志 SHA-256 分别为 `20f1107fb2961159d7e45401e547a06d4f5a9cbd4f9ca0a9cd118e6e16250474` 与 `1fb5796bd21a74dc5c9c15056723c0a7e7439026010f225c67df10b97ea12543`；held 严格失败与 native/routing 通过日志分别为 `6e7ffe8d99decd0b83b8c4297aea04b5d1e55c5d571175fecdd2c970cc4bdd44` / `b2e8953b1551f48ef6f41f247d30028d37eaba0bf6b4ec93541ca4a2e4deeb01`。
 
 上述均为 #992 后的本地确切树，不是 main 或 PR 交付，也没有新的 13 个真实 Project 同对象 routes + stdout 全量证据。前节的 13 项仍为未核验，观察桥候选未经新的明确授权不恢复；D10/SPEC-0341 及其剩余 Compatibility 不得据此整体关闭。
+
+#### Held owner 有界补齐的最终定向实测
+
+`2c9c5a5e4181e6c1e53373097fa0520ca42b533c`（tree `b6469b9d6a926ce4ae9072e25723ddee50b980c9`）实际 **4/4 EXIT 0**：strict CG Clippy、fmt、diff-check、`original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup`。严格测试在两种布局均完成原样 `f` 的真实普通 Refine（F0，Source0，span10..272；entry 与全部实际 subset gates true）、SSA/LLVM、词法 debug 身份及真实 scalar producer/return、provider cursor 与实际耗尽清理。实际 Shared Loan0 的 Read 及三处 checked Add 结果 V48/V58/V62 认证至真实正常返回 V44；真实回边 Add RHS V42 通过所有实际前驱列追溯至同源 preheader Constant1 V54（span82..213），不把传输列当作根。实际正常耗尽事件 i17、18、20、21、22、23 依次对应 provider End/drop、held Borrow/print/End/drop，各事件的实体、根、来源及路径独立核验，不靠数字 ID 作规则。日志 SHA-256 `d20ac306e0b88427665ca96751802477e95a7b9eabc860bb8958552fc34aaec3`；本轮日志清单 SHA-256 `1aae9ccdd5e98f94cff8cac826f6f315fff5931b85bf18300394ef07c21e82c4`。
+
+前述 `2cbf9adf` 的 strict debug 断言失败、后继 `41235631c` 的 provider step 直取指令结果断言失败均为历史真实失败，已由测试身份与实际传输证明修正；生产行为没有再改动，`2cbf9adf` 的两项 census、独立 native/routing 正负对照和固定树门禁证据仍归原树，不重复累计为 2c9c 的测试条数。当前 **held 有界切片本地核销**：一个独立 literal String owner 只在正常 literal Array 耗尽后进行一次已认证 Shared 输出并退役；循环内额外 held 使用仍作为合法 Compatibility 负控，任意 live sibling/嵌套/多根/跳转并未开放。不将此窄片推定为一般所有权或全局 Compatibility 退役。
+
+C1 实测仍为前端 deferred，独立 draft `7b93675b` 尚未启用；当前 13 个真实 Project 同对象 route + 输出仍待补证。上述均为本地候选，当前未交付新 PR 或 main，D10/SPEC-0341 其余真实消费者及最终双入口、适用双宿主验收继续按清单核销。
