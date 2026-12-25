@@ -52,6 +52,10 @@ impl Builder<'_, '_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(path) = self.inputs.element_field_path(target) {
+            let operator = AssignmentOperator::Assign;
+            return self.element_field_assignment(assignment, operator, value, &path, span);
+        }
         while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
             && let Expression::Group { expression } = node.payload()
         {
@@ -162,6 +166,9 @@ impl Builder<'_, '_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(path) = self.inputs.element_field_path(target) {
+            return self.element_field_assignment(assignment, operator, value, &path, span);
+        }
         while let Ok(node) = self.inputs.parsed.ast().expressions().get(target)
             && let Expression::Group { expression } = node.payload()
         {

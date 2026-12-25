@@ -146,16 +146,7 @@ fn element_field_reads_keep_their_boundaries() {
             r#"val xs = listOf(Res(1)); println("${xs[1].id}")"#,
             "index 1 out of bounds for size 1",
         ),
-        (
-            "check",
-            "val xs = listOf(Cell(1)); xs[0].n = 2",
-            "deferred codegen facts",
-        ),
-        (
-            "check",
-            r#"val xs = listOf(named(1)); println("${xs[0].name}")"#,
-            "deferred codegen facts",
-        ),
+        ("check", "val xs = listOf(Cell(1)); xs[0].n = 2", "L0134"),
         (
             "check",
             r#"val xs = listOf(Res(1)); println("${xs[take(xs)].id}")"#,

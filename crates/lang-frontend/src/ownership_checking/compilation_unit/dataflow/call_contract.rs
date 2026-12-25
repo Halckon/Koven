@@ -143,6 +143,16 @@ impl Checker<'_> {
                     self.diagnostics.push(diagnostic);
                     return Ok(());
                 }
+                if kind == LoanKind::Exclusive
+                    && self.is_element_field_projection(contract.argument().expression())?
+                {
+                    // 独占借用只记录元素，后端尚不能把它收窄到字段（SPEC-1380）。
+                    return self.emit_borrow_binding_diagnostic(
+                        crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                        "passing a field of a container element as inout is not yet supported",
+                        contract.argument_span(),
+                    );
+                }
                 let borrow_use = (kind == LoanKind::Shared)
                     .then(|| {
                         member_child.or_else(|| {
@@ -318,7 +328,7 @@ impl Checker<'_> {
                     contract.loan_begin_span(),
                     contract.call_span(),
                     contract.parameter_span(),
-                ));
+                ))?;
                 self.record_nullable_when_loan(contract, state)?;
             }
         }

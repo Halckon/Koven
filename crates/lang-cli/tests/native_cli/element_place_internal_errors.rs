@@ -887,35 +887,25 @@ fun main(): Unit {
     );
 }
 
-/// 元素字段作 Borrow 实参（原 q1/q9/p4c 形状）以 L0164 拒绝；Array 与 List、嵌套字段同理。
+/// SPEC-1380：元素字段按 Borrow 传参就地借用，不再报 L0164。
 #[test]
-fn element_field_borrow_argument_is_a_structured_diagnostic() {
-    assert_check_rejects(
-        r#"public class Entry(public val name: String)
-fun main(): Unit {
-    val entries = Array<Entry>(2, { i -> Entry("n") })
-    println(entries[1].name)
-}
-"#,
-        "L0164",
-        "borrowing a field of a container element is not yet supported",
-    );
-    assert_check_rejects(
+fn element_field_borrow_argument_reads_in_place() {
+    assert_both_native_entries(
         r#"public class Inner(public val name: String)
-public class Entry(public val inner: Inner)
+public class Entry(public val name: String, public val inner: Inner)
 fun main(): Unit {
-    val entries = listOf(Entry(Inner("a")), Entry(Inner("b")))
+    val entries = Array<Entry>(2, { i -> Entry("n${i}", Inner("m${i}")) })
+    println(entries[1].name)
     println(entries[1].inner.name)
 }
 "#,
-        "L0164",
-        "borrowing a field of a container element is not yet supported",
+        b"n1\nm1\n",
     );
 }
 
-/// 元素字段作 `own` 实参：MoveOnly 字段按 Guide 12 报 L0136，Copyable 字段报 L0164。
+/// 元素字段作 `own` 实参：MoveOnly 字段按 Guide 12 报 L0136，Copyable 字段复制（SPEC-1380）。
 #[test]
-fn element_field_value_argument_is_a_structured_diagnostic() {
+fn element_field_value_argument_copies_or_rejects() {
     assert_check_rejects(
         r#"public class Entry(public val name: String)
 fun take(own s: String): Unit { println(s) }
@@ -927,7 +917,7 @@ fun main(): Unit {
         "L0136",
         "cannot move a non-Copyable field out of a sequential container element",
     );
-    assert_check_rejects(
+    assert_both_native_entries(
         r#"public class Entry(public val n: Int)
 fun take(own n: Int): Unit { println("${n}") }
 fun main(): Unit {
@@ -935,13 +925,13 @@ fun main(): Unit {
     take(entries[1].n)
 }
 "#,
-        "L0164",
-        "passing a field of a container element by value is not yet supported",
+        b"1\n",
     );
 }
 
 /// 复审边界对照：字段识别只看形状与类型，这里分别锁定三种根的应有结果。
-/// 元素根（Borrow 与 Inout receiver）与调用临时值根在所有权准入以 L0164 拒绝，不报内部错误；
+/// 元素根的 Inout receiver 与调用临时值根在所有权准入以 L0164 拒绝，不报内部错误；元素根的
+/// Borrow receiver 就地借用（SPEC-1380）；
 /// 具名 owner 字段作 Inout receiver 不走本片的 Borrow 路由，前端通过、原生构建报结构化
 /// UnsupportedNode（既有边界，见 receiver 借用快照）。
 const RECEIVER_PRELUDE: &str = r#"class Tag(var id: Int) {
@@ -953,14 +943,13 @@ fun mk(): Holder = Holder(Tag(7))
 "#;
 
 #[test]
-fn element_root_field_receiver_is_a_structured_diagnostic() {
+fn element_root_field_receiver_borrows_but_rejects_inout() {
     let element = "a field of a container element cannot yet be used as a method receiver";
-    assert_check_rejects(
+    assert_both_native_entries(
         &format!(
             "{RECEIVER_PRELUDE}fun main(): Unit {{\n    val hs = listOf(Holder(Tag(1)))\n    val v = hs[0].tag.show()\n    println(\"${{v}}\")\n}}\n"
         ),
-        "L0164",
-        element,
+        b"1\n",
     );
     assert_check_rejects(
         &format!(

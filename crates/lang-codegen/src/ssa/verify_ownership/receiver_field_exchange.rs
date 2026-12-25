@@ -148,16 +148,18 @@ fn is_inout_base(function: &Function, dependencies: &ReborrowDependencies, loan:
 }
 
 /// SPEC-0952：多层成员路径赋值的独占字段借用基——精确 Inout 根、局部 owner 根的
-/// 独占借用，或在它们之上逐层取得的独占字段借用。
+/// 独占借用、可变容器元素的独占借用（SPEC-1380），或在它们之上逐层取得的独占字段借用。
 fn is_exclusive_field_chain_base(
+    module: &Module,
     function: &Function,
     dependencies: &ReborrowDependencies,
     loan: LoanId,
 ) -> bool {
     is_inout_base(function, dependencies, loan)
         || is_exclusive_local_root_loan(function, loan)
+        || element_swap::is_mutable_element(module, function, loan)
         || exclusive_field_base(function, loan)
-            .is_some_and(|base| is_exclusive_field_chain_base(function, dependencies, base))
+            .is_some_and(|base| is_exclusive_field_chain_base(module, function, dependencies, base))
 }
 
 /// `borrow.exclusive (root_place owner)`：局部 owner 根本身的独占借用。
@@ -215,7 +217,7 @@ pub(super) fn apply(
             match lang_codegen_kernel::receiver_field_gate::check_heap_field_loan_precheck(
                 state.loans.contains(&base),
                 loan_kind(function, base) == LoanKind::Shared,
-                is_exclusive_field_chain_base(function, reborrows, base),
+                is_exclusive_field_chain_base(module, function, reborrows, base),
             ) {
                 lang_codegen_kernel::receiver_field_gate::HeapFieldLoanPrecheck::LoanInactive => {
                     errors.push(error(

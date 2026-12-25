@@ -27,6 +27,7 @@ mod copyable_narrowing;
 mod counter_tail_receipt;
 mod drop_check;
 mod drop_emission;
+mod element_field;
 mod element_swap;
 mod expression;
 mod field_assignment;
