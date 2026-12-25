@@ -167,6 +167,8 @@ pub(super) struct BodyChecker<'a> {
     pending_immutable_bindings: BTreeSet<UnitSymbolId>,
     lexical_borrow_bindings: BTreeSet<UnitSymbolId>,
     replacement_values: BTreeMap<UnitExpressionId, bool>,
+    /// SPEC-1333：语法上处于只读运算操作数位置的下标；用户代码仅在此可借用 `View` 元素。
+    read_only_subscripts: BTreeSet<UnitExpressionId>,
     parts: CompilationUnitTypeParts,
     diagnostics: Vec<Diagnostic>,
     deferred_facts: Vec<trial::DeferredFact>,
@@ -242,6 +244,7 @@ impl<'a> BodyChecker<'a> {
             pending_immutable_bindings: BTreeSet::new(),
             lexical_borrow_bindings: BTreeSet::new(),
             replacement_values: BTreeMap::new(),
+            read_only_subscripts: BTreeSet::new(),
             parts: CompilationUnitTypeParts::default(),
             diagnostics: Vec::new(),
             deferred_facts: Vec::new(),

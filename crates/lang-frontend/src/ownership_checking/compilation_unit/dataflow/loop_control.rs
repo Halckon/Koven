@@ -92,11 +92,14 @@ impl Checker<'_> {
         let previous = std::mem::replace(&mut self.no_carry, session);
         let checked = self.check_statement(body, base.clone());
         let session = std::mem::replace(&mut self.no_carry, previous);
-        let body = checked?;
+        let mut body = checked?;
         let no_backedge = body.next.is_none() && body.continues.is_none();
         if self.diagnostics.len() == errors {
             self.check_loop_backedge(body_id, repeated, &body)?;
             self.check_loop_capture_transport(repeated, body_id, &base, &body)?;
+            if self.diagnostics.len() == errors {
+                self.check_loop_carried_captures(repeated, body_id, &base, &mut body)?;
+            }
         }
         self.no_carry_finish(session, &body)?;
         #[cfg(any(test, feature = "loan-observation-test-support"))]

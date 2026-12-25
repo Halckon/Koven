@@ -17,7 +17,7 @@ use lang_frontend::{
     type_checking::{ParameterMode, UnitCallTarget, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered, View};
+use super::{Builder, Lowered, View, container::element_operand::ElementRead};
 use crate::ssa::{
     expression_core::parse_float_literal,
     integer::{bitwise_operator, checked_operator, comparison_operator},
@@ -475,11 +475,6 @@ impl Builder<'_, '_> {
                 return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
             }
             let narrowed = self.c(fact.narrowed_type());
-            if !self.move_only(narrowed)
-                && let Some(value) = self.captured_non_null_copy(symbol, narrowed, span)?
-            {
-                return Ok(value);
-            }
             if self.move_only(narrowed) && self.active_view(symbol).is_some() {
                 if self.c(fact.declared_type()) == self.inputs.return_type {
                     return self
@@ -793,6 +788,13 @@ impl Builder<'_, '_> {
             let mut field_presence = None;
             let loan_boundary = self.pending_call_loans.len();
             for operand in [left, right] {
+                if let Some(read) = self.element_operand_loan(operand)? {
+                    let ElementRead::Loan(read) = read else {
+                        return Ok(Lowered::Diverged);
+                    };
+                    operands.push(self.hold_element_loan(read, &mut view_reads));
+                    continue;
+                }
                 if matches!(
                     self.inputs.shared_field_operand_target(expression, operand),
                     Some(

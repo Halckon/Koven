@@ -272,7 +272,7 @@ impl Checker<'_, '_> {
                             || self.is_direct_statement_call(call));
                 }
                 if mode == ParameterMode::Value
-                    && let Some(symbol) = self.inputs.narrowed_string_delivery(
+                    && let Some(symbol) = self.inputs.narrowed_owner_delivery(
                         self.id(call),
                         self.id(value),
                         parameter,

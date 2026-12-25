@@ -211,6 +211,7 @@ fn ensure_container_capacity<'ctx>(
     name: &str,
 ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), LlvmAdapterError> {
     let size_type = runtime.size_type();
+    runtime.check_length_can_grow(builder, function, old_length, name)?;
     let need_grow = builder.build_int_compare(
         inkwell::IntPredicate::EQ,
         old_length,

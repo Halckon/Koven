@@ -164,3 +164,66 @@ fn channel_members_enforce_types_and_ownership() {
         );
     }
 }
+
+/// Guide 07：`send` 的 value 位置与 `thread` 的 task 一样带跨线程 effect，不能证明
+/// `Transferable` 的值报 L0139；`clone`/`receive` 与可转移的值不受影响。
+#[test]
+fn channel_send_requires_a_transferable_value() {
+    for (name, text) in [
+        (
+            "rc-temporary",
+            "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Rc<Int>>()\n    val ok = sender.send(Rc(1))\n}\n",
+        ),
+        (
+            "rc-shared-owner",
+            "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Rc<Int>>()\n    val a = Rc(1)\n    val b = a.share()\n    val ok = sender.send(a)\n    println(\"${b.value}\")\n}\n",
+        ),
+        (
+            "rc-field",
+            "import koven.concurrent.*\nclass Holder(val rc: Rc<Int>)\nfun main(): Unit {\n    val (sender, receiver) = channel<Holder>()\n    val ok = sender.send(Holder(Rc(1)))\n}\n",
+        ),
+        (
+            "borrowed-closure",
+            "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<() -> Unit>()\n    val text = \"x\".clone()\n    val f: () -> Unit = { println(text) }\n    val ok = sender.send(f)\n}\n",
+        ),
+        (
+            "unbounded-type-parameter",
+            "import koven.concurrent.*\nfun <T> put(sender: Sender<T>, own value: T): Boolean = sender.send(value)\nfun main(): Unit {}\n",
+        ),
+    ] {
+        let (status, codes, errors) = check_codes(name, text);
+        assert_eq!(status, Some(1), "{name}: {errors}");
+        assert_eq!(codes, ["L0139"], "{name}: {errors}");
+    }
+    let (status, codes, errors) = check_codes(
+        "transferable",
+        r#"import koven.concurrent.*
+
+class Job(val name: String, val sizes: List<Int>)
+
+fun <T : Transferable> put(sender: Sender<T>, own value: T): Boolean = sender.send(value)
+fun one(): Int = 1
+
+fun optional(sender: Sender<Int?>): Boolean = sender.send(null)
+fun lists(sender: Sender<List<Int>>): Boolean = sender.send(listOf())
+fun wide(sender: Sender<Long>): Boolean = sender.send(5)
+fun tasks(sender: Sender<move () -> Int>): Boolean {
+    val base = 4
+    val task: move () -> Int = move { base }
+    return sender.send(task) && sender.send(move { base })
+}
+fun plain(sender: Sender<() -> Int>): Boolean {
+    val alias = ::one
+    return sender.send({ 1 }) && sender.send(::one) && sender.send(alias)
+}
+fun forward(outer: Sender<Sender<Job>>, inner: Sender<Job>): Boolean = outer.send(inner.clone())
+
+fun main(): Unit {
+    val (sender, receiver) = channel<Job>()
+    val job = Job("a".clone(), listOf(1, 2))
+    val ok = put(sender, job)
+}
+"#,
+    );
+    assert_eq!(status, Some(0), "{codes:?} {errors}");
+}

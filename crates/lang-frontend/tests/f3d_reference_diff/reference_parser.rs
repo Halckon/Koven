@@ -630,7 +630,8 @@ impl<'a> RefParser<'a> {
                 let then_b = self.parse_braced_body("control")?;
                 let saved = self.pos;
                 self.skip_nl();
-                if self.peek() == Tok::Else {
+                // Guide 06：`else` 后的下一个有效 token 是 `->` 时，它是外层 `when` 的 entry。
+                if self.peek() == Tok::Else && !self.next_after_one_is_arrow() {
                     self.pos += 1;
                     self.skip_nl();
                     let else_b = self.parse_braced_body("control")?;
@@ -643,6 +644,13 @@ impl<'a> RefParser<'a> {
             Tok::When => self.parse_when(),
             _ => Err(()),
         }
+    }
+
+    fn next_after_one_is_arrow(&self) -> bool {
+        self.tokens[self.pos + 1..]
+            .iter()
+            .find(|token| !matches!(token, Tok::Nl))
+            == Some(&Tok::Arrow)
     }
 
     fn next_after_one_is_lbrace(&self) -> bool {

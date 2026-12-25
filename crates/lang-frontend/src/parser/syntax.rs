@@ -901,6 +901,22 @@ pub enum BinaryOperator {
     LogicalOr,
 }
 
+impl BinaryOperator {
+    /// 六个比较与 `+`：操作数只被读取，MoveOnly 容器元素按借用参与（Guide 12）。
+    pub(crate) const fn reads_operands_in_place(self) -> bool {
+        matches!(
+            self,
+            Self::Equal
+                | Self::NotEqual
+                | Self::Less
+                | Self::LessEqual
+                | Self::Greater
+                | Self::GreaterEqual
+                | Self::Add
+        )
+    }
+}
+
 /// 赋值运算符。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignmentOperator {

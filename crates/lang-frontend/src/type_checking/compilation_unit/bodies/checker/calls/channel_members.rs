@@ -53,6 +53,11 @@ impl BodyChecker<'_> {
         let Some(external) = self.environment.intrinsic_callable_symbol(callable) else {
             return Ok(Some(Vec::new()));
         };
+        // Guide 07：`send` 的 value 位置带跨线程 effect；`clone` 与 `receive` 没有形参。
+        let cross_thread_parameters = match callable {
+            IntrinsicCallable::ChannelSend => BTreeSet::from([0]),
+            _ => BTreeSet::new(),
+        };
         Ok(Some(vec![CallCandidate {
             target: UnitCallTarget::External(external),
             declaration_span: None,
@@ -73,7 +78,7 @@ impl BodyChecker<'_> {
             instance_arguments: vec![*element],
             receiver: Some((ParameterMode::Borrow, receiver_type)),
             member_owner: None,
-            cross_thread_parameters: BTreeSet::new(),
+            cross_thread_parameters,
             aborts: false,
             prints_line: false,
         }]))

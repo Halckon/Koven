@@ -1513,7 +1513,7 @@ call 的 External `replace` symbol 身份，避免仅由空 primitive 表推断�
 ## 74. Automatic component L0132 保全候选（2026-11-03）
 
 本节和 §82 的自动 component 观察属于历史迁移证据。现行 Guide 合同及保留的真实字段
-L0132 回归见 [SPEC-0392 §64](0392-compiler-layered-review.md#64-r2-退役自动-componentn)。
+L0132 回归见 [SPEC-0392 §64](../../archive/specs/0392-compiler-layered-review.md#64-r2-退役自动-componentn)。
 
 独立分支 `fix/spec-0341-component-partial-move` 基于远端 main
 `041e8238fb8793ee7837fbbccdc704a77e83c1fd`，不叠加未合入的 L0082 或 owner 候选。
@@ -3265,7 +3265,7 @@ D10/E2继续in-progress，原各批历史验收不改写，集中PR仍须精确�
 基于 `03807a9e`，`ssa/constant_materialization.rs` 的四项映射测试改由真实 Unit 常量
 capability 生成事实，保留原源码、值/字节/SSA类型、单次物化及空诊断合同；生产映射不变。
 旧入口消费者分流、独立复核发现与修复、红绿门禁及本机实际结果统一记在
-[SPEC-0392 §11](0392-compiler-layered-review.md#11-第三切片真实消费者分流与常量映射测试迁移2026-11-07)。
+[SPEC-0392 §11](../../archive/specs/0392-compiler-layered-review.md#11-第三切片真实消费者分流与常量映射测试迁移2026-11-07)。
 仅减少一个旧测试helper，不声明旧检查器/lowering整体退役，不继承旧CI为本片通过。
 
 
@@ -3273,7 +3273,7 @@ capability 生成事实，保留原源码、值/字节/SSA类型、单次物化�
 
 基于 `c260be13`，顺序容器八项 Phase 2 测试与七份混合借用非法源码改走真实 Unit。
 迁移暴露顺序容器显式签名漏报，修正及输入、oracle、复核和实跑结果见
-[SPEC-0392 §12](0392-compiler-layered-review.md#12-第四切片顺序容器与混合借用消费者迁移)。
+[SPEC-0392 §12](../../archive/specs/0392-compiler-layered-review.md#12-第四切片顺序容器与混合借用消费者迁移)。
 
 ## 118. 借用事实批次的主线组合验证（2026-11-07）
 
@@ -3472,7 +3472,7 @@ ownership 前置，不改生产语义。
 本次等价性探测发现另两项不能退休：nullable overload ambiguity 的 Unit 结果为
 L0123 而原 Single 为 L0124；non-lambda filter 到唯一候选的 lambda L0084 缺原
 `callback` label。保留这两项原 Single 测试及所有断言，不用弱化 oracle 换取迁移。
-初始迁移不改这两处。后续组合中的 nullable bottom 修复见下一节，callback label 的后续修复与消费者迁移见 [SPEC-0392 §84](0392-compiler-layered-review.md#84-r0r2-调用参数诊断来源与类型身份消费者)。
+初始迁移不改这两处。后续组合中的 nullable bottom 修复见下一节，callback label 的后续修复与消费者迁移见 [SPEC-0392 §84](../../archive/specs/0392-compiler-layered-review.md#84-r0r2-调用参数诊断来源与类型身份消费者)。
 
 | 验收项 | 定向检查 | 结果 |
 |---|---|---|

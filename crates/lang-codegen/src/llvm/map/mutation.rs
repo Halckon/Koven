@@ -298,6 +298,8 @@ pub(in crate::llvm) fn put<'ctx>(
 
     // 写入新槽位（优先使用首个 Tombstone，若无则使用当前 Empty 槽位）
     builder.position_at_end(write_slot);
+    // 只有新增键才增长 size；覆写已有键在上限处仍合法，因此不在入口处检查。
+    runtime.check_length_can_grow(builder, function, old_size, "put")?;
     let has_tomb = builder.build_int_compare(
         IntPredicate::NE,
         current_first_free,

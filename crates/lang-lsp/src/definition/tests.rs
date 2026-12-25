@@ -145,6 +145,63 @@ fn unit_typed_facts_narrow_overloads_and_cross_file_members() {
     );
 }
 
+/// SPEC-1332：扩展调用与扩展属性读取跳到所选扩展，与同名 local 的引用集合互不相交；
+/// 因此重命名 local 不会改到扩展调用，反之亦然。
+#[test]
+fn extension_uses_and_same_named_locals_keep_separate_identities() {
+    let provider_source = "package lib\nborrow fun String.trim(): String = this.clone()\n\
+        val String.width: Int get() = 1";
+    let consumer_source = "package app\nimport lib.*\n\
+        fun use(a: String): Int { val trim = 1; val b = a.trim(); return trim + a.width }";
+    let mut sources = SourceMap::new();
+    let (provider_id, provider) = parsed(&mut sources, "provider.ko", provider_source);
+    let (consumer_id, consumer) = parsed(&mut sources, "consumer.ko", consumer_source);
+    let parsed = vec![consumer, provider];
+    let inputs = [
+        SourceUnitInput::new("root", "app/use.ko", consumer_id, &parsed[0]),
+        SourceUnitInput::new("root", "lib/api.ko", provider_id, &parsed[1]),
+    ];
+    let (name_environment, mut type_environment) = standard_environments();
+    type_environment
+        .authorize_text_source(&sources, provider_id)
+        .expect("trusted source");
+    let unit_index = index_compilation_unit(&sources, &inputs).expect("unit index");
+    let names = resolve_compilation_unit_names(&sources, &inputs, &unit_index, &name_environment)
+        .expect("unit names");
+    let validated = names.clone().validate().expect("validated names");
+    let typed = check_compilation_unit_types(&sources, &inputs, &validated, &type_environment)
+        .expect("unit types");
+    assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    let definitions =
+        UnitDefinitionIndex::build(&parsed, &names, Some(&typed)).expect("definitions");
+    let provider_unit = source_unit(&names, provider_id);
+    let consumer_unit = source_unit(&names, consumer_id);
+    for (name, index) in [("trim", 1), ("width", 0)] {
+        assert_unit_target(
+            &definitions,
+            consumer_unit,
+            occurrence(consumer_source, name, index),
+            provider_unit,
+            occurrence(provider_source, name, 0),
+        );
+    }
+    let plan = definitions
+        .plan_rename_at(
+            consumer_unit,
+            occurrence(consumer_source, "trim", 0),
+            &sources,
+        )
+        .expect("rename plan")
+        .expect("renamable local");
+    assert_eq!(
+        plan.occurrences
+            .iter()
+            .map(|target| (target.source_unit, target.span.start()))
+            .collect::<Vec<_>>(),
+        [0, 2].map(|index| (consumer_unit, occurrence(consumer_source, "trim", index)))
+    );
+}
+
 fn assert_target(
     source: &str,
     analysis: &(

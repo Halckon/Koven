@@ -22,7 +22,7 @@ impl Builder<'_, '_> {
                         self.body.slots[view.slot.0],
                         EntityType::Loan { kind: LoanKind::Shared, target }
                             if matches!(self.types.ssa_types.get(target.index()),
-                                Some(crate::ssa::model::SsaTypeKind::StringOwner | crate::ssa::model::SsaTypeKind::SharedOwner { .. }))
+                                Some(crate::ssa::model::SsaTypeKind::StringOwner | crate::ssa::model::SsaTypeKind::SharedOwner { .. } | crate::ssa::model::SsaTypeKind::HeapOwner { .. }))
                     )
                     && self.inputs.nullable_handle_narrowing_used_after(view.symbol, span))
             {

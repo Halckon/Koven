@@ -114,7 +114,7 @@ impl Checker<'_, '_> {
         )
     }
 
-    fn callable_branch_tail(
+    pub(in crate::ssa::refine::subset) fn callable_branch_tail(
         &self,
         statement: lang_frontend::ast::StatementId,
     ) -> Option<ExpressionId> {

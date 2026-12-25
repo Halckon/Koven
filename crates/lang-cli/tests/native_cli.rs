@@ -137,6 +137,9 @@ mod non_empty_map_of_native;
 // SPEC-0980：koven.algorithms 只读集合算法批次 A。
 #[path = "native_cli/collection_algorithms.rs"]
 mod collection_algorithms;
+// SPEC-1332：扩展查找按 receiver 筛选。
+#[path = "native_cli/extension_lookup.rs"]
+mod extension_lookup;
 // L16 批次 C：koven.algorithms 集合 first() / last() 元素借用。
 #[path = "native_cli/collection_first_last.rs"]
 mod collection_first_last;

@@ -52,7 +52,7 @@ payload。LLVM 定向矩阵另覆盖精确标量宽度、Char 与零大小表示
 `ExclusiveRootReborrow` 指向调用方原槽。子借用活跃期间，普通指令和可空分支均不得访问
 父借用，CFG 边可以继续携带借用。`ProjectedSwap` 提交两槽写回，`InoutExchange` 结束
 临时借用并交付旧值。整根写回使基于旧容器值的元素地址失效。RHS 提前退出时只结束已建立
-的子借用，原槽继续持有原值。[SPEC-0392 §369](../specs/active/0392-compiler-layered-review.md#369-r4-直接-inout-根与具名参数字段置换)
+的子借用，原槽继续持有原值。[SPEC-0392 §369](../archive/specs/0392-compiler-layered-review.md#369-r4-直接-inout-根与具名参数字段置换)
 
 [一级字段 replace](direct-field-replace.md)有独立的字段身份合同。closure 与包含 closure 的
 递归来源运输独立 deferred；raw pointer、借用返回、NLL 或跨线程共享未扩展。

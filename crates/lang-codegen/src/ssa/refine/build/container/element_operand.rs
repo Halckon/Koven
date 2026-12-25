@@ -1,0 +1,144 @@
+//! SPEC-1333：为只读运算就地借用 MoveOnly 元素，receiver 与 index 各求值一次。
+use lang_frontend::parser::BinaryOperator;
+
+use super::*;
+use crate::ssa::refine::BorrowedElement;
+
+/// 已准入的元素操作数：地址求值可能在 index 处离开当前路径。
+pub(in crate::ssa::refine::build) enum ElementRead {
+    Loan(ProjectionLoan),
+    Diverged,
+}
+
+impl Builder<'_, '_> {
+    /// `None` 表示不是借用读取的元素。返回的 loans 由调用方在运算完成时逆序结束。
+    pub(in crate::ssa::refine::build) fn element_operand_loan(
+        &mut self,
+        operand: ExpressionId,
+    ) -> Result<Option<ElementRead>, LoweringError> {
+        let Some(read) = self.inputs.element_operand(operand) else {
+            return Ok(None);
+        };
+        let element = read.element;
+        Ok(Some(
+            match self.element_loan(&element, self.span(operand))? {
+                Some((loan, created, mut reads)) => {
+                    reads.push(operand);
+                    ElementRead::Loan((loan, created, reads))
+                }
+                None => ElementRead::Diverged,
+            },
+        ))
+    }
+
+    /// 把元素借用登记到运算完成为止，右侧提前退出时由同一清理归还。
+    pub(in crate::ssa::refine::build) fn hold_element_loan(
+        &mut self,
+        (loan, created, reads): ProjectionLoan,
+        view_reads: &mut Vec<ExpressionId>,
+    ) -> Slot {
+        self.pending_call_loans.extend(created);
+        view_reads.extend(reads);
+        loan
+    }
+
+    /// 可空元素与 `null` 比较只读取判空标记，读后立即归还借用。
+    pub(in crate::ssa::refine::build) fn element_null_comparison(
+        &mut self,
+        expression: ExpressionId,
+        operand: ExpressionId,
+        operator: BinaryOperator,
+        span: Span,
+    ) -> Result<Option<Lowered>, LoweringError> {
+        let (source, created, reads) = match self.element_operand_loan(operand)? {
+            None => return Ok(None),
+            Some(ElementRead::Diverged) => return Ok(Some(Lowered::Diverged)),
+            Some(ElementRead::Loan(loan)) => loan,
+        };
+        let mut result = self.typed_value(ROp::NullableLoanIsNull { source }, expression)?;
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        for read in reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
+        self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
+        if operator == BinaryOperator::NotEqual {
+            result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
+        }
+        Ok(Some(Lowered::Value(result)))
+    }
+
+    fn element_loan(
+        &mut self,
+        element: &BorrowedElement,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        let receiver = element.receiver.expression();
+        let root = self.ungrouped_expr(receiver)?;
+        let parent = self.inputs.move_only_element(receiver);
+        let (owner, mut created, reads) =
+            if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+                let owner = self
+                    .borrowed
+                    .get(&symbol)
+                    .or_else(|| self.bindings.get(&symbol))
+                    .copied()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                (owner, Vec::new(), Vec::new())
+            } else if let Some(parent) = parent {
+                let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                    return Ok(None);
+                };
+                loan
+            } else if self
+                .inputs
+                .typed
+                .aggregate_projection(self.unit(root))
+                .is_some()
+            {
+                let container_ty = self.expression_type(receiver)?;
+                let (loan, created, mut reads) = self
+                    .borrowed_string_field_loan(receiver, container_ty, span)?
+                    .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+                reads.push(receiver);
+                (loan, created, reads)
+            } else {
+                let Some(owner) = self.required(receiver)? else {
+                    return Ok(None);
+                };
+                (owner, Vec::new(), Vec::new())
+            };
+        let Some(index) = self.lower_index_with_receiver(
+            element.index.expression(),
+            &created,
+            IndexReceiver::Other,
+        )?
+        else {
+            return Ok(None);
+        };
+        let target = self.ssa_type(self.c(element.element), span)?;
+        let place = self.value(
+            if element.range {
+                ROp::RangeElementPlace { view: owner, index }
+            } else {
+                ROp::ContainerElementPlace { owner, index }
+            },
+            EntityType::Place(target),
+            span,
+        )?;
+        let loan = self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        created.push(loan);
+        Ok(Some((loan, created, reads)))
+    }
+}

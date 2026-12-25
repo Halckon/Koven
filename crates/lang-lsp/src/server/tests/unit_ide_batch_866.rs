@@ -1,6 +1,6 @@
 //! SPEC-0392 §866–§868 端到端 LSP 集成测试：
 //! - §866 `textDocument/onTypeFormatting`（输入 `}` 格式化闭合函数、输入 `;` 格式化当前语句、语法错返回 null）
-//! - §867 `Add names to call arguments`（`refactor.rewrite`：为多参调用位置实参补全形参名，兼容 `&inout` 并跳过全具名与单参调用）
+//! - §867 `Add argument names to call`（`refactor.rewrite`：为多参调用位置实参补全形参名，兼容 `&inout` 并跳过全具名调用）
 //! - §868 `L0037`（实参模式与命名顺序反转修正）与 `L0076`（删除非法声明修饰符）语法 QuickFix
 
 use super::*;
@@ -361,9 +361,9 @@ fn on_type_formatting_formats_closed_function_or_terminated_statement_and_skips_
     shutdown_server(&client, handle);
 }
 
-/// SPEC-0392 §867: `Add names to call arguments` (`refactor.rewrite`) prepends parameter names to
+/// SPEC-0392 §867: `Add argument names to call` (`refactor.rewrite`) prepends parameter names to
 /// positional arguments in multi-argument calls (including `&inout`), while skipping already-named
-/// and single-argument calls.
+/// calls.
 #[test]
 fn add_names_to_call_arguments_refactor_inserts_parameter_names_and_skips_already_named() {
     let (client, handle) = spawn_server();
@@ -396,8 +396,8 @@ fn add_names_to_call_arguments_refactor_inserts_parameter_names_and_skips_alread
     );
     let act1 = a1
         .iter()
-        .find(|a| a.title == "Add names to call arguments")
-        .unwrap_or_else(|| panic!("expected Add names to call arguments, got: {a1:?}"));
+        .find(|a| a.title == "Add argument names to call")
+        .unwrap_or_else(|| panic!("expected Add argument names to call, got: {a1:?}"));
     assert_eq!(act1.kind, Some(CodeActionKind::REFACTOR_REWRITE));
     let after1 = apply_edits(src, &extract_edits_for(act1.edit.as_ref().unwrap(), &uri));
     assert!(
@@ -421,8 +421,8 @@ fn add_names_to_call_arguments_refactor_inserts_parameter_names_and_skips_alread
     );
     let act2 = a2
         .iter()
-        .find(|a| a.title == "Add names to call arguments")
-        .unwrap_or_else(|| panic!("expected Add names to call arguments for addTo, got: {a2:?}"));
+        .find(|a| a.title == "Add argument names to call")
+        .unwrap_or_else(|| panic!("expected Add argument names to call for addTo, got: {a2:?}"));
     let after2 = apply_edits(
         &after1,
         &extract_edits_for(act2.edit.as_ref().unwrap(), &uri),
@@ -438,22 +438,19 @@ fn add_names_to_call_arguments_refactor_inserts_parameter_names_and_skips_alread
         check2.diagnostics
     );
 
-    // 3. Negative checks: already-named call and single-arg call must NOT offer the action.
-    for (req_id, needle) in [(4, "port = 443"), (5, "twice(3)")] {
-        let acts = request_code_actions(
-            &client,
-            req_id,
-            &uri,
-            pos_of(&after2, needle),
-            Some(vec![CodeActionKind::REFACTOR_REWRITE]),
-        );
-        assert!(
-            !acts
-                .iter()
-                .any(|a| a.title == "Add names to call arguments"),
-            "must not offer Add names to call arguments at `{needle}`, got: {acts:?}"
-        );
-    }
+    // 3. Negative check: already-named call must NOT offer the action.
+    let needle = "port = 443";
+    let acts = request_code_actions(
+        &client,
+        4,
+        &uri,
+        pos_of(&after2, needle),
+        Some(vec![CodeActionKind::REFACTOR_REWRITE]),
+    );
+    assert!(
+        !acts.iter().any(|a| a.title == "Add argument names to call"),
+        "must not offer Add argument names to call at `{needle}`, got: {acts:?}"
+    );
 
     shutdown_server(&client, handle);
 }

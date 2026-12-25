@@ -13,7 +13,7 @@ proposed
 
 ## 背景
 
-[SPEC-0392 §49–50](../../specs/active/0392-compiler-layered-review.md#50-r3-moveonly-捕获根替换)
+[SPEC-0392 §49–50](../../archive/specs/0392-compiler-layered-review.md#50-r3-moveonly-捕获根替换)
 发布独占捕获及具体 MoveOnly 根替换的 Phase 3 事实。
 [ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的环境只承载 Shared 和 Owned。
 现有 RootPlace 把一个 SSA 值初始化到临时地址，原 SSA 值继续可用。若仅让 thunk 经此地址写入，
@@ -64,7 +64,7 @@ proposed
 
 ## 关联
 
-- 相关 Spec：[SPEC-0392](../../specs/active/0392-compiler-layered-review.md)
+- 相关 Spec：[SPEC-0392](../../archive/specs/0392-compiler-layered-review.md)
 - 拟局部扩展：[ADR-0009](../accepted/0009-concrete-closure-internal-abi.md) 的 capture 槽类别与
   [ADR-0034](../accepted/0034-refine-closures-and-callable-views.md) 的 thunk 接入
 - 取代的 ADR：无

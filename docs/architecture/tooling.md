@@ -76,7 +76,7 @@ URI 查找索引，主位置和关联位置共享索引。发布仍按配置的 
 definition 直接消费已保存的 name/type target，不重新解析 package/import 或 overload。
 
 全文格式化读取已打开 snapshot，复用 frontend 固定样式并返回 UTF-16 编辑；语法错误或未打开文档返回 null，不应用结果或改变既有版本合同。
-`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，拒绝 surrogate pair 中间位置和越界 cursor。
+`position_adapter` 使用 SourceMap 的行首与列索引进行 Span 和 UTF-16 的双向映射，含裸 CR 的文档改按 LSP 行尾规则逐行换算（SourceMap 登记源码时记录该标记），拒绝 surrogate pair 中间位置和越界 cursor。
 实现入口位于 `crates/lang-lsp/src/analysis.rs`、`source_set.rs`、`unit_session.rs`、`definition.rs` 和
 `diagnostic_adapter.rs`；`single_file_oracle` 以已审 Unit JSON 硬比十一原源完整诊断与逐 UTF-8 边界有序导航，旧基线只留历史，坐标变换独立核验。
 
@@ -84,7 +84,7 @@ definition 直接消费已保存的 name/type target，不重新解析 package/i
 
 `lang_frontend::formatting::format_source` 先运行生产 Lexer 和 file Parser；任一语言诊断都会阻止部分
 格式化结果。成功路径复用 lexeme slice，规范 horizontal whitespace 和四空格缩进，同时保持 comment、
-string segment 与 LF/CRLF 字节。它不排序声明、不折行、不合并空行。
+string segment 与 LF/CRLF 字节。会粘连成另一 token 的相邻对（如 `- -`、`! !`、`? .`）始终保留空格。它不排序声明、不折行、不合并空行。
 
 实现入口是 `crates/lang-frontend/src/formatting.rs`；对应覆盖位于 frontend 的 `formatting` 和 CLI
 的 `format_cli` integration suites。

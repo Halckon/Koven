@@ -589,7 +589,10 @@ impl DropPlanner<'_, '_> {
                 && receiver.conditional_type.is_some()
             {
                 // 模板保留义务，具体 MoveOnly 已交付时由后端跳过；Copyable 不析构。
-                state.this = Some(receiver);
+                state.this = Some(OwnedThis {
+                    delivered: true,
+                    ..receiver
+                });
             } else if !pending.transfers_at_call {
                 self.push_pending_drop(point, pending);
             }

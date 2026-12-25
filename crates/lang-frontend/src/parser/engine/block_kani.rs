@@ -216,7 +216,7 @@ fn verify_block_unsupported_line_break_and_explicit_start() {
         && matches!(
             kind,
             LexemeKind::Token(TokenKind::Symbol(
-                Symbol::LeftParen | Symbol::Plus | Symbol::Minus
+                Symbol::LeftParen | Symbol::Plus | Symbol::Minus | Symbol::ColonColon
             ))
         );
     assert_eq!(

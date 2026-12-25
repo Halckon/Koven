@@ -8,7 +8,7 @@ use lang_frontend::{
     type_checking::{NominalKind, UnitAggregateProjectionReceiver, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered};
+use super::{Builder, Lowered, container::element_operand::ElementRead};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant},
@@ -19,8 +19,8 @@ use crate::ssa::{
     },
 };
 
-/// 判等操作数的共享借用，以及前端没有登记清理点的临时值。
-type EqualityOperand = (field::OwnerLoan, Option<(ExpressionId, Slot)>);
+/// 借用一侧操作数所得的借用，以及没有析构事实、须由比较自行释放的临时值。
+type EqualityOperand = (Slot, Option<(ExpressionId, Slot)>);
 
 impl Builder<'_, '_> {
     pub(super) fn nominal_equality(
@@ -52,32 +52,18 @@ impl Builder<'_, '_> {
         let (left_expr, right_expr) = (left, right);
         let uses_loans = plan.uses_loans();
         let mut owned_temps = Vec::new();
-        let (left, right, loans) = if uses_loans {
-            let Some((left_loan, left_temp)) = self.equality_operand_loan(left, span)? else {
-                return Ok(Lowered::Diverged);
-            };
-            // 右侧可能提前退出：左侧借用须登记，出口才能先归还借用再析构其 owner。
-            if left_loan.scoped {
-                self.pending_call_loans.push(left_loan.loan);
+        // 左侧借用须跨越右侧求值；提前退出时与未完成的调用实参共用同一清理。
+        let loan_boundary = self.pending_call_loans.len();
+        let (left, right) = if uses_loans {
+            let mut loans = Vec::with_capacity(2);
+            for operand in [left, right] {
+                let Some((loan, temp)) = self.equality_operand_loan(operand, span)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                loans.push(loan);
+                owned_temps.extend(temp);
             }
-            let Some((right_loan, right_temp)) = self.equality_operand_loan(right, span)? else {
-                return Ok(Lowered::Diverged);
-            };
-            if left_loan.scoped {
-                self.pending_call_loans
-                    .retain(|&active| active != left_loan.loan);
-            }
-            if let Some(temp) = left_temp {
-                owned_temps.push(temp);
-            }
-            if let Some(temp) = right_temp {
-                owned_temps.push(temp);
-            }
-            (
-                left_loan.loan,
-                right_loan.loan,
-                Some((left_loan, right_loan)),
-            )
+            (loans[0], loans[1])
         } else {
             let mixed = ValueEquality::mixed_nullable(
                 self.inputs,
@@ -100,29 +86,23 @@ impl Builder<'_, '_> {
                 Some(nullable) => self.adapt(right, right_expr, nullable)?,
                 None => right,
             };
-            (left, right, None)
+            (left, right)
         };
+        let loans = self.pending_call_loans.split_off(loan_boundary);
         let equal = self.body.block();
         let unequal = self.body.block();
         let join = self.body.block();
         let boolean = self.ssa_type(self.expression_type(expression)?, span)?;
         let result = self.body.slot(EntityType::Value(boolean));
-        if let Some((left_loan, right_loan)) = loans {
-            self.branch_move_value_equality(
-                &plan,
-                left_loan.loan,
-                right_loan.loan,
-                (equal, unequal),
-                span,
-            )?;
+        if uses_loans {
+            self.branch_move_value_equality(&plan, left, right, (equal, unequal), span)?;
         } else {
             self.branch_value_equality(&plan, left, right, (equal, unequal), span)?;
         }
         for (block, fields_equal) in [(equal, true), (unequal, false)] {
             self.block = Some(block);
-            if let Some((left_loan, right_loan)) = loans {
-                self.end_owner_loan(right_loan, span)?;
-                self.end_owner_loan(left_loan, span)?;
+            for &loan in loans.iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             }
             self.push(
                 ROp::Constant(ScalarConstant::Boolean(
@@ -146,38 +126,49 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    /// 判等操作数的共享借用；操作数不返回时为 `None`。
+    /// 借用一侧操作数并登记其借用；`None` 表示求值已离开当前路径。
     fn equality_operand_loan(
         &mut self,
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<EqualityOperand>, LoweringError> {
+        if let Some(read) = self.element_operand_loan(expression)? {
+            let ElementRead::Loan((loan, created, _)) = read else {
+                return Ok(None);
+            };
+            self.pending_call_loans.extend(created);
+            return Ok(Some((loan, None)));
+        }
         let mut inner = expression;
         while let (Expression::Group { expression: next }, _) = self.node(inner)? {
             inner = next;
         }
         if matches!(self.node(inner)?.0, Expression::Name | Expression::This) {
-            return Ok(Some((
-                self.owner_loan(
-                    field::OwnerRef::Expression(expression),
-                    LoanKind::Shared,
-                    span,
-                )?,
-                None,
-            )));
+            let owner = self.owner_loan(
+                field::OwnerRef::Expression(expression),
+                LoanKind::Shared,
+                span,
+            )?;
+            if owner.scoped {
+                self.pending_call_loans.push(owner.loan);
+            }
+            return Ok(Some((owner.loan, None)));
         }
         let Some(owner) = self.required(expression)? else {
             return Ok(None);
         };
         let loan = self.lend(owner, LoanKind::Shared, span)?;
-        // 带括号的操作数由前端以最内层表达式登记清理目标。
-        let targets = [self.unit(expression), self.unit(inner)].map(UnitDropTarget::Temporary);
-        let has_drop_fact = self
-            .caller_drop_facts()
-            .iter()
-            .any(|fact| targets.contains(&fact.target()));
+        if loan.scoped {
+            self.pending_call_loans.push(loan.loan);
+        }
+        // 析构事实以去括号后的临时值为目标；已有事实时不得再自行释放。
+        let (unit_expr, leaf) = (self.unit(expression), self.unit(inner));
+        let has_drop_fact = self.caller_drop_facts().iter().any(|fact| {
+            fact.target() == UnitDropTarget::Temporary(unit_expr)
+                || fact.target() == UnitDropTarget::Temporary(leaf)
+        });
         let temp = (!has_drop_fact).then_some((expression, owner));
-        Ok(Some((loan, temp)))
+        Ok(Some((loan.loan, temp)))
     }
 
     pub(super) fn branch_value_equality(

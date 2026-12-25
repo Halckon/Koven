@@ -38,6 +38,7 @@ pub(crate) mod bounded_receipt;
 pub(crate) mod branch_receipt;
 pub(crate) mod child_receipt;
 mod display;
+mod element_operand;
 mod element_swap;
 mod elvis;
 mod emit;

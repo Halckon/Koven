@@ -128,7 +128,7 @@ fn real_separators_and_multiline_comments_are_accepted_by_every_owner() {
 #[test]
 fn ambiguous_newline_starts_a_new_element_including_lambda_bodies() {
     for owner in OWNERS {
-        for right in ["(y)", "+ y", "- y"] {
+        for right in ["(y)", "+ y", "- y", "::y"] {
             let result = observe(owner, &format!("x\n{right}"));
             assert!(result.diagnostics.is_empty(), "{owner:?}: {result:?}");
             assert_eq!(result.elements, ["x", right]);
@@ -145,6 +145,8 @@ fn incomplete_operands_and_enclosed_expressions_keep_their_continuation() {
             "f(x\n+ y)",
             "(x\n+ y)",
             "xs[x\n+ y]",
+            "x::y",
+            "f(x\n::y)",
         ] {
             let result = observe(owner, body);
             assert!(result.diagnostics.is_empty(), "{owner:?}: {result:?}");

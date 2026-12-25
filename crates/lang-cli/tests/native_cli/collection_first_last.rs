@@ -2,6 +2,10 @@
 
 use super::*;
 
+// SPEC-1333：同为容器元素的就地借用读取，由只读运算触发。
+#[path = "collection_first_last/element_reads.rs"]
+mod element_reads;
+
 #[test]
 fn first_and_last_work_on_array_list_mutable_list_and_view_with_copyable_and_move_only() {
     assert_both_native_entries(

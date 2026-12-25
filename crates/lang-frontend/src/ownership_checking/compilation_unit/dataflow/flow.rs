@@ -38,7 +38,10 @@ impl ActiveLoan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActiveLoanOwner {
     Call(UnitExpressionId),
-    StringBinary(UnitExpressionId),
+    /// 比较或拼接的操作数，保持到运算完成；插值借用的元素保持到整个字符串完成。
+    BinaryRead(UnitExpressionId),
+    /// `when` 主体，保持到每个候选表达式求值结束。
+    WhenSubject(UnitExpressionId),
     BorrowBinding(UnitSymbolId),
     Closure(UnitExpressionId),
     IterationSource(UnitStatementId),
@@ -83,6 +86,8 @@ pub(super) struct State {
     pub(super) closure_captures: BTreeMap<UnitExpressionId, BTreeSet<UnitExpressionId>>,
     /// Keep the old closure environment alive until the whole replacement RHS completes.
     pub(super) replacements: Vec<UnitSymbolId>,
+    /// 最后一次按名使用时仍被借用结果指向的闭包绑定；借用结束后才释放其环境。
+    pub(super) borrowed_closures: BTreeSet<UnitSymbolId>,
     /// Evaluated callees and arguments retain their environments until the call finishes.
     pub(super) pending_closure_calls: BTreeMap<UnitExpressionId, BTreeSet<UnitExpressionId>>,
     pub(super) non_owning: BTreeMap<UnitSymbolId, Span>,
@@ -204,6 +209,7 @@ pub(super) fn merge_state(target: &mut State, source: State) {
     for (symbol, origins) in source.closures {
         target.closures.entry(symbol).or_default().extend(origins);
     }
+    target.borrowed_closures.extend(source.borrowed_closures);
     for (expression, origins) in source.closure_results {
         target
             .closure_results

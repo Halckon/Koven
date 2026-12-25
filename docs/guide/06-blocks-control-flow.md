@@ -1,8 +1,8 @@
-# Koven v0.99：Block 与控制流
+# Koven v0.100：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.99） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.99 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -214,6 +214,9 @@ control_element = block_element ;
 - statement context 中缺 `else` 的 `if` 结果固定为 `Unit`。同时存在两条分支时，整体值由
   Phase 2 对两个分支尾值求公共类型；`Nothing` 继续作为 bottom type。Koven 在这一点与
   Kotlin 的位置规则一致，不采用“所有 `if` 都强制 `else`”的更严格变体。
+- `else` 之后（允许 LF/CRLF、空行与注释）的下一个 token 若是 `->`，该 `else` 是外层 `when` 的
+  entry 开头，不属于前面的 `if`。因此 `when` entry 的 body 为缺 `else` 的 `if` 时，后续的 `else ->` 归
+  `when`；`if` 自己的 `else` 分支不能以 `->` 开头，两种读法不重叠。entry 之间仍须有普通分隔。
 - `else if` 右侧直接嵌套另一个 `if_expression`。条件必须位于 `()`；缺条件用 L0055，缺
   `)` 复用 L0010。缺 then / else body 使用 L0056。普通 block 仍固定为 `Unit`；只有由
   `if` / `when` 明确拥有的 `control_block` 才把最后一个 expression element 作为尾值，空

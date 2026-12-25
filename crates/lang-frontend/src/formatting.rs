@@ -243,13 +243,22 @@ impl<'a> Formatter<'a> {
     }
 
     fn is_compact(&self, index: usize) -> bool {
-        !matches!(
-            index.checked_sub(1).and_then(|before| self.lexemes.get(before)),
-            Some(lexeme) if lexeme.kind() == LexemeKind::Trivia(TriviaKind::Whitespace)
-        ) && !matches!(
-            self.lexemes.get(index + 1),
-            Some(lexeme) if lexeme.kind() == LexemeKind::Trivia(TriviaKind::Whitespace)
-        )
+        !self.has_token_gap(index.checked_sub(1), index.checked_sub(2))
+            && !self.has_token_gap(index.checked_add(1), index.checked_add(2))
+    }
+
+    /// 只有两个 token 之间的水平空白才表达作者的间距选择。换行和注释旁的空白由 formatter
+    /// 自己增删；若也计入，首次输出的缩进会改变第二次的判断，破坏幂等。
+    fn has_token_gap(&self, adjacent: Option<usize>, beyond: Option<usize>) -> bool {
+        let kind = |index: Option<usize>| {
+            index
+                .and_then(|index| self.lexemes.get(index))
+                .map(|lexeme| lexeme.kind())
+        };
+        matches!(
+            kind(adjacent),
+            Some(LexemeKind::Trivia(TriviaKind::Whitespace))
+        ) && matches!(kind(beyond), Some(LexemeKind::Token(_)))
     }
 }
 

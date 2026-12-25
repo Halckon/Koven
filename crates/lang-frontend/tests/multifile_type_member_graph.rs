@@ -27,6 +27,14 @@ fn parsed(sources: &mut SourceMap, name: &str, text: &str) -> (SourceId, ParsedF
 }
 
 fn signatures(files: &[(&str, &str)]) -> (SourceMap, CompilationUnitSignatures) {
+    signatures_with_authority(files, false)
+}
+
+/// `authorized` 模拟宿主对标准库源的授权；只有授权源才能声明 View 结果。
+fn signatures_with_authority(
+    files: &[(&str, &str)],
+    authorized: bool,
+) -> (SourceMap, CompilationUnitSignatures) {
     let mut sources = SourceMap::new();
     let parsed = files
         .iter()
@@ -37,7 +45,14 @@ fn signatures(files: &[(&str, &str)]) -> (SourceMap, CompilationUnitSignatures) 
         .zip(&parsed)
         .map(|((path, _), (source, parsed))| SourceUnitInput::new("root", path, *source, parsed))
         .collect::<Vec<_>>();
-    let (name_environment, type_environment) = standard_environments();
+    let (name_environment, mut type_environment) = standard_environments();
+    if authorized {
+        for (source, _) in &parsed {
+            type_environment
+                .authorize_range_source(&sources, *source)
+                .expect("test source belongs to this map");
+        }
+    }
     let names = names(&sources, &inputs, &name_environment)
         .validate()
         .expect("valid compilation-unit names");
@@ -285,4 +300,153 @@ fn multiple_delegates_and_delegate_plus_foreign_default_emit_l0105() {
         );
         assert_eq!(diagnostic.details().len(), 2);
     }
+}
+
+/// 调用方经接口上界只检查接口签名，实现或子接口改变类型参数上界会绕过 Copyable/Transferable。
+#[test]
+fn replacements_must_keep_type_parameter_bounds() {
+    let (sources, signatures) = signatures(&[
+        (
+            "p/contracts.ko",
+            "package p\n\
+             interface Named<A> { fun name(): Int }\n\
+             interface Free { fun <T> take(own x: T): Int }\n\
+             interface Copy { fun <T : Copyable> take(own x: T): Int }\n\
+             interface Bound<A> { fun <T : Named<A>> take(own x: T): Int }",
+        ),
+        (
+            "q/implementations.ko",
+            "package q\n\
+             import p.*\n\
+             class Tighter : Free { override fun <T : Transferable> take(own x: T): Int = 1 }\n\
+             class Looser : Copy { override fun <T> take(own x: T): Int = 1 }\n\
+             class WrongArgument : Bound<Int> { override fun <T : Named<Long>> take(own x: T): Int = 1 }\n\
+             class Both : Free, Copy { override fun <T> take(own x: T): Int = 1 }\n\
+             interface Child : Free { fun <T : Equatable> take(own x: T): Int = 1 }\n\
+             class ExplicitAny : Free { override fun <U : Any> take(own x: U): Int = 1 }\n\
+             class Renamed : Copy { override fun <U : Copyable> take(own x: U): Int = 1 }\n\
+             class Substituted : Bound<Int> { override fun <U : Named<Int>> take(own x: U): Int = 1 }\n\
+             class Generic<B> : Bound<B> { override fun <U : Named<B>> take(own x: U): Int = 1 }",
+        ),
+    ]);
+
+    let mut actual = codes(signatures.diagnostics());
+    actual.sort();
+    assert_eq!(actual, ["L0099", "L0100", "L0100", "L0100", "L0100"]);
+    for diagnostic in signatures.diagnostics() {
+        let (primary, label) = diagnostic_spans(&sources, diagnostic);
+        assert!(matches!(primary, "override" | "take"), "{primary}");
+        assert_eq!(label, "take");
+    }
+}
+
+/// 结果来源决定调用方对哪个 owner 建立 loan；按参数位置而非参数名比较。
+#[test]
+fn replacements_must_keep_borrow_result_sources() {
+    let (sources, signatures) = signatures(&[
+        (
+            "p/contracts.ko",
+            "package p\n\
+             class Node(val value: Int)\n\
+             interface Pick { fun pick(a: Node, b: Node): borrow Node from a = a }\n\
+             interface Owned { fun pick(a: Node, b: Node): Node }\n\
+             interface Named { fun name(): Node }",
+        ),
+        (
+            "p/implementations.ko",
+            "package p\n\
+             class OtherSource : Pick { override fun pick(a: Node, b: Node): borrow Node from b = b }\n\
+             class NowOwned : Pick { override fun pick(a: Node, b: Node): Node = Node(1) }\n\
+             class NowBorrowed : Owned { override fun pick(a: Node, b: Node): borrow Node from a = a }\n\
+             class FromThis(val node: Node) : Named {\n\
+                 override fun name(): borrow Node from this = this.node\n\
+             }\n\
+             interface Child : Pick { fun pick(a: Node, b: Node): borrow Node from b = b }\n\
+             class SamePosition : Pick { override fun pick(b: Node, a: Node): borrow Node from b = b }",
+        ),
+    ]);
+
+    let mut actual = codes(signatures.diagnostics());
+    actual.sort();
+    assert_eq!(actual, ["L0099", "L0100", "L0100", "L0100", "L0100"]);
+    for diagnostic in signatures.diagnostics() {
+        let (primary, label) = diagnostic_spans(&sources, diagnostic);
+        assert!(matches!(primary, "override" | "pick"), "{primary}");
+        assert!(matches!(label, "pick" | "name"), "{label}");
+    }
+}
+
+/// 新交付的 View 同样受来源约束；换来源或换成独立结果都会让调用方保护错误的列表。
+#[test]
+fn replacements_must_keep_carrier_result_sources() {
+    let (_, signatures) = signatures_with_authority(
+        &[(
+            "p/carrier.ko",
+            "package p\n\
+         interface Window { fun view(a: List<Int>, b: List<Int>): View<Int> from a = a.slice(0..<1) }\n\
+         class Same : Window { override fun view(x: List<Int>, y: List<Int>): View<Int> from x = x.slice(0..<1) }\n\
+         class Other : Window { override fun view(a: List<Int>, b: List<Int>): View<Int> from b = b.slice(0..<1) }",
+        )],
+        true,
+    );
+
+    assert_eq!(codes(signatures.diagnostics()), ["L0100"]);
+}
+
+/// `(own T) -> R` 与 `(T) -> R` 是不同函数类型；shape 忽略模式，合同不能忽略。
+#[test]
+fn replacements_must_keep_function_type_parameter_modes() {
+    let (_, signatures) = signatures(&[(
+        "p/functions.ko",
+        "package p\n\
+         class Node(val value: Int)\n\
+         interface Consume { fun run(f: (own Node) -> Int): Int }\n\
+         interface Make { fun make(): (own Node) -> Int }\n\
+         class Borrowing : Consume { override fun run(f: (Node) -> Int): Int = 1 }\n\
+         class Returning : Make { override fun make(): (Node) -> Int = { node -> node.value } }\n\
+         class Exact : Consume { override fun run(f: (own Node) -> Int): Int = f(Node(1)) }\n\
+         interface Read { fun run(f: (Node) -> Int): Int }\n\
+         class ExplicitBorrow : Read { override fun run(f: (borrow Node) -> Int): Int = 1 }",
+    )]);
+
+    assert_eq!(codes(signatures.diagnostics()), ["L0100", "L0100"]);
+}
+
+/// 委托生成项沿用接口合同；多来源菱形不能用带另一上界的默认体满足抽象要求。
+#[test]
+fn delegation_and_diamond_defaults_use_the_full_contract() {
+    let (_, signatures) = signatures(&[(
+        "p/diamond.ko",
+        "package p\n\
+         interface Root { fun <T : Copyable> take(own x: T): Int }\n\
+         interface Loose { fun <T> take(own x: T): Int = 1 }\n\
+         class Target : Root { override fun <T : Copyable> take(own x: T): Int = 1 }\n\
+         class Delegating(val target: Target) : Root by target {}\n\
+         class Mixed : Root, Loose {}",
+    )]);
+
+    assert_eq!(codes(signatures.diagnostics()), ["L0101"]);
+    let [plan] = signatures.delegations() else {
+        panic!("expected one delegation plan");
+    };
+    assert_eq!(plan.forwarders().len(), 1);
+    assert!(plan.forwarders()[0].implementation().is_some());
+}
+
+/// 上界或来源子句自身已有诊断时，不再对同一成员追加合同不符。
+#[test]
+fn diagnosed_contract_parts_do_not_cascade() {
+    let (_, signatures) = signatures(&[(
+        "p/recovery.ko",
+        "package p\n\
+         class Node(val value: Int)\n\
+         interface BadBound { fun <T : Node> take(own x: T): Int }\n\
+         class ImplementsBadBound : BadBound { override fun <T> take(own x: T): Int = 1 }\n\
+         interface BadSource { fun pick(own a: Node): borrow Node from a }\n\
+         class ImplementsBadSource : BadSource { override fun pick(own a: Node): Node = a }",
+    )]);
+
+    let mut actual = codes(signatures.diagnostics());
+    actual.sort();
+    assert_eq!(actual, ["L0092", "L0162"]);
 }

@@ -1,6 +1,6 @@
 //! SPEC-0392 §869–§871 端到端 LSP 集成测试：
 //! - §869 `Remove argument names`（`refactor.rewrite`：按规范顺序移除具名实参标签，保留 `&inout` 并拒绝乱序具名调用）
-//! - §870 `Merge nested 'if'`（`refactor.rewrite`：合并无 `else` 的嵌套 `if`，自动为 `||` 条件加括号并拒绝含 `else` 或多语句块）
+//! - §870 `Merge with inner 'if'`（`refactor.rewrite`：合并无 `else` 的嵌套 `if`，自动为 `||` 条件加括号并拒绝含 `else` 或多语句块）
 //! - §871 `L0114`（枚举变体类型替换为根枚举类型）与 `L0035`（删除实参列表多余空逗号）诊断 QuickFix
 
 use super::*;
@@ -339,7 +339,7 @@ fn remove_argument_names_refactor_strips_canonical_names_and_rejects_reordered_c
     shutdown_server(&client, handle);
 }
 
-/// SPEC-0392 §870: `Merge nested 'if'` (`refactor.rewrite`) combines nested `if` statements without
+/// SPEC-0392 §870: `Merge with inner 'if'` (`refactor.rewrite`) combines nested `if` statements without
 /// `else` using `&&` (parenthesizing `||` operands), while rejecting `else` branches and multi-statement blocks.
 #[test]
 fn merge_nested_if_refactor_combines_conditions_with_safe_parens_and_skips_else_cases() {
@@ -377,8 +377,8 @@ fn merge_nested_if_refactor_combines_conditions_with_safe_parens_and_skips_else_
     );
     let merge = a1
         .iter()
-        .find(|a| a.title == "Merge nested 'if'")
-        .unwrap_or_else(|| panic!("expected Merge nested 'if', got: {a1:?}"));
+        .find(|a| a.title == "Merge with inner 'if'")
+        .unwrap_or_else(|| panic!("expected Merge with inner 'if', got: {a1:?}"));
     assert_eq!(merge.kind, Some(CodeActionKind::REFACTOR_REWRITE));
     let after = apply_edits(src, &extract_edits_for(merge.edit.as_ref().unwrap(), &uri));
     assert!(
@@ -401,8 +401,8 @@ fn merge_nested_if_refactor_combines_conditions_with_safe_parens_and_skips_else_
         Some(vec![CodeActionKind::REFACTOR_REWRITE]),
     );
     assert!(
-        !a2.iter().any(|a| a.title == "Merge nested 'if'"),
-        "must not offer Merge nested 'if' when inner if has else, got: {a2:?}"
+        !a2.iter().any(|a| a.title == "Merge with inner 'if'"),
+        "must not offer Merge with inner 'if' when inner if has else, got: {a2:?}"
     );
 
     shutdown_server(&client, handle);

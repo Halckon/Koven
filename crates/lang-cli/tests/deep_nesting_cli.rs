@@ -98,3 +98,52 @@ fn deepest_if_nesting_builds_and_runs_through_codegen() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"0\n", "{output:?}");
 }
+
+/// 生成 `links` 段平坦链的合法程序；每段都让 AST 左脊增高，但不增加 parser 递归深度。
+fn chain_source(kind: &str, links: usize) -> String {
+    let (seed, link) = match kind {
+        "add" => ("a", " + a"),
+        "logical" => ("f", " || f"),
+        "convert" => ("a", ".toInt()"),
+        "concat" => ("s", " + s"),
+        other => unreachable!("unknown chain kind {other}"),
+    };
+    format!(
+        "fun main(): Unit {{\n  val a = 1\n  val f = false\n  val s = \"\"\n  val x = {seed}{}\n  println(\"${{x}}\")\n}}\n",
+        link.repeat(links)
+    )
+}
+
+/// 各链恰好占满 AST 高度预算的段数：叶子占一层，`.toInt()` 每段占成员与调用两层。
+const CHAIN_BOUNDARIES: [(&str, usize); 4] = [
+    ("add", 1023),
+    ("logical", 1023),
+    ("convert", 511),
+    ("concat", 1023),
+];
+
+#[test]
+fn longest_accepted_chains_check_and_longer_chains_report_the_parser_budget() {
+    for (kind, links) in CHAIN_BOUNDARIES {
+        let output = check(&format!("{kind}-{links}"), &chain_source(kind, links));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{kind} x{links}: {stderr}");
+
+        for links in [links + 1, 20_000] {
+            let output = check(&format!("{kind}-{links}"), &chain_source(kind, links));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{kind} x{links}: {stderr}");
+            assert!(
+                stderr.contains("recursion budget"),
+                "{kind} x{links}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn longest_accepted_chain_builds_and_runs_through_codegen() {
+    let output = kovenc("run", "add-run-1023", &chain_source("add", 1023));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stdout, b"1024\n", "{output:?}");
+}

@@ -20,6 +20,7 @@ use crate::ssa::{
     refine::body::{ROp, Slot},
 };
 
+pub(super) mod element_operand;
 mod get_or_null;
 mod mutate;
 mod sequential_membership;
@@ -468,7 +469,7 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn shared_container_receiver(
+    pub(super) fn shared_container_receiver(
         &mut self,
         expression: ExpressionId,
         receiver: ExpressionId,

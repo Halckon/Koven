@@ -192,7 +192,7 @@ impl Builder<'_, '_> {
         Ok(matches!(selector, CopyableWhenSelector::Null).then_some(payload))
     }
 
-    fn unwrap_copyable_nullable(
+    pub(in crate::ssa::refine::build) fn unwrap_copyable_nullable(
         &mut self,
         owner: Slot,
         inner: SsaTypeId,

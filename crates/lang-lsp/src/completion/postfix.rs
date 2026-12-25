@@ -96,10 +96,16 @@ pub(super) fn add_postfix_completions(
         return;
     }
 
+    let inserted_text = if snippet_support {
+        escape_snippet_text(expr_text)
+    } else {
+        expr_text.to_owned()
+    };
+
     // 2. `.if` — Boolean receiver at statement start.
     if is_boolean && matches_prefix("if", prefix_lower) {
         let body = if snippet_support {
-            format!("if ({expr_text}) {{\n{indent}    $0\n{indent}}}")
+            format!("if ({inserted_text}) {{\n{indent}    $0\n{indent}}}")
         } else {
             format!("if ({expr_text}) {{\n{indent}    \n{indent}}}")
         };
@@ -129,7 +135,7 @@ pub(super) fn add_postfix_completions(
     // 4. `.val` / `.var` — Statement start binding for value expressions.
     if is_value_type && matches_prefix("val", prefix_lower) {
         let replacement = if snippet_support {
-            format!("val ${{1:value}} = {expr_text}")
+            format!("val ${{1:value}} = {inserted_text}")
         } else {
             format!("val value = {expr_text}")
         };
@@ -144,7 +150,7 @@ pub(super) fn add_postfix_completions(
     }
     if is_value_type && matches_prefix("var", prefix_lower) {
         let replacement = if snippet_support {
-            format!("var ${{1:value}} = {expr_text}")
+            format!("var ${{1:value}} = {inserted_text}")
         } else {
             format!("var value = {expr_text}")
         };
@@ -157,6 +163,18 @@ pub(super) fn add_postfix_completions(
             snippet_support,
         );
     }
+}
+
+/// 转义 snippet 语法字符，使源码片段按原文插入。
+fn escape_snippet_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '\\' | '$' | '}') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 fn insert_postfix_item(

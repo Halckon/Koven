@@ -6,7 +6,7 @@ use crate::{
     ast::{ExpressionId, StatementId},
     diagnostic::{Diagnostic, Severity},
     name_resolution::UnitSymbolId,
-    parser::{Expression, Statement},
+    parser::{Expression, Statement, VariableKind},
     type_checking::{BuiltinType, Copyability, NominalKind, UnitExpressionId, UnitTypeKind},
 };
 
@@ -907,7 +907,9 @@ impl Checker<'_> {
                     .expression_type(self.unit_expression(expression))
                     .and_then(|ty| self.transferabilities.get(ty.index()).copied())
             });
-        if transferability == Some(Transferability::Transferable) {
+        if transferability == Some(Transferability::Transferable)
+            || self.is_known_function_value(expression, state)?
+        {
             return Ok(());
         }
         let primary = self.parsed.ast().expressions().get(expression)?.span();
@@ -946,6 +948,38 @@ impl Checker<'_> {
         )?;
         self.diagnostics.push(diagnostic);
         Ok(())
+    }
+
+    /// 静态函数类型不能证明环境可转移；`::name` 及其 `val` 别名已知没有环境（Guide 07）。
+    fn is_known_function_value(
+        &self,
+        mut expression: ExpressionId,
+        state: &State,
+    ) -> Result<bool, OwnershipCheckingError> {
+        while let Expression::Group { expression: inner } =
+            self.parsed.ast().expressions().get(expression)?.payload()
+        {
+            expression = *inner;
+        }
+        if self.named_callable(expression).is_some() {
+            return Ok(true);
+        }
+        let Some(symbol) = self
+            .expression_root_symbol(expression)?
+            .filter(|symbol| self.variable_kinds.get(symbol) == Some(&VariableKind::Val))
+        else {
+            return Ok(false);
+        };
+        let origin = self
+            .callable_sources
+            .arena
+            .borrow()
+            .solve(|_| true)
+            .get(state.origins.binding(symbol));
+        Ok(matches!(
+            origin,
+            Some(crate::ownership_checking::UnitCallableOrigin::KnownFunction(_))
+        ))
     }
 
     pub(super) fn captures_of(

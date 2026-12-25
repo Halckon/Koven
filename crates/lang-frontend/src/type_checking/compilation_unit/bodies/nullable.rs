@@ -1,5 +1,6 @@
 use super::{CompilationUnitTypes, UnitExpressionId, UnitTypeId};
 use crate::name_resolution::UnitSymbolId;
+use std::collections::BTreeSet;
 
 /// 一个 source-qualified symbol 使用点已由控制流证明为非空。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,9 @@ pub(crate) struct UnitNullableFacts {
     pub(crate) non_null_assertions: Vec<super::UnitNonNullAssertionDescriptor>,
     pub(crate) non_null_uses: Vec<UnitNonNullUseDescriptor>,
     pub(crate) null_comparisons: Vec<UnitNullComparisonDescriptor>,
+    /// SPEC-1334：lambda body → 形成时已证明非空、且 body 内按非空读取的外层 symbol。
+    pub(crate) lambda_entry_non_null:
+        std::collections::BTreeMap<super::UnitStatementId, BTreeSet<UnitSymbolId>>,
     pub(crate) map_value_presence: std::collections::BTreeMap<
         UnitExpressionId,
         (UnitNullComparisonDescriptor, super::UnitStatementId),
@@ -150,6 +154,21 @@ impl CompilationUnitTypes {
             .iter()
             .copied()
             .find(|descriptor| descriptor.expression() == expression)
+    }
+
+    /// 该 symbol 在形成 `body` 所属 lambda 时是否已证明非空，且 body 内有按非空读取的使用点。
+    ///
+    /// body 内部自行判空得到的收窄不在此列，后端不得据此在入口取出内值。
+    #[must_use]
+    pub fn lambda_entry_non_null(
+        &self,
+        body: super::UnitStatementId,
+        symbol: UnitSymbolId,
+    ) -> bool {
+        self.nullable
+            .lambda_entry_non_null
+            .get(&body)
+            .is_some_and(|symbols| symbols.contains(&symbol))
     }
 
     /// 返回源码稳定顺序的 null equality edge facts。

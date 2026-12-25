@@ -686,13 +686,21 @@ impl RefineInputs<'_> {
         })
     }
 
-    /// String or Rc narrowing (plus a borrowed nullable class formal) used after this control.
+    /// String, Rc or class narrowing used after this control.
     pub(super) fn nullable_handle_narrowing_used_after(
         &self,
         symbol: UnitSymbolId,
         control: Span,
     ) -> bool {
-        self.borrowed_narrowing_used_after(symbol, control)
+        if self.borrowed_narrowing_used_after(symbol, control) {
+            return true;
+        }
+        // 借用形参的 class 收窄另有形状限制，这里只放行局部与 `own` 形参持有的 owner。
+        use lang_frontend::ownership_checking::OwnershipBindingKind;
+        matches!(
+            self.owned.binding_kind(symbol),
+            None | Some(OwnershipBindingKind::Owned)
+        ) && self.narrowing_used_after(symbol, control, |kind| self.is_class_kind(kind))
     }
 
     pub(super) fn narrowing_used_after(
@@ -716,77 +724,5 @@ impl RefineInputs<'_> {
                     .get(use_id.expression())
                     .is_ok_and(|use_node| use_node.span().start() >= control.end())
         })
-    }
-
-    /// The active proof may be consumed only for the frontend's exact whole-root move.
-    pub(super) fn narrowed_string_delivery(
-        &self,
-        call: UnitExpressionId,
-        argument: UnitExpressionId,
-        parameter: UnitTypeId,
-    ) -> Option<UnitSymbolId> {
-        use lang_frontend::ownership_checking::{
-            UnitCallArgumentOwnershipKind, UnitValueDeliveryKind,
-        };
-
-        if call.source_unit() != self.source_unit
-            || argument.source_unit() != self.source_unit
-            || self.typed.types().get(parameter)
-                != Some(&UnitTypeKind::Builtin(BuiltinType::String))
-            || self.typed.nullable_when_use(argument).is_some()
-        {
-            return None;
-        }
-        let expressions = self.parsed.ast().expressions();
-        let span = expressions.get(argument.expression()).ok()?.span();
-        let root =
-            crate::ssa::borrow_result_support::ungroup(self.parsed, argument.expression(), span)
-                .ok()?;
-        let node = expressions.get(root).ok()?;
-        if !matches!(node.payload(), Expression::Name) {
-            return None;
-        }
-        let symbol = *self
-            .references
-            .get(&(node.span().start(), node.span().end()))?;
-        let proof = self
-            .typed
-            .non_null_use(UnitExpressionId::new(self.source_unit, root))?;
-        if proof.symbol() != symbol
-            || self.concrete(proof.narrowed_type()) != Some(parameter)
-            || self.typed.symbol_type(symbol) != Some(proof.declared_type())
-            || self
-                .concrete(proof.declared_type())
-                .is_none_or(|ty| !self.is_nullable_string(ty))
-        {
-            return None;
-        }
-        let mut contracts = self
-            .owned
-            .call_argument_contracts_for(call)
-            .filter(|contract| contract.argument() == argument);
-        let contract = contracts.next()?;
-        if contracts.next().is_some()
-            || contract.kind() != UnitCallArgumentOwnershipKind::Value
-            || contract.category() != ExpressionCategory::Place
-            || self.concrete(contract.parameter_type()) != Some(parameter)
-            || contract.crosses_thread()
-        {
-            return None;
-        }
-        let mut deliveries = self
-            .owned
-            .value_deliveries()
-            .iter()
-            .filter(|delivery| delivery.call() == call && delivery.argument() == argument);
-        let delivery = deliveries.next()?;
-        (deliveries.next().is_none()
-            && delivery.kind() == UnitValueDeliveryKind::Move
-            && delivery.span() == span
-            && delivery.parameter_span() == contract.parameter_span()
-            && delivery
-                .place()
-                .is_some_and(|place| place.is_root() && place.root() == symbol))
-        .then_some(symbol)
     }
 }

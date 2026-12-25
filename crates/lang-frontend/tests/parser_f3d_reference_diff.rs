@@ -476,11 +476,24 @@ fn spec_0479_blocks_trailing_lambdas_move_and_when_match_reference() {
             "when-attached-trailing-lambda",
             "{\n when {\n  flag -> f()\n  { work() }\n  other -> g()\n }\n}",
         ),
+        (
+            "when-else-after-if-without-else",
+            "{\n when {\n  flag -> if (a) { f() }\n  else -> g()\n }\n}",
+        ),
+        (
+            "when-else-after-if-with-else",
+            "{\n when {\n  flag -> if (a) { f() }\n  else { h() }\n  else -> g()\n }\n}",
+        ),
     ];
     for (label, src) in accepted {
         assert_accepted_match(label, src);
     }
 
+    assert_rejected_match(
+        "else-arrow-outside-when",
+        "{ if (a) { f() } else -> g() }",
+        "L0056",
+    );
     assert_rejected_match("bare-block-in-block", "{ { x() } }", "L0030");
     assert_rejected_match("bare-block-in-lambda", "{ f { { x() } } }", "L0032");
     assert_rejected_match("expr-position-block", "{ val x = block { 1 } }", "L0009");

@@ -372,6 +372,12 @@ impl DropPlanner<'_, '_> {
             super::origin_probe::BranchRole::JoinInputs(branch_states.len()),
         );
         let continues = !branch_states.is_empty();
+        if reaches_then
+            && reaches_else
+            && let [then_state, else_state] = branch_states.as_mut_slice()
+        {
+            self.settle_null_exit(id, [then_state, else_state]);
+        }
         self.observe_branch_join(
             branch_plan,
             then_terminated,
@@ -462,6 +468,9 @@ impl DropPlanner<'_, '_> {
         }
         self.partial_resource
             .discard_unsealed_if(self.checker.unit_expression(id));
+        if branch_states.len() == 2 {
+            self.settle_replaced_exits(id, &[0, 1], &mut branch_states);
+        }
         *state = self.merge_resource_states(id, branch_states);
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);
