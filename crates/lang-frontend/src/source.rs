@@ -303,6 +303,7 @@ impl SourceMap {
             index: self.sources.len(),
         };
         let line_starts = line_starts(&text);
+        let has_standalone_cr = has_standalone_cr(text.as_bytes());
         // Short lines never need a column index. Long lines build theirs on first use.
         let columns = line_starts
             .iter()
@@ -324,6 +325,7 @@ impl SourceMap {
             file_name,
             text,
             line_starts,
+            has_standalone_cr,
             columns,
         });
 
@@ -356,6 +358,15 @@ impl SourceMap {
     /// 当 ID 不属于本 map 时返回 [`SourceError::InvalidSourceId`]。
     pub fn source_text(&self, source_id: SourceId) -> Result<&str, SourceError> {
         Ok(&self.source(source_id)?.text)
+    }
+
+    /// 返回源码是否含有不属于 CRLF 的 `\r`；结果在登记源码时算出，查询不再扫描文本。
+    ///
+    /// # Errors
+    ///
+    /// 当 ID 不属于本 map 时返回 [`SourceError::InvalidSourceId`]。
+    pub fn has_standalone_cr(&self, source_id: SourceId) -> Result<bool, SourceError> {
+        Ok(self.source(source_id)?.has_standalone_cr)
     }
 
     /// 创建一个已针对本 map 校验过的 span。
@@ -563,6 +574,7 @@ struct Source {
     file_name: Option<String>,
     text: String,
     line_starts: Vec<usize>,
+    has_standalone_cr: bool,
     columns: BTreeMap<usize, OnceLock<Vec<ColumnCheckpoint>>>,
 }
 
@@ -637,6 +649,13 @@ impl Source {
     }
 }
 
+fn has_standalone_cr(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(index, &byte)| byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'))
+}
+
 fn line_starts(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
 
@@ -652,6 +671,20 @@ fn line_starts(text: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::SourceMap;
+
+    #[test]
+    fn standalone_cr_flag_ignores_crlf() {
+        let mut map = SourceMap::new();
+        for (name, text, expected) in [
+            ("lf.ko", "a\nb", false),
+            ("crlf.ko", "a\r\nb\r\n", false),
+            ("trailing.ko", "a\r", true),
+            ("double.ko", "a\r\r\nb", true),
+        ] {
+            let source = map.add_source(name, text).unwrap();
+            assert_eq!(map.has_standalone_cr(source).unwrap(), expected, "{name}");
+        }
+    }
 
     #[test]
     fn indexed_line_break_query_matches_lf_in_a_checked_slice() {

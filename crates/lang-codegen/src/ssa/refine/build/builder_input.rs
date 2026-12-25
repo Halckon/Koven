@@ -92,6 +92,7 @@ pub(super) fn build_inner<'a>(
         entry_dead: BTreeMap::new(),
         break_views: BTreeMap::new(),
         entry_this_dead: BTreeSet::new(),
+        exit_this_dead: BTreeSet::new(),
         pending_call_loans: Vec::new(),
         interpolation_owners: Vec::new(),
         index_receiver_loans: Vec::new(),
@@ -225,6 +226,7 @@ pub(super) fn build_inner<'a>(
         mixed.finish(&builder.body, inputs.span)?;
     }
     builder.check_all_drops_consumed()?;
+    builder.settle_receiver_joins()?;
     if inputs.thin_owned_worker().is_some_and(|worker| {
         matches!(worker.exit, crate::ssa::unit_plan::ThinOwnedExit::Terminal { drop_ordinal, .. }
             if !builder.consumed_drops.contains(&drop_ordinal))

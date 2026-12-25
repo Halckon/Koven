@@ -227,6 +227,27 @@ pub(super) const fn space_before_comment_after_token(kind: TokenKind) -> bool {
     !suppresses_space_after(kind)
 }
 
+/// 两个独立 token 直接相邻时，会被 Lexer 合成更长 token（`!!`、`?.`、`?:`），或被 Parser
+/// 当作 unsupported 组合（`++`、`--`）。合法源码中它们之间必有空白，格式化不得删除。
+pub(super) const fn must_stay_separated(previous: TokenKind, current: TokenKind) -> bool {
+    matches!(
+        (previous, current),
+        (
+            TokenKind::Symbol(Symbol::Bang),
+            TokenKind::Symbol(Symbol::Bang)
+        ) | (
+            TokenKind::Symbol(Symbol::Plus),
+            TokenKind::Symbol(Symbol::Plus)
+        ) | (
+            TokenKind::Symbol(Symbol::Minus),
+            TokenKind::Symbol(Symbol::Minus)
+        ) | (
+            TokenKind::Symbol(Symbol::Question),
+            TokenKind::Symbol(Symbol::Dot | Symbol::Colon | Symbol::ColonColon)
+        )
+    )
+}
+
 pub(super) const fn space_between_tokens(
     previous: TokenKind,
     current: TokenKind,
@@ -235,6 +256,10 @@ pub(super) const fn space_between_tokens(
     curr_compact: bool,
     pending_horizontal_space: bool,
 ) -> bool {
+    if must_stay_separated(previous, current) {
+        return true;
+    }
+
     if is_string_join(previous, current)
         || suppresses_space_after(previous)
         || suppresses_space_before(current)

@@ -1,59 +1,68 @@
-//! SPEC-0966（Guide 05 可信扩展声明）：调用侧候选。可见性复用名字阶段已解析的 import 绑定；
-//! receiver 按规范化类型结构匹配，不做隐式转换、widening、子类型匹配或可空解包。
+//! SPEC-0966（Guide 05 可信扩展声明）：调用侧候选。可见扩展由名字阶段按成员名收集，此处按
+//! receiver 类型淘汰；receiver 按规范化类型结构匹配，不做隐式转换、widening、子类型匹配或可空解包。
 use super::*;
-use crate::source::Span;
+use crate::name_resolution::UnitSymbolId;
 
 impl BodyChecker<'_> {
     /// 是否存在可见、receiver 匹配的可信扩展；供内建成员入口判断是否让位给普通解析。
-    pub(in crate::type_checking::compilation_unit::bodies::checker) fn has_trusted_extension(
+    pub(in crate::type_checking::compilation_unit::bodies::checker) fn has_extension(
         &self,
         source: SourceUnitId,
         ty: UnitTypeId,
         name: Span,
     ) -> Result<bool, CompilationUnitTypeError> {
-        Ok(!self
-            .trusted_extension_candidates(source, ty, name)?
-            .is_empty())
+        Ok(!self.extension_candidates(source, ty, name)?.is_empty())
     }
 
-    /// 已由 import 或同 package 绑定的声明，加上内建环境 `koven.builtin` 中的同名声明；
-    /// 是否为 receiver 匹配的可信扩展由调用方继续过滤。
-    fn visible_extension_declarations(
+    /// 按优先级返回成员名可见的扩展：内建只读成员（`koven.builtin`，无需 import）、显式来源、wildcard 来源。
+    /// 各层互不混合，因此 `import koven.builtin.*` 之类的重复来源不会制造歧义。
+    fn extension_tiers(
         &self,
         source: SourceUnitId,
         name: Span,
-    ) -> Result<Vec<DeclarationId>, CompilationUnitTypeError> {
-        let mut declarations = match self
-            .names
-            .value_lookup_hints()
+    ) -> Result<[Vec<DeclarationId>; 3], CompilationUnitTypeError> {
+        let spelling = self.sources.slice(name).map_err(TypeCheckingError::from)?;
+        let declarations = self.names.index().declarations();
+        let builtin = self
+            .indexes
+            .builtin_members
             .iter()
-            .find(|hint| hint.source_unit() == source && hint.span() == name)
-            .map(|hint| hint.target())
-        {
-            Some(UnitReferenceTarget::Declaration(id)) => vec![*id],
-            Some(UnitReferenceTarget::OverloadSet(ids)) => ids.clone(),
-            _ => Vec::new(),
-        };
-        let name = self.sources.slice(name).map_err(TypeCheckingError::from)?;
-        for id in &self.indexes.builtin_members {
-            if self.names.index().declarations()[id.index()].name() == name
-                && !declarations.contains(id)
-            {
-                declarations.push(*id);
-            }
-        }
-        Ok(declarations)
+            .copied()
+            .filter(|id| declarations[id.index()].name() == spelling)
+            .collect();
+        let [explicit, wildcard] = self
+            .names
+            .extension_lookup(source, name)
+            .map_or([&[][..]; 2], |lookup| lookup.tiers())
+            .map(<[DeclarationId]>::to_vec);
+        Ok([builtin, explicit, wildcard])
     }
 
-    pub(super) fn trusted_extension_candidates(
+    /// 可见扩展先按 receiver 类型淘汰；匹配者中有同 package 或 exact import 来源时不看 wildcard，
+    /// 其余候选一起进入普通 overload 选择。
+    pub(super) fn extension_candidates(
         &self,
         source: SourceUnitId,
         ty: UnitTypeId,
         name: Span,
     ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
-        let declarations = self.visible_extension_declarations(source, name)?;
+        for declarations in self.extension_tiers(source, name)? {
+            let mut candidates = self.range_extension_candidates(ty, &declarations);
+            candidates.extend(self.trusted_extension_candidates(ty, &declarations));
+            if !candidates.is_empty() {
+                return Ok(candidates);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn trusted_extension_candidates(
+        &self,
+        ty: UnitTypeId,
+        declarations: &[DeclarationId],
+    ) -> Vec<CallCandidate> {
         let mut candidates = Vec::new();
-        for declaration in declarations {
+        for &declaration in declarations {
             let Some(callable) = self
                 .signatures
                 .declaration(declaration)
@@ -71,6 +80,7 @@ impl BodyChecker<'_> {
                     binding.receiver_type(),
                     ty,
                     callable.type_parameters(),
+                    &mut BTreeMap::new(),
                 )
             {
                 continue;
@@ -79,7 +89,7 @@ impl BodyChecker<'_> {
             candidate.receiver = Some((binding.receiver_mode(), ty));
             candidates.push(candidate);
         }
-        Ok(candidates)
+        candidates
     }
 
     /// 扩展属性读取（`receiver.name` 或 `receiver?.name`，无 `()`）：成员优先之后查找可见、
@@ -102,49 +112,56 @@ impl BodyChecker<'_> {
         } else {
             receiver_type
         };
-        let declarations = self.visible_extension_declarations(source, name)?;
+        let tiers = self.extension_tiers(source, name)?;
         let mut matched = Vec::new();
         let mut non_inference_failures = Vec::new();
-        for declaration in declarations {
-            let Some(callable) = self
-                .signatures
-                .declaration(declaration)
-                .and_then(|d| d.callable())
-            else {
-                continue;
-            };
-            let Some(binding) = callable.trusted_extension() else {
-                continue;
-            };
-            if !binding.is_property()
-                || binding.callable()
-                    != crate::type_checking::UnitCallableTarget::Declaration(declaration)
-                || !self.trusted_receiver_matches(
-                    binding.receiver_type(),
-                    effective_receiver_type,
-                    callable.type_parameters(),
-                )
-            {
-                continue;
-            }
-            let name_span = callable.name_span();
-            let receiver_mode = binding.receiver_mode();
-            let mut candidate = CallCandidate::from_signature(declaration, callable);
-            candidate.receiver = Some((receiver_mode, effective_receiver_type));
-            match self.instantiate_source_candidate(
-                source,
-                candidate,
-                &[],
-                &[],
-                &[],
-                (&[], &[]),
-                name,
-            )? {
-                Ok(instantiated) => {
-                    matched.push((declaration, name_span, receiver_mode, instantiated.call));
+        for declarations in tiers {
+            for declaration in declarations {
+                let Some(callable) = self
+                    .signatures
+                    .declaration(declaration)
+                    .and_then(|d| d.callable())
+                else {
+                    continue;
+                };
+                let Some(binding) = callable.trusted_extension() else {
+                    continue;
+                };
+                if !binding.is_property()
+                    || binding.callable()
+                        != crate::type_checking::UnitCallableTarget::Declaration(declaration)
+                    || !self.trusted_receiver_matches(
+                        binding.receiver_type(),
+                        effective_receiver_type,
+                        callable.type_parameters(),
+                        &mut BTreeMap::new(),
+                    )
+                {
+                    continue;
                 }
-                Err(super::generic::UnitInstantiationFailure::Inference { .. }) => {}
-                Err(failure) => non_inference_failures.push(failure),
+                let name_span = callable.name_span();
+                let receiver_mode = binding.receiver_mode();
+                let mut candidate = CallCandidate::from_signature(declaration, callable);
+                candidate.receiver = Some((receiver_mode, effective_receiver_type));
+                match self.instantiate_source_candidate(
+                    source,
+                    candidate,
+                    &[],
+                    &[],
+                    &[],
+                    (&[], &[]),
+                    name,
+                )? {
+                    Ok(instantiated) => {
+                        matched.push((declaration, name_span, receiver_mode, instantiated.call));
+                    }
+                    Err(super::generic::UnitInstantiationFailure::Inference { .. }) => {}
+                    Err(failure) => non_inference_failures.push(failure),
+                }
+            }
+            // 与扩展函数相同：本层已有 receiver 匹配者时，后一层来源不再参与；同层候选须全部看完。
+            if !(matched.is_empty() && non_inference_failures.is_empty()) {
+                break;
             }
         }
         if matched.is_empty() {
@@ -218,19 +235,24 @@ impl BodyChecker<'_> {
     }
 
     /// 声明 receiver 与实际 receiver 结构一致：同一 intrinsic 构造器且元素逐项相同，
-    /// 或元素位置是该扩展自身的类型参数（具体解由泛型推导统一完成）。
+    /// 或元素位置是该扩展自身的类型参数（同一参数的各处解须一致，否则不匹配的显式来源会错误地
+    /// 压住 wildcard 来源；bound 与最终解仍由泛型推导统一完成）。
     fn trusted_receiver_matches(
         &self,
         template: UnitTypeId,
         actual: UnitTypeId,
-        own_parameters: &[crate::type_checking::compilation_unit::bodies::UnitSymbolId],
+        own_parameters: &[UnitSymbolId],
+        solved: &mut BTreeMap<UnitSymbolId, UnitTypeId>,
     ) -> bool {
         if template == actual {
             return true;
         }
         let types = self.signatures.types();
         match (types.get(template), types.get(actual)) {
-            (Some(UnitTypeKind::TypeParameter(symbol)), Some(_)) => own_parameters.contains(symbol),
+            (Some(UnitTypeKind::TypeParameter(symbol)), Some(_)) => {
+                own_parameters.contains(symbol)
+                    && *solved.entry(*symbol).or_insert(actual) == actual
+            }
             (
                 Some(UnitTypeKind::Intrinsic {
                     constructor: declared,
@@ -246,7 +268,7 @@ impl BodyChecker<'_> {
                     && declared_arguments
                         .iter()
                         .zip(found_arguments)
-                        .all(|(d, f)| self.trusted_receiver_matches(*d, *f, own_parameters))
+                        .all(|(d, f)| self.trusted_receiver_matches(*d, *f, own_parameters, solved))
             }
             _ => false,
         }

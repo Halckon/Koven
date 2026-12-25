@@ -505,11 +505,18 @@ impl Checker<'_, '_> {
         receiver: ExpressionId,
         container_type: UnitTypeId,
     ) -> bool {
-        self.inputs
-            .typed
-            .aggregate_projection(self.id(self.ungrouped(receiver)))
-            .and_then(|projection| self.borrowed_enum_payload(projection))
-            .unwrap_or_else(|| self.shared_field_read_type(receiver, None) == Some(container_type))
+        let root = self.id(self.ungrouped(receiver));
+        // 借用 subject 的载荷沿匹配分支已证明的 case 读取，不要求拥有 subject。
+        if self.inputs.borrowed_case_field(root).is_none()
+            && let Some(ok) = self
+                .inputs
+                .typed
+                .aggregate_projection(root)
+                .and_then(|projection| self.borrowed_enum_payload(projection))
+        {
+            return ok;
+        }
+        self.shared_field_read_type(receiver, None) == Some(container_type)
     }
 
     /// A named boxed-enum owner narrowed to the case declaring this borrowed payload.

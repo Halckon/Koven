@@ -14,7 +14,7 @@ use lsp_types::{
     request::CodeActionRequest,
 };
 
-fn spawn_server() -> (Connection, thread::JoinHandle<()>) {
+pub(super) fn spawn_server() -> (Connection, thread::JoinHandle<()>) {
     let (client, server) = Connection::memory();
     let handle = thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
@@ -25,7 +25,7 @@ fn spawn_server() -> (Connection, thread::JoinHandle<()>) {
     (client, handle)
 }
 
-fn shutdown_server(client: &Connection, handle: thread::JoinHandle<()>) {
+pub(super) fn shutdown_server(client: &Connection, handle: thread::JoinHandle<()>) {
     client
         .sender
         .send(Message::Request(Request {
@@ -42,11 +42,11 @@ fn shutdown_server(client: &Connection, handle: thread::JoinHandle<()>) {
     handle.join().expect("join");
 }
 
-fn test_uri(name: &str) -> Uri {
+pub(super) fn test_uri(name: &str) -> Uri {
     format!("file:///pr837/{name}").parse().expect("uri")
 }
 
-fn initialize_server(client: &Connection) -> InitializeResult {
+pub(super) fn initialize_server(client: &Connection) -> InitializeResult {
     let capabilities = ClientCapabilities {
         text_document: Some(TextDocumentClientCapabilities {
             code_action: Some(CodeActionClientCapabilities {
@@ -85,7 +85,11 @@ fn initialize_server(client: &Connection) -> InitializeResult {
     result
 }
 
-fn open_doc(client: &Connection, uri: &Uri, text: &str) -> lsp_types::PublishDiagnosticsParams {
+pub(super) fn open_doc(
+    client: &Connection,
+    uri: &Uri,
+    text: &str,
+) -> lsp_types::PublishDiagnosticsParams {
     send_notification(
         client,
         DidOpenTextDocument::METHOD,
@@ -102,7 +106,7 @@ fn open_doc(client: &Connection, uri: &Uri, text: &str) -> lsp_types::PublishDia
     receive_diagnostics(client)
 }
 
-fn change_doc(
+pub(super) fn change_doc(
     client: &Connection,
     uri: &Uri,
     version: i32,
@@ -127,7 +131,7 @@ fn change_doc(
     receive_diagnostics(client)
 }
 
-fn request_code_actions(
+pub(super) fn request_code_actions(
     client: &Connection,
     id: i32,
     uri: &Uri,
@@ -813,12 +817,12 @@ fn pr837_soundness_audit_guards_compile_safety() {
             "if (x == 1)",
         ),
         (
-            "parens_int_assoc.ko",
-            "fun f(a: Int, b: Int, c: Int): Int = a + (b + c)\n",
-            "(b + c)",
+            "parens_bitwise_assoc.ko",
+            "fun f(a: Int, b: Int, c: Int): Int = a xor (b xor c)\n",
+            "(b xor c)",
             0,
             "Remove redundant parentheses",
-            "= a + b + c",
+            "= a xor b xor c",
         ),
     ];
 

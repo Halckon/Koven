@@ -274,6 +274,7 @@ impl Parser<'_> {
         let condition = self.parse_parenthesized_condition(keyword_span, outer_stops)?;
         let then_branch = self.parse_control_body(outer_stops.with(Stops::ELSE))?;
         let (else_span, else_branch) = if self.current_is_keyword(Keyword::Else)
+            && !self.else_starts_when_entry(outer_stops)
             && !self.at_committed_when_arm_boundary(outer_stops)?
             && !self.unclosed_when_operand_boundary(outer_stops)?
         {
@@ -297,6 +298,12 @@ impl Parser<'_> {
                 else_branch,
             },
         )
+    }
+
+    /// `if` 的 else 分支不能以 `->` 开头，因此 entry body 中的 `else ->` 只能是外层 `when` 的
+    /// 下一臂。entry body 之外没有可接收它的 `when`，仍由 `if` 取走并报告缺分支体。
+    fn else_starts_when_entry(&self, outer_stops: Stops) -> bool {
+        outer_stops.when_entry_body.is_some() && self.peek_is_symbol(1, Symbol::Arrow)
     }
 
     pub(super) fn parse_parenthesized_condition(

@@ -220,7 +220,20 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Value(result));
         }
         let view = self.narrowed_view(receiver)?;
-        let (owner, drop_receiver) = if let Some(view) = view {
+        // 字段与枚举载荷里的 Map 与顺序容器一样，只借用投影，不移出父值。
+        let field = if view.is_none()
+            && self
+                .inputs
+                .has_shared_field_operand_loan(expression, receiver)
+        {
+            let map_ty = self.c(descriptor.map_type());
+            self.shared_container_receiver(expression, receiver, map_ty, span)?
+        } else {
+            None
+        };
+        let (owner, drop_receiver) = if let Some((loan, ..)) = &field {
+            (*loan, false)
+        } else if let Some(view) = view {
             (view, true)
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             (
@@ -242,7 +255,18 @@ impl Builder<'_, '_> {
         if drop_receiver {
             self.drop_receiver_chain(receiver)?;
         }
+        let (created, parents) =
+            field.map_or_else(Default::default, |(_, created, parents)| (created, parents));
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.drops(UnitDropPoint::CallReturn(id))?;
+        if !parents.is_empty() {
+            for parent in parents {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(parent)))?;
+            }
+            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
+        }
         Ok(Lowered::Value(result))
     }
 
@@ -677,6 +701,11 @@ impl Builder<'_, '_> {
                 Some(UnitTypeKind::Nullable(_))
             ) {
                 return Ok(None);
+            }
+            if let Some(lowered) =
+                self.element_null_comparison(expression, operand, operator, span)?
+            {
+                return Ok(Some(lowered));
             }
             let field = self.ungrouped_expr(operand)?;
             if self.inputs.is_nullable_string(operand_ty)

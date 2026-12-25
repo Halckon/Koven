@@ -717,6 +717,10 @@ impl Parser<'_> {
         span: Span,
         payload: Expression,
     ) -> Result<ExpressionId, ParserInternalError> {
+        // 只有文件入口的 AST 会进入递归的后续阶段；独立语法入口不受此预算限制。
+        if self.file_mode {
+            self.heights.record_expression(&payload)?;
+        }
         Ok(self.ast.add_expression(span, payload)?)
     }
 
@@ -725,6 +729,9 @@ impl Parser<'_> {
         span: Span,
         payload: Statement,
     ) -> Result<StatementId, ParserInternalError> {
+        if self.file_mode {
+            self.heights.record_statement(&self.ast, &payload)?;
+        }
         Ok(self.ast.add_statement(span, payload)?)
     }
 

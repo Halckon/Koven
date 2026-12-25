@@ -143,17 +143,29 @@ fun main() {
     );
 }
 
-/// 可空局部经提前返回收窄后，字段沿用判空建立的共享视图读取，所有者仍只析构一次（SPEC-1364）。
+/// 可空局部与 own 形参经提前返回收窄后可反复借用字段；非空 owner 恰好析构一次，空值路径不析构（SPEC-1334）。
 #[test]
-fn early_return_narrowed_local_field_is_borrowed_from_the_guard() {
+fn early_return_narrowed_owner_lends_its_string_field() {
     assert_both_native_entries(
         r#"class A(val s: String) { deinit() { println("drop ${this.s}") } }
+fun make(b: Boolean): A? = if (b) A("l" + "m") else null
+fun local(b: Boolean) {
+    val a = make(b)
+    if (a == null) { println("none"); return }
+    println("${a.s}|${a.s}")
+    println("tail")
+}
+fun owned(own o: A?): Int {
+    if (o == null) { return 0 }
+    for (i in 0..<2) { println("${i}${o.s}") }
+    return 1
+}
 fun main() {
-    val a: A? = A("l")
-    if (a == null) { return }
-    println("${a.s}")
+    local(true)
+    local(false)
+    println("${owned(A("q" + "r"))} ${owned(null)}")
 }
 "#,
-        b"l\ndrop l\n",
+        b"lm|lm\ntail\ndrop lm\nnone\n0qr\n1qr\ndrop qr\n1 0\n",
     );
 }

@@ -930,6 +930,7 @@ impl Checker<'_> {
             overlaps && loan.conflicts_with(access)
         });
         let Some(conflict) = conflict else {
+            self.record_loop_access(ActiveLoanTarget::This, access, primary, state);
             return Ok(true);
         };
         let mut diagnostic = Diagnostic::new(

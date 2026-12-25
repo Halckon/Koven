@@ -257,6 +257,10 @@ pub(super) struct OwnedThis {
     pub(super) owner: DeclarationId,
     pub(super) origin: Span,
     pub(super) conditional_type: Option<crate::type_checking::UnitTypeId>,
+    /// 析构可能可观察，不能像纯内存 receiver 那样提前释放。
+    pub(super) resource: bool,
+    /// 条件模板保留的析构义务已在本路径交付；具体 MoveOnly 实例此后不再持有。
+    pub(super) delivered: bool,
 }
 
 // Keep original pending action/depth semantics independent of observation identity.
@@ -551,6 +555,7 @@ pub(super) fn merge_value_states(mut states: Vec<ValueState>) -> ValueState {
         merged.this = None;
     } else if let Some(value) = merged.this.as_mut() {
         for state in &states {
+            value.delivered |= state.this.is_some_and(|candidate| candidate.delivered);
             if let Some(candidate) = state.this
                 && candidate.origin.start() < value.origin.start()
             {

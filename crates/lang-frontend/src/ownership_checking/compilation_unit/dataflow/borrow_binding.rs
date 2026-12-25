@@ -779,6 +779,7 @@ impl Checker<'_> {
         for state in flows.states_mut() {
             Self::project_borrow_scope_state(parents, state);
         }
+        self.release_unborrowed_closures(flows);
     }
 
     /// Remove lexical borrow bindings not present when this scope opened.

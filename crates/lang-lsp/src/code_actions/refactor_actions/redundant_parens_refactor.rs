@@ -4,13 +4,11 @@ use std::collections::BTreeSet;
 
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::SourceUnitId,
     parser::{
         BinaryOperator, Expression, FunctionBody, FunctionForm, Item, ParsedFile, PrefixOperator,
         Statement, StringPart, WhenCondition,
     },
     source::{SourceId, SourceMap, Span},
-    type_checking::{BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
@@ -21,10 +19,8 @@ use super::super::{build_single_file_edit, ranges_overlap};
 /// 针对单行内冗余的显式括号分组 `(...)` 提供 `Remove redundant parentheses` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_redundant_parens_refactors(
-    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     sources: &SourceMap,
-    source_unit: SourceUnitId,
     source_id: SourceId,
     text: &str,
     uri: &Uri,
@@ -91,7 +87,7 @@ pub(super) fn add_redundant_parens_refactors(
             continue;
         }
         let parent = find_parent_context(parsed, group_id);
-        if !is_group_redundant(typed, source_unit, inner_id, inner_node.payload(), parent) {
+        if !is_group_redundant(inner_node.payload(), parent) {
             continue;
         }
         if !handled.insert((group_span.start(), group_span.end())) {
@@ -286,13 +282,7 @@ fn find_parent_context(parsed: &ParsedFile, target: ExpressionId) -> ParentConte
     ParentContext::Other
 }
 
-fn is_group_redundant(
-    typed: &CompilationUnitTypes,
-    source_unit: SourceUnitId,
-    inner_id: ExpressionId,
-    inner: &Expression,
-    parent: ParentContext,
-) -> bool {
+fn is_group_redundant(inner: &Expression, parent: ParentContext) -> bool {
     let is_non_literal_atom = matches!(
         inner,
         Expression::Name
@@ -352,7 +342,7 @@ fn is_group_redundant(
             if is_left {
                 is_left_associative_binary(parent_op)
             } else {
-                is_associative_same_op(typed, source_unit, inner_id, parent_op, inner_op)
+                is_associative_same_op(parent_op, inner_op)
             }
         }
         ParentContext::Other => false,
@@ -401,52 +391,16 @@ const fn is_left_associative_binary(op: BinaryOperator) -> bool {
     )
 }
 
-fn is_associative_same_op(
-    typed: &CompilationUnitTypes,
-    source_unit: SourceUnitId,
-    inner_id: ExpressionId,
-    parent: BinaryOperator,
-    inner: BinaryOperator,
-) -> bool {
-    match (parent, inner) {
-        (BinaryOperator::Add, BinaryOperator::Add)
-        | (BinaryOperator::Multiply, BinaryOperator::Multiply) => {
-            is_exact_integer_type(typed, source_unit, inner_id)
-        }
-        (BinaryOperator::LogicalAnd, BinaryOperator::LogicalAnd)
-        | (BinaryOperator::LogicalOr, BinaryOperator::LogicalOr)
-        | (BinaryOperator::BitwiseAnd, BinaryOperator::BitwiseAnd)
-        | (BinaryOperator::BitwiseXor, BinaryOperator::BitwiseXor)
-        | (BinaryOperator::BitwiseOr, BinaryOperator::BitwiseOr) => true,
-        _ => false,
-    }
-}
-
-/// 浮点加法/乘法不满足结合律（IEEE-754 舍入误差），且字符串/自定义类型 `+` 亦不可随意重排；
-/// 仅对精确整数类型允许 `a + (b + c)` / `a * (b * c)` 结合律去括号。
-fn is_exact_integer_type(
-    typed: &CompilationUnitTypes,
-    source_unit: SourceUnitId,
-    expr_id: ExpressionId,
-) -> bool {
-    let Some(ty_id) = typed.expression_type(UnitExpressionId::new(source_unit, expr_id)) else {
-        return false;
-    };
+/// 只有逻辑与位运算可以重结合：整数 `+`/`*` 是 checked 算术，`a + (b + c)` 去括号会改变
+/// 溢出 abort 的可达性；浮点舍入同样不满足结合律。
+const fn is_associative_same_op(parent: BinaryOperator, inner: BinaryOperator) -> bool {
     matches!(
-        typed.types().get(ty_id),
-        Some(
-            UnitTypeKind::IntegerLiteral(_)
-                | UnitTypeKind::Builtin(
-                    BuiltinType::Int
-                        | BuiltinType::Long
-                        | BuiltinType::UInt
-                        | BuiltinType::ULong
-                        | BuiltinType::Byte
-                        | BuiltinType::Short
-                        | BuiltinType::UByte
-                        | BuiltinType::UShort
-                )
-        )
+        (parent, inner),
+        (BinaryOperator::LogicalAnd, BinaryOperator::LogicalAnd)
+            | (BinaryOperator::LogicalOr, BinaryOperator::LogicalOr)
+            | (BinaryOperator::BitwiseAnd, BinaryOperator::BitwiseAnd)
+            | (BinaryOperator::BitwiseXor, BinaryOperator::BitwiseXor)
+            | (BinaryOperator::BitwiseOr, BinaryOperator::BitwiseOr)
     )
 }
 

@@ -226,9 +226,16 @@ impl Checker<'_, '_> {
             && self.expression_type(expression).is_some_and(|ty| {
                 matches!(self.kind(ty), Some(UnitTypeKind::Builtin(BuiltinType::Int)))
             })
-            && (self.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
-                    && self.expression(recv_expr)));
+            && if self
+                .inputs
+                .has_shared_field_operand_loan(expression, recv_expr)
+            {
+                self.shared_container_size_field(recv_expr, map_ty)
+            } else {
+                self.named_map_owner(recv_expr, map_ty, true).is_some()
+                    || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
+                        && self.expression(recv_expr))
+            };
         self.migrated |= ok;
         ok
     }
@@ -660,6 +667,9 @@ impl Checker<'_, '_> {
             return self.operand(binary, expression, true);
         }
         self.note_nullable(ty);
+        if let Some(ok) = self.element_operand(expression) {
+            return ok;
+        }
         if let Some(target) = self.inputs.shared_field_operand_target(binary, expression) {
             let temporary = match target {
                 lang_frontend::ownership_checking::UnitLoanTarget::Place(_) => None,
@@ -717,6 +727,10 @@ impl Checker<'_, '_> {
                 return false;
             };
             let inner = *inner;
+            if let Some(ok) = self.element_operand(operand) {
+                self.note_nullable(ty);
+                return ok;
+            }
             if self.string(inner) {
                 #[cfg(test)]
                 field_presence_work::probe();

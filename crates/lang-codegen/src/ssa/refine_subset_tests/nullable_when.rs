@@ -588,7 +588,8 @@ fun entry(x: Box<Cell>?): Int { return when (x) { null -> 1
 "#;
     let failure = super::routing::routes_from_entry(source, "entry")
         .0
-        .unwrap_err();
+        .err()
+        .expect("a borrowed nullable Box has no narrowed view");
     assert_eq!(
         failure.kind,
         crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode

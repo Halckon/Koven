@@ -339,3 +339,45 @@ fn single_local_assignment_unit_value_executes() {
         "source and executable only outside the debug bundle"
     );
 }
+
+/// override 不能收紧接口上界或改变结果来源；标准库接口 Display 遵守同一合同。
+#[test]
+fn override_contract_mismatches_are_rejected_in_both_entries() {
+    let transferable = "\
+interface Sink { fun <T> put(own x: T): Int }
+class Remote : Sink { override fun <T : Transferable> put(own x: T): Int = 1 }
+fun <S : Sink> send(sink: S): Int = sink.put(Rc(1))
+fun main(): Unit { println(\"${send(Remote())}\") }
+";
+    let display = "\
+class Label(val text: String) : Display {
+    override fun toString(): borrow String from this = this.text
+}
+fun main(): Unit { println(\"${Label(\"a\")}\") }
+";
+    for text in [transferable, display] {
+        let directory = TestDirectory::create();
+        fs::create_dir(directory.join("src")).unwrap();
+        let source = directory.join("src/main.ko");
+        fs::write(&source, text).unwrap();
+        let manifest = directory.join("project.toml");
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"contract\"\nsource-roots = [\"src\"]\n",
+        )
+        .unwrap();
+        for output in [
+            run([OsStr::new("check"), source.as_os_str()]),
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ] {
+            assert_eq!(output.status.code(), Some(1), "{text}: {output:?}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(stderr.matches("error[").count(), 1, "{text}: {stderr}");
+            assert!(stderr.contains("error[L0100]"), "{text}: {stderr}");
+        }
+    }
+}

@@ -142,13 +142,13 @@ witness 仍保留。此为测试观察入口收敛，不扩张 owner transport g
 父对象继续持有字段。局部根接收新的 SSA 值。字段借用保持活跃时，
 后续实参可通过确切的兄弟字段借用读取或赋值。父对象经过 CFG 合流时，
 SSA 可沿每条入边都传递同一值的链保留归一后的字段身份。前缀提前
-结束时，已建立的借用沿原退出清理顺序处理。[SPEC-0392 §367](../specs/active/0392-compiler-layered-review.md#367-r4-自有堆字段的原子-swap)
+结束时，已建立的借用沿原退出清理顺序处理。[SPEC-0392 §367](../archive/specs/0392-compiler-layered-review.md#367-r4-自有堆字段的原子-swap)
 
 具名 Inout 类形参和当前 Inout 方法接收者使用同一字段重借用指令。
 交换完成后父借用继续有效。沿 CFG 转发的父借用结束时，路径检查
 会同步退休同一权限的其他表示。接收者专用字段置换保留当前
-接收者约束。[SPEC-0392 §368](../specs/active/0392-compiler-layered-review.md#368-r4-经-inout-类形参和接收者交换堆字段)
+接收者约束。[SPEC-0392 §368](../archive/specs/0392-compiler-layered-review.md#368-r4-经-inout-类形参和接收者交换堆字段)
 
 Unit 具名 Inout 类形参的直接字段 replace 使用同一字段重借用，
 由 `InoutExchange` 结束子借用并交付旧字段值。父参数槽保持可用，
-RHS 提前退出时跳过提交。[SPEC-0392 §369](../specs/active/0392-compiler-layered-review.md#369-r4-直接-inout-根与具名参数字段置换)
+RHS 提前退出时跳过提交。[SPEC-0392 §369](../archive/specs/0392-compiler-layered-review.md#369-r4-直接-inout-根与具名参数字段置换)

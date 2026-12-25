@@ -1,5 +1,6 @@
 #![allow(unexpected_cfgs)]
 
+mod ast_height;
 mod block;
 #[cfg(kani)]
 mod block_kani;
@@ -83,6 +84,7 @@ mod when_boundary;
 #[cfg(kani)]
 mod when_boundary_kani;
 
+use ast_height::AstHeights;
 use block::unsupported_block_element_kind;
 use boundary::*;
 use recovery::LexicalRecoveryIndex;
@@ -157,6 +159,7 @@ pub(super) fn parse_file(
         recursion_depth: 0,
         file_mode: true,
         ast: ExpressionAst::new(lexed.source_id()),
+        heights: AstHeights::default(),
         diagnostics: Vec::new(),
         missing_block_closers: Vec::new(),
         #[cfg(test)]
@@ -216,6 +219,7 @@ pub(super) fn parse(
         recursion_depth: 0,
         file_mode: false,
         ast: ExpressionAst::new(lexed.source_id()),
+        heights: AstHeights::default(),
         diagnostics: Vec::new(),
         missing_block_closers: Vec::new(),
         #[cfg(test)]
@@ -268,6 +272,7 @@ pub(super) fn parse_declaration(
         recursion_depth: 0,
         file_mode: false,
         ast: ExpressionAst::new(lexed.source_id()),
+        heights: AstHeights::default(),
         diagnostics: Vec::new(),
         missing_block_closers: Vec::new(),
         #[cfg(test)]
@@ -318,6 +323,7 @@ pub(super) fn parse_block(
         recursion_depth: 0,
         file_mode: false,
         ast: ExpressionAst::new(lexed.source_id()),
+        heights: AstHeights::default(),
         diagnostics: Vec::new(),
         missing_block_closers: Vec::new(),
         #[cfg(test)]
@@ -448,6 +454,7 @@ struct Parser<'source> {
     recursion_depth: usize,
     file_mode: bool,
     ast: ExpressionAst,
+    heights: AstHeights,
     diagnostics: Vec<Diagnostic>,
     missing_block_closers: Vec<(StatementId, Span)>,
     #[cfg(test)]

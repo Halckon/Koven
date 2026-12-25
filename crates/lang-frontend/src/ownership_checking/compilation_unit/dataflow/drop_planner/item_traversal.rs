@@ -57,6 +57,8 @@ impl DropPlanner<'_, '_> {
                             owner: receiver.owner,
                             origin: receiver.declaration_span,
                             conditional_type,
+                            resource: self.may_hold_resource(receiver.ty),
+                            delivered: false,
                         });
                     }
                 }

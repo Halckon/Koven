@@ -389,16 +389,21 @@ fn explicit_imports_select_the_same_text_declaration_including_aliases() {
 }
 
 #[test]
-fn loading_text_does_not_bypass_import_or_local_shadowing() {
+fn loading_text_does_not_bypass_import_and_locals_do_not_shadow() {
     for application in [
         "package app\nfun run(text: String): Int = text.byteLength()",
         "package app\nfun byteLength(): Int = 7\nfun run(text: String): Int = text.byteLength()",
-        "package app\nimport koven.text.byteLength\nfun run(text: String): Int { val byteLength = 0; return text.byteLength() }",
     ] {
         let unit = checked_import(application);
         // No canonical receiver call may be published, even if recovery remains deferred.
         assert!(unit.calls().iter().all(|c| c.receiver().is_none()));
     }
+    // Guide v0.100：同名 local 不遮蔽已 import 的扩展。
+    let unit = checked_import(
+        "package app\nimport koven.text.byteLength\nfun run(text: String): Int { val byteLength = 0; return text.byteLength() }",
+    );
+    assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+    assert!(unit.calls().iter().any(|c| c.receiver().is_some()));
 }
 
 #[test]

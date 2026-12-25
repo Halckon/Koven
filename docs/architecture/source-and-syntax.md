@@ -72,7 +72,9 @@ Parser 直接覆盖为 `parser_n1a_frontier`；`type_declaration_frontier` 在 M
 类型与来源接线由 `type_range_*` / `ownership_range_*` 验证，普通借用回归保持。
 
 错误恢复遵守 lexical owner、delimiter 和声明/block 边界；恢复必须单调前进。递归语法在隔离 worker
-栈和固定递归预算内执行，资源边界以内部错误返回。
+栈和固定递归预算内执行，资源边界以内部错误返回。左结合运算符链和后缀链由循环建立，不消耗
+递归深度；`parse_file` 由 `engine/ast_height.rs` 在插入节点时累计 expression 高度，并套用同一
+1024 上限（独立 expression/declaration/block 入口的产物不进入后续阶段，不受此限），使名称、类型与所有权阶段沿左脊递归时不会耗尽宿主栈。
 
 class-family 成员体及非法嵌套 class、companion 的恢复共用该预算。委托目标的字符串错误
 区由声明恢复状态机只消费该 lexical owner。枚举 payload 的显式分号也穿过嵌套 TypeRef
@@ -122,7 +124,7 @@ owner，成员分号仍交给外层。分段字符串沿用 Lexer 的终止事�
 
 Block 与 lambda body 的 dispatch 每轮复用当前 lexeme 判断 closer、hard stop、分号与同行 `block {` 显式词法作用域块起点（`explicit_block_start`），避免在同一 trivia 区域重复扫描；语句位置独立裸 `{ ... }` 分别报 `L0030` / `L0032` 并提示改用 `block { ... }`，表达式位置 `block { ... }` 报 `L0009` 且不回退为调用；分号不生成 statement，caller hard closer 保留给外层 owner。
 
-普通/control/nested block 与 lambda body 的顶层 Pratt/postfix 在完整左表达式之后遇换行的 `(`、`+`、`-`
+普通/control/nested block 与 lambda body 的顶层 Pratt/postfix 在完整左表达式之后遇换行的 `(`、`+`、`-`、`::`
 时归还 block dispatch；已闭合圆括号实参列表 `(...)` 的调用允许跨换行附着唯一一个尾 lambda `{ ... }`，裸名跨行 `f\n{ ... }` 与无括号泛型跨行 `f<T>\n{ ... }` 不附着。局部解构的真实 `=` 后允许 control/lambda primary，并将外层分号交给 body owner。group/call/index 内的 block soft stop
 已清除；for header 只在真实 opener 存在时清软 stop，因此未闭合 delimiter 内继续解析。解构缺内层 `)` 时保留 `in` 和外层停止 token，外层边界上的错误节点使用空 Span。
 typed-call 试探、独立 expression 与顶层
@@ -134,6 +136,8 @@ when 分支体在换行后遇到配对圆括号或 lambda 时，在 selector 后
 扫描复用类型和配对索引跳过内层箭头，遵守普通及泛型尾 lambda 换行规则。探针按 when 主体区分裸 is/in 与中缀续行，常规入口保留裸条件的类型诊断。 循环内的 break/continue 按零操作数扫描。只有已配对的括号才可覆盖 block 的普通换行边界。
 分支结束后遇到 EOF 或调用者拥有的硬停止符时，`when` 保留该边界并走缺闭合符的恢复路径。
 `L0065` 的同行分隔检查只在解析还能进入下一臂时执行。
+分支体中的 `if` 遇到 `else` 时前瞻一个有效 token：后面是 `->` 就把 `else` 交还 `when` 作下一臂起点。
+entry body 之外没有可接收它的 `when`，仍由 `if` 取走并在 `->` 处报 L0056。
 分支体内的调用若缺少配对的 `)`，会在显式分号或探针识别到下一臂时归还外层边界，
 并在边界处标记缺闭合符。配对完整的调用仍拥有嵌套表达式和跨行实参。
 错误实参或分隔符触发跳过时，只有退出局部配对分组及字符串 owner 后才检查下一臂。
@@ -176,7 +180,7 @@ Parser 覆盖按语法领域位于 `crates/lang-frontend/tests/parser_*.rs`，ma
 `parse_super` 在 interface、dot、member-name 的 Lexer poison 处消费并保存 Error，不追加同根
 语法诊断。共享 error-postfix 恢复保留 caller stops 与显式分号；`parser_super_recovery` 逐值核对
 后继实参和 statement 的身份。`parser_statement_separators` 覆盖四公共入口、分隔及续行；本轮复审边界见
-[SPEC-0392](../specs/active/0392-compiler-layered-review.md)，不以局部恢复修复声称语法完全一致。
+[SPEC-0392](../archive/specs/0392-compiler-layered-review.md)，不以局部恢复修复声称语法完全一致。
 
 ## 索引式 AST
 

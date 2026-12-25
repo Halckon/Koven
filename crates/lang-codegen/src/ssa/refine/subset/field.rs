@@ -931,7 +931,7 @@ impl Checker<'_, '_> {
                                 .any(|field| field.symbol() == projection.field())
                         });
                 }
-                if inline_nullable && self.temporary_value_call(inner) {
+                if self.temporary_value_call(inner) {
                     return self.computed_value_class_field(
                         inner,
                         receiver_expr,

@@ -40,6 +40,7 @@ pub(in crate::ssa) use named_rotation::nested_scope;
 pub(in crate::ssa) use named_rotation::nullable_recurrence;
 mod previous_pick;
 mod receiver_field_replace;
+mod receiver_join;
 mod result_propagation;
 mod safe_call;
 mod safe_member;
@@ -177,6 +178,8 @@ pub(super) struct Builder<'i, 'a> {
     /// 每个循环出口上，`break` 边留下的外层视图。
     break_views: BTreeMap<BlockRef, Vec<View>>,
     entry_this_dead: BTreeSet<BlockRef>,
+    /// Blocks that hand control on after the receiver has been consumed or dropped.
+    exit_this_dead: BTreeSet<BlockRef>,
     /// Loans created for call arguments/receiver that are currently active in the AST evaluation stack.
     pending_call_loans: Vec<Slot>,
     /// Owned interpolation prefixes paired with the loop depth where evaluation began.
@@ -411,6 +414,9 @@ impl Builder<'_, '_> {
         self.body
             .forward_plans
             .terminate(&terminator, block, span)?;
+        if self.this_dead {
+            self.exit_this_dead.insert(block);
+        }
         self.propagate_narrowing(block, &terminator);
         for successor in terminator.successors() {
             self.body.blocks[successor.0].has_predecessor = true;

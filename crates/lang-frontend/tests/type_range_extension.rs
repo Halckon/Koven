@@ -462,24 +462,33 @@ fn unit_import_alias_wildcard_and_same_package_reuse_existing_visibility() {
 }
 
 #[test]
-fn invisible_or_locally_shadowed_extensions_do_not_become_candidates() {
+fn invisible_extensions_stay_hidden_and_locals_do_not_shadow_visible_ones() {
     let standard = "package trusted\nborrow fun <T> List<T>.prefix(count: Int): View<T> from this";
-    for application in [
+    let hidden = checked_unit_sources(
+        standard,
         "package app\nfun use(xs: List<String>): Unit { borrow val part = xs.prefix(1) }",
+        true,
+    );
+    assert!(hidden.calls().iter().all(|c| c.receiver().is_none()));
+    // Unselected ordinary member lookup remains Deferred in the type product.
+    // The helper also verifies that ownership cannot publish backend capability.
+    assert!(hidden.validate().is_ok());
+
+    // Guide v0.100：同名 local 不遮蔽已 import 或同文件可见的扩展。
+    let imported = checked_unit_sources(
+        standard,
         "package app\nimport trusted.prefix\nfun use(xs: List<String>): Unit { val prefix = 0; borrow val part = xs.prefix(1) }",
-    ] {
-        let unit = checked_unit_sources(standard, application, true);
-        assert!(unit.calls().iter().all(|c| c.receiver().is_none()));
-        // Unselected ordinary member lookup remains Deferred in the type product.
-        // The helper also verifies that ownership cannot publish backend capability.
-        assert!(unit.validate().is_ok());
-    }
-    let (_, _, unit) = checked(
+        true,
+    );
+    let (_, _, same_file) = checked(
         "borrow fun <T> List<T>.prefix(count: Int): View<T> from this\nfun use(xs: List<String>): Unit { val prefix = 0; borrow val part = xs.prefix(1) }",
         false,
         true,
     );
-    assert!(unit.calls().iter().all(|c| c.receiver().is_none()));
+    for unit in [imported, same_file] {
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.calls().iter().any(|c| c.receiver().is_some()));
+    }
 }
 
 #[test]

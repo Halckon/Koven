@@ -10,7 +10,7 @@ use lang_frontend::{
     },
 };
 
-use super::{Builder, Lowered, field::OwnerLoan};
+use super::{Builder, Lowered, container::element_operand::ElementRead, field::OwnerLoan};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error, string_literal},
     model::{EntityType, LoanKind, SsaTypeId},
@@ -155,7 +155,19 @@ impl Builder<'_, '_> {
                                         .is_some_and(|(node, _)| matches!(node, Expression::Name))
                         )
                 });
-        let view = if copyable_scalar
+        let element = self.element_operand_loan(expression)?;
+        let view = if let Some(read) = element {
+            // 元素在本片段内借用；容器由字符串完成点的析构事实保持存活。
+            let ElementRead::Loan((loan, created, reads)) = read else {
+                for expression in expressions.into_iter().rev() {
+                    self.finish_expression(expression, Lowered::Diverged)?;
+                }
+                return Ok(false);
+            };
+            field_loans = created;
+            field_reads = reads;
+            Some(loan)
+        } else if copyable_scalar
             || self
                 .inputs
                 .copyable_enum_display_payload(self.unit(root), ty)

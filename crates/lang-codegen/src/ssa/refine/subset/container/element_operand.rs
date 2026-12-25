@@ -1,0 +1,102 @@
+//! SPEC-1333：准入只读运算借用的 MoveOnly 元素；未支持的来源返回 `false`，由入口报不支持。
+use lang_frontend::type_checking::UnitExpressionId;
+
+use super::*;
+use crate::ssa::refine::BorrowedElement;
+
+impl Checker<'_, '_> {
+    /// `None` 表示操作数不是借用读取的元素，调用方继续按原有规则判断。
+    pub(in crate::ssa::refine::subset) fn element_operand(
+        &mut self,
+        operand: ExpressionId,
+    ) -> Option<bool> {
+        let read = self.inputs.element_operand(operand)?;
+        let temporary = match read.target {
+            UnitLoanTarget::Temporary(owner) => Some(*owner),
+            UnitLoanTarget::Place(_) | UnitLoanTarget::This(_) => None,
+        };
+        let element = read.element;
+        let ok = self.element_operand_place(&element, temporary);
+        if ok && let Some(owner) = temporary {
+            // 提前退出时，建造器先结束元素借用再释放临时容器。
+            self.temporary_field_parents.insert(owner);
+        }
+        self.migrated |= ok;
+        Some(ok)
+    }
+
+    /// 名义相等的一侧：借用比较可直接引用已知的具名 owner，其余操作数按通用规则准入。
+    pub(in crate::ssa::refine::subset) fn nominal_equality_operand(
+        &mut self,
+        binary: ExpressionId,
+        operand: ExpressionId,
+        uses_loans: bool,
+    ) -> bool {
+        let root = self.ungrouped(operand);
+        let named = matches!(
+            self.inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(root)
+                .map(|node| node.payload()),
+            Ok(Expression::Name | Expression::This)
+        ) && self.reference(root).is_some_and(|symbol| {
+            // `inout` 形参的可空值与枚举没有可供比较的共享视图。
+            let inline_inout = self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+                && self.symbol_type(symbol).is_some_and(|ty| {
+                    matches!(self.kind(ty), Some(UnitTypeKind::Nullable(_)))
+                        || self.box_enum_type(ty)
+                });
+            self.known.contains(&symbol) && !self.callables.contains(&symbol) && !inline_inout
+        });
+        (uses_loans && named) || self.operand(binary, operand, false)
+    }
+
+    fn element_operand_place(
+        &mut self,
+        element: &BorrowedElement,
+        temporary: Option<UnitExpressionId>,
+    ) -> bool {
+        let Some(container_ty) = self.expression_type_of(element.receiver) else {
+            return false;
+        };
+        let element_ty = self.c(element.element);
+        let expected = if element.range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
+        if expected != Some(element_ty) {
+            return false;
+        }
+        let receiver = element.receiver.expression();
+        let root = self.ungrouped(receiver);
+        let index = element.index.expression();
+        let place = if element.range {
+            self.named_container_owner(receiver, container_ty, true)
+                .is_some()
+        } else if self
+            .named_container_binding(receiver, container_ty)
+            .is_some()
+        {
+            true
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `xss[i][j]`：外层元素本身也只借用。
+            self.element_operand_place(&parent, temporary)
+        } else if self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(root))
+            .is_some()
+        {
+            self.stable_index_field_type(receiver) == Some(container_ty)
+                || self.shared_field_read_type(receiver, temporary) == Some(container_ty)
+        } else {
+            self.inputs.typed.expression_category(element.receiver)
+                == Some(ExpressionCategory::Temporary)
+                && self.expression(receiver)
+        };
+        place && self.is_int_index(index) && self.expression(index)
+    }
+}

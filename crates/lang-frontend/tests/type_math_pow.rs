@@ -143,13 +143,17 @@ fn pow_rejects_mixed_widths_and_integer_receivers() {
     assert!(selected_pow_overloads(&integer).is_empty());
 }
 
-/// 用户同名顶层 `pow` 按普通名字规则处理，与普通函数（如 `abs`）一致：wildcard import 时文件绑定遮蔽
-/// `koven.math.pow`，扩展不可见；exact import 与文件绑定冲突（L0150）在名字阶段报告，见 native_cli/math.rs。
+/// 用户同名顶层 `pow` 只影响普通名称 `pow(...)`，不遮蔽 wildcard 可见的扩展 `x.pow(...)`（Guide v0.100）；
+/// exact import 与文件绑定冲突（L0150）在名字阶段报告，见 native_cli/math.rs。
 #[test]
-fn user_top_level_pow_follows_ordinary_binding_rules() {
+fn user_top_level_pow_does_not_shadow_the_extension() {
     let declaration = "fun pow(a: Int, b: Int): Int = a * b\n";
-    let shadowed = unit(&format!(
-        "package app\nimport koven.math.*\n{declaration}fun run(): Double = 2.0.pow(3)"
+    let both = unit(&format!(
+        "package app\nimport koven.math.*\n{declaration}fun run(): Double = 2.0.pow(pow(1, 3))"
     ));
-    assert!(selected_pow_overloads(&shadowed).is_empty());
+    assert!(both.diagnostics().is_empty(), "{:?}", both.diagnostics());
+    assert_eq!(
+        selected_pow_overloads(&both),
+        [(BuiltinType::Double, BuiltinType::Int)]
+    );
 }

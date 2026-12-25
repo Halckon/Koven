@@ -168,6 +168,7 @@ impl<'a> Checker<'a> {
             direct_return_borrow_callers: std::cell::OnceCell::new(),
             return_borrow_candidates: BTreeMap::new(),
             loop_spans: loop_spans::LoopSpans::default(),
+            loop_accesses: Vec::new(),
             range_producers: Default::default(),
             normal_member_receivers: Default::default(),
             member_return_guards: Default::default(),

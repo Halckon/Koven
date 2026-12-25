@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1179 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1194 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1106,6 +1106,7 @@
 - [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
 - [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
 - [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
+- [SPEC-0392](0392-compiler-layered-review.md)：编译器分层复审首轮与前端合同修复
 - [SPEC-0894](0894-f6-codegen-kernel-refresh-alignment.md)：F6 codegen 内核与 v1 刷新分支语义对齐
 - [SPEC-0655](0655-f6-codegen-direct-field-disjoint-machine-proof.md)：F6 `lang-codegen-kernel/direct_field_disjoint` 直接字段/元素不相交性与常量取反折叠双轨证明
 - [SPEC-0656](0656-f6-codegen-reborrow-end-gate-machine-proof.md)：F6 `lang-codegen-kernel/reborrow_end_gate` 借用结束优先级裁决与唯一来源等价性双轨证明
@@ -1404,11 +1405,20 @@
 - [SPEC-1362](1362-v1-n04-subject-when-callable-selection.md)：带主体的 `when` 选择函数引用
 - [SPEC-1363](1363-v1-n04-selected-callable-borrow-argument.md)：运行时选出的函数引用直接作 Borrow 回调实参
 - [SPEC-1364](1364-v1-n03-owned-null-guard.md)：自有局部判空后的读取
+- [SPEC-1365](1365-v1-n03-narrowed-owner-move.md)：判空后整体移走
+- [SPEC-1366](1366-v1-n03-owned-call-result-fields.md)：调用结果字段直接读取
+- [SPEC-1367](1367-v1-n03-narrowed-container-for.md)：判空后遍历容器
+- [SPEC-1368](1368-v1-n03-narrowed-container-mutation.md)：判空后原地改写容器
+- [SPEC-1369](1369-v1-n03-read-only-elvis-fallback.md)：Elvis 只读回退与可空借用实参
 - [SPEC-1370](1370-v1-l2-value-class-scalar-field-chains.md)：值类与混合字段链里的标量字段直接读取
 - [SPEC-1371](1371-v1-l2-nested-string-field-borrows.md)：字段链里的 `String` 借给插值与同步调用
 - [SPEC-1372](1372-v1-n03-elvis-branch-local-calls.md)：可空回退里的分支内调用与 `Unit?` 回退
 - [SPEC-1373](1373-v1-n03-nullable-string-field-clone.md)：`owner.field?.clone()` 就地借用可空 `String` 字段
 - [SPEC-1374](1374-v1-n08-result-payload-value-fields.md)：窄化 `Result` 载荷里的值类字段直接读取
+- [SPEC-1375](1375-v1-n03-everyday-reads.md)：调用结果、枚举载荷与容器元素的日常字段读取
+- [SPEC-1376](1376-v1-n03-nullable-when-arms.md)：可空 `when` 的非空分支等同判空后的 `if` 分支
+- [SPEC-1377](1377-v1-n03-narrowed-object-mutation.md)：判空后原地改写对象
+- [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
@@ -1417,3 +1427,8 @@
 - [SPEC-1405](1405-v1-n03-nullable-container-map-safe-size.md)：顺序容器与 Map 的安全成员访问 `?.size`
 - [SPEC-1406](1406-v1-n03-nullable-borrowed-container-map-safe-size.md)：顺序容器与 Map 的可空 Borrow 形参安全成员访问 `?.size`
 - [SPEC-1407](1407-v1-n03-nullable-string-range-safe-members.md)：可空与非空 `String` 的 `?.length`、`?.isEmpty()` 与 `IntRange`/`LongRange` 的 `?.size`
+- [SPEC-1330](1330-e5-second-layered-review.md)：E5 第二轮编译器分层复审
+- [SPEC-1331](1331-when-else-ownership.md)：`if` 后的 `else ->` 归外层 `when`
+- [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
+- [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
+- [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费

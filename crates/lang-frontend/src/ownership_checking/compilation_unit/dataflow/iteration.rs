@@ -642,7 +642,7 @@ impl Checker<'_> {
             UnitSymbolId,
             crate::ownership_checking::callable_provenance::graph::NodeId,
         )],
-        body_flows: Flows,
+        mut body_flows: Flows,
         witness: super::escape_witness::IterationWitness,
     ) -> Result<Flows, OwnershipCheckingError> {
         let IterationSeed {
@@ -674,6 +674,14 @@ impl Checker<'_> {
                 retention.observe_provider(plan, &next, &body_flows);
             }
             self.check_loop_capture_transport(statement.statement(), body, &next, &body_flows)?;
+            if self.diagnostics.len() == errors {
+                self.check_loop_carried_captures(
+                    statement.statement(),
+                    body,
+                    &next,
+                    &mut body_flows,
+                )?;
+            }
             for state in [body_flows.next.as_ref(), body_flows.continues.as_deref()]
                 .into_iter()
                 .flatten()

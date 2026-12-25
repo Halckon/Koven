@@ -8,7 +8,7 @@
 | 所属 Phase | 2 |
 | 语言规范 | [Guide 11 局部结构化解构](../../guide/11-copyability-layout-construction.md#局部结构化解构)（v0.73） |
 | 路线图 | E1b |
-| 前置 | [SPEC-0326 §5](0326-closed-control-branch-join.md#5-已认领的后继终止性待办)、[SPEC-0392](../../specs/active/0392-compiler-layered-review.md) §26 |
+| 前置 | [SPEC-0326 §5](0326-closed-control-branch-join.md#5-已认领的后继终止性待办)、[SPEC-0392](0392-compiler-layered-review.md) §26 |
 
 ## 背景
 

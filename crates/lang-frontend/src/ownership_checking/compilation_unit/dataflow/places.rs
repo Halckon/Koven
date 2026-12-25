@@ -238,6 +238,12 @@ impl Checker<'_> {
                 });
             }
         };
+        // 实参求值（`use_this`）已检查可用性、loan 与接收者模式，并登记整体移动。
+        if self.expression_is_this(expression)?
+            && let Some(receiver) = self.current_receiver
+        {
+            return Ok(Some((kind, UnitValueDeliverySource::This(receiver.owner))));
+        }
         if let Some(receiver) = self.box_value_owner(expression)? {
             if kind == UnitValueDeliveryKind::Move {
                 self.report_box_payload_move(

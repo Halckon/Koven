@@ -439,6 +439,15 @@ impl Checker<'_, '_> {
                 };
                 self.view_symbols.extend(when_true);
                 let (reaches_then, reaches_else) = self.condition_outcomes(condition);
+                // 结果类型与函数返回类型一致时，分支尾部可以移走已收窄的 owner，与 `return` 相同。
+                if ty == self.inputs.return_type && self.copyability_of(ty) == Copyability::MoveOnly
+                {
+                    for branch in [Some(then_branch), else_branch].into_iter().flatten() {
+                        let tail = self.callable_branch_tail(branch);
+                        self.owner_tails
+                            .extend(tail.map(|tail| self.id(self.ungrouped(tail))));
+                    }
+                }
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
                 let then_ok = !reaches_then || self.statement(then_branch);
@@ -737,8 +746,12 @@ impl Checker<'_, '_> {
         match self.inputs.typed.non_null_use(self.id(expression)) {
             // Only Copyable inners are narrowed by value in the migrated subset.
             Some(fact) => {
+                let narrowed = self.c(fact.narrowed_type());
                 fact.symbol() == symbol
-                    && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::Copyable
+                    && (self.copyability_of(narrowed) == Copyability::Copyable
+                        || (narrowed == self.inputs.return_type
+                            && self.owner_tails.contains(&self.id(expression))
+                            && self.returned_nullable_owner(expression)))
             }
             None => true,
         }
@@ -838,36 +851,9 @@ impl Checker<'_, '_> {
         {
             self.migrated = true;
             let uses_loans = plan.uses_loans();
-            let check = |checker: &mut Self, expr: ExpressionId| {
-                if uses_loans {
-                    let inner = checker.ungrouped(expr);
-                    if matches!(
-                        checker
-                            .inputs
-                            .parsed
-                            .ast()
-                            .expressions()
-                            .get(inner)
-                            .map(|n| n.payload()),
-                        Ok(Expression::Name | Expression::This)
-                    ) && checker.reference(inner).is_some_and(|sym| {
-                        // `inout` 形参的可空值与枚举没有可供比较的共享视图。
-                        let inline_inout = checker.parameter_mode(sym)
-                            == Some(ParameterMode::Inout)
-                            && checker.symbol_type(sym).is_some_and(|ty| {
-                                matches!(checker.kind(ty), Some(UnitTypeKind::Nullable(_)))
-                                    || checker.box_enum_type(ty)
-                            });
-                        checker.known.contains(&sym)
-                            && !checker.callables.contains(&sym)
-                            && !inline_inout
-                    }) {
-                        return true;
-                    }
-                }
-                checker.expression(expr)
-            };
-            return check(self, left) && check(self, right);
+            return [left, right]
+                .into_iter()
+                .all(|operand| self.nominal_equality_operand(expression, operand, uses_loans));
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && self
