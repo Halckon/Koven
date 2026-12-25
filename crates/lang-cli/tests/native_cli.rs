@@ -172,6 +172,8 @@ mod narrowed_container_for;
 mod narrowed_container_mutation;
 #[path = "native_cli/narrowed_edge_reads.rs"]
 mod narrowed_edge_reads;
+#[path = "native_cli/narrowed_inout_field.rs"]
+mod narrowed_inout_field;
 #[path = "native_cli/narrowed_object_mutation.rs"]
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
