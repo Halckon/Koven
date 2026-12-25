@@ -4,7 +4,7 @@ mod call_args;
 mod cleanup_work;
 mod copyable_fallback;
 mod fallback;
-mod named_exit;
+mod named_owner;
 mod position;
 mod pure_read;
 mod read_only;
@@ -21,7 +21,7 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
-pub(super) use named_exit::{NamedOwnerExit, named_owner_exit};
+pub(super) use named_owner::named_owner_exit;
 use position::{
     copyable_construction_fallback, copyable_diverging_elvis, is_safe_call_temporary,
     top_level_value,

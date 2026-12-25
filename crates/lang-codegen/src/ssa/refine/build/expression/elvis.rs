@@ -157,10 +157,10 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let reject = || error(LoweringErrorKind::MissingFact, span);
-        if let Some(exit) =
+        if let Some((symbol, payload)) =
             crate::ssa::refine::elvis::named_owner_exit(self.inputs, expression, left, right)
         {
-            return self.named_owner_exit_elvis(expression, left, right, exit, span);
+            return self.named_owner_exit_elvis(expression, left, right, symbol, payload, span);
         }
         let (source, payload, retire_empty) =
             crate::ssa::refine::elvis::returning_call_operand(self.inputs, expression, left, right)
@@ -235,21 +235,22 @@ impl Builder<'_, '_> {
 }
 
 impl Builder<'_, '_> {
-    /// SPEC-1384：空边释放空包装后离开；非空边移出载荷，左侧变量随之搬空。
+    /// SPEC-1384：空边带着空包装离开；非空边移出载荷，左侧变量随之搬空。
     fn named_owner_exit_elvis(
         &mut self,
         expression: ExpressionId,
         left: ExpressionId,
         right: ExpressionId,
-        exit: crate::ssa::refine::elvis::NamedOwnerExit,
+        symbol: UnitSymbolId,
+        payload: UnitTypeId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         let owner = self.required(left)?.ok_or_else(invalid)?;
-        if self.bindings.get(&exit.symbol) != Some(&owner) {
+        if self.bindings.get(&symbol) != Some(&owner) {
             return Err(invalid());
         }
-        let inner = self.ssa_type(exit.payload, span)?;
+        let inner = self.ssa_type(payload, span)?;
         let null = self.body.block();
         let present = self.body.block();
         let proof = self.body.slot(EntityType::Loan {
@@ -272,11 +273,6 @@ impl Builder<'_, '_> {
         let ranges = self.short_ranges.clone();
         let temporaries = self.temporaries.clone();
         self.enter(null);
-        if exit.retire_empty {
-            self.push(ROp::Drop { owner }, Vec::new(), span)?;
-            self.sync_dead();
-            self.dead.insert(exit.symbol);
-        }
         self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
         self.active_views = views;
         self.pending_call_loans = call_loans;
@@ -285,7 +281,7 @@ impl Builder<'_, '_> {
 
         self.enter(present);
         self.sync_dead();
-        let value = self.take_nullable_owner(exit.symbol, owner, proof, inner, span)?;
+        let value = self.take_nullable_owner(symbol, owner, proof, inner, span)?;
         self.drops(UnitDropPoint::BranchExit {
             control: self.unit(expression),
             branch: 0,
