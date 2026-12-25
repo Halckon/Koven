@@ -3,12 +3,16 @@
 use inkwell::{
     IntPredicate,
     builder::Builder,
+    module::Module as LlvmModule,
     values::{
         BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue, ValueKind,
     },
 };
 
-use super::RuntimeAbi;
+use super::{
+    RuntimeAbi,
+    stdout_write::{define_println_write, integer_call},
+};
 use crate::llvm::LlvmAdapterError;
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -48,42 +52,33 @@ impl<'ctx> RuntimeAbi<'ctx> {
         Ok(allocation)
     }
 
-    pub(in crate::llvm) fn emit_write_bytes(
+    /// `println`：正文与 LF 由一次 `writev` 提交，其他线程的输出不会插在两者之间（SPEC-1337）。
+    pub(in crate::llvm) fn emit_println(
         &self,
+        llvm: &LlvmModule<'ctx>,
         builder: &Builder<'ctx>,
         function: FunctionValue<'ctx>,
         bytes: PointerValue<'ctx>,
         length: IntValue<'ctx>,
         name: &str,
     ) -> Result<(), LlvmAdapterError> {
-        let call = builder.build_call(
-            self.write
-                .ok_or_else(|| LlvmAdapterError::Build("write 未声明".to_owned()))?,
-            &[
-                BasicMetadataValueEnum::from(self.context.i32_type().const_int(1, false)),
-                BasicMetadataValueEnum::from(bytes),
-                BasicMetadataValueEnum::from(length),
-            ],
-            &format!("{name}.written"),
+        let helper = define_println_write(self.context, llvm, self.size_type)?;
+        let status = integer_call(
+            builder,
+            helper,
+            &[bytes.into(), length.into()],
+            &format!("{name}.status"),
         )?;
-        let written = match call.try_as_basic_value() {
-            ValueKind::Basic(BasicValueEnum::IntValue(value)) => value,
-            _ => {
-                return Err(LlvmAdapterError::Build(
-                    "write 未返回整数 byte count".to_owned(),
-                ));
-            }
-        };
-        let incomplete = builder.build_int_compare(
+        let failed = builder.build_int_compare(
             IntPredicate::NE,
-            written,
-            length,
-            &format!("{name}.incomplete"),
+            status,
+            status.get_type().const_zero(),
+            &format!("{name}.failed"),
         )?;
         self.abort_if(
             builder,
             function,
-            incomplete,
+            failed,
             name,
             super::AbortMessage::Text("stdout write failed"),
         )

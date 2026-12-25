@@ -717,8 +717,7 @@ pub(super) fn print<'ctx>(
     value: StringView<'ctx>,
     name: &str,
 ) -> Result<(), LlvmAdapterError> {
-    runtime.emit_write_bytes(builder, function, value.bytes, value.length, name)?;
-    runtime.emit_print_literal(llvm, builder, function, b"\n", &format!("{name}.newline"))
+    runtime.emit_println(llvm, builder, function, value.bytes, value.length, name)
 }
 
 pub(super) fn build_owner<'ctx>(

@@ -8,6 +8,8 @@ mod requirements;
 use requirements::RuntimeRequirements;
 #[cfg(test)]
 mod narrow_tests;
+#[cfg(test)]
+mod output_tests;
 mod stdout_write;
 pub(in crate::llvm) use stdout_write::StandardStream;
 mod channel;
@@ -129,7 +131,12 @@ impl<'ctx> RuntimeAbi<'ctx> {
         let stderr_write = stream_write(requirements.needs_stderr_write, StandardStream::Stderr)?;
         let abort_helpers = match (abort, write) {
             (Some(abort), Some(write)) => Some(abort::AbortHelpers::define(
-                context, llvm, size_type, write, abort,
+                context,
+                llvm,
+                size_type,
+                write,
+                abort,
+                requirements.needs_threads,
             )?),
             _ => None,
         };
@@ -486,43 +493,24 @@ impl<'ctx> RuntimeAbi<'ctx> {
         bytes: &[u8],
         name: &str,
     ) -> Result<(), LlvmAdapterError> {
-        let length = u64::try_from(bytes.len())
+        // verifier 保证字面量以 LF 结尾；LF 由 println helper 统一附加。
+        let body = bytes
+            .strip_suffix(b"\n")
+            .ok_or_else(|| LlvmAdapterError::Build("stdout literal 缺少结尾 LF".to_owned()))?;
+        let length = u64::try_from(body.len())
             .map_err(|_| LlvmAdapterError::Build("stdout literal 长度超出 u64".to_owned()))?;
         let constant = self.context.const_string(bytes, false);
         let global = llvm.add_global(constant.get_type(), None, &format!("{name}.bytes"));
         global.set_linkage(Linkage::Private);
         global.set_constant(true);
         global.set_initializer(&constant);
-        let call = builder.build_call(
-            self.write
-                .ok_or_else(|| LlvmAdapterError::Build("write 未声明".to_owned()))?,
-            &[
-                BasicMetadataValueEnum::from(self.context.i32_type().const_int(1, false)),
-                BasicMetadataValueEnum::from(global.as_pointer_value()),
-                BasicMetadataValueEnum::from(self.size_type.const_int(length, false)),
-            ],
-            &format!("{name}.written"),
-        )?;
-        let written = match call.try_as_basic_value() {
-            ValueKind::Basic(BasicValueEnum::IntValue(value)) => value,
-            _ => {
-                return Err(LlvmAdapterError::Build(
-                    "write 未返回整数 byte count".to_owned(),
-                ));
-            }
-        };
-        let incomplete = builder.build_int_compare(
-            IntPredicate::NE,
-            written,
-            self.size_type.const_int(length, false),
-            &format!("{name}.incomplete"),
-        )?;
-        self.abort_if(
+        self.emit_println(
+            llvm,
             builder,
             function,
-            incomplete,
+            global.as_pointer_value(),
+            self.size_type.const_int(length, false),
             name,
-            AbortMessage::Text("stdout write failed"),
         )
     }
 

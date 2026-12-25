@@ -113,7 +113,7 @@ fun entry(): Unit { run(true); println("true returned"); run(false); println("fa
         // Measured closure environments and callable views use stack storage.
         // Only the two List buffers allocate, once per actual run.
         write_counted_allocations(
-            &llvm.replace("@write(", "@counted_write("),
+            &crate::test_support::hook_writes(&llvm, "counted_write"),
             2,
             Some(&[0, 1]),
             &ir,
