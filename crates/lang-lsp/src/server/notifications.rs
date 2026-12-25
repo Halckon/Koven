@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lsp_server::{Connection, Notification};
 use lsp_types::{
     DidChangeWatchedFilesParams, FileChangeType, InitializeParams, Uri,
-    notification::{DidChangeConfiguration, Notification as _},
+    notification::{DidChangeConfiguration, DidChangeWatchedFiles, Notification as _},
 };
 use serde_json::Value;
 
@@ -18,6 +18,22 @@ use crate::{
     unit_session::UnitSession,
     workspace_manifest::{self, WorkspaceManifestError},
 };
+
+/// 磁盘工作区的成员选择与尚未完成的重载。
+pub(super) struct WorkspaceSelection {
+    pub(super) member: Value,
+    /// 磁盘已变化，但新配置因分析失败未能提交；每次文本或文件变化后重试。
+    reload_pending: bool,
+}
+
+impl WorkspaceSelection {
+    pub(super) fn new(member: Value) -> Self {
+        Self {
+            member,
+            reload_pending: false,
+        }
+    }
+}
 
 fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<String, OpenText> {
     docs.iter()
@@ -95,7 +111,7 @@ pub(super) fn handle_workspace(
     state: &mut SessionState,
     options: ServerOptions,
     initialize_params: &InitializeParams,
-    member: &mut Value,
+    selection: &mut WorkspaceSelection,
 ) -> Result<(), NotificationError> {
     if notification.method == DidChangeConfiguration::METHOD {
         let Some(candidate) = notification.params.pointer("/settings/koven/member") else {
@@ -103,7 +119,7 @@ pub(super) fn handle_workspace(
         };
         // 仅在新成员的分析快照就绪后提交选择，失败后文件事件继续使用原成员。
         match reload(connection, state, options, initialize_params, candidate) {
-            Ok(()) => *member = candidate.clone(),
+            Ok(()) => *selection = WorkspaceSelection::new(candidate.clone()),
             Err(error) => show_error(connection, error.to_string())?,
         }
         return Ok(());
@@ -114,15 +130,11 @@ pub(super) fn handle_workspace(
         .iter()
         .any(|ev| is_workspace_reload_event(ev, state));
     if needs_full_reload {
-        if let Err(error) = reload(connection, state, options, initialize_params, member) {
-            match error {
-                NotificationError::Discovery(error) if !matches!(state, SessionState::Unit { session, .. } if session.is_graph()) => {
-                    report_discovery_error(connection, error)?
-                }
-                error => show_error(connection, error.to_string())?,
-            }
+        match reload_selected(connection, state, options, initialize_params, selection) {
+            Ok(()) => return Ok(()),
+            // 新配置未生效，同批的普通文件变更仍须进入现有会话。
+            Err(error) => report_reload_error(connection, state, error)?,
         }
-        return Ok(());
     }
     if let SessionState::Unit { session, .. } = state {
         let mut closed_updates = Vec::new();
@@ -149,6 +161,60 @@ pub(super) fn handle_workspace(
         }
     }
     Ok(())
+}
+
+/// 补做此前因分析失败而未完成的重载；磁盘内容重新读取，因此不需要保留原事件。
+/// 仍然失败时保持待重载且不重复提示，用户在首次失败时已经看到原因。
+pub(super) fn retry_reload(
+    connection: &Connection,
+    method: &str,
+    state: &mut SessionState,
+    options: ServerOptions,
+    initialize_params: &InitializeParams,
+    selection: &mut WorkspaceSelection,
+) -> Result<(), super::ServerError> {
+    if !selection.reload_pending
+        || !(method.starts_with("textDocument/did") || method == DidChangeWatchedFiles::METHOD)
+    {
+        return Ok(());
+    }
+    match reload_selected(connection, state, options, initialize_params, selection) {
+        Err(error) if !selection.reload_pending => report_reload_error(connection, state, error),
+        _ => Ok(()),
+    }
+}
+
+/// 以当前成员重载，并记录是否还需重试。发现阶段的错误只能由磁盘变化修复，届时会有新事件。
+fn reload_selected(
+    connection: &Connection,
+    state: &mut SessionState,
+    options: ServerOptions,
+    initialize_params: &InitializeParams,
+    selection: &mut WorkspaceSelection,
+) -> Result<(), NotificationError> {
+    let result = reload(
+        connection,
+        state,
+        options,
+        initialize_params,
+        &selection.member,
+    );
+    selection.reload_pending =
+        matches!(&result, Err(error) if !matches!(error, NotificationError::Discovery(_)));
+    result
+}
+
+fn report_reload_error(
+    connection: &Connection,
+    state: &SessionState,
+    error: NotificationError,
+) -> Result<(), super::ServerError> {
+    match error {
+        NotificationError::Discovery(error) if !matches!(state, SessionState::Unit { session, .. } if session.is_graph()) => {
+            report_discovery_error(connection, error)
+        }
+        error => show_error(connection, error.to_string()),
+    }
 }
 
 /// 先分析所有脱离成员的打开文档，任何一份失败都保留原会话及其 overlay。

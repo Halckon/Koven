@@ -40,6 +40,7 @@ use crate::{
 use self::text_sync::{handle_single_document_notification, handle_unit_notification};
 use self::{
     documents::{OpenDocument, SessionState},
+    notifications::WorkspaceSelection,
     text_sync::{
         handle_single_document_notification_with_options, handle_unit_notification_with_options,
     },
@@ -125,7 +126,7 @@ pub(crate) fn run_with_options(
         }
     };
     let explicit_source_set = source_set.is_some();
-    let mut member = initialize_params
+    let member = initialize_params
         .initialization_options
         .as_ref()
         .and_then(|value| value.pointer("/koven/member"))
@@ -139,6 +140,7 @@ pub(crate) fn run_with_options(
     } else {
         (source_set, None)
     };
+    let mut selection = WorkspaceSelection::new(member);
     let (mut state, initial_publications) = match source_set {
         Some(config) => match UnitSession::new_with_options(
             config,
@@ -336,6 +338,7 @@ pub(crate) fn run_with_options(
                 {
                     token_cache.remove(uri.as_str());
                 }
+                let method = notification.method.clone();
                 if let Err(error) = handle_notification(
                     &connection,
                     notification,
@@ -343,10 +346,18 @@ pub(crate) fn run_with_options(
                     options,
                     &initialize_params,
                     explicit_source_set,
-                    &mut member,
+                    &mut selection,
                 ) {
                     send_log(&connection, error.to_string())?;
                 }
+                notifications::retry_reload(
+                    &connection,
+                    &method,
+                    &mut state,
+                    options,
+                    &initialize_params,
+                    &mut selection,
+                )?;
             }
             Message::Response(_) => {}
         }
@@ -361,7 +372,7 @@ fn handle_notification(
     options: ServerOptions,
     initialize_params: &InitializeParams,
     explicit_source_set: bool,
-    member: &mut serde_json::Value,
+    selection: &mut WorkspaceSelection,
 ) -> Result<(), NotificationError> {
     if matches!(
         notification.method.as_str(),
@@ -374,7 +385,7 @@ fn handle_notification(
                 state,
                 options,
                 initialize_params,
-                member,
+                selection,
             )?;
         }
         return Ok(());

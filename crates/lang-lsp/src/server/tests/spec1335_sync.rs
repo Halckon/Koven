@@ -96,7 +96,13 @@ fn close(client: &Connection, uri: &str) {
     );
 }
 
-fn replace(client: &Connection, uri: &str, version: i32, range: Option<Range>, text: &str) {
+pub(super) fn replace(
+    client: &Connection,
+    uri: &str,
+    version: i32,
+    range: Option<Range>,
+    text: &str,
+) {
     let mut change = serde_json::json!({"text": text});
     if let Some(range) = range {
         change["range"] = serde_json::to_value(range).expect("range");
@@ -111,7 +117,7 @@ fn replace(client: &Connection, uri: &str, version: i32, range: Option<Range>, t
     );
 }
 
-fn at(line: u32, start: u32, end: u32) -> Option<Range> {
+pub(super) fn at(line: u32, start: u32, end: u32) -> Option<Range> {
     Some(Range::new(
         Position::new(line, start),
         Position::new(line, end),
@@ -136,7 +142,7 @@ pub(super) fn ask(
         .map_err(|error| error.code)
 }
 
-fn codes(params: &PublishDiagnosticsParams) -> Vec<(String, Position)> {
+pub(super) fn codes(params: &PublishDiagnosticsParams) -> Vec<(String, Position)> {
     params
         .diagnostics
         .iter()
