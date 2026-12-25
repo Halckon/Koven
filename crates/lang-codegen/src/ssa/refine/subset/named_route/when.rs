@@ -396,7 +396,8 @@ impl Checker<'_, '_> {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
-                                copy_enum && self.case_value_condition(*condition, subject_type)
+                                // 无载荷 case 只比较判别值，MoveOnly 主体既不移动也不复制。
+                                self.case_value_condition(*condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(
@@ -562,7 +563,14 @@ impl Checker<'_, '_> {
                     .conditions
                     .iter()
                     .take(selectors)
-                    .all(|condition| matches!(condition, WhenCondition::TypeTest { .. }))
+                    .all(|condition| match condition {
+                        WhenCondition::TypeTest { .. } => true,
+                        // 主体提前释放后仍可用快照的判别值与无载荷 case 比较。
+                        WhenCondition::Expression(value) => {
+                            self.case_value_condition(*value, subject_type)
+                        }
+                        WhenCondition::Contains { .. } => false,
+                    })
             })
     }
 

@@ -735,22 +735,10 @@ impl Builder<'_, '_> {
                         let variant = self.type_test_variant(root, *type_ref, span)?;
                         self.variant_tag_test(tag, variant, *negated, span)?
                     }
+                    // The verifier authenticates this comparison in the predecessor of the
+                    // exact selected edge; do not reuse a tag from an earlier selector.
                     WhenSubject::BorrowedTag { loan, .. } => {
-                        let variant = self.type_test_variant(root, *type_ref, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        // The verifier authenticates this comparison in the predecessor of the
-                        // exact selected edge; do not reuse a tag from an earlier selector.
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
+                        self.type_test(loan, root, *type_ref, *negated, span)?
                     }
                 };
                 return self.terminate(
@@ -762,11 +750,17 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
-            (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition))
-                if root.is_some() =>
-            {
+            (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = self.case_value_test(subject, root, *condition, span)?;
+                let variant = self.case_value_variant(root, *condition, span)?;
+                let matches = match subject {
+                    // 主体求值后已释放，只剩判别值快照。
+                    WhenSubject::Tag(tag) => self.variant_tag_test(tag, variant, false, span)?,
+                    WhenSubject::Value(owner) | WhenSubject::BorrowedTag { loan: owner, .. } => {
+                        self.variant_test(owner, variant, false, span)?
+                    }
+                    _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
+                };
                 return self.terminate(
                     RTerm::Branch {
                         condition: matches,

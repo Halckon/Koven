@@ -304,6 +304,17 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let variant = self.case_value_variant(root, expression, span)?;
+        self.variant_test(owner, variant, false, span)
+    }
+
+    /// 无载荷 case 条件对应的变体下标；条件本身不构造枚举值。
+    pub(super) fn case_value_variant(
+        &self,
+        root: UnitTypeId,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<usize, LoweringError> {
         let id = self.unit(self.ungrouped_expr(expression)?);
         let descriptor = self
             .inputs
@@ -319,7 +330,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let (_, variant, _) = self.variant(root, case, span)?;
-        self.variant_test(owner, variant, false, span)
+        Ok(variant)
     }
 
     /// `operand is C` as a Boolean value.

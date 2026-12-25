@@ -64,15 +64,56 @@ fun main(): Unit {
     b"2 kept\ntext\n1\ntag\nc0 2\nc2 2\nb0 1\n5\ntrue\nmt\n",
 );
 
+/// MoveOnly enum 的 `when` 以值形式写无载荷 case：自有局部、Borrow 形参、临时主体与提前释放的
+/// 主体都只比较判别值，与 `is` 形式、`else` 混用时结果一致。
+const MOVE_ENUM_CASE_VALUE: Program = (
+    "enum_case",
+    r#"
+enum class E { A, B, C(s: String) }
+fun borrowed(e: E): Int { return when (e) { E.A -> 1
+E.B -> 2
+is E.C -> 3 } }
+fun owned(own e: E): String { return when (e) { is E.A -> "a"
+E.B -> "b"
+else -> "else" } }
+fun named(e: E): Unit { when (e) { E.A, E.B -> println("bare")
+is E.C -> println("c " + e.s) } }
+fun make(k: Int): E = if (k == 0) E.A else if (k == 1) E.B else E.C("p" + "ay")
+fun main(): Unit {
+    for (k in 0..<3) {
+        val e = make(k)
+        when (e) { E.B -> println("b")
+is E.C -> println("c")
+E.A -> println("a") }
+        println("${borrowed(e)}")
+        named(e)
+        println(owned(e))
+        println(when (make(k)) { E.A -> "ta"
+else -> "te" })
+        val last = make(k)
+        println(when (last) { E.B -> "lb"
+is E.A -> "la"
+is E.C -> "lc" })
+    }
+}
+"#,
+    b"a\n1\nbare\na\nta\nla\nb\n2\nbare\nb\nte\nlb\nc\n3\nc pay\nelse\nte\nlc\n",
+);
+
 #[test]
 fn diverging_elvis_accepts_map_result_representation() {
     assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
 }
 
+#[test]
+fn move_only_enum_when_accepts_payloadless_case_values() {
+    assert_both_native_entries(MOVE_ENUM_CASE_VALUE.1, MOVE_ENUM_CASE_VALUE.2);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn build_parity_programs_report_zero_leaks() {
-    let programs = [ELVIS_MAP_RESULT];
+    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE];
     let failures = super::macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
