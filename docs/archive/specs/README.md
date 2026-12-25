@@ -1103,6 +1103,7 @@
 - [SPEC-0973](0973-sequential-container-membership.md)：顺序容器包含性 `in` / `!in`（F7）
 - [SPEC-0974](0974-math-pow-extensions.md)：koven.math 的 pow 可信扩展（E8 部分）
 - [SPEC-0980](0980-collection-algorithms-batch-a.md)：owned 集合算法 S3 批次 A（map / fold / contains / indexOf）
+- [SPEC-0981](0981-when-sequential-container-in.md)：`when` 分支条件中的顺序容器 `in` / `!in`
 - [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
 - [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
 - [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
@@ -1420,6 +1421,7 @@
 - [SPEC-1377](1377-v1-n03-narrowed-object-mutation.md)：判空后原地改写对象
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
+- [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的日常读写
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退

@@ -98,6 +98,8 @@ mod sequential_membership;
 mod string_builder;
 #[path = "native_cli/structural_map_keys.rs"]
 mod structural_map_keys;
+#[path = "native_cli/when_sequential_membership.rs"]
+mod when_sequential_membership;
 #[path = "native_cli/while_flow.rs"]
 mod while_flow;
 

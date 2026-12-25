@@ -1864,7 +1864,7 @@
         5
       ],
       "title": "集合算法 map、fold、contains、indexOf、reverse 与后续原地算法",
-      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1135 支持在回调内使用复合赋值更新计数器。 SPEC-1136 将同步 map 的独占捕获与结果生成扩展到全部非 Unit 标量基元并支持跨类型映射。 SPEC-1116 支持在同步回调内使用 Float/Double 复合赋值累加器。 SPEC-1117 支持在同步 map 独占捕获中共享借用 String、MoveOnly class 与 value class 输入元素并生成标量 List。 SPEC-1140 支持 List/View/Array/MutableList 可变捕获 map 返回 Unit。 SPEC-1142 支持带独占捕获的 fold 使用可复制纯标量 value class 累加器。 SPEC-1329 接通 Array 与 MutableList 的原地 sort、sortWith。",
+      "note": "SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1135 支持在回调内使用复合赋值更新计数器。 SPEC-1136 将同步 map 的独占捕获与结果生成扩展到全部非 Unit 标量基元并支持跨类型映射。 SPEC-1116 支持在同步回调内使用 Float/Double 复合赋值累加器。 SPEC-1117 支持在同步 map 独占捕获中共享借用 String、MoveOnly class 与 value class 输入元素并生成标量 List。 SPEC-1140 支持 List/View/Array/MutableList 可变捕获 map 返回 Unit。 SPEC-1142 支持带独占捕获的 fold 使用可复制纯标量 value class 累加器。 SPEC-1329 接通 Array 与 MutableList 的原地 sort、sortWith。 SPEC-0981 在 when 条件中支持顺序容器 in / !in；就地产生的视图仍需具名形参。",
       "links": [
         "proposals/collection-algorithm-ownership-r3.md",
         "proposals/v1-freeze-decisions.md"
@@ -1884,7 +1884,8 @@
         "1117",
         "1157",
         "1159",
-        "1329"
+        "1329",
+        "0981"
       ]
     },
     {

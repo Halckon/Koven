@@ -116,6 +116,7 @@ impl CompilationUnitTypes {
             element_places: parts.element_places,
             range_element_places: parts.range_element_places,
             map_descriptors: parts.map_descriptors,
+            sequential_when_memberships: parts.sequential_when_memberships,
             nullable: parts.nullable,
             result_propagations: parts.result_propagations,
             body_diagnostics,

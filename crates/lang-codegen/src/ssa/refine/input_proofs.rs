@@ -1,6 +1,7 @@
 //! Source-qualified ownership and type proofs consumed by Refine lowering.
 use super::*;
 mod argument_borrow;
+mod sequential_when;
 mod shared_map_when;
 
 impl RefineInputs<'_> {
