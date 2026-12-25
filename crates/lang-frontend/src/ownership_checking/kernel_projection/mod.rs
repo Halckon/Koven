@@ -173,6 +173,8 @@ struct Builder<'a> {
     fault: Option<&'static str>,
     /// 以跟踪槽为根的借用局部，按创建顺序编号。
     loans: Vec<borrow_local::Loan>,
+    /// 元素字段借用（SPEC-1380）期间以整个容器登记的隐藏借用。
+    element_holds: Vec<lang_frontend_kernel::input::BorrowId>,
     /// 直接嵌套的 lambda 体的投影（闭包捕获 L3），各带形成处所在的块。
     lambdas: Vec<(BlockId, Lambda)>,
     /// lambda 体内移动专属的 move 捕获槽：体内移出它 Guide 未作规定，记为范围外（见 `push`）。
@@ -340,6 +342,7 @@ impl<'a> Builder<'a> {
             borrowed_receiver,
             fault: None,
             loans: Vec::new(),
+            element_holds: Vec::new(),
             lambdas: Vec::new(),
             owned_captures: Vec::new(),
             loop_bodies: Vec::new(),

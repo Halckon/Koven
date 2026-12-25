@@ -10,6 +10,9 @@ use lang_frontend::{
     type_checking::{check_compilation_unit_types, standard_environments},
 };
 
+#[path = "general_element_access/fields.rs"]
+mod fields;
+
 const PRE: &str = "class R(val n: Int)
 fun take(own xs: MutableList<R>) {}
 fun takeR(own r: R) {}

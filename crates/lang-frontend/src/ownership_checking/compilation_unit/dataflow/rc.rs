@@ -50,6 +50,7 @@ impl Checker<'_> {
             if !self.access_place(&place, AccessKind::Read, primary, None, state)? {
                 return Ok(flows);
             }
+            self.prove_element_field(receiver.expression())?;
         } else if self
             .temporary_expression_origin(receiver.expression())?
             .or(self.temporary_rc_payload_owner(receiver.expression())?)

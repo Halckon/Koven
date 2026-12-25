@@ -23,6 +23,7 @@ mod borrowed_element;
 #[cfg(test)]
 mod compound_drop_work;
 mod element_assign;
+mod element_field;
 mod element_operand;
 mod get_or_null;
 mod runtime_statement;

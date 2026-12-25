@@ -106,6 +106,12 @@ impl Builder<'_, '_> {
         let exit_temporaries = self.temporaries.clone();
         let exit_views = self.active_views.clone();
         if self.body.blocks[body_block.0].has_predecessor {
+            // Only an actual condition-false edge with unfinished call
+            // operands needs a loan snapshot; ordinary loops do not copy
+            // the short-Range registry, which retains earlier acquisitions.
+            let exit_pending = (self.body.blocks[finished.0].has_predecessor
+                && !self.pending_call_loans.is_empty())
+            .then(|| (self.pending_call_loans.clone(), self.short_ranges.clone()));
             self.enter(body_block);
             let mark = condition_views;
             self.loops.push(LoopFrame {
@@ -151,6 +157,18 @@ impl Builder<'_, '_> {
             let frame = self.loops.pop().expect("while frame pushed above");
             self.leave(mark, span)?;
             self.invariant_while_body_end(invariant.as_ref(), body_block, reached, span)?;
+            // An early Return retires pending call loans on its own path. When
+            // the body has no continuing or break edge, the condition-false
+            // predecessor alone supplies the exit: it still holds these loans.
+            if !reached
+                && !frame.broken
+                && self.body.blocks[finished.0].has_predecessor
+                && self.pending_call_loans.is_empty()
+                && let Some((loans, short_ranges)) = exit_pending
+            {
+                self.pending_call_loans = loans;
+                self.short_ranges = short_ranges;
+            }
             if reached {
                 self.loop_receipt_boundary(invariant.as_ref(), 3, span)?;
                 let cb = self.cb_backedge(statement, header, span)?;

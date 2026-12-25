@@ -240,7 +240,7 @@ fn other_component_shapes_stay_out_of_scope() {
     for function in [
         // 临时值根：没有跟踪槽可标注（前端 L0132）。
         "fun f(own h: H) { eat(mk().r); eath(h) }",
-        // 字段与元素混合的链（前端对 `xs[0].r` 未给出结构化诊断）。
+        // 字段与元素混合的链（前端 L0136，标在末级字段名）。
         "fun f(own xs: MutableList<H>) { eat(xs[0].r) }",
         // 字段链之上的元素（前端 L0136 "l.xs[0]"）：元素链只沿下标走到根。
         "fun f(own l: L) { eat(l.xs[0]) }",

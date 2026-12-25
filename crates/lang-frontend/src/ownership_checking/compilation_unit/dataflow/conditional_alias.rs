@@ -3,6 +3,8 @@ mod nested_choice;
 mod retained;
 mod views;
 pub(in crate::ownership_checking::compilation_unit) use retained::RetainedSite;
+use views::FirstObservation;
+pub(in crate::ownership_checking::compilation_unit) use views::FirstWitness;
 mod owned;
 pub(super) mod previous_pick;
 pub(in crate::ownership_checking::compilation_unit) use nested_choice::NestedWitness;
@@ -79,6 +81,7 @@ pub(in crate::ownership_checking::compilation_unit) struct Witness {
     pub(super) loans: [ActiveLoan; 2],
     pub(super) view: Option<UnitLoanFact>,
     pub(super) retained_scalar: Option<UnitLoanFact>,
+    pub(super) retained_first: Option<FirstWitness>,
 }
 
 pub(super) struct Scope {
@@ -95,6 +98,7 @@ pub(super) struct Scope {
     view_ended: bool,
     scalar: Option<UnitLoanFact>,
     scalar_ended: bool,
+    first: FirstObservation,
 }
 
 #[derive(Default)]
@@ -186,6 +190,7 @@ impl Checker<'_> {
             view_ended: false,
             scalar: None,
             scalar_ended: false,
+            first: FirstObservation::default(),
         }));
         true
     }
@@ -216,6 +221,7 @@ impl Checker<'_> {
             view_ended,
             scalar,
             scalar_ended,
+            first,
         } = *scope;
         if site.capture == CapturePolicy::Owned {
             let idle_verified = site.idle_provider.is_some() == prefix_completed;
@@ -236,6 +242,7 @@ impl Checker<'_> {
             let [Some(left), Some(right)] = incoming else {
                 return None;
             };
+            let retained_first = first.seal(&site)?;
             (!invalid
                 && retired
                 && site.when_condition.is_some() == when_split_seen
@@ -243,7 +250,9 @@ impl Checker<'_> {
                 && site.retained.is_some() == scalar_ended
                 && diagnostics == self.diagnostics.len()
                 && observed_statements
-                    == 2 + usize::from(site.alias.is_some()) + usize::from(site.prefix.is_some())
+                    == 2 + usize::from(site.alias.is_some())
+                        + usize::from(site.prefix.is_some())
+                        + site.first_steps()
                 && site.prefix.is_some() == prefix_completed
                 && flows.next.is_some()
                 && flows.breaks.is_none()
@@ -253,6 +262,7 @@ impl Checker<'_> {
                 loans: [left, right],
                 view,
                 retained_scalar: scalar,
+                retained_first,
             })
         })();
         self.conditional_alias
@@ -349,6 +359,9 @@ impl Checker<'_> {
             });
             return;
         }
+        if scope.observe_first_statement(statement, flows) {
+            return;
+        }
         let has_alias = usize::from(scope.site.alias.is_some());
         let has_prefix =
             usize::from(scope.site.prefix.is_some() || scope.site.idle_provider.is_some());
@@ -362,7 +375,7 @@ impl Checker<'_> {
         {
             1 + has_alias
         } else if statement == terminal {
-            1 + has_alias + has_prefix
+            1 + has_alias + has_prefix + scope.site.first_steps()
         } else {
             return;
         };
@@ -439,6 +452,7 @@ impl Checker<'_> {
             || scope.observed_statements
                 != 1 + usize::from(scope.site.alias.is_some())
                     + usize::from(scope.site.prefix.is_some() || scope.site.idle_provider.is_some())
+                    + scope.site.first_steps()
         {
             return None;
         }
@@ -490,6 +504,9 @@ impl Checker<'_> {
         watch: Option<AliasRetirement>,
         flows: &Flows,
     ) {
+        if let Some(scope) = self.conditional_alias.current.as_mut() {
+            scope.observe_first_return(call, flows);
+        }
         if let Some(scope) = self.conditional_alias.current.as_mut()
             && scope.site.prefix.is_some_and(|(_, prefix)| prefix == call)
         {

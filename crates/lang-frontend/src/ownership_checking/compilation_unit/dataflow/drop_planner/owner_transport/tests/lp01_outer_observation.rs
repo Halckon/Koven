@@ -33,9 +33,9 @@ fn lp01_outer_local_observes_both_edges_and_original_lexical_drop() {
             let carrier = locals.next().expect("typed carrier local");
             assert!(locals.next().is_none());
             use super::super::super::partial_resource::fresh_loop::outer_observation::Probe;
-            assert!(Probe::checked(checker, carrier, outer).is_none());
-            let probe =
-                Probe::checked(checker, outer, carrier).expect("typed lexical outer and carrier");
+            assert!(Probe::checked(checker, carrier, None, outer).is_none());
+            let probe = Probe::checked(checker, outer, None, carrier)
+                .expect("typed lexical outer and carrier");
             let mut planner = super::super::super::DropPlanner::new(
                 checker,
                 super::super::super::liveness::build(checker, true).unwrap(),
@@ -101,7 +101,7 @@ fn lp01_outer_break_observes_raw_edges_and_actual_header_exit() {
             assert!(locals.next().is_none());
             use super::super::super::partial_resource::fresh_loop::outer_observation::Probe;
             assert!(
-                Probe::checked(checker, outer, carrier).is_some(),
+                Probe::checked(checker, outer, None, carrier).is_some(),
                 "the typed Break shape is now recognized; the ordinary test still cannot publish a plan"
             );
             assert!(Probe::checked_break_diagnostic(checker, carrier, outer).is_none());

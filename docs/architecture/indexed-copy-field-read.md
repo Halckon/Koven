@@ -1,10 +1,18 @@
 # 顺序容器索引后复制字段读取
 
-> **性质**：当前实现及扩展边界 · **状态**：可复制字段读取已实现，其余形状仍由 `IndexPlace` 暂缓 · **读取时机**：核对普通 Unit 的索引字段读取、释放顺序或 IndexPlace 边界时 · **唯一真源**：对应前端所有权、Refine 降级与源码回归；不改变 Guide、旧 Single 或兼容 lowering
+> **性质**：当前实现及扩展边界 · **状态**：字段读取、就地借用与写入已实现，其余形状仍由 `IndexPlace` 暂缓 · **读取时机**：核对普通 Unit 的索引字段读取、释放顺序或 IndexPlace 边界时 · **唯一真源**：对应前端所有权、Refine 降级与源码回归；不改变 Guide、旧 Single 或兼容 lowering
 
 ## 当前范围
 
-[SPEC-1375](../archive/specs/1375-v1-n03-everyday-reads.md) 之后，命名容器的 `xs[i].字段` 可以读取任意可复制字段，下标可以是计算表达式，使用位置不再限于直接 `return`。事实由 `dataflow/element_field_read.rs` 产生：地址求值一次，按整个元素检查访问冲突，容器存活到复制完成。MoveOnly 字段、字段写入、临时容器与含跳转的下标仍暂缓。
+[SPEC-1375](../archive/specs/1375-v1-n03-everyday-reads.md) 之后，命名容器的 `xs[i].字段` 可以读取任意可复制字段，下标可以是计算表达式，使用位置不再限于直接 `return`。事实由 `dataflow/element_field_read.rs` 产生：地址求值一次，按整个元素检查访问冲突，容器存活到复制完成。
+
+[SPEC-1380](../archive/specs/1380-v1-element-field-access.md) 之后，同一登记也覆盖字段作借用操作数与写入目标：
+
+- 前端把借用、独占访问都登记在**整个元素**的 place 上；`UnitOwnershipPlace` 仍不能在下标之后追加字段。
+- 后端用 `refine/element_field_path.rs` 从表达式还原「容器 → 下标 → 字段」路径。读取沿共享借用链投影；写入由 `build/element_field.rs` 先求下标并检查边界，再求右侧，最后逐层独占借用并替换叶字段。
+- SSA 校验器把元素内部的独占借用记为未知路径，不按「类型 + 字段」推断两处不相交。
+
+临时容器、含跳转的下标读取、元素字段中的容器再取下标、元素字段的 `inout` 传递仍不支持。
 
 下文记录首个切片的合同；其中「仅支持……」的限制以本节为准。
 
