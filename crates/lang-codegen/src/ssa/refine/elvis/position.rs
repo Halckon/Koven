@@ -659,10 +659,7 @@ pub(super) fn owned_diverging_call_elvis(
         ownership_checking::{UnitDropPoint, UnitDropTarget},
         type_checking::{BuiltinType, NominalKind, UnitTypeKind},
     };
-    if inputs.borrow_return.is_some()
-        || inputs.carrier_return.is_some()
-        || inputs.constant_owned.is_some()
-    {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
         return None;
     }
     let ast = inputs.parsed.ast();

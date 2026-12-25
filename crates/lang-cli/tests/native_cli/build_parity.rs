@@ -100,6 +100,35 @@ is E.C -> "lc" })
     b"a\n1\nbare\na\nta\nla\nb\n2\nbare\nb\nte\nlb\nc\n3\nc pay\nelse\nte\nlc\n",
 );
 
+/// 含 `const val` 的编译单元走常量路由；临时可空值的 Elvis 与普通路由一致，回退可以是常量本身。
+const CONST_UNIT_ELVIS: Program = (
+    "const_elvis",
+    r#"
+const val LIMIT: Int = 7
+const val NAME: String = "fallback"
+class R(val n: Int)
+fun mk(c: Boolean): R? = if (c) R(5) else null
+fun text(c: Boolean): String? = if (c) "te" + "xt" else null
+fun early(c: Boolean): Int {
+    val r = mk(c) ?: return LIMIT
+    return r.n
+}
+fun main(): Unit {
+    val a = mk(false) ?: R(LIMIT)
+    val b = mk(true) ?: R(1)
+    println("${a.n} ${b.n}")
+    println(text(false) ?: NAME)
+    println(text(true) ?: NAME)
+    println("${early(true)} ${early(false)}")
+    for (i in 0..<3) {
+        val t = text(i != 1) ?: continue
+        println("${i} " + t)
+    }
+}
+"#,
+    b"7 5\nfallback\ntext\n5 7\n0 text\n2 text\n",
+);
+
 #[test]
 fn diverging_elvis_accepts_map_result_representation() {
     assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
@@ -110,10 +139,15 @@ fn move_only_enum_when_accepts_payloadless_case_values() {
     assert_both_native_entries(MOVE_ENUM_CASE_VALUE.1, MOVE_ENUM_CASE_VALUE.2);
 }
 
+#[test]
+fn const_unit_lowers_owned_elvis() {
+    assert_both_native_entries(CONST_UNIT_ELVIS.1, CONST_UNIT_ELVIS.2);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn build_parity_programs_report_zero_leaks() {
-    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE];
+    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE, CONST_UNIT_ELVIS];
     let failures = super::macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
