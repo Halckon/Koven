@@ -1,4 +1,4 @@
-//! SPEC-1335 F1：文本同步不受分析失败影响。
+//! SPEC-1335 F1/F8：文本同步不受分析失败影响，越界列钳到行尾。
 //!
 //! “分析失败”由 `analysis::INJECTED_FAILURE` 注释标记注入，不依赖某段真实源码恰好让前端内部失败。
 
@@ -299,4 +299,56 @@ fn unappliable_change_stays_out_of_sync_until_full_text() {
     assert_eq!(receive_diagnostics(&client).version, Some(8));
     assert!(ask(&client, "textDocument/hover", uri, Position::new(0, 4)).is_ok());
     stop(&client, handle);
+}
+
+#[test]
+fn change_character_past_line_end_defaults_to_line_end() {
+    let (client, handle) = start(None);
+    let uri = "file:///spec1335/clamp.ko";
+    for (index, newline) in ["\n", "\r\n"].into_iter().enumerate() {
+        let version = 10 * index as i32;
+        let text = format!("fun a(): Unit {{}}{newline}// 😀 tail{newline}");
+        open(&client, uri, version, &text);
+        receive_diagnostics(&client);
+        // 起点在行内、终点超出行尾：只替换到行尾，不得吞掉换行符。
+        replace(&client, uri, version + 1, at(0, 14, 999), "{ absent }// ok");
+        assert_eq!(
+            codes(&receive_diagnostics(&client)),
+            [("L0080".to_owned(), Position::new(0, 16))],
+            "{newline:?}"
+        );
+        // 起止都超出行尾等于在行尾插入。
+        replace(
+            &client,
+            uri,
+            version + 2,
+            at(1, 999, 1000),
+            "\nfun b(): Unit { gone }",
+        );
+        assert_eq!(
+            codes(&receive_diagnostics(&client)),
+            [
+                ("L0080".to_owned(), Position::new(0, 16)),
+                ("L0080".to_owned(), Position::new(2, 16))
+            ],
+            "{newline:?}"
+        );
+        close(&client, uri);
+        receive_diagnostics(&client);
+    }
+    stop(&client, handle);
+}
+
+/// 裸 CR 也是 LSP 行尾；它在 Koven 中另有词法诊断，因此直接核对文本。
+#[test]
+fn change_character_clamp_keeps_a_standalone_cr() {
+    let change = TextDocumentContentChangeEvent {
+        range: at(0, 1, 999),
+        range_length: None,
+        text: "X".to_owned(),
+    };
+    assert_eq!(
+        crate::position_adapter::apply_content_changes("a😀\rb", &[change]).expect("clamped"),
+        "aX\rb"
+    );
 }
