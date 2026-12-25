@@ -1,4 +1,4 @@
-//! SPEC-1335 F1/F8：文本同步不受分析失败影响，越界列钳到行尾。
+//! SPEC-1335 F1/F8/F9：文本同步不受分析失败影响，越界列钳到行尾，未 shutdown 的 exit 报错。
 //!
 //! “分析失败”由 `analysis::INJECTED_FAILURE` 注释标记注入，不依赖某段真实源码恰好让前端内部失败。
 
@@ -351,4 +351,14 @@ fn change_character_clamp_keeps_a_standalone_cr() {
         crate::position_adapter::apply_content_changes("a😀\rb", &[change]).expect("clamped"),
         "aX\rb"
     );
+}
+
+#[test]
+fn exit_without_shutdown_is_an_error() {
+    let (client, handle) = start(None);
+    send_notification(&client, Exit::METHOD, serde_json::Value::Null);
+    // `main` 把错误返回映射为退出码 1；shutdown 后的 exit 由 `stop` 覆盖。
+    drop(client.sender);
+    let result = handle.join().expect("thread");
+    assert!(result.is_err(), "exit without shutdown must fail");
 }

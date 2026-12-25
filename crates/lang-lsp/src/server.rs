@@ -16,7 +16,7 @@ use lsp_types::{
     LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Uri,
     notification::{
         DidChangeConfiguration, DidChangeWatchedFiles, DidCloseTextDocument, DidSaveTextDocument,
-        LogMessage, Notification as LspNotification, PublishDiagnostics,
+        Exit, LogMessage, Notification as LspNotification, PublishDiagnostics,
     },
     request::{
         Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, Formatting, GotoDefinition,
@@ -325,6 +325,10 @@ pub(crate) fn run_with_options(
                         }
                     }
                 }
+            }
+            // 正常的 exit 由 `handle_shutdown` 消费；走到这里说明没有先收到 shutdown。
+            Message::Notification(notification) if notification.method == Exit::METHOD => {
+                return Err(ServerError::ExitWithoutShutdown);
             }
             Message::Notification(notification) => {
                 if notification.method.as_str() == DidCloseTextDocument::METHOD
@@ -700,6 +704,7 @@ pub(crate) enum ServerError {
     Json(serde_json::Error),
     Internal(String),
     Disconnected,
+    ExitWithoutShutdown,
 }
 
 impl fmt::Display for ServerError {
@@ -709,6 +714,7 @@ impl fmt::Display for ServerError {
             Self::Json(error) => write!(formatter, "invalid LSP JSON payload: {error}"),
             Self::Internal(message) => write!(formatter, "LSP internal failure: {message}"),
             Self::Disconnected => formatter.write_str("LSP connection disconnected"),
+            Self::ExitWithoutShutdown => formatter.write_str("LSP exit received before shutdown"),
         }
     }
 }
