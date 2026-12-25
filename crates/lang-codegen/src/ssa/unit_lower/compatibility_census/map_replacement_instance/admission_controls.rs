@@ -23,8 +23,8 @@ fn map_replacement_provider_and_capture_controls_report_actual_gate_boundaries()
     let original = original_source();
     let first = "var saved: () -> Unit = { read(key) }; ";
     let second = "saved = ({ read(value) }); ";
-    // The original replacement already failed in both layouts. Do not run it
-    // again here or use a forced path as its ordinary route.
+    // The original replacement has a separate route oracle. These six
+    // positive controls must each keep their actual ordinary Refine route.
     let provider = replace_once(&original, first, "");
     let provider = replace_once(&provider, second, "");
     let provider = replace_once(&provider, "saved()", "read(value)");
@@ -66,10 +66,16 @@ fn map_replacement_provider_and_capture_controls_report_actual_gate_boundaries()
                             recovery.owned.map_iterations()
                         ),
                     }
-                    continue;
+                    panic!(
+                        "positive Map control {case} rooted={rooted} must admit the ordinary Unit frontend"
+                    );
                 }
             };
             unit.assert_frontend_clean();
+            assert_eq!(
+                unit.sources().source_text(unit.parsed().source_id()),
+                Ok(text.as_str())
+            );
             let owned = unit.ownership();
             let [iteration] = owned.map_iterations() else {
                 panic!("one original Map provider: {:?}", owned.map_iterations());
@@ -123,7 +129,9 @@ fn map_replacement_provider_and_capture_controls_report_actual_gate_boundaries()
                         error.span,
                         error.span.map(|span| unit.sources().slice(span))
                     );
-                    continue;
+                    panic!(
+                        "positive Map control {case} rooted={rooted} must lower through the ordinary Unit entry"
+                    );
                 }
             };
             verify_program(&program).expect("actual ordinary Unit control must verify");
@@ -138,11 +146,12 @@ fn map_replacement_provider_and_capture_controls_report_actual_gate_boundaries()
                 .iter()
                 .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
                 .collect::<Vec<_>>();
-            let route = match completed.as_slice() {
-                [] => "unclassified",
-                [route] => *route,
-                _ => panic!("conflicting actual run route: {completed:?}"),
-            };
+            assert_eq!(
+                completed,
+                ["refine"],
+                "positive Map control {case} rooted={rooted} must record one actual Refine route for the entry"
+            );
+            let route = completed[0];
             println!("map-admission-control\t{case}\t{rooted}\t{route}\t{entry:?}\t{span:?}");
             // Route identity + real operations are useful even where the old
             // formation was optimized out. Do not infer same-slot identity
@@ -197,8 +206,8 @@ fn map_replacement_provider_and_capture_controls_report_actual_gate_boundaries()
             println!(
                 "map-admission-controls-formations\t{case}\t{rooted}\tobserved={source_formations:?}\texpected-formed-source-captures={actual:?}"
             );
-            // A control proves only the route that actually emitted it.
-            // Its result is not the original replacement, which remains open.
+            // These positive controls prove their own routes, not the
+            // original layout-changing replacement or a general dynamic instance.
         }
     }
 }

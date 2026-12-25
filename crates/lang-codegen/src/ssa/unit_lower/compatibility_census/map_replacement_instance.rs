@@ -132,6 +132,69 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
         println!("map-replacement-deferred\t{layout}\t{:?}", owned.deferred());
         let entry = unit.declaration("run", SymbolKind::Function);
         let origin = Origin::Source(unit.declaration_span(entry));
+        // Resolve the authored if-condition against the actual second formal,
+        // rather than using whichever Boolean happens to select a cleanup edge.
+        use lang_frontend::{
+            name_resolution::UnitReferenceTarget,
+            ownership_checking::OwnershipBindingKind,
+            parser::Expression,
+            type_checking::{BuiltinType, ParameterMode, UnitExpressionId},
+        };
+        let signature = unit
+            .types()
+            .signatures()
+            .declaration(entry)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [_, flag] = signature.parameters() else {
+            panic!("the two original formals");
+        };
+        let flag_symbol = flag.symbol().expect("the source flag formal");
+        let boolean = unit.types().types().builtin(BuiltinType::Boolean).unwrap();
+        assert_eq!(flag.ty(), boolean);
+        assert_eq!(flag.mode(), ParameterMode::Borrow);
+        assert_eq!(
+            owned.binding_kind(flag_symbol),
+            Some(OwnershipBindingKind::Shared)
+        );
+        let ast = unit.parsed().ast().expressions();
+        let [condition] = ast
+            .iter()
+            .filter_map(|(_, node)| match node.payload() {
+                Expression::If { condition, .. }
+                    if node.span().start() >= origin.span().start()
+                        && node.span().end() <= origin.span().end() =>
+                {
+                    Some(*condition)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one authored if-condition");
+        };
+        let node = ast.get(condition).unwrap();
+        let condition_span = node.span();
+        assert!(matches!(node.payload(), Expression::Name));
+        assert_eq!(unit.sources().slice(condition_span), Ok("flag"));
+        let [reference] = unit
+            .names()
+            .names()
+            .references_at(flag_symbol.source_unit(), condition_span)
+        else {
+            panic!("one actual flag reference");
+        };
+        assert_eq!(
+            reference.target(),
+            &UnitReferenceTarget::Symbol(flag_symbol)
+        );
+        assert_eq!(
+            unit.types()
+                .expression_type(UnitExpressionId::new(flag_symbol.source_unit(), condition)),
+            Some(boolean)
+        );
+
         let (lowered, routes) = observe(|| unit.lower_entry(entry));
         let (program, function_id) = match lowered {
             Ok(value) => value,
@@ -172,6 +235,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
             module,
             function,
             [span_of(old.0), span_of(new.0)],
+            condition_span,
         );
         println!(
             "map-replacement-instance\t{layout}\t{route}\t{function_id:?}\t{span:?}\tdynamic-instance=unproven"
