@@ -121,7 +121,7 @@ fn text_fields_of_if_and_when_owners_cannot_be_moved_out() {
         )
         .unwrap();
         for entry in ["single", "project"] {
-            let output = directory.join(format!("{name}-{entry}"));
+            let output = directory.join(&format!("{name}-{entry}"));
             let built = if entry == "single" {
                 run([
                     OsStr::new("build"),
