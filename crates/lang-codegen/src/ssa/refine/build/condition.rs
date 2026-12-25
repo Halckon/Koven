@@ -4,7 +4,7 @@ use lang_frontend::{
     ownership_checking::UnitDropPoint,
     parser::{Expression, Statement},
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
 use std::collections::BTreeMap;
@@ -583,7 +583,6 @@ impl Builder<'_, '_> {
         let outer_temporaries = self.temporaries.clone();
         let mut continuing_temporaries = None;
         let mut predecessors = Vec::new();
-        let mut branch_exits = Vec::new();
         // Each arm owns its incoming proofs while it builds nested control flow.
         let mut arm_views = std::mem::take(&mut self.pending_views);
         for (index, (block, branch)) in [(when_true, Some(then_branch)), (when_false, else_branch)]
@@ -708,7 +707,6 @@ impl Builder<'_, '_> {
                 .retain(|id, slot| self.temporaries.get(id) == Some(slot));
             self.sync_dead();
             let exit_block = self.current(span)?;
-            branch_exits.push((exit_block, self.this_dead));
             predecessors.push(super::when::PredecessorBranch {
                 block: exit_block,
                 views: self.active_views.clone(),
@@ -718,33 +716,6 @@ impl Builder<'_, '_> {
         }
         let join = self.body.block();
         self.body.blocks[join.0].origin = Some(span);
-        if branch_exits.iter().any(|(_, dead)| *dead) {
-            self.entry_this_dead.insert(join);
-            if let Some(slot) = self.receiver
-                && self
-                    .inputs
-                    .receiver
-                    .is_some_and(|r| r.mode == ParameterMode::Value && self.move_only(r.ty))
-            {
-                for (i, &(exit_block, dead)) in branch_exits.iter().enumerate() {
-                    if !dead {
-                        self.body.blocks[exit_block.0].statements.push(
-                            crate::ssa::refine::body::RStmt {
-                                loop_tag: None,
-                                fresh_loop_tag: None,
-                                loan_tag: None,
-                                op: ROp::Drop { owner: slot },
-                                results: Vec::new(),
-                                span,
-                            },
-                        );
-                        if let Some(pred) = predecessors.get_mut(i) {
-                            pred.this_dead = true;
-                        }
-                    }
-                }
-            }
-        }
         self.pending_call_loans = outer_pending_loans;
         self.short_ranges = outer_short_ranges;
         self.temporaries = continuing_temporaries.unwrap_or_default();

@@ -3,7 +3,7 @@ use super::{TestDirectory, UnitSource};
 use lang_frontend::name_resolution::SymbolKind;
 use std::{fs, os::unix::process::ExitStatusExt, process::Command};
 
-fn run_probe(llvm: &str, c: &str, argument: &str) -> std::process::Output {
+pub(super) fn run_probe(llvm: &str, c: &str, argument: &str) -> std::process::Output {
     let directory = TestDirectory::create();
     let ir = directory.join("probe.ll");
     let shim = directory.join("probe.c");

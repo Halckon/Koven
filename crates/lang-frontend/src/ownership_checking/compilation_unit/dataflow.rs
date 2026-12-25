@@ -29,6 +29,7 @@ mod indexed_borrow_correlation;
 mod indexed_caller_identity;
 mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
+mod element_read;
 mod elvis;
 mod escape_witness;
 mod flow;
@@ -43,6 +44,7 @@ mod iteration;
 mod list_forms;
 mod liveness;
 mod loop_capture;
+mod loop_carried_capture;
 mod map;
 mod map_iteration_source;
 mod missing_name_receiver;
@@ -876,6 +878,7 @@ struct Checker<'a> {
     >,
     direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
     loop_spans: loop_spans::LoopSpans,
+    loop_accesses: Vec<loop_carried_capture::LoopAccess>,
     // Exact source-local control and its terminal returns, for a single producer/consumer pair.
     return_borrow_candidates: BTreeMap<
         (UnitExpressionId, UnitExpressionId),

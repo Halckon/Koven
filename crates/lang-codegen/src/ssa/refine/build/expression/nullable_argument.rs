@@ -153,7 +153,7 @@ impl Builder<'_, '_> {
         Ok(Some((view, local)))
     }
 
-    pub(super) fn narrowed_string_argument(
+    pub(super) fn narrowed_owner_argument(
         &mut self,
         call: UnitExpressionId,
         argument: ExpressionId,
@@ -163,7 +163,7 @@ impl Builder<'_, '_> {
         let parameter = self.c(parameter);
         let Some(symbol) =
             self.inputs
-                .narrowed_string_delivery(call, self.unit(argument), parameter)
+                .narrowed_owner_delivery(call, self.unit(argument), parameter)
         else {
             return Ok(None);
         };

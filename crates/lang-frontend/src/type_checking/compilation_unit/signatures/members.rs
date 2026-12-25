@@ -24,6 +24,10 @@ use super::super::{
     unwrapped_item,
 };
 
+#[path = "members/contract.rs"]
+mod contract;
+use contract::MemberContract;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ShapeType {
     Builtin(BuiltinType),
@@ -41,13 +45,6 @@ struct MemberShape {
     name: String,
     generic_arity: usize,
     parameters: Vec<ShapeType>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MemberContract {
-    receiver_mode: ParameterMode,
-    modes: Vec<ParameterMode>,
-    return_type: ShapeType,
 }
 
 #[derive(Clone, Debug)]
@@ -360,10 +357,9 @@ impl SignatureCollector<'_> {
         inherited: &[MemberSignature],
     ) -> Result<(), CompilationUnitTypeError> {
         for member in local {
-            let Some(parent) = inherited
-                .iter()
-                .find(|parent| parent.shape == member.shape && parent.contract != member.contract)
-            else {
+            let Some(parent) = inherited.iter().find(|parent| {
+                parent.shape == member.shape && !parent.contract.matches(&member.contract)
+            }) else {
                 continue;
             };
             self.emit_with_label(
@@ -411,7 +407,7 @@ impl SignatureCollector<'_> {
             let valid_target = !targets.is_empty()
                 && targets
                     .iter()
-                    .all(|target| target.contract == member.contract);
+                    .all(|target| target.contract.matches(&member.contract));
             if member.modifiers.override_span.is_some() && (!valid_target || !public)
                 || member.modifiers.override_span.is_none() && !targets.is_empty()
             {
@@ -431,7 +427,7 @@ impl SignatureCollector<'_> {
                         .get(&member.shape)
                         .into_iter()
                         .flatten()
-                        .filter(|target| target.contract == member.contract)
+                        .filter(|target| target.contract.matches(&member.contract))
                         .map(|target| {
                             UnitStaticDispatchOverride::new(
                                 target.target,
@@ -548,7 +544,7 @@ impl SignatureCollector<'_> {
                     if alias {
                         let mut covered = false;
                         for source in &active {
-                            covered |= source.contract == requirement.contract
+                            covered |= source.contract.matches(&requirement.contract)
                                 && self.satisfies_interface(source.owner, requirement.owner)?;
                         }
                         if !covered {
@@ -602,10 +598,9 @@ impl SignatureCollector<'_> {
                     .iter()
                     .find(|source| source.has_body)
                     .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
-                if let Some(requirement) = active
-                    .iter()
-                    .find(|source| !source.has_body && source.contract != implementation.contract)
-                {
+                if let Some(requirement) = active.iter().find(|source| {
+                    !source.has_body && !source.contract.matches(&implementation.contract)
+                }) {
                     self.emit_with_label(
                         codes::MISSING_INTERFACE_MEMBER,
                         "concrete classifier does not implement an abstract interface member",
@@ -622,7 +617,7 @@ impl SignatureCollector<'_> {
                         .flatten()
                         .filter(|source| {
                             source.target != implementation.target
-                                && source.contract == implementation.contract
+                                && source.contract.matches(&implementation.contract)
                         })
                         .map(|requirement| {
                             UnitStaticDispatchOverride::new(
@@ -675,7 +670,9 @@ impl SignatureCollector<'_> {
             .into_iter()
             .find(|member| member.shape == requirement.shape)
         {
-            return Ok((local.contract == requirement.contract && local.has_body).then_some(local));
+            return Ok(
+                (local.contract.matches(&requirement.contract) && local.has_body).then_some(local),
+            );
         }
 
         let substitutions = nominal
@@ -694,7 +691,7 @@ impl SignatureCollector<'_> {
                 .into_iter()
                 .filter(|member| {
                     member.shape == requirement.shape
-                        && member.contract == requirement.contract
+                        && member.contract.matches(&requirement.contract)
                         && member.has_body
                 });
         let implementation = implementations.next();
@@ -825,14 +822,14 @@ impl SignatureCollector<'_> {
             .collect::<BTreeMap<_, _>>();
         let mut parameters = Vec::with_capacity(callable.parameters().len());
         let mut instantiated_parameters = Vec::with_capacity(callable.parameters().len());
-        let mut modes = Vec::with_capacity(callable.parameters().len());
+        let mut parameter_types = Vec::with_capacity(callable.parameters().len());
         for parameter in callable.parameters() {
             let ty = self.substitute_type(parameter.ty(), substitutions)?;
             let Some(shape) = self.shape_type(ty, &slots) else {
                 return Ok(None);
             };
             parameters.push(shape);
-            modes.push(parameter.mode());
+            parameter_types.push(ty);
             instantiated_parameters.push(super::super::UnitCallableParameter::new(
                 parameter.symbol(),
                 parameter.name().map(str::to_owned),
@@ -842,7 +839,15 @@ impl SignatureCollector<'_> {
             ));
         }
         let return_type_id = self.substitute_type(callable.return_type(), substitutions)?;
-        let Some(return_type) = self.shape_type(return_type_id, &slots) else {
+        let Some(contract) = self.member_contract(
+            callable,
+            facts,
+            &parameter_types,
+            return_type_id,
+            &slots,
+            substitutions,
+        )?
+        else {
             return Ok(None);
         };
         Ok(Some(MemberSignature {
@@ -851,11 +856,7 @@ impl SignatureCollector<'_> {
                 generic_arity: callable.type_parameters().len(),
                 parameters,
             },
-            contract: MemberContract {
-                receiver_mode: receiver_mode(facts.modifiers.receiver_mode),
-                modes,
-                return_type,
-            },
+            contract,
             name_span: callable.name_span(),
             modifiers: facts.modifiers,
             has_body: function_has_body(facts.form),

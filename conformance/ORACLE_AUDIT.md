@@ -1,10 +1,10 @@
-# Conformance 强 Oracle 语义推导与 Guide v0.99 章节覆盖对账账本
+# Conformance 强 Oracle 语义推导与 Guide v0.100 章节覆盖对账账本
 
 > 本文件由 `python3 scripts/conformance_gate.py --init-expectations` 从 `conformance/expectations.json` 确定性生成，并由 `scripts/check_docs.py`（`DocsChecker.check_conformance_corpus`）与 `scripts/tests/test_conformance_gate.py` 自动校验同步。
 
-## 1. Guide v0.99 章节覆盖与正/负向极性汇总（199 Probes）
+## 1. Guide v0.100 章节覆盖与正/负向极性汇总（199 Probes）
 
-| Guide v0.99 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
+| Guide v0.100 章节 | Probe 总数 | `run_ok` | `compile_fail` | `runtime_abort` | `known_unimplemented` | 能力通过 (`capability_passed`) | 正/负向极性状态 (`polarity_status`) |
 |---|---:|---:|---:|---:|---:|---:|---|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 6 | 5 | 1 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 6 | 3 | 3 | 0 | 0 | 6 / 6 | `both_positive_and_negative` |
@@ -87,7 +87,7 @@
 | `SPEC-0361` | [0361-refine-generic-value-class.md](../docs/archive/specs/0361-refine-generic-value-class.md) | `archived` | 1 | `run_ok`: 1 | `t03_vmethod_generic` |
 | `SPEC-0364` | [0364-refine-closures.md](../docs/archive/specs/0364-refine-closures.md) | `archived` | 4 | `run_ok`: 4 | `p17_lambda`, `p17b_lambda_nocapture`, `p18_move_closure`, `q02_lambda_arg_inline` |
 | `SPEC-0368` | [0368-text-byte-foundation.md](../docs/archive/specs/0368-text-byte-foundation.md) | `archived` | 1 | `run_ok`: 1 | `p16b_result_string` |
-| `SPEC-0392` | [0392-compiler-layered-review.md](../docs/specs/active/0392-compiler-layered-review.md) | `active` | 5 | `run_ok`: 5 | `p02_interp`, `p05_double`, `p06_char`, `p11_interface_bound`, `p42_lambda_mutate` |
+| `SPEC-0392` | [0392-compiler-layered-review.md](../docs/archive/specs/0392-compiler-layered-review.md) | `archived` | 5 | `run_ok`: 5 | `p02_interp`, `p05_double`, `p06_char`, `p11_interface_bound`, `p42_lambda_mutate` |
 | `SPEC-0719` | [0719-inout-mutable-list-field-append.md](../docs/archive/specs/0719-inout-mutable-list-field-append.md) | `archived` | 1 | `run_ok`: 1 | `p40_nested_generic_class` |
 | `SPEC-0814` | [0814-copyable-value-class-equality.md](../docs/archive/specs/0814-copyable-value-class-equality.md) | `archived` | 1 | `run_ok`: 1 | `p35_value_eq` |
 | `SPEC-0818` | [0818-static-companion-native.md](../docs/archive/specs/0818-static-companion-native.md) | `archived` | 1 | `run_ok`: 1 | `p28_companion` |
@@ -206,7 +206,7 @@
 
 ### 1.12 语料库源码规模、LF 尾换行卫生契约与章节源码分布汇总
 
-| Guide v0.99 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
+| Guide v0.100 章节 | 领域主题 | Probe 数量 | Probe 源码规模 (`lines / bytes`) | 关联验收程序 | Program 源码规模 (`lines / bytes`) | 章节源码合计 |
 |---|---|---:|---:|---|---:|---:|
 | [01-lexical.md](../docs/guide/01-lexical.md) | 词法 | 6 | 23 行 / 623 B | - | 0 行 / 0 B | 23 行 / 623 B |
 | [02-names-files-packages.md](../docs/guide/02-names-files-packages.md) | 名称、文件、Package 与 Import | 6 | 8 行 / 584 B | - | 0 行 / 0 B | 8 行 / 584 B |

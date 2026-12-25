@@ -65,6 +65,30 @@ impl<'ctx> RuntimeAbi<'ctx> {
         }
     }
 
+    /// 容器增加一个元素前调用：Guide 12 要求 `size <= 2^31 - 1`，提交后会超出时终止而不截断。
+    pub(in crate::llvm) fn check_length_can_grow(
+        &self,
+        builder: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        length: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<(), LlvmAdapterError> {
+        let full = builder.build_int_compare(
+            IntPredicate::UGE,
+            length,
+            self.size_type
+                .const_int(max_logical_length(self.size_type.get_bit_width()), false),
+            &format!("{name}.length_full"),
+        )?;
+        self.abort_if(
+            builder,
+            function,
+            full,
+            &format!("{name}.length"),
+            AbortMessage::Text("size overflow"),
+        )
+    }
+
     pub(in crate::llvm) fn allocate_buffer(
         &self,
         llvm: &LlvmModule<'ctx>,

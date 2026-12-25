@@ -8,7 +8,7 @@
 | 当前基点 | `7b64c4074ba9718aa4089781689e7e1c05768147` |
 | 所属 Phase | 2、4，沿用既有可变性与退出事实 |
 | 路线图 | [N01、N05](../../roadmap/by-stage.md#p2-补齐现有-guide-能力) |
-| 前置 Spec | [SPEC-0392](../../specs/active/0392-compiler-layered-review.md) |
+| 前置 Spec | [SPEC-0392](0392-compiler-layered-review.md) |
 | 语言规范 | [Guide 04](../../guide/04-expressions-operators.md) |
 
 ## 合同

@@ -14,7 +14,13 @@ use lang_frontend::{
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edits, ranges_overlap, type_may_have_deinit};
+use super::{
+    build_single_file_edits,
+    equivalence_guards::{
+        annotation_is_redundant, contains_checked_arithmetic, is_checked_arithmetic,
+    },
+    ranges_overlap, type_may_have_deinit,
+};
 use crate::{
     completion::intrinsic_members::is_copyable_type,
     navigation_extras::collect_assignment_write_spans,
@@ -134,10 +140,6 @@ pub(super) fn add_inline_local_actions(
         let Statement::LocalVariable { declaration } = stmt_node.payload() else {
             continue;
         };
-        let stmt_range = span_range(sources, stmt_node.span())?;
-        if !ranges_overlap(stmt_range, requested_range) {
-            continue;
-        }
         let Ok(item_node) = parsed.ast().items().get(*declaration) else {
             continue;
         };
@@ -170,17 +172,8 @@ pub(super) fn add_inline_local_actions(
         };
         let target_sym = UnitSymbolId::new(source_unit, local_sym.id());
 
-        // Type-preservation guard: if explicitly typed, require exact match with initializer type.
-        if type_ref.is_some() {
-            let sym_ty = typed.symbol_type(target_sym);
-            let init_ty = typed.expression_type(UnitExpressionId::new(source_unit, *initializer));
-            if sym_ty.is_none() || sym_ty != init_ty {
-                continue;
-            }
-        }
-
         // Gather all references to `target_sym`.
-        let use_spans: Vec<Span> = names
+        let mut use_spans: Vec<Span> = names
             .references()
             .iter()
             .filter(|r| {
@@ -191,6 +184,27 @@ pub(super) fn add_inline_local_actions(
             .map(|r| r.span())
             .collect();
         if use_spans.is_empty() {
+            continue;
+        }
+        use_spans.sort_by_key(|span| span.start());
+
+        // 光标位于声明或任一引用处时触发。
+        let on_declaration =
+            ranges_overlap(span_range(sources, stmt_node.span())?, requested_range);
+        let mut triggered = on_declaration;
+        for use_span in &use_spans {
+            triggered |= ranges_overlap(span_range(sources, *use_span)?, requested_range);
+        }
+        if !triggered {
+            continue;
+        }
+
+        // 类型保持守卫：显式标注若参与了初始化式的定型，内联到使用处会丢失它。
+        if type_ref.is_some()
+            && !typed.symbol_type(target_sym).is_some_and(|symbol_type| {
+                annotation_is_redundant(typed, parsed, source_unit, *initializer, symbol_type)
+            })
+        {
             continue;
         }
 
@@ -275,8 +289,10 @@ pub(super) fn add_inline_local_actions(
 
         // Purity / side-effect / evaluation-order / loop-capture guard.
         let pure = is_pure_expr(parsed, text, &mutable_field_names, *initializer);
-        if !pure {
-            if use_spans.len() != 1 {
+        // 整数运算没有副作用但可能 abort：首个使用点必须紧接声明且无条件求值，此后重复求值
+        // 不会再新增 abort，因此允许多处使用。
+        if !pure || contains_checked_arithmetic(typed, parsed, source_unit, init_span) {
+            if !pure && use_spans.len() != 1 {
                 continue;
             }
             let Some(&next_stmt_id) = container_elements.get(decl_idx + 1) else {
@@ -295,6 +311,7 @@ pub(super) fn add_inline_local_actions(
                 continue;
             }
             if has_earlier_effectful_sibling(
+                typed,
                 parsed,
                 names,
                 source_unit,
@@ -335,7 +352,12 @@ pub(super) fn add_inline_local_actions(
 
         let edit = build_single_file_edits(uri, doc_version, edits, supports_document_changes);
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-            title: "Inline local variable".to_owned(),
+            // 引用处常与另一条 `val` 声明重叠，标题带变量名以区分。
+            title: if on_declaration {
+                "Inline local variable".to_owned()
+            } else {
+                format!("Inline variable '{}'", local_sym.name())
+            },
             kind: Some(CodeActionKind::REFACTOR_INLINE),
             edit: Some(edit),
             ..CodeAction::default()
@@ -469,6 +491,7 @@ fn is_inside_loop_or_lambda(parsed: &ParsedFile, outer_span: Span, use_span: Spa
 }
 
 fn has_earlier_effectful_sibling(
+    typed: &CompilationUnitTypes,
     parsed: &ParsedFile,
     names: &CompilationUnitNames,
     source_unit: SourceUnitId,
@@ -500,17 +523,16 @@ fn has_earlier_effectful_sibling(
         if wrapping_callees.contains(&id) && matches!(node.payload(), Expression::Name) {
             continue;
         }
+        if is_checked_arithmetic(typed, parsed, source_unit, id) {
+            return true;
+        }
         match node.payload() {
             Expression::Call { .. }
             | Expression::Assignment { .. }
             | Expression::Member { .. }
             | Expression::Index { .. }
             | Expression::NonNullAssert { .. }
-            | Expression::Propagate { .. }
-            | Expression::Binary {
-                operator: BinaryOperator::Divide | BinaryOperator::Remainder,
-                ..
-            } => return true,
+            | Expression::Propagate { .. } => return true,
             Expression::Name => {
                 let reads_mutable = names.references().iter().any(|r| {
                     r.source_unit() == source_unit

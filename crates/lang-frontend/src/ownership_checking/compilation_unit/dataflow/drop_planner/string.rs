@@ -106,6 +106,9 @@ impl DropPlanner<'_, '_> {
                 .expression(expression, DropExpressionUse::Read, state)
                 .map(|continues| (continues, None));
         }
+        if self.checker.is_element_read(expression)? {
+            return self.element_read_operand(expression, state);
+        }
         if let Some(target) = self.checker.string_binary_field_target(expression)? {
             // The field remains borrowed through the operation, so its parent
             // follows the binary's last-use and control-transfer cleanup.

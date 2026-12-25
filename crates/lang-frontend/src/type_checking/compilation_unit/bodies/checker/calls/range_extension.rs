@@ -1,16 +1,12 @@
-//! unit receiver 首片复用已解析的 package/import 可见性和 canonical 声明。
+//! unit receiver 首片只筛选名称阶段收集的可见 canonical 声明。
 use super::*;
-use crate::{
-    source::Span,
-    type_checking::{IntrinsicTypeConstructor, RangeSourceKind},
-};
+use crate::type_checking::{IntrinsicTypeConstructor, RangeSourceKind};
 impl BodyChecker<'_> {
     pub(super) fn range_extension_candidates(
         &self,
-        source: SourceUnitId,
         ty: UnitTypeId,
-        name: Span,
-    ) -> Result<Vec<CallCandidate>, CompilationUnitTypeError> {
+        declarations: &[DeclarationId],
+    ) -> Vec<CallCandidate> {
         let (kind, element) = match self.signatures.types().get(ty) {
             Some(UnitTypeKind::Intrinsic {
                 constructor: IntrinsicTypeConstructor::List,
@@ -20,21 +16,10 @@ impl BodyChecker<'_> {
                 constructor: IntrinsicTypeConstructor::View,
                 arguments,
             }) if arguments.len() == 1 => (RangeSourceKind::View, arguments[0]),
-            _ => return Ok(Vec::new()),
-        };
-        let declarations = match self
-            .names
-            .value_lookup_hints()
-            .iter()
-            .find(|hint| hint.source_unit() == source && hint.span() == name)
-            .map(|hint| hint.target())
-        {
-            Some(UnitReferenceTarget::Declaration(id)) => vec![*id],
-            Some(UnitReferenceTarget::OverloadSet(ids)) => ids.clone(),
-            _ => return Ok(Vec::new()),
+            _ => return Vec::new(),
         };
         let mut candidates = Vec::new();
-        for declaration in declarations {
+        for &declaration in declarations {
             let Some(callable) = self
                 .signatures
                 .declaration(declaration)
@@ -59,7 +44,7 @@ impl BodyChecker<'_> {
             candidate.receiver = Some((binding.receiver_mode(), ty));
             candidates.push(candidate);
         }
-        Ok(candidates)
+        candidates
     }
     pub(super) fn range_extension_receiver_types(
         &self,

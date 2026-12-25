@@ -49,6 +49,44 @@ fn every_complete_file_pass_fixture_preserves_lexical_semantics_and_is_idempoten
     }
 }
 
+/// 删除分隔空白会合成 `!!`、`--`、`?.` 或 `?:`，使合法源码失效或换成另一种 AST。
+#[test]
+fn separating_space_between_mergeable_tokens_is_preserved() {
+    for (expression, expected) in [
+        ("- -1", "- -1"),
+        ("+ +1", "+ +1"),
+        ("3 - - - 1", "3 - - -1"),
+        ("! ! b", "! !b"),
+        ("r? .a", "r? .a"),
+        ("r?  ::length", "r? ::length"),
+        ("(r?).a", "(r?).a"),
+        ("- + -1", "-+-1"),
+    ] {
+        let formatted = format_and_verify("merge.ko", &format!("val x = {expression}\n"));
+        assert_eq!(formatted, format!("val x = {expected}\n"));
+    }
+}
+
+/// 缩进和注释旁空白由 formatter 生成，不得在第二次格式化时改变运算符间距。
+#[test]
+fn compact_operators_next_to_newlines_and_comments_are_idempotent() {
+    for (source, expected) in [
+        ("val x = (1\n+2)\n", "val x = (1\n    +2)\n"),
+        ("val x = (1\n+ 2)\n", "val x = (1\n    + 2)\n"),
+        ("val x = (1+ \n2)\n", "val x = (1+\n    2)\n"),
+        ("val x = 1+/*c*/2\n", "val x = 1+ /*c*/ 2\n"),
+        ("val x = 1/*c*/+2\n", "val x = 1 /*c*/ +2\n"),
+        ("val x = (a\n<2)\n", "val x = (a\n    <2)\n"),
+        (
+            "val x = List<Int>/*n*/(2, f)\n",
+            "val x = List<Int> /*n*/ (2, f)\n",
+        ),
+        ("val x: List<Int>\n= y\n", "val x: List<Int>\n= y\n"),
+    ] {
+        assert_eq!(format_and_verify("compact.ko", source), expected);
+    }
+}
+
 fn format_and_verify(name: &str, source: &str) -> String {
     let (sources, source_id) = loaded_source(name, source);
     let before = lexical_snapshot(&sources, source_id);

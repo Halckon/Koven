@@ -6,9 +6,9 @@
   </defs>
   <rect width="3264" height="364" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1175 份）</text>
-  <rect x="384" y="30" width="544" height="262" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="656" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1181 份）</text>
+  <rect x="384" y="150" width="544" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="656" y="170" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="992" y="150" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="1132" y="170" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="1336" y="150" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -63,14 +63,11 @@
   <text x="524" y="225" text-anchor="middle" font-size="13">D10 统一 compila</text>
   <text x="524" y="243" text-anchor="middle" font-size="13">tion-unit 检查与代</text>
   <text x="524" y="261" text-anchor="middle" font-size="13">码生成管线</text>
-  <rect x="404" y="64" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="524" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-0392</text>
-  <text x="524" y="105" text-anchor="middle" font-size="13">编译器分层复审与前端合同修复</text>
   <rect x="668" y="184" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="788" y="207" text-anchor="middle" font-size="13" font-weight="600">SPEC-1043</text>
   <text x="788" y="225" text-anchor="middle" font-size="13">单个 Int 快照闭包的同步</text>
   <text x="788" y="243" text-anchor="middle" font-size="13">一跳移交与可观察原生验收</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，1175 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，1181 份</text>
 </svg>

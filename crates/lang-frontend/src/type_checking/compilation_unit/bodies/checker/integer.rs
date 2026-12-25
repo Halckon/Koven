@@ -80,7 +80,7 @@ impl BodyChecker<'_> {
             self.signatures.types().get(effective_receiver_ty),
             Some(UnitTypeKind::Builtin(receiver))
                 if admits_numeric_operation(*receiver, operation_kind, target_builtin)
-        ) && self.has_trusted_extension(source, receiver_result.ty, name_span)?
+        ) && self.has_extension(source, receiver_result.ty, name_span)?
         {
             *text_receiver_start = Some(extension_start);
             return Ok(None);

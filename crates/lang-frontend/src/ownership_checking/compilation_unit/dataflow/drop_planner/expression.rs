@@ -256,11 +256,13 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     }
                     _ => None,
                 });
+                let mut element_roots = Vec::new();
                 for expression in planned.chain(recovered) {
-                    if !self.expression(expression, DropExpressionUse::Read, state)? {
+                    if !self.interpolated_operand(id, expression, &mut element_roots, state)? {
                         state
                             .pending_temporaries
                             .retain(|pending| pending.control != id);
+                        state.pending_borrows.retain(|(control, _)| *control != id);
                         return Ok(false);
                     }
                     if let Some(owner) = self.interpolated_temporary(expression)? {
@@ -272,6 +274,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.replace_return_string(id, state);
                 // Release only interpolation inputs; the outer String and live named owners remain.
                 self.finish_pending_temporaries(id, PlannerDropPoint::AfterExpression(id), state);
+                self.finish_interpolated_elements(id, element_roots, state);
                 Ok(true)
             }
             Expression::If {
@@ -415,7 +418,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } if self
                 .checker
-                .uses_string_binary_operands(left, operator, right) =>
+                .uses_string_binary_operands(left, operator, right)
+                || self.checker.reads_element_operand(left, operator, right)? =>
             {
                 let continues = self.string_binary(left, right, id, state)?;
                 if continues {

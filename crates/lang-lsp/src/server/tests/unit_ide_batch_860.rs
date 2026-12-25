@@ -417,8 +417,8 @@ fn inline_local_variable_refactor_inlines_safe_vals_and_rejects_unsafe_cases() {
     );
     let inline_sum = sum_actions
         .iter()
-        .find(|a| a.title == "Inline variable 'sum'")
-        .unwrap_or_else(|| panic!("expected Inline variable 'sum', got: {sum_actions:?}"));
+        .find(|a| a.title == "Inline local variable")
+        .unwrap_or_else(|| panic!("expected Inline local variable, got: {sum_actions:?}"));
     assert_eq!(inline_sum.kind, Some(CodeActionKind::REFACTOR_INLINE));
     let after_sum = apply_edits(
         src,

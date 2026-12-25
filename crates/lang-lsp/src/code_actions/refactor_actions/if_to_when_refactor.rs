@@ -1,5 +1,5 @@
 //! SPEC-0392 §896 `Convert 'if' to 'when'` 重构：
-//! - 仅对包含至少一个 `else if` 分支的顶层 `if` 链提供转换，守护普通两分支 `if`。
+//! - `Convert 'if' to 'when'` 针对含 `else if` 的顶层 `if` 链；单个 `if` 使用 §850 的 `Replace 'if' with 'when'`。
 //! - 当所有分支均为同一简单主语的 `==` 比较时，自动提取为 `when (subject) { ... }`；否则生成无主语 `when { ... }`。
 
 use std::collections::BTreeSet;
@@ -19,9 +19,10 @@ use crate::{
 use super::{
     flip_binary_refactor::is_provably_pure_operand,
     invert_if_refactor::{is_else_if_child_of_outer_if, unwrap_unbraced_else_if},
+    when_to_if_refactor::is_statement_position_expr,
 };
 
-/// 为与 `requested_range` 重叠的 `if ... else if` 链生成 `Convert 'if' to 'when'` 重构。
+/// 为与 `requested_range` 重叠的 `if` 或 `if ... else if` 链生成转 `when` 重构。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_if_to_when_refactors(
     parsed: &ParsedFile,
@@ -42,17 +43,12 @@ pub(super) fn add_if_to_when_refactors(
         let Expression::If {
             keyword_span,
             then_branch,
-            else_branch: Some(else_branch),
             ..
         } = *node.payload()
         else {
             continue;
         };
         if keyword_span.source_id() != source_id {
-            continue;
-        }
-        // Only apply to the root of an `if ... else if` chain (never plain 2-way `if`).
-        if unwrap_unbraced_else_if(parsed, else_branch, text).is_none() {
             continue;
         }
         if is_else_if_child_of_outer_if(parsed, expr_id, text) {
@@ -80,7 +76,7 @@ pub(super) fn add_if_to_when_refactors(
     let Ok(root_node) = exprs.get(root_if) else {
         return Ok(());
     };
-    let Some(when_text) = render_if_chain_as_when(parsed, root_if, text) else {
+    let Some((when_text, branch_count)) = render_if_chain_as_when(parsed, root_if, text) else {
         return Ok(());
     };
     let edit = build_single_file_edit(
@@ -90,7 +86,12 @@ pub(super) fn add_if_to_when_refactors(
         supports_document_changes,
     );
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-        title: "Convert 'if' to 'when'".to_owned(),
+        title: if branch_count > 1 {
+            "Convert 'if' to 'when'"
+        } else {
+            "Replace 'if' with 'when'"
+        }
+        .to_owned(),
         kind: Some(CodeActionKind::REFACTOR_REWRITE),
         edit: Some(edit),
         ..CodeAction::default()
@@ -104,7 +105,7 @@ fn render_if_chain_as_when(
     parsed: &ParsedFile,
     root_if: ExpressionId,
     text: &str,
-) -> Option<String> {
+) -> Option<(String, usize)> {
     let exprs = parsed.ast().expressions();
     let mut branches: Vec<(ExpressionId, StatementId)> = Vec::new();
     let mut final_else: Option<StatementId> = None;
@@ -138,7 +139,11 @@ fn render_if_chain_as_when(
             }
         }
     }
-    if !completed || branches.len() < 2 {
+    if !completed {
+        return None;
+    }
+    // 无 `else` 的 `when` 只在语句位置合法。
+    if final_else.is_none() && !is_statement_position_expr(parsed, root_if, 0) {
         return None;
     }
 
@@ -151,7 +156,9 @@ fn render_if_chain_as_when(
         return None;
     }
     // Try extracting a shared equality subject (`x == v1`, `x == v2`, ...).
-    let shared_subject = extract_shared_equality_subject(parsed, &branches, text);
+    let shared_subject = (branches.len() > 1)
+        .then(|| extract_shared_equality_subject(parsed, &branches, text))
+        .flatten();
     if shared_subject.is_none()
         && subjectless_when_breaks_branch_narrowing(parsed, &branches, final_else, text)
     {
@@ -184,7 +191,7 @@ fn render_if_chain_as_when(
     }
 
     out.push_str(&format!("{base_indent}}}"));
-    Some(out)
+    Some((out, branches.len()))
 }
 
 fn has_duplicate_branch_conditions(

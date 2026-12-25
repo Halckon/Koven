@@ -81,7 +81,7 @@ struct Checker<'i, 'a> {
     callable_ssa_types: BTreeMap<UnitSymbolId, crate::ssa::model::SsaTypeId>,
     /// Expressions lowered in branch form, whose own drop points are never emitted.
     branch_form: BTreeSet<UnitExpressionId>,
-    /// Temporary field parents whose pending loan and cleanup lower together.
+    /// Temporary field parents and element containers whose pending loan and cleanup lower together.
     temporary_field_parents: BTreeSet<UnitExpressionId>,
     /// Source operands whose interpolation borrow ends before a later part can exit.
     interpolation_operands: BTreeSet<UnitExpressionId>,
@@ -94,6 +94,8 @@ struct Checker<'i, 'a> {
     loops: usize,
     /// Whether the current statement is inside an if with two reachable outcomes.
     in_runtime_if_arm: bool,
+    /// Tails of a value `if` that deliver a MoveOnly result; a narrowed owner may move there.
+    owner_tails: BTreeSet<UnitExpressionId>,
     /// Routing gate: the function uses a construct whose family moved to this layer.
     migrated: bool,
     /// A validated local destructuring in this callable requires refinement.
@@ -151,6 +153,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         nullable: false,
         loops: 0,
         in_runtime_if_arm: false,
+        owner_tails: BTreeSet::new(),
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
@@ -476,6 +479,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         nullable: false,
         loops: 0,
         in_runtime_if_arm: false,
+        owner_tails: BTreeSet::new(),
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,

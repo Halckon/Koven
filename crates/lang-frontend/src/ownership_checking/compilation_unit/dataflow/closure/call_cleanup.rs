@@ -241,7 +241,17 @@ impl Checker<'_> {
                 return Ok(());
             }
             for state in flows.states_mut() {
-                self.release_closure(symbol, state);
+                // `borrow () -> T from f` 的结果指向 f 的环境：f 不再按名使用，
+                // 不等于它捕获的 loan 已经结束（Guide 07）。独占环境的借用结果已由
+                // `hold_call_closure` 以 L0164 拒绝；被拒绝的结果不接管 loan，避免级联 L0135。
+                if state.closures.get(&symbol).is_some_and(|origins| {
+                    !self.has_exclusive_capture(state, origins.iter().copied())
+                }) && Self::closure_binding_is_borrowed(symbol, state)
+                {
+                    state.borrowed_closures.insert(symbol);
+                } else {
+                    self.release_closure(symbol, state);
+                }
             }
         } else {
             for state in flows.states_mut() {
@@ -253,6 +263,36 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+}
+
+impl Checker<'_> {
+    fn closure_binding_is_borrowed(symbol: UnitSymbolId, state: &State) -> bool {
+        state.loans.iter().any(|loan| {
+            matches!(
+                loan.owner,
+                ActiveLoanOwner::Call(_) | ActiveLoanOwner::BorrowBinding(_)
+            ) && matches!(&loan.target, ActiveLoanTarget::Place(place) if place.root() == symbol)
+        })
+    }
+
+    /// 释放借用已经结束的闭包环境；调用返回、语句结束和借用作用域退出时各检查一次。
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn release_unborrowed_closures(
+        &self,
+        flows: &mut Flows,
+    ) {
+        for state in flows.states_mut() {
+            let ended = state
+                .borrowed_closures
+                .iter()
+                .copied()
+                .filter(|&symbol| !Self::closure_binding_is_borrowed(symbol, state))
+                .collect::<Vec<_>>();
+            for symbol in ended {
+                state.borrowed_closures.remove(&symbol);
+                self.release_closure(symbol, state);
+            }
+        }
     }
 }
 

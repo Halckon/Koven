@@ -3,17 +3,16 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
-    ast::ExpressionId,
     name_resolution::{CompilationUnitNames, DeclarationId, Namespace, SourceUnitId, UnitSymbolId},
-    parser::{Expression, Item, LiteralKind, NameMarker, ParsedFile},
+    parser::{Item, NameMarker, ParsedFile},
     source::{SourceId, SourceMap},
-    type_checking::{
-        BuiltinType, CompilationUnitTypes, UnitExpressionId, UnitTypeId, UnitTypeKind,
-    },
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edit, format_type_in_scope, ranges_overlap};
+use super::{
+    build_single_file_edit, equivalence_guards::annotation_is_redundant, format_type_in_scope,
+    ranges_overlap,
+};
 use crate::{
     position_adapter::{PositionMappingError, span_range},
     scope_query::visible_declarations,
@@ -167,12 +166,7 @@ pub(super) fn add_type_annotation_refactor_actions(
                 else {
                     continue;
                 };
-                let Some(init_ty) =
-                    typed.expression_type(UnitExpressionId::new(source_unit, *init_expr_id))
-                else {
-                    continue;
-                };
-                if !is_safe_to_remove_explicit_type(parsed, typed, *init_expr_id, init_ty, sym_ty) {
+                if !annotation_is_redundant(typed, parsed, source_unit, *init_expr_id, sym_ty) {
                     continue;
                 }
                 let del_start = span_range(sources, *name_span)?.end;
@@ -195,94 +189,4 @@ pub(super) fn add_type_annotation_refactor_actions(
     }
 
     Ok(())
-}
-
-fn is_safe_to_remove_explicit_type(
-    parsed: &ParsedFile,
-    typed: &CompilationUnitTypes,
-    init_expr_id: ExpressionId,
-    init_ty: UnitTypeId,
-    sym_ty: UnitTypeId,
-) -> bool {
-    if init_ty != sym_ty {
-        return false;
-    }
-    let Some(sym_kind) = typed.types().get(sym_ty) else {
-        return false;
-    };
-    if matches!(
-        sym_kind,
-        UnitTypeKind::Error
-            | UnitTypeKind::Deferred(_)
-            | UnitTypeKind::IntegerLiteral(_)
-            | UnitTypeKind::Builtin(BuiltinType::Nothing)
-    ) {
-        return false;
-    }
-
-    let mut cur = init_expr_id;
-    let init_node = loop {
-        let Ok(node) = parsed.ast().expressions().get(cur) else {
-            return false;
-        };
-        if let Expression::Group { expression } = *node.payload() {
-            cur = expression;
-        } else {
-            break node;
-        }
-    };
-
-    let unwrapped_for_literal = match *init_node.payload() {
-        Expression::Prefix { operand, .. } => parsed
-            .ast()
-            .expressions()
-            .get(operand)
-            .ok()
-            .unwrap_or(init_node),
-        _ => init_node,
-    };
-
-    match unwrapped_for_literal.payload() {
-        Expression::Error | Expression::Lambda { .. } | Expression::Literal(LiteralKind::Null) => {
-            return false;
-        }
-        Expression::Literal(LiteralKind::Integer(_)) => {
-            if !matches!(sym_kind, UnitTypeKind::Builtin(BuiltinType::Int)) {
-                return false;
-            }
-        }
-        Expression::Literal(LiteralKind::Float(_)) => {
-            if !matches!(sym_kind, UnitTypeKind::Builtin(BuiltinType::Double)) {
-                return false;
-            }
-        }
-        Expression::Literal(_) if matches!(sym_kind, UnitTypeKind::Nullable(_)) => {
-            return false;
-        }
-        _ => {}
-    }
-
-    if matches!(sym_kind, UnitTypeKind::Nullable(_))
-        && matches!(
-            init_node.payload(),
-            Expression::Literal(_) | Expression::Prefix { .. } | Expression::Call { .. }
-        )
-    {
-        return false;
-    }
-
-    if let (
-        UnitTypeKind::Nominal { arguments, .. } | UnitTypeKind::Intrinsic { arguments, .. },
-        Expression::Call {
-            arguments: call_args,
-            ..
-        },
-    ) = (sym_kind, init_node.payload())
-        && !arguments.is_empty()
-        && call_args.is_empty()
-    {
-        return false;
-    }
-
-    true
 }

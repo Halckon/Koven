@@ -1,4 +1,6 @@
 //! Fail closed when the unit planner cannot transport a conditional resource obligation.
+use crate::type_checking::{IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind};
+
 use super::{
     DropPlanner, ExpressionId, OwnershipDeferredReason, PlannerDropPoint,
     UnitOwnershipDeferredFact, UnitSymbolId, ValueState, merge_value_states,
@@ -36,6 +38,70 @@ impl DropPlanner<'_, '_> {
             .iter()
             .filter_map(|declaration| declaration.nominal())
             .all(|nominal| !nominal.has_deinit())
+    }
+
+    /// 接收者模板的资源性。泛型字段与接口默认方法的 `Self` 本身无法分类，
+    /// 仅在编译单元内可能的具体类型都是纯内存时才视为纯内存。
+    pub(super) fn may_hold_resource(&self, ty: UnitTypeId) -> bool {
+        let typed = self.checker.typed;
+        if let Some(resource) = typed.is_resource_type(ty) {
+            return resource;
+        }
+        let nominals = || {
+            typed
+                .signatures()
+                .declarations()
+                .iter()
+                .filter_map(|declaration| declaration.nominal())
+        };
+        let interface = match typed.types().get(ty) {
+            Some(UnitTypeKind::StaticSelf(interface)) => typed.types().get(*interface),
+            _ => None,
+        };
+        if let Some(UnitTypeKind::Nominal { declaration, .. }) = interface {
+            return nominals()
+                .filter(|nominal| {
+                    nominal.interfaces().iter().any(|implemented| {
+                        matches!(typed.types().get(*implemented),
+                            Some(UnitTypeKind::Nominal { declaration: owner, .. }) if owner == declaration)
+                    })
+                })
+                .any(|nominal| {
+                    nominal.has_deinit()
+                        || nominal
+                            .fields()
+                            .iter()
+                            .chain(nominal.enum_cases().iter().flat_map(|case| case.payloads()))
+                            .any(|field| self.may_hold_resource(field.ty()))
+                });
+        }
+        // 泛型模板：每个实例都会作为类型出现在编译单元中，全部可判定时以实例为准。
+        // 实例仍含类型参数时无法逐一列举，退回到“单元内不存在任何资源来源”。
+        if let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(ty) {
+            let instances = (0..typed.types().len())
+                .map(UnitTypeId::new)
+                .filter(|&instance| {
+                    instance != ty
+                        && matches!(typed.types().get(instance),
+                            Some(UnitTypeKind::Nominal { declaration: other, .. }) if other == declaration)
+                })
+                .map(|instance| typed.is_resource_type(instance))
+                .collect::<Option<Vec<_>>>();
+            if let Some(instances) = instances {
+                return instances.contains(&true);
+            }
+        }
+        nominals().any(|nominal| nominal.has_deinit())
+            || (0..typed.types().len()).any(|index| {
+                matches!(
+                    typed.types().get(UnitTypeId::new(index)),
+                    Some(UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::Thread
+                            | IntrinsicTypeConstructor::NetHandle,
+                        ..
+                    })
+                )
+            })
     }
 
     /// Read the replacement environment before Consume removes its captured owners.
@@ -177,14 +243,23 @@ impl DropPlanner<'_, '_> {
         expression: ExpressionId,
         states: Vec<ValueState>,
     ) -> ValueState {
-        if states.iter().any(|state| {
-            state.values.iter().any(|value| {
-                !self.is_asap_owner(value.symbol, state)
-                    && states
-                        .iter()
-                        .any(|state| state.position(value.symbol).is_none())
+        // `this` 与具名 owner 同规则：只有部分路径消费资源时，合流后没有可静态放置的唯一析构点。
+        let holds_this =
+            |state: &ValueState| state.this.is_some_and(|receiver| !receiver.delivered);
+        let partial_this = states.iter().any(|state| !holds_this(state))
+            && states
+                .iter()
+                .any(|state| holds_this(state) && state.this.is_some_and(|this| this.resource));
+        if partial_this
+            || states.iter().any(|state| {
+                state.values.iter().any(|value| {
+                    !self.is_asap_owner(value.symbol, state)
+                        && states
+                            .iter()
+                            .any(|state| state.position(value.symbol).is_none())
+                })
             })
-        }) {
+        {
             self.defer_resource(expression);
         }
         self.merge_observed_values(states)

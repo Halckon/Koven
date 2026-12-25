@@ -8,11 +8,12 @@ use crate::{
     parser::{BinaryOperator, Expression, LiteralKind, PrefixOperator},
     type_checking::{
         BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitMapIterationDescriptor,
-        UnitNonNullUseDescriptor, UnitNullComparisonDescriptor, UnitTypeId, UnitTypeKind,
+        UnitNonNullUseDescriptor, UnitNullComparisonDescriptor, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
-use super::{BodyChecker, UnitExpressionId, flow::ConditionFacts, flow::FlowKey};
+use super::{BodyChecker, UnitExpressionId, flow::ConditionFacts, flow::FlowFacts, flow::FlowKey};
 
 impl BodyChecker<'_> {
     /// Read-only literal classification for comparisons and When selectors.
@@ -125,6 +126,28 @@ impl BodyChecker<'_> {
                 narrowed_type,
                 string_when_subject,
             ));
+    }
+
+    /// 区分“形成时已非空”与“body 内判空”：只有前者能在 lambda 入口取出内值。
+    /// 重复检查同一 body 时以最后一次为准，循环头失效的收窄不会残留。
+    pub(super) fn record_lambda_entry_non_null(
+        &mut self,
+        body: UnitStatementId,
+        first_use: usize,
+        entry: &FlowFacts,
+    ) {
+        let nullable = &mut self.parts.nullable;
+        let symbols = nullable
+            .non_null_uses
+            .get(first_use..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|usage| {
+                entry.get(&FlowKey::Symbol(usage.symbol())) == Some(&usage.narrowed_type())
+            })
+            .map(|usage| usage.symbol())
+            .collect();
+        nullable.lambda_entry_non_null.insert(body, symbols);
     }
 
     fn record_null_comparison(&mut self, source: SourceUnitId, expression: ExpressionId) {

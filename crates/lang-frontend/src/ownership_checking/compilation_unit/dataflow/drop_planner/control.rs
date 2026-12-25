@@ -367,6 +367,7 @@ impl DropPlanner<'_, '_> {
         }
         let mut remaining = Some(state.clone());
         let mut exits = Vec::new();
+        let mut exit_branches = Vec::new();
         let control = self.checker.unit_expression(id);
         let closed_after = self.checker.typed.when_closed_after(control);
         let mut custody = self
@@ -520,6 +521,7 @@ impl DropPlanner<'_, '_> {
                     }
                 }
                 exits.push(branch);
+                exit_branches.push(entry_index);
             }
         }
         if let Some(mut implicit) = remaining.filter(|_| closed_after.is_none()) {
@@ -531,6 +533,7 @@ impl DropPlanner<'_, '_> {
                 &mut implicit,
             );
             exits.push(implicit);
+            exit_branches.push(entries.len());
         }
         let continues = !exits.is_empty();
         if self.function_tail != Some(id)
@@ -583,6 +586,7 @@ impl DropPlanner<'_, '_> {
                 }
             }
         }
+        self.settle_replaced_exits(id, &exit_branches, &mut exits);
         *state = self.merge_resource_states(id, exits);
         Ok(continues)
     }

@@ -91,9 +91,11 @@ impl DropPlanner<'_, '_> {
             } => {
                 let mut evaluated = std::mem::replace(state, *original);
                 let mut exits = Vec::with_capacity(2);
+                let mut exit_branches = Vec::with_capacity(2);
                 if result? {
                     self.finish_short_circuit_branch(control, evaluated_branch, &mut evaluated);
                     exits.push(evaluated);
+                    exit_branches.push(evaluated_branch);
                 }
                 if plan.rhs != UnitShortCircuitRhs::Always {
                     let mut skipped = state.clone();
@@ -102,8 +104,10 @@ impl DropPlanner<'_, '_> {
                         Self::merge_rc_projection_temporaries(evaluated, &mut skipped);
                     }
                     exits.push(skipped);
+                    exit_branches.push(1 - evaluated_branch);
                 }
                 let continues = !exits.is_empty();
+                self.settle_replaced_exits(control, &exit_branches, &mut exits);
                 *state = self.merge_resource_states(control, exits);
                 Ok(continues)
             }

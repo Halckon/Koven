@@ -484,7 +484,7 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Value
-                && let Some(value) = self.narrowed_string_argument(
+                && let Some(value) = self.narrowed_owner_argument(
                     call,
                     value_expression,
                     parameter_type,

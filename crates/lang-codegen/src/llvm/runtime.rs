@@ -888,7 +888,8 @@ impl<'ctx> RuntimeAbi<'ctx> {
         if layout.stride != 0 {
             let free_buffer = self.context.append_basic_block(function, "drop.free");
             let done = self.context.append_basic_block(function, "drop.done");
-            // 可变列表清空或删到零长度后仍持有缓冲区，是否分配只能看容量。
+            // MutableList 移空后 size 为 0 但仍持有缓冲区，须按 capacity 判断，与扩容释放旧缓冲同口径；
+            // Array/List 的 header 没有 capacity，长度固定，length 即分配的元素数。
             let allocated = if layout.header.count_fields() == 3 {
                 builder
                     .build_extract_value(owner, 2, "capacity")?

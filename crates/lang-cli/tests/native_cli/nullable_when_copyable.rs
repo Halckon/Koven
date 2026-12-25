@@ -541,3 +541,44 @@ fun main(): Unit {
 ",
     );
 }
+
+/// SPEC-1331：分支体为缺 `else` 的 `if` 时，`else ->` 归外层 `when`，两入口运行结果一致。
+#[test]
+fn else_arrow_after_if_runs_as_the_when_fallback_in_both_entries() {
+    assert_both_native_entries(
+        r#"fun show(kind: Int, flag: Boolean, deep: Boolean): Unit {
+    when (kind) {
+        1 -> if (flag) println("one")
+        2 -> if (flag) println("two") else println("not two")
+        3 -> if (flag) if (deep) println("deep") else println("shallow")
+        4 -> when {
+            deep -> if (flag) println("inner")
+            else -> println("inner else")
+        }
+        5 -> if (flag) println("five")
+
+        // `else` 归 when，flag 为 false 时上一分支不落到这里
+        else ->
+            println("other")
+    }
+}
+
+fun main(): Unit {
+    show(1, true, false)
+    show(1, false, false)
+    show(2, false, false)
+    show(3, true, true)
+    show(3, true, false)
+    show(3, false, false)
+    show(4, true, true)
+    show(4, false, true)
+    show(4, true, false)
+    show(5, true, false)
+    show(5, false, false)
+    show(6, true, false)
+    when { false -> if (true) println("bad"); else -> println("inline") }
+}
+"#,
+        b"one\nnot two\ndeep\nshallow\ninner\ninner else\nfive\nother\ninline\n",
+    );
+}

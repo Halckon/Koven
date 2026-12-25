@@ -236,6 +236,19 @@ pub(super) fn binding(
         {
             continue;
         }
+        // 顺序容器的 `in` / `!in` 是登记为普通调用的只读查询（SPEC-0973），不产生 CFG 边。
+        if range
+            && matches!(
+                node.payload(),
+                Expression::Binary {
+                    operator: BinaryOperator::In | BinaryOperator::NotIn,
+                    ..
+                }
+            )
+            && call_allowed(expression, CallAccess::ReadOnly)
+        {
+            continue;
+        }
         if range
             && matches!(
                 node.payload(),

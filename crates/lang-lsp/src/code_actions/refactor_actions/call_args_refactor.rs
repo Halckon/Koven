@@ -68,7 +68,13 @@ pub(super) fn add_call_arg_name_refactors(
 
     // 1. Add argument names to call (when >= 1 argument is positional).
     let has_positional = arguments.iter().any(|arg| arg.named_prefix.is_none());
-    if has_positional {
+    // 尾 lambda 位于 `)` 之外，既不能具名，也不允许前面的实参具名（Guide 07）。
+    let has_trailing_lambda = exprs.get(expr_id).is_ok_and(|call| {
+        arguments
+            .last()
+            .is_some_and(|arg| arg.span.end() == call.span().end())
+    });
+    if has_positional && !has_trailing_lambda {
         let mut edits = Vec::new();
         for item in &mapped {
             let Some(arg) = arguments.get(item.arg_index) else {

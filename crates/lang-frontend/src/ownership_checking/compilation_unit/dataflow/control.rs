@@ -301,6 +301,10 @@ impl Checker<'_> {
             return Ok(prefix);
         };
         self.begin_nullable_when(control)?;
+        let subject_loan = match subject {
+            Some(subject) => self.when_subject_loan(control, subject, &unmatched)?,
+            None => None,
+        };
         let mut branches = Flows::default();
         let control_id = self.unit_expression(control);
         let closed_after = self.typed.when_closed_after(control_id);
@@ -328,7 +332,7 @@ impl Checker<'_> {
                 .when_final_selector_count(control_id, entry_index)
                 .unwrap_or(entry.conditions.len());
             for condition in entry.conditions.iter().take(selector_count) {
-                let Some(current) = condition_state.take() else {
+                let Some(mut current) = condition_state.take() else {
                     break;
                 };
                 let expression = match condition {
@@ -337,8 +341,14 @@ impl Checker<'_> {
                     WhenCondition::TypeTest { .. } => None,
                 };
                 if let Some(expression) = expression {
+                    current.loans.extend(subject_loan.clone());
                     let mut flows =
                         self.check_expression(expression, current, ExpressionUse::Read)?;
+                    if let Some(subject) = &subject_loan {
+                        for edge in flows.states_mut() {
+                            edge.loans.retain(|loan| loan.owner != subject.owner);
+                        }
+                    }
                     let (can_match, can_miss) = if subject.is_none() {
                         self.ordinary_condition_outcomes(expression)
                     } else {
