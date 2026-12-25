@@ -417,7 +417,8 @@ fun leaf(): Unit { terminal() }"#,
         let mut calls = Vec::new();
         for (index, pair) in declarations.windows(2).enumerate() {
             let spelling = format!("{}()", chain[index + 1]);
-            let call = exact(source.rfind(&spelling).unwrap(), &spelling);
+            let start = source.rfind(&spelling).unwrap();
+            let call = exact(start, &source[start..start + spelling.len()]);
             let owner = unit.declaration_span(pair[0]);
             let node = ast.expressions().get(call.expression()).unwrap();
             let span = node.span();
