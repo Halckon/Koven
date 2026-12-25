@@ -1,8 +1,8 @@
-//! A synchronous callback can lend its own ordinary entry parameter to a child.
-//! This is not a projection of the enclosing thunk's captured environment.
+//! A synchronous callback can lend its own bindings and shared captures to a child
+//! callback that is itself lent for one call (SPEC-1360).
 use super::*;
 use lang_frontend::{
-    ownership_checking::LoanKind as CheckedLoanKind,
+    ownership_checking::{LoanKind as CheckedLoanKind, UnitClosureCaptureDescriptor},
     parser::ParsedFile,
     type_checking::{CompilationUnitTypes, UnitCallTarget},
 };
@@ -55,6 +55,9 @@ impl Arguments {
         Self(direct)
     }
 
+    /// Both literals are lent synchronously, so the child only borrows values that outlive
+    /// its call: names the parent declares itself, or what the parent already borrows.
+    /// The child environment stores its own reborrow, never the parent's environment.
     pub(super) fn admits(
         &self,
         parsed: &ParsedFile,
@@ -64,64 +67,83 @@ impl Arguments {
         inner: UnitExpressionId,
         outer: UnitExpressionId,
     ) -> bool {
-        let check = || {
-            if !self.0.contains(&inner)
-                || !self.0.contains(&outer)
-                || owned.closure(inner)?.move_owned()
-                || owned.closure(outer)?.move_owned()
-            {
-                return None;
-            }
-            let mut captures = owned.captures_of(inner);
-            let field = captures.next()?;
-            let UnitClosureCaptureSource::Symbol(source) = field.source() else {
-                return None;
-            };
-            if captures.next().is_some()
-                || field.mode() != ClosureCaptureMode::Shared
-                || field.effect() != ClosureCaptureEffect::Borrow
-                || field.borrow_kind() != Some(CheckedLoanKind::Shared)
-                || source.source_unit() != outer.source_unit()
-                || inner.source_unit() != outer.source_unit()
-            {
-                return None;
-            }
-            let unit = names
-                .names()
-                .source_units()
-                .get(source.source_unit().index())?;
-            let symbol = unit.resolution().symbols().get(source.symbol().index())?;
-            let parent = parsed.ast().expressions().get(outer.expression()).ok()?;
-            let Expression::Lambda { parameters, .. } = parent.payload() else {
-                return None;
-            };
-            let [formal] = parameters.as_slice() else {
-                return None;
-            };
-            let UnitTypeKind::Function { parameters, .. } =
-                typed.types().get(typed.expression_type(outer)?)?
-            else {
-                return None;
-            };
-            let [parameter] = parameters.as_slice() else {
-                return None;
-            };
-            (symbol.kind() == SymbolKind::LambdaParameter
-                && symbol.span() == *formal
-                && parameter.mode() == ParameterMode::Borrow
-                && parameter.ty() == field.ty()
-                && typed.body_symbol_types().get(&source) == Some(&field.ty())
-                && typed.copyability(field.ty()) == Copyability::Copyable
-                && matches!(
-                    typed.types().get(field.ty()),
-                    Some(UnitTypeKind::Builtin(_))
-                )
-                && !matches!(
-                    builtin_type(typed, field.ty()),
-                    Some(BuiltinType::Unit | BuiltinType::Nothing | BuiltinType::Any)
-                ))
-            .then_some(())
+        let borrowed = |id| {
+            owned
+                .closure(id)
+                .is_some_and(|closure| !closure.move_owned())
         };
-        check().is_some()
+        if !self.0.contains(&inner)
+            || !self.0.contains(&outer)
+            || inner.source_unit() != outer.source_unit()
+            || !borrowed(inner)
+            || !borrowed(outer)
+        {
+            return false;
+        }
+        let lent = |field: &UnitClosureCaptureDescriptor| {
+            field.mode() == ClosureCaptureMode::Shared
+                && field.effect() == ClosureCaptureEffect::Borrow
+                && match field.source() {
+                    UnitClosureCaptureSource::Symbol(_) => {
+                        field.borrow_kind() == Some(CheckedLoanKind::Shared)
+                    }
+                    UnitClosureCaptureSource::This => true,
+                }
+        };
+        let Ok(parent) = parsed.ast().expressions().get(outer.expression()) else {
+            return false;
+        };
+        // A mutating parent is lowered as a private worker without an environment.
+        owned.captures_of(outer).all(&lent)
+            && owned.captures_of(inner).all(|field| {
+                lent(field)
+                    && plain_storage(typed, field.ty())
+                    && (owned
+                        .captures_of(outer)
+                        .any(|held| held.source() == field.source() && held.ty() == field.ty())
+                        || declared_within(names, parent.span(), field.source()))
+            })
     }
+}
+
+/// Callable values and range descriptors keep their own capture proofs, and a type parameter
+/// could stand for either. A nullable capture may be read through the parent's non-null
+/// proof, which a child body cannot rebuild yet.
+fn plain_storage(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    use lang_frontend::type_checking::IntrinsicTypeConstructor;
+    match typed.types().get(ty) {
+        Some(UnitTypeKind::Builtin(builtin)) => !matches!(
+            builtin,
+            BuiltinType::Unit | BuiltinType::Nothing | BuiltinType::Any
+        ),
+        Some(UnitTypeKind::Nominal { .. }) => true,
+        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+            constructor,
+            IntrinsicTypeConstructor::Array
+                | IntrinsicTypeConstructor::List
+                | IntrinsicTypeConstructor::MutableList
+                | IntrinsicTypeConstructor::Map
+                | IntrinsicTypeConstructor::MutableMap
+                | IntrinsicTypeConstructor::Box
+                | IntrinsicTypeConstructor::Rc
+        ),
+        _ => false,
+    }
+}
+
+/// The parent's own formal, local, or loop binding.
+fn declared_within(
+    names: &ValidatedCompilationUnitNames,
+    parent: Span,
+    source: UnitClosureCaptureSource,
+) -> bool {
+    let UnitClosureCaptureSource::Symbol(symbol) = source else {
+        return false;
+    };
+    names
+        .names()
+        .source_units()
+        .get(symbol.source_unit().index())
+        .and_then(|unit| unit.resolution().symbols().get(symbol.symbol().index()))
+        .is_some_and(|declaration| strictly_contains(parent, declaration.span()))
 }

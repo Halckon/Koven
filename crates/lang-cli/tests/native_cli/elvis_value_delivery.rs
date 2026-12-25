@@ -393,3 +393,54 @@ true false true
 ",
     );
 }
+
+/// SPEC-1192 (N03)：`String?.clone()` 与非空 `String` 上的 `?.clone()` 在借用形参、局部、临时值与 Elvis 路径上均可正确 lowering。
+#[test]
+fn safe_string_clone_lowers_nullable_and_non_null_receivers() {
+    assert_both_native_entries(
+        r#"
+fun cloneOpt(s: String?): String? = s?.clone()
+fun cloneOr(s: String?): String = s?.clone() ?: "none"
+fun cloneNonNull(s: String): String = s?.clone() ?: "none"
+fun make(flag: Boolean): String? {
+    if (flag) { return "hi" }
+    return null
+}
+fun main() {
+    val a: String? = "abc"
+    val b: String? = null
+    val c1 = cloneOpt(a)
+    val c2 = cloneOpt(b)
+    println("${c1 != null} ${c2 == null}")
+    println("${cloneOr(a)} ${cloneOr(b)}")
+    val t1 = make(true)?.clone() ?: "m"
+    val t2 = make(false)?.clone() ?: "m"
+    println("${t1} ${t2}")
+    println(cloneNonNull("ok"))
+    println(a ?: "still")
+}
+"#,
+        b"true true\nabc none\nhi m\nok\nabc\n",
+    );
+}
+
+/// SPEC-1194 (N03)：Elvis 左侧普通调用传入借用 `String?` / `String` 具名局部实参（`cloneOpt(a) ?: "x"`）。
+#[test]
+fn owned_elvis_accepts_borrowed_string_call_argument() {
+    assert_both_native_entries(
+        r#"
+fun cloneOpt(s: String?): String? = s?.clone()
+fun main() {
+    val a: String? = "abc"
+    val b: String? = null
+    val c1 = cloneOpt(a) ?: "x"
+    val c2 = cloneOpt(b) ?: "x"
+    println("${c1} ${c2}")
+    println("${cloneOpt(a) ?: "y"}")
+    println("${cloneOpt(b) ?: "y"}")
+    println(a ?: "still")
+}
+"#,
+        b"abc x\nabc\ny\nabc\n",
+    );
+}

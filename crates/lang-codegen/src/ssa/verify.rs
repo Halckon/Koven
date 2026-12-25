@@ -830,23 +830,18 @@ fn verify_non_null_edge(
                         .then_some(*inner);
                 }
                 if kind == super::model::LoanKind::Shared {
-                    if let Some((inner, true)) = module.inline_nullable(target)
-                        && matches!(
-                            module.type_kind(inner),
-                            Some(SsaTypeKind::SequentialContainer { .. })
-                        )
+                    if let Some((inner, encapsulated)) = module.inline_nullable(target)
+                        && match module.type_kind(inner) {
+                            Some(
+                                SsaTypeKind::Aggregate { .. } | SsaTypeKind::TaggedUnion { .. },
+                            ) => true,
+                            Some(SsaTypeKind::SequentialContainer { .. }) => encapsulated,
+                            _ => false,
+                        }
                     {
                         return Some(inner);
                     }
                     if let Some(inner) = module.nullable_map_inner(target) {
-                        return Some(inner);
-                    }
-                    if let Some((inner, _)) = module.inline_nullable(target)
-                        && matches!(
-                            module.type_kind(inner),
-                            Some(SsaTypeKind::Aggregate { .. } | SsaTypeKind::TaggedUnion { .. })
-                        )
-                    {
                         return Some(inner);
                     }
                 }

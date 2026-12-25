@@ -19,6 +19,9 @@ use crate::ssa::{
     },
 };
 
+/// 判等操作数的共享借用，以及前端没有登记清理点的临时值。
+type EqualityOperand = (field::OwnerLoan, Option<(ExpressionId, Slot)>);
+
 impl Builder<'_, '_> {
     pub(super) fn nominal_equality(
         &mut self,
@@ -50,8 +53,20 @@ impl Builder<'_, '_> {
         let uses_loans = plan.uses_loans();
         let mut owned_temps = Vec::new();
         let (left, right, loans) = if uses_loans {
-            let (left_loan, left_temp) = self.equality_operand_loan(left, span)?;
-            let (right_loan, right_temp) = self.equality_operand_loan(right, span)?;
+            let Some((left_loan, left_temp)) = self.equality_operand_loan(left, span)? else {
+                return Ok(Lowered::Diverged);
+            };
+            // 右侧可能提前退出：左侧借用须登记，出口才能先归还借用再析构其 owner。
+            if left_loan.scoped {
+                self.pending_call_loans.push(left_loan.loan);
+            }
+            let Some((right_loan, right_temp)) = self.equality_operand_loan(right, span)? else {
+                return Ok(Lowered::Diverged);
+            };
+            if left_loan.scoped {
+                self.pending_call_loans
+                    .retain(|&active| active != left_loan.loan);
+            }
             if let Some(temp) = left_temp {
                 owned_temps.push(temp);
             }
@@ -64,13 +79,26 @@ impl Builder<'_, '_> {
                 Some((left_loan, right_loan)),
             )
         } else {
+            let mixed = ValueEquality::mixed_nullable(
+                self.inputs,
+                self.expression_type(left_expr)?,
+                self.expression_type(right_expr)?,
+            );
             let Some(left) = self.required(left)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let left = match mixed {
+                Some(nullable) => self.adapt(left, left_expr, nullable)?,
+                None => left,
             };
             // Snapshot a Copyable local before a later operand could rebind its slot.
             let left = self.value(ROp::Copy { source: left }, self.body.slots[left.0], span)?;
             let Some(right) = self.required(right)? else {
                 return Ok(Lowered::Diverged);
+            };
+            let right = match mixed {
+                Some(nullable) => self.adapt(right, right_expr, nullable)?,
+                None => right,
             };
             (left, right, None)
         };
@@ -118,36 +146,38 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
+    /// 判等操作数的共享借用；操作数不返回时为 `None`。
     fn equality_operand_loan(
         &mut self,
         expression: ExpressionId,
         span: Span,
-    ) -> Result<(field::OwnerLoan, Option<(ExpressionId, Slot)>), LoweringError> {
+    ) -> Result<Option<EqualityOperand>, LoweringError> {
         let mut inner = expression;
         while let (Expression::Group { expression: next }, _) = self.node(inner)? {
             inner = next;
         }
         if matches!(self.node(inner)?.0, Expression::Name | Expression::This) {
-            return Ok((
+            return Ok(Some((
                 self.owner_loan(
                     field::OwnerRef::Expression(expression),
                     LoanKind::Shared,
                     span,
                 )?,
                 None,
-            ));
+            )));
         }
-        let owner = self
-            .required(expression)?
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(owner) = self.required(expression)? else {
+            return Ok(None);
+        };
         let loan = self.lend(owner, LoanKind::Shared, span)?;
-        let unit_expr = self.unit(expression);
+        // 带括号的操作数由前端以最内层表达式登记清理目标。
+        let targets = [self.unit(expression), self.unit(inner)].map(UnitDropTarget::Temporary);
         let has_drop_fact = self
             .caller_drop_facts()
             .iter()
-            .any(|fact| fact.target() == UnitDropTarget::Temporary(unit_expr));
+            .any(|fact| targets.contains(&fact.target()));
         let temp = (!has_drop_fact).then_some((expression, owner));
-        Ok((loan, temp))
+        Ok(Some((loan, temp)))
     }
 
     pub(super) fn branch_value_equality(
@@ -533,6 +563,16 @@ impl Builder<'_, '_> {
                     .typed
                     .box_value_receiver(self.unit(receiver))
                     .is_some()
+                {
+                    return self.read_projected_field(expression, span);
+                }
+                // `h.m.c`：中间的 MoveOnly 值类字段不能整体取值，只沿字段链借用并读取叶子。
+                if self
+                    .inputs
+                    .typed
+                    .aggregate_projection(self.unit(receiver))
+                    .is_some()
+                    && self.move_only(self.expression_type(receiver)?)
                 {
                     return self.read_projected_field(expression, span);
                 }

@@ -4,8 +4,11 @@ use lang_frontend::{name_resolution::UnitSymbolId, source::Span, type_checking::
 use super::Builder;
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::EntityType,
-    refine::body::{BlockRef, ROp, RTerm, Slot},
+    model::{EntityType, LoanKind},
+    refine::{
+        RefineBody,
+        body::{BlockRef, RAbort, ROp, RTerm, Slot},
+    },
 };
 
 impl Builder<'_, '_> {
@@ -16,6 +19,68 @@ impl Builder<'_, '_> {
         } else {
             None
         }
+    }
+
+    /// 外层已判空、闭包体内没有自己的判空边时，逐次从捕获槽受检取出载荷。
+    ///
+    /// 前端事实保证非空；空边仍以 abort 收尾，不把证明写成未定义行为。
+    pub(super) fn captured_non_null_copy(
+        &mut self,
+        symbol: UnitSymbolId,
+        narrowed: UnitTypeId,
+        span: Span,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let RefineBody::Lambda(thunk) = &self.inputs.body else {
+            return Ok(None);
+        };
+        if !thunk
+            .captures
+            .iter()
+            .any(|capture| capture.symbol == symbol)
+        {
+            return Ok(None);
+        }
+        let Some(loan) = self.borrowed.get(&symbol).copied() else {
+            return Ok(None);
+        };
+        let EntityType::Loan { target, .. } = self.body.slots[loan.0] else {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        };
+        let inner = self.ssa_type(narrowed, span)?;
+        let owner = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
+        if self.types.map_results.get(&target) == Some(&inner) {
+            return self
+                .value(
+                    ROp::MapResultUnwrap { result: owner },
+                    EntityType::Value(inner),
+                    span,
+                )
+                .map(Some);
+        }
+        let absent = self.body.block();
+        let present = self.body.block();
+        let proof = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: inner,
+        });
+        self.body.blocks[present.0].view = Some(proof);
+        self.terminate(
+            RTerm::NullBranch {
+                owner,
+                when_null: absent,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        self.enter(absent);
+        self.terminate(RTerm::Abort(RAbort::NullAssertion), span)?;
+        self.enter(present);
+        self.value(
+            ROp::NullableTake { owner, proof },
+            EntityType::Value(inner),
+            span,
+        )
+        .map(Some)
     }
 
     pub(super) fn forget_narrowing(&mut self, symbol: UnitSymbolId) {

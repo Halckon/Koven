@@ -2,6 +2,7 @@
 
 mod channel;
 mod container;
+mod file;
 mod net;
 mod nullable_heap;
 mod scalar;
@@ -24,6 +25,7 @@ use storage::{
     shared_payload_place_contract, tagged_construct_contract, tagged_payload_place_contract,
 };
 
+use file::file_call_contract;
 use nullable_heap::shared_nullable_heap_widening;
 use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
 use text::{
@@ -47,9 +49,8 @@ pub(super) use range::{
 
 use super::{
     model::{
-        BinaryOperator, ComparisonOperator, EntityId, EntityType, FileCall, Function, Instruction,
-        LoanId, LoanKind, Module, Operation, Ownership, PlaceAccess, SsaTypeId, SsaTypeKind,
-        ValueId,
+        BinaryOperator, ComparisonOperator, EntityId, EntityType, Function, Instruction, LoanKind,
+        Module, Operation, Ownership, PlaceAccess, SsaTypeId, SsaTypeKind, ValueId,
     },
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
@@ -805,66 +806,6 @@ pub(super) fn is_first_class(module: &Module, ty: SsaTypeId) -> bool {
                 | SsaTypeKind::CallableView { .. }
         )
     )
-}
-
-/// SPEC-0926：路径为 shared String loan、写入字节为 shared `Array<UByte>` loan；
-/// 句柄为有符号 64 位、上限与索引为 Koven Int；结果按形态为 UByte、Long 句柄或 Int。
-fn file_call_contract(
-    module: &Module,
-    function: &Function,
-    call: FileCall<LoanId, ValueId>,
-    results: &[EntityType],
-) -> bool {
-    let is_long = |ty: SsaTypeId| {
-        matches!(
-            module.type_kind(ty),
-            Some(SsaTypeKind::Integer {
-                bits: 64,
-                signed: true
-            })
-        )
-    };
-    let value_is = |value: ValueId, long: bool| {
-        value_type(function, value).is_some_and(|ty| {
-            if long {
-                is_long(ty)
-            } else {
-                is_koven_int(module, ty)
-            }
-        })
-    };
-    let operands = match call {
-        FileCall::Load { limit, .. }
-        | FileCall::ReadLine { limit }
-        | FileCall::DirectoryLoad { limit, .. } => value_is(limit, false),
-        FileCall::ProcessExit { status } => value_is(status, false),
-        FileCall::TimeMonotonicNanos { unused } | FileCall::TimeWallNanos { unused } => {
-            value_is(unused, false)
-        }
-        FileCall::TimeSleepNanos { nanos } => value_is(nanos, true),
-        FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
-        FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
-        FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),
-    };
-    let path = call
-        .path()
-        .is_none_or(|path| shared_string_loan_type(module, function, path).is_some());
-    let result = single_value_result(results).is_some_and(|ty| {
-        if call.returns_byte() {
-            matches!(
-                module.type_kind(ty),
-                Some(SsaTypeKind::Integer {
-                    bits: 8,
-                    signed: false
-                })
-            )
-        } else if call.returns_handle() {
-            is_long(ty)
-        } else {
-            is_koven_int(module, ty)
-        }
-    });
-    operands && path && result
 }
 
 pub(in crate::ssa) fn is_koven_int(module: &Module, ty: SsaTypeId) -> bool {

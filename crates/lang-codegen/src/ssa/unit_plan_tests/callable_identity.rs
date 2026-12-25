@@ -1,6 +1,7 @@
 //! Callback identity belongs to a concrete source instance, never just its Function signature.
 
 mod borrowed_argument_index;
+mod callable_join_chain;
 mod original_routes;
 mod runtime_callback_index;
 

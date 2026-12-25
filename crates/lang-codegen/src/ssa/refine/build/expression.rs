@@ -289,7 +289,7 @@ impl Builder<'_, '_> {
                 safe: true,
                 ..
             } if self.inputs.typed.call(id).is_some() => {
-                self.safe_extension_property(expression, receiver, span)
+                self.safe_call(expression, receiver, &[], span)
             }
             Expression::Member { .. } if self.is_object_type(self.expression_type(expression)?) => {
                 let ty = self.expression_type(expression)?;
@@ -475,6 +475,11 @@ impl Builder<'_, '_> {
                 return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
             }
             let narrowed = self.c(fact.narrowed_type());
+            if !self.move_only(narrowed)
+                && let Some(value) = self.captured_non_null_copy(symbol, narrowed, span)?
+            {
+                return Ok(value);
+            }
             if self.move_only(narrowed) && self.active_view(symbol).is_some() {
                 if self.c(fact.declared_type()) == self.inputs.return_type {
                     return self

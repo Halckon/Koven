@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use crate::{
     ast::ExpressionId,
     diagnostic::codes,
-    name_resolution::SourceUnitId,
+    name_resolution::{Namespace, SourceUnitId, SymbolKind, UnitReferenceTarget},
+    parser::Expression,
     source::Span,
     type_checking::{
         BuiltinType, Copyability, TypeCheckingError, UnitExpressionId, UnitSafeMemberDescriptor,
@@ -143,6 +144,13 @@ impl BodyChecker<'_> {
             }
             _ => return Ok(None),
         };
+        if matches!(
+            kind,
+            UnitSafeSizeKind::StringLength | UnitSafeSizeKind::IntegerRange(_)
+        ) && self.yields_to_builtin_extension(source, receiver, receiver_type, name_span)?
+        {
+            return Ok(None);
+        }
         Ok(Some(self.record_safe_size(
             source,
             expression,
@@ -175,7 +183,9 @@ impl BodyChecker<'_> {
             Some(UnitTypeKind::Nullable(inner)) => *inner,
             _ => receiver_type,
         };
-        if !self.is_builtin(inner, BuiltinType::String) {
+        if !self.is_builtin(inner, BuiltinType::String)
+            || self.yields_to_builtin_extension(source, receiver, receiver_type, name_span)?
+        {
             return Ok(None);
         }
         Ok(Some(self.record_safe_size(
@@ -187,6 +197,65 @@ impl BodyChecker<'_> {
             inner,
             BuiltinType::Boolean,
         )))
+    }
+
+    /// SPEC-1326：内建安全成员只为局部变量与形参发布借用事实；临时值、元素、字段（含隐式
+    /// `this`）与已收窄的变量改由 `koven.builtin` 的同名可信扩展承接，与 `s?.byteLength()`
+    /// 走同一条安全调用路径。宿主没有装载该标准源时仍保留内建结果。
+    fn yields_to_builtin_extension(
+        &self,
+        source: SourceUnitId,
+        receiver: ExpressionId,
+        receiver_type: UnitTypeId,
+        name_span: Span,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        if self.is_unnarrowed_binding(source, receiver, receiver_type)? {
+            return Ok(false);
+        }
+        let name = self
+            .sources
+            .slice(name_span)
+            .map_err(TypeCheckingError::from)?;
+        Ok(self
+            .indexes
+            .builtin_members
+            .iter()
+            .any(|id| self.names.index().declarations()[id.index()].name() == name))
+    }
+
+    /// 是否为直接读取的局部变量、形参或常量，且当前类型仍是声明类型。
+    fn is_unnarrowed_binding(
+        &self,
+        source: SourceUnitId,
+        mut receiver: ExpressionId,
+        receiver_type: UnitTypeId,
+    ) -> Result<bool, CompilationUnitTypeError> {
+        let expressions = self.file(source).ast().expressions();
+        let span = loop {
+            let node = expressions.get(receiver).map_err(TypeCheckingError::from)?;
+            match node.payload() {
+                Expression::Group { expression } => receiver = *expression,
+                Expression::Name => break node.span(),
+                _ => return Ok(false),
+            }
+        };
+        let Some(UnitReferenceTarget::Symbol(symbol)) =
+            self.reference(source, span, Namespace::Value)
+        else {
+            return Ok(true);
+        };
+        let is_field = self.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols()
+            .get(symbol.symbol().index())
+            .is_some_and(|symbol| symbol.kind() == SymbolKind::Field);
+        let declared = self
+            .parts
+            .symbol_types
+            .get(symbol)
+            .copied()
+            .or_else(|| self.signatures.symbol_type(*symbol));
+        Ok(!is_field && declared == Some(receiver_type))
     }
 
     #[allow(clippy::too_many_arguments)]

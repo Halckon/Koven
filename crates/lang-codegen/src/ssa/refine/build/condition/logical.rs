@@ -819,6 +819,7 @@ impl Builder<'_, '_> {
                         self.types.ssa_types.get(target.index()),
                         Some(SsaTypeKind::StringOwner | SsaTypeKind::SharedOwner { .. })
                     ) || self.inputs.borrowed_nullable_class_inner(view.symbol)
+                        .or_else(|| self.inputs.borrowed_nullable_inline_inner(view.symbol))
                         .is_some_and(|inner| self.ssa_type(inner, self.inputs.span).ok() == Some(target))
             )
     }

@@ -1,5 +1,5 @@
 //! Statement positions and call operands supported by Elvis joins.
-use super::super::RefineInputs;
+use super::{super::RefineInputs, pure_read::pure_copyable_read};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     ownership_checking::UnitReceiverOwnershipTarget,
@@ -35,7 +35,7 @@ pub(in crate::ssa::refine) fn top_level_value(
         .any(|statement| statement_value(inputs, *statement, expression))
 }
 
-fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> ExpressionId {
+pub(super) fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> ExpressionId {
     crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).unwrap_or(expr)
 }
 
@@ -741,7 +741,6 @@ pub(super) fn owned_diverging_call_elvis(
     Some((source, payload, !explicit_transfer_drop))
 }
 
-use super::copyable_fallback::pure_copyable_read;
 pub(super) use super::copyable_fallback::{
     checked_scalar_conversion_fallback, copyable_construction_fallback, copyable_diverging_elvis,
     integer_range_literal_fallback, result_propagation_fallback,

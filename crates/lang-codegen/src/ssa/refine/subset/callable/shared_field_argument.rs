@@ -67,6 +67,92 @@ impl Checker<'_, '_> {
             })
     }
 
+    /// `owner.f1.f2` 或值类 `owner.f`：自有局部字段里的 `String` 借给一次同步调用。前端必须已为这条
+    /// 精确路径登记共享借用，构造端沿同一路径借用并在调用后归还。
+    pub(super) fn nested_local_string_argument(
+        &mut self,
+        call: ExpressionId,
+        argument: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let leaf = self.ungrouped(argument);
+        let typed = self.inputs.typed;
+        if matches!(self.inputs.body, RefineBody::Lambda(_))
+            || !self.string(parameter)
+            || typed
+                .call(self.id(call))
+                .is_none_or(|call| call.result_source() != CallableResultSource::Owned)
+            || self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(call)
+                .is_ok_and(|node| self.span_has_control_transfer_except(node.span(), Some(call)))
+        {
+            return false;
+        }
+        let mut fields = Vec::new();
+        let mut current = leaf;
+        while let Some(projection) = typed.aggregate_projection(self.id(current)) {
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                return false;
+            };
+            if receiver.source_unit() != self.inputs.source_unit {
+                return false;
+            }
+            fields.push(projection.field());
+            current = self.ungrouped(receiver.expression());
+        }
+        fields.reverse();
+        let Some(owner) = self.reference(current) else {
+            return false;
+        };
+        // 单层普通类字段由既有准入负责，这里只补齐自有值类、`own` 形参与多层字段。
+        let owned_parameter = self.inputs.owned_parameter(owner);
+        let nested = fields.len() > 1
+            || owned_parameter
+            || self
+                .symbol_type(owner)
+                .is_some_and(|ty| self.move_value_class(ty));
+        let admitted = nested
+            && typed.non_null_use(self.id(current)).is_none()
+            && (owned_parameter
+                || self
+                    .inputs
+                    .owned
+                    .formed_owned_locals()
+                    .binary_search(&owner)
+                    .is_ok())
+            && [argument, leaf].into_iter().any(|operand| {
+                self.inputs
+                    .has_shared_call_place(self.id(call), self.id(operand), owner, &fields)
+            })
+            && self.shared_field_read_type(argument, None) == Some(parameter);
+        self.migrated |= admitted;
+        admitted
+    }
+
+    /// 插值片段里的 `String` 字段：具名字段链就地借用，临时父对象则先求值再借用。
+    pub(in crate::ssa::refine::subset) fn interpolated_string_field(
+        &mut self,
+        expression: ExpressionId,
+        ty: UnitTypeId,
+    ) -> bool {
+        if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+            let admitted = self.shared_field_read_type(expression, Some(parent)) == Some(ty);
+            // 后续片段提前跳转时，父对象与普通插值临时值一样随跳转恰好释放一次。
+            if admitted {
+                self.interpolation_operands.insert(parent);
+            }
+            return admitted;
+        }
+        self.field_loan_receiver(expression, true) == Some(ty)
+            || self.interpolated_value_class_string_field(expression, ty)
+            || self.shared_field_read_type(expression, None) == Some(ty)
+    }
+
     /// Route a direct field of an imported shared receiver through the existing
     /// projection builder. Only the child is call-scoped.
     pub(super) fn has_imported_field_argument(

@@ -42,7 +42,7 @@
 
 - 调用点非空 `List<T>` / `Map<K, V>` 到 `List<T>?` / `Map<K, V>?` 的隐式拓宽尚未覆盖。
 - 判空后的借用递归字段读取仍待 E3。
-- 非空普通成员 `String.isEmpty()` 扩展仍不在 v1 范围内。
+- 非空普通成员 `String.length`、`String.isEmpty()`、`IntRange.size` 与 `LongRange.size` 由 [SPEC-1326](1326-v1-n03-core-readonly-members.md) 补齐。
 
 ## 验收
 

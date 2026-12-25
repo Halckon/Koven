@@ -263,15 +263,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                             .retain(|pending| pending.control != id);
                         return Ok(false);
                     }
-                    if self.is_move_only_temporary(expression) {
-                        let origin = self
-                            .checker
-                            .parsed
-                            .ast()
-                            .expressions()
-                            .get(expression)?
-                            .span();
-                        self.register_pending_temporary(id, expression, origin, false, state)?;
+                    if let Some(owner) = self.interpolated_temporary(expression)? {
+                        let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                        self.register_pending_temporary(id, owner, origin, false, state)?;
                     }
                 }
                 *owner_result = self.define_string_owner(id);

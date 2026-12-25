@@ -34,7 +34,7 @@ pub(super) const PROBES: [Probe; 4] = [
         ),
         code: "L0080",
         primary: 44..50,
-        token: "length",
+        token: "extent",
     },
     Probe {
         name: "invalid_integer_for.ko",

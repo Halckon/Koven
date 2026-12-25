@@ -8,18 +8,17 @@ use lang_frontend::{
     },
     parser::Expression,
     type_checking::{
-        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin,
-        UnitExpressionId, UnitTypeKind,
+        BuiltinType, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId, UnitTypeKind,
     },
 };
 
 use super::RefineInputs;
 
 impl RefineInputs<'_> {
-    /// An evaluated String fragment borrowing one field from a class place.
-    /// Temporary/nullable receivers, arbitrary projection chains, and Inout are
-    /// not covered by this specific interpolation admission.
+    /// An evaluated String fragment borrowing one field through a chain of class or
+    /// value-class places. An Inout owner is reborrowed as shared for the fragment only.
     pub(super) fn interpolated_class_string_field(&self, operand: UnitExpressionId) -> bool {
         self.interpolated_class_string_field_inner(operand)
             .is_some()
@@ -44,11 +43,20 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        self.shared_nominal_field(projection)
+    }
+
+    /// 从当前接收者或可读的具名所有者出发，逐层核对 `owner.f1.f2` 的字段所有者。
+    /// 根名称可以是判空收窄后的可空绑定，视图是否仍然有效由准入检查器确认。
+    fn shared_nominal_field(&self, projection: UnitAggregateProjectionDescriptor) -> Option<()> {
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
         let parent = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {
                 self.receiver
                     .filter(|receiver| {
-                        receiver.owner == declaration && receiver.mode == ParameterMode::Borrow
+                        receiver.owner == declaration && receiver.mode != ParameterMode::Value
                     })?
                     .ty
             }
@@ -58,34 +66,48 @@ impl RefineInputs<'_> {
                 }
                 let root = ungroup(receiver.expression())?;
                 let root_id = UnitExpressionId::new(self.source_unit, root);
-                if self.typed.non_null_use(receiver).is_some()
-                    || self.typed.non_null_use(root_id).is_some()
-                {
-                    return None;
-                }
-                let ty = self.concrete(self.typed.expression_type(receiver)?)?;
+                let narrowed = self
+                    .typed
+                    .non_null_use(root_id)
+                    .or_else(|| self.typed.non_null_use(receiver));
+                let ty = self.concrete(match narrowed {
+                    Some(fact) => fact.narrowed_type(),
+                    None => self.typed.expression_type(receiver)?,
+                })?;
                 let node = self.parsed.ast().expressions().get(root).ok()?;
+                let nested = self.typed.aggregate_projection(root_id);
                 match node.payload() {
+                    Expression::Name | Expression::Member { safe: false, .. }
+                        if nested.is_some() =>
+                    {
+                        let parent = nested?;
+                        // 字段级收窄没有可复用的证明视图，仍按未实现处理。
+                        if narrowed.is_some() || parent.kind() != UnitAggregateProjectionKind::Field
+                        {
+                            return None;
+                        }
+                        self.shared_nominal_field(parent)?;
+                    }
                     Expression::This => {
                         self.receiver.filter(|receiver| {
-                            receiver.mode == ParameterMode::Borrow && receiver.ty == ty
+                            receiver.mode != ParameterMode::Value && receiver.ty == ty
                         })?;
                     }
                     Expression::Name => {
                         let span = node.span();
                         let symbol = *self.references.get(&(span.start(), span.end()))?;
-                        if self.concrete(self.typed.symbol_type(symbol)?) != Some(ty)
-                            || !(self.owned.binding_kind(symbol)
-                                == Some(OwnershipBindingKind::Shared)
-                                || self
-                                    .owned
-                                    .formed_owned_locals()
-                                    .binary_search(&symbol)
-                                    .is_ok())
-                        {
+                        let bound = match narrowed {
+                            Some(fact) => fact.symbol() == symbol,
+                            None => self.concrete(self.typed.symbol_type(symbol)?) == Some(ty),
+                        };
+                        if !bound || !self.readable_owner(symbol) {
                             return None;
                         }
                     }
+                    // 临时父对象只求值一次，由前端登记的清理点在片段追加后退役。
+                    Expression::Call { .. }
+                        if self.typed.expression_category(root_id)
+                            == Some(ExpressionCategory::Temporary) => {}
                     _ => return None,
                 }
                 ty
@@ -105,6 +127,52 @@ impl RefineInputs<'_> {
                 .iter()
                 .any(|field| field.symbol() == projection.field()))
         .then_some(())
+    }
+
+    /// `mk().label.text` 的字段链根是一次调用产生的自有临时值时，返回该临时值。与 frontend
+    /// 的清理目标一致：带括号的父对象以最外层分组表达式标识。
+    pub(super) fn field_chain_temporary(&self, operand: ExpressionId) -> Option<UnitExpressionId> {
+        let ungroup = |expression| {
+            crate::ssa::borrow_result_support::ungroup(self.parsed, expression, self.span).ok()
+        };
+        let mut root = UnitExpressionId::new(self.source_unit, ungroup(operand)?);
+        let mut owner = None;
+        while let Some(projection) = self.typed.aggregate_projection(root) {
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                return None;
+            };
+            if receiver.source_unit() != self.source_unit {
+                return None;
+            }
+            owner = Some(receiver);
+            root = UnitExpressionId::new(self.source_unit, ungroup(receiver.expression())?);
+        }
+        owner.filter(|owner| {
+            self.typed.expression_category(*owner) == Some(ExpressionCategory::Temporary)
+        })
+    }
+
+    /// 共享或独占形参、已形成的自有局部，或 `own` 形参：读取其字段时所有者必定存在。
+    fn readable_owner(&self, symbol: lang_frontend::name_resolution::UnitSymbolId) -> bool {
+        let owned = self.owned;
+        matches!(
+            owned.binding_kind(symbol),
+            Some(OwnershipBindingKind::Shared | OwnershipBindingKind::Exclusive)
+        ) || owned.formed_owned_locals().binary_search(&symbol).is_ok()
+            || self.owned_parameter(symbol)
+    }
+
+    pub(super) fn owned_parameter(
+        &self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
+            && self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Value)
     }
 
     /// A completed built-in String interpolation reads the selected field of a

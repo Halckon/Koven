@@ -370,8 +370,9 @@ fn failed_clone_overload_trials_publish_no_intrinsic_fact() {
     );
 }
 
+/// SPEC-1318：`text?.clone()` 的可空与非空接收者各发布一条字符串操作事实。
 #[test]
-fn safe_clone_preserves_the_existing_nullable_deferred_boundary() {
+fn safe_clone_publishes_one_operation_for_nullable_and_plain_receivers() {
     let mut sources = SourceMap::new();
     let source = sources.add_source("safe.ko", "fun nullable(text: String?): String? = text?.clone()\nfun plain(text: String): String? = text?.clone()").expect("source");
     let lexed = lex(&sources, source).expect("lex");
@@ -387,7 +388,7 @@ fn safe_clone_preserves_the_existing_nullable_deferred_boundary() {
     let typed =
         check_compilation_unit_types(&sources, &inputs, &names, &types).expect("memory types");
     assert!(typed.diagnostics().is_empty());
-    assert!(typed.string_operations().is_empty());
+    assert_eq!(typed.string_operations().len(), 2);
     let inputs = [SourceUnitInput::new("root", "safe.ko", source, &parsed)];
     let index = index_compilation_unit(&sources, &inputs).expect("index");
     let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
@@ -396,7 +397,7 @@ fn safe_clone_preserves_the_existing_nullable_deferred_boundary() {
         .expect("valid names");
     let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).expect("types");
     assert!(typed.diagnostics().is_empty());
-    assert!(typed.string_operations().is_empty());
+    assert_eq!(typed.string_operations().len(), 2);
 }
 
 #[test]
