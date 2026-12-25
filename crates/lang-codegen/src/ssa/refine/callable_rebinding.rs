@@ -17,10 +17,25 @@ use lang_frontend::{
     },
 };
 
+mod map_local;
+
+/// Both eligible routes retire the prior concrete owner before forming a
+/// separately typed local slot. No physical layout is reinterpreted.
+pub(super) fn one_shot(
+    inputs: &RefineInputs<'_>,
+    assignment: ExpressionId,
+    target: ExpressionId,
+    rhs: ExpressionId,
+    symbol: UnitSymbolId,
+) -> Option<(SsaTypeId, SsaTypeId)> {
+    thin_initial(inputs, assignment, target, rhs, symbol)
+        .or_else(|| map_local::checked(inputs, assignment, target, rhs, symbol))
+}
+
 /// The thin initializer has retired before replacement; the new owner has
 /// one direct call and retires on its return. In the provider form neither
 /// owner reaches the exhaustion/break join. Return the separate physical types.
-pub(super) fn one_shot(
+fn thin_initial(
     inputs: &RefineInputs<'_>,
     assignment: ExpressionId,
     target: ExpressionId,

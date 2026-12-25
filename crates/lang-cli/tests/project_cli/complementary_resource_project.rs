@@ -202,3 +202,50 @@ fun sinkSecond(own item: Guard): Unit { println("take second") }
         assert_no_build_temporaries(project.path());
     }
 }
+
+fn mirrored_split_sink_caller() -> String {
+    let source = split_sink_caller();
+    let mirrored = source.replace(
+        "sinkFirst(first) } else { sinkSecond(second)",
+        "sinkSecond(second) } else { sinkFirst(first)",
+    );
+    assert_ne!(source, mirrored);
+    mirrored
+}
+
+#[test]
+fn mirrored_complementary_split_siblings_keep_lexical_exit_order_and_move_rejection() {
+    let caller = mirrored_split_sink_caller();
+    let project = TestProject::create("cf01-project-mirrored-split-siblings");
+    let manifest = project.manifest(&["src"]);
+    write_split_sink_sources(&project, &caller);
+    // false consumes the older owner; true consumes the younger owner. The
+    // independent sentinel must retire in lexical order, not arm order.
+    assert_project_cleanup(
+        &project,
+        &manifest,
+        b"take first\nfirst\njoin\nsecond\nsentinel\ntake second\nsecond\njoin\nsentinel\nfirst\n",
+    );
+    for reuse in ["sinkFirst(first)", "sinkSecond(second)"] {
+        let negative = TestProject::create("cf01-project-mirrored-split-maybe-moved");
+        let manifest = negative.manifest(&["src"]);
+        write_split_sink_sources(&negative, &caller.replace("println(\"join\")", reuse));
+        let executable = negative.join("must-not-build");
+        for output in [
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            project_build(&manifest, "main", &executable, None),
+        ] {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("L0131"),
+                "{output:?}"
+            );
+        }
+        assert!(!executable.exists());
+        assert_no_build_temporaries(negative.path());
+    }
+}

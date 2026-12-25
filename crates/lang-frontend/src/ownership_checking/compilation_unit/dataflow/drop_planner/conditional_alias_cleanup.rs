@@ -41,6 +41,8 @@ struct Current<'a> {
     taken: bool,
     chosen: Option<OwnedValue>,
     view_end: Option<UnitLoanFact>,
+    first_ends: [bool; 2],
+    terminal_scalar_end: bool,
     retained_skips: [Option<UnitDropFact>; 2],
     retained_arms: [bool; 2],
     invalid: bool,
@@ -225,6 +227,8 @@ impl DropPlanner<'_, '_> {
                 taken: false,
                 chosen: None,
                 view_end: None,
+                first_ends: [false; 2],
+                terminal_scalar_end: false,
                 retained_skips: [None; 2],
                 retained_arms: [false; 2],
                 invalid: false,
@@ -511,6 +515,41 @@ impl DropPlanner<'_, '_> {
             return;
         };
         let witness = current.witness;
+        if let Some(first) = &witness.retained_first {
+            if first.view.call() == loan.call() {
+                let index = if first.view.argument() == loan.argument() {
+                    0
+                } else if first.scalar.argument() == loan.argument() {
+                    1
+                } else {
+                    current.invalid = true;
+                    return;
+                };
+                let expected = [&first.view, &first.scalar][index];
+                current.invalid |= expected != loan
+                    || current.chosen.is_none()
+                    || point != PlannerDropPoint::CallReturn(loan.call().expression())
+                    || current.first_ends[index]
+                    || (index == 1 && !current.first_ends[0]);
+                current.first_ends[index] = true;
+                return;
+            }
+            if witness.site.call == loan.call()
+                && witness
+                    .retained_scalar
+                    .as_ref()
+                    .is_some_and(|expected| expected.argument() == loan.argument())
+            {
+                current.invalid |= witness.retained_scalar.as_ref() != Some(loan)
+                    || current.chosen.is_none()
+                    || point != PlannerDropPoint::CallReturn(loan.call().expression())
+                    || current.terminal_scalar_end
+                    || current.view_end.is_none()
+                    || current.first_ends != [true; 2];
+                current.terminal_scalar_end = true;
+                return;
+            }
+        }
         if witness.site.call != loan.call() {
             return;
         }
@@ -561,6 +600,8 @@ impl DropPlanner<'_, '_> {
             || current.taken != witness.site.alias.is_some()
             || current.chosen.as_ref() != Some(value)
             || current.view_end.as_ref() != witness.view.as_ref()
+            || (witness.retained_first.is_some()
+                && (current.first_ends != [true; 2] || !current.terminal_scalar_end))
         {
             return;
         }

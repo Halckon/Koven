@@ -374,49 +374,72 @@ fn qualified_direct_int_producer<'a>(
     Some((arguments, call.arguments()))
 }
 
+fn checked_int_value_operand(
+    inputs: &RefineInputs<'_>,
+    raw: &lang_frontend::parser::CallArgument,
+    mapped: &lang_frontend::type_checking::UnitCallArgumentDescriptor,
+    int: lang_frontend::type_checking::UnitTypeId,
+) -> Option<UnitExpressionId> {
+    use lang_frontend::type_checking::{ExpressionCategory, ParameterMode};
+    let id = UnitExpressionId::new(inputs.source_unit, raw.value);
+    if raw.mode_marker.is_some()
+        || raw.named_prefix.is_some()
+        || mapped.argument_index() != 0
+        || mapped.parameter_index() != 0
+        || mapped.mode() != ParameterMode::Value
+        || mapped.parameter_type() != int
+        || mapped.category() != ExpressionCategory::Temporary
+        || mapped.crosses_thread()
+        || inputs.typed.expression_type(id) != Some(int)
+        || inputs.typed.expression_falls_through(id) != Some(true)
+        || !inputs.owned.call_argument_completed(id)
+    {
+        return None;
+    }
+    Some(id)
+}
+
 fn direct_int_producer_without_caller_actions(
     inputs: &RefineInputs<'_>,
     producer: UnitExpressionId,
     sum: UnitExpressionId,
     int: lang_frontend::type_checking::UnitTypeId,
 ) -> Option<()> {
-    use lang_frontend::{
-        parser::IntegerLiteralKind,
-        type_checking::{ExpressionCategory, ParameterMode},
-    };
+    use lang_frontend::parser::IntegerLiteralKind;
     let (arguments, mapped) = qualified_direct_int_producer(inputs, producer, int)?;
-    // Compose the same nullary producer proof at a checked Value operand
-    // boundary. No caller owner/loan can be transferred at either site.
-    let operand = match (arguments, mapped) {
-        ([], []) => None,
+    let ast = inputs.parsed.ast();
+    // At most two qualified direct producers, each with at most one
+    // checked Value operand; the nested producer may consume a literal only.
+    let (operand, leaf) = match (arguments, mapped) {
+        ([], []) => (None, None),
         ([raw], [mapped]) => {
-            let id = UnitExpressionId::new(inputs.source_unit, raw.value);
-            let expression = inputs.parsed.ast().expressions().get(raw.value).ok()?;
-            if raw.mode_marker.is_some()
-                || raw.named_prefix.is_some()
-                || mapped.argument_index() != 0
-                || mapped.parameter_index() != 0
-                || mapped.mode() != ParameterMode::Value
-                || mapped.parameter_type() != int
-                || mapped.category() != ExpressionCategory::Temporary
-                || mapped.crosses_thread()
-                || inputs.typed.expression_type(id) != Some(int)
-                || inputs.typed.expression_falls_through(id) != Some(true)
-                || !inputs.owned.call_argument_completed(id)
-            {
-                return None;
-            }
-            let needs_return = match expression.payload() {
-                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => false,
+            let id = checked_int_value_operand(inputs, raw, mapped, int)?;
+            match ast.expressions().get(raw.value).ok()?.payload() {
+                Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {
+                    (Some((id, false)), None)
+                }
                 Expression::Call { .. } => {
-                    let ([], []) = qualified_direct_int_producer(inputs, id, int)? else {
-                        return None;
+                    let (arguments, mapped) = qualified_direct_int_producer(inputs, id, int)?;
+                    let leaf = match (arguments, mapped) {
+                        ([], []) => None,
+                        ([raw], [mapped]) => {
+                            let leaf = checked_int_value_operand(inputs, raw, mapped, int)?;
+                            if !matches!(
+                                ast.expressions().get(raw.value).ok()?.payload(),
+                                Expression::Literal(LiteralKind::Integer(
+                                    IntegerLiteralKind::Unsuffixed
+                                ))
+                            ) {
+                                return None;
+                            }
+                            Some(leaf)
+                        }
+                        _ => return None,
                     };
-                    true
+                    (Some((id, true)), leaf)
                 }
                 _ => return None,
-            };
-            Some((id, needs_return))
+            }
         }
         _ => return None,
     };
@@ -438,6 +461,7 @@ fn direct_int_producer_without_caller_actions(
     ]
     .into_iter()
     .chain(operand.map(|(id, _)| UnitDropPoint::AfterExpression(id)))
+    .chain(leaf.map(UnitDropPoint::AfterExpression))
     .chain(
         operand
             .filter(|(_, needs_return)| *needs_return)

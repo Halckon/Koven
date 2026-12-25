@@ -98,6 +98,7 @@ impl Probe {
             }
             Some(Self {
                 outer: original,
+                second_outer: None,
                 carrier: fresh,
                 function_body: *scope,
                 statement,
@@ -106,6 +107,7 @@ impl Probe {
                 control,
                 guard,
                 entry: None,
+                second_entry: None,
                 split: None,
                 transfer_seen: false,
                 natural: false,
