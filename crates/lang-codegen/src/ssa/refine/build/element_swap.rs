@@ -254,19 +254,17 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         } else {
             let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            let owner = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let owner = self.mutation_owner(receiver_expr, symbol, span)?;
             self.push(
                 ROp::ContainerReplace {
-                    owner,
+                    owner: owner.slot,
                     index,
                     value: replacement,
                 },
                 Vec::new(),
                 span,
             )?;
+            self.finish_mutation(owner, span)?;
         }
         let replaced = self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);

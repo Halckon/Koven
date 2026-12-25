@@ -650,6 +650,34 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// 按值交付的操作数：普通表达式，或把已判空的自有局部整体移走。
+    pub(super) fn delivered(&mut self, expression: ExpressionId) -> bool {
+        self.narrowed_owner_move(expression) || self.expression(expression)
+    }
+
+    /// 移走后该所有者的非空证明随之失效。
+    fn narrowed_owner_move(&mut self, expression: ExpressionId) -> bool {
+        let root = self.ungrouped(expression);
+        let moved = self
+            .inputs
+            .typed
+            .non_null_use(self.id(root))
+            .filter(|fact| {
+                let symbol = fact.symbol();
+                let narrowed = self.c(fact.narrowed_type());
+                self.reference(root) == Some(symbol)
+                    && self.known.contains(&symbol)
+                    && self.owned_proof(symbol)
+                    && self.view_symbols.contains(&symbol)
+                    && self.copyability_of(narrowed) == Copyability::MoveOnly
+                    && self.storage_type(narrowed)
+                    && self.inputs.scoped_when_use(self.id(root)).is_none()
+                    && !self.is_map_remove_symbol(symbol)
+            })
+            .map(|fact| fact.symbol());
+        moved.is_some_and(|symbol| self.view_symbols.remove(&symbol))
+    }
+
     pub(super) fn returned_nullable_owner(&self, expression: ExpressionId) -> bool {
         let root = self.ungrouped(expression);
         let Some(fact) = self.inputs.typed.non_null_use(self.id(root)) else {
@@ -668,7 +696,7 @@ impl Checker<'_, '_> {
             && self.copyability_of(narrowed) == Copyability::MoveOnly
             && (self.c(fact.declared_type()) == self.inputs.return_type
                 || (narrowed == self.inputs.return_type
-                    && (self.string(narrowed) || self.class(narrowed))
+                    && self.storage_type(narrowed)
                     && !self.is_map_remove_symbol(symbol)))
     }
 

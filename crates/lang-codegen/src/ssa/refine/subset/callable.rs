@@ -30,14 +30,6 @@ impl Checker<'_, '_> {
     /// A lambda thunk body and its captured environment bindings.
     pub(super) fn thunk_body(&mut self, thunk: &RefineThunk) -> bool {
         self.migrated = true;
-        // SPEC-1334：入口会为这些捕获打开内值视图，body 内沿同一证明读取。
-        for capture in &thunk.captures {
-            if let Some(inner) = self.inputs.thunk_entry_narrowing(thunk, capture)
-                && self.copyability_of(inner) == Copyability::MoveOnly
-            {
-                self.view_symbols.insert(capture.symbol);
-            }
-        }
         thunk.captures.iter().all(|capture| {
             capture.captured_view
                 || capture.callable_view.is_some()
@@ -667,7 +659,7 @@ impl Checker<'_, '_> {
             return active.then_some(field_ty);
         }
         if allow_local_root
-            && self.inputs.owned_local_result_class_payload(id, field_ty) == Some(projection)
+            && self.inputs.owned_case_payload(projection)
             && self.borrowed_enum_payload(projection) == Some(true)
         {
             self.migrated = true;

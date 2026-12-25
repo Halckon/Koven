@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1181 份）"]
+subgraph Garchive["已完成（archive，1195 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1166,6 +1166,9 @@ subgraph Garchive["已完成（archive，1181 份）"]
   S1324["S1324<br/>MoveOnly 判等操作数的借用与提前退出"]
   S1325["S1325<br/>循环前已不再使用的值只析构一次"]
   S1326["S1326<br/>非空 String 与整数区间的内建只读成员"]
+  S1327["S1327<br/>随机生成覆盖循环携带的外层所有者与只靠 return 退出的循环"]
+  S1328["S1328<br/>顺序容器变异成员的不 abort 版本"]
+  S1329["S1329<br/>Array 与 MutableList 的原地排序"]
   S1330["S1330<br/>E5 第二轮编译器分层复审"]
   S1331["S1331<br/>if 后的 else -&gt; 归外层 when"]
   S1332["S1332<br/>扩展查找按 receiver 筛选"]
@@ -1177,11 +1180,22 @@ subgraph Garchive["已完成（archive，1181 份）"]
   S1361["S1361<br/>普通闭包以共享借用捕获当前接收者"]
   S1362["S1362<br/>带主体的 when 选择函数引用"]
   S1363["S1363<br/>运行时选出的函数引用直接作 Borrow 回调实参"]
+  S1364["S1364<br/>自有局部判空后的读取"]
+  S1365["S1365<br/>判空后整体移走"]
+  S1366["S1366<br/>调用结果字段直接读取"]
+  S1367["S1367<br/>判空后遍历容器"]
+  S1368["S1368<br/>判空后原地改写容器"]
+  S1369["S1369<br/>Elvis 只读回退与可空借用实参"]
   S1370["S1370<br/>值类与混合字段链里的标量字段直接读取"]
   S1371["S1371<br/>字段链里的 String 借给插值与同步调用"]
   S1372["S1372<br/>可空回退里的分支内调用与 Unit? 回退"]
   S1373["S1373<br/>owner.field?.clone() 就地借用可空 String 字段"]
   S1374["S1374<br/>窄化 Result 载荷里的值类字段直接读取"]
+  S1375["S1375<br/>调用结果、枚举载荷与容器元素的日常字段读取"]
+  S1376["S1376<br/>可空 when 的非空分支等同判空后的 if 分支"]
+  S1377["S1377<br/>判空后原地改写对象"]
+  S1378["S1378<br/>闭包读取外层已判空的绑定"]
+  S1379["S1379<br/>选出的临时值直接作读取来源"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -3990,6 +4004,9 @@ S1330 --> S1334
 | SPEC-1324 | archive | [1324-v1-l1-move-only-equality-early-exit.md](1324-v1-l1-move-only-equality-early-exit.md) |
 | SPEC-1325 | archive | [1325-v1-v4-loop-unused-value-drop.md](1325-v1-v4-loop-unused-value-drop.md) |
 | SPEC-1326 | archive | [1326-v1-n03-core-readonly-members.md](1326-v1-n03-core-readonly-members.md) |
+| SPEC-1327 | archive | [1327-v1-v4-generated-loop-carried.md](1327-v1-v4-generated-loop-carried.md) |
+| SPEC-1328 | archive | [1328-v1-l20-container-safe-mutation.md](1328-v1-l20-container-safe-mutation.md) |
+| SPEC-1329 | archive | [1329-v1-s3-inplace-sort.md](1329-v1-s3-inplace-sort.md) |
 | SPEC-1330 | archive | [1330-e5-second-layered-review.md](1330-e5-second-layered-review.md) |
 | SPEC-1331 | archive | [1331-when-else-ownership.md](1331-when-else-ownership.md) |
 | SPEC-1332 | archive | [1332-extension-lookup-by-receiver.md](1332-extension-lookup-by-receiver.md) |
@@ -4001,11 +4018,22 @@ S1330 --> S1334
 | SPEC-1361 | archive | [1361-v1-n04-shared-receiver-capture.md](1361-v1-n04-shared-receiver-capture.md) |
 | SPEC-1362 | archive | [1362-v1-n04-subject-when-callable-selection.md](1362-v1-n04-subject-when-callable-selection.md) |
 | SPEC-1363 | archive | [1363-v1-n04-selected-callable-borrow-argument.md](1363-v1-n04-selected-callable-borrow-argument.md) |
+| SPEC-1364 | archive | [1364-v1-n03-owned-null-guard.md](1364-v1-n03-owned-null-guard.md) |
+| SPEC-1365 | archive | [1365-v1-n03-narrowed-owner-move.md](1365-v1-n03-narrowed-owner-move.md) |
+| SPEC-1366 | archive | [1366-v1-n03-owned-call-result-fields.md](1366-v1-n03-owned-call-result-fields.md) |
+| SPEC-1367 | archive | [1367-v1-n03-narrowed-container-for.md](1367-v1-n03-narrowed-container-for.md) |
+| SPEC-1368 | archive | [1368-v1-n03-narrowed-container-mutation.md](1368-v1-n03-narrowed-container-mutation.md) |
+| SPEC-1369 | archive | [1369-v1-n03-read-only-elvis-fallback.md](1369-v1-n03-read-only-elvis-fallback.md) |
 | SPEC-1370 | archive | [1370-v1-l2-value-class-scalar-field-chains.md](1370-v1-l2-value-class-scalar-field-chains.md) |
 | SPEC-1371 | archive | [1371-v1-l2-nested-string-field-borrows.md](1371-v1-l2-nested-string-field-borrows.md) |
 | SPEC-1372 | archive | [1372-v1-n03-elvis-branch-local-calls.md](1372-v1-n03-elvis-branch-local-calls.md) |
 | SPEC-1373 | archive | [1373-v1-n03-nullable-string-field-clone.md](1373-v1-n03-nullable-string-field-clone.md) |
 | SPEC-1374 | archive | [1374-v1-n08-result-payload-value-fields.md](1374-v1-n08-result-payload-value-fields.md) |
+| SPEC-1375 | archive | [1375-v1-n03-everyday-reads.md](1375-v1-n03-everyday-reads.md) |
+| SPEC-1376 | archive | [1376-v1-n03-nullable-when-arms.md](1376-v1-n03-nullable-when-arms.md) |
+| SPEC-1377 | archive | [1377-v1-n03-narrowed-object-mutation.md](1377-v1-n03-narrowed-object-mutation.md) |
+| SPEC-1378 | archive | [1378-v1-n03-narrowed-captures.md](1378-v1-n03-narrowed-captures.md) |
+| SPEC-1379 | archive | [1379-v1-n03-joined-temporaries.md](1379-v1-n03-joined-temporaries.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

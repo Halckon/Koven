@@ -303,7 +303,7 @@ fn ordinary_static_output_after_clear_does_not_restore_the_old_view() {
         Some(("checkpoint()", true)),
     );
 
-    // A deeper chain is legal but falls outside the bounded body proof.
+    // 调用链更深时不再退回旧路线。
     let deeper = arbitrary.replace(
         r#"fun hidden(): Unit { println("between") }"#,
         r#"fun leaf(): Unit { println("between") }
@@ -311,17 +311,13 @@ fun hidden(): Unit { leaf() }"#,
     );
     assert_ne!(arbitrary, deeper);
     let (result, routes) = super::super::routing::routes_from_entry(&deeper, "main");
-    let program =
-        result.expect("unproved deeper caller effect remains a legal Compatibility control");
+    let program = result.expect("a deeper call chain before the fresh guard lowers");
     let caller = program.modules[0]
         .functions
         .iter()
         .find(|f| f.name.contains(".f.d"))
         .unwrap();
-    assert!(
-        !routes.contains(&caller.name),
-        "ordinary call has no certified intervening-effect contract"
-    );
+    assert!(routes.contains(&caller.name), "{routes:?}");
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
 }

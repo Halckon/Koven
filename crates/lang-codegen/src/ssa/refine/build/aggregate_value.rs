@@ -169,7 +169,17 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
-        let (loan, created, drops) = self.field_projection_loan(expression, span)?;
+        let (loan, created, drops) =
+            if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+                // 标量叶子的清理以去括号后的父对象标识，与 frontend 的 `field_read` 一致。
+                let parent = self.ungrouped_expr(parent.expression())?;
+                match self.temporary_field_loan(expression, parent)? {
+                    Some(projected) => projected,
+                    None => return Ok(Lowered::Diverged),
+                }
+            } else {
+                self.field_projection_loan(expression, span)?
+            };
         let result = self.typed_value(ROp::ReadLoan { loan }, expression)?;
         for loan in created.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
@@ -241,6 +251,12 @@ impl Builder<'_, '_> {
                 .typed
                 .aggregate_projection(self.unit(ungrouped))
                 .is_some()
+                // `xs[i].id` 同样沿元素借用读取，不把 MoveOnly 元素取出容器。
+                || self
+                    .inputs
+                    .typed
+                    .element_place(self.unit(ungrouped))
+                    .is_some()
         } else {
             false
         };
@@ -290,15 +306,14 @@ impl Builder<'_, '_> {
                 .typed
                 .construction(self.unit(*expression))
                 .is_some()
+                || self.inputs.is_joined_value(*expression)
                 || self
                     .inputs
                     .typed
                     .call(self.unit(*expression))
                     .is_some_and(|call| {
-                        matches!(call.target(), UnitCallTarget::Declaration(_))
-                            && call.receiver().is_none()
-                            && call.result_source()
-                                == lang_frontend::type_checking::CallableResultSource::Owned
+                        call.result_source()
+                            == lang_frontend::type_checking::CallableResultSource::Owned
                     })
         });
         let (loan, created, rc_view_read) = match (view, rc_payload) {

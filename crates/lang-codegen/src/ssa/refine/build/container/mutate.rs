@@ -7,6 +7,7 @@ use lang_frontend::{
 };
 
 use super::super::{Builder, IndexReceiver, Lowered};
+use super::narrowed_owner::MutationOwner;
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, MutableListMutationKind},
@@ -14,7 +15,7 @@ use crate::ssa::{
 };
 
 enum MutateTarget {
-    Owned(Slot),
+    Owned(MutationOwner),
     Inout {
         loan: Slot,
         field_loans: Vec<super::super::field::OwnerLoan>,
@@ -36,11 +37,9 @@ impl Builder<'_, '_> {
                     field_loans: Vec::new(),
                 })
             } else {
-                let binding = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                Ok(MutateTarget::Owned(binding))
+                Ok(MutateTarget::Owned(
+                    self.mutation_owner(expr, symbol, span)?,
+                ))
             }
         } else if self.inputs.is_field_projection(expr) {
             let field_loans = self.nested_owner_loans(expr, span)?;
@@ -94,8 +93,10 @@ impl Builder<'_, '_> {
                 )?;
                 self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            MutateTarget::Owned(binding) => {
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
                 self.push(ROp::ContainerClear { owner: binding }, vec![binding], span)?;
+                self.finish_mutation(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -137,7 +138,8 @@ impl Builder<'_, '_> {
                 )?;
                 self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            MutateTarget::Owned(binding) => {
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
                 self.push(
                     ROp::ContainerRemoveAt {
                         owner: binding,
@@ -146,6 +148,7 @@ impl Builder<'_, '_> {
                     vec![removed, binding],
                     span,
                 )?;
+                self.finish_mutation(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;
@@ -180,12 +183,14 @@ impl Builder<'_, '_> {
                 )?;
                 self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            MutateTarget::Owned(binding) => {
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
                 self.push(
                     ROp::ContainerRemoveFirst { owner: binding },
                     vec![removed, binding],
                     span,
                 )?;
+                self.finish_mutation(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -219,12 +224,14 @@ impl Builder<'_, '_> {
                 )?;
                 self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            MutateTarget::Owned(binding) => {
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
                 self.push(
                     ROp::ContainerRemoveLast { owner: binding },
                     vec![removed, binding],
                     span,
                 )?;
+                self.finish_mutation(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -268,7 +275,8 @@ impl Builder<'_, '_> {
                 )?;
                 self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
-            MutateTarget::Owned(binding) => {
+            MutateTarget::Owned(owner) => {
+                let binding = owner.slot;
                 self.push(
                     ROp::ContainerInsertAt {
                         owner: binding,
@@ -278,6 +286,7 @@ impl Builder<'_, '_> {
                     vec![binding],
                     span,
                 )?;
+                self.finish_mutation(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;

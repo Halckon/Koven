@@ -53,6 +53,14 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.projected_element(expression)?.is_some())
+    }
+
+    /// The element subscript reached by such a field projection chain.
+    pub(super) fn projected_element(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let mut current = expression;
         let mut projected = false;
         loop {
@@ -63,22 +71,27 @@ impl Checker<'_> {
                         .typed
                         .aggregate_projection(self.unit_expression(current))
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
                         projection.receiver()
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     if projection.kind() != UnitAggregateProjectionKind::Field
                         || receiver.source_unit() != self.source_unit
                     {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     projected = true;
                     current = receiver.expression();
                 }
-                _ => return Ok(projected && self.element_place_descriptor(current)?.is_some()),
+                _ => {
+                    return Ok(
+                        (projected && self.element_place_descriptor(current)?.is_some())
+                            .then_some(current),
+                    );
+                }
             }
         }
     }
@@ -323,6 +336,15 @@ impl Checker<'_> {
             }
         }
         let Some(place) = self.place(expression)? else {
+            // `f(make().x)`：可复制字段从临时父对象复制出来，父对象仍按读取处清理。
+            if kind == UnitValueDeliveryKind::Copy
+                && let Some(owner) = self.temporary_field_owner(expression)?
+            {
+                return Ok(Some((
+                    kind,
+                    UnitValueDeliverySource::BorrowedProjection { owner },
+                )));
+            }
             if self.is_element_field_projection(expression)? {
                 // SPEC-0961: no named place represents a field after an index.
                 // A MoveOnly field would leave a hole in the element (Guide 12);

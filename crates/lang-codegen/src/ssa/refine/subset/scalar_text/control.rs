@@ -170,7 +170,7 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         views: bool,
     ) -> bool {
-        let Some([_, when_true]) = self.condition_proofs(expression, views) else {
+        let Some([_, when_true]) = self.condition_proofs(expression, [false, views]) else {
             return false;
         };
         if views {
@@ -183,7 +183,24 @@ impl Checker<'_, '_> {
         &mut self,
         condition: ExpressionId,
     ) -> Option<[BTreeSet<UnitSymbolId>; 2]> {
-        let mut proofs = self.condition_proofs(condition, true)?;
+        // 直接写 `s == null` 时假边由 `note_else_view` 按用途登记；`||` 链在此登记。
+        let root = self.ungrouped(condition);
+        let chain = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(root)
+            .is_ok_and(|node| {
+                matches!(
+                    node.payload(),
+                    Expression::Binary {
+                        operator: BinaryOperator::LogicalOr,
+                        ..
+                    }
+                )
+            });
+        let mut proofs = self.condition_proofs(condition, [chain, true])?;
         if let Some((symbol, edge)) = self.inputs.negated_rc_null_test(condition)
             && matches!(
                 self.parameter_mode(symbol),
@@ -198,7 +215,7 @@ impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn condition_proofs(
         &mut self,
         expression: ExpressionId,
-        views: bool,
+        views: [bool; 2],
     ) -> Option<[BTreeSet<UnitSymbolId>; 2]> {
         let node = self
             .inputs
@@ -275,8 +292,9 @@ impl Checker<'_, '_> {
                     true
                 }
                 Some(UnitTypeKind::Nullable(inner)) if self.view_inner(*inner) => {
-                    if views && fact.non_null_when_true() {
-                        self.view_symbols.insert(fact.symbol());
+                    let edge = usize::from(fact.non_null_when_true());
+                    if views[edge] {
+                        result[edge].insert(fact.symbol());
                     }
                     true
                 }
@@ -297,7 +315,7 @@ impl Checker<'_, '_> {
             } => {
                 self.branch_form.insert(id);
                 (boolean && self.plain(expression)).then_some(())?;
-                let [when_false, when_true] = self.condition_proofs(inner, false)?;
+                let [when_false, when_true] = self.condition_proofs(inner, [false; 2])?;
                 Some([when_true, when_false])
             }
             Expression::Binary {
@@ -309,21 +327,31 @@ impl Checker<'_, '_> {
                 self.branch_form.insert(id);
                 (boolean && self.plain(expression)).then_some(())?;
                 let and = operator == BinaryOperator::LogicalAnd;
-                let views = views && and;
+                let gate = usize::from(and);
+                // 自有所有者的非空证明只沿进入右侧的那条边成立；右侧总能使用它，
+                // 是否带出整个条件由外层决定。
+                let mut left_views = [false; 2];
+                left_views[gate] = true;
+                let mut right_views = [false; 2];
+                right_views[gate] = views[gate];
                 let saved = self.view_symbols.clone();
-                let left_proofs = self.condition_proofs(left, views)?;
+                let mut left_proofs = self.condition_proofs(left, left_views)?;
                 let (left_true, left_false) = self.condition_outcomes(left);
                 let bypass_possible = if and { left_false } else { left_true };
                 let bypass = usize::from(!and);
-                let gate = usize::from(and);
                 if self.logical_reaches_rhs(id, left, operator) {
                     let added = left_proofs[gate]
                         .difference(&self.view_symbols)
                         .copied()
                         .collect::<Vec<_>>();
                     self.view_symbols.extend(added.iter().copied());
-                    let mut right_proofs = self.condition_proofs(right, views)?;
+                    let mut right_proofs = self.condition_proofs(right, right_views)?;
                     let (right_true, right_false) = self.condition_outcomes(right);
+                    // 右侧移走或改写所有者后证明失效；外层不接收时在右侧结束处归还。
+                    left_proofs[gate].retain(|&symbol| {
+                        !self.owned_proof(symbol)
+                            || views[gate] && self.view_symbols.contains(&symbol)
+                    });
                     for (outcome, reachable) in [right_false, right_true].into_iter().enumerate() {
                         if reachable {
                             right_proofs[outcome].extend(left_proofs[gate].iter().copied());
@@ -342,13 +370,22 @@ impl Checker<'_, '_> {
                 } else {
                     result[bypass].clone_from(&left_proofs[bypass]);
                 }
-                if !views {
+                if !(and && views[gate]) {
                     self.view_symbols = saved;
                 }
                 Some(result)
             }
             _ => self.expression(expression).then_some(result),
         }
+    }
+
+    /// 证明来自自有局部或 `own` 形参，而不是调用方保活的借用。
+    pub(in crate::ssa::refine::subset) fn owned_proof(&self, symbol: UnitSymbolId) -> bool {
+        !self.for_borrowed.contains(&symbol)
+            && matches!(
+                self.parameter_mode(symbol),
+                None | Some(ParameterMode::Value)
+            )
     }
 
     pub(in crate::ssa::refine::subset) fn note_else_view(&mut self, condition: ExpressionId) {
@@ -403,9 +440,9 @@ impl Checker<'_, '_> {
                     Some(ParameterMode::Borrow | ParameterMode::Inout) => self
                         .inputs
                         .nullable_handle_narrowing_used_after(symbol, span),
-                    None | Some(ParameterMode::Value) if then_continues != else_continues => self
-                        .inputs
-                        .nullable_handle_narrowing_used_after(symbol, span),
+                    None | Some(ParameterMode::Value) if then_continues != else_continues => {
+                        self.inputs.owned_narrowing_used_after(symbol, span)
+                    }
                     _ => false,
                 })
             {

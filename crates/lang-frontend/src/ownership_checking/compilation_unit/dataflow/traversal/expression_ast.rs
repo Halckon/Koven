@@ -433,6 +433,11 @@ impl Checker<'_> {
         {
             return self.check_indexed_copy_field(id, name_span, descriptor, element, state);
         }
+        if !matches!(usage, ExpressionUse::Place { .. })
+            && let Some(element) = self.element_copy_field(id)?
+        {
+            return self.check_element_copy_field(id, element, name_span, state);
+        }
         let mut state = state;
         match self.member_place_route(id, receiver)? {
             MemberPlaceRoute::Named(place) => {

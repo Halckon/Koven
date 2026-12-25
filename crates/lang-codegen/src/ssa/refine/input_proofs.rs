@@ -440,6 +440,8 @@ impl RefineInputs<'_> {
                 IntrinsicTypeConstructor::Array
                     | IntrinsicTypeConstructor::List
                     | IntrinsicTypeConstructor::MutableList
+                    | IntrinsicTypeConstructor::Map
+                    | IntrinsicTypeConstructor::MutableMap
             ),
             UnitTypeKind::Nominal { declaration, .. } => matches!(
                 self.typed
@@ -686,21 +688,18 @@ impl RefineInputs<'_> {
         })
     }
 
-    /// String, Rc or class narrowing used after this control.
+    /// String or Rc narrowing (plus a borrowed nullable class formal) used after this control.
     pub(super) fn nullable_handle_narrowing_used_after(
         &self,
         symbol: UnitSymbolId,
         control: Span,
     ) -> bool {
-        if self.borrowed_narrowing_used_after(symbol, control) {
-            return true;
-        }
-        // 借用形参的 class 收窄另有形状限制，这里只放行局部与 `own` 形参持有的 owner。
-        use lang_frontend::ownership_checking::OwnershipBindingKind;
-        matches!(
-            self.owned.binding_kind(symbol),
-            None | Some(OwnershipBindingKind::Owned)
-        ) && self.narrowing_used_after(symbol, control, |kind| self.is_class_kind(kind))
+        self.borrowed_narrowing_used_after(symbol, control)
+    }
+
+    /// 自有局部或 `own` 形参的非空证明在此控制之后仍被读取；载荷类型不限。
+    pub(super) fn owned_narrowing_used_after(&self, symbol: UnitSymbolId, control: Span) -> bool {
+        self.narrowing_used_after(symbol, control, |_| true)
     }
 
     pub(super) fn narrowing_used_after(

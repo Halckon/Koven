@@ -675,6 +675,19 @@ impl Checker<'_, '_> {
                 self.migrated |= admitted;
                 return admitted;
             }
+            // `mk().name == other`：字段借自调用结果，父对象保留到运算完成后由前端清理。
+            if let Some(&lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)) =
+                self.inputs.shared_field_operand_target(binary, expression)
+            {
+                let admitted = self
+                    .shared_field_read_type(expression, Some(parent))
+                    .is_some_and(|ty| self.string(ty));
+                if admitted {
+                    self.temporary_field_parents.insert(parent);
+                }
+                self.migrated |= admitted;
+                return admitted;
+            }
         }
         self.expression(expression)
     }
@@ -688,7 +701,7 @@ impl Checker<'_, '_> {
             && self.reference(root) == Some(fact.symbol())
             && self.known.contains(&fact.symbol())
             && self.view_symbols.contains(&fact.symbol());
-        if ok && self.inputs.typed.nullable_when_use(id).is_some() {
+        if ok && self.inputs.scoped_when_use(id).is_some() {
             self.when_view_reads.insert(id);
         }
         Some(ok)
@@ -736,6 +749,11 @@ impl Checker<'_, '_> {
             self.migrated |= active;
             return active.then_some(field_ty);
         }
+        if self.inputs.owned_case_payload(projection) {
+            let active = self.borrowed_enum_payload(projection) == Some(true);
+            self.migrated |= active;
+            return active.then_some(field_ty);
+        }
         let parent_ty = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(declaration) => {
                 self.owner_type(Owner::This(declaration), ParameterMode::Borrow)?
@@ -774,6 +792,11 @@ impl Checker<'_, '_> {
                         return None;
                     }
                     parent
+                } else if typed
+                    .element_place(self.id(self.ungrouped(receiver_expr)))
+                    .is_some()
+                {
+                    self.element_field_parent(receiver_expr)?
                 } else {
                     let root = self.ungrouped(receiver_expr);
                     if !self.plain(receiver_expr)

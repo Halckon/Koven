@@ -25,9 +25,8 @@ use lang_frontend::{
     },
     source::{SourceId, Span},
     type_checking::{
-        UnitAssignmentDescriptor, UnitExpressionId, UnitNonNullUseDescriptor,
-        UnitNullComparisonDescriptor, UnitNullableWhenDescriptor, UnitNullableWhenUseWitness,
-        UnitStatementId,
+        UnitExpressionId, UnitNonNullUseDescriptor, UnitNullableWhenDescriptor,
+        UnitNullableWhenUseWitness, UnitStatementId,
     },
 };
 use std::{
@@ -72,9 +71,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
     direct_unwinds: OnceCell<UnwindIndex>,
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
-    fresh_null_comparisons: OnceCell<HashMap<UnitExpressionId, usize>>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
-    assignments: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
@@ -250,29 +247,6 @@ impl super::RefineInputs<'_> {
         }
     }
 
-    /// Read-only proof: unlike emission, this never consumes a drop row.
-    pub(super) fn has_named_drop_at(&self, point: UnitDropPoint, root: UnitSymbolId) -> bool {
-        let facts = self.owned.drops();
-        #[cfg(test)]
-        nullable_when_work::visit_drop_proof(|counts| counts.0 += 1);
-        let matches = |fact: &UnitDropFact| {
-            #[cfg(test)]
-            nullable_when_work::visit_drop_proof(|counts| {
-                counts.1 += 1;
-                counts.2 += usize::from(fact.point() != point);
-            });
-            fact.point() == point && fact.target() == UnitDropTarget::Named(root)
-        };
-        match self.drop_index {
-            Some(index) => index
-                .emission_rows(point, facts)
-                .iter()
-                .filter_map(|&slot| facts.get(slot))
-                .any(matches),
-            None => facts.iter().any(matches),
-        }
-    }
-
     pub(super) fn nullable_when_descriptor(
         &self,
         control: UnitExpressionId,
@@ -281,6 +255,55 @@ impl super::RefineInputs<'_> {
             Some(index) => index.nullable_when_descriptor(self.typed.nullable_whens(), control),
             None => self.typed.nullable_when(control),
         }
+    }
+
+    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定或借用形参、载荷为 MoveOnly：
+    /// 与 `if (x == null) … else …` 等价，非空分支沿用普通判空视图，不需要专用的使用事实。
+    pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
+        use lang_frontend::type_checking::{
+            Copyability, IntrinsicTypeConstructor,
+            NullableWhenSubjectCategory::{BorrowRoot, OwnedRoot},
+            ParameterMode, UnitTypeKind,
+        };
+        self.nullable_when_descriptor(control)
+            .is_some_and(|descriptor| {
+                let Some(root) = descriptor.stable_symbol() else {
+                    return false;
+                };
+                let mode = self
+                    .parameters
+                    .iter()
+                    .zip(&self.modes)
+                    .find(|(parameter, _)| **parameter == root)
+                    .map(|(_, mode)| *mode);
+                let Some(inner) = self.concrete(descriptor.inner_type()) else {
+                    return false;
+                };
+                let boxed = matches!(
+                    self.typed.types().get(inner),
+                    Some(UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::Box,
+                        ..
+                    })
+                );
+                self.typed.copyability(inner) == Copyability::MoveOnly
+                    && match descriptor.source_category() {
+                        OwnedRoot => true,
+                        // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
+                        BorrowRoot => mode == Some(ParameterMode::Borrow) && !boxed,
+                        _ => false,
+                    }
+            })
+    }
+
+    /// 仍依赖 `when` 专用事实的非空使用；普通判空路径的 `when` 不在此列。
+    pub(super) fn scoped_when_use(
+        &self,
+        expression: UnitExpressionId,
+    ) -> Option<UnitNullableWhenUseWitness> {
+        self.typed
+            .nullable_when_use(expression)
+            .filter(|witness| !self.ordinary_when(witness.control()))
     }
 
     pub(super) fn nullable_when_uses(
@@ -489,16 +512,6 @@ impl RefineDropIndex {
         index.get(&point).map_or(&[], Vec::as_slice)
     }
 
-    pub(super) fn fresh_null_comparison<'a>(
-        &self,
-        expression: UnitExpressionId,
-        facts: &'a [UnitNullComparisonDescriptor],
-    ) -> Option<&'a UnitNullComparisonDescriptor> {
-        first_expression_fact(&self.fresh_null_comparisons, expression, facts, |fact| {
-            fact.expression()
-        })
-    }
-
     pub(super) fn fresh_non_null_use<'a>(
         &self,
         expression: UnitExpressionId,
@@ -507,28 +520,6 @@ impl RefineDropIndex {
         first_expression_fact(&self.fresh_non_null_uses, expression, facts, |fact| {
             fact.expression()
         })
-    }
-
-    /// Index checked assignments in published order, retaining the original
-    /// descriptor lookup's first match if an expression occurs more than once.
-    pub(super) fn indexed_assignment<'a>(
-        &self,
-        expression: UnitExpressionId,
-        facts: &'a [UnitAssignmentDescriptor],
-    ) -> Option<&'a UnitAssignmentDescriptor> {
-        if facts.is_empty() {
-            return None;
-        }
-        let rows = self.assignments.get_or_init(|| {
-            let mut rows = HashMap::with_capacity(facts.len());
-            for (ordinal, fact) in facts.iter().enumerate() {
-                rows.entry(fact.expression()).or_insert(ordinal);
-            }
-            rows
-        });
-        facts
-            .get(*rows.get(&expression)?)
-            .filter(|fact| fact.expression() == expression)
     }
 
     /// Use the source-qualified edge and operand identity before comparing the full loan.

@@ -21,14 +21,14 @@ use crate::ssa::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum BorrowedProofEdges {
+pub(super) enum ProofEdges {
     Neither,
     True,
     False,
     Both,
 }
 
-impl BorrowedProofEdges {
+impl ProofEdges {
     fn edge(value: bool) -> Self {
         if value { Self::True } else { Self::False }
     }
@@ -38,6 +38,15 @@ impl BorrowedProofEdges {
             (self, edge),
             (Self::Both, _) | (Self::True, true) | (Self::False, false)
         )
+    }
+
+    /// 只保留一条边。
+    fn only(self, edge: bool) -> Self {
+        if self.allows(edge) {
+            Self::edge(edge)
+        } else {
+            Self::Neither
+        }
     }
 
     pub(super) fn negated(self) -> Self {
@@ -51,19 +60,20 @@ impl BorrowedProofEdges {
 
 #[derive(Clone, Copy)]
 pub(super) struct ConditionViews {
-    pub(super) ordinary: bool,
-    pub(super) borrowed: BorrowedProofEdges,
+    pub(super) ordinary: ProofEdges,
+    pub(super) borrowed: ProofEdges,
 }
 
 impl ConditionViews {
     pub(super) fn normal(views: bool) -> Self {
+        let edges = if views {
+            ProofEdges::True
+        } else {
+            ProofEdges::Neither
+        };
         Self {
-            ordinary: views,
-            borrowed: if views {
-                BorrowedProofEdges::True
-            } else {
-                BorrowedProofEdges::Neither
-            },
+            ordinary: edges,
+            borrowed: edges,
         }
     }
 }
@@ -165,6 +175,7 @@ struct LogicalRhs {
     evaluated_true: BlockRef,
     evaluated_false: BlockRef,
     carrying_target: Option<BlockRef>,
+    carry_ordinary: bool,
     carry_bypass: bool,
 }
 
@@ -228,9 +239,13 @@ impl Builder<'_, '_> {
                     } => {
                         std::mem::swap(&mut input.when_true, &mut input.when_false);
                         input.views = ConditionViews {
-                            ordinary: input.views.ordinary
-                                && input.control_span.is_some()
-                                && self.inputs.negated_rc_null_test(input.expression).is_some(),
+                            ordinary: if input.control_span.is_some()
+                                && self.inputs.negated_rc_null_test(input.expression).is_some()
+                            {
+                                input.views.ordinary.negated()
+                            } else {
+                                ProofEdges::Neither
+                            },
                             borrowed: input.views.borrowed.negated(),
                         };
                         input.expression = operand;
@@ -370,13 +385,14 @@ impl Builder<'_, '_> {
             views,
             ..
         } = condition;
+        // 右侧总能使用左侧的证明；自有所有者的证明是否带出，由右侧结束时的外层边决定。
         let operand_views = ConditionViews {
-            ordinary: views.ordinary && and,
-            borrowed: BorrowedProofEdges::edge(and),
+            ordinary: ProofEdges::edge(and),
+            borrowed: ProofEdges::edge(and),
         };
         let left_views = ConditionViews {
             borrowed: if views.borrowed.allows(!and) {
-                BorrowedProofEdges::Both
+                ProofEdges::Both
             } else {
                 operand_views.borrowed
             },
@@ -468,7 +484,7 @@ impl Builder<'_, '_> {
             RequiredLeft::RightCondition => {
                 if continues {
                     let views = ConditionViews {
-                        ordinary: condition.views.ordinary && condition.and,
+                        ordinary: condition.views.ordinary.only(condition.and),
                         ..condition.views
                     };
                     return Ok(Some(ConditionInput::operand(
@@ -519,8 +535,8 @@ impl Builder<'_, '_> {
         } = condition;
         let span = self.span(expression);
         let control = self.unit(expression);
-        let ordinary_views = views.ordinary && and;
-        let carry_views = ordinary_views || views.borrowed.allows(and);
+        let carry_ordinary = views.ordinary.allows(and);
+        let carry_views = carry_ordinary || views.borrowed.allows(and);
         let evaluated_target = if and { when_true } else { when_false };
         let carrying_target = carry_views.then_some(evaluated_target);
         let join_requested = views.borrowed.allows(!and);
@@ -574,7 +590,7 @@ impl Builder<'_, '_> {
             if skip_bridge.is_some() {
                 self.route_borrowed_proofs(mark, target, span)?;
             } else {
-                self.route_views(mark, target, None, span)?;
+                self.route_views(mark, target, None, true, span)?;
             }
             self.goto(target, span)?;
             skip_state = Some((
@@ -613,12 +629,12 @@ impl Builder<'_, '_> {
         let evaluated_false = self.body.block();
         let carry_bypass = join_requested && (skip_bridge.is_some() || skip_state.is_none());
         let right_views = ConditionViews {
-            ordinary: ordinary_views,
+            ordinary: views.ordinary.only(and),
             borrowed: match (carry_views, carry_bypass) {
-                (true, true) => BorrowedProofEdges::Both,
-                (true, false) => BorrowedProofEdges::edge(and),
-                (false, true) => BorrowedProofEdges::edge(!and),
-                (false, false) => BorrowedProofEdges::Neither,
+                (true, true) => ProofEdges::Both,
+                (true, false) => ProofEdges::edge(and),
+                (false, true) => ProofEdges::edge(!and),
+                (false, false) => ProofEdges::Neither,
             },
         };
         pending.push(ResumeCondition::Right(Box::new(LogicalRhs {
@@ -633,6 +649,7 @@ impl Builder<'_, '_> {
             evaluated_true,
             evaluated_false,
             carrying_target,
+            carry_ordinary,
             carry_bypass,
         })));
         Ok(Some(ConditionInput::operand(
@@ -656,6 +673,7 @@ impl Builder<'_, '_> {
             evaluated_true,
             evaluated_false,
             carrying_target,
+            carry_ordinary,
             carry_bypass,
         } = rhs;
         let LogicalCondition {
@@ -674,6 +692,7 @@ impl Builder<'_, '_> {
             .count();
         let left_views: Vec<_> = self.active_views.drain(mark..).collect();
         let evaluated = self.collect_drops(rhs_point);
+        let inherited_views = self.active_views.clone();
         let mut evaluated_edges = Vec::with_capacity(2);
         let mut evaluated_bridge = None;
         for (path, target) in [(evaluated_true, when_true), (evaluated_false, when_false)] {
@@ -681,6 +700,7 @@ impl Builder<'_, '_> {
                 continue;
             }
             evaluated_edges.push(path);
+            self.active_views.clone_from(&inherited_views);
             let mark = self.enter(path);
             self.active_views.extend(left_views.iter().copied());
             self.emit_drops(&evaluated)?;
@@ -692,7 +712,7 @@ impl Builder<'_, '_> {
                 self.route_borrowed_proofs(mark, target, span)?;
                 self.goto(target, span)?;
             } else {
-                self.route_views(mark, target, carrying_target, span)?;
+                self.route_views(mark, target, carrying_target, carry_ordinary, span)?;
                 self.goto(target, span)?;
             }
         }
@@ -933,13 +953,20 @@ impl Builder<'_, '_> {
         mark: usize,
         target: BlockRef,
         carrying_target: Option<BlockRef>,
+        carry_ordinary: bool,
         span: lang_frontend::source::Span,
     ) -> Result<(), LoweringError> {
         let mark = mark.min(self.active_views.len());
         let views: Vec<_> = self.active_views.drain(mark..).collect();
         if Some(target) == carrying_target {
+            let (carried, ended): (Vec<_>, Vec<_>) = views
+                .into_iter()
+                .partition(|view| carry_ordinary || view.borrowed_source.is_some());
             self.pending_views
-                .extend(views.into_iter().map(|view| View { target, ..view }));
+                .extend(carried.into_iter().map(|view| View { target, ..view }));
+            for view in ended {
+                self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
+            }
             return Ok(());
         }
         for view in views {

@@ -593,8 +593,10 @@ fun f(rows: Map<Int, Int>, list: List<Int>, stop: Boolean): Result<Int, String> 
     lower_owned_result_refine(&late);
 }
 
+/// SPEC-1367：失败边先归还键值与来源的借用，再归还判空视图，最后析构 `values`；
+/// 成功边继续迭代。次序由 SSA 校验器核对。
 #[test]
-fn result_exit_in_map_still_rejects_a_source_with_an_active_nullable_view() {
+fn result_exit_in_map_ends_the_source_before_its_nullable_view() {
     let source = r#"package p
 fun read(): Result<Int, String> = Ok(1)
 fun f(own values: Map<Int, Int>?): Result<Int, String> {
@@ -604,16 +606,7 @@ fun f(own values: Map<Int, Int>?): Result<Int, String> {
     return Ok(0)
 }
 "#;
-    let (result, _) = route_result(source);
-    let Err(error) = result else {
-        panic!("the source view needs separate cleanup proof")
-    };
-    assert_eq!(
-        error.kind,
-        crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
-    );
-    let span = error.span.unwrap();
-    assert_eq!(&source[span.start()..span.end()], "read()?");
+    lower_owned_result_refine(source);
 }
 
 fn assert_owned_result_refine(source: &str) {

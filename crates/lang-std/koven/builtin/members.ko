@@ -12,3 +12,47 @@ val LongRange.size: Long get() = longRangeSize(this)
 private fun intRangeSize(range: IntRange): Int = (range?.size)!!
 
 private fun longRangeSize(range: LongRange): Long = (range?.size)!!
+
+// 会因下标或空列表而 abort 的可变成员，各有一个不 abort 的版本；失败时容器不变。
+inout fun <T> MutableList<T>.removeAtOrNull(index: Int): T? {
+    if (index < 0 || index >= this.size) {
+        return null
+    }
+    return this.removeAt(index)
+}
+
+inout fun <T> MutableList<T>.removeFirstOrNull(): T? {
+    if (this.size == 0) {
+        return null
+    }
+    return this.removeFirst()
+}
+
+inout fun <T> MutableList<T>.removeLastOrNull(): T? {
+    if (this.size == 0) {
+        return null
+    }
+    return this.removeLast()
+}
+
+// 越界时把 element 原样交还，MoveOnly 元素不会被析构。
+inout fun <T> MutableList<T>.tryInsertAt(index: Int, own element: T): Result<Unit, T> {
+    if (index < 0 || index > this.size) {
+        return Result.Err<Unit, T>(element)
+    }
+    return Result.Ok<Unit, T>(this.insertAt(index, element))
+}
+
+inout fun <T> Array<T>.swapOrNull(i: Int, j: Int): Unit? {
+    if (i < 0 || j < 0 || i >= this.size || j >= this.size) {
+        return null
+    }
+    return this.swap(i, j)
+}
+
+inout fun <T> MutableList<T>.swapOrNull(i: Int, j: Int): Unit? {
+    if (i < 0 || j < 0 || i >= this.size || j >= this.size) {
+        return null
+    }
+    return this.swap(i, j)
+}

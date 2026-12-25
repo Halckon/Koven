@@ -65,10 +65,7 @@ fn ordinary_constructor_plans_index_once_at_eight_and_sixteen_callers() {
             crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
         });
         assert_eq!(counts.0, facts.len(), "one scan for the entire Unit");
-        assert!(
-            counts.1 >= 2 * callers,
-            "both slot and constructor gates probe the index"
-        );
+        assert!(counts.1 >= callers, "the constructor gate probes the index");
         counts
     };
     let small = count(8);

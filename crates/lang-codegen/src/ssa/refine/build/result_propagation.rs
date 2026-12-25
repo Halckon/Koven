@@ -187,12 +187,14 @@ impl Builder<'_, '_> {
     /// Ok retains the iteration loans. On Err, `finish_return_drops` consumes
     /// the checked return plan exactly once, even across nested providers.
     fn result_exit_covers_iterations(&self, id: UnitExpressionId) -> bool {
+        // 来源借自判空视图时，返回清理先归还来源再归还该视图。
         let covers = |source: Option<&UnitLoanTarget>,
+                      source_view: Option<Slot>,
                       exits: &[UnitIterationExitPlan],
                       finish: &[Action]| {
             let simple_source = match source {
                 Some(UnitLoanTarget::Place(place)) => {
-                    place.is_root() && self.active_view(place.root()).is_none()
+                    place.is_root() && self.active_view(place.root()) == source_view
                 }
                 Some(UnitLoanTarget::Temporary(_)) => true,
                 _ => false,
@@ -228,11 +230,11 @@ impl Builder<'_, '_> {
                 ];
                 return self.borrowed.get(&map.key_binding) == Some(&map.key_loan)
                     && self.borrowed.get(&map.value_binding) == Some(&map.value_loan)
-                    && covers(plan.source(), plan.exits(), &finish);
+                    && covers(plan.source(), map.source_view, plan.exits(), &finish);
             }
-            if frame.seq_for.is_none() {
+            let Some(seq) = frame.seq_for else {
                 return true;
-            }
+            };
             let Some(plan) = self.inputs.ordinary_iteration(statement) else {
                 return false;
             };
@@ -244,7 +246,7 @@ impl Builder<'_, '_> {
             matches!(
                 plan.descriptor().provider(),
                 IterationProvider::Sequential(_)
-            ) && covers(plan.source(), plan.exits(), &finish)
+            ) && covers(plan.source(), seq.source_view, plan.exits(), &finish)
         })
     }
 

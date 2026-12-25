@@ -14,7 +14,6 @@ pub(super) struct LoopFrame {
     pub(super) statement: UnitStatementId,
     pub(super) continue_target: BlockRef,
     pub(super) exit: BlockRef,
-    pub(super) views: usize,
     pub(super) loans: usize,
     pub(super) index_loans: usize,
     pub(super) broken: bool,
@@ -26,6 +25,8 @@ pub(super) struct LoopFrame {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SeqForFrame {
     pub(super) source_loan: Slot,
+    /// 来源借自判空视图时的那个视图；须在 `source_loan` 之后归还。
+    pub(super) source_view: Option<Slot>,
     pub(super) elem_loan: Slot,
     pub(super) cursor: Slot,
     pub(super) step: Slot,
@@ -37,6 +38,8 @@ pub(super) struct SeqForFrame {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MapForFrame {
     pub(super) source_loan: Slot,
+    /// 同 [`SeqForFrame::source_view`]。
+    pub(super) source_view: Option<Slot>,
     pub(super) key_binding: UnitSymbolId,
     pub(super) value_binding: UnitSymbolId,
     pub(super) key_loan: Slot,
@@ -55,6 +58,8 @@ pub(super) struct View {
     pub(super) borrowed_source: Option<Slot>,
     /// A nullable When proof retains its actual control and owner, never just a name.
     pub(super) when_scope: Option<(UnitExpressionId, Slot)>,
+    /// 视图激活时外围的循环层数；跳出循环时据此只归还循环内的视图。
+    pub(super) loop_depth: usize,
 }
 
 // Untagged historical paths retain their symbol-based cleanup contract.

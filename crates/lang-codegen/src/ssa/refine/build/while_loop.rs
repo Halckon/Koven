@@ -81,6 +81,8 @@ impl Builder<'_, '_> {
         )?;
         self.goto(header, span)?;
         self.block = Some(header);
+        // 条件内重新取得的视图属于本次迭代：循环体末尾与条件为假的边各自归还。
+        let condition_views = self.active_views.len();
         if self.inputs.typed.constructor_while_returns(
             statement,
             self.unit(condition),
@@ -102,6 +104,7 @@ impl Builder<'_, '_> {
         self.fresh_loop_boundary(2, span)?;
         // The condition's pending outer operands also reach the loop exit.
         let exit_temporaries = self.temporaries.clone();
+        let exit_views = self.active_views.clone();
         if self.body.blocks[body_block.0].has_predecessor {
             // Only an actual condition-false edge with unfinished call
             // operands needs a loan snapshot; ordinary loops do not copy
@@ -109,18 +112,21 @@ impl Builder<'_, '_> {
             let exit_pending = (self.body.blocks[finished.0].has_predecessor
                 && !self.pending_call_loans.is_empty())
             .then(|| (self.pending_call_loans.clone(), self.short_ranges.clone()));
-            let mark = self.enter(body_block);
+            self.enter(body_block);
+            let mark = condition_views;
             self.loops.push(LoopFrame {
                 statement,
                 continue_target: header,
                 exit,
-                views: mark,
                 loans: self.pending_call_loans.len(),
                 index_loans: self.index_receiver_loans.len(),
                 broken: false,
                 seq_for: None,
                 map_for: None,
             });
+            for view in &mut self.active_views[mark..] {
+                view.loop_depth += 1;
+            }
             self.enter_loop_resource(
                 statement,
                 self.unit(condition),
@@ -212,8 +218,10 @@ impl Builder<'_, '_> {
         let facts = self.collect_drops(exit_point);
         if self.body.blocks[finished.0].has_predecessor {
             // The condition-false edge drops here; each break drops on its own path.
+            self.active_views = exit_views;
             let mark = self.enter(finished);
             self.leave_unclaimed(mark, span)?;
+            self.leave(condition_views, span)?;
             self.emit_drops(&facts)?;
             self.invariant_while_boundary(invariant.as_ref(), span)?;
             self.loop_receipt_boundary(invariant.as_ref(), 4, span)?;
@@ -222,6 +230,8 @@ impl Builder<'_, '_> {
             self.arm_boundary(arm_carry.as_ref(), span)?;
             self.owner_false_edge(statement, exit, span)?;
             self.goto(exit, span)?;
+        } else {
+            self.active_views = self.break_views.remove(&exit).unwrap_or_default();
         }
         self.finish_invariant_outer_loop(statement, span)?;
         if !self.body.blocks[exit.0].has_predecessor {

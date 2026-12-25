@@ -278,7 +278,7 @@ impl Checker<'_, '_> {
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
-                    && self.expression(value.expression())
+                    && self.delivered(value.expression())
             });
         self.migrated |= supported && checked_arms;
         supported
@@ -348,10 +348,32 @@ impl Checker<'_, '_> {
                     return false;
                 }
                 let receiver_expression = receiver.expression();
+                // MoveOnly 值类临时值按字段链借用，与多级读取同一路径。
                 if typed
                     .aggregate_projection(self.id(self.ungrouped(receiver_expression)))
                     .is_some()
+                    || (self.inputs.field_chain_temporary(expression).is_some()
+                        && self
+                            .expression_type(receiver_expression)
+                            .is_some_and(|ty| self.move_value_class(ty)))
                 {
+                    if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+                        // 只读取已登记析构的临时父对象。
+                        if self
+                            .expression_type(parent.expression())
+                            .is_none_or(|ty| self.copyability_of(ty) == Copyability::MoveOnly)
+                            && !self
+                                .inputs
+                                .is_retired_parent(self.ungrouped(parent.expression()))
+                        {
+                            return false;
+                        }
+                        // `mk().p.id`：父对象先求值为临时值，读完叶子后析构。
+                        let admitted = self.shared_field_read_type(expression, Some(parent))
+                            == Some(self.c(projection.ty()));
+                        self.migrated |= admitted;
+                        return admitted;
+                    }
                     // 构造端对整条字段链统一就地借用后按值读取，值类中间层同样适用。
                     let admitted = self
                         .field_loan_receiver(receiver_expression, true)
@@ -362,8 +384,18 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 let constructor = self.ungrouped(receiver_expression);
+                if typed.element_place(self.id(constructor)).is_some() {
+                    let admitted = self.shared_field_read_type(expression, None)
+                        == Some(self.c(projection.ty()));
+                    self.migrated |= admitted;
+                    return admitted;
+                }
                 if typed.construction(self.id(constructor)).is_some()
-                    || self.owned_factory_result(constructor)
+                    || self.owned_call_result(constructor)
+                    || (self.inputs.is_joined_value(constructor)
+                        && self
+                            .expression_type(constructor)
+                            .is_some_and(|ty| self.class(ty)))
                 {
                     return self.temporary_field_read(
                         receiver_expression,
@@ -408,7 +440,6 @@ impl Checker<'_, '_> {
         let Some(owner) = owner.filter(|owner| self.class_field(*owner, projection.field())) else {
             return false;
         };
-        self.note_when_field_read(projection.receiver(), owner);
         if self
             .class_signature(owner)
             .is_some_and(|(_, arguments)| !arguments.is_empty())

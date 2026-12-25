@@ -221,6 +221,7 @@ impl Builder<'_, '_> {
                 let matched = self.body.block();
                 let next = self.body.block();
                 let incoming_view = string_view;
+                let views_before = self.active_views.clone();
                 if let Some(borrow) = &string_borrow
                     && matches!(condition, WhenCondition::Expression(id) if *id == borrow.null)
                     && let Some(WhenSubject::Value(owner)) = subject
@@ -299,12 +300,15 @@ impl Builder<'_, '_> {
                     entry: index,
                     alternative,
                 };
-                let selector_views = subjectless.then(|| self.active_views.clone());
+                let selector_views = self.active_views.clone();
                 let selector_temporaries = self.temporaries.clone();
                 let matched_reached = self.body.blocks[matched.0].has_predecessor;
                 if matched_reached {
                     let mark = self.enter(matched);
                     self.leave_unclaimed(mark, entry.span)?;
+                    if !subjectless {
+                        self.end_new_views(&views_before, entry.span)?;
+                    }
                     // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
                     if let Some((_, loan, _)) = incoming_view
@@ -362,11 +366,12 @@ impl Builder<'_, '_> {
                     }
                     continue;
                 }
-                if let Some(views) = selector_views {
-                    self.active_views = views;
-                }
+                self.active_views = selector_views;
                 let mark = self.enter(next);
                 self.leave_unclaimed(mark, entry.span)?;
+                if !subjectless {
+                    self.end_new_views(&views_before, entry.span)?;
+                }
                 self.temporaries = selector_temporaries;
                 self.drops(miss_point)?;
             }
@@ -402,23 +407,13 @@ impl Builder<'_, '_> {
                 .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
                 && let Some((symbol, slot, borrowed_source)) = string_view
             {
-                self.active_views.push(View {
-                    symbol,
-                    slot,
-                    target: body,
-                    borrowed_source,
-                    when_scope: None,
-                });
+                let view = self.guard_view(symbol, slot, body, borrowed_source);
+                self.active_views.push(view);
             }
             if let Some((case, slot)) = selected_case {
                 self.borrowed_cases.push((case, slot));
-                self.active_views.push(View {
-                    symbol: case.symbol,
-                    slot,
-                    target: body,
-                    borrowed_source: None,
-                    when_scope: None,
-                });
+                let view = self.guard_view(case.symbol, slot, body, None);
+                self.active_views.push(view);
             }
             if matches!(subject, Some(WhenSubject::Nullable { .. })) {
                 self.enter_nullable_when_arm(subject, index, body, span)?;

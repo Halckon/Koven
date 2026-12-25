@@ -8,7 +8,7 @@ use lang_frontend::{
     parser::{AssignmentOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, NullableWhenSubjectCategory, ParameterMode,
-        UnitAggregateProjectionReceiver, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -41,7 +41,7 @@ impl Checker<'_, '_> {
                 matches!(
                     self.kind(nullable),
                     Some(UnitTypeKind::Nullable(inner))
-                        if self.map_kv(*inner).is_none()
+                        if (mode == Some(ParameterMode::Borrow) || self.map_kv(*inner).is_none())
                             && self.view_inner(*inner)
                             && (mode == Some(ParameterMode::Borrow)
                                 || matches!(self.kind(*inner), Some(UnitTypeKind::Builtin(BuiltinType::String)))
@@ -193,6 +193,7 @@ impl Checker<'_, '_> {
         let span = node.span();
         self.inputs.typed.nullable_whens().iter().any(|descriptor| {
             descriptor.expression().source_unit() == self.inputs.source_unit
+                && !self.inputs.ordinary_when(descriptor.expression())
                 && descriptor
                     .stable_symbol()
                     .is_some_and(|root| self.view_symbols.contains(&root))
@@ -218,7 +219,7 @@ impl Checker<'_, '_> {
         parameter: lang_frontend::type_checking::UnitTypeId,
     ) -> Option<bool> {
         use lang_frontend::ownership_checking::UnitNullableWhenUseKind;
-        let witness = self.inputs.typed.nullable_when_use(self.id(argument))?;
+        let witness = self.inputs.scoped_when_use(self.id(argument))?;
         if self.copyability_of(self.c(witness.inner_type())) == Copyability::Copyable {
             return None;
         }
@@ -233,7 +234,7 @@ impl Checker<'_, '_> {
                         && self.known.contains(&witness.symbol())
                         && self.view_symbols.contains(&witness.symbol())
                         && (self.c(witness.inner_type()) == parameter
-                            || super::super::nullable_when::widens_string_argument(
+                            || super::super::nullable_when::widens_borrow_argument(
                                 self.inputs,
                                 witness,
                                 mode,
@@ -248,74 +249,30 @@ impl Checker<'_, '_> {
         )
     }
 
-    /// The projection has checked the receiver and Copyable field. Match this
-    /// Name to the admitted subject's non-null arm before recording the read.
-    pub(super) fn note_when_field_read(
-        &mut self,
-        receiver: UnitAggregateProjectionReceiver,
-        owner: UnitTypeId,
-    ) {
-        let UnitAggregateProjectionReceiver::Expression(receiver) = receiver else {
-            return;
-        };
-        if self.view_symbols.is_empty() {
-            return;
-        }
-        let name = self.id(self.ungrouped(receiver.expression()));
-        if let Some(witness) = self.inputs.typed.nullable_when_use(name)
-            && witness.reference() == name
-            && self.view_symbols.contains(&witness.symbol())
-            && self.c(witness.inner_type()) == owner
-            && let Some(descriptor) = self.inputs.nullable_when_descriptor(witness.control())
-            && super::super::nullable_when::matches_non_null_arm(descriptor, witness)
-            && (descriptor.source_category() == NullableWhenSubjectCategory::OwnedRoot
-                || self.inputs.borrowed_nullable_class_inner(witness.symbol()) == Some(owner))
-        {
-            self.when_view_reads.insert(name);
-        }
-    }
-
     pub(super) fn nullable_when(&mut self, expression: ExpressionId) -> bool {
         let Ok(source) = super::super::nullable_when::source(self.inputs, self.id(expression))
         else {
             return false;
         };
         let descriptor = source.plan.descriptor();
+        let ordinary = self.inputs.ordinary_when(descriptor.expression());
         let Some(result_type) = self.expression_type(expression) else {
             return false;
         };
         let nullable = self.c(descriptor.nullable_type());
         let inner = self.c(descriptor.inner_type());
-        let write_only =
-            super::super::nullable_when::owned_class_replacement_target(self.inputs, source.plan);
-        let presence_only = write_only.is_some()
-            || super::super::nullable_when::refined_owned_string_presence_only(
-                self.inputs,
-                source.plan,
-            );
-        let observe_then_clear = (!source.copyable_scalar && source.loan_kind.is_none())
-            .then(|| {
-                super::super::nullable_when::owned_class_observe_then_clear_target(
-                    self.inputs,
-                    source.plan,
-                )
-            })
-            .flatten();
-        let factory_overwrite = (!source.copyable_scalar && source.loan_kind.is_none())
-            .then(|| {
-                super::super::nullable_when::owned_class_factory_overwrite_target(
-                    self.inputs,
-                    source.plan,
-                )
-            })
-            .flatten();
+        let presence_only = super::super::nullable_when::refined_owned_string_presence_only(
+            self.inputs,
+            source.plan,
+        );
         let supported = if source.copyable_scalar {
             self.copyability_of(nullable) == Copyability::Copyable
                 && self.copyability_of(inner) == Copyability::Copyable
         } else {
             self.copyability_of(nullable) == Copyability::MoveOnly
                 && self.copyability_of(inner) == Copyability::MoveOnly
-                && (self.class(inner)
+                && (ordinary && self.view_inner(inner)
+                    || self.class(inner)
                     || self.box_enum_type(inner)
                     || self.box_payload(inner).is_some()
                     || self.rc_payload(inner).is_some()
@@ -329,6 +286,7 @@ impl Checker<'_, '_> {
                 || self.nothing(result_type)
                 // SPEC-0954：Copyable 标量主体不产生 owned 视图，结果可为任意存储类型（如 String）。
                 || (source.copyable_scalar
+                    || ordinary
                     || self.copyability_of(result_type) == Copyability::Copyable)
                     && self.storage_type(result_type))
         {
@@ -391,6 +349,7 @@ impl Checker<'_, '_> {
         }
         // String operands and Copyable class fields were checked with their view active.
         if !source.copyable_scalar
+            && !ordinary
             && self
                 .inputs
                 .nullable_when_uses(descriptor.expression())
@@ -410,10 +369,7 @@ impl Checker<'_, '_> {
                                     && self.id(self.ungrouped(operation.receiver().expression()))
                                         == reference
                             }));
-                    write_only != Some(reference)
-                        && observe_then_clear != Some(reference)
-                        && factory_overwrite != Some(reference)
-                        && !self.when_view_reads.contains(&reference)
+                    !self.when_view_reads.contains(&reference)
                         && !direct_call
                         && !exclusive_operation
                         && !self.inputs.owned.borrow_results().bindings().iter().any(|binding| {

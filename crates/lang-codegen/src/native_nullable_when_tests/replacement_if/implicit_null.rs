@@ -21,7 +21,7 @@ fn nullable_when_replacement_if_accepts_an_implicit_empty_null_arm() {
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(declaration));
     let (program, _) = result.expect("the implicit empty null arm must lower");
     let helper = function(&source, &program, "notEqual");
-    assert!(!routed.contains(&helper.name));
+    assert!(routed.contains(&helper.name));
     verify_program(&program).expect("actual Unit SSA verifies");
     let output =
         crate::native_tests::emit_link_and_run("replacement-if-implicit-else.ko", &text, "entry");
@@ -77,7 +77,7 @@ fn nullable_when_replacement_if_runs_the_null_arm_before_return() {
         let entry = source.declaration("entry", SymbolKind::Function);
         let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
         let (program, _) = result.expect("the null arm must lower");
-        assert!(!routed.contains(&function(&source, &program, "run").name));
+        assert!(routed.contains(&function(&source, &program, "run").name));
         verify_program(&program).expect("actual Unit SSA verifies");
 
         let output = crate::native_tests::emit_link_and_run(path, text, "entry");
@@ -99,7 +99,7 @@ fn nullable_when_replacement_if_aborts_without_dropping_the_live_guard() {
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
     let (program, _) = result.expect("the nullable Abort arm must lower");
     let helper = function(&source, &program, "run");
-    assert!(!routed.contains(&helper.name));
+    assert!(routed.contains(&helper.name));
     assert!(helper.blocks.iter().any(|block| {
         block
             .terminator
@@ -151,7 +151,7 @@ fun entry(): Unit {
     let entry = source.declaration("entry", SymbolKind::Function);
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
     let (program, _) = result.expect("replacement retires the old proof and owner");
-    assert!(!routed.contains(&function(&source, &program, "run").name));
+    assert!(routed.contains(&function(&source, &program, "run").name));
     verify_program(&program).expect("actual Unit SSA verifies");
 
     let output = crate::native_tests::emit_link_and_run(PATH, text, "entry");
@@ -203,7 +203,7 @@ fun entry(): Unit {
     let entry = source.declaration("entry", SymbolKind::Function);
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
     let (program, _) = result.expect("distinct nullable owners survive the inner writeback");
-    assert!(!routed.contains(&function(&source, &program, "run").name));
+    assert!(routed.contains(&function(&source, &program, "run").name));
     verify_program(&program).expect("actual Unit SSA verifies");
 
     let output = crate::native_tests::emit_link_and_run(PATH, text, "entry");
@@ -250,7 +250,7 @@ fun entry(): Unit {
     let entry = source.declaration("entry", SymbolKind::Function);
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
     let (program, _) = result.expect("both normal edges must deliver their current owner");
-    assert!(!routed.contains(&function(&source, &program, "run").name));
+    assert!(routed.contains(&function(&source, &program, "run").name));
     verify_program(&program).expect("actual Unit SSA verifies");
 
     let output = crate::native_tests::emit_link_and_run(PATH, text, "entry");
@@ -305,7 +305,7 @@ fun entry(): Unit {
     let entry = source.declaration("entry", SymbolKind::Function);
     let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
     let (program, _) = result.expect("both When arms must deliver the current outer owner");
-    assert!(!routed.contains(&function(&source, &program, "run").name));
+    assert!(routed.contains(&function(&source, &program, "run").name));
     verify_program(&program).expect("actual Unit SSA verifies");
 
     let output = crate::native_tests::emit_link_and_run(PATH, text, "entry");
@@ -394,12 +394,7 @@ fn assert_nullable_if_writeback_ssa(path: &str, text: &str) {
     let (program, _) =
         result.expect("the rechecked current owner must survive the borrow until return");
     let run_name = &function(&source, &program, "run").name;
-    if path == "nullable-if-independent-first.ko" || path == "nullable-if-construction-first.ko" {
-        // Under SPEC-0455, the owned nullable when in `run` is admitted to refinement.
-        assert!(routed.contains(run_name));
-    } else {
-        assert!(!routed.contains(run_name));
-    }
+    assert!(routed.contains(run_name));
     verify_program(&program).expect("actual Unit SSA verifies");
 }
 
@@ -454,7 +449,7 @@ fun entry(): Unit {
 }
 
 #[test]
-fn local_nullable_layout_survives_sibling_demands_on_both_routes() {
+fn local_nullable_layout_survives_sibling_demands() {
     let template = r#"class Node {}
 class Guard { deinit() { println("drop guard") } }
 fun observe(node: Node): Unit { println("observe") }
@@ -515,23 +510,20 @@ fun entry(): Unit {
                 1,
             );
             assert_ne!(plain, reads_old_payload);
-            for (text, path, refine, old_read) in [
-                (&plain, "refined-inline-nullable-local.ko", true, ""),
+            for (text, path, old_read) in [
+                (&plain, "inline-nullable-local.ko", ""),
                 (
                     &reads_old_payload,
-                    "compatibility-inline-nullable-local.ko",
-                    false,
-                    "observe
-",
+                    "read-then-replace-inline-nullable-local.ko",
+                    "observe\n",
                 ),
             ] {
                 let source = checked(path, text);
                 let entry = source.declaration("entry", SymbolKind::Function);
                 let (result, routed) = crate::ssa::observe_routing(|| source.lower_entry(entry));
                 let (program, _) = result.expect("the local must demand its own layout");
-                assert_eq!(
+                assert!(
                     routed.contains(&function(&source, &program, "run").name),
-                    refine,
                     "{path}: {routed:?}"
                 );
                 verify_program(&program).expect("original Unit SSA verifies");

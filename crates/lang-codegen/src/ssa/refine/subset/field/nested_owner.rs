@@ -67,7 +67,10 @@ impl Checker<'_, '_> {
 
     /// `receiver` 是一条以可 Inout 访问的根开始、每一层都是普通 class 直接字段的投影链时，
     /// 返回链末端（即被赋值字段所在 owner）的类型；否则返回 `None`。
-    fn nested_field_owner(&self, receiver: ExpressionId) -> Option<UnitTypeId> {
+    pub(in crate::ssa::refine::subset) fn nested_field_owner(
+        &self,
+        receiver: ExpressionId,
+    ) -> Option<UnitTypeId> {
         let projection = self
             .inputs
             .typed

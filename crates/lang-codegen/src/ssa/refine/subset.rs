@@ -171,6 +171,20 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     };
+    if let RefineBody::Lambda(thunk) = &inputs.body {
+        // 外层已判空的捕获在闭包体内按需重新取得视图；能否按非空读取仍由前端事实决定。
+        checker.view_symbols = thunk
+            .captures
+            .iter()
+            .filter(|capture| {
+                checker.symbol_type(capture.symbol).is_some_and(|ty| {
+                    matches!(checker.kind(ty), Some(UnitTypeKind::Nullable(inner))
+                        if checker.copyability_of(*inner) == Copyability::MoveOnly)
+                })
+            })
+            .map(|capture| capture.symbol)
+            .collect();
+    }
     if let RefineBody::Lambda(parent) = &inputs.body
         && parent.environment.is_some()
         && let [field] = parent.captures.as_slice()
@@ -935,14 +949,20 @@ impl Checker<'_, '_> {
             } => self.check_while(condition, body, node.span()),
             Statement::Loop { body, .. } => {
                 self.strip_reassigned_loop_views(node.span(), false);
-                self.loop_body(body)
+                let outer = self.view_symbols.clone();
+                let ok = self.loop_body(body);
+                self.view_symbols = outer;
+                ok
             }
             Statement::For { source, body, .. } => {
                 self.strip_reassigned_loop_views(node.span(), false);
-                self.numeric_for(statement, source, body)
+                let outer = self.view_symbols.clone();
+                let ok = self.numeric_for(statement, source, body)
                     || self.sequential_for(statement, source, body, node.span())
                     || self.range_view_for(statement, source, body)
-                    || self.map_for(statement, source, body)
+                    || self.map_for(statement, source, body);
+                self.view_symbols = outer;
+                ok
             }
             Statement::LocalDestructuring { initializer, .. } => {
                 self.local_destructuring(statement, initializer)

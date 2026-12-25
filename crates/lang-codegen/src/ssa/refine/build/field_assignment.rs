@@ -320,7 +320,7 @@ impl Builder<'_, '_> {
     }
 
     /// `expression`（去括号后）是普通字段投影时返回其描述。
-    fn field_projection(
+    pub(in crate::ssa::refine::build) fn field_projection(
         &self,
         mut expression: ExpressionId,
     ) -> Option<UnitAggregateProjectionDescriptor> {
@@ -372,7 +372,11 @@ impl Builder<'_, '_> {
         let target = self.ssa_type(self.c(projection.ty()), span)?;
         let loan =
             self.borrow_exclusive_heap_field(base, base_type, projection.field(), target, span)?;
-        loans.push(OwnerLoan { loan, scoped: true });
+        loans.push(OwnerLoan {
+            loan,
+            scoped: true,
+            narrowed: None,
+        });
         Ok(loans)
     }
 }

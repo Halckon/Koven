@@ -1,6 +1,7 @@
 //! Do not repurpose null assertion lowering: a returning null edge must clean up.
 use super::*;
 use lang_frontend::name_resolution::UnitSymbolId;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl Builder<'_, '_> {
     pub(super) fn copyable_elvis_join(
@@ -48,12 +49,14 @@ impl Builder<'_, '_> {
 
         let control = self.unit(expression);
         let unit = self.is_unit(payload);
+        let entry = JoinViews::capture(self);
         self.enter(present);
         let payload = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.push(ROp::Alias { source: payload }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
         self.goto(join, span)?;
 
+        entry.restore(self);
         self.enter(absent);
         let fallback = if unit {
             self.required_unit(right)?
@@ -63,6 +66,7 @@ impl Builder<'_, '_> {
         .ok_or_else(invalid)?;
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
+        entry.end_new(self, span)?;
         self.goto(join, span)?;
 
         self.enter(join);
@@ -115,16 +119,12 @@ impl Builder<'_, '_> {
         // A return emits control-transfer cleanup from the existing loop frame.
         // Those drops and loan ends belong only to the null successor.
         let views = self.active_views.clone();
-        let loop_views: Vec<_> = self.loops.iter().map(|frame| frame.views).collect();
         let call_loans = self.pending_call_loans.clone();
         let ranges = self.short_ranges.clone();
         let temporaries = self.temporaries.clone();
         self.block = Some(null);
         self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
         self.active_views = views;
-        for (frame, views) in self.loops.iter_mut().zip(loop_views) {
-            frame.views = views;
-        }
         self.pending_call_loans = call_loans;
         self.short_ranges = ranges;
         self.temporaries = temporaries;
@@ -199,7 +199,6 @@ impl Builder<'_, '_> {
         )?;
 
         let views = self.active_views.clone();
-        let loop_views: Vec<_> = self.loops.iter().map(|frame| frame.views).collect();
         let call_loans = self.pending_call_loans.clone();
         let ranges = self.short_ranges.clone();
         let remaining = self.temporaries.clone();
@@ -212,9 +211,6 @@ impl Builder<'_, '_> {
         self.lower_exiting_index_arm(span, |builder| builder.expression(right))?;
 
         self.active_views = views;
-        for (frame, views) in self.loops.iter_mut().zip(loop_views) {
-            frame.views = views;
-        }
         self.pending_call_loans = call_loans;
         self.short_ranges = ranges;
         self.temporaries = remaining;
@@ -280,6 +276,7 @@ impl Builder<'_, '_> {
             span,
         )?;
         let control = self.unit(expression);
+        let outer = self.bindings.clone();
         // The null edge keeps the original wrapper available to RHS calls. Only
         // the already planned RHS edges can release it.
         self.enter(absent);
@@ -297,7 +294,9 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
+        entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
+        let absent_dead = self.dead.clone();
         self.goto(join, span)?;
         entry.restore(self);
         self.enter(present);
@@ -305,9 +304,11 @@ impl Builder<'_, '_> {
         self.dead.insert(symbol);
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        absent_exit.end_new(self, span)?;
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
+        self.require_same_owners(&outer, &absent_dead, span)?;
         self.goto(join, span)?;
         self.enter(join);
         Ok(Lowered::Value(result))
@@ -366,15 +367,17 @@ impl Builder<'_, '_> {
             span,
         )?;
         let control = self.unit(expression);
+        let outer = self.bindings.clone();
         self.enter(absent);
         // This edge proves the wrapper holds no payload to destroy.
         self.push(ROp::Drop { owner }, Vec::new(), span)?;
-        self.temporaries.clear();
+        // 右侧里的 `?` 或跳转离开整个外层表达式，出口要析构先前操作数的临时值。
+        self.temporaries.clone_from(&outer_temporaries);
         let fallback = self.required(right)?.ok_or_else(invalid)?;
         self.deliver(right);
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
-        if !self.temporaries.is_empty()
+        if self.temporaries != outer_temporaries
             || !self.pending_views.is_empty()
             || self.pending_call_loans != entry.call_loans
             || !self.short_ranges.is_empty()
@@ -382,7 +385,10 @@ impl Builder<'_, '_> {
         {
             return Err(invalid());
         }
+        entry.end_new(self, span)?;
         let absent_exit = JoinViews::capture(self);
+        self.sync_dead();
+        let absent_dead = self.dead.clone();
         self.goto(join, span)?;
         entry.restore(self);
         self.enter(present);
@@ -394,25 +400,44 @@ impl Builder<'_, '_> {
         }
         self.push(ROp::Alias { source: available }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 0 })?;
+        absent_exit.end_new(self, span)?;
         if !absent_exit.matches(self) {
             return Err(invalid());
         }
+        self.require_same_owners(&outer, &absent_dead, span)?;
         self.goto(join, span)?;
         self.enter(join);
         self.temporaries = outer_temporaries;
         Ok(Lowered::Value(result))
     }
+
+    /// 右侧移走的外层绑定须在另一条边上也已析构。frontend 不为资源类型登记该析构，此时按未实现
+    /// 拒绝，否则跳过右侧的路径会泄漏它。
+    fn require_same_owners(
+        &mut self,
+        outer: &BTreeMap<UnitSymbolId, Slot>,
+        absent_dead: &BTreeSet<UnitSymbolId>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        self.sync_dead();
+        if absent_dead
+            .symmetric_difference(&self.dead)
+            .any(|symbol| outer.contains_key(symbol))
+        {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        Ok(())
+    }
 }
 
-/// SPEC-0964: the views active on one owned Elvis edge, with the enclosing loops' view
-/// marks and the loans of earlier call arguments. The null edge may end a narrowed view
+/// SPEC-0964: the views active on one owned Elvis edge and the loans of earlier call
+/// arguments. The null edge may end a narrowed view
 /// inside the fallback (its binding's last use) when the frontend ends the same binding
 /// on the present edge's branch exit, so the join compares the two exits with each
 /// other rather than with the entry state. Pending argument loans (an Elvis passed as a
 /// later call argument) stay untouched on both edges.
 struct JoinViews {
     views: Vec<View>,
-    loop_marks: Vec<usize>,
     call_loans: Vec<Slot>,
 }
 
@@ -420,7 +445,6 @@ impl JoinViews {
     fn capture(builder: &Builder<'_, '_>) -> Self {
         Self {
             views: builder.active_views.clone(),
-            loop_marks: builder.loops.iter().map(|frame| frame.views).collect(),
             call_loans: builder.pending_call_loans.clone(),
         }
     }
@@ -428,13 +452,16 @@ impl JoinViews {
     /// Rewinds to the entry state before lowering the second edge.
     fn restore(&self, builder: &mut Builder<'_, '_>) {
         builder.active_views.clone_from(&self.views);
-        for (frame, mark) in builder.loops.iter_mut().zip(&self.loop_marks) {
-            frame.views = *mark;
-        }
         builder.pending_call_loans.clone_from(&self.call_loans);
     }
 
-    /// Both edges reach the join with the same active views and loop marks.
+    /// Ends the views this edge holds beyond the captured ones: views the fallback obtained
+    /// for itself, or outer views the fallback consumed by mutating their owner.
+    fn end_new(&self, builder: &mut Builder<'_, '_>, span: Span) -> Result<(), LoweringError> {
+        builder.end_new_views(&self.views, span)
+    }
+
+    /// Both edges reach the join with the same active views.
     fn matches(&self, builder: &Builder<'_, '_>) -> bool {
         builder.active_views.len() == self.views.len()
             && builder
@@ -442,11 +469,6 @@ impl JoinViews {
                 .iter()
                 .zip(&self.views)
                 .all(|(left, right)| left.symbol == right.symbol && left.slot == right.slot)
-            && builder
-                .loops
-                .iter()
-                .map(|frame| frame.views)
-                .eq(self.loop_marks.iter().copied())
             && builder.pending_call_loans == self.call_loans
     }
 }

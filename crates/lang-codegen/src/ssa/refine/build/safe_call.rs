@@ -230,6 +230,7 @@ impl Builder<'_, '_> {
         )?;
 
         let outer_pending_loans = self.pending_call_loans.clone();
+        let outer_views = self.active_views.clone();
         let dead_before_present = self.dead.clone();
         self.enter(present);
         self.pending_call_loans.push(view);
@@ -248,6 +249,7 @@ impl Builder<'_, '_> {
         let receiver_root_unit = self.unit(root);
         let mut present_view_reads = Vec::new();
         let mut newly_dead_in_present = Vec::new();
+        let present_falls_through = present_outcome.is_some();
         if let Some((wrapped, view_reads)) = present_outcome {
             present_view_reads = view_reads;
             self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
@@ -280,6 +282,7 @@ impl Builder<'_, '_> {
                 })
                 .collect();
             self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
+            self.end_new_views(&outer_views, span)?;
             self.goto(join, span)?;
         } else {
             // `present` 已提前发散：本边未触发的实参临时值析构不会再到达。
@@ -298,6 +301,13 @@ impl Builder<'_, '_> {
             self.dead = dead_before_present;
         }
         self.pending_call_loans = outer_pending_loans;
+        // 实参改写已判空的对象会消费它的视图，汇合后只保留两条边都还持有的。
+        let joined_views = if present_falls_through {
+            self.active_views.clone()
+        } else {
+            outer_views.clone()
+        };
+        self.active_views = outer_views;
 
         self.enter(absent);
         // 若 `present` 分支内对短路求值实参所引用的外层 MoveOnly 具名绑定执行了最后一次使用析构，
@@ -316,6 +326,7 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.push(ROp::Alias { source: null }, vec![result], span)?;
+        self.end_new_views(&joined_views, span)?;
         self.goto(join, span)?;
 
         self.enter(join);
@@ -623,6 +634,7 @@ impl Builder<'_, '_> {
         )?;
 
         let outer_pending_loans = self.pending_call_loans.clone();
+        let outer_views = self.active_views.clone();
         self.enter(present);
         self.pending_call_loans.push(view);
         let raw = if builtin == BuiltinType::String {
@@ -650,6 +662,7 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: wrapped }, vec![result], span)?;
         self.goto(join, span)?;
         self.pending_call_loans = outer_pending_loans;
+        self.active_views = outer_views;
 
         self.enter(absent);
         let null = self.value(

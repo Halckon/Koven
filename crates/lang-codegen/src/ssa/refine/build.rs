@@ -175,6 +175,8 @@ pub(super) struct Builder<'i, 'a> {
     this_dead: bool,
     dead_block: Option<BlockRef>,
     entry_dead: BTreeMap<BlockRef, BTreeSet<UnitSymbolId>>,
+    /// 每个循环出口上，`break` 边留下的外层视图。
+    break_views: BTreeMap<BlockRef, Vec<View>>,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,
@@ -750,7 +752,9 @@ impl Builder<'_, '_> {
             .drain(..)
             .partition(|view| view.target == block);
         self.pending_views = pending;
-        self.active_views.extend(entered);
+        let loop_depth = self.loops.len();
+        self.active_views
+            .extend(entered.into_iter().map(|view| View { loop_depth, ..view }));
         mark
     }
 
@@ -768,19 +772,70 @@ impl Builder<'_, '_> {
 
     /// Drops the tracked active views of `symbol` already consumed by `NullableTake`.
     pub(super) fn consume_views_of(&mut self, symbol: UnitSymbolId) {
-        let mut kept = Vec::new();
-        for view in self.active_views.drain(..) {
-            if view.symbol == symbol {
-                for frame in &mut self.loops {
-                    if frame.views > kept.len() {
-                        frame.views -= 1;
-                    }
-                }
-            } else {
-                kept.push(view);
+        self.active_views.retain(|view| view.symbol != symbol);
+    }
+
+    /// 判空或分支证明在当前循环层激活的视图。
+    fn guard_view(
+        &self,
+        symbol: UnitSymbolId,
+        slot: Slot,
+        target: BlockRef,
+        borrowed_source: Option<Slot>,
+    ) -> View {
+        View {
+            symbol,
+            slot,
+            target,
+            borrowed_source,
+            when_scope: None,
+            loop_depth: self.loops.len(),
+        }
+    }
+
+    /// 最内层循环之外的活动视图数；它们排在循环内视图之前。
+    pub(super) fn outer_loop_views(&self) -> usize {
+        self.active_views
+            .iter()
+            .take_while(|view| view.loop_depth < self.loops.len())
+            .count()
+    }
+
+    /// 分叉后每条出边都会析构这些所有者：先在公共前驱归还其视图，各边才一致。
+    pub(super) fn end_views_dropped_by(
+        &mut self,
+        facts: &[(
+            usize,
+            lang_frontend::ownership_checking::UnitDropTarget,
+            Span,
+        )],
+    ) -> Result<(), LoweringError> {
+        for (_, target, span) in facts {
+            if let lang_frontend::ownership_checking::UnitDropTarget::Named(symbol) = target {
+                self.end_views_of(*symbol, *span)?;
             }
         }
-        self.active_views = kept;
+        Ok(())
+    }
+
+    /// 归还 `symbol` 除 `kept` 以外的视图；`kept` 随后由拆包操作消耗。
+    fn end_views_of_except(
+        &mut self,
+        symbol: UnitSymbolId,
+        kept: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let ended: Vec<Slot> = self
+            .active_views
+            .iter()
+            .filter(|view| view.symbol == symbol && view.slot != kept)
+            .map(|view| view.slot)
+            .collect();
+        self.active_views.retain(|view| !ended.contains(&view.slot));
+        for loan in ended.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        Ok(())
     }
 
     /// Views must not outlive their owner: end them before it is dropped or moved.
@@ -815,11 +870,6 @@ impl Builder<'_, '_> {
             if view.symbol == symbol && frames::matches_view_backing(backing, view.borrowed_source)
             {
                 ended.push(view);
-                for frame in &mut self.loops {
-                    if frame.views > kept.len() {
-                        frame.views -= 1;
-                    }
-                }
             } else {
                 kept.push(view);
             }
@@ -833,7 +883,16 @@ impl Builder<'_, '_> {
 
     /// A control transfer leaves every active view; they end before the terminator.
     pub(super) fn end_all_views(&mut self, span: Span) -> Result<(), LoweringError> {
-        for view in std::mem::take(&mut self.active_views).into_iter().rev() {
+        self.end_views_except(&[], span)
+    }
+
+    /// 归还 `held` 以外的全部视图；`held` 仍被其他借用引用，由调用方稍后归还。
+    fn end_views_except(&mut self, held: &[Slot], span: Span) -> Result<(), LoweringError> {
+        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active_views)
+            .into_iter()
+            .partition(|view| held.contains(&view.slot));
+        self.active_views = kept;
+        for view in ended.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
         }
         Ok(())

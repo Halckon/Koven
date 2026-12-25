@@ -223,7 +223,7 @@ fn unit_resource_deinit_nullable_class_reaches_hidden_body_and_keeps_conditional
 }
 
 #[test]
-fn unit_resource_deinit_nullable_wrappers_preserve_admission_and_null_rejection_spans() {
+fn unit_resource_deinit_nullable_wrappers_register_the_hidden_deinit() {
     for wrapper in ["Payload", "Rc<Payload>", "Box<Payload>"] {
         let mut sources = SourceMap::new();
         let (source, parsed) = parsed(
@@ -239,14 +239,6 @@ fn unit_resource_deinit_nullable_wrappers_preserve_admission_and_null_rejection_
         let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
         let (name_environment, environment) = standard_environments();
         let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &environment);
-        let null_span = parsed
-            .ast()
-            .expressions()
-            .iter()
-            .find(|(_, node)| sources.slice(node.span()) == Ok("null"))
-            .unwrap()
-            .1
-            .span();
         let arena = typed.types().types().len();
         let result = lower_scalar_unit_with_entry(
             &sources,
@@ -257,23 +249,14 @@ fn unit_resource_deinit_nullable_wrappers_preserve_admission_and_null_rejection_
             &owned,
             declaration(&names, "p", "entry"),
         );
-        if matches!(wrapper, "Box<Payload>" | "Rc<Payload>") {
-            let (program, entry) = result.expect("nullable handle registers its hidden deinit");
-            assert_eq!(program.module(entry.module()).unwrap().deinits.len(), 1);
-            crate::llvm::render_verified_program(&program)
-                .expect("the absent handle verifies with conditional cleanup");
-        } else {
-            let error = match result {
-                Ok(_) => panic!("unsupported nullable layout must fail: {wrapper}"),
-                Err(error) => error,
-            };
-            assert_eq!(
-                error.kind,
-                crate::ssa::LoweringErrorKind::UnsupportedNode,
-                "{wrapper}"
-            );
-            assert_eq!(error.span, Some(null_span), "{wrapper}");
-        }
+        let (program, entry) = result.expect("nullable wrapper registers its hidden deinit");
+        assert_eq!(
+            program.module(entry.module()).unwrap().deinits.len(),
+            1,
+            "{wrapper}"
+        );
+        crate::llvm::render_verified_program(&program)
+            .expect("the absent payload verifies with conditional cleanup");
         assert_eq!(typed.types().types().len(), arena);
     }
 }

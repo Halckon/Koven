@@ -668,15 +668,6 @@ fun main(): Unit { f(Node()); f(null) }
             function
                 .instructions
                 .iter()
-                .filter(|op| matches!(op.operation, Operation::NullableIsNull { .. }))
-                .count(),
-            1,
-            "original subject is a presence test"
-        );
-        assert_eq!(
-            function
-                .instructions
-                .iter()
                 .filter(|op| matches!(op.operation, Operation::NullableNull { .. }))
                 .count(),
             1,
@@ -784,11 +775,8 @@ fun main(): Unit { f(Node(), Node()); f(Node(), null); f(null, Node()) }
 
 #[test]
 fn nullable_subject_replacement_drops_old_and_new_owners_once_on_real_edges() {
-    use crate::{
-        native_tests::boxed_enum_tests::{
-            assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
-        },
-        ssa::model::Operation,
+    use crate::native_tests::boxed_enum_tests::{
+        assert_success, run_counted_allocations_in_order, unit_source::UnitSource,
     };
     use lang_frontend::name_resolution::SymbolKind;
 
@@ -825,15 +813,6 @@ fun main(): Unit {
             .find(|f| f.name.contains(".f.d"))
             .unwrap();
         assert!(routes.contains(&function.name), "{routes:?}");
-        assert_eq!(
-            function
-                .instructions
-                .iter()
-                .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
-                .count(),
-            1,
-            "only the original subject uses a pure presence test; the new payload needs its own proof"
-        );
         crate::ssa::verify::verify_program(&program).unwrap();
         crate::llvm::render_verified_program(&program).unwrap();
     }

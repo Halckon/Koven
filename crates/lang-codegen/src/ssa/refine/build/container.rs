@@ -23,6 +23,7 @@ use crate::ssa::{
 pub(super) mod element_operand;
 mod get_or_null;
 mod mutate;
+pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;
 
@@ -564,6 +565,8 @@ impl Builder<'_, '_> {
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
             self.field_projection_loan(receiver, self.span(receiver))?
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -647,6 +650,11 @@ impl Builder<'_, '_> {
         }
         let receiver = descriptor.receiver.expression();
         let receiver_root = self.ungrouped_expr(receiver)?;
+        // 字段容器只能经所属对象的共享借用取得；可复制元素先复制，才不会与接收者对同一对象
+        // 另一字段的独占借用冲突（`h.p.add(h.xs[0])`）。
+        if self.inputs.is_field_projection(receiver) && !self.move_only(parameter) {
+            return Ok(None);
+        }
         let (owner, mut created, mut reads) = if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let view = *self
@@ -655,7 +663,7 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (view, Vec::new(), Vec::new())
         } else if self.is_enum_projection(receiver_root)
-            || (self.is_unit(parameter) && self.inputs.is_field_projection(receiver))
+            || self.inputs.is_field_projection(receiver)
         {
             let container_ty = self.expression_type(receiver)?;
             let (owner, created, mut reads) = self
@@ -663,6 +671,8 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             reads.push(receiver);
             (owner, created, reads)
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -790,10 +800,8 @@ impl Builder<'_, '_> {
                 span,
             )?;
         } else {
-            let binding = *self
-                .bindings
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let owner = self.mutation_owner(receiver, symbol, span)?;
+            let binding = owner.slot;
             self.push(
                 ROp::ContainerAppend {
                     owner: binding,
@@ -802,6 +810,7 @@ impl Builder<'_, '_> {
                 vec![binding],
                 span,
             )?;
+            self.finish_mutation(owner, span)?;
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.element()))?;
         self.drops(UnitDropPoint::CallReturn(id))?;

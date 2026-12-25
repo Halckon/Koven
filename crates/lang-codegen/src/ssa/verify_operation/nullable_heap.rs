@@ -1,7 +1,8 @@
-//! Shared borrow widening of a plain heap owner to its exact nullable handle.
+//! Shared borrow widening of an owner to the nullable form that shares its layout.
 use crate::ssa::model::{LoanKind, Module, SsaTypeId, SsaTypeKind};
 
-/// Plain heap owner and its exact nullable handle use the same pointer slot.
+/// A plain heap owner and its nullable handle use the same pointer slot; a sequential
+/// container and its niche nullable differ only in whether the data pointer may be null.
 pub(super) fn shared_nullable_heap_widening(
     module: &Module,
     source_kind: LoanKind,
@@ -9,14 +10,23 @@ pub(super) fn shared_nullable_heap_widening(
     expected: SsaTypeId,
 ) -> bool {
     source_kind == LoanKind::Shared
-        && matches!(
-            module.type_kind(actual),
-            Some(SsaTypeKind::HeapOwner { boxed: false, .. })
-        )
-        && matches!(
-            module.type_kind(expected),
-            Some(SsaTypeKind::NullableHandle { inner }) if *inner == actual
-        )
+        && match module.type_kind(expected) {
+            Some(SsaTypeKind::NullableHandle { inner }) => {
+                *inner == actual
+                    && matches!(
+                        module.type_kind(actual),
+                        Some(SsaTypeKind::HeapOwner { boxed: false, .. })
+                    )
+            }
+            Some(SsaTypeKind::InlineNullable { inner, niche: true }) => {
+                *inner == actual
+                    && matches!(
+                        module.type_kind(actual),
+                        Some(SsaTypeKind::SequentialContainer { .. })
+                    )
+            }
+            _ => false,
+        }
 }
 
 #[cfg(test)]
