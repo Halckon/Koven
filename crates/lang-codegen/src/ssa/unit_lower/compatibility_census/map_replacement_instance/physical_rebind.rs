@@ -11,6 +11,7 @@ pub(super) fn assert_same_round_replacement(
     module: &Module,
     function: &Function,
     spans: [Span; 2],
+    if_span: Span,
     condition_span: Span,
 ) {
     let unique = |predicate: &dyn Fn(&Operation) -> bool| {
@@ -267,7 +268,9 @@ pub(super) fn assert_same_round_replacement(
                 when_true,
                 when_false,
             } => {
-                assert_eq!(term.origin, Origin::Source(condition_span));
+                // The conditional terminator is anchored to the full authored
+                // if, while its producing Read is anchored to the flag operand.
+                assert_eq!(term.origin, Origin::Source(if_span));
                 assert_eq!(read.block, block_id);
                 assert_eq!(
                     condition, flag_value,

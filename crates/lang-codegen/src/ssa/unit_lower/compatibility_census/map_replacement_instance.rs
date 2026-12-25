@@ -159,14 +159,14 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
             Some(OwnershipBindingKind::Shared)
         );
         let ast = unit.parsed().ast().expressions();
-        let [condition] = ast
+        let [(if_span, condition)] = ast
             .iter()
             .filter_map(|(_, node)| match node.payload() {
                 Expression::If { condition, .. }
                     if node.span().start() >= origin.span().start()
                         && node.span().end() <= origin.span().end() =>
                 {
-                    Some(*condition)
+                    Some((node.span(), *condition))
                 }
                 _ => None,
             })
@@ -176,6 +176,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
         };
         let node = ast.get(condition).unwrap();
         let condition_span = node.span();
+        assert_eq!(unit.sources().slice(if_span), Ok("if (flag) { break }"));
         assert!(matches!(node.payload(), Expression::Name));
         assert_eq!(unit.sources().slice(condition_span), Ok("flag"));
         let [reference] = unit
@@ -235,6 +236,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
             module,
             function,
             [span_of(old.0), span_of(new.0)],
+            if_span,
             condition_span,
         );
         println!(
