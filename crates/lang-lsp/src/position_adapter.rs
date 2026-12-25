@@ -67,8 +67,8 @@ pub(crate) fn apply_content_changes(
             text.clone_from(&change.text);
             continue;
         };
-        let start_byte = utf16_pos_in_text(&text, range.start)?;
-        let end_byte = utf16_pos_in_text(&text, range.end)?;
+        let start_byte = change_offset(&text, range.start)?;
+        let end_byte = change_offset(&text, range.end)?;
         if !crate::position_adapter_kernel::change_byte_range_valid(start_byte, end_byte) {
             return Err(PositionMappingError::InvalidChangeRange);
         }
@@ -77,7 +77,21 @@ pub(crate) fn apply_content_changes(
     Ok(text)
 }
 
+/// 变更端点：character 超过行尾时按 LSP 规定取行尾；不存在的行仍是错误。
+fn change_offset(text: &str, pos: Position) -> Result<usize, PositionMappingError> {
+    locate_utf16(text, pos).map(|(offset, _)| offset)
+}
+
+/// 查询用 cursor 只接受真实存在的位置，不做钳制。
 fn utf16_pos_in_text(text: &str, pos: Position) -> Result<usize, PositionMappingError> {
+    match locate_utf16(text, pos)? {
+        (offset, true) => Ok(offset),
+        (_, false) => Err(PositionMappingError::InvalidChangeRange),
+    }
+}
+
+/// 返回 position 的 byte offset 及其是否精确存在；character 超过行尾时给出行尾与 `false`。
+fn locate_utf16(text: &str, pos: Position) -> Result<(usize, bool), PositionMappingError> {
     let target_line =
         usize::try_from(pos.line).map_err(|_| PositionMappingError::PositionOverflow)?;
     let target_col =
@@ -95,18 +109,16 @@ fn utf16_pos_in_text(text: &str, pos: Position) -> Result<usize, PositionMapping
     let mut utf16 = 0usize;
     for (rel, ch) in text[line_start..content_end].char_indices() {
         match crate::position_adapter_kernel::utf16_column_step(utf16, ch.len_utf16(), target_col) {
-            crate::position_adapter_kernel::Utf16ColumnStep::Hit => return Ok(line_start + rel),
+            crate::position_adapter_kernel::Utf16ColumnStep::Hit => {
+                return Ok((line_start + rel, true));
+            }
             crate::position_adapter_kernel::Utf16ColumnStep::SplitSurrogate => {
                 return Err(PositionMappingError::InsideSurrogatePair);
             }
             crate::position_adapter_kernel::Utf16ColumnStep::Advance(next) => utf16 = next,
         }
     }
-    if utf16 == target_col {
-        Ok(content_end)
-    } else {
-        Err(PositionMappingError::InvalidChangeRange)
-    }
+    Ok((content_end, utf16 == target_col))
 }
 
 /// 按 LSP 行尾规则定位已校验的 byte offset，返回 (行, UTF-16 列)。

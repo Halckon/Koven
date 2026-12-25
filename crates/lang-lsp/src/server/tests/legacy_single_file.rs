@@ -176,7 +176,7 @@ fn assert_document(
     source: &str,
 ) {
     let document = documents.get(uri.as_str()).expect("committed document");
-    assert_eq!(document.version, version);
+    assert_eq!(document.version(), version);
     assert_recovery_snapshot(&document.analysis, document.source_id, uri, source);
 }
 

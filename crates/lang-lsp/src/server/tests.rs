@@ -34,6 +34,9 @@ mod missing_names;
 mod missing_pattern_closer;
 mod snapshot_lifecycle;
 mod source_set;
+mod spec1335_reload;
+mod spec1335_sync;
+mod spec1335_uri;
 
 fn initialize(client: &Connection) {
     initialize_with_options(client, None);

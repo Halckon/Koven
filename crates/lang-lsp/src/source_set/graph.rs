@@ -26,6 +26,13 @@ impl ProjectGraph {
         let owner = self.owners_by_uri.get(uri)?;
         Some((owner, &self.projects.get(owner)?.dependencies))
     }
+
+    /// 源改用另一种 URI 拼写时保持其项目归属。
+    pub(super) fn rename_uri(&mut self, old: &str, new: &str) {
+        if let Some(owner) = self.owners_by_uri.remove(old) {
+            self.owners_by_uri.insert(new.to_owned(), owner);
+        }
+    }
 }
 
 pub(super) fn parse(value: &Value) -> Result<SourceSetConfig, Error> {

@@ -15,9 +15,11 @@ mod diagnostic_adapter_kernel;
 mod diagnostic_adapter_kernel_kani;
 #[cfg(test)]
 mod diagnostic_adapter_kernel_tests;
+mod entry_point;
 mod formatting;
 mod ide_features;
 mod navigation_extras;
+mod open_text;
 mod position_adapter;
 mod position_adapter_kernel;
 #[cfg(kani)]

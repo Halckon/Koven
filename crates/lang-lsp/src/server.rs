@@ -1,25 +1,22 @@
 //! LSP lifecycle、打开文档状态与诊断发布。
 
 mod capabilities;
+mod documents;
 mod ide_p3_requests;
 mod ide_p4_requests;
 mod ide_requests;
 mod notifications;
+mod text_sync;
 
 use std::{collections::BTreeMap, error::Error, fmt};
 
-use lang_frontend::source::SourceId;
-
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DidSaveTextDocumentParams, GotoDefinitionParams, GotoDefinitionResponse, InitializeParams,
-    InitializeResult, Location, LogMessageParams, MessageType, PublishDiagnosticsParams,
-    ServerInfo, Uri,
+    GotoDefinitionParams, GotoDefinitionResponse, InitializeParams, InitializeResult, Location,
+    LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Uri,
     notification::{
-        DidChangeConfiguration, DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument,
-        DidOpenTextDocument, DidSaveTextDocument, LogMessage, Notification as LspNotification,
-        PublishDiagnostics,
+        DidChangeConfiguration, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
+        DidSaveTextDocument, Exit, LogMessage, Notification as LspNotification, PublishDiagnostics,
     },
     request::{
         Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, Formatting, GotoDefinition,
@@ -30,14 +27,23 @@ use lsp_types::{
 };
 
 use crate::{
-    analysis::{AnalysisError, analyze},
+    analysis::AnalysisError,
     diagnostic_adapter::{DiagnosticMappingError, convert_unit_diagnostics_with_context},
-    position_adapter::{PositionMappingError, apply_content_changes, byte_offset, span_range},
+    position_adapter::{PositionMappingError, byte_offset, span_range},
     semantic_tokens::SemanticTokenCache,
     source_set::SourceSetConfig,
-    unit_analysis_snapshot::UnitAnalysisSnapshot,
     unit_session::{UnitDefinitionQueryError, UnitPublication, UnitSession, UnitSessionError},
     workspace_manifest,
+};
+
+#[cfg(test)]
+use self::text_sync::{handle_single_document_notification, handle_unit_notification};
+use self::{
+    documents::{OpenDocument, SessionState},
+    notifications::WorkspaceSelection,
+    text_sync::{
+        handle_single_document_notification_with_options, handle_unit_notification_with_options,
+    },
 };
 
 /// `lang-lsp` 运行选项；默认全关闭以精确保留 ADR-0021 既有行为。
@@ -120,7 +126,7 @@ pub(crate) fn run_with_options(
         }
     };
     let explicit_source_set = source_set.is_some();
-    let mut member = initialize_params
+    let member = initialize_params
         .initialization_options
         .as_ref()
         .and_then(|value| value.pointer("/koven/member"))
@@ -134,6 +140,7 @@ pub(crate) fn run_with_options(
     } else {
         (source_set, None)
     };
+    let mut selection = WorkspaceSelection::new(member);
     let (mut state, initial_publications) = match source_set {
         Some(config) => match UnitSession::new_with_options(
             config,
@@ -210,6 +217,18 @@ pub(crate) fn run_with_options(
                     return Ok(());
                 }
                 let Request { id, method, params } = request;
+                // 快照落后于客户端文本时，按旧位置算出的结果必然错误；客户端会忽略或重试此错误码。
+                if state.is_stale_for(&method, &params) {
+                    send_response(
+                        &connection,
+                        Response::new_err(
+                            id,
+                            ErrorCode::ContentModified as i32,
+                            "document changed since the last successful analysis".to_owned(),
+                        ),
+                    )?;
+                    continue;
+                }
                 macro_rules! dispatch_json {
                     ($result:expr) => {{
                         let response = match $result {
@@ -309,12 +328,17 @@ pub(crate) fn run_with_options(
                     }
                 }
             }
+            // 正常的 exit 由 `handle_shutdown` 消费；走到这里说明没有先收到 shutdown。
+            Message::Notification(notification) if notification.method == Exit::METHOD => {
+                return Err(ServerError::ExitWithoutShutdown);
+            }
             Message::Notification(notification) => {
                 if notification.method.as_str() == DidCloseTextDocument::METHOD
                     && let Some(uri) = notification_document_uri(&notification)
                 {
                     token_cache.remove(uri.as_str());
                 }
+                let method = notification.method.clone();
                 if let Err(error) = handle_notification(
                     &connection,
                     notification,
@@ -322,52 +346,23 @@ pub(crate) fn run_with_options(
                     options,
                     &initialize_params,
                     explicit_source_set,
-                    &mut member,
+                    &mut selection,
                 ) {
                     send_log(&connection, error.to_string())?;
                 }
+                notifications::retry_reload(
+                    &connection,
+                    &method,
+                    &mut state,
+                    options,
+                    &initialize_params,
+                    &mut selection,
+                )?;
             }
             Message::Response(_) => {}
         }
     }
     Ok(())
-}
-
-struct OpenDocument {
-    version: i32,
-    source_id: SourceId,
-    analysis: UnitAnalysisSnapshot,
-}
-
-enum SessionState {
-    SingleDocument(BTreeMap<String, OpenDocument>),
-    Unit {
-        session: Box<UnitSession>,
-        fallback: BTreeMap<String, OpenDocument>,
-    },
-}
-
-impl OpenDocument {
-    fn analyze(uri: &Uri, version: i32, text: &str) -> Result<Self, AnalysisError> {
-        let (source_id, analysis) = analyze(uri.as_str(), text)?;
-        Ok(Self {
-            version,
-            source_id,
-            analysis,
-        })
-    }
-
-    fn version(&self) -> i32 {
-        self.version
-    }
-
-    fn text(&self) -> Option<&str> {
-        self.analysis
-            .name_snapshot()
-            .sources()
-            .source_text(self.source_id)
-            .ok()
-    }
 }
 
 fn handle_notification(
@@ -377,7 +372,7 @@ fn handle_notification(
     options: ServerOptions,
     initialize_params: &InitializeParams,
     explicit_source_set: bool,
-    member: &mut serde_json::Value,
+    selection: &mut WorkspaceSelection,
 ) -> Result<(), NotificationError> {
     if matches!(
         notification.method.as_str(),
@@ -390,7 +385,7 @@ fn handle_notification(
                 state,
                 options,
                 initialize_params,
-                member,
+                selection,
             )?;
         }
         return Ok(());
@@ -414,6 +409,14 @@ fn handle_notification(
                 return Ok(());
             }
             let doc_uri = notification_document_uri(&notification);
+            if options.workspace_manifest
+                && notification.method == DidOpenTextDocument::METHOD
+                && let Some(uri) = &doc_uri
+                && let Some(replaced) = session.adopt_client_uri(uri)
+            {
+                // 旧拼写不再发布，先清空其上的诊断。
+                publish(connection, replaced, None, Vec::new())?;
+            }
             let in_session = doc_uri
                 .as_ref()
                 .is_some_and(|uri| session.contains_uri(uri));
@@ -447,184 +450,6 @@ fn handle_notification(
 fn notification_document_uri(notification: &Notification) -> Option<Uri> {
     let uri_value = notification.params.get("textDocument")?.get("uri")?;
     serde_json::from_value(uri_value.clone()).ok()
-}
-
-#[cfg(test)]
-fn handle_single_document_notification(
-    connection: &Connection,
-    notification: Notification,
-    documents: &mut BTreeMap<String, OpenDocument>,
-) -> Result<(), NotificationError> {
-    handle_single_document_notification_with_options(
-        connection,
-        notification,
-        documents,
-        false,
-        false,
-    )
-}
-
-fn handle_single_document_notification_with_options(
-    connection: &Connection,
-    notification: Notification,
-    documents: &mut BTreeMap<String, OpenDocument>,
-    enrich_diagnostics: bool,
-    allow_incremental: bool,
-) -> Result<(), NotificationError> {
-    match notification.method.as_str() {
-        DidOpenTextDocument::METHOD => {
-            let params: DidOpenTextDocumentParams = serde_json::from_value(notification.params)?;
-            let uri = params.text_document.uri;
-            if allow_incremental && documents.contains_key(uri.as_str()) {
-                return Ok(());
-            }
-            let document = OpenDocument::analyze(
-                &uri,
-                params.text_document.version,
-                &params.text_document.text,
-            )?;
-            publish_document(connection, &uri, &document, enrich_diagnostics)?;
-            documents.insert(uri.as_str().to_owned(), document);
-        }
-        DidChangeTextDocument::METHOD => {
-            let params: DidChangeTextDocumentParams = serde_json::from_value(notification.params)?;
-            let Some(existing) = documents.get(params.text_document.uri.as_str()) else {
-                return Ok(());
-            };
-            // 脱离所选成员的文档仍可能重新加入，不能让旧编辑覆盖较新版本。
-            if allow_incremental
-                && crate::unit_session_kernel::check_overlay_change(
-                    Some(existing.version()),
-                    params.text_document.version,
-                )
-                .is_err()
-            {
-                return Ok(());
-            }
-            let new_text = if allow_incremental {
-                let current_text = existing
-                    .analysis
-                    .name_snapshot()
-                    .sources()
-                    .source_text(existing.source_id)
-                    .map_err(PositionMappingError::from)?;
-                apply_content_changes(current_text, &params.content_changes)?
-            } else {
-                let first = params.content_changes.first();
-                if !crate::server_kernel::is_valid_single_full_change(
-                    params.content_changes.len(),
-                    first.is_some_and(|c| c.range.is_some()),
-                    first.is_some_and(|c| c.range_length.is_some()),
-                ) {
-                    return Err(NotificationError::ExpectedSingleFullChange);
-                }
-                let change = &params.content_changes[0];
-                change.text.clone()
-            };
-            let document = OpenDocument::analyze(
-                &params.text_document.uri,
-                params.text_document.version,
-                &new_text,
-            )?;
-            publish_document(
-                connection,
-                &params.text_document.uri,
-                &document,
-                enrich_diagnostics,
-            )?;
-            documents.insert(params.text_document.uri.as_str().to_owned(), document);
-        }
-        DidCloseTextDocument::METHOD => {
-            let params: DidCloseTextDocumentParams = serde_json::from_value(notification.params)?;
-            documents.remove(params.text_document.uri.as_str());
-            publish(connection, params.text_document.uri, None, Vec::new())?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn handle_unit_notification(
-    connection: &Connection,
-    notification: Notification,
-    session: &mut UnitSession,
-) -> Result<(), NotificationError> {
-    handle_unit_notification_with_options(connection, notification, session, false)
-}
-
-fn handle_unit_notification_with_options(
-    connection: &Connection,
-    notification: Notification,
-    session: &mut UnitSession,
-    allow_incremental: bool,
-) -> Result<(), NotificationError> {
-    let update = match notification.method.as_str() {
-        DidOpenTextDocument::METHOD => {
-            let params: DidOpenTextDocumentParams = serde_json::from_value(notification.params)?;
-            session.prepare_open(
-                &params.text_document.uri,
-                params.text_document.version,
-                params.text_document.text,
-            )?
-        }
-        DidChangeTextDocument::METHOD => {
-            let params: DidChangeTextDocumentParams = serde_json::from_value(notification.params)?;
-            let new_text = if allow_incremental {
-                let Some(current_text) = session.overlay_text(&params.text_document.uri) else {
-                    return Err(NotificationError::Unit(UnitSessionError::Protocol(
-                        format!(
-                            "source-set didChange references unopened URI {:?}",
-                            params.text_document.uri.as_str()
-                        ),
-                    )));
-                };
-                apply_content_changes(current_text, &params.content_changes)?
-            } else {
-                let first = params.content_changes.first();
-                if !crate::server_kernel::is_valid_single_full_change(
-                    params.content_changes.len(),
-                    first.is_some_and(|c| c.range.is_some()),
-                    first.is_some_and(|c| c.range_length.is_some()),
-                ) {
-                    return Err(NotificationError::ExpectedSingleFullChange);
-                }
-                let change = &params.content_changes[0];
-                change.text.clone()
-            };
-            session.prepare_change(
-                &params.text_document.uri,
-                params.text_document.version,
-                new_text,
-            )?
-        }
-        DidSaveTextDocument::METHOD => {
-            let params: DidSaveTextDocumentParams = serde_json::from_value(notification.params)?;
-            let uri = &params.text_document.uri;
-            let saved_text = params
-                .text
-                .or_else(|| session.overlay_text(uri).map(str::to_owned))
-                .or_else(|| {
-                    workspace_manifest::file_uri_to_path(uri)
-                        .and_then(|p| std::fs::read_to_string(p).ok())
-                });
-            let Some(saved_text) = saved_text else {
-                return Ok(());
-            };
-            let Some(update) = session.prepare_base_refresh(uri, saved_text)? else {
-                return Ok(());
-            };
-            update
-        }
-        DidCloseTextDocument::METHOD => {
-            let params: DidCloseTextDocumentParams = serde_json::from_value(notification.params)?;
-            session.prepare_close(&params.text_document.uri)?
-        }
-        _ => return Ok(()),
-    };
-    publish_unit(connection, update.publications())?;
-    session.commit(update);
-    Ok(())
 }
 
 fn publish_unit(
@@ -662,7 +487,12 @@ fn publish_document(
     .into_iter()
     .next()
     .ok_or(DiagnosticMappingError::UnknownSource(document.source_id))?;
-    publish(connection, uri.clone(), Some(document.version), diagnostics)
+    publish(
+        connection,
+        uri.clone(),
+        Some(document.version()),
+        diagnostics,
+    )
 }
 
 fn map_unit_query_error(error: UnitDefinitionQueryError) -> RequestError {
@@ -893,6 +723,7 @@ pub(crate) enum ServerError {
     Json(serde_json::Error),
     Internal(String),
     Disconnected,
+    ExitWithoutShutdown,
 }
 
 impl fmt::Display for ServerError {
@@ -902,6 +733,7 @@ impl fmt::Display for ServerError {
             Self::Json(error) => write!(formatter, "invalid LSP JSON payload: {error}"),
             Self::Internal(message) => write!(formatter, "LSP internal failure: {message}"),
             Self::Disconnected => formatter.write_str("LSP connection disconnected"),
+            Self::ExitWithoutShutdown => formatter.write_str("LSP exit received before shutdown"),
         }
     }
 }
