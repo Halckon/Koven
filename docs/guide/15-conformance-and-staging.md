@@ -622,3 +622,4 @@ v0.100 继承 v0.99，不新增语法、关键字与诊断码，只明确三处�
 wildcard 歧义（Phase 2）；顺序容器与 `View` 的 MoveOnly 元素可作为比较、`String` 拼接与插值的操作数按共享借用读取
 （Phase 3，Phase 4/5 只做借用读取，不复制元素）。`when` 主体、`in`、Elvis、`!!`、解构与 owned 初始化中的 MoveOnly 元素读取
 不在本版，继续按既有规则拒绝。两个 exact import 的同名冲突规则不变。
+`View` 的 Copyable 元素下标与 `List` 一致（2026-12-25 用户裁定，[SPEC-1336](../specs/active/1336-view-copyable-index.md)）。
