@@ -360,26 +360,52 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
             "live-held-fe rooted={rooted} held={held:?} source={owned_expr:?}/{owned_span:?} drop={held_drop:?} provider={provider_drop:?}"
         );
 
-        let (lowered, completed) = observe(|| unit.lower_entry(declaration));
-        let (program, entry) = lowered.expect("original ordinary Compatibility lowers");
-        verify_program(&program).expect("actual default SSA verifies");
-        crate::llvm::render_verified_program(&program).expect("actual structural LLVM verifies");
+        assert_eq!(
+            unit.sources().source_name(span.source_id()),
+            Ok("p/main.ko")
+        );
+        assert_eq!(span.source_id(), unit.parsed().source_id());
+        // Observe gates from exactly the existing ordinary lowering. Resolve
+        // them against the same successfully verified function, not a replay.
+        let (program, entry) = crate::ssa::refine::route_gate_trace::observe(
+            &[("p/main.ko", span.start(), span.end())],
+            || {
+                let (lowered, completed) = observe(|| unit.lower_entry(declaration));
+                let (program, entry) = lowered.expect("original ordinary Compatibility lowers");
+                verify_program(&program).expect("actual default SSA verifies");
+                crate::llvm::render_verified_program(&program)
+                    .expect("actual structural LLVM verifies");
+                let function = program
+                    .module(entry.module())
+                    .unwrap()
+                    .function(entry)
+                    .unwrap();
+                assert_eq!(function.origin, Origin::Source(span));
+                let key = (function.name.clone(), span.start(), span.end());
+                let records: Vec<_> = completed
+                    .iter()
+                    .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
+                    .collect();
+                let [route] = records.as_slice() else {
+                    panic!("one actual ordinary completed route: {records:?}");
+                };
+                crate::ssa::refine::route_gate_trace::verify(|path, start, end| {
+                    assert_eq!((path, start, end), ("p/main.ko", span.start(), span.end()));
+                    (span, *route)
+                });
+                assert_eq!(
+                    records,
+                    ["compatibility"],
+                    "actual ordinary completed route"
+                );
+                (program, entry)
+            },
+        );
         let function = program
             .module(entry.module())
             .unwrap()
             .function(entry)
             .unwrap();
-        assert_eq!(function.origin, Origin::Source(span));
-        let key = (function.name.clone(), span.start(), span.end());
-        let records: Vec<_> = completed
-            .iter()
-            .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
-            .collect();
-        assert_eq!(
-            records,
-            ["compatibility"],
-            "actual ordinary completed route"
-        );
         let find_local = |symbol, name_span| {
             let [row] = function
                 .debug_locals
