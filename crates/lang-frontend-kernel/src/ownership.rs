@@ -89,6 +89,7 @@ impl FlowState {
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::BorrowOpen { source, .. }
+            | Op::BorrowRebind { source, .. }
             | Op::Write(source)
             | Op::MoveComponent { place: source, .. }
             | Op::Escape(source) => open(source.local),
@@ -428,8 +429,18 @@ fn visit_block(
                     )));
                 }
             }
-            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
-                borrows::transfer(input, &stmt.op, slots, &mut state.held, &mut emit);
+            Op::BorrowOpen { .. }
+            | Op::BorrowRebind { .. }
+            | Op::BorrowUse(_)
+            | Op::BorrowClose(_) => {
+                borrows::transfer(
+                    input,
+                    &stmt.op,
+                    slots,
+                    &state.roots,
+                    &mut state.held,
+                    &mut emit,
+                );
             }
         }
     }

@@ -81,6 +81,7 @@ fn simulate_flow_plan(input: &Input, fp: &FlowFlagPlan, trace: &[BlockId]) -> Ve
             match &stmt.op {
                 Op::StorageLive(_)
                 | Op::BorrowOpen { .. }
+                | Op::BorrowRebind { .. }
                 | Op::BorrowUse(_)
                 | Op::BorrowClose(_)
                 | Op::Write(_)

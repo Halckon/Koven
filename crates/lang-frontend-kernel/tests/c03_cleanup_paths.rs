@@ -253,6 +253,7 @@ fn simulate_flag_plan(input: &Input, fp: &FlowFlagPlan, trace: &[BlockId]) -> Si
                     }
                 }
                 Op::BorrowOpen { .. }
+                | Op::BorrowRebind { .. }
                 | Op::BorrowUse(_)
                 | Op::BorrowClose(_)
                 | Op::Write(_)
