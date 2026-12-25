@@ -764,8 +764,9 @@ impl<'a> BodyChecker<'a> {
                         // value, accepting an effectful external here would silently erase
                         // cross-thread, abort, or stdout facts. Direct calls are handled in calls.rs
                         // and retain those effects.
+                        // The deferred result is rejected by final admission, as `::name` is.
                         if !signature.effects.is_empty() {
-                            return Err(CompilationUnitTypeError::UnsupportedBody(span));
+                            return Ok(self.deferred_type(DeferredReason::OverloadSelection));
                         }
                         let parameters = signature
                             .parameters
@@ -782,12 +783,14 @@ impl<'a> BodyChecker<'a> {
                             return_type,
                         }))
                     }
+                    Some(ExternalTypeBinding::IntrinsicCallable(_)) => {
+                        Ok(self.deferred_type(DeferredReason::OverloadSelection))
+                    }
                     None => Ok(self.deferred_type(DeferredReason::UnboundExternalType)),
                     Some(
                         ExternalTypeBinding::Builtin(_)
                         | ExternalTypeBinding::Capability(_)
-                        | ExternalTypeBinding::Intrinsic(_)
-                        | ExternalTypeBinding::IntrinsicCallable(_),
+                        | ExternalTypeBinding::Intrinsic(_),
                     ) => Err(CompilationUnitTypeError::UnsupportedBody(span)),
                 }
             }

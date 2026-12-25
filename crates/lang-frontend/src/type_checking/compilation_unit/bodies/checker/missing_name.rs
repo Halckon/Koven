@@ -36,6 +36,13 @@ impl BodyChecker<'_> {
         {
             return Ok(self.error_type());
         }
+        // 重载组作值没有唯一目标，与 `::name` 相同，由最终准入拒绝。
+        if matches!(
+            self.reference(source, span, Namespace::Value),
+            Some(UnitReferenceTarget::OverloadSet(_) | UnitReferenceTarget::ExternalOverloadSet(_))
+        ) {
+            return Ok(self.deferred_type(DeferredReason::OverloadSelection));
+        }
         Err(CompilationUnitTypeError::UnsupportedBody(span))
     }
 

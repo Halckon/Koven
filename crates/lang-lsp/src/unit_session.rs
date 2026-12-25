@@ -511,6 +511,12 @@ impl UnitSnapshot {
             let text = overlays
                 .get(source.uri().as_str())
                 .map_or(source.text(), |overlay| overlay.text.as_str());
+            #[cfg(test)]
+            if text.contains(crate::analysis::INJECTED_FAILURE) {
+                return Err(UnitSessionError::Protocol(
+                    "injected analysis failure".into(),
+                ));
+            }
             let source_id = sources.add_source(source.uri().as_str(), text)?;
             let mut descriptor =
                 UnitSourceDescriptor::new(source.root(), source.logical_path(), source_id);
