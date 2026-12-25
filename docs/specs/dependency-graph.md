@@ -13,6 +13,7 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1335["S1335<br/>E5 第三轮复审：上轮未查范围"]
+  S1336["S1336<br/>View 的 Copyable 元素下标与 List 一致"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -37,6 +38,7 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1335
+ARCH --> S1336
 ```
 
 ## 节点链接
@@ -46,6 +48,7 @@ ARCH --> S1335
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](active/1335-e5-third-layered-review.md) |
+| SPEC-1336 | active | [1336-view-copyable-index.md](active/1336-view-copyable-index.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

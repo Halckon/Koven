@@ -165,6 +165,9 @@ receiver 以 Borrow 方式先求值，随后对 index 求值一次。index 在 `
 - 例外是只读运算的操作数：`==`、`!=`、`<`、`<=`、`>`、`>=` 的任一侧、`String` 拼接 `+` 的任一侧，以及字符串插值中的
   `container[i]`（`View<T>` 同样适用，可带分组括号）按共享借用读取元素，不移动也不复制；运算本身仍须对该类型合法。
   借用从该操作数求值起保持到整个运算（插值为整个字符串）完成，期间移动或变异容器按既有规则报 L0135；
+- `View<T>` 的只读下标 `view[i]` 在 `T: Copyable` 时与 `List<T>` 一致：任何值语境都按 `Int` 索引取得 owned copy，
+  索引相对当前范围起点，以 `view.size` 为界做同样的边界检查。`T` 不满足 `Copyable` 时，`View` 下标只用于上一条的只读运算。
+  两种情形都不能写入或取 `&view[i]`；
 - 在调用实参中，`use(container[i])` 对三种顺序容器都合法（借用由 callee 的 `Borrow` 契约
   自动确定，调用点无 marker）；`mutate(&container[i])` 只对 `Array<T>` 和
   `MutableList<T>` 合法，且 `&` 标注仍是必需项（`Inout` 契约的调用点拼写是符号 `&`，
@@ -573,6 +576,7 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 | 公开接口（`koven.algorithms` / `View<T>`） | 合同 |
 |---|---|
 | `View<T>.size: Int` | 内建只读属性，当前范围元素个数（无需 import） |
+| `view[index: Int]` | 只读下标（无需 import）；规则见[索引是 place](#索引是-place不是隐式-owned-返回) |
 | `take(source: List<T>, count: Int): View<T> from source` / `List<T>.take(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 保留前 `min(count, size)` 个元素 |
 | `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
 | `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
