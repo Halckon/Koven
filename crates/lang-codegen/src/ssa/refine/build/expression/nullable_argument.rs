@@ -78,7 +78,24 @@ impl Builder<'_, '_> {
         let (source, local) = if let Some(proof) = self.narrowed_view(argument)? {
             (proof, None)
         } else if let Some(&loan) = self.borrowed.get(&symbol) {
-            (loan, None)
+            match self.body.slots[loan.0] {
+                // `inout` 形参先降为同类型的共享借用，再改成可空视图。
+                EntityType::Loan {
+                    kind: crate::ssa::model::LoanKind::Exclusive,
+                    target,
+                } => {
+                    let shared = self.value(
+                        ROp::SharedReborrow { source: loan },
+                        EntityType::Loan {
+                            kind: crate::ssa::model::LoanKind::Shared,
+                            target,
+                        },
+                        span,
+                    )?;
+                    (shared, Some(shared))
+                }
+                _ => (loan, None),
+            }
         } else {
             let owner = self.owner_name(root, root_span)?;
             let loan = self

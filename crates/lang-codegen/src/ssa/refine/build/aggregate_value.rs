@@ -251,6 +251,12 @@ impl Builder<'_, '_> {
                 .typed
                 .aggregate_projection(self.unit(ungrouped))
                 .is_some()
+                // `xs[i].id` 同样沿元素借用读取，不把 MoveOnly 元素取出容器。
+                || self
+                    .inputs
+                    .typed
+                    .element_place(self.unit(ungrouped))
+                    .is_some()
         } else {
             false
         };

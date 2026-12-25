@@ -534,6 +534,7 @@ impl Builder<'_, '_> {
         } else {
             let symbol = fact.symbol();
             let inner = self.c(fact.narrowed_type());
+            self.sync_dead();
             match self.active_typed_borrow_view(symbol) {
                 None if !self.dead.contains(&symbol) => {
                     let owner = self

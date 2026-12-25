@@ -29,6 +29,7 @@ mod indexed_borrow_correlation;
 mod indexed_caller_identity;
 mod indexed_copy_field;
 pub use drop_planner::alternative_terminal_lane::Plan as AlternativeOwnedTerminalPlan;
+mod element_field_read;
 mod elvis;
 mod escape_witness;
 mod flow;
@@ -859,6 +860,7 @@ struct Checker<'a> {
     active_indexed_copy_use: Option<ExpressionId>,
     indexed_caller_item: Option<crate::type_checking::UnitItemId>,
     indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
+    element_field_reads: BTreeMap<UnitExpressionId, element_field_read::ElementFieldRead>,
     indexed_publication_obligations: Option<Vec<borrow_result::IndexedBorrowPublicationObligation>>,
     test_state: flow::CheckerTestState,
     same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,

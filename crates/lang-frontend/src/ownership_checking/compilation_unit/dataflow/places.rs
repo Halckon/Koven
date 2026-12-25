@@ -53,6 +53,14 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.projected_element(expression)?.is_some())
+    }
+
+    /// The element subscript reached by such a field projection chain.
+    pub(super) fn projected_element(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let mut current = expression;
         let mut projected = false;
         loop {
@@ -63,22 +71,27 @@ impl Checker<'_> {
                         .typed
                         .aggregate_projection(self.unit_expression(current))
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
                         projection.receiver()
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     if projection.kind() != UnitAggregateProjectionKind::Field
                         || receiver.source_unit() != self.source_unit
                     {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     projected = true;
                     current = receiver.expression();
                 }
-                _ => return Ok(projected && self.element_place_descriptor(current)?.is_some()),
+                _ => {
+                    return Ok(
+                        (projected && self.element_place_descriptor(current)?.is_some())
+                            .then_some(current),
+                    );
+                }
             }
         }
     }

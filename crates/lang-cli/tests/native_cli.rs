@@ -107,6 +107,8 @@ mod container_get_or_null_copyable_nullable;
 #[path = "native_cli/mutable_list_delivery.rs"]
 mod mutable_list_delivery;
 
+#[path = "native_cli/everyday_reads.rs"]
+mod everyday_reads;
 #[path = "native_cli/final_type_admission.rs"]
 mod final_type_admission;
 
@@ -159,6 +161,8 @@ mod narrowed_capture;
 mod narrowed_container_for;
 #[path = "native_cli/narrowed_container_mutation.rs"]
 mod narrowed_container_mutation;
+#[path = "native_cli/narrowed_edge_reads.rs"]
+mod narrowed_edge_reads;
 #[path = "native_cli/narrowed_object_mutation.rs"]
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]

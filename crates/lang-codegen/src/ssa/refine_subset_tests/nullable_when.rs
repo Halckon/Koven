@@ -577,3 +577,20 @@ fun f(x: Double): Int = when (x) {
         }
     }
 }
+
+/// 借用的 `Box<T>?` 没有可用的判空视图：在准入处拒绝，不进入构建。
+#[test]
+fn borrowed_nullable_box_when_is_refused_before_lowering() {
+    let source = r#"
+value class Cell(val n: Int)
+fun entry(x: Box<Cell>?): Int { return when (x) { null -> 1
+    else -> 2 } }
+"#;
+    let failure = super::routing::routes_from_entry(source, "entry")
+        .0
+        .unwrap_err();
+    assert_eq!(
+        failure.kind,
+        crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+    );
+}
