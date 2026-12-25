@@ -130,14 +130,8 @@ impl BodyChecker<'_> {
         nominal: &UnitNominalSignature,
         receiver: Option<UnitTypeId>,
     ) -> Result<(), CompilationUnitTypeError> {
+        self.predeclare_rejected_members(source, body)?;
         for item in &body.members {
-            let node = self
-                .file(source)
-                .ast()
-                .items()
-                .get(*item)
-                .map_err(TypeCheckingError::from)?;
-            let span = node.span();
             match unwrapped_item(self.file(source), *item)?.clone() {
                 Item::Function { name, .. } if self.diagnosed_missing_name(source, name) => {
                     self.check_function_without_identity(
@@ -218,7 +212,11 @@ impl BodyChecker<'_> {
                 Item::Error => {}
                 Item::Modified { .. } => unreachable!("unwrapped_item removes modifiers"),
                 Item::Variable { .. } | Item::Classifier(_) | Item::Companion(_) => {
-                    return Err(CompilationUnitTypeError::UnsupportedBody(span));
+                    let previous = self.current_receiver;
+                    self.current_receiver = receiver;
+                    let result = self.check_rejected_member(source, *item);
+                    self.current_receiver = previous;
+                    result?;
                 }
             }
         }
