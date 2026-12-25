@@ -3,6 +3,7 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
+mod c1_asymmetric_nullable;
 mod canonical_std_graph;
 mod companion_factory;
 mod dead_callable_returning_if;
