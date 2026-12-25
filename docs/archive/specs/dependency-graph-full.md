@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1195 份）"]
+subgraph Garchive["已完成（archive，1196 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1196,6 +1196,7 @@ subgraph Garchive["已完成（archive，1195 份）"]
   S1377["S1377<br/>判空后原地改写对象"]
   S1378["S1378<br/>闭包读取外层已判空的绑定"]
   S1379["S1379<br/>选出的临时值直接作读取来源"]
+  S1380["S1380<br/>容器元素字段的日常读写"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1208,8 +1209,6 @@ end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
-end
-subgraph Gdrafts_v0101["v0.101（draft）"]
   S1381["S1381<br/>只读 borrow var 游标"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
@@ -4037,6 +4036,7 @@ S1330 --> S1334
 | SPEC-1377 | archive | [1377-v1-n03-narrowed-object-mutation.md](1377-v1-n03-narrowed-object-mutation.md) |
 | SPEC-1378 | archive | [1378-v1-n03-narrowed-captures.md](1378-v1-n03-narrowed-captures.md) |
 | SPEC-1379 | archive | [1379-v1-n03-joined-temporaries.md](1379-v1-n03-joined-temporaries.md) |
+| SPEC-1380 | archive | [1380-v1-element-field-access.md](1380-v1-element-field-access.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4047,6 +4047,7 @@ S1330 --> S1334
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
+| SPEC-1381 | active | [1381-readonly-borrow-var-cursor.md](../../specs/active/1381-readonly-borrow-var-cursor.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -4055,4 +4056,3 @@ S1330 --> S1334
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](../../specs/drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](../../specs/drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](../../specs/drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| SPEC-1381 | drafts/v0.101 | [1381-readonly-borrow-var-cursor.md](../../specs/drafts/v0.101/1381-readonly-borrow-var-cursor.md) |

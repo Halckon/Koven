@@ -16,7 +16,7 @@
 | P0 止血 | 10 | 0 | 0 | 0 | 0 | 0 | 10 |
 | P1 结构 | 0 | 0 | 3 | 0 | 0 | 0 | 3 |
 | P2 补齐现有 Guide 能力 | 7 | 3 | 0 | 0 | 0 | 0 | 10 |
-| P3 语言增量 | 22 | 3 | 0 | 1 | 0 | 0 | 26 |
+| P3 语言增量 | 22 | 3 | 1 | 0 | 0 | 0 | 26 |
 | P4 文本与 IO | 5 | 0 | 0 | 0 | 0 | 0 | 5 |
 | P5 验收与发布 | 4 | 3 | 0 | 0 | 0 | 0 | 7 |
 | X v1 之外 | 0 | 0 | 0 | 0 | 0 | 12 | 12 |
@@ -164,7 +164,7 @@ E3 推广到 when、闭包、inout/字段赋值、泛型、Result `?`、Double/C
 | ◐ 部分 | S3 | 集合算法 map、fold、contains、indexOf、reverse 与后续原地算法 | v1 建议 | 集合与迭代 | 已定义 | 2,3,4,5 | [0980](../archive/specs/0980-collection-algorithms-batch-a.md) [0973](../archive/specs/0973-sequential-container-membership.md) [1050](../archive/specs/1050-view-map-initializer.md) [1062](../archive/specs/1062-v1-unit-map-input.md) [1072](../archive/specs/1072-v1-nullable-unit-element-writes.md) [1090](../archive/specs/1090-nullable-unit-constructor-fields.md) [1109](../archive/specs/1109-synchronous-list-callback-captures.md) [1113](../archive/specs/1113-array-mutable-list-map-captures.md) [1135](../archive/specs/1135-inout-and-callback-compound-assignment.md) [1136](../archive/specs/1136-scalar-synchronous-map-captures.md) [1116](../archive/specs/1116-floating-inout-and-callback-compound-assignment.md) [1117](../archive/specs/1117-non-scalar-input-synchronous-map-captures.md) [1157](../archive/specs/1157-unit-return-synchronous-map.md) [1159](../archive/specs/1159-value-class-return-mutating-callbacks.md) [1329](../archive/specs/1329-v1-s3-inplace-sort.md) [collection-algorithm-ownership-r3](../proposals/collection-algorithm-ownership-r3.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) | SPEC-0980、0973 覆盖只读算法与顺序容器 in / !in。Array、MutableList 已支持就地 reverse。SPEC-1050 接通 View.map 的同步借用，修改外部变量的回调仍受限。retainAll/removeAll 等待规范启用。filter 视图归 X04。 SPEC-1062 顺序集合与 View.map 支持 Unit 输入，保留下标求值、回调退出和可空分支的存在位。 SPEC-1072 顺序集合替换和插入在元素求值前保存下标，追加、插入与替换复用构造器的 Unit 求值。 SPEC-1090 验证将下标读取结果插入可空 Unit 列表时先求位置、再检查来源。 SPEC-1109 List<Int> 和从它借出的视图支持逐项修改局部 Int 计数器并返回 Int 的 map 回调。 SPEC-1113 接通 Array<Int> 与 MutableList<Int> 同步映射回调的局部 Int 计数器写回。 SPEC-1135 支持在回调内使用复合赋值更新计数器。 SPEC-1136 将同步 map 的独占捕获与结果生成扩展到全部非 Unit 标量基元并支持跨类型映射。 SPEC-1116 支持在同步回调内使用 Float/Double 复合赋值累加器。 SPEC-1117 支持在同步 map 独占捕获中共享借用 String、MoveOnly class 与 value class 输入元素并生成标量 List。 SPEC-1140 支持 List/View/Array/MutableList 可变捕获 map 返回 Unit。 SPEC-1142 支持带独占捕获的 fold 使用可复制纯标量 value class 累加器。 SPEC-1329 接通 Array 与 MutableList 的原地 sort、sortWith。 |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | v1 建议 | 类型、泛型与声明 | 已定义 | 2 | [0885](../archive/specs/0885-literal-operand-typing.md) | Guide v0.61 启用：算术、比较与相等运算中单侧整数字面量对称采用对侧同族整数类型（SPEC-0885）；二元表达式整体的 expected type 传播不在范围内。 |
 | ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | v1 建议 | 集合与迭代 | 已定义 | 2,3,4 | [0832](../archive/specs/0832-standard-pair-to.md) [0968](../archive/specs/0968-non-empty-map-of.md) | 依赖 E4 标准源接入。Guide v0.51 启用标准 Pair 与中缀 to（SPEC-0832 已交付）；Guide v0.90 启用非空 mapOf/mutableMapOf（SPEC-0968 已随 PR #908 合入主干，双入口原生 8 项验收通过并移除已知限制）。 |
-| ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | v1 建议 | 所有权、借用与析构 | 需新增 | 2,3 | — | — |
+| ▶ 进行中 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | v1 建议 | 所有权、借用与析构 | 已定义 | 1,2,3,4 | [1381](../specs/active/1381-readonly-borrow-var-cursor.md) | Guide v0.101 启用；单根、整根冻结。实施见 SPEC-1381。 |
 
 ## P4 文本与 IO
 

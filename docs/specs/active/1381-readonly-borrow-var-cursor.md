@@ -1,20 +1,20 @@
 # SPEC-1381: 只读 `borrow var` 游标
 
-> **性质**：变更合同 · **状态**：draft · **读取时机**：评审或实施 S7 时 · **唯一真源**：本 Spec 的一次交付范围；语义在启用后以 Guide 为准
+> **性质**：变更合同 · **状态**：in-progress · **读取时机**：评审或实施 S7 时 · **唯一真源**：本 Spec 的一次交付范围；语义以 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | draft |
+| 状态 | in-progress |
 | Goal ID | `KOV-P3-1381` |
 | 所属 Phase | Phase 1（语法）、Phase 2（类型）、Phase 3（所有权）、Phase 4/5（native） |
-| 语言规范 | 现行 [Guide v0.100](../../../guide/README.md)；本 Spec §3.2 是待启用增量 |
-| 批准依据 | 用户 2026-12-25 裁定 S7 放入 v1；Q-C2(a)、Q-C3、Q-C4 见[未定义表面裁定](../../../proposals/v1-undefined-surfaces.md#9-裁定结果2026-12-14)。实施批准待定 |
+| 语言规范 | 现行 [Guide v0.101](../../guide/README.md) |
+| 批准依据 | 用户 2026-12-25 裁定 S7 放入 v1、单独成批并修改 Guide，语义按 §3 执行；Q-C2(a)、Q-C3、Q-C4 见[未定义表面裁定](../../proposals/v1-undefined-surfaces.md#9-裁定结果2026-12-14) |
 | 前置 Spec | 无 |
 | 前置 ADR | 无 |
-| 关联 ADR | [ADR-0029](../../../adr/accepted/0029-ordinary-borrow-result-continuation.md)、[ADR-0048](../../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
-| 阻塞项 | §3.2 的 Guide 增量未启用 |
+| 关联 ADR | [ADR-0029](../../adr/accepted/0029-ordinary-borrow-result-continuation.md)、[ADR-0048](../../adr/accepted/0048-lang-frontend-kernel-ownership-shadow.md) |
+| 阻塞项 | 无 |
 | 影响范围 | `lang-frontend`、`lang-frontend-kernel`、`lang-codegen`、`lang-lsp`、`editors` |
-| 语言语义变更 | 是（新增局部声明形式） |
+| 语言语义变更 | 是（新增局部声明形式），随 Guide v0.101 启用 |
 
 ## 1. Goal
 
@@ -24,10 +24,10 @@
 
 ## 2. 背景
 
-Guide 10 禁止 `borrow var`，所以借用式遍历目前只能写成递归。2026-12-10 的评审曾建议冻结前暂缓，
+Guide v0.100 及之前禁止 `borrow var`，所以借用式遍历目前只能写成递归。2026-12-10 的评审曾建议冻结前暂缓，
 该建议由 2026-12-25 的裁定取代。规则取自
-[§3.4](../../../proposals/v1-undefined-surfaces.md#34-只读-borrow-var-游标s7)，否定验收取自
-[试金石二](../../../proposals/data-structure-concurrency-litmus.md#2-试金石二迭代式链表遍历验证-g4--l2-r26)。
+[§3.4](../../proposals/v1-undefined-surfaces.md#34-只读-borrow-var-游标s7)，否定验收取自
+[试金石二](../../proposals/data-structure-concurrency-litmus.md#2-试金石二迭代式链表遍历验证-g4--l2-r26)。
 
 ```kotlin
 class ListNode(val value: Int, var next: ListNode?)
@@ -80,56 +80,11 @@ fun sumList(list: SinglyLinkedList): Long {
 换绑会改变受保护的字段集合，合流必须计算字段并集；只保留一侧会漏掉冲突。以后放宽为字段并集是
 兼容的，v1 先取整根。
 
-### 3.2 Guide 增量文字（待启用）
+### 3.2 Guide 增量
 
-**Guide 10「普通借用结果与显式局部绑定」**：把“禁止 `borrow var`、inout 局部、字段/集合/全局存储借用。”
-改为“禁止 inout 局部、字段/集合/全局存储借用；可换绑的只读局部见下文「只读游标」。”（启用时改为章内链接），并在
-「循环体内的借用局部」之后新增：
-
-> #### 只读游标
->
-> 块与 lambda 体内可以声明 `borrow var cur: U = e`（标注可省略）。它的初始化规则与 `borrow val` 相同，
-> 并允许以普通赋值 `cur = e2` 换绑。换绑只改变 `cur` 借用的位置，不写入任何被借用的存储，对
-> `Copyable` 的 `U` 也是如此；`e2` 遵守与初始化相同的来源规则。游标只读，没有 exclusive 形式，
-> 不接受复合赋值。
->
-> 初始化与每次换绑的来源归一后必须是同一个根 owner、非 owning 参数或 receiver。游标存活期间整个根
-> 保持共享冻结，包括与当前位置不相交的字段。
->
-> 换绑先求值右侧并建立新 loan，再结束旧 loan；右侧可以读取旧值。换绑前从旧值建立的 `borrow val`
-> 各自持有同根 loan，换绑后仍可使用。循环回边上的来源取并集，由单根规则保证仍为同一根。
->
-> 游标在最后一次使用后结束，换绑算一次使用；声明在循环外、最后一次使用在循环内时，在该循环语句
-> 之后结束。不能证明时持有到所在词法 scope 退出。
->
-> 被借用的存储可以为 nullable；payload 为 null 时 loan 仍确定存在。游标的窄化事实按 `var` 处理。
-> 绑定槽不是 mutable place，不能以 `&` 取址。游标不能作为字段、集合元素、owned 值或函数结果，也不能
-> 被闭包捕获，诊断与 `borrow val` 相同。
->
-> 来源为 `for` 循环 binding 或其投影、连续范围描述符、函数值，以及由 `if`/`when` 表达式选出的来源，
-> 以 L0164 拒绝。
-
-同一章「Place 重叠与冲突矩阵」中“完整 root 只有源码 `var` 绑定或 `Inout` 参数可变”改为“完整 root 只有
-普通 `var` 绑定或 `Inout` 参数可变（`borrow var` 不是）”。诊断表补充：
-
-> | L0162 | （追加）游标换绑到不同的根；primary 指向右侧来源，label 指向声明处的来源 |
-
-**Guide 06**：
-
-- block element 列表中的 “局部 `val` / `var` / `borrow val`” 改为 “局部 `val` / `var` / `borrow val` / `borrow var`”。
-- while 流事实末句“不启用固定点或 borrow var”改为“不启用固定点。`borrow var` 的换绑按赋值清除事实”。
-
-**Guide 05**：
-
-```ebnf
-local_borrow = "borrow", ( "val" | "var" ), Identifier, [ type_annotation ], "=", expression ;
-```
-
-“不接受条件 marker 或 inout 结果／局部”不变。
-
-**其余同步点**：Guide 01 的 `borrow` 上下文关键字条目与 Guide 07 的 lambda body 列举各加 `borrow var`；
-Guide 14「普通借用结果」一行加 `borrow var`；Guide 12「类型与使用位置」注明 `borrow var` 不接受 `View<T>`；
-Guide 15 增加版本继承条目。
+已随 Guide v0.101 启用，正文以 [Guide 10「只读游标」](../../guide/10-ownership-borrowing-drop.md#只读游标)为准；
+01、05、06、07、12、14 页做相应列举与语法同步。授权、快照与摘要见
+[启用账本](../../archive/migrations/v0.101-enablement.md)。
 
 ### 3.3 诊断
 
@@ -139,7 +94,7 @@ Guide 15 增加版本继承条目。
 |---|---|---|
 | 换绑到不同根 | L0162 | 右侧来源 |
 | 右侧是 `null`、临时值，或需要非空到可空转换 | L0162 | 右侧表达式 |
-| 右侧是 `if`/`when`，或 §3.2 末段的其他来源 | L0164 | 未支持的表达式 |
+| 右侧是 `if`/`when`，或 Guide 10「只读游标」末段的其他来源 | L0164 | 未支持的表达式 |
 | 根被写入、独占借用、移动 | L0135 | 冲突访问，label 指向游标当前声明 |
 | 经游标写字段（`cur.next = e`） | L0135 | 赋值目标，与 `borrow val` 相同 |
 | `&cur`、复合赋值 | L0134 | 目标 |
@@ -159,7 +114,7 @@ Guide 15 增加版本继承条目。
 
 ## 5. 验收标准
 
-阶段一（本草案）：
+阶段一（离线内核）：
 
 - [x] 离线内核覆盖 §3.1 规则 3–8 与 10，正反例见 §10
 - [x] 有界穷举与独立的具体语义对照，无悬空接受，且能发现去掉单根或别名 loan 的变异
@@ -175,25 +130,27 @@ Guide 15 增加版本继承条目。
 - [x] SSA verifier 负控：不同根的重新归根、父 loan 先于子 loan 结束均被拒绝（手工 SSA，见 §10）
 - [ ] Formatter 往返、独立参考差分、TextMate、LSP hover
 - [ ] Architecture 与路线图 S7 同步
-- [ ] 表面语法增量门禁按 §6.1 复核并放行
+- [x] 表面语法增量门禁按 §6.1 复核并放行
 
 ## 6. 技术方案与边界
 
 ### 6.1 表面语法增量门禁
 
-1. **入口**：只影响 `parse_block` 与 lambda body 的 block element；`parse_file`、`parse_declaration`、
+复核结论（2026-12-25，随 Guide v0.101 启用）：放行。产生式与冲突结论在合入后的基线上重跑，结果不变。
+
+1. **受影响入口与规则 ID**：只影响 `parse_block` 与 lambda body 的 block element；`parse_file`、`parse_declaration`、
    `parse_expression` 不变。规则归属 Guide 05 `local_borrow`，语义归属 Guide 10。
-2. **CFG 冲突**：GNU Bison 2.3 的最小 block 文法中，基线和加入 `BORROW VAR` 的版本都是 0 冲突。
+2. **纯 CFG 与冲突变化**：GNU Bison 2.3 的最小 block 文法中，基线和加入 `BORROW VAR` 的版本都是 0 冲突。
    输入在 `.local-artifacts/f5-borrow-var/`（不入库），SHA-256：`base.y`
    `97a29763debb66a12614d12b5b571a8e9040daa94ee105f000947a0f13312830`，`cand.y`
    `9c9b6b7c96eb97bfa9e413ca25b06acfa6436c8b21d0edcbd3d51fb5051adcc3`。命令：`/usr/bin/bison -v <file>.y`。
-3. **软词与换行**：词法不变。`is_borrow_local_start_tail` 现在已把 `borrow` 后跟 `var` 识别为局部借用
+3. **软关键字、词法与换行影响**：词法不变。`is_borrow_local_start_tail` 此前已把 `borrow` 后跟 `var` 识别为局部借用
    起点，用于报 L0162；本次只改变识别后的分支，前瞻、换行与恢复边界不变。`borrow(x)`、`val borrow = 1`
    不受影响。
-4. **恢复与资源（R1–R5）**：沿用 `parse_local_variable_declaration`，不新增前瞻、递归或扫描。
-5. **正反例**：接受有无标注、换行初始化、`;` 分隔、lambda body；拒绝 `borrow? var`、`inout var`、缺初始化、
+4. **恢复边界与资源合同影响（R1–R5）**：沿用 `parse_local_variable_declaration`，不新增前瞻、递归或扫描。
+5. **正反例与边界见证矩阵**：接受有无标注、换行初始化、`;` 分隔、lambda body；拒绝 `borrow? var`、`inout var`、缺初始化、
    顶层与成员位置。
-6. **下游**：Formatter、参考差分、TextMate 随实施同步。Tree-sitter 目前没有 `borrow val` 局部声明规则，
+6. **下游同步范围**：Formatter、参考差分、TextMate 随实施同步。Tree-sitter 目前没有 `borrow val` 局部声明规则，
    `borrow var` 登记为同一项已知漂移，不在本次补齐。
 
 ### 6.2 内核模型
@@ -244,7 +201,7 @@ Guide 15 增加版本继承条目。
 ## 7. 实施计划
 
 1. [x] 内核 `BorrowRebind` 与离线验证 → 验证：§10
-2. [ ] Guide 增量评审并启用 → 验证：`check_docs.py`、启用账本、§6.1 门禁放行
+2. [x] Guide 增量评审并启用 → 验证：`check_docs.py`、启用账本、§6.1 门禁放行
 3. [ ] Phase 1 → 验证：parser、formatting、参考差分的窄过滤
    - `parser/syntax.rs` 加 `BorrowVar(Span)`；`parser/engine/borrow_result.rs` 按 `var` 分流，保留
      `borrow?` 与 `inout` 的 L0162
@@ -319,7 +276,6 @@ Guide 15 增加版本继承条目。
 | `lang-codegen --lib` 窄回归（`verify_ownership`、`borrow_return`、`provider_lifetime`、`field_exchange`、`receiver_field_exchange`、`layout_tests`、`loop_borrow`、`closure_escape`、`nullable_string`、`loan_rebase`） | 188 通过 | 之后只改注释与归根测试；`lang-codegen` 其余测试未运行 |
 | 归根源码变异 8 项：派生检查、投影白名单、逐块活跃检查、父级登记、别名根来源、世系继承、世系活跃检查、类型契约 | 首轮 5 项被发现；补 2 个用例后其余 3 项也被发现 | 每项后还原源码 |
 | `cargo clippy -p lang-codegen --all-targets -D warnings`、`cargo fmt --check -p lang-codegen`、`check_rust_sizes.py` | 通过 |  |
-| 前端、lowering、LSP、编辑器 | 未执行 | 属实施阶段，Guide 未启用 |
 
 内核测试与规则的对应：
 

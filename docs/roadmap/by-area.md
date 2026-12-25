@@ -15,7 +15,7 @@
 | 控制流 | 5 | 0 | 0 | 0 | 0 | 0 | 5 |
 | 类、接口与成员 | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
 | 空安全与错误值 | 2 | 3 | 0 | 0 | 0 | 0 | 5 |
-| 所有权、借用与析构 | 8 | 0 | 0 | 1 | 0 | 0 | 9 |
+| 所有权、借用与析构 | 8 | 0 | 1 | 0 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
 | 集合与迭代 | 8 | 1 | 0 | 0 | 0 | 0 | 9 |
 | 文本与 IO | 6 | 0 | 0 | 0 | 0 | 0 | 6 |
@@ -92,7 +92,7 @@
 | ✅ 已交付 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | [0325](../archive/specs/0325-simple-variable-assignment-types.md) [0358](../archive/specs/0358-refine-assignment-inout.md) [0372](../archive/specs/0372-refine-generic-class-enum.md) [0378](../archive/specs/0378-refine-class-fields-rc-and-null-views.md) [0379](../archive/specs/0379-refine-reassignment-and-move-enum-when.md) [0892](../archive/specs/0892-generic-mutable-list-field-layout.md) [0719](../archive/specs/0719-inout-mutable-list-field-append.md) [0788](../archive/specs/0788-floating-local-compound-assignment.md) [0952](../archive/specs/0952-nested-field-assignment.md) [1052](../archive/specs/1052-v1-member-receivers.md) [1145](../archive/specs/1145-inout-scalar-compound-assignment.md) [1146](../archive/specs/1146-container-float-and-inout-array-compound-assignment.md) [1147](../archive/specs/1147-field-compound-assignment.md) |
 | ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 补齐现有 Guide 能力 | v1 必做 | 已定义 | 2,3,4 | — |
 | ✅ 已交付 | L11 | 泛型体内未约束 T 的析构轨道（按资源轨道词法作用域析构） | P3 语言增量 | v1 必做 | 已定义 | 2,3 | [0963](../archive/specs/0963-l11-p27-reconcile.md) |
-| ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 语言增量 | v1 建议 | 需新增 | 2,3 | — |
+| ▶ 进行中 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 语言增量 | v1 建议 | 已定义 | 1,2,3,4 | [1381](../specs/active/1381-readonly-borrow-var-cursor.md) |
 | ⏸ 延后 | X08 | 统一非逃逸类型：可存储/条件/多来源借用、inout 返回、用户迭代协议、Str/StringView 与切片 | X v1 之外 | v2 | 需新增 | 2,3,4 | — |
 
 ## 函数类型与闭包

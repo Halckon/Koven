@@ -72,7 +72,7 @@ p_n1、p_s4、p_t2 说明，非直线块里即使最后使用已经过去，借�
 - 局部增加借用种类：借用局部不拥有值，不进入可用性表与析构计划。
 - `Op::BorrowOpen { borrow, source }`：建立借用局部 `borrow`，来源实参 `source` 可以是跟踪的 owned 局部，也可以是另一个借用局部；后者折算为同一个根。来源必须可用，否则沿用 `LOAN_UNAVAILABLE`。
 - `Op::BorrowClose(borrow)`：结束该借用局部对根的持有。
-- `Op::BorrowRebind { borrow, source }`：换绑候选的只读游标（[SPEC-1381](../specs/drafts/v0.101/1381-readonly-borrow-var-cursor.md)，未启用）。游标须以整根共享开启且确定持有；来源折算到根后须与开启时同根，否则报 `BORROW_ROOT`。持有表不变。
+- `Op::BorrowRebind { borrow, source }`：换绑只读游标（[SPEC-1381](../specs/active/1381-readonly-borrow-var-cursor.md)，Guide v0.101 启用）。游标须以整根共享开启且确定持有；来源折算到根后须与开启时同根，否则报 `BORROW_ROOT`。持有表不变。
 
 已有输入不含这些 op 时，行为与现在完全相同。
 

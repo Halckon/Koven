@@ -1942,13 +1942,19 @@
       "stage": "P3",
       "area": "ownership",
       "priority": "should",
-      "status": "todo",
-      "guide": "needed",
+      "status": "active",
+      "guide": "enabled",
       "phases": [
+        1,
         2,
-        3
+        3,
+        4
       ],
-      "title": "只读 borrow var 游标（链表/树的迭代遍历）"
+      "title": "只读 borrow var 游标（链表/树的迭代遍历）",
+      "note": "Guide v0.101 启用；单根、整根冻结。实施见 SPEC-1381。",
+      "specs": [
+        "1381"
+      ]
     },
     {
       "id": "L5",
