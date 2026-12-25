@@ -43,8 +43,8 @@ impl Builder<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression, span).map(Some);
         }
-        if let Some(place) = typed.element_place(id) {
-            return self.container_index(place, span).map(Some);
+        if let Some((place, range)) = self.inputs.value_element(id) {
+            return self.container_index(place, range, span).map(Some);
         }
         if typed.container_append(id).is_some() {
             return self.container_append(expression, span).map(Some);
@@ -558,12 +558,17 @@ impl Builder<'_, '_> {
     fn container_index(
         &mut self,
         descriptor: UnitElementPlaceDescriptor,
+        range: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
             self.field_projection_loan(receiver, self.span(receiver))?
+        } else if range {
+            let symbol = self.named_container_symbol(receiver, span)?;
+            let (view, created) = self.view_descriptor_loan(symbol, span)?;
+            (view, created, Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -584,7 +589,12 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
-            ROp::ContainerElementPlace { owner, index },
+            // `View` 的索引相对范围起点，由专用地址操作检查边界。
+            if range {
+                ROp::RangeElementPlace { view: owner, index }
+            } else {
+                ROp::ContainerElementPlace { owner, index }
+            },
             EntityType::Place(element),
             span,
         )?;
@@ -606,6 +616,24 @@ impl Builder<'_, '_> {
             self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
         }
         Ok(value)
+    }
+
+    /// `View` 元素地址只接受描述符的共享借用。Borrow 形参本身就是借用；`borrow val` 绑定
+    /// 持有内联描述符，须为这一次读取临时借出，由调用方随读取归还。
+    pub(super) fn view_descriptor_loan(
+        &mut self,
+        symbol: UnitSymbolId,
+        span: Span,
+    ) -> Result<(Slot, Vec<Slot>), LoweringError> {
+        if let Some(&view) = self.range_views.get(&symbol) {
+            let loan = self.lend(view, LoanKind::Shared, span)?.loan;
+            return Ok((loan, vec![loan]));
+        }
+        let loan = *self
+            .borrowed
+            .get(&symbol)
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        Ok((loan, Vec::new()))
     }
 
     pub(super) fn end_enclosing_index_receiver_loans(
@@ -649,11 +677,8 @@ impl Builder<'_, '_> {
         let receiver_root = self.ungrouped_expr(receiver)?;
         let (owner, mut created, mut reads) = if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
-            let view = *self
-                .borrowed
-                .get(&symbol)
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-            (view, Vec::new(), Vec::new())
+            let (view, created) = self.view_descriptor_loan(symbol, span)?;
+            (view, created, Vec::new())
         } else if self.is_enum_projection(receiver_root)
             || (self.is_unit(parameter) && self.inputs.is_field_projection(receiver))
         {

@@ -494,7 +494,8 @@ impl Checker<'_, '_> {
             Expression::Index { .. }
                 if category == NullableWhenSubjectCategory::ContainerElement =>
             {
-                copy && self.is_element_target(root) && self.expression_type(root) == Some(nullable)
+                copy && self.inputs.value_element(self.id(root)).is_some()
+                    && self.expression_type(root) == Some(nullable)
             }
             Expression::Call { .. }
             | Expression::If { .. }
