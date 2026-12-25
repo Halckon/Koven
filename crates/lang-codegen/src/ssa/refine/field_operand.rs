@@ -6,7 +6,7 @@ use lang_frontend::{
         LoanKind, OwnershipBindingKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess,
         UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{
         BuiltinType, Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
@@ -86,7 +86,12 @@ impl RefineInputs<'_> {
                         {
                             return None;
                         }
-                        self.shared_nominal_field(parent)?;
+                        // 收窄后的枚举载荷由准入检查器确认 case 仍然有效，这里只核对所有者。
+                        if self.borrowed_case_field(root_id).is_none()
+                            && !self.owned_case_payload(parent)
+                        {
+                            self.shared_nominal_field(parent)?;
+                        }
                     }
                     Expression::This => {
                         self.receiver.filter(|receiver| {
@@ -105,8 +110,8 @@ impl RefineInputs<'_> {
                         }
                     }
                     // 临时父对象只求值一次，由前端登记的清理点在片段追加后退役。
-                    Expression::Call { .. }
-                        if self.typed.expression_category(root_id)
+                    _ if self.is_retired_parent(root)
+                        && self.typed.expression_category(root_id)
                             == Some(ExpressionCategory::Temporary) => {}
                     _ => return None,
                 }
@@ -151,6 +156,83 @@ impl RefineInputs<'_> {
         owner.filter(|owner| {
             self.typed.expression_category(*owner) == Some(ExpressionCategory::Temporary)
         })
+    }
+
+    /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。
+    pub(super) fn is_retired_parent(&self, expression: ExpressionId) -> bool {
+        self.is_joined_value(expression)
+            || self
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)
+                .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
+    }
+
+    /// Elvis、`if`、`when` 与 `!!` 选出的值，由该表达式独占。
+    pub(super) fn is_joined_value(&self, expression: ExpressionId) -> bool {
+        self.parsed
+            .ast()
+            .expressions()
+            .get(expression)
+            .is_ok_and(|node| {
+                matches!(
+                    node.payload(),
+                    Expression::If { .. }
+                        | Expression::When { .. }
+                        | Expression::NonNullAssert { .. }
+                        | Expression::Binary {
+                            operator: BinaryOperator::Elvis,
+                            ..
+                        }
+                )
+            })
+    }
+
+    /// `t.q`：`t` 是已收窄到某个 case 的自有局部或 `own` 形参，`q` 是其 MoveOnly 载荷。
+    /// 读取 `t.q.id` 时就地借用载荷，不把它移出 `t`。
+    pub(super) fn owned_case_payload(&self, projection: UnitAggregateProjectionDescriptor) -> bool {
+        self.owned_case_payload_inner(projection).is_some()
+    }
+
+    fn owned_case_payload_inner(
+        &self,
+        projection: UnitAggregateProjectionDescriptor,
+    ) -> Option<()> {
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if projection.kind() != UnitAggregateProjectionKind::Field
+            || receiver.source_unit() != self.source_unit
+            || self.typed.copyability(self.concrete(projection.ty())?) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        let UnitTypeKind::EnumCase { root, .. } = self
+            .typed
+            .types()
+            .get(self.typed.expression_type(receiver)?)?
+        else {
+            return None;
+        };
+        let name = crate::ssa::borrow_result_support::ungroup(
+            self.parsed,
+            receiver.expression(),
+            self.span,
+        )
+        .ok()?;
+        let node = self.parsed.ast().expressions().get(name).ok()?;
+        let span = node.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        (matches!(node.payload(), Expression::Name)
+            && self.concrete(self.typed.symbol_type(symbol)?) == self.concrete(*root)
+            && (self
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_ok()
+                || self.owned_parameter(symbol)))
+        .then_some(())
     }
 
     /// 共享或独占形参、已形成的自有局部，或 `own` 形参：读取其字段时所有者必定存在。

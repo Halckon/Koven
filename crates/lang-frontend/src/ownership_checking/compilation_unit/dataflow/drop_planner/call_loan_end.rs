@@ -17,6 +17,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+mod cleanup_receipts;
+mod concat_prefix;
 mod projected_map_print;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -606,6 +608,7 @@ impl DropPlanner<'_, '_> {
     /// 全部 operands 已完成且 call 正常返回后，退休当前 call 的实际 pending token。
     /// 提前退出仍由既有 depth-aware unwind 发布同一种 EndCallLoan action。
     pub(super) fn finish_direct_call_loans(&mut self, call: ExpressionId, state: &mut ValueState) {
+        let concat_prefix = self.concat_prefix_normal_ends(call, state);
         for index in (0..state.pending_loans.len()).rev() {
             let Action::EndCallLoan(loan) = &state.pending_loans[index].0 else {
                 continue;
@@ -614,7 +617,10 @@ impl DropPlanner<'_, '_> {
                 continue;
             }
             // Legacy admission and its publication keep their original path.
-            let ordinary = self.observes_call_loan(loan, LoanKind::Shared, false);
+            let ordinary = self.observes_call_loan(loan, LoanKind::Shared, false)
+                || concat_prefix
+                    .as_ref()
+                    .is_some_and(|loans| loans.contains(loan));
             let projected_print = !ordinary && self.observes_projected_map_print(loan, state);
             if !ordinary && !projected_print {
                 continue;
@@ -852,92 +858,6 @@ impl DropPlanner<'_, '_> {
     #[cfg(test)]
     pub(super) fn direct_call_loan_ends(&self) -> Vec<UnitDirectCallLoanEndFact> {
         self.collect_direct_call_ends(false).0
-    }
-
-    fn collect_direct_call_ends(
-        &self,
-        include_supplemental_unwinds: bool,
-    ) -> (Vec<UnitDirectCallLoanEndFact>, TemporaryArgumentUnwinds) {
-        // 本 planner 只处理一个 source 的 AST；稳定下标与 point 种类组成唯一计数 key。
-        let mut preceding_drops: BTreeMap<(bool, usize), usize> = BTreeMap::new();
-        let mut preceding_call_loan_ends = BTreeMap::<_, usize>::new();
-        let mut ends = Vec::new();
-        let mut temporary_unwinds = TemporaryArgumentUnwinds::default();
-        let mut actions = self.iteration_actions.iter_direct_call_ends().peekable();
-        while let Some(((point, action), projected_print)) = actions.next() {
-            let key = match point {
-                PlannerDropPoint::CallReturn(call) => (false, call.index()),
-                PlannerDropPoint::ControlTransfer(transfer) => (true, transfer.index()),
-                _ => continue,
-            };
-            let count = preceding_drops.entry(key).or_insert(0);
-            match action {
-                Action::Drop(_) => *count += 1,
-                Action::EndCallLoan(loan) => {
-                    let loan_count = preceding_call_loan_ends.entry(key).or_default();
-                    // A grouped String constant borrows the inner materialization.
-                    // Observe its actual loan end when a later argument propagates.
-                    let propagated_constant = matches!(point, PlannerDropPoint::ControlTransfer(exit)
-                        if self.checker.typed.result_propagation(self.checker.unit_expression(*exit)).is_some())
-                        && self
-                            .direct_call_for_loan(loan, LoanKind::Shared)
-                            .is_some_and(|call| call.receiver().is_none())
-                        && self
-                            .checker
-                            .constant_temporary_origin(loan.argument().expression())
-                            .is_some()
-                        && self.completed_string_argument(loan);
-                    let scalar_string = !key.0
-                        && self.observes_owned_result_argument_return(loan)
-                            == Some(OwnedResultTemporaryKind::ScalarString);
-                    // This new bounded receipt is emitted only for the exact
-                    // actual end followed by its existing unconditional drop.
-                    // A single lookahead preserves the linear cleanup traversal.
-                    let exact_result_drop = !scalar_string
-                        || (*count == 0
-                            && *loan_count == 0
-                            && matches!(
-                                actions.peek(),
-                                Some(((next_point, Action::Drop(drop)), _))
-                                    if next_point == point
-                                        && drop.point() == point.into_unit(self.checker.source_unit)
-                                        && drop.target() == UnitDropTarget::Temporary(loan.argument())
-                                        && drop.value_origin() == loan.begin_span()
-                                        && !drop.is_conditional_temporary()
-                            ));
-                    let destination = if exact_result_drop
-                        && (self.observes_call_loan(loan, LoanKind::Shared, key.0)
-                            || propagated_constant
-                            || (!key.0
-                                && projected_print
-                                && loan.call().source_unit() == self.checker.source_unit))
-                    {
-                        Some(&mut ends)
-                    } else if include_supplemental_unwinds && key.0 {
-                        if self.singleton_temporary_argument(loan) {
-                            Some(&mut temporary_unwinds.singleton_temporaries)
-                        } else if self.class_result_argument(loan) {
-                            Some(&mut temporary_unwinds.class_results)
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some(destination) = destination {
-                        destination.push(UnitDirectCallLoanEndFact {
-                            loan: loan.clone(),
-                            point: point.into_unit(self.checker.source_unit),
-                            preceding_drops: *count,
-                            preceding_call_loan_ends: *loan_count,
-                        });
-                    }
-                    *loan_count += 1;
-                }
-                _ => {}
-            }
-        }
-        (ends, temporary_unwinds)
     }
 
     /// Only actual unwind actions qualify; never infer execution from descriptors.

@@ -313,9 +313,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || self
-                .named_container_binding(descriptor.receiver().expression(), map_ty)
-                .is_none_or(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Borrow))
+            || !self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -329,7 +327,7 @@ impl Checker<'_, '_> {
                     || self
                         .expression_type(value)
                         .is_some_and(|ty| self.nothing(ty)))
-                    && self.expression(value)));
+                    && self.delivered(value)));
         self.migrated |= ok;
         ok
     }
@@ -515,9 +513,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || self
-                .named_container_binding(descriptor.receiver().expression(), map_ty)
-                .is_none_or(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Borrow))
+            || !self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }

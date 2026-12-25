@@ -798,6 +798,9 @@ impl Builder<'_, '_> {
                         live_after,
                     );
                 }
+                if let Some(read) = self.checker.element_field_reads.get(&member) {
+                    return self.expression(read.element, ExpressionUse::Read, live_after);
+                }
                 match self.checker.member_place_route(id, receiver)? {
                     MemberPlaceRoute::Named(place) => {
                         let mut live = live_after;

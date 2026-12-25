@@ -58,7 +58,7 @@ impl Checker<'_, '_> {
             modes.insert(0, (None, receiver.mode(), self.c(receiver.ty()), 0));
         }
         let mut reaches_operand = true;
-        modes
+        let admitted = modes
             .into_iter()
             .all(|(index, mode, parameter, parameter_index)| {
                 if !reaches_operand {
@@ -197,32 +197,14 @@ impl Checker<'_, '_> {
                     && (self.nested_borrow_argument(call, value, parameter)
                         || self.short_range_argument(value, parameter)
                         || self.borrowed_move_only_name(value, parameter)
-                        || self.borrowed_string_field(call, value, parameter)
                         || self.nested_local_string_argument(call, value, parameter)
                         || self.borrowed_rc_payload(call, value, parameter)
-                        || self.borrowed_container_element(call, value, parameter))
+                        || self.borrowed_projection_argument(call, value, parameter))
                 {
                     return true;
                 }
                 if mode == ParameterMode::Borrow
                     && self.named_nullable_place_argument(call, value, parameter)
-                {
-                    self.note_nullable(parameter);
-                    return true;
-                }
-                if mode == ParameterMode::Borrow
-                    && let Some(symbol) = self.direct_place_symbol(value)
-                    && self.known.contains(&symbol)
-                    && self
-                        .inputs
-                        .nullable_heap_place_borrow(
-                            self.id(call),
-                            self.id(value),
-                            symbol,
-                            parameter,
-                        )
-                        .is_some()
-                    && self.storage_type(parameter)
                 {
                     self.note_nullable(parameter);
                     return true;
@@ -295,6 +277,10 @@ impl Checker<'_, '_> {
                     self.note_nullable(parameter);
                 }
                 admitted
-            })
+            });
+        if admitted && !self.migrated && iteration.is_none() && nested.is_empty() {
+            self.migrated |= self.completed_direct_prefix_unwind(call, values).is_some();
+        }
+        admitted
     }
 }

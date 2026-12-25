@@ -5,8 +5,8 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     parser::Expression,
     type_checking::{
-        BuiltinType, Copyability, ExpressionCategory, IntrinsicTypeConstructor, NominalKind,
-        UnitExpressionId, UnitStatementId, UnitTypeId, UnitTypeKind,
+        Copyability, ExpressionCategory, UnitExpressionId, UnitStatementId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -27,8 +27,8 @@ pub(super) fn source(
     };
     let span = node.span();
     let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    if inputs.parameters.contains(&symbol)
-        || inputs
+    if !inputs.parameters.contains(&symbol)
+        && inputs
             .owned
             .formed_owned_locals()
             .binary_search(&symbol)
@@ -38,51 +38,23 @@ pub(super) fn source(
     }
     let at = |id| UnitExpressionId::new(inputs.source_unit, id);
     let fact = inputs.typed.non_null_use(at(root))?;
-    if inputs.typed.nullable_when_use(at(root)).is_some() {
+    if inputs.scoped_when_use(at(root)).is_some() {
         return None;
     }
     let inner = inputs.concrete(declared)?;
     let wrapper = inputs.concrete(inputs.typed.symbol_type(symbol)?)?;
     let types = inputs.typed.types();
-    let UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    } = types.get(inner)?
-    else {
-        return None;
-    };
     (symbol == fact.symbol()
         && inputs.concrete(fact.declared_type())? == wrapper
         && inputs.concrete(fact.narrowed_type())? == inner
         && inputs.concrete(inputs.typed.expression_type(at(expression))?)? == inner
         && types.get(wrapper) == Some(&UnitTypeKind::Nullable(inner))
-        && inputs.typed.copyability(inner) == Copyability::MoveOnly
-        && inputs.typed.is_resource_type(inner) == Some(false)
-        && arguments.is_empty()
-        && inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)?
-            .nominal()?
-            .kind()
-            == NominalKind::Class)
+        && inputs.typed.copyability(inner) == Copyability::MoveOnly)
         .then_some((symbol, inner))
 }
 
 impl RefineInputs<'_> {
-    /// 是否为普通 class；其可空形式与内值共用同一句柄，可在非空边整体移出。
-    pub(super) fn is_class_kind(&self, kind: &UnitTypeKind) -> bool {
-        let UnitTypeKind::Nominal { declaration, .. } = kind else {
-            return false;
-        };
-        self.typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|signature| signature.nominal())
-            .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-    }
-
-    /// A String or class proof may be consumed only for the frontend's exact whole-root move.
+    /// The active proof may be consumed only for the frontend's exact whole-root move.
     pub(super) fn narrowed_owner_delivery(
         &self,
         call: UnitExpressionId,
@@ -95,10 +67,8 @@ impl RefineInputs<'_> {
 
         if call.source_unit() != self.source_unit
             || argument.source_unit() != self.source_unit
-            || !self.typed.types().get(parameter).is_some_and(|kind| {
-                *kind == UnitTypeKind::Builtin(BuiltinType::String) || self.is_class_kind(kind)
-            })
-            || self.typed.nullable_when_use(argument).is_some()
+            || self.typed.copyability(parameter) != Copyability::MoveOnly
+            || self.scoped_when_use(argument).is_some()
         {
             return None;
         }
@@ -156,8 +126,8 @@ impl RefineInputs<'_> {
         .then_some(symbol)
     }
 
-    /// SPEC-1334：捕获在 lambda 形成时已收窄且 body 依赖该收窄时，返回其内值类型。
-    /// 只覆盖有共享视图表示的 MoveOnly 内值；其余形状留在明确的不支持诊断。
+    /// SPEC-1334：捕获在 lambda 形成时已收窄且 body 依赖该收窄时，返回其可复制的内值类型。
+    /// MoveOnly 内值不在入口展开，由体内首次读取重新取得判空视图（SPEC-1378）。
     pub(super) fn thunk_entry_narrowing(
         &self,
         thunk: &super::RefineThunk,
@@ -174,17 +144,6 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
             return None;
         };
-        let kind = self.typed.types().get(inner)?;
-        (self.typed.copyability(inner) == Copyability::Copyable
-            || matches!(
-                kind,
-                UnitTypeKind::Builtin(BuiltinType::String)
-                    | UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Rc,
-                        ..
-                    }
-            )
-            || self.is_class_kind(kind))
-        .then_some(inner)
+        (self.typed.copyability(inner) == Copyability::Copyable).then_some(inner)
     }
 }

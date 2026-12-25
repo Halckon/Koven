@@ -158,6 +158,8 @@ mod lambda_result_inference;
 mod lambdas;
 #[path = "multifile_type_checking/members.rs"]
 mod members;
+#[path = "multifile_type_checking/nullable_assignment_target.rs"]
+mod nullable_assignment_target;
 #[path = "multifile_type_checking/nullable_flow.rs"]
 mod nullable_flow;
 #[path = "multifile_type_checking/nullable_when.rs"]

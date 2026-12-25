@@ -149,6 +149,7 @@ impl Builder<'_, '_> {
         let mut lowered_slots: Vec<Option<Slot>> = vec![None; call_args.len()];
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
+        let mut narrowed_receiver = None;
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -395,10 +396,15 @@ impl Builder<'_, '_> {
                 view_reads.push(value_expression);
                 continue;
             }
+            let lent_type = self
+                .inputs
+                .lent_borrow_type(self.unit(value_expression), self.c(parameter_type));
             if mode == ParameterMode::Borrow
-                && let Some((loan, created, field_receiver)) =
-                    self.borrowed_string_field_loan(value_expression, self.c(parameter_type), span)?
+                && let Some((loan, mut created, field_receiver)) =
+                    self.borrowed_string_field_loan(value_expression, lent_type, span)?
             {
+                let loan =
+                    self.widen_lent_view(loan, lent_type, parameter_type, &mut created, span)?;
                 loans.extend(created.iter().copied());
                 self.pending_call_loans.extend(created);
                 lowered_slots[param_slot] = Some(loan);
@@ -432,26 +438,15 @@ impl Builder<'_, '_> {
                 continue;
             }
             if mode == ParameterMode::Borrow
-                && let Some((loan, created, elem_arg)) = self.borrowed_container_element_loan(
-                    value_expression,
-                    self.c(parameter_type),
-                    span,
-                )?
+                && let Some((loan, mut created, elem_arg)) =
+                    self.borrowed_container_element_loan(value_expression, lent_type, span)?
             {
+                let loan =
+                    self.widen_lent_view(loan, lent_type, parameter_type, &mut created, span)?;
                 loans.extend(created.iter().copied());
                 self.pending_call_loans.extend(created);
                 lowered_slots[param_slot] = Some(loan);
                 view_reads.extend(elem_arg);
-                continue;
-            }
-            if mode == ParameterMode::Borrow
-                && let Some((view, owner_loan)) =
-                    self.nullable_heap_place_argument(call, value_expression, parameter_type)?
-            {
-                loans.extend([owner_loan, view]);
-                self.pending_call_loans.extend([owner_loan, view]);
-                lowered_slots[param_slot] = Some(view);
-                view_reads.push(value_expression);
                 continue;
             }
             if mode == ParameterMode::Borrow
@@ -770,9 +765,10 @@ impl Builder<'_, '_> {
             let callee = forward.as_ref().map_or(callee, |(_, target, _)| *target);
             let (receiver, r_loans) = match receiver {
                 Some(receiver) => {
-                    let (operand, r_loans, r_wb) = self.receiver_at_call(receiver, span)?;
-                    writebacks.extend(r_wb);
-                    (Some(operand), r_loans)
+                    let active = self.receiver_at_call(receiver, span)?;
+                    writebacks.extend(active.writeback);
+                    narrowed_receiver = active.narrowed;
+                    (Some(active.operand), active.loans)
                 }
                 None => (None, Vec::new()),
             };
@@ -858,6 +854,9 @@ impl Builder<'_, '_> {
         }
         for writeback in writebacks {
             self.write_back(writeback)?;
+        }
+        if let Some(owner) = narrowed_receiver {
+            self.finish_mutation(owner, span)?;
         }
         if let Some(callee) = invoked_callee {
             self.drops(UnitDropPoint::AfterExpression(self.unit(callee)))?;

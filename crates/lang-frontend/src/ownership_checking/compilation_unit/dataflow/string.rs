@@ -360,7 +360,8 @@ impl Checker<'_> {
         {
             return Ok(Some(UnitLoanTarget::Place(place)));
         }
-        if nullable && let Some(parent) = self.temporary_field_owner(operand)? {
+        // `mk().name`：运算只借用字段，临时父对象保留到运算完成。
+        if let Some(parent) = self.temporary_field_owner(operand)? {
             let mut parent = parent.expression();
             while let Expression::Group { expression } =
                 self.parsed.ast().expressions().get(parent)?.payload()

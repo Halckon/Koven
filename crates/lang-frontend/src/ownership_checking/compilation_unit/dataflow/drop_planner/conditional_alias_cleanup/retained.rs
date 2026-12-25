@@ -7,6 +7,9 @@ pub(in crate::ownership_checking::compilation_unit) struct RetainedReceipt {
     pub(in crate::ownership_checking::compilation_unit) skipped_holders: [UnitDropFact; 2],
     pub(in crate::ownership_checking::compilation_unit) view_end: UnitLoanFact,
     pub(in crate::ownership_checking::compilation_unit) scalar_end: UnitLoanFact,
+    pub(in crate::ownership_checking::compilation_unit) first: Option<
+        crate::ownership_checking::compilation_unit::dataflow::conditional_alias::FirstWitness,
+    >,
     pub(in crate::ownership_checking::compilation_unit) flat_chosen: UnitDropFact,
     pub(in crate::ownership_checking::compilation_unit) origins: [crate::source::Span; 2],
 }
@@ -68,6 +71,7 @@ impl Current<'_> {
             skipped_holders: [left, right],
             view_end: self.view_end?,
             scalar_end: self.witness.retained_scalar.clone()?,
+            first: self.witness.retained_first.clone(),
             flat_chosen,
             origins: pair.origins,
         })

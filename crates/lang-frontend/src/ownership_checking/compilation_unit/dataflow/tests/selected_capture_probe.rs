@@ -652,3 +652,115 @@ fun run(own xs: List<Int>, flag: Boolean) {{
         );
     }
 }
+
+// Exactly the public CB-01 two-site derivative, without a lowering/export hook.
+pub(in super::super) fn cb01_two_sync_sites_source() -> String {
+    const ORIGINAL: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/loan_kernel/phase2_replay/tests/selected_capture/cb01_selected_capture_repeat.ko"
+    ));
+    let needle = "    invoke(times, selected)\n";
+    assert_eq!(ORIGINAL.matches(needle).count(), 1);
+    let source = ORIGINAL.replace(
+        needle,
+        "    invoke(times, selected)\n    println(\"between\")\n    invoke(2, selected)\n",
+    );
+    let (prefix, _) = source.split_once("\nfun main(): Unit").unwrap();
+    format!("{prefix}\nfun main(): Unit {{\n    probe(true, 1)\n    probe(false, 0)\n}}\n")
+}
+
+#[test]
+fn cb01_two_sync_sites_observe_actual_capture_lifetime() {
+    let source = cb01_two_sync_sites_source();
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("cb01-two-sites.ko", &source, rooted);
+        let id = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let calls = [id("invoke(times, selected)"), id("invoke(2, selected)")];
+        let chosen = fixture.local(0, "selected");
+        let formations = [id("{ emit(a) }"), id("{ emit(b) }")];
+        let roots = [fixture.local(0, "a"), fixture.local(0, "b")];
+        let alternatives = BTreeSet::from(formations);
+        let (owned, events) = capture(|| fixture.shared());
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        let returns = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::CallReturn(call, states, removed) if calls.contains(call) => {
+                    Some((*call, states.as_ref(), removed))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [
+            (first, [first_before, first_after], first_removed),
+            (last, [last_before, last_after], last_removed),
+        ] = returns.as_slice()
+        else {
+            panic!(
+                "rooted={rooted}: expected two actual normal consumer returns, count={}",
+                returns.len()
+            );
+        };
+        assert_eq!([*first, *last], calls);
+        let exact_capture = |state: &Snapshot, index: usize| {
+            let candidates = state
+                .loans
+                .iter()
+                .filter(|loan| loan.owner == ActiveLoanOwner::Closure(formations[index]))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                candidates.len(),
+                1,
+                "rooted={rooted}, arm={index}: {candidates:?}"
+            );
+            let loan = candidates[0];
+            assert_eq!(loan.kind, LoanKind::Shared);
+            assert!(!loan.reserved);
+            assert!(
+                matches!(&loan.target, ActiveLoanTarget::Place(place) if place.is_root() && place.root() == roots[index])
+            );
+            loan.clone()
+        };
+        for (index, call) in calls.into_iter().enumerate() {
+            assert!(owned.call_site_was_entered(call));
+            assert_eq!(owned.call_may_dispatch(call), Some(true));
+            let before = [first_before, last_before][index];
+            assert_eq!(before.pending_closure_calls.get(&call), Some(&alternatives));
+            let after = [first_after, last_after][index];
+            assert!(!after.pending_closure_calls.contains_key(&call));
+        }
+        // The conservative union after the first return still preserves both
+        // original alternatives; neither branch has been chosen by this probe.
+        assert_eq!(first_before.closures.get(&chosen), Some(&alternatives));
+        assert_eq!(first_after.closures.get(&chosen), Some(&alternatives));
+        let incoming = [
+            exact_capture(first_before, 0),
+            exact_capture(first_before, 1),
+        ];
+        assert_eq!(
+            [exact_capture(first_after, 0), exact_capture(first_after, 1)],
+            incoming
+        );
+        assert_eq!(
+            [exact_capture(last_before, 0), exact_capture(last_before, 1)],
+            incoming
+        );
+        assert!(
+            !first_removed.iter().any(|loan| incoming.contains(loan)),
+            "first return cannot retire a candidate capture: {first_removed:?}"
+        );
+        assert!(!last_after.closures.contains_key(&chosen));
+        for loan in incoming {
+            assert_eq!(
+                last_removed
+                    .iter()
+                    .filter(|actual| **actual == loan)
+                    .count(),
+                1,
+                "last return: {last_removed:?}"
+            );
+            assert!(!last_after.loans.contains(&loan));
+        }
+    }
+}

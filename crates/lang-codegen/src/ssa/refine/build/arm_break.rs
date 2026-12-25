@@ -44,7 +44,7 @@ impl Builder<'_, '_> {
             || frame.seq_for.is_some()
             || frame.map_for.is_some()
             || frame.loans != self.pending_call_loans.len()
-            || frame.views != self.active_views.len()
+            || self.outer_loop_views() != self.active_views.len()
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }

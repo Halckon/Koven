@@ -249,12 +249,27 @@ impl Candidate {
             let field = typed
                 .aggregate_projection(checker.unit_expression(take))?
                 .field();
-            if *declaration != checker.names.builtin_result_declaration()?
-                || Some(*ok) != typed.symbol_type(extracted)
-                || !nominal.enum_cases().iter().any(|case| {
+            if *declaration != checker.names.builtin_result_declaration()? {
+                return None;
+            }
+            let success = Some(*ok) == typed.symbol_type(extracted)
+                && nominal.enum_cases().iter().any(|case| {
                     matches!(case.payloads(), [p] if p.symbol() == field
                         && matches!(typed.types().get(p.ty()), Some(UnitTypeKind::TypeParameter(param)) if param == first))
-                })
+                });
+            // Keep the existing success receipt unchanged. Only a subjectful
+            // when with the independently authenticated actual Err selector may
+            // extend the joined local Result lane; the if proof stays Ok-only.
+            if !success
+                && (result_test.is_some()
+                    || !observation.is_empty()
+                    || !active_result::active_err_payload(
+                        checker,
+                        control,
+                        (consumed, retained),
+                        take,
+                        (root.symbol, extracted),
+                    ))
             {
                 return None;
             }
@@ -505,6 +520,7 @@ impl Candidate {
     }
 }
 
+mod active_result;
 mod bound_result;
 
 /// Multiple live locals must already be independently formed. No helper,
@@ -540,6 +556,9 @@ fn independent_initializer(checker: &Checker<'_>, id: ExpressionId, symbol: Unit
                 })
         })
 }
+
+#[cfg(test)]
+mod a2_baseline_diagnostic;
 
 #[cfg(test)]
 mod tests {
@@ -799,3 +818,6 @@ fun visit(items: List<Int>): Unit {
         }
     }
 }
+
+#[cfg(test)]
+mod active_result_tests;

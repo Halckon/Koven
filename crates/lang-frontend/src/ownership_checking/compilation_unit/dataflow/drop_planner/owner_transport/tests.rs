@@ -4,6 +4,7 @@ mod branch_boundaries;
 mod call_loan_end_migration;
 mod callback_replacement_lineage;
 mod carry_probe;
+mod cb01_two_sites;
 mod choice_admission;
 mod choice_alias_chain;
 mod choice_boundaries;

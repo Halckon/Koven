@@ -6,6 +6,7 @@ mod copyable_fallback;
 mod fallback;
 mod position;
 mod pure_read;
+mod read_only;
 use super::{RefineBody, RefineInputs};
 use call_args::scalar_call_arguments;
 use lang_frontend::{
@@ -226,6 +227,7 @@ pub(super) fn copyable_value_join(
     }
     let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper, true)
+            || call_args::exclusive_place_call(inputs, source, wrapper)
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
@@ -328,6 +330,9 @@ pub(super) fn copyable_value_join(
         || call_temporary
         || field_projection;
     let source = ungroup(right)?;
+    if !unit && read_only::read_only_fallback(inputs, source) {
+        return Some(payload);
+    }
     match ast.expressions().get(source).ok()?.payload() {
         Expression::Literal(_) | Expression::Name => Some(payload),
         // Both callers check the inner join recursively. Its left side now runs
@@ -738,11 +743,13 @@ pub(super) fn named_owned_parameter_join(
     if !branch_exits_balanced(inputs, expression, right, Some(symbol)) {
         return None;
     }
-    owned_join_payload(inputs, payload).then_some((symbol, payload))
+    // 具名资源所有者在右侧边上的析构尚未规划，仍不准入。
+    (inputs.typed.is_resource_type(payload) == Some(false) && owned_join_payload(inputs, payload))
+        .then_some((symbol, payload))
 }
 
 /// SPEC-0921: an owned nullable call temporary joins with a falling-through fallback of
-/// the same MoveOnly, non-resource payload. The call is a direct top-level declaration
+/// the same MoveOnly payload. The call is a direct top-level declaration
 /// call with scalar actuals; the Elvis is a statement-level `val` initializer or
 /// `return` value outside any loop or lambda, or the whole expression body. The frontend hands the temporary to the Elvis
 /// without planning any cleanup, so the null edge must retire the empty wrapper itself.
@@ -805,6 +812,8 @@ pub(super) fn owned_call_temporary_join(
                     || call_args::closed_string_call_arguments(inputs, source)
                     || call_args::shared_string_argument(inputs, source).is_some())
         });
+    let exclusive_call =
+        !safe_string_clone && call_args::exclusive_place_call(inputs, source, nullable);
     let safe_call = !safe_string_clone && is_safe_call_temporary(inputs, source, left, nullable);
     let unplanned = !inputs
         .owned
@@ -820,7 +829,7 @@ pub(super) fn owned_call_temporary_join(
         && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(at(source)) == Some(true)
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && (ordinary_call || safe_call || safe_string_clone)
+        && (ordinary_call || exclusive_call || safe_call || safe_string_clone)
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
         && !fallback_moves_place(inputs, right)
@@ -900,11 +909,11 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
             .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
-/// The owned joins carry a MoveOnly, non-resource String, concrete class, enum class,
-/// sequential container, or map payload.
+/// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
+/// container, or map payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
-        || inputs.typed.is_resource_type(payload) != Some(false)
+        || inputs.typed.is_resource_type(payload).is_none()
     {
         return false;
     }

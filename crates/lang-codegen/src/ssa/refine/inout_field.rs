@@ -3,12 +3,14 @@ use super::RefineInputs;
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
-    ownership_checking::{LoanKind, UnitLoanTarget},
+    ownership_checking::{
+        LoanKind, UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+    },
     parser::Expression,
     source::Span,
     type_checking::{
         Copyability, NominalKind, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitExpressionId, UnitTypeId, UnitTypeKind,
+        UnitCallReceiverOrigin, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -81,26 +83,38 @@ impl RefineInputs<'_> {
             return None;
         }
         let field = projection.field();
+        let call_span = nodes.get(call.expression()).ok()?.span();
         let mut loans = self
             .owned
             .loans()
             .iter()
             .filter(|loan| loan.call() == call && loan.argument() == argument);
-        let loan = loans.next()?;
-        if loans.next().is_some()
-            || loan.kind() != LoanKind::Exclusive
-            || loan.end_span() != nodes.get(call.expression()).ok()?.span()
-            || !matches!(loan.target(), UnitLoanTarget::Place(place)
+        let begin = if let Some(loan) = loans.next() {
+            if loans.next().is_some()
+                || loan.kind() != LoanKind::Exclusive
+                || loan.end_span() != call_span
+                || !matches!(loan.target(), UnitLoanTarget::Place(place)
+                    if place.root() == owner && place.fields() == [field] && place.element().is_none())
+            {
+                return None;
+            }
+            loan.begin_span()
+        } else if let Some(fact) = self.owned.receiver_fact(call)
+            && fact.source() == UnitCallReceiverOrigin::Expression(argument)
+            && fact.kind() == UnitReceiverOwnershipKind::ExclusiveLoan
+            && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                 if place.root() == owner && place.fields() == [field] && place.element().is_none())
         {
+            nodes.get(argument.expression()).ok()?.span()
+        } else {
             return None;
-        }
+        };
         Some(InoutField {
             owner,
             owner_ty,
             field,
             target,
-            begin: loan.begin_span(),
+            begin,
         })
     }
 }

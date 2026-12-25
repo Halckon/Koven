@@ -52,7 +52,7 @@ fun main(): Unit {
         let location = error.span.and_then(|span| source.sources.slice(span).ok());
         panic!("loop-scoped fresh proof must lower: {error:?} {location:?}");
     });
-    assert!(!routed.contains(&function(&source, &program, "visit").name));
+    assert!(routed.contains(&function(&source, &program, "visit").name));
     verify_program(&program).expect("loop edges cannot carry a stale If proof");
     let output = crate::native_tests::emit_link_and_run(PATH, TEXT, "main");
     let expected = concat!(

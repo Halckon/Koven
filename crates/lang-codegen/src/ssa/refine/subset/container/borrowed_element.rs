@@ -39,10 +39,20 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver.expression();
-        let symbol = self.named_container_owner(receiver, container_ty, true);
-        if descriptor.range && symbol.is_none() {
+        let owner = self.named_container_owner(receiver, container_ty, true);
+        if descriptor.range && owner.is_none() {
             return false;
         }
+        let symbol = owner
+            .or_else(|| {
+                self.named_container_binding(receiver, container_ty)
+                    .filter(|&symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
+            })
+            .or_else(|| {
+                self.narrowed_container(receiver, container_ty)
+                    .then(|| self.reference(self.ungrouped(receiver)))
+                    .flatten()
+            });
         let projected = self.borrowed_container_enum_field(receiver);
         let index = descriptor.index.expression();
         if projected.is_some() {
@@ -88,6 +98,55 @@ impl Checker<'_, '_> {
         let ok = loan_ok && self.is_int_index(index) && self.expression(index);
         self.migrated |= ok;
         ok
+    }
+
+    /// `xs[i].id` 的父元素：具名、判空收窄或字段中的容器。元素只在读取字段期间借用，没有
+    /// 登记借用事实；下标中的跳转会越过这段借用，仍按未实现处理。
+    pub(in crate::ssa::refine::subset) fn element_field_parent(
+        &mut self,
+        expression: ExpressionId,
+    ) -> Option<UnitTypeId> {
+        let descriptor = self
+            .inputs
+            .typed
+            .element_place(self.id(self.ungrouped(expression)))?;
+        let container_ty = self.expression_type_of(descriptor.receiver())?;
+        let element_ty = self.c(descriptor.element_type());
+        if descriptor.receiver().source_unit() != self.inputs.source_unit
+            || descriptor.index().source_unit() != self.inputs.source_unit
+            || self.container_element(container_ty) != Some(element_ty)
+            || self.expression_type(expression) != Some(element_ty)
+        {
+            return None;
+        }
+        let receiver = descriptor.receiver().expression();
+        let known = if self.inputs.is_field_projection(receiver) {
+            self.stable_index_field_type(receiver) == Some(container_ty)
+        } else {
+            self.named_container_binding(receiver, container_ty)
+                .is_some()
+                || self.narrowed_container(receiver, container_ty)
+        };
+        let index = descriptor.index().expression();
+        let span = self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(index)
+            .ok()?
+            .span();
+        (known
+            && !self.span_has_control_transfer(span)
+            && !self.span_has_result_propagation(span)
+            && self
+                .inputs
+                .typed
+                .expression_falls_through(descriptor.index())
+                == Some(true)
+            && self.is_int_index(index)
+            && self.expression(index))
+        .then_some(element_ty)
     }
 
     fn shared_text_element_receiver(

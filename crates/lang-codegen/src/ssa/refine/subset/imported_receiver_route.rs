@@ -163,8 +163,16 @@ impl Checker<'_, '_> {
                     saw_named_int |= named;
                     saw_complex_operands |= !literal;
                     if inputs.parameters.len() == 2 {
-                        if operand_sites[slot].is_some()
+                        // Distinct literal Value sites may forward the same imported
+                        // Shared entry loan in order. Complex operands remain limited
+                        // to a single site; repeated sites need actual completion.
+                        if operand_sites[slot].is_some_and(|previous| !previous || !literal)
                             || operand_sites[1 - slot].is_some_and(|previous| !previous || !literal)
+                            || (operand_sites[slot].is_some()
+                                && (!inputs
+                                    .owned
+                                    .call_argument_completed(self.id(argument.value))
+                                    || inputs.owned.call_may_dispatch(id) != Some(true)))
                         {
                             return None;
                         }

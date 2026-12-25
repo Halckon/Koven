@@ -254,6 +254,9 @@ impl Checker<'_> {
             // Element prefixes were already evaluated before the RHS, even for
             // temporary receivers without a named place.
             flows = self.chain_expression(flows, target, ExpressionUse::Read)?;
+            // `xs[i].n = v` 写入元素字段，不能凭读取事实放行，继续按 `IndexPlace` 暂缓。
+            self.element_field_reads
+                .remove(&self.unit_expression(target));
             if self.diagnostics.len() != diagnostic_count {
                 self.rollback_facts(fact_lengths);
                 self.nullable_whens = nullable_when_checkpoint;

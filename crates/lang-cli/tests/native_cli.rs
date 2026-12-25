@@ -79,6 +79,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/joined_temporaries.rs"]
+mod joined_temporaries;
 #[path = "native_cli/lambda_result_inference.rs"]
 mod lambda_result_inference;
 #[path = "native_cli/lambda_tail_inference.rs"]
@@ -107,6 +109,8 @@ mod container_get_or_null_copyable_nullable;
 #[path = "native_cli/mutable_list_delivery.rs"]
 mod mutable_list_delivery;
 
+#[path = "native_cli/everyday_reads.rs"]
+mod everyday_reads;
 #[path = "native_cli/final_type_admission.rs"]
 mod final_type_admission;
 
@@ -149,8 +153,29 @@ mod collection_swap;
 // S3 批次 B：inout 可信扩展与 koven.algorithms 原地 reverse()。
 #[path = "native_cli/collection_reverse.rs"]
 mod collection_reverse;
+// S3 批次 C：koven.algorithms 原地 sort() 与 sortWith()。
+#[path = "native_cli/collection_sort.rs"]
+mod collection_sort;
+#[path = "native_cli/container_safe_mutation.rs"]
+mod container_safe_mutation;
+#[path = "native_cli/elvis_read_only_fallback.rs"]
+mod elvis_read_only_fallback;
+#[path = "native_cli/narrowed_capture.rs"]
+mod narrowed_capture;
+#[path = "native_cli/narrowed_container_for.rs"]
+mod narrowed_container_for;
+#[path = "native_cli/narrowed_container_mutation.rs"]
+mod narrowed_container_mutation;
+#[path = "native_cli/narrowed_edge_reads.rs"]
+mod narrowed_edge_reads;
+#[path = "native_cli/narrowed_object_mutation.rs"]
+mod narrowed_object_mutation;
+#[path = "native_cli/narrowed_owner_move.rs"]
+mod narrowed_owner_move;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
+#[path = "native_cli/nullable_borrow_argument.rs"]
+mod nullable_borrow_argument;
 #[path = "native_cli/nullable_channel.rs"]
 mod nullable_channel;
 #[path = "native_cli/nullable_integer_equality.rs"]
@@ -161,6 +186,14 @@ mod nullable_map_values;
 mod nullable_move_only_enum;
 #[path = "native_cli/nullable_scalar_field.rs"]
 mod nullable_scalar_field;
+#[path = "native_cli/nullable_when_arm.rs"]
+mod nullable_when_arm;
+#[path = "native_cli/owned_null_guard.rs"]
+mod owned_null_guard;
+#[path = "native_cli/replacement_propagation.rs"]
+mod replacement_propagation;
+#[path = "native_cli/temporary_field_reads.rs"]
+mod temporary_field_reads;
 #[path = "native_cli/value_class_equality.rs"]
 mod value_class_equality;
 

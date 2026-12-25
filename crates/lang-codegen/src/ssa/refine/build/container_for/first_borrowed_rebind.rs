@@ -315,7 +315,10 @@ pub(in crate::ssa::refine) fn check(
     current: SsaTypeId,
     new: SsaTypeId,
 ) -> bool {
-    site(inputs).is_some_and(|site| {
+    let site = site(inputs);
+    #[cfg(test)]
+    let site_found = site.is_some();
+    let accepted = site.is_some_and(|site| {
         (
             site.assignment,
             site.target,
@@ -331,7 +334,19 @@ pub(in crate::ssa::refine) fn check(
             current,
             new,
         )
-    })
+    });
+    // The sole caller reaches this check only after exact concrete mismatch and
+    // failure of the previous one_shot == Some((current, rhs)) authorization.
+    #[cfg(test)]
+    if crate::ssa::refine::map_replacement_probe::original(inputs) {
+        eprintln!(
+            "map-replacement-rebind-gate span={:?} assignment={:?} symbol={symbol:?} target={target:?} rhs={rhs:?} current={current:?} new={new:?} same_layout={} one_shot_authorized=false nested_site_found={site_found} nested_authorized={accepted}",
+            inputs.span,
+            UnitExpressionId::new(inputs.source_unit, assignment),
+            current == new,
+        );
+    }
+    accepted
 }
 
 #[derive(Clone, Copy)]

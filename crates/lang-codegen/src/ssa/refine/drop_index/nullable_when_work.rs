@@ -33,7 +33,7 @@ fn measure(work: impl FnOnce()) -> NullableWhenWork {
 fn nullable_subject_witnesses_are_indexed_once_for_real_refine_callers() {
     use crate::{
         native_tests::boxed_enum_tests::unit_source::UnitSource,
-        ssa::{model::Operation, refine::observe_routing},
+        ssa::{model::TerminatorKind, refine::observe_routing},
     };
     use lang_frontend::name_resolution::SymbolKind;
 
@@ -63,12 +63,15 @@ fn nullable_subject_witnesses_are_indexed_once_for_real_refine_callers() {
                 assert!(routes.contains(&caller.name), "{routes:?}");
                 assert_eq!(
                     caller
-                        .instructions
+                        .blocks
                         .iter()
-                        .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
+                        .filter(|block| matches!(
+                            block.terminator.as_ref().map(|term| &term.kind),
+                            Some(TerminatorKind::NullableBranch { .. })
+                        ))
                         .count(),
-                    1,
-                    "one genuine tag test"
+                    2,
+                    "the subject and the fresh guard are each tested once"
                 );
             }
             assert_eq!(
@@ -80,14 +83,15 @@ fn nullable_subject_witnesses_are_indexed_once_for_real_refine_callers() {
         });
         assert_eq!(
             (counts.0, counts.1, counts.2),
-            (callers, 3 * callers, 3 * callers)
+            (0, 0, 0),
+            "an owned subject reads its narrowed view, never the witness rows"
         );
         assert_eq!(
             counts.3, callers,
             "typed descriptors index once for the Unit"
         );
         assert!(
-            counts.4 >= 4 * callers,
+            counts.4 >= 2 * callers,
             "subset and emission both query the index"
         );
     }
@@ -196,7 +200,7 @@ fn owned_string_presence_probes_without_reading_sibling_witnesses() {
         });
         assert_eq!(
             (counts.0, counts.1, counts.2),
-            (callers, 6 * callers, 3 * callers),
+            (callers, 2 * callers, 0),
             "each String subject adds two empty probes (subset and emission), no sibling row visits"
         );
     }
@@ -213,70 +217,6 @@ pub(super) fn visit_drop_proof(update: impl FnOnce(&mut (usize, usize, usize))) 
             counts.set(Some(value));
         }
     });
-}
-
-#[test]
-fn owned_replacement_drop_proofs_only_visit_exact_point_rows() {
-    use crate::{
-        native_tests::boxed_enum_tests::unit_source::UnitSource,
-        ssa::{model::Operation, refine::observe_routing},
-    };
-    use lang_frontend::name_resolution::SymbolKind;
-
-    for callers in [8, 16] {
-        let mut source = String::from("class Node {}\n");
-        for index in 0..callers {
-            writeln!(
-                source,
-                "fun unrelated{index}(own dropped: Node?): Unit {{}}"
-            )
-            .unwrap();
-            writeln!(source, "fun replace{index}(own input: Node?, own replacement: Node?): Unit {{ var x = input\nwhen (x) {{ null -> {{}}\nelse -> {{ x = replacement }} }} }}").unwrap();
-        }
-        source += "fun entry(): Unit {\n";
-        for index in 0..callers {
-            writeln!(source, "unrelated{index}(null)\nreplace{index}(null, null)").unwrap();
-        }
-        source += "}";
-        let unit = UnitSource::analyze("nullable-replacement-drop-work.ko", &source).unwrap();
-        unit.assert_frontend_clean();
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                DROP_PROOF_WORK.with(|counts| counts.set(None));
-            }
-        }
-        DROP_PROOF_WORK.with(|counts| assert!(counts.replace(Some((0, 0, 0))).is_none()));
-        let _reset = Reset;
-        let (result, routes) =
-            observe_routing(|| unit.lower_entry(unit.declaration("entry", SymbolKind::Function)));
-        let (program, entry) = result.unwrap();
-        let replacements = program.modules[0]
-            .functions
-            .iter()
-            .filter(|f| f.name.contains(".replace"));
-        assert_eq!(replacements.clone().count(), callers);
-        for function in replacements {
-            assert!(routes.contains(&function.name), "{routes:?}");
-            assert_eq!(
-                function
-                    .instructions
-                    .iter()
-                    .filter(|i| matches!(i.operation, Operation::NullableIsNull { .. }))
-                    .count(),
-                1
-            );
-        }
-        crate::ssa::verify::verify_program(&program).unwrap();
-        crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-
-        let counts = DROP_PROOF_WORK.with(|counts| counts.take().unwrap());
-        assert_eq!(
-            counts,
-            (2 * callers, 2 * callers, 0),
-            "subset and emission each visit one subject row, never an unrelated drop"
-        );
-    }
 }
 
 #[test]

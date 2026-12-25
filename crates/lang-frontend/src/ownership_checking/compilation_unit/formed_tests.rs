@@ -31,6 +31,7 @@ pub(super) struct Fixture {
     pub(super) parsed: Vec<ParsedFile>,
     paths: Vec<String>,
     source_root: Option<&'static str>,
+    builtin_result: Option<usize>,
     pub(super) names: ValidatedCompilationUnitNames,
     pub(super) typed: ValidatedCompilationUnitTypes,
     pub(super) environment: TypeEnvironment,
@@ -88,6 +89,25 @@ impl Fixture {
         )
     }
 
+    /// Real Result requires a rooted provider in addition to the user source.
+    /// Match the ordinary single-file/project source layouts; never authorize
+    /// a declaration supplied by the application text.
+    pub(super) fn standard_result_source(path: &str, text: &str, root: &'static str) -> Self {
+        const RESULT_PATH: &str = "koven/core/result.ko";
+        const RESULT: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lang-std/koven/core/result.ko"
+        ));
+        Self::with_authenticated_setup(
+            &[(path, text), (RESULT_PATH, RESULT)],
+            &[],
+            &[],
+            Some(root),
+            Some(1),
+            standard_environments(),
+        )
+    }
+
     pub(super) fn ownership_source(text: &str, rooted: bool) -> Self {
         Self::with_setup(
             &[("ownership.ko", text)],
@@ -111,7 +131,25 @@ impl Fixture {
         range_sources: &[usize],
         extension_sources: &[usize],
         source_root: Option<&'static str>,
-        (ne, mut environment): (crate::name_resolution::NameEnvironment, TypeEnvironment),
+        environments: (crate::name_resolution::NameEnvironment, TypeEnvironment),
+    ) -> Self {
+        Self::with_authenticated_setup(
+            texts,
+            range_sources,
+            extension_sources,
+            source_root,
+            None,
+            environments,
+        )
+    }
+
+    fn with_authenticated_setup(
+        texts: &[(&str, &str)],
+        range_sources: &[usize],
+        extension_sources: &[usize],
+        source_root: Option<&'static str>,
+        builtin_result: Option<usize>,
+        (mut ne, mut environment): (crate::name_resolution::NameEnvironment, TypeEnvironment),
     ) -> Self {
         let mut sources = SourceMap::new();
         let parsed = texts
@@ -133,7 +171,11 @@ impl Fixture {
             .iter()
             .map(|(path, _)| (*path).to_owned())
             .collect::<Vec<_>>();
-        let inputs = Self::fixture_inputs(&parsed, &paths, source_root);
+        let inputs = Self::fixture_inputs(&parsed, &paths, source_root, builtin_result);
+        if let Some(index) = builtin_result {
+            ne.authorize_builtin_source(&sources, parsed[index].source_id())
+                .unwrap();
+        }
         for &index in range_sources {
             // Authorize the actual loaded SourceId, never a package or path spelling.
             environment
@@ -161,6 +203,7 @@ impl Fixture {
             parsed,
             paths,
             source_root,
+            builtin_result,
             names,
             typed,
             environment,
@@ -168,21 +211,34 @@ impl Fixture {
     }
 
     pub(super) fn inputs(&self) -> Vec<SourceUnitInput<'_>> {
-        Self::fixture_inputs(&self.parsed, &self.paths, self.source_root)
+        Self::fixture_inputs(
+            &self.parsed,
+            &self.paths,
+            self.source_root,
+            self.builtin_result,
+        )
     }
 
     fn fixture_inputs<'a>(
         parsed: &'a [ParsedFile],
         paths: &'a [String],
         source_root: Option<&'static str>,
+        builtin_result: Option<usize>,
     ) -> Vec<SourceUnitInput<'a>> {
         assert!(source_root.is_some() || parsed.len() == 1);
         parsed
             .iter()
             .zip(paths)
-            .map(|(parsed, path)| match source_root {
-                Some(root) => SourceUnitInput::new(root, path, parsed.source_id(), parsed),
-                None => SourceUnitInput::memory_document(parsed.source_id(), parsed),
+            .enumerate()
+            .map(|(index, (parsed, path))| {
+                if builtin_result == Some(index) {
+                    SourceUnitInput::new("koven-std", path, parsed.source_id(), parsed)
+                } else {
+                    match source_root {
+                        Some(root) => SourceUnitInput::new(root, path, parsed.source_id(), parsed),
+                        None => SourceUnitInput::memory_document(parsed.source_id(), parsed),
+                    }
+                }
             })
             .collect()
     }

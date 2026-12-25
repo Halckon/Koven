@@ -389,7 +389,9 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                     state.commit_exchange(loan);
                     None
                 }
+                // 取走载荷会消费判空视图；不登记结束，只在一侧改写的分支会让状态数逐次翻倍。
                 Operation::BorrowEnd { loan }
+                | Operation::NullableTake { proof: loan, .. }
                 | Operation::HeapReceiverFieldExchange { loan, .. } => {
                     state.end(loan);
                     None

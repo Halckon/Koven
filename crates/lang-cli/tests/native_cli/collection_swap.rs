@@ -531,3 +531,26 @@ fun main(): Unit {
         b"10,7,30\n100,22,3\n70,10\n",
     );
 }
+
+#[test]
+fn nested_inout_list_mutation_completes_receiver_reads_before_activation_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Holder(var xs: MutableList<Int>)
+class Outer(var inner: Holder)
+
+fun appendCopies(inout h: Outer): Unit {
+    h.inner.xs.add(h.inner.xs.size)
+    println("${h.inner.xs.size},${h.inner.xs[2]}")
+    h.inner.xs.insertAt(h.inner.xs.size, h.inner.xs[0])
+}
+
+fun main(): Unit {
+    var h = Outer(Holder(mutableListOf(7, 8)))
+    appendCopies(&h)
+    println("${h.inner.xs.size}:${h.inner.xs[0]},${h.inner.xs[1]},${h.inner.xs[2]},${h.inner.xs[3]}")
+}
+"#,
+        b"3,2\n4:7,8,2,7\n",
+    );
+}

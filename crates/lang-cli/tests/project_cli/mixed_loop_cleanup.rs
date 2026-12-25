@@ -215,6 +215,41 @@ fn mixed_loop_invariant_outer_owner_outlives_both_fresh_carrier_edges() {
     );
 }
 
+/// Compound of the original one-invariant-outer fixture with a second,
+/// independently formed preheader resource. Both remain live on all loop
+/// edges; enclosing-scope retirement is in reverse declaration order.
+#[test]
+fn mixed_loop_two_invariant_outer_owners_outlive_both_fresh_carrier_edges() {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_two_invariant_outer_fresh_carrier.ko"
+    );
+    let (body, main) = SOURCE
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    const TAIL: &str = "both outer owners still live\nread\ndrop older\nread\ndrop younger\ndone\ndrop younger\ndrop older\n";
+    // Each outer is observed once after the loop and disposed of once at the
+    // enclosing lexical exit, even if no fresh carrier was formed.
+    check_entries_with(&body.replace("i < 4", "i < 0"), &entry, TAIL);
+    // The retained first generation falls through and the moved second
+    // generation follows continue. Its consumer, not the backedge, drops it.
+    check_entries_with(
+        &body.replace("i < 4", "i < 2").replace("i == 3", "i == 2"),
+        &entry,
+        &format!("retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\njump\n{TAIL}"),
+    );
+    // This authored shape also covers retained continue and moved fallthrough.
+    check_entries_with(
+        body,
+        &entry,
+        &format!(
+            "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\nretain\njump\ndrop 2\ntransfer\ndrop 3\nfallthrough\n{TAIL}"
+        ),
+    );
+}
+
 #[test]
 fn mixed_loop_continue_cannot_reuse_a_consumed_outer_owner() {
     let jump = r#"if (i == 3) { println("jump"); continue }"#;

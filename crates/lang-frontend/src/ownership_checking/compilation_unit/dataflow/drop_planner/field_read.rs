@@ -8,6 +8,24 @@ use crate::type_checking::{
 };
 
 impl DropPlanner<'_, '_> {
+    /// `xs[i].id`：容器所有者存活到字段复制完成，最后一次使用的清理落在成员表达式之后，
+    /// 不落在下标表达式之后。
+    #[inline(never)]
+    pub(super) fn element_copy_field(
+        &mut self,
+        field: ExpressionId,
+        read: super::super::element_field_read::ElementFieldRead,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if !self.expression(read.element, DropExpressionUse::Place, state)? {
+            return Ok(false);
+        }
+        if !self.liveness.expression_after[field.index()].contains(&read.root) {
+            self.drop_named_asap(PlannerDropPoint::AfterExpression(field), read.root, state);
+        }
+        Ok(true)
+    }
+
     /// 插值操作数需要保留到整个字符串拼好的 MoveOnly 临时值：操作数本身，或
     /// `mk().label.text` 这类只借用字段时的临时父对象（SPEC-1371）。Copyable 字段在读取后
     /// 即由 [`Self::drop_copied_field_owner`] 清理父对象，不在此登记。
@@ -32,6 +50,42 @@ impl DropPlanner<'_, '_> {
             .filter(|owner| self.is_move_only_temporary(*owner)))
     }
 
+    /// `call()?.size`、`call()?.length` 只读取长度；调用得到的容器或文本在读取后析构一次。
+    fn drop_measured_temporary(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> Result<(), OwnershipCheckingError> {
+        let nodes = self.checker.parsed.ast().expressions();
+        let mut owner = receiver;
+        while let Expression::Group { expression } = nodes.get(owner)?.payload() {
+            owner = *expression;
+        }
+        let node = nodes.get(owner)?;
+        if matches!(node.payload(), Expression::Call { .. }) && self.is_move_only_temporary(owner) {
+            self.push_fact(PlannerDropFact::new(
+                PlannerDropPoint::AfterExpression(receiver),
+                PlannerDropTarget::Temporary(owner),
+                node.span(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Elvis、`if`、`when` 与 `!!` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
+    fn is_joined_value(&self, expression: ExpressionId) -> Result<bool, OwnershipCheckingError> {
+        let node = self.checker.parsed.ast().expressions().get(expression)?;
+        Ok(matches!(
+            node.payload(),
+            Expression::If { .. }
+                | Expression::When { .. }
+                | Expression::NonNullAssert { .. }
+                | Expression::Binary {
+                    operator: crate::parser::BinaryOperator::Elvis,
+                    ..
+                }
+        ))
+    }
+
     pub(super) fn drop_copied_field_owner(
         &mut self,
         field: ExpressionId,
@@ -39,12 +93,24 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
+        if typed.safe_size(unit_field).is_some() {
+            return self.drop_measured_temporary(receiver);
+        }
         let mut constructor = receiver;
         // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =
             if let Some(projection) = typed.aggregate_projection(unit_field) {
                 if projection.kind() != UnitAggregateProjectionKind::Field {
                     return Ok(());
+                }
+                // `make().child.x`：child 仍归父对象所有，读完叶子后清理整个父对象。可复制的
+                // 中间值在它自己的读取处已清理过父对象。
+                if typed
+                    .expression_type(self.checker.unit_expression(receiver))
+                    .is_some_and(|ty| typed.copyability(ty) == Copyability::MoveOnly)
+                    && let Some(parent) = self.checker.temporary_field_owner(receiver)?
+                {
+                    constructor = parent.expression();
                 }
                 (projection.ty(), false)
             } else if let Some(safe) = typed.safe_member(unit_field) {
@@ -107,14 +173,16 @@ impl DropPlanner<'_, '_> {
             declaration
         } else {
             let unit = self.checker.unit_expression(constructor);
-            let Some(call) = self.checker.typed.call(unit) else {
-                return Ok(());
+            let owned = match self.checker.typed.call(unit) {
+                Some(call) => {
+                    matches!(
+                        call.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    ) && call.result_source() == CallableResultSource::Owned
+                }
+                None => self.is_joined_value(constructor)?,
             };
-            if !matches!(
-                call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            ) || call.result_source() != CallableResultSource::Owned
-            {
+            if !owned {
                 return Ok(());
             }
             let Some(UnitTypeKind::Nominal { declaration, .. }) = self
@@ -134,7 +202,9 @@ impl DropPlanner<'_, '_> {
                 .signatures()
                 .declaration(declaration)
                 .and_then(|signature| signature.nominal())
-                .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+                .is_some_and(|nominal| {
+                    matches!(nominal.kind(), NominalKind::Class | NominalKind::ValueClass)
+                })
         {
             return Ok(());
         }

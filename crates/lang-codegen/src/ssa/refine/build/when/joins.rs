@@ -6,7 +6,7 @@ use crate::ssa::{
     lowering_support::LoweringError,
     refine::{
         body::{BlockRef, ROp},
-        build::Builder,
+        build::{Builder, frames::View},
     },
 };
 
@@ -49,6 +49,23 @@ impl Builder<'_, '_> {
         self.block = Some(join);
         self.active_views = common;
         Ok(true)
+    }
+
+    /// 只在一条边上求值的表达式可能重新取得判空视图；另一条边没有这个视图，
+    /// 因此在离开本边之前归还 `outer` 以外的视图。
+    pub(in crate::ssa::refine::build) fn end_new_views(
+        &mut self,
+        outer: &[View],
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut self.active_views)
+            .into_iter()
+            .partition(|view| outer.iter().any(|held| held.slot == view.slot));
+        self.active_views = kept;
+        for view in ended.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan: view.slot }, Vec::new(), span)?;
+        }
+        Ok(())
     }
 }
 

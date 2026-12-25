@@ -141,6 +141,7 @@ impl<'a> Checker<'a> {
             active_indexed_copy_use: None,
             indexed_caller_item: None,
             indexed_copy_reads: BTreeMap::new(),
+            element_field_reads: BTreeMap::new(),
             indexed_publication_obligations: None,
             test_state: Default::default(),
             same_backing_ranges: BTreeMap::new(),

@@ -266,31 +266,6 @@ impl RefineInputs<'_> {
             .map(|(projection, _)| projection)
     }
 
-    /// An active class payload in a named owned local, read without moving it.
-    pub(super) fn owned_local_result_class_payload(
-        &self,
-        operand: UnitExpressionId,
-        ty: UnitTypeId,
-    ) -> Option<UnitAggregateProjectionDescriptor> {
-        let (projection, symbol) = self.owned_result_payload(operand, ty, ResultCaseScope::Both)?;
-        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(ty)? else {
-            return None;
-        };
-        (self
-            .owned
-            .formed_owned_locals()
-            .binary_search(&symbol)
-            .is_ok()
-            && self
-                .typed
-                .signatures()
-                .declaration(*declaration)?
-                .nominal()?
-                .kind()
-                == NominalKind::Class)
-            .then_some(projection)
-    }
-
     /// 具名 owned 局部 `Result` 的活动 `String?` 载荷；判空时借用 case 载荷字段而不移出。
     pub(super) fn owned_local_result_nullable_string_payload(
         &self,

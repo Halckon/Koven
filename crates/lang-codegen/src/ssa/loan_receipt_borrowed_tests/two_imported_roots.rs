@@ -113,6 +113,21 @@ fun entry(): Unit { val left = Node(7); val right = Node(9); run(left, right) }"
             ("right.touch()", None),
             ("left.touchValue(11)", Some(11)),
         ],
+        true,
+        b"left-value\nright\nleft-value\n",
+    );
+
+    // This migration changes only the repeated literal site bound. The
+    // existing single named scalar limit still excludes two named sites.
+    let repeated_named = same_root.replace("left.touchValue(11)", "left.touchValue(x = 11)");
+    assert_ne!(repeated_named, same_root);
+    verify_two_root_sequence(
+        &repeated_named,
+        [
+            ("left.touchValue(x = 11)", Some(11)),
+            ("right.touch()", None),
+            ("left.touchValue(x = 11)", Some(11)),
+        ],
         false,
         b"left-value\nright\nleft-value\n",
     );

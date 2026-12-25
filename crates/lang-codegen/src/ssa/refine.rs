@@ -25,6 +25,8 @@ mod container_append;
 mod control_bridge_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
+#[cfg(test)]
+pub(in crate::ssa) mod map_replacement_probe;
 mod nested_body_receipt;
 mod nested_exit_receipt;
 mod nested_resume_receipt;
@@ -54,7 +56,6 @@ pub(crate) mod multi_receipt;
 #[deny(dead_code)]
 pub(crate) mod nested_receipt;
 mod nullable_local_take;
-mod nullable_place_argument;
 mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;

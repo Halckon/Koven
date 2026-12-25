@@ -531,28 +531,8 @@ pub(in crate::ssa::unit_plan) mod deinit {
         {
             return Ok(());
         }
-        // Existing nullable class handles own the same inner resource conditionally.
-        if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty)
-            && let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(*inner)
-            && typed
-                .signatures()
-                .declaration(*declaration)
-                .and_then(|signature| signature.nominal())
-                .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
-        {
-            return schedule_layout(typed, *inner, pending, visited, span);
-        }
-        // Nullable Box, Rc and map storage drop the inner owner only when present.
-        if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty)
-            && let Some(UnitTypeKind::Intrinsic { constructor, .. }) = typed.types().get(*inner)
-            && matches!(
-                constructor,
-                IntrinsicTypeConstructor::Box
-                    | IntrinsicTypeConstructor::Rc
-                    | IntrinsicTypeConstructor::Map
-                    | IntrinsicTypeConstructor::MutableMap
-            )
-        {
+        // A nullable wrapper drops its payload only when present, through the same bodies.
+        if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty) {
             return schedule_layout(typed, *inner, pending, visited, span);
         }
         // Sequential provider storage owns each element; its existing drop glue must

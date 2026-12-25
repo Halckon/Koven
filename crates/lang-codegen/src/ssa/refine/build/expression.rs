@@ -475,26 +475,13 @@ impl Builder<'_, '_> {
                 return self.value(ROp::Alias { source: slot }, self.body.slots[slot.0], span);
             }
             let narrowed = self.c(fact.narrowed_type());
-            if self.move_only(narrowed) && self.active_view(symbol).is_some() {
-                if self.c(fact.declared_type()) == self.inputs.return_type {
-                    return self
-                        .bindings
-                        .get(&symbol)
-                        .copied()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span));
-                }
-                if narrowed == self.inputs.return_type {
-                    let owner = self
-                        .bindings
-                        .get(&symbol)
-                        .copied()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let proof = self
-                        .active_view(symbol)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let ty = self.ssa_type(narrowed, span)?;
-                    return self.take_nullable_owner(symbol, owner, proof, ty, span);
-                }
+            if self.move_only(narrowed)
+                && let Some(proof) = self.active_view(symbol)
+                && let Some(&owner) = self.bindings.get(&symbol)
+            {
+                // 借用读取先走 `narrowed_view`；按值读到这里就是整体移走。
+                let ty = self.ssa_type(narrowed, span)?;
+                return self.take_nullable_owner(symbol, owner, proof, ty, span);
             }
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
@@ -511,9 +498,10 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
     }
 
-    /// The active proof view for a MoveOnly non-null name use.
+    /// The active proof view for a MoveOnly non-null name use. 视图若因改写或汇合而结束，
+    /// 或绑定是外层已判空的捕获，而前端证明仍然成立，就在此处重新取得。
     pub(super) fn narrowed_view(
-        &self,
+        &mut self,
         expression: ExpressionId,
     ) -> Result<Option<Slot>, LoweringError> {
         let root = self.ungrouped_expr(expression)?;
@@ -527,7 +515,7 @@ impl Builder<'_, '_> {
         if !self.move_only(self.c(fact.narrowed_type())) {
             return Ok(None);
         }
-        let view = if let Some(witness) = self.inputs.typed.nullable_when_use(self.unit(root)) {
+        let view = if let Some(witness) = self.inputs.scoped_when_use(self.unit(root)) {
             self.active_views
                 .iter()
                 .rev()
@@ -539,7 +527,23 @@ impl Builder<'_, '_> {
                 })
                 .map(|view| view.slot)
         } else {
-            self.active_typed_borrow_view(fact.symbol())
+            let symbol = fact.symbol();
+            let inner = self.c(fact.narrowed_type());
+            self.sync_dead();
+            match self.active_typed_borrow_view(symbol) {
+                None if !self.dead.contains(&symbol) => {
+                    let owner = self
+                        .borrowed
+                        .get(&symbol)
+                        .or_else(|| self.bindings.get(&symbol));
+                    let Some(&owner) = owner else {
+                        return Err(error(LoweringErrorKind::MissingFact, span));
+                    };
+                    let inner = self.ssa_type(inner, span)?;
+                    Some(self.reprove_owner(symbol, owner, inner, span)?)
+                }
+                view => view,
+            }
         };
         view.map(Some)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))

@@ -285,3 +285,111 @@ fun main(): Unit {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(output.stdout, b"100\n", "{output:?}");
 }
+
+#[test]
+fn accept_read_loop_uses_actual_continue_and_break_edges_on_both_entries() {
+    // One byte, already written before each read. A fresh client/server pair is
+    // live in each round; continue consumes only server explicitly, while break
+    // retains both fresh owners for lexical cleanup. The listener survives until
+    // the post-loop close. Different outputs distinguish all three edges.
+    assert_both_native_entries(
+        &format!(
+            "{PRELUDE}{}",
+            r#"
+fun serve(): Result<Int, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    var served = 0
+    var round = 0
+    while (round < 4) {
+        round = round + 1
+        val client = TcpStream.connect(addr)?
+        val server = listener.accept()?
+        client.writeAll(arrayOf<UByte>(13u))?
+        var buffer = arrayOf<UByte>(0u)
+        val count = server.read(&buffer)?
+        if (count == 1 && buffer[0] == 13u) {
+            served = served + 1
+            println("read ${round}")
+        } else {
+            println("bad read")
+        }
+        if (round == 2) {
+            server.close()?
+            continue
+        }
+        if (round == 3) { break }
+        println("tail ${round}")
+    }
+    listener.close()?
+    return Ok(served)
+}
+
+fun main(): Unit {
+    val r = serve()
+    when (r) {
+        is Ok -> println("served ${r.success}")
+        is Err -> println("err")
+    }
+}
+"#
+        ),
+        b"read 1\ntail 1\nread 2\nread 3\nserved 3\n",
+    );
+}
+
+#[test]
+fn accept_read_loop_propagates_write_error_before_later_effects_on_both_entries() {
+    // NET1 failure without a timeout, range overload, fault injector, or an
+    // external peer: after a successful one-byte read, the write side shuts down.
+    // The nonempty writeAll must return Err, and ? must exit the enclosing
+    // function, not just the arm or iteration. The successful run is a control.
+    assert_both_native_entries(
+        &format!(
+            "{PRELUDE}{}",
+            r#"
+fun serve(fail: Boolean): Result<Int, NetError> {
+    val listener = TcpListener.bind(loopback())?
+    val addr = listener.localAddr()?
+    var round = 0
+    while (round < 2) {
+        round = round + 1
+        val client = TcpStream.connect(addr)?
+        val server = listener.accept()?
+        client.writeAll(arrayOf<UByte>(13u))?
+        var buffer = arrayOf<UByte>(0u)
+        val count = server.read(&buffer)?
+        if (count == 1 && buffer[0] == 13u) {
+            println("read ${round}")
+        } else {
+            println("bad read")
+        }
+        if (fail && round == 2) {
+            client.shutdownWrite()?
+            client.writeAll(arrayOf<UByte>(7u))?
+            println("unexpected write")
+        }
+        println("tail ${round}")
+    }
+    println("complete")
+    return Ok(round)
+}
+
+fun describe(error: NetError): String = "err " + error.operation
+
+fun show(r: Result<Int, NetError>): Unit {
+    when (r) {
+        is Ok -> println("served ${r.success}")
+        is Err -> println(describe(r.error))
+    }
+}
+
+fun main(): Unit {
+    show(serve(false))
+    show(serve(true))
+}
+"#
+        ),
+        b"read 1\ntail 1\nread 2\ntail 2\ncomplete\nserved 2\nread 1\ntail 1\nread 2\nerr TcpStream.writeAll\n",
+    );
+}

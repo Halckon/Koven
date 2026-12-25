@@ -28,7 +28,7 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     retained_seen: bool,
     peer_drops: [Option<RetainedDropSuffix>; 2],
     peer_owners: [Option<Slot>; 2],
-    outer: OuterState,
+    outers: Vec<OuterState>,
 }
 
 enum Exit {
@@ -189,6 +189,7 @@ struct OrdinaryCleanup {
 
 impl<'proof> State<'proof> {
     pub(in crate::ssa::refine::build) fn new(plan: MixedLoopInput<'proof>) -> Self {
+        let outers = plan.outers.iter().map(|_| OuterState::default()).collect();
         Self {
             plan,
             guard: None,
@@ -199,7 +200,7 @@ impl<'proof> State<'proof> {
             retained_seen: false,
             peer_drops: [None, None],
             peer_owners: [None; 2],
-            outer: OuterState::default(),
+            outers,
         }
     }
 
@@ -208,7 +209,12 @@ impl<'proof> State<'proof> {
         body: &crate::ssa::refine::body::RefinedBody,
         span: Span,
     ) -> Result<(), LoweringError> {
-        self.outer.finish(self.plan.outer.as_ref(), body, span)?;
+        if self.outers.len() != self.plan.outers.len() {
+            return Err(invalid(span));
+        }
+        for (state, expected) in self.outers.iter().zip(&self.plan.outers) {
+            state.finish(expected, body, span)?;
+        }
         if self.pending.is_some()
             || self.retained_seen != self.plan.retained.is_some()
             || self.explicit.is_none()

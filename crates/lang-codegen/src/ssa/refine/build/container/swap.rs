@@ -39,15 +39,16 @@ impl Builder<'_, '_> {
         else {
             return Ok(Lowered::Diverged);
         };
+        let mut mutated = None;
         let (owner, field_loans) = if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = if let Some(loan) = self.inout_loan(symbol) {
                 self.end_views_of(symbol, span)?;
                 loan
             } else {
-                *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                let owner = self.mutation_owner(receiver, symbol, span)?;
+                let slot = owner.slot;
+                mutated = Some(owner);
+                slot
             };
             (owner, Vec::new())
         } else if self.inputs.is_field_projection(receiver) {
@@ -70,6 +71,9 @@ impl Builder<'_, '_> {
             Vec::new(),
             span,
         )?;
+        if let Some(owner) = mutated {
+            self.finish_mutation(owner, span)?;
+        }
         for loan in field_loans.into_iter().rev() {
             self.end_owner_loan(loan, span)?;
         }

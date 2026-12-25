@@ -50,7 +50,7 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     points: [UnitDropPoint; 2],
     ordinary: [&'proof [UnitDropFact]; 2],
     peers: OrderedPeers,
-    pub(super) outer: Option<InvariantOuter>,
+    pub(super) outers: Vec<InvariantOuter>,
 }
 
 pub(super) enum OrderedPeers {
@@ -552,18 +552,32 @@ impl<'proof> MixedLoopInput<'proof> {
             }
         };
 
-        let outer = match plan.invariant_outer() {
-            Some(outer) => Some(InvariantOuter::checked(
-                input,
-                plan,
-                outer,
-                *function_body,
-                caller,
-            )?),
-            None => None,
+        let check_outer =
+            |outer| InvariantOuter::checked(input, plan, outer, *function_body, caller);
+        let outers = match plan.invariant_outers() {
+            [] => Vec::new(),
+            [outer] => vec![check_outer(outer)?],
+            [older, younger] => {
+                let older = check_outer(older)?;
+                let younger = check_outer(younger)?;
+                if plan.transfer != MixedLoopTransfer::Continue
+                    || older.root == younger.root
+                    || older.formation == younger.formation
+                    || older.formation_span.end() > younger.marker.start()
+                    || older.marker.start() >= younger.marker.start()
+                    || older.post.point() != younger.post.point()
+                    || younger.ordinal >= older.ordinal
+                    || older.common_borrow.is_some()
+                    || younger.common_borrow.is_some()
+                {
+                    return None;
+                }
+                vec![older, younger]
+            }
+            _ => return None,
         };
         Some(Self {
-            outer,
+            outers,
             carrier: LoopResourceInput {
                 statement,
                 body,
