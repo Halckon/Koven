@@ -792,8 +792,7 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
-            if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
-                .is_some()
+            if super::super::elvis::named_owned_join(self.inputs, expression, left, right).is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);

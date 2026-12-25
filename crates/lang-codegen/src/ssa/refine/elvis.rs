@@ -21,7 +21,7 @@ use lang_frontend::{
         UnitTypeKind,
     },
 };
-pub(super) use named_owner::named_owner_exit;
+pub(super) use named_owner::{named_owned_join, named_owner_exit};
 use position::{
     copyable_construction_fallback, copyable_diverging_elvis, is_safe_call_temporary,
     top_level_value,
@@ -679,75 +679,18 @@ fn returning_call_operand_strict(
     .then_some((source, payload, retire_empty))
 }
 
-/// A named owned nullable operand joins with a falling-through fallback of the same
-/// MoveOnly, non-resource payload. The operand is either the function's only owned
-/// parameter or an owned local `val`; the Elvis is a statement-level `val` initializer
-/// or `return` value outside any loop or lambda (see `top_level_value`), so no loop or
-/// pending loan state surrounds it. The existing
-/// RHS planning must retire the wrapper on the null edge.
-pub(super) fn named_owned_parameter_join(
-    inputs: &RefineInputs<'_>,
-    expression: ExpressionId,
-    left: ExpressionId,
-    right: ExpressionId,
-) -> Option<(UnitSymbolId, UnitTypeId)> {
-    if inputs.receiver.is_some()
-        || inputs.borrow_return.is_some()
-        || inputs.carrier_return.is_some()
-        || !inputs.substitutions.is_empty()
-        || inputs.constant_owned.is_some()
-    {
-        return None;
-    }
-    let ast = inputs.parsed.ast();
-    let types = inputs.typed.types();
-    let at = |id| UnitExpressionId::new(inputs.source_unit, id);
-    let positioned = match inputs.body {
+/// 汇合两侧自有值的 Elvis 所在位置：语句级初始化、`return`、赋值、实参与读取来源，或表达式体
+/// 里的对应位置。lambda 体不进入。
+fn joined_position(inputs: &RefineInputs<'_>, expression: ExpressionId) -> bool {
+    match inputs.body {
         RefineBody::Block(body) => top_level_value(inputs, body, expression),
         RefineBody::Expression(body) => {
-            crate::ssa::borrow_result_support::ungroup(inputs.parsed, body, inputs.span).ok()
-                == Some(expression)
+            position::ungroup_expr(inputs, body) == expression
+                || position::value_or_elvis_chain(inputs, body, expression)
+                || position::expr_body_position(inputs, body, expression)
         }
         RefineBody::Lambda(_) => false,
-    };
-    if !positioned {
-        return None;
     }
-    let operand = ast.expressions().get(left).ok()?;
-    if !matches!(operand.payload(), Expression::Name)
-        || inputs.typed.non_null_use(at(left)).is_some()
-        || inputs.typed.expression_falls_through(at(right)) != Some(true)
-    {
-        return None;
-    }
-    let span = operand.span();
-    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    let payload = inputs.typed.expression_type(at(expression))?;
-    let nullable = inputs.typed.expression_type(at(left))?;
-    if types.get(nullable) != Some(&UnitTypeKind::Nullable(payload))
-        || inputs.typed.expression_type(at(right)) != Some(payload)
-    {
-        return None;
-    }
-    let owned_parameter = || {
-        let mut owned_parameters = inputs
-            .parameters
-            .iter()
-            .zip(&inputs.modes)
-            .filter_map(|(parameter, mode)| (*mode == ParameterMode::Value).then_some(*parameter));
-        owned_parameters.next() == Some(symbol)
-            && owned_parameters.next().is_none()
-            && !inputs.modes.contains(&ParameterMode::Inout)
-    };
-    if !owned_parameter() && !owned_local_val(inputs, left, symbol, nullable) {
-        return None;
-    }
-    if !branch_exits_balanced(inputs, expression, right, Some(symbol)) {
-        return None;
-    }
-    // 具名资源所有者在右侧边上的析构尚未规划，仍不准入。
-    (inputs.typed.is_resource_type(payload) == Some(false) && owned_join_payload(inputs, payload))
-        .then_some((symbol, payload))
 }
 
 /// SPEC-0921: an owned nullable call temporary joins with a falling-through fallback of
@@ -775,17 +718,8 @@ pub(super) fn owned_call_temporary_join(
             _ => return Some(expr),
         }
     };
-    let positioned = match inputs.body {
-        RefineBody::Block(body) => top_level_value(inputs, body, expression),
-        RefineBody::Expression(body) => {
-            ungroup(body) == Some(expression)
-                || position::value_or_elvis_chain(inputs, body, expression)
-                || position::expr_body_position(inputs, body, expression)
-        }
-        RefineBody::Lambda(_) => false,
-    };
     let source = ungroup(left)?;
-    if !positioned
+    if !joined_position(inputs, expression)
         || !matches!(
             ast.expressions().get(source).ok()?.payload(),
             Expression::Call { .. } | Expression::Member { safe: true, .. }
@@ -872,10 +806,20 @@ fn branch_exits_balanced(
         return false;
     };
     let fallback = fallback.span();
-    let read_in_fallback = |symbol: UnitSymbolId| {
-        inputs.references.iter().any(|(&(start, end), &read)| {
-            read == symbol && start >= fallback.start() && end <= fallback.end()
-        })
+    let inside = |start, end| start >= fallback.start() && end <= fallback.end();
+    // 多段 Elvis 里，已知为空的前段变量在内层 Elvis 的各出口析构，不再出现在本层右侧出口。
+    let ends_in_fallback = |symbol: UnitSymbolId| {
+        inputs
+            .references
+            .iter()
+            .any(|(&(start, end), &read)| read == symbol && inside(start, end))
+            || inputs.owned.drops().iter().any(|drop| {
+                drop.target() == UnitDropTarget::Named(symbol)
+                    && matches!(drop.point(), UnitDropPoint::BranchExit { control, .. }
+                        if control.source_unit() == inputs.source_unit
+                            && inputs.parsed.ast().expressions().get(control.expression())
+                                .is_ok_and(|node| inside(node.span().start(), node.span().end())))
+            })
     };
     let viewless = |symbol: UnitSymbolId| {
         inputs
@@ -886,7 +830,7 @@ fn branch_exits_balanced(
     let [present, absent] = &exits;
     present
         .iter()
-        .all(|&dropped| absent.contains(&dropped) || read_in_fallback(dropped) || viewless(dropped))
+        .all(|&dropped| absent.contains(&dropped) || ends_in_fallback(dropped) || viewless(dropped))
         && absent.iter().all(|&dropped| {
             operand == Some(dropped) || present.contains(&dropped) || viewless(dropped)
         })
@@ -939,45 +883,4 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
             }),
         _ => false,
     }
-}
-
-/// An owned local `val` declared earlier in this function (not a parameter, not a
-/// borrow-result binding) whose declared type is the operand's nullable type.
-fn owned_local_val(
-    inputs: &RefineInputs<'_>,
-    name: ExpressionId,
-    symbol: UnitSymbolId,
-    nullable: UnitTypeId,
-) -> bool {
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let Ok(node) = inputs.parsed.ast().expressions().get(name) else {
-        return false;
-    };
-    if symbol.source_unit() != inputs.source_unit
-        || inputs.parameters.contains(&symbol)
-        || inputs.typed.symbol_type(symbol) != Some(nullable)
-        || inputs.typed.expression_category(at(name)) != Some(ExpressionCategory::Place)
-        || inputs
-            .owned
-            .borrow_results()
-            .bindings()
-            .binary_search_by_key(&symbol, |binding| binding.binding())
-            .is_ok()
-    {
-        return false;
-    }
-    let span = node.span();
-    inputs
-        .names
-        .names()
-        .source_units()
-        .get(symbol.source_unit().index())
-        .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
-        .is_some_and(|declared| {
-            let declaration = declared.span();
-            declared.kind() == SymbolKind::Variable
-                && declaration.source_id() == inputs.span.source_id()
-                && declaration.start() >= inputs.span.start()
-                && declaration.end() <= span.start()
-        })
 }

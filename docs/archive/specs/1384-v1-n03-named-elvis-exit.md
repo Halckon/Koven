@@ -24,7 +24,7 @@
 
 ### 显式边界（未纳入本片）
 
-- 右侧正常产生值而载荷带 `deinit`，以及多段 Elvis，不在本片，由 SPEC-1386 接续。
+- 右侧正常产生值而载荷带 `deinit`，以及多段 Elvis，由 [SPEC-1386](1386-v1-n03-named-elvis-value.md) 交付。
 - 带 `deinit` 的左侧只在部分分支移走，或在循环外声明、循环内移走，仍报「deferred codegen facts」，与 [SPEC-1365](1365-v1-n03-narrowed-owner-move.md) 的边界相同，需要条件析构（E2）。
 - 左侧是借用形参时，移出仍报 `L0133`，这是规范要求。
 - 载荷为 `Rc`、`Box`、值类或函数值时仍不支持。

@@ -307,14 +307,15 @@ impl Builder<'_, '_> {
         let entry = JoinViews::capture(self);
         if entry.views.iter().any(|view| view.symbol == symbol)
             || !self.pending_views.is_empty()
-            || !self.temporaries.is_empty()
             || !self.short_ranges.is_empty()
             || !self.index_receiver_loans.is_empty()
         {
             return Err(invalid());
         }
+        // 先前操作数的临时值仍等待外层表达式结束，两条边都不得改动。
+        let outer_temporaries = self.temporaries.clone();
         let owner = self.required(left)?.ok_or_else(invalid)?;
-        if self.bindings.get(&symbol) != Some(&owner) || !self.temporaries.is_empty() {
+        if self.bindings.get(&symbol) != Some(&owner) || self.temporaries != outer_temporaries {
             return Err(invalid());
         }
         let inner = self.ssa_type(payload, span)?;
@@ -338,16 +339,19 @@ impl Builder<'_, '_> {
         )?;
         let control = self.unit(expression);
         let outer = self.bindings.clone();
-        // The null edge keeps the original wrapper available to RHS calls. Only
-        // the already planned RHS edges can release it.
+        // The null edge keeps the original wrapper available to RHS calls.
         self.enter(absent);
         let fallback = self.required(right)?.ok_or_else(invalid)?;
         self.deliver(right);
         self.push(ROp::Alias { source: fallback }, vec![result], span)?;
         self.drops(UnitDropPoint::BranchExit { control, branch: 1 })?;
         self.sync_dead();
-        if !self.dead.contains(&symbol)
-            || !self.temporaries.is_empty()
+        // 前端只为纯内存载荷安排空边析构；其余情形由本边释放已证明为空的包装。
+        if self.dead.insert(symbol) {
+            self.end_views_of(symbol, span)?;
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        }
+        if self.temporaries != outer_temporaries
             || !self.pending_views.is_empty()
             || self.pending_call_loans != entry.call_loans
             || !self.short_ranges.is_empty()
@@ -361,6 +365,7 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
         entry.restore(self);
         self.enter(present);
+        self.sync_dead();
         let available = self.value(ROp::NullableTake { owner, proof }, ty, span)?;
         self.dead.insert(symbol);
         self.push(ROp::Alias { source: available }, vec![result], span)?;
