@@ -25,6 +25,7 @@ mod closed_while;
 mod closed_while_conditional;
 mod closed_while_fallthrough;
 mod combination;
+mod computed_scalar_loan_end;
 mod conditional_resource_own_call;
 mod control_tail;
 mod finite_selected_owned;

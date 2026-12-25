@@ -194,6 +194,41 @@ fn original_grouped_computed_scalar_factory_reports_actual_route_and_cleanup() {
             ),
             Ok("(0 + 0)")
         );
+        let argument = lang_frontend::type_checking::UnitExpressionId::new(
+            source.source_unit(),
+            authored_argument.value,
+        );
+        let [receipt_loan] = owned
+            .loans()
+            .iter()
+            .filter(|loan| loan.call() == source)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual original computed argument loan")
+        };
+        assert_eq!(receipt_loan.argument(), argument);
+        assert_eq!(receipt_loan.target(), &UnitLoanTarget::Temporary(argument));
+        assert_eq!(
+            receipt_loan.kind(),
+            lang_frontend::ownership_checking::LoanKind::Shared
+        );
+        assert_eq!(receipt_loan.begin_span(), span_of(argument));
+        assert_eq!(receipt_loan.end_span(), source_span);
+        let [receipt] = owned
+            .direct_call_loan_ends()
+            .iter()
+            .filter(|row| row.loan().call() == source)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual normal receipt, not a fabricated inner-node loan")
+        };
+        assert_eq!(receipt.loan(), receipt_loan);
+        assert_eq!(
+            receipt.point(),
+            lang_frontend::ownership_checking::UnitDropPoint::CallReturn(source)
+        );
+        assert_eq!(receipt.preceding_drops(), 0);
+        assert_eq!(receipt.preceding_call_loan_ends(), 0);
         assert_eq!(plan.source_access(), UnitIterationSourceAccess::Temporary);
         assert_eq!(plan.source(), Some(&UnitLoanTarget::Temporary(source)));
         let statement = plan.descriptor().statement();
@@ -242,11 +277,11 @@ fn original_grouped_computed_scalar_factory_reports_actual_route_and_cleanup() {
         );
 
         let worker_span = unit.declaration_span(worker);
-        let (program, entry, routes) = crate::ssa::refine::route_gate_trace::observe(
+        let (program, entry, routes) = crate::ssa::refine::route_gate_trace::observe_refine(
             &[("p/main.ko", worker_span.start(), worker_span.end())],
             || {
                 let (lowered, routes) = observe(|| unit.lower_entry(worker));
-                let (program, entry) = lowered.expect("valid ordinary Compatibility control");
+                let (program, entry) = lowered.expect("valid ordinary Refine control");
                 crate::ssa::verify::verify_program(&program).unwrap();
                 crate::llvm::render_verified_program(&program).unwrap();
                 let function = program
@@ -292,8 +327,8 @@ fn original_grouped_computed_scalar_factory_reports_actual_route_and_cleanup() {
             .collect();
         assert_eq!(
             observed,
-            ["compatibility"],
-            "original old negative exact route, not forced"
+            ["refine"],
+            "original grouped computed factory must actually refine"
         );
         println!("computed-factory rooted={rooted} actual-route={observed:?} entry={entry:?}");
         let factory_origin = Origin::Source(unit.declaration_span(factory));
