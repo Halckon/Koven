@@ -164,6 +164,7 @@ A/B/C三个核心缺陷仅按各自合同有界闭合，不表示整份review或
 - [v0.44 候选合同](drafts/v0.44/README.md)
 - [v0.46 候选合同](drafts/v0.46/README.md)
 - [v0.96 实现合同草案](drafts/v0.96/README.md)（SPEC-1043 已转 active，不改 Guide）。
+- [v0.101 候选合同草案](drafts/v0.101/README.md)：1381 只读 `borrow var` 游标，待 Guide 启用。
 
 - [v0.40](drafts/v0.40/README.md)：v0.40 已继承的三项规则实施入口；v0.41引入并由现行版本继承的 move literal 澄清由 SPEC-0279 验收
 - [v0.36](drafts/v0.36/README.md)：常量 Phase 2/3/4 已完成

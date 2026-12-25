@@ -13,6 +13,9 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
 end
+subgraph Gdrafts_v0101["v0.101（draft）"]
+  S1381["S1381<br/>只读 borrow var 游标"]
+end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
 end
@@ -51,4 +54,5 @@ ARCH --> S1043
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
+| SPEC-1381 | drafts/v0.101 | [1381-readonly-borrow-var-cursor.md](drafts/v0.101/1381-readonly-borrow-var-cursor.md) |
 | 已完成 Spec（1195 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
