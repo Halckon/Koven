@@ -162,6 +162,100 @@ fun main(): Unit {
     b"false\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\nend\nwfalse\nwtrue\nwfalse\nwtrue\n",
 );
 
+/// `&xs[i]` 作 `inout` 实参：自有与 `inout` 容器、标量与 MoveOnly 元素、多个实参、有返回值的调用。
+const ELEMENT_INOUT_ARGUMENT: Program = (
+    "element_inout",
+    r#"
+class Tag(val name: String)
+class Adder(val step: Int) { fun grow(inout a: Int): Unit { a = a + this.step } }
+fun show(t: Tag): Unit { println(t.name) }
+fun set(inout a: Int): Unit { a = a + 70 }
+fun text(inout a: String, own v: String): Unit { a = v }
+fun tag(inout a: Tag): Unit { a = Tag("n" + "ew") }
+fun list(inout a: List<Int>): Int { a = listOf(7, 8, 9)
+return a.size }
+fun add(k: Int, inout a: Int, n: Int): Int { a = a + k * n
+return a }
+fun swap2(inout a: String, inout b: String): Unit { swap(&a, &b) }
+fun forward(inout l: MutableList<String>, i: Int): Unit { text(&l[i], "f" + "w") }
+fun next(inout i: Int): Int { i = i + 1
+return i }
+fun main(): Unit {
+    var l = arrayOf(1, 2)
+    set(&l[1])
+    println("${l[0]} ${l[1]}")
+    println("${add(3, &l[0], 4)}")
+    var m = mutableListOf("a" + "1", "b" + "2")
+    text(&m[1], "s" + "t")
+    forward(&m, 0)
+    swap2(&m[0], &m[1])
+    println(m[0] + " " + m[1])
+    var t = arrayOf(Tag("o" + "ld"))
+    tag(&t[0])
+    show(t[0])
+    var n = mutableListOf(listOf(1))
+    println("${list(&n[0])}")
+    val adder = Adder(5)
+    adder.grow(&l[0])
+    println("${l[0]}")
+    var i = 0
+    var k = mutableListOf(0, 0, 0)
+    set(&k[next(&i)])
+    println("${k[0]} ${k[1]} ${i}")
+}
+"#,
+    b"1 72\n13\nst fw\nnew\n3\n18\n0 70 1\n",
+);
+
+/// 资源元素经 `&xs[i]` 替换：旧值与容器剩余元素各析构一次，后续实参提前返回时也不重复。
+const ELEMENT_INOUT_DROP: Program = (
+    "element_inout_drop",
+    r#"
+class D(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun put(inout a: D, own v: D): Unit { a = v }
+fun look(inout a: D, k: Int): Int { return a.n + k }
+fun early(c: Boolean): Unit {
+    var l = mutableListOf(D(7))
+    println("${look(&l[0], if (c) { return } else 3)}")
+}
+fun main(): Unit {
+    var l = mutableListOf(D(1), D(2))
+    println("${look(&l[1], 3)}")
+    put(&l[0], D(5))
+    println("end")
+    early(true)
+    early(false)
+}
+"#,
+    b"5\ndrop 1\nend\ndrop 7\n10\ndrop 7\ndrop 2\ndrop 5\n",
+);
+
+/// `xss[i][j]` 与 `xss[i].size` 只借用外层元素，下标可提前退出。
+const NESTED_ELEMENT_READ: Program = (
+    "element_nested",
+    r#"
+class Box2(val rows: List<List<Int>>)
+fun cell(b: List<List<Int>>, i: Int, j: Int): Int { return b[i][j] }
+fun inout_cell(inout b: MutableList<MutableList<Int>>): Int { return b[0][0] + b[0].size }
+fun pick(l: List<List<Int>>, c: Boolean): Int { return l[0][if (c) { return 40 } else 0] }
+fun main(): Unit {
+    val l = listOf(listOf(1), listOf(2, 3))
+    println("${l[1][1]} ${l[1].size} ${cell(l, 1, 0)}")
+    val d = listOf(listOf(listOf(4), listOf(5, 6)))
+    println("${d[0][1][1]} ${d[0][1].size} ${d[0].size}")
+    val b = Box2(listOf(listOf(8, 9)))
+    println("${b.rows[0][1]} ${b.rows[0].size}")
+    var m = mutableListOf(mutableListOf(3, 4))
+    println("${inout_cell(&m)}")
+    println("${pick(l, true)} ${pick(l, false)}")
+    var i = 0
+    while (i < l[1].size) { println("${l[1][i]}")
+i = i + 1 }
+}
+"#,
+    b"3 2 2\n6 2 2\n9 2\n5\n40 1\n2\n3\n",
+);
+
 #[test]
 fn diverging_elvis_accepts_map_result_representation() {
     assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
@@ -182,10 +276,33 @@ fn for_iterates_temporary_nullable_container() {
     assert_both_native_entries(TEMPORARY_NULLABLE_FOR.1, TEMPORARY_NULLABLE_FOR.2);
 }
 
+#[test]
+fn element_place_is_an_inout_argument() {
+    assert_both_native_entries(ELEMENT_INOUT_ARGUMENT.1, ELEMENT_INOUT_ARGUMENT.2);
+}
+
+#[test]
+fn element_inout_argument_drops_each_owner_once() {
+    assert_both_native_entries(ELEMENT_INOUT_DROP.1, ELEMENT_INOUT_DROP.2);
+}
+
+#[test]
+fn nested_element_reads_borrow_the_outer_element() {
+    assert_both_native_entries(NESTED_ELEMENT_READ.1, NESTED_ELEMENT_READ.2);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn build_parity_programs_report_zero_leaks() {
-    let programs = [ELVIS_MAP_RESULT, MOVE_ENUM_CASE_VALUE, CONST_UNIT_ELVIS, TEMPORARY_NULLABLE_FOR];
+    let programs = [
+        ELVIS_MAP_RESULT,
+        MOVE_ENUM_CASE_VALUE,
+        CONST_UNIT_ELVIS,
+        TEMPORARY_NULLABLE_FOR,
+        ELEMENT_INOUT_ARGUMENT,
+        ELEMENT_INOUT_DROP,
+        NESTED_ELEMENT_READ,
+    ];
     let failures = super::macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }

@@ -53,6 +53,23 @@ impl Checker<'_, '_> {
         (uses_loans && named) || self.operand(binary, operand, false)
     }
 
+    /// `xss[i][j]`、`xss[i].size` 的来源容器本身是 MoveOnly 元素，读取期间只借用外层元素。
+    /// 临时外层容器的释放点尚无对应的借用清理，仍按未支持处理。
+    pub(in crate::ssa::refine::subset) fn nested_element_container(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> bool {
+        let Some(parent) = self.inputs.move_only_element(receiver) else {
+            return false;
+        };
+        let mut root = parent.receiver;
+        while let Some(outer) = self.inputs.move_only_element(root.expression()) {
+            root = outer.receiver;
+        }
+        self.inputs.typed.expression_category(root) != Some(ExpressionCategory::Temporary)
+            && self.element_operand_place(&parent, None)
+    }
+
     fn element_operand_place(
         &mut self,
         element: &BorrowedElement,

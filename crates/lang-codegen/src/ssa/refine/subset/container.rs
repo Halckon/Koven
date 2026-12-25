@@ -275,6 +275,7 @@ impl Checker<'_, '_> {
             .named_container_binding(receiver, container_ty)
             .is_some()
             || self.narrowed_borrowed_container(receiver, container_ty)
+            || self.nested_element_container(receiver)
             || self.expression(receiver))
             && self
                 .inputs
@@ -365,6 +366,7 @@ impl Checker<'_, '_> {
                         .is_some_and(|symbol| {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
+                || self.nested_element_container(receiver)
                 || (self.unit(element_ty)
                     && self.inputs.typed.expression_category(descriptor.receiver())
                         == Some(ExpressionCategory::Temporary)

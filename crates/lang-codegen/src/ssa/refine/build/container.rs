@@ -494,6 +494,11 @@ impl Builder<'_, '_> {
             (loan, Vec::new(), Vec::new())
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&parent, receiver_span)? else {
+                return Ok(None);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             if let Some(source) = self.inout_loan(symbol) {
                 let loan = self.value(
@@ -564,6 +569,12 @@ impl Builder<'_, '_> {
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
             self.field_projection_loan(receiver, self.span(receiver))?
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `xss[i][j]`：外层元素借用到内层元素读完为止。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed

@@ -69,7 +69,7 @@ impl Builder<'_, '_> {
         Ok(Some(Lowered::Value(result)))
     }
 
-    fn element_loan(
+    pub(super) fn element_loan(
         &mut self,
         element: &BorrowedElement,
         span: Span,

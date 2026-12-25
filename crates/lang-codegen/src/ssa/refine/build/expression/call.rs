@@ -244,7 +244,7 @@ impl Builder<'_, '_> {
             if mode == ParameterMode::Inout {
                 if let Some(element) =
                     self.inputs
-                        .inout_array_element_argument(call, value_expression, parameter_type)
+                        .inout_element_argument(call, value_expression, parameter_type)
                 {
                     let target = self.ssa_type(self.c(parameter_type), call_arg_span)?;
                     let Some(loan) =
