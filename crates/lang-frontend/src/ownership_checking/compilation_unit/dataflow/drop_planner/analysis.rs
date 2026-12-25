@@ -117,6 +117,8 @@ pub(super) fn finish_analyzed_planner(
     mut deferred: Vec<UnitOwnershipDeferredFact>,
 ) -> Result<Analysis, OwnershipCheckingError> {
     let checker = planner.checker;
+    #[cfg(test)]
+    super::c1_raw_join_probe::finish(&planner);
     // Edge observations belong to this planner traversal. Only a scoped caller
     // receives them; observing an edge does not grant ordinary Unit admission.
     if let (Some(capture), Some(plans)) = (

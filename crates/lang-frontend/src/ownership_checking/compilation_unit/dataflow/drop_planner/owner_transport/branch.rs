@@ -372,6 +372,14 @@ impl DropPlanner<'_, '_> {
             super::origin_probe::BranchRole::JoinInputs(branch_states.len()),
         );
         let continues = !branch_states.is_empty();
+        #[cfg(test)]
+        super::super::c1_raw_join_probe::branch(
+            self,
+            id,
+            super::super::c1_raw_join_probe::Phase::BeforeNullSettle,
+            (reaches_then, reaches_else),
+            &branch_states,
+        );
         if reaches_then
             && reaches_else
             && let [then_state, else_state] = branch_states.as_mut_slice()
@@ -471,7 +479,23 @@ impl DropPlanner<'_, '_> {
         if branch_states.len() == 2 {
             self.settle_replaced_exits(id, &[0, 1], &mut branch_states);
         }
+        #[cfg(test)]
+        super::super::c1_raw_join_probe::branch(
+            self,
+            id,
+            super::super::c1_raw_join_probe::Phase::BeforeMerge,
+            (reaches_then, reaches_else),
+            &branch_states,
+        );
         *state = self.merge_resource_states(id, branch_states);
+        #[cfg(test)]
+        super::super::c1_raw_join_probe::branch(
+            self,
+            id,
+            super::super::c1_raw_join_probe::Phase::AfterMerge,
+            (reaches_then, reaches_else),
+            std::slice::from_ref(state),
+        );
         self.resume_single_join(single_resume, state);
         self.resume_multi_join(multi_resume, state);
         self.resume_nested_join(nested_continuation, state);

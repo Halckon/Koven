@@ -140,9 +140,8 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
     use lang_frontend::{
         name_resolution::{UnitReferenceTarget, UnitSymbolId},
         ownership_checking::{
-            LoanKind, OwnershipBindingKind, UnitDropPoint, UnitDropTarget,
-            UnitIterationCleanupAction, UnitIterationExitKind, UnitIterationSourceAccess,
-            UnitLoanTarget,
+            LoanKind, UnitDropPoint, UnitDropTarget, UnitIterationCleanupAction,
+            UnitIterationExitKind, UnitIterationSourceAccess, UnitLoanTarget,
         },
         parser::Statement,
         type_checking::{BuiltinType, UnitExpressionId, UnitStatementId},
@@ -201,7 +200,15 @@ fn original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup(
         assert_ne!(held, outer);
         assert_ne!(held, inner);
         assert_ne!(outer, inner);
-        assert_eq!(owned.binding_kind(held), Some(OwnershipBindingKind::Owned));
+        // Parameter binding descriptors do not describe ordinary val/var locals.
+        // Formation history is not current owner authority: the exact Shared
+        // print loan, named Drop, and physical identities below prove that.
+        for symbol in [held, outer, inner] {
+            assert!(
+                owned.formed_owned_locals().contains(&symbol),
+                "actual successful local initialization: {symbol:?}"
+            );
+        }
         assert_eq!(
             typed.symbol_type(held),
             typed.types().builtin(BuiltinType::String)

@@ -13,6 +13,8 @@ mod borrow_transport;
 mod bounded_forward_plan;
 mod branch_exit;
 mod branch_forward_scope;
+#[cfg(test)]
+mod c1_raw_join_probe;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
