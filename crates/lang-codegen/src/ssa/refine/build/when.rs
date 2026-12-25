@@ -2,6 +2,7 @@
 //! subject is evaluated once and compared by value or by integer Range membership; a
 //! Copyable enum subject is tested by case.
 mod boolean;
+mod case;
 mod joins;
 mod nullable;
 mod string;
@@ -737,20 +738,7 @@ impl Builder<'_, '_> {
                     }
                     WhenSubject::BorrowedTag { loan, .. } => {
                         let variant = self.type_test_variant(root, *type_ref, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        // The verifier authenticates this comparison in the predecessor of the
-                        // exact selected edge; do not reuse a tag from an earlier selector.
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
+                        self.borrowed_variant_test(loan, variant, *negated, span)?
                     }
                 };
                 return self.terminate(
@@ -762,11 +750,9 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
-            (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition))
-                if root.is_some() =>
-            {
+            (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = self.case_value_test(subject, root, *condition, span)?;
+                let matches = self.subject_case_value_test(subject, root, *condition, span)?;
                 return self.terminate(
                     RTerm::Branch {
                         condition: matches,

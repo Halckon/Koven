@@ -183,6 +183,8 @@ mod equality_capability;
 mod file_private_names;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
+#[path = "native_cli/generic_enum_case_value.rs"]
+mod generic_enum_case_value;
 #[path = "native_cli/guide_box_case.rs"]
 mod guide_box_case;
 #[path = "native_cli/io_directory.rs"]

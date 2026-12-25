@@ -547,7 +547,7 @@ impl BodyChecker<'_> {
         substitutions: &mut BTreeMap<UnitSymbolId, UnitTypeId>,
         origins: &mut BTreeMap<UnitSymbolId, Span>,
     ) -> Result<Option<UnitSymbolId>, CompilationUnitTypeError> {
-        if self.candidate_local_expected {
+        if self.candidate_local_expected && !self.when_case_expected {
             return Ok(None);
         }
         let expected = expected.map(|ty| match self.signatures.types().get(ty) {
@@ -563,9 +563,10 @@ impl BodyChecker<'_> {
         };
         if *declaration != shape.root
             || arguments.len() != shape.type_parameters.len()
-            || !arguments
-                .iter()
-                .all(|argument| self.complete_construction_expected(*argument))
+            || !(self.when_case_expected
+                || arguments
+                    .iter()
+                    .all(|argument| self.complete_construction_expected(*argument)))
         {
             return Ok(None);
         }

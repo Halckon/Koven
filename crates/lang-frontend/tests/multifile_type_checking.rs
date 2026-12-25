@@ -142,6 +142,8 @@ mod expression_tails;
 mod external_calls;
 #[path = "multifile_type_checking/file_private_names.rs"]
 mod file_private_names;
+#[path = "multifile_type_checking/generic_enum_case_value.rs"]
+mod generic_enum_case_value;
 #[path = "multifile_type_checking/generics.rs"]
 mod generics;
 #[path = "multifile_type_checking/initializers.rs"]

@@ -295,33 +295,6 @@ impl Builder<'_, '_> {
         self.variant_test(owner, variant, negated, span)
     }
 
-    /// A payloadless case value compared with the subject: only its identity is used.
-    /// The test is anchored at the `when` entry, like a type test.
-    pub(super) fn case_value_test(
-        &mut self,
-        owner: Slot,
-        root: UnitTypeId,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        let id = self.unit(self.ungrouped_expr(expression)?);
-        let descriptor = self
-            .inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| {
-                descriptor.expression() == id
-                    && descriptor.arguments().is_empty()
-                    && self.c(descriptor.result_type()) == root
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let UnitConstructionTarget::EnumCase(case) = descriptor.target() else {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        };
-        let (_, variant, _) = self.variant(root, case, span)?;
-        self.variant_test(owner, variant, false, span)
-    }
-
     /// `operand is C` as a Boolean value.
     pub(super) fn type_test_expression(
         &mut self,

@@ -199,6 +199,8 @@ pub(super) struct BodyChecker<'a> {
     active_nullable_whens: Vec<nullable_when::ActiveWhenFrame>,
     active_map_presence: Vec<(UnitMapIterationDescriptor, usize, usize)>,
     candidate_local_expected: bool,
+    /// 当前 expected 是 `when` 主体的泛型 enum 类型；其中的类型参数都在当前作用域内。
+    when_case_expected: bool,
     current_receiver: Option<UnitTypeId>,
     current_rejected_extension_receiver: bool,
     current_receiver_mode: Option<ParameterMode>,
@@ -273,6 +275,7 @@ impl<'a> BodyChecker<'a> {
             active_nullable_whens: Vec::new(),
             active_map_presence: Vec::new(),
             candidate_local_expected: false,
+            when_case_expected: false,
             current_receiver: None,
             current_rejected_extension_receiver: false,
             current_receiver_mode: None,
