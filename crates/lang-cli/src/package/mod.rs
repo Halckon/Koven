@@ -1,12 +1,14 @@
 //! Offline package contracts. No changes to the public compiler CLI.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs, path::Path};
 
 use lang_cli_kernel::project_manifest::{valid_project_name_bytes, validate_source_root_bytes};
 use semver::{Version, VersionReq};
+use sha2::{Digest, Sha256};
 
 mod order;
 pub use order::dependency_order;
 
+pub mod git_cache;
 mod lock;
 pub mod resolve;
 
@@ -142,6 +144,15 @@ fn valid_digest(s: &str) -> bool {
     s.len() == 64 && valid_hex(s)
 }
 
+fn finish_digest(digest: Sha256) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in digest.finalize() {
+        write!(hex, "{byte:02x}").expect("writing to a String is infallible");
+    }
+    hex
+}
+
 fn valid_archive_path(path: &str) -> bool {
     validate_source_root_bytes(path.as_bytes()).is_ok()
         && !path.contains(':')
@@ -200,6 +211,13 @@ fn validate_package(p: &Package) -> Result<(), String> {
         return Err("invalid package identity or digest".into());
     }
     validate_dependencies(&p.dependencies)
+}
+
+fn local_manifest(path: &Path) -> Result<(String, BTreeMap<String, String>), String> {
+    let text = fs::read_to_string(path).map_err(|_| "cannot read project.toml")?;
+    let data = crate::manifest::parse_file(path, &text).map_err(|_| "invalid project.toml")?;
+    let p = data.project.ok_or("missing project in project.toml")?;
+    Ok((p.name, p.dependencies))
 }
 
 fn check_snapshots<'a>(packages: impl Iterator<Item = &'a Package>) -> Result<(), String> {

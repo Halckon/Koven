@@ -27,3 +27,7 @@
 - **SPEC-1418** 直接使用锁中已有的 semver 1.0.28 解析版本与约束，启用已有 toml 1.2.3 的
   display 编码锁图，沿用锁内 toml_writer。标准库没有 SemVer 约束求值或 TOML 编码。
   不增加过程宏。项目自行决定何时保留旧版本和如何诊断冲突。
+- **SPEC-1419** 使用 sha2 0.11.1 的流式 API 核验快照。禁用默认 alloc 和 oid。
+  新增八个锁定包（含 sha2）。依赖树为 digest、block-buffer、crypto-common、hybrid-array、
+  typenum、cfg-if 和 cpufeatures，沿用既有 libc。复用系统 Git 的本地只读对象接口，
+  不链接 libgit2，不使用工作树过滤器。需支持 init --object-format 与 cat-file --batch。

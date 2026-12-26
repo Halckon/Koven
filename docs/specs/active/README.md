@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 12 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 13 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -16,3 +16,4 @@
 - [SPEC-1415：双工具候选归档离线校验](1415-dual-tool-preview-contract.md)。
 - [SPEC-1417：K02 直线操作独立等价验证](1417-k02-independent-equivalence.md)。
 - [SPEC-1418：按构建根解析依赖和原子更新锁文件](1418-offline-package-resolver.md)。
+- [SPEC-1419：固定 Git 快照和可复用源码缓存](1419-pinned-git-snapshot.md)。
