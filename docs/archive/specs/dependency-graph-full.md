@@ -1214,6 +1214,7 @@ subgraph Gactive["现行 active"]
   S1411["S1411<br/>K03 连续独占调用的结束身份"]
   S1412["S1412<br/>K04 分支重初始化与逐路径清理"]
   S1413["S1413<br/>源码包身份与独立锁定合同"]
+  S1414["S1414<br/>独立项目工具复用同套编译器"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2701,6 +2702,7 @@ S0956 --> S0958
 S0957 --> S0928
 S0957 --> S0979
 S0957 --> S1413
+S0957 --> S1414
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
@@ -4063,6 +4065,7 @@ S1376 --> S1408
 | SPEC-1411 | active | [1411-k03-consecutive-inout.md](../../specs/active/1411-k03-consecutive-inout.md) |
 | SPEC-1412 | active | [1412-k04-branch-reinit.md](../../specs/active/1412-k04-branch-reinit.md) |
 | SPEC-1413 | active | [1413-package-resolution-contract.md](../../specs/active/1413-package-resolution-contract.md) |
+| SPEC-1414 | active | [1414-koven-project-driver.md](../../specs/active/1414-koven-project-driver.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

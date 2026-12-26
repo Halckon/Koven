@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 8 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 9 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -12,3 +12,4 @@
 - [SPEC-1411：K03 连续独占调用的结束身份](1411-k03-consecutive-inout.md)。
 - [SPEC-1412：K04 分支重初始化与逐路径清理](1412-k04-branch-reinit.md)。
 - [SPEC-1413：源码包身份与独立锁定合同](1413-package-resolution-contract.md)。
+- [SPEC-1414：独立项目工具复用同套编译器](1414-koven-project-driver.md)。

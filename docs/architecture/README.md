@@ -91,7 +91,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | String clone 的 intrinsic / loan / 独立 owner 全链路 | [String clone](string-clone.md) |
 | Guide 示例当前覆盖与 PR #6 审计更正 | [Guide 验证与更正](guide-conformance.md) |
 | Diagnostic、fixture、矩阵与压力测试 | [诊断与测试](diagnostics-and-tests.md) |
-| CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md) |
+| CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md)、[项目工具与编译器交付](project-driver.md) |
 
 `preview_manager.py` 将带原文件名的快照放入独立暂存目录，供 checksum 及解包对账，见 [SPEC-0766](../archive/specs/0766-preview-archive-snapshot-path.md)。
 `preview_manager.py` 在管理锁内先移出卸载版本，再清理残余文件。清理失败的成功回执保留残留路径，见 [SPEC-0722](../archive/specs/0722-preview-uninstall-consistency.md)。

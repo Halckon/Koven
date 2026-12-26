@@ -1,5 +1,6 @@
 [package]
 name = "lang-cli"
+default-run = "kovenc"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -24,3 +25,7 @@ workspace = true
 [[bin]]
 name = "kovenc"
 path = "src/main.rs"
+
+[[bin]]
+name = "koven"
+path = "src/koven.rs"
