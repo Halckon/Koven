@@ -9,6 +9,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[cfg(target_os = "macos")]
+use lang_cli::project_preflight::debug_bundle_path;
+use lang_cli::project_preflight::preflight_output;
+
 static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) struct BuildArtifacts {
@@ -24,15 +28,7 @@ pub(crate) struct BuildArtifacts {
 
 impl BuildArtifacts {
     pub(crate) fn reserve(output: &Path) -> io::Result<Self> {
-        require_absent(output)?;
-        #[cfg(target_os = "macos")]
-        require_absent(&debug_bundle_path(output))?;
-        let parent = output
-            .parent()
-            .filter(|p| {
-                !lang_cli_kernel::parent_dir_fallback::should_fallback_to_dot(p.as_os_str().len())
-            })
-            .unwrap_or(Path::new("."));
+        let parent = preflight_output(output)?;
         let name = output.file_name().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "output has no file name")
         })?;
@@ -260,24 +256,6 @@ impl Drop for BuildArtifacts {
     fn drop(&mut self) {
         let _ = self.cleanup();
     }
-}
-
-fn require_absent(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            format!("output already exists: {}", path.display()),
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn debug_bundle_path(output: &Path) -> PathBuf {
-    let mut name = output.as_os_str().to_os_string();
-    name.push(".dSYM");
-    PathBuf::from(name)
 }
 
 #[cfg(target_os = "macos")]

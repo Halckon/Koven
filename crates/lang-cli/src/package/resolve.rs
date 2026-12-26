@@ -1,5 +1,5 @@
 //! Resolve one build root against an immutable local catalog. No IO or branch lookup.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Dependencies, Lock, Package, Requirement, Source, dependency_order, validate_package};
 
@@ -85,8 +85,33 @@ impl<'a> Index<'a> {
                 return Err(format!("conflicting catalog entries for {:?}", p.name));
             }
         }
+        // Protect origins only along surviving paths from an unchanged root.
+        // Traverse the old lock in consumer-first order, but a mutable path
+        // project cannot retain children it no longer declares.
+        let mut retained = BTreeSet::new();
+        for p in old.iter().rev() {
+            if !retained.contains(&p.name)
+                && !direct
+                    .get(&p.name)
+                    .is_some_and(|req| req.same_origin(&p.source))
+            {
+                continue;
+            }
+            if p.source == Source::Local {
+                if let Some(current) = identities.get(&(&p.name, &p.source)) {
+                    retained.extend(
+                        p.dependencies
+                            .keys()
+                            .filter(|n| current.dependencies.contains_key(*n)),
+                    );
+                }
+            } else {
+                retained.extend(p.dependencies.keys());
+            }
+        }
         for p in old {
-            if let Some(other) = identities.get(&(&p.name, &p.source))
+            if p.source != Source::Local
+                && let Some(other) = identities.get(&(&p.name, &p.source))
                 && (other.sha256 != p.sha256 || other.dependencies != p.dependencies)
             {
                 return Err(format!("inconsistent immutable package {:?}", p.name));
@@ -101,6 +126,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             if !direct.contains_key(&p.name)
+                && retained.contains(&p.name)
                 && pinned.is_some_and(|old| !old.same_origin(&p.source))
             {
                 continue;

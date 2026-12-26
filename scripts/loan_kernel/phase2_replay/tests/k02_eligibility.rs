@@ -11,6 +11,8 @@ mod host;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
+#[path = "k02_cases/rejected_witness.rs"]
+mod rejected_witness;
 
 use K02Outcome::{AgreeAcceptedAndCleanup, AgreeAcceptedWithoutUnitDrops, AgreeDiagnostics};
 use Scope::*;
@@ -24,6 +26,7 @@ use lang_frontend::{
     source::{SourceMap, Span},
     type_checking::standard_environments,
 };
+use rejected_witness::fingerprint;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Scope {
@@ -42,7 +45,7 @@ struct Unit {
     rows: Vec<(String, Scope, K02Outcome)>,
 }
 
-// 独立登记分母和输入，不能从本轮影子行反推。两个 take 同名，但只有一个单元可核对清理。
+// 独立登记分母和输入，不能从本轮影子行反推。两个 take 同名，但只有一个单元发布清理表。
 fn manifest() -> [Unit; 3] {
     let cleanup = |lexical_drops, immediate_releases| AgreeAcceptedAndCleanup {
         lexical_drops,
@@ -62,7 +65,7 @@ fn manifest() -> [Unit; 3] {
         },
         Unit {
             path: "k02_cases/rejected.ko".into(),
-            input: 0xc6cf_0873_4e29_5a45,
+            input: rejected_witness::INPUT,
             rows: vec![
                 ("take".into(), Required, AgreeAcceptedWithoutUnitDrops),
                 ("repeatedMove".into(), Required, errors(1)),
@@ -110,13 +113,6 @@ fn scope(ast: &SyntaxAst, function: Span) -> Scope {
         }
     }
     scope
-}
-
-// 对整份源码做稳定 FNV-1a 校验，连同被调声明锁定，防止等结论的样本替换。
-fn fingerprint(source: &str) -> u64 {
-    source.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-    })
 }
 
 fn replay(path: &str, text: &str) -> Unit {
@@ -169,10 +165,7 @@ const ACCEPTED: &str = include_str!("k02_cases/accepted.ko");
 fn every_required_function_and_exclusion_matches_the_independent_manifest() {
     let actual = [
         replay("k02_cases/accepted.ko", ACCEPTED),
-        replay(
-            "k02_cases/rejected.ko",
-            include_str!("k02_cases/rejected.ko"),
-        ),
+        replay("k02_cases/rejected.ko", rejected_witness::SOURCE),
         replay(
             "k02_cases/excluded.ko",
             include_str!("k02_cases/excluded.ko"),

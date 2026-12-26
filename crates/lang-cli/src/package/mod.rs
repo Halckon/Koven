@@ -1,4 +1,4 @@
-//! Offline package contracts. No changes to the public compiler CLI.
+//! Package resolution, exact source identities and local snapshot verification.
 use std::{collections::BTreeMap, fs, path::Path};
 
 use lang_cli_kernel::project_manifest::{valid_project_name_bytes, validate_source_root_bytes};
@@ -16,6 +16,8 @@ pub mod resolve;
 /// Immutable source identity, independent of any cache location.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
+    /// Live path project. The incoming edge stores the relative path.
+    Local,
     /// A project in a pinned repository snapshot.
     Git {
         /// Repository URL.
@@ -37,8 +39,12 @@ pub enum Source {
 /// Direct edge after Git selectors have been pinned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Requirement {
+    /// Mutable path relative to the declaring local manifest.
+    Path(String),
     /// Exact source edge.
     Git {
+        /// Original branch or tag, fully qualified. None for an exact commit.
+        reference: Option<String>,
         /// Repository URL.
         repository: String,
         /// Full object id.
@@ -65,7 +71,7 @@ pub struct Package {
     pub name: String,
     /// Exact origin and revision.
     pub source: Source,
-    /// Lowercase SHA-256 of the source artifact.
+    /// Lowercase SHA-256 of the source artifact. Empty only for a live local directory.
     pub sha256: String,
     /// Direct edges.
     pub dependencies: Dependencies,
@@ -88,6 +94,7 @@ impl Source {
     /// Revision updates must not implicitly change package origin.
     pub fn same_origin(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Local, Self::Local) => true,
             (Self::Registry { registry, .. }, Self::Registry { registry: b, .. }) => registry == b,
             (
                 Self::Git {
@@ -105,30 +112,37 @@ impl Source {
 }
 
 impl Requirement {
-    /// Check a selected edge without registry access.
-    pub fn matches(&self, source: &Source) -> bool {
+    pub(super) fn same_origin(&self, source: &Source) -> bool {
         match (self, source) {
-            (
-                Self::Registry { registry, version },
-                Source::Registry {
-                    registry: b,
-                    version: v,
-                },
-            ) => registry == b && version.matches(v),
+            (Self::Path(_), Source::Local) => true,
+            (Self::Registry { registry, .. }, Source::Registry { registry: b, .. }) => {
+                registry == b
+            }
             (
                 Self::Git {
-                    repository,
-                    commit,
-                    subdir,
+                    repository, subdir, ..
                 },
                 Source::Git {
                     repository: b,
-                    commit: c,
                     subdir: d,
+                    ..
                 },
-            ) => repository == b && commit == c && subdir == d,
+            ) => repository == b && subdir == d,
             _ => false,
         }
+    }
+
+    /// Check a selected edge without registry access.
+    pub fn matches(&self, source: &Source) -> bool {
+        self.same_origin(source)
+            && match (self, source) {
+                (Self::Path(_), Source::Local) => true,
+                (Self::Registry { version, .. }, Source::Registry { version: v, .. }) => {
+                    version.matches(v)
+                }
+                (Self::Git { commit, .. }, Source::Git { commit: c, .. }) => commit == c,
+                _ => false,
+            }
     }
 }
 
@@ -137,7 +151,7 @@ fn valid_hex(s: &str) -> bool {
         .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
-fn valid_commit(s: &str) -> bool {
+pub(crate) fn valid_commit(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && valid_hex(s)
 }
 
@@ -163,11 +177,11 @@ fn valid_archive_path(path: &str) -> bool {
             .any(|part| part.eq_ignore_ascii_case(".git"))
 }
 
-fn valid_subdir(s: &str) -> bool {
+pub(crate) fn valid_subdir(s: &str) -> bool {
     s.is_empty() || valid_archive_path(s)
 }
 
-fn valid_url(s: &str) -> bool {
+pub(crate) fn valid_url(s: &str) -> bool {
     fluent_uri::Uri::parse(s).is_ok_and(|uri| {
         uri.scheme().is_some_and(|s| s.as_str() == "https")
             && uri
@@ -185,11 +199,18 @@ fn valid_git(repository: &str, commit: &str, subdir: &str) -> bool {
 fn validate_dependencies(deps: &Dependencies) -> Result<(), String> {
     for (name, req) in deps {
         let valid = match req {
+            Requirement::Path(path) => crate::manifest::valid_dependency_path(path),
             Requirement::Git {
                 repository,
                 commit,
                 subdir,
-            } => valid_git(repository, commit, subdir),
+                reference,
+            } => {
+                valid_git(repository, commit, subdir)
+                    && reference
+                        .as_deref()
+                        .is_none_or(|r| !valid_commit(r) && git_cache::valid_revision(r))
+            }
             Requirement::Registry { registry, .. } => valid_url(registry),
         };
         if !valid_project_name_bytes(name.as_bytes()) || !valid {
@@ -201,6 +222,7 @@ fn validate_dependencies(deps: &Dependencies) -> Result<(), String> {
 
 fn validate_package(p: &Package) -> Result<(), String> {
     let valid = match &p.source {
+        Source::Local => p.sha256.is_empty() && !p.yanked,
         Source::Git {
             repository,
             commit,
@@ -208,7 +230,10 @@ fn validate_package(p: &Package) -> Result<(), String> {
         } => valid_git(repository, commit, subdir) && !p.yanked,
         Source::Registry { registry, .. } => valid_url(registry),
     };
-    if !valid || !valid_project_name_bytes(p.name.as_bytes()) || !valid_digest(&p.sha256) {
+    if !valid
+        || !valid_project_name_bytes(p.name.as_bytes())
+        || (p.source != Source::Local && !valid_digest(&p.sha256))
+    {
         return Err("invalid package identity or digest".into());
     }
     validate_dependencies(&p.dependencies)
@@ -218,7 +243,15 @@ fn local_manifest(path: &Path) -> Result<(String, BTreeMap<String, String>), Str
     let text = fs::read_to_string(path).map_err(|_| "cannot read project.toml")?;
     let data = crate::manifest::parse_file(path, &text).map_err(|_| "invalid project.toml")?;
     let p = data.project.ok_or("missing project in project.toml")?;
-    Ok((p.name, p.dependencies))
+    let paths = p
+        .dependencies
+        .into_iter()
+        .map(|(name, req)| match req {
+            crate::manifest::Dependency::Path(path) => Ok((name, path)),
+            _ => Err("Git projects require in-tree path dependencies".to_owned()),
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((p.name, paths))
 }
 
 fn check_snapshots<'a>(packages: impl Iterator<Item = &'a Package>) -> Result<(), String> {
