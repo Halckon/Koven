@@ -362,12 +362,11 @@ impl Checker<'_, '_> {
         if !self.storage_type(declared) && !self.nullable_storage(declared) {
             return false;
         }
-        if self.inputs.is_cursor(symbol) {
-            // 游标尚未归根，按普通绑定处理会漏掉换绑（SPEC-1381）。
-            return false;
-        }
         let ok = match fact.source_loan() {
+            // 借用调用的结果不能归根，游标还不支持这种来源（SPEC-1381）。
+            Some(_) if self.inputs.is_cursor(symbol) => false,
             Some(source) => self.result_call(initializer, source),
+            None if self.inputs.is_cursor(symbol) => self.cursor_place(initializer),
             None => self.result_place(initializer),
         };
         if ok {

@@ -121,15 +121,16 @@ fun sumList(list: SinglyLinkedList): Long {
 
 实施阶段：
 
-- [ ] compile-pass：`sumList`、`while (cur != null)`、树的单侧下降、`this` 与 `Inout` receiver 来源、零次执行、
+- [x] compile-pass：`sumList`、`while (cur != null)`、树的单侧下降、`this` 与 `Inout` receiver 来源、零次执行、
       嵌套循环、循环体内声明、遍历后修改根
-- [ ] compile-fail：§3.3 每行至少一例，核对码与 `Span`；试金石二两项否定用例分列：
+- [x] compile-fail：§3.3 每行至少一例，核对码与 `Span`；试金石二两项否定用例分列：
       换绑后旧别名仍在使用时修改根（L0135）、绑定槽取址（L0134）
-- [ ] 影子对照：以上函数在内核与前端的判定一致，静默丢失为 0
-- [ ] native：空链表、一个节点、三个节点、提前 `break`/`return`、资源节点恰好析构一次；两种入口、两种宿主
+- [x] 影子对照：以上函数在内核与前端的判定一致，静默丢失为 0；receiver 根报告范围外
+- [x] native（AArch64 macOS）：空链表、一到四个节点、提前 `break`/`return`、资源节点恰好析构一次
+- [ ] native（x86_64 Linux）：由 PR 的 CI 验收
 - [x] SSA verifier 负控：不同根的重新归根、父 loan 先于子 loan 结束均被拒绝（手工 SSA，见 §10）
-- [ ] Formatter 往返、独立参考差分、TextMate、LSP hover
-- [ ] Architecture 与路线图 S7 同步
+- [x] Formatter 往返、独立参考差分、TextMate、LSP hover
+- [x] Architecture 与路线图 S7 同步
 - [x] 表面语法增量门禁按 §6.1 复核并放行
 
 ## 6. 技术方案与边界
@@ -193,10 +194,30 @@ fun sumList(list: SinglyLinkedList): Long {
   - 结果的父级是 `root`，所以 `root` 不能先结束；根保持活跃，所以对真实 owner 的写入、移动和析构
     照常冲突。别名根仍取自 `source`，供闭包逃逸等只看别名的分析使用。
   - LLVM 层是指针恒等。
-- 首批白名单小于 §3.1 规则 1：来源经普通借用调用的换绑（`cur = next(cur)`）还不能归根，lowering 之前须另行
-  论证或给出结构化“未实现”诊断。
+- 来源经普通借用调用时不能归根，见 §6.5。
 - 它的可靠性依赖规则 4：根冻结期间，从根可达的节点既不释放也不移动。
 - 只接 refine 主路线。旧 `unit_lower` 与既有收据识别器遇到 `BorrowVar` 一律不匹配，不扩展它们。
+
+### 6.5 实现结果与显式边界
+
+实现事实见 [Architecture](../../architecture/readonly-borrow-cursors.md)。前端接受、但 codegen 仍报 `UnsupportedNode` 的形状：
+
+- 来源是借用调用：`borrow var cur = next(node)`、`cur = next(cur)`。
+- 换绑时仍有不能归根的借用依赖游标：`borrow val rest = next(cur)` 之后还要用 `rest`，或外层 `for` 的来源取自游标。
+- 自有局部或 `Inout` 根上的两个游标互相换绑（`a = b`、`a = b.next`）：它们各有自己的根 loan。共享形参与只读 receiver 上可以。
+- 换绑所在的调用实参里仍有未结束的借用。
+- 函数内另有纯 `borrow val` 派生链（如 `borrow val a = list.head; borrow val b = a.next`）或 `borrow val a = head` 等
+  旧预检不接受的绑定时，整个函数仍按原有边界拒绝。由游标取得的 `borrow val` 不受影响。
+
+前端的保守处：
+
+- 作用域内出现 lambda 时，游标持有到作用域退出，不在最后一次使用后结束。
+- 只声明 `borrow val` 的作用域仍用原结束点规则，循环之后改根继续报 L0135。
+- 不同根且来源已移出的换绑，前端报 L0131 指向所读名称，内核报在整个来源上；判定一致，区间不同。
+- 旧单文件检查器只作测试见证，不接换绑，对游标赋值报 L0134。
+
+顺带修正：借用局部声明在两个 `break` 之间时，它的 loan 曾在跳出边合流后泄漏到循环之后，把合法的改根误报为 L0135；
+`borrow val` 同样受益。借自既有存储的 `borrow val` 现在也能判空后读取。
 
 ## 7. 实施计划
 
@@ -229,14 +250,14 @@ fun sumList(list: SinglyLinkedList): Long {
 8. [x] SSA → 验证：verifier 正负控与手工 SSA 的可执行验证，见 §10
    - 规则在 `ssa/verify_ownership/loan_rebase.rs`，类型契约在 `ssa/verify_operation/storage.rs`；`aliases.rs`、
      `aliases/provider_lifetime.rs`、`closure.rs`、`field_exchange/closure_escape.rs`、渲染与 LLVM 发射各加分支
-9. [ ] refine lowering → 验证：SSA 结构测试后跑 native 验收
+9. [x] refine lowering → 验证：SSA 结构测试后跑 native 验收
    - `refine/build/borrow_binding.rs` 建立根 loan 与游标 slot；`refine/build/expression.rs`（1000 行）只加一行分派到
      新的 `refine/build/borrow_cursor.rs`；`while_loop.rs`、`arm_break.rs` 核对退出边；`refine/subset/` 增加准入；
      `provider/borrow_result.rs`（991 行）用独立子模块核对换绑事实
 10. [x] LSP 与编辑器 → 验证：窄过滤
     - `lang-lsp/src/ide_features.rs`、`code_actions/{mutability_refactor,top_level_const_actions}.rs`；TextMate 的
       `borrow(?=[ \t]+val\b)` 加 `var`
-11. [ ] 同步 Architecture、路线图与验收记录 → 验证：文档和实现一致
+11. [x] 同步 Architecture、路线图与验收记录 → 验证：文档和实现一致
 
 规模估计为 L。前端约 900–1300 行生产代码，codegen 约 700–1200 行，测试另计。步骤 3–7 可作为一次交付，
 步骤 8–9 为第二次；两次之间 codegen 对游标给出结构化“未实现”诊断。步骤 8 的归根规则风险最高，应先用

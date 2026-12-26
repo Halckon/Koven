@@ -38,3 +38,6 @@ Copyable 局部为根时，为每个根建一个不可变代理槽，否则不�
 - 根已有共享 loan 时直接使用；`Inout` 形参和 receiver 先做 `SharedReborrow`；自有局部先 `BorrowBegin`。后两种根 loan 随游标
   结束。
 - `RefineInputs::lends_shared_storage` 让直接借自既有存储的借用局部与共享借用形参使用同一套判空视图。
+- 判空后的游标整体写回另一个可空游标时，再借原来的可空 loan，不经非空视图。
+- 借用调用作来源、换绑时仍有不能归根的依赖借用，以及各持根 loan 的两个游标互相换绑，报 `UnsupportedNode`；清单见
+  SPEC-1381 §6.5。

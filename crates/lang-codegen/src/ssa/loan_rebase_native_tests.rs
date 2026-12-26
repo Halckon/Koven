@@ -259,6 +259,11 @@ fn rebased_cursors_walk_owned_chains_natively() {
         body.contains("phi ptr") && !body.contains("alloca"),
         "{body}"
     );
+    execute_counted(&ir, b"cursor\n");
+}
+
+/// 以计数且填充垃圾值的分配器在两种优化级别运行；悬空读取、重复释放和泄漏都会失败。
+fn execute_counted(ir: &str, expected: &[u8]) {
     let ir = ir
         .replace("@malloc(", "@counted_malloc(")
         .replace("@free(", "@counted_free(");
@@ -286,6 +291,62 @@ fn rebased_cursors_walk_owned_chains_natively() {
             .output()
             .unwrap();
         assert!(linked.status.success(), "{linked:?}");
-        execute_binary(&executable, b"cursor\n");
+        execute_binary(&executable, expected);
     }
+}
+
+/// 源码经前端与细化层 lowering：遍历、提前返回、旧别名、遍历后改根，以及三种根的建立方式。
+#[test]
+fn source_cursors_walk_and_release_chains_natively() {
+    let source = r#"
+class Node(val value: Int, var next: Node?) { deinit() { println("drop ${value}") } }
+class Chain(var head: Node?, var other: Node?) {
+    inout fun trim(): Int {
+        var n = 0
+        borrow var cur = this.head
+        while (cur != null) { n = n + cur.value; cur = cur.next }
+        cur = other
+        if (cur != null) { n = n + cur.value * 10 }
+        head = null
+        return n
+    }
+}
+
+fun find(list: Chain, wanted: Int): Int {
+    var steps = 0
+    borrow var cur: Node? = list.head
+    while (true) {
+        if (cur == null) { break }
+        borrow val node = cur
+        cur = node.next
+        if (node.value == wanted) { return steps }
+        steps = steps + 1
+    }
+    return -1
+}
+
+fun local(): Int {
+    val list = Chain(Node(4, Node(5, null)), null)
+    borrow var cur = list.head
+    borrow val old = cur
+    cur = list.other
+    if (cur == null) { cur = list.head }
+    var total = 0
+    while (cur != null) { total = total + cur.value; cur = cur.next }
+    if (old != null) { total = total * 10 + old.value }
+    return total
+}
+
+fun main() {
+    var list = Chain(Node(1, Node(2, Node(3, null))), Node(7, null))
+    println("${find(list, 3)} ${find(list, 9)}")
+    println("${local()}")
+    println("${list.trim()} ${find(list, 1)}")
+}
+"#;
+    let ir = crate::native_tests::boxed_enum_tests::lower_to_llvm("borrow-cursor.ko", source);
+    execute_counted(
+        &ir,
+        b"2 -1\ndrop 4\ndrop 5\n94\ndrop 1\ndrop 2\ndrop 3\n76 -1\ndrop 7\n",
+    );
 }

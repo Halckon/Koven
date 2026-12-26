@@ -785,6 +785,7 @@ fn validate_binding<'facts>(
     Ok(())
 }
 
+mod cursor;
 mod legacy_binding;
 
 fn binding_parsed_sources<'a>(
@@ -877,6 +878,9 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
+        if cursor::walks(owned, fact) {
+            continue;
+        }
         match policy {
             Some(ordinary_local::Policy::Scoped)
                 if r_loop::is_proven_r_loop_binding(file, typed, owned, fact, &scope_indexes) => {}

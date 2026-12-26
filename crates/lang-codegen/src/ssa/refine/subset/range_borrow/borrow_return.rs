@@ -15,6 +15,15 @@ use super::super::Checker;
 
 impl Checker<'_, '_> {
     pub(super) fn result_place(&self, initializer: ExpressionId) -> bool {
+        self.projected_place(initializer, false)
+    }
+
+    /// `borrow var` 的来源：lowering 会从独占 receiver 再借出共享根，所以 mutating receiver 的字段也可用。
+    pub(in crate::ssa::refine::subset) fn cursor_place(&self, source: ExpressionId) -> bool {
+        self.projected_place(source, true)
+    }
+
+    fn projected_place(&self, initializer: ExpressionId, exclusive_receiver: bool) -> bool {
         let root = self.ungrouped(initializer);
         let id = self.id(root);
         let Some(ty) = self.expression_type(root) else {
@@ -38,7 +47,8 @@ impl Checker<'_, '_> {
                     let Some(owner_ty) = self.expression_type(receiver.expression()) else {
                         return false;
                     };
-                    (owner_ty, self.result_place(receiver.expression()))
+                    let source = receiver.expression();
+                    (owner_ty, self.projected_place(source, exclusive_receiver))
                 }
                 UnitAggregateProjectionReceiver::This(_) => {
                     let Some(receiver) = self.inputs.receiver else {
@@ -46,7 +56,9 @@ impl Checker<'_, '_> {
                     };
                     (
                         receiver.ty,
-                        receiver.mode == ParameterMode::Borrow && self.storage_type(receiver.ty),
+                        (receiver.mode == ParameterMode::Borrow
+                            || exclusive_receiver && receiver.mode == ParameterMode::Inout)
+                            && self.storage_type(receiver.ty),
                     )
                 }
             };
@@ -71,10 +83,10 @@ impl Checker<'_, '_> {
                 self.reference(root)
                     .is_some_and(|symbol| self.known.contains(&symbol))
                     || (self.reference(root).is_none()
-                        && self
-                            .inputs
-                            .receiver
-                            .is_some_and(|receiver| receiver.mode == ParameterMode::Borrow))
+                        && self.inputs.receiver.is_some_and(|receiver| {
+                            receiver.mode == ParameterMode::Borrow
+                                || exclusive_receiver && receiver.mode == ParameterMode::Inout
+                        }))
             }
             _ => false,
         }

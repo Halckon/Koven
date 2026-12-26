@@ -4,6 +4,7 @@ mod aggregate_value;
 mod alternative_owned_caller;
 mod binding_consumer;
 mod borrow_binding;
+mod borrow_cursor;
 mod box_value;
 mod builder_input;
 mod callable;
@@ -144,6 +145,8 @@ pub(super) struct Builder<'i, 'a> {
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
+    /// `borrow var` 游标及其别名所属的根 loan。
+    cursors: borrow_cursor::CursorRoots,
     borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,

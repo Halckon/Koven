@@ -384,25 +384,26 @@ impl RefineInputs<'_> {
         .ok()
     }
 
-    /// 该借用局部是否以 `borrow var` 声明。
-    pub(in crate::ssa::refine) fn is_cursor(&self, symbol: UnitSymbolId) -> bool {
+    /// 共享借用形参，或直接借自既有存储的借用局部（`borrow val` 与 SPEC-1381 游标）。
+    fn lends_shared_storage(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::ownership_checking::{BorrowBindingStorage, OwnershipBindingKind};
         let bindings = self.owned.borrow_results().bindings();
         bindings
             .binary_search_by_key(&symbol, |fact| fact.binding())
-            .is_ok_and(|row| bindings[row].is_cursor())
+            .is_ok_and(|row| bindings[row].storage() == BorrowBindingStorage::BorrowedStorage)
+            || self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+                && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
     }
 
-    // Only a checked shared formal's existing nullable class slot can
-    // contribute this view. Owned, Inout and lexical-loan roots stay separate.
+    // Only existing nullable class storage behind a shared loan can contribute
+    // this view. Owned and Inout roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
-        use lang_frontend::{ownership_checking::OwnershipBindingKind, type_checking::NominalKind};
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::NominalKind;
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
@@ -425,17 +426,8 @@ impl RefineInputs<'_> {
         &self,
         symbol: UnitSymbolId,
     ) -> Option<UnitTypeId> {
-        use lang_frontend::{
-            ownership_checking::OwnershipBindingKind,
-            type_checking::{IntrinsicTypeConstructor, NominalKind},
-        };
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;

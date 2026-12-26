@@ -375,6 +375,10 @@ impl Emitter<'_> {
             ROp::SharedReborrow { source } => Operation::SharedReborrow {
                 source: loan(self.get(*source, span)?, span)?,
             },
+            ROp::SharedLoanRebase { root, source } => Operation::SharedLoanRebase {
+                root: loan(self.get(*root, span)?, span)?,
+                source: loan(self.get(*source, span)?, span)?,
+            },
             ROp::FunctionAddress { target } => Operation::FunctionAddress { target: *target },
             ROp::ClosureConstruct {
                 closure,
