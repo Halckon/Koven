@@ -338,6 +338,7 @@ impl Body {
             alternative_owned: None,
             rotating: None,
             views: context.callable_abi.views(),
+            stored_callables: context.callable_abi.stored(),
             borrow_return: None,
             carrier_return: None,
         };

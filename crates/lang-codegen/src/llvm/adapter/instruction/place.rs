@@ -62,7 +62,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     self.heap_field_pointer(*base, *field, &format!("l{}", result.index()))?;
                 self.loans.insert(*result, pointer);
             }
-            Operation::SharedReborrow { source } | Operation::ExclusiveRootReborrow { source } => {
+            Operation::SharedReborrow { source }
+            | Operation::SharedLoanRebase { source, .. }
+            | Operation::ExclusiveRootReborrow { source } => {
                 let [EntityId::Loan(result)] = instruction.results.as_slice() else {
                     return Err(invalid_result_count(
                         "shared reborrow",

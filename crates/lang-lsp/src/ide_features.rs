@@ -530,6 +530,7 @@ fn variable_declared_prefix(
                 return match kind {
                     VariableKind::Var => "var",
                     VariableKind::BorrowVal(_) => "borrow val",
+                    VariableKind::BorrowVar(_) => "borrow var",
                     VariableKind::Val => "val",
                 };
             }

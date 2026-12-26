@@ -1,8 +1,6 @@
 //! Selector type checking and private writeback edges.
 
 use super::*;
-use crate::{parser::BinaryOperator, type_checking::integer_range::select_range_operation};
-
 pub(super) struct WhenConditionCheck {
     pub(super) coverage: Vec<CoverageAtom>,
     pub(super) facts: BTreeMap<FlowKey, UnitTypeId>,
@@ -218,71 +216,12 @@ impl BodyChecker<'_> {
                 operator_span,
                 expression,
                 negated,
-            } => {
-                let result = self.check_expression(source, *expression, None, None, return_type)?;
-                let operator = if *negated {
-                    BinaryOperator::NotIn
-                } else {
-                    BinaryOperator::In
-                };
-                // The nullable selector has the same endpoint type contract
-                // on its present path. Leave unknown/non-Range cases untouched.
-                let width_mismatch = subject.is_some()
-                    && result.falls_through
-                    && subject
-                        .and_then(|ty| match self.signatures.types().get(ty) {
-                            Some(UnitTypeKind::Nullable(inner)) => self.builtin_kind(*inner),
-                            _ => self.builtin_kind(ty),
-                        })
-                        .filter(|kind| matches!(kind, BuiltinType::Int | BuiltinType::Long))
-                        .is_some_and(|kind| {
-                            matches!(
-                                select_range_operation(
-                                    operator,
-                                    Some(kind),
-                                    self.builtin_kind(result.ty),
-                                ),
-                                Some(None)
-                            )
-                        });
-                let valid = if subject.is_none() {
-                    self.emit(
-                        codes::INVALID_WHEN_CONDITION,
-                        "subjectless when cannot use an omitted-subject contains condition",
-                        *operator_span,
-                    )?;
-                    false
-                } else if width_mismatch {
-                    let subject_span = subject_operand
-                        .map(|(operand, _)| self.expression_span(source, operand))
-                        .transpose()?;
-                    self.emit_maybe_label(
-                        codes::INVALID_WHEN_CONDITION,
-                        "when subject and integer Range endpoints must have the same type",
-                        *operator_span,
-                        subject_span,
-                        "when subject appears here",
-                    )?;
-                    false
-                } else if let Some((subject, ty)) = subject_operand {
-                    self.check_map_when_membership(
-                        source,
-                        selector,
-                        (subject, ty),
-                        (*expression, result),
-                        *negated,
-                    )?
-                } else {
-                    false
-                };
-                Ok(WhenConditionCheck {
-                    coverage: Vec::new(),
-                    facts: BTreeMap::new(),
-                    valid,
-                    non_null: false,
-                    operand: Some((*expression, result)),
-                })
-            }
+            } => self.check_when_membership(
+                (source, return_type),
+                subject_operand,
+                selector,
+                (*operator_span, *negated, *expression),
+            ),
         }
     }
 }

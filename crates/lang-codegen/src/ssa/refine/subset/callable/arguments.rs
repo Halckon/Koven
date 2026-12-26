@@ -188,8 +188,7 @@ impl Checker<'_, '_> {
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)
                 {
-                    let accepted = self.storage_type(parameter)
-                        && (access.borrowed() || self.expression(access.receiver));
+                    let accepted = self.storage_type(parameter) && self.box_owner(&access);
                     self.migrated |= accepted;
                     return accepted;
                 }

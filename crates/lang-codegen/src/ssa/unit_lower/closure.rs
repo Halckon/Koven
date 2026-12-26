@@ -16,6 +16,7 @@ pub(super) mod receiver_capture;
 mod refine_callables;
 #[cfg(test)]
 mod scoped_nested_callable;
+pub(in crate::ssa) mod stored;
 pub(super) use refine_callables::refine_callables;
 pub(in crate::ssa) mod rotating_outer;
 

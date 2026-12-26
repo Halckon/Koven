@@ -81,12 +81,15 @@ pub(in crate::ssa) mod direct_fields {
                                 .into()
                             }
                             // SPEC-0952：嵌套独占字段借用的按类型路径会把父子字段误判为不相交，
-                            // 因此保守记为 Unknown。
+                            // 因此保守记为 Unknown。元素里的字段（SPEC-1380）同理。
                             Operation::ExclusiveHeapFieldLoan { base, .. }
                                 if super::super::receiver_field_exchange::exclusive_field_base(
                                     function, *base,
                                 )
-                                .is_some() =>
+                                .is_some()
+                                    || super::super::element_swap::is_inside_element(
+                                        function, *base,
+                                    ) =>
                             {
                                 [Path::Unknown].into()
                             }
@@ -116,7 +119,9 @@ pub(in crate::ssa) mod direct_fields {
                                 if element_paths.is_some_and(|module| {
                                     super::super::element_swap::is_mutable_owner(
                                         module, function, *owner,
-                                    )
+                                    ) && !matches!(owner, EntityId::Loan(owner)
+                                        if super::super::element_swap::is_inside_element(
+                                            function, *owner))
                                 }) =>
                             {
                                 let ty = function.entity(*owner).unwrap().ty.semantic_type();
@@ -475,6 +480,7 @@ impl AliasRoots {
                         }
                     }
                     Operation::SharedReborrow { source }
+                    | Operation::SharedLoanRebase { source, .. }
                     | Operation::ExclusiveRootReborrow { source }
                     | Operation::CallableViewOf { source }
                     | Operation::SharedReferenceFollow { source }
@@ -609,6 +615,7 @@ pub(in crate::ssa) mod map {
                             (source, true)
                         }
                         Operation::SharedReborrow { source }
+                        | Operation::SharedLoanRebase { root: source, .. }
                         | Operation::ExclusiveRootReborrow { source }
                         | Operation::CallableViewOf { source }
                         | Operation::SharedHeapFieldLoan { base: source, .. }
@@ -694,7 +701,10 @@ pub(in crate::ssa) mod map {
                 self.active_descendant_among(parent, state.loans.iter().copied())
             }
 
-            fn unique_origin(&self, loan: LoanId) -> Option<LoanId> {
+            pub(in crate::ssa::verify_ownership) fn unique_origin(
+                &self,
+                loan: LoanId,
+            ) -> Option<LoanId> {
                 let origins = self.flows.origins.get(&loan)?;
                 (origins.len() == 1).then(|| *origins.first().expect("unique origin"))
             }

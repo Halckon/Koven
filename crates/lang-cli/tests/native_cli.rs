@@ -60,10 +60,18 @@ mod receiver_capture_closure;
 mod resource_member_observation;
 #[path = "native_cli/result_closed_payload.rs"]
 mod result_closed_payload;
+#[path = "native_cli/result_function_payload.rs"]
+mod result_function_payload;
+#[path = "native_cli/result_generic_propagation.rs"]
+mod result_generic_propagation;
+#[path = "native_cli/returned_closure_drop.rs"]
+mod returned_closure_drop;
 #[path = "native_cli/run_exit_status.rs"]
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
 mod safe_member;
+#[path = "native_cli/shared_handle_places.rs"]
+mod shared_handle_places;
 #[path = "native_cli/unit_element_writes.rs"]
 mod unit_element_writes;
 
@@ -73,6 +81,10 @@ mod checked_integer_arithmetic;
 mod checked_integer_composition;
 #[path = "native_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "native_cli/enum_equality.rs"]
+mod enum_equality;
+#[path = "native_cli/hashable_map_keys.rs"]
+mod hashable_map_keys;
 #[path = "native_cli/inout_lambda_parameters.rs"]
 mod inout_lambda_parameters;
 #[path = "native_cli/integer_map_keys.rs"]
@@ -98,6 +110,10 @@ mod sequential_membership;
 mod string_builder;
 #[path = "native_cli/structural_map_keys.rs"]
 mod structural_map_keys;
+#[path = "native_cli/when_map_range_membership.rs"]
+mod when_map_range_membership;
+#[path = "native_cli/when_sequential_membership.rs"]
+mod when_sequential_membership;
 #[path = "native_cli/while_flow.rs"]
 mod while_flow;
 
@@ -158,6 +174,10 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_named_exit.rs"]
+mod elvis_named_exit;
+#[path = "native_cli/elvis_named_fallback.rs"]
+mod elvis_named_fallback;
 #[path = "native_cli/elvis_read_only_fallback.rs"]
 mod elvis_read_only_fallback;
 #[path = "native_cli/narrowed_capture.rs"]
@@ -168,6 +188,8 @@ mod narrowed_container_for;
 mod narrowed_container_mutation;
 #[path = "native_cli/narrowed_edge_reads.rs"]
 mod narrowed_edge_reads;
+#[path = "native_cli/narrowed_inout_field.rs"]
+mod narrowed_inout_field;
 #[path = "native_cli/narrowed_object_mutation.rs"]
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
@@ -208,6 +230,8 @@ mod comparable_scalar_text;
 mod construction_expected;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
+#[path = "native_cli/element_fields.rs"]
+mod element_fields;
 #[path = "native_cli/element_place_internal_errors.rs"]
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]

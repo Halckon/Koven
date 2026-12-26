@@ -34,3 +34,8 @@
 统一给出实参；所有权合同收集、调用检查、drop 规划（同 Map 中缀，析构点在 CallReturn）、refine 与兼容 lowering
 都以左右操作数作两个实参复用普通调用路径（无 callee），`!in` 在调用结果上取反；
 不新增 SSA 操作。宿主未加载可信标准源时不登记调用，后端缺调用事实时结构化失败。
+
+subjectful `when` 的 `in c` / `!in c`（[SPEC-0981](../archive/specs/0981-when-sequential-container-in.md)）选用同一组私有函数，
+但不登记普通调用：主体没有对应的实参表达式，`c` 自身又常是调用。类型阶段按 `(when, entry, alternative)` 登记
+`UnitSequentialWhenMembershipDescriptor`，后端按「调用方实例 + `c`」规划比较函数实例。与 Map 条件共用
+`WhenComparisonCompleted` 清理点：临时容器在判定后、进入分支体或尝试下一条件之前析构。

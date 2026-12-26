@@ -554,6 +554,7 @@ impl PlannedBodyContext<'_> {
                 alternative_owned: self.alternative_owned.get(&plan.instance.source_token()),
                 rotating: self.rotating.get(&plan.instance.source_token()),
                 views: callable_abi.views(),
+                stored_callables: callable_abi.stored(),
                 borrow_return,
                 carrier_return,
             };

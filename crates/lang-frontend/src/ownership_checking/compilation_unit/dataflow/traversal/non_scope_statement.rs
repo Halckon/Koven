@@ -21,13 +21,22 @@ impl Checker<'_> {
             }
             Statement::LocalVariable { declaration } => {
                 if let Item::Variable {
-                    kind: VariableKind::BorrowVal(marker),
+                    kind,
                     name,
                     initializer,
                     ..
                 } = self.parsed.ast().items().get(declaration)?.payload()
                 {
-                    return self.check_borrow_binding(*name, *initializer, *marker, state);
+                    let (name, initializer) = (*name, *initializer);
+                    match *kind {
+                        VariableKind::BorrowVal(marker) => {
+                            return self.check_borrow_binding(name, initializer, marker, state);
+                        }
+                        VariableKind::BorrowVar(marker) => {
+                            return self.check_borrow_cursor(name, initializer, marker, state);
+                        }
+                        VariableKind::Val | VariableKind::Var => {}
+                    }
                 }
                 let diagnostic_count = self.diagnostics.len();
                 let mut flows = self.check_item(declaration, state)?;

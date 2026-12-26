@@ -1,8 +1,8 @@
-# Koven v0.100：一致性、Phase 与实施边界
+# Koven v0.101：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -622,3 +622,16 @@ v0.100 继承 v0.99，不新增语法、关键字与诊断码，只明确三处�
 wildcard 歧义（Phase 2）；顺序容器与 `View` 的 MoveOnly 元素可作为比较、`String` 拼接与插值的操作数按共享借用读取
 （Phase 3，Phase 4/5 只做借用读取，不复制元素）。`when` 主体、`in`、Elvis、`!!`、解构与 owned 初始化中的 MoveOnly 元素读取
 不在本版，继续按既有规则拒绝。两个 exact import 的同名冲突规则不变。
+
+## v0.101 启用边界
+
+v0.101 继承 v0.100，在块与 lambda 体内新增[只读游标](10-ownership-borrowing-drop.md#只读游标) `borrow var`，不新增关键字、
+诊断码与 ABI。Phase 1 只扩展 `local_borrow` 的 block element 产生式；Phase 2 按声明类型检查换绑来源，不接受复合赋值与非空到
+可空的包装，窄化事实按 `var` 处理；Phase 3 要求初始化与换绑同根，并在游标存活期间冻结整个根；Phase 4/5 传递共享借用指针，
+不复制节点也不改变析构次数。可写游标、`inout var`、多来源游标、游标存活期间改写不相交字段、`for` binding / `View<T>` / 函数值
+作来源，以及闭包捕获不在本版。
+
+本版另含五项小范围补充：`when` 分支条件支持[顺序容器包含性](06-blocks-control-flow.md#when-分支中的顺序容器包含性)；
+`for` 循环绑定与解构绑定进入[稳定 place](06-blocks-control-flow.md#类型测试与流事实)清单；裸名 `Unit` 可作
+[`Unit` 值](03-types-generics.md#unit-值)；新增 `firstOrNull` / `lastOrNull`；[错误模型](09-nullability-errors.md#错误模型)允许
+以可预先判定的前置条件代替不 abort 的变体。均不新增关键字、诊断码与语法产生式。

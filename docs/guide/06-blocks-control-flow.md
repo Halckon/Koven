@@ -1,8 +1,8 @@
-# Koven v0.100：Block 与控制流
+# Koven v0.101：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -55,7 +55,7 @@ block 并要求 EOF；函数 block body 由本节完整 `standalone_declaration`
 
 ### Block Element、结构边界与值语义
 
-- block element 精确包括局部 `val` / `var` / `borrow val` / 解构 `val (...)`、expression（含 `if` / `when` / jump / `super`）、
+- block element 精确包括局部 `val` / `var` / `borrow val` / `borrow var` / 解构 `val (...)`、expression（含 `if` / `when` / jump / `super`）、
   嵌套 block 和 `while` / `for` / `loop`。`const val`、局部 `fun` 与 class-family 声明不是
   block element；parser 必须定向拒绝，不能保存为 opaque token 或当作 identifier expression。
 - block element 之间使用**显式分号 `;`** 或**语法换行（LF / CRLF）**进行分隔。换行默认作为
@@ -313,8 +313,10 @@ AST 形状提前伪造结论。
   root 与其 case、同一已知 nominal 的 nullable/non-null 分离，以及已经静态相同的具体类型；
   interface、类型参数、无关 nominal 和需要运行时泛型反射的测试使用 L0106。`as` / `as?`
   仍不属于 when 类型规则。
-- smart-cast key 只表示一次求值的稳定 place：`this`、value parameter、local `val`，以及未被
-  捕获且从事实建立点到使用点没有赋值的 local `var`。对 `var` 的任意赋值先检查右值，再清除
+- smart-cast key 只表示一次求值的稳定 place：`this`、value parameter、local `val`、`for` 的循环
+  绑定与解构引入的每个绑定（v0.101），以及未被捕获且从事实建立点到使用点没有赋值的 local `var`。
+  循环绑定的事实只在建立它的那一轮内有效；以借用交付的元素或分量收窄后仍只有只读访问权，
+  不因收窄取得移动载荷的权利。对 `var` 的任意赋值先检查右值，再清除
   该 symbol 的全部事实；捕获进 lambda 的 `var` 不跨 lambda 或调用边界保留事实。普通字段、
   index、call、任意 member chain 和有副作用表达式不作为稳定 key。
 - `if` 的 then/else 分别接收条件为真/假时的事实；`!` 交换两侧事实，`&&` 的右操作数接收
@@ -332,14 +334,15 @@ AST 形状提前伪造结论。
 - while 进入循环头时清除可能被循环写入或回边改变的旧事实；每次条件成立只把稳定 place
   的 true facts 传给 body。赋值先检查 RHS 再 kill；normal/continue 不把本轮新收窄直接
   带回头。退出不新增 condition-false 或 break 推导事实，既有必须 kill 的来源仍失效。
-  稳定不可变来源规则不变；零次执行、嵌套循环仍遵循本规则，不启用固定点或 borrow var。
+  稳定不可变来源规则不变；零次执行、嵌套循环仍遵循本规则，不启用固定点。
+  [`borrow var`](10-ownership-borrowing-drop.md#只读游标) 的换绑按赋值清除事实。
 
 ### `when` 条件、覆盖域与重复
 
 - subjectless `when` 的普通条件必须是 `Boolean`；类型/包含条件仍为语法错误恢复产物，类型
   阶段使用 L0107。subjectful 普通条件按 `subject == condition` 检查可比较性；`in` / `!in`
-  在已启用的整数 Range / Map 包含合同内检查，其余未支持选择保持专用 deferred；
-  不据此证明整数域穷尽。
+  在已启用的整数 Range / Map 包含合同及[顺序容器包含性](#when-分支中的顺序容器包含性)（v0.101）
+  内检查，其余未支持选择保持专用 deferred；不据此证明整数域穷尽。
 - 编译器只对有限且封闭的域证明无 `else` 穷尽：`Boolean` 的 `{true,false}`、enum root 的全部
   case，以及它们的 nullable 形式（额外包含 `null`）。泛型类型参数、普通 class、整数、
   String、interface、`Any` 和 subjectless predicate 集合都不是封闭域。
@@ -348,6 +351,31 @@ AST 形状提前伪造结论。
   L0110；poisoned/未知条件不参与覆盖，也不制造后续重复诊断。
 - `else` 最多一次且必须是最后一个 entry；重复使用 L0108，非末尾使用 L0109。即使前面已
   穷尽，显式末尾 `else` 仍允许，作为未来兼容兜底，不报冗余。
+
+### `when` 分支中的顺序容器包含性
+
+v0.101 起，subjectful `when (s)` 的分支条件 `in c` / `!in c` 在 `c` 的静态类型为 `Array<T>`、
+`List<T>`、`MutableList<T>` 或 `View<T>` 时成立，判定 subject 的值是否被 `c` 包含。比较合同
+（`==`、IEEE 754、首个相等即停、`View` 只查视图范围、`!in` 取反）、预声明身份（无需 import，
+不引入名称 `contains`，用户同名声明不参与）与二元形态相同，见
+[顺序容器包含性](12-collections-destructuring.md#顺序容器包含性)；本节只规定 `when` 位置的差异。
+
+1. **定型**：subject 先于全部条件按 `when` 规则独立定型，不随任一条件的元素类型重新定型；
+   `c` 也不从 subject 取得 expected type。因此 `when (1) { in listOf(1L) -> ... }` 中 subject 为
+   `Int`，不合法。`T` 须满足 [`Equatable`](03-types-generics.md#值语义能力)，否则报 L0161
+   （primary 为 `c`）；subject 类型须可赋给 `T`，否则报 L0107（primary 为 `c`，label 指向
+   subject）；`c` 为上述容器的可空类型（如 `List<T>?`）时不自动解包，报 L0084（primary 为 `c`）。
+2. **求值**：subject 仍只求值一次，先于全部条件。含 `in c` / `!in c` 的条件在轮到它时才求值 `c`；
+   条件按 entry 源码顺序、同一 entry 内按逗号从左到右尝试，先前条件已选中 entry 时 `c` 不求值；
+   每次执行 `when` 时每个 `c` 至多求值一次。`c` 的求值提前退出时 `when` 随之退出，subject 与
+   已求值的临时值按普通清理规则处理。
+3. **借用与析构**：subject 的值与 `c` 都以 Borrow 参与，借用保持到本条件判定结束，不消费
+   subject 或容器。`c` 为临时值时，在本条件判定结束后、进入选中分支或尝试下一条件之前按普通
+   临时值规则析构。
+4. **覆盖与重复**：该条件不贡献覆盖、不建立流事实（不收窄 subject），也不参与 L0110 判定；
+   Boolean / enum subject 的 value-context `when` 仍须由其他条件或 `else` 穷尽，否则报 L0111。
+
+subjectless `when` 不接受省略左操作数的 `in c`（L0107 不变），应写二元 `x in c` 作 Boolean 条件。
 
 ### Value/Statement Context 与分支类型
 

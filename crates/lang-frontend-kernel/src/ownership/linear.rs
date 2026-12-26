@@ -515,6 +515,7 @@ fn collect_prior_moves_for_local(
                     callee, arguments, ..
                 } => call(*callee, arguments),
                 Op::BorrowOpen { source, .. }
+                | Op::BorrowRebind { source, .. }
                 | Op::Write(source)
                 | Op::MoveComponent { place: source, .. }
                 | Op::Escape(source) => {

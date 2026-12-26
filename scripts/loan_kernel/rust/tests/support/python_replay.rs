@@ -88,7 +88,10 @@ fn fixture_json(input: &Input, plan: Option<&cleanup::ReturnFlagPlan>) -> String
             }
             let op = match &stmt.op {
                 Op::CallSharedFieldOwn { .. } => panic!("此整值重放桥不编码字段投影"),
-                Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
+                Op::BorrowOpen { .. }
+                | Op::BorrowRebind { .. }
+                | Op::BorrowUse(_)
+                | Op::BorrowClose(_) => {
                     panic!("此整值重放桥不编码借用局部")
                 }
                 Op::Write(_) => panic!("此整值重放桥不编码写入"),

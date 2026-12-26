@@ -207,11 +207,11 @@ impl<'a> Projector<'a> {
                 let kind_label = match kind {
                     VariableKind::Val => "val",
                     VariableKind::Var => "var",
-                    VariableKind::BorrowVal(s) => {
-                        self.check_span(*s, Some(span))?;
-                        "borrow_val"
-                    }
+                    VariableKind::BorrowVal(_) => "borrow_val",
+                    VariableKind::BorrowVar(_) => "borrow_var",
                 };
+                let marker = kind.borrow_marker();
+                marker.map_or(Ok(()), |s| self.check_span(s, Some(span)))?;
                 self.check_span(*equals_span, Some(span))?;
                 self.push(format!("{path}.kind"), kind_label);
                 let n = self.marker(*name, span, &format!("{path}.name"))?;
@@ -456,8 +456,8 @@ impl<'a> Projector<'a> {
                 let fk = match f.kind {
                     VariableKind::Val => "val",
                     VariableKind::Var => "var",
-                    VariableKind::BorrowVal(_) => {
-                        return Err(format!("borrow val field at {path}"));
+                    VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                        return Err(format!("borrow local as field at {path}"));
                     }
                 };
                 self.push(format!("{path}.ctor[{i}].kind"), fk);

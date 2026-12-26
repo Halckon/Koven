@@ -216,10 +216,9 @@ fn verify_explicit_result_action_and_borrow_local_contract() {
     );
 
     let is_borrow: bool = kani::any();
-    let immutable: bool = kani::any();
     let conditional: bool = kani::any();
-    let invalid = borrow_local_contract_is_invalid(is_borrow, immutable, conditional);
-    assert_eq!(!invalid, is_borrow && immutable && !conditional);
+    let invalid = borrow_local_contract_is_invalid(is_borrow, conditional);
+    assert_eq!(!invalid, is_borrow && !conditional);
 }
 
 #[kani::proof]

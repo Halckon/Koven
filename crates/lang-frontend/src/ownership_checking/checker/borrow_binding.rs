@@ -204,6 +204,7 @@ impl Checker<'_> {
             source_loan,
             upstream_range_source: None,
             marker,
+            cursor: false,
         };
         if !self
             .borrow_results

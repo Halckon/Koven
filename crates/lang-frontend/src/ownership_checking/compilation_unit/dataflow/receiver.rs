@@ -444,7 +444,7 @@ impl Checker<'_> {
             self.emit_immutable_receiver(contract, None)?;
             return Ok(None);
         }
-        let Some(place) = self.loan_place(expression)? else {
+        let Some(place) = self.receiver_loan_place(expression, contract.kind())? else {
             if let Some(owner) = self.temporary_box_payload_owner(expression)? {
                 let kind = match contract.kind() {
                     UnitCallArgumentOwnershipKind::SharedLoan => {

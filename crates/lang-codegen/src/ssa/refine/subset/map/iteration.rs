@@ -140,7 +140,10 @@ impl Checker<'_, '_> {
             (descriptor.key_binding(), key_ty),
             (descriptor.value_binding(), value_ty),
         ] {
-            if self.symbol_type(symbol) != Some(ty) || !self.storage_type(ty) {
+            // Unit 键只占零尺寸槽位；值类型仍须是一般存储类型。
+            let stored =
+                self.storage_type(ty) || (symbol == descriptor.key_binding() && self.unit(ty));
+            if self.symbol_type(symbol) != Some(ty) || !stored {
                 return false;
             }
             self.note_nullable(ty);

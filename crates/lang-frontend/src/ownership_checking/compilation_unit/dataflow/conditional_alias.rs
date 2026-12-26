@@ -687,7 +687,7 @@ impl Checker<'_> {
             let capture = match first_kind {
                 VariableKind::Val => CapturePolicy::Shared,
                 VariableKind::Var => CapturePolicy::Owned,
-                VariableKind::BorrowVal(_) => return None,
+                VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => return None,
             };
             (capture, chosen, Some((alias, alias_use)))
         } else if prefix_statement.is_none() {

@@ -172,6 +172,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             static_self: None,
             callables: &Default::default(),
             views: &Default::default(),
+            stored_callables: &Default::default(),
             callable_returns: &Default::default(),
             known_functions: &Default::default(),
             borrow_return: None,

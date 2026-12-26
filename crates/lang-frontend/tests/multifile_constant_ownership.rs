@@ -356,14 +356,19 @@ fn constant_entry_rejects_mixed_inputs_names_environment_and_typed_owner() {
 
 #[test]
 fn errors_and_deferred_ownership_never_publish_constant_owned_capability() {
-    for (body, error) in [
+    for (body, expected_error) in [
         (
             "fun take(own text: String): Unit {}\nfun read(text: String): Unit { val first = take(TEXT)\nval second = take(text) }",
-            true,
+            Some("L0133"),
         ),
         (
-            "class Resource {}\nclass Holder(var payload: Resource)\nfun read(): String = TEXT\nfun deferred(holders: List<Holder>): Unit { val projected = holders[0].payload }",
-            false,
+            "class Resource {}\nclass Holder(var payload: Resource)\nfun read(): String = TEXT\nfun invalid(holders: List<Holder>): Unit { val projected = holders[0].payload }",
+            Some("L0136"),
+        ),
+        // SPEC-1380：具名容器的 MoveOnly 字段移出已明确拒绝，临时容器的元素字段仍暂缓。
+        (
+            "class Holder(val count: Int)\nfun make(): List<Holder> = listOf(Holder(1))\nfun read(): String = TEXT\nfun deferred(): Unit { val projected = make()[0].count }",
+            None,
         ),
     ] {
         with_unit(
@@ -373,16 +378,18 @@ fn errors_and_deferred_ownership_never_publish_constant_owned_capability() {
                 let recovery =
                     check_compilation_unit_constant_ownership(sources, inputs, names, te, typed)
                         .unwrap();
-                assert_eq!(!recovery.ownership().diagnostics().is_empty(), error);
-                if !error {
-                    assert!(!recovery.ownership().deferred().is_empty());
-                }
+                let diagnostics = recovery.ownership().diagnostics();
                 assert!(recovery.materializations().is_none());
                 assert!(recovery.short_circuits().is_none());
-                if error {
+                if let Some(code) = expected_error {
+                    assert_eq!(diagnostics.len(), 1, "{body}: {diagnostics:?}");
+                    assert_eq!(diagnostics[0].code().to_string(), code, "{body}");
                     assert!(recovery.ownership().loans().is_empty());
                     assert!(recovery.ownership().value_deliveries().is_empty());
                     assert!(recovery.ownership().drops().is_empty());
+                } else {
+                    assert!(diagnostics.is_empty(), "{body}: {diagnostics:?}");
+                    assert!(!recovery.ownership().deferred().is_empty());
                 }
                 assert!(recovery.validate().is_err());
             },

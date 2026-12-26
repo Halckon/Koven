@@ -102,8 +102,10 @@ pub(super) fn roots(
                 {
                     continue;
                 }
-                if matches!(kind, VariableKind::BorrowVal(_))
-                    || (!literal(init) && !matches!(init, Expression::Call { .. }))
+                if matches!(
+                    kind,
+                    VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_)
+                ) || (!literal(init) && !matches!(init, Expression::Call { .. }))
                     || f.typed.expression_type(f.id(*initializer)) != Some(ty)
                 {
                     return Err("B05: unsupported non-fresh local".into());

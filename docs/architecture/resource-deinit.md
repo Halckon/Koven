@@ -22,6 +22,8 @@ channel 端点 `Sender<T>` / `Receiver<T>`（[SPEC-0917](../archive/specs/0917-c
 owning 内建容器（`Box`/`Rc`/`Array`/`List`/`MutableList`/`Map`/`MutableMap`）继续递归承接元素资源义务。
 原生端队列内未消费资源载荷的排空析构与 `Sender<Res>` 自动关闭由 `native_cli channel_native`（[SPEC-0919](../archive/specs/0919-channel-lowering.md)）覆盖。
 只在最终 typed 产物内缓存摘要，checker trial 不参与缓存；phantom 参数不引入不存在的资源字段。
+Unit 通过同一份摘要追踪实际存储的函数值。具名 owner 与 lambda 的 owned 捕获都检查聚合值中可能持有资源的闭包，
+包括 `Result` 载荷。未用于存储的函数类型实参不会推迟通道端点关闭。
 分类支持不意味着所有对应类型已可 native 执行。
 
 ## 所有权与时机

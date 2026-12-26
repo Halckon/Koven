@@ -81,9 +81,9 @@ fun main(): Unit { println(show(Actual())) }
 const DEFERRED: &str = "package app\r\n\
     import lib.pick\r\n\
     class Resource {}\r\n\
-    class ResourceHolder(var payload: Resource)\r\n\
+    class ResourceHolder(var payload: List<Int>)\r\n\
     fun deferred(holders: List<ResourceHolder>): Unit {\r\n\
-        val projected = /* 界é😀 */ holders[0].payload\r\n\
+        val projected = /* 界é😀 */ holders[0].payload[0]\r\n\
     }\r\n\
     fun use(): Int = /* 界é😀 */ pick(1)\r\n";
 

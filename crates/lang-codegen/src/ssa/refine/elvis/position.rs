@@ -55,6 +55,12 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
         current = match nodes.get(callee).map(|node| node.payload()) {
             Ok(Expression::Group { expression }) if callee == current => *expression,
             Ok(Expression::Index { receiver, .. }) if callee == current => *receiver,
+            // 多段 Elvis 的后一段只在前一段为空时求值，此时同样没有未决借用。
+            Ok(Expression::Binary {
+                operator: BinaryOperator::Elvis,
+                right,
+                ..
+            }) if callee == current => *right,
             Ok(Expression::Member {
                 receiver,
                 safe: false,

@@ -223,6 +223,7 @@ fn finish_flags(
                 // 入口已按范围外拒绝借用局部、写入、分量移出与闭包交付检查。
                 Op::StorageLive(_)
                 | Op::BorrowOpen { .. }
+                | Op::BorrowRebind { .. }
                 | Op::BorrowUse(_)
                 | Op::BorrowClose(_)
                 | Op::Write(_)

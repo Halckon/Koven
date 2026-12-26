@@ -26,8 +26,10 @@ pub enum MapKeyKind {
     /// Structural composite (non-map-result aggregate or tagged union) whose members must also
     /// be supported keys (SPEC-0865/0868/0821); the caller walks the members.
     StructuralComposite,
-    /// Authenticated root nullable signed Int with explicit presence.
-    NullableInt32,
+    /// `Unit`, whose single value needs no stored bits (SPEC-1388).
+    Unit,
+    /// Authenticated nullable wrapper whose payload must also be a supported key (SPEC-1388).
+    Nullable,
     /// Any other type kind.
     Other,
 }
@@ -83,5 +85,5 @@ pub const fn is_supported_map_key_kind(kind: MapKeyKind) -> bool {
 /// Returns `true` iff an admitted map key node must have its members checked recursively.
 #[must_use]
 pub const fn map_key_requires_member_check(kind: MapKeyKind) -> bool {
-    matches!(kind, MapKeyKind::StructuralComposite)
+    matches!(kind, MapKeyKind::StructuralComposite | MapKeyKind::Nullable)
 }

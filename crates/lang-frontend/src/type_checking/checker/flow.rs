@@ -260,7 +260,7 @@ impl Checker<'_> {
             .iter()
             .filter_map(|(_, node)| match node.payload() {
                 Item::Variable {
-                    kind: VariableKind::Var,
+                    kind: VariableKind::Var | VariableKind::BorrowVar(_),
                     name: NameMarker::Present(span),
                     ..
                 } => Some(*span),

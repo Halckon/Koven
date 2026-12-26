@@ -18,6 +18,9 @@ impl Checker<'_> {
         value: ExpressionId,
         mut state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(cursor) = self.cursor_rebind_target(target, operator, &state)? {
+            return self.check_borrow_rebind(assignment, cursor, value, state);
+        }
         let entry_state = state.clone();
         let closure = self.closure_origins(value, &state)?;
         let source = self.expression_root_symbol(value)?;
@@ -51,6 +54,7 @@ impl Checker<'_> {
         // outlives this capture scope. Inspect escaping control tails while
         // their branch-local bindings are still available.
         let element_assignment = self.element_place_descriptor(target)?.is_some();
+        let element_field = self.element_field_place(target)?.is_some();
         let caller_storage = root.is_some_and(|root| {
             self.bindings
                 .get(&root)
@@ -69,6 +73,8 @@ impl Checker<'_> {
                 flows.merge(self.check_escaping_expression(value, next, usage)?);
             }
             flows
+        } else if element_field {
+            self.check_element_field_value(assignment, target, value, state)?
         } else if caller_storage {
             self.check_escaping_expression(value, state, usage)?
         } else {
@@ -107,7 +113,7 @@ impl Checker<'_> {
             return Ok(Self::restore_flow_states(flows, &entry_state));
         }
         let target_span = self.parsed.ast().expressions().get(target)?.span();
-        let place = self.place(target)?;
+        let place = self.borrowed_operand_place(target)?;
         let rc_receiver = self.rc_value_receiver(target)?;
         let box_receiver = self.box_value_owner(target)?;
         if (place.is_some() || rc_receiver.is_some() || box_receiver.is_some())
@@ -150,7 +156,8 @@ impl Checker<'_> {
             return Ok(flows);
         };
         if place.as_ref().is_some_and(|place| {
-            !place.fields().is_empty()
+            element_field
+                || !place.fields().is_empty()
                 || self.symbol_kind(place.root()) == Some(crate::name_resolution::SymbolKind::Field)
         }) {
             self.reject_borrowed_closure_escape(value, state)?;
@@ -178,7 +185,21 @@ impl Checker<'_> {
         } else {
             closure
         };
-        if let Some(place) = place {
+        if element_field {
+            // 只替换元素里的字段，容器绑定及其闭包来源都不变。
+            if let Some(place) = place
+                && (operator == AssignmentOperator::Assign
+                    || self.access_place(&place, AccessKind::Read, target_span, None, state)?)
+                && self.access_place(&place, AccessKind::Mutation, target_span, None, state)?
+            {
+                self.prove_element_field(target)?;
+            }
+            if self.diagnostics.len() != diagnostic_count {
+                self.rollback_facts(fact_lengths);
+                self.nullable_whens = nullable_when_checkpoint;
+                return Ok(Self::restore_flow_states(flows, &entry_state));
+            }
+        } else if let Some(place) = place {
             if place.is_root() && !self.allow_move_only_capture_transport(value, state, &closure)? {
                 self.rollback_facts(fact_lengths);
                 self.nullable_whens = nullable_when_checkpoint;
@@ -254,7 +275,7 @@ impl Checker<'_> {
             // Element prefixes were already evaluated before the RHS, even for
             // temporary receivers without a named place.
             flows = self.chain_expression(flows, target, ExpressionUse::Read)?;
-            // `xs[i].n = v` 写入元素字段，不能凭读取事实放行，继续按 `IndexPlace` 暂缓。
+            // 临时容器或嵌套在元素字段中的容器没有元素 place，不能凭读取事实放行写入。
             self.element_field_reads
                 .remove(&self.unit_expression(target));
             if self.diagnostics.len() != diagnostic_count {

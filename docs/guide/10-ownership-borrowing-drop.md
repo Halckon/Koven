@@ -1,8 +1,8 @@
-# Koven v0.100：所有权、借用与析构
+# Koven v0.101：所有权、借用与析构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审 loan、move、place、drop 与 Transferable 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## `Transferable`
 
@@ -123,7 +123,8 @@ inout 返回；父权限在结果及全部子 loan 结束前保持受限。包�
 
 局部必须显式写 `borrow val item: U = view(source)`（标注可省略）。initializer 也可为
 稳定只读 place；绑定不取得 owner、不产生 payload drop，保留真实 origin/loan identity。
-普通 `val` 不直接绑定借用调用结果；禁止 `borrow var`、inout 局部、字段/集合/全局存储借用。
+普通 `val` 不直接绑定借用调用结果；禁止 inout 局部、字段/集合/全局存储借用；
+可换绑的只读局部见[只读游标](#只读游标)。
 借用结果可同步交付 Borrow 参数，或由同一 `from` 的普通借用函数包装转发；不能交付
 own/Inout 参数、owned 返回或逃逸闭包。`Copyable` 的显式借用绑定读取仍可产生普通 owned copy。
 
@@ -148,9 +149,32 @@ loan 的子 loan，在本轮 cleanup 中先于 element loan 结束；容器的 s
 不得改写容器。Map 解构 binding、value class 解构分量、element 的投影或其他 provider 的 binding 作
 来源，以及条件建立、被闭包捕获或来源不能证明的循环借用局部，继续以 L0164 拒绝。
 
+#### 只读游标
+
+块与 lambda 体内可以声明 `borrow var cur: U = e`（标注可省略）。它的初始化规则与 `borrow val` 相同，
+并允许以普通赋值 `cur = e2` 换绑。换绑只改变 `cur` 借用的位置，不写入任何被借用的存储，对
+`Copyable` 的 `U` 也是如此；`e2` 遵守与初始化相同的来源规则。游标只读，没有 exclusive 形式，
+不接受复合赋值。
+
+初始化与每次换绑的来源归一后必须是同一个根 owner、非 owning 参数或 receiver。游标存活期间整个根
+保持共享冻结，包括与当前位置不相交的字段。
+
+换绑先求值右侧并建立新 loan，再结束旧 loan；右侧可以读取旧值。换绑前从旧值建立的 `borrow val`
+各自持有同根 loan，换绑后仍可使用。循环回边上的来源取并集，由单根规则保证仍为同一根。
+
+游标在最后一次使用后结束，换绑算一次使用；声明在循环外、最后一次使用在循环内时，在该循环语句
+之后结束。不能证明时持有到所在词法 scope 退出。
+
+被借用的存储可以为 nullable；payload 为 null 时 loan 仍确定存在。游标的窄化事实按 `var` 处理。
+绑定槽不是 mutable place，不能以 `&` 取址。游标不能作为字段、集合元素、owned 值或函数结果，也不能
+被闭包捕获，诊断与 `borrow val` 相同。
+
+来源为 `for` 循环 binding 或其投影、连续范围描述符、函数值，以及由 `if`/`when` 表达式选出的来源，
+以 L0164 拒绝。
+
 | 诊断 | 合同 |
 |---|---|
-| L0162 | 普通借用声明／绑定或唯一 from 来源不合法；primary 指向相关 marker，label 指向来源声明 |
+| L0162 | 普通借用声明／绑定或唯一 from 来源不合法；primary 指向相关 marker，label 指向来源声明。游标换绑到不同的根时，primary 指向右侧来源，label 指向声明处的来源 |
 | L0163 | 借用结果试图成为 owned 值、存储或逃逸；primary 指向交付/捕获位置，label 指向结果来源 |
 | L0164 | 受限借用路径尚无完整 origin/终止证明；primary 指向未支持的控制流或表达式 |
 
@@ -198,8 +222,8 @@ index place 的逻辑索引证明、容器重分配冲突与 element replacement
 所有权规则封闭。无法形成稳定 element identity 的 index loan 必须保持明确 deferred，不能按
 内存地址或常量折叠自行接受。
 
-本节的 mutable place 也使用封闭规则，不等同于“任何 place”：完整 root 只有源码 `var`
-绑定或 `Inout` 参数可变；`val`、`Value` / `Borrow` 参数、解构绑定和 `for` binding 的完整值
+本节的 mutable place 也使用封闭规则，不等同于“任何 place”：完整 root 只有普通 `var`
+绑定或 `Inout` 参数可变（`borrow var` 不是）；`val`、`Value` / `Borrow` 参数、解构绑定和 `for` binding 的完整值
 不可被 `&` 替换。字段必须声明为 `var`，并且普通 `class` 字段的 receiver owner 当前可独占，
 或内联 value/enum receiver path 自身递归满足 mutable place，才是 mutable field place。因此
 `val node: Node` 不允许 `&node` 替换 handle，但在 `Node` 是普通 class 且 `next` 为 `var` 时允许

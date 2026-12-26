@@ -365,10 +365,14 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Unit);
         }
         let Some(source) = fact.source_loan() else {
+            if let Some(declared) = self.cursor_declaration(symbol, initializer, span)? {
+                return Ok(declared);
+            }
             self.child_initializer(symbol, initializer, fact.parent(), span)?;
-            let Some((loan, created)) = self.lower_result_place(initializer, span)? else {
+            let Some(lowered) = self.lower_result_place(initializer, span)? else {
                 return Ok(Lowered::Diverged);
             };
+            let (loan, created) = self.rebase_cursor_alias(symbol, initializer, lowered, span)?;
             self.borrowed.insert(symbol, loan);
             self.result_source_loans.insert(symbol, created);
             self.body.child_plans.child_commit(
@@ -379,6 +383,10 @@ impl Builder<'_, '_> {
             )?;
             return Ok(Lowered::Unit);
         };
+        if self.inputs.is_cursor(symbol) {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        self.note_cursor_result(symbol, source.argument().expression())?;
         self.body.binding_plans.activate(symbol, id, source, span)?;
         self.body
             .aux_binding_plans

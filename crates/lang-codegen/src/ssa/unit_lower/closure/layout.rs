@@ -778,15 +778,37 @@ pub(in crate::ssa) fn declare(
                 returns: callable_returns.clone(),
                 never_returns,
             };
-            let (callable, environment, thunk_parameters) = declaration::lambda_abi(
+            let stored = stored::lambda_type(
+                types,
                 module,
-                &identity,
-                signature,
-                callable_parameter_types,
-                environment_fields,
-                capture_types,
+                (typed, owned),
+                instance,
+                id,
+                &capture_types,
                 span,
             )?;
+            let (callable, environment, thunk_parameters) =
+                if let Some((callable, environment)) = stored {
+                    let mut parameters = callable_parameter_types;
+                    parameters.insert(
+                        0,
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: environment,
+                        },
+                    );
+                    (callable, Some(environment), parameters)
+                } else {
+                    declaration::lambda_abi(
+                        module,
+                        &identity,
+                        signature,
+                        callable_parameter_types,
+                        environment_fields,
+                        capture_types,
+                        span,
+                    )?
+                };
             if closures
                 .insert(
                     (instance.source_token(), id),
