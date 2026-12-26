@@ -394,6 +394,50 @@ fun f(ok: Boolean): Int {
 }
 
 #[test]
+fn result_error_field_nullable_string_call_releases_child_before_payload() {
+    let program = lower_refined_result(
+        r#"
+class Failure(val path: String?)
+fun absent(path: String?): Boolean = path == null
+fun result(): Result<Int, Failure> = Err(Failure(null))
+fun f(): Unit {
+    val r = result()
+    if (r is Err) { if (absent(r.error.path)) { println("absent") } }
+}
+"#,
+    );
+    let instructions = &program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap()
+        .instructions;
+    assert!(
+        !instructions
+            .iter()
+            .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
+    );
+    let start = instructions
+        .iter()
+        .position(|i| matches!(i.operation, Operation::SharedHeapFieldLoan { .. }))
+        .unwrap();
+    let [field, call, end_field, end_parent, ..] = &instructions[start..] else {
+        panic!("missing field call cleanup");
+    };
+    let (Operation::SharedHeapFieldLoan { base, field: 0 }, [EntityId::Loan(child)]) =
+        (&field.operation, field.results.as_slice())
+    else {
+        panic!("expected the nullable path loan")
+    };
+    assert!(
+        matches!(&call.operation, Operation::DirectCall { receiver: None, arguments, .. }
+        if arguments == &[EntityId::Loan(*child)])
+    );
+    assert_eq!(end_field.operation, Operation::BorrowEnd { loan: *child });
+    assert_eq!(end_parent.operation, Operation::BorrowEnd { loan: *base });
+}
+
+#[test]
 fn result_error_field_lends_only_the_selected_string_to_print() {
     for branch in [
         "if (r is Err) { println(r.error.message) } else {}",

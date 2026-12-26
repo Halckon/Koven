@@ -313,3 +313,60 @@ fn result_success_value_class_enum_field_is_read_only_on_active_ok_edge() {
         assert!(stderr.contains("L0165"), "{stderr}");
     }
 }
+
+#[test]
+fn result_error_field_lends_nullable_string_only_in_the_err_arm() {
+    let types = r#"
+class Failure(val path: String?)
+fun result(mode: Int): Result<Int, Failure> {
+    if (mode == 0) return Ok(17)
+    if (mode == 1) return Err(Failure(null))
+    return Err(Failure("file"))
+}
+"#;
+    let source = r#"
+fun absent(path: String?): Boolean = path == null
+fun show(mode: Int): Unit {
+    val r = result(mode)
+    if (r is Err) {
+        if (absent(r.error.path)) println("none") else println("some")
+        if (r.error.path == null) println("again")
+    } else println("ok")
+}
+fun forwarded(own r: Result<Int, Failure>): Unit {
+    when (r) {
+        is Ok -> println("ok")
+        is Err -> {
+            if (r.error.path != null && !absent(r.error.path)) println("present")
+            else println("missing")
+        }
+    }
+}
+fun main(): Unit {
+    show(0); show(1); show(2)
+    forwarded(result(0)); forwarded(result(1)); forwarded(result(2))
+}
+"#;
+    for output in run_both("nullable-error-field", types, source) {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            output.stdout,
+            b"ok\nnone\nagain\nsome\nok\nmissing\npresent\n"
+        );
+        assert!(output.stderr.is_empty());
+    }
+    let invalid = r#"
+fun absent(path: String?): Boolean = path == null
+fun main(): Unit {
+    val r = result(0)
+    if (r is Ok) { if (absent(r.error.path)) println("invalid") }
+}
+"#;
+    for output in run_both("inactive-nullable-error-field", types, invalid) {
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("L0165"),
+            "{output:?}"
+        );
+    }
+}
