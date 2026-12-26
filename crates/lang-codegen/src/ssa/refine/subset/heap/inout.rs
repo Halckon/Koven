@@ -22,9 +22,19 @@ impl Checker<'_, '_> {
         }
         if let Some(field) = self.inputs.inout_field(self.id(call), value, parameter) {
             return self.known.contains(&field.owner)
-                && self.parameter_mode(field.owner).is_none()
+                && matches!(
+                    self.parameter_mode(field.owner),
+                    None | Some(ParameterMode::Inout)
+                )
                 && self.class_field(field.owner_ty, field.field)
                 && self.storage_type(field.target);
+        }
+        if let Some(field) = self
+            .inputs
+            .receiver_field_projection(self.id(call), value, parameter)
+        {
+            return self.class_field(field.owner_type, field.field)
+                && self.storage_type(self.c(parameter));
         }
         let Some(symbol) = self.direct_place_symbol(value) else {
             return false;

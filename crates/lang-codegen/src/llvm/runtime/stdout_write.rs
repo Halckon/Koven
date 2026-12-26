@@ -47,7 +47,7 @@ impl<'ctx> RuntimeAbi<'ctx> {
     }
 }
 
-fn integer_call<'ctx>(
+pub(super) fn integer_call<'ctx>(
     builder: &Builder<'ctx>,
     function: FunctionValue<'ctx>,
     arguments: &[BasicMetadataValueEnum<'ctx>],

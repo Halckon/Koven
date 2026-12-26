@@ -144,6 +144,7 @@ pub(super) struct Builder<'i, 'a> {
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
+    borrowed_if_guards: BTreeMap<UnitExpressionId, super::borrowed_box::Case>,
     borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,

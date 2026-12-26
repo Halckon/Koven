@@ -810,6 +810,12 @@ impl Builder<'_, '_> {
                         Ok(live)
                     }
                     MemberPlaceRoute::IndexedFieldNeedsProof(member) => {
+                        // 下标求值已转移控制时，String 字段没有读取、借用或清理义务。
+                        if self.diverges(self.checker.unit_expression(receiver))
+                            && self.checker.string_field_element(id)?.is_some()
+                        {
+                            return self.expression(receiver, ExpressionUse::Read, live_after);
+                        }
                         if !self.checker.indexed_copy_reads.contains_key(&member)
                             && !self.deferred.contains(&member)
                         {

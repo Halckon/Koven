@@ -717,6 +717,11 @@ pub(super) fn print<'ctx>(
     value: StringView<'ctx>,
     name: &str,
 ) -> Result<(), LlvmAdapterError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if runtime.uses_threaded_print() {
+        let newline = literal_view(llvm, runtime, b"\n", &format!("{name}.newline"))?;
+        return runtime.emit_print_line(llvm, builder, function, value, newline, name);
+    }
     runtime.emit_write_bytes(builder, function, value.bytes, value.length, name)?;
     runtime.emit_print_literal(llvm, builder, function, b"\n", &format!("{name}.newline"))
 }

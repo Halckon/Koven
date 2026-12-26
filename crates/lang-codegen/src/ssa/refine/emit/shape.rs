@@ -163,31 +163,41 @@ pub(super) fn shape(body: &RefinedBody, span: Span) -> Result<Shape, LoweringErr
                 }
             }
             if let Some(preds) = abort_preds.get(block) {
+                // Extra abort transport is only valid for slots still present on
+                // every incoming path. A value local to an inner branch cannot
+                // be required from an unrelated arm at their eventual join.
+                let mut common: Option<BTreeSet<Slot>> = None;
                 for (pred, retired) in preds {
                     let excluded = excluded_abort_slots(body, *pred, *block);
-                    for slot in live_in.get(pred).into_iter().flatten() {
-                        if !retired.contains(slot)
-                            && !excluded.contains(slot)
-                            && !matches!(
-                                body.slots[slot.0],
-                                crate::ssa::model::EntityType::Place(_)
-                            )
-                        {
-                            live.insert(*slot);
-                        }
-                    }
-                    for slot in &local[pred].1 {
-                        if !retired.contains(slot)
-                            && !excluded.contains(slot)
-                            && matches!(
+                    let available = live_in
+                        .get(pred)
+                        .into_iter()
+                        .flatten()
+                        .chain(local[pred].1.iter().filter(|slot| {
+                            matches!(
                                 body.slots[slot.0],
                                 crate::ssa::model::EntityType::Loan { .. }
                             )
-                        {
-                            live.insert(*slot);
-                        }
+                        }))
+                        .filter(|slot| {
+                            !retired.contains(slot)
+                                && !excluded.contains(slot)
+                                && !matches!(
+                                    body.slots[slot.0],
+                                    crate::ssa::model::EntityType::Place(_)
+                                )
+                        })
+                        .copied();
+                    if preds.len() == 1 {
+                        live.extend(available);
+                    } else if let Some(common) = &mut common {
+                        let available: BTreeSet<_> = available.collect();
+                        common.retain(|slot| available.contains(slot));
+                    } else {
+                        common = Some(available.collect());
                     }
                 }
+                live.extend(common.into_iter().flatten());
             }
             if let Some(abort) = checked_siblings.get(block) {
                 for slot in live_in.get(abort).into_iter().flatten() {

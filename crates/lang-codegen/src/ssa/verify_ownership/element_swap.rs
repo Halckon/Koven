@@ -236,6 +236,7 @@ fn apply_exchange(
             !origins.is_empty()
                 && origins.iter().all(|origin| {
                     is_root_reborrow(function, *origin)
+                        || is_mutable_element(module, function, *origin)
                         || receiver_field_exchange::exclusive_field_base(function, *origin)
                             .is_some_and(|parent| {
                                 inout::is_parameter_loan(function, dependencies, parent)
@@ -244,7 +245,7 @@ fn apply_exchange(
         })
     {
         errors.push(error(VerifyErrorKind::OperationContract {
-            reason: "Inout exchange requires a temporary root or field reborrow of an Inout parameter",
+            reason: "Inout exchange requires a mutable element or a temporary root or field reborrow of an Inout parameter",
         }, location, origin));
         return;
     }
@@ -458,7 +459,7 @@ pub(super) fn loan_parameter_requirement(
     }
 }
 
-fn is_exclusive_field_loan(
+pub(super) fn is_exclusive_field_loan(
     function: &Function,
     reborrows: &ReborrowDependencies,
     loan: LoanId,

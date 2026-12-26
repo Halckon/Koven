@@ -31,12 +31,19 @@ pub(super) enum FlowKey {
     This,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowFact {
+    Narrowed(UnitTypeId),
+    // A guard proves payload access without retyping a later is, when or call.
+    GuardPayload(UnitTypeId),
+}
+
 /// Narrowings in the current body state. Snapshots share an unchanged map.
 #[derive(Clone, Default)]
-pub(super) struct FlowFacts(Snapshot<UnitTypeId>);
+pub(super) struct FlowFacts(Snapshot<FlowFact>);
 
 impl FlowFacts {
-    fn set(&mut self, key: FlowKey, ty: Option<UnitTypeId>) -> usize {
+    fn set(&mut self, key: FlowKey, ty: Option<FlowFact>) -> usize {
         let copies = self.0.set(key, ty);
         #[cfg(test)]
         crate::type_checking::short_circuit_cost_tests::record_flow_fact_copies(copies);
@@ -44,11 +51,21 @@ impl FlowFacts {
     }
 
     pub(super) fn get(&self, key: &FlowKey) -> Option<&UnitTypeId> {
-        self.0.get(*key)
+        match self.0.get(*key)? {
+            FlowFact::Narrowed(ty) => Some(ty),
+            FlowFact::GuardPayload(_) => None,
+        }
+    }
+
+    pub(super) fn guarded_payload(&self, key: FlowKey) -> Option<UnitTypeId> {
+        match self.0.get(key)? {
+            FlowFact::GuardPayload(ty) => Some(*ty),
+            FlowFact::Narrowed(_) => None,
+        }
     }
 
     pub(super) fn insert(&mut self, key: FlowKey, ty: UnitTypeId) {
-        self.set(key, Some(ty));
+        self.set(key, Some(FlowFact::Narrowed(ty)));
     }
 
     pub(super) fn insert_if_absent(&mut self, key: FlowKey, ty: UnitTypeId) {
@@ -555,6 +572,61 @@ impl BodyChecker<'_> {
             }
             _ => Ok((BTreeMap::new(), BTreeMap::new())),
         }
+    }
+
+    /// Only the false edge of a positive, diverging guard survives. Reuse
+    /// the closed enum domain, without constructing a disjunctive flow fact.
+    pub(super) fn retain_guard_complement(
+        &mut self,
+        source: SourceUnitId,
+        mut condition: ExpressionId,
+        positive: &BTreeMap<FlowKey, UnitTypeId>,
+    ) -> Result<(), CompilationUnitTypeError> {
+        use super::when::CoverageAtom;
+        let operand = loop {
+            let node = self
+                .file(source)
+                .ast()
+                .expressions()
+                .get(condition)
+                .map_err(TypeCheckingError::from)?;
+            match *node.payload() {
+                Expression::Group { expression } => condition = expression,
+                Expression::TypeTest {
+                    expression,
+                    negated: false,
+                    ..
+                } => break expression,
+                _ => return Ok(()),
+            }
+        };
+        let Some(key @ FlowKey::Symbol(symbol)) = self.stable_flow_key(source, operand) else {
+            return Ok(());
+        };
+        let symbols = self.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols();
+        if symbols[symbol.symbol().index()].kind() == SymbolKind::Variable
+            && !self.flow_versions.tracks_mutable(key)
+            && self.flow_facts.get(&key).is_none()
+            && let Some(&target) = positive.get(&key)
+            && let Some(&UnitTypeKind::EnumCase { root, case }) =
+                self.signatures.types().get(target)
+            && self
+                .parts
+                .expression_types
+                .get(&super::UnitExpressionId::new(source, operand))
+                == Some(&root)
+            && let Some(mut domain) = self.closed_domain(root)
+            && domain.len() == 2
+        {
+            domain.retain(|atom| *atom != CoverageAtom::Case(case));
+            let facts = self.facts_for_single_case(Some(root), Some(key), &domain)?;
+            if let Some(&ty) = facts.get(&key) {
+                self.flow_facts.set(key, Some(FlowFact::GuardPayload(ty)));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn stable_flow_key(

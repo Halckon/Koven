@@ -376,24 +376,25 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let int_ty = self.ssa_type(int_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
+        let mut field_parent = None;
         let source_loan = if is_range_view {
             let Some(loan) = self.range_iteration_loan(&plan, source, container, span)? else {
                 return Ok(Lowered::Diverged);
             };
             loan
-        } else if self
-            .inputs
-            .result_success_iteration_field(&plan, source)
-            .is_some()
+        } else if matches!(plan.source(), Some(UnitLoanTarget::Place(place)) if !place.is_root())
+            && self.inputs.is_field_projection(source)
         {
             let Some((loan, created, _)) =
                 self.borrowed_string_field_loan(source, container_ty, span)?
             else {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             };
-            if created != [loan] {
-                return Err(error(LoweringErrorKind::InvalidModel, span));
-            }
+            field_parent = match created.as_slice() {
+                [field] if *field == loan => None,
+                [owner, field] if *field == loan => Some(*owner),
+                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
+            };
             loan
         } else {
             match plan.source_access() {
@@ -583,6 +584,7 @@ impl Builder<'_, '_> {
             broken: false,
             seq_for: Some(SeqForFrame {
                 source_loan,
+                field_parent,
                 source_view,
                 elem_loan,
                 cursor,
@@ -883,7 +885,7 @@ impl Builder<'_, '_> {
         Ok(true)
     }
 
-    fn emit_iteration_cleanup_actions(
+    pub(super) fn emit_iteration_cleanup_actions(
         &mut self,
         point: UnitDropPoint,
         actions: Vec<Action>,
@@ -969,6 +971,9 @@ impl Builder<'_, '_> {
                             Vec::new(),
                             span,
                         )?;
+                        if let Some(loan) = seq.field_parent {
+                            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                        }
                         if let Some(range_source) = seq.range_source {
                             let actual = self.ungrouped_expr(range_source)?;
                             if self.short_ranges.contains_key(&self.unit(actual)) {

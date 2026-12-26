@@ -520,7 +520,7 @@ impl Checker<'_, '_> {
             match node.payload() {
                 Expression::Group { expression } => current = *expression,
                 Expression::Name => break,
-                _ => return self.temporary_enum_when_subject(subject),
+                _ => return self.temporary_enum_operand(subject),
             }
         }
         let Some(symbol) = self.reference(current) else {

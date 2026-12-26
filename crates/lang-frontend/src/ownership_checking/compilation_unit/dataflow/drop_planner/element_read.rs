@@ -11,7 +11,8 @@ impl DropPlanner<'_, '_> {
         if !self.expression(operand, DropExpressionUse::Place, state)? {
             return Ok((false, None));
         }
-        if let Some(place) = self.checker.element_read_place(operand)? {
+        let element = self.checker.element_read_source(operand)?;
+        if let Some(place) = self.checker.element_read_place(element)? {
             let root = place.root();
             return Ok((
                 true,

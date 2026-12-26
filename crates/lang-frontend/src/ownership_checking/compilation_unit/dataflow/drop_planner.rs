@@ -709,24 +709,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 }
                 Ok(true)
             }
-            Statement::Expression { expression } => {
-                let continues = self.expression(expression, DropExpressionUse::Read, state)?;
-                if continues && self.is_move_only_temporary(expression) {
-                    let span = self
-                        .checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(expression)?
-                        .span();
-                    self.push_fact(PlannerDropFact::new(
-                        PlannerDropPoint::AfterExpression(expression),
-                        PlannerDropTarget::Temporary(expression),
-                        span,
-                    ));
-                }
-                Ok(continues)
-            }
+            Statement::Expression { expression } => self.read_and_drop_temporary(expression, state),
             Statement::While {
                 condition, body, ..
             } => {
@@ -760,6 +743,31 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 Ok(has_exit)
             }
         }
+    }
+
+    /// A discarded expression or a type-test operand is read without transferring
+    /// ownership. A normally produced temporary dies after that read.
+    fn read_and_drop_temporary(
+        &mut self,
+        expression: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let continues = self.expression(expression, DropExpressionUse::Read, state)?;
+        if continues && self.is_move_only_temporary(expression) {
+            let span = self
+                .checker
+                .parsed
+                .ast()
+                .expressions()
+                .get(expression)?
+                .span();
+            self.push_fact(PlannerDropFact::new(
+                PlannerDropPoint::AfterExpression(expression),
+                PlannerDropTarget::Temporary(expression),
+                span,
+            ));
+        }
+        Ok(continues)
     }
 
     fn is_move_only_temporary(&self, expression: ExpressionId) -> bool {

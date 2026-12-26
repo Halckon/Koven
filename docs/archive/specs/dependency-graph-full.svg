@@ -7,8 +7,8 @@
   <rect width="139488" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="136768" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="68424" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1206 份）</text>
-  <rect x="136872" y="7050" width="280" height="12604" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="137012" y="7070" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="136872" y="30" width="280" height="19624" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="137012" y="50" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="137216" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="137356" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="137560" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -6949,4 +6949,8 @@
   <rect x="6132" y="532" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="6252" y="555" text-anchor="middle" font-size="13">SPEC-1420</text>
   <text x="6252" y="573" text-anchor="middle" font-size="13">源码包索引和发布身份离线核验</text>
+  <rect x="136892" y="64" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="137012" y="87" text-anchor="middle" font-size="13" font-weight="600">SPEC-1424</text>
+  <text x="137012" y="105" text-anchor="middle" font-size="13">冻结 V1 复写缺口分阶段修</text>
+  <text x="137012" y="123" text-anchor="middle" font-size="13">复</text>
 </svg>

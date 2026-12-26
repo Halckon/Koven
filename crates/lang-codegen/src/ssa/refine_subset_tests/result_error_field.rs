@@ -470,3 +470,94 @@ fun f(ok: Boolean): Unit {{
         assert_eq!(end_parent.operation, Operation::BorrowEnd { loan: base });
     }
 }
+
+#[test]
+fn tests_temporary_result_before_dropping_the_carrier() {
+    for producer in ["result(ok)", "(result(ok))"] {
+        let program = lower_refined_result(&format!(
+            r#"
+fun result(ok: Boolean): Result<Int, String> {{
+    if (ok) {{ return Ok(17) }}
+    return Err("failure")
+}}
+fun f(ok: Boolean): Boolean {{
+    if ({producer} is Ok) return true
+    return false
+}}
+"#,
+        ));
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        let mut events = f.instructions.iter().filter_map(|i| match i.operation {
+            Operation::TaggedDiscriminant { owner } => Some((true, owner)),
+            Operation::Drop { owner } => Some((false, owner)),
+            _ => None,
+        });
+        let Some((true, carrier)) = events.next() else {
+            panic!("tag must precede cleanup")
+        };
+        assert_eq!(events.next(), Some((false, carrier)));
+        assert_eq!(events.next(), None, "only the tested carrier is retired");
+    }
+}
+
+#[test]
+fn reads_result_field_before_diverging_after_the_join() {
+    lower_refined_result(
+        r#"
+enum class Code { Problem, Other }
+class Failure(val code: Code)
+fun result(ok: Boolean): Result<Int, Failure> {
+    if (ok) { return Ok(17) }
+    return Err(Failure(Code.Problem))
+}
+fun f(ok: Boolean): Nothing {
+    val r = result(ok)
+    val invalid = when (r) {
+        is Ok -> false
+        is Err -> r.error.code == Code.Problem
+    }
+    println("${invalid}")
+    error("stop")
+}
+"#,
+    );
+}
+
+#[test]
+fn diverging_error_guard_leaves_only_the_success_payload() {
+    lower_refined_result(
+        r#"
+fun result(ok: Boolean): Result<Int, Int> {
+    if (ok) { return Ok(11) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    if (r is Err) error("failed")
+    return r.success
+}
+"#,
+    );
+}
+
+#[test]
+fn diverging_error_guard_can_still_test_the_result_again() {
+    lower_refined_result(
+        r#"
+fun result(ok: Boolean): Result<Int, Int> {
+    if (ok) { return Ok(11) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    if (r is Err) error("failed")
+    if (r is Ok) return r.success
+    return 0
+}
+"#,
+    );
+}

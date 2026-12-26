@@ -838,7 +838,7 @@ impl Builder<'_, '_> {
                     view_reads.push(operand);
                     continue;
                 }
-                if let Some(loan) = self.borrowed_string_loan(operand)? {
+                if let Some(loan) = self.binary_string_loan(expression, operand)? {
                     operands.push(loan);
                     view_reads.push(operand);
                     continue;

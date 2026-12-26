@@ -696,6 +696,16 @@ impl Checker<'_, '_> {
         let (place_root, is_temporary) = match plan.source() {
             Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
             Some(UnitLoanTarget::Place(_)) if success_field.is_some() => (None, false),
+            Some(UnitLoanTarget::Place(place)) => {
+                let ty = self.c(descriptor.source_type());
+                let Some((owner, field)) = self.borrowed_container_field(source, ty) else {
+                    return false;
+                };
+                if place.root() != owner || place.as_field_path() != Some(&[field]) {
+                    return false;
+                }
+                (None, false)
+            }
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
@@ -748,10 +758,7 @@ impl Checker<'_, '_> {
             if self.borrowed_enum_payload(field) != Some(true) {
                 return false;
             }
-        } else {
-            let Some(root) = place_root else {
-                return false;
-            };
+        } else if let Some(root) = place_root {
             let narrowed = self.reference(self.ungrouped(source)) == Some(root)
                 && self.narrowed_container(source, container_ty);
             if !narrowed && self.named_container_owner(source, container_ty, true) != Some(root) {
@@ -855,7 +862,8 @@ impl Checker<'_, '_> {
                     self,
                     source,
                     "standalone-anchor",
-                    self.standalone_scalar_array_for(statement, plan, element_ty)
+                    self.literal_array_for(statement, plan, element_ty)
+                        || self.standalone_scalar_array_for(statement, plan, element_ty)
                 );
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;

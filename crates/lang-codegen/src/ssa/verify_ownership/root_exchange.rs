@@ -331,7 +331,7 @@ fn rebound_owner(function: &Function, owner: ValueId, block: BlockId, edge: &Edg
     }
 }
 
-fn incoming_edges(function: &Function, target: BlockId) -> Vec<&Edge> {
+pub(super) fn incoming_edges(function: &Function, target: BlockId) -> Vec<&Edge> {
     function
         .blocks
         .iter()

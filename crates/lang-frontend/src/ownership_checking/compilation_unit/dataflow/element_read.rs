@@ -34,6 +34,13 @@ impl Checker<'_> {
         Ok(element.is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly))
     }
 
+    pub(super) fn is_binary_element_read(
+        &self,
+        operand: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.is_element_read(operand)? || self.string_field_element(operand)?.is_some())
+    }
+
     /// 比较或 `+` 的任一侧读取 MoveOnly 元素时，整个运算须走两侧只读的路径。
     pub(super) fn reads_element_operand(
         &self,
@@ -81,7 +88,13 @@ impl Checker<'_> {
         state: &mut State,
     ) -> Result<(), OwnershipCheckingError> {
         let span = self.parsed.ast().expressions().get(operand)?.span();
-        let target = if let Some(place) = self.element_read_place(operand)? {
+        let field = self.string_field_element(operand)?.is_some();
+        let place = if field {
+            self.receiver_read_place(operand, true)?
+        } else {
+            self.element_read_place(operand)?
+        };
+        let target = if let Some(place) = place {
             if !self.access_place(&place, AccessKind::SharedLoan, span, None, state)? {
                 return Ok(());
             }
@@ -94,7 +107,7 @@ impl Checker<'_> {
                 origin: span,
             });
             UnitLoanTarget::Place(place)
-        } else if let Some(owner) = self.element_read_temporary(operand)? {
+        } else if !field && let Some(owner) = self.element_read_temporary(operand)? {
             UnitLoanTarget::Temporary(owner)
         } else {
             // 元素之后再投影字段（`xs[0].names[1]`）没有可表示的来源，与 Borrow 实参同样拒绝。
@@ -149,7 +162,7 @@ impl Checker<'_> {
         self.temporary_projection_owner(self.element_read_root(operand)?)
     }
 
-    fn element_read_root(
+    pub(super) fn element_read_root(
         &self,
         mut operand: ExpressionId,
     ) -> Result<ExpressionId, OwnershipCheckingError> {

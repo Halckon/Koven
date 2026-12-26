@@ -374,9 +374,19 @@ fn variant_signature(
                 signature.parameters.as_slice(),
                 [EntityType::Loan { kind: LoanKind::Shared, .. }]
             )));
+    let string = matches!(returns.as_slice(), [result]
+        if matches!(module.type_kind(*result), Some(SsaTypeKind::StringOwner)))
+        && thunk_returns.is_empty()
+        && matches!(
+            signature.parameters.as_slice(),
+            [EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            }]
+        );
     if ordinary.receiver.is_some()
         || ordinary.never_returns
-        || !(scalar_or_vc(&returns) || list)
+        || !(scalar_or_vc(&returns) || list || string)
         || ordinary.borrow_return.is_some()
         || ordinary.carrier_return.is_some()
         || signature.parameters != layout.lambda_entry

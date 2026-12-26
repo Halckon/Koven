@@ -10,7 +10,7 @@ use lang_frontend::{
 };
 
 mod when;
-use super::{Builder, Lowered};
+use super::{Builder, Lowered, container::element_operand::ElementRead};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{
@@ -42,17 +42,14 @@ impl Builder<'_, '_> {
         if typed.map_size(id).is_some() {
             return self.map_size(expression, span).map(Some);
         }
-        if typed.map_contains(id).is_some() {
-            return self.map_contains(expression, span).map(Some);
+        if typed.map_contains(id).is_some() || typed.map_get(id).is_some() {
+            return self.map_lookup(expression, span).map(Some);
         }
         if typed.map_put(id).is_some() {
             return self.map_put(expression, span).map(Some);
         }
         if typed.map_consume(id).is_some() {
             return self.map_consume(expression, span).map(Some);
-        }
-        if typed.map_get(id).is_some() {
-            return self.map_get(expression, span).map(Some);
         }
         if typed.map_remove(id).is_some() {
             return self.map_remove(expression, span).map(Some);
@@ -270,49 +267,109 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn map_contains(
+    /// Synchronous lookups borrow projected storage until the operation has read both
+    /// operands. Keep those loans pending across evaluation of the second operand.
+    fn map_lookup(
         &mut self,
         expression: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .map_contains(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let receiver = descriptor.receiver().expression();
-        let key = descriptor.key().expression();
-        let (map_operand, key_operand) = match descriptor.form() {
-            UnitMapContainsForm::Method => {
-                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                (map_operand, self.map_query_key(key, descriptor.key_type())?)
-            }
-            UnitMapContainsForm::Infix { .. } => {
-                let Some(key_operand) = self.map_query_key(key, descriptor.key_type())? else {
-                    return Ok(Lowered::Diverged);
-                };
-                let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                (map_operand, Some(key_operand))
+        let typed = self.inputs.typed;
+        let (receiver, key, key_ty, form) = if let Some(get) = typed.map_get(id) {
+            (get.receiver(), get.key(), get.key_type(), None)
+        } else {
+            let contains = typed
+                .map_contains(id)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            (
+                contains.receiver(),
+                contains.key(),
+                contains.key_type(),
+                Some(contains.form()),
+            )
+        };
+        let receiver = receiver.expression();
+        let key = key.expression();
+        let boundary = self.pending_call_loans.len();
+        let mut reads = Vec::new();
+        let owner = |builder: &mut Self, reads: &mut Vec<_>| {
+            if builder.inputs.is_field_projection(receiver) {
+                let field = builder.field_projection_loan(receiver, builder.span(receiver))?;
+                let loan = builder.hold_element_loan(field, reads);
+                reads.push(receiver);
+                Ok(Some((loan, false)))
+            } else {
+                builder.map_contains_owner(receiver, span)
             }
         };
-        let Some(key) = key_operand else {
-            return Ok(Lowered::Diverged);
+        let ((owner, drop_receiver), key) =
+            if matches!(form, Some(UnitMapContainsForm::Infix { .. })) {
+                let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                let Some(map) = owner(self, &mut reads)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map, key)
+            } else {
+                let Some(map) = owner(self, &mut reads)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
+                    return Ok(Lowered::Diverged);
+                };
+                (map, key)
+            };
+        let op = if form.is_some() {
+            ROp::MapContains { owner, key }
+        } else {
+            ROp::MapGet { owner, key }
         };
-        let (owner, drop_receiver) = map_operand;
-        let mut result = self.typed_value(ROp::MapContains { owner, key }, expression)?;
-        if let UnitMapContainsForm::Infix { negated: true } = descriptor.form() {
+        let mut result = self.typed_value(op, expression)?;
+        if let Some(UnitMapContainsForm::Infix { negated: true }) = form {
             result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
+        }
+        for loan in self
+            .pending_call_loans
+            .split_off(boundary)
+            .into_iter()
+            .rev()
+        {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
         if drop_receiver {
             self.drop_receiver_chain(receiver)?;
         }
+        for read in reads {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+        }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(result))
+    }
+
+    fn map_lookup_key(
+        &mut self,
+        key: ExpressionId,
+        key_ty: UnitTypeId,
+        reads: &mut Vec<ExpressionId>,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let ty = self.c(key_ty);
+        if self.expression_type(key)? == ty && self.move_only(ty) {
+            if let Some(read) = self.element_operand_loan(key)? {
+                return Ok(match read {
+                    ElementRead::Loan(loan) => Some(self.hold_element_loan(loan, reads)),
+                    ElementRead::Diverged => None,
+                });
+            }
+            if self.inputs.is_field_projection(key) {
+                let field = self.field_projection_loan(key, self.span(key))?;
+                let loan = self.hold_element_loan(field, reads);
+                reads.push(key);
+                return Ok(Some(loan));
+            }
+        }
+        self.map_query_key(key, key_ty)
     }
 
     fn map_contains_owner(
@@ -423,49 +480,6 @@ impl Builder<'_, '_> {
             EntityType::Value(map_type),
             span,
         )?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Value(result))
-    }
-
-    fn map_get(&mut self, expression: ExpressionId, span: Span) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .map_get(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let receiver = descriptor.receiver().expression();
-        let view = self.narrowed_view(receiver)?;
-        let (owner, drop_receiver) = if let Some(view) = view {
-            (view, true)
-        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-            (
-                self.borrowed
-                    .get(&symbol)
-                    .or_else(|| self.bindings.get(&symbol))
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
-                false,
-            )
-        } else {
-            let Some(slot) = self.required(receiver)? else {
-                return Ok(Lowered::Diverged);
-            };
-            (slot, true)
-        };
-        let key_expr = descriptor.key().expression();
-        let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
-            return Ok(Lowered::Diverged);
-        };
-        let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        let result = self.value(
-            ROp::MapGet { owner, key },
-            EntityType::Value(result_ty),
-            span,
-        )?;
-        if drop_receiver {
-            self.drop_receiver_chain(receiver)?;
-        }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(result))
     }

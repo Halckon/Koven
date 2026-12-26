@@ -176,6 +176,9 @@ fn loan_uses_heap_storage(
     reborrows: &ReborrowDependencies,
     loan: LoanId,
 ) -> bool {
+    if element_swap::is_exclusive_field_loan(function, reborrows, loan) {
+        return true;
+    }
     reborrows.flows.origins.get(&loan).is_some_and(|origins| {
         !origins.is_empty()
             && origins.iter().all(|&origin| {

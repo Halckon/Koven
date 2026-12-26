@@ -488,7 +488,10 @@ impl Checker<'_, '_> {
             return ok;
         }
         if string {
-            if self.borrowed_string_name(expression) {
+            if self
+                .expression_type(expression)
+                .is_some_and(|ty| self.string(ty) && self.borrowed_move_only_name(expression, ty))
+            {
                 return true;
             }
             if let Some(ok) = self.string_proof_operand(expression) {

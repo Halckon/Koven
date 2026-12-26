@@ -589,6 +589,19 @@ fn check_and_consume_container_owner(
     origin: &super::model::Origin,
     errors: &mut Vec<VerifyError>,
 ) {
+    let mut independent = BTreeSet::new();
+    let mut conflict = false;
+    for &loan in &state.loans {
+        if !aliases.overlap(EntityId::Value(owner), EntityId::Loan(loan)) {
+            continue;
+        }
+        if aliases::container_source::independent(function, aliases, state, owner, loan) {
+            independent.insert(loan);
+        } else {
+            conflict = true;
+            break;
+        }
+    }
     if require_value(
         module,
         function,
@@ -597,7 +610,7 @@ fn check_and_consume_container_owner(
         location.clone(),
         origin,
         errors,
-    ) && has_any_value_loan(owner, aliases, state)
+    ) && conflict
     {
         errors.push(error(
             VerifyErrorKind::OwnerLoanConflict { value: owner },
@@ -611,7 +624,7 @@ fn check_and_consume_container_owner(
         owner,
         aliases,
         state,
-        &BTreeSet::new(),
+        &independent,
         &BTreeSet::new(),
         location,
         origin,

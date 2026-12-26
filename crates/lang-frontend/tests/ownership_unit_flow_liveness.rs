@@ -821,3 +821,41 @@ fn unit_diverging_non_nothing_index_does_not_keep_array_root_live() {
         );
     }
 }
+
+#[test]
+fn type_test_retires_only_a_move_only_temporary_after_its_tag_read() {
+    for (operand, payload, needs_drop) in [
+        ("make()", "String", true),
+        ("(make())", "String", true),
+        ("make()", "Int", false),
+        ("arg", "String", false),
+    ] {
+        let source = format!(
+            "enum class Choice {{ Yes, No(reason: {payload}) }}\n\
+             fun make(): Choice = Choice.Yes\n\
+             fun test(arg: Choice): Boolean = {operand} is Choice.Yes"
+        );
+        for rooted in [false, true] {
+            let (sources, unit) = borrow_rejection_unit::checked(
+                &source,
+                "type_test.ko",
+                rooted,
+                standard_environments(),
+            );
+            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            let drops = unit.drops();
+            if !needs_drop {
+                assert!(drops.is_empty(), "{operand}: {drops:?}");
+                continue;
+            }
+            let [drop] = drops else {
+                panic!("expected exactly one carrier drop: {drops:?}")
+            };
+            let UnitDropTarget::Temporary(owner) = drop.target() else {
+                panic!("type test must not release the caller's binding")
+            };
+            assert_eq!(drop.point(), UnitDropPoint::AfterExpression(owner));
+            assert_eq!(sources.slice(drop.value_origin()).unwrap(), operand);
+        }
+    }
+}
