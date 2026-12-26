@@ -45,6 +45,8 @@
 - [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
   另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+- [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
+  核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
 
 ## 实现与测试位置
 
