@@ -1,0 +1,86 @@
+# ADR-0051：Koven 静态库、动态库导出与双向 C ABI（v0.1）
+
+> **性质**：架构决策记录 · **状态**：proposed · **读取时机**：设计、实现或扩展 Koven 静态库（`.a`）、动态库（`.dylib`/`.so`）导出、公开 C 头文件生成与双向 C ABI 边界时 · **唯一真源**：本 ADR 的 v0.1 C ABI 最小合同、符号白名单规则与原子产物提交契约
+
+## 状态
+
+proposed
+
+## 接受依据
+
+不适用（`proposed`）。本 ADR 基于独立提案与 `main@69654e12d`（相对复核基线 `127ac7f78` 在 11 个关键基线文件上为 0 diff）起草并完成隔离分支 `feature/c-abi-library-export` 原型实现与 macOS arm64 端到端验证，须经用户明确确认后转为 `accepted`。
+
+## 背景
+
+Koven 现有原生构建链以可执行文件（隐式/显式进程入口 `main`）为默认目标：对象发射与 DWARF 调试计划依赖单一入口函数，链接器封装只输出可执行产物，且尚无稳定的跨语言 C ABI 边界。
+
+与此同时，Koven 的 V1 Refine/SSA 主路径收敛与 V2 所有权内核接管（[ADR-0050](0050-lang-frontend-kernel-production-takeover.md)）正在独立推进。为了在不干扰主路径的前提下支持将 Koven 算法与核心逻辑以 `.a`/`.dylib`/`.so` 形式提供给 C/C++ 及外部宿主调用，需要一套最小、明确、可验证且与内部 `KovenNative` 调用约定严格解耦的 C ABI v0.1 合同。
+
+## 决策
+
+### 1. 冻结的 v0.1 最小合同
+
+- **目标平台**：`x86_64-unknown-linux-gnu`（ELF / SysV AMD64）与 `aarch64-apple-darwin`（Mach-O / AAPCS64 Darwin）。
+- **允许的参数类型**：定宽有符号/无符号整数 `Byte`（`int8_t`）、`UByte`（`uint8_t`）、`Short`（`int16_t`）、`UShort`（`uint16_t`）、`Int`（`int32_t`）、`UInt`（`uint32_t`）、`Long`（`int64_t`）、`ULong`（`uint64_t`）。
+- **允许的返回类型**：上述定宽整数，以及 `Unit`（映射为 C `void`）。
+- **允许的函数形态**：显式白名单中的顶层单态函数，固定参数个数，无可变参数。
+- **默认借用参数桥接**：Koven 常规顶层函数参数默认为只读共享借用（`ParameterMode::Borrow` / `LoanKind::Shared`）。在定宽标量参数上，C ABI 导出层按值接收 C 整数，wrapper 在入口块分配局部栈槽（`alloca` + `store`）后传给内部 `KovenNative` 函数；独占可变借用（`inout` / `LoanKind::Exclusive`）与裸 `Place` 参数继续在编译期硬拒绝。
+- **明确排除（Non-Goals for v0.1）**：内部 `String`、资源对象、闭包、聚合按值传参/返回、借用/carrier 返回、多返回值、裸指针/句柄生命周期协议、用户级 `extern` 导入语法、回调函数与跨 C 栈帧异常展开。
+
+### 2. 分层 C ABI 模型与对称验证
+
+- 在 `crates/lang-codegen/src/c_abi.rs` 建立与 LLVM 对象解耦的纯分类模型（`AbiFamily`、`CTarget`、`CScalarType`、`CArgExtension`、`CFnAbiPlan`、`CCallSitePlan`、`CLibraryExportPlan`），导出包装与反向 C 导入夹具共用同一套分类规则，窄整数（`<32` 位）显式标注 `signext` / `zeroext`。
+- 内部 `KovenNative` 实现保持内部链接（`Linkage::Internal`），仅导出包装函数使用 `Linkage::External` 和逐字 C 符号名，杜绝自动改名兜底，并保证两个独立 Koven `.a` 静态库共链时不会因同名内部辅助函数发生符号冲突。
+
+### 3. 符号白名单与硬拒绝规则
+
+编译期硬拒绝以下情形：
+1. 空导出白名单；
+2. 重复的公开 C 导出符号名；
+3. 与进程入口 `main` 冲突；
+4. 与 Koven 运行时（`koven_*` / `__koven_*`）或保留 libc/外部符号冲突；
+5. 非法 C11 标识符或 C11 关键字；
+6. 超出 v0.1 合同的参数或返回类型。
+
+### 4. 独立库调试单元与原子产物提交
+
+- 库模式通过 `DebugPlan::build_for_library` 以首个导出函数为 CU 根生成 DWARF 调试信息，不依赖也不伪造 `main`，不关闭调试输出。
+- `crates/lang-cli/src/linker.rs` 的 `package_c_library` 将 `.h`、导出控制文件（Linux ELF `--version-script` / macOS Mach-O `-exported_symbols_list`）与 `.a`/`.dylib`/`.so` 先生成在临时 staging 目录，全部校验通过后再原子提交到目标目录；任意阶段失败时，目标目录已有配套头文件与库文件保持逐字节不变。
+
+### 5. CLI 参数合同
+
+单文件库构建复用 `kovenc build` 并在出现 `--lib-kind` 时分派到独立库编排路径（原有可执行 `build`/`run` 零改动）：
+
+```text
+kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
+  --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
+```
+
+## 替代方案
+
+### 方案 A：直接承诺内部 `KovenNative` 调用约定为跨版本稳定 ABI
+
+放弃。内部 `KovenNative` 仍随借用返回、carrier、closure 与优化演进，冻结内部 ABI 会锁死编译器演进并泄露内部内存布局。
+
+### 方案 B：在库构建中自动合成空 `main` 或关闭 DWARF 调试信息
+
+放弃。伪造 `main` 会污染宿主链接符号表，关闭 DWARF 会破坏库侧原生调试能力；采用独立库 CU 根可以零侵入地同时满足两者。
+
+## 后果
+
+收益：
+
+- 在完全不触碰 V1 Refine/SSA 主路径与 V2 内核接管的前提下，提供从 `.ko` 源码直出 `.a`/`.dylib`/`.so` 与 C11/C++ 兼容 `.h` 的端到端能力。
+- 严格的符号白名单、内部链接隔离与原子 staging 提交降低了 C 宿主集成和增量重建的破坏风险。
+
+代价与风险：
+
+- v0.1 刻意将表面收缩至定宽整数与 `Unit`，字符串、聚合与句柄生命周期需在后续独立 ADR 中设计。
+- 当前端到端实测已在 macOS arm64（LLVM 21）完成；Linux x86_64 侧已完成独立 C 半边夹具验证，仍需在 Linux CI/宿主上补跑真实 `kovenc` ELF `.so` 端到端测试。
+
+## 关联
+
+- 相关 Spec：无
+- 相关提案：[evolution-07-concurrency-async-io-ffi.md](../../proposals/evolution-07-concurrency-async-io-ffi.md)
+- 取代的 ADR：无
+- 被以下 ADR 取代：无

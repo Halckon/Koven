@@ -83,6 +83,10 @@ accepted 候选，未纳入本基线，不在此复制或重新接受。
 按 ADR-0048“后续升级”条款起草，定义阶段 A（诊断码/完整区间/次要标签与 Kani 审计）→
 阶段 B（范围内诊断切片接管与 LSP 同步）→ 阶段 C（`cleanup` 接管与旧路径退役）的准入门禁与回退合同。
 
+[0051 Koven 静态库、动态库导出与双向 C ABI（v0.1）](proposed/0051-c-abi-library-export.md)
+定义与 V1 Refine/SSA 主路径及 V2 内核接管解耦的 C ABI v0.1 最小合同、显式白名单导出、
+独立库调试 CU 根、原子产物提交与 `kovenc build --lib-kind` CLI 入口。
+
 
 新决策使用 [TEMPLATE.md](TEMPLATE.md) 并先放入 `proposed/`。改变 accepted 决定时新增 ADR；完整被取代的旧记录
 进入 archive 并建立双向取代关系；局部扩展保留旧 ADR 的其他决定，只追加双向关系。

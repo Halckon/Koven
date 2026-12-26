@@ -10,8 +10,9 @@ use crate::{
     unit_build::UnitBuildError,
 };
 
-const BUILD_USAGE: &str =
-    "usage: kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>\n";
+const BUILD_USAGE: &str = "\
+usage: kovenc build <source.ko> [--source-root <dir>] [--entry <name>] -o <executable>
+       kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
 const RUN_USAGE: &str =
     "usage: kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]\n";
 

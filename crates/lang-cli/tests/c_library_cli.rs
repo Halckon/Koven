@@ -449,3 +449,138 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
         "failed rebuild modified existing shared library"
     );
 }
+
+const LIB_ALPHA_SOURCE: &str = r#"
+fun internalBias(x: Int): Int = x + 10
+fun alphaCalc(a: Int, b: Int): Int = internalBias(a) + b
+"#;
+
+const LIB_BETA_SOURCE: &str = r#"
+fun internalBias(x: Int): Int = x + 20
+fun betaCalc(a: Int, b: Int): Int = internalBias(a) - b
+"#;
+
+const COLINK_C_CLIENT: &str = r#"
+#include "alpha_koven_abi.h"
+#include "beta_koven_abi.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+int main(void) {
+    int32_t a = alpha_calc(3, 4);   /* (3 + 10) + 4 = 17 */
+    int32_t b = beta_calc(3, 4);    /* (3 + 20) - 4 = 19 */
+    if (a != 17 || b != 19) {
+        fprintf(stderr, "FAIL colink: alpha=%d beta=%d\n", (int)a, (int)b);
+        return 1;
+    }
+    printf("colink ok\n");
+    return 0;
+}
+"#;
+
+#[test]
+fn cli_colinks_two_independent_static_libraries_with_same_internal_helper_name() {
+    let dir = TempDir::create("colink");
+    let alpha_src = dir.path().join("alpha.ko");
+    let beta_src = dir.path().join("beta.ko");
+    let dist = dir.path().join("dist");
+    let dist_str = dist.to_str().unwrap();
+    fs::write(&alpha_src, LIB_ALPHA_SOURCE).expect("write alpha.ko");
+    fs::write(&beta_src, LIB_BETA_SOURCE).expect("write beta.ko");
+
+    let alpha_out = run_kovenc(&[
+        "build",
+        alpha_src.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "alpha_koven",
+        "--header-name",
+        "alpha_koven_abi.h",
+        "--export",
+        "alphaCalc:alpha_calc",
+        "--out-dir",
+        dist_str,
+    ]);
+    assert_eq!(
+        alpha_out.status.code(),
+        Some(0),
+        "alpha static build failed:\n{}",
+        String::from_utf8_lossy(&alpha_out.stderr)
+    );
+
+    let beta_out = run_kovenc(&[
+        "build",
+        beta_src.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "beta_koven",
+        "--header-name",
+        "beta_koven_abi.h",
+        "--export",
+        "betaCalc:beta_calc",
+        "--out-dir",
+        dist_str,
+    ]);
+    assert_eq!(
+        beta_out.status.code(),
+        Some(0),
+        "beta static build failed:\n{}",
+        String::from_utf8_lossy(&beta_out.stderr)
+    );
+
+    // Pin exact v0.1 public header prototypes for both libraries.
+    let alpha_h = fs::read_to_string(dist.join("alpha_koven_abi.h")).expect("read alpha header");
+    let beta_h = fs::read_to_string(dist.join("beta_koven_abi.h")).expect("read beta header");
+    assert!(
+        alpha_h.contains("KOVEN_API int32_t alpha_calc(int32_t arg0, int32_t arg1);"),
+        "unexpected alpha header:\n{alpha_h}"
+    );
+    assert!(
+        beta_h.contains("KOVEN_API int32_t beta_calc(int32_t arg0, int32_t arg1);"),
+        "unexpected beta header:\n{beta_h}"
+    );
+
+    let host_c = dir.path().join("colink_client.c");
+    let host_bin = dir.path().join("colink_client");
+    fs::write(&host_c, COLINK_C_CLIENT).expect("write colink_client.c");
+    let cc = Command::new("cc")
+        .args([
+            "-std=c11", "-O0", "-fno-lto", "-Wall", "-Wextra", "-Werror", "-I", dist_str,
+        ])
+        .arg(&host_c)
+        .arg(dist.join("libalpha_koven.a"))
+        .arg(dist.join("libbeta_koven.a"))
+        .arg("-o")
+        .arg(&host_bin)
+        .output()
+        .expect("link two independent static libs");
+    assert!(
+        cc.status.success(),
+        "C11 colink failed:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run = Command::new(&host_bin).output().expect("run colink client");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "colink client failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "colink ok");
+}
+
+#[test]
+fn cli_help_documents_c_library_build_flags() {
+    let help = run_kovenc(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        stdout.contains("--lib-kind <static|shared>")
+            && stdout.contains("--lib-name <name>")
+            && stdout.contains("--export <fn[:c_name]>...")
+            && stdout.contains("--out-dir <dir>"),
+        "kovenc --help missing C library build flags:\n{stdout}"
+    );
+}
