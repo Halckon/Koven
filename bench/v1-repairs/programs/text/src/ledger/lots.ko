@@ -1,0 +1,186 @@
+package ledger
+import koven.text.*
+
+// A missing counterposting transfers the same lot. Only an explicit
+// exchange (@ or @@) settles it in the price commodity.
+fun transferLot(p: Posting, source: Posting): Posting {
+    val units = Amount(source.units.symbol.clone(),-source.units.n,source.units.style)
+    val cost = Amount(source.weight.symbol.clone(),-source.weight.n,source.weight.style)
+    return Posting(p.account.clone(),units,cost,p.note.clone(),source.raw.clone(),p.marker.clone(),p.virtual,true,
+        p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun hasDetails(raw: String): Boolean =
+    raw.contains(" {") || raw.contains(" [") || raw.contains(" (")
+
+fun transferRequired(p: Posting): Boolean = hasDetails(p.raw) && !p.raw.contains(" @") && !p.virtual && !p.implied
+
+fun recordLotStyles(posts: MutableList<Posting>, inout styles: MutableMap<String,Style>): Unit {
+    for (p in posts) {
+        if (!p.implied) remember(&styles,p.units.symbol,p.units.style)
+    }
+}
+
+fun collectLotStyles(entries: MutableList<Entry>, known: MutableMap<String,Style>): MutableMap<String,Style> {
+    var styles: MutableMap<String,Style> = mutableMapOf()
+    for ((symbol,style) in known) {
+        if (symbol.startsWith("\0quote")) styles[rest(symbol,6)] = style
+    }
+    for (entry in entries) {
+        recordLotStyles(entry.posts,&styles)
+    }
+    return styles
+}
+
+fun settledCount(account: String, symbol: String): String = code("\0\0settled"+account,symbol)
+
+fun applyLotStyles(posts: MutableList<Posting>, known: MutableMap<String,Style>, inout styles: MutableMap<String,Style>): Unit {
+    if (posts.size != 2) return
+    var exchange = false
+    for (p in posts) {
+        if (p.raw.contains(" @")) exchange = true
+    }
+    if (!exchange) return
+    for (p in posts) {
+        if (!p.implied) continue
+        val key = p.units.symbol.clone()
+        styles[key.clone()] = lotStyleOr(known,key,p.units.style)
+        styles["\0settle"+key] = unitStyle()
+    }
+}
+
+fun showLots(o: Options): Boolean =
+    o.has("--lots") || o.has("--lot-prices") || o.has("--lot-dates") || o.has("--lot-tags") || o.has("--lot-notes")
+
+// Lot quotes have their own precision. Only explicit quantities of the
+// price commodity establish a minimum scale, never the spelling of a cost.
+fun priceStyle(styles: MutableMap<String,Style>, key: String): Style = styles[key] ?: Style(0,true,false,false,false)
+
+fun quoteAmount(a: Amount, o: Options): Amount {
+    val key = a.symbol.clone()
+    val style = priceStyle(o.lotStyles,key)
+    return Amount(key,a.n,style)
+}
+
+// Only a common denomination can realize a gain by subtracting the
+// historical cost from the trade proceeds. Preserve the original annotation
+// separately for lot_price and for the duplicate transaction check.
+fun settlementCost(p: Posting, o: Options): Amount {
+    val basis = costBasis(p,o)
+    if (!p.raw.contains(" @") || basis.symbol == p.weight.symbol) return basis
+    // In a swap, both lots can still be denominated in a common base.
+    val trade = after(p.raw," @")
+    if (trade.contains(" {")) {
+        var raw = before(after(trade," {"),"}").trim()
+        if (raw.startsWith("{")) raw = rest(raw,1).trim()
+        if (raw != "" && amount(raw,"",o.has("--decimal-comma")).symbol == basis.symbol) return basis
+    }
+    return copyAmount(p.weight)
+}
+
+fun settlementStyle(posts: MutableList<Posting>, missing: Int, unit: String, n: Long, fallback: Style): Style {
+    if (posts.size != 2) return fallback
+    return counterStyle(posts[1-missing],unit,n,fallback)
+}
+
+fun counterStyle(source: Posting, unit: String, n: Long, fallback: Style): Style {
+    if (!source.raw.contains(" @") || source.weight.symbol != unit) return fallback
+    val precision = if (n%1000000000L == 0L) 0 else source.weight.style.precision
+    return Style(precision,true,false,false,false)
+}
+
+fun registerStyle(p: Posting, o: Options): Style = lotStyleOr(o.lotStyles,p.units.symbol,p.units.style)
+
+fun lotStyleOr(styles: MutableMap<String,Style>, unit: String, fallback: Style): Style = styles[unit] ?: fallback
+
+class Lot(val price: Value, val fixed: Boolean, val day: String, val tag: String)
+
+fun details(t: Transaction, p: Posting, o: Options): Lot {
+    val raw = before(p.raw," =")
+    var day = ""
+    var tag = ""
+    var price = nothing()
+    var fixed = false
+    if (raw.contains(" [")) day = date(before(after(raw," ["),"]").trim(),before(t.date,"/"))
+    if (raw.contains(" (") && !raw.contains(" ((")) tag = before(after(raw," ("),")")
+    val explicit = raw.contains(" {")
+    if (explicit || raw.contains(" @")) {
+        val body = if (explicit) before(after(raw," {"),"}").trim() else after(raw," @").trim()
+        val total = if (explicit) body.startsWith("{") else body.startsWith("@")
+        val unit = if (total) rest(body,1).trim() else body.clone()
+        fixed = unit.startsWith("=")
+        if (unit != "") {
+            val cost = quoteAmount(amount(unit,"",o.has("--decimal-comma")),o)
+            var n = cost.n
+            if (total && p.units.n != 0L) {
+                val precision = if (cost.style.precision < 3) cost.style.precision+6 else 9
+                n = rounded(divide(n,abs(p.units.n)),precision)
+            }
+            price = Value(1,cost.symbol.clone(),n,cost.style)
+        }
+        if (!explicit && day == "") day = postDate(t,p,o)
+    }
+    return Lot(price,fixed,day,tag)
+}
+
+fun annotated(symbol: String, lot: Lot, o: Options, full: Boolean): String {
+    val all = full || o.has("--lots")
+    var suffix = ""
+    var order = ""
+    if ((all || o.has("--lot-prices")) && lot.price.kind == 1) {
+        order = code(lot.price.text,right(lot.price.n.toString(),20))
+        suffix = (if (lot.fixed) " {=" else " {")+stringOf(lot.price)+"}"
+    }
+    val day = if (all || o.has("--lot-dates")) lot.day.clone() else ""
+    val tag = if (all || o.has("--lot-tags") || o.has("--lot-notes")) lot.tag.clone() else ""
+    if (day != "") suffix = suffix+" ["+day+"]"
+    if (tag != "") suffix = suffix+" ("+tag+")"
+    if (suffix == "") return symbol.clone()
+    // A fixed-width numeric key orders positive prices within their currency.
+    // The separation keeps presentation precision out of the sort order.
+    val flag = if (order != "" && lot.fixed) "1" else "0"
+    return code(symbol,code(order,code(day,code(tag,flag))))+"\n"+suffix
+}
+
+fun symbolFor(t: Transaction, p: Posting, a: Amount, o: Options): String {
+    if (!showLots(o) || o.has("--basis") || o.has("--exchange") || a.symbol != p.units.symbol) return a.symbol.clone()
+    return annotated(a.symbol,details(t,p,o),o,false)
+}
+
+fun lotField(k: String): Boolean = k == "lot_price" || k == "lot_date" || k == "lot_tag"
+
+fun bindLot(t: Transaction, p: Posting, o: Options, inout env: MutableMap<String,Value>): Unit {
+    val lot = details(t,p,o)
+    env["lot_price"] = dup(lot.price)
+    env["lot_date"] = if (lot.day == "") nothing() else calendar(lot.day)
+    env["lot_tag"] = if (lot.tag == "") nothing() else text(lot.tag)
+    val symbol = annotated(p.units.symbol,lot,o,true)
+    val units = Value(1,symbol,p.units.n,registerStyle(p,o))
+    env["amount"] = dup(units)
+    env["display_amount"] = dup(units)
+    env["a"] = valOf(p.units)
+    val hasCost = lot.price.kind == 1
+    env["has_cost"] = flagValue(hasCost)
+    // A sale may have a historical cost distinct from the execution price.
+    env["cost"] = if (hasCost) valOf(quoteAmount(settlementCost(p,o),o)) else dup(units)
+    env["price"] = if (hasCost) valOf(quoteAmount(p.weight,o)) else dup(units)
+}
+
+// Ledger displays an implied counterposting at the commodity precision.
+// An inline unit quote can supply extra digits only when they represent
+// the complete cost. Keep the journal and all explicit amounts unchanged.
+fun hiddenSettlement(posts: MutableList<Posting>, p: Posting, o: Options): Boolean {
+    if (o.command != "reg" && o.command != "bal") return false
+    if (o.has("--unround")) return false
+    if (!p.implied || p.units.symbol == "" || posts.size != 2 || p.units.n == 0L || o.has("--empty") || o.has("--amount")) return false
+    if (o.has("--exchange") || o.has("--basis") || o.has("--round")) return false
+    for (source in posts) {
+        if (source.implied || !source.raw.contains(" @ ") || source.raw.contains(" {")) continue
+        if (source.weight.symbol != p.units.symbol || source.weight.n != -p.units.n) continue
+        val priceDigits = source.weight.style.precision
+        val displayDigits = priceStyle(o.lotStyles,p.units.symbol).precision
+        if (priceDigits <= displayDigits || rounded(p.units.n,priceDigits) == p.units.n) return false
+        return rounded(p.units.n,displayDigits) == 0L
+    }
+    return false
+}
