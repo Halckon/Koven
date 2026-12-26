@@ -337,7 +337,7 @@ fun local(): Int {
     return total
 }
 
-fun main() {
+fun entry(): Unit {
     var list = Chain(Node(1, Node(2, Node(3, null))), Node(7, null))
     println("${find(list, 3)} ${find(list, 9)}")
     println("${local()}")
