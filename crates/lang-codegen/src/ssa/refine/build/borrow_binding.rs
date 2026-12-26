@@ -467,6 +467,9 @@ impl Builder<'_, '_> {
         if self.named_range_return_cleanup(point, span)? {
             return Ok(());
         }
+        if self.finish_borrowed_iteration_return(point, span)? {
+            return Ok(());
+        }
         self.end_result_bindings(point)?;
         // `for` 的来源借用从判空视图再借出，迭代清理归还来源之后才能归还该视图。
         let sources: Vec<Slot> = self
@@ -482,6 +485,70 @@ impl Builder<'_, '_> {
             self.drops_after_result_bindings(point)?;
         }
         self.end_all_views(span)
+    }
+
+    /// End the provider before its lexical parent on a return path. Keep
+    /// outer owner drops after the binding end, even for an empty drop tail.
+    fn finish_borrowed_iteration_return(
+        &mut self,
+        point: UnitDropPoint,
+        span: Span,
+    ) -> Result<bool, LoweringError> {
+        use lang_frontend::ownership_checking::{
+            UnitIterationCleanupAction as Action, UnitLoanTarget,
+        };
+        if self.loops.is_empty() || self.result_source_loans.is_empty() {
+            return Ok(false);
+        }
+        let Some(actions) = self.inputs.owned.iteration_cleanup_at(point) else {
+            return Ok(false);
+        };
+        // Exit actions run innermost first. An alias shared by several
+        // providers must outlive the last reborrow, but not its own owner.
+        let mut last_use = std::collections::BTreeMap::new();
+        for (index, action) in actions.iter().enumerate() {
+            let Action::EndSource(statement) = action else {
+                continue;
+            };
+            let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
+                continue;
+            };
+            let Some(seq) = frame.seq_for else { continue };
+            let Some(plan) = self.inputs.ordinary_iteration(*statement) else {
+                continue;
+            };
+            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+                continue;
+            };
+            if place.is_root()
+                && seq.source_view.is_none()
+                && seq.range_source.is_none()
+                && self.result_source_loans.contains_key(&place.root())
+            {
+                last_use.insert(place.root(), index + 1);
+            }
+        }
+        let ends = self.inputs.owned.borrow_results().ends();
+        if last_use.is_empty()
+            || !ends
+                .iter()
+                .any(|e| e.point() == point && last_use.contains_key(&e.binding()))
+        {
+            return Ok(false);
+        }
+        let mut from = 0;
+        for end in ends.iter().filter(|e| e.point() == point) {
+            if let Some(&to) = last_use.get(&end.binding())
+                && to > from
+            {
+                self.emit_iteration_cleanup_actions(point, actions[from..to].to_vec())?;
+                from = to;
+            }
+            self.end_binding_rows(point, [*end])?;
+        }
+        self.end_all_views(span)?;
+        self.emit_iteration_cleanup_actions(point, actions[from..].to_vec())?;
+        Ok(true)
     }
 
     pub(super) fn end_result_bindings(
@@ -521,6 +588,19 @@ impl Builder<'_, '_> {
         } else {
             facts.iter().filter(matching).copied().collect()
         };
+        self.end_binding_rows(point, ends)
+    }
+
+    fn end_binding_rows(
+        &mut self,
+        point: UnitDropPoint,
+        ends: impl IntoIterator<
+            Item = lang_frontend::ownership_checking::BorrowBindingEndFact<
+                UnitSymbolId,
+                UnitDropPoint,
+            >,
+        >,
+    ) -> Result<(), LoweringError> {
         // A control transfer ends the bindings on its own path only; the fall-through path
         // still holds them (SPEC-0393).
         let transfer = matches!(point, UnitDropPoint::ControlTransfer(_));

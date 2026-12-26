@@ -218,7 +218,7 @@ impl Builder<'_, '_> {
     }
 
     /// 经共享 loan 读取 Copyable 字段：普通类为堆 owner，字段借用经堆 payload；值类为内联聚合。
-    fn read_field_through(
+    pub(super) fn read_field_through(
         &mut self,
         base: Slot,
         inner: SsaTypeId,

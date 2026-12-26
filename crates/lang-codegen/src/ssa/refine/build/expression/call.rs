@@ -258,13 +258,12 @@ impl Builder<'_, '_> {
                     self.pending_call_loans.push(loan);
                     continue;
                 }
-                let field = self
-                    .inputs
-                    .inout_field(call, value_expression, parameter_type);
-                if field.is_some() || self.move_only(self.c(parameter_type)) {
+                if self.inputs.is_field_projection(value_expression)
+                    || self.move_only(self.c(parameter_type))
+                {
                     // Frontend facts already prove exclusive access during the remaining
                     // arguments. Materialize storage only in the actual call block.
-                    reserved_inout.push((param_slot, value_expression, field));
+                    reserved_inout.push((param_slot, value_expression, parameter_type));
                     continue;
                 }
                 let (loan, writeback) = self.inout_argument(value_expression)?;
@@ -655,9 +654,29 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        for (param_slot, expression, field) in reserved_inout {
-            if let Some(field) = field {
-                let loan = self.borrow_inout_field(field)?;
+        for (param_slot, expression, parameter_type) in reserved_inout {
+            if self.inputs.is_field_projection(expression) {
+                let loan = if let Some(field) =
+                    self.inputs.inout_field(call, expression, parameter_type)
+                {
+                    self.borrow_inout_field(field)?
+                } else {
+                    let field = self
+                        .inputs
+                        .receiver_field_projection(call, expression, parameter_type)
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    let base = self
+                        .receiver
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, field.begin))?;
+                    let target = self.ssa_type(self.c(parameter_type), field.begin)?;
+                    self.borrow_exclusive_heap_field(
+                        base,
+                        field.owner_type,
+                        field.field,
+                        target,
+                        field.begin,
+                    )?
+                };
                 lowered_slots[param_slot] = Some(loan);
                 loans.push(loan);
                 continue;
@@ -891,6 +910,16 @@ impl Builder<'_, '_> {
         field: crate::ssa::refine::inout_field::InoutField,
     ) -> Result<Slot, LoweringError> {
         let span = field.begin;
+        let target = self.ssa_type(field.target, span)?;
+        if let Some(base) = self.inout_loan(field.owner) {
+            return self.borrow_exclusive_heap_field(
+                base,
+                field.owner_ty,
+                field.field,
+                target,
+                span,
+            );
+        }
         self.end_views_of(field.owner, span)?;
         self.forget_narrowing(field.owner);
         let owner = *self
@@ -902,7 +931,6 @@ impl Builder<'_, '_> {
             .field_indices
             .get(&(field.owner_ty, field.field))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let target = self.ssa_type(field.target, span)?;
         self.borrow_owned_heap_field(owner, index, target, span)
     }
 }

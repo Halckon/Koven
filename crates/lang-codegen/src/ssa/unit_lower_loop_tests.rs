@@ -557,3 +557,94 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
         Some(TerminatorKind::Return { .. })
     ));
 }
+
+#[test]
+fn while_replaces_outer_list_after_inner_iteration() {
+    use super::{
+        model::EntityId,
+        unit_field_replace_tests::{link_and_run, lower},
+        verify::{VerifyErrorKind, verify_program},
+    };
+    let (mut program, entry) = lower(
+        r#"fun entry(): Unit {
+    var items = mutableListOf(1)
+    var i = 0
+    while (i < 3) {
+        var next: MutableList<Int> = mutableListOf()
+        for (n in items) { next.add(n+1) }
+        items = next
+        i = i+1
+    }
+    println("${items[0]}")
+}
+"#,
+        false,
+    )
+    .expect("the replacement list is independent of the active iteration");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    link_and_run(&llvm, "", b"4\n");
+
+    // Make the append target the borrowed source instead. The two lists
+    // share possible origins across iterations but occupy distinct columns.
+    let function = &mut program.modules[0].functions[entry.index()];
+    let append = function
+        .instructions
+        .iter()
+        .find(|i| matches!(i.operation, Operation::ContainerAppend { .. }))
+        .unwrap();
+    let Operation::ContainerAppend { owner, .. } = append.operation else {
+        unreachable!()
+    };
+    let id = append.id;
+    let replacement = EntityId::Value(owner);
+    let ty = function.entity(replacement).unwrap().ty;
+    let sources: Vec<_> = function
+        .block(append.block)
+        .unwrap()
+        .parameters
+        .iter()
+        .copied()
+        .filter(|&arg| arg != replacement && function.entity(arg).unwrap().ty == ty)
+        .collect();
+    let [EntityId::Value(source)] = sources.as_slice() else {
+        panic!("one other list")
+    };
+    let Operation::ContainerAppend { owner, .. } = &mut function.instructions[id.index()].operation
+    else {
+        unreachable!()
+    };
+    *owner = *source;
+    let errors = verify_program(&program).expect_err("cannot mutate an active iteration source");
+    assert!(
+        errors.errors.iter().any(|error| matches!(error.kind,
+            VerifyErrorKind::OwnerLoanConflict { value } if value == *source
+        )),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn while_returns_after_short_circuit_inout_projection() {
+    let run = crate::native_tests::emit_link_and_run(
+        "loop_return.ko",
+        r#"class Cursor(val tokens: MutableList<String>, var i: Int)
+fun at(a: MutableList<String>, i: Int): String = a[i].clone()
+fun skip(inout c: Cursor): Unit {
+    while (c.i < c.tokens.size) {
+        if (c.i > 0 && at(c.tokens,c.i-1) == ";") return
+        val k = at(c.tokens,c.i)
+        if (k == "var" || k == "for") return
+        c.i = c.i+1
+    }
+}
+fun main(): Unit {
+    var c = Cursor(mutableListOf("hi",";","x"),0)
+    skip(&c)
+    println("${c.i}")
+}
+"#,
+        "main",
+    );
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"2\n");
+}

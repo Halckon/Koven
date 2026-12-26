@@ -25,6 +25,8 @@ pub(super) struct LoopFrame {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SeqForFrame {
     pub(super) source_loan: Slot,
+    /// A local field owner is borrowed until the provider has returned its field loan.
+    pub(super) field_parent: Option<Slot>,
     /// 来源借自判空视图时的那个视图；须在 `source_loan` 之后归还。
     pub(super) source_view: Option<Slot>,
     pub(super) elem_loan: Slot,

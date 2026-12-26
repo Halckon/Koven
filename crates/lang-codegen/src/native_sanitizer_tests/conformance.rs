@@ -40,6 +40,8 @@ mod net_timed;
 mod net_timeout;
 mod net_udp;
 mod net_udp_connected;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod println;
 
 const RESULT_PATH: &str = "koven/core/result.ko";
 const RESULT: &str = include_str!("../../../lang-std/koven/core/result.ko");

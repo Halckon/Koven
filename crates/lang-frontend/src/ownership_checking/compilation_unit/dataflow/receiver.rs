@@ -444,7 +444,8 @@ impl Checker<'_> {
             self.emit_immutable_receiver(contract, None)?;
             return Ok(None);
         }
-        let Some(place) = self.loan_place(expression)? else {
+        let shared = contract.kind() == UnitCallArgumentOwnershipKind::SharedLoan;
+        let Some(place) = self.receiver_read_place(expression, shared)? else {
             if let Some(owner) = self.temporary_box_payload_owner(expression)? {
                 let kind = match contract.kind() {
                     UnitCallArgumentOwnershipKind::SharedLoan => {
@@ -482,8 +483,7 @@ impl Checker<'_> {
                     UnitReceiverOwnershipKind::SharedLoan,
                 )));
             }
-            // SPEC-0961：字段投影 receiver 的根是容器元素或调用临时值时，place 模型尚无可登记的
-            // loan 目标（归 E3）；以结构化诊断拒绝，不报内部错误。
+            // 其余不支持的字段 receiver 以结构化诊断拒绝。
             let unsupported = if self.is_element_field_projection(expression)? {
                 Some("a field of a container element cannot yet be used as a method receiver")
             } else if self.temporary_projection_owner(expression)?.is_some() {

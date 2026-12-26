@@ -605,3 +605,84 @@ fn assert_duplicate_inout_loan_rejected(path: &str, source: &str) {
         "{failure:?}"
     );
 }
+
+#[test]
+fn map_projection_verifier_rejects_a_retired_field_loan() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use crate::ssa::verify::{VerifyErrorKind, VerifyLocation, verify_program};
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = r#"
+class Holder(var items: MutableMap<Int, Int>)
+fun entry(): Unit {
+    var h = Holder(mutableMapOf())
+    h.items[1] = 4
+    h.items[2] = 5
+}
+"#;
+    let analysis = UnitSource::analyze("map-field-loan.ko", source).unwrap();
+    analysis.assert_frontend_clean();
+    let (mut program, entry) = analysis
+        .lower_entry(analysis.declaration("entry", SymbolKind::Function))
+        .expect("each write reborrows the same field");
+    let function = program
+        .module_mut(entry.module())
+        .unwrap()
+        .function_mut(entry)
+        .unwrap();
+    let mut writes = function.instructions.iter_mut().filter_map(|instruction| {
+        match &mut instruction.operation {
+            Operation::MapPutInout { loan, .. } => Some((instruction.id, loan)),
+            _ => None,
+        }
+    });
+    let (_, first) = writes.next().unwrap();
+    let (second, next) = writes.next().unwrap();
+    assert_ne!(first, next);
+    *next = *first;
+    let retired = *first;
+    let failure =
+        verify_program(&program).expect_err("a previous write cannot lend its ended loan");
+    assert!(
+        failure.errors.iter().any(|error| {
+            error.location == VerifyLocation::Instruction(second)
+                && matches!(error.kind, VerifyErrorKind::LoanInactive { loan } if loan == retired)
+        }),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn move_only_element_exchange_precedes_the_drop_of_the_displaced_value() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    use lang_frontend::name_resolution::SymbolKind;
+
+    let source = r#"
+class Job(val id: Int)
+class Queue(var jobs: MutableList<Job>)
+fun entry(): Unit {
+    var q = Queue(mutableListOf(Job(1)))
+    q.jobs[0] = Job(2)
+}
+"#;
+    let analysis = UnitSource::analyze("element-commit.ko", source).unwrap();
+    analysis.assert_frontend_clean();
+    let (program, entry) = analysis
+        .lower_entry(analysis.declaration("entry", SymbolKind::Function))
+        .expect("replacement of an owned element must lower");
+    let f = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let exchange = f
+        .instructions
+        .iter()
+        .position(|inst| matches!(inst.operation, Operation::InoutExchange { .. }))
+        .expect("ordinary LoanReplace drops before storing, contrary to Guide 12");
+    let [old] = f.instructions[exchange].results.as_slice() else {
+        panic!("the previous value must have exactly one owner");
+    };
+    assert!(matches!(f.instructions[exchange + 1].operation,
+        Operation::Drop { owner } if EntityId::Value(owner) == *old));
+}

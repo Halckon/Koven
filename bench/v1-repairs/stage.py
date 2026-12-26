@@ -1,0 +1,55 @@
+"""Build a fresh program checkout. Preserve SPEC-1416 as a separate input."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+
+SURVEY = "1acda016f2784af1ed9c27faf22a32bf3b045143"
+HERE = Path(__file__).resolve().parent
+
+
+def export_survey(destination, repository):
+    destination.mkdir()
+    with subprocess.Popen(["git", "archive", SURVEY, "bench/v1", "scripts"],
+                          cwd=repository, stdout=subprocess.PIPE) as process:
+        with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+            archive.extractall(destination, filter="data")
+        if process.wait():
+            raise ValueError(f"missing survey commit {SURVEY}")
+    return destination / "bench/v1"
+
+
+def source_digest(target):
+    """Detect even a successful git apply that skipped paths under a parent worktree."""
+    digest = hashlib.sha256()
+    for file in sorted(target.rglob("*.ko")):
+        digest.update(file.relative_to(target).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def stage(destination, repository):
+    target = export_survey(destination, repository)
+    programs = HERE / "programs"
+    # The patches are relative to the pinned export, never to the caller's Git index.
+    subprocess.run(["git", "apply", "--no-index", "--whitespace=error",
+                    programs / "matmul.patch", programs / "network.patch",
+                    programs / "text.patch"], cwd=target, check=True,
+                   env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)})
+    if source_digest(target) != "61c3343be34daa605cc4f925b5c9eccab267612c219ac8de91bdd73818646444":
+        raise ValueError("staged Koven programs differ from the validated source set")
+    for path in programs.glob("*.py"):
+        shutil.copyfile(path, target / path.name)
+    return target
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--repository", type=Path, default=HERE.parents[1],
+                        help="Git checkout containing the pinned validation commit")
+    args = parser.parse_args()
+    print(stage(args.destination.resolve(), args.repository))

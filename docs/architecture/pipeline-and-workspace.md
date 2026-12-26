@@ -130,7 +130,9 @@ const fallback、诊断分流、独立 const capability/gate 和共享 raw-facts
 普通 unit 发布顺序保持 factory→entry shape→lower/SSA verify→native entry plan→reserve→
 LLVM/layout/object emission→atomic commit；旧 native 的用户 Into 在 factory 前完成。
 身份、entry、SSA 与 entry plan 失败不 reserve；LLVM/layout 检查仍在 sibling 上执行。
-LLVM 将已验证模块发射为对象缓冲区，文件写入使用原 OS 路径，并将 I/O 错误返回给 sibling
+[SPEC-1424](../specs/active/1424-v1-survey-repairs.md) 在原始模块验证后、对象发射前，
+只将全部入边是同一上游 PHI 的整数或结构体 PHI 替换为该值，跳过自引用和指针，并再次验证模块。
+调试 IR 文本仍显示折叠前的完整入边。LLVM 将已验证模块发射为对象缓冲区，文件写入使用原 OS 路径，并将 I/O 错误返回给 sibling
 发布事务。普通/const、legacy/view 共用这条边界。现有 test-only TLS 路径注入覆盖真实
 ENOTDIR、目标存在/不存在、旧目标保留和 sibling 清理；移除注入后再走正常 object/link/run。
 Linux 另覆盖非 UTF-8 父目录与打开后写入 ENOSPC。H1/H2 覆盖 CLI 邻层保护。

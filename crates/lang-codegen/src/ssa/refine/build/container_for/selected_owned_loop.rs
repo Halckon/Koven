@@ -213,6 +213,7 @@ impl Builder<'_, '_> {
             complete_at,
             seed: SeqForFrame {
                 source_loan: seed.source_loan,
+                field_parent: None,
                 source_view: None,
                 elem_loan: loan,
                 cursor: seed.cursor,

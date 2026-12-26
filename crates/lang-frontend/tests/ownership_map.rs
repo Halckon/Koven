@@ -279,3 +279,125 @@ fn map_temporary_null_comparison_keeps_inout_receiver_place_rejection() {
         },
     );
 }
+
+#[test]
+fn map_subscript_borrows_an_indexed_string_key_until_query_completion() {
+    use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+    check_each(
+        "fun run(m: Map<String, Int>, own keys: List<String>): Int = m[keys[0]] ?: -1",
+        |sources, _, _, unit| {
+            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+            let [loan] = unit.loans() else {
+                panic!("{:?}", unit.loans())
+            };
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(sources.slice(loan.begin_span()).unwrap(), "keys[0]");
+            let UnitLoanTarget::Place(place) = loan.target() else {
+                panic!("{loan:?}")
+            };
+            assert!(place.element().is_some());
+            assert!(
+                unit.drops()
+                    .iter()
+                    .any(|drop| drop.target() == UnitDropTarget::Named(place.root())
+                        && drop.point() == UnitDropPoint::CallReturn(loan.call()))
+            );
+        },
+    );
+}
+
+#[test]
+fn map_subscript_assignment_still_owns_the_key() {
+    check_each(
+        "fun run(inout m: MutableMap<String, Int>, keys: List<String>) { m[keys[0]] = 1 }",
+        |_, _, _, unit| {
+            let [error] = unit.diagnostics() else {
+                panic!("{:?}", unit.diagnostics())
+            };
+            assert_eq!(error.code().to_string(), "L0136");
+            assert!(unit.loans().is_empty());
+        },
+    );
+}
+
+#[test]
+fn map_subscript_keeps_temporary_key_storage_alive_through_the_query() {
+    use lang_frontend::ownership_checking::{LoanKind, UnitLoanTarget};
+    check_each(
+        "fun run(m: Map<String, Int>): Int = m[(listOf(\"key\")[0])] ?: -1",
+        |sources, file, source, unit| {
+            assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+            assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+            let owner = UnitExpressionId::new(
+                source,
+                expression(sources, file, "listOf(\"key\")", |node| {
+                    matches!(node, Expression::Call { .. })
+                }),
+            );
+            let loan = unit
+                .loans()
+                .iter()
+                .find(|loan| loan.target() == &UnitLoanTarget::Temporary(owner))
+                .unwrap();
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(
+                sources.slice(loan.begin_span()).unwrap(),
+                "(listOf(\"key\")[0])"
+            );
+            let drops = unit
+                .drops()
+                .iter()
+                .filter(|drop| drop.target() == UnitDropTarget::Temporary(owner))
+                .collect::<Vec<_>>();
+            assert_eq!(drops.len(), 1);
+            assert_eq!(drops[0].point(), UnitDropPoint::CallReturn(loan.call()));
+        },
+    );
+}
+
+const MAP_LOOKUP_PREFIX: &str = r#"class Store(var items: MutableMap<String, Int>, var other: MutableMap<String, Int>)
+fun edit(inout m: MutableMap<String, Int>): Int { m["x"] = 2; return 0 }
+fun editKey(inout m: MutableMap<String, Int>): String { m["x"] = 2; return "x" }
+fun take(own m: MutableMap<String, Int>): Int = 0
+fun run(own input: MutableMap<String, Int>, own store: Store, keys: List<String>) {
+    var m = input
+    var s = store
+"#;
+
+#[test]
+fn subscript_borrows_the_map_before_evaluating_the_key_like_get() {
+    for query in [
+        "m.get(keys[edit(&m)])",
+        "m[keys[edit(&m)]]",
+        "m[keys[take(m)]]",
+        "s.items[keys[edit(&s.items)]]",
+        "(s.items)[keys[edit(&s.items)]]",
+        "m[editKey(&m)]",
+    ] {
+        let text = format!("{MAP_LOOKUP_PREFIX}    val n = {query} ?: -1\n}}");
+        check_each(&text, |_, _, _, unit| {
+            let [error] = unit.diagnostics() else {
+                panic!("{query}: {:?}", unit.diagnostics())
+            };
+            assert_eq!(error.code().to_string(), "L0135", "{query}");
+            assert!(unit.drops().is_empty(), "{query}");
+        });
+    }
+}
+
+#[test]
+fn subscript_allows_shared_nested_access_disjoint_mutation_and_later_writes() {
+    let text = format!(
+        "{MAP_LOOKUP_PREFIX}
+    val first = s.items[keys[edit(&s.other)]]
+    val second = m[keys[m[\"index\"] ?: 0]]
+    s.items[\"x\"] = 3
+    m[\"x\"] = 4
+}}"
+    );
+    check_each(&text, |_, _, _, unit| {
+        assert!(unit.diagnostics().is_empty(), "{:?}", unit.diagnostics());
+        assert!(unit.deferred().is_empty(), "{:?}", unit.deferred());
+    });
+}

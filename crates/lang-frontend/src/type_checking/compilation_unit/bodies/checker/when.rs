@@ -583,7 +583,7 @@ impl BodyChecker<'_> {
             .is_some_and(|(key, version)| version != u64::MAX && self.flow_version(key) == version)
     }
 
-    fn closed_domain(&self, ty: UnitTypeId) -> Option<Vec<CoverageAtom>> {
+    pub(super) fn closed_domain(&self, ty: UnitTypeId) -> Option<Vec<CoverageAtom>> {
         match self.signatures.types().get(ty) {
             Some(UnitTypeKind::Builtin(BuiltinType::Boolean)) => Some(vec![
                 CoverageAtom::Boolean(false),
@@ -649,7 +649,7 @@ impl BodyChecker<'_> {
             .map(|case| CoverageAtom::Case(case.type_symbol()))
     }
 
-    fn facts_for_single_case(
+    pub(super) fn facts_for_single_case(
         &mut self,
         subject: Option<UnitTypeId>,
         key: Option<FlowKey>,

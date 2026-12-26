@@ -256,6 +256,28 @@ impl Checker<'_, '_> {
             .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::EnumCase { .. })))
     }
 
+    fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        if self.inputs.is_field_projection(receiver) {
+            return !self.map_payload_receiver(receiver)
+                && self.shared_field_read_type(receiver, None) == Some(map_ty);
+        }
+        self.named_map_owner(receiver, map_ty, true).is_some() || self.expression(receiver)
+    }
+
+    fn map_lookup_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        if self.expression_type(key) == Some(key_ty) {
+            if let Some(ok) = self.element_operand(key) {
+                return ok;
+            }
+            if self.copyability_of(key_ty) == Copyability::MoveOnly
+                && self.inputs.is_field_projection(key)
+            {
+                return self.shared_field_read_type(key, None) == Some(key_ty);
+            }
+        }
+        self.map_query_key(key, key_ty)
+    }
+
     fn map_contains(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.map_contains(id) else {
@@ -275,12 +297,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let owner = |checker: &mut Self| {
-            checker.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (!checker.map_payload_receiver(recv_expr) && checker.expression(recv_expr))
-        };
+        let owner = |checker: &mut Self| checker.map_lookup_owner(recv_expr, map_ty);
         let key = descriptor.key().expression();
-        let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
+        let key_is_supported = |checker: &mut Self| checker.map_lookup_key(key, key_ty);
         let ok = match descriptor.form() {
             UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
             UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
@@ -313,7 +332,8 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
+            || !(self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
+                || self.mutable_field_projection(descriptor.receiver().expression(), map_ty))
         {
             return false;
         }
@@ -458,17 +478,13 @@ impl Checker<'_, '_> {
                 self.kind(res_ty),
                 Some(UnitTypeKind::Nullable(inner)) if *inner == value_ty
             )
-            || !(self
-                .named_map_owner(receiver.expression(), map_ty, true)
-                .is_some()
-                || (!self.map_payload_receiver(receiver.expression())
-                    && self.expression(receiver.expression())))
+            || !self.map_lookup_owner(receiver.expression(), map_ty)
         {
             return false;
         }
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
-        let ok = self.map_query_key(key, key_ty);
+        let ok = self.map_lookup_key(key, key_ty);
         self.migrated |= ok;
         ok
     }

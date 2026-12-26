@@ -306,11 +306,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             | Expression::Cast {
                 expression: operand,
                 ..
-            }
-            | Expression::TypeTest {
-                expression: operand,
-                ..
             } => self.expression(operand, DropExpressionUse::Read, state),
+            Expression::TypeTest { expression, .. } => {
+                self.read_and_drop_temporary(expression, state)
+            }
             Expression::Propagate { value, .. } => {
                 let propagates = self
                     .checker
@@ -457,10 +456,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.extension_property_call(id, receiver, state)
             }
             Expression::Member { .. }
-                if let Some(&read) = self
-                    .checker
-                    .element_field_reads
-                    .get(&self.checker.unit_expression(id)) =>
+                if usage != DropExpressionUse::Place
+                    && let Some(&read) = self
+                        .checker
+                        .element_field_reads
+                        .get(&self.checker.unit_expression(id)) =>
             {
                 self.element_copy_field(id, read, state)
             }
@@ -602,7 +602,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                     let place = if box_payload {
                                         self.checker.loan_place(receiver)?
                                     } else {
-                                        self.checker.place(receiver)?
+                                        self.checker
+                                            .place(self.checker.element_read_source(receiver)?)?
                                     };
                                     if let Some(place) = place {
                                         if !self.expression(

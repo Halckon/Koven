@@ -436,6 +436,28 @@ impl BodyChecker<'_> {
         if !safe {
             let candidates = self.payload_candidates(receiver_result.ty, name_span)?;
             if !candidates.is_empty() {
+                // Ordinary member resolution wins. Only this otherwise ambiguous
+                // payload receiver may use the surviving case of a diverging guard.
+                if !receiver_pending
+                    && let Some(key) = self.stable_flow_key(source, receiver)
+                    && let Some(case) = self.flow_facts.guarded_payload(key)
+                    && matches!(self.signatures.types().get(case),
+                        Some(UnitTypeKind::EnumCase { root, .. }) if *root == receiver_result.ty)
+                    && let Some(ty) = self.check_field_projection(
+                        source,
+                        expression,
+                        receiver,
+                        case,
+                        name_span,
+                        receiver_pending,
+                    )?
+                {
+                    self.record_expression(source, receiver, case);
+                    return Ok(ExpressionCheck {
+                        ty,
+                        falls_through: receiver_result.falls_through,
+                    });
+                }
                 self.emit_payload_access(name_span, &candidates)?;
                 return Ok(ExpressionCheck {
                     ty: self.error_type(),

@@ -78,6 +78,7 @@ pub(super) fn build_inner<'a>(
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
         borrowed_cases: Vec::new(),
+        borrowed_if_guards: BTreeMap::new(),
         capture_loans: Vec::new(),
         direct_capture_worker: None,
         shared_wrapper_parent: None,

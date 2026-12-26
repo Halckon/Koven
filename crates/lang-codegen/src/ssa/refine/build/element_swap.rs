@@ -217,41 +217,47 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
-        if is_field {
-            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+        if is_field || inout_array.is_some() {
+            // Keep no address across the RHS. Both receiver kinds borrow the
+            // final slot only after the replacement value has been delivered.
+            let field_loans = if is_field {
+                self.nested_owner_loans(receiver_expr, span)?
+            } else {
+                Vec::new()
+            };
             let parent = field_loans
                 .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
+                .map(|owner| owner.loan)
+                .or(inout_array)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let target = self.ssa_type(element_ty, span)?;
             let loan = self.borrow_exclusive_element(parent, index, target, span)?;
-            self.push(
-                ROp::LoanMutate {
-                    loan,
-                    value: replacement,
-                },
-                Vec::new(),
-                span,
-            )?;
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            if self.move_only(element_ty) {
+                // Guide 12: exchange commits the new element and consumes the
+                // exclusive slot loan before the previous value is destroyed.
+                let owner = self.value(
+                    ROp::InoutExchange { loan, replacement },
+                    EntityType::Value(target),
+                    span,
+                )?;
+                self.push(ROp::Drop { owner }, Vec::new(), span)?;
+            } else {
+                self.push(
+                    ROp::LoanMutate {
+                        loan,
+                        value: replacement,
+                    },
+                    Vec::new(),
+                    span,
+                )?;
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
             for field_loan in field_loans.into_iter().rev() {
                 self.end_owner_loan(field_loan, span)?;
             }
-            self.drops(UnitDropPoint::AfterExpression(receiver))?;
-        } else if let Some(parent) = inout_array {
-            // Receiver and index were evaluated first. Start the child loan only
-            // when both operands complete; a terminal operand cannot write.
-            let target = self.ssa_type(element_ty, span)?;
-            let loan = self.borrow_exclusive_element(parent, index, target, span)?;
-            self.push(
-                ROp::LoanMutate {
-                    loan,
-                    value: replacement,
-                },
-                Vec::new(),
-                span,
-            )?;
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            if is_field {
+                self.drops(UnitDropPoint::AfterExpression(receiver))?;
+            }
         } else {
             let symbol = symbol.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             let owner = self.mutation_owner(receiver_expr, symbol, span)?;

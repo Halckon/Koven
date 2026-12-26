@@ -116,6 +116,12 @@ impl DropPlanner<'_, '_> {
                     roots.push(place.root());
                     state.pending_borrows.push((id, place.root()));
                 }
+            } else if self.checker.map_borrows_element_key(id, operand)?
+                && let Some(owner) = self.checker.temporary_element_owner(operand)?
+            {
+                let owner = owner.expression();
+                let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                self.register_pending_temporary(id, owner, origin, false, state)?;
             } else if self.is_move_only_temporary(operand) {
                 let origin = self.checker.parsed.ast().expressions().get(operand)?.span();
                 self.register_pending_temporary(id, operand, origin, false, state)?;
