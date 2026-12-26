@@ -1,0 +1,159 @@
+package server
+import koven.io.*
+import koven.text.*
+import koven.algorithms.*
+
+fun segmentList(folder: String): MutableList<Int> {
+    var ids: MutableList<Int> = mutableListOf()
+    val entries = Directory.list(folder,65536)
+    when (entries) {
+        is Err -> walFailure("cannot list directory")
+        is Ok -> {
+            for (e in entries.success) {
+                if (!e.name.startsWith("binlog.")) continue
+                if (e.kind != DirectoryEntryKind.File) walFailure("not a regular log")
+                val n = unsigned(rest(e.name,7))
+                if (n < 1L || n >= 2147000000L || e.name != "binlog."+n.toString()) walFailure("invalid segment number")
+                ids.add(n.toInt())
+            }
+        }
+    }
+    ids.sort()
+    return ids
+}
+
+fun loaded(path: String): Array<UByte> {
+    val r = File.readBytes(path,67108864)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> walFailure("cannot open segment")
+    }
+}
+
+fun clockValue(a: Array<UByte>, pos: Int, legacy: Boolean): Long {
+    val raw = fieldAt(a,pos,8)
+    val ms = raw/(if (legacy) 1000uL else 1000000uL)
+    if (ms > 9223372036854uL) walFailure("invalid timestamp")
+    return ms.toLong()
+}
+
+fun recoveredTube(a: Array<UByte>, start: Int, size: Int): String {
+    val text = decodeUtf8(copy(a,start,size))
+    return when (text) {
+        is Ok -> if (validTube(text.success)) text.success else walFailure("invalid tube")
+        is Err -> walFailure("invalid tube bytes")
+    }
+}
+
+// Replay full records and subsequent short updates in segment order. A
+// missing full record can be a migrated or deleted job in a retired segment.
+fun replayRecord(inout q: Queue, inout order: MutableList<Long>, a: Array<UByte>, p: Int, nameSize: Int, body: Int, file: Int, old: Boolean): Int {
+    val id = fieldAt(a,p,8)
+    if (id == 0uL) return a.size
+    if (id > 1048576uL) walFailure("job id beyond snapshot budget")
+    val i = id.toInt()-1
+    if (nameSize == 0 && !q.present(i)) return body
+    val code = a[p+76].toInt()
+    if (code > 4) walFailure("invalid job state")
+    val n = countAt(a,p+32)
+    if (n < 2 || (n-2).toLong() > q.limit) walFailure("invalid payload length")
+    if (nameSize > 0 && (a.size-body < n || a[body+n-2] != 13u || a[body+n-1] != 10u)) walFailure("invalid job body")
+    val pri = fieldAt(a,p+8,4).toLong()
+    val delay = clockValue(a,p+16,old)/1000L
+    val ttr = clockValue(a,p+24,old)/1000L
+    if (delay > 4294967295L || ttr > 4294967295L) walFailure("invalid duration")
+    val born = clockValue(a,p+40,old)-q.log.origin
+    var until = 0L
+    var state = 0
+    if (code == 0) state = 4
+    else if (code == 3) {
+        state = 3
+    } else if (code == 4) {
+        until = clockValue(a,p+48,old)-q.log.origin
+        if (until > q.now()) state = 2
+    }
+    while (q.jobs.size <= i) {
+        q.missing()
+        order.add(0L)
+    }
+    val present = q.present(i)
+    if (state == 4) {
+        if (present) {
+            val tube = tubeOf(q.jobs,i)
+            q.jobs[i] = Job(emptyBytes(),tube,0L,0L,0)
+            q.log.live = q.log.live-1
+        }
+    } else if (nameSize > 0) {
+        val name = recoveredTube(a,p-nameSize,nameSize)
+        val tube = q.ensure(name)
+        val data = copy(a,body,n-2)
+        q.jobs[i] = Job(data,tube,born,ttr,file)
+        if (!present) {
+            // An existing job stays in its first position on the replay
+            // list even when subsequent short records arrive out of order.
+            q.sequence = q.sequence+1L
+            order[i] = q.sequence
+            q.log.live = q.log.live+1
+        }
+    }
+    if (state == 3) until = order[i]
+    val ticket = Ticket(state,pri,-1,until,delay,countAt(a,p+56),countAt(a,p+60),
+                         countAt(a,p+64),countAt(a,p+68),countAt(a,p+72))
+    q.tickets[i] = ticket
+    return if (nameSize > 0) body+n else body
+}
+
+fun recoverSegment(inout q: Queue, inout order: MutableList<Long>, a: Array<UByte>, file: Int): Unit {
+    if (a.size == 0) walFailure("empty segment")
+    val version = countAt(a,0)
+    if (version != 7 && version != 5) walFailure("unknown log version")
+    val old = version == 5
+    val width = if (old) 8 else 4
+    val header = if (old) 77 else 80
+    var pos = 4
+    while (pos < a.size) {
+        if (a.size-pos < width+header) {
+            while (pos < a.size) {
+                if (a[pos] != 0u) walFailure("short record")
+                pos = pos+1
+            }
+            return
+        }
+        val n = fieldAt(a,pos,width)
+        if (n > 200uL) walFailure("invalid name length")
+        val p = pos+width+n.toInt()
+        if (p > a.size-header) walFailure("missing record")
+        pos = replayRecord(&q,&order,a,p,n.toInt(),p+header,file,old)
+    }
+}
+
+fun restore(inout q: Queue, args: Array<String>): Unit {
+    if (args.size < 6 || args.size > 7) walFailure("expected a directory and segment size")
+    val folder = args[4].clone()
+    val size = unsigned(args[5])
+    if (folder == "" || size < 172L || size > 67108864L) walFailure("unsupported segment size")
+    val ids = segmentList(folder)
+    val last = if (ids.size > 0) ids[ids.size-1] else 0
+    val faults = if (args.size == 7) args[6].toCharArray() else arrayOf<Char>()
+    val origin = epochMillis()-q.now()
+    q.log = Journal(folder,size.toInt(),origin,faults,0,last+1,last,4,0,segmentBytes(size.toInt()))
+    var order: MutableList<Long> = mutableListOf()
+    for (id in ids) {
+        val path = q.log.path(id)
+        val a = loaded(path)
+        recoverSegment(&q,&order,a,id)
+    }
+    // The original prot_replay calls bury_job once per surviving buried
+    // job. Replaying each historical bury record here would overcount.
+    var i = 0
+    while (i < q.tickets.size) {
+        val t = q.tickets[i]
+        if (t.state == 3) q.tickets[i] = transition(t,3,-1,t.until,t.priority,t.delay,"bury")
+        i = i+1
+    }
+    val entries = (size.toInt()-4)/84
+    val needed = if (q.log.live == 0) 1 else (q.log.live-1)/entries+1
+    while (q.log.last < last+needed) {
+        if (!q.log.allocate()) walFailure("cannot allocate output segment")
+    }
+}
