@@ -12,8 +12,9 @@ use lang_frontend::{
     },
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntegerOperationKind, IntrinsicTypeConstructor,
-        UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        BuiltinType, CompilationUnitTypes, Copyability, IntegerOperationKind,
+        IntrinsicTypeConstructor, UnitConstructionTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind, UnitTypeRefId,
     },
 };
 
@@ -640,6 +641,29 @@ fn requires_enum_discriminant(
             .type_ref_type(UnitTypeRefId::new(expression.source_unit(), *type_ref))
             .and_then(|ty| typed.types().get(ty))
             .is_some_and(|kind| matches!(kind, UnitTypeKind::EnumCase { .. })));
+    }
+    // SPEC-1393：MoveOnly 字段主体先读出空标记，再逐条件分派；源码里未必另有 Boolean。
+    if let Expression::When {
+        subject: Some(subject),
+        ..
+    } = node.payload()
+    {
+        let mut subject = *subject;
+        while let Ok(node) = parsed.ast().expressions().get(subject)
+            && let Expression::Group { expression } = node.payload()
+        {
+            subject = *expression;
+        }
+        let subject = UnitExpressionId::new(expression.source_unit(), subject);
+        if typed.aggregate_projection(subject).is_some_and(|field| {
+            typed.copyability(field.ty()) != Copyability::Copyable
+                && matches!(
+                    typed.types().get(field.ty()),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+        }) {
+            return Ok(true);
+        }
     }
     Ok(matches!(
         node.payload(),

@@ -31,6 +31,28 @@ fun main(): Unit {
     );
 }
 
+/// 只看空标记的主体不依赖源码里另有 `Boolean` 或 `Int`；分支里字段仍是可空类型。
+#[test]
+fn presence_only_subjects_need_no_other_scalar_types() {
+    assert_both_native_entries(
+        r#"
+class Node {}
+class Holder(val item: Node?, val text: String?)
+class Cell<T>(val item: T?)
+fun read(x: Node?): Unit {}
+fun probe(h: Holder): Unit = when (h.item) { null -> println("null"); else -> { read(h.item); println("node") } }
+fun text(h: Holder): Unit { when ((h.text)) { null -> println("none"); else -> println("text") } }
+fun cell(c: Cell<Node>): Unit { when (c.item) { null -> println("empty"); else -> println("full") } }
+fun main(): Unit {
+    probe(Holder(null, "t")); probe(Holder(Node(), null))
+    text(Holder(null, "t")); text(Holder(Node(), null))
+    cell(Cell(Node()))
+}
+"#,
+        b"null\nnode\ntext\nnone\nfull\n",
+    );
+}
+
 /// 带 String 或资源载荷的枚举字段，含可空枚举：空值不与任何 case 相等，`!is C` 对它成立。
 /// 主体只求值一次，标记读出后借用即归还，所以分支可以改写字段，旧值恰好析构一次。
 #[test]
@@ -171,11 +193,31 @@ fn tested_fields_do_not_narrow_and_stay_borrowed_in_conditions() {
     let prelude = "enum class Ex { Num(s: String), Add }\nclass T(var e: Ex, var name: String, val n: T?)\n\
                    fun eat(own t: T): String = \"x\"\nfun main(): Unit { val t = T(Ex.Num(\"a\"), \"b\", null); ";
     for (label, body, code) in [
-        ("payload", "when (t.e) { is Ex.Num -> println(t.e.s); else -> {} }", "L0113"),
-        ("move-field", "when (t.e) { is Ex.Num -> { val x = t.e }; else -> {} }", "L0132"),
-        ("non-null", "if (t.n != null) { println(t.n.name) }", "L0165"),
-        ("move-owner", "when (t.name) { eat(t) -> {}; else -> {} }", "L0135"),
-        ("rewrite", "when (t.name) { replace(&t.name, \"c\") -> {}; else -> {} }", "L0135"),
+        (
+            "payload",
+            "when (t.e) { is Ex.Num -> println(t.e.s); else -> {} }",
+            "L0113",
+        ),
+        (
+            "move-field",
+            "when (t.e) { is Ex.Num -> { val x = t.e }; else -> {} }",
+            "L0132",
+        ),
+        (
+            "non-null",
+            "if (t.n != null) { println(t.n.name) }",
+            "L0165",
+        ),
+        (
+            "move-owner",
+            "when (t.name) { eat(t) -> {}; else -> {} }",
+            "L0135",
+        ),
+        (
+            "rewrite",
+            "when (t.name) { replace(&t.name, \"c\") -> {}; else -> {} }",
+            "L0135",
+        ),
     ] {
         let directory = TestDirectory::create();
         let source = directory.join("main.ko");
@@ -189,6 +231,9 @@ fn tested_fields_do_not_narrow_and_stay_borrowed_in_conditions() {
             .unwrap();
         assert_eq!(built.status.code(), Some(1), "{label}: {built:?}");
         let stderr = String::from_utf8_lossy(&built.stderr);
-        assert!(stderr.contains(&format!("error[{code}]")), "{label}: {stderr}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")),
+            "{label}: {stderr}"
+        );
     }
 }

@@ -36,6 +36,18 @@ v1 普查缺口 G2：前端接受这些写法，原生生成却只接受局部�
 
 ## 验收
 
-- `native_cli tested_fields`（6 例）：判空不移动字段；枚举字段按 case 选择、分支改写与临时父对象的析构次数和次序；`r.error` 主体；文本主体的提前返回与移动所有者；多级、值类、Rc、遍历绑定与 `borrow val`；五个相邻负例的诊断码。
+- `native_cli tested_fields`（7 例）：判空不移动字段；程序里没有别的 `Int`、`Boolean` 时也能判定；枚举字段按 case 选择、分支改写与临时父对象的析构次数和次序；`r.error` 主体；文本主体的提前返回与移动所有者；多级、值类、Rc、遍历绑定与 `borrow val`；五个相邻负例的诊断码。
 - `basic_unit_ownership::field_subject_borrows_its_owner`：文本字段主体不再暂缓。
 - 原先断言「字段主体不支持」的用例改用仍未支持的元素主体 `when (items[0])`。
+- `field_replace_single_nullable_layout…` 与 `nullable_field_subject_lowers_without_narrowing_the_field`：枚举可空字段的布局，以及分支里字段仍是可空类型。
+
+## 本地实测
+
+macOS arm64，均为定向过滤：
+
+- `native_cli` 首轮 654 例（过滤 when、nullable、result_、field、narrowed 等）全部通过；补上标记类型登记后复跑 154 例（含本片 7 例）全部通过。
+- `project_cli` 153 例、`lang-frontend` 三个目标 231 例全部通过。
+- `lang-codegen --lib` 过滤 when、nullable、lower_frontend、type_plan：1003 例全部通过；过滤 field_replace 等 101 例，除已修正的一例外全部通过。
+- `container_unit_storage_does_not_enable_aggregate_fields_or_shared_payloads` 失败；它在不含本片的构建上同样失败，与本片无关。
+
+未跑全量测试与 Linux，留给 PR 的 CI。
