@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 98c91b22c455f1342e8d857af737c199d0fdd685
+      REPAIR_REV: bbf5946f6c0b5806e5a5c59d5438f699fb6b383a
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       FROZEN_REV: 127ac7f784cc437371824f0f7dd882f6d7856c58
@@ -47,6 +47,7 @@ jobs:
         with:
           ref: ${{ env.REPAIR_REV }}
           path: repair
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
@@ -109,6 +110,34 @@ jobs:
           set -euo pipefail
           cargo build --locked --release --manifest-path frozen-v1/Cargo.toml -p lang-cli --bin kovenc --target-dir "$WORK/frozen"
           python3 repair/bench/v1-repairs/compare.py "$WORK/frozen/release/kovenc" "$WORK/target/release/kovenc" "$EVIDENCE/costs.json"
+      - uses: actions/checkout@v7
+        with:
+          ref: fbd2fd881462a24c517052f3dfb123565bbc5a8d
+          path: streams
+          persist-credentials: false
+      - name: Exercise the field fix alone and with Guide v0.102 on Linux x86_64
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$WORK/stream-target" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+          [[ "$(git -C repair rev-parse HEAD^)" == "98c91b22c455f1342e8d857af737c199d0fdd685" ]]
+          [[ "$(git -C streams rev-parse HEAD)" == "fbd2fd881462a24c517052f3dfb123565bbc5a8d" ]]
+          "$WORK/target/release/kovenc" run bench/v1/streams/field.ko > "$EVIDENCE/field.txt"
+          printf 'absent\n' | cmp - "$EVIDENCE/field.txt"
+          git -C repair diff --full-index HEAD^ HEAD -- crates > "$WORK/field.patch"
+          git -C streams apply --whitespace=error "$WORK/field.patch"
+          git -C streams rev-parse HEAD > "$EVIDENCE/streams-revision.txt"
+          sha256sum "$WORK/field.patch" >> "$EVIDENCE/streams-revision.txt"
+          (
+            cd streams
+            cargo test --locked -p lang-cli --test project_cli result_error_field | tee "$EVIDENCE/field-tests.txt"
+            cargo test --locked -p lang-cli --test native_cli -- io_stdout io_stderr text_trim | tee "$EVIDENCE/byte-tests.txt"
+            grep -F 'test result: ok. 9 passed' "$EVIDENCE/field-tests.txt"
+            grep -F 'test result: ok. 11 passed' "$EVIDENCE/byte-tests.txt"
+          )
+          mkdir "$WORK/direct"
+          git -C oracle archive HEAD bench/v1 scripts | tar -x -C "$WORK/direct"
+          (cd "$WORK/direct" && git apply --no-index --whitespace=error "$GITHUB_WORKSPACE/bench/v1/streams/cat.patch")
+          python3 bench/v1/streams/streams.py "$WORK/direct/bench/v1" "$CARGO_TARGET_DIR/debug/kovenc" "$WORK/cat" "$EVIDENCE/streams.json"
       - name: Preserve program and conformance receipts
         if: always()
         uses: actions/upload-artifact@v7

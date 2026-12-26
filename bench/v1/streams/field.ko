@@ -1,0 +1,7 @@
+class Failure(val path: String?)
+fun absent(path: String?): Boolean = path == null
+fun get(): Result<Int, Failure> = Err(Failure(null))
+fun main(): Unit {
+    val r = get()
+    if (r is Err) { if (absent(r.error.path)) { println("absent") } }
+}
