@@ -18,5 +18,18 @@
 
 ## 验收
 
-- [ ] 原始声明、形参、释放位置或次数不符须失败。拒绝单元保持无可执行清理产物，隔离编译不能作为原单元事实。
+- [x] 原始声明、形参、释放位置或次数不符须失败。拒绝单元保持无可执行清理产物，隔离编译不能作为原单元事实。
 - [ ] 合并候选的适用 CI 和独立门禁核对。
+
+## 本地验证
+
+| 验收项 | 定向目标 | 实际结果 |
+|---|---|---|
+| 完整拒绝文件的词法析构 | `cargo test --locked --offline -p lang-frontend --lib ownership_checking::checker::k02_rejected::original_rejected_file_retains_one_lexical_parameter_drop -- --exact` | 1 项通过。历史前端拒绝文件后没有发布析构事实。[测试](../../../crates/lang-frontend/src/ownership_checking/checker/k02_rejected.rs)遍历全部声明，保留三条 L0131，只读运行历史规划器，核对唯一的参数实例、无条件析构事实和清理动作。 |
+| K02 投影、诊断和失败发布规则 | `cargo test --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --locked --offline --test k02_eligibility` | 13 项通过。旧回放在删除析构记录或换入隔离投影后仍通过。现可检出缺失、重复、错误的根、来源或出口，以及截短输入、等长异源投影和基本块区间偏移。七条必测与五类排除未变，正式 Unit 仍按原序报告三条 L0131，验证失败，交付、清理表为空。 |
+| 静态检查 | `cargo clippy --locked --offline -p lang-frontend --all-targets -- -D warnings`，离线目标 `k02_eligibility` 同级 Clippy，改动文件 rustfmt 检查 | 通过。 |
+
+[两项检查共用原始输入](../../../scripts/loan_kernel/phase2_replay/tests/k02_cases/rejected_witness.rs)与字节区间。
+`rejected.ko` 指纹为 `0xc6cf08734e295a45`，`take` 的形参 `h` 在函数体出口承担一次析构。
+历史单文件检查只核对首次移动标签，正式 Unit 另核对选中的形参标签。
+补充证据没有生成 `UnitDropFact`，影子结果仍为 `AgreeAcceptedWithoutUnitDrops`，不能据此接管生产判定。
