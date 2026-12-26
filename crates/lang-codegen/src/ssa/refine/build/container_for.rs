@@ -1,6 +1,7 @@
 //! Loop statements (`loop`, sequential container `for`, `RangeView` `for`, and
 //! `Map`/`MutableMap` `for`) and ordered exit cleanup in the refined CFG.
 mod advanced_delivery;
+mod binding_return;
 pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod mixed_break;
 mod named_range_return;

@@ -30,6 +30,8 @@ call结果另核Owned和Int/Boolean/Unit。Nothing、嵌套控制、lambda、赋
 （[SPEC-1336](../specs/active/1336-view-copyable-index.md)）：来源仍须是具名根或字段路径，
 描述符、来源借用与清理由 Refine 路径随基本块传递，并由 SSA 校验器逐边核对。
 没有元素读取的函数维持原边界。
+`for` 直接遍历 `borrow val` 绑定并从循环体 `return` 时，先归还元素与来源借用，再结束该绑定及其父视图，
+最后析构来源 owner。只把视图传给调用、自身不读元素的函数仍受语法门约束。
 
 真实CFG继续由原single linear-binding slots与unit carried-control运输descriptor Value、
 protecting Loan、source loans及root owner，分支各自重绑定，合流显式核对slots。

@@ -93,7 +93,7 @@ const BOOLEANS: Contexts = Contexts {
     expected: b"true false true true\nfalse true\non\n1\nfalse false\n",
 };
 
-/// Copyable value class 与 enum 元素：字段、成员调用、相等与 `when`。
+/// Copyable value class 与 enum 元素：绑定后读字段、作实参、相等与 `when`。
 const NOMINALS: Contexts = Contexts {
     element: "Cell",
     elements: "Cell(3, Color.Red), Cell(5, Color.Blue)",
@@ -112,6 +112,22 @@ fun number(c: Cell): Int = c.n
     println("${copy.size}")
 "##,
     expected: b"5 3\ntrue false\nblue\n2\n",
+};
+
+/// 直接读取元素的字段，不先绑定；元素沿借用读取，下标与控制流规则不变。
+const FIELDS: Contexts = Contexts {
+    element: "V",
+    elements: "V(1, 2), V(3, 4)",
+    declarations: "value class V(val a: Int, val b: Int)\nvalue class N(val v: V, val k: Int)\n",
+    body: r##"    println("${w[0].a} ${(w[1]).b} ${w[0].b * w[1].a}")
+    println("${w[w[0].a].b} ${w[if (w.size == 2) 1 else 0].a}")
+    if (w[1].a > w[0].a) { println("less") }
+    println("${when (w[0].a) { 1 -> w[1].b; else -> 0 }}")
+    for (i in 0..<w.size) { if (w[i].a == 3) { println("at ${i}") } }
+    val ns = listOf(N(w[1], w[0].b))
+    println("${ns[0].v.b} ${ns[0].k}")
+"##,
+    expected: b"1 4 6\n4 3\nless\n4\nat 1\n4 2\n",
 };
 
 /// 可空标量元素：`!!` 按容器元素取副本，不当作临时值接管。
@@ -150,7 +166,7 @@ fn sources(contexts: &Contexts) -> [String; 3] {
 
 #[test]
 fn copyable_view_elements_match_list_in_value_contexts() {
-    for contexts in [&VALUES, &BOOLEANS, &NOMINALS, &NULLABLES] {
+    for contexts in [&VALUES, &BOOLEANS, &NOMINALS, &FIELDS, &NULLABLES] {
         for source in sources(contexts) {
             assert_both_native_entries(&source, contexts.expected);
         }
@@ -162,6 +178,66 @@ fn copyable_view_elements_match_list_in_control_flow() {
     for source in sources(&CONTROL) {
         assert_both_native_entries(&source, CONTROL.expected);
     }
+}
+
+/// `for` 遍历局部视图时从循环体返回：先归还元素与来源借用，再结束视图及其父视图，最后析构 owner。
+const RETURNS: &str = r##"import koven.algorithms.*
+value class V(val a: Int, val b: Int)
+fun find(xs: List<Int>): Int {
+    borrow val v = xs.drop(1)
+    for (x in v) { if (x == v[1]) { return x } }
+    return 0
+}
+fun derived(xs: List<Int>): Int {
+    borrow val v = xs.drop(1)
+    borrow val w = v.drop(1)
+    for (x in w) { for (y in v) { if (x == y && x == v[1]) { return x } } }
+    return 0
+}
+fun alias(xs: List<Int>): Int {
+    borrow val v = xs.drop(1)
+    borrow val w = v
+    for (x in w) { if (x == w[1]) { return x } }
+    return 0
+}
+fun inner(xs: List<Int>): Int {
+    for (y in xs) {
+        val ys = listOf(5, y, 6)
+        borrow val w = ys.drop(1)
+        for (x in w) { if (x == w[1]) { return x } }
+    }
+    return 0
+}
+fun owned(): String {
+    val xs = listOf("p" + "1", "q" + "1")
+    borrow val v = xs.drop(1)
+    val tail = "y" + "y"
+    for (x in v) { if (x == v[0]) { return "f" + x } }
+    return tail
+}
+fun stop(xs: List<Int>) {
+    borrow val v = xs.drop(1)
+    for (x in v) { if (x == v[1]) { return }; println("seen ${x}") }
+    println("end")
+}
+fun field(xs: List<V>): Int {
+    borrow val v = xs.drop(0)
+    for (x in v) { if (x.a == v[1].a) { return x.b } }
+    return 0
+}
+fun main() {
+    val xs = listOf(1, 2, 3)
+    println("${find(xs)} ${find(listOf(1, 2, 2))} ${derived(xs)} ${alias(xs)} ${inner(xs)}")
+    println(owned())
+    stop(xs)
+    println("${field(listOf(V(1, 2), V(3, 4)))}")
+}
+"##;
+const RETURNS_EXPECTED: &[u8] = b"3 2 3 3 6\nfq1\nseen 2\n4\n";
+
+#[test]
+fn returning_from_a_loop_over_a_local_view_ends_its_loans_in_order() {
+    assert_both_native_entries(RETURNS, RETURNS_EXPECTED);
 }
 
 /// 派生范围的索引相对自身起点；返回值、泛型与提前退出的索引只求值一次。
@@ -292,6 +368,7 @@ fn view_element_reads_report_zero_leaks_under_macos_leaks_on_both_entries() {
             DERIVED,
             b"alias 30\n20 40 30 10\nat 1\n20 30 -1 30\n<20>\nb<b>\nmade\ntwo\n1\n".as_slice(),
         ),
+        ("returns", RETURNS, RETURNS_EXPECTED),
     ];
     let failures = macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
