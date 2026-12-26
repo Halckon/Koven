@@ -185,8 +185,8 @@ String 的既有核心操作如下；本版新增表面见[文本字节与严格
   capture，以及作为已经支持 drop glue 的 aggregate、enum、`Rc` 和顺序容器元素。现有
   ownership、loan、单态化和容器 relocation 规则不获得 String 特例。
 - 标准 `println(value: String): Unit` 对任意 String Borrow 写出内容的全部字节，再写一个
-  ASCII LF；内容中的 U+0000 不截断。正文与 LF 作为一次写出提交，不分成两次，因此其他线程的输出不会插在正文与换行之间；
-  系统只接受部分字节时继续写完余下部分，此时不保证连续。短写或不可恢复的 stdout 失败沿用现有 abort 边界。
+  ASCII LF；内容中的 U+0000 不截断。正文与 LF 作为一次写出提交，不分成两次。写出期间是否会夹入
+  其他线程的输出由宿主系统决定：读端来不及取走的管道或终端、较长的行，以及系统只接受部分字节后的续写，都不保证连续。短写或不可恢复的 stdout 失败沿用现有 abort 边界。
 - 标准 `error(message: String): Nothing` 必须先按普通求值/借用规则形成 message，再进入既有
   abort effect；输出与失败边界遵守 [Abort 输出合同](09-nullability-errors.md#abort-输出合同)。
 
