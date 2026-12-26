@@ -16,7 +16,7 @@
 | `Boolean` | 布尔 |
 | `Char` | 单个 Unicode 标量值 |
 | `String` | UTF-8，不可变 |
-| `Unit` | 无返回值 |
+| `Unit` | 无返回值；唯一的值写作 `Unit`，见 [`Unit` 值](#unit-值) |
 | `Nothing` | 不返回的函数标注，`error()` 的返回类型即为 `Nothing` |
 | `Any` | 所有类型的顶层类型（泛型上界默认约束，非 Java `Object` 那种运行时反射基类） |
 
@@ -208,6 +208,16 @@ Borrow。四者的满足条件：
   [封闭 join](06-blocks-control-flow.md#valuestatement-context-与分支类型)，不回退到 Any。
   缺 `else` 的 statement-context `if` 固定 `Unit`。`when` 穷尽性和 smart cast 留给 when 类型规则；
   在此之前 `when` 的整体类型为 deferred，但其 child 仍接受局部检查。
+
+### `Unit` 值
+
+v0.101 起，裸名 `Unit` 可作 primary 表达式，表示内建 `Unit` 类型的唯一值，如 `return Ok(Unit)`。
+它是 `Copyable` 临时值，静态类型精确为 `Unit`，求值没有副作用，可用于任何接受 `Unit` 值的位置。
+
+- 名称按普通规则解析；用户声明的同名值照常遮蔽它。只有解析不到值、且该名称指向内建类型时才取本节含义。
+- 不改变语法与类型位置的 `Unit`；其他内建类型名不能作值，仍报 L0080。`Unit()`、`Unit.name`、对 `Unit`
+  赋值和 `&Unit` 不获得新含义，按普通调用、成员与 place 规则诊断。
+- `Unit` 返回类型的函数中，`return Unit` 与裸 `return` 等价。
 
 ### 诊断与阶段边界
 

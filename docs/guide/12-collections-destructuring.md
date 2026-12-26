@@ -154,6 +154,11 @@ receiver 以 Borrow 方式先求值，随后对 index 求值一次。index 在 `
 复制值，否则返回 `null`，既不 abort 也不形成元素 place。Phase 2 验证 `Int` 参数类型及元素的
 `Copyable` 能力。当元素类型为 `U?` 时，`getOrNull` 的返回类型仍为 `U?`。
 
+v0.101 起，三种顺序容器与 `View<T>` 另提供 `firstOrNull(): T?` 与 `lastOrNull(): T?`，同样仅当 `T` 满足
+`Copyable` 时可用：receiver 以 Borrow 求值一次，非空时返回首 / 尾元素的复制值，空容器或空视图返回
+`null`，不 abort 也不形成借用结果。元素类型为 `U?` 时返回类型仍为 `U?`，此时 `null` 不能区分空元素与
+空容器。`MoveOnly` 元素先判断 `isNotEmpty()` 再用 `first` / `last`。二者不接受谓词实参。
+
 普通值读取以及调用实参中借用 / 独占借用索引先按源码顺序对 receiver 和 index 各求值
 一次，紧接着做边界检查，再形成绑定到 receiver 有效期的元素 place。`container[i] = value`
 是唯一例外，它不在 RHS 之前建立元素 place 或做边界检查，而是唯一遵循下文的替换顺序：
@@ -199,6 +204,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 |---|---|---|
 | `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
 | `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `Array<T>` / `List<T>` / `MutableList<T>` / `View<T>` | `firstOrNull(): T?`、`lastOrNull(): T?` | 仅当 `T : Copyable` 时可用；空时返回 `null`，不 abort（v0.101） |
 | `Array<T>` / `MutableList<T>` | `swap(i: Int, j: Int): Unit` | 就地交换 `0 <= i, j < size` 处的两个元素（零复制、零析构，支持 `MoveOnly`）；两下标相等且在界内为空操作，任一下标越界按 Abort 合同终止；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |

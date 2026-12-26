@@ -313,8 +313,10 @@ AST 形状提前伪造结论。
   root 与其 case、同一已知 nominal 的 nullable/non-null 分离，以及已经静态相同的具体类型；
   interface、类型参数、无关 nominal 和需要运行时泛型反射的测试使用 L0106。`as` / `as?`
   仍不属于 when 类型规则。
-- smart-cast key 只表示一次求值的稳定 place：`this`、value parameter、local `val`，以及未被
-  捕获且从事实建立点到使用点没有赋值的 local `var`。对 `var` 的任意赋值先检查右值，再清除
+- smart-cast key 只表示一次求值的稳定 place：`this`、value parameter、local `val`、`for` 的循环
+  绑定与解构引入的每个绑定（v0.101），以及未被捕获且从事实建立点到使用点没有赋值的 local `var`。
+  循环绑定的事实只在建立它的那一轮内有效；以借用交付的元素或分量收窄后仍只有只读访问权，
+  不因收窄取得移动载荷的权利。对 `var` 的任意赋值先检查右值，再清除
   该 symbol 的全部事实；捕获进 lambda 的 `var` 不跨 lambda 或调用边界保留事实。普通字段、
   index、call、任意 member chain 和有副作用表达式不作为稳定 key。
 - `if` 的 then/else 分别接收条件为真/假时的事实；`!` 交换两侧事实，`&&` 的右操作数接收

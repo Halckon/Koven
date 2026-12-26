@@ -8,10 +8,13 @@
 
 Koven 不提供异常、`throw`、`try`、`catch` 或栈展开。失败分三类：合法的“没有值”用 `T?`；
 可预期、可恢复的失败用 `Result<T, E>`；程序不变量被破坏用 abort。标准库中任何可能因调用者
-提供的输入而 abort 的 API，都必须同时提供一个返回 `T?` 或 `Result` 的版本；首批变体见
+提供的输入而 abort 的 API，都必须让调用者能够避免 abort：提供返回 `T?` 或 `Result` 的版本，
+或者其前置条件可由调用者用公开的只读操作预先判定（如先查 `size`、比较下标或参数符号），且该
+前置条件写在 API 的契约中（v0.101）。成功与否只有执行后才能知道的 API（解析、转换、溢出运算、IO）
+必须提供前一种版本。已有变体见
 [checked 运算变体](04-expressions-operators.md#checked-运算变体)、
 [转换的 OrNull 族](04-expressions-operators.md#整数-range-与显式整数转换)与
-[`getOrNull`](12-collections-destructuring.md#索引是-place不是隐式-owned-返回)。
+[`getOrNull`、`firstOrNull` 与 `lastOrNull`](12-collections-destructuring.md#索引是-place不是隐式-owned-返回)。
 
 ## `error()` 与空安全运算符
 

@@ -37,6 +37,6 @@ Spec归档或后继里程碑推进，只证明各自验收范围，不能视为�
 
 ## 版本与边界
 
-- 当前规范版本为 **v0.101**，完整继承 v0.100，在块与 lambda 体内新增可换绑的只读借用局部 `borrow var`（[只读游标](10-ownership-borrowing-drop.md#只读游标)），用于不复制、不取得所有权地遍历链表与树。游标绑定单一根，存活期间整个根保持共享冻结。不新增关键字与诊断码。见[v0.101 启用账本](../archive/migrations/v0.101-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v0101-启用边界)。
+- 当前规范版本为 **v0.101**，完整继承 v0.100，在块与 lambda 体内新增可换绑的只读借用局部 `borrow var`（[只读游标](10-ownership-borrowing-drop.md#只读游标)），用于不复制、不取得所有权地遍历链表与树。游标绑定单一根，存活期间整个根保持共享冻结。另补充 `when` 分支的顺序容器 `in`、`for` 与解构绑定的收窄、`Unit` 值与 `firstOrNull` / `lastOrNull`。不新增关键字与诊断码。见[v0.101 启用账本](../archive/migrations/v0.101-enablement.md)与[本版启用边界](15-conformance-and-staging.md#v0101-启用边界)。
 - v0.71 之前（v0.34–v0.71）的逐版增量记录、历史快照与启用账本均已冻结归档，请从[历史规范索引](../archive/guides/README.md)与 [Archive](../archive/README.md) 追溯；规范启用不等于全部实现或验收完成。
 - 未获批准的条件借用结果、v2 动态分发 / `Shareable`、v3 协程及其他候选设计仍不得作为实现依据。

@@ -630,3 +630,8 @@ v0.101 继承 v0.100，在块与 lambda 体内新增[只读游标](10-ownership-
 可空的包装，窄化事实按 `var` 处理；Phase 3 要求初始化与换绑同根，并在游标存活期间冻结整个根；Phase 4/5 传递共享借用指针，
 不复制节点也不改变析构次数。可写游标、`inout var`、多来源游标、游标存活期间改写不相交字段、`for` binding / `View<T>` / 函数值
 作来源，以及闭包捕获不在本版。
+
+本版另含五项小范围补充：`when` 分支条件支持[顺序容器包含性](06-blocks-control-flow.md#when-分支中的顺序容器包含性)；
+`for` 循环绑定与解构绑定进入[稳定 place](06-blocks-control-flow.md#类型测试与流事实)清单；裸名 `Unit` 可作
+[`Unit` 值](03-types-generics.md#unit-值)；新增 `firstOrNull` / `lastOrNull`；[错误模型](09-nullability-errors.md#错误模型)允许
+以可预先判定的前置条件代替不 abort 的变体。均不新增关键字、诊断码与语法产生式。
