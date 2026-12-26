@@ -575,7 +575,12 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let root = self.ungrouped(descriptor.receiver().expression());
+        self.range_view_receiver(descriptor.receiver().expression())
+    }
+
+    /// 已知的 View 绑定、形参，或 `View<T>` 接收者函数中的 `this`。
+    pub(super) fn range_view_receiver(&mut self, receiver: ExpressionId) -> bool {
+        let root = self.ungrouped(receiver);
         // `this.size` in a `View<T>` receiver function reads the receiver loan.
         if self.reference(root).is_none()
             && matches!(

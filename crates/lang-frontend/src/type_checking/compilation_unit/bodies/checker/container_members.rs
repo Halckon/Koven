@@ -67,10 +67,10 @@ impl BodyChecker<'_> {
             )?;
             return Ok(Some(self.error_type()));
         }
-        if name == "getOrNull" {
+        if matches!(name, "getOrNull" | "firstOrNull" | "lastOrNull") {
             self.emit(
                 codes::INVALID_CONTAINER_MEMBER,
-                "getOrNull must be called as a method",
+                &format!("{name} must be called as a method"),
                 name_span,
             )?;
             return Ok(Some(self.error_type()));

@@ -1,11 +1,16 @@
 use lang_frontend::{
-    ast::ExpressionId, ownership_checking::UnitDropPoint, source::Span, type_checking::BuiltinType,
+    ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
+    source::Span,
+    type_checking::{
+        BuiltinType, IntrinsicTypeConstructor, UnitContainerLookupPosition, UnitTypeKind,
+    },
 };
 
-use super::{Builder, IndexReceiver, Lowered, ROp};
+use super::{Builder, IndexReceiver, Lowered, ProjectionLoan, ROp};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{ComparisonOperator, EntityType, ScalarConstant},
+    model::{BinaryOperator, ComparisonOperator, EntityType, ScalarConstant},
     refine::body::RTerm,
 };
 
@@ -22,25 +27,23 @@ impl Builder<'_, '_> {
             .container_get_or_null(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
-        let Some((loan, created, field_receivers)) = self.shared_container_receiver(
-            expression,
-            receiver.expression(),
-            self.c(descriptor.container_type()),
-            span,
-        )?
-        else {
+        let container_type = self.c(descriptor.container_type());
+        let view = matches!(
+            self.inputs.typed.types().get(container_type),
+            Some(UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::View,
+                ..
+            })
+        );
+        let receiver_loan = if view {
+            self.view_receiver(receiver.expression(), span)?
+        } else {
+            self.shared_container_receiver(expression, receiver.expression(), container_type, span)?
+        };
+        let Some((loan, created, field_receivers)) = receiver_loan else {
             return Ok(Lowered::Diverged);
         };
         let temporary = self.temporaries.get(&receiver).copied();
-        let Some(index) = self.lower_index_with_receiver(
-            descriptor.index().expression(),
-            &created,
-            IndexReceiver::GetOrNull { temporary },
-        )?
-        else {
-            return Ok(Lowered::Diverged);
-        };
-
         let types = self.inputs.typed.types();
         let int = types
             .builtin(BuiltinType::Int)
@@ -50,6 +53,47 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let int = self.ssa_type(int, span)?;
         let boolean = self.ssa_type(boolean, span)?;
+        let length = if view {
+            ROp::RangeLength { view: loan }
+        } else {
+            ROp::ContainerLength { owner: loan }
+        };
+        let index = match descriptor.position() {
+            UnitContainerLookupPosition::Index(index) => {
+                let Some(index) = self.lower_index_with_receiver(
+                    index.expression(),
+                    &created,
+                    IndexReceiver::GetOrNull { temporary },
+                )?
+                else {
+                    return Ok(Lowered::Diverged);
+                };
+                index
+            }
+            UnitContainerLookupPosition::First => self.value(
+                ROp::Constant(ScalarConstant::Integer(0)),
+                EntityType::Value(int),
+                span,
+            )?,
+            // `size - 1`：空容器得到 -1，由下面的负下标检查给出 null；size 非负，减一不会溢出。
+            UnitContainerLookupPosition::Last => {
+                let size = self.value(length.clone(), EntityType::Value(int), span)?;
+                let one = self.value(
+                    ROp::Constant(ScalarConstant::Integer(1)),
+                    EntityType::Value(int),
+                    span,
+                )?;
+                self.value(
+                    ROp::Binary {
+                        operator: BinaryOperator::Subtract,
+                        left: size,
+                        right: one,
+                    },
+                    EntityType::Value(int),
+                    span,
+                )?
+            }
+        };
         let zero = self.value(
             ROp::Constant(ScalarConstant::Integer(0)),
             EntityType::Value(int),
@@ -77,11 +121,7 @@ impl Builder<'_, '_> {
             span,
         )?;
         self.block = Some(upper_cutoff);
-        let size = self.value(
-            ROp::ContainerLength { owner: loan },
-            EntityType::Value(int),
-            span,
-        )?;
+        let size = self.value(length, EntityType::Value(int), span)?;
         let in_bounds = self.value(
             ROp::Compare {
                 operator: ComparisonOperator::LessThan,
@@ -108,7 +148,11 @@ impl Builder<'_, '_> {
         self.goto(join, span)?;
         self.block = Some(present);
         let place = self.value(
-            ROp::ContainerElementPlace { owner: loan, index },
+            if view {
+                ROp::RangeElementPlace { view: loan, index }
+            } else {
+                ROp::ContainerElementPlace { owner: loan, index }
+            },
             EntityType::Place(element),
             span,
         )?;
@@ -140,5 +184,16 @@ impl Builder<'_, '_> {
             self.temporaries.retain(|_, slot| *slot != owner);
         }
         Ok(Lowered::Value(output))
+    }
+
+    /// 具名 View（`borrow val` 或形参）的共享借用。
+    fn view_receiver(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        Ok(self
+            .borrow_call_operand_loan(receiver, None, span)?
+            .map(|(loan, created, _)| (loan, created, Vec::new())))
     }
 }

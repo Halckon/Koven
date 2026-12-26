@@ -22,6 +22,8 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/first_last_or_null.rs"]
+mod first_last_or_null;
 #[path = "native_cli/loop_binding_narrowing.rs"]
 mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
