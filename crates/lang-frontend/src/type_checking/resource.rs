@@ -165,7 +165,8 @@ impl TypedFile {
                     .collect();
                 ResourceClassifier::new(nominals, |ty| self.resource_kind(ty))
             })
-            .classify(ty, |ty| self.resource_kind(ty))
+            .summary(ty, |ty| self.resource_kind(ty))
+            .classification()
     }
 
     fn resource_kind(&self, ty: TypeId) -> ResourceType<'_, TypeId, NominalId, SymbolId> {
@@ -208,16 +209,10 @@ impl TypedFile {
                 | TypeKind::Deferred(_),
             )
             | None => ResourceType::Unknown,
-            Some(TypeKind::Function {
-                move_only: true, ..
-            }) => ResourceType::Unknown,
-            Some(
-                TypeKind::Builtin(_)
-                | TypeKind::IntegerLiteral(_)
-                | TypeKind::Function {
-                    move_only: false, ..
-                },
-            ) => ResourceType::Pure,
+            Some(TypeKind::Function { move_only, .. }) => ResourceType::Function {
+                move_only: *move_only,
+            },
+            Some(TypeKind::Builtin(_) | TypeKind::IntegerLiteral(_)) => ResourceType::Pure,
         }
     }
 }
@@ -228,7 +223,13 @@ impl CompilationUnitTypes {
     /// `None` 是尚未证明的类型，不是允许 ASAP 的纯内存证明；语义与单文件入口相同。
     #[must_use]
     pub fn is_resource_type(&self, ty: UnitTypeId) -> Option<bool> {
-        self.resource_classifications
+        self.resource_storage(ty).0
+    }
+
+    /// 同一份字段依赖摘要同时给出资源分类和是否实际存储函数值，避免把 phantom 实参当作字段。
+    pub(crate) fn resource_storage(&self, ty: UnitTypeId) -> (Option<bool>, bool) {
+        let summary = self
+            .resource_classifications
             .get_or_init(|| {
                 let nominals = self
                     .signatures()
@@ -259,7 +260,8 @@ impl CompilationUnitTypes {
                     .collect();
                 ResourceClassifier::new(nominals, |ty| self.resource_kind(ty))
             })
-            .classify(ty, |ty| self.resource_kind(ty))
+            .summary(ty, |ty| self.resource_kind(ty));
+        (summary.classification(), summary.stores_function)
     }
 
     fn resource_kind(
@@ -306,27 +308,22 @@ impl CompilationUnitTypes {
                 | UnitTypeKind::Deferred(_),
             )
             | None => ResourceType::Unknown,
-            Some(UnitTypeKind::Function {
-                move_only: true, ..
-            }) => ResourceType::Unknown,
-            Some(
-                UnitTypeKind::Builtin(_)
-                | UnitTypeKind::IntegerLiteral(_)
-                | UnitTypeKind::Function {
-                    move_only: false, ..
-                },
-            ) => ResourceType::Pure,
+            Some(UnitTypeKind::Function { move_only, .. }) => ResourceType::Function {
+                move_only: *move_only,
+            },
+            Some(UnitTypeKind::Builtin(_) | UnitTypeKind::IntegerLiteral(_)) => ResourceType::Pure,
         }
     }
 }
 
-/// A declaration's storage depends only on these finite parameter identities and two facts.
+/// A declaration's storage depends only on these finite parameter identities and storage facts.
 /// Substitution composes dependencies, rather than creating potentially unbounded types such
 /// as `Node<List<List<...>>>` for `Node<T>(next: Node<List<T>>?, item: T)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResourceSummary<P> {
     resource: bool,
     unknown: bool,
+    stores_function: bool,
     parameters: BTreeSet<P>,
 }
 
@@ -335,6 +332,7 @@ impl<P: Ord> ResourceSummary<P> {
         Self {
             resource,
             unknown,
+            stores_function: false,
             parameters: BTreeSet::new(),
         }
     }
@@ -342,6 +340,7 @@ impl<P: Ord> ResourceSummary<P> {
     fn merge(&mut self, other: Self) {
         self.resource |= other.resource;
         self.unknown |= other.unknown;
+        self.stores_function |= other.stores_function;
         self.parameters.extend(other.parameters);
     }
 
@@ -369,6 +368,9 @@ enum ResourceType<'a, T, N, P> {
     /// SPEC-0915：编译器拥有的资源类型（`Thread<T>`），按词法作用域析构。
     Resource,
     Unknown,
+    Function {
+        move_only: bool,
+    },
     Parameter(P),
     Inner(T),
     Aggregate(&'a [T]),
@@ -452,11 +454,15 @@ impl<T: Copy, N: Copy + Ord, P: Copy + Ord> ResourceClassifier<T, N, P> {
         }
     }
 
-    fn classify<'a>(&self, ty: T, kind: impl Fn(T) -> ResourceType<'a, T, N, P>) -> Option<bool>
+    fn summary<'a>(
+        &self,
+        ty: T,
+        kind: impl Fn(T) -> ResourceType<'a, T, N, P>,
+    ) -> ResourceSummary<P>
     where
         T: 'a,
     {
-        summarize_resource(ty, &self.nominals, &self.summaries, &kind).classification()
+        summarize_resource(ty, &self.nominals, &self.summaries, &kind)
     }
 }
 
@@ -470,6 +476,10 @@ fn summarize_resource<'a, T: Copy + 'a, N: Copy + Ord, P: Copy + Ord>(
         ResourceType::Pure => ResourceSummary::new(false, false),
         ResourceType::Resource => ResourceSummary::new(true, false),
         ResourceType::Unknown => ResourceSummary::new(false, true),
+        ResourceType::Function { move_only } => ResourceSummary {
+            stores_function: true,
+            ..ResourceSummary::new(false, move_only)
+        },
         ResourceType::Parameter(parameter) => {
             let mut result = ResourceSummary::new(false, false);
             result.parameters.insert(parameter);
@@ -488,6 +498,7 @@ fn summarize_resource<'a, T: Copy + 'a, N: Copy + Ord, P: Copy + Ord>(
                 return ResourceSummary::new(false, true);
             };
             let mut result = ResourceSummary::new(summary.resource, summary.unknown);
+            result.stores_function = summary.stores_function;
             for parameter in &summary.parameters {
                 let argument = nominal
                     .parameters
