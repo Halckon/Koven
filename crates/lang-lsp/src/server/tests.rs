@@ -19,6 +19,7 @@ use super::run;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 mod definition;
+mod file_private_names;
 mod formatting;
 mod hot_reload_p4;
 mod ide_features;

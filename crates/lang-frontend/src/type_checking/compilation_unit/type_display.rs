@@ -4,14 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{UnitTypeId, UnitTypeKind, UnitTypeTable};
 use crate::{
-    name_resolution::{CompilationUnitNames, DeclarationId, PackageIdentity, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, DeclarationId, PackageIdentity, SourceUnitId, UnitDeclaration,
+        UnitSymbolId,
+    },
     type_checking::{Capability, IntrinsicTypeConstructor, ParameterMode},
 };
 
 /// 单个类型最多展开的节点数。类型表按结构共享，完整展开可随嵌套指数增长。
 const MAX_TYPE_NODES: usize = 64;
 
-/// 拼写同一条诊断里的一组类型；组内有不同类型重名时才加包名限定。
+/// 拼写同一条诊断里的一组类型；组内有不同类型重名时才加包名限定，同包重名（不同文件的
+/// `private` 类型）再附逻辑路径。
 ///
 /// 判定只看这一组类型，所以增删无关源码不会改变诊断文本。
 pub(super) fn type_names<const N: usize>(
@@ -39,7 +43,10 @@ pub(super) fn declaration_names(
     }
     group
         .iter()
-        .map(|&declaration| speller.declaration(declaration))
+        .map(|&declaration| {
+            let (name, file) = speller.declaration(declaration);
+            name + &file
+        })
         .collect()
 }
 
@@ -113,8 +120,8 @@ impl<'a> TypeSpeller<'a> {
                 declaration,
                 arguments,
             }) => {
-                let base = self.declaration(*declaration);
-                self.with_arguments(base, arguments)
+                let (base, file) = self.declaration(*declaration);
+                self.with_arguments(base, arguments) + &file
             }
             Some(UnitTypeKind::Intrinsic {
                 constructor,
@@ -129,9 +136,9 @@ impl<'a> TypeSpeller<'a> {
                     declaration,
                     arguments,
                 }) => {
-                    let base = self.declaration(*declaration);
+                    let (base, file) = self.declaration(*declaration);
                     let base = format!("{base}.{}", self.symbol(*case));
-                    self.with_arguments(base, arguments)
+                    self.with_arguments(base, arguments) + &file
                 }
                 _ => self.symbol(*case),
             },
@@ -178,10 +185,11 @@ impl<'a> TypeSpeller<'a> {
         }
     }
 
-    fn declaration(&mut self, declaration: DeclarationId) -> String {
+    /// 返回 `(限定名, 文件后缀)`；后缀写在类型实参之后，仅同包重名时非空。
+    fn declaration(&mut self, declaration: DeclarationId) -> (String, String) {
         let index = self.names.index();
         let Some(record) = index.declarations().get(declaration.index()) else {
-            return "<error>".to_owned();
+            return ("<error>".to_owned(), String::new());
         };
         let ambiguous = self.note(record.name(), NameOwner::Declaration(declaration));
         let package = index
@@ -189,11 +197,42 @@ impl<'a> TypeSpeller<'a> {
             .iter()
             .find(|package| package.id() == record.package())
             .map(|package| package.identity());
-        match package {
+        let name = match package {
             Some(PackageIdentity::Named(package)) if ambiguous && !package.is_default() => {
                 format!("{}.{}", package.segments().join("."), record.name())
             }
             _ => record.name().to_owned(),
+        };
+        (name, self.file_suffix(record))
+    }
+
+    /// 同包重名的类型来自不同文件，用逻辑路径区分；不同 root 的逻辑路径相同时再加 root。
+    fn file_suffix(&self, record: &UnitDeclaration) -> String {
+        let index = self.names.index();
+        let key = |unit: SourceUnitId| index.source_units()[unit.index()].key();
+        let namesakes = self
+            .owners
+            .get(record.name())
+            .into_iter()
+            .flatten()
+            .filter_map(|owner| match owner {
+                NameOwner::Declaration(id) => index.declarations().get(id.index()),
+                NameOwner::BuiltIn | NameOwner::TypeParameter(_) => None,
+            })
+            .filter(|other| {
+                other.package() == record.package() && other.source_unit() != record.source_unit()
+            })
+            .map(|other| key(other.source_unit()).logical_path())
+            .collect::<Vec<_>>();
+        let own = key(record.source_unit());
+        let (false, Some(path)) = (namesakes.is_empty(), own.logical_path()) else {
+            return String::new();
+        };
+        match own.root() {
+            Some(root) if namesakes.contains(&Some(path)) => {
+                format!(" ({}:{})", root.as_str(), path.as_str())
+            }
+            _ => format!(" ({})", path.as_str()),
         }
     }
 

@@ -884,3 +884,39 @@ fn missing_associated_members_and_mismatches_are_reported_in_source_terms() {
         "{stderr}"
     );
 }
+
+/// SPEC-1335 P3：内建函数与重载组裸写、取成员、作值都是用户错误（退出 1），不是内部错误（退出 2）。
+#[test]
+fn bare_builtin_callables_are_reported_as_user_errors() {
+    let directory = TestDirectory::create();
+    for (index, body) in [
+        "println",
+        "mutableListOf",
+        "val x = println.x",
+        "val x: (String) -> Unit = println",
+        "(println)(\"line\")",
+        "listOf = 1",
+        "println += 1",
+        "val f = { println }",
+        "val x = listOf(println)",
+        "for (x in println) {}",
+        "when (println) { else -> {} }",
+        "println(\"${println}\")",
+        "choose",
+        "val x = choose.x",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = directory.join(&format!("case{index}.ko"));
+        fs::write(
+            &source,
+            format!("fun choose(a: Int): Unit {{}}\nfun choose(a: String): Unit {{}}\nfun main(): Unit {{ {body} }}\n"),
+        )
+        .expect("source write");
+        let output = kovenc([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{body}: {stderr}");
+        assert!(stderr.contains("error[L"), "{body}: {stderr}");
+    }
+}

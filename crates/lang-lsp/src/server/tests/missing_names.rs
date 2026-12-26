@@ -182,3 +182,50 @@ fn assert_healthy_navigation(client: &Connection, uri: &Uri, source: &str, reque
         );
     }
 }
+
+/// SPEC-1335 P3：输入 `println` 还没打括号时，同一文档的其他诊断仍照常发布，补全括号后恢复。
+#[test]
+fn bare_builtin_call_name_keeps_other_diagnostics_published() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+    let uri: Uri = "file:///bare-builtin.ko".parse().expect("URI");
+    let text = |call: &str| format!("fun f(): Unit {{ {call} }}\nfun g(): Int = \"text\"\n");
+    for (version, call) in [(1, "println"), (2, "mutableListOf"), (3, "println(\"x\")")] {
+        if version == 1 {
+            send_notification(
+                &client,
+                DidOpenTextDocument::METHOD,
+                serde_json::json!({"textDocument": {
+                    "uri": uri, "languageId": "koven", "version": version, "text": text(call)
+                }}),
+            );
+        } else {
+            send_notification(
+                &client,
+                DidChangeTextDocument::METHOD,
+                serde_json::json!({
+                    "textDocument": {"uri": uri, "version": version},
+                    "contentChanges": [{"text": text(call)}]
+                }),
+            );
+        }
+        let publication = receive_diagnostics(&client);
+        assert_eq!(publication.version, Some(version));
+        let codes = publication
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| diagnostic.code.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            codes,
+            [NumberOrString::String("L0084".to_owned())],
+            "{call}"
+        );
+    }
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server");
+}

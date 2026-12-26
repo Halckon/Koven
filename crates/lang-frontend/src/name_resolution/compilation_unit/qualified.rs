@@ -375,61 +375,48 @@ impl UnitResolver<'_> {
         };
         let terminal = &names[prefix_len];
         let remaining = &names[prefix_len + 1..];
-        let mut selected_namespace = if remaining.is_empty() {
-            namespace
-        } else {
-            Namespace::Type
-        };
-        let mut runtime_value_root = false;
-        let binding = self
-            .declarations
-            .get(&(
-                package,
-                namespace_rank(selected_namespace),
-                terminal.clone(),
-            ))
-            .cloned()
-            .or_else(|| {
-                (remaining.is_empty() && namespace == Namespace::Value && allow_type_fallback)
-                    .then(|| {
-                        self.declarations
-                            .get(&(package, namespace_rank(Namespace::Type), terminal.clone()))
-                            .cloned()
-                    })
+        // 只由可见声明决定命名空间与声明；其他文件的 `private` 声明不影响选择。
+        let select = |usable: &dyn Fn(&DeclarationBinding) -> DeclarationBinding| {
+            let find = |namespace: Namespace| {
+                self.declarations
+                    .get(&(package, namespace_rank(namespace), terminal.clone()))
+                    .map(usable)
+                    .filter(|binding| !binding.0.is_empty())
+                    .map(|binding| (binding, namespace))
+            };
+            if remaining.is_empty() {
+                return find(namespace).or_else(|| {
+                    (namespace == Namespace::Value && allow_type_fallback)
+                        .then(|| find(Namespace::Type))
+                        .flatten()
+                });
+            }
+            find(Namespace::Type).or_else(|| {
+                (namespace == Namespace::Value)
+                    .then(|| find(Namespace::Value))
                     .flatten()
-                    .inspect(|_| selected_namespace = Namespace::Type)
+                    .filter(|(binding, _)| {
+                        binding.0.iter().all(|id| {
+                            matches!(
+                                self.index.declarations()[id.index()].kind(),
+                                crate::name_resolution::SymbolKind::Constant
+                                    | crate::name_resolution::SymbolKind::Variable
+                            )
+                        })
+                    })
             })
-            .or_else(|| {
-                (!remaining.is_empty() && namespace == Namespace::Value)
-                    .then(|| {
-                        self.declarations
-                            .get(&(package, namespace_rank(Namespace::Value), terminal.clone()))
-                            .filter(|binding| {
-                                binding.0.iter().all(|id| {
-                                    matches!(
-                                        self.index.declarations()[id.index()].kind(),
-                                        crate::name_resolution::SymbolKind::Constant
-                                            | crate::name_resolution::SymbolKind::Variable
-                                    )
-                                })
-                            })
-                            .cloned()
-                    })
-                    .flatten()
-                    .inspect(|_| {
-                        selected_namespace = Namespace::Value;
-                        runtime_value_root = true;
-                    })
-            });
-        let Some(binding) = binding else {
-            self.replace_qualified_root_with_error(source, spans, prefix_len)?;
+        };
+        let Some((visible, selected_namespace)) =
+            select(&|binding| self.visible_binding(binding, source))
+        else {
+            if let Some((hidden, _)) = select(&Clone::clone) {
+                self.replace_qualified_root_with_invisible(source, spans, prefix_len, &hidden)?;
+            } else {
+                self.replace_qualified_root_with_error(source, spans, prefix_len)?;
+            }
             return Ok(());
         };
-        let visible = self.visible_binding(&binding, source);
-        if visible.0.is_empty() {
-            self.replace_qualified_root_with_invisible(source, spans, prefix_len, &binding)?;
-            return Ok(());
-        }
+        let runtime_value_root = !remaining.is_empty() && selected_namespace == Namespace::Value;
         for span in &spans[..prefix_len] {
             self.references.push(UnitNameReference::new(
                 source,
