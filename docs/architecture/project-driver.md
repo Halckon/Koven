@@ -58,3 +58,16 @@ Git 分支解析、自动下载或安装新格式的入口。
 缓存命中时不访问 Git，仍复验整树。仅在快照内解析项目子目录和相对 path，
 逐段核对真实大小写。`fetch_catalog` 将这些边绑定到同一提交和不同子目录，供解析器消费。
 [固定字节向量和多库用例](../../crates/lang-cli/tests/package_git.rs)覆盖离线复用、半途失败、并发、损坏与路径边界。
+
+### Registry 源码包协议
+
+[离线索引](../../crates/lang-cli/src/package/registry.rs)接收绑定到指定 HTTPS 来源的
+`koven.registry` v1 TOML。每条 release 记录包含 name、精确 version、language-version、
+sha256、download、yanked、dependencies。依赖只允许显式 registry 和 SemVer 约束。
+同一来源的既有名称和版本不可删除或覆盖，只允许改变撤回状态。新来源另建索引。
+
+[验证样例](../../crates/lang-cli/tests/package_registry.rs)以独立固定摘要核对未压缩 tar。
+下载位置与字节摘要均须一致。只读取普通文件，拒绝重复路径、文件与目录冲突、附加归档或链接。
+根清单必须声明项目版本和语言版本。核对依赖表后以原有清单读取器验证其余字段。
+禁止 workspace、path 和 Git 依赖。所有逻辑根需互不重叠，生产根均需存在，
+至少一个生产根中有 .ko 文件。验证不解包、不执行源码，通过的条目可交给解析器。

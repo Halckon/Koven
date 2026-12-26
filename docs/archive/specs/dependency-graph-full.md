@@ -1219,6 +1219,7 @@ subgraph Gactive["现行 active"]
   S1417["S1417<br/>K02 直线操作独立等价验证"]
   S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
   S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
+  S1420["S1420<br/>源码包索引和发布身份离线核验"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2864,6 +2865,7 @@ S1376 --> S1408
 S1410 --> S1417
 S1413 --> S1418
 S1418 --> S1419
+S1418 --> S1420
 ```
 
 ## 节点链接
@@ -4078,6 +4080,7 @@ S1418 --> S1419
 | SPEC-1417 | active | [1417-k02-independent-equivalence.md](../../specs/active/1417-k02-independent-equivalence.md) |
 | SPEC-1418 | active | [1418-offline-package-resolver.md](../../specs/active/1418-offline-package-resolver.md) |
 | SPEC-1419 | active | [1419-pinned-git-snapshot.md](../../specs/active/1419-pinned-git-snapshot.md) |
+| SPEC-1420 | active | [1420-offline-registry-source-index.md](../../specs/active/1420-offline-registry-source-index.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

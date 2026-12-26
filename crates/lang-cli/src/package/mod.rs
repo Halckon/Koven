@@ -10,6 +10,7 @@ pub use order::dependency_order;
 
 pub mod git_cache;
 mod lock;
+pub mod registry;
 pub mod resolve;
 
 /// Immutable source identity, independent of any cache location.
