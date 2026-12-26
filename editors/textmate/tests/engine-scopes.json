@@ -381,6 +381,11 @@
         "text": "own",
         "scope": "storage.modifier.ownership.koven",
         "start": 94
+      },
+      {
+        "text": "borrow",
+        "scope": "storage.modifier.ownership.koven",
+        "start": 142
       }
     ]
   },

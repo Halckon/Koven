@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1206 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1207 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1422,6 +1422,7 @@
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
 - [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的日常读写
+- [SPEC-1381](1381-readonly-borrow-var-cursor.md)：只读 `borrow var` 游标
 - [SPEC-1382](1382-v1-n08-result-owned-handles.md)：`Result` 传播 `Box` 与 `Rc`，并就地读取别处持有的 `Box`
 - [SPEC-1383](1383-v1-n08-result-function-payload.md)：`Result` 的函数值载荷
 - [SPEC-1384](1384-v1-n03-named-elvis-exit.md)：具名可空值配合离开的 Elvis 右侧

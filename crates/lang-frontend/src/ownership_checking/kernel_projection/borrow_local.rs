@@ -36,6 +36,8 @@ pub(super) struct Loan {
     pub(super) deep: Option<ExpressionId>,
     /// 闭包局部的持有（闭包捕获 L2）：按 ASAP 在最后一次提到它的语句之后关闭，不要求直线块。
     pub(super) closure: Option<ClosureHold>,
+    /// `borrow var` 游标：按整根持有，可换绑。
+    pub(super) cursor: Option<super::borrow_cursor::CursorLoan>,
 }
 
 /// 闭包局部的持有所需的事实：闭包全部捕获的符号与声明语句的起点。
@@ -76,9 +78,13 @@ impl Builder<'_> {
         &mut self,
         symbol: UnitSymbolId,
         initializer: ExpressionId,
+        kind: VariableKind,
         borrow_span: Span,
         span: Span,
     ) -> Result<(), String> {
+        if matches!(kind, VariableKind::BorrowVar(_)) {
+            return self.declare_cursor(symbol, initializer, borrow_span, span);
+        }
         // 循环体内的借用局部（Guide v0.94 R-loop，SPEC-1021）同样投影：作用域出口逐轮关闭，内核在
         // 回边上检查本轮新建的借用不跨下一轮入口。
         let typed = self.src.typed;
@@ -156,6 +162,7 @@ impl Builder<'_> {
             field,
             deep,
             closure: None,
+            cursor: None,
         });
         let origin = if is_call {
             bytes(self.src.expression(chain)?.span())
@@ -221,7 +228,7 @@ impl Builder<'_> {
     /// 借用调用初值 `from` 位置的实参。carrier 调用（Guide 12 N1a）取合同的唯一来源，含标准库被调方
     /// 与 receiver 来源（来源事实由前端给出）；Map `requireValue` 取 receiver。其余借用调用取前端借用调用来源的保守子集：被调方是
     /// 源码声明，无 receiver，无 Inout 实参。
-    fn borrow_local_call(&self, call: ExpressionId) -> Result<ExpressionId, String> {
+    pub(super) fn borrow_local_call(&self, call: ExpressionId) -> Result<ExpressionId, String> {
         if let Some(source) = self.carrier_source(call)? {
             return Ok(source);
         }
@@ -280,7 +287,10 @@ impl Builder<'_> {
         elements: &[StatementId],
         result: bool,
     ) -> Result<(), String> {
-        let straight = self.declares_loan(elements)? && self.straight_block(elements)?;
+        let straight = match self.cursor_block(elements)? {
+            Some(straight) => straight,
+            None => self.declares_loan(elements)? && self.straight_block(elements)?,
+        };
         let depth = self.scopes.len() - 1;
         let mut index = 0;
         while let Some(&id) = elements.get(index) {

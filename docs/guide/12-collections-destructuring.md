@@ -1,8 +1,8 @@
-# Koven v0.100：集合、索引与解构
+# Koven v0.101：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -534,7 +534,7 @@ class、value class、函数或 package 获得身份。该身份由编译器类�
 ### 类型与使用位置
 
 允许 Borrow 形参、同步 Borrow 实参、表达式链、现行 `for` source、显式 `borrow val`
-绑定，以及下节带唯一 `from` 的结果。普通 `val`/`var`、字段、集合元素、泛型实参、own/
+绑定，以及下节带唯一 `from` 的结果；`borrow var` 不接受 `View<T>`。普通 `val`/`var`、字段、集合元素、泛型实参、own/
 inout 形参、escaping closure 捕获或跨线程传递均禁止；`View<T>?` 也禁止。
 View 不是 Copyable 或 Transferable，不获得 Shareable。函数类型不能擦除来源合同以
 运输 carrier 结果；不能将 carrier 经 Any 或默认可逃逸类型参数绕过这些限制。

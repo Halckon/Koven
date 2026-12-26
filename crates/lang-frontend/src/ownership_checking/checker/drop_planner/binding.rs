@@ -24,7 +24,7 @@ impl DropPlanner<'_, '_> {
         else {
             return Ok(true);
         };
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+        if kind.borrow_marker().is_some() {
             if let Some(binding) = self.checker.marker_symbol(name) {
                 self.binding_depths.insert(binding, self.scope_depth);
                 state.pending_borrow_results.push(binding);

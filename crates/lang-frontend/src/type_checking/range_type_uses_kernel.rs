@@ -21,7 +21,7 @@ pub(crate) fn range_local_requires_borrow_val_by(
     type_has_range: impl FnOnce() -> bool,
     init_has_range: impl FnOnce() -> bool,
 ) -> bool {
-    !matches!(kind, VariableKind::BorrowVal(_)) && (type_has_range() || init_has_range())
+    kind.borrow_marker().is_none() && (type_has_range() || init_has_range())
 }
 
 /// 严格短路常量声明禁用门：显式类型标注命中 range carrier 时不再查询初始化表达式。

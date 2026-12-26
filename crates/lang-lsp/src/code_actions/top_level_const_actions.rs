@@ -79,7 +79,7 @@ pub(super) fn add_top_level_const_l0167_quickfixes(
         let title = match kind {
             VariableKind::Val => "Add 'const' modifier".to_owned(),
             VariableKind::Var => "Change to 'const val'".to_owned(),
-            VariableKind::BorrowVal(_) => continue,
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => continue,
         };
         let edit = build_single_file_edit(
             uri,

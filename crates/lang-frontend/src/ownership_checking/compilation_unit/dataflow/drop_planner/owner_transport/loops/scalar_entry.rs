@@ -41,7 +41,7 @@ fn discover(checker: &Checker<'_>, item: ItemId) -> Option<Plan> {
                 else {
                     return None;
                 };
-                if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                if kind.borrow_marker().is_some() {
                     return None;
                 }
                 let pure = match ast.expressions().get(*initializer).ok()?.payload() {

@@ -667,13 +667,14 @@ impl<'a> BodyChecker<'a> {
                     self.note_closure_binding(symbol, initializer_id);
                 }
                 self.set_immutable_binding_pending(symbol, pending);
-            } else if kind == VariableKind::Var {
+            } else if matches!(kind, VariableKind::Var | VariableKind::BorrowVar(_)) {
                 self.flow_versions.declare_mutable(symbol, pending);
                 if pending {
                     let value = (!self.contains_unresolved_call_type(ty)).then_some(initializer_id);
                     self.note_pending_mutable_origin(FlowKey::Symbol(symbol), value);
                 }
-            } else if matches!(kind, VariableKind::BorrowVal(_)) {
+            }
+            if kind.borrow_marker().is_some() {
                 self.lexical_borrow_bindings.insert(symbol);
             }
         }

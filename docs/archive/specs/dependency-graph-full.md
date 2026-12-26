@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1206 份）"]
+subgraph Garchive["已完成（archive，1207 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1198,6 +1198,7 @@ subgraph Garchive["已完成（archive，1206 份）"]
   S1378["S1378<br/>闭包读取外层已判空的绑定"]
   S1379["S1379<br/>选出的临时值直接作读取来源"]
   S1380["S1380<br/>容器元素字段的日常读写"]
+  S1381["S1381<br/>只读 borrow var 游标"]
   S1382["S1382<br/>Result 传播 Box 与 Rc，并就地读取别处持有的 Box"]
   S1383["S1383<br/>Result 的函数值载荷"]
   S1384["S1384<br/>具名可空值配合离开的 Elvis 右侧"]
@@ -4050,6 +4051,7 @@ S1376 --> S1408
 | SPEC-1378 | archive | [1378-v1-n03-narrowed-captures.md](1378-v1-n03-narrowed-captures.md) |
 | SPEC-1379 | archive | [1379-v1-n03-joined-temporaries.md](1379-v1-n03-joined-temporaries.md) |
 | SPEC-1380 | archive | [1380-v1-element-field-access.md](1380-v1-element-field-access.md) |
+| SPEC-1381 | archive | [1381-readonly-borrow-var-cursor.md](1381-readonly-borrow-var-cursor.md) |
 | SPEC-1382 | archive | [1382-v1-n08-result-owned-handles.md](1382-v1-n08-result-owned-handles.md) |
 | SPEC-1383 | archive | [1383-v1-n08-result-function-payload.md](1383-v1-n08-result-function-payload.md) |
 | SPEC-1384 | archive | [1384-v1-n03-named-elvis-exit.md](1384-v1-n03-named-elvis-exit.md) |

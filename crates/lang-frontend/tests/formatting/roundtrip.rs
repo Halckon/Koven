@@ -128,7 +128,7 @@ fn project(source: &str) -> Result<Projection, String> {
                 let keyword = match kind {
                     VariableKind::Val => "val",
                     VariableKind::Var => "var",
-                    VariableKind::BorrowVal(span) => {
+                    VariableKind::BorrowVal(span) | VariableKind::BorrowVar(span) => {
                         return Err(format!("unsupported {path}.kind at {span:?}"));
                     }
                 };

@@ -1,8 +1,8 @@
-# Koven v0.100：Block 与控制流
+# Koven v0.101：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -55,7 +55,7 @@ block 并要求 EOF；函数 block body 由本节完整 `standalone_declaration`
 
 ### Block Element、结构边界与值语义
 
-- block element 精确包括局部 `val` / `var` / `borrow val` / 解构 `val (...)`、expression（含 `if` / `when` / jump / `super`）、
+- block element 精确包括局部 `val` / `var` / `borrow val` / `borrow var` / 解构 `val (...)`、expression（含 `if` / `when` / jump / `super`）、
   嵌套 block 和 `while` / `for` / `loop`。`const val`、局部 `fun` 与 class-family 声明不是
   block element；parser 必须定向拒绝，不能保存为 opaque token 或当作 identifier expression。
 - block element 之间使用**显式分号 `;`** 或**语法换行（LF / CRLF）**进行分隔。换行默认作为
@@ -332,7 +332,8 @@ AST 形状提前伪造结论。
 - while 进入循环头时清除可能被循环写入或回边改变的旧事实；每次条件成立只把稳定 place
   的 true facts 传给 body。赋值先检查 RHS 再 kill；normal/continue 不把本轮新收窄直接
   带回头。退出不新增 condition-false 或 break 推导事实，既有必须 kill 的来源仍失效。
-  稳定不可变来源规则不变；零次执行、嵌套循环仍遵循本规则，不启用固定点或 borrow var。
+  稳定不可变来源规则不变；零次执行、嵌套循环仍遵循本规则，不启用固定点。
+  [`borrow var`](10-ownership-borrowing-drop.md#只读游标) 的换绑按赋值清除事实。
 
 ### `when` 条件、覆盖域与重复
 

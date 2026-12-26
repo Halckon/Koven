@@ -75,7 +75,7 @@ pub(super) fn add_mutability_toggle_refactors(
         let (expected_kw, replacement_kw, title) = match kind {
             VariableKind::Val => ("val", "var", "Convert 'val' to 'var'"),
             VariableKind::Var => ("var", "val", "Convert 'var' to 'val'"),
-            VariableKind::BorrowVal(_) => continue,
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => continue,
         };
         let kw_end = item_span.start().saturating_add(expected_kw.len());
         if kw_end > item_span.end() || text.get(item_span.start()..kw_end) != Some(expected_kw) {

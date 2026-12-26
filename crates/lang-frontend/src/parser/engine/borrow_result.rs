@@ -45,12 +45,8 @@ pub(super) const fn is_borrow_local_start_tail(
 }
 
 #[inline]
-pub(super) const fn borrow_local_contract_is_invalid(
-    is_borrow: bool,
-    immutable: bool,
-    conditional: bool,
-) -> bool {
-    !is_borrow || !immutable || conditional
+pub(super) const fn borrow_local_contract_is_invalid(is_borrow: bool, conditional: bool) -> bool {
+    !is_borrow || conditional
 }
 
 impl Parser<'_> {
@@ -147,17 +143,20 @@ impl Parser<'_> {
         if conditional {
             self.bump()?;
         }
-        let immutable = self.current_is_keyword(Keyword::Val);
+        let kind = if is_borrow && self.current_is_keyword(Keyword::Var) {
+            VariableKind::BorrowVar(marker)
+        } else {
+            VariableKind::BorrowVal(marker)
+        };
         self.bump()?;
-        if borrow_local_contract_is_invalid(is_borrow, immutable, conditional) {
+        if borrow_local_contract_is_invalid(is_borrow, conditional) {
             self.emit(
                 codes::INVALID_BORROW_CONTRACT,
-                "only ordinary 'borrow val' local bindings are supported",
+                "only ordinary 'borrow val' and 'borrow var' local bindings are supported",
                 marker,
             )?;
         }
-        let declaration =
-            self.parse_local_variable_declaration(marker, VariableKind::BorrowVal(marker), stops)?;
+        let declaration = self.parse_local_variable_declaration(marker, kind, stops)?;
         let span = self.ast.items().get(declaration)?.span();
         self.add_statement(span, Statement::LocalVariable { declaration })
     }

@@ -4,6 +4,7 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_cursor;
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
@@ -917,10 +918,10 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
-        if let crate::parser::VariableKind::BorrowVal(borrow_span) = kind
+        if let Some(borrow_span) = kind.borrow_marker()
             && !self.borrows_a_move_only_element(symbol, *initializer)?
         {
-            return self.declare_borrow(symbol, *initializer, bytes(*borrow_span), span);
+            return self.declare_borrow(symbol, *initializer, *kind, bytes(borrow_span), span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {
@@ -940,7 +941,7 @@ impl Builder<'_> {
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
             && self.project_case_initializer(*initializer, class.0)?)
-            || if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+            || if kind.borrow_marker().is_some() {
                 self.reject_borrow_element_move(*initializer)?
             } else {
                 self.reject_component_move(*initializer)?
@@ -969,7 +970,7 @@ impl Builder<'_> {
             Val::Other => {
                 self.push(Op::Init(local), span);
                 // 借用局部的元素移出等拒绝路径也可能建槽，不作为自有来源。
-                if !matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                if kind.borrow_marker().is_none() {
                     self.record_owned_local(local, class.0, *initializer)?;
                 }
             }

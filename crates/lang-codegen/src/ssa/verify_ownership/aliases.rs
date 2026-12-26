@@ -480,6 +480,7 @@ impl AliasRoots {
                         }
                     }
                     Operation::SharedReborrow { source }
+                    | Operation::SharedLoanRebase { source, .. }
                     | Operation::ExclusiveRootReborrow { source }
                     | Operation::CallableViewOf { source }
                     | Operation::SharedReferenceFollow { source }
@@ -614,6 +615,7 @@ pub(in crate::ssa) mod map {
                             (source, true)
                         }
                         Operation::SharedReborrow { source }
+                        | Operation::SharedLoanRebase { root: source, .. }
                         | Operation::ExclusiveRootReborrow { source }
                         | Operation::CallableViewOf { source }
                         | Operation::SharedHeapFieldLoan { base: source, .. }
@@ -699,7 +701,10 @@ pub(in crate::ssa) mod map {
                 self.active_descendant_among(parent, state.loans.iter().copied())
             }
 
-            fn unique_origin(&self, loan: LoanId) -> Option<LoanId> {
+            pub(in crate::ssa::verify_ownership) fn unique_origin(
+                &self,
+                loan: LoanId,
+            ) -> Option<LoanId> {
                 let origins = self.flows.origins.get(&loan)?;
                 (origins.len() == 1).then(|| *origins.first().expect("unique origin"))
             }

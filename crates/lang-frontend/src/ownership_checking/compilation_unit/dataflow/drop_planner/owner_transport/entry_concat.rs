@@ -50,7 +50,7 @@ impl DropPlanner<'_, '_> {
                 return None;
             };
             if *initializer == expression {
-                found = !matches!(kind, crate::parser::VariableKind::BorrowVal(_));
+                found = kind.borrow_marker().is_none();
                 break;
             }
         }

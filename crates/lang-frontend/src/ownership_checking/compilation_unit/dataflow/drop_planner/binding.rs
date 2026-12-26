@@ -63,7 +63,7 @@ impl DropPlanner<'_, '_> {
         else {
             return Ok(true);
         };
-        if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+        if kind.borrow_marker().is_some() {
             self.reject_owner_expression(
                 initializer,
                 crate::ownership_checking::UnitOwnerUnsupportedReason::Syntax,

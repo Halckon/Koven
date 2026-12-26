@@ -619,6 +619,9 @@ pub(super) fn verify_operation(
         Operation::ExclusiveRootReborrow { source } => {
             storage::exclusive_reborrow_contract(function, *source, &results)
         }
+        Operation::SharedLoanRebase { root, source } => {
+            storage::shared_loan_rebase_contract(function, *root, *source, &results)
+        }
         Operation::SharedReborrow { source } => {
             match (
                 function

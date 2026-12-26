@@ -77,6 +77,7 @@ pub(super) fn build_inner<'a>(
         scoped_snapshots: scoped_snapshot_origin::Plans::new(inputs)?,
         storage_free_nulls: BTreeSet::new(),
         borrowed: BTreeMap::new(),
+        cursors: borrow_cursor::CursorRoots::default(),
         borrowed_cases: Vec::new(),
         capture_loans: Vec::new(),
         direct_capture_worker: None,

@@ -56,6 +56,27 @@ pub(super) fn exclusive_reborrow_contract(
     ) && results == [ty]
 }
 
+/// 归根保持 `source` 的类型与表示，两个操作数都须是共享 loan。
+pub(super) fn shared_loan_rebase_contract(
+    function: &Function,
+    root: model::LoanId,
+    source: model::LoanId,
+    results: &[EntityType],
+) -> bool {
+    let shared = |loan| {
+        let ty = entity_type(function, EntityId::Loan(loan));
+        matches!(
+            ty,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                ..
+            }
+        )
+        .then_some(ty)
+    };
+    shared(root).is_some() && shared(source).is_some_and(|ty| results == [ty])
+}
+
 pub(super) fn element_swap_contract(
     function: &Function,
     root: Option<ValueId>,

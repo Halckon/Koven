@@ -46,21 +46,24 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
         copyable_elvis: impl Fn(ExpressionId, ExpressionId, ExpressionId) -> bool,
         independent_lambda: impl Fn(ExpressionId) -> bool,
     ) -> Result<Option<Self>, OwnershipCheckingError> {
-        let mut declares_borrow = false;
+        let (mut declares_borrow, mut declares_cursor) = (false, false);
         for &statement in elements {
             if let Statement::LocalVariable { declaration } =
                 parsed.ast().statements().get(statement)?.payload()
-                && matches!(
-                    parsed.ast().items().get(*declaration)?.payload(),
-                    Item::Variable {
-                        kind: VariableKind::BorrowVal(_),
-                        ..
-                    }
-                )
+                && let Item::Variable { kind, .. } =
+                    parsed.ast().items().get(*declaration)?.payload()
             {
-                declares_borrow = true;
-                break;
+                declares_borrow |= matches!(kind, VariableKind::BorrowVal(_));
+                declares_cursor |= matches!(kind, VariableKind::BorrowVar(_));
             }
+        }
+        if declares_cursor {
+            // 已证明的 Range 闭合控制沿用下方规则；两者同现时保守持有到作用域退出。
+            return if closed_control.is_none() {
+                Self::build_cursor_scope(parsed, elements, root)
+            } else {
+                Ok(None)
+            };
         }
         if !declares_borrow {
             return Ok(None);
@@ -113,6 +116,45 @@ impl<S: Copy + Ord> StraightLineBorrowUses<S> {
             else {
                 return Ok(None);
             };
+            future.extend(uses);
+        }
+        Ok(Some(Self { after }))
+    }
+
+    /// 声明了 `borrow var` 的作用域：循环等控制流语句整体算作一次使用（SPEC-1381）。
+    ///
+    /// 语句内出现的每个名称都计入，不区分是否可达，所以只会推迟结束点。借用局部不能被闭包捕获，
+    /// 但闭包环境可能另有来源关系，出现 lambda 时整个作用域保守持有到退出。
+    fn build_cursor_scope(
+        parsed: &ParsedFile,
+        elements: &[StatementId],
+        mut root: impl FnMut(ExpressionId) -> Result<Option<S>, OwnershipCheckingError>,
+    ) -> Result<Option<Self>, OwnershipCheckingError> {
+        let ast = parsed.ast();
+        let mut spans = Vec::with_capacity(elements.len());
+        for &statement in elements {
+            spans.push(ast.statements().get(statement)?.span());
+        }
+        let mut uses = vec![BTreeSet::new(); elements.len()];
+        for (expression, node) in ast.expressions().iter() {
+            // 块元素按源码顺序排列且互不重叠。
+            let index = spans.partition_point(|span| span.end() < node.span().end());
+            if spans
+                .get(index)
+                .is_none_or(|span| node.span().start() < span.start())
+            {
+                continue;
+            }
+            match node.payload() {
+                Expression::Name => uses[index].extend(root(expression)?),
+                Expression::Lambda { .. } | Expression::Error => return Ok(None),
+                _ => {}
+            }
+        }
+        let mut after = BTreeMap::new();
+        let mut future = BTreeSet::new();
+        for (statement, uses) in elements.iter().zip(uses).rev() {
+            after.insert(statement.index(), future.clone());
             future.extend(uses);
         }
         Ok(Some(Self { after }))

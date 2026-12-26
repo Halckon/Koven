@@ -207,6 +207,7 @@ pub(in crate::ssa) mod proof {
                     Some(state[content_index(self.function, EntityId::Place(*place))])
                 }
                 Operation::SharedReborrow { source }
+                | Operation::SharedLoanRebase { source, .. }
                 | Operation::CallableViewOf { source }
                 | Operation::RangeElementPlace { view: source, .. }
                 | Operation::SharedFieldLoan { base: source, .. }
