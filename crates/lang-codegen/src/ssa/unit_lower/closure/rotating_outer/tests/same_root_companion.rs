@@ -289,9 +289,11 @@ fn assert_both_native_reads_before_release(ir: &str, rooted: bool) {
     let executable = dir.join("shared-pair");
     std::fs::write(
         &input,
-        ir.replace("@malloc(", "@tracked_malloc(")
-            .replace("@free(", "@tracked_free(")
-            .replace("@write(", "@tracked_write("),
+        crate::test_support::hook_writes(
+            &ir.replace("@malloc(", "@tracked_malloc(")
+                .replace("@free(", "@tracked_free("),
+            "tracked_write",
+        ),
     )
     .unwrap();
     std::fs::write(

@@ -367,6 +367,9 @@ mod channel_frontend;
 mod channel_native;
 #[path = "native_cli/collection_algorithms_value_class.rs"]
 mod collection_algorithms_value_class;
+#[cfg(unix)]
+#[path = "native_cli/concurrent_output.rs"]
+mod concurrent_output;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
 #[path = "native_cli/lambda_return_inference.rs"]

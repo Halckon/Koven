@@ -694,7 +694,9 @@ pub(crate) mod string_tests {
         assert!(ir.contains("call void @llvm.memcpy"));
         assert!(ir.contains("icmp ult i64"));
         assert!(ir.contains("load i8, ptr"));
-        assert_eq!(ir.matches("call i64 @write(i32 1, ptr").count(), 2);
+        // SPEC-1337：一次 println 只有一处写出调用，正文与 LF 由 helper 内唯一的 writev 提交。
+        assert_eq!(ir.matches("call i32 @koven.println.write(ptr").count(), 1);
+        assert_eq!(ir.matches("call i64 @writev(i32 1, ptr").count(), 1);
         assert!(ir.contains("extractvalue %koven.string"));
         assert!(ir.contains("call void @free(ptr"));
     }

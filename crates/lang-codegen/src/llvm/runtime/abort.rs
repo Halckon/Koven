@@ -4,6 +4,11 @@
 //! `  at <logical-path>:<line>:<column>\n` to stderr, ignores write failures, then calls
 //! `abort()`. Messages are either fixed text, the `error(message)` String bytes, or the
 //! index bounds text with run-time integers.
+//!
+//! In modules that create threads the reports are queued so that every started report is
+//! complete before the process terminates; see [`turns`] (SPEC-1337).
+
+mod turns;
 
 use inkwell::{
     AddressSpace, IntPredicate,
@@ -16,7 +21,7 @@ use inkwell::{
     },
 };
 
-use super::{RuntimeAbi, add_noreturn_attribute};
+use super::{RuntimeAbi, add_noreturn_attribute, stdout_write::declare};
 use crate::llvm::{LlvmAdapterError, decimal};
 
 const STDERR: u64 = 2;
@@ -61,11 +66,19 @@ impl<'ctx> AbortHelpers<'ctx> {
         size_type: IntType<'ctx>,
         write: FunctionValue<'ctx>,
         abort: FunctionValue<'ctx>,
+        threads: bool,
     ) -> Result<Self, LlvmAdapterError> {
         let pointer = context.ptr_type(AddressSpace::default());
         let i64_type = context.i64_type();
         let write_bytes = define_write_bytes(context, llvm, size_type, write)?;
         let write_decimal = define_write_decimal(context, llvm, size_type, write_bytes)?;
+        // A module without threads keeps the plain sequence: write, then abort.
+        let (begin, terminate) = if threads {
+            let (begin, end) = turns::define(context, llvm, abort)?;
+            (Some(begin), end)
+        } else {
+            (None, abort)
+        };
 
         let report = llvm.add_function(
             "koven.abort.report",
@@ -84,6 +97,9 @@ impl<'ctx> AbortHelpers<'ctx> {
         {
             let builder = context.create_builder();
             builder.position_at_end(context.append_basic_block(report, "entry"));
+            if let Some(begin) = begin {
+                call(&builder, begin, &[])?;
+            }
             let parameter = |index| report.get_nth_param(index).expect("abort report parameter");
             write_text(&builder, size_type, write_bytes, "abort: ", "abort.prefix")?;
             call(
@@ -97,7 +113,7 @@ impl<'ctx> AbortHelpers<'ctx> {
                 write_bytes,
                 &[parameter(2).into(), parameter(3).into()],
             )?;
-            call(&builder, abort, &[])?;
+            call(&builder, terminate, &[])?;
             builder.build_unreachable()?;
         }
 
@@ -118,6 +134,9 @@ impl<'ctx> AbortHelpers<'ctx> {
         {
             let builder = context.create_builder();
             builder.position_at_end(context.append_basic_block(report_index, "entry"));
+            if let Some(begin) = begin {
+                call(&builder, begin, &[])?;
+            }
             let parameter = |index| {
                 report_index
                     .get_nth_param(index)
@@ -151,7 +170,7 @@ impl<'ctx> AbortHelpers<'ctx> {
                 write_bytes,
                 &[parameter(2).into(), parameter(3).into()],
             )?;
-            call(&builder, abort, &[])?;
+            call(&builder, terminate, &[])?;
             builder.build_unreachable()?;
         }
         Ok(Self {
@@ -347,6 +366,27 @@ impl<'ctx> RuntimeAbi<'ctx> {
             self.size_type.const_int(length, false),
         ))
     }
+}
+
+/// Terminates without a report, for runtime helpers that have no message to print. In a module
+/// with threads it still waits for the reports that already started (SPEC-1337).
+pub(in crate::llvm::runtime) fn emit_unreported_abort<'ctx>(
+    context: &'ctx Context,
+    llvm: &LlvmModule<'ctx>,
+    builder: &Builder<'ctx>,
+) -> Result<(), LlvmAdapterError> {
+    if let (Some(begin), Some(end)) = (
+        llvm.get_function(turns::BEGIN),
+        llvm.get_function(turns::END),
+    ) {
+        call(builder, begin, &[])?;
+        call(builder, end, &[])?;
+    } else {
+        let abort = declare(llvm, "abort", context.void_type().fn_type(&[], false))?;
+        call(builder, abort, &[])?;
+    }
+    builder.build_unreachable()?;
+    Ok(())
 }
 
 /// `koven.abort.write(ptr, len)`: writes to stderr, retrying short writes and ignoring
