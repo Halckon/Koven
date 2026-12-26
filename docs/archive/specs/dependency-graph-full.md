@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1195 份）"]
+subgraph Garchive["已完成（archive，1206 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1204,11 +1204,6 @@ subgraph Garchive["已完成（archive，1195 份）"]
   S1405["S1405<br/>顺序容器与 Map 的安全成员访问 ?.size"]
   S1406["S1406<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
   S1407["S1407<br/>可空与非空 String 的 ?.length、?.isEmpty() 与 IntRange/LongRange 的 ?.size"]
-end
-subgraph Gactive["现行 active"]
-  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
-  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
-  S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
   S1409["S1409<br/>M1 第四窗口与 K02 收益复核"]
   S1410["S1410<br/>K02 直线样本与范围反例清单"]
   S1411["S1411<br/>K03 连续独占调用的结束身份"]
@@ -1220,6 +1215,11 @@ subgraph Gactive["现行 active"]
   S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
   S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
   S1420["S1420<br/>源码包索引和发布身份离线核验"]
+end
+subgraph Gactive["现行 active"]
+  S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
+  S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
+  S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4067,20 +4067,20 @@ S1418 --> S1420
 | SPEC-1405 | archive | [1405-v1-n03-nullable-container-map-safe-size.md](1405-v1-n03-nullable-container-map-safe-size.md) |
 | SPEC-1406 | archive | [1406-v1-n03-nullable-borrowed-container-map-safe-size.md](1406-v1-n03-nullable-borrowed-container-map-safe-size.md) |
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
+| SPEC-1409 | archive | [1409-m1-k02-window-four.md](1409-m1-k02-window-four.md) |
+| SPEC-1410 | archive | [1410-k02-eligibility.md](1410-k02-eligibility.md) |
+| SPEC-1411 | archive | [1411-k03-consecutive-inout.md](1411-k03-consecutive-inout.md) |
+| SPEC-1412 | archive | [1412-k04-branch-reinit.md](1412-k04-branch-reinit.md) |
+| SPEC-1413 | archive | [1413-package-resolution-contract.md](1413-package-resolution-contract.md) |
+| SPEC-1414 | archive | [1414-koven-project-driver.md](1414-koven-project-driver.md) |
+| SPEC-1415 | archive | [1415-dual-tool-preview-contract.md](1415-dual-tool-preview-contract.md) |
+| SPEC-1417 | archive | [1417-k02-independent-equivalence.md](1417-k02-independent-equivalence.md) |
+| SPEC-1418 | archive | [1418-offline-package-resolver.md](1418-offline-package-resolver.md) |
+| SPEC-1419 | archive | [1419-pinned-git-snapshot.md](1419-pinned-git-snapshot.md) |
+| SPEC-1420 | archive | [1420-offline-registry-source-index.md](1420-offline-registry-source-index.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1409 | active | [1409-m1-k02-window-four.md](../../specs/active/1409-m1-k02-window-four.md) |
-| SPEC-1410 | active | [1410-k02-eligibility.md](../../specs/active/1410-k02-eligibility.md) |
-| SPEC-1411 | active | [1411-k03-consecutive-inout.md](../../specs/active/1411-k03-consecutive-inout.md) |
-| SPEC-1412 | active | [1412-k04-branch-reinit.md](../../specs/active/1412-k04-branch-reinit.md) |
-| SPEC-1413 | active | [1413-package-resolution-contract.md](../../specs/active/1413-package-resolution-contract.md) |
-| SPEC-1414 | active | [1414-koven-project-driver.md](../../specs/active/1414-koven-project-driver.md) |
-| SPEC-1415 | active | [1415-dual-tool-preview-contract.md](../../specs/active/1415-dual-tool-preview-contract.md) |
-| SPEC-1417 | active | [1417-k02-independent-equivalence.md](../../specs/active/1417-k02-independent-equivalence.md) |
-| SPEC-1418 | active | [1418-offline-package-resolver.md](../../specs/active/1418-offline-package-resolver.md) |
-| SPEC-1419 | active | [1419-pinned-git-snapshot.md](../../specs/active/1419-pinned-git-snapshot.md) |
-| SPEC-1420 | active | [1420-offline-registry-source-index.md](../../specs/active/1420-offline-registry-source-index.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
