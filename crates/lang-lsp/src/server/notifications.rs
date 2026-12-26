@@ -33,6 +33,11 @@ impl WorkspaceSelection {
             reload_pending: false,
         }
     }
+
+    /// 启动时的首次分析失败，等同于一次未完成的重载。
+    pub(super) fn mark_reload_pending(&mut self) {
+        self.reload_pending = true;
+    }
 }
 
 fn collect_open_overlays(docs: &BTreeMap<String, OpenDocument>) -> BTreeMap<String, OpenText> {
@@ -94,7 +99,10 @@ pub(super) fn report_discovery_error(
     }
 }
 
-fn show_error(connection: &Connection, message: String) -> Result<(), super::ServerError> {
+pub(super) fn show_error(
+    connection: &Connection,
+    message: String,
+) -> Result<(), super::ServerError> {
     super::send_notification(
         connection,
         "window/showMessage",
