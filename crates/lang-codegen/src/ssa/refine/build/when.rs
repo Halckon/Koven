@@ -877,27 +877,7 @@ impl Builder<'_, '_> {
             && self.move_only(root_ty)
         {
             if let Some(symbol) = self.inputs.borrowed_enum_subject(expression, root_ty) {
-                let loan = if self
-                    .inputs
-                    .borrowed_enum_this(root_ty)
-                    .is_some_and(|(_, receiver)| receiver == symbol)
-                {
-                    self.receiver
-                } else {
-                    self.borrowed.get(&symbol).copied()
-                }
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.span(expression)))?;
-                if self.body.slots[loan.0]
-                    != (EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target: self.ssa_type(root_ty, self.span(expression))?,
-                    })
-                {
-                    return Err(error(
-                        LoweringErrorKind::InvalidModel,
-                        self.span(expression),
-                    ));
-                }
+                let loan = self.borrowed_enum_loan(symbol, root_ty, self.span(expression))?;
                 let mut current = expression;
                 let mut operands = vec![current];
                 while let (Expression::Group { expression: inner }, _) = self.node(current)? {

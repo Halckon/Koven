@@ -496,7 +496,7 @@ impl Checker<'_, '_> {
             }
             let root = self.id(self.ungrouped(expression));
             if let Some(field) = self.inputs.borrowed_case_field(root) {
-                let admitted = self.borrowed_cases.contains(&field.case)
+                let admitted = self.active_borrowed_case(&field)
                     && self
                         .inputs
                         .shared_field_operand_target(binary, expression)
@@ -595,7 +595,7 @@ impl Checker<'_, '_> {
             return None;
         }
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             self.migrated |= active;
             return active.then_some(field_ty);
         }

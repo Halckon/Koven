@@ -1445,3 +1445,4 @@
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
+- [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄

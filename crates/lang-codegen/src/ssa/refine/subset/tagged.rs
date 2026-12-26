@@ -390,7 +390,19 @@ impl Checker<'_, '_> {
         };
         (self.enum_type(operand_type) || self.box_enum_type(operand_type))
             && self.type_test_target(type_ref, operand_type)
-            && self.enum_place(operand)
+            && (self
+                .inputs
+                .borrowed_enum_subject(operand, operand_type)
+                .is_some()
+                || self.enum_place(operand))
+    }
+
+    /// 借用枚举的载荷可读：处于已匹配的 `when` 分支，或接收者的静态类型已收窄到该 case。
+    pub(super) fn active_borrowed_case(
+        &self,
+        field: &crate::ssa::refine::borrowed_box::CaseField,
+    ) -> bool {
+        field.typed_case || self.borrowed_cases.contains(&field.case)
     }
 
     /// `this` or a known local/parameter name, read without a drop of its own.
@@ -431,7 +443,7 @@ impl Checker<'_, '_> {
                 return false;
             }
             self.migrated = true;
-            return self.borrowed_cases.contains(&field.case);
+            return self.active_borrowed_case(&field);
         }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {

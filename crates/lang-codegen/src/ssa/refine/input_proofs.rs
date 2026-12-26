@@ -404,6 +404,39 @@ impl RefineInputs<'_> {
                 .zip(&self.modes)
                 .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
                 && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+            || self.loop_lent_binding(symbol)
+    }
+
+    /// 顺序容器或 Map 循环引入的绑定：元素、分量在循环体内以共享借用交付，与借用形参等价。
+    pub(super) fn loop_lent_binding(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::{
+            name_resolution::SymbolKind, ownership_checking::OwnershipBindingKind,
+        };
+        self.binding_symbol_kind(symbol) == Some(SymbolKind::ForBinding)
+            && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+    }
+
+    /// 已形成的自有局部。解构绑定不在 `formed_owned_locals` 里（那里只收 `val`/`var`），
+    /// 但解构语句会把每个分量放进独立的自有存储。
+    pub(super) fn holds_owned_local(&self, symbol: UnitSymbolId) -> bool {
+        self.owned
+            .formed_owned_locals()
+            .binary_search(&symbol)
+            .is_ok()
+            || self.binding_symbol_kind(symbol)
+                == Some(lang_frontend::name_resolution::SymbolKind::DestructuringBinding)
+    }
+
+    pub(super) fn binding_symbol_kind(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<lang_frontend::name_resolution::SymbolKind> {
+        self.names
+            .names()
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|unit| unit.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.kind())
     }
 
     // Only existing nullable class storage behind a shared loan can contribute

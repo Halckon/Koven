@@ -24,6 +24,8 @@ pub(super) struct Case {
 pub(super) struct CaseField {
     pub(super) case: Case,
     pub(super) index: usize,
+    /// 接收者的静态类型已收窄到该 case；隐式 `this` 的裸载荷名没有这一证据。
+    pub(super) typed_case: bool,
 }
 
 impl RefineInputs<'_> {
@@ -87,11 +89,12 @@ impl RefineInputs<'_> {
             return Some(symbol);
         }
         (self.typed.copyability(root) == Copyability::MoveOnly
-            && self
-                .parameters
-                .iter()
-                .zip(&self.modes)
-                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            && (self.loop_lent_binding(symbol)
+                || self
+                    .parameters
+                    .iter()
+                    .zip(&self.modes)
+                    .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
             && self
                 .typed
                 .symbol_type(symbol)
@@ -114,11 +117,7 @@ impl RefineInputs<'_> {
         let span = node.span();
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         if symbol.source_unit() != self.source_unit
-            || self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_err()
+            || !self.holds_owned_local(symbol)
             || self.parameters.contains(&symbol)
         {
             return None;
@@ -345,6 +344,7 @@ impl RefineInputs<'_> {
         Some(CaseField {
             case: Case { symbol, root, case },
             index,
+            typed_case: known_case.is_some(),
         })
     }
 

@@ -126,6 +126,8 @@ fn symbol_named(
 mod assignments;
 #[path = "multifile_type_checking/baseline_regressions.rs"]
 mod baseline_regressions;
+#[path = "multifile_type_checking/binding_narrowing.rs"]
+mod binding_narrowing;
 #[path = "multifile_type_checking/body_recovery.rs"]
 mod body_recovery;
 #[path = "multifile_type_checking/control_flow.rs"]
