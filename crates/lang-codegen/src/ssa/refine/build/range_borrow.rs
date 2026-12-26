@@ -29,7 +29,7 @@ use crate::ssa::{
     refine::body::{ROp, RTerm, Slot},
 };
 
-type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
+pub(super) type BorrowCallOperand = (Slot, Vec<Slot>, Option<ExpressionId>);
 
 struct ResultOperandEvidence<'a> {
     local_policy: Option<Policy>,
@@ -497,9 +497,8 @@ impl Builder<'_, '_> {
         let key = descriptor.key().expression();
         let key_span = self.span(key);
         let key_type = self.c(descriptor.key_type());
-        let lift = (self.expression_type(key)? != key_type).then_some(key_type);
         let Some((key_loan, key_created, key_read)) =
-            self.borrow_call_operand_loan(key, lift, key_span)?
+            self.require_key_operand(key, key_type, key_span)?
         else {
             return Ok(None);
         };
@@ -561,7 +560,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn borrow_call_operand_loan(
+    pub(super) fn borrow_call_operand_loan(
         &mut self,
         expression: ExpressionId,
         copy_to: Option<UnitTypeId>,
@@ -621,7 +620,7 @@ impl Builder<'_, '_> {
                     .map(Some);
             }
         }
-        let Some(owner) = self.required(expression)? else {
+        let Some(owner) = self.required_element(expression)? else {
             return Ok(None);
         };
         let owner = if let Some(parameter) = copy_to {

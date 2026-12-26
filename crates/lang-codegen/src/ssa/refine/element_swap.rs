@@ -186,7 +186,7 @@ impl RefineInputs<'_> {
             });
         }
         self.inout_field(call, place.value, primitive.value_type())
-            .filter(|field| self.is_inout_parameter(field.owner))
+            .filter(|field| field.narrowed.is_none() && self.is_inout_parameter(field.owner))
             .map(BorrowedReplace::Field)
     }
 
@@ -236,7 +236,10 @@ impl RefineInputs<'_> {
                 {
                     SwapOperand::ReceiverField(field)
                 } else {
-                    SwapOperand::Field(self.inout_field(call, arg.value, primitive.value_type())?)
+                    SwapOperand::Field(
+                        self.inout_field(call, arg.value, primitive.value_type())
+                            .filter(|field| field.narrowed.is_none())?,
+                    )
                 };
                 operands.push(operand);
                 continue;

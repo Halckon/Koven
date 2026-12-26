@@ -23,7 +23,7 @@ pub(super) fn build_key_hash<'ctx>(
     key: BasicValueEnum<'ctx>,
     name: &str,
 ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
-    if let Some(inner) = module.nullable_int_map_key_payload(key_ty) {
+    if let Some((inner, niche)) = module.nullable_map_key_payload(key_ty) {
         let helper = NullableKey {
             context,
             llvm,
@@ -32,11 +32,14 @@ pub(super) fn build_key_hash<'ctx>(
             module,
             key_ty,
             inner,
+            niche,
         }
         .hash()?;
         return call_key_helper(builder, helper, &[key.into()], name);
     }
     match module.type_kind(key_ty) {
+        // Unit 只有一个值：没有可读取的位，哈希固定、恒等。
+        Some(SsaTypeKind::Unit) => Ok(runtime.size_type().const_zero()),
         Some(SsaTypeKind::Integer { bits: 64, .. }) => {
             // MurmurHash3's fmix64 mixes all key bits before masking the bucket index.
             let ty = context.i64_type();
@@ -237,7 +240,7 @@ pub(super) fn build_key_equal<'ctx>(
     right: BasicValueEnum<'ctx>,
     name: &str,
 ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
-    if let Some(inner) = module.nullable_int_map_key_payload(key_ty) {
+    if let Some((inner, niche)) = module.nullable_map_key_payload(key_ty) {
         let helper = NullableKey {
             context,
             llvm,
@@ -246,11 +249,13 @@ pub(super) fn build_key_equal<'ctx>(
             module,
             key_ty,
             inner,
+            niche,
         }
         .equal()?;
         return call_key_helper(builder, helper, &[left.into(), right.into()], name);
     }
     match module.type_kind(key_ty) {
+        Some(SsaTypeKind::Unit) => Ok(context.bool_type().const_all_ones()),
         Some(SsaTypeKind::Integer { .. } | SsaTypeKind::Boolean | SsaTypeKind::Char) => {
             let left_int = left.into_int_value();
             let right_int = right.into_int_value();

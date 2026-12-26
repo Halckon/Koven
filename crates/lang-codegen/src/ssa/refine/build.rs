@@ -276,10 +276,7 @@ impl Builder<'_, '_> {
 
     /// Typed facts carry template types; a generic instance reads them concretely.
     pub(super) fn expression_type_of(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
-        self.inputs
-            .typed
-            .expression_type(id)
-            .and_then(|ty| self.inputs.concrete(ty))
+        self.inputs.concrete_expression_type(id)
     }
 
     pub(super) fn symbol_type(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {

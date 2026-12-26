@@ -11,7 +11,7 @@ use lang_frontend::{
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode,
+        BuiltinType, Copyability, ExpressionCategory, IntrinsicTypeConstructor, ParameterMode,
         UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId,
         UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
@@ -320,8 +320,8 @@ impl Checker<'_, '_> {
         let key = descriptor.key().expression();
         let value = descriptor.value().expression();
         let key_diverges = self.expression_type(key).is_some_and(|ty| self.nothing(ty));
-        let ok = self.key_or_nothing(key, key_ty)
-            && self.expression(key)
+        let ok = (self.key_or_nothing(key, key_ty) || self.adaptable_element(key, key_ty))
+            && self.delivered(key)
             && (key_diverges
                 || ((self.adaptable_element(value, value_ty)
                     || self
@@ -340,14 +340,48 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn map_query_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        if self.move_only_key_as_nullable(key, key_ty) {
+            return self.lent_nullable_key(key, key_ty) || self.temporary_key(key);
+        }
         self.key_or_nothing(key, key_ty)
             && (self.borrowed_string_name(key)
-                || (matches!(self.kind(key_ty), Some(UnitTypeKind::Nominal { .. }))
-                    && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
-                        self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
-                    })
-                    && self.borrowed_move_only_name(key, key_ty))
+                || (matches!(
+                    self.kind(key_ty),
+                    Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Nullable(_))
+                ) && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
+                    self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                }) && self.borrowed_move_only_name(key, key_ty))
                 || self.expression(key))
+    }
+
+    /// MoveOnly 的 `T` 用于 `T?` 键。
+    fn move_only_key_as_nullable(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.copyability_of(key_ty) != Copyability::Copyable
+            && self.expression_type(key) != Some(key_ty)
+            && self.adaptable_element(key, key_ty)
+    }
+
+    /// 临时值可装入可空层，由本次查询之后的析构一并释放；具名所有者不能这样移走。
+    fn temporary_key(&mut self, key: ExpressionId) -> bool {
+        let id = self.id(key);
+        (self.inputs.typed.expression_category(id) == Some(ExpressionCategory::Temporary)
+            || self
+                .inputs
+                .constant_owned
+                .is_some_and(|owned| owned.materialization_at(id).is_some()))
+            && self.expression(key)
+    }
+
+    /// 具名键原地借出：已判空的名字借出它声明的 `T?`，同布局的 `T` 改用可空视图。
+    fn lent_nullable_key(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.inputs
+            .nullable_query_key(key, key_ty)
+            .is_some_and(|(symbol, _)| {
+                self.known.contains(&symbol)
+                    && !self.callables.contains(&symbol)
+                    && !self.is_map_remove_symbol(symbol)
+                    && self.parameter_mode(symbol) != Some(ParameterMode::Inout)
+            })
     }
 
     fn map_consume(&mut self, expression: ExpressionId) -> bool {

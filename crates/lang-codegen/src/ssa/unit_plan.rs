@@ -754,6 +754,14 @@ pub(super) fn plan_unit_root_set_inner(
             &mut pending,
             &mut runtime_type_demands,
         )?;
+        callables.freeze_when_memberships(
+            source_token,
+            (template.source_unit, template.span),
+            &substitutions,
+            key.static_self(),
+            &mut pending,
+            &mut runtime_type_demands,
+        )?;
         callables.freeze_runtime_callbacks(
             source_token,
             &substitutions,

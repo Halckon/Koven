@@ -230,7 +230,7 @@ v0.92 起，`element in c` 与 `element !in c` 对静态类型为 `Array<T>`、`
    沿用 IEEE 754，`NaN` 永不被包含。`View` 只检查视图范围内的元素。`!in` 反转 `in` 的结果。
 4. 与普通方法调用 `c.contains(element)`（先 receiver 后实参）的求值顺序不同；二者结果相同。
 
-本节只定义二元表达式形态；`when` 分支条件中的 `in` / `!in` 仍按 [`when` 条件](06-blocks-control-flow.md#when-条件覆盖域与重复)只在整数 Range / Map 合同内检查。
+本节定义二元表达式形态；subjectful `when` 分支条件中的顺序容器 `in` / `!in`（v0.101）沿用本节比较合同，其定型、求值顺序、借用与覆盖差异见 [`when` 分支中的顺序容器包含性](06-blocks-control-flow.md#when-分支中的顺序容器包含性)。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 

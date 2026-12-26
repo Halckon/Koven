@@ -419,39 +419,24 @@ impl Checker<'_, '_> {
                                 self.expression_type(*condition) == Some(subject_type)
                                     && self.expression(*condition)
                             }
-                            WhenCondition::Contains { expression, .. }
-                                if self
-                                    .inputs
-                                    .typed
-                                    .map_when_membership(control, index, alternative)
-                                    .is_some() =>
-                            {
-                                self.inputs
-                                    .map_when_selector(
-                                        (control, index, alternative),
-                                        subject,
-                                        condition,
-                                    )
-                                    .is_some_and(|fact| {
-                                        let map = self.c(fact.map_type());
-                                        let key = self.c(fact.key_type());
-                                        self.map_kv(map).is_some_and(|(map_key, _)| map_key == key)
-                                            && (self
-                                                .named_container_owner(*expression, map, true)
-                                                .is_some()
-                                                || self.expression(*expression))
+                            WhenCondition::Contains { expression, .. } => self
+                                .when_membership(
+                                    (control, index, alternative),
+                                    subject,
+                                    subject_type,
+                                    condition,
+                                )
+                                .unwrap_or_else(|| {
+                                    let range_subject = if nullable_scalar {
+                                        nullable_inner.filter(|inner| self.integer_type(*inner))
+                                    } else {
+                                        (!tagged && !floating && !string && !nullable_string)
+                                            .then_some(subject_type)
+                                    };
+                                    range_subject.is_some_and(|target| {
+                                        self.range_condition(*expression, target)
                                     })
-                            }
-                            WhenCondition::Contains { expression, .. } => {
-                                let range_subject = if nullable_scalar {
-                                    nullable_inner.filter(|inner| self.integer_type(*inner))
-                                } else {
-                                    (!tagged && !floating && !string && !nullable_string)
-                                        .then_some(subject_type)
-                                };
-                                range_subject
-                                    .is_some_and(|target| self.range_condition(*expression, target))
-                            }
+                                }),
                             WhenCondition::TypeTest { type_ref, .. } => {
                                 (tagged && self.type_test_target(*type_ref, subject_type))
                                     || nullable_copy_enum_inner.is_some_and(|inner| {
