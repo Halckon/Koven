@@ -389,6 +389,44 @@ fn bare_builtin_callable_keeps_other_diagnostics() {
     }
 }
 
+/// 裸写内建函数后接可空运算符时，同样保留其他诊断；它自身由最终准入报 L0165。
+#[test]
+fn nullable_operators_on_bare_callables_keep_other_diagnostics() {
+    let mut failures = Vec::new();
+    for body in [
+        "println!!",
+        "(println)!!",
+        "mutableListOf!!",
+        "over!!",
+        "println?.x",
+        "println ?: 1",
+        "println.x!!",
+        "println?.x ?: 1",
+        "val q = println!!",
+        "println(println!!)",
+    ] {
+        let text = format!(
+            "package app\nfun over(): Unit {{ }}\nfun over(a: Int): Unit {{ }}\n\
+             fun broken(): Unit {{ {body} }}\nfun later(): Int = \"text\"\n"
+        );
+        let (snapshot, environment, _) = memory(&text, "file:///workspace/app/main.ko");
+        match analyze_unit_recovery(&snapshot, &environment) {
+            Err(error) => failures.push(format!("{body}: {error}")),
+            Ok((typed, _)) => {
+                let codes: Vec<_> = typed
+                    .diagnostics()
+                    .iter()
+                    .map(|diagnostic| diagnostic.code().to_string())
+                    .collect();
+                if codes != ["L0084"] {
+                    failures.push(format!("{body}: {codes:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn unrelated_type_error_revokes_grouped_borrow_handoff_and_transport_in_recovery() {
     use lang_frontend::ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget};

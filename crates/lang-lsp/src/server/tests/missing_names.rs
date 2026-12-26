@@ -191,7 +191,12 @@ fn bare_builtin_call_name_keeps_other_diagnostics_published() {
     initialize(&client);
     let uri: Uri = "file:///bare-builtin.ko".parse().expect("URI");
     let text = |call: &str| format!("fun f(): Unit {{ {call} }}\nfun g(): Int = \"text\"\n");
-    for (version, call) in [(1, "println"), (2, "mutableListOf"), (3, "println(\"x\")")] {
+    for (version, call) in [
+        (1, "println"),
+        (2, "mutableListOf"),
+        (3, "println!!"),
+        (4, "println(\"x\")"),
+    ] {
         if version == 1 {
             send_notification(
                 &client,
