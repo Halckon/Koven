@@ -332,6 +332,80 @@ fn release(app: &App, name: &str, version: &str, source: &str, edges: &str) -> S
     )
 }
 
+fn bridge(app: &App, dep: &str) {
+    write(
+        &app.0.join("bridge/project.toml"),
+        library("bridge", "", dep),
+    );
+    write(
+        &app.0.join("bridge/src/bridge/Bridge.ko"),
+        "package bridge\npublic fun id(): Int = 1\n",
+    );
+}
+
+#[test]
+fn removing_a_live_local_edge_frees_the_old_transitive_origin() {
+    let app = App::new();
+    app.upstream();
+    let direct = "bridge={path='../bridge'}";
+    app.declare(&format!("{direct}\n{EDGE}"));
+    bridge(&app, &EDGE.replace("textkit", "codec"));
+    ok(app.run(RESOLVE));
+    let old = app.lock();
+    let edge = format!("codec={{registry='{PRIVATE}',version='1'}}");
+    let toolkit = release(&app, "textkit", "1.0.0", LIB, &edge);
+    let codec = release(
+        &app,
+        "codec",
+        "1.0.0",
+        "package codec\npublic fun word(): String = \"new\"\n",
+        "",
+    );
+    write(
+        &app.0.join("private/index.toml"),
+        format!("schema='koven.registry'\nversion=1\nregistry='{PRIVATE}'\n{toolkit}{codec}"),
+    );
+    app.declare(&format!("{direct}\n{}", edge.replace("codec", "textkit")));
+    // The existing bridge -> codec edge must still protect its live Git origin.
+    fails(app.run(RESOLVE), "codec");
+    assert_eq!(app.lock(), old);
+    bridge(&app, "");
+    for args in [RESOLVE, &["update", "textkit", "--project", PROJECT]] {
+        write(&app.0.join("report/koven.lock"), &old);
+        ok(app.run(args));
+        assert!(!app.lock().contains(GIT));
+        ok(app.run(CHECK));
+    }
+}
+
+#[test]
+fn switching_a_git_root_to_a_local_project_releases_exclusive_descendants() {
+    let app = App::new();
+    app.upstream();
+    ok(app.run(RESOLVE));
+    app.declare("textkit={path='../textkit'}");
+    let edge = format!("codec={{registry='{PRIVATE}',version='1'}}");
+    write(
+        &app.0.join("textkit/project.toml"),
+        library("textkit", "", &edge),
+    );
+    write(&app.0.join("textkit/src/textkit/Lib.ko"), LIB);
+    let codec = release(
+        &app,
+        "codec",
+        "1.0.0",
+        "package codec\npublic fun word(): String = \"local\"\n",
+        "",
+    );
+    write(
+        &app.0.join("private/index.toml"),
+        format!("schema='koven.registry'\nversion=1\nregistry='{PRIVATE}'\n{codec}"),
+    );
+    ok(app.run(RESOLVE));
+    assert!(!app.lock().contains(GIT));
+    ok(app.run(CHECK));
+}
+
 #[test]
 fn explicit_git_to_private_migration_reuses_imports_and_offline_build() {
     let app = App::new();

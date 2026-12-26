@@ -76,18 +76,6 @@ impl<'a> Index<'a> {
             .iter()
             .map(|p| (p.name.as_str(), &p.source))
             .collect::<BTreeMap<_, _>>();
-        // A root changing the source of a library may also migrate its private
-        // dependencies. Shared descendants remain protected by unchanged roots.
-        let mut retained = BTreeSet::new();
-        for p in old.iter().rev() {
-            if retained.contains(&p.name)
-                || direct
-                    .get(&p.name)
-                    .is_some_and(|req| req.same_origin(&p.source))
-            {
-                retained.extend(p.dependencies.keys());
-            }
-        }
         let mut identities = BTreeMap::new();
         for p in catalog {
             validate_package(p)?;
@@ -95,6 +83,30 @@ impl<'a> Index<'a> {
                 && other != p
             {
                 return Err(format!("conflicting catalog entries for {:?}", p.name));
+            }
+        }
+        // Protect origins only along surviving paths from an unchanged root.
+        // Traverse the old lock in consumer-first order, but a mutable path
+        // project cannot retain children it no longer declares.
+        let mut retained = BTreeSet::new();
+        for p in old.iter().rev() {
+            if !retained.contains(&p.name)
+                && !direct
+                    .get(&p.name)
+                    .is_some_and(|req| req.same_origin(&p.source))
+            {
+                continue;
+            }
+            if p.source == Source::Local {
+                if let Some(current) = identities.get(&(&p.name, &p.source)) {
+                    retained.extend(
+                        p.dependencies
+                            .keys()
+                            .filter(|n| current.dependencies.contains_key(*n)),
+                    );
+                }
+            } else {
+                retained.extend(p.dependencies.keys());
             }
         }
         for p in old {
