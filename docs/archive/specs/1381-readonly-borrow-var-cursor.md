@@ -297,6 +297,15 @@ fun sumList(list: SinglyLinkedList): Long {
 | `lang-codegen --lib` 窄回归（`verify_ownership`、`borrow_return`、`provider_lifetime`、`field_exchange`、`receiver_field_exchange`、`layout_tests`、`loop_borrow`、`closure_escape`、`nullable_string`、`loan_rebase`） | 188 通过 | 之后只改注释与归根测试；`lang-codegen` 其余测试未运行 |
 | 归根源码变异 8 项：派生检查、投影白名单、逐块活跃检查、父级登记、别名根来源、世系继承、世系活跃检查、类型契约 | 首轮 5 项被发现；补 2 个用例后其余 3 项也被发现 | 每项后还原源码 |
 | `cargo clippy -p lang-codegen --all-targets -D warnings`、`cargo fmt --check -p lang-codegen`、`check_rust_sizes.py` | 通过 |  |
+| `lang-frontend --test ownership_borrow_cursor --test ownership_borrow_cursor_shadow --test ownership_loop_borrow_locals`（合入 batch27 后） | 10、3、3 通过 |  |
+| `lang-frontend` 的 borrow、shadow、formatting、textmate、parser 相关目标；`--lib` 的 `borrow_`、`kernel_projection`、`loop_` | 1210、236 通过 | 合入 batch27 前运行；合入后只重跑上一行 |
+| `lang-codegen --lib` 的 `loan_rebase`、`borrow_`、`loop_borrow`（合入后） | 527 通过，2 项 CI-only 忽略 | 其余测试未运行 |
+| 其中 `source_cursors_walk_and_release_chains_natively`（源码经前端与 lowering，计数分配器，释放后填垃圾值） | 通过；插桩实测 `-O0`、`-O2` 均为分配 32、释放 32（手工 SSA 用例均为 61、61） | 插桩只用于核对，未入库 |
+| `lang-cli --test borrow_cursor_cli --test loop_borrow_locals_cli`（合入后） | 6、4 通过 | `receiver_borrow_return_cli` 2 通过，合入前运行 |
+| `lang-cli --test native_cli` 的 `borrow`、`nullable`、`narrow`、`null_` | 451 通过 | 合入前运行，由 CI 复验 |
+| 随机程序与独立解释器对照输出（合入后 300 个） | 287 个逐行一致，13 个报未支持，无误编译 | 探针不入库 |
+| 随机程序的 `kovenc check` 与影子对照（合入后 400 个） | 全部接受，分歧 0；49 个 `f` 因需要转换报告范围外 | 探针不入库 |
+| `cargo clippy --all-targets -D warnings`（frontend、codegen、cli、lsp，合入后） | 通过 |  |
 
 内核测试与规则的对应：
 
