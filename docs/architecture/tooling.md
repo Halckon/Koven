@@ -4,7 +4,7 @@
 
 ## `kovenc` CLI
 
-`lang-cli` 负责 frontend/codegen 编排、诊断输出、链接和进程退出码，不承载语言分析算法。
+`lang-cli` 负责 frontend/codegen 编排、诊断输出、链接和进程退出码，不承载语言分析算法。[koven 项目入口与双工具归档](project-driver.md)复用同目录编译器。
 
 当前公开路径包括：
 

@@ -40,6 +40,22 @@
 `Projection::check` 按闭包嵌套层级合并判定。捕获形成失败时不选该闭包体内的拒绝，
 闭包体失败时优先于交付错误。交付拒绝保留实参区间和透明分组。
 
+## 接管前的离线验证
+
+- [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
+  另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
+  `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+  [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
+  已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
+  拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝有完整证据，
+  `rejected.ko` 的 `take` 缺少原单元清理表。隔离回放虽有一次析构，但源码指纹不同，
+  不能替换原行。该清单仍不满足生产接管条件。
+- [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
+  核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
+- [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
+  旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作，逐路径实例与次序来自离线模型。
+  一臂移出后未重建的条件清理保留延后状态。
+
 ## 实现与测试位置
 
 | 位置 | 内容 |

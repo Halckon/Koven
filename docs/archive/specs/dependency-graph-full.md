@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1208 份）"]
+subgraph Garchive["已完成（archive，1219 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1217,6 +1217,17 @@ subgraph Garchive["已完成（archive，1208 份）"]
   S1405["S1405<br/>顺序容器与 Map 的安全成员访问 ?.size"]
   S1406["S1406<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
   S1407["S1407<br/>可空与非空 String 的 ?.length、?.isEmpty() 与 IntRange/LongRange 的 ?.size"]
+  S1409["S1409<br/>M1 第四窗口与 K02 收益复核"]
+  S1410["S1410<br/>K02 直线样本与范围反例清单"]
+  S1411["S1411<br/>K03 连续独占调用的结束身份"]
+  S1412["S1412<br/>K04 分支重初始化与逐路径清理"]
+  S1413["S1413<br/>源码包身份与独立锁定合同"]
+  S1414["S1414<br/>独立项目工具复用同套编译器"]
+  S1415["S1415<br/>双工具候选归档离线校验"]
+  S1417["S1417<br/>K02 直线操作独立等价验证"]
+  S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
+  S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
+  S1420["S1420<br/>源码包索引和发布身份离线核验"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2221,6 +2232,7 @@ S0272 --> S0345
 S0272 --> S0805
 S0272 --> S0853
 S0272 --> S0856
+S0272 --> S1415
 S0274 --> S0275
 S0274 --> S0295
 S0275 --> S0276
@@ -2708,6 +2720,8 @@ S0955 --> S0970
 S0956 --> S0958
 S0957 --> S0928
 S0957 --> S0979
+S0957 --> S1413
+S0957 --> S1414
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
@@ -2837,6 +2851,10 @@ S1080 --> S1105
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
+S1083 --> S1409
+S1083 --> S1410
+S1083 --> S1411
+S1083 --> S1412
 S1086 --> S1094
 S1086 --> S1103
 S1088 --> S1093
@@ -2857,6 +2875,10 @@ S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
+S1410 --> S1417
+S1413 --> S1418
+S1418 --> S1419
+S1418 --> S1420
 ```
 
 ## 节点链接
@@ -4071,6 +4093,17 @@ S1376 --> S1408
 | SPEC-1405 | archive | [1405-v1-n03-nullable-container-map-safe-size.md](1405-v1-n03-nullable-container-map-safe-size.md) |
 | SPEC-1406 | archive | [1406-v1-n03-nullable-borrowed-container-map-safe-size.md](1406-v1-n03-nullable-borrowed-container-map-safe-size.md) |
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
+| SPEC-1409 | archive | [1409-m1-k02-window-four.md](1409-m1-k02-window-four.md) |
+| SPEC-1410 | archive | [1410-k02-eligibility.md](1410-k02-eligibility.md) |
+| SPEC-1411 | archive | [1411-k03-consecutive-inout.md](1411-k03-consecutive-inout.md) |
+| SPEC-1412 | archive | [1412-k04-branch-reinit.md](1412-k04-branch-reinit.md) |
+| SPEC-1413 | archive | [1413-package-resolution-contract.md](1413-package-resolution-contract.md) |
+| SPEC-1414 | archive | [1414-koven-project-driver.md](1414-koven-project-driver.md) |
+| SPEC-1415 | archive | [1415-dual-tool-preview-contract.md](1415-dual-tool-preview-contract.md) |
+| SPEC-1417 | archive | [1417-k02-independent-equivalence.md](1417-k02-independent-equivalence.md) |
+| SPEC-1418 | archive | [1418-offline-package-resolver.md](1418-offline-package-resolver.md) |
+| SPEC-1419 | archive | [1419-pinned-git-snapshot.md](1419-pinned-git-snapshot.md) |
+| SPEC-1420 | archive | [1420-offline-registry-source-index.md](1420-offline-registry-source-index.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
