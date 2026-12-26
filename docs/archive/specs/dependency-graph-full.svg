@@ -999,6 +999,7 @@
   <path d="M 972 6360 C 972 6392, 2556 6740, 2556 6772" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 6360 C 972 6392, 3876 6896, 3876 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 972 6360 C 972 6392, 4140 6896, 4140 6928" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1092 6332 C 68992 6332, 68992 6488, 136892 6488" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 6378 C 1236 6410, 1236 6428, 1236 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 6378 C 1236 6410, 180 8612, 180 8644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 6534 C 1236 6566, 708 6584, 708 6616" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -6927,4 +6928,7 @@
   <rect x="138212" y="220" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="138332" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1414</text>
   <text x="138332" y="261" text-anchor="middle" font-size="13">独立项目工具复用同套编译器</text>
+  <rect x="136892" y="6460" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="137012" y="6483" text-anchor="middle" font-size="13" font-weight="600">SPEC-1415</text>
+  <text x="137012" y="6501" text-anchor="middle" font-size="13">双工具候选归档离线校验</text>
 </svg>
