@@ -18,6 +18,9 @@ impl Checker<'_> {
         value: ExpressionId,
         mut state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(cursor) = self.cursor_rebind_target(target, operator, &state)? {
+            return self.check_borrow_rebind(assignment, cursor, value, state);
+        }
         let entry_state = state.clone();
         let closure = self.closure_origins(value, &state)?;
         let source = self.expression_root_symbol(value)?;

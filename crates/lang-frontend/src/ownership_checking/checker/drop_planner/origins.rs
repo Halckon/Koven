@@ -322,7 +322,7 @@ impl Analysis<'_, '_> {
                 else {
                     return Ok(Flow::next(state));
                 };
-                let borrowed = matches!(kind, crate::parser::VariableKind::BorrowVal(_));
+                let borrowed = kind.borrow_marker().is_some();
                 let mut flow = self.expression(
                     initializer,
                     if borrowed {

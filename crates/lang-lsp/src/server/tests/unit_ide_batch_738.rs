@@ -682,22 +682,30 @@ fun update(inout items: MutableList<Int>, inout counters: MutableList<Counter>):
 }
 
 #[test]
-fn hover_renders_borrow_val_prefix_for_borrow_local_bindings() {
+fn hover_renders_the_declared_prefix_for_borrow_local_bindings() {
+    for keywords in ["borrow val", "borrow var"] {
+        assert_borrow_local_hover(keywords);
+    }
+}
+
+fn assert_borrow_local_hover(keywords: &str) {
     let (server, client) = Connection::memory();
     let server_thread = thread::spawn(|| run(server));
     let uri: lsp_types::Uri = "file:///batch743_borrow_val_hover/main.ko"
         .parse()
         .expect("uri");
 
-    let src = "\
+    let src = &format!(
+        "\
 fun view(source: String): borrow String from source = source
 
-fun run(): Unit {
+fun run(): Unit {{
     val owner = \"kept\"
-    borrow val alias = view(owner)
+    {keywords} alias = view(owner)
     println(alias)
-}
-";
+}}
+"
+    );
     initialize_with_options(
         &client,
         Some(serde_json::json!({"koven": {"sourceSet": {
@@ -734,8 +742,8 @@ fun run(): Unit {
         panic!("expected markdown hover");
     };
     assert!(
-        markup.value.contains("borrow val alias: String"),
-        "expected `borrow val alias: String` in hover, got: {}",
+        markup.value.contains(&format!("{keywords} alias: String")),
+        "expected `{keywords} alias: String` in hover, got: {}",
         markup.value
     );
 

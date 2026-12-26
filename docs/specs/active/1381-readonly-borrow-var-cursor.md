@@ -202,17 +202,17 @@ fun sumList(list: SinglyLinkedList): Long {
 
 1. [x] 内核 `BorrowRebind` 与离线验证 → 验证：§10
 2. [x] Guide 增量评审并启用 → 验证：`check_docs.py`、启用账本、§6.1 门禁放行
-3. [ ] Phase 1 → 验证：parser、formatting、参考差分的窄过滤
+3. [x] Phase 1 → 验证：parser、formatting、参考差分的窄过滤
    - `parser/syntax.rs` 加 `BorrowVar(Span)`；`parser/engine/borrow_result.rs` 按 `var` 分流，保留
      `borrow?` 与 `inout` 的 L0162
    - `formatting.rs`、`tests/formatting/full_projector.rs`、`tests/parser_tree_sitter_diff.rs`、
      `tests/parser_f3e_file_diff.rs` 增加分支；改写 `tests/parser_borrow_result.rs` 中的 `borrow var` 拒绝用例
-4. [ ] Phase 2 → 验证：类型与窄化的窄过滤
+4. [x] Phase 2 → 验证：类型与窄化的窄过滤
    - `type_checking/compilation_unit/bodies/checker.rs` 同时登记 `flow_versions.declare_mutable` 与
      `lexical_borrow_bindings`；该文件 971 行，新增逻辑放子模块
    - `bodies/checker/assignment.rs` 以声明类型为目标检查右侧、拒绝复合赋值和需要 nullable 包装的右侧，并发布
      换绑描述；`while_flow.rs` 核对换绑进入循环写集合；`checker/{item,assignment,flow}.rs` 同步单文件入口
-5. [ ] Phase 3 声明与换绑 → 验证：§3.3 正反例
+5. [x] Phase 3 声明与换绑 → 验证：§3.3 正反例
    - 新建 `ownership_checking/compilation_unit/dataflow/borrow_cursor.rs`：复用 `canonical_borrow_place` 归一到
      整根，建立 `Place` 或 `This` 根 loan，换绑时检查同根并发布
      `BorrowRebindFact { binding, assignment, value, source_loan }`
@@ -220,10 +220,10 @@ fun sumList(list: SinglyLinkedList): Long {
      `loop_spans.rs`、`loop_borrow_source.rs` 接入声明；`checker/{statement,declaration,assignment,borrow_binding}.rs`
      同步单文件入口
    - `drop_planner/binding.rs` 与 `checker/drop_planner/{binding,origins}.rs` 按非拥有绑定处理
-6. [ ] Phase 3 结束点 → 验证：循环后修改根被接受，循环内修改被拒绝
+6. [x] Phase 3 结束点 → 验证：循环后修改根被接受，循环内修改被拒绝
    - `borrow_last_use.rs` 及其纯内核识别 `while`/`loop`/`for` 整体作为一次使用，发布循环后的
      `BorrowBindingEndFact`；对既有 `borrow val` 只增加可接受的程序，须单列回归
-7. [ ] 影子投影 → 验证：静默丢失与内核更严均为 0
+7. [x] 影子投影 → 验证：静默丢失与内核更严均为 0
    - `kernel_projection/{borrow_local,mod,shadow}.rs`；`mod.rs` 已有 995 行，先把新逻辑放入 `borrow_local.rs`
      的子模块
 8. [x] SSA → 验证：verifier 正负控与手工 SSA 的可执行验证，见 §10
@@ -233,7 +233,7 @@ fun sumList(list: SinglyLinkedList): Long {
    - `refine/build/borrow_binding.rs` 建立根 loan 与游标 slot；`refine/build/expression.rs`（1000 行）只加一行分派到
      新的 `refine/build/borrow_cursor.rs`；`while_loop.rs`、`arm_break.rs` 核对退出边；`refine/subset/` 增加准入；
      `provider/borrow_result.rs`（991 行）用独立子模块核对换绑事实
-10. [ ] LSP 与编辑器 → 验证：窄过滤
+10. [x] LSP 与编辑器 → 验证：窄过滤
     - `lang-lsp/src/ide_features.rs`、`code_actions/{mutability_refactor,top_level_const_actions}.rs`；TextMate 的
       `borrow(?=[ \t]+val\b)` 加 `var`
 11. [ ] 同步 Architecture、路线图与验收记录 → 验证：文档和实现一致

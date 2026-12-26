@@ -79,6 +79,15 @@ impl DropPlanner<'_, '_> {
         value: ExpressionId,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
+        if let Some(root) = self.checker.expression_root_symbol(target)?
+            && matches!(
+                self.checker.variable_kinds.get(&root),
+                Some(crate::parser::VariableKind::BorrowVar(_))
+            )
+        {
+            // 换绑不写存储，也不替换任何 owner；整根 loan 由游标持续持有。
+            return self.expression(value, DropExpressionUse::Read, state);
+        }
         if self
             .checker
             .typed

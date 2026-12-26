@@ -268,6 +268,7 @@ impl Builder<'_> {
             field: argument.field,
             deep,
             closure: None,
+            cursor: None,
         });
         self.push(
             Op::BorrowOpen {
