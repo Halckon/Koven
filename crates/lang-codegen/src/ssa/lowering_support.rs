@@ -450,14 +450,7 @@ pub(crate) struct LoweringError {
     pub(crate) span: Option<Span>,
 }
 
-pub(in crate::ssa) fn error(kind: LoweringErrorKind, span: Span) -> LoweringError {
-    if std::env::var_os("F1393").is_some() {
-        let trace = std::backtrace::Backtrace::force_capture().to_string();
-        eprintln!("DBG {kind:?} {span:?}");
-        for line in trace.lines().filter(|l| l.contains("lang_codegen::ssa")).skip(1).take(6) {
-            eprintln!("  {line}");
-        }
-    }
+pub(in crate::ssa) const fn error(kind: LoweringErrorKind, span: Span) -> LoweringError {
     LoweringError {
         kind,
         span: Some(span),
