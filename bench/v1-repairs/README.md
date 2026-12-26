@@ -9,7 +9,9 @@
 
 程序基底固定为验证提交 1acda016f2784af1ed9c27faf22a32bf3b045143。浅克隆缺少该对象时可以先
 获取验证分支的历史，或将另一个包含该提交的检出目录传给 --repository。每次生成使用新目录。stage.py 只从固定提交取出 bench/v1 与 scripts，
-再覆盖 programs 中经过修改的源码和测试。这样可以复用原始驱动、未修改的 Koven 模块和输入。
+再应用 programs 下分别对应矩阵、队列和账本的源码差异，复制测试驱动。单独的模块缺少原项目的导入和同包声明。
+program_costs.py 对组装后的完整网络、文本项目及单文件矩阵分别运行所有权影子对照，核对实际一致数并保留范围外函数。
+仓库独立源码仍按原门禁验收。
 
 ```sh
 git fetch origin feature/spec-1416-linux-validation

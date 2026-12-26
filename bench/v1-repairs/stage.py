@@ -1,5 +1,7 @@
 """Build a fresh program checkout. Preserve SPEC-1416 as a separate input."""
 import argparse
+import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,11 +22,27 @@ def export_survey(destination, repository):
     return destination / "bench/v1"
 
 
+def source_digest(target):
+    """Detect even a successful git apply that skipped paths under a parent worktree."""
+    digest = hashlib.sha256()
+    for file in sorted(target.rglob("*.ko")):
+        digest.update(file.relative_to(target).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def stage(destination, repository):
     target = export_survey(destination, repository)
-    for path in sorted((HERE / "programs").rglob("*")):
-        if path.is_file() and path.suffix in (".ko", ".py"):
-            shutil.copyfile(path, target / path.relative_to(HERE / "programs"))
+    programs = HERE / "programs"
+    # The patches are relative to the pinned export, never to the caller's Git index.
+    subprocess.run(["git", "apply", "--no-index", "--whitespace=error",
+                    programs / "matmul.patch", programs / "network.patch",
+                    programs / "text.patch"], cwd=target, check=True,
+                   env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)})
+    if source_digest(target) != "61c3343be34daa605cc4f925b5c9eccab267612c219ac8de91bdd73818646444":
+        raise ValueError("staged Koven programs differ from the validated source set")
+    for path in programs.glob("*.py"):
+        shutil.copyfile(path, target / path.name)
     return target
 
 

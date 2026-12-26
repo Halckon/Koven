@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from stage import HERE, SURVEY, export_survey, stage
 sys.path.insert(0, str(HERE.parents[1]/"scripts"))
 from bench_run import invoke, linux_launcher, schedule, sha256_file
 from bench_compare import MIN_ROUNDS, statistics, noise_rules
+from check_ownership_shadow import parse, shadow_environment
 
 
 def run(*args):
@@ -18,6 +20,21 @@ def run(*args):
     if result.stderr:
         raise ValueError((args, result.stderr[:240]))
     return result.stdout
+
+
+def check_projects(cli, folder):
+    """Keep the complete projects in shadow coverage, including unmodified modules."""
+    results = {}
+    for name, minimum in (("matmul", 2), ("network", 73), ("text", 1031)):
+        args = ["matmul.ko"] if name == "matmul" else ["--project", name + "/project.toml"]
+        proc = subprocess.run([cli, "check", *args], cwd=folder, capture_output=True,
+                              text=True, timeout=240, env=shadow_environment(os.environ))
+        report = parse(proc.stderr)
+        if (proc.returncode or report is None or report.not_compared or report.divergences
+                or report.frontend_unsupported or report.agree < minimum):
+            raise ValueError((name, proc.returncode, proc.stderr))
+        results[name] = dict(functions=report.functions, agree=report.agree, excluded=report.scoped)
+    return results
 
 
 def main(cli, up, out, large, repository):
@@ -38,6 +55,7 @@ def main(cli, up, out, large, repository):
             run(cli, "build", *args, "-o", binary)
             programs[binary.name] = sha256_file(binary)
     report = dict(compiler=compiler, survey=SURVEY, reference=sha256_file(reference),
+                  shadow=check_projects(cli, current),
                   binaries=programs, matrices={}, samples=[], summary={})
     for n in (1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 31, 63, 96, 127, 128, 255, 256):
         expected = run(samples, str(n)).splitlines()
