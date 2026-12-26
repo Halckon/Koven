@@ -357,41 +357,64 @@ fn tagged_construction_writes_a_payload_only_when_its_target_size_is_nonzero() {
     llvm.verify().expect("tagged constructors must verify");
 }
 
+/// value class 可以含 `Unit` 字段并作 `Map` 键（SPEC-1388）：字段保留位置，但不增加大小。
 #[test]
-fn container_unit_storage_does_not_enable_aggregate_fields_or_shared_payloads() {
+fn unit_aggregate_fields_occupy_no_storage() {
+    use super::{native_target_machine, type_map::TypeMap};
+    use inkwell::context::Context;
+
+    let mut program = Program::default();
+    let module_id = program.add_module("unit-aggregate-field");
+    let module = program.module_mut(module_id).expect("module");
+    let unit = module.intern_type(SsaTypeKind::Unit);
+    let int = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let field = module
+        .add_aggregate_type("UnitField", vec![unit, int])
+        .expect("Unit field model");
+    let context = Context::create();
+    let target = native_target_machine()
+        .expect("supported target")
+        .1
+        .get_target_data();
+    let types = TypeMap::lower(&context, module, &target).expect("Unit field layout");
+    let layout = types.aggregate_type(field).expect("aggregate layout");
+    assert_eq!(layout.count_fields(), 2);
+    let slot = layout.get_field_type_at_index(0).expect("Unit slot");
+    assert_eq!(target.get_abi_size(&slot), 0);
+    assert_eq!(target.offset_of_element(&layout, 1), Some(0));
+    assert_eq!(target.get_abi_size(&layout), 4);
+}
+
+#[test]
+fn container_unit_storage_does_not_enable_shared_payloads() {
     use super::{LlvmAdapterError, native_target_machine, type_map::TypeMap};
     use inkwell::context::Context;
 
-    for shared in [false, true] {
-        let mut program = Program::default();
-        let module_id = program.add_module("unit-composite-boundary");
-        let module = program.module_mut(module_id).expect("module");
-        let unit = module.intern_type(SsaTypeKind::Unit);
-        module
-            .add_sequential_container_type(SequentialContainerKind::Array, unit)
-            .expect("array");
-        if shared {
-            let owner = module
-                .declare_shared_owner("UnitPayload")
-                .expect("shared owner");
-            module
-                .define_shared_owner(owner, unit)
-                .expect("Unit payload model");
-        } else {
-            module
-                .add_aggregate_type("UnitField", vec![unit])
-                .expect("Unit field model");
-        }
-        let context = Context::create();
-        let target = native_target_machine()
-            .expect("supported target")
-            .1
-            .get_target_data();
-        assert!(matches!(
-            TypeMap::lower(&context, module, &target),
-            Err(LlvmAdapterError::Unsupported(_)),
-        ));
-    }
+    let mut program = Program::default();
+    let module_id = program.add_module("unit-composite-boundary");
+    let module = program.module_mut(module_id).expect("module");
+    let unit = module.intern_type(SsaTypeKind::Unit);
+    module
+        .add_sequential_container_type(SequentialContainerKind::Array, unit)
+        .expect("array");
+    let owner = module
+        .declare_shared_owner("UnitPayload")
+        .expect("shared owner");
+    module
+        .define_shared_owner(owner, unit)
+        .expect("Unit payload model");
+    let context = Context::create();
+    let target = native_target_machine()
+        .expect("supported target")
+        .1
+        .get_target_data();
+    assert!(matches!(
+        TypeMap::lower(&context, module, &target),
+        Err(LlvmAdapterError::Unsupported(_)),
+    ));
 }
 
 fn no_results(function: &mut Function, block: BlockId, operation: Operation, origin: &Origin) {

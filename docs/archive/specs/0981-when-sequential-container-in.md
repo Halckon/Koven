@@ -8,7 +8,7 @@
 | 基点 | `ccef65379`（`feature/v1-batch27`） |
 | 所属 Phase | 2–4 |
 | 路线图 | [S3](../../roadmap/by-stage.md) |
-| 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 12](../../guide/12-collections-destructuring.md)；条文待并入 v0.101，见[规范文字](#规范文字) |
+| 规范 | [Guide 06](../../guide/06-blocks-control-flow.md)、[Guide 12](../../guide/12-collections-destructuring.md)；条文已并入 v0.101，见[规范文字](#规范文字) |
 | 前置 | [SPEC-0973](0973-sequential-container-membership.md) |
 
 ## 裁定（2026-12-16，Q1–Q8 全按 a）
@@ -40,7 +40,7 @@
 
 ## 规范文字
 
-以下是待并入 v0.101 的最终文字，已由单独提交写入 Guide 正文；版本切换与快照归档由 SPEC-1381 的启用提交负责。
+以下文字已写入 Guide v0.101 正文；版本切换与快照归档由 SPEC-1381 的启用提交负责。
 
 - Guide 06「`when` 条件、覆盖域与重复」：`in` / `!in` 的检查范围加上「顺序容器包含性（v0.101）」。
 - Guide 06 新增小节「`when` 分支中的顺序容器包含性」：定型、求值、借用与析构、覆盖与重复四条，以及 subjectless 形态的 L0107 不变。
