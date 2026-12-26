@@ -106,15 +106,19 @@ impl Checker<'_, '_> {
         &mut self,
         expression: ExpressionId,
     ) -> Option<UnitTypeId> {
-        let descriptor = self
+        let (descriptor, range) = self
             .inputs
-            .typed
-            .element_place(self.id(self.ungrouped(expression)))?;
+            .value_element(self.id(self.ungrouped(expression)))?;
         let container_ty = self.expression_type_of(descriptor.receiver())?;
         let element_ty = self.c(descriptor.element_type());
+        let expected = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || expected != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
         {
             return None;
