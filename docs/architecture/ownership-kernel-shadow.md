@@ -47,6 +47,9 @@
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
+- [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
+  旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作，逐路径实例与次序来自离线模型。
+  一臂移出后未重建的条件清理保留延后状态。
 
 ## 实现与测试位置
 
