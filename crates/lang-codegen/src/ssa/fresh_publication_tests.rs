@@ -4,9 +4,9 @@ use crate::ssa::refine::fresh_loop_receipt::{PublicationStage, observe_publicati
 use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_loan_observation};
 
 fn check_unit(fails: bool) {
-    const REJECTED: &str = "when (holder.item) { null -> {}; else -> {} }";
+    const REJECTED: &str = "when (items[0]) { null -> {}; else -> {} }";
     let tail = if fails {
-        "class Node {}\nclass Holder(val item: Node?)\nfun later(source:String,holder:Holder,flag:Boolean):Unit { when (holder.item) { null -> {}; else -> {} } }"
+        "class Node {}\nfun later(source:String,items:List<Node?>,flag:Boolean):Unit { when (items[0]) { null -> {}; else -> {} } }"
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -15,7 +15,7 @@ fn check_unit(fails: bool) {
     } else {
         "later(source,flag)"
     };
-    let other_type = if fails { "Holder" } else { "String" };
+    let other_type = if fails { "List<Node?>" } else { "String" };
     let text = format!(
         "fun view(source:String):borrow String from source=source\nfun consume(item:String):Unit {{}}\nfun first(source:String,flag:Boolean):Unit {{while(flag){{borrow val x=view(source);consume(x)}}}}\n{tail}\nfun run(source:String,other:{other_type},flag:Boolean):Unit {{first(source,flag);{invoke}}}"
     );
@@ -64,7 +64,7 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("FE legal borrowed nullable field subject remains unsupported in CG");
+                    .expect("FE legal borrowed nullable element subject remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode

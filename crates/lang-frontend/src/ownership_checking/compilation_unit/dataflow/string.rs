@@ -132,8 +132,13 @@ impl Checker<'_> {
         if !self.needs_read_protection(subject) {
             return Ok(None);
         }
-        let Some(place) = self.place(subject)? else {
-            return Ok(None);
+        // `rc.value.name`：文本由 Rc 句柄保活，条件求值期间不得移动句柄。
+        let place = match self.place(subject)? {
+            Some(place) => place,
+            None => match self.string_binary_field_target(subject)? {
+                Some(UnitLoanTarget::Place(place)) => place,
+                _ => return Ok(None),
+            },
         };
         Ok(Some(ActiveLoan {
             owner: ActiveLoanOwner::WhenSubject(self.unit_expression(control)),

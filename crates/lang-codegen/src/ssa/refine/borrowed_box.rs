@@ -87,11 +87,12 @@ impl RefineInputs<'_> {
             return Some(symbol);
         }
         (self.typed.copyability(root) == Copyability::MoveOnly
-            && self
+            && (self
                 .parameters
                 .iter()
                 .zip(&self.modes)
                 .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+                || self.lexical_borrow(symbol))
             && self
                 .typed
                 .symbol_type(symbol)

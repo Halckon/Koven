@@ -333,6 +333,9 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(tested) = self.field_type_test(operand, type_ref, negated, span)? {
+            return Ok(tested);
+        }
         let root = self.expression_type(operand)?;
         let mut operands = vec![operand];
         let mut inner = operand;
@@ -343,6 +346,14 @@ impl Builder<'_, '_> {
         let inner_span = self.span(inner);
         let owner = match self.node(inner)?.0 {
             Expression::This => self.this_value_of(root, inner_span)?,
+            Expression::Name
+                if let Some(&loan) = self
+                    .inputs
+                    .borrowed_enum_subject(inner, root)
+                    .and_then(|symbol| self.borrowed.get(&symbol)) =>
+            {
+                loan
+            }
             Expression::Name => self.name(inner, inner_span)?,
             _ => match self.expression_inner(inner)? {
                 Lowered::Value(slot) => slot,

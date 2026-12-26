@@ -290,7 +290,10 @@ impl super::RefineInputs<'_> {
                     && match descriptor.source_category() {
                         OwnedRoot => true,
                         // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
-                        BorrowRoot => mode == Some(ParameterMode::Borrow) && !boxed,
+                        BorrowRoot => {
+                            (mode == Some(ParameterMode::Borrow) || self.lexical_borrow(root))
+                                && !boxed
+                        }
                         _ => false,
                     }
             })

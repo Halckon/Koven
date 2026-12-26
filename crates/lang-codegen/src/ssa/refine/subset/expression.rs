@@ -258,7 +258,13 @@ impl Checker<'_, '_> {
         if self.inputs.typed.range_size(id).is_some() {
             return self.storage_type(ty) && self.range_size(expression);
         }
-        if let Some(descriptor) = self.inputs.nullable_when_descriptor(id) {
+        // 主体是字段时只有标记可读，不产生判空视图，与普通 `when` 走同一条路径。
+        let tested_field = matches!(*node.payload(),
+            Expression::When { subject: Some(subject), .. }
+                if self.inputs.tested_when_subject(expression, subject).is_some());
+        if let Some(descriptor) = self.inputs.nullable_when_descriptor(id)
+            && !tested_field
+        {
             let accepted = self.nullable_when(expression);
             self.has_refine_only_when |= accepted
                 && (!matches!(
@@ -280,7 +286,7 @@ impl Checker<'_, '_> {
         {
             return self.callable_value_expr(expression);
         }
-        if !self.unspecialized(expression)
+        if !(tested_field || self.unspecialized(expression))
             || !(returns
                 || self.unit(ty)
                 || self.storage_type(ty)

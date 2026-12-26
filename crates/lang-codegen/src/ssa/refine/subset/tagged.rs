@@ -385,12 +385,22 @@ impl Checker<'_, '_> {
         type_ref: TypeRefId,
     ) -> bool {
         self.migrated = true;
+        if let Some(field) = self.inputs.tested_field(operand) {
+            return field
+                .root
+                .is_some_and(|root| self.type_test_target(type_ref, root))
+                && self.tested_field_read(operand, field.ty);
+        }
         let Some(operand_type) = self.expression_type(operand) else {
             return false;
         };
         (self.enum_type(operand_type) || self.box_enum_type(operand_type))
             && self.type_test_target(type_ref, operand_type)
-            && self.enum_place(operand)
+            && (self
+                .inputs
+                .borrowed_enum_subject(operand, operand_type)
+                .is_some_and(|symbol| self.known.contains(&symbol))
+                || self.enum_place(operand))
     }
 
     /// `this` or a known local/parameter name, read without a drop of its own.
@@ -402,6 +412,10 @@ impl Checker<'_, '_> {
             Expression::This => self.this_expression(expression),
             Expression::Name => self.expression(expression),
             Expression::Group { expression: inner } => self.enum_place(*inner),
+            // Copyable 枚举字段按值复制后判定。
+            Expression::Member { .. } => {
+                self.inputs.is_field_projection(expression) && self.expression(expression)
+            }
             _ => false,
         }
     }

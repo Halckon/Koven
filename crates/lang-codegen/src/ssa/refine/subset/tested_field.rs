@@ -1,0 +1,37 @@
+//! SPEC-1393：准入只读取标记的字段判定；来源不受支持时返回 `false`，由入口报不支持。
+use lang_frontend::{ast::ExpressionId, parser::WhenCondition, type_checking::UnitTypeId};
+
+use super::Checker;
+use crate::ssa::{lowering_support::is_null_literal, refine::tested_field::TestedField};
+
+impl Checker<'_, '_> {
+    /// 字段可以在判定期间就地借用。
+    pub(super) fn tested_field_read(&mut self, operand: ExpressionId, ty: UnitTypeId) -> bool {
+        let parent = self.inputs.field_chain_temporary(operand);
+        let ok = self.shared_field_read_type(operand, parent) == Some(ty);
+        if ok {
+            // 提前退出时，建造器先归还字段借用再析构临时父对象。
+            self.temporary_field_parents.extend(parent);
+            self.note_nullable(ty);
+            self.migrated = true;
+        }
+        ok
+    }
+
+    /// 字段主体的条件只有 `null` 与 `is` / `!is`，都不求值新的操作数。
+    pub(super) fn tested_field_condition(
+        &self,
+        field: TestedField,
+        condition: &WhenCondition,
+    ) -> bool {
+        match condition {
+            WhenCondition::Expression(value) => {
+                field.nullable && is_null_literal(self.inputs.parsed, *value)
+            }
+            WhenCondition::TypeTest { type_ref, .. } => field
+                .root
+                .is_some_and(|root| self.type_test_target(*type_ref, root)),
+            WhenCondition::Contains { .. } => false,
+        }
+    }
+}

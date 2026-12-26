@@ -401,7 +401,8 @@ impl RefineInputs<'_> {
         entries: &[WhenEntry],
     ) -> Option<StringWhenBorrow> {
         let node = self.parsed.ast().expressions().get(subject).ok()?;
-        if !matches!(node.payload(), Expression::Name) {
+        // 字段没有稳定身份，分支里不产生非空视图。
+        if !matches!(node.payload(), Expression::Name) || self.is_field_projection(subject) {
             return None;
         }
         let span = node.span();

@@ -306,11 +306,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             | Expression::Cast {
                 expression: operand,
                 ..
-            }
-            | Expression::TypeTest {
+            } => self.expression(operand, DropExpressionUse::Read, state),
+            Expression::TypeTest {
                 expression: operand,
                 ..
-            } => self.expression(operand, DropExpressionUse::Read, state),
+            } => self.tested_operand(operand, state),
             Expression::Propagate { value, .. } => {
                 let propagates = self
                     .checker

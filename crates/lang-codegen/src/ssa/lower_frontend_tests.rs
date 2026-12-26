@@ -407,7 +407,6 @@ fn rejects_inline_nullable_lowering_without_panicking() {
 #[test]
 fn rejects_borrowed_nullable_when_and_non_null_assertion_without_panicking() {
     for source in [
-        "class Node {}\nclass Holder(val item: Node?)\nfun inspect(holder: Holder): Unit { when (holder.item) { null -> {}; else -> {} } }",
         "class Node {}\nfun inspect(items: List<Node?>): Unit { when (items[0]) { null -> {}; else -> {} } }",
     ] {
         // These original source forms stay valid in the frontend and fail at the

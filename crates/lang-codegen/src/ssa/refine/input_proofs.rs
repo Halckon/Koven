@@ -394,14 +394,8 @@ impl RefineInputs<'_> {
     // Only a checked shared formal's existing nullable class slot can
     // contribute this view. Owned, Inout and lexical-loan roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
-        use lang_frontend::{ownership_checking::OwnershipBindingKind, type_checking::NominalKind};
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::NominalKind;
+        if !self.shared_loan_name(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
@@ -419,22 +413,13 @@ impl RefineInputs<'_> {
         (nominal.kind() == NominalKind::Class).then_some(inner)
     }
 
-    /// 共享借用形参判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
+    /// 共享借用形参或 `borrow val` 判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
     pub(super) fn borrowed_nullable_inline_inner(
         &self,
         symbol: UnitSymbolId,
     ) -> Option<UnitTypeId> {
-        use lang_frontend::{
-            ownership_checking::OwnershipBindingKind,
-            type_checking::{IntrinsicTypeConstructor, NominalKind},
-        };
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
+        if !self.shared_loan_name(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
