@@ -27,6 +27,7 @@ pub(crate) fn render_verified_program(
         program,
         native_entry,
         None,
+        None,
         &triple,
         &target_machine,
     )?;
@@ -45,6 +46,7 @@ pub(crate) fn render_verified_program_with_debug(
         &context,
         program,
         Some(native_entry),
+        None,
         Some(sources),
         &triple,
         &target_machine,
@@ -64,6 +66,7 @@ pub(crate) fn emit_verified_object(
         &context,
         program,
         Some(native_entry),
+        None,
         Some(sources),
         &triple,
         &target_machine,
@@ -85,10 +88,56 @@ pub(crate) fn emit_verified_object(
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn render_verified_library_program_with_debug(
+    program: &Program,
+    sources: &SourceMap,
+    c_exports: &crate::c_abi::CLibraryExportPlan,
+) -> Result<String, LlvmAdapterError> {
+    let (triple, target_machine) = native_target_machine()?;
+    let context = Context::create();
+    let llvm_module = lower_verified_module(
+        &context,
+        program,
+        None,
+        Some(c_exports),
+        Some(sources),
+        &triple,
+        &target_machine,
+    )?;
+    Ok(llvm_module.print_to_string().to_string())
+}
+
+#[cfg(test)]
+pub(crate) fn emit_verified_library_object(
+    program: &Program,
+    sources: &SourceMap,
+    c_exports: &crate::c_abi::CLibraryExportPlan,
+    path: &Path,
+) -> Result<(), LlvmAdapterError> {
+    let (triple, target_machine) = native_target_machine()?;
+    let context = Context::create();
+    let llvm_module = lower_verified_module(
+        &context,
+        program,
+        None,
+        Some(c_exports),
+        Some(sources),
+        &triple,
+        &target_machine,
+    )?;
+    let object = target_machine
+        .write_to_memory_buffer(&llvm_module, FileType::Object)
+        .map_err(|error| LlvmAdapterError::Object(error.to_string()))?;
+    std::fs::write(path, object.as_slice())
+        .map_err(|error| LlvmAdapterError::Object(format!("write library object: {error}")))
+}
+
 fn lower_verified_module<'ctx>(
     context: &'ctx Context,
     program: &Program,
     native_entry: Option<NativeEntryPlan>,
+    c_exports: Option<&crate::c_abi::CLibraryExportPlan>,
     debug_sources: Option<&SourceMap>,
     triple: &TargetTriple,
     target_machine: &TargetMachine,
@@ -110,14 +159,25 @@ fn lower_verified_module<'ctx>(
     }
     let debug_plan = match debug_sources {
         Some(sources) => {
-            let native_entry = native_entry.ok_or_else(|| {
-                LlvmAdapterError::Debug("debug lowering 缺少 native entry".to_owned())
-            })?;
-            Some(debug::DebugPlan::build(
-                sources,
-                ssa_module,
-                native_entry.function(),
-            )?)
+            if let Some(native_entry) = native_entry {
+                Some(debug::DebugPlan::build(
+                    sources,
+                    ssa_module,
+                    native_entry.function(),
+                )?)
+            } else if let Some(primary_export) =
+                c_exports.and_then(|exports| exports.primary_export_function())
+            {
+                Some(debug::DebugPlan::build_for_library(
+                    sources,
+                    ssa_module,
+                    primary_export,
+                )?)
+            } else {
+                return Err(LlvmAdapterError::Debug(
+                    "debug lowering 缺少 native entry 或 library export 根".to_owned(),
+                ));
+            }
         }
         None => None,
     };
@@ -140,7 +200,7 @@ fn lower_verified_module<'ctx>(
         debug,
         native_entry,
     )?
-    .lower(native_entry, verified.copy_relays())?;
+    .lower(native_entry, c_exports, verified.copy_relays())?;
     llvm_module
         .verify()
         .map_err(|error| LlvmAdapterError::Verify(error.to_string()))?;

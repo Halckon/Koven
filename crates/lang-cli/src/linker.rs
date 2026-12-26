@@ -90,6 +90,234 @@ fn link_with_driver(
     }
 }
 
+/// Output artifact kind for a C ABI library build.
+#[allow(
+    dead_code,
+    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
+)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LibraryKind {
+    /// Static archive (`lib<name>.a` via `ar rcs`).
+    StaticArchive,
+    /// Shared library (`lib<name>.dylib` on macOS, `lib<name>.so` on Linux) with whitelist export.
+    SharedLibrary,
+}
+
+/// Caller-owned configuration for atomic C ABI library + header packaging.
+#[allow(
+    dead_code,
+    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
+)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LibraryPackageRequest<'a> {
+    pub(crate) object: &'a Path,
+    pub(crate) export_plan: &'a lang_codegen::c_abi::CLibraryExportPlan,
+    pub(crate) library_name: &'a str,
+    pub(crate) header_name: &'a str,
+    pub(crate) header_guard: &'a str,
+    pub(crate) output_dir: &'a Path,
+    pub(crate) kind: LibraryKind,
+}
+
+/// Atomically committed C ABI library artifact + public header + link instructions.
+#[allow(
+    dead_code,
+    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
+)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PackagedLibrary {
+    pub(crate) artifact_path: PathBuf,
+    pub(crate) header_path: PathBuf,
+    pub(crate) link_instructions: String,
+}
+
+/// Packages a PIC object and validated C ABI export plan into a static (`.a`) or
+/// shared (`.dylib`/`.so`) library alongside its public `.h` header using an
+/// atomic staging directory. On any build/link failure, existing artifacts in
+/// `output_dir` remain untouched.
+#[allow(
+    dead_code,
+    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
+)]
+pub(crate) fn package_c_library(
+    request: LibraryPackageRequest<'_>,
+    control: Option<&RunControl>,
+) -> Result<PackagedLibrary, LinkerError> {
+    use std::ffi::OsString;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+
+    let artifact_file_name = match request.kind {
+        LibraryKind::StaticArchive => format!("lib{}.a", request.library_name),
+        LibraryKind::SharedLibrary => {
+            if cfg!(target_os = "macos") {
+                format!("lib{}.dylib", request.library_name)
+            } else {
+                format!("lib{}.so", request.library_name)
+            }
+        }
+    };
+
+    fs::create_dir_all(request.output_dir).map_err(|error| LinkerError::Launch {
+        driver: request.output_dir.to_path_buf(),
+        kind: error.kind(),
+    })?;
+
+    let stage_dir = request.output_dir.join(format!(
+        ".koven-stage-{}-{}",
+        std::process::id(),
+        NEXT_STAGE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&stage_dir).map_err(|error| LinkerError::Launch {
+        driver: stage_dir.clone(),
+        kind: error.kind(),
+    })?;
+
+    let result = (|| -> Result<PackagedLibrary, LinkerError> {
+        let staged_header = stage_dir.join(request.header_name);
+        let staged_artifact = stage_dir.join(&artifact_file_name);
+
+        let header_content = request.export_plan.render_c_header(request.header_guard);
+        fs::write(&staged_header, header_content).map_err(|error| LinkerError::Launch {
+            driver: staged_header.clone(),
+            kind: error.kind(),
+        })?;
+
+        match request.kind {
+            LibraryKind::StaticArchive => {
+                let ar_path = Path::new("ar");
+                let args: Vec<OsString> = vec![
+                    "rcs".into(),
+                    staged_artifact.as_os_str().to_owned(),
+                    request.object.as_os_str().to_owned(),
+                ];
+                run_driver_command(ar_path, &args, control)?;
+            }
+            LibraryKind::SharedLibrary => {
+                let driver = Path::new(NATIVE_LINK_DRIVER);
+                let mut args: Vec<OsString> = vec!["-shared".into()];
+                if cfg!(target_os = "macos") {
+                    let exports_list = stage_dir.join("exports.lst");
+                    fs::write(
+                        &exports_list,
+                        request.export_plan.render_macho_exported_symbols_list(),
+                    )
+                    .map_err(|error| LinkerError::Launch {
+                        driver: exports_list.clone(),
+                        kind: error.kind(),
+                    })?;
+                    args.push(
+                        format!("-Wl,-exported_symbols_list,{}", exports_list.display()).into(),
+                    );
+                    args.push(format!("-Wl,-install_name,@rpath/{artifact_file_name}").into());
+                } else {
+                    let version_script = stage_dir.join("exports.map");
+                    fs::write(
+                        &version_script,
+                        request
+                            .export_plan
+                            .render_elf_version_script("KOVEN_ABI_0_1"),
+                    )
+                    .map_err(|error| LinkerError::Launch {
+                        driver: version_script.clone(),
+                        kind: error.kind(),
+                    })?;
+                    args.push(format!("-Wl,--version-script={}", version_script.display()).into());
+                }
+                args.push(request.object.as_os_str().to_owned());
+                args.push("-o".into());
+                args.push(staged_artifact.as_os_str().to_owned());
+                if lang_cli_kernel::linker_driver_args::needs_libm_flag(cfg!(target_os = "linux")) {
+                    args.push("-lm".into());
+                }
+                run_driver_command(driver, &args, control)?;
+            }
+        }
+
+        // Atomic commit: only replace destination files after all build steps succeed.
+        let final_header = request.output_dir.join(request.header_name);
+        let final_artifact = request.output_dir.join(&artifact_file_name);
+        fs::rename(&staged_header, &final_header).map_err(|error| LinkerError::Launch {
+            driver: final_header.clone(),
+            kind: error.kind(),
+        })?;
+        fs::rename(&staged_artifact, &final_artifact).map_err(|error| LinkerError::Launch {
+            driver: final_artifact.clone(),
+            kind: error.kind(),
+        })?;
+
+        let link_instructions = match request.kind {
+            LibraryKind::StaticArchive => format!(
+                "cc -I{} client.c {} -o client",
+                request.output_dir.display(),
+                final_artifact.display()
+            ),
+            LibraryKind::SharedLibrary => format!(
+                "cc -I{} client.c -L{} -Wl,-rpath,{} -l{} -o client",
+                request.output_dir.display(),
+                request.output_dir.display(),
+                request.output_dir.display(),
+                request.library_name
+            ),
+        };
+
+        Ok(PackagedLibrary {
+            artifact_path: final_artifact,
+            header_path: final_header,
+            link_instructions,
+        })
+    })();
+
+    let _ = fs::remove_dir_all(&stage_dir);
+    result
+}
+
+#[allow(dead_code, reason = "Stage 2/3 C library packaging helper")]
+fn run_driver_command(
+    driver: &Path,
+    arguments: &[std::ffi::OsString],
+    control: Option<&RunControl>,
+) -> Result<(), LinkerError> {
+    let outcome = match control {
+        Some(control) => control.output(driver, arguments),
+        None => Command::new(driver)
+            .args(arguments)
+            .output()
+            .map(RunOutcome::Completed),
+    }
+    .map_err(|error| LinkerError::Launch {
+        driver: driver.to_path_buf(),
+        kind: error.kind(),
+    })?;
+    let (cancelled_before, output) = match outcome {
+        RunOutcome::CancelledBeforeStart(signal) => (Some(signal), None),
+        RunOutcome::Completed(output) => (None, Some(output)),
+    };
+    let cancelled_after = control.and_then(RunControl::cancelled);
+    let process_success = output
+        .as_ref()
+        .is_some_and(|completed| completed.status.success());
+    match lang_cli_kernel::linker_outcome::decide_linker_outcome(
+        cancelled_before,
+        cancelled_after,
+        process_success,
+    ) {
+        lang_cli_kernel::linker_outcome::LinkerDecision::Ok => Ok(()),
+        lang_cli_kernel::linker_outcome::LinkerDecision::Cancelled(signal) => {
+            Err(LinkerError::Cancelled { signal })
+        }
+        lang_cli_kernel::linker_outcome::LinkerDecision::Failed => {
+            let output = output.expect("completed output on non-cancelled linker failure");
+            Err(LinkerError::Failure {
+                status: output.status.code(),
+                stderr: output.stderr,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -254,5 +482,113 @@ mod tests {
             assert!(object.exists());
         }
         control.finish().unwrap();
+    }
+
+    #[test]
+    fn packages_static_and_shared_c_library_atomically_and_preserves_dist_on_failure() {
+        use super::{LibraryKind, LibraryPackageRequest, package_c_library};
+        use lang_codegen::c_abi::{
+            CArgExtension, CLibraryExportPlan, CResultPlan, CScalarType, CTarget,
+        };
+
+        let directory = TestDirectory::create();
+        let dist = directory.join("dist");
+        let src = directory.join("lib_demo.c");
+        let obj = directory.join("lib_demo.o");
+        fs::write(
+            &src,
+            r#"#include <stdint.h>
+static int32_t hidden_helper(int32_t a, int32_t b) { (void)b; return a; }
+int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
+"#,
+        )
+        .expect("write C source");
+
+        let compile = Command::new(NATIVE_LINK_DRIVER)
+            .args(["-std=c11", "-O0", "-fno-lto", "-fPIC", "-c", "-x", "c"])
+            .arg(&src)
+            .args(["-o"])
+            .arg(&obj)
+            .output()
+            .expect("compile object");
+        assert!(compile.status.success());
+
+        let plan = CLibraryExportPlan::from_signatures(
+            CTarget::host().expect("supported host"),
+            &[(
+                "demo_first",
+                &[CScalarType::Int32, CScalarType::Int32],
+                CResultPlan::Direct {
+                    ty: CScalarType::Int32,
+                    extension: CArgExtension::None,
+                },
+            )],
+        )
+        .expect("export plan");
+
+        let static_pkg = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "demo_koven",
+                header_name: "demo_koven_abi.h",
+                header_guard: "KOVEN_DEMO_C_ABI_H",
+                output_dir: &dist,
+                kind: LibraryKind::StaticArchive,
+            },
+            None,
+        )
+        .expect("package static archive");
+        assert!(static_pkg.artifact_path.is_file());
+        assert!(static_pkg.header_path.is_file());
+
+        let shared_pkg = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "demo_koven",
+                header_name: "demo_koven_abi.h",
+                header_guard: "KOVEN_DEMO_C_ABI_H",
+                output_dir: &dist,
+                kind: LibraryKind::SharedLibrary,
+            },
+            None,
+        )
+        .expect("package shared library");
+        assert!(shared_pkg.artifact_path.is_file());
+        assert!(shared_pkg.link_instructions.contains("-Wl,-rpath,"));
+        assert!(shared_pkg.link_instructions.contains("-ldemo_koven"));
+
+        // Capture committed bytes before triggering a failing rebuild.
+        let header_before = fs::read(&shared_pkg.header_path).expect("read header");
+        let static_before = fs::read(&static_pkg.artifact_path).expect("read static");
+        let shared_before = fs::read(&shared_pkg.artifact_path).expect("read shared");
+
+        let broken_obj = directory.join("broken.o");
+        fs::write(&broken_obj, b"not a valid object file").expect("write broken obj");
+        let failed = package_c_library(
+            LibraryPackageRequest {
+                object: &broken_obj,
+                export_plan: &plan,
+                library_name: "demo_koven",
+                header_name: "demo_koven_abi.h",
+                header_guard: "KOVEN_DEMO_C_ABI_H",
+                output_dir: &dist,
+                kind: LibraryKind::SharedLibrary,
+            },
+            None,
+        );
+        assert!(matches!(failed, Err(LinkerError::Failure { .. })));
+
+        // Existing dist/ artifacts must be byte-for-byte preserved on failed rebuild.
+        assert_eq!(fs::read(&shared_pkg.header_path).expect("h"), header_before);
+        assert_eq!(
+            fs::read(&static_pkg.artifact_path).expect("a"),
+            static_before
+        );
+        assert_eq!(
+            fs::read(&shared_pkg.artifact_path).expect("s"),
+            shared_before
+        );
     }
 }

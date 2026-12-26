@@ -1,6 +1,7 @@
 //! Koven SSA 与本机代码生成的公共 crate 边界。
 
 mod abi;
+pub mod c_abi;
 
 pub(crate) mod native;
 #[cfg(test)]

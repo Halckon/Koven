@@ -70,6 +70,124 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
         }
         Ok(())
     }
+
+    pub(super) fn define_c_export_wrappers(
+        &self,
+        export_plan: &crate::c_abi::CLibraryExportPlan,
+    ) -> Result<(), LlvmAdapterError> {
+        use crate::c_abi::{CArgExtension, CResultPlan, CScalarType};
+        use inkwell::attributes::{Attribute, AttributeLoc};
+
+        fn c_scalar_int_type<'ctx>(
+            context: &'ctx inkwell::context::Context,
+            scalar: CScalarType,
+        ) -> inkwell::types::IntType<'ctx> {
+            match scalar {
+                CScalarType::Int8 | CScalarType::Uint8 => context.i8_type(),
+                CScalarType::Int16 | CScalarType::Uint16 => context.i16_type(),
+                CScalarType::Int32 | CScalarType::Uint32 => context.i32_type(),
+                CScalarType::Int64 | CScalarType::Uint64 => context.i64_type(),
+            }
+        }
+
+        fn apply_ext_attr(
+            context: &inkwell::context::Context,
+            function: inkwell::values::FunctionValue<'_>,
+            loc: AttributeLoc,
+            ext: CArgExtension,
+        ) {
+            if let Some(name) = ext.llvm_attribute_name() {
+                let kind = Attribute::get_named_enum_kind_id(name);
+                if kind != 0 {
+                    function.add_attribute(loc, context.create_enum_attribute(kind, 0));
+                }
+            }
+        }
+
+        let builder = self.context.create_builder();
+        for export in &export_plan.exports {
+            let internal_id = export.internal_function.ok_or_else(|| {
+                LlvmAdapterError::Build(format!(
+                    "C export `{}` is not bound to an SSA function",
+                    export.export_name
+                ))
+            })?;
+            let internal = self
+                .functions
+                .get(&internal_id)
+                .ok_or_else(|| {
+                    LlvmAdapterError::Build(format!(
+                        "missing internal function for C export `{}`",
+                        export.export_name
+                    ))
+                })?
+                .value;
+
+            let param_types: Vec<BasicMetadataTypeEnum<'ctx>> = export
+                .parameters
+                .iter()
+                .map(|param| c_scalar_int_type(self.context, param.ty).into())
+                .collect();
+
+            let fn_type = match export.result {
+                CResultPlan::Void => self.context.void_type().fn_type(&param_types, false),
+                CResultPlan::Direct { ty, .. } => {
+                    c_scalar_int_type(self.context, ty).fn_type(&param_types, false)
+                }
+            };
+
+            let wrapper =
+                self.llvm
+                    .add_function(&export.export_name, fn_type, Some(Linkage::External));
+
+            for (idx, param) in export.parameters.iter().enumerate() {
+                if let Some(llvm_param) = wrapper.get_nth_param(idx as u32) {
+                    llvm_param.set_name(&param.name);
+                }
+                apply_ext_attr(
+                    self.context,
+                    wrapper,
+                    AttributeLoc::Param(idx as u32),
+                    param.extension,
+                );
+            }
+            if let CResultPlan::Direct { extension, .. } = export.result {
+                apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
+            }
+
+            let entry_bb = self.context.append_basic_block(wrapper, "entry");
+            builder.position_at_end(entry_bb);
+
+            let call_args: Vec<BasicMetadataValueEnum<'ctx>> = (0..export.parameters.len())
+                .map(|idx| {
+                    wrapper
+                        .get_nth_param(idx as u32)
+                        .expect("wrapper parameter count matches export plan")
+                        .into()
+                })
+                .collect();
+            let call_site = builder.build_call(internal, &call_args, "")?;
+
+            match export.result {
+                CResultPlan::Void => {
+                    builder.build_return(None)?;
+                }
+                CResultPlan::Direct { .. } => {
+                    let ret_val = match call_site.try_as_basic_value() {
+                        ValueKind::Basic(value) => value,
+                        ValueKind::Instruction(_) => {
+                            return Err(LlvmAdapterError::Build(format!(
+                                "C export `{}` expected scalar return value from internal function",
+                                export.export_name
+                            )));
+                        }
+                    };
+                    builder.build_return(Some(&ret_val))?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
