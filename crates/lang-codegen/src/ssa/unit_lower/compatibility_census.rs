@@ -3,18 +3,29 @@ use super::*;
 use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
+mod c1_asymmetric_nullable;
+mod canonical_std_graph;
+mod companion_factory;
 mod dead_callable_returning_if;
 mod direct_unit_abi;
+mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;
+pub(in crate::ssa::unit_lower) mod generated_routes;
+mod generic_inout_list;
 mod grouped_prefix_while_return;
+mod instance_links;
 mod loop_replay;
 mod map_replacement_instance;
 mod mixed_linear;
 mod n08_inout_propagation;
+mod n09_scalar_condition;
+mod named_output_middle;
+mod nested_while_break;
 mod ordinary_neighbor_routes;
 mod read_then_clear_nested;
 mod result_temporary_borrow;
+mod shadowed_debug;
 mod v1_delivery;
 
 type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
@@ -102,7 +113,8 @@ fn census_conformance_ordinary_unit() {
             println!("case\t{relative}\tno-unique-main");
             continue;
         };
-        let (lowered, completed) = observe(|| unit.lower_entry(*entry));
+        let ((lowered, completed), generated) =
+            generated_routes::observe(|| observe(|| unit.lower_entry(*entry)));
         let (program, entry) = match lowered {
             Ok(result) => result,
             Err(error) => {
@@ -131,6 +143,84 @@ fn census_conformance_ordinary_unit() {
             .entry((family, "other-or-generated-instances"))
             .or_default() += unclassified;
         println!("case\t{relative}\tssa-verified\t{count}\t{unclassified}");
+        // The existing observer records (name, start, end), not FunctionId.
+        // Authenticate a unique final record for every observed tuple in this
+        // single-source census before treating the remaining final IDs as
+        // unclassified. A collision, missing key, or different source is
+        // explicit uncertainty, never an inferred lowering route.
+        let record_key = |function: &crate::ssa::model::Function| {
+            let span = function.origin.span();
+            (function.name.clone(), span.start(), span.end())
+        };
+        let mut final_records = BTreeMap::<_, Vec<_>>::new();
+        for function in &module.functions {
+            final_records
+                .entry(record_key(function))
+                .or_default()
+                .push(function);
+        }
+        let mut identities_available = true;
+        for key in &observed {
+            let matches = final_records.get(*key).map(Vec::as_slice).unwrap_or(&[]);
+            if !matches!(matches, [function] if function.origin.span().source_id()
+                == unit.parsed().source_id())
+            {
+                identities_available = false;
+                println!(
+                    "unclassified-identity-unavailable\t{relative}\t{key:?}\t{:?}",
+                    matches
+                        .iter()
+                        .map(|function| (function.id(), &function.origin))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        if identities_available {
+            let mut reported = 0;
+            let mut unclassified_ids = BTreeSet::new();
+            for function in &module.functions {
+                if observed.contains(&record_key(function)) {
+                    continue;
+                }
+                reported += 1;
+                assert!(unclassified_ids.insert(function.id()));
+                let span = function.origin.span();
+                // Inspect registered roles directly where the model carries
+                // them; a missing observer record alone proves no role.
+                let deinit_types: Vec<_> = module
+                    .deinits
+                    .iter()
+                    .filter_map(|(ty, &id)| (id == function.id()).then_some(ty.index()))
+                    .collect();
+                println!(
+                    "unclassified-instance\t{relative}\t{}\t{}\t{}\t{:?}\t{}\t{}\t{:?}\tregistered-deinit-type-indices={deinit_types:?}",
+                    function.id().module().index(),
+                    function.id().index(),
+                    function.name,
+                    span.source_id(),
+                    span.start(),
+                    span.end(),
+                    function.origin,
+                );
+            }
+            assert_eq!(
+                reported, unclassified,
+                "{relative}: exact unclassified final identities"
+            );
+            instance_links::report(
+                relative,
+                "ordinary rooted Unit",
+                &program,
+                std::slice::from_ref(unit.parsed()),
+                &unclassified_ids,
+                &generated,
+            );
+        } else {
+            println!(
+                "generated-route-summary\t{relative}\tordinary rooted Unit\tidentity-unavailable\tobserved-events={}\tverified-refine=unavailable",
+                generated.len()
+            );
+        }
         let mut compatibility = false;
         for (path, entries) in completed {
             compatibility |= matches!(path, "compatibility" | "legacy-no-refine-entry");

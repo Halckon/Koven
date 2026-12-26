@@ -2,6 +2,7 @@
 use super::*;
 pub(in crate::ssa) mod metadata;
 mod narrowed_binding;
+mod scalar_condition;
 mod statement;
 pub(in crate::ssa) mod string_control;
 use lang_frontend::{ast::StatementId, parser::VariableKind};
@@ -104,6 +105,7 @@ pub(in crate::ssa) mod ordinary_local {
     pub(in crate::ssa) use super::narrowed_binding::{
         narrowed_when_binding, validate_narrowed_when_initializer,
     };
+    use super::scalar_condition;
 
     use super::{
         binding_marker, contains,
@@ -373,13 +375,18 @@ pub(in crate::ssa) mod ordinary_local {
     /// Admit exact argument returns proved by the source loan's unwind.
     /// For disjoint lexical controls, only follow statement order through ordinary blocks.
     pub(in crate::ssa) fn allowed_controls(
-        file: &ParsedFile,
+        source: (
+            &ParsedFile,
+            &lang_frontend::name_resolution::ValidatedCompilationUnitNames,
+            Option<&[lang_frontend::ownership_checking::UnitDropFact]>,
+        ),
         typed: &CompilationUnitTypes,
         owned: &dyn UnitPreflightFacts,
         fact: &Binding,
         argument_controls: &BTreeMap<UnitExpressionId, BTreeSet<usize>>,
         observers: &BTreeSet<usize>,
     ) -> BTreeSet<usize> {
+        let (file, names, drop_facts) = source;
         let mut allowed = argument_controls
             .get(&fact.initializer())
             .cloned()
@@ -387,6 +394,12 @@ pub(in crate::ssa) mod ordinary_local {
         let mut observers = observers.clone();
         observers.extend(nullable_when_observers(file, typed, owned, fact));
         allowed.extend(observers.iter().copied());
+        if let Some(drop_facts) = drop_facts
+            && let Some([condition, control]) =
+                scalar_condition::admitted(file, names, typed, owned, fact, drop_facts)
+        {
+            allowed.extend([condition.index(), control.index()]);
+        }
         let range = matches!(
             fact.storage(),
             BorrowBindingStorage::NewRangeDescriptor

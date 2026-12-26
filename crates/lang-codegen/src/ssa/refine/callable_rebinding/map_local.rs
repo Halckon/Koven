@@ -137,8 +137,9 @@ pub(super) fn checked(
         return None;
     }
 
-    // Only a real conditional Break and the one continuing invocation are
-    // admitted. Neither old nor new binding can cross the iteration header.
+    // The real conditional transfer and the one continuing invocation must
+    // retire their own current-round environment. Neither binding can cross
+    // the iteration header; Continue retains the provider itself.
     let branch = expression(*condition)?;
     let Expression::If {
         condition: selector,
@@ -163,9 +164,20 @@ pub(super) fn checked(
         return None;
     };
     let jump = expression(*jump)?;
-    if !matches!(expr(jump)?.payload(), Expression::Break { .. }) {
-        return None;
-    }
+    let transfer = match expr(jump)?.payload() {
+        Expression::Break { .. } => UnitIterationExitKind::Break(uid(jump)),
+        Expression::Continue { .. }
+            if inputs.typed.expression_falls_through(uid(jump)) == Some(false) =>
+        {
+            UnitIterationExitKind::Continue(uid(jump))
+        }
+        Expression::Return { value: None, .. }
+            if inputs.typed.expression_falls_through(uid(jump)) == Some(false) =>
+        {
+            UnitIterationExitKind::Return(uid(jump))
+        }
+        _ => return None,
+    };
     let call = expression(*terminal)?;
     let Expression::Call {
         callee, arguments, ..
@@ -218,6 +230,8 @@ pub(super) fn checked(
     };
     let (old_id, old, old_source) = formation(*original)?;
     let (new_id, new, new_source) = formation(rhs)?;
+    // Each formation has authenticated a distinct actual Map component. Both
+    // directions are valid only with the exact ordered transfer receipts below.
     if old_id == new_id
         || old_source == new_source
         || old.callable == new.callable
@@ -266,7 +280,8 @@ pub(super) fn checked(
     }
 
     // The checked provider's jump destroys only the replacement (its exact
-    // capture end followed by its owner drop), then value/key and provider.
+    // capture end followed by its owner drop), then value/key. Break and bare
+    // Return finish the provider; Continue instead advances the same live source.
     // Fallthrough keeps no environment: terminal CallReturn already dropped it.
     // Exhaustion includes zero rounds and cannot mention either local owner.
     use UnitIterationCleanupAction as Action;
@@ -275,9 +290,7 @@ pub(super) fn checked(
     let mut exhausted_seen = false;
     for exit in plan.exits() {
         match exit.kind() {
-            UnitIterationExitKind::Break(id)
-                if id == uid(jump) && exit.point() == jump_point && !jump_seen =>
-            {
+            kind if kind == transfer && exit.point() == jump_point && !jump_seen => {
                 let [
                     Action::EndCaptureLoan {
                         closure,
@@ -292,8 +305,7 @@ pub(super) fn checked(
                         statement: b,
                         symbol: k,
                     },
-                    Action::FinishProvider(finish),
-                    Action::EndSource(end),
+                    remaining @ ..,
                 ] = exit.actions()
                 else {
                     return None;
@@ -301,10 +313,20 @@ pub(super) fn checked(
                 if *closure != new_id
                     || *capture != new_source
                     || drop != jump_drop
-                    || (*a, *b, *finish, *end) != (map, map, map, map)
+                    || (*a, *b) != (map, map)
                     || (*v, *k) != (value, key)
                 {
                     return None;
+                }
+                match transfer {
+                    UnitIterationExitKind::Break(_) | UnitIterationExitKind::Return(_)
+                        if matches!(
+                            remaining,
+                            [Action::FinishProvider(finish), Action::EndSource(end)]
+                                if (*finish, *end) == (map, map)
+                        ) => {}
+                    UnitIterationExitKind::Continue(_) if remaining.is_empty() => {}
+                    _ => return None,
                 }
                 jump_seen = true;
             }

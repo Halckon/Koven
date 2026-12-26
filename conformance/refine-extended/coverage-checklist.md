@@ -309,3 +309,73 @@ macOS 本地定向 **12/12**，日志 `e23-final-ef51dfd7.tfbeoboo/01–12.log` 
 - Map：06 原 replacement 在 memory/rooted 均观察 rebind gate 现有与新物理类型不同，body=false，选择 Compatibility，随后 UnsupportedNode（仅有部分 read Compatibility，dynamic instance unavailable）。这是首个已知 admission 缺口的诊断证据，非实现通过；旧六个邻控和原 replacement 仍分账。
 - 已受影响的窄回归随树复验：07 N08 temporary call-return、08 CB-01 两同步站、09 N02 rematch、10 N02 caller-owned final verifier 均 1/1；11 nullable MoveOnly enum 3/3。未扩展已核销范围。
 - 新本地 `f0988d6869390264a92535f214a489d89c1ad266`（tree `cfa772cb0f84791611633a8c660173a2987ec506`，与 54d 同树并已包含上述 main 合入）仍是后继候选，strict Map 同槽及 A2 待验，未归入上述 9/10；待真实本轮日志再核销。D10 全退役仍须完成真实 route census 与有效旧测试迁移，不因 #988 合入或局部诊断成功撤销 Compatibility。
+
+### 2026-12-25 当前对账与历史本地验收
+
+**确切主干与旧证据分账：** [#991](https://github.com/Halckon/Koven/pull/991) 已合入 e40f70ad1ec6599637ecd33e05cae3db30aef7ca（交付 head 558f77d0 的同一 tree ae66a598860e9ee5d138e456638eb5ef33eea824）；原 PR Code CI 终态 failure（macOS Preview Producer/Workspace Clippy 取消、Independent Consumer 跳过，Linux/F6 实际通过），未计双宿主全绿。此后 [#992](https://github.com/Halckon/Koven/pull/992) V1 batch26 已合入 127ac7f784cc437371824f0f7dd882f6d7856c58，tree 1b4d224667966ee44c0e9e31f2b57b8c269fdbdc；其父提交为 e40，现行 Guide v0.100。这里只记录已确认合入与源码边界，不声称本线新候选、最新主干 CI 或双宿主验收已经通过。
+
+**旧 e40 基线本地历史验收：** 1797354f2a11f8cc14c87dc5fef183bf1872583f（tree 14134ddebe4268a0d2439f1e105ef21091eb584b），run-1797354f/01–16 十六条门禁/定向命令均 EXIT 0，包含 workspace all-target Check、strict FE/CG/CLI Clippy、fmt/diff/docs/行数，N09 两入口真实原生及负控、普通 Unit 两布局真实 gate、两项 route census 与其他六项定向原样。门禁数量不是功能数量；其中诊断成功不等于缺口迁移。
+
+| 旧 e40 本地原样观察（1797354f） | 普通 Refine 观察 | 实发射生成 Refine 观察 | Compatibility / legacy / 剩余未分类 |
+| --- | ---: | ---: | --- |
+| 普通 rooted Unit：212 源码 case（153+5 SSA verified，46+8 前端拒绝） | 261 | 15 | 0 / 0 / 0 |
+| canonical single-like graph：31 合法原样、1 L0150 负控 | 243（用户85、标准库158） | 22（用户6、标准库16） | 0 / 0 / 0 |
+| canonical Project-like source/graph：同31原样、1 L0150负控 | 243（用户85、标准库158） | 22（用户6、标准库16） | 0 / 0 / 0 |
+
+两个 canonical 布局合计 **530** 个已观察的 Refine 发射实例，普通 census 合计 **276**。计数是实际函数/布局观察，不是独立测试或功能数；生成 15/44 行均由实际成功 Refine 发射事件、源码根到真实函数及独立 FunctionId 入边核验，本地历史角色行不能重复累计。canonical 是加载真实标准库的 source graph，不是公开 Project 路由桥或实际 Project/native 全量运行。日志 SHA-256：普通 4a095435de438421be50792e2c27f6d1407f1a636294eefead6322bcff48f882；canonical cb66bc71ce141135b93061b1702fa6a9dd7a82578a5a823db96baeb727c6f429。上述 **旧树的有限观察** 不能转写为 127ac 新主干统计，也不能证明全局不存在 Compatibility。
+
+| 余项 | 历史实际归属与下一步 |
+| --- | --- |
+| E2 CF-01 / E3 N09 | CF4、CF5 两镜像三实源码 Project 已在旧本地候选严格通过，Single/L0131 仍拒绝；179 的泛型 receiver borrowed Int 条件组合双入口 native 及 L0135 负控通过，普通 Unit 两布局实际 entry/subset/Refine/SSA/LLVM 通过。详见 [E2 当前对账](../ownership-contracts/coverage-checklist.md#2026-12-25-e2-当前对账)。最新 #992 改变 return/cleanup 交界，需当前确切树复验，不能以旧结果签收。 |
+| E3 标准库六个源函数 / 已观测生成函数 | Text、trim、Net guard 的历史严格窄片通过后，179 已完成上述两项普查。其 Graph/Generated 观察的来源认证不等于任意 Project、标准库 API、Socket FD 或一般动态 Map。#992 上游变更后保留原证据和已验证源码，当前新树只做受影响验证。 |
+| D10 邻接合法程序 | 179 同树 reverse value→key Break 实际两布局 Refine 且 prior-use 负控通过，dynamic-instance 仍 unproven；mixed Shared String literal If、未使用 borrowed Node + own Int、named short Borrow/Move 中间 effect、grouped computed scalar factory 均是原合法 Compatibility 对照，结构/物理诊断通过不是迁移通过。Shared/Node 窄修复后继为未验源码；named 与第四层原样按 #992 当前源/真实调用身份重新观察，factory 先查真实前端 loan 与发布的 CallReturn end，不按物理结果猜测凭据。 |
+| D10 退役 / SPEC-0341 | [SPEC-1376](../../docs/archive/specs/1376-v1-n03-nullable-when-arms.md) 在 #992 已交付一般非空 when 视图：旧只写/先读再置空/工厂覆盖的专用识别删除。保留新的普通判空 lowering 与有效旧源码 oracle，不复活旧 fresh_guard、递归深度/DAG 证明或已退役模块。不删除仍有消费者的 Compatibility，共享设施与有效测试仍需逐项核销；当前树两项普查、实受影响定向、原生双入口与双宿主验收仍待实测。 |
+
+以上本地旧 e40 成果与 #992 的已交付范围分别记录；当前合流尚未形成新的通过证据或 PR。没有任何依据宣称全 E2/E3/D10 已完成。
+
+### 2026-12-25 · D10 冻结验收程序与真实 Project 路由缺口
+
+#992 后本地确切候选 `9bf3866318ea729770c2c006f9f1725d2104a66f`（tree `bef2d1e7f33d58ec9663746bc6de71894f1fc312`）普通 Unit、canonical 两项实际普查均 EXIT 0；不是当前主干的直接实测，也不是后继 `e398ab7a` 的实测。下表为冻结 13 个原样验收程序的真实发射实例，不是 13 次 native 或 Project 路由验收。`+` 后为以真实生成事件、源码根、FunctionId 入边核验的生成 Refine 实例，非按角色推定。canonical 数字为每个布局分别观察到的相同计数，含被调用的标准库实例；对应两图都经 SSA、LLVM 核验。普通、canonical 合计的 observed Compatibility、legacy、剩余未分类均为 0。
+
+| 冻结程序 | 9bf 实际 Unit / canonical 图 Refine 实例 | 原样公开 Project 行为历史证据 | 当前真实 Project 同对象 route + 输出 |
+| --- | --- | --- | --- |
+| `config_parse` | canonical basic 12 | d899 双入口精确 stdout | 未核验 |
+| `dag_refcount` | ordinary 6 | c073 历史双宿主全量 | 未核验 |
+| `enum_resource_custody` | canonical prepared-resource 4 | d899 双入口精确 stdout | 未核验 |
+| `expr_eval` | canonical basic 13 | d899 双入口精确 stdout | 未核验 |
+| `linked_stack` | ordinary 10 | c073 历史双宿主全量；原样双入口定向历史验收 | 未核验 |
+| `net_listener_lifecycle` | canonical basic 26+1 | d899 双入口精确 stdout | 未核验 |
+| `query_pipeline` | ordinary 9+3 | c073 历史双宿主全量；d44 历史实际 Project 精确输出 | 未核验（历史 9 Refine、3 生成未分类） |
+| `raii_state_machine` | ordinary 5 | c073 历史双宿主全量 | 未核验 |
+| `text_log_summary` | canonical constant 19+4 | d899 双入口精确 stdout | 未核验 |
+| `text_pipeline_v2` | canonical basic 30+5 | d899 双入口精确 stdout | 未核验 |
+| `varint_codec` | canonical basic 8 | d899 双入口精确 stdout | 未核验 |
+| `word_count` | ordinary 2 | c073 历史双宿主全量 | 未核验 |
+| `worker_pipeline` | canonical basic 4+3 | d899 双入口精确 stdout | 未核验 |
+
+证据分账：`9bf38663` ordinary / canonical 日志 SHA-256 分别为 `55c53a89109b30827d190920802854fc1a360ff7f46ee127520440ff9819f6b8` / `fd0fedc6dac705c2d5f95713c5077b662ea6770eefd2b5907c2a230a209e1406`。上述 d899693e 历史公开回归的 8 个程序均由同一 Darwin arm64 CLI（SHA-256 `95a019e396d85c5f1204c6b7d45549adef05f56ec4854ba4d4b472694fa11ae7`）运行冻结源码及 `package app` 前置头变换、`--project project.toml --entry app.main`，原始 stdout、stderr、状态与源码哈希相互绑定；不含路由发射记录。c073 的 13/13 双宿主历史全量是历史行为验收，不是当前树。历史 `250f7324` #938 两种双文件变体曾认证实际 Refine、同一发射/发布/链接对象及输出，非冻结 13；`d44eb19c` 的 `query_pipeline` 历史同对象部分证据不能补齐生成实例或当前树。旧观察桥没有交付当前源码，不恢复未经授权的接口。现有普通/标准库 canonical graph 使用真实源和路由观察，但没有经过 CLI Project manifest/entry 真实入口，也不产生链接对象，不能与另一次 stdout 合并成同对象见证。
+
+同树 `9bf38663` 最新定向 named 中间调用、原 owner 短借用后消费及 owning-call 结果返回三项各 1/1；Factory grouped computed scalar 的诊断实际通过但仍 Compatibility，held sibling 测试断言失败，C1 原样诊断仍 deferred（不是产品实现通过）。后继 `e398ab7a` 已合流 Factory 凭据窄修复及 held/C1 诊断修正，本段记录时它们仍待该确切树的真实验证，不将旧诊断结果计为新功能核销。
+
+**下一步建议（待独立评审与明确授权，未实现）：** 真实 Project 同对象 route 证据应使用现存 `project_build::emit_project_object` / `prepare_project_unit`、`unit_build::emit_unit_object` 与生产共用 native program/plan、原子对象发射。仅在测试构建启用最小跨 crate 观察，把现有每函数成功发射事件（来源、FunctionId、生成实例归类、实际路由）与一次真实 `app.main` manifest/entry、同一原子发布对象的内容哈希、链接输入和执行输出绑定；禁止再 lower 一次、强制路由、默认公开模式或按名称推断。如果确切最终树的同对象证据已经存在且输入与影响边界一致，直接复用，无需重复 stdout。尚无同树证据的合法程序才入待补账；未获新观察授权仍记未知，不以普通/仿真 Project 图代替。只有真实同对象路由、有效旧共享消费者/拒绝 oracle、最终固定树两入口及适用双宿主完整验收逐项成立，才可关闭 D10/SPEC-0341 或删除剩余 Compatibility。
+
+### 2026-12-26 · Factory 凭据收口与 held owner 实测
+
+| 本地确切候选与实测 | 已观察结果（不是新增功能计数） | 剩余边界 |
+| --- | --- | --- |
+| `2015a8ed99619f38ba384d55bb0f7aebd128898b`（tree `a66a31bcd04d7720dc585edfb5f54a78851d2688`），12/12 项 EXIT 0 | strict FE/CG Clippy、fmt/diff/行数，C1 原始 planner 定向、computed scalar 两项 FE、两项普查、held 基线与 Factory 两项；Factory 原始 `make((0 + 0))` 两普通 Unit 布局实际 Refine/SSA/LLVM、真实调用参数 Shared loan 与原 CallReturn 凭据；实际 scalar end 6 < provider end 18 < owner drop 19（各布局均核实指令归属及正常耗尽）；旧 grouped 正负对照随实际规则更新通过。 | 这是 computed scalar 借用实参正常调用退出的有界 FE 凭据与下游依据，错来源仍拒绝；不外推任意 factory、loan 或退出组合。held sibling 在本树仍实际 Compatibility（两布局原物理清理均通过）；C1 原诊断成功但实际仍 deferred。 |
+| `2cbf9adf00dd0d9c45a2a925c72bdce98aa2c360`（tree `72368a2e4a3e2b39e70f9b00e497c1879f9b3148`），8/9 项 EXIT 0 | workspace all-target Check、strict CG Clippy、fmt/diff/行数、两项普查及 `ordinary_shadowed_var_reassignment_updates_outer_debug_local` 通过。新 held 原样 rooted=false 的真实普通 Refine 完成事件、SSA/LLVM 与全部 entry/subset gates 已确认；独立定向 native/routing 原样、精确输出与合法 in-loop held 额外使用的 Compatibility 负控通过。 | held 严格双布局物理 oracle 在第一布局的 debug local 唯一来源断言（shadowed_debug.rs:425）失败（EXIT 101），尚未到该测试物理清理或第二布局；不能将其旧 Compatibility 物理记录计到新 Refine。只允许独立 literal String 一次 Shared print + 精确正常 provider 耗尽，后继修正测试身份并实测前不核销 held。 |
+
+`2cbf9adf` 实际普通 census：261 ordinary Refine + 15 真实生成 Refine；两个 canonical 布局各 243 ordinary（用户85 / 标准库158）+22 真实生成（用户6 / 标准库16），合计 486+44。observed Compatibility / legacy / 剩余未分类均为 0，合法及拒绝 case 分布保持既有基线。证据 SHA-256 ordinary `1eaf5c23e4f14bc349136d01e6a726ed98d0161dc215ca6f192ecb19cd1458c3`、canonical `a58be8eab17a4d29be14628a582310e4cc56985f80c7b08a4e918b10238611de`。此处不与 9bf/179 历史计数累加，不从有限普查推定全部扩展邻控或实际 CLI Project 路由。
+
+C1 原始两层判空内分支消费仍为真实前端 ResourceLifetime deferred；`2015a8ed` 捕获未发布 planner 状态，参阅 [E2 当前对账](../ownership-contracts/coverage-checklist.md#2026-12-25-e2-当前对账)。该局部合同的独立本地 draft `7b93675b` 经独立 FE/CG 复审，2026-12-26 04:26 SGT 用户明确批准为 [SPEC-1408](../../docs/specs/active/1408-c1-nullable-lexical-resource.md)；本段原始实测仍是 deferred，批准后的实现及交付尚未完成。Factory 与 C1 实测原始日志 SHA-256 分别为 `20f1107fb2961159d7e45401e547a06d4f5a9cbd4f9ca0a9cd118e6e16250474` 与 `1fb5796bd21a74dc5c9c15056723c0a7e7439026010f225c67df10b97ea12543`；held 严格失败与 native/routing 通过日志分别为 `6e7ffe8d99decd0b83b8c4297aea04b5d1e55c5d571175fecdd2c970cc4bdd44` / `b2e8953b1551f48ef6f41f247d30028d37eaba0bf6b4ec93541ca4a2e4deeb01`。
+
+上述均为 #992 后的本地确切树，不是 main 或 PR 交付，也没有新的 13 个真实 Project 同对象 routes + stdout 全量证据。前节的 13 项仍为未核验，观察桥候选未经新的明确授权不恢复；D10/SPEC-0341 及其剩余 Compatibility 不得据此整体关闭。
+
+#### Held owner 有界补齐的最终定向实测
+
+`2c9c5a5e4181e6c1e53373097fa0520ca42b533c`（tree `b6469b9d6a926ce4ae9072e25723ddee50b980c9`）实际 **4/4 EXIT 0**：strict CG Clippy、fmt、diff-check、`original_shadowed_loop_with_live_held_owner_reports_actual_route_and_cleanup`。严格测试在两种布局均完成原样 `f` 的真实普通 Refine（F0，Source0，span10..272；entry 与全部实际 subset gates true）、SSA/LLVM、词法 debug 身份及真实 scalar producer/return、provider cursor 与实际耗尽清理。实际 Shared Loan0 的 Read 及三处 checked Add 结果 V48/V58/V62 认证至真实正常返回 V44；真实回边 Add RHS V42 通过所有实际前驱列追溯至同源 preheader Constant1 V54（span82..213），不把传输列当作根。实际正常耗尽事件 i17、18、20、21、22、23 依次对应 provider End/drop、held Borrow/print/End/drop，各事件的实体、根、来源及路径独立核验，不靠数字 ID 作规则。日志 SHA-256 `d20ac306e0b88427665ca96751802477e95a7b9eabc860bb8958552fc34aaec3`；本轮日志清单 SHA-256 `1aae9ccdd5e98f94cff8cac826f6f315fff5931b85bf18300394ef07c21e82c4`。
+
+前述 `2cbf9adf` 的 strict debug 断言失败、后继 `41235631c` 的 provider step 直取指令结果断言失败均为历史真实失败，已由测试身份与实际传输证明修正；生产行为没有再改动，`2cbf9adf` 的两项 census、独立 native/routing 正负对照和固定树门禁证据仍归原树，不重复累计为 2c9c 的测试条数。当前 **held 有界切片本地核销**：一个独立 literal String owner 只在正常 literal Array 耗尽后进行一次已认证 Shared 输出并退役；循环内额外 held 使用仍作为合法 Compatibility 负控，任意 live sibling/嵌套/多根/跳转并未开放。不将此窄片推定为一般所有权或全局 Compatibility 退役。
+
+C1 历史原始实测为前端 deferred，现已据批准的 [SPEC-1408](../../docs/specs/active/1408-c1-nullable-lexical-resource.md) 完成本地窄片：`9ce3f7601994905bc0c37221454927e00a7e89a2`（tree `c663fa0756e5073f2d67a326d057f81912435d7b`）实际12/13，唯一 FE 负例 L0084，后继 `fe13d5931232e684a595462f6f625ba61e7fa244`（tree `3770d40124476a2795422bca9b6c636da98179fa`）只修负例字符串插值、实际 FE 1/1；原样两布局 sealed FE 与真实 Refine/SSA/LLVM、实际两级同型 carrier 及唯一词法 Drop，两公开入口四路径输出、旧两例 deferred 与 L0131 均有各自确切树证据（SPEC-1408 §7 列日志 SHA）。此窄项局部核销，不称后树完整重跑、一般条件资源或 D10 退役；当前 13 个真实 Project 同对象 route + 输出仍待补证。上述均为本地候选，当前未交付新 PR 或 main，D10/SPEC-0341 其余真实消费者及最终双入口、适用双宿主验收继续按清单核销。

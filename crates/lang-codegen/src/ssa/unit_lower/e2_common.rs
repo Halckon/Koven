@@ -151,6 +151,7 @@ pub(in crate::ssa) fn publish<'a>(
         indexed_route: None,
         mixed_loop: None,
         direct_capture_calls: &Default::default(),
+        nullable_lexical_resource: None,
         when_resource: None,
         partial_resource: None,
         loop_resource: None,

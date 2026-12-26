@@ -274,11 +274,10 @@ class Node(val leaf: Leaf)
 fun f(own unused: Node, own x: Int): Int = x + 1"#,
     ] {
         let (result, routed) = route(source);
-        assert!(
-            !routed,
-            "imported Borrow or a transitive observable owner is not an entry retirement"
-        );
-        crate::ssa::verify::verify_program(&result.expect("legal Compatibility control")).unwrap();
+        // The concrete unused Borrow class now has its own nonretiring
+        // scalar proof; the transitive observable owned class remains outside it.
+        assert_eq!(routed, source.starts_with("class Node("));
+        crate::ssa::verify::verify_program(&result.expect("legal ordinary control")).unwrap();
     }
 }
 

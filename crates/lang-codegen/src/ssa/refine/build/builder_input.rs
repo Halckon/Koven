@@ -10,6 +10,14 @@ pub(super) fn build_inner<'a>(
     scoped_rhs: Option<(UnitSymbolId, crate::ssa::unit_plan::scoped_owned::Rhs)>,
     mixed_loop_cleanup: Option<partial_resource::mixed_loop_input::MixedLoopInput<'a>>,
 ) -> Result<RefinedBody, LoweringError> {
+    if inputs.nullable_lexical_resource.is_some()
+        && (selected_list.is_some()
+            || !pending_owned_formals.is_empty()
+            || scoped_rhs.is_some()
+            || mixed_loop_cleanup.is_some())
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
     let mut builder = Builder {
         inputs,
         owner_plan: owner_consumer::OwnerPlan::new(inputs)?,
@@ -23,6 +31,7 @@ pub(super) fn build_inner<'a>(
         checked_expression_edges: 0,
         checked_edge_receipts: Vec::new(),
         types,
+        nullable_lexical_phase: partial_resource::nullable_lexical::Phase::Idle,
         partial_resource_carrier: None,
         partial_resource_reinit: None,
         partial_resource_consumed: false,
@@ -110,6 +119,11 @@ pub(super) fn build_inner<'a>(
             || inputs.loop_resource.is_some()
             || inputs.direct_capture_worker.is_some()
             || !matches!(inputs.body, RefineBody::Block(_)))
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
+    if inputs.nullable_lexical_resource.is_some()
+        && !crate::ssa::refine::nullable_lexical::authenticates(inputs)
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
@@ -202,6 +216,13 @@ pub(super) fn build_inner<'a>(
         }
         RefineBody::Block(statement) => {
             if builder.statement(*statement)? != Lowered::Diverged {
+                if inputs.nullable_lexical_resource.is_some()
+                    && (!builder.nullable_lexical_complete()
+                        || builder.partial_resource_carrier.is_some()
+                        || !builder.partial_resource_consumed)
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+                }
                 builder.finish_return(None, unit_return, inputs.span)?;
             }
         }
@@ -213,10 +234,13 @@ pub(super) fn build_inner<'a>(
         _ => false,
     };
     if !valid_loop
+        || !builder.nullable_lexical_complete()
         || builder.partial_resource_early.is_some()
         || builder.partial_resource_carrier.is_some()
         || builder.partial_resource_reinit.is_some()
-        || (inputs.partial_resource.is_some() || inputs.when_resource.is_some())
+        || (inputs.partial_resource.is_some()
+            || inputs.when_resource.is_some()
+            || inputs.nullable_lexical_resource.is_some())
             != builder.partial_resource_consumed
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));

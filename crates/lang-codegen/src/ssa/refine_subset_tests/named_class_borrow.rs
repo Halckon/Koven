@@ -510,13 +510,44 @@ fun main(): Unit { val node = Node(7); f(node); println("after") }"#;
         }
     }
 
-    // Two short Borrows have their own route, but an extra independent effect
-    // between Borrow and Move is not the exact ordered proof established here.
-    let extra = source.replace(
+    // The independently checked middle call may have observable effects.
+    // Both variants must retain ordering and deliver the original owner once.
+    let literal = source.replace(
         "inspect(n); sink(n)",
         "inspect(n); println(\"between\"); sink(n)",
     );
-    let (result, routed) = route(extra.split("fun main").next().unwrap());
+    let nullary = format!(
+        "fun checkpoint(): Unit {{ println(\"between\") }}\n{}",
+        source.replace("inspect(n); sink(n)", "inspect(n); checkpoint(); sink(n)")
+    );
+    for source in [&literal, &nullary] {
+        let unit = UnitSource::analyze("named-class-borrow-middle.ko", source).unwrap();
+        let main = unit.declaration("main", SymbolKind::Function);
+        let (lowered, routes) = crate::ssa::refine::observe_routing(|| unit.lower_entry(main));
+        let (program, entry) = lowered.expect("independent middle call on ordinary route");
+        let f_span = unit.declaration_span(unit.declaration("f", SymbolKind::Function));
+        let module = program.module(entry.module()).unwrap();
+        let [f] = module
+            .functions
+            .iter()
+            .filter(|f| f.origin == crate::ssa::model::Origin::Source(f_span))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one emitted f");
+        };
+        assert!(routes.contains(&f.name), "{routes:?}");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+        assert_success(
+            &run_counted_allocations_in_order(&llvm, &[0]),
+            b"seen\nbetween\nafter\n",
+        );
+    }
+
+    // An intervening call that actually borrows the same owner is not
+    // independent of the source binding, even though its short loan ends.
+    let read_owner = source.replace("inspect(n); sink(n)", "inspect(n); inspect(n); sink(n)");
+    let (result, routed) = route(read_owner.split("fun main").next().unwrap());
     assert!(!routed);
     crate::ssa::verify::verify_program(&result.expect("legal Compatibility neighbor")).unwrap();
 }

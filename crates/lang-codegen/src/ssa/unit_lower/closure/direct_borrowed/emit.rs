@@ -299,6 +299,7 @@ impl Body {
             indexed_borrow_preparation: None,
             direct_capture_worker: self.worker,
             direct_capture_calls: None,
+            nullable_lexical_resource: None,
             when_resource: None,
             partial_resource: None,
             loop_resource: None,
@@ -362,6 +363,25 @@ impl Body {
             .get_mut(self.id.index())
             .filter(|f| f.id() == self.id)
             .ok_or_else(missing)?;
-        refine::lower(&inputs, function, entry, &entities, &refine_types)
+        #[cfg(not(test))]
+        {
+            refine::lower(&inputs, function, entry, &entities, &refine_types)
+        }
+        #[cfg(test)]
+        {
+            let result = refine::lower(&inputs, function, entry, &entities, &refine_types);
+            if result.is_ok() {
+                use crate::ssa::unit_lower::compatibility_census::generated_routes::{self, Kind};
+                let kind = if inputs.function_item.is_some() {
+                    Kind::DirectBorrowedWorker
+                } else if inputs.direct_capture_worker.is_some() {
+                    Kind::DirectBorrowedInitializer
+                } else {
+                    Kind::DirectBorrowedThunk
+                };
+                generated_routes::completed(kind, self.id, function, &inputs);
+            }
+            result
+        }
     }
 }

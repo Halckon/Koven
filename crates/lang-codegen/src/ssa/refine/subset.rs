@@ -1,8 +1,11 @@
 //! Deterministic precheck for the migrated subset (SPEC-0350 §3). It reads typed and
 //! ownership facts plus AST construct kinds; it never runs lowering. Anything outside
 //! the subset keeps the existing per-family path.
+#[cfg(test)]
+mod admission_observation;
 mod callable;
 mod callback_prefix;
+mod companion_factory;
 mod compound;
 mod conditional_alias;
 mod container;
@@ -16,6 +19,8 @@ mod imported_resource_receiver;
 mod map;
 mod named_owned_forward;
 pub(super) mod named_route;
+#[cfg(test)]
+mod net_guard_gate_probe;
 mod nullable_when;
 mod ordinary_class_return;
 mod owned_receiver_sequence_route;
@@ -29,6 +34,8 @@ mod safe_member;
 mod scalar_text;
 mod scoped_transfer;
 mod selected_string_output;
+mod shared_string_scalar_forward;
+mod source_function_identity;
 mod when_control;
 mod while_route;
 mod whole_nominal_exit;
@@ -38,6 +45,8 @@ use scalar_text::control;
 mod channel;
 mod tagged;
 mod thread;
+#[cfg(test)]
+pub(super) mod trim_gate_probe;
 use tagged::receiver;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -464,8 +473,10 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.imported_string_field_output().is_some()
                 || checker.imported_string_root_output().is_some()
                 || checker.imported_string_print_then_int_return().is_some()
+                || checker.shared_string_scalar_forward().is_some()
                 || checker.direct_owned_parameter_identity()
                 || checker.empty_owned_class_sink()
+                || checker.guarded_literal_string_return()
                 || checker.closed_string_binary_return()
                 || checker.qualified_super_string_concat().is_some()
         );
@@ -500,6 +511,12 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             signature && checker.loop_route_retry,
         );
     }
+    #[cfg(test)]
+    admission_observation::report(
+        &checker,
+        (signature, body_ok, accepted),
+        [loop_ok, temporary_ok, drops_ok, family_ok],
+    );
     (accepted, signature && checker.loop_route_retry)
 }
 

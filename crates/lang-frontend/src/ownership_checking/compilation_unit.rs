@@ -145,7 +145,9 @@ mod same_backing_range_retirement;
 pub use same_backing_range_retirement::Receipt as SameBackingRangeRetirement;
 mod dataflow;
 #[doc(hidden)]
-pub use dataflow::drop_planner::when_resource::PreparedWhenResource;
+pub use dataflow::drop_planner::{
+    nullable_lexical_resource::PreparedNullableLexicalResource, when_resource::PreparedWhenResource,
+};
 mod prepared_loop_resource;
 pub use prepared_loop_resource::PreparedLoopResource;
 mod prepared_partial_resource;
@@ -505,6 +507,7 @@ struct UnitOwnershipProvenance {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilationUnitOwnership {
     when_observation: Option<Box<PreparedWhenResource>>,
+    nullable_lexical_resource: Option<Box<PreparedNullableLexicalResource>>,
     prepared_partial_resources:
         std::collections::BTreeMap<UnitExpressionId, PreparedPartialResource>,
     prepared_loop_resources: std::collections::BTreeMap<UnitExpressionId, PreparedLoopResource>,

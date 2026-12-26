@@ -39,9 +39,8 @@ fn ordinary_owned_string_identity_does_not_need_a_route_anchor() {
         )));
     }
 
-    // A closed Int literal body now has an independent Shared-signature
-    // proof. This must never become the owned-entry cleanup path. Keep a
-    // result-equivalent, non-closed conditional neighbor outside that route.
+    // Closed Int literal and literal-If bodies have an independent
+    // Shared-signature proof, never the owned-entry cleanup path.
     borrowed_string_literal_and_conditional_keep_the_actual_shared_formal();
 }
 
@@ -58,9 +57,9 @@ fn borrowed_string_literal_and_conditional_keep_the_actual_shared_formal() {
         type_checking::{BuiltinType, ParameterMode, UnitItemId, UnitTypeKind},
     };
 
-    for (source, expected_refine) in [
-        ("fun f(text: String): Int = 7", true),
-        ("fun f(text: String): Int = if (true) 7 else 0", false),
+    for (source, conditional) in [
+        ("fun f(text: String): Int = 7", false),
+        ("fun f(text: String): Int = if (true) 7 else 0", true),
     ] {
         for rooted in [false, true] {
             let unit = if rooted {
@@ -120,11 +119,7 @@ fn borrowed_string_literal_and_conditional_keep_the_actual_shared_formal() {
                     .count(),
                 1
             );
-            assert_eq!(
-                routes.contains(&function.name),
-                expected_refine,
-                "{source}: {routes:?}"
-            );
+            assert!(routes.contains(&function.name), "{source}: {routes:?}");
             let block = function.block(function.entry_block().unwrap()).unwrap();
             let [input @ EntityId::Loan(_)] = block.parameters.as_slice() else {
                 panic!("the actual entry is the single Borrow loan, not a Value owner");
@@ -146,13 +141,61 @@ fn borrowed_string_literal_and_conditional_keep_the_actual_shared_formal() {
                     | Operation::StringClone { .. }
                     | Operation::BorrowEnd { .. }
             )));
-            if expected_refine {
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|inst| !inst.operation.entities().contains(input))
+            );
+            if conditional {
                 assert!(
                     function
                         .instructions
                         .iter()
-                        .all(|inst| !inst.operation.entities().contains(input))
+                        .all(|inst| matches!(inst.operation, Operation::Constant(_)))
                 );
+                let [predicate] = function
+                    .instructions
+                    .iter()
+                    .filter(|inst| {
+                        matches!(
+                            inst.operation,
+                            Operation::Constant(ScalarConstant::Boolean(true))
+                        )
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one literal Boolean predicate");
+                };
+                let [EntityId::Value(value)] = predicate.results.as_slice() else {
+                    panic!("actual condition")
+                };
+                let TerminatorKind::Conditional {
+                    condition,
+                    when_true,
+                    when_false,
+                } = &function
+                    .block(predicate.block)
+                    .unwrap()
+                    .terminator
+                    .as_ref()
+                    .unwrap()
+                    .kind
+                else {
+                    panic!("structural If");
+                };
+                assert_eq!(condition, value);
+                for (edge, expected) in [(when_true, 7), (when_false, 0)] {
+                    let target = function.block(edge.target).unwrap();
+                    assert!(
+                        target.instructions.iter().any(|id| function
+                            .instruction(*id)
+                            .unwrap()
+                            .operation
+                            == Operation::Constant(ScalarConstant::Integer(expected)))
+                    );
+                }
+            } else {
                 assert!(function.blocks.iter().all(|block| {
                     !block
                         .terminator

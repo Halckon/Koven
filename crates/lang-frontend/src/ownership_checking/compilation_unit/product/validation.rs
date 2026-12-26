@@ -49,6 +49,7 @@ impl CompilationUnitOwnership {
     ) -> bool {
         self.deferred.is_empty()
             && self.when_observation.is_none()
+            && self.nullable_lexical_resource.is_none()
             && self.prepared_partial_resources.is_empty()
             && self.prepared_loop_resources.is_empty()
             && self.has_ordinary_ownership_core()
@@ -274,5 +275,62 @@ impl CompilationUnitOwnership {
             }
             && typed.types().aggregate_projection(row.payload()).is_some())
         .then_some(row)
+    }
+}
+
+impl CompilationUnitOwnership {
+    pub(super) fn take_covered_nullable_lexical_resource(
+        successful: bool,
+        no_when: bool,
+        dataflow: &mut dataflow::Analysis,
+    ) -> (
+        Option<Box<PreparedNullableLexicalResource>>,
+        Option<UnitOwnershipDeferredFact>,
+    ) {
+        let receipt = dataflow.nullable_lexical_resource.take();
+        let covered = receipt
+            .as_ref()
+            .filter(|row| {
+                successful
+                    && no_when
+                    && dataflow.deferred.as_slice() == [row.marker()]
+                    && dataflow.prepared_partial_resources.is_empty()
+                    && dataflow.prepared_loop_resources.is_empty()
+            })
+            .and_then(|_| dataflow.deferred.pop());
+        (receipt, covered)
+    }
+    pub(in crate::ownership_checking) fn checked_nullable_lexical_resource(
+        &self,
+        typed: &ValidatedCompilationUnitTypes,
+    ) -> Option<&PreparedNullableLexicalResource> {
+        let row = self.nullable_lexical_resource.as_deref()?;
+        (self.is_compatible_with(typed)
+            && self.has_ordinary_ownership_core()
+            && !self.has_incomplete_nominal_display(typed)
+            && self.when_observation.is_none()
+            && self.prepared_partial_resources.is_empty()
+            && self.prepared_loop_resources.is_empty()
+            && self.deferred.as_slice() == [row.marker()]
+            && self.diagnostics.is_empty()
+            && row.validates_types(typed.types())
+            && row.validates_drops(&self.drops)
+            && self.call_site_was_entered(row.call())
+            && self.call_may_dispatch(row.call()) == Some(true)
+            && self.call_argument_completed(row.argument())
+            && self
+                .value_deliveries
+                .iter()
+                .filter(|delivery| {
+                    delivery.call() == row.call()
+                        && delivery.argument() == row.argument()
+                        && delivery.kind() == crate::ownership_checking::UnitValueDeliveryKind::Move
+                        && delivery
+                            .place()
+                            .is_some_and(|place| place.is_root() && place.root() == row.root())
+                })
+                .count()
+                == 1)
+            .then_some(row)
     }
 }

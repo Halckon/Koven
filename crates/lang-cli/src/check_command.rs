@@ -90,7 +90,7 @@ fn render(result: Result<(), CheckFailure>, message_format: MessageFormat) -> Co
 
 fn check_single(source: &Path, source_root: Option<&Path>) -> Result<(), CheckFailure> {
     let prepared = prepare_single_source(source, source_root).map_err(single_failure)?;
-    check_single_unit_frontend(&prepared.snapshot, &prepared.types)
+    check_single_unit_frontend(&prepared.snapshot, &prepared.types, prepared.source)
         .map(|_| ())
         .map_err(unit_failure)
 }

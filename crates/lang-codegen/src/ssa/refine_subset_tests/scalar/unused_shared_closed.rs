@@ -417,11 +417,17 @@ pub(super) fn assert_ordinary_routes() {
             crate::llvm::render_verified_program(&program).expect("ordinary LLVM");
         }
     }
-    // 1 + 0 is now a verified positive. These other ordinary signatures / body
-    // shapes must not gain this closed-scalar route simply by having Int results.
+    // Retain the exact previously excluded conditional as a positive, not
+    // a new substitute negative. Its literal branches have the same proof.
+    let (result, routed) = route("fun f(s: String): Int = if (true) 1 else 0");
+    assert!(routed);
+    let program = result.expect("original conditional routes");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    // Other existing signatures / body shapes still do not gain this route.
     for source in [
         "fun f(s: String, t: String): Int = 1",
-        "fun f(s: String): Int = if (true) 1 else 0",
         "fun side(): Int { println(\"effect\"); return 1 }\nfun f(s: String): Int = side()",
     ] {
         let (result, routed) = route(source);

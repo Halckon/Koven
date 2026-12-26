@@ -1,0 +1,152 @@
+//! Scoped test-only evidence from the *actual* route decision, not another precheck.
+use super::CallableRoute;
+use lang_frontend::source::Span;
+use std::{cell::RefCell, collections::HashMap};
+type Key = (&'static str, usize, usize);
+type GateRow = ((bool, bool, bool), [Option<bool>; 4]);
+
+#[derive(Debug, Default)]
+struct Row {
+    entry: Vec<bool>,
+    subset: Vec<GateRow>,
+    boundary: Vec<&'static str>,
+    chosen: Vec<&'static str>,
+    factory: Vec<(Span, &'static str, bool)>,
+}
+struct Observation {
+    expected: Vec<Key>,
+    rows: HashMap<Span, Row>,
+    verified: bool,
+    require_refine: bool,
+}
+thread_local! {
+    static TRACE: RefCell<Option<Observation>> = const { RefCell::new(None) };
+}
+pub(in crate::ssa) fn observe<T>(expected: &[Key], lower: impl FnOnce() -> T) -> T {
+    observe_mode(expected, false, lower)
+}
+pub(in crate::ssa) fn observe_refine<T>(expected: &[Key], lower: impl FnOnce() -> T) -> T {
+    observe_mode(expected, true, lower)
+}
+fn observe_mode<T>(expected: &[Key], require_refine: bool, lower: impl FnOnce() -> T) -> T {
+    assert!(!expected.is_empty());
+    assert!(TRACE.with(|slot| {
+        slot.replace(Some(Observation {
+            expected: expected.to_vec(),
+            rows: HashMap::new(),
+            verified: false,
+            require_refine,
+        }))
+        .is_none()
+    }));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TRACE.with(|slot| {
+                let _ = slot.take();
+            });
+        }
+    }
+    let _reset = Reset;
+    let result = lower();
+    assert!(
+        TRACE.with(|slot| slot.borrow().as_ref().unwrap().verified),
+        "expected canonical SSA/LLVM identity evidence missing"
+    );
+    result
+}
+fn record(span: Span, update: impl FnOnce(&mut Row)) {
+    TRACE.with(|slot| {
+        if let Some(trace) = slot.borrow_mut().as_mut() {
+            update(trace.rows.entry(span).or_default());
+        }
+    });
+}
+pub(in crate::ssa) fn entry(span: Span, eligible: bool) {
+    record(span, |row| row.entry.push(eligible));
+}
+pub(in crate::ssa) fn subset(span: Span, gate: (bool, bool, bool), visited: [Option<bool>; 4]) {
+    record(span, |row| row.subset.push((gate, visited)));
+}
+pub(in crate::ssa) fn boundary(span: Span, boundary: &'static str) {
+    record(span, |row| row.boundary.push(boundary));
+}
+pub(in crate::ssa) fn factory_gate(
+    scope: Span,
+    provider: Span,
+    stage: &'static str,
+    accepted: bool,
+) {
+    record(scope, |row| row.factory.push((provider, stage, accepted)));
+}
+pub(in crate::ssa) fn verify_factory(scope: Span, provider: Span) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("scoped actual admission observation");
+        let row = trace.rows.get(&scope).expect("actual callable route");
+        let gates = row
+            .factory
+            .iter()
+            .filter(|(span, _, _)| *span == provider)
+            .collect::<Vec<_>>();
+        assert!(trace.verified);
+        assert!(
+            !gates.is_empty(),
+            "no actual provider-specific stage visited: {row:?}"
+        );
+        assert_eq!(gates[0].1, "source-expression");
+        println!("computed-factory provider={provider:?} actual-stages={gates:?}");
+    });
+}
+pub(in crate::ssa) fn chosen(span: Span, route: &CallableRoute) {
+    let route = match route {
+        CallableRoute::Refine => "refine",
+        CallableRoute::Compatibility => "compatibility",
+        CallableRoute::OwnedNested(_) => "owned-nested",
+        CallableRoute::ForcedPerFamily => "forced-per-family",
+    };
+    record(span, |row| row.chosen.push(route));
+}
+pub(in crate::ssa) fn verify(mut resolve: impl FnMut(&str, usize, usize) -> (Span, &'static str)) {
+    TRACE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(trace) = slot.as_mut() else { return };
+        assert!(!trace.verified);
+        for &(path, start, end) in &trace.expected {
+            let (span, route) = resolve(path, start, end);
+            let row = trace
+                .rows
+                .get(&span)
+                .unwrap_or_else(|| panic!("no actual dispatcher row for {path}:{span:?}"));
+            println!("canonical-route-gates {path} {span:?} actual-route={route} gates=(signature,body,accepted)/[loop,temporary,drops,family] row={row:?}");
+            if trace.require_refine { assert_eq!(route, "refine", "actual ordinary canonical route for {path}:{span:?}"); }
+            match row.entry.as_slice() {
+                [false] => {
+                    assert_eq!(route, "legacy-no-refine-entry");
+                    assert!(
+                        row.chosen.is_empty() && row.subset.is_empty() && row.boundary.is_empty()
+                    );
+                }
+                [true] => {
+                    assert_eq!(row.chosen, [route]);
+                    let [boundary] = row.boundary.as_slice() else {
+                        panic!("one actual route decision for {path}:{span:?}");
+                    };
+                    if matches!(*boundary, "subset-and-fallback-rejected" | "accepted") {
+                        assert!(
+                            !row.subset.is_empty(),
+                            "missing actual subset visit for {path}:{span:?}"
+                        );
+                    } else {
+                        assert!(
+                            row.subset.is_empty(),
+                            "special preflight cannot invent subset visits"
+                        );
+                    }
+                }
+                _ => panic!("one actual refine-entry decision for {path}:{span:?}"),
+            }
+        }
+        trace.verified = true;
+    });
+}

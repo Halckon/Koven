@@ -347,6 +347,16 @@ fn peer_pair_seals_and_publishes_the_same_two_physical_exits() {
 thread_local! {
     static THREE_ROOT_CAPTURE: RefCell<Option<Vec<ThreeRootReceipt>>> =
         const { RefCell::new(None) };
+    static THREE_ROOT_GUARD_CAPTURE: RefCell<Option<Vec<(UnitExpressionId, bool)>>> =
+        const { RefCell::new(None) };
+}
+
+pub(super) fn observe_guard_condition(id: UnitExpressionId, supported: bool) {
+    THREE_ROOT_GUARD_CAPTURE.with(|slot| {
+        if let Some(rows) = slot.borrow_mut().as_mut() {
+            rows.push((id, supported));
+        }
+    });
 }
 
 pub(super) fn observing_three() -> bool {
@@ -396,7 +406,27 @@ fn three_same_round_roots_seal_both_actual_exits_without_ordinary_admission() {
     const EXACT: &str = include_str!(
         "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
     );
-    let fixture = Fixture::standard_source("lp01-three-roots.ko", EXACT, true);
+    assert_three_same_round_roots(EXACT, "i == 3");
+}
+
+#[test]
+fn original_three_same_round_threshold_seals_both_actual_exits() {
+    const ORIGINAL: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
+    );
+    assert_three_same_round_roots(ORIGINAL, "i >= 3");
+}
+
+#[test]
+fn threshold_guard_does_not_certify_a_call_operand() {
+    const ORIGINAL: &str = include_str!(
+        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
+    );
+    assert_eq!(ORIGINAL.matches("i >= 3").count(), 1);
+    let source = ORIGINAL.replace("i >= 3", "i >= threshold()");
+    let source = format!("fun threshold(): Int = 3\n{source}");
+    let fixture = Fixture::standard_source("lp01-threshold-call.ko", &source, true);
+    let guard = UnitExpressionId::new(fixture.source(0), fixture.expression(0, "i >= threshold()"));
     let inputs = fixture.inputs();
     let final_types = crate::type_checking::complete_compilation_unit_types(
         &fixture.sources,
@@ -408,6 +438,7 @@ fn three_same_round_roots_seal_both_actual_exits_without_ordinary_admission() {
     .unwrap()
     .to_owned_receipt();
     THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+    THREE_ROOT_GUARD_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
     let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
         &fixture.sources,
         &inputs,
@@ -418,7 +449,55 @@ fn three_same_round_roots_seal_both_actual_exits_without_ordinary_admission() {
     )
     .unwrap();
     let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    let guard_rows = THREE_ROOT_GUARD_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    let observations: Vec<_> = guard_rows.iter().filter(|(id, _)| *id == guard).collect();
+    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+    assert!(!observations.is_empty() && observations.iter().all(|row| !row.1));
+    assert!(rows.is_empty() && proof.is_none());
+    assert!(!owned.deferred().is_empty());
+}
+
+fn assert_three_same_round_roots(text: &str, guard_text: &str) {
+    let fixture = Fixture::standard_source("lp01-three-roots.ko", text, true);
+    let guard = UnitExpressionId::new(fixture.source(0), fixture.expression(0, guard_text));
+    let inputs = fixture.inputs();
+    let final_types = crate::type_checking::complete_compilation_unit_types(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        fixture.typed.types(),
+    )
+    .unwrap()
+    .to_owned_receipt();
+    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+    THREE_ROOT_GUARD_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+    let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+        &fixture.sources,
+        &inputs,
+        &fixture.names,
+        &fixture.environment,
+        &fixture.typed,
+        &final_types,
+    )
+    .unwrap();
+    let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    let guard_rows = THREE_ROOT_GUARD_CAPTURE.with(|slot| slot.replace(None).unwrap());
+    let observations = guard_rows
+        .iter()
+        .filter(|(id, _)| *id == guard)
+        .collect::<Vec<_>>();
+    println!(
+        "three-root guard={guard_text} actual={guard:?} observations={observations:?} receipt_count={} published={} deferred={:?}",
+        rows.len(),
+        proof.is_some(),
+        owned.deferred()
+    );
     assert!(owned.diagnostics().is_empty());
+    assert!(
+        !observations.is_empty() && observations.iter().all(|row| row.1),
+        "actual authored guard must be admitted: {observations:?}"
+    );
     let proof = proof.expect("exact same-round plan is sealed");
     assert!(proof.matches_ownership(&owned));
     let plan = proof

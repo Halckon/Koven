@@ -669,7 +669,7 @@ mod recursive_class_refine;
 // Phi IDs are not ownership roots. Check every real input on each block
 // parameter, including backedges; a cycle without the expected concrete
 // producer cannot satisfy the exact singleton root check.
-pub(super) fn from_same_producer(
+pub(in crate::ssa) fn from_same_producer(
     function: &crate::ssa::model::Function,
     actual: EntityId,
     expected: EntityId,
@@ -853,7 +853,7 @@ fun main(): Unit { f('é'); echo(true); echo(false) }"#;
 }
 
 #[test]
-fn compatibility_shadowed_var_reassignment_updates_outer_debug_local() {
+fn ordinary_shadowed_var_reassignment_updates_outer_debug_local() {
     let source = r#"fun f(a: Int): Int {
     var current = a + 1
     for (label in arrayOf("loop")) {
@@ -869,8 +869,8 @@ fun main(): Unit {
     println("${f(32)}")
 }"#;
     let (program, refined) = route(source);
-    assert!(!refined, "this ordinary loop must use Compatibility");
-    let program = program.expect("Compatibility shadowed reassignment lowers");
+    assert!(refined, "the ordinary sealed scalar/Array loop uses Refine");
+    let program = program.expect("Refine shadowed reassignment lowers");
     let func = program
         .modules
         .iter()
@@ -900,6 +900,34 @@ fun main(): Unit {
         "inner shadowing `val current` must keep only its own declaration update: {:?}",
         currents
     );
+
+    // One independently retired literal String, used only after exhaustion.
+    let held_source = source
+        .replace(
+            "var current = a + 1",
+            "val held = \"outer\"\n    var current = a + 1",
+        )
+        .replace("current = a + 2\n", "println(held)\n    current = a + 2\n");
+    let (held, refined) = route(&held_source);
+    assert!(refined, "independent held owner uses Refine");
+    crate::ssa::verify::verify_program(&held.expect("held-owner Refine lowers")).unwrap();
+    let held_run =
+        crate::native_tests::emit_link_and_run("shadowed-array-held.ko", &held_source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&held_run, b"loop\nouter\n34\n");
+    // Same outer shape, but a sibling read during the loop is not independent.
+    let shared_inside = held_source.replace(
+        "println(label)",
+        "println(label)\n            println(held)",
+    );
+    assert_ne!(shared_inside, held_source);
+    let (fallback, refined) = route(&shared_inside);
+    assert!(
+        !refined,
+        "a sibling borrowed inside the provider is not independent"
+    );
+    crate::ssa::verify::verify_program(&fallback.expect("Compatibility control lowers")).unwrap();
+    let run = crate::native_tests::emit_link_and_run("shadowed-array-loop.ko", source, "main");
+    crate::native_tests::boxed_enum_tests::assert_success(&run, b"loop\n34\n");
 }
 
 #[path = "routing_indexed_fields.rs"]

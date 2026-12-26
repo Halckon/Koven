@@ -1,25 +1,28 @@
-//! Closed Int expression proof for an untouched incoming Shared non-scalar formal.
+//! Int expression proof for an untouched incoming Shared non-scalar formal.
 use super::*;
 use lang_frontend::{
-    name_resolution::SymbolKind,
+    name_resolution::{SymbolKind, UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{OwnershipBindingKind, UnitDropPoint},
     parser::{FunctionBody, FunctionForm, IntegerLiteralKind, NameMarker, ParameterModeMarker},
     type_checking::{Copyability, UnitCallableTarget, UnitItemId},
 };
 
 impl Checker<'_, '_> {
-    /// A single concrete Shared incoming parameter may remain unused by an
-    /// ordinary closed Int arithmetic body. No authority is granted to read the
-    /// parameter, to release it, or to widen other non-scalar signatures.
+    /// A concrete Shared incoming parameter may remain unused by an ordinary
+    /// closed Int body, or by one checked Add with a second own Int formal.
+    /// Neither proof permits reading or releasing the incoming Shared loan.
     pub(super) fn unused_shared_closed_scalar_signature(&self) -> bool {
         let inputs = self.inputs;
-        let (Some(item), [formal], [ParameterMode::Borrow], RefineBody::Expression(expression)) = (
-            inputs.function_item,
-            inputs.parameters.as_slice(),
-            inputs.modes.as_slice(),
-            &inputs.body,
-        ) else {
+        let (Some(item), RefineBody::Expression(expression)) = (inputs.function_item, &inputs.body)
+        else {
             return false;
+        };
+        let (formal, owned_scalar) = match (inputs.parameters.as_slice(), inputs.modes.as_slice()) {
+            ([formal], [ParameterMode::Borrow]) => (formal, None),
+            ([formal, scalar], [ParameterMode::Borrow, ParameterMode::Value]) => {
+                (formal, Some(*scalar))
+            }
+            _ => return false,
         };
         if inputs.receiver.is_some()
             || inputs.static_self.is_some()
@@ -84,8 +87,10 @@ impl Checker<'_, '_> {
         else {
             return false;
         };
-        let [parameter] = parameters.as_slice() else {
-            return false;
+        let (parameter, scalar_parameter) = match (parameters.as_slice(), owned_scalar) {
+            ([parameter], None) => (parameter, None),
+            ([parameter, scalar], Some(_)) => (parameter, Some(scalar)),
+            _ => return false,
         };
         let NameMarker::Present(marker) = parameter.name else {
             return false;
@@ -124,8 +129,9 @@ impl Checker<'_, '_> {
         // Only the unused, source-qualified closed-body proof is missing; no
         // read, drop, loan-end or erasure of that incoming formal is authorized.
         let unused_unit = self.unit(ty) && inputs.typed.copyability(ty) == Copyability::Copyable;
+        let unused_string = self.string(ty);
         if inputs.typed.symbol_type(*formal) != Some(ty)
-            || !(unused_unit || self.string(ty) || self.closed_nonresource_class(ty))
+            || !(unused_unit || unused_string || self.closed_nonresource_class(ty))
         {
             return false;
         }
@@ -133,12 +139,87 @@ impl Checker<'_, '_> {
             return false;
         };
         let span = root.span();
-        if inputs
+        let mut referenced = inputs
             .references
-            .range((span.start(), 0)..=(span.end(), usize::MAX))
-            .next()
-            .is_some()
-        {
+            .range((span.start(), 0)..=(span.end(), usize::MAX));
+        if let Some(scalar) = owned_scalar {
+            // The only additional shape is an unused Shared concrete nonresource
+            // class followed by an explicit own Int used once as the left operand
+            // of the actual checked addition. The Shared owner cannot be read.
+            let Some(scalar_parameter) = scalar_parameter else {
+                return false;
+            };
+            let NameMarker::Present(scalar_marker) = scalar_parameter.name else {
+                return false;
+            };
+            let Some(scalar_symbol) = source.resolution().symbols().get(scalar.symbol().index())
+            else {
+                return false;
+            };
+            let Some(signature) = inputs
+                .typed
+                .signatures()
+                .declaration(declaration)
+                .and_then(|row| row.callable())
+            else {
+                return false;
+            };
+            let [borrowed_formal, owned_formal] = signature.parameters() else {
+                return false;
+            };
+            if !self.closed_nonresource_class(ty)
+                || scalar == *formal
+                || scalar.source_unit() != inputs.source_unit
+                || scalar_symbol.id() != scalar.symbol()
+                || scalar_symbol.kind() != SymbolKind::ValueParameter
+                || scalar_symbol.span() != scalar_marker
+                || scalar_symbol.is_synthetic()
+                || !matches!(
+                    scalar_parameter.mode_marker,
+                    Some(ParameterModeMarker::Own(_))
+                )
+                || inputs.typed.symbol_type(scalar) != Some(inputs.return_type)
+                || self.symbol_type(scalar) != Some(inputs.return_type)
+                || inputs.typed.copyability(inputs.return_type) != Copyability::Copyable
+                || inputs.owned.binding_kind(scalar) != Some(OwnershipBindingKind::Owned)
+                || signature.return_type() != inputs.return_type
+                || borrowed_formal.symbol() != Some(*formal)
+                || borrowed_formal.mode() != ParameterMode::Borrow
+                || borrowed_formal.ty() != ty
+                || owned_formal.symbol() != Some(scalar)
+                || owned_formal.mode() != ParameterMode::Value
+                || owned_formal.ty() != inputs.return_type
+            {
+                return false;
+            }
+            let Expression::Binary {
+                left,
+                operator: BinaryOperator::Add,
+                right,
+                ..
+            } = *root.payload()
+            else {
+                return false;
+            };
+            let (Ok(left_node), Ok(right_node)) =
+                (ast.expressions().get(left), ast.expressions().get(right))
+            else {
+                return false;
+            };
+            let left_span = left_node.span();
+            if !matches!(left_node.payload(), Expression::Name)
+                || !matches!(
+                    right_node.payload(),
+                    Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed))
+                )
+                || self.reference(left) != Some(scalar)
+                || !matches!(self.references_at(left_span), [row] if row.target() == &UnitReferenceTarget::Symbol(scalar))
+                || referenced.next() != Some((&(left_span.start(), left_span.end()), &scalar))
+                || referenced.next().is_some()
+            {
+                return false;
+            }
+        } else if referenced.next().is_some() {
             return false;
         }
         // Reuse shared scoped / exact-point indices rather than scanning the
@@ -162,13 +243,24 @@ impl Checker<'_, '_> {
                 .is_some_and(|rows| rows.is_empty())
             && index.emission_rows(entry, facts).is_empty()
             && index.direct_call_end_rows(entry, end_rows).is_empty()
-            && self.closed_int_body(*expression)
+            && self.closed_int_body(
+                *expression,
+                owned_scalar.is_none() && (unused_unit || unused_string),
+                owned_scalar,
+            )
     }
 
     /// The ordinary scalar builder still checks and emits every arithmetic
-    /// operation (including its process-fatal failure edge). This proof only
-    /// excludes all reads, calls, control effects and new custody in the tree.
-    fn closed_int_body(&self, root: ExpressionId) -> bool {
+    /// operation (including its process-fatal failure edge). Only an untouched
+    /// Shared Unit or String formal may admit a top-level literal If with
+    /// two closed Int tails. The checked-Add pair reads only its own scalar;
+    /// no Shared reads, calls or new custody are authorized.
+    fn closed_int_body(
+        &self,
+        root: ExpressionId,
+        allow_literal_if: bool,
+        owned_scalar: Option<UnitSymbolId>,
+    ) -> bool {
         let inputs = self.inputs;
         let Some(index) = inputs.drop_index else {
             return false;
@@ -189,31 +281,41 @@ impl Checker<'_, '_> {
                     .direct_call_end_rows(point, inputs.owned.direct_call_loan_ends())
                     .is_empty()
         };
-        while let Some(expression) = pending.pop() {
+        let closed_expression = |expression, expected| {
             let Ok(node) = ast.expressions().get(expression) else {
                 return false;
             };
             let span = node.span();
             let id = self.id(expression);
+            span.source_id() == scope.source_id()
+                && span.start() >= scope.start()
+                && span.end() <= scope.end()
+                && inputs.typed.expression_type(id) == Some(expected)
+                && inputs.typed.expression_falls_through(id) == Some(true)
+                && inputs.typed.call(id).is_none()
+                && inputs.typed.ownership_primitive(id).is_none()
+                && inputs.typed.construction(id).is_none()
+                && inputs.typed.aggregate_projection(id).is_none()
+                && inputs.typed.result_propagation(id).is_none()
+                && index.call_loan_count(id, inputs.owned.loans()) == 0
+                && index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) == 0
+                && points_empty(UnitDropPoint::AfterExpression(id))
+        };
+        while let Some(expression) = pending.pop() {
+            let Ok(node) = ast.expressions().get(expression) else {
+                return false;
+            };
+            let id = self.id(expression);
             if !seen.insert(expression.index())
-                || span.source_id() != scope.source_id()
-                || span.start() < scope.start()
-                || span.end() > scope.end()
-                || inputs.typed.expression_type(id) != Some(inputs.return_type)
-                || inputs.typed.expression_falls_through(id) != Some(true)
-                || inputs.typed.call(id).is_some()
-                || inputs.typed.ownership_primitive(id).is_some()
-                || inputs.typed.construction(id).is_some()
-                || inputs.typed.aggregate_projection(id).is_some()
-                || inputs.typed.result_propagation(id).is_some()
-                || index.call_loan_count(id, inputs.owned.loans()) != 0
-                || index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) != 0
-                || !points_empty(UnitDropPoint::AfterExpression(id))
+                || !closed_expression(expression, inputs.return_type)
             {
                 return false;
             }
             match *node.payload() {
                 Expression::Literal(LiteralKind::Integer(IntegerLiteralKind::Unsuffixed)) => {}
+                Expression::Name
+                    if owned_scalar
+                        .is_some_and(|scalar| self.reference(expression) == Some(scalar)) => {}
                 Expression::Group { expression } => pending.push(expression),
                 Expression::Binary {
                     left,
@@ -224,6 +326,65 @@ impl Checker<'_, '_> {
                     && points_empty(UnitDropPoint::AfterBinaryOperands(id)) =>
                 {
                     pending.extend([right, left]);
+                }
+                Expression::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(else_branch),
+                    ..
+                } if allow_literal_if && expression == root => {
+                    let Ok(condition_node) = ast.expressions().get(condition) else {
+                        return false;
+                    };
+                    let Expression::Literal(LiteralKind::Boolean(value)) =
+                        *condition_node.payload()
+                    else {
+                        return false;
+                    };
+                    let Some(boolean) = inputs.typed.types().builtin(BuiltinType::Boolean) else {
+                        return false;
+                    };
+                    if !seen.insert(condition.index())
+                        || !closed_expression(condition, boolean)
+                        || inputs.typed.syntactic_if_outcomes(id) != (value, !value)
+                        || inputs.typed.ordinary_boolean_outcomes(self.id(condition))
+                            != (true, true)
+                    {
+                        return false;
+                    }
+                    // Keep the normal If builder and its structural edges.
+                    // Both actual expression tails must independently satisfy
+                    // the same closed checked-Int proof, even the unselected one.
+                    for (branch, statement) in [then_branch, else_branch].into_iter().enumerate() {
+                        let Ok(statement_node) = ast.statements().get(statement) else {
+                            return false;
+                        };
+                        let Statement::Expression { expression: tail } = *statement_node.payload()
+                        else {
+                            return false;
+                        };
+                        let Ok(tail_node) = ast.expressions().get(tail) else {
+                            return false;
+                        };
+                        if statement_node.span() != tail_node.span()
+                            || inputs.statement_falls_through(statement) != Some(true)
+                            || !points_empty(UnitDropPoint::AfterStatement(UnitStatementId::new(
+                                inputs.source_unit,
+                                statement,
+                            )))
+                            || !points_empty(UnitDropPoint::BranchEntry {
+                                control: id,
+                                branch,
+                            })
+                            || !points_empty(UnitDropPoint::BranchExit {
+                                control: id,
+                                branch,
+                            })
+                        {
+                            return false;
+                        }
+                        pending.push(tail);
+                    }
                 }
                 _ => return false,
             }
