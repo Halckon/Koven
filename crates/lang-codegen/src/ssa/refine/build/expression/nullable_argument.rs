@@ -115,7 +115,7 @@ impl Builder<'_, '_> {
     }
 
     /// 字段或元素按 `lent` 借出后，改成形参的同布局可空视图；新视图一并登记归还。
-    pub(super) fn widen_lent_view(
+    pub(in crate::ssa::refine::build) fn widen_lent_view(
         &mut self,
         loan: Slot,
         lent: UnitTypeId,

@@ -151,7 +151,9 @@ fn observe(text: &str, expected: Expected) {
                         assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(symbol));
                     }
                 } else {
-                    assert!(fact.is_none(), "no authenticated shared selector");
+                    let fact = fact.expect("owned String key");
+                    assert_eq!(fact.borrowed_formals(), None);
+                    assert_eq!(fact.negated(), negated);
                 }
             }
             Expected::ExitingRhs => assert!(fact.is_none(), "no completed membership"),
@@ -162,17 +164,6 @@ fn observe(text: &str, expected: Expected) {
             .expect("actual ownership");
         assert!(owned.is_compatible_with(&typed));
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        if matches!(
-            expected,
-            Expected::BorrowedString {
-                admitted: false,
-                ..
-            }
-        ) {
-            assert!(owned.deferred().iter().any(|fact|
-                fact.reason() == lang_frontend::ownership_checking::OwnershipDeferredReason::StringWhenComparisonLifetime));
-            continue;
-        }
         assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
         let receiver_rows = owned
             .drops()
@@ -342,9 +333,9 @@ fn borrowed_string_map_when_authenticates_actual_incoming_names_only() {
 }
 
 /// Scope tests deliberately inspect the actual typed selector, not an inferred
-/// native route. Lambda borrowing has its own lifetime/admission boundary.
+/// native route. Every other String key still registers, but not as two shared formals.
 #[test]
-fn borrowed_string_map_when_does_not_publish_outer_or_nonformal_operands() {
+fn only_plain_borrow_names_are_published_as_shared_formals() {
     let cases = [
         (
             "fun f(borrow word: String, table: Map<String, Int>): Boolean { val nested: () -> Boolean = { when (word) { in table -> true; else -> false } }; return when (word) { in table -> true; else -> false } }",
@@ -408,7 +399,7 @@ fn borrowed_string_map_when_does_not_publish_outer_or_nonformal_operands() {
                                     entry,
                                     alternative,
                                 )
-                                .is_some()
+                                .is_some_and(|fact| fact.borrowed_formals().is_some())
                             {
                                 admitted.push(node.span().start());
                             }

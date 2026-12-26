@@ -44,7 +44,9 @@ pub use result_propagation::UnitResultPropagationDescriptor;
 mod recovery;
 mod string;
 mod when_selector;
-pub use when_selector::{UnitMapWhenMembershipDescriptor, UnitWhenSelector};
+pub use when_selector::{
+    UnitMapWhenMembershipDescriptor, UnitSequentialWhenMembershipDescriptor, UnitWhenSelector,
+};
 
 pub use checker::check_compilation_unit_types;
 pub(crate) use checker::copyability::UnitTransferability;
@@ -500,6 +502,7 @@ pub(crate) struct CompilationUnitTypeParts {
     pub(crate) element_places: Vec<UnitElementPlaceDescriptor>,
     pub(crate) range_element_places: Vec<UnitRangeElementPlaceDescriptor>,
     pub(crate) map_descriptors: UnitMapDescriptors,
+    sequential_when_memberships: BTreeMap<UnitWhenSelector, UnitSequentialWhenMembershipDescriptor>,
     pub(crate) nullable: UnitNullableFacts,
     pub(crate) result_propagations: BTreeMap<UnitExpressionId, UnitResultPropagationDescriptor>,
 }
@@ -573,6 +576,7 @@ pub struct CompilationUnitTypes {
     element_places: Vec<UnitElementPlaceDescriptor>,
     range_element_places: Vec<UnitRangeElementPlaceDescriptor>,
     pub(crate) map_descriptors: UnitMapDescriptors,
+    sequential_when_memberships: BTreeMap<UnitWhenSelector, UnitSequentialWhenMembershipDescriptor>,
     nullable: UnitNullableFacts,
     result_propagations: BTreeMap<UnitExpressionId, UnitResultPropagationDescriptor>,
     body_diagnostics: Vec<Diagnostic>,

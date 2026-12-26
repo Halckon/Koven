@@ -73,7 +73,9 @@ impl DropPlanner<'_, '_> {
         self.map_query_to(id, &operands, PlannerDropPoint::CallReturn(id), id, state)
     }
 
-    pub(super) fn map_when_query(
+    /// Map 与顺序容器的 `when` 条件只借用右侧；临时容器在判定完成点析构。
+    /// 以右侧自身登记保护，主体登记在 `when` 上的保护与临时值不受影响。
+    pub(super) fn when_membership_query(
         &mut self,
         control: ExpressionId,
         entry: usize,
@@ -82,7 +84,7 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         self.map_query_to(
-            control,
+            receiver,
             &[receiver],
             PlannerDropPoint::WhenComparisonCompleted {
                 control,
