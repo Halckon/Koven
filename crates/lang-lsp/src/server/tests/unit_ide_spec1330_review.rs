@@ -452,6 +452,27 @@ fn spec1335_if_to_when_keeps_own_branch_narrowing() {
             false,
             "s != null && n > 1 ->",
         ),
+        (
+            "this member",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if (this is A) { println(\"${this.n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "this is A ->",
+        ),
+        (
+            "bare payload under this",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if (this is S.A) { println(\"${n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "this is S.A ->",
+        ),
+        (
+            "grouped this",
+            "enum class S {\n    A(n: Int), B;\n    fun g(): Unit {\n        if ((this) is A) { println(\"${this.n}\") }\n    }\n}\n",
+            "if (",
+            false,
+            "(this) is A ->",
+        ),
     ]);
     assert_rewritten(&[
         (
@@ -493,6 +514,14 @@ fn spec1335_if_to_when_keeps_own_branch_narrowing() {
             false,
             "Convert 'if' to 'when'",
             "when (s) {",
+        ),
+        (
+            "field of this never narrows",
+            "class P(val x: Int, val y: Int?) {\n    fun g(): Unit {\n        if (this.y == null) println(\"${this.x}\")\n    }\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "this.y == null -> println(\"${this.x}\")",
         ),
     ]);
 }
