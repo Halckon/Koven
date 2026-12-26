@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1208 份）"]
+subgraph Garchive["已完成（archive，1211 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1209,6 +1209,8 @@ subgraph Garchive["已完成（archive，1208 份）"]
   S1389["S1389<br/>when 分支条件中的 Map 键与 Range 值"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
+  S1396["S1396<br/>Unit 作值"]
+  S1398["S1398<br/>firstOrNull 与 lastOrNull"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1217,6 +1219,7 @@ subgraph Garchive["已完成（archive，1208 份）"]
   S1405["S1405<br/>顺序容器与 Map 的安全成员访问 ?.size"]
   S1406["S1406<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
   S1407["S1407<br/>可空与非空 String 的 ?.length、?.isEmpty() 与 IntRange/LongRange 的 ?.size"]
+  S1430["S1430<br/>复合赋值作 lambda 的尾 expression"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4063,6 +4066,8 @@ S1376 --> S1408
 | SPEC-1389 | archive | [1389-when-map-range-membership.md](1389-when-map-range-membership.md) |
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
+| SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4071,6 +4076,7 @@ S1376 --> S1408
 | SPEC-1405 | archive | [1405-v1-n03-nullable-container-map-safe-size.md](1405-v1-n03-nullable-container-map-safe-size.md) |
 | SPEC-1406 | archive | [1406-v1-n03-nullable-borrowed-container-map-safe-size.md](1406-v1-n03-nullable-borrowed-container-map-safe-size.md) |
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
+| SPEC-1430 | archive | [1430-v1-callback-compound-assignment-unit.md](1430-v1-callback-compound-assignment-unit.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

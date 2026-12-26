@@ -12,6 +12,8 @@ mod builtin_members;
 mod callable_join_argument;
 #[path = "native_cli/callable_when_subject.rs"]
 mod callable_when_subject;
+#[path = "native_cli/callback_compound_assignment.rs"]
+mod callback_compound_assignment;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]

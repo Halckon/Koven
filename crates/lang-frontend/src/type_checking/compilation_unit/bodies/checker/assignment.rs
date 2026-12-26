@@ -7,7 +7,7 @@ use crate::{
     parser::{AssignmentOperator, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, DeferredReason, ExpressionCategory, ExpressionUse,
+        BuiltinType, CompilationUnitTypeError, DeferredReason, ExpressionCategory,
         TypeCheckingError, UnitAggregateProjectionKind, UnitAssignmentDescriptor, UnitExpressionId,
         UnitTypeId,
     },
@@ -153,13 +153,12 @@ impl BodyChecker<'_> {
         let target_exits = self.has_pending_expression_exit(source, target, target_result)?;
         let target_contract = self.assignment_target_contract(source, target)?;
         let target_type = target_contract.map(|(ty, _)| ty);
-        // Context comes from the AST owner, not expected type or source spelling.
-        let compound_statement = operator != AssignmentOperator::Assign
-            && self.expression_use(source, expression) == ExpressionUse::Statement
+        // 数值复合赋值与普通赋值一样得到 `Unit`，不区分语句位与值位（如 lambda 尾部）。
+        let compound_storage = operator != AssignmentOperator::Assign
             && ((self.root_assignment_binding(source, target)?.is_some()
                 && target_type.is_some_and(|ty| ty == target_result.ty && self.is_numeric(ty)))
                 || self.field_compound_target(source, target, target_type, target_result.ty));
-        let checks_storage = operator == AssignmentOperator::Assign || compound_statement;
+        let checks_storage = operator == AssignmentOperator::Assign || compound_storage;
         let deferred = self.deferred_facts.len();
         let narrowed = self.narrowed_target_root(source, target);
         let value_result =
@@ -236,7 +235,7 @@ impl BodyChecker<'_> {
                 self.note_pending_mutable_origin(key, origin);
             }
         }
-        if (operator != AssignmentOperator::Assign && !compound_statement)
+        if (operator != AssignmentOperator::Assign && !compound_storage)
             || self.is_deferred(target_result.ty)
             || self.is_deferred(value_result.ty)
         {
