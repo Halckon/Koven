@@ -10,6 +10,9 @@ use super::{
 impl CompilationUnitTypes {
     /// 返回形状符合进程入口的顶层函数签名：非泛型、非扩展，零参数或单个 Borrow `Array<String>`。
     /// 函数名与返回类型不在此判定，由调用方检查。
+    ///
+    /// native 入口选择原先不查 receiver：用户源码的扩展声明先被 L0176 拒绝，到不了那里；
+    /// 编辑器会分析有错误的源码，须在此显式排除。
     #[must_use]
     pub fn process_entry_callable(
         &self,
