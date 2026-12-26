@@ -45,6 +45,11 @@
 - [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
   另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+  [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
+  已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
+  拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝有完整证据，
+  `rejected.ko` 的 `take` 缺少原单元清理表。隔离回放虽有一次析构，但源码指纹不同，
+  不能替换原行。该清单仍不满足生产接管条件。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中

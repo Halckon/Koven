@@ -1,6 +1,16 @@
 //! SPEC-1410 / ADR-0048：只核对这批离线样本。影子能比较更宽的形态，不代表直线准入。
 #[allow(dead_code)]
+mod call_graph;
+#[allow(dead_code)]
+#[path = "baseline/compare.rs"]
+mod compare;
+#[path = "k02_cases/equivalence.rs"]
+mod equivalence;
+#[allow(dead_code)]
 mod host;
+#[allow(dead_code)]
+#[path = "host/output.rs"]
+mod output_host;
 
 use K02Outcome::{AgreeAcceptedAndCleanup, AgreeAcceptedWithoutUnitDrops, AgreeDiagnostics};
 use Scope::*;
@@ -102,6 +112,13 @@ fn scope(ast: &SyntaxAst, function: Span) -> Scope {
     scope
 }
 
+// 对整份源码做稳定 FNV-1a 校验，连同被调声明锁定，防止等结论的样本替换。
+fn fingerprint(source: &str) -> u64 {
+    source.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
 fn replay(path: &str, text: &str) -> Unit {
     let mut sources = SourceMap::new();
     let user = sources.add_source(path, text).unwrap();
@@ -138,14 +155,7 @@ fn replay(path: &str, text: &str) -> Unit {
         (row.name, scope(ast, span), row.outcome)
     })
     .collect();
-    // 对整份源码做稳定 FNV-1a 校验，连同被调声明锁定，防止等结论的样本替换。
-    let input = sources
-        .source_text(user)
-        .unwrap()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-        });
+    let input = fingerprint(sources.source_text(user).unwrap());
     Unit {
         path: sources.source_name(user).unwrap().into(),
         input,
