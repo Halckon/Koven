@@ -274,7 +274,6 @@ pub(crate) fn package_c_library(
     result
 }
 
-#[allow(dead_code, reason = "Stage 2/3 C library packaging helper")]
 fn run_driver_command(
     driver: &Path,
     arguments: &[std::ffi::OsString],

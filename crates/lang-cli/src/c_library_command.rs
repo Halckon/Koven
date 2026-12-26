@@ -1,0 +1,216 @@
+//! CLI orchestration for `kovenc build <source.ko> --lib-kind static|shared ...`.
+
+use std::{ffi::OsString, path::PathBuf};
+
+use crate::{
+    MessageFormat,
+    bootstrap::{BootstrapError, prepare_single_source},
+    format::CommandOutput,
+    linker::{LibraryKind, LibraryPackageRequest, package_c_library},
+    project_command::TemporaryDirectory,
+    unit_build::{UnitBuildError, emit_c_library_object},
+};
+
+const LIB_BUILD_USAGE: &str = "\
+usage: kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
+--lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
+
+struct LibraryBuildArgs {
+    source: PathBuf,
+    source_root: Option<PathBuf>,
+    kind: LibraryKind,
+    lib_name: String,
+    header_name: String,
+    exports: Vec<(String, String)>,
+    out_dir: PathBuf,
+}
+
+pub(super) fn execute_library_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+) -> CommandOutput {
+    let parsed = match parse_library_build_args(arguments) {
+        Ok(parsed) => parsed,
+        Err(message) => return usage_error(&message),
+    };
+
+    let prepared = match prepare_single_source(&parsed.source, parsed.source_root.as_deref()) {
+        Ok(prepared) => prepared,
+        Err(error) => return render_bootstrap_error(error, message_format),
+    };
+
+    let temp_dir = match TemporaryDirectory::create() {
+        Ok(dir) => dir,
+        Err(error) => {
+            return CommandOutput::error(format!(
+                "error: cannot create temporary build directory: {error}\n"
+            ));
+        }
+    };
+    let object_path = temp_dir.path().join(format!("{}.o", parsed.lib_name));
+
+    let export_plan = match emit_c_library_object(
+        &prepared.snapshot,
+        &prepared.types,
+        prepared.source,
+        &parsed.exports,
+        &object_path,
+    ) {
+        Ok(plan) => plan,
+        Err(error) => return render_unit_error(error, message_format),
+    };
+
+    let header_guard = format!("KOVEN_{}_H", parsed.lib_name.to_ascii_uppercase());
+    let packaged = match package_c_library(
+        LibraryPackageRequest {
+            object: &object_path,
+            export_plan: &export_plan,
+            library_name: &parsed.lib_name,
+            header_name: &parsed.header_name,
+            header_guard: &header_guard,
+            output_dir: &parsed.out_dir,
+            kind: parsed.kind,
+        },
+        None,
+    ) {
+        Ok(packaged) => packaged,
+        Err(error) => {
+            return CommandOutput::error(format!("error: library packaging failed: {error:?}\n"));
+        }
+    };
+
+    CommandOutput::success(
+        format!(
+            "artifact: {}\nheader: {}\nlink: {}\n",
+            packaged.artifact_path.display(),
+            packaged.header_path.display(),
+            packaged.link_instructions
+        )
+        .into_bytes(),
+    )
+}
+
+fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, String> {
+    let Some(first) = arguments.first() else {
+        return Err(LIB_BUILD_USAGE.to_owned());
+    };
+    if first.to_string_lossy().starts_with('-') {
+        return Err(LIB_BUILD_USAGE.to_owned());
+    }
+    let source = PathBuf::from(first);
+    let mut source_root = None;
+    let mut kind = None;
+    let mut lib_name = None;
+    let mut header_name = None;
+    let mut out_dir = None;
+    let mut exports = Vec::new();
+
+    let mut index = 1;
+    while index < arguments.len() {
+        let flag = arguments[index].to_string_lossy();
+        let next = |i: usize| -> Result<&OsString, String> {
+            arguments
+                .get(i + 1)
+                .ok_or_else(|| format!("missing value for `{flag}`\n{LIB_BUILD_USAGE}"))
+        };
+        match flag.as_ref() {
+            "--source-root" => {
+                source_root = Some(PathBuf::from(next(index)?));
+                index += 2;
+            }
+            "--lib-kind" => {
+                let raw = next(index)?.to_string_lossy();
+                kind = Some(match raw.as_ref() {
+                    "static" => LibraryKind::StaticArchive,
+                    "shared" => LibraryKind::SharedLibrary,
+                    other => {
+                        return Err(format!(
+                            "unsupported --lib-kind `{other}`; expected `static` or `shared`\n{LIB_BUILD_USAGE}"
+                        ));
+                    }
+                });
+                index += 2;
+            }
+            "--lib-name" => {
+                lib_name = Some(next(index)?.to_string_lossy().into_owned());
+                index += 2;
+            }
+            "--header-name" => {
+                header_name = Some(next(index)?.to_string_lossy().into_owned());
+                index += 2;
+            }
+            "--out-dir" | "-o" => {
+                out_dir = Some(PathBuf::from(next(index)?));
+                index += 2;
+            }
+            "--export" => {
+                let raw = next(index)?.to_string_lossy();
+                let (koven_fn, c_name) = match raw.split_once(':') {
+                    Some((k, c)) if !k.is_empty() && !c.is_empty() => (k.to_owned(), c.to_owned()),
+                    Some(_) => {
+                        return Err(format!(
+                            "invalid --export `{raw}`; expected `<fn>` or `<fn>:<c_name>`\n{LIB_BUILD_USAGE}"
+                        ));
+                    }
+                    None if !raw.is_empty() => (raw.clone().into_owned(), raw.into_owned()),
+                    None => {
+                        return Err(format!("empty --export value\n{LIB_BUILD_USAGE}"));
+                    }
+                };
+                exports.push((koven_fn, c_name));
+                index += 2;
+            }
+            other => {
+                return Err(format!("unknown option `{other}`\n{LIB_BUILD_USAGE}"));
+            }
+        }
+    }
+
+    let kind = kind.ok_or_else(|| format!("missing --lib-kind\n{LIB_BUILD_USAGE}"))?;
+    let lib_name = lib_name.ok_or_else(|| format!("missing --lib-name\n{LIB_BUILD_USAGE}"))?;
+    let out_dir = out_dir.ok_or_else(|| format!("missing --out-dir\n{LIB_BUILD_USAGE}"))?;
+    if exports.is_empty() {
+        return Err(format!(
+            "at least one --export is required\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    let header_name = header_name.unwrap_or_else(|| format!("{lib_name}.h"));
+
+    Ok(LibraryBuildArgs {
+        source,
+        source_root,
+        kind,
+        lib_name,
+        header_name,
+        exports,
+        out_dir,
+    })
+}
+
+fn usage_error(message: &str) -> CommandOutput {
+    CommandOutput::error(format!("error: {message}"))
+}
+
+fn render_bootstrap_error(error: BootstrapError, message_format: MessageFormat) -> CommandOutput {
+    match error {
+        BootstrapError::Unit(unit_error) => render_unit_error(unit_error, message_format),
+        other => CommandOutput::error(format!("error: {other}\n")),
+    }
+}
+
+fn render_unit_error(error: UnitBuildError, message_format: MessageFormat) -> CommandOutput {
+    match error {
+        UnitBuildError::FrontendDiagnostics { human, json } => {
+            let body = match message_format {
+                MessageFormat::Human => human,
+                MessageFormat::Json => json,
+            };
+            CommandOutput {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: body.into_bytes(),
+            }
+        }
+        other => CommandOutput::error(format!("error: {other}\n")),
+    }
+}

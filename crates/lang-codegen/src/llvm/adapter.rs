@@ -4,6 +4,7 @@
 pub(crate) use module_lowering::abort;
 #[allow(unused_imports)]
 pub(crate) use module_lowering::borrowed_generate;
+mod c_library_lowering;
 pub(crate) mod call;
 mod debug_locals;
 #[allow(unused_imports)]
@@ -88,11 +89,10 @@ fn local_value_type<'ctx>(
     }
 }
 
+pub(super) use c_library_lowering::emit_verified_library_object;
 #[cfg(test)]
-pub(super) use module_lowering::emit_verified_library_object;
+pub(super) use c_library_lowering::render_verified_library_program_with_debug;
 pub(super) use module_lowering::emit_verified_object;
-#[cfg(test)]
-pub(super) use module_lowering::render_verified_library_program_with_debug;
 #[cfg(test)]
 pub(super) use module_lowering::render_verified_program;
 #[cfg(test)]

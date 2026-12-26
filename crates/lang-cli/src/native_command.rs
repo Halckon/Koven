@@ -60,6 +60,9 @@ pub(super) fn execute_build(
     {
         return crate::project_command::execute_build(arguments, message_format);
     }
+    if arguments.iter().any(|argument| argument == "--lib-kind") {
+        return crate::c_library_command::execute_library_build(arguments, message_format);
+    }
     let (source, source_root, entry, executable) =
         match lang_cli_kernel::native_single_build_args::classify_native_single_build_shape(
             arguments.len(),

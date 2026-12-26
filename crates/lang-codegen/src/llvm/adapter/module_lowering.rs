@@ -88,52 +88,7 @@ pub(crate) fn emit_verified_object(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn render_verified_library_program_with_debug(
-    program: &Program,
-    sources: &SourceMap,
-    c_exports: &crate::c_abi::CLibraryExportPlan,
-) -> Result<String, LlvmAdapterError> {
-    let (triple, target_machine) = native_target_machine()?;
-    let context = Context::create();
-    let llvm_module = lower_verified_module(
-        &context,
-        program,
-        None,
-        Some(c_exports),
-        Some(sources),
-        &triple,
-        &target_machine,
-    )?;
-    Ok(llvm_module.print_to_string().to_string())
-}
-
-#[cfg(test)]
-pub(crate) fn emit_verified_library_object(
-    program: &Program,
-    sources: &SourceMap,
-    c_exports: &crate::c_abi::CLibraryExportPlan,
-    path: &Path,
-) -> Result<(), LlvmAdapterError> {
-    let (triple, target_machine) = native_target_machine()?;
-    let context = Context::create();
-    let llvm_module = lower_verified_module(
-        &context,
-        program,
-        None,
-        Some(c_exports),
-        Some(sources),
-        &triple,
-        &target_machine,
-    )?;
-    let object = target_machine
-        .write_to_memory_buffer(&llvm_module, FileType::Object)
-        .map_err(|error| LlvmAdapterError::Object(error.to_string()))?;
-    std::fs::write(path, object.as_slice())
-        .map_err(|error| LlvmAdapterError::Object(format!("write library object: {error}")))
-}
-
-fn lower_verified_module<'ctx>(
+pub(super) fn lower_verified_module<'ctx>(
     context: &'ctx Context,
     program: &Program,
     native_entry: Option<NativeEntryPlan>,

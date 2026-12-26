@@ -271,7 +271,9 @@ pub(crate) fn check_project_unit_frontend<'a>(
     }
 }
 
+mod c_library;
 mod process_display;
+pub(crate) use c_library::emit_c_library_object;
 mod resource_intake;
 #[cfg(all(test, feature = "project-route-observation-test-support"))]
 mod route_observation;

@@ -27,8 +27,13 @@ use lang_frontend::{
     },
 };
 
+mod c_library;
 mod function_storage;
 mod process_entry;
+
+pub use c_library::{
+    CExportBinding, emit_native_c_library_object, emit_native_const_c_library_object,
+};
 
 use crate::{
     llvm,

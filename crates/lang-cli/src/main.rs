@@ -7,6 +7,7 @@ mod bootstrap_tests;
 mod frozen_project_routes;
 
 mod build_artifacts;
+mod c_library_command;
 mod check_command;
 mod diagnostic_renderer;
 mod doc;

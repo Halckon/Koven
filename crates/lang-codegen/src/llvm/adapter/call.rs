@@ -158,14 +158,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
             let entry_bb = self.context.append_basic_block(wrapper, "entry");
             builder.position_at_end(entry_bb);
 
-            let call_args: Vec<BasicMetadataValueEnum<'ctx>> = (0..export.parameters.len())
-                .map(|idx| {
-                    wrapper
-                        .get_nth_param(idx as u32)
-                        .expect("wrapper parameter count matches export plan")
-                        .into()
-                })
-                .collect();
+            let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                Vec::with_capacity(export.parameters.len());
+            for (idx, param) in export.parameters.iter().enumerate() {
+                let llvm_param = wrapper
+                    .get_nth_param(idx as u32)
+                    .expect("wrapper parameter count matches export plan");
+                if param.internal_shared_slot {
+                    let slot_ty = c_scalar_int_type(self.context, param.ty);
+                    let slot = builder.build_alloca(slot_ty, &format!("{}_slot", param.name))?;
+                    builder.build_store(slot, llvm_param)?;
+                    call_args.push(slot.into());
+                } else {
+                    call_args.push(llvm_param.into());
+                }
+            }
             let call_site = builder.build_call(internal, &call_args, "")?;
 
             match export.result {
