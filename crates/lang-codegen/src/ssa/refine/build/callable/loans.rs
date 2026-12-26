@@ -360,14 +360,19 @@ impl Builder<'_, '_> {
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     (loan, created, reads, element)
                 } else if let Some(access) = self.inputs.box_value_access(ungrouped)
-                    && access.named_owner().is_some()
+                    && !matches!(
+                        access.owner,
+                        crate::ssa::refine::box_value::BoxValueOwner::Temporary
+                    )
                 {
                     let owner_type = access.payload;
-                    let (parent, owner) = self.box_value_call_loan(access, span)?;
+                    let (parent, created, owners) = self.box_value_call_loan(access, span)?;
                     // The final use can belong to the name inside a group. Replay the
                     // skipped expressions from the handle up to the grouped payload.
                     let mut reads = Vec::new();
-                    for mut read in [receiver.expression(), owner] {
+                    for mut read in
+                        std::iter::once(receiver.expression()).chain(owners.into_iter().rev())
+                    {
                         reads.push(read);
                         while let (Expression::Group { expression }, _) = self.node(read)? {
                             read = expression;
@@ -375,7 +380,7 @@ impl Builder<'_, '_> {
                         }
                     }
                     reads.reverse();
-                    (parent, vec![parent], reads, owner_type)
+                    (parent, created, reads, owner_type)
                 } else if self
                     .inputs
                     .typed

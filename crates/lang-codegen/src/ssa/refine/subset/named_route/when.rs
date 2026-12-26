@@ -163,7 +163,7 @@ impl Checker<'_, '_> {
         }
         if category == Some(ExpressionCategory::Place)
             && self
-                .field_loan_receiver(root, true)
+                .lent_handle_type(root)
                 .and_then(|ty| self.rc_payload(ty))
                 == Some(payload_ty)
         {

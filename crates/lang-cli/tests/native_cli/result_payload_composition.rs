@@ -117,7 +117,7 @@ fun main() {
 }
 
 #[test]
-fn result_propagation_still_rejects_function_and_shared_payloads() {
+fn result_propagation_still_rejects_function_payloads() {
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -128,7 +128,7 @@ fn result_propagation_still_rejects_function_and_shared_payloads() {
     )
     .unwrap();
 
-    for nested in ["(Int) -> Int", "Rc<Token>"] {
+    for nested in ["(Int) -> Int", "move (Int) -> Int"] {
         fs::write(
             &source,
             format!(

@@ -64,6 +64,8 @@ mod result_closed_payload;
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
 mod safe_member;
+#[path = "native_cli/shared_handle_places.rs"]
+mod shared_handle_places;
 #[path = "native_cli/unit_element_writes.rs"]
 mod unit_element_writes;
 

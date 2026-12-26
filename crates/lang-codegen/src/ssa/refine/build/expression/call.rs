@@ -419,10 +419,11 @@ impl Builder<'_, '_> {
                     self.c(parameter_type),
                 )
             {
-                let (loan, receiver) = self.box_value_call_loan(access, call_arg_span)?;
-                loans.push(loan);
-                self.pending_call_loans.push(loan);
-                view_reads.extend([receiver, value_expression]);
+                let (loan, created, reads) = self.box_value_call_loan(access, call_arg_span)?;
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                view_reads.extend(reads);
+                view_reads.push(value_expression);
                 lowered_slots[param_slot] = Some(loan);
                 continue;
             }

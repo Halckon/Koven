@@ -8,8 +8,8 @@ use lang_frontend::{
     },
     parser::Expression,
     type_checking::{
-        ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, UnitCallReceiverOrigin,
-        UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
+        ExpressionCategory, IntrinsicTypeConstructor, ParameterMode, UnitAggregateProjectionKind,
+        UnitCallReceiverOrigin, UnitConstructionTarget, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -24,6 +24,8 @@ pub(super) struct BoxUnboxAccess {
 pub(super) enum BoxValueOwner {
     Owned(UnitSymbolId),
     SharedParameter(UnitSymbolId),
+    /// 字段、枚举载荷或判空视图里的句柄，只能经共享借用取得（SPEC-1382）。
+    Lent,
     Temporary,
 }
 
@@ -42,7 +44,7 @@ impl BoxValueAccess {
     pub(super) fn named_owner(&self) -> Option<UnitSymbolId> {
         match self.owner {
             BoxValueOwner::Owned(symbol) | BoxValueOwner::SharedParameter(symbol) => Some(symbol),
-            BoxValueOwner::Temporary => None,
+            BoxValueOwner::Lent | BoxValueOwner::Temporary => None,
         }
     }
 }
@@ -143,6 +145,17 @@ impl RefineInputs<'_> {
         }
         let node = self.parsed.ast().expressions().get(owner_expression).ok()?;
         let owner = match node.payload() {
+            Expression::Name if self.typed.non_null_use(id(owner_expression)).is_some() => {
+                BoxValueOwner::Lent
+            }
+            Expression::Member { safe: false, .. }
+                if self
+                    .typed
+                    .aggregate_projection(id(owner_expression))
+                    .is_some_and(|field| field.kind() == UnitAggregateProjectionKind::Field) =>
+            {
+                BoxValueOwner::Lent
+            }
             Expression::Name => {
                 let span = node.span();
                 let symbol = *self.references.get(&(span.start(), span.end()))?;
@@ -209,6 +222,7 @@ impl RefineInputs<'_> {
                 BoxValueOwner::Owned(root) | BoxValueOwner::SharedParameter(root),
                 UnitLoanTarget::Place(place),
             ) => place.root() == *root && place.is_root(),
+            (BoxValueOwner::Lent, UnitLoanTarget::Place(_)) => true,
             (BoxValueOwner::Temporary, UnitLoanTarget::Temporary(owner)) => {
                 *owner == id(access.receiver)
             }
