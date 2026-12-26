@@ -100,6 +100,8 @@ impl DropPlanner<'_, '_> {
         self.begin_alias_binding(id, state);
         let closure = self.closure_origin(initializer, state)?;
         let closure_asap = self.closure_value_asap(initializer, state)?;
+        let pure_selection = kind == crate::parser::VariableKind::Val
+            && self.selects_pure_closure(initializer, state)?;
         let result =
             self.evaluate_owner_expression(initializer, DropExpressionUse::Consume, state)?;
         if !result.continues {
@@ -146,6 +148,9 @@ impl DropPlanner<'_, '_> {
             self.inserted_owner(symbol, initializer);
             self.observe_retained_callback_birth(symbol, initializer, state);
             self.observe_alias_insert(id, symbol, state);
+            if pure_selection {
+                self.pure_selections.insert(symbol);
+            }
             if let Some(closure) = closure {
                 state.closures.insert(symbol, closure);
                 state

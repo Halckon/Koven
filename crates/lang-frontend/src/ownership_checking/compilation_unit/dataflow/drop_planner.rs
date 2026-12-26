@@ -355,6 +355,8 @@ struct DropPlanner<'a, 'checker> {
     loop_spans: Vec<crate::source::Span>,
     scope_depth: usize,
     binding_depths: BTreeMap<UnitSymbolId, usize>,
+    /// 由 `if`/`when` 从纯内存闭包中选出的 `val` 函数值。
+    pure_selections: BTreeSet<UnitSymbolId>,
 }
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
@@ -523,6 +525,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             loop_spans: Vec::new(),
             scope_depth: 0,
             binding_depths: BTreeMap::new(),
+            pure_selections: BTreeSet::new(),
         }
     }
 

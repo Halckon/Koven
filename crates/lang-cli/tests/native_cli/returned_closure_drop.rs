@@ -67,3 +67,47 @@ fun main(): Unit {
         b"drop 1\n1\nmid 1\ndrop 1\n0\ng 10\ntail\ndrop 10\ng 11\ntail\ndrop 11\nv 20\ndrop 20\nv 21\nend\ndrop 21\n",
     );
 }
+
+/// 选中的闭包来历不明时，同样活到作用域末尾。
+#[test]
+fn a_selected_unknown_closure_keeps_its_resource() {
+    check(
+        r#"fun pick(flag: Boolean): Unit {
+    val f = if (flag) make(Res(1)) else make(Res(2))
+    println("f ${f()}")
+    println("tail")
+}
+fun main(): Unit {
+    pick(true)
+    pick(false)
+}
+"#,
+        b"f 1\ntail\ndrop 1\nf 2\ntail\ndrop 2\n",
+    );
+}
+
+/// 单元里别处有闭包持有资源，不影响从已知局部闭包中选出的回调。
+#[test]
+fn a_selection_of_known_local_closures_still_compiles_beside_a_resource_closure() {
+    check(
+        r#"fun emit(xs: List<Int>): Unit { println("emit ${xs[0]}") }
+fun invoke(action: () -> Unit): Unit {
+    val once = action()
+}
+fun probe(own xs: List<Int>, own ys: List<Int>, flag: Boolean): Unit {
+    val one: () -> Unit = { emit(xs) }
+    val two: () -> Unit = { emit(ys) }
+    val selected = if (flag) one else two
+    val used = invoke(selected)
+}
+fun main(): Unit {
+    probe(listOf(7), listOf(9), true)
+    probe(listOf(7), listOf(9), false)
+    val f = make(Res(1))
+    println("f ${f()}")
+    println("end")
+}
+"#,
+        b"emit 7\nemit 9\nf 1\nend\ndrop 1\n",
+    );
+}
