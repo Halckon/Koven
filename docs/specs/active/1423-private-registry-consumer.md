@@ -18,5 +18,12 @@
 
 ## 验收
 
-- [ ] 示例库从 Git 切到指定 Registry，源码 import 保持不变，显式改锁后离线重建。缺包、拒绝访问、篡改、跨源或不完整输入不得覆盖旧锁。
+- [x] 示例库从 Git 切到指定 Registry，源码 import 保持不变，显式改锁后离线重建。缺包、拒绝访问、篡改、跨源或不完整输入不得覆盖旧锁。
 - [ ] 合并候选的适用 CI 和独立门禁核对。
+
+## 本地验证
+
+- [项目入口用例](../../../crates/lang-cli/tests/package_driver_cli.rs) `explicit_git_to_private_migration_reuses_imports_and_offline_build` 通过。缺少镜像或传递依赖时原锁字节不变。显式更新后清空缓存，仅篡改同源传递依赖 `codec` 的摘要。首次 `fetch` 失败并保留锁，恢复索引后直接重试成功。移走镜像、Git 仓库与来源配置后，离线构建运行输出 `private`。
+- `cargo test --locked --offline -p lang-cli --test package_registry --test package_driver_cli --no-fail-fast` 通过。[注册源用例](../../../crates/lang-cli/tests/package_registry.rs) 15 项、项目入口 11 项。索引读取与发布共用目录锁后，四个写入者并发冷取用例另连续通过 256 次。
+- 本机以 `report` 依赖 `codec 1.2.0` 的旧锁复验 `koven resolve`。改发布摘要、换下载源、改直接边、删除发布、损坏 tar、拒绝访问均退出 2，旧锁字节不变，未留临时锁。随后移除镜像配置，热缓存 `check` 通过。
+- 传输验证使用本地镜像和受控 `curl` 进程替身，覆盖请求地址、重定向和访问失败。未联调真实 HTTPS 服务、证书或认证。

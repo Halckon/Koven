@@ -1,5 +1,5 @@
 //! Resolve one build root against an immutable local catalog. No IO or branch lookup.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Dependencies, Lock, Package, Requirement, Source, dependency_order, validate_package};
 
@@ -76,6 +76,18 @@ impl<'a> Index<'a> {
             .iter()
             .map(|p| (p.name.as_str(), &p.source))
             .collect::<BTreeMap<_, _>>();
+        // A root changing the source of a library may also migrate its private
+        // dependencies. Shared descendants remain protected by unchanged roots.
+        let mut retained = BTreeSet::new();
+        for p in old.iter().rev() {
+            if retained.contains(&p.name)
+                || direct
+                    .get(&p.name)
+                    .is_some_and(|req| req.same_origin(&p.source))
+            {
+                retained.extend(p.dependencies.keys());
+            }
+        }
         let mut identities = BTreeMap::new();
         for p in catalog {
             validate_package(p)?;
@@ -86,7 +98,8 @@ impl<'a> Index<'a> {
             }
         }
         for p in old {
-            if let Some(other) = identities.get(&(&p.name, &p.source))
+            if p.source != Source::Local
+                && let Some(other) = identities.get(&(&p.name, &p.source))
                 && (other.sha256 != p.sha256 || other.dependencies != p.dependencies)
             {
                 return Err(format!("inconsistent immutable package {:?}", p.name));
@@ -101,6 +114,7 @@ impl<'a> Index<'a> {
                 continue;
             }
             if !direct.contains_key(&p.name)
+                && retained.contains(&p.name)
                 && pinned.is_some_and(|old| !old.same_origin(&p.source))
             {
                 continue;

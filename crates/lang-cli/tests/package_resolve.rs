@@ -39,6 +39,7 @@ fn git(name: &str, rev: &str) -> ((String, Requirement), Package) {
     let commit = rev.repeat(40);
     let subdir = format!("libs/{name}");
     let edge = Requirement::Git {
+        reference: None,
         repository: REPOSITORY.into(),
         commit: commit.clone(),
         subdir: subdir.clone(),
@@ -378,4 +379,27 @@ fn locked_build_checks_root_edges_without_refreshing_catalog() {
     let changed = Dependencies::from([requires("http", OTHER, "1")]);
     assert!(lock.check_root("report", &changed).is_err());
     assert_eq!(lock.to_toml().unwrap(), bytes);
+}
+
+#[test]
+fn locked_root_detects_a_new_selector_even_at_the_same_commit_or_local_name() {
+    let (edge, package) = git("codec", "a");
+    let mut requested = Dependencies::from([edge]);
+    let lock = resolve("report", &requested, &[package], None, None).unwrap();
+    let Requirement::Git { reference, .. } = requested.get_mut("codec").unwrap() else {
+        unreachable!()
+    };
+    *reference = Some("refs/heads/main".into());
+    assert!(lock.check_root("report", &requested).is_err());
+
+    let local = Package {
+        name: "codec".into(),
+        source: Source::Local,
+        dependencies: Dependencies::new(),
+        sha256: String::new(),
+        yanked: false,
+    };
+    let paths = |p: &str| Dependencies::from([("codec".into(), Requirement::Path(p.into()))]);
+    let lock = resolve("report", &paths("old"), &[local], None, None).unwrap();
+    assert!(lock.check_root("report", &paths("new")).is_err());
 }

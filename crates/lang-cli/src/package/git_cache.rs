@@ -1,4 +1,4 @@
-//! Local Git object reader and verified, atomically published P04 source snapshots.
+//! Explicit Git selection and verified, atomically published source snapshots.
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -17,9 +17,25 @@ use super::{
     valid_git, valid_subdir,
 };
 
+mod origin;
+use origin::Origin;
+
 const IO: &str = "cannot read or publish Git snapshot";
 const UNSAFE: &str = "unsafe entry in Git snapshot";
 const MISMATCH: &str = "Git snapshot SHA-256 mismatch";
+
+/// Accept only full object IDs and literal Git head/tag refs, never revspecs or refspecs.
+pub(crate) fn valid_revision(s: &str) -> bool {
+    valid_commit(s)
+        || ((s.starts_with("refs/heads/") || s.starts_with("refs/tags/"))
+            && !s.ends_with('.')
+            && !s.contains("..")
+            && !s.contains("@{")
+            && !s.contains([' ', '~', '^', ':', '?', '*', '[', '\\'])
+            && !s.chars().any(char::is_control)
+            && s.split('/')
+                .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock")))
+}
 
 /// Hash the full tree of a pinned commit, independent of checkout, refs and archive format.
 pub fn snapshot_digest(repository: &Path, commit: &str) -> Result<String, String> {
@@ -27,7 +43,39 @@ pub fn snapshot_digest(repository: &Path, commit: &str) -> Result<String, String
         return Err("expected a full Git commit".into());
     }
     let stage = Stage::create(&std::env::temp_dir())?;
-    read_git(repository, commit, &stage.0, None)
+    let (objects, _) = Origin::Mirror(repository).prepare(&stage.0, commit)?;
+    read_git(&objects, commit, &stage.0, None)
+}
+
+/// Resolve a literal branch, tag or full commit, returning the verified snapshot identity and root.
+pub fn select(
+    repository: &str,
+    revision: &str,
+    mirror: Option<&Path>,
+    cache: &Path,
+) -> Result<(String, String, PathBuf), String> {
+    if !valid_revision(revision) {
+        return Err("expected a full Git commit or an explicit branch or tag ref".into());
+    }
+    publish(Origin::new(repository, mirror)?, revision, None, cache)
+}
+
+/// Verify an existing lock without consulting refs. Offline misses never create the cache.
+pub fn ensure(
+    repository: &str,
+    commit: &str,
+    digest: &str,
+    mirror: Option<&Path>,
+    cache: &Path,
+    offline: bool,
+) -> Result<PathBuf, String> {
+    pinned(
+        Origin::new(repository, mirror)?,
+        commit,
+        digest,
+        cache,
+        offline,
+    )
 }
 
 /// Recheck cache hits offline. A cold fetch publishes only the verified full tree.
@@ -37,32 +85,59 @@ pub fn fetch(
     expected_sha256: &str,
     cache: &Path,
 ) -> Result<PathBuf, String> {
+    pinned(
+        Origin::Mirror(repository),
+        commit,
+        expected_sha256,
+        cache,
+        false,
+    )
+}
+
+fn pinned(
+    origin: Origin<'_>,
+    commit: &str,
+    expected_sha256: &str,
+    cache: &Path,
+    offline: bool,
+) -> Result<PathBuf, String> {
     if !valid_commit(commit) || !valid_digest(expected_sha256) {
         return Err("invalid Git lock identity".into());
     }
+    let root = cache.join(format!("{commit}-{expected_sha256}"));
+    if directory(cache)? && directory(&root)? {
+        return verified(&root, expected_sha256);
+    }
+    if offline {
+        return Err("missing Git snapshot in offline cache".into());
+    }
+    publish(origin, commit, Some(expected_sha256), cache).map(|(_, _, root)| root)
+}
+
+fn publish(
+    origin: Origin<'_>,
+    revision: &str,
+    expected: Option<&str>,
+    cache: &Path,
+) -> Result<(String, String, PathBuf), String> {
     fs::create_dir_all(cache).map_err(|_| IO)?;
     require_directory(cache)?;
-    let root = cache.join(format!("{commit}-{expected_sha256}"));
-    match root.symlink_metadata() {
-        Ok(_) => return verified(&root, expected_sha256),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(_) => return Err(IO.into()),
-    }
-
     let stage = Stage::create(cache)?;
+    let (objects, commit) = origin.prepare(&stage.0, revision)?;
     let tree = stage.0.join("tree");
     fs::create_dir(&tree).map_err(|_| IO)?;
-    if read_git(repository, commit, &stage.0, Some(&tree))? != expected_sha256 {
+    let digest = read_git(&objects, &commit, &stage.0, Some(&tree))?;
+    if expected.is_some_and(|expected| digest != expected) {
         return Err(MISMATCH.into());
     }
     // Reject collisions or filename transformations on the host before publication.
-    verified(&tree, expected_sha256)?;
-    match fs::rename(&tree, &root) {
-        Ok(()) => Ok(root),
-        // A competing process may have published while we were reading Git.
-        Err(_) if root.exists() => verified(&root, expected_sha256),
-        Err(_) => Err(IO.into()),
+    verified(&tree, &digest)?;
+    let root = cache.join(format!("{commit}-{digest}"));
+    // A second selection or competing writer must never silently repair a corrupt cache hit.
+    if directory(&root)? || fs::rename(&tree, &root).is_err() {
+        verified(&root, &digest)?;
     }
+    Ok((commit, digest, root))
 }
 
 pub(super) struct Stage(pub(super) PathBuf);
@@ -92,8 +167,8 @@ impl Drop for Stage {
     }
 }
 
-// A fresh bare repository supplies config and refs. Only the object directory comes
-// from the controlled local source, so replacement refs, hooks and filters cannot run.
+// Run Git only inside the private stage. Disable ambient configuration, replacement
+// objects and all transport unless an explicit HTTPS operation opts in.
 fn git_command(dir: &Path, objects: Option<&Path>) -> Result<Command, String> {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
@@ -101,6 +176,8 @@ fn git_command(dir: &Path, objects: Option<&Path>) -> Result<Command, String> {
         .env("PATH", std::env::var_os("PATH").ok_or(IO)?)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_DIR", ".")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
@@ -122,34 +199,17 @@ fn git(dir: &Path, objects: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, Str
 }
 
 fn read_git(
-    repository: &Path,
+    objects: &Path,
     commit: &str,
     stage: &Path,
     destination: Option<&Path>,
 ) -> Result<String, String> {
-    let metadata = repository.join(".git");
-    let repo = if metadata.is_dir() {
-        &metadata
-    } else {
-        repository
-    };
-    let objects = repo.join("objects").canonicalize().map_err(|_| IO)?;
-    let format = if commit.len() == 40 {
-        "--object-format=sha1"
-    } else {
-        "--object-format=sha256"
-    };
-    git(
-        stage,
-        None,
-        &["init", "--bare", "--template=", "--quiet", format],
-    )?;
-    if git(stage, Some(&objects), &["cat-file", "-t", commit])? != b"commit\n" {
+    if git(stage, Some(objects), &["cat-file", "-t", commit])? != b"commit\n" {
         return Err("locked Git object is not a commit".into());
     }
     let listing = git(
         stage,
-        Some(&objects),
+        Some(objects),
         &["ls-tree", "-rz", "--full-tree", commit],
     )?;
     let mut entries = BTreeMap::new();
@@ -167,7 +227,7 @@ fn read_git(
             return Err(UNSAFE.into());
         }
     }
-    let mut child = git_command(stage, Some(&objects))?
+    let mut child = git_command(stage, Some(objects))?
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -267,11 +327,17 @@ fn hash_file(
     Ok(())
 }
 
-fn require_directory(dir: &Path) -> Result<(), String> {
-    if !dir.symlink_metadata().map_err(|_| IO)?.is_dir() {
-        return Err(UNSAFE.into());
+fn directory(dir: &Path) -> Result<bool, String> {
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(UNSAFE.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(IO.into()),
     }
-    Ok(())
+}
+
+fn require_directory(dir: &Path) -> Result<(), String> {
+    directory(dir)?.then_some(()).ok_or_else(|| IO.into())
 }
 
 /// Enumerate exact spellings and reject links, special files and unexpected empty directories.
@@ -337,10 +403,17 @@ pub fn fetch_catalog(
     pin: &Requirement,
     digest: &str,
 ) -> Result<Vec<Package>, String> {
+    let (_, commit, _) = git_identity(pin)?;
+    let snapshot = fetch(local, commit, digest, cache)?;
+    catalog(&snapshot, pin, digest)
+}
+
+fn git_identity(pin: &Requirement) -> Result<(&str, &str, &str), String> {
     let Requirement::Git {
         repository,
         commit,
         subdir,
+        ..
     } = pin
     else {
         return Err("expected a pinned Git dependency".into());
@@ -348,24 +421,33 @@ pub fn fetch_catalog(
     if !valid_git(repository, commit, subdir) {
         return Err("invalid Git identity".into());
     }
-    let snapshot = fetch(local, commit, digest, cache)?;
+    Ok((repository, commit, subdir))
+}
+
+/// Read a previously verified root without consulting Git or materializing another snapshot.
+pub fn catalog(snapshot: &Path, pin: &Requirement, digest: &str) -> Result<Vec<Package>, String> {
+    let (repository, commit, subdir) = git_identity(pin)?;
+    if !valid_digest(digest) {
+        return Err("invalid Git identity".into());
+    }
     let relative = |path: &Path| -> Result<String, String> {
-        path.strip_prefix(&snapshot)
+        path.strip_prefix(snapshot)
             .ok()
             .and_then(Path::to_str)
             .map(str::to_owned)
             .ok_or_else(|| UNSAFE.into())
     };
     let mut catalog = Vec::new();
-    for (dir, (name, edges)) in projects(&snapshot, subdir)? {
+    for (dir, (name, edges)) in projects(snapshot, subdir)? {
         let mut dependencies = BTreeMap::new();
         for (key, path) in edges {
             dependencies.insert(
                 key,
                 Requirement::Git {
-                    repository: repository.clone(),
-                    commit: commit.clone(),
+                    repository: repository.to_owned(),
+                    commit: commit.to_owned(),
                     subdir: relative(&path)?,
+                    reference: None,
                 },
             );
         }
@@ -375,8 +457,8 @@ pub fn fetch_catalog(
             sha256: digest.to_owned(),
             yanked: false,
             source: Source::Git {
-                repository: repository.clone(),
-                commit: commit.clone(),
+                repository: repository.to_owned(),
+                commit: commit.to_owned(),
                 subdir: relative(&dir)?,
             },
         });

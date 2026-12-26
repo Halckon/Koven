@@ -141,6 +141,11 @@ kovenc build --project project.toml --entry my_package.main -o my_app
 kovenc run --project project.toml --entry my_package.main
 ```
 
+For Git or private registry dependencies, build both tools with `cargo build --locked -p lang-cli`.
+Run `koven resolve --project project.toml` to create the project lock. Use `koven fetch --project project.toml`
+to prepare an offline build. The [project driver](docs/architecture/project-driver.md) describes source declarations,
+workspace selection and cache verification. The current Preview package ships only `kovenc`.
+
 To run tests, add `test-roots = ["tests"]` to the existing `[project]` table in `project.toml`. Keep `tests/` separate from production source roots. Create `tests/math.ko` with a top-level function whose name starts with `test` followed by an uppercase ASCII letter or an underscore.
 
 ```koven

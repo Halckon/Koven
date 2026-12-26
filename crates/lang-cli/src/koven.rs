@@ -1,8 +1,19 @@
-//! 项目工具的本地入口。由同套 kovenc 解析参数、加载项目和运行编译管线。
+//! 项目工具准备锁定源码。编译、运行与检查继续交给同目录的 kovenc。
+use lang_cli::project::{self, Preparation};
+use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, io};
+
+const HELP: &str = "\
+usage: koven resolve <selection>
+       koven update <name> <selection>
+       koven fetch <selection>
+       koven build [--offline] <selection> --entry <name> -o <executable>
+
+selection: --project <project.toml> | --workspace <project.toml> --member <name>
+Other commands use the bundled kovenc. Run kovenc help for compiler options.";
 
 /// 与 LSP 一样只使用同目录编译器。误装驱动副本或链接时，阻止重复 exec。
 fn compiler_path(tool: &Path) -> io::Result<PathBuf> {
@@ -16,7 +27,17 @@ fn compiler_path(tool: &Path) -> io::Result<PathBuf> {
 fn main() -> ExitCode {
     // exec 保留标准流、退出状态和信号处理，run 无需第二个进程监督者。
     let error = match env::current_exe().and_then(|tool| compiler_path(&tool)) {
-        Ok(compiler) => Command::new(compiler).args(env::args_os().skip(1)).exec(),
+        Ok(compiler) => {
+            let mut args = env::args_os().skip(1).collect();
+            match dispatch(&mut args) {
+                Ok(true) => return ExitCode::SUCCESS,
+                Ok(false) => Command::new(compiler).args(args).exec(),
+                Err(detail) => {
+                    eprintln!("error: {detail}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         Err(error) => error,
     };
     eprintln!("error: koven could not launch the bundled kovenc: {error}");
@@ -29,4 +50,76 @@ fn driver_installed_as_compiler_cannot_launch_itself() {
         compiler_path(Path::new("bin/kovenc")).unwrap_err().kind(),
         io::ErrorKind::Other
     );
+}
+
+fn value(arg: &OsString) -> bool {
+    !arg.is_empty() && !arg.to_string_lossy().starts_with('-')
+}
+
+fn root(args: &[OsString]) -> Result<PathBuf, String> {
+    match args {
+        [flag, path] if flag == "--project" && value(path) => Ok(path.into()),
+        [flag, path, member, name]
+            if flag == "--workspace" && member == "--member" && value(path) && value(name) =>
+        {
+            project::load_workspace_members(Path::new(path))
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|(n, _)| name.to_str() == Some(n))
+                .map(|(_, p)| p)
+                .ok_or("unknown workspace member".into())
+        }
+        _ => Err(HELP.into()),
+    }
+}
+
+// Only the project tool can select versions. All read-only commands simply exec kovenc.
+fn dispatch(args: &mut Vec<OsString>) -> Result<bool, String> {
+    let offset = usize::from(
+        args.first()
+            .is_some_and(|a| a == "--message-format=human" || a == "--message-format=json"),
+    );
+    let Some((cmd, tail)) = args[offset..].split_first() else {
+        return Ok(false);
+    };
+    let (mode, selection) = match cmd.to_str() {
+        Some("help" | "--help") if tail.is_empty() => {
+            println!("{HELP}");
+            return Ok(true);
+        }
+        Some("resolve") => (Preparation::Resolve, tail),
+        Some("fetch") => (Preparation::Fetch, tail),
+        Some("update") => {
+            let (name, rest) = tail.split_first().filter(|(n, _)| value(n)).ok_or(HELP)?;
+            (Preparation::Update(name.to_str().ok_or(HELP)?), rest)
+        }
+
+        Some("build") => {
+            // Let kovenc handle offline builds, single files and invalid compiler arguments.
+            if tail.first().is_some_and(|s| s == "--offline") {
+                args.remove(offset + 1);
+                return Ok(false);
+            }
+            if tail.last().is_some_and(|s| s == "--offline") {
+                args.pop();
+                return Ok(false);
+            }
+            if let [selection @ .., entry, name, output, path] = tail
+                && entry == "--entry"
+                && value(name)
+                && output == "-o"
+                && value(path)
+                && selection
+                    .first()
+                    .is_some_and(|s| s == "--project" || s == "--workspace")
+                && let Ok(path) = root(selection)
+            {
+                project::prepare(&path, Preparation::Build)?;
+            }
+            return Ok(false);
+        }
+        _ => return Ok(false),
+    };
+    project::prepare(&root(selection)?, mode)?;
+    Ok(true)
 }
