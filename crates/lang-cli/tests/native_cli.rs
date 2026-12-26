@@ -64,6 +64,8 @@ mod result_closed_payload;
 mod result_function_payload;
 #[path = "native_cli/result_generic_propagation.rs"]
 mod result_generic_propagation;
+#[path = "native_cli/returned_closure_drop.rs"]
+mod returned_closure_drop;
 #[path = "native_cli/run_exit_status.rs"]
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
