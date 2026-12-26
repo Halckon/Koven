@@ -427,10 +427,20 @@ impl Sources {
                     subdir,
                 } = input
                 {
-                    let old_edge = old
-                        .and_then(|l| edges(l, owner))
-                        .and_then(|d| d.get(name))
-                        .filter(|e| same_request(input, e));
+                    // The pin belongs to the build root, not to a particular consumer.
+                    // Only local requests have explicit selectors. Tree-internal path
+                    // edges must never stand in for a branch or tag.
+                    let old_edge = old.and_then(|lock| {
+                        std::iter::once(&lock.dependencies)
+                            .chain(
+                                previous
+                                    .iter()
+                                    .filter(|p| p.source == Source::Local)
+                                    .map(|p| &p.dependencies),
+                            )
+                            .filter_map(|deps| deps.get(name))
+                            .find(|edge| same_request(input, edge))
+                    });
                     pending.push((
                         owner.as_str(),
                         name.as_str(),

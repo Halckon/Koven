@@ -407,6 +407,36 @@ fn switching_a_git_root_to_a_local_project_releases_exclusive_descendants() {
 }
 
 #[test]
+fn adding_an_identical_git_request_reuses_the_locked_snapshot() {
+    let app = App::new();
+    app.upstream();
+    ok(app.run(RESOLVE));
+    let original = lang_cli::package::Lock::parse(&app.lock()).unwrap();
+    app.commit("moved");
+    app.declare(&format!("{EDGE}\nbridge={{path='../bridge'}}"));
+    bridge(&app, EDGE);
+    ok(app.run(RESOLVE));
+    let pinned = lang_cli::package::Lock::parse(&app.lock()).unwrap();
+    assert_eq!(
+        pinned.dependencies["textkit"],
+        original.dependencies["textkit"]
+    );
+    let local = pinned.packages.iter().find(|p| p.name == "bridge").unwrap();
+    assert_eq!(
+        local.dependencies["textkit"],
+        original.dependencies["textkit"]
+    );
+    // A new consumer can also be the only one. No ref lookup is needed.
+    app.declare("bridge={path='../bridge'}");
+    write(
+        &app.0.join("report/koven.lock"),
+        original.to_toml().unwrap(),
+    );
+    fs::remove_dir_all(app.0.join("repo")).unwrap();
+    ok(app.run(RESOLVE));
+}
+
+#[test]
 fn explicit_git_to_private_migration_reuses_imports_and_offline_build() {
     let app = App::new();
     app.upstream();
