@@ -682,3 +682,6 @@ fn unchanged_git_target_cannot_unlock_a_consumer_that_moved_upstream() {
     ok(app.run(&["update", "codec", "--project", PROJECT]));
     assert_eq!(app.lock(), before);
 }
+
+#[path = "package_driver_cli/preflight.rs"]
+mod preflight;

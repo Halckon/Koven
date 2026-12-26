@@ -1,6 +1,8 @@
 //! 项目工具准备锁定源码。编译、运行与检查继续交给同目录的 kovenc。
 use lang_cli::project::{self, Preparation};
-use std::ffi::OsString;
+use lang_cli::project_preflight::{parse_selector, preflight_output};
+use std::ffi::{CString, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -73,6 +75,26 @@ fn root(args: &[OsString]) -> Result<PathBuf, String> {
     }
 }
 
+// This read-only hint only decides whether to prefetch. kovenc still reserves
+// a private staging directory and reports the real OS error in its own process.
+fn can_stage(parent: &Path) -> bool {
+    if !parent.is_dir() {
+        return false;
+    }
+    let Ok(path) = CString::new(parent.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: path is NUL-terminated and lives through this synchronous POSIX call.
+    unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::W_OK | libc::X_OK,
+            libc::AT_EACCESS,
+        ) == 0
+    }
+}
+
 // Only the project tool can select versions. All read-only commands simply exec kovenc.
 fn dispatch(args: &mut Vec<OsString>) -> Result<bool, String> {
     let offset = usize::from(
@@ -112,9 +134,12 @@ fn dispatch(args: &mut Vec<OsString>) -> Result<bool, String> {
                 && selection
                     .first()
                     .is_some_and(|s| s == "--project" || s == "--workspace")
-                && let Ok(path) = root(selection)
+                && let Ok(manifest) = root(selection)
+                && parse_selector(name).is_ok()
+                && manifest != Path::new(path)
+                && preflight_output(Path::new(path)).is_ok_and(can_stage)
             {
-                project::prepare(&path, Preparation::Build)?;
+                project::prepare(&manifest, Preparation::Build)?;
             }
             return Ok(false);
         }

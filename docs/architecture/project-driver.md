@@ -45,7 +45,9 @@ koven build --offline --project project.toml --entry report.main -o report
 
 [加载流程](../../crates/lang-cli/src/project/locked.rs)从本地声明沿直接边访问已锁定内容。
 每次都核对真实的远程清单，避免仅删除传递节点及其入边就可以构建。
-编译器在自己的进程内重验本地输入，用户项目不会被改写成生成的路径清单。
+新增声明方时，在同一根的旧锁中按项目名、仓库、子目录和选择器查找已有提交。
+本地项目删除依赖后，该边不再限制换源。构建前两个入口共用[入口与输出预检](../../crates/lang-cli/src/project_preflight.rs)，
+预检失败时由编译器报告原始错误，驱动不获取包。编译器在自己的进程内重验本地输入，用户项目不会被改写成生成的路径清单。
 [进程联验](../../crates/lang-cli/tests/package_driver_cli.rs)覆盖工作区选择、菱形更新、可见性与私有源迁移。
 
 ### 缓存与传输

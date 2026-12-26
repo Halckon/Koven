@@ -27,3 +27,16 @@
 - 定向更新先复现菱形两条边提交冲突。改为按旧图寻找受影响的使用者，按新快照跟踪传递依赖。双向更新、换边和稳定标签不解锁上游均已通过。缺失 path 的项目与工作区保留编译器原始错误和退出码。
 - [Git 读取测试](../../../crates/lang-cli/tests/package_git.rs) 17 项通过。覆盖完整提交、普通与带注释标签、大小写、SHA-256 仓库、按锁复用与篡改。HTTPS 请求使用本地代理和真实 Git 对象传输，未联调公网、关联工作树或 reftable。
 - `cargo test --locked --offline -p lang-cli` 定向运行项目加载单测 31 项、check_cli 18 项、koven_cli 4 项、project_cli 153 项、source_set_cli 6 项、test_cli 15 项及 workspace_cli 4 项，全部通过。解析器 package_resolve 原 14 项通过。增加同名换路径、同提交换选择器的反例后，定向复跑两项锁检查均通过，Registry 兼容版本约束仍可使用原锁。
+
+## 合流回归
+
+在 `bd0a6284b` 上复现三个问题后补充[项目入口用例](../../../crates/lang-cli/tests/package_driver_cli.rs)
+及[构建预检用例](../../../crates/lang-cli/tests/package_driver_cli/preflight.rs)。
+
+- 换源时只沿仍生效的本地边保留约束。`bridge` 仍依赖 Git `codec` 时拒绝冲突，删边后 `resolve` 和 `update textkit` 均可迁移。根直接从 Git 改用本地项目时也可释放原独占来源。
+- 新增或改换声明方时，相同项目名、仓库、子目录及选择器复用该根的固定提交。上游分支前移或暂时不可访问均未触发重选。
+- 非法入口、已存在输出、悬空链接、缺失父目录及 macOS 调试包冲突均交回同目录编译器。检查直接项目和工作区成员的完整输出、退出码及缓存缺失状态。
+
+合流后 `cargo test --locked --offline -p lang-cli --test package_driver_cli --test package_resolve --no-fail-fast`
+通过，分别为 16 项与 15 项。补充直接项目只读父目录回归后，定向验证预检 3 项及两条有效构建路径通过。
+父目录权限仅用于判断是否预取，最终写入权限和临时产物预留仍由编译器检查。
