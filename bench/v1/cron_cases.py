@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from baseline import HERE, REV, build, frozen, sha256_file
+from baseline import HERE, build, sha256_file
+from candidate import REV, candidate as candidate_compiler
 from check import execute, write_json_atomic
 
 
@@ -53,7 +54,7 @@ def main():
     ref = work/"upstream/bin/cronexpr"
     src = work/"upstream/supercronic/cronexpr"
     fixture = HERE/"fixtures/cronexpr/bridge_test.go"
-    exe,compiler = out/"cron",frozen(work)
+    exe,compiler = out/"cron",candidate_compiler(work)
     report = dict(revision=REV,compiler=sha256_file(compiler),binary_source=build(compiler,"cron",exe),
         binary=sha256_file(exe),driver=sha256_file(Path(__file__)),bridge=sha256_file(fixture),
         reference=sha256_file(ref),inputs={p.name:sha256_file(p) for p in src.glob("*.go")},cases=[])

@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-from baseline import REV, HERE, build, frozen, sha256_file, sources
+from baseline import HERE, build, sha256_file, sources
+from candidate import REV, candidate as candidate_compiler
 from bench_run import write_json_atomic
 from corpora import execute, describe, digest, awk_error, needs_bytes
 
@@ -132,7 +133,7 @@ def main():
     print(out,flush=True)
     up = root/"upstream"
     ref,exe = up/"bin/goawk",out/"goawk"
-    compiler = frozen(root)
+    compiler = candidate_compiler(root)
     data,proof = export(up,out)
     report = dict(source=build(compiler,"goawk",exe),revision=REV,compiler=sha256_file(compiler),
                   driver=sha256_file(Path(__file__)),harness=sha256_file(HERE/"corpora.py"),proof=proof,
@@ -154,7 +155,7 @@ def main():
             entry["adapted"] = bool(ref_entry["golden"] and entry["adapter_golden"]
                                      and entry["adapter"] == ref_entry["actual"])
         summary["match" if entry["match"] else "different" if ref_entry["golden"] else "reference"] += 1
-    if (report["source"] != sources("goawk") or report["compiler"] != sha256_file(frozen(root))
+    if (report["source"] != sources("goawk") or report["compiler"] != sha256_file(candidate_compiler(root))
             or sha256_file(ref)!=report["reference"] or sha256_file(exe)!=report["binary"]):
         raise ValueError("input changed")
     report["extra"] = dict(probes(out,ref,exe))

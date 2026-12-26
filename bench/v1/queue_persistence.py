@@ -5,7 +5,8 @@ import shutil
 import sys
 import tempfile
 
-from baseline import HERE, REV, build, frozen, sha256_file, sources
+from baseline import HERE, build, sha256_file, sources
+from candidate import REV, candidate as candidate_compiler
 from check import write_json_atomic
 from network_checks import packet
 from queue_cases import REVISION, legacy_bin
@@ -96,7 +97,7 @@ def main():
     work = Path(sys.argv[1]).resolve()
     out = Path(tempfile.mkdtemp(dir=work,prefix="queue-recovery-"))
     print(out,flush=True)
-    compiler = frozen(work)
+    compiler = candidate_compiler(work)
     service = out/"service"
     source = build(compiler,"service",service)
     engines = dict(reference=work/"upstream/beanstalkd/beanstalkd",koven=service)

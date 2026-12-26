@@ -6,14 +6,15 @@ from pathlib import Path
 import sys
 import tempfile
 
-from baseline import build, frozen, REV
+from baseline import build
+from candidate import REV, candidate as candidate_compiler
 from check import execute, sha256_file, write_json_atomic
 
 
 def main():
     work = Path(sys.argv[1]).resolve()
     up = work / "upstream"
-    compiler = frozen(work)
+    compiler = candidate_compiler(work)
     out = Path(tempfile.mkdtemp(dir=work, prefix="hash-"))
     print(out, flush=True)
     report = dict(revision=REV, compiler=sha256_file(compiler), driver=sha256_file(Path(__file__)),

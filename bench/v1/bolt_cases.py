@@ -10,7 +10,8 @@ import subprocess
 import sys
 import tempfile
 
-from baseline import HERE, REV, build, frozen, sha256_file, sources
+from baseline import HERE, build, sha256_file, sources
+from candidate import REV, candidate as candidate_compiler
 from check import execute, write_json_atomic
 
 
@@ -352,7 +353,7 @@ def main():
     print(out, flush=True)
     up = work / "upstream/bbolt"
     ref = work / "upstream/bin/bbolt"
-    compiler = frozen(work)
+    compiler = candidate_compiler(work)
     exe = out / "bbolt"
     report = dict(revision=REV, compiler=sha256_file(compiler), source=build(compiler,"bbolt",exe),
                   reference=sha256_file(ref), binary=sha256_file(exe), driver=sha256_file(Path(__file__)),

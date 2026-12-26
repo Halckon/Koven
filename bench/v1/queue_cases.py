@@ -8,7 +8,8 @@ import subprocess
 import sys
 import tempfile
 
-from baseline import HERE, REV, build, frozen, sha256_file, sources
+from baseline import HERE, build, sha256_file, sources
+from candidate import REV, candidate as candidate_compiler
 from check import write_json_atomic
 from network_checks import queue_extra
 
@@ -88,7 +89,7 @@ def server_env(src, name, side, exe, legacy):
 def main():
     work = Path(sys.argv[1]).resolve()
     up = work/"upstream/beanstalkd"
-    compiler = frozen(work)
+    compiler = candidate_compiler(work)
     out = Path(tempfile.mkdtemp(dir=work,prefix="queue-suite-"))
     print(out,flush=True)
     exe = out/"service"

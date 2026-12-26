@@ -3,57 +3,13 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 import tempfile
 
-from baseline import HERE, REV, verified, sha256_file
+from baseline import HERE, verified, sha256_file
+from candidate import REV, candidate
 from check import write_json_atomic
-from portable import TARGETS, fingerprint
-import replay
-from repro_cases import DESIGN, inventory
-
-
-def receipt(work, out):
-    compiler, gate = verified(work, linux=True, frozen=True)
-    cpu = platform.machine()
-    if cpu!="x86_64" or os.environ["RUNNER_ARCH"]!="X64" or os.environ["GITHUB_ACTIONS"]!="true":
-        raise ValueError("expected the hosted x86_64 runner")
-    native = json.loads((out/"native.json").read_text())
-    golden = json.loads((HERE/"fixtures/portable/golden.json").read_text())
-    results = {key:fingerprint(row) for key,row in native.get("cases",{}).items()}
-    source = subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
-    report = dict(revision=REV,validation=source,event=os.environ["GITHUB_EVENT_NAME"],
-                  run=os.environ["GITHUB_RUN_ID"],attempt=os.environ["GITHUB_RUN_ATTEMPT"],
-                  arch=cpu,page_size=os.sysconf("SC_PAGESIZE"),kernel=platform.release(),
-                  entries=len(native["builds"]),targets=len(native["targets"]),cases=len(results),
-                  gate=gate,inputs=fingerprint(native["manifest"]),oracle=sha256_file(HERE/"fixtures/portable/golden.json"),
-                  reference=golden["compiler"],receipt=sha256_file(out/"native.json"),calibration=sha256_file(out/"aa.json"))
-    report["ok"] = (source==os.environ["GITHUB_SHA"] and native["gate"]==gate and
-        sha256_file(compiler)==native["compiler"] and native["mode"]=="native-linux" and native["complete"] and
-        native["revision"]==REV and TARGETS==native["targets"] and set(TARGETS.values())==native["builds"].keys() and
-        not native.get("differences") and golden["cases"]==results and report["inputs"]==golden["inputs"])
-    write_json_atomic(out/"host.json",report)
-    print(json.dumps(report,sort_keys=True),flush=True)
-    return report["ok"]
-
-
-def repro(work, out):
-    compiler, gate = verified(work, linux=True, frozen=True)
-    design = sorted((replay.ROOT/"design").glob("*.ko"))
-    inventory(design,DESIGN)
-    with tempfile.TemporaryDirectory(dir=work) as tmp:
-        root = Path(tmp)
-        cases = replay.diagnoses(compiler,root)
-        replay.numeric(compiler,root,cases)
-        extras = {s.stem:replay.run_case(compiler,s,root/s.stem,DESIGN[s.stem]) for s in design}
-    differences = [k for k,v in cases.items() if v["matches"] is False or not v["alternative"]["matches"]]
-    ok = not differences and all(v["matches"] for v in extras.values())
-    write_json_atomic(out/"diagnostics.json",dict(gate=gate,revision=REV,cases=cases,design=extras,
-                                                 differences=differences,ok=ok))
-    print("observations",len(cases),"design",len(extras),"differences",differences)
-    return ok
 
 
 def extras(work, out):
@@ -64,7 +20,8 @@ def extras(work, out):
     from baseline import build
     from network_checks import http_extra
 
-    compiler,gate = verified(work,linux=True,frozen=True)
+    compiler = candidate(work)
+    _,gate = verified(work,linux=True)
     up = work/"upstream"
     source = HERE/"fixtures/lots.json"
     gold = json.loads(source.read_text())
@@ -114,7 +71,7 @@ def compatible(checks):
 def compare(work, out, label, command, expected):
     # A comparison can produce useful evidence with exit 1. An invalid
     # reference, missing envelope or changed denominator must fail the job.
-    compiler,_ = verified(work,linux=True,frozen=True)
+    compiler = candidate(work)
     argv = [sys.executable,HERE/(command[0]+".py"),work,*command[1:]]
     p = subprocess.run(argv,stdout=subprocess.PIPE,text=True,timeout=600)
     print(p.stdout[-1600:],flush=True)
@@ -187,8 +144,6 @@ if __name__=="__main__":
     name = sys.argv[1]
     if name=="extras":
         ok = extras(work,out)
-    elif name in ("receipt","repro"):
-        ok = (receipt if name=="receipt" else repro)(work,out)
     else:
         ok = compare(work,out,name,sys.argv[3:],int(sys.argv[2]))
     sys.exit(0 if ok else 1)

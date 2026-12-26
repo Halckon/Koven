@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tempfile
 
-from baseline import build, frozen, sources, REV, HERE
+from baseline import build, sources, HERE
+from candidate import REV, candidate as candidate_compiler
 from bench_run import sha256_file, write_json_atomic
 
 
@@ -212,7 +213,7 @@ def main():
     args = parser.parse_args()
     work = args.work.resolve()
     up = work / "upstream"
-    compiler = frozen(work)
+    compiler = candidate_compiler(work)
     name = args.name
     out = Path(tempfile.mkdtemp(dir=work, prefix=name + "-corpus-"))
     print(out, flush=True)
@@ -310,7 +311,7 @@ def main():
     expected_count = {"goawk": 464, "jq": 738, "lox": 246}.get(name)
     if not report["cases"] or (expected_count and not args.filter and len(report["cases"]) != expected_count):
         raise ValueError("unexpected corpus size")
-    if (source != sources(name) or sha256_file(frozen(work)) != report["compiler"]
+    if (source != sources(name) or sha256_file(candidate_compiler(work)) != report["compiler"]
             or sha256_file(ref) != report["reference"] or sha256_file(exe) != report["candidate"]
             or (name == "jq" and jq_files(root) != report["fixtures"])):
         raise ValueError("interpreter or fixture changed during replay")
