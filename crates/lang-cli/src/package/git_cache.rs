@@ -65,10 +65,10 @@ pub fn fetch(
     }
 }
 
-struct Stage(PathBuf);
+pub(super) struct Stage(pub(super) PathBuf);
 
 impl Stage {
-    fn create(parent: &Path) -> Result<Self, String> {
+    pub(super) fn create(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         for _ in 0..TEMP_DIR_MAX_ATTEMPTS {
             let path = parent.join(format!(
@@ -274,7 +274,8 @@ fn require_directory(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn verified(root: &Path, expected: &str) -> Result<PathBuf, String> {
+/// Enumerate exact spellings and reject links, special files and unexpected empty directories.
+pub(super) fn snapshot_files(root: &Path) -> Result<BTreeSet<String>, String> {
     require_directory(root)?;
     let mut pending = vec![root.to_owned()];
     let mut files = BTreeSet::new();
@@ -302,8 +303,12 @@ fn verified(root: &Path, expected: &str) -> Result<PathBuf, String> {
             return Err(UNSAFE.into());
         }
     }
+    Ok(files)
+}
+
+fn verified(root: &Path, expected: &str) -> Result<PathBuf, String> {
     let mut digest = start_digest();
-    for path in files {
+    for path in snapshot_files(root)? {
         let mut file = fs::File::open(root.join(&path)).map_err(|_| IO)?;
         let size = file.metadata().map_err(|_| IO)?.len();
         hash_file(&mut digest, &path, size, &mut file, None)?;
