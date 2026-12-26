@@ -207,7 +207,9 @@ fn fingerprint(text: &str) -> u64 {
 fn census_unobserved_originals_canonical_std_graph() {
     let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
     assert_eq!(LEGAL.iter().collect::<BTreeSet<_>>().len(), LEGAL.len());
+    assert!(!LEGAL.contains(&NEGATIVE));
     let mut totals = BTreeMap::new();
+    let mut outcomes = BTreeMap::new();
     for relative in LEGAL.into_iter().chain([NEGATIVE]) {
         let file = corpus.join(relative);
         let original = std::fs::read_to_string(&file).unwrap();
@@ -240,10 +242,40 @@ fn census_unobserved_originals_canonical_std_graph() {
                 },
             );
             *totals.entry((layout, result)).or_insert(0) += 1;
+            assert!(
+                outcomes.insert((layout, relative), result).is_none(),
+                "duplicate canonical graph case {layout} {relative}"
+            );
         }
     }
     println!("canonical-graph totals={totals:?}");
+    // Retain the complete census and all phase-specific case logs even when
+    // a legal case failed. Counting observations alone is not acceptance.
+    let failures = outcomes
+        .iter()
+        .filter_map(|(&(layout, relative), &actual)| {
+            let expected = if relative == NEGATIVE {
+                "negative-confirmed"
+            } else {
+                "ssa-llvm-verified"
+            };
+            (actual != expected).then_some((layout, relative, actual, expected))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        failures.is_empty(),
+        "canonical graph failures (layout, case, actual phase, expected): {failures:#?}"
+    );
+    assert_eq!(outcomes.len(), 64);
     assert_eq!(totals.values().sum::<usize>(), 64);
+    assert_eq!(
+        totals.get(&("single-like graph", "ssa-llvm-verified")),
+        Some(&LEGAL.len())
+    );
+    assert_eq!(
+        totals.get(&("Project-like source/graph", "ssa-llvm-verified")),
+        Some(&LEGAL.len())
+    );
     assert_eq!(
         totals.get(&("single-like graph", "negative-confirmed")),
         Some(&1)

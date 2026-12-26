@@ -131,6 +131,11 @@ fn observe_value_transfer(component: &str, transfer: &str) {
             assert_eq!(unit.types().expression_falls_through(jump), Some(false));
             UnitIterationExitKind::Break(jump)
         } else {
+            assert!(matches!(
+                ast.expressions().get(jump.expression()).unwrap().payload(),
+                Expression::Continue { .. }
+            ));
+            assert_eq!(unit.types().expression_falls_through(jump), Some(false));
             UnitIterationExitKind::Continue(jump)
         };
         let [exit] = plan
@@ -335,93 +340,24 @@ fn observe_value_transfer(component: &str, transfer: &str) {
                     "map {component}/{transfer} rooted={rooted} verified route={actual:?} dynamic-instance=unproven"
                 );
                 assert_eq!(actual, ["refine"], "actual ordinary route must migrate");
-                if breaks {
+                use super::physical_rebind::Transfer;
+                let condition = super::authored_flag_condition(&unit, declaration, transfer);
+                let authored = if breaks {
                     assert!(reverse, "forward Break retains its original strict test");
-                    use lang_frontend::{
-                        ownership_checking::OwnershipBindingKind,
-                        type_checking::{BuiltinType, ParameterMode},
-                    };
-                    let signature = unit
-                        .types()
-                        .signatures()
-                        .declaration(declaration)
-                        .unwrap()
-                        .callable()
-                        .unwrap();
-                    let [_, flag] = signature.parameters() else {
-                        panic!("original two formals")
-                    };
-                    let flag_symbol = flag.symbol().expect("actual flag symbol");
-                    let boolean = unit.types().types().builtin(BuiltinType::Boolean).unwrap();
-                    assert_eq!(flag.ty(), boolean);
-                    assert_eq!(flag.mode(), ParameterMode::Borrow);
-                    assert_eq!(
-                        owned.binding_kind(flag_symbol),
-                        Some(OwnershipBindingKind::Shared)
-                    );
-                    let selector = expression("if (flag) { break }");
-                    let Expression::If { condition, .. } = ast
-                        .expressions()
-                        .get(selector.expression())
-                        .unwrap()
-                        .payload()
-                    else {
-                        panic!("authored Break conditional")
-                    };
-                    let condition_node = ast.expressions().get(*condition).unwrap();
-                    let condition_span = condition_node.span();
-                    assert!(matches!(condition_node.payload(), Expression::Name));
-                    assert_eq!(unit.sources().slice(condition_span), Ok("flag"));
-                    let [reference] =
-                        names.references_at(flag_symbol.source_unit(), condition_span)
-                    else {
-                        panic!("actual flag reference")
-                    };
-                    assert_eq!(
-                        reference.target(),
-                        &UnitReferenceTarget::Symbol(flag_symbol)
-                    );
-                    assert_eq!(
-                        unit.types().expression_type(UnitExpressionId::new(
-                            flag_symbol.source_unit(),
-                            *condition
-                        )),
-                        Some(boolean)
-                    );
-                    super::physical_rebind::assert_reverse_break_replacement(
-                        module,
-                        function,
-                        [span(old), span(new)],
-                        span(selector),
-                        condition_span,
-                    );
-                } else if reverse && returns {
-                    super::physical_rebind::assert_reverse_return_replacement(
-                        module,
-                        function,
-                        [span(old), span(new)],
-                        span(jump),
-                    );
-                } else if reverse {
-                    super::physical_rebind::assert_reverse_continue_replacement(
-                        module,
-                        function,
-                        [span(old), span(new)],
-                    );
+                    Transfer::Break
                 } else if returns {
-                    super::physical_rebind::assert_return_replacement(
-                        module,
-                        function,
-                        [span(old), span(new)],
-                        span(jump),
-                    );
+                    Transfer::Return(span(jump))
                 } else {
-                    super::physical_rebind::assert_continue_replacement(
-                        module,
-                        function,
-                        [span(old), span(new)],
-                    );
-                }
+                    Transfer::Continue(span(jump))
+                };
+                super::physical_rebind::assert_replacement(
+                    module,
+                    function,
+                    [span(old), span(new)],
+                    authored,
+                    reverse,
+                    condition,
+                );
             }
         }
         observed += 1;

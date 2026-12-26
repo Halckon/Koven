@@ -7,101 +7,26 @@ use crate::ssa::model::{
 use lang_frontend::source::Span;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn assert_same_round_replacement(
+#[derive(Clone, Copy)]
+pub(super) enum Transfer {
+    Break,
+    Continue(Span),
+    Return(Span),
+}
+
+pub(super) fn assert_replacement(
     module: &Module,
     function: &Function,
     spans: [Span; 2],
-    if_span: Span,
-    condition_span: Span,
-) {
-    assert_replacement(
-        module,
-        function,
-        spans,
-        false,
-        None,
-        false,
-        Some((if_span, condition_span)),
-    );
-}
-
-pub(super) fn assert_reverse_break_replacement(
-    module: &Module,
-    function: &Function,
-    spans: [Span; 2],
-    if_span: Span,
-    condition_span: Span,
-) {
-    assert_replacement(
-        module,
-        function,
-        spans,
-        false,
-        None,
-        true,
-        Some((if_span, condition_span)),
-    );
-}
-
-pub(super) fn assert_continue_replacement(module: &Module, function: &Function, spans: [Span; 2]) {
-    assert_replacement(module, function, spans, true, None, false, None);
-}
-
-pub(super) fn assert_return_replacement(
-    module: &Module,
-    function: &Function,
-    spans: [Span; 2],
-    return_span: Span,
-) {
-    assert_replacement(
-        module,
-        function,
-        spans,
-        false,
-        Some(return_span),
-        false,
-        None,
-    );
-}
-
-pub(super) fn assert_reverse_continue_replacement(
-    module: &Module,
-    function: &Function,
-    spans: [Span; 2],
-) {
-    assert_replacement(module, function, spans, true, None, true, None);
-}
-
-pub(super) fn assert_reverse_return_replacement(
-    module: &Module,
-    function: &Function,
-    spans: [Span; 2],
-    return_span: Span,
-) {
-    assert_replacement(
-        module,
-        function,
-        spans,
-        false,
-        Some(return_span),
-        true,
-        None,
-    );
-}
-
-fn assert_replacement(
-    module: &Module,
-    function: &Function,
-    spans: [Span; 2],
-    continuing_transfer: bool,
-    return_span: Option<Span>,
+    transfer: Transfer,
     reverse: bool,
-    break_condition: Option<(Span, Span)>,
+    (if_span, condition_span): (Span, Span),
 ) {
-    assert_eq!(
-        break_condition.is_some(),
-        !continuing_transfer && return_span.is_none()
-    );
+    let continuing_transfer = matches!(transfer, Transfer::Continue(_));
+    let return_span = match transfer {
+        Transfer::Return(span) => Some(span),
+        _ => None,
+    };
     let unique = |predicate: &dyn Fn(&Operation) -> bool| {
         let matching: Vec<_> = function
             .instructions
@@ -130,7 +55,7 @@ fn assert_replacement(
     assert_ne!(key_loan, value_loan);
     assert_eq!(key.block, value.block);
     let header = unique(&|op| matches!(op, Operation::MapIterationHasNext { .. })).block;
-    let break_selector = break_condition.map(|(if_span, condition_span)| {
+    let (read, flag_value) = {
         // The original second formal is the incoming Shared Boolean loan.
         let entry = function.block(function.entry_block().unwrap()).unwrap();
         let [_, incoming_flag @ EntityId::Loan(_)] = entry.parameters.as_slice() else {
@@ -193,8 +118,8 @@ fn assert_replacement(
             }
         }
         assert_eq!(flag_roots, BTreeSet::from([*incoming_flag]));
-        (if_span, read, flag_value)
-    });
+        (read, flag_value)
+    };
     let mut formations = Vec::new();
     let parents = if reverse {
         [*value_loan, *key_loan]
@@ -276,6 +201,7 @@ fn assert_replacement(
         predecessor: Option<BlockId>,
         edge_arguments: Vec<EntityId>,
         flag: Option<bool>,
+        continued: bool,
     }
     impl Path {
         fn original(&self, entity: EntityId) -> EntityId {
@@ -298,23 +224,10 @@ fn assert_replacement(
     let (old, new, old_child, new_child) = (*old, *new, *old_child, *new_child);
     let (key_loan, value_loan) = (*key_loan, *value_loan);
     let mut pending = vec![(key.block, Path::default())];
-    let mut terminal = Vec::new();
-    let (mut break_events, mut normal_events) = (None, None);
+    let (mut true_events, mut false_events) = (None, None);
     let mut header_predecessors = Vec::new();
     while let Some((block_id, mut path)) = pending.pop() {
         if block_id == header {
-            if break_selector.is_some() {
-                assert_eq!(
-                    path.flag,
-                    Some(false),
-                    "false arm must take the normal backedge"
-                );
-                assert!(
-                    normal_events.replace(path.events).is_none(),
-                    "one normal exit"
-                );
-                continue;
-            }
             header_predecessors.push(path.predecessor.expect("actual header edge"));
             if continuing_transfer || return_span.is_some() {
                 let retired = [
@@ -330,12 +243,26 @@ fn assert_replacement(
                     "retired current-round entities cannot cross the header"
                 );
             }
-            let label = if continuing_transfer && !path.events.contains(&"invoke-new") {
-                "continue"
-            } else {
-                "normal"
-            };
-            terminal.push((label, path.events));
+            match path.flag {
+                Some(true) => {
+                    assert!(
+                        continuing_transfer && path.continued,
+                        "only the actual true Continue path reaches the header through its authored jump"
+                    );
+                    assert!(true_events.replace(path.events).is_none(), "one true exit");
+                }
+                Some(false) => {
+                    assert!(
+                        !path.continued,
+                        "false path cannot execute authored Continue"
+                    );
+                    assert!(
+                        false_events.replace(path.events).is_none(),
+                        "one false backedge"
+                    );
+                }
+                None => panic!("header reached without authenticated flag"),
+            }
             continue;
         }
         assert!(
@@ -389,6 +316,13 @@ fn assert_replacement(
                     source: next_source,
                     ..
                 } => {
+                    if let Transfer::Continue(authored) = transfer {
+                        assert_eq!(
+                            inst.origin == Origin::Source(authored),
+                            path.flag == Some(true),
+                            "Continue's advance belongs to the authored true path, not the natural tail"
+                        );
+                    }
                     if continuing_transfer || return_span.is_some() {
                         assert_eq!(
                             path.original(EntityId::Loan(*next_source)),
@@ -405,6 +339,17 @@ fn assert_replacement(
         let term = block.terminator.as_ref().expect("verified terminator");
         match &term.kind {
             TerminatorKind::Branch(edge) => {
+                if let Transfer::Continue(authored) = transfer
+                    && term.origin == Origin::Source(authored)
+                {
+                    assert_eq!(
+                        path.flag,
+                        Some(true),
+                        "authored Continue occurs only on true"
+                    );
+                    assert!(!path.continued, "one authored Continue jump");
+                    path.continued = true;
+                }
                 path.enter(edge, function);
                 pending.push((edge.target, path));
             }
@@ -413,166 +358,92 @@ fn assert_replacement(
                 when_true,
                 when_false,
             } => {
-                if let Some((if_span, read, flag_value)) = break_selector {
-                    // The conditional terminator is anchored to the full authored
-                    // if, while its producing Read is anchored to the flag operand.
-                    assert_eq!(term.origin, Origin::Source(if_span));
-                    assert_eq!(read.block, block_id);
-                    assert_eq!(
-                        condition, flag_value,
-                        "actual flag read selects the two edges"
-                    );
-                    assert!(path.flag.is_none(), "one original conditional per round");
-                }
+                // The terminator is anchored to the full authored if;
+                // its producing Read is anchored to the actual flag operand.
+                assert_eq!(term.origin, Origin::Source(if_span));
+                assert_eq!(read.block, block_id);
+                assert_eq!(
+                    condition, flag_value,
+                    "actual flag read selects the two edges"
+                );
+                assert!(path.flag.is_none(), "one original conditional per round");
                 for (truth, edge) in [(true, when_true), (false, when_false)] {
                     let mut child = path.clone();
-                    if break_selector.is_some() {
-                        child.flag = Some(truth);
-                    }
+                    child.flag = Some(truth);
                     child.enter(edge, function);
                     pending.push((edge.target, child));
                 }
             }
             TerminatorKind::Return { values } if values.is_empty() => {
-                if let Some(authored) = return_span {
-                    assert_eq!(
-                        term.origin.span(),
-                        authored,
+                assert_eq!(
+                    path.flag,
+                    Some(true),
+                    "only true may take the terminal transfer"
+                );
+                assert!(!path.continued, "Continue cannot terminate the function");
+                match transfer {
+                    Transfer::Return(authored) => assert_eq!(
+                        term.origin,
+                        Origin::Source(authored),
                         "actual authored return terminator"
-                    );
-                    terminal.push(("return", path.events));
-                } else {
-                    assert!(
-                        break_selector.is_some(),
-                        "unconditional transfer must not return"
-                    );
-                    assert_eq!(
-                        path.flag,
-                        Some(true),
-                        "true arm must break without invoking"
-                    );
-                    assert!(
-                        break_events.replace(path.events).is_none(),
-                        "one break exit"
-                    );
+                    ),
+                    Transfer::Break => {}
+                    Transfer::Continue(_) => panic!("Continue must reach the actual header"),
                 }
+                assert!(true_events.replace(path.events).is_none(), "one true exit");
             }
             other => panic!("unexpected current-round endpoint {other:?}"),
         }
     }
-    if break_selector.is_some() {
-        assert!(terminal.is_empty());
-        println!("map physical actual paths true={break_events:?}; false={normal_events:?}");
-        assert_eq!(
-            break_events.expect("actual true edge reaches break"),
-            [
-                "old-form",
-                "old-drop",
-                "new-form",
-                "new-drop",
-                "value-end",
-                "key-end",
-            ],
-        );
-        assert_eq!(
-            normal_events.expect("actual false edge reaches normal backedge"),
-            [
-                "old-form",
-                "old-drop",
-                "new-form",
-                "invoke-new",
-                "new-drop",
-                "value-end",
-                "key-end",
-                "next",
-            ],
-        );
-        return;
+    println!("map physical actual paths true={true_events:?}; false={false_events:?}");
+    assert_eq!(
+        false_events.expect("actual false edge reaches natural backedge"),
+        [
+            "old-form",
+            "old-drop",
+            "new-form",
+            "invoke-new",
+            "new-drop",
+            "value-end",
+            "key-end",
+            "next"
+        ],
+    );
+    let mut expected_true = vec![
+        "old-form",
+        "old-drop",
+        "new-form",
+        "new-drop",
+        "value-end",
+        "key-end",
+    ];
+    match transfer {
+        Transfer::Break => assert_eq!(header_predecessors.len(), 1, "one natural header path"),
+        Transfer::Return(_) => {
+            assert_eq!(
+                header_predecessors.len(),
+                1,
+                "only natural path reaches header"
+            );
+            expected_true.push("source-end");
+        }
+        Transfer::Continue(_) => {
+            assert_eq!(
+                header_predecessors.len(),
+                2,
+                "two real current-round paths reach the header"
+            );
+            let distinct: BTreeSet<_> = header_predecessors.iter().copied().collect();
+            println!(
+                "map continue physical header predecessors={header_predecessors:?} distinct={distinct:?}"
+            );
+            // A shared latch may merge the two paths; traversal does not imply two blocks.
+            assert!((1..=2).contains(&distinct.len()));
+            expected_true.push("next");
+        }
     }
-    terminal.sort();
-    println!("map physical actual paths={terminal:?}");
-    if continuing_transfer {
-        assert_eq!(
-            header_predecessors.len(),
-            2,
-            "two real current-round paths reach the header"
-        );
-        let distinct: BTreeSet<_> = header_predecessors.iter().copied().collect();
-        println!(
-            "map continue physical header predecessors={header_predecessors:?} distinct={distinct:?}"
-        );
-        // A shared latch may merge the two paths; do not claim two distinct
-        // physical predecessor blocks just because both paths were traversed.
-        assert!((1..=2).contains(&distinct.len()));
-        assert_eq!(
-            terminal,
-            [
-                (
-                    "continue",
-                    vec![
-                        "old-form",
-                        "old-drop",
-                        "new-form",
-                        "new-drop",
-                        "value-end",
-                        "key-end",
-                        "next"
-                    ]
-                ),
-                (
-                    "normal",
-                    vec![
-                        "old-form",
-                        "old-drop",
-                        "new-form",
-                        "invoke-new",
-                        "new-drop",
-                        "value-end",
-                        "key-end",
-                        "next"
-                    ]
-                ),
-            ]
-        );
-        return;
-    }
-    if return_span.is_some() {
-        assert_eq!(
-            header_predecessors.len(),
-            1,
-            "only natural path reaches header"
-        );
-        assert_eq!(
-            terminal,
-            [
-                (
-                    "normal",
-                    vec![
-                        "old-form",
-                        "old-drop",
-                        "new-form",
-                        "invoke-new",
-                        "new-drop",
-                        "value-end",
-                        "key-end",
-                        "next"
-                    ]
-                ),
-                (
-                    "return",
-                    vec![
-                        "old-form",
-                        "old-drop",
-                        "new-form",
-                        "new-drop",
-                        "value-end",
-                        "key-end",
-                        "source-end"
-                    ]
-                ),
-            ]
-        );
-        return;
-    }
-    unreachable!("every supported transfer has an exact endpoint assertion");
+    assert_eq!(
+        true_events.expect("actual true edge reaches authored transfer endpoint"),
+        expected_true
+    );
 }
