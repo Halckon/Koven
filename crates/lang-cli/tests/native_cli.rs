@@ -74,6 +74,8 @@ mod safe_member;
 mod shared_handle_places;
 #[path = "native_cli/unit_element_writes.rs"]
 mod unit_element_writes;
+#[path = "native_cli/unit_value.rs"]
+mod unit_value;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;

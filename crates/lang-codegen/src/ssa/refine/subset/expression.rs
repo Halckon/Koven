@@ -720,6 +720,10 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return true;
         }
+        if self.inputs.is_unit_value(expression) {
+            self.migrated = true;
+            return true;
+        }
         let Some(symbol) = self.reference(expression) else {
             return false;
         };

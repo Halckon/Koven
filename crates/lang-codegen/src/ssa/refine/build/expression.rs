@@ -92,7 +92,8 @@ impl Builder<'_, '_> {
             Lowered::Diverged => Ok(None),
             Lowered::Unit => {
                 let root = self.ungrouped_expr(expression)?;
-                if let (Expression::Name, span) = self.node(root)?
+                if !self.inputs.is_unit_value(root)
+                    && let (Expression::Name, span) = self.node(root)?
                     && let Some(slot) = self.bindings.get(&self.reference(span)?)
                 {
                     return Ok(Some(*slot));
@@ -275,7 +276,9 @@ impl Builder<'_, '_> {
             }
             Expression::Name => {
                 if self.is_unit(self.expression_type(expression)?) {
-                    self.reference(span)?;
+                    if !self.inputs.is_unit_value(expression) {
+                        self.reference(span)?;
+                    }
                     return Ok(Lowered::Unit);
                 }
                 self.owner_name(expression, span).map(Lowered::Value)

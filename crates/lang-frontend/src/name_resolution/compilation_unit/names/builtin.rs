@@ -3,12 +3,14 @@
 //! 内建名称是最低优先级的文件绑定：词法、当前文件、同 package、exact 与 wildcard import
 //! 都未决定时才使用；用户任一 package 的同名顶层声明报告 L0150。
 use super::*;
+use crate::name_resolution::{ExternalBinding, NameReference, ScopeId, SymbolKind};
 
 const RESULT: &str = "Result";
 const OK: &str = "Ok";
 const ERR: &str = "Err";
 const DISPLAY: &str = "Display";
 const PAIR: &str = "Pair";
+const UNIT: &str = "Unit";
 
 pub(super) fn locate_display(
     environment: &NameEnvironment,
@@ -183,6 +185,51 @@ impl UnitResolver<'_> {
             }
         }
         self.builtin?.target(namespace, name)
+    }
+
+    /// Guide 03「`Unit` 值」：各级作用域都没有同名值、且该名称仍指向内建类型时，裸名 `Unit`
+    /// 取内建 `Unit` 的类型身份；类型检查据此给出它的唯一值。
+    pub(super) fn unit_value_target(
+        &self,
+        source: SourceUnitId,
+        reference: &NameReference,
+        name: &str,
+    ) -> Option<(Namespace, UnitReferenceTarget)> {
+        if name != UNIT
+            || reference.namespace() != Namespace::Value
+            || self
+                .lookup_file_target(source, Namespace::Type, name)
+                .is_some()
+            || self.lexical_type_shadows(source, reference.scope(), name)
+        {
+            return None;
+        }
+        match self.environment.lookup(Namespace::Type, name)? {
+            ExternalBinding::Single(id) => {
+                Some((Namespace::Type, UnitReferenceTarget::External(*id)))
+            }
+            ExternalBinding::Functions(_) => None,
+        }
+    }
+
+    /// 类型形参等只在文件内可见的同名类型不进入文件绑定表，须沿作用域链查。
+    fn lexical_type_shadows(&self, source: SourceUnitId, scope: ScopeId, name: &str) -> bool {
+        let resolution = &self.local[source.index()];
+        let mut current = Some(scope);
+        while let Some(scope) = current {
+            if resolution.symbols().iter().any(|symbol| {
+                symbol.scope() == scope
+                    && symbol.name() == name
+                    && matches!(
+                        symbol.kind(),
+                        SymbolKind::Classifier | SymbolKind::TypeParameter
+                    )
+            }) {
+                return true;
+            }
+            current = resolution.scopes()[scope.index()].parent();
+        }
+        false
     }
 
     /// 相对静态路径首段（如 `Result.Ok`）只接受内建类型 `Result`。
