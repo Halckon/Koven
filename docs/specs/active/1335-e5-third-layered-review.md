@@ -44,32 +44,47 @@
 | N1 | macOS：对端连接后以 RST 关闭，`accept` 误报 InvalidInput 并丢弃连接；远端可触发 | 已修：选项改在监听器上设置并由流继承，`accept` 之后不再设；独立复核通过 |
 | D1 | `Int.MAX_VALUE`、`List.of(1)`、`T.of(1)` 等不存在的关联成员使 check 以内部错误退出 | 已修：在成员名处报 L0080；独立复核通过 |
 | D2 | L0084、L0116 等诊断输出 `declaration#316`、`UnitTypeId(707)` 等内部编号 | 已修：`type_display.rs` 统一拼写源码类型名，同一诊断内重名才加包名；独立复核通过 |
-| L1 | LSP 一次分析内部失败后丢弃该次变更，此后文档永久失步 | 修复中 |
-| L2 | `for (e in r.success)` 中的字段引用被 rename 静默漏改 | 修复中 |
-| L3 | if→when 改写丢失提前退出的收窄，改后不能编译 | 修复中 |
-| L4 | 项目根经符号链接打开，或 URI 含未编码的合法字符时，源集失效并误报 | 修复中 |
-| L5 | didChange 列号超过行尾时丢弃整次变更；未 shutdown 就 exit 时退出码为 0 | 修复中 |
-| L6 | 重命名入口函数 `main` 后程序失去入口 | 修复中 |
+| L1 | LSP 一次分析内部失败后丢弃该次变更，此后文档永久失步 | 已修：分析失败时仍提交客户端文本，重载待补；磁盘项目首次分析失败时降级启动并在修复后恢复；独立复核通过 |
+| L2 | `for (e in r.success)` 中的字段引用被 rename 静默漏改 | 已修：无法证明无关的同名成员访问一律拒绝改名；独立复核约 55 例未见漏改 |
+| L3 | if→when 改写丢失提前退出的收窄，改后不能编译 | 已修：分支体或其后代码依赖被测名字的收窄时不提供改写；修后复核又发现 `this is Case` 一例，补修中 |
+| L4 | 项目根经符号链接打开，或 URI 含未编码的合法字符时，源集失效并误报 | 已修：按规范路径识别文件并沿用客户端 URI；独立复核通过 |
+| L5 | didChange 列号超过行尾时丢弃整次变更；未 shutdown 就 exit 时退出码为 0 | 已修：列越界取行尾，未 shutdown 就 exit 时以 1 退出；独立复核通过。行号越界仍待全文替换恢复 |
+| L6 | 重命名入口函数 `main` 后程序失去入口 | 已修：prepareRename 与 rename 拒绝入口 `main`，入口形状由 frontend 统一判定；独立复核通过 |
 | P1 | `println(#."x")`、`f("a", #."x")` 使 parser 报 invalid lexeme stream，无诊断 | 已修；独立复核通过 |
 | P2 | 单文档恢复链四类内部失败：`f{}else`、`class{class`、`enum e{r(public`、`class Shape fun(s Shape)=when{*s.r}is` | 已修；独立复核通过 |
-| P3 | `println`、`mutableListOf` 等内建名裸写或取成员：check 以内部错误退出，LSP 整体失败 | 修复中 |
-| B1 | 项目含任一 `const val` 时，`m ?: "k"`、`mk() ?: R(1)`：check 通过，构建报 UnsupportedNode | 修复中 |
-| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 由 v1 分支线修复，合入后复测 |
-| B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 能力缺口，待排 |
+| P3 | `println`、`mutableListOf` 等内建名裸写或取成员：check 以内部错误退出，LSP 整体失败 | 已修：报 L0165，LSP 不再整体失败；诊断文字与 `println!!` 残留补修中 |
+| B1 | 项目含任一 `const val` 时，`m ?: "k"`、`mk() ?: R(1)`：check 通过，构建报 UnsupportedNode | 已修：覆盖绑定、直接打印、字段读取与早退；调用实参、容器元素与链式 Elvis 见 G3 |
+| B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 归 v1 分支线 SPEC-1394，合入后复测 |
+| B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 能力缺口，v1 线待排 |
 | B4 | 方法、关联函数、函数值返回的临时 class 直接读字段（`P.make().a`）：构建报 InvalidModel | 由 v1 分支线 SPEC-1379 修复 |
 | B5 | 两个 class 互相持有可空字段：构建报 UnsupportedNode | 能力缺口，待排 |
 | B6 | 临时值 `is Ok` 作条件；`when (z)` 的 Err 分支读 class 载荷的 String 字段：同上 | 能力缺口，待排 |
-| B7 | 程序任一处实例化 Map 查询后，无关函数的 `mb() ?: return`（`List<Int>?`）报 MissingFact | 修复中 |
-| B8 | MoveOnly enum 的 `when` 以值形式写无载荷 case（`E.B ->`）：构建报 UnsupportedNode，Guide 06 允许 | 修复中 |
-| B9 | `for` 直接遍历临时的可空元素容器：构建报 MissingFact | 修复中 |
-| B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 修复中 |
-| B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 能力缺口，待排 |
+| B7 | 程序任一处实例化 Map 查询后，无关函数的 `mb() ?: return`（`List<Int>?`）报 MissingFact | 已修；独立复核通过 |
+| B8 | MoveOnly enum 的 `when` 以值形式写无载荷 case（`E.B ->`）：构建报 UnsupportedNode，Guide 06 允许 | 已修：与 SPEC-1338 合为一份实现；独立复核通过 |
+| B9 | `for` 直接遍历临时的可空元素容器：构建报 MissingFact | 已修；独立复核通过 |
+| B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 已修；独立复核未见误编译。复核发现嵌套下标修改外层容器时前端漏报 L0135，补修中 |
+| B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 能力缺口，v1 线待排 |
 | B12 | 投影作借用实参：value class 的非 String MoveOnly 字段、两层 class 字段、`Box.value.f`：构建报 UnsupportedNode | 能力缺口，待排 |
 | B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 归 v1 分支线 SPEC-1384 |
 
+### 复核登记的既有缺口
+
+下列形状均为 check 通过而构建失败（注明者除外），修前同样失败，本轮不修，未见误编译。
+
+| ID | 形状 |
+|---|---|
+| G1 | `while` 内嵌套两层临时 `for`；内层临时容器引用外层循环变量 |
+| G2 | `for` 绑定的可空 MoveOnly 元素直接 `== null`；`Int?` 元素直接 `x ?: 100` |
+| G3 | 带 `deinit` 的可空值作 Elvis 左侧；`a ?: b ?: c`；`m.remove(k) ?: …`；class Elvis 直接作实参或容器元素 |
+| G4 | 泛型标量 `inout`；`&m[0][1]`、`&this.m[0]`；字段来源或判空后来源的嵌套读取；`m[0][0].k` |
+| G5 | MoveOnly enum 主体来自字段、`inout` 形参、`for` 元素、`Box.value` 或可空值；分支内移走主体；`is` 形式同样失败 |
+| G6 | value class 可空字段判空后调用方法；判空后的 `List<Int>?` 再 `drop` 传参：报 InvalidModel |
+| G7 | `m[0].l.size` 等元素字段容器使 check 以内部错误退出；归 v1 分支线 SPEC-1380 |
+| G8 | LSP：重载待补期间每次通知重试完整重载；`src` 本身是符号链接时返回真实路径；同名 `private` 接口的 L0093 与 hover 不区分文件 |
+
 2026-12-25 用户裁定：`println` 一次写出、并发 abort 都要输出（SPEC-1337）；同包不同文件允许同名 `private`、泛型 enum 值形式 case
 可从 `when` 主体取得类型实参（SPEC-1338）；LSP 拒绝重命名入口 `main`（本片 L6）；macOS 可执行文件逐字节可重现暂不承诺。
-待裁定：`MIN % -1`。默认 `%` 报溢出 abort，`checkedRem` 却返回 0，两者不一致。
+待裁定：无主语 `when { s != null -> … }` 的分支是否收窄 `s`，Guide 06 只写明 `if` 与有主语 `when`，现实现不收窄；`MIN % -1`。默认 `%` 报溢出 abort，`checkedRem` 却返回 0，两者不一致。
 
 四个切面均已完成。p4 组合 14 种载荷与 98 种语境，1100 个可运行程序的输出、析构次数与 `leaks` 抽查均无异常，
 未发现误编译。未查：TSan、ASan、Linux、IPv6、`kovenc test` 的 test-roots、JSON 诊断格式、大文件 LSP 性能。
