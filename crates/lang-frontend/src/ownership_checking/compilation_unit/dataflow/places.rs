@@ -53,6 +53,14 @@ impl Checker<'_> {
         &self,
         expression: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.projected_element(expression)?.is_some())
+    }
+
+    /// The element subscript reached by such a field projection chain.
+    pub(super) fn projected_element(
+        &self,
+        expression: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         let mut current = expression;
         let mut projected = false;
         loop {
@@ -63,22 +71,27 @@ impl Checker<'_> {
                         .typed
                         .aggregate_projection(self.unit_expression(current))
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let crate::type_checking::UnitAggregateProjectionReceiver::Expression(receiver) =
                         projection.receiver()
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     if projection.kind() != UnitAggregateProjectionKind::Field
                         || receiver.source_unit() != self.source_unit
                     {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     projected = true;
                     current = receiver.expression();
                 }
-                _ => return Ok(projected && self.element_place_descriptor(current)?.is_some()),
+                _ => {
+                    return Ok(
+                        (projected && self.element_place_descriptor(current)?.is_some())
+                            .then_some(current),
+                    );
+                }
             }
         }
     }
@@ -218,6 +231,9 @@ impl Checker<'_> {
             Copyability::Error if self.typed.copyability_error_is_diagnostic(ty) => {
                 return Ok(None);
             }
+            Copyability::Unknown | Copyability::Error if self.typed.has_rejected_signatures() => {
+                return Ok(None);
+            }
             Copyability::Unknown | Copyability::Error => {
                 return Err(OwnershipCheckingError::InvalidUnitArgumentType {
                     source_unit: self.source_unit.index(),
@@ -323,6 +339,15 @@ impl Checker<'_> {
             }
         }
         let Some(place) = self.place(expression)? else {
+            // `f(make().x)`：可复制字段从临时父对象复制出来，父对象仍按读取处清理。
+            if kind == UnitValueDeliveryKind::Copy
+                && let Some(owner) = self.temporary_field_owner(expression)?
+            {
+                return Ok(Some((
+                    kind,
+                    UnitValueDeliverySource::BorrowedProjection { owner },
+                )));
+            }
             if self.is_element_field_projection(expression)? {
                 // SPEC-0961: no named place represents a field after an index.
                 // A MoveOnly field would leave a hole in the element (Guide 12);
@@ -590,6 +615,14 @@ impl Checker<'_> {
     {
         if let Some(descriptor) = self.typed.element_place(self.unit_expression(expression)) {
             return Ok(Some(descriptor));
+        }
+        // Copyable 元素按 `List` 的规则取得副本；MoveOnly 元素仍只有就地借用（见 `element_read`）。
+        if let Some(range) = self
+            .typed
+            .range_element_place(self.unit_expression(expression))
+            && self.typed.copyability(range.element_type()) == Copyability::Copyable
+        {
+            return Ok(Some(range.as_list_element()));
         }
         match self.parsed.ast().expressions().get(expression)?.payload() {
             Expression::Group { expression } => self.element_place_descriptor(*expression),

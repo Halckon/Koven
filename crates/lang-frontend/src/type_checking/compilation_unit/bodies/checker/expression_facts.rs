@@ -125,11 +125,7 @@ impl BodyChecker<'_> {
                 "expression type does not match the expected type",
                 span,
                 expected_span,
-                format!(
-                    "expected {}, found {}",
-                    checker.type_name(expected),
-                    checker.type_name(actual)
-                ),
+                checker.mismatch_label(expected, actual),
             )?;
             Ok(true)
         })?;

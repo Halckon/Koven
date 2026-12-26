@@ -238,6 +238,7 @@ fn map_rename_error(error: RenameError) -> RequestError {
         | RenameError::IncompleteAnalysis
         | RenameError::SharedOverloadReference
         | RenameError::AliasReference
+        | RenameError::EntryPoint
         | RenameError::BindingConflict
         | RenameError::StaleClosedFile(_) => RequestError::InvalidParams(error.to_string()),
         RenameError::Position(p) => map_position_error(p),
@@ -299,7 +300,7 @@ fn single_document_rename(
         .into_iter()
         .map(|occ| {
             span_range(sources, occ.span)
-                .map(|range| (uri.clone(), Some(document.version), range))
+                .map(|range| (uri.clone(), Some(document.version()), range))
                 .map_err(|e| RequestError::Internal(e.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;

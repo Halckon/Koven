@@ -101,7 +101,7 @@ impl Checker<'_, '_> {
                     && root.kind() == ConstructionRootKind::SharedOwner
             })
             && self.expression_type(value.expression()) == Some(payload)
-            && self.expression(value.expression())
+            && self.delivered(value.expression())
     }
 
     pub(in crate::ssa::refine::subset) fn rc_operation_on_owner(
@@ -396,7 +396,6 @@ impl Checker<'_, '_> {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
-                                // 无载荷 case 只比较判别值，MoveOnly 主体既不移动也不复制。
                                 self.case_value_condition(*condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
@@ -565,9 +564,8 @@ impl Checker<'_, '_> {
                     .take(selectors)
                     .all(|condition| match condition {
                         WhenCondition::TypeTest { .. } => true,
-                        // 主体提前释放后仍可用快照的判别值与无载荷 case 比较。
-                        WhenCondition::Expression(value) => {
-                            self.case_value_condition(*value, subject_type)
+                        WhenCondition::Expression(case) => {
+                            self.case_value_condition(*case, subject_type)
                         }
                         WhenCondition::Contains { .. } => false,
                     })

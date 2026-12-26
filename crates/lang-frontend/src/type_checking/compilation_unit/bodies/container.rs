@@ -221,6 +221,19 @@ impl UnitRangeElementPlaceDescriptor {
         self.expression
     }
 
+    /// SPEC-1336：`View` 与 `List` 的元素同为只读 place；Copyable 元素的按值读取据此共用
+    /// `List` 的检查与 lowering。receiver 的真实类型仍是 `View`，须由调用方区分地址形成方式。
+    #[must_use]
+    pub const fn as_list_element(self) -> UnitElementPlaceDescriptor {
+        UnitElementPlaceDescriptor {
+            expression: self.expression,
+            receiver: self.receiver,
+            index: self.index,
+            container: SequentialContainerKind::List,
+            element_type: self.element_type,
+        }
+    }
+
     /// 返回只求值一次的 View receiver expression。
     #[must_use]
     pub const fn receiver(self) -> UnitExpressionId {

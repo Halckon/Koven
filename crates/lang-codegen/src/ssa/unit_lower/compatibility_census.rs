@@ -4,11 +4,15 @@ use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
 mod dead_callable_returning_if;
+mod direct_unit_abi;
 mod factory_array_formal_return;
 mod first_class_range_when;
+mod grouped_prefix_while_return;
 mod loop_replay;
+mod map_replacement_instance;
 mod mixed_linear;
 mod n08_inout_propagation;
+mod ordinary_neighbor_routes;
 mod read_then_clear_nested;
 mod result_temporary_borrow;
 mod v1_delivery;

@@ -316,7 +316,7 @@ impl Builder<'_, '_> {
             return Ok((loan, vec![loan], reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_local_result_class_payload(id, field_type) == Some(projection)
+        if self.inputs.owned_case_payload(projection)
             || self
                 .inputs
                 .owned_local_result_nullable_string_payload(id, field_type)
@@ -348,6 +348,17 @@ impl Builder<'_, '_> {
                     let owner_type = self.expression_type(ungrouped)?;
                     drops.push(receiver.expression());
                     (parent_loan, created, drops, owner_type)
+                } else if self
+                    .inputs
+                    .typed
+                    .element_place(self.unit(ungrouped))
+                    .is_some()
+                {
+                    let element = self.expression_type(ungrouped)?;
+                    let (loan, created, reads) = self
+                        .borrowed_container_element_loan(receiver.expression(), element, span)?
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    (loan, created, reads, element)
                 } else if let Some(access) = self.inputs.box_value_access(ungrouped)
                     && access.named_owner().is_some()
                 {

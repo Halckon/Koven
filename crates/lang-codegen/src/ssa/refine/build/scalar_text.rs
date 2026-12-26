@@ -761,7 +761,6 @@ impl Builder<'_, '_> {
             statement: statement_id,
             continue_target: continuation,
             exit,
-            views: mark,
             loans: self.pending_call_loans.len(),
             index_loans: self.index_receiver_loans.len(),
             broken: false,
@@ -769,9 +768,11 @@ impl Builder<'_, '_> {
             map_for: None,
         });
         let exit_temporaries = self.temporaries.clone();
+        let outer_views = self.active_views[..mark].to_vec();
         let reached = self.statement(loop_body)? != Lowered::Diverged;
         self.loops.pop();
         self.leave(mark, span)?;
+        self.active_views = outer_views;
         if reached {
             self.goto(continuation, span)?;
         }

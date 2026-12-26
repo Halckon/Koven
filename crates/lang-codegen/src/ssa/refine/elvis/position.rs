@@ -39,6 +39,32 @@ pub(super) fn ungroup_expr(inputs: &RefineInputs<'_>, expr: ExpressionId) -> Exp
     crate::ssa::borrow_result_support::ungroup(inputs.parsed, expr, inputs.span).unwrap_or(expr)
 }
 
+/// `expression` 就是 `value`，或是它最先求值的读取来源：`(a ?: b).name`、`(a ?: b).show()`、
+/// `(a ?: b)[0]`。来源先于同层的其他操作数完成，汇合时没有新增的借用或临时值。
+fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: ExpressionId) -> bool {
+    let nodes = inputs.parsed.ast().expressions();
+    let mut current = value;
+    loop {
+        if current == expression {
+            return true;
+        }
+        let callee = match nodes.get(current).map(|node| node.payload()) {
+            Ok(Expression::Call { callee, .. }) => *callee,
+            _ => current,
+        };
+        current = match nodes.get(callee).map(|node| node.payload()) {
+            Ok(Expression::Group { expression }) if callee == current => *expression,
+            Ok(Expression::Index { receiver, .. }) if callee == current => *receiver,
+            Ok(Expression::Member {
+                receiver,
+                safe: false,
+                ..
+            }) => *receiver,
+            _ => return false,
+        };
+    }
+}
+
 /// One statement of a searched body: a `val`/`var` initializer, a `return` value,
 /// a plain reassignment, an expression-statement call, a nested `block { }`, a loop
 /// body, or a statement-position `if` / subject-less `when` whose branches are searched.
@@ -61,11 +87,13 @@ fn statement_value(
         }
         // SPEC-0964: the loop condition / source is evaluated before the body, so a
         // body statement starts without pending loans of its own.
-        Ok(
-            Statement::While { body, .. }
-            | Statement::For { body, .. }
-            | Statement::Loop { body, .. },
-        ) => top_level_value(inputs, *body, expression),
+        Ok(Statement::For { source, body, .. }) => {
+            ungroup_expr(inputs, *source) == expression
+                || top_level_value(inputs, *body, expression)
+        }
+        Ok(Statement::While { body, .. } | Statement::Loop { body, .. }) => {
+            top_level_value(inputs, *body, expression)
+        }
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(
@@ -86,7 +114,10 @@ fn statement_value(
                 Ok(Expression::Return {
                     value: Some(value), ..
                 }) => matches_value(*value),
-                Ok(Expression::Call { .. }) => call_argument(inputs, stmt_expr, expression),
+                Ok(Expression::Call { .. }) => {
+                    call_argument(inputs, stmt_expr, expression)
+                        || reads_from(inputs, stmt_expr, expression)
+                }
                 Ok(Expression::Assignment {
                     target,
                     operator: lang_frontend::parser::AssignmentOperator::Assign,
@@ -185,7 +216,7 @@ fn control_branch_value(
     let ast = inputs.parsed.ast();
     let matches_tail = |value: ExpressionId| {
         let inner = ungroup_expr(inputs, value);
-        inner == expression
+        reads_from(inputs, inner, expression)
             || call_argument(inputs, inner, expression)
             || expr_body_position(inputs, inner, expression)
     };
@@ -221,7 +252,7 @@ fn condition_value(
     let Some(root) = ungroup(expr) else {
         return false;
     };
-    if root == expression {
+    if reads_from(inputs, root, expression) {
         return true;
     }
     match ast.expressions().get(root).ok().map(|node| node.payload()) {
@@ -231,7 +262,7 @@ fn condition_value(
             right,
             ..
         }) => {
-            ungroup(*left) == Some(expression)
+            reads_from(inputs, *left, expression)
                 || (ungroup(*right) == Some(expression)
                     && ungroup(*left).is_some_and(|l| {
                         ast.expressions().get(l).is_ok_and(|n| {
@@ -252,7 +283,7 @@ pub(super) fn value_or_elvis_chain(
 ) -> bool {
     let ast = inputs.parsed.ast();
     for _ in 0..64 {
-        if root == expression || call_argument(inputs, root, expression) {
+        if reads_from(inputs, root, expression) || call_argument(inputs, root, expression) {
             return true;
         }
         match ast.expressions().get(root).ok().map(|node| node.payload()) {
@@ -294,7 +325,7 @@ pub(super) fn call_argument(
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
     let Some(position) = arguments.iter().position(|actual| {
         let value = ungroup_expr(inputs, actual.value);
-        value == expression
+        reads_from(inputs, value, expression)
             || call_argument(inputs, value, expression)
             || interpolation_operand(inputs, value, expression)
     }) else {
@@ -353,7 +384,7 @@ pub(super) fn interpolation_operand(
             if operand.source_unit() == inputs.source_unit =>
         {
             let target = ungroup_expr(inputs, operand.expression());
-            target == expression
+            reads_from(inputs, target, expression)
                 || call_argument(inputs, target, expression)
                 || interpolation_operand(inputs, target, expression)
         }
@@ -401,7 +432,7 @@ pub(super) fn string_concat_operand(
             right,
             ..
         }) => {
-            ungroup(*left) == Some(expression)
+            reads_from(inputs, *left, expression)
                 || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
                 || (ungroup(*right) == Some(expression)
                     && ungroup(*left).is_some_and(|l| {

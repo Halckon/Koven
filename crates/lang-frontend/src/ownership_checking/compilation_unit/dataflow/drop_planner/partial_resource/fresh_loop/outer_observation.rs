@@ -10,6 +10,7 @@ mod break_diagnostic;
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Probe {
     outer: ResourceBirth,
+    second_outer: Option<ResourceBirth>,
     carrier: ResourceBirth,
     function_body: StatementId,
     statement: StatementId,
@@ -18,6 +19,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     control: UnitExpressionId,
     guard: GuardedTransfer,
     entry: Option<OwnedValue>,
+    second_entry: Option<OwnedValue>,
     split: Option<PartialResourceEdges>,
     transfer_seen: bool,
     natural: bool,
@@ -33,6 +35,7 @@ impl Probe {
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn checked(
         checker: &Checker<'_>,
         outer: UnitSymbolId,
+        second_outer: Option<UnitSymbolId>,
         carrier: UnitSymbolId,
     ) -> Option<Self> {
         let ast = checker.parsed.ast();
@@ -64,6 +67,19 @@ impl Probe {
             if births.next().is_some() {
                 return None;
             }
+            let second = if let Some(symbol) = second_outer {
+                let mut births = elements.iter().filter_map(|stmt| {
+                    let birth = typed_resource_birth(checker, *stmt)?;
+                    (birth.0 == symbol).then_some(birth)
+                });
+                let birth = births.next()?;
+                if births.next().is_some() || !ordered_resource_births([original, birth]) {
+                    return None;
+                }
+                Some(birth)
+            } else {
+                None
+            };
             let mut loops = elements.iter().filter_map(|stmt| {
                 let Statement::While {
                     condition, body, ..
@@ -80,6 +96,7 @@ impl Probe {
             let row = ast.statements().get(statement).ok()?;
             if original.3.source_id() != row.span().source_id()
                 || original.3.end() >= row.span().start()
+                || second.is_some_and(|birth| birth.3.end() >= row.span().start())
                 || checker.ordinary_condition_outcomes(condition) != (true, true)
             {
                 return None;
@@ -87,11 +104,14 @@ impl Probe {
             let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
                 return None;
             };
-            let [first, second, rest @ ..] = elements.as_slice() else {
+            let [first, split_statement, rest @ ..] = elements.as_slice() else {
                 return None;
             };
             let fresh = typed_resource_birth(checker, *first)?;
-            if fresh.0 != carrier || carrier == outer || !ordered_resource_births([original, fresh])
+            if fresh.0 != carrier
+                || carrier == outer
+                || !ordered_resource_births([original, fresh])
+                || second.is_some_and(|birth| !ordered_resource_births([original, birth, fresh]))
             {
                 return None;
             }
@@ -103,13 +123,22 @@ impl Probe {
                 };
                 Some(*expression)
             };
-            let control = checker.unit_expression(expression(*second)?);
+            let control = checker.unit_expression(expression(*split_statement)?);
             let tail = rest
                 .iter()
                 .copied()
                 .map(expression)
                 .collect::<Option<Vec<_>>>()?;
             let common = common_borrow::Site::find(checker, outer, &tail);
+            if let Some(second) = second
+                && (common.is_some()
+                    || checker
+                        .references_by_span
+                        .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
+                        .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == second.0))
+            {
+                return None;
+            }
             let mut references = checker
                 .references_by_span
                 .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
@@ -129,12 +158,13 @@ impl Probe {
                 common.map(|site| site.call),
             )?;
             if !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
-                || (common.is_some() && guard.role != TransferExit::Continue)
+                || ((common.is_some() || second.is_some()) && guard.role != TransferExit::Continue)
             {
                 return None;
             }
             Some(Self {
                 outer: original,
+                second_outer: second,
                 carrier: fresh,
                 function_body: *scope,
                 statement,
@@ -143,6 +173,7 @@ impl Probe {
                 control,
                 guard,
                 entry: None,
+                second_entry: None,
                 split: None,
                 transfer_seen: false,
                 natural: false,
@@ -172,9 +203,20 @@ impl Probe {
         if statement != self.statement {
             return;
         }
-        let [outer] = state.values.as_slice() else {
-            self.refused = true;
-            return;
+        let (outer, second) = match (state.values.as_slice(), self.second_outer) {
+            ([outer], None) => (outer, None),
+            ([outer, second], Some(birth))
+                if second.symbol == birth.0
+                    && second.origin == birth.3
+                    && second.declaration == birth.3
+                    && second.scope_depth == scope =>
+            {
+                (outer, Some(second.clone()))
+            }
+            _ => {
+                self.refused = true;
+                return;
+            }
         };
         if self.entry.is_some()
             || body != self.body
@@ -188,6 +230,7 @@ impl Probe {
             return;
         }
         self.entry = Some(outer.clone());
+        self.second_entry = second;
     }
 
     fn same_outer(&self, actual: &OwnedValue) -> bool {
@@ -196,8 +239,18 @@ impl Probe {
             .is_some_and(|expected| retained_callback::same_live_value(actual, expected))
     }
 
+    fn same_outers(&self, actual: &[OwnedValue]) -> bool {
+        match (actual, self.second_entry.as_ref(), self.second_outer) {
+            ([outer], None, None) => self.same_outer(outer),
+            ([outer, second], Some(expected), Some(_)) => {
+                self.same_outer(outer) && retained_callback::same_live_value(second, expected)
+            }
+            _ => false,
+        }
+    }
+
     fn outer_only(&self, state: &ValueState) -> bool {
-        settled(state) && matches!(state.values.as_slice(), [actual] if self.same_outer(actual))
+        settled(state) && self.same_outers(&state.values)
     }
 
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn split(
@@ -215,10 +268,9 @@ impl Probe {
             if self.split.is_some() {
                 return None;
             }
-            let [outer, current] = incoming.values.as_slice() else {
-                return None;
-            };
-            if !self.same_outer(outer)
+            let (current, outers) = incoming.values.split_last()?;
+            let outer = outers.first()?;
+            if !self.same_outers(outers)
                 || current.symbol != self.carrier.0
                 || current.declaration != self.carrier.3
                 || current.origin != self.carrier.3
@@ -248,15 +300,13 @@ impl Probe {
                 self.carrier.0,
                 None,
             )?;
-            let [retained_outer, retained_carrier] = states[1 - moving].values.as_slice() else {
-                return None;
-            };
-            if edge.original_rank != 1
+            let (retained_carrier, retained_outers) = states[1 - moving].values.split_last()?;
+            if edge.original_rank != outers.len()
                 || edge.absent_arm != moving
                 || !self.outer_only(&states[moving])
-                || !self.same_outer(retained_outer)
+                || !self.same_outers(retained_outers)
                 || !retained_callback::same_live_value(current, retained_carrier)
-                || !matches!(edge.unaffected.as_slice(), [actual] if self.same_outer(actual))
+                || !self.same_outers(&edge.unaffected)
                 || !retained_callback::same_live_value(&edge.retained, current)
             {
                 return None;
@@ -318,6 +368,9 @@ impl Probe {
             || !self.outer_only(state)
             || raw.iter().any(|row| {
                 row.target() == PlannerDropTarget::Named(self.outer.0)
+                    || self
+                        .second_outer
+                        .is_some_and(|birth| row.target() == PlannerDropTarget::Named(birth.0))
                     || row.target() == PlannerDropTarget::Named(self.carrier.0)
                     || matches!(row.point(), PlannerDropPoint::ControlTransfer(_))
                     || row.point() == PlannerDropPoint::AfterStatement(self.body)
@@ -338,10 +391,7 @@ impl Probe {
     }
 
     pub(super) fn matches_natural(&self, state: &ValueState, unaffected: &[OwnedValue]) -> bool {
-        self.natural
-            && !self.refused
-            && self.outer_only(state)
-            && matches!(unaffected, [actual] if self.same_outer(actual))
+        self.natural && !self.refused && self.outer_only(state) && self.same_outers(unaffected)
     }
 
     // This matches the original condition-state outer owner only at the
@@ -369,7 +419,7 @@ impl Probe {
             && self.outer_only(state)
     }
 
-    pub(super) fn pending(&self) -> Option<MixedLoopOuterPending> {
+    pub(super) fn pending(&self) -> Option<Vec<MixedLoopOuterPending>> {
         if self.refused
             || !self.common_ready()
             || !self.natural
@@ -378,16 +428,34 @@ impl Probe {
         {
             return None;
         }
-        let (symbol, formation, resource, declaration) = self.outer;
-        Some(MixedLoopOuterPending::new(
-            symbol,
-            formation,
-            declaration,
-            resource,
-            UnitStatementId::new(symbol.source_unit(), self.function_body),
-            self.entry.as_ref()?.scope_depth,
+        let make = |(symbol, formation, resource, declaration): ResourceBirth,
+                    entry: &OwnedValue,
+                    common| {
+            MixedLoopOuterPending::new(
+                symbol,
+                formation,
+                declaration,
+                resource,
+                UnitStatementId::new(symbol.source_unit(), self.function_body),
+                entry.scope_depth,
+                common,
+            )
+        };
+        let mut rows = vec![make(
+            self.outer,
+            self.entry.as_ref()?,
             self.common_receipt.clone(),
-        ))
+        )];
+        match (self.second_outer, self.second_entry.as_ref()) {
+            (None, None) => {}
+            (Some(birth), Some(entry))
+                if self.common_receipt.is_none() && self.guard.role == TransferExit::Continue =>
+            {
+                rows.push(make(birth, entry, None));
+            }
+            _ => return None,
+        }
+        Some(rows)
     }
 
     #[cfg(test)]
@@ -414,7 +482,11 @@ impl Probe {
             .copied()
             .map(|row| row.into_unit(source))
             .collect();
-        let sealed = self.pending()?.seal(&units)?;
+        let pending = self.pending()?;
+        let [pending] = pending.as_slice() else {
+            return None;
+        };
+        let sealed = pending.seal(&units)?;
         raw.iter()
             .copied()
             .find(|row| row.into_unit(source) == sealed.post_drop())

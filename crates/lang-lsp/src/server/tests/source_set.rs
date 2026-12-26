@@ -343,8 +343,7 @@ fn source_set_internal_analysis_failure_preserves_last_good_snapshot() {
             content_changes: vec![TextDocumentContentChangeEvent {
                 range: None,
                 range_length: None,
-                // 普通 builtin 函数值尚不能保留 stdout effect；真实 Unit capability 边界。
-                text: "package app\nfun broken(): Unit { val emit = println }".to_owned(),
+                text: format!("package app\n{}\n", crate::analysis::INJECTED_FAILURE),
             }],
         })
         .expect("internally unsupported change"),
@@ -352,7 +351,7 @@ fn source_set_internal_analysis_failure_preserves_last_good_snapshot() {
     assert!(
         receive_log(&client)
             .message
-            .contains("does not yet support node")
+            .contains("injected analysis failure")
     );
     assert_scalar_definition(
         &client,

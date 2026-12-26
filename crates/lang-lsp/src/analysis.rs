@@ -17,11 +17,19 @@ use crate::{
     unit_analysis_snapshot::{UnitAnalysisSnapshot, UnitAnalysisSnapshotError},
 };
 
+/// 测试缝：文本含此注释时分析确定性失败，使状态机测试不依赖某个真实的前端内部错误。
+#[cfg(test)]
+pub(crate) const INJECTED_FAILURE: &str = "//@inject-analysis-failure";
+
 /// 保留原 SourceId 与共同 snapshot；无旧 checker fallback 或成功文档专用分支。
 pub(crate) fn analyze(
     source_name: &str,
     text: &str,
 ) -> Result<(SourceId, UnitAnalysisSnapshot), AnalysisError> {
+    #[cfg(test)]
+    if text.contains(INJECTED_FAILURE) {
+        return Err(AnalysisError::OutOfSync("injected failure".to_owned()));
+    }
     let mut sources = SourceMap::new();
     let source = sources
         .add_source(source_name, text)
@@ -87,6 +95,8 @@ pub(crate) enum AnalysisError {
     Recovery(UnitRecoveryAnalysisError),
     Diagnostic(UnitDiagnosticOrderError),
     Definition(DefinitionIndexError),
+    /// 客户端文本未知，等待全文替换。
+    OutOfSync(String),
 }
 
 impl fmt::Display for AnalysisError {
@@ -101,6 +111,12 @@ impl fmt::Display for AnalysisError {
                 write!(formatter, "diagnostic ordering failed internally: {error}")
             }
             Self::Definition(error) => write!(formatter, "definition indexing failed: {error}"),
+            Self::OutOfSync(reason) => {
+                write!(
+                    formatter,
+                    "document text is out of sync until fully replaced: {reason}"
+                )
+            }
         }
     }
 }

@@ -17,16 +17,23 @@ impl Checker<'_> {
         escaping: bool,
     ) -> Result<Flows, OwnershipCheckingError> {
         let key = UnitExpressionId::new(self.source_unit, id);
-        let descriptor = self
-            .typed
-            .non_null_assertion(key)
-            .filter(|descriptor| {
-                descriptor.operand() == UnitExpressionId::new(self.source_unit, operand)
-            })
-            .ok_or(OwnershipCheckingError::InvalidUnitNonNullAssertion {
+        let Some(descriptor) = self.typed.non_null_assertion(key).filter(|descriptor| {
+            descriptor.operand() == UnitExpressionId::new(self.source_unit, operand)
+        }) else {
+            // 操作数已有类型诊断时类型阶段不会发布 descriptor；只保留操作数自身的所有权检查。
+            if self.typed.has_rejected_signatures()
+                || self
+                    .typed
+                    .expression_type(key)
+                    .is_some_and(|ty| self.typed.is_diagnostic_error_type(ty))
+            {
+                return self.check_expression(operand, state, ExpressionUse::Read);
+            }
+            return Err(OwnershipCheckingError::InvalidUnitNonNullAssertion {
                 source_unit: self.source_unit.index(),
                 expression: id.index(),
-            })?;
+            });
+        };
         let (usage, transfer) = if descriptor.copyability() == Copyability::MoveOnly {
             (
                 ExpressionUse::Consume {

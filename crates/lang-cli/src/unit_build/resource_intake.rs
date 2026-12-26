@@ -110,8 +110,7 @@ impl ResourceIntake<'_> {
             // the exact host-authorized declaration AND its registry SourceId.
             // Logical path/name spellings, even identical ones, grant nothing.
             let owner_unit = owner.source_unit();
-            return (row.result_test().is_some() || row.bound_test().is_some())
-                && row.ordered_preceding().next().is_none()
+            return row.ordered_preceding().next().is_none()
                 && names.builtin_result_declaration() == Some(*declaration)
                 && index
                     .source_units()
@@ -120,7 +119,10 @@ impl ResourceIntake<'_> {
                         unit.id() == owner_unit
                             && Some(unit.source_id()) == project.builtin_result
                             && owner.name_span().source_id() == unit.source_id()
-                    });
+                    })
+                && (row.result_test().is_some()
+                    || row.bound_test().is_some()
+                    || joined_active_err(view, row, caller, user));
         }
         let mut callers = view.callers().iter();
         let Some((caller, proof)) = callers.next() else {
@@ -405,4 +407,144 @@ impl ResourceIntake<'_> {
             if user_pair[0] == user_pair[1] { 0 } else { 1 },
         )
     }
+}
+
+/// The sealed receipt already proves the move, continuation and cleanup.
+/// Qualify only the new cross-source lane by its actual second-parameter
+/// payload selector; equal instantiated payload types convey no case identity.
+fn joined_active_err(
+    view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+    row: &lang_frontend::ownership_checking::PreparedWhenResource,
+    caller: lang_frontend::name_resolution::SourceUnitId,
+    user: SourceId,
+) -> bool {
+    use lang_frontend::{
+        name_resolution::UnitReferenceTarget,
+        parser::{Expression, WhenCondition},
+        type_checking::{
+            Copyability, UnitAggregateProjectionReceiver, UnitExpressionId, UnitTypeRefId,
+        },
+    };
+    let checked = || {
+        let typed = view.types();
+        if row.result_test().is_some()
+            || row.bound_test().is_some()
+            || row.control().source_unit() != caller
+            || row.payload().source_unit() != caller
+            || row.root().source_unit() != caller
+            || typed.when_closed_after(row.control()) != Some(2)
+            || !matches!(
+                (row.consumed_entry(), row.retained_entry()),
+                (0, 1) | (1, 0)
+            )
+            || typed.symbol_type(row.root())? != row.resource()
+        {
+            return None;
+        }
+        let input = view
+            .inputs()
+            .iter()
+            .find(|input| input.source_id() == user)?;
+        let ast = input.parsed().ast();
+        let Expression::When {
+            subject: Some(subject),
+            entries,
+            ..
+        } = ast
+            .expressions()
+            .get(row.control().expression())
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        if entries.len() != 2 {
+            return None;
+        }
+        let root_reference = |expression| {
+            let node = ast.expressions().get(expression).ok()?;
+            (matches!(node.payload(), Expression::Name)
+                && matches!(view.names().names().references_at(caller, node.span()),
+                    [reference] if reference.target() == &UnitReferenceTarget::Symbol(row.root())))
+            .then_some(())
+        };
+        root_reference(*subject)?;
+        if typed.expression_type(UnitExpressionId::new(caller, *subject))? != row.resource() {
+            return None;
+        }
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = typed.types().get(row.resource())?
+        else {
+            return None;
+        };
+        let [_, error] = arguments.as_slice() else {
+            return None;
+        };
+        if typed.is_resource_type(*error) != Some(true)
+            || typed.copyability(*error) != Copyability::MoveOnly
+        {
+            return None;
+        }
+        let nominal = typed.signatures().declaration(*declaration)?.nominal()?;
+        let [ok_param, err_param] = nominal.type_parameters() else {
+            return None;
+        };
+        if nominal.enum_cases().len() != 2 {
+            return None;
+        }
+        let selector = |entry: usize, parameter| {
+            let [
+                WhenCondition::TypeTest {
+                    negated: false,
+                    type_ref,
+                    ..
+                },
+            ] = entries.get(entry)?.conditions.as_slice()
+            else {
+                return None;
+            };
+            let case_ty = typed.type_ref_type(UnitTypeRefId::new(caller, *type_ref))?;
+            let UnitTypeKind::EnumCase { root, case } = typed.types().get(case_ty)? else {
+                return None;
+            };
+            if *root != row.resource() {
+                return None;
+            }
+            let mut cases = nominal
+                .enum_cases()
+                .iter()
+                .filter(|candidate| candidate.type_symbol() == *case);
+            let [payload] = cases.next()?.payloads() else {
+                return None;
+            };
+            if cases.next().is_some()
+                || !matches!(typed.types().get(payload.ty()), Some(UnitTypeKind::TypeParameter(actual)) if *actual == parameter)
+            {
+                return None;
+            }
+            Some((case_ty, payload.symbol()))
+        };
+        let (active, field) = selector(row.consumed_entry(), *err_param)?;
+        let (retained, other_field) = selector(row.retained_entry(), *ok_param)?;
+        if active == retained || field == other_field {
+            return None;
+        }
+        let projection = typed.aggregate_projection(row.payload())?;
+        let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
+            return None;
+        };
+        if receiver.source_unit() != caller
+            || projection.expression() != row.payload()
+            || projection.field() != field
+            || projection.ty() != *error
+            || typed.expression_type(receiver)? != active
+            || typed.expression_type(row.payload())? != *error
+        {
+            return None;
+        }
+        root_reference(receiver.expression())
+    };
+    checked().is_some()
 }

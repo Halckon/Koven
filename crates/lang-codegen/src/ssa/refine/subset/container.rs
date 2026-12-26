@@ -17,6 +17,7 @@ use lang_frontend::{
 };
 
 use super::Checker;
+use crate::ssa::refine::RefineBody;
 
 mod borrowed_element;
 #[cfg(test)]
@@ -63,7 +64,7 @@ impl Checker<'_, '_> {
         typed.container_construction(id).is_some()
             || typed.container_size(id).is_some()
             || typed.container_get_or_null(id).is_some()
-            || typed.element_place(id).is_some()
+            || self.inputs.value_element(id).is_some()
             || typed.container_append(id).is_some()
             || typed.container_clear(id).is_some()
             || typed.container_remove_at(id).is_some()
@@ -86,7 +87,7 @@ impl Checker<'_, '_> {
         if typed.container_get_or_null(id).is_some() {
             return self.container_get_or_null(expression);
         }
-        if typed.element_place(id).is_some() {
+        if self.inputs.value_element(id).is_some() {
             return self.container_index(expression);
         }
         if typed.container_append(id).is_some() {
@@ -161,7 +162,7 @@ impl Checker<'_, '_> {
                         argument.named_prefix.is_none()
                             && argument.mode_marker.is_none()
                             && self.adaptable_element(argument.value, element_ty)
-                            && self.expression(argument.value)
+                            && self.delivered(argument.value)
                     })
             }
             ContainerConstructionKind::RuntimeLength => {
@@ -274,7 +275,7 @@ impl Checker<'_, '_> {
         let ok = (self
             .named_container_binding(receiver, container_ty)
             .is_some()
-            || self.narrowed_borrowed_container(receiver, container_ty)
+            || self.narrowed_container(receiver, container_ty)
             || self.nested_element_container(receiver)
             || self.expression(receiver))
             && self
@@ -333,7 +334,7 @@ impl Checker<'_, '_> {
 
     fn container_index(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
-        let Some(descriptor) = self.inputs.typed.element_place(id) else {
+        let Some((descriptor, range)) = self.inputs.value_element(id) else {
             return false;
         };
         let Some(container_ty) = self.expression_type_of(descriptor.receiver()) else {
@@ -345,10 +346,15 @@ impl Checker<'_, '_> {
             Copyability::MoveOnly => self.inputs.index_diverges(descriptor),
             Copyability::Unknown | Copyability::Error => false,
         };
+        let container_element = if range {
+            self.range_view_element(container_ty)
+        } else {
+            self.container_element(container_ty)
+        };
         if descriptor.expression() != id
             || descriptor.receiver().source_unit() != self.inputs.source_unit
             || descriptor.index().source_unit() != self.inputs.source_unit
-            || self.container_element(container_ty) != Some(element_ty)
+            || container_element != Some(element_ty)
             || self.expression_type(expression) != Some(element_ty)
             || !supported
         {
@@ -360,6 +366,7 @@ impl Checker<'_, '_> {
         } else {
             self.named_container_owner(receiver, container_ty, true)
                 .is_some()
+                || self.narrowed_container(receiver, container_ty)
                 || (descriptor.is_mutable()
                     && self
                         .named_container_binding(receiver, container_ty)
@@ -367,7 +374,7 @@ impl Checker<'_, '_> {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
                 || self.nested_element_container(receiver)
-                || (self.unit(element_ty)
+                || (self.copyability_of(element_ty) == Copyability::Copyable
                     && self.inputs.typed.expression_category(descriptor.receiver())
                         == Some(ExpressionCategory::Temporary)
                     && self.expression(receiver))
@@ -395,17 +402,14 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        let named_mutable = self
-            .named_container_binding(receiver, container_ty)
-            .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow));
-        if !named_mutable
+        if !self.mutable_container_binding(receiver, container_ty)
             && self.inputs.container_append_field(id).is_none()
             && !self.mutable_field_projection(receiver, container_ty)
         {
             return false;
         }
         let element = descriptor.element().expression();
-        let ok = self.adaptable_element(element, element_ty) && self.expression(element);
+        let ok = self.adaptable_element(element, element_ty) && self.delivered(element);
         self.migrated |= ok;
         ok
     }
@@ -490,7 +494,7 @@ impl Checker<'_, '_> {
         let ok = self.is_int_index(index)
             && self.expression(index)
             && self.adaptable_element(element, element_ty)
-            && self.expression(element);
+            && self.delivered(element);
         self.migrated |= ok;
         ok
     }
@@ -502,10 +506,34 @@ impl Checker<'_, '_> {
         element_ty: UnitTypeId,
     ) -> bool {
         self.mutable_list_type(receiver, container_ty, element_ty)
-            && (self
-                .named_container_binding(receiver.expression(), container_ty)
-                .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+            && (self.mutable_container_binding(receiver.expression(), container_ty)
                 || self.mutable_field_projection(receiver.expression(), container_ty))
+    }
+
+    /// 可以原地改写的具名容器：自有绑定、`inout` 形参，或判空后的自有可空绑定。
+    pub(super) fn mutable_container_binding(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        self.named_container_binding(receiver, container_ty)
+            .is_some_and(|symbol| self.parameter_mode(symbol) != Some(ParameterMode::Borrow))
+            || self.narrowed_owned_container(receiver, container_ty)
+    }
+
+    /// 判空后的自有绑定，且证明来自 `if`/早退而不是 `when` 分支。
+    pub(super) fn narrowed_owned_container(
+        &self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        let id = self.id(self.ungrouped(receiver));
+        self.inputs.scoped_when_use(id).is_none()
+            && self.inputs.typed.non_null_use(id).is_some_and(|proof| {
+                self.view_symbols.contains(&proof.symbol())
+                    && self.owned_proof(proof.symbol())
+                    && self.c(proof.narrowed_type()) == container_ty
+            })
     }
 
     fn mutable_list_type(
@@ -571,8 +599,14 @@ impl Checker<'_, '_> {
         Some(symbol)
     }
 
-    /// 判空后的借用形参容器：读取沿用判空边建立的共享视图。
-    fn narrowed_borrowed_container(
+    /// 当前闭包体捕获的外层绑定。
+    fn captured(&self, symbol: UnitSymbolId) -> bool {
+        matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+            if thunk.captures.iter().any(|capture| capture.symbol == symbol))
+    }
+
+    /// 判空后的借用形参、自有局部或闭包捕获的容器：读取沿用判空边建立的共享视图。
+    pub(super) fn narrowed_container(
         &self,
         receiver: ExpressionId,
         container_ty: UnitTypeId,
@@ -582,8 +616,10 @@ impl Checker<'_, '_> {
             .non_null_use(self.id(self.ungrouped(receiver)))
             .is_some_and(|proof| {
                 self.view_symbols.contains(&proof.symbol())
-                    && self.inputs.borrowed_nullable_inline_inner(proof.symbol())
-                        == Some(container_ty)
+                    && (self.owned_proof(proof.symbol())
+                        || self.captured(proof.symbol())
+                        || self.inputs.borrowed_nullable_inline_inner(proof.symbol())
+                            == Some(container_ty))
                     && self.c(proof.narrowed_type()) == container_ty
             })
     }
@@ -636,7 +672,14 @@ impl Checker<'_, '_> {
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
-        let needs_local_destructuring = self.scope_has_potentially_repeating_while()
+        // 判空后的来源只有 Refine 能降级，不存在可退回的旧循环路线。
+        let narrowed_source = self
+            .inputs
+            .typed
+            .non_null_use(self.id(self.ungrouped(source)))
+            .is_some();
+        let needs_local_destructuring = !narrowed_source
+            && self.scope_has_potentially_repeating_while()
             && if is_temporary {
                 !self.constructs_nullable_elements(source)
                     && !self.scope_requires_refine_without_when()
@@ -683,7 +726,9 @@ impl Checker<'_, '_> {
             let Some(root) = place_root else {
                 return false;
             };
-            if self.named_container_owner(source, container_ty, true) != Some(root) {
+            let narrowed = self.reference(self.ungrouped(source)) == Some(root)
+                && self.narrowed_container(source, container_ty);
+            if !narrowed && self.named_container_owner(source, container_ty, true) != Some(root) {
                 return false;
             }
         }
@@ -766,8 +811,10 @@ impl Checker<'_, '_> {
         // A propagation in a sibling loop or nested callable cannot qualify it.
         let nullable_elements = is_temporary && self.constructs_nullable_elements(source);
         self.has_nullable_element_for |= ok && nullable_elements;
+        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
         self.has_temporary_for_requiring_anchor |= ok
             && is_temporary
+            && !self.inputs.is_joined_value(self.ungrouped(source))
             && !nullable_elements
             && !self.record_temporary_iteration_exits(plan)
             && !self.standalone_scalar_array_for(statement, plan, element_ty);

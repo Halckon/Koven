@@ -568,6 +568,19 @@ impl PlannedBodyContext<'_> {
                 );
             }
             let route = crate::ssa::refine::route(&inputs);
+            #[cfg(test)]
+            if crate::ssa::refine::map_replacement_probe::original(&inputs) {
+                let decision = match &route {
+                    CallableRoute::Refine => "refine",
+                    CallableRoute::Compatibility => "compatibility",
+                    CallableRoute::OwnedNested(_) => "owned-nested",
+                    CallableRoute::ForcedPerFamily => "forced-per-family",
+                };
+                eprintln!(
+                    "map-replacement-planned-body span={:?} chosen={decision}",
+                    inputs.span
+                );
+            }
             if fold_iteration.is_some() && !matches!(route, CallableRoute::Refine) {
                 return Err(lowering_error(
                     LoweringErrorKind::UnsupportedNode,

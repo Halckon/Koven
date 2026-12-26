@@ -4,7 +4,7 @@ use super::{HashMap, RefineDropIndex, UnitDirectCallLoanEndFact, UnitDropPoint, 
 #[derive(Default)]
 pub(super) struct Rows {
     by_point: HashMap<UnitDropPoint, Vec<usize>>,
-    counts_by_call: HashMap<UnitExpressionId, usize>,
+    by_call: HashMap<UnitExpressionId, Vec<usize>>,
 }
 
 impl RefineDropIndex {
@@ -15,7 +15,10 @@ impl RefineDropIndex {
                 #[cfg(test)]
                 super::super::temporary_receipt::drop_lookup_work::index_one_end();
                 rows.by_point.entry(fact.point()).or_default().push(ordinal);
-                *rows.counts_by_call.entry(fact.loan().call()).or_default() += 1;
+                rows.by_call
+                    .entry(fact.loan().call())
+                    .or_default()
+                    .push(ordinal);
             }
             rows
         })
@@ -36,6 +39,21 @@ impl RefineDropIndex {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// All actual ends of an exact call, including its pre-dispatch transfers.
+    pub(in crate::ssa::refine) fn direct_call_end_rows_for_call(
+        &self,
+        call: UnitExpressionId,
+        facts: &[UnitDirectCallLoanEndFact],
+    ) -> &[usize] {
+        if facts.is_empty() {
+            return &[];
+        }
+        self.direct_call_end_index(facts)
+            .by_call
+            .get(&call)
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Count even unexpected points and duplicates for this source-qualified call.
     pub(in crate::ssa::refine) fn direct_call_end_count(
         &self,
@@ -45,10 +63,6 @@ impl RefineDropIndex {
         if facts.is_empty() {
             return 0;
         }
-        self.direct_call_end_index(facts)
-            .counts_by_call
-            .get(&call)
-            .copied()
-            .unwrap_or(0)
+        self.direct_call_end_rows_for_call(call, facts).len()
     }
 }

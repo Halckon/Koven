@@ -483,3 +483,83 @@ fn terminal_result_if_cannot_certify_the_other_variant_or_a_later_effect() {
         );
     }
 }
+
+// A2 follow-up: the language contract applies to the actual active case,
+// not just Ok. Keep the existing success-edge proof guards untouched.
+fn joined_local_result_active_err_source() -> String {
+    let fixture = include_str!("../../../lang-codegen/tests/fixtures/joined_local_result.ko");
+    let old = r#"    when (r) {
+        is Ok -> { val taken = r.success; val closed = taken.close() }
+        is Err -> println("failed")
+    }"#;
+    let inverse = r#"    when (r) {
+        is Err -> { val taken = r.error; val closed = taken.close() }
+        is Ok -> println("kept")
+    }"#;
+    assert_eq!(fixture.matches(old).count(), 1);
+    fixture.replace(old, inverse)
+}
+
+#[test]
+fn joined_local_result_active_err_retires_only_the_consumed_case_on_both_entries() {
+    let source = joined_local_result_active_err_source();
+    // Ok remains live through the real join output. Err hands its active
+    // payload to close, whose ordinary owned receiver drops it exactly once.
+    super::assert_both_native_streams_with_child_timeout(
+        &source,
+        b"kept\njoined\ndrop success\nbetween\nclose\ndrop failure\njoined\ndone\n",
+        b"",
+        cfg!(target_os = "macos").then_some(std::time::Duration::from_secs(30)),
+    );
+}
+
+#[test]
+fn joined_local_result_active_err_does_not_allow_a_second_payload_take() {
+    use super::{OsStr, TestDirectory, fs, run};
+    let dir = TestDirectory::create();
+    fs::create_dir(dir.join("src")).unwrap();
+    let file = dir.join("src/main.ko");
+    let manifest = dir.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"active-err-move\"\nsource-roots = [\"src\"]\n",
+    ).unwrap();
+    let source = joined_local_result_active_err_source();
+    let first = "val taken = r.error; val closed = taken.close()";
+    assert_eq!(source.matches(first).count(), 1);
+    fs::write(
+        &file,
+        source.replace(first, "val taken = r.error; val closed = taken.close(); val repeated = r.error; val twice = repeated.close()"),
+    ).unwrap();
+    let single = dir.join("must-not-build-single");
+    let project = dir.join("must-not-build-project");
+    for output in [
+        run([OsStr::new("check"), file.as_os_str()]),
+        run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]),
+        run([
+            OsStr::new("build"),
+            file.as_os_str(),
+            OsStr::new("-o"),
+            single.as_os_str(),
+        ]),
+        run([
+            OsStr::new("build"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("main"),
+            OsStr::new("-o"),
+            project.as_os_str(),
+        ]),
+    ] {
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("error[L0131]"), "{stderr}");
+        assert!(!stderr.contains("deferred codegen facts"), "{stderr}");
+    }
+    assert!(!single.exists() && !project.exists());
+}

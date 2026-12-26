@@ -45,9 +45,7 @@ SPEC-0266 的子进程执行器。原框架未改动。
 
 ### 显式边界
 
-- `KNOWN_DEFECTS` 目前有一项 `elvis-exit-narrowed-read`：`val v = o ?: return x` 之后再读 `o`，前端已收窄为非空，
-  降级报 `InvalidModel/MissingFact`。相关 Elvis 降级文件正由其他切片修改，本片只登记。
-  生成器避开该形态；命令每次重跑最小复现，修复或改变原因都会使命令失败并要求更新清单。
+- 交付时 `KNOWN_DEFECTS` 登记的 `elvis-exit-narrowed-read` 已由 [SPEC-1323](1323-v1-n03-narrowing-after-exit.md) 修复，清单现为空。
 - 不生成闭包、`Box`/`Rc`、视图、泛型函数、迭代器、`suspend`；不生成含多个资源的 Map（析构次序未定义）。
 - 不检查泄漏；释放后读取只靠填充已释放内存使其可能显形，不等于 ASan。
 - 未接入 CI。

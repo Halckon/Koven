@@ -3,7 +3,6 @@ use super::*;
 
 #[test]
 fn indexed_copy_field_uses_checked_element_and_releases_owner_after_read() {
-    use crate::native_tests::boxed_enum_tests::unit_source::SourceRejectionKind;
     use crate::{
         native_tests::boxed_enum_tests::{
             assert_success, run_counted_allocations, unit_source::UnitSource,
@@ -15,7 +14,7 @@ fn indexed_copy_field_uses_checked_element_and_releases_owner_after_read() {
     };
     use lang_frontend::{
         name_resolution::SymbolKind,
-        ownership_checking::{OwnershipDeferredReason, UnitDropPoint, UnitDropTarget},
+        ownership_checking::{UnitDropPoint, UnitDropTarget},
     };
 
     let source = r#"
@@ -145,24 +144,39 @@ fun main(): Unit {
         );
     }
 
-    // Other computed indices still have no narrow field-read permission.
-    let outside = source.replace("xs[i].n", "xs[i - 1].n");
-    let rejection = UnitSource::analyze("indexed-copy-computed.ko", &outside)
-        .err()
-        .expect("unproved computed index stays deferred");
-    let SourceRejectionKind::IncompleteBasicOwnership(rejected) = rejection.kind else {
-        panic!("only ownership admission rejects the computed index");
+    // A computed index has no narrow receipt; the ordinary element field read (SPEC-1375)
+    // copies the field and keeps the owner alive until after it.
+    let computed = source
+        .replace("xs[i].n", "xs[i - 1].n")
+        .replace("1) == 41", "1) == 17");
+    let unit = UnitSource::analyze("indexed-copy-computed.ko", &computed).unwrap();
+    unit.assert_frontend_clean();
+    let [(member, _)] = unit
+        .ownership()
+        .drops()
+        .iter()
+        .filter_map(|drop| match (drop.point(), drop.target()) {
+            (UnitDropPoint::AfterExpression(member), UnitDropTarget::Named(owner)) => {
+                Some((member, owner))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one computed member drop");
     };
-    let [deferred] = rejected.owned.deferred() else {
-        panic!("exact deferred indexed member");
-    };
-    assert_eq!(deferred.reason(), OwnershipDeferredReason::IndexPlace);
+    let node = unit.parsed().ast().expressions().get(member.expression());
     assert_eq!(
-        rejected
-            .owned
-            .indexed_copy_field_owner(deferred.expression()),
-        None
+        unit.sources().slice(node.unwrap().span()),
+        Ok("xs[i - 1].n")
     );
+    assert_eq!(unit.ownership().indexed_copy_field_owner(member), None);
+    let main = unit.declaration("main", SymbolKind::Function);
+    let (program, entry) = unit
+        .lower_entry(main)
+        .expect("ordinary element read lowers");
+    let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
+    assert_success(&run_counted_allocations(&llvm, 3), b"selected\n");
 
     let invalid = source.replace("xs[i].n", "xs[false].n");
     let rejection = UnitSource::analyze("indexed-copy-bad-index.ko", &invalid)

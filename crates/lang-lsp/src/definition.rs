@@ -5,14 +5,15 @@ use std::{collections::BTreeMap, error::Error, fmt};
 use lang_frontend::{
     ast::{AstError, ExpressionId},
     name_resolution::{
-        CompilationUnitNames, DeclarationId, SourceUnitId, UnitNameReference, UnitReferenceTarget,
-        UnitSymbolId,
+        CompilationUnitNames, DeclarationId, SourceUnitId, SymbolKind, UnitNameReference,
+        UnitReferenceTarget, UnitSymbolId,
     },
     parser::{Expression, ParsedFile, SyntaxAst},
     source::{SourceMap, Span},
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, CompilationUnitTypes, NominalKind,
-        UnitCallTarget, UnitCallableSignature, UnitCallableTarget, UnitTypeKind,
+        UnitCallTarget, UnitCallableSignature, UnitCallableTarget, UnitExpressionId, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
@@ -31,6 +32,12 @@ pub(crate) struct UnitDefinitionIndex {
     entries: Vec<UnitDefinitionEntry>,
     override_links: Vec<(TargetKey, TargetKey)>,
     non_renamable_targets: Vec<TargetKey>,
+    /// 可经 `receiver.name` 引用的声明，按 key 有序。
+    member_targets: Vec<TargetKey>,
+    /// 可能引用源码声明却没有目标的成员访问名称。
+    unresolved_members: Vec<Span>,
+    /// 按名称选择的入口函数，改名会让程序失去入口。
+    entry_points: Vec<TargetKey>,
 }
 
 struct UnitDefinitionEntry {
@@ -269,6 +276,10 @@ impl UnitDefinitionIndex {
         }
 
         let embedded = names.builtin_display_source();
+        let member_targets = collect_member_targets(names, typed)?;
+        let unresolved_members = typed.map_or_else(Vec::new, |typed| {
+            collect_unresolved_members(parsed, names, typed, &entries)
+        });
         override_links.sort_unstable();
         override_links.dedup();
         non_renamable_targets.sort_unstable();
@@ -294,6 +305,11 @@ impl UnitDefinitionIndex {
             entries,
             override_links,
             non_renamable_targets,
+            member_targets,
+            unresolved_members,
+            entry_points: typed
+                .map(|typed| crate::entry_point::entry_points(names, typed))
+                .unwrap_or_default(),
         })
     }
 
@@ -462,12 +478,29 @@ impl UnitDefinitionIndex {
             .iter()
             .map(|t| (t.source_unit, t.span.start(), t.span.end()))
             .collect();
+        if target_keys
+            .iter()
+            .any(|key| self.entry_points.contains(key))
+        {
+            return Err(RenameError::EntryPoint);
+        }
         self.expand_override_targets(&mut target_keys);
         if target_keys
             .iter()
             .any(|key| self.non_renamable_targets.binary_search(key).is_ok())
         {
             return Ok(None);
+        }
+        // 没有目标的同名访问可能正是该声明的引用；漏改会静默破坏程序，只能拒绝。
+        if target_keys
+            .iter()
+            .any(|key| self.member_targets.binary_search(key).is_ok())
+            && self
+                .unresolved_members
+                .iter()
+                .any(|&span| span_slice(sources, span) == Some(cursor_text))
+        {
+            return Err(RenameError::IncompleteAnalysis);
         }
         let mut occurrences = Vec::new();
         for entry in &self.entries {
@@ -503,6 +536,143 @@ impl UnitDefinitionIndex {
             occurrences,
         }))
     }
+}
+
+/// 收集字段、方法、enum case 与扩展等可用成员语法引用的声明；局部变量和参数不在其中。
+fn collect_member_targets(
+    names: &CompilationUnitNames,
+    typed: Option<&CompilationUnitTypes>,
+) -> Result<Vec<TargetKey>, DefinitionIndexError> {
+    let mut keys = Vec::new();
+    for source in names.source_units() {
+        for symbol in source.resolution().symbols() {
+            if matches!(symbol.kind(), SymbolKind::Field | SymbolKind::EnumVariant) {
+                keys.push((
+                    source.source_unit(),
+                    symbol.span().start(),
+                    symbol.span().end(),
+                ));
+            }
+        }
+    }
+    for declaration in typed
+        .into_iter()
+        .flat_map(|typed| typed.signatures().declarations())
+    {
+        let members = declaration.nominal().into_iter().flat_map(|nominal| {
+            nominal
+                .members()
+                .iter()
+                .chain(nominal.companion_members().iter())
+        });
+        let extension = declaration
+            .callable()
+            .filter(|callable| callable.receiver().is_some());
+        for callable in members.chain(extension) {
+            let target = unit_callable_target(names, callable.target())?;
+            keys.push((target.source_unit, target.span.start(), target.span.end()));
+        }
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
+}
+
+/// 收集没有定义目标、又不能证明与源码声明无关的成员访问与 callable 引用。
+/// 调用有误（实参、可空性）或 receiver 类型未知时都没有目标；只有内建类型与包 receiver 可以排除。
+fn collect_unresolved_members(
+    parsed: &[ParsedFile],
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    entries: &BTreeMap<TargetKey, (Span, Vec<UnitDefinitionTarget>)>,
+) -> Vec<Span> {
+    let mut unresolved = Vec::new();
+    for (source, file) in names.index().source_units().iter().zip(parsed) {
+        let unit = source.id();
+        for (_, node) in file.ast().expressions().iter() {
+            let (receiver, name_span) = match node.payload() {
+                Expression::Member {
+                    receiver,
+                    name_span,
+                    ..
+                }
+                | Expression::CallableReference {
+                    receiver: Some(receiver),
+                    name_span,
+                    ..
+                } => (Some(*receiver), *name_span),
+                Expression::SuperMember { name_span, .. } => (None, *name_span),
+                _ => continue,
+            };
+            let key = (unit, name_span.start(), name_span.end());
+            if entries
+                .get(&key)
+                .is_some_and(|(_, targets)| !targets.is_empty())
+            {
+                continue;
+            }
+            let unrelated = receiver.is_some_and(|receiver| {
+                match typed.expression_type(UnitExpressionId::new(unit, receiver)) {
+                    Some(ty) => is_builtin_receiver(names, typed, ty),
+                    // 类型名与包名没有表达式类型，按名称解析结果判断。
+                    None => file
+                        .ast()
+                        .expressions()
+                        .get(receiver)
+                        .is_ok_and(|node| names_builtin_or_package(names, unit, node.span())),
+                }
+            });
+            if !unrelated {
+                unresolved.push(name_span);
+            }
+        }
+    }
+    unresolved
+}
+
+/// receiver 是否为内建类型；内嵌标准库声明的名义类型也算内建。
+fn is_builtin_receiver(
+    names: &CompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    ty: UnitTypeId,
+) -> bool {
+    match typed.types().get(ty) {
+        Some(UnitTypeKind::Nullable(inner)) => is_builtin_receiver(names, typed, *inner),
+        Some(UnitTypeKind::Nominal { declaration, .. }) => is_embedded(names, *declaration),
+        Some(
+            UnitTypeKind::Builtin(_)
+            | UnitTypeKind::Function { .. }
+            | UnitTypeKind::Intrinsic { .. }
+            | UnitTypeKind::Capability(_)
+            | UnitTypeKind::IntegerLiteral(_),
+        ) => true,
+        _ => false,
+    }
+}
+
+fn is_embedded(names: &CompilationUnitNames, declaration: DeclarationId) -> bool {
+    names.index().declarations().iter().any(|item| {
+        item.id() == declaration
+            && Some(item.name_span().source_id()) == names.builtin_display_source()
+    })
+}
+
+/// receiver 末段是否解析到包、外部名称或内建类型名。
+fn names_builtin_or_package(
+    names: &CompilationUnitNames,
+    unit: SourceUnitId,
+    receiver: Span,
+) -> bool {
+    names.references().iter().any(|reference| {
+        reference.source_unit() == unit
+            && receiver.start() <= reference.span().start()
+            && reference.span().end() == receiver.end()
+            && match reference.target() {
+                UnitReferenceTarget::Declaration(declaration) => is_embedded(names, *declaration),
+                UnitReferenceTarget::Package(_) | UnitReferenceTarget::External(_) => true,
+                _ => false,
+            }
+    })
 }
 
 fn index_callable_result_source(

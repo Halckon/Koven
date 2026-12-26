@@ -199,3 +199,6 @@ fun run(): Unit {{ {consumer} }}"#
         }
     }
 }
+
+#[path = "result_temporary_borrow/concat_prefix_receipt.rs"]
+mod concat_prefix_receipt;

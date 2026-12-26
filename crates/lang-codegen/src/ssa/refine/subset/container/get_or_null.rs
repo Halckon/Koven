@@ -43,6 +43,7 @@ impl Checker<'_, '_> {
         } else {
             self.named_container_binding(receiver_expression, container)
                 .is_some()
+                || self.narrowed_container(receiver_expression, container)
                 || self.expression(receiver_expression)
         };
         let ok = source_ok

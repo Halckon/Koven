@@ -12,6 +12,86 @@ impl BodyChecker<'_> {
         if !self.diagnosed_missing_name(source, classifier.name) {
             return Err(CompilationUnitTypeError::MissingDeclarationSymbol);
         }
+        self.check_unowned_classifier(source, classifier)
+    }
+
+    /// 变量、嵌套 classifier 与嵌套 companion 不是合法成员：parser 已报错但保留 AST。
+    /// 名称阶段仍登记了它们的 symbol；先记为 Error，成员主体的引用才不会缺少类型。
+    pub(super) fn predeclare_rejected_members(
+        &mut self,
+        source: SourceUnitId,
+        body: &ClassifierBody,
+    ) -> Result<(), CompilationUnitTypeError> {
+        for &root in &body.members {
+            let (name, namespaces): (_, &[Namespace]) =
+                match unwrapped_item(self.file(source), root)? {
+                    Item::Variable { name, .. } => (*name, &[Namespace::Value]),
+                    Item::Classifier(classifier) => match classifier.kind {
+                        ClassifierKind::Object { .. } => {
+                            (classifier.name, &[Namespace::Type, Namespace::Value])
+                        }
+                        _ => (classifier.name, &[Namespace::Type]),
+                    },
+                    _ => continue,
+                };
+            let NameMarker::Present(span) = name else {
+                continue;
+            };
+            let error = self.error_type();
+            for &namespace in namespaces {
+                let symbol = self
+                    .symbol_at(source, span, namespace)
+                    .ok_or(CompilationUnitTypeError::MissingDeclarationSymbol)?;
+                self.record_symbol_type(symbol, error);
+            }
+        }
+        Ok(())
+    }
+
+    /// 检查 parser 已拒绝的成员中的真实子节点，不为它建立 field、nominal 或 callable 身份。
+    /// 没有对应诊断的同形节点仍是内部错误。
+    pub(super) fn check_rejected_member(
+        &mut self,
+        source: SourceUnitId,
+        root: ItemId,
+    ) -> Result<(), CompilationUnitTypeError> {
+        let file = self.file(source);
+        let span = file
+            .ast()
+            .items()
+            .get(root)
+            .map_err(TypeCheckingError::from)?
+            .span();
+        let diagnosed = file.diagnostics().iter().any(|diagnostic| {
+            let primary = diagnostic.primary_span();
+            diagnostic.severity() == Severity::Error
+                && span.start() <= primary.start()
+                && primary.end() <= span.end()
+        });
+        if !diagnosed {
+            return Err(CompilationUnitTypeError::UnsupportedBody(span));
+        }
+        match unwrapped_item(file, root)?.clone() {
+            Item::Variable {
+                type_ref,
+                initializer,
+                ..
+            } => self
+                .check_initializer_without_identity(source, type_ref, initializer)
+                .map(|_| ()),
+            Item::Classifier(classifier) => self.check_unowned_classifier(source, &classifier),
+            Item::Companion(companion) => {
+                self.check_missing_owner_body(source, &companion.body, None, span)
+            }
+            _ => Err(CompilationUnitTypeError::UnsupportedBody(span)),
+        }
+    }
+
+    fn check_unowned_classifier(
+        &mut self,
+        source: SourceUnitId,
+        classifier: &ClassifierDeclaration,
+    ) -> Result<(), CompilationUnitTypeError> {
         for supertype in &classifier.supertypes {
             self.resolve_static_body_type_ref(source, supertype.type_ref)?;
         }
@@ -88,6 +168,7 @@ impl BodyChecker<'_> {
         receiver: Option<(UnitTypeId, NominalKind)>,
         owner_span: Span,
     ) -> Result<(), CompilationUnitTypeError> {
+        self.predeclare_rejected_members(source, body)?;
         let mut deinit_count = 0;
         for &root in &body.members {
             let item = unwrapped_item(self.file(source), root)?.clone();
@@ -173,14 +254,11 @@ impl BodyChecker<'_> {
                 Item::Error => {}
                 Item::Modified { .. } => unreachable!("unwrapped_item removes modifiers"),
                 Item::Variable { .. } | Item::Classifier(_) | Item::Companion(_) => {
-                    let span = self
-                        .file(source)
-                        .ast()
-                        .items()
-                        .get(root)
-                        .map_err(TypeCheckingError::from)?
-                        .span();
-                    return Err(CompilationUnitTypeError::UnsupportedBody(span));
+                    let previous = self.current_receiver;
+                    self.current_receiver = receiver.map(|(ty, _)| ty);
+                    let result = self.check_rejected_member(source, root);
+                    self.current_receiver = previous;
+                    result?;
                 }
             }
         }

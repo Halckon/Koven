@@ -557,12 +557,19 @@ impl Builder<'_, '_> {
                 {
                     return self.read_projected_field(expression, span);
                 }
-                // `h.m.c`：中间的 MoveOnly 值类字段不能整体取值，只沿字段链借用并读取叶子。
-                if self
+                // `h.m.c`、`make().c`：MoveOnly 值类字段或临时值不能整体取值，只沿字段链借用
+                // 并读取叶子。
+                if (self
                     .inputs
                     .typed
                     .aggregate_projection(self.unit(receiver))
                     .is_some()
+                    || self
+                        .inputs
+                        .typed
+                        .element_place(self.unit(receiver))
+                        .is_some()
+                    || self.inputs.field_chain_temporary(expression).is_some())
                     && self.move_only(self.expression_type(receiver)?)
                 {
                     return self.read_projected_field(expression, span);
@@ -836,7 +843,11 @@ impl Builder<'_, '_> {
                 } else {
                     None
                 };
-                let lowered = self.expression_for_storage(value, self.inputs.return_type);
+                let lowered = match self.returned_nullable_binding(value) {
+                    Ok(Some(owner)) => Ok(Lowered::Value(owner)),
+                    Ok(None) => self.expression_for_storage(value, self.inputs.return_type),
+                    Err(error) => Err(error),
+                };
                 self.expected_nullable = saved_expected;
                 let result = match lowered? {
                     Lowered::Value(slot) => {

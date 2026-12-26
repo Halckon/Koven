@@ -165,6 +165,9 @@ receiver 以 Borrow 方式先求值，随后对 index 求值一次。index 在 `
 - 例外是只读运算的操作数：`==`、`!=`、`<`、`<=`、`>`、`>=` 的任一侧、`String` 拼接 `+` 的任一侧，以及字符串插值中的
   `container[i]`（`View<T>` 同样适用，可带分组括号）按共享借用读取元素，不移动也不复制；运算本身仍须对该类型合法。
   借用从该操作数求值起保持到整个运算（插值为整个字符串）完成，期间移动或变异容器按既有规则报 L0135；
+- `View<T>` 的只读下标 `view[i]` 在 `T: Copyable` 时与 `List<T>` 一致：任何值语境都按 `Int` 索引取得 owned copy，
+  索引相对当前范围起点，以 `view.size` 为界做同样的边界检查。`T` 不满足 `Copyable` 时，`View` 下标只用于上一条的只读运算。
+  两种情形都不能写入或取 `&view[i]`；
 - 在调用实参中，`use(container[i])` 对三种顺序容器都合法（借用由 callee 的 `Borrow` 契约
   自动确定，调用点无 marker）；`mutate(&container[i])` 只对 `Array<T>` 和
   `MutableList<T>` 合法，且 `&` 标注仍是必需项（`Inout` 契约的调用点拼写是符号 `&`，
@@ -204,6 +207,9 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 | `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
 | `MutableList<T>` | `removeAt(index: Int): T` | 移出 `0 <= index < size` 位置的元素并按值交付；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` 实参标签） |
 | `MutableList<T>` | `removeFirst(): T`、`removeLast(): T` | 移出首/尾元素并按值交付；空列表按 Abort 合同终止（`list is empty`） |
+| `MutableList<T>` | `removeAtOrNull(index: Int): T?`、`removeFirstOrNull(): T?`、`removeLastOrNull(): T?` | 同名成员的不 abort 版本：命中时移出并按值交付（支持 `MoveOnly`），越界（含负下标）或空列表时返回 `null`，列表不变。元素本身可空时，`null` 不能区分空元素与未命中，需先查 `size` |
+| `MutableList<T>` | `tryInsertAt(index: Int, own element: T): Result<Unit, T>` | `insertAt` 的不 abort 版本：越界时列表不变，元素经 `Err` 原样交还；结果不可忽略（L0171） |
+| `Array<T>` / `MutableList<T>` | `swapOrNull(i: Int, j: Int): Unit?` | `swap` 的不 abort 版本：任一下标越界时返回 `null` 且不交换 |
 | `MutableList<T>` | `clear(): Unit` | 按高索引到低索引析构全部元素并将 `size` 置 `0` |
 
 `MutableList` 暂无 `consume()` 只读移交或初值 `mapOf(k to v)` 式构造；`List`/`View` 的范围操作（`take`/`drop`/`dropLast` 及 `View.size`）见下文 [N1a 单来源连续范围 carrier](#n1a-单来源连续范围-carrier)。
@@ -573,6 +579,7 @@ return cleanup 仍遵守本页既有 provider 顺序，Abort 不展开。
 | 公开接口（`koven.algorithms` / `View<T>`） | 合同 |
 |---|---|
 | `View<T>.size: Int` | 内建只读属性，当前范围元素个数（无需 import） |
+| `view[index: Int]` | 只读下标（无需 import）；规则见[索引是 place](#索引是-place不是隐式-owned-返回) |
 | `take(source: List<T>, count: Int): View<T> from source` / `List<T>.take(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 保留前 `min(count, size)` 个元素 |
 | `drop(source: List<T>, count: Int): View<T> from source` / `List<T>.drop(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉前 `min(count, size)` 个元素 |
 | `dropLast(source: List<T>, count: Int): View<T> from source` / `List<T>.dropLast(count: Int): View<T> from this`（及 `View<T>` 同形重载） | 去掉后 `min(count, size)` 个元素 |
@@ -670,6 +677,8 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 | 成员 | 签名 | 合同 |
 |---|---|---|
 | `reverse` | `inout fun <T> Array<T>.reverse(): Unit`、`inout fun <T> MutableList<T>.reverse(): Unit` | 就地反转元素顺序（零复制、零析构，支持 `MoveOnly`）；空或单元素容器为空操作 |
+| `sort` | `inout fun <T : Comparable> Array<T>.sort(): Unit`、`inout fun <T : Comparable> MutableList<T>.sort(): Unit` | 按 `<` 升序就地排序（O(n log n) 最坏时间、O(1) 额外空间、零复制不析构，支持 `String` 等 `MoveOnly` 可比较类型；不保证稳定性）；空或单元素容器为空操作 |
+| `sortWith` | `inout fun <T> Array<T>.sortWith(comparator: (T, T) -> Int): Unit`、`inout fun <T> MutableList<T>.sortWith(comparator: (T, T) -> Int): Unit` | 按 `comparator(a, b) < 0` 升序就地排序（零复制不析构，支持任意 `MoveOnly` 元素；不保证稳定性）；回调以 `Borrow` 接收两元素，执行期间阻止对同一容器的其他访问 |
 
 ### 回调合同
 
@@ -692,6 +701,6 @@ v0.91 起，`package koven.algorithms`（须显式 import）以[可信扩展声�
 
 ### 非目标
 
-`filter`、`sorted()`、`reversed()`、其余原地算法（`sort` 系列、`retainAll`/`removeAll`）、
+`filter`、`sorted()`、`reversed()`、其余原地算法（`retainAll`/`removeAll`）、
 `MoveOnly` 累加器的 `fold`、
 其他 Map 高层成员均不在本版。`String` 的 `length`、`isEmpty()` 与 `IntRange` / `LongRange` 的 `size` 不属于本包，是无需 import 的[内建只读成员](05-declarations-callables.md#内建只读成员)。用户源码仍不能声明扩展（L0176）。

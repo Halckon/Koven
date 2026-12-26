@@ -135,6 +135,12 @@ impl Checker<'_> {
                     "borrow result capture continuation is not yet proven",
                     capture.reference_span(),
                 )?;
+            } else if self.captures_view_parameter(capture)? {
+                self.emit_borrow_binding_diagnostic(
+                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                    "capturing a `View` parameter in a closure is not yet supported",
+                    capture.reference_span(),
+                )?;
             }
         }
         let captured_closures: BTreeSet<_> = captures

@@ -897,11 +897,18 @@ fn nullable_when_out_of_slice_sources_keep_exact_boundaries() {
                 );
                 source.assert_frontend_clean();
                 assert!(matches!(&source.products, OwnedProducts::Basic(..)));
-                if fixture.name == "inline-nullable" {
-                    // SPEC-1141: Copyable value class? null/else when now lowers.
+                if matches!(
+                    fixture.name,
+                    "inline-nullable"
+                        | "return-extraction"
+                        | "local-extraction"
+                        | "receiver"
+                        | "active-proof-loop"
+                ) {
+                    // SPEC-1141：可复制值类；SPEC-1376：非空分支里的移走、方法调用与循环。
                     let (program, _) = source
                         .lower_entry(source.declaration("entry", SymbolKind::Function))
-                        .expect("inline nullable value class when");
+                        .unwrap_or_else(|error| panic!("{}: {error:?}", fixture.name));
                     verify_program(&program).unwrap();
                     continue;
                 }

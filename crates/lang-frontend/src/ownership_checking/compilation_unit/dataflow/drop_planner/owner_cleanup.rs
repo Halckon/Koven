@@ -92,15 +92,18 @@ impl DropPlanner<'_, '_> {
                     .expressions()
                     .get(expression)
                     .is_ok_and(|node| {
-                        matches!(node.payload(), Expression::Return { .. })
-                            || (matches!(
-                                node.payload(),
-                                Expression::Break { .. } | Expression::Continue { .. }
-                            ) && self.loop_boundaries.last().is_some_and(|depth| {
-                                state
-                                    .position(symbol)
-                                    .is_some_and(|index| state.values[index].scope_depth > *depth)
-                            }))
+                        // `?` 与 `return` 一样离开整个函数，RHS 未完成，旧值必须在此清理。
+                        matches!(
+                            node.payload(),
+                            Expression::Return { .. } | Expression::Propagate { .. }
+                        ) || (matches!(
+                            node.payload(),
+                            Expression::Break { .. } | Expression::Continue { .. }
+                        ) && self.loop_boundaries.last().is_some_and(|depth| {
+                            state
+                                .position(symbol)
+                                .is_some_and(|index| state.values[index].scope_depth > *depth)
+                        }))
                     }),
                 _ => false,
             };

@@ -7,6 +7,43 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
+/// First normal synchronous consumer of the same selected holder, with no owner cleanup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitRetainedAliasFirstCall {
+    call: UnitExpressionId,
+    statement: UnitStatementId,
+    view_end: UnitLoanFact,
+    scalar_loan: UnitLoanFact,
+    callback_slot: usize,
+    following_print: UnitStatementId,
+}
+impl UnitRetainedAliasFirstCall {
+    /// Original first call, with source identity.
+    pub const fn call(&self) -> UnitExpressionId {
+        self.call
+    }
+    /// Its authored statement.
+    pub const fn statement(&self) -> UnitStatementId {
+        self.statement
+    }
+    /// Exact first callback loan whose actual normal return was observed.
+    pub const fn view_end(&self) -> &UnitLoanFact {
+        &self.view_end
+    }
+    /// Exact first scalar loan (incoming Shared formal).
+    pub const fn scalar_loan(&self) -> &UnitLoanFact {
+        &self.scalar_loan
+    }
+    /// Positional callback parameter.
+    pub const fn callback_slot(&self) -> usize {
+        self.callback_slot
+    }
+    /// Original normally completing print between the two calls.
+    pub const fn following_print(&self) -> UnitStatementId {
+        self.following_print
+    }
+}
+
 /// Sealed proof of a selected callback's normal continuation with two retained roots.
 /// Authenticates only the original holder cleanups and later ordinary root drops;
 /// it never authorizes backing-root destruction at the branch or callback return.
@@ -29,6 +66,7 @@ pub struct UnitRetainedConditionalAliasCleanup {
     skipped_holders: [UnitDropFact; 2],
     flat_chosen: UnitDropFact,
     root_drops: [UnitDropFact; 2],
+    first_call: Option<UnitRetainedAliasFirstCall>,
 }
 impl UnitRetainedConditionalAliasCleanup {
     /// Actual ordinary structured block.
@@ -41,8 +79,17 @@ impl UnitRetainedConditionalAliasCleanup {
             .into_iter()
             .chain([self.split_statement])
             .chain(self.between)
+            .chain(
+                self.first_call
+                    .iter()
+                    .flat_map(|first| [first.statement, first.following_print]),
+            )
             .chain([self.call_statement])
             .chain(self.suffix)
+    }
+    /// Optional first call converges with the same retained holder, without terminal cleanup.
+    pub fn first_call(&self) -> Option<&UnitRetainedAliasFirstCall> {
+        self.first_call.as_ref()
     }
     /// Original local roots then holders (in authored order).
     pub fn prelude(&self) -> &[UnitStatementId] {
@@ -195,6 +242,42 @@ impl RetainedAliases {
                         && row.value_origin() == receipt.origins[index])
                         .then_some(*row)
                 };
+                let first_call = match (retained.first, receipt.first) {
+                    (None, None) if retained.scalar.1.is_some() => None,
+                    (Some(first), Some(ends)) if retained.scalar.1.is_none() => {
+                        use crate::ownership_checking::{LoanKind, UnitLoanTarget};
+                        if first.call == site.call
+                            || first.callback_slot != 1
+                            || retained.callback_slot != 1
+                            || ends.view.call() != first.call
+                            || ends.scalar.call() != first.call
+                            || ends.view.argument() != first.callback
+                            || ends.scalar.argument() != first.scalar.0
+                            || ends.view.kind() != LoanKind::Shared
+                            || ends.scalar.kind() != LoanKind::Shared
+                            || !matches!(ends.view.target(),UnitLoanTarget::Place(place) if place.is_root()&&place.root()==site.chosen)
+                            || !matches!(ends.scalar.target(),UnitLoanTarget::Place(place) if place.is_root()&&place.root()==first.scalar.1)
+                            || receipt.view_end.kind() != LoanKind::Shared
+                            || receipt.scalar_end.kind() != LoanKind::Shared
+                            || !matches!(receipt.view_end.target(),UnitLoanTarget::Place(place) if place.is_root()&&place.root()==site.chosen)
+                            || !matches!(receipt.scalar_end.target(),UnitLoanTarget::Temporary(argument) if *argument==retained.scalar.0)
+                            || rows
+                                .get(&site.chosen)
+                                .is_none_or(|rs| rs.as_slice() != [receipt.flat_chosen])
+                        {
+                            return None;
+                        }
+                        Some(UnitRetainedAliasFirstCall {
+                            call: first.call,
+                            statement: stmt(first.statement),
+                            view_end: ends.view,
+                            scalar_loan: ends.scalar,
+                            callback_slot: first.callback_slot,
+                            following_print: stmt(first.following_print.0),
+                        })
+                    }
+                    _ => return None,
+                };
                 Some(UnitRetainedConditionalAliasCleanup {
                     scope: stmt(site.scope),
                     prelude: retained.prelude.map(stmt),
@@ -213,10 +296,16 @@ impl RetainedAliases {
                     skipped_holders: receipt.skipped_holders,
                     flat_chosen: receipt.flat_chosen,
                     root_drops: [root_row(0)?, root_row(1)?],
+                    first_call,
                 })
             })();
             if let Some(proof) = candidate {
                 if out.by_scope.contains_key(&proof.scope) || out.by_call.contains_key(&proof.call)
+                {
+                    return Self::default();
+                }
+                if let Some(first) = proof.first_call()
+                    && out.by_call.insert(first.call(), proof.scope).is_some()
                 {
                     return Self::default();
                 }

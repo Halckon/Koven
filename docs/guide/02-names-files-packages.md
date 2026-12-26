@@ -48,7 +48,7 @@ frontend 仍不得自行推根或读取文件系统。
 | `koven.core` | `crates/lang-std/koven/core/result.ko` | 声明内建环境的 `Result<T, E>`、`Ok`、`Err`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/display.ko` | 声明 [Guide03](03-types-generics.md) 的预声明接口 `Display`；按下文内建环境规则无需 import |
 | `koven.core` | `crates/lang-std/koven/core/pair.ko` | 声明 [Pair](#标准-pair)，按下文内建环境规则无需 import |
-| `koven.builtin` | `crates/lang-std/koven/builtin/members.ko` | 声明 String 与整数区间的[内建只读成员](05-declarations-callables.md#内建只读成员)，按下文内建环境规则无需 import |
+| `koven.builtin` | `crates/lang-std/koven/builtin/members.ko` | 声明 String 与整数区间的[内建只读成员](05-declarations-callables.md#内建只读成员)及顺序容器的不 abort 变异成员，按下文内建环境规则无需 import |
 
 文本／IO 表面以 [Guide13](13-program-runtime-standard-library.md#文本字节与严格解析) 为准。
 资产路径和可信加载身份由实施 Spec 冻结；缺失实现不得注入占位声明或按用户源码拼写授予特权。
@@ -166,6 +166,8 @@ package 名称阶段负责。文件内查询的
 - compilation unit 先收集全部文件的顶层声明，再解析任一声明体。同一 package 沿用本页单文件规则的
   类型/值双命名空间；函数只在同一 package、同一值绑定内形成有序 overload set。非函数
   重名、函数与非函数重名或不可合并的类型重名是跨文件声明冲突，不依赖文件装载顺序。
+  冲突只在两个声明能被同一文件看见时成立：不同文件的顶层 `private` 声明可以同名，各文件只使用自己的声明；
+  `private` 与同 package 可见的 `public`/`internal` 声明同名仍是冲突。
 
 ### 跨文件可见性
 
