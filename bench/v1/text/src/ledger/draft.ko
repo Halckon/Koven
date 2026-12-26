@@ -249,6 +249,10 @@ fun findHistory(entries: MutableList<Entry>, name: String): Int {
 // Account selection uses matching postings first, then any journal account.
 class DraftAccount(val name: String, val symbol: String, val raw: String)
 
+// Transferred annotations belong to the calculated amount. The journal
+// still left its posting blank, including when copied into a new draft.
+fun writtenAmount(p: Posting): String = if (p.implied && hasDetails(p.raw)) "" else p.raw.clone()
+
 fun related(posts: MutableList<Posting>, mask: String, source: Boolean): DraftAccount {
     var name = ""
     var money = ""
@@ -258,7 +262,7 @@ fun related(posts: MutableList<Posting>, mask: String, source: Boolean): DraftAc
         if (p.generated || p.virtual || (mask != "" && !matches(pattern,p.account))) continue
         name = p.account.clone()
         money = p.units.symbol.clone()
-        raw = p.raw.clone()
+        raw = writtenAmount(p)
         if (!source || mask != "") break
     }
     return DraftAccount(name,money,raw)
@@ -347,8 +351,9 @@ fun copyLines(posts: MutableList<Posting>): MutableList<String> {
     for (p in posts) {
         if (p.generated) continue
         val account = if (p.virtual) p.original.clone() else p.account.clone()
-        if (p.note != "" && p.separateNote) lines.add(draftLine(account,p.raw,"")+"\n    ; "+p.note)
-        else lines.add(draftLine(account,p.raw,p.note))
+        val raw = writtenAmount(p)
+        if (p.note != "" && p.separateNote) lines.add(draftLine(account,raw,"")+"\n    ; "+p.note)
+        else lines.add(draftLine(account,raw,p.note))
     }
     return lines
 }

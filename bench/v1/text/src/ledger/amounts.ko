@@ -167,7 +167,7 @@ fun commodityName(symbol: String, journal: Boolean): String {
 
 fun display(styles: MutableMap<String,Style>, symbol: String, n: Long): String {
     if (n == 0L) return "0"
-    if (symbol.contains("\0")) return display(styles,before(symbol,"\0"),n)+after(symbol,"\0")
+    if (symbol.contains("\0")) return display(styles,before(symbol,"\0"),n)+after(symbol,"\n")
     val style = styles[symbol] ?: unitStyle()
     if (symbol == "s" && !styles.contains("\0base")) {
         val colon = styles.contains("\0colon")

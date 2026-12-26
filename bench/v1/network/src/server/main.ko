@@ -72,6 +72,32 @@ fun sendPage(stream: TcpStream, request: String, args: Array<String>, body: Arra
     return tokens[2] == "HTTP/1.1" && lower(headerValue(request,"connection")) != "close"
 }
 
+// The multipart handler expects the decoded body. Preserve bytes across
+// reads, growing only the upload buffer and bounding the complete message.
+fun growBody(body: Array<UByte>, size: Int): Array<UByte> {
+    var n = 4096
+    while (n < size) { n = n*2 }
+    var grown = Array<UByte>(n) { i -> 0u }
+    var i = 0
+    while (i < body.size) {
+        grown[i] = body[i]
+        i = i+1
+    }
+    return grown
+}
+
+fun chunkSize(buf: Array<UByte>, end: Int): Int {
+    var i = 0
+    var n = 0
+    while (i < end && buf[i] != 59u) {
+        val digit = nibble(buf[i].toInt())
+        if (digit < 0 || n > 4194304) return -1
+        n = n*16+digit
+        i = i+1
+    }
+    return if (i == 0) -1 else n
+}
+
 // Frame LF or CRLF requests across reads, drain the declared body and keep
 // bytes already received for the next pipelined message.
 fun http(stream: TcpStream, args: Array<String>): Unit {
@@ -82,6 +108,9 @@ fun http(stream: TcpStream, args: Array<String>): Unit {
     var remaining = 0L
     var body = emptyBytes()
     var stored = 0
+    // 0 fixed length, 1 chunk size, 2 chunk data then CRLF, 3 trailers.
+    var chunk = 0
+    var trailers = 0
     while (true) {
         val n = receive(stream,&data,3.seconds)
         if (n <= 0) return
@@ -99,7 +128,46 @@ fun http(stream: TcpStream, args: Array<String>): Unit {
                 }
                 i = i+count
                 remaining = remaining-count.toLong()
-                if (remaining > 0L) continue
+                if (body.size == 0) stored = stored+count
+                if (remaining > 0L || chunk == 2) continue
+            } else if (chunk != 0) {
+                if (used == header.size) return
+                val c = data[i]
+                header[used] = c
+                used = used+1
+                i = i+1
+                if (c != 10u) continue
+                if (used < 2 || header[used-2] != 13u) return
+                val end = used-2
+                used = 0
+                if (chunk == 2) {
+                    if (end != 0) return
+                    chunk = 1
+                    continue
+                }
+                if (chunk == 1) {
+                    val size = chunkSize(header,end)
+                    if (size < 0 || size > 67108864-stored) return
+                    if (size == 0) {
+                        chunk = 3
+                        continue
+                    }
+                    if (uploadsEnabled(args) && stored+size > body.size) {
+                        val grown = growBody(body,stored+size)
+                        body = grown
+                    }
+                    remaining = size.toLong()
+                    chunk = 2
+                    continue
+                }
+                trailers = trailers+end+2
+                if (trailers > header.size) return
+                if (end > 0) continue
+                chunk = 0
+                if (body.size > stored) {
+                    val trimmed = copy(body,0,stored)
+                    body = trimmed
+                }
             } else {
                 if (used == header.size) return
                 val c = data[i]
@@ -113,10 +181,16 @@ fun http(stream: TcpStream, args: Array<String>): Unit {
                 request = requestText(header,used)
                 if (request == "") return
                 used = 0
-                if (headerValue(request,"transfer-encoding") != "") return
+                val encoding = lower(headerValue(request,"transfer-encoding"))
                 body = emptyBytes()
                 stored = 0
                 val length = headerValue(request,"content-length")
+                if (encoding != "") {
+                    if (encoding != "chunked" || length != "") return
+                    chunk = 1
+                    trailers = 0
+                    continue
+                }
                 if (length != "") {
                     remaining = unsigned(length)
                     if (remaining < 0L || remaining > 67108864L) return

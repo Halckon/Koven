@@ -21,7 +21,9 @@ fun stringOf(x: Value): String {
     val style = x.style
     val n = decimal(x.n,style.precision,style.grouped,style.comma)
     val space = if (style.spaced) " " else ""
-    return if (style.prefix) x.text+space+n else n+space+x.text
+    val symbol = before(x.text,"\0")
+    val value = if (style.prefix) symbol+space+n else n+space+symbol
+    return if (x.text.contains("\0")) value+after(x.text,"\n") else value
 }
 
 fun literal(s: String): String {
@@ -256,6 +258,12 @@ fun function(name: String, args: MutableList<Value>, env: MutableMap<String,Valu
 
 fun builtin(name: String, x: Value, y: Value, env: MutableMap<String,Value>): Value {
     val s = stringOf(x)
+    if (lotField(name)) {
+        if (x.kind != 1 || !x.text.contains("\0") || !env.contains("amount")) return nothing()
+        val current = resolve(env,"amount")
+        return if (x.text == current.text) resolve(env,name) else nothing()
+    }
+    if ((name == "averaged_lots" || name == "fifo_lots" || name == "lifo_lots") && x.kind == 1) return dup(x)
     if (name == "justify") {
         if (y.kind != 1 || abs(y.n) > 10000000000000L) unsupported("field width")
         return text(right(s,(y.n/1000000000L).toInt()))
@@ -300,7 +308,7 @@ fun builtin(name: String, x: Value, y: Value, env: MutableMap<String,Value>): Va
     if (name == "to_date") return calendar(date(before(s," "),"2030"))
     if (name == "to_datetime") return text(before(s," ")+" 00:00:00")
     if (name == "format_date") return text(shortDate(before(s," "),y.text))
-    if (name == "commodity") return Value(6,x.text.clone(),0L,unitStyle())
+    if (name == "commodity") return Value(6,before(x.text,"\0"),0L,unitStyle())
     if (name == "clear_commodity" || name == "quantity") return num(x.n)
     if (name == "scrub" || name == "strip" || name == "unround" || name == "to_balance" || name == "to_amount") return dup(x)
     if (name == "has_tag" || name == "tagged" || name == "tag" || name == "meta") {
@@ -348,9 +356,6 @@ fun bindings(t: Transaction, p: Posting, o: Options): MutableMap<String,Value> {
     env["account_base"] = text(labelFor(p.account,parent(p.account)))
     env["note"] = text(memo(t,p))
     env["code"] = text(t.code)
-    env["amount"] = valOf(p.units)
-    env["display_amount"] = valOf(p.units)
-    env["cost"] = valOf(p.weight)
     env["cleared"] = flagValue(p.marker == "*")
     env["pending"] = flagValue(p.marker == "!")
     env["virtual"] = flagValue(p.virtual)
@@ -358,7 +363,7 @@ fun bindings(t: Transaction, p: Posting, o: Options): MutableMap<String,Value> {
     env["actual"] = flagValue(!p.generated && t.header != "forecast" && t.header != "budget")
     env["generated"] = flagValue(p.generated)
     env["calculated"] = flagValue(p.implied)
-    env["a"] = valOf(p.units)
+    bindLot(t,p,o,&env)
     env["b"] = valOf(p.weight)
     env["d"] = calendar(postDate(t,p,o))
     env["commodity"] = Value(6,p.units.symbol.clone(),0L,unitStyle())

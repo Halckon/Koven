@@ -56,6 +56,51 @@ def repro(work, out):
     return ok
 
 
+def extras(work, out):
+    """Recheck the new Koven programs with real loopback and pinned CLI results."""
+    from hashlib import sha256
+    import shutil
+
+    from baseline import build
+    from network_checks import http_extra
+
+    compiler,gate = verified(work,linux=True,frozen=True)
+    up = work/"upstream"
+    source = HERE/"fixtures/lots.json"
+    gold = json.loads(source.read_text())
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        root = Path(tmp)
+        app = root/"ledger"
+        service = root/"service"
+        inputs = dict(ledger=build(compiler,"ledger",app),service=build(compiler,"service",service))
+        states = {}
+        for key,amount in gold["samples"].items():
+            prefix = "P 2024/01/01 ABC $1.00\n" if key=="quoted" else ""
+            data = (prefix+"2025/03/01 Buy\n    A    "+amount+"\n"+("" if key=="explicit" else "    B\n")).encode()
+            for label,args in gold["commands"].items():
+                case = key+"/"+label
+                entry = gold["cases"][case]
+                if sha256(data).hexdigest()!=entry["input"]:
+                    raise ValueError("ledger input drift")
+                proc = subprocess.run([app,"--args-only","-f","-",*args],input=data,env={"TZ":"America/Chicago"},
+                                      cwd=root,capture_output=True,timeout=5)
+                digest = sha256(proc.stdout).hexdigest()
+                states[case] = dict(digest=digest,match=entry["outputs"][0]==digest,
+                      portable=proc.returncode==0 and not proc.stderr and entry["outputs"][1]==digest)
+        for name in ("range.txt","a.txt"):
+            shutil.copyfile(up/"mongoose/test/data"/name,root/name)
+        web = http_extra(root,up,service)
+        differences = sorted(k for k,r in states.items() if not r["match"])
+        ok = (len(web)==9 and all(r["behavior_equal"] for r in web.values()) and
+              len(states)==105 and all(r["portable"] for r in states.values()) and
+              set(differences)=={"subcent/"+k for k in gold["commands"]} and len(differences)==5)
+        print("HTTP",len(web),"ledger",len(states),"differences",differences)
+        write_json_atomic(out/"extras.json",dict(revision=REV,compiler=sha256_file(compiler),gate=gate,
+                    source=inputs,lots=states,differences=differences,oracle=sha256_file(source),
+                    mongoose=sha256_file(up/"bin/mongoose"),web=web,ok=ok))
+        return ok
+
+
 def terminated(stream):
     return type(stream["status"]) is int and stream["status"]>=0
 
@@ -140,7 +185,9 @@ if __name__=="__main__":
     work = Path(os.environ["WORK"]).resolve()
     out = Path(os.environ["EVIDENCE"]).resolve()
     name = sys.argv[1]
-    if name in ("receipt","repro"):
+    if name=="extras":
+        ok = extras(work,out)
+    elif name in ("receipt","repro"):
         ok = (receipt if name=="receipt" else repro)(work,out)
     else:
         ok = compare(work,out,name,sys.argv[3:],int(sys.argv[2]))

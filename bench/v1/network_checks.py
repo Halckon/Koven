@@ -117,7 +117,20 @@ def queue_extra(up, root, exe):
                 waiter_disconnected=True,limits=limits,koven_cap=cap)
 
 
-def upload(sock, target):
+def send_chunks(sock,head,body,widths,tail=b""):
+    parts = [head+b"\r\n\r\n"]
+    pos = 0
+    while pos<len(body):
+        size = widths[(len(parts)-1)%len(widths)]
+        block = body[pos:pos+size]
+        pos += len(block)
+        parts.append(f"{len(block):X}\r\n".encode()+block+b"\r\n")
+    raw = b"".join(parts)+b"0\r\n\r\n"+tail
+    for i in range(0,len(raw),8191):
+        sock.sendall(raw[i:i+8191])
+
+
+def upload(sock, target, widths=None):
     parts = {"sample.txt":b"one\r\ntwo\n","data.bin":bytes(range(256))*80}
     data = b""
     for name,content in parts.items():
@@ -126,7 +139,11 @@ def upload(sock, target):
     data += b"--MARKER--\r\n"
     head = (f"POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: {len(data)}\r\n"
             "Content-Type: multipart/form-data; boundary=MARKER\r\nConnection: close\r\n\r\n").encode()
-    sock.sendall(head+data)
+    if widths:
+        length = f"Content-Length: {len(data)}".encode()
+        send_chunks(sock,head[:-4].replace(length,b"Transfer-Encoding: chunked"),data,widths)
+    else:
+        sock.sendall(head+data)
     with http.client.HTTPResponse(sock) as r:
         r.begin()
         result = (r.status,r.read())
@@ -137,8 +154,13 @@ def upload(sock, target):
     return dict(status=result[0],body=result[1].decode(),files={k:sha256(v).hexdigest() for k,v in parts.items()})
 
 
-def pipeline(sock, root):
-    sock.sendall(b"GET /a.txt HTTP/1.1\r\nHost: localhost\r\n\r\nGET /range.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+def pipeline(sock, root, widths=None):
+    raw = b"GET /a.txt HTTP/1.1\r\nHost: localhost\r\n\r\nGET /range.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    if widths:
+        head,tail = raw.split(b"\r\n\r\n",1)
+        send_chunks(sock,head+b"\r\nTransfer-Encoding: chunked",bytes(range(256))*65,widths,tail)
+    else:
+        sock.sendall(raw)
     data = []
     with sock.makefile("rb") as f:
         for name in ("a.txt","range.txt"):
@@ -177,10 +199,14 @@ def revalidate(sock):
 
 def http_extra(root, up, exe):
     cases = {}
-    for name in ("upload","pipeline","revalidate"):
+    checks = [("upload",None),("pipeline",None),("revalidate",None)]
+    for widths in ([65536],[1,2,7,39,129],[16385,4,100]):
+        checks.extend([("upload",widths),("pipeline",widths)])
+    for name,widths in checks:
+        key = name if not widths else name+"-"+"-".join(map(str,widths))
         samples = []
         for side in ("upstream","koven"):
-            work = root / side
+            work = root / key / side
             uploads = work/"uploads"
             uploads.mkdir(parents=True,exist_ok=True)
             if name == "upload":
@@ -190,14 +216,16 @@ def http_extra(root, up, exe):
             port = ephemeral()
             args = [up/"bin/mongoose","-l",f"http://127.0.0.1:{port}","-d",cwd,"-v","0","-u",uploads]
             if side == "koven":
-                args,port = [exe,"static","--uploads"],None
+                args,port = [exe,"static"],None
+                if name == "upload":
+                    args.append("--uploads")
             with server(args,cwd,port) as sock:
                 if name == "upload":
-                    samples.append(upload(sock,uploads))
+                    samples.append(upload(sock,uploads,widths))
                 elif name == "pipeline":
-                    samples.append(pipeline(sock,root))
+                    samples.append(pipeline(sock,root,widths))
                 else:
                     samples.append(revalidate(sock))
-        cases[name] = dict(reference=samples[0],candidate=samples[1],
+        cases[key] = dict(reference=samples[0],candidate=samples[1],
             match=samples[0]==samples[1],behavior_equal=name=="revalidate" or samples[0]==samples[1])
     return cases

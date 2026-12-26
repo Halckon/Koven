@@ -106,7 +106,7 @@ fun balanced(posts: MutableList<Posting>, begin: Int, existing: MutableList<Post
         i = i+1
         if (p.original.startsWith("[")) hasVirtual = true
         if (i <= begin || p.virtual != virtual || (virtual && !p.original.startsWith("["))) continue
-        val weighted = costBasis(p,o)
+        val weighted = settlementCost(p,o)
         val unit = weighted.symbol.clone()
         val cost = p.raw.contains(" @") || p.raw.contains(" {=")
         if (cost) explicit = true

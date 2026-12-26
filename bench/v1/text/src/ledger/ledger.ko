@@ -67,8 +67,9 @@ fun get(m: MutableMap<String,String>, k: String): String {
 }
 
 class Options(val command: String, val path: String, var flags: MutableMap<String,String>, var filters: MutableList<Filter>,
-              var facts: Facts, var related: MutableMap<Int,Boolean>) {
-    inout fun prepare(names: MutableMap<String,String>, entries: MutableList<Entry>): Unit {
+              var facts: Facts, var related: MutableMap<Int,Boolean>, var lotStyles: MutableMap<String,Style>) {
+    inout fun prepare(names: MutableMap<String,String>, entries: MutableList<Entry>, styles: MutableMap<String,Style>): Unit {
+        this.lotStyles = collectLotStyles(entries,styles)
         if (this.has("--no-aliases")) {
             val none: MutableMap<String,String> = mutableMapOf()
             this.filters = queryProgram(this.flags,none)
@@ -154,7 +155,7 @@ fun toggle(k: String): Boolean {
         k == "--plot-total" || k == "--plot-amount" || k == "--add-budget" || k == "--budget" || k == "--unbudgeted" || k == "--strict-commodity" || k == "--pedantic" || k == "--pedantic-commodity" || k == "--check-payees" || k == "--auto-match" || k == "--rich-data" || k == "--detail" || k == "--invert" || k == "--strict" || k == "--time-report" || k == "--time-colon" || k == "--day-break" || k == "--base" || k == "--related" || k == "--related-all" || k == "--generated" || k == "--group-by-cumulative" || k == "--no-titles" || k == "--dc" || k == "--no-revalued" || k == "--revalued" || k == "--gain" || k == "--unrealized" || k == "--unround" || k == "--round" || k == "--market" || k == "--historical" || k == "--immediate" || k == "--quantity" ||
         k == "--both-directions" || k == "--latest" || k == "--check-in-file-order" || k == "--verify" || k == "--permissive" || k == "--ignore-assertions" || k == "--no-aliases" || k == "--recursive-aliases" || k == "--primary-date" ||
         k == "--daily" || k == "--monthly" || k == "--yearly" || k == "--weekly" || k == "--quarterly" ||
-        k == "--lots" || k == "--lot-prices" || k == "--lot-dates" || k == "--args-only" || k == "--empty" || k == "--no-total" || k == "--flat" ||
+        k == "--lots" || k == "--lot-prices" || k == "--lot-dates" || k == "--lot-tags" || k == "--lot-notes" || k == "--args-only" || k == "--empty" || k == "--no-total" || k == "--flat" ||
         k == "--no-subtotal" || k == "--cleared" || k == "--uncleared" || k == "--pending" ||
         k == "--effective" || k == "--real" || k == "--actual" || k == "--count" ||
         k == "--values" || k == "--no-color" || k == "--no-pager" || k == "--basis" ||
@@ -186,7 +187,7 @@ fun parse(args: Array<String>): Options {
     var path = ""
     if (args.size == 2 && (args[0] == "balance" || args[0] == "accounts") && !args[1].startsWith("-")) {
         flags["legacy"] = "true"
-        return Options(op(args[0]),args[1].clone(),flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf())
+        return Options(op(args[0]),args[1].clone(),flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf())
     }
     var i = 0
     var terms: MutableList<String> = mutableListOf()
@@ -244,7 +245,7 @@ fun parse(args: Array<String>): Options {
     if (flags.contains("--plot-total") && flags.contains("--plot-total-format")) flags["--format"] = get(flags,"--plot-total-format")
     if (flags.contains("--plot-amount") && flags.contains("--plot-amount-format")) flags["--format"] = get(flags,"--plot-amount-format")
     if (cmd == "select") cmd = selectReport(&flags)
-    return Options(cmd,path,flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf())
+    return Options(cmd,path,flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf())
 }
 
 public fun run(args: Array<String>): Result<Unit,IoError> {
@@ -288,7 +289,7 @@ public fun run(args: Array<String>): Result<Unit,IoError> {
     }
     localOptions(input,&o.flags)
     val book = journal(input,o)
-    o.prepare(book.names,book.entries)
+    o.prepare(book.names,book.entries,book.styles)
     if (o.has("--verify")) verify(book.entries)
     if (o.command == "convert") return convertFile(book,o)
     if (o.command == "source") return stdout.flush()

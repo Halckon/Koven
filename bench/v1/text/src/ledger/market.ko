@@ -104,7 +104,7 @@ fun valuation(a: Amount, day: String, book: Book, o: Options): Amount {
 
 fun pricePosting(p: Posting, day: String, book: Book, o: Options): Posting {
     val basis = o.has("--basis")
-    val base = if (basis) costBasis(p,o) else if (o.has("--immediate")) copyAmount(p.weight) else copyAmount(p.units)
+    val base = if (basis) settlementCost(p,o) else if (o.has("--immediate")) copyAmount(p.weight) else copyAmount(p.units)
     val use = o.has("--exchange") || (!basis && (!o.has("--immediate") || p.units.symbol == p.weight.symbol) &&
         (o.has("--market") || o.has("--historical") || o.has("--gain")))
     var a = if (use) valuation(base,day,book,o) else copyAmount(base)

@@ -176,7 +176,7 @@ fun transaction(t: Transaction, lines: MutableList<String>, defaultUnit: String,
             missing = posts.size
         } else if (!p.virtual) {
             if (p.raw.contains(" {") && p.raw.contains(" @")) {
-                val paid = costBasis(p,o)
+                val paid = settlementCost(p,o)
                 add(&balances,paid.symbol,paid.n)
             } else add(&balances,p.weight.symbol,p.weight.n)
         }
@@ -195,7 +195,18 @@ fun transaction(t: Transaction, lines: MutableList<String>, defaultUnit: String,
         val name = w.symbol.clone()
         val old = styles[name] ?: unitStyle()
         if (!styles.contains(name) || (old.precision == 0 && w.style.precision > 0 && get(names,code("format",name)) == "")) {
-            remember(&styles,name,w.style)
+            val exchange = p.raw.contains(" @") && before(p.raw," @").contains(" {") && costBasis(p,o).symbol != name
+            if (exchange && !styles.contains(name)) remember(&styles,name,counterStyle(p,name,w.n,w.style))
+            else remember(&styles,name,w.style)
+        }
+    }
+    if (posts.size == 2) {
+        val other = 1-missing
+        if (transferRequired(posts[other])) {
+            val mirror = transferLot(posts[missing],posts[other])
+            record(t,mirror,o,&history)
+            posts[missing] = mirror
+            return posts
         }
     }
     var full: MutableList<Posting> = mutableListOf()
@@ -204,7 +215,8 @@ fun transaction(t: Transaction, lines: MutableList<String>, defaultUnit: String,
             var inserted = false
             for ((unit,n) in balances) {
                 if (n == 0L) continue
-                val style = styles[unit] ?: unitStyle()
+                val base = styles[unit] ?: unitStyle()
+                val style = settlementStyle(posts,missing,unit,n,base)
                 val extra = implicit(p,unit,-n,style)
                 record(t,extra,o,&history)
                 full.add(extra)
@@ -324,11 +336,13 @@ fun journal(text: String, o: Options): Book {
         if (line.startsWith("format ")) {
             val style = amount(rest(line,7),"",comma)
             remember(&styles,style.symbol,style.style)
+            remember(&styles,"\0quote"+style.symbol,style.style)
             continue
         }
         if (line.startsWith("D ")) {
             val format = amount(rest(line,2),"",comma)
             remember(&styles,format.symbol,format.style)
+            remember(&styles,"\0quote"+format.symbol,format.style)
             defaultUnit = format.symbol.clone()
             names["default-commodity"] = defaultUnit.clone()
             continue
@@ -354,7 +368,7 @@ fun journal(text: String, o: Options): Book {
         val chars = line.toCharArray()
         if (!digit(chars[0])) {
             if (line.startsWith("P ")) {
-                if (wantPrices(o)) priceLine(rest(line,2),o,&prices)
+                priceLine(rest(line,2),o,&prices,&styles)
                 continue
             }
             if (!line.startsWith("account ") && !line.startsWith("commodity ") &&
@@ -421,11 +435,15 @@ fun journal(text: String, o: Options): Book {
         val finish = Stamp(now,0,"","","",i,false)
         charge(start,finish,o,names,&entries,&history)
     }
+    if (showLots(o) && !wantPrices(o) && !o.has("--basis")) {
+        val known = collectLotStyles(entries,styles)
+        for (e in entries) { applyLotStyles(e.posts,known,&styles) }
+    }
     if (!wantPrices(o)) return Book(entries,styles,prices,cycles,names)
     if (o.opt("--exchange").contains("=")) {
         val arg = o.opt("--exchange")
         val day = cutoff(o)
-        priceLine(day+" "+before(arg,"=")+" "+after(arg,"="),o,&prices)
+        priceLine(day+" "+before(arg,"=")+" "+after(arg,"="),o,&prices,&styles)
     }
     val rates = normalizePrices(prices,names,&styles)
     return Book(entries,styles,rates,cycles,names)

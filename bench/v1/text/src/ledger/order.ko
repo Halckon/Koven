@@ -89,6 +89,7 @@ fun renderRow(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: O
     }
     val symbol = symbolFor(t,p,a,o)
     advance(&sums,&symbols,symbol,a.n)
+    if (styles.contains("\0settle"+symbol)) add(&sums,settledCount("",symbol),1L)
     val periodic = o.has("interval")
     var divisor = 1L
     if (o.has("--average")) {
@@ -104,7 +105,7 @@ fun renderRow(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: O
     if (t.header == "forecast-hidden" || !show || !matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2)) return
     var sum = totals(sums,symbols,styles,"",0,o)
     val fmt = styles[symbol] ?: a.style
-    val shown = if (o.has("--unround") || symbol == "" || symbol == "s") a.n else rounded(a.n,fmt.precision)
+    val shown = if (styles.contains("\0settle"+symbol) || o.has("--unround") || symbol == "" || symbol == "s") a.n else rounded(a.n,fmt.precision)
     var running = sums[code("",symbol)] ?: 0L
     if (o.has("--average") || o.has("--deviation") || o.has("--percent")) {
         if (o.has("--average") && periodic) running = sums["avg:"+code(p.account,symbol)] ?: 0L

@@ -1,0 +1,790 @@
+{
+  "cases": {
+    "annotated/balance": {
+      "input": "2c57ea4d04469d1109c0940576a9cd7122387e973255c6102d2438a5d727ab0f",
+      "outputs": [
+        "c7cf7d41cbbdedb2adbeac1f13daf992c59e586975b691cbe21b109b2c91eb65",
+        "c7cf7d41cbbdedb2adbeac1f13daf992c59e586975b691cbe21b109b2c91eb65"
+      ]
+    },
+    "annotated/function": {
+      "input": "2c57ea4d04469d1109c0940576a9cd7122387e973255c6102d2438a5d727ab0f",
+      "outputs": [
+        "dd4b4fc1a30ee557ecea920b0a45c7b871ad06203023436f83159edc06c85b87",
+        "dd4b4fc1a30ee557ecea920b0a45c7b871ad06203023436f83159edc06c85b87"
+      ]
+    },
+    "annotated/register": {
+      "input": "2c57ea4d04469d1109c0940576a9cd7122387e973255c6102d2438a5d727ab0f",
+      "outputs": [
+        "5b6fb6eecebbe86f80f1793dcc774a56e4c801aee7dfd64e67f77801f8c79018",
+        "5b6fb6eecebbe86f80f1793dcc774a56e4c801aee7dfd64e67f77801f8c79018"
+      ]
+    },
+    "annotated/tags": {
+      "input": "2c57ea4d04469d1109c0940576a9cd7122387e973255c6102d2438a5d727ab0f",
+      "outputs": [
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c",
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c"
+      ]
+    },
+    "annotated/value": {
+      "input": "2c57ea4d04469d1109c0940576a9cd7122387e973255c6102d2438a5d727ab0f",
+      "outputs": [
+        "8d831bb29548fa64c56eeb8c6aa67e34f329d023b3423937cc79b33e6fca8513",
+        "8d831bb29548fa64c56eeb8c6aa67e34f329d023b3423937cc79b33e6fca8513"
+      ]
+    },
+    "date/balance": {
+      "input": "752c9c7916d5e4675b6a069ddb5ae9e9db43f52d126fe6dde66497301eb20fb1",
+      "outputs": [
+        "979b6bc71b9dc3557b454460446640b40ff7aad186ce6fc68386b657f7bd5f9f",
+        "979b6bc71b9dc3557b454460446640b40ff7aad186ce6fc68386b657f7bd5f9f"
+      ]
+    },
+    "date/function": {
+      "input": "752c9c7916d5e4675b6a069ddb5ae9e9db43f52d126fe6dde66497301eb20fb1",
+      "outputs": [
+        "05b20f7067b64f013a52e162a5fae226218c60aa51b9378a32ec9dfe66bede0c",
+        "05b20f7067b64f013a52e162a5fae226218c60aa51b9378a32ec9dfe66bede0c"
+      ]
+    },
+    "date/register": {
+      "input": "752c9c7916d5e4675b6a069ddb5ae9e9db43f52d126fe6dde66497301eb20fb1",
+      "outputs": [
+        "540067e30d13d23b9dd295d14a6c89878e7947984dd314a5faaeba8732287d78",
+        "540067e30d13d23b9dd295d14a6c89878e7947984dd314a5faaeba8732287d78"
+      ]
+    },
+    "date/tags": {
+      "input": "752c9c7916d5e4675b6a069ddb5ae9e9db43f52d126fe6dde66497301eb20fb1",
+      "outputs": [
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295",
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295"
+      ]
+    },
+    "date/value": {
+      "input": "752c9c7916d5e4675b6a069ddb5ae9e9db43f52d126fe6dde66497301eb20fb1",
+      "outputs": [
+        "bf3d1f3a2a79b123cb69410d35c90317c67a27b07d92e6b71906d75737d9a48b",
+        "bf3d1f3a2a79b123cb69410d35c90317c67a27b07d92e6b71906d75737d9a48b"
+      ]
+    },
+    "discount/balance": {
+      "input": "8624b792d72736f4d18051da379c939a44358489e2dd052caa5f4e0dddf85b33",
+      "outputs": [
+        "944a8c9adbe0f5aa3f7a0ba4d1fbcb6b33178e8b620f4c8d9ccbae3227668092",
+        "944a8c9adbe0f5aa3f7a0ba4d1fbcb6b33178e8b620f4c8d9ccbae3227668092"
+      ]
+    },
+    "discount/function": {
+      "input": "8624b792d72736f4d18051da379c939a44358489e2dd052caa5f4e0dddf85b33",
+      "outputs": [
+        "eed78770deab5a1e7c1742bc0d6fdfc1b89d41a509b049353f540635ec8f9ae2",
+        "eed78770deab5a1e7c1742bc0d6fdfc1b89d41a509b049353f540635ec8f9ae2"
+      ]
+    },
+    "discount/register": {
+      "input": "8624b792d72736f4d18051da379c939a44358489e2dd052caa5f4e0dddf85b33",
+      "outputs": [
+        "47282b1a97aedce12f3c0d71db0cfc0806075392f57da997add38d96aa097b33",
+        "47282b1a97aedce12f3c0d71db0cfc0806075392f57da997add38d96aa097b33"
+      ]
+    },
+    "discount/tags": {
+      "input": "8624b792d72736f4d18051da379c939a44358489e2dd052caa5f4e0dddf85b33",
+      "outputs": [
+        "19012ba9fdd56597e688d8c213cdcc8a79095a59b5b6791f4e5bd62a265312d0",
+        "19012ba9fdd56597e688d8c213cdcc8a79095a59b5b6791f4e5bd62a265312d0"
+      ]
+    },
+    "discount/value": {
+      "input": "8624b792d72736f4d18051da379c939a44358489e2dd052caa5f4e0dddf85b33",
+      "outputs": [
+        "b34f1a8316659515db20e1c7bc0dfc8c9fd4eeeea35cc7a80906701ccc442de8",
+        "b34f1a8316659515db20e1c7bc0dfc8c9fd4eeeea35cc7a80906701ccc442de8"
+      ]
+    },
+    "explicit/balance": {
+      "input": "eda3fe18376d1b17383a317b554d777bdb3afaaec41d4ad388c9b686a9cc6428",
+      "outputs": [
+        "c479f52bf2f9f61d99c1822df2f615a8a7b80f717bdaa0ff953edd523eb0348d",
+        "c479f52bf2f9f61d99c1822df2f615a8a7b80f717bdaa0ff953edd523eb0348d"
+      ]
+    },
+    "explicit/function": {
+      "input": "eda3fe18376d1b17383a317b554d777bdb3afaaec41d4ad388c9b686a9cc6428",
+      "outputs": [
+        "1f3ce5824b8b1e8f81cede93fe37e1dd364e0d2175edc18cf23ce07e87b5a2ea",
+        "1f3ce5824b8b1e8f81cede93fe37e1dd364e0d2175edc18cf23ce07e87b5a2ea"
+      ]
+    },
+    "explicit/register": {
+      "input": "eda3fe18376d1b17383a317b554d777bdb3afaaec41d4ad388c9b686a9cc6428",
+      "outputs": [
+        "9f1c585a083c7a0546f8cdfbac9e195740d40eeb50cdea099cc4bab2355c01df",
+        "9f1c585a083c7a0546f8cdfbac9e195740d40eeb50cdea099cc4bab2355c01df"
+      ]
+    },
+    "explicit/tags": {
+      "input": "eda3fe18376d1b17383a317b554d777bdb3afaaec41d4ad388c9b686a9cc6428",
+      "outputs": [
+        "9a3bf976c35647665f4bd0d1fb68c1d33b74a120af0cecdb50bae8c51ec0c6bc",
+        "9a3bf976c35647665f4bd0d1fb68c1d33b74a120af0cecdb50bae8c51ec0c6bc"
+      ]
+    },
+    "explicit/value": {
+      "input": "eda3fe18376d1b17383a317b554d777bdb3afaaec41d4ad388c9b686a9cc6428",
+      "outputs": [
+        "b1b4cf21c53536d4d92054799b216c5ec4c48ffa741e4416c86a6e2b4886baa0",
+        "b1b4cf21c53536d4d92054799b216c5ec4c48ffa741e4416c86a6e2b4886baa0"
+      ]
+    },
+    "fixed/balance": {
+      "input": "8ae50c51f1229eaf4b3c1a8b6ac2ad90d00ee34adce74a10774ed364cf878798",
+      "outputs": [
+        "20c6a65f4bc6eb827c2c9379a52c4fbaf2499f87e5dce0d712990c3baf495002",
+        "20c6a65f4bc6eb827c2c9379a52c4fbaf2499f87e5dce0d712990c3baf495002"
+      ]
+    },
+    "fixed/function": {
+      "input": "8ae50c51f1229eaf4b3c1a8b6ac2ad90d00ee34adce74a10774ed364cf878798",
+      "outputs": [
+        "46a45b9eef6a6f1ec59cdb96994f09e2cd2657736bdc7cd582eca7d5934ef8dd",
+        "46a45b9eef6a6f1ec59cdb96994f09e2cd2657736bdc7cd582eca7d5934ef8dd"
+      ]
+    },
+    "fixed/register": {
+      "input": "8ae50c51f1229eaf4b3c1a8b6ac2ad90d00ee34adce74a10774ed364cf878798",
+      "outputs": [
+        "052401e74367f8eb1a2e6dca58a9ba00c76cef1b284d9bb5b7bd33d1b670b0b0",
+        "052401e74367f8eb1a2e6dca58a9ba00c76cef1b284d9bb5b7bd33d1b670b0b0"
+      ]
+    },
+    "fixed/tags": {
+      "input": "8ae50c51f1229eaf4b3c1a8b6ac2ad90d00ee34adce74a10774ed364cf878798",
+      "outputs": [
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295",
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295"
+      ]
+    },
+    "fixed/value": {
+      "input": "8ae50c51f1229eaf4b3c1a8b6ac2ad90d00ee34adce74a10774ed364cf878798",
+      "outputs": [
+        "e5dc2bc3175d590cc6d02c94ff7e699c74eea4405b78d35e8773587c9a01d691",
+        "e5dc2bc3175d590cc6d02c94ff7e699c74eea4405b78d35e8773587c9a01d691"
+      ]
+    },
+    "foreign-sale/balance": {
+      "input": "a81d5cb4f58f55d47c44d6cff3b91ebe68a6ce3e86c774d6729757d9ecad3288",
+      "outputs": [
+        "87519993d5a245e0e0e6abe541c391228c27825fa1d54a14df59d69450154bd4",
+        "87519993d5a245e0e0e6abe541c391228c27825fa1d54a14df59d69450154bd4"
+      ]
+    },
+    "foreign-sale/function": {
+      "input": "a81d5cb4f58f55d47c44d6cff3b91ebe68a6ce3e86c774d6729757d9ecad3288",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "foreign-sale/register": {
+      "input": "a81d5cb4f58f55d47c44d6cff3b91ebe68a6ce3e86c774d6729757d9ecad3288",
+      "outputs": [
+        "667ff04e13a47a8e1ea925e2e16eb05cbc04e5091bed123bff356a467a9837fd",
+        "667ff04e13a47a8e1ea925e2e16eb05cbc04e5091bed123bff356a467a9837fd"
+      ]
+    },
+    "foreign-sale/tags": {
+      "input": "a81d5cb4f58f55d47c44d6cff3b91ebe68a6ce3e86c774d6729757d9ecad3288",
+      "outputs": [
+        "4f0000080ec502fbcacb9fb2bb299d0c991eefa22c776a6827aeb329f122a4c5",
+        "4f0000080ec502fbcacb9fb2bb299d0c991eefa22c776a6827aeb329f122a4c5"
+      ]
+    },
+    "foreign-sale/value": {
+      "input": "a81d5cb4f58f55d47c44d6cff3b91ebe68a6ce3e86c774d6729757d9ecad3288",
+      "outputs": [
+        "beb677f56d8251e40b5f846eaa72ce9c639c3b5a8f5d75545437555470a06d12",
+        "beb677f56d8251e40b5f846eaa72ce9c639c3b5a8f5d75545437555470a06d12"
+      ]
+    },
+    "foreign-total/balance": {
+      "input": "486fec95baf59229acede031560e6eaec8e02a9d74bb495de0d742f69cc3cc08",
+      "outputs": [
+        "42b1fed485196299502a8901dd1a5da7ed4cb0965845a2b1d70f662297d0eafc",
+        "42b1fed485196299502a8901dd1a5da7ed4cb0965845a2b1d70f662297d0eafc"
+      ]
+    },
+    "foreign-total/function": {
+      "input": "486fec95baf59229acede031560e6eaec8e02a9d74bb495de0d742f69cc3cc08",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "foreign-total/register": {
+      "input": "486fec95baf59229acede031560e6eaec8e02a9d74bb495de0d742f69cc3cc08",
+      "outputs": [
+        "057b88961de3bdd9645ca8460eee79192d40f43776755ce8d7ea8aa362467f0d",
+        "057b88961de3bdd9645ca8460eee79192d40f43776755ce8d7ea8aa362467f0d"
+      ]
+    },
+    "foreign-total/tags": {
+      "input": "486fec95baf59229acede031560e6eaec8e02a9d74bb495de0d742f69cc3cc08",
+      "outputs": [
+        "386eca120482b85d86cd66edf7c1ef5242a4c8e458d261193d1b55e88a5018bb",
+        "386eca120482b85d86cd66edf7c1ef5242a4c8e458d261193d1b55e88a5018bb"
+      ]
+    },
+    "foreign-total/value": {
+      "input": "486fec95baf59229acede031560e6eaec8e02a9d74bb495de0d742f69cc3cc08",
+      "outputs": [
+        "4cb716e68128dfc846d0868c730ccd38daca2f46c20a8a78d9ba620f3a485492",
+        "4cb716e68128dfc846d0868c730ccd38daca2f46c20a8a78d9ba620f3a485492"
+      ]
+    },
+    "foreign/balance": {
+      "input": "c563d0f342f96d2d6cfcecc32057de9d44d91e40f676f96ad99ffa79fd0c6e6f",
+      "outputs": [
+        "149f3cd123ec4e8393fc2d26ad677970928dd5f21ca37e827d60d268310c7cdb",
+        "149f3cd123ec4e8393fc2d26ad677970928dd5f21ca37e827d60d268310c7cdb"
+      ]
+    },
+    "foreign/function": {
+      "input": "c563d0f342f96d2d6cfcecc32057de9d44d91e40f676f96ad99ffa79fd0c6e6f",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "foreign/register": {
+      "input": "c563d0f342f96d2d6cfcecc32057de9d44d91e40f676f96ad99ffa79fd0c6e6f",
+      "outputs": [
+        "dd8ddb60c4a74bce3fde5cd4b02f7e50aaaf34db1db100ea006f1fff82ff654f",
+        "dd8ddb60c4a74bce3fde5cd4b02f7e50aaaf34db1db100ea006f1fff82ff654f"
+      ]
+    },
+    "foreign/tags": {
+      "input": "c563d0f342f96d2d6cfcecc32057de9d44d91e40f676f96ad99ffa79fd0c6e6f",
+      "outputs": [
+        "3ba9b28ecb7ecd714c46bd6b08bd6353779ca139d2cde0ce1011920c959c6a64",
+        "3ba9b28ecb7ecd714c46bd6b08bd6353779ca139d2cde0ce1011920c959c6a64"
+      ]
+    },
+    "foreign/value": {
+      "input": "c563d0f342f96d2d6cfcecc32057de9d44d91e40f676f96ad99ffa79fd0c6e6f",
+      "outputs": [
+        "e3ad40df290f77196cf51b464d9c70a1a54451937708e06b2e50480eeebe7aae",
+        "e3ad40df290f77196cf51b464d9c70a1a54451937708e06b2e50480eeebe7aae"
+      ]
+    },
+    "fraction/balance": {
+      "input": "0394e0347d02e5c4b3e164a72f52cd6aa119cad49f6bc13762a8d00a298b65b8",
+      "outputs": [
+        "479e1300d5cef238e31f4c386f1134765996735b360383f59e57572c427080a3",
+        "479e1300d5cef238e31f4c386f1134765996735b360383f59e57572c427080a3"
+      ]
+    },
+    "fraction/function": {
+      "input": "0394e0347d02e5c4b3e164a72f52cd6aa119cad49f6bc13762a8d00a298b65b8",
+      "outputs": [
+        "8379b21297a04a6db6bdac75a0622f25ce327126db67c0911ff7f19b84255cd7",
+        "8379b21297a04a6db6bdac75a0622f25ce327126db67c0911ff7f19b84255cd7"
+      ]
+    },
+    "fraction/register": {
+      "input": "0394e0347d02e5c4b3e164a72f52cd6aa119cad49f6bc13762a8d00a298b65b8",
+      "outputs": [
+        "bace3a7c09789452af6da8a32870e4eed983c27c85913a8e4bb2bf704006d9cf",
+        "bace3a7c09789452af6da8a32870e4eed983c27c85913a8e4bb2bf704006d9cf"
+      ]
+    },
+    "fraction/tags": {
+      "input": "0394e0347d02e5c4b3e164a72f52cd6aa119cad49f6bc13762a8d00a298b65b8",
+      "outputs": [
+        "b344ca6f5db0f9ae00c1d3b2f16e38696ed921bbed865f1217efc13255ff4fe9",
+        "b344ca6f5db0f9ae00c1d3b2f16e38696ed921bbed865f1217efc13255ff4fe9"
+      ]
+    },
+    "fraction/value": {
+      "input": "0394e0347d02e5c4b3e164a72f52cd6aa119cad49f6bc13762a8d00a298b65b8",
+      "outputs": [
+        "39a87a8c2f37dc3a8ff0c6cb770777e2658116e3033e6e910879407c30676aad",
+        "39a87a8c2f37dc3a8ff0c6cb770777e2658116e3033e6e910879407c30676aad"
+      ]
+    },
+    "negative/balance": {
+      "input": "a4664ff38f3472f6bda1a8c4acc84031e5ac4ef9cd19b42328bda9fbb860b1ab",
+      "outputs": [
+        "db3dbcca0cf2a2d13c3dc11249f83acec63539fdb8ac8fe1153913e1c8cb8750",
+        "db3dbcca0cf2a2d13c3dc11249f83acec63539fdb8ac8fe1153913e1c8cb8750"
+      ]
+    },
+    "negative/function": {
+      "input": "a4664ff38f3472f6bda1a8c4acc84031e5ac4ef9cd19b42328bda9fbb860b1ab",
+      "outputs": [
+        "46a45b9eef6a6f1ec59cdb96994f09e2cd2657736bdc7cd582eca7d5934ef8dd",
+        "46a45b9eef6a6f1ec59cdb96994f09e2cd2657736bdc7cd582eca7d5934ef8dd"
+      ]
+    },
+    "negative/register": {
+      "input": "a4664ff38f3472f6bda1a8c4acc84031e5ac4ef9cd19b42328bda9fbb860b1ab",
+      "outputs": [
+        "853b1129a9ec531ee3796a8e263777c4864080bf2edbcc51613d1deae6121a30",
+        "853b1129a9ec531ee3796a8e263777c4864080bf2edbcc51613d1deae6121a30"
+      ]
+    },
+    "negative/tags": {
+      "input": "a4664ff38f3472f6bda1a8c4acc84031e5ac4ef9cd19b42328bda9fbb860b1ab",
+      "outputs": [
+        "e79c366c9d7192ef21beeb79240bad7438b35e99cfda7d6a0b78448e75457df5",
+        "e79c366c9d7192ef21beeb79240bad7438b35e99cfda7d6a0b78448e75457df5"
+      ]
+    },
+    "negative/value": {
+      "input": "a4664ff38f3472f6bda1a8c4acc84031e5ac4ef9cd19b42328bda9fbb860b1ab",
+      "outputs": [
+        "941bbbc36ee88304c0e1f5d878b38b73edb74a9dbcc50058b67b2fe435ea2fe1",
+        "941bbbc36ee88304c0e1f5d878b38b73edb74a9dbcc50058b67b2fe435ea2fe1"
+      ]
+    },
+    "partial/balance": {
+      "input": "928eb64d703fc159db3a8c0c52507bd9189b45abca975575e744e6bfea355c19",
+      "outputs": [
+        "b3c648dd0a732f4956ba49aecd80db5ab06702afcdc41ce08ea452db2caf572d",
+        "b3c648dd0a732f4956ba49aecd80db5ab06702afcdc41ce08ea452db2caf572d"
+      ]
+    },
+    "partial/function": {
+      "input": "928eb64d703fc159db3a8c0c52507bd9189b45abca975575e744e6bfea355c19",
+      "outputs": [
+        "e438b5e1ef1dd90d95bf1ac571d245260de0b6133e7838e95f98281d9f2298a2",
+        "e438b5e1ef1dd90d95bf1ac571d245260de0b6133e7838e95f98281d9f2298a2"
+      ]
+    },
+    "partial/register": {
+      "input": "928eb64d703fc159db3a8c0c52507bd9189b45abca975575e744e6bfea355c19",
+      "outputs": [
+        "a356dc99b1d4e195bf1ad4bc6e48af071ffafc072313e308ad84f7b6f031d443",
+        "a356dc99b1d4e195bf1ad4bc6e48af071ffafc072313e308ad84f7b6f031d443"
+      ]
+    },
+    "partial/tags": {
+      "input": "928eb64d703fc159db3a8c0c52507bd9189b45abca975575e744e6bfea355c19",
+      "outputs": [
+        "9d53732baf8e47482d055eaf16bc680e38bb0fd2b332d6b3449310d70801066a",
+        "9d53732baf8e47482d055eaf16bc680e38bb0fd2b332d6b3449310d70801066a"
+      ]
+    },
+    "partial/value": {
+      "input": "928eb64d703fc159db3a8c0c52507bd9189b45abca975575e744e6bfea355c19",
+      "outputs": [
+        "cf9c354978635948011375bab927e2878805795c9ab38f8c7f590dafc920e63f",
+        "cf9c354978635948011375bab927e2878805795c9ab38f8c7f590dafc920e63f"
+      ]
+    },
+    "premium/balance": {
+      "input": "19c00411ab5f4823d399be1779e80724c6fe308d833873e8f0170ec3a0bdc84d",
+      "outputs": [
+        "4f8b35e474558c1c2d55715c721dac348d900787ec1a7c18ab63ad5a0db71c1b",
+        "4f8b35e474558c1c2d55715c721dac348d900787ec1a7c18ab63ad5a0db71c1b"
+      ]
+    },
+    "premium/function": {
+      "input": "19c00411ab5f4823d399be1779e80724c6fe308d833873e8f0170ec3a0bdc84d",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "premium/register": {
+      "input": "19c00411ab5f4823d399be1779e80724c6fe308d833873e8f0170ec3a0bdc84d",
+      "outputs": [
+        "7a46ede756414cc37126f0a98ff6bc1f4edfd1cb68c59cbfe623b196409f3427",
+        "7a46ede756414cc37126f0a98ff6bc1f4edfd1cb68c59cbfe623b196409f3427"
+      ]
+    },
+    "premium/tags": {
+      "input": "19c00411ab5f4823d399be1779e80724c6fe308d833873e8f0170ec3a0bdc84d",
+      "outputs": [
+        "3a67a2fe154e60affbf86bf4c8630a3e4704ee791743f9dc91864d3c6f548476",
+        "3a67a2fe154e60affbf86bf4c8630a3e4704ee791743f9dc91864d3c6f548476"
+      ]
+    },
+    "premium/value": {
+      "input": "19c00411ab5f4823d399be1779e80724c6fe308d833873e8f0170ec3a0bdc84d",
+      "outputs": [
+        "bbab3e0305fc280a4f4d95d8e5676f098602dc20d65d289aaaa66617cc8b7ae3",
+        "bbab3e0305fc280a4f4d95d8e5676f098602dc20d65d289aaaa66617cc8b7ae3"
+      ]
+    },
+    "price/balance": {
+      "input": "ec0b775ff9f456547c45f560ea4dc69122f5ed1e85c43b0666b88a16fc5bda39",
+      "outputs": [
+        "a0d67600bda3eb059b35742e1f33527a7d0d8d33685a921ade3f002c4310962a",
+        "a0d67600bda3eb059b35742e1f33527a7d0d8d33685a921ade3f002c4310962a"
+      ]
+    },
+    "price/function": {
+      "input": "ec0b775ff9f456547c45f560ea4dc69122f5ed1e85c43b0666b88a16fc5bda39",
+      "outputs": [
+        "01ffd121845f1fac47b6a23c7845f374e54d35d2aacad95849b54389cc9a9a02",
+        "01ffd121845f1fac47b6a23c7845f374e54d35d2aacad95849b54389cc9a9a02"
+      ]
+    },
+    "price/register": {
+      "input": "ec0b775ff9f456547c45f560ea4dc69122f5ed1e85c43b0666b88a16fc5bda39",
+      "outputs": [
+        "6b09cff044861ac94c328c928b26ac8086ede3152ef3e5ebc0fd8b7d18bbbaf9",
+        "6b09cff044861ac94c328c928b26ac8086ede3152ef3e5ebc0fd8b7d18bbbaf9"
+      ]
+    },
+    "price/tags": {
+      "input": "ec0b775ff9f456547c45f560ea4dc69122f5ed1e85c43b0666b88a16fc5bda39",
+      "outputs": [
+        "9d53732baf8e47482d055eaf16bc680e38bb0fd2b332d6b3449310d70801066a",
+        "9d53732baf8e47482d055eaf16bc680e38bb0fd2b332d6b3449310d70801066a"
+      ]
+    },
+    "price/value": {
+      "input": "ec0b775ff9f456547c45f560ea4dc69122f5ed1e85c43b0666b88a16fc5bda39",
+      "outputs": [
+        "cf9c354978635948011375bab927e2878805795c9ab38f8c7f590dafc920e63f",
+        "cf9c354978635948011375bab927e2878805795c9ab38f8c7f590dafc920e63f"
+      ]
+    },
+    "quoted/balance": {
+      "input": "243dbf6a156b37f0e84598a29fff1e5b493dd1dd2cee97306a1b7b7d91c041b3",
+      "outputs": [
+        "09f67c5572e839bc364b404be517b2f659369eefb7f7156b6defa131367abc52",
+        "09f67c5572e839bc364b404be517b2f659369eefb7f7156b6defa131367abc52"
+      ]
+    },
+    "quoted/function": {
+      "input": "243dbf6a156b37f0e84598a29fff1e5b493dd1dd2cee97306a1b7b7d91c041b3",
+      "outputs": [
+        "4d5b6ef79f1ce32001d2b09a4c693f40920e02c6c645c2d75ca740dbdd8b3d08",
+        "4d5b6ef79f1ce32001d2b09a4c693f40920e02c6c645c2d75ca740dbdd8b3d08"
+      ]
+    },
+    "quoted/register": {
+      "input": "243dbf6a156b37f0e84598a29fff1e5b493dd1dd2cee97306a1b7b7d91c041b3",
+      "outputs": [
+        "9f990f49975492cb0b2e2a56e86e72881fecae4a281f6248d61111944db83100",
+        "9f990f49975492cb0b2e2a56e86e72881fecae4a281f6248d61111944db83100"
+      ]
+    },
+    "quoted/tags": {
+      "input": "243dbf6a156b37f0e84598a29fff1e5b493dd1dd2cee97306a1b7b7d91c041b3",
+      "outputs": [
+        "9d77acc562702deffecd3160dbabab51e2d5a1cee519ebce08b11a0486608deb",
+        "9d77acc562702deffecd3160dbabab51e2d5a1cee519ebce08b11a0486608deb"
+      ]
+    },
+    "quoted/value": {
+      "input": "243dbf6a156b37f0e84598a29fff1e5b493dd1dd2cee97306a1b7b7d91c041b3",
+      "outputs": [
+        "12d2de5e6142119b449d3aebc0e183f717abaa7984a6523222e394de706d8193",
+        "12d2de5e6142119b449d3aebc0e183f717abaa7984a6523222e394de706d8193"
+      ]
+    },
+    "sold-total/balance": {
+      "input": "c4d465e05cdf0c36fc976dbf1bc3855768e7dc8f3b6109c0099c1a26ad458dcf",
+      "outputs": [
+        "35ba08754273d5d65731adfde7540213e5fda62f4e3b775b9be5a715403fd5f3",
+        "35ba08754273d5d65731adfde7540213e5fda62f4e3b775b9be5a715403fd5f3"
+      ]
+    },
+    "sold-total/function": {
+      "input": "c4d465e05cdf0c36fc976dbf1bc3855768e7dc8f3b6109c0099c1a26ad458dcf",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "sold-total/register": {
+      "input": "c4d465e05cdf0c36fc976dbf1bc3855768e7dc8f3b6109c0099c1a26ad458dcf",
+      "outputs": [
+        "24d4bef887033d51e6e7edc59f50dba21c65eb4fdd40a670f091b444b517740f",
+        "24d4bef887033d51e6e7edc59f50dba21c65eb4fdd40a670f091b444b517740f"
+      ]
+    },
+    "sold-total/tags": {
+      "input": "c4d465e05cdf0c36fc976dbf1bc3855768e7dc8f3b6109c0099c1a26ad458dcf",
+      "outputs": [
+        "7c8aa98c2d51a9e50f66e625d5fcc1444f20b7459ac753e4d77b96d945bd0ac7",
+        "7c8aa98c2d51a9e50f66e625d5fcc1444f20b7459ac753e4d77b96d945bd0ac7"
+      ]
+    },
+    "sold-total/value": {
+      "input": "c4d465e05cdf0c36fc976dbf1bc3855768e7dc8f3b6109c0099c1a26ad458dcf",
+      "outputs": [
+        "c0617c7bfb604129f0e1575644f7df78259b5693de325f347c8dcfad3fa455ca",
+        "c0617c7bfb604129f0e1575644f7df78259b5693de325f347c8dcfad3fa455ca"
+      ]
+    },
+    "sold/balance": {
+      "input": "c41dd5607ad8ea633f2023a0d79b6d377a526ca8bb48b41f9072f33207739227",
+      "outputs": [
+        "35ba08754273d5d65731adfde7540213e5fda62f4e3b775b9be5a715403fd5f3",
+        "35ba08754273d5d65731adfde7540213e5fda62f4e3b775b9be5a715403fd5f3"
+      ]
+    },
+    "sold/function": {
+      "input": "c41dd5607ad8ea633f2023a0d79b6d377a526ca8bb48b41f9072f33207739227",
+      "outputs": [
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38",
+        "65e2cd84738bfa88bc95e710b2f5ef9e31832b2efb4b49e3dbfc86b2d2d35f38"
+      ]
+    },
+    "sold/register": {
+      "input": "c41dd5607ad8ea633f2023a0d79b6d377a526ca8bb48b41f9072f33207739227",
+      "outputs": [
+        "56ffb0b3cfae47da7f043f0e7ccbb69e6534d7d4a5f0db8ec315f6f94ed74dd6",
+        "56ffb0b3cfae47da7f043f0e7ccbb69e6534d7d4a5f0db8ec315f6f94ed74dd6"
+      ]
+    },
+    "sold/tags": {
+      "input": "c41dd5607ad8ea633f2023a0d79b6d377a526ca8bb48b41f9072f33207739227",
+      "outputs": [
+        "7c8aa98c2d51a9e50f66e625d5fcc1444f20b7459ac753e4d77b96d945bd0ac7",
+        "7c8aa98c2d51a9e50f66e625d5fcc1444f20b7459ac753e4d77b96d945bd0ac7"
+      ]
+    },
+    "sold/value": {
+      "input": "c41dd5607ad8ea633f2023a0d79b6d377a526ca8bb48b41f9072f33207739227",
+      "outputs": [
+        "cdeea4268e25b222c420c739750e8625449baf7d3bf74f2158278f0a54daf6e5",
+        "cdeea4268e25b222c420c739750e8625449baf7d3bf74f2158278f0a54daf6e5"
+      ]
+    },
+    "subcent/balance": {
+      "input": "9da8cdd872f99ee528107856d89d22b87e274413b3bba5b95f7ab3fa778d1ba2",
+      "outputs": [
+        "63a3ae59ebffb9918baf61710c28be19a86717bbaca14dbe3e2399d64aeba86a",
+        "0fb492ac836f8b1e77932692cf38ad9763a4a760c334bae3f334126408db51c8"
+      ]
+    },
+    "subcent/function": {
+      "input": "9da8cdd872f99ee528107856d89d22b87e274413b3bba5b95f7ab3fa778d1ba2",
+      "outputs": [
+        "57687c517cc0c727ee40d8f402c628ecf675d4dadd46f0c7211d0afe8bf5bbae",
+        "1c7d07aef383355d82083b63fbcadbe4305cf8bb1d172acad3ee297be90adce9"
+      ]
+    },
+    "subcent/register": {
+      "input": "9da8cdd872f99ee528107856d89d22b87e274413b3bba5b95f7ab3fa778d1ba2",
+      "outputs": [
+        "6434627f98428f3b32ad0c2168c3483dd9548b1291ba4042bc4c6bfe02075ef1",
+        "16ff50001c1a1ac22910b3965444bd1efcd5a1e66bd774ac170780b1d3d8b85b"
+      ]
+    },
+    "subcent/tags": {
+      "input": "9da8cdd872f99ee528107856d89d22b87e274413b3bba5b95f7ab3fa778d1ba2",
+      "outputs": [
+        "fc8a00222490bb4d1b6bfe420c5feab34daa046fb319b9448101a26f3a419580",
+        "a6ac90bcd6bd65eda142d9d7a8c5e3be523bea60c247e3603378c3e38ebab6eb"
+      ]
+    },
+    "subcent/value": {
+      "input": "9da8cdd872f99ee528107856d89d22b87e274413b3bba5b95f7ab3fa778d1ba2",
+      "outputs": [
+        "bb491122bfa88f671a2e89aeec077f59990c74608596750343c0d2781bf195a9",
+        "02f0fe25d4049cb674eefe9d395b7617952446f64070d2170cf1e735490fc17b"
+      ]
+    },
+    "tag/balance": {
+      "input": "032a8eaf10d97a128fb7f44a23f6f262000bd862662e5371bd3394e112a56c42",
+      "outputs": [
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c",
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c"
+      ]
+    },
+    "tag/function": {
+      "input": "032a8eaf10d97a128fb7f44a23f6f262000bd862662e5371bd3394e112a56c42",
+      "outputs": [
+        "f4fe102757d4d3c59bb483a50cc8630702cebac6339d64536cc9dbe2b289cd11",
+        "f4fe102757d4d3c59bb483a50cc8630702cebac6339d64536cc9dbe2b289cd11"
+      ]
+    },
+    "tag/register": {
+      "input": "032a8eaf10d97a128fb7f44a23f6f262000bd862662e5371bd3394e112a56c42",
+      "outputs": [
+        "6bb13bb44e866078c23c3ea45c65462911422169871caa2a74c724e027847df4",
+        "6bb13bb44e866078c23c3ea45c65462911422169871caa2a74c724e027847df4"
+      ]
+    },
+    "tag/tags": {
+      "input": "032a8eaf10d97a128fb7f44a23f6f262000bd862662e5371bd3394e112a56c42",
+      "outputs": [
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c",
+        "2f8694f82985a241ec63351b51e0ef104aa60f3af720ec253eb3d0bbb0d7d65c"
+      ]
+    },
+    "tag/value": {
+      "input": "032a8eaf10d97a128fb7f44a23f6f262000bd862662e5371bd3394e112a56c42",
+      "outputs": [
+        "9472fed3c0c914cbe2c6cf7559a9dbe9ff3201e29c48c54725a9b40eb2349281",
+        "9472fed3c0c914cbe2c6cf7559a9dbe9ff3201e29c48c54725a9b40eb2349281"
+      ]
+    },
+    "total/balance": {
+      "input": "1363e4a7988f512bf78f21518f4924880f36a5e2db91dfe5126dff9c95dc83f3",
+      "outputs": [
+        "608ff9b15c52a821342ce7e8c751a656fd8553e2eb517c6de6c02da3e30e70ff",
+        "608ff9b15c52a821342ce7e8c751a656fd8553e2eb517c6de6c02da3e30e70ff"
+      ]
+    },
+    "total/function": {
+      "input": "1363e4a7988f512bf78f21518f4924880f36a5e2db91dfe5126dff9c95dc83f3",
+      "outputs": [
+        "4bc0326136c933e3e248177bed7963f45ed161f9967c642885f6191096ae21e1",
+        "4bc0326136c933e3e248177bed7963f45ed161f9967c642885f6191096ae21e1"
+      ]
+    },
+    "total/register": {
+      "input": "1363e4a7988f512bf78f21518f4924880f36a5e2db91dfe5126dff9c95dc83f3",
+      "outputs": [
+        "0ba434884a3a15e93881492d4721b614f41689cd7570b8e1e80650c32da578b9",
+        "0ba434884a3a15e93881492d4721b614f41689cd7570b8e1e80650c32da578b9"
+      ]
+    },
+    "total/tags": {
+      "input": "1363e4a7988f512bf78f21518f4924880f36a5e2db91dfe5126dff9c95dc83f3",
+      "outputs": [
+        "3517ebce43eae33315d6682a7511eeac0b0ccce3c6942dd89063519047098f1f",
+        "3517ebce43eae33315d6682a7511eeac0b0ccce3c6942dd89063519047098f1f"
+      ]
+    },
+    "total/value": {
+      "input": "1363e4a7988f512bf78f21518f4924880f36a5e2db91dfe5126dff9c95dc83f3",
+      "outputs": [
+        "7fda0e8773772c1955188a419eaca5cf3935a7c18d21b50ae60829146b8dce30",
+        "7fda0e8773772c1955188a419eaca5cf3935a7c18d21b50ae60829146b8dce30"
+      ]
+    },
+    "two/balance": {
+      "input": "bd955ebb8ac20c5a326c548d1ba2a54c0bffc2cc0f11e38ee446c5f4e6d676e9",
+      "outputs": [
+        "f462c93b83563392d865682b3755f5688a235c80b517ff917dc3b013e0bf371d",
+        "f462c93b83563392d865682b3755f5688a235c80b517ff917dc3b013e0bf371d"
+      ]
+    },
+    "two/function": {
+      "input": "bd955ebb8ac20c5a326c548d1ba2a54c0bffc2cc0f11e38ee446c5f4e6d676e9",
+      "outputs": [
+        "3a0ec6f70ee6097540d85b03e7ee28aded20408c70aa46b1bb019eb14bf825e3",
+        "3a0ec6f70ee6097540d85b03e7ee28aded20408c70aa46b1bb019eb14bf825e3"
+      ]
+    },
+    "two/register": {
+      "input": "bd955ebb8ac20c5a326c548d1ba2a54c0bffc2cc0f11e38ee446c5f4e6d676e9",
+      "outputs": [
+        "6204f8db952635d9d862faab9b84bfa626a8d2017a6d4a8c5c726e8e002b83df",
+        "6204f8db952635d9d862faab9b84bfa626a8d2017a6d4a8c5c726e8e002b83df"
+      ]
+    },
+    "two/tags": {
+      "input": "bd955ebb8ac20c5a326c548d1ba2a54c0bffc2cc0f11e38ee446c5f4e6d676e9",
+      "outputs": [
+        "231335791ffa5b2c9d487559e769532c74e41d52aa2e6f191aa539cb1ed3b7e7",
+        "231335791ffa5b2c9d487559e769532c74e41d52aa2e6f191aa539cb1ed3b7e7"
+      ]
+    },
+    "two/value": {
+      "input": "bd955ebb8ac20c5a326c548d1ba2a54c0bffc2cc0f11e38ee446c5f4e6d676e9",
+      "outputs": [
+        "8152b665231f9663028abeafc4a411b179dfe6b9c645886bf591af44d4152c5c",
+        "8152b665231f9663028abeafc4a411b179dfe6b9c645886bf591af44d4152c5c"
+      ]
+    },
+    "unit/balance": {
+      "input": "f45b9bf87b929402a3ea348ae29005bea255e59449d4fe98cf64704869a3370f",
+      "outputs": [
+        "cc026ef996bec3d509072d772be7ff54bf7375f7fe2a65b94fb6fc2262e870ce",
+        "cc026ef996bec3d509072d772be7ff54bf7375f7fe2a65b94fb6fc2262e870ce"
+      ]
+    },
+    "unit/function": {
+      "input": "f45b9bf87b929402a3ea348ae29005bea255e59449d4fe98cf64704869a3370f",
+      "outputs": [
+        "5c9b173e5ac90ba94cfad6d238e2ca48cc2760fe22d0830d3fa7e9244abde11c",
+        "5c9b173e5ac90ba94cfad6d238e2ca48cc2760fe22d0830d3fa7e9244abde11c"
+      ]
+    },
+    "unit/register": {
+      "input": "f45b9bf87b929402a3ea348ae29005bea255e59449d4fe98cf64704869a3370f",
+      "outputs": [
+        "a3b3303e85eeb18cf0fff89665ffef1e41c2d86a48e0ec642cf5f3b1318a7933",
+        "a3b3303e85eeb18cf0fff89665ffef1e41c2d86a48e0ec642cf5f3b1318a7933"
+      ]
+    },
+    "unit/tags": {
+      "input": "f45b9bf87b929402a3ea348ae29005bea255e59449d4fe98cf64704869a3370f",
+      "outputs": [
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295",
+        "f62f1499e39c964cd9f102f56d61c546f88a91621cae18bc2535e8d474d49295"
+      ]
+    },
+    "unit/value": {
+      "input": "f45b9bf87b929402a3ea348ae29005bea255e59449d4fe98cf64704869a3370f",
+      "outputs": [
+        "8d831bb29548fa64c56eeb8c6aa67e34f329d023b3423937cc79b33e6fca8513",
+        "8d831bb29548fa64c56eeb8c6aa67e34f329d023b3423937cc79b33e6fca8513"
+      ]
+    }
+  },
+  "commands": {
+    "balance": [
+      "bal",
+      "--lots"
+    ],
+    "function": [
+      "reg",
+      "-F",
+      "%(lot_price(amount)) %(lot_date(display_amount)) %(lot_tag) %(lot_tag(10 ABC))\\n"
+    ],
+    "register": [
+      "reg",
+      "--lots",
+      "-F",
+      "%(account)|%(amount)|%(lot_date)|%(lot_price)|%(lot_tag)|%(price)|%(cost)|%(has_cost)\\n"
+    ],
+    "tags": [
+      "bal",
+      "--lot-tags"
+    ],
+    "value": [
+      "reg",
+      "-F",
+      "%(cost)|%(price)|%(lot_price)\\n"
+    ]
+  },
+  "commit": "81c26c7b97cb511a5d274dd4017a289ef820877b",
+  "reference": "45f967649ce830198207803e19771ed0b55a2debf89ac6380311f0c7617c55b1",
+  "samples": {
+    "annotated": "10 ABC {$150.00} [2024-01-01] (alpha)",
+    "date": "10 ABC [2024/01/01]",
+    "discount": "2 ABC {$9} @@ $7",
+    "explicit": "10 ABC {$5.00} (abc)\n    B    $-50.00",
+    "fixed": "10 ABC {{=$150.00}}",
+    "foreign": "2 ABC {$4} @ EUR6",
+    "foreign-sale": "-2 ABC {$4} @ EUR6",
+    "foreign-total": "2 ABC {$4} @@ EUR6",
+    "fraction": "1 ABC @ $1.00\n    B\n\n2025/03/01 Buy\n    A    0.5 ABC @ $1",
+    "negative": "-10 ABC {{=$150.00}}",
+    "partial": "10 ABC {$150.00} @ $150.00",
+    "premium": "2 ABC {$4} @ $8",
+    "price": "10 ABC @ $150.00",
+    "quoted": "10 ABC @ $5.50",
+    "sold": "-2 ABC {$4} @ $8",
+    "sold-total": "-2 ABC {$4} @@ $20",
+    "subcent": "0.001 ABC @ $0.600",
+    "tag": "10 ABC (alpha)",
+    "total": "10 ABC @@ $150.00",
+    "two": "2 ABC {$32.00} (C)\n    B\n\n2024/01/01 Buy\n    A    8 ABC {$5.50} (D)",
+    "unit": "10 ABC {$150.00}"
+  }
+}

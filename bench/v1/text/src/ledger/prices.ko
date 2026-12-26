@@ -5,7 +5,7 @@ import koven.algorithms.*
 class Quote(val day: String, val clock: String, val source: String, val target: String,
             val rate: Long, val precision: Int, val seq: Int, val explicit: Boolean)
 
-fun priceLine(raw: String, o: Options, inout prices: MutableList<Quote>): Unit {
+fun priceLine(raw: String, o: Options, inout prices: MutableList<Quote>, inout styles: MutableMap<String,Style>): Unit {
     var s = before(replaceText(raw,"\t"," "),";").trim()
     if (s == "") return
     val first = before(s," ")
@@ -23,7 +23,11 @@ fun priceLine(raw: String, o: Options, inout prices: MutableList<Quote>): Unit {
     var source = before(s," ")
     if (s.startsWith("\"")) source = "\""+before(rest(s,1),"\"")+"\""
     if (source == "" || source.byteLength() >= s.byteLength()) die("Expected a commodity and price")
-    val cost = amount(rest(s,source.byteLength()),"",o.has("--decimal-comma"))
+    val quote = rest(s,source.byteLength()).trim()
+    // A basket expression does not establish a single currency style.
+    if (!wantPrices(o) && quote.startsWith("(")) return
+    val cost = amount(quote,"",o.has("--decimal-comma"))
+    remember(&styles,"\0quote"+cost.symbol,cost.style)
     val seq = prices.size
     prices.add(Quote(day,clock,unquote(source),cost.symbol.clone(),cost.n,cost.style.precision,seq,true))
 }

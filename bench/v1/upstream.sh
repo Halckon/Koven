@@ -5,7 +5,7 @@ set -euo pipefail
 : "${WORK:?}" "${EVIDENCE:?}"
 if [[ $# == 0 ]]; then
     result=0
-    for phase in go bbolt cron lox goawk vectors hash jq queue; do
+    for phase in go bbolt cron lox goawk vectors hash jq queue extras; do
         printf '::group::%s\n' "$phase"
         bash "$0" "$phase" || result=1
         printf '::endgroup::\n'
@@ -85,6 +85,12 @@ make -C beanstalkd -j 2 CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17" beanstalkd
 export CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17"
 python3 "$driver" recovery 2 queue_persistence --current
 python3 "$driver" queue 8 queue_cases '^binlog_(?!v5$)'
+;;
+extras)
+checkout mongoose cesanta/mongoose 96cb3f81d145c30883f141fd2fc7b0963b01a422
+make -C mongoose/tutorials/http/http-server CC=clang example
+cp mongoose/tutorials/http/http-server/example bin/mongoose
+python3 "$driver" extras
 ;;
 *) exit 2 ;;
 esac

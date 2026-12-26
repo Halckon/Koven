@@ -29,30 +29,30 @@ fun code(name: String, unit: String): String = name+"\0"+unit
 fun totals(sums: MutableMap<String,Long>, units: MutableList<String>, styles: MutableMap<String,Style>,
            account: String, width: Int, o: Options): String {
     var result = ""
+    var longest = width
     for (symbol in units) {
         val n = sums[code(account,symbol)] ?: 0L
         if (n != 0L) {
             if (result != "") result = result+"\n"
             val style = styles[symbol] ?: unitStyle()
-            val shown = if (symbol != "" && !o.has("--unround") && styles.contains(symbol)) rounded(n,style.precision) else n
-            result = result+right(display(styles,symbol,shown),width)
+            // A single inferred amount keeps its own precision. Once summed,
+            // Ledger rounds the aggregate to the commodity display scale.
+            val single = styles.contains("\0settle"+symbol) && (sums[settledCount(account,symbol)] ?: 0L) <= 1L
+            val shown = if (symbol != "" && !o.has("--unround") && styles.contains(symbol) && !single) rounded(n,style.precision) else n
+            val line = display(styles,symbol,shown)
+            if (width > 0 && line.toCharArray().size > longest) longest = line.toCharArray().size
+            result = result+right(line,width)
         }
     }
+    if (longest > width && result.contains("\n")) {
+        var aligned = ""
+        for (line in result.lines()) {
+            if (aligned != "") aligned = aligned+"\n"
+            aligned = aligned+right(line,longest)
+        }
+        return aligned
+    }
     return if (result == "") right("0",width) else result
-}
-
-fun symbolFor(t: Transaction, p: Posting, a: Amount, o: Options): String {
-    if (o.has("--basis") || o.has("--exchange")) return a.symbol.clone()
-    val prices = o.has("--lots") || o.has("--lot-prices")
-    val dates = o.has("--lots") || o.has("--lot-dates")
-    if (!prices && !dates) return a.symbol.clone()
-    var suffix = ""
-    if (prices && p.raw.contains(" {")) suffix = " {"+before(after(p.raw," {"),"}")+"}"
-    else if (prices && p.raw.contains(" @") && !p.raw.contains(" @@")) suffix = " {"+after(p.raw," @").trim()+"}"
-    if (dates && p.raw.contains(" [")) suffix = suffix+" ["+before(after(p.raw," ["),"]")+"]"
-    else if (dates && p.raw.contains(" @")) suffix = suffix+" ["+t.date+"]"
-    if (suffix == "") return a.symbol.clone()
-    return a.symbol+"\0"+suffix
 }
 
 fun accumulate(t: Transaction, posts: MutableList<Posting>, o: Options, depth: Int, styles: MutableMap<String,Style>,

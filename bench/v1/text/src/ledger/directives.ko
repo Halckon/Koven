@@ -146,6 +146,7 @@ fun declaration(line: String, content: MutableList<String>, comma: Boolean, inou
         else if (kind == "commodity" && sub == "format") {
             val a = amount(value,"",comma)
             remember(&styles,key,a.style)
+            remember(&styles,"\0quote"+key,a.style)
             names[code("format",key)] = "1"
         } else if (kind == "commodity" && sub == "nomarket") names[code("no-market",key)] = "1"
         else if (kind == "commodity" && sub == "value") names[code("value",key)] = value.clone()

@@ -9,6 +9,7 @@ fun countKey(name: String, local: Boolean): String = (if (local) "\0\0n" else "\
 
 fun addFamily(inout sums: MutableMap<String,Long>, name: String, symbol: String, n: Long, o: Options): Unit {
     add(&sums,code(name,symbol),n)
+    if (showLots(o)) add(&sums,settledCount(name,symbol),1L)
     add(&sums,countKey(name,false),1L)
     if (o.has("--dc")) {
         val header = if (n > 0L) "\0\0debit" else "\0\0credit"

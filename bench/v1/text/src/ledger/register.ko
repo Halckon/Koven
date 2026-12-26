@@ -104,7 +104,7 @@ fun registerField(k: String, t: Transaction, p: Posting, o: Options, money: Stri
     if (k == "quantity(amount)" || k == "strip(amount)") return decimal(p.units.n,0,false,false)
     if (k == "cleared") return if (p.marker == "*") "true" else "false"
     if (k == "pending") return if (p.marker == "!") "true" else "false"
-    if (k == "has_cost") return if (p.raw.contains(" @")) "true" else "false"
+    if (k == "has_cost") return if (p.raw.contains(" @") || p.raw.contains(" {")) "true" else "false"
     if (k == "filename") return o.path.clone()
     if (k == "%") return "%"
     var env = bindings(t,p,o)
@@ -171,7 +171,7 @@ fun printEntry(t: Transaction, posts: MutableList<Posting>, styles: MutableMap<S
         if ((p.generated || t.header == "forecast" || t.header == "budget") && !o.has("--generated")) continue
         var account = if (p.virtual) p.original.clone() else p.account.clone()
         if (p.marker != "" && p.marker != t.marker) account = marker(p.marker)+account
-        var raw = if (p.implied && (o.has("--explicit") || o.has("--generated"))) display(styles,p.units.symbol,p.units.n) else p.raw.clone()
+        var raw = if (p.implied && (o.has("--explicit") || o.has("--generated"))) display(styles,p.units.symbol,p.units.n) else writtenAmount(p)
         if (pair && i == 2) raw = ""
         if (p.note != "" && p.separateNote) {
             println(draftLine(account,raw,""))
