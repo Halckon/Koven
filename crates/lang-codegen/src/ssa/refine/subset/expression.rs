@@ -839,14 +839,7 @@ impl Checker<'_, '_> {
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && let Some(plan) = self.expression_type(right).and_then(|right| {
-                super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
-                    .or_else(|| {
-                        super::super::value_equality::ValueEquality::move_value_class(
-                            self.inputs,
-                            operand,
-                            right,
-                        )
-                    })
+                super::super::value_equality::ValueEquality::comparison(self.inputs, operand, right)
             })
         {
             self.migrated = true;
