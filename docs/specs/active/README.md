@@ -2,8 +2,11 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 3 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 6 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
 - [SPEC-1408：C1 可空资源局部条件消费至词法清理](1408-c1-nullable-lexical-resource.md)。
+- [SPEC-1421：K02 拒绝单元的清理义务与发布边界](1421-k02-rejected-unit-evidence.md)。
+- [SPEC-1422：按锁准备 Git 源码与只读项目图](1422-locked-project-driver.md)。
+- [SPEC-1423：私有 Registry 按锁获取与缓存复核](1423-private-registry-consumer.md)。

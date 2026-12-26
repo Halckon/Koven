@@ -13,6 +13,9 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
+  S1421["S1421<br/>K02 拒绝单元的清理义务与发布边界"]
+  S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
+  S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -37,6 +40,9 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1408
+ARCH --> S1421
+ARCH --> S1422
+ARCH --> S1423
 ```
 
 ## 节点链接
@@ -46,6 +52,9 @@ ARCH --> S1408
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
+| SPEC-1421 | active | [1421-k02-rejected-unit-evidence.md](active/1421-k02-rejected-unit-evidence.md) |
+| SPEC-1422 | active | [1422-locked-project-driver.md](active/1422-locked-project-driver.md) |
+| SPEC-1423 | active | [1423-private-registry-consumer.md](active/1423-private-registry-consumer.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
