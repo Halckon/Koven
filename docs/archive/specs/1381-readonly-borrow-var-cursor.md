@@ -1,10 +1,10 @@
 # SPEC-1381: 只读 `borrow var` 游标
 
-> **性质**：变更合同 · **状态**：in-progress · **读取时机**：评审或实施 S7 时 · **唯一真源**：本 Spec 的一次交付范围；语义以 Guide 为准
+> **性质**：变更合同 · **状态**：done · **读取时机**：核对只读游标的范围、边界或验收时 · **唯一真源**：本 Spec 的一次交付范围；语义以 Guide 为准
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P3-1381` |
 | 所属 Phase | Phase 1（语法）、Phase 2（类型）、Phase 3（所有权）、Phase 4/5（native） |
 | 语言规范 | 现行 [Guide v0.101](../../guide/README.md) |
@@ -186,7 +186,7 @@ fun sumList(list: SinglyLinkedList): Long {
 - 现有操作组合不能表达：不结束旧链，回边报 `ActiveLoanAtExit`；先结束旧链，报 `LoanDependencyActive`；
   再加一层 `SharedReborrow` 仍以旧链为父级。允许父级先结束属于放宽现有校验，不采用。
 - 方案：游标声明时建立覆盖整个存活期的根 loan；每次换绑执行
-  `SharedLoanRebase { root, source }`，再由子到父结束旧链。该操作只有手工 SSA 使用，没有接 lowering。规则：
+  `SharedLoanRebase { root, source }`，再由子到父结束旧链。规则：
   - `root` 与 `source` 都是活跃的共享 loan，结果类型与 `source` 相同；`Inout` 根先做 `SharedReborrow`。
   - `root` 须有唯一来源；`source` 的全部来源（含分支与回边并集）都要沿父级到达它，途中只允许
     `SharedReborrow`、`SharedFieldLoan`、`SharedHeapFieldLoan`、可空 loan 的非空视图和归根结果。借用调用、`Rc` payload、

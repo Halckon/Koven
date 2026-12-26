@@ -3,7 +3,7 @@
 > **性质**：当前实现事实 · **状态**：current · **读取时机**：修改游标声明、换绑、结束点或归根 lowering 时 · **唯一真源**：frontend/codegen 实现与定向测试
 
 语义见 [Guide 10「只读游标」](../guide/10-ownership-borrowing-drop.md#只读游标)，交付范围见
-[SPEC-1381](../specs/active/1381-readonly-borrow-var-cursor.md)。
+[SPEC-1381](../archive/specs/1381-readonly-borrow-var-cursor.md)。
 
 ## 语法与类型
 

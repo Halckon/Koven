@@ -1422,6 +1422,7 @@
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
 - [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的借用、传参与写入
+- [SPEC-1381](1381-readonly-borrow-var-cursor.md)：只读 `borrow var` 游标
 - [SPEC-1384](1384-v1-n03-named-elvis-exit.md)：具名可空值配合离开的 Elvis 右侧
 - [SPEC-1386](1386-v1-n03-named-elvis-value.md)：具名资源与多段 Elvis 产生值
 - [SPEC-1387](1387-v1-n03-narrowed-inout-fields.md)：判空后把字段作 `&` 实参
