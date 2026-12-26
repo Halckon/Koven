@@ -40,6 +40,12 @@
 `Projection::check` 按闭包嵌套层级合并判定。捕获形成失败时不选该闭包体内的拒绝，
 闭包体失败时优先于交付错误。交付拒绝保留实参区间和透明分组。
 
+## 接管前的离线验证
+
+- [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
+  另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
+  `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+
 ## 实现与测试位置
 
 | 位置 | 内容 |

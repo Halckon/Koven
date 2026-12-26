@@ -1210,6 +1210,7 @@ subgraph Gactive["现行 active"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
   S1409["S1409<br/>M1 第四窗口与 K02 收益复核"]
+  S1410["S1410<br/>K02 直线样本与范围反例清单"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2826,6 +2827,7 @@ S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
 S1083 --> S1409
+S1083 --> S1410
 S1086 --> S1094
 S1086 --> S1103
 S1088 --> S1093
@@ -4051,6 +4053,7 @@ S1376 --> S1408
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
 | SPEC-1409 | active | [1409-m1-k02-window-four.md](../../specs/active/1409-m1-k02-window-four.md) |
+| SPEC-1410 | active | [1410-k02-eligibility.md](../../specs/active/1410-k02-eligibility.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
