@@ -108,6 +108,15 @@ def compare(work, out, label, command, expected):
         write_json_atomic(out/(label+".json"),dict(data,runner_exit=p.returncode,counts=counts))
         return ok and len(data["extra"])==11 and counts["direct"]>=795 and all(x["match"] for x in data["extra"].values())
     rows = data["cases"]
+    if label in ("queue","recovery"):
+        write_json_atomic(out/(label+".json"),data)
+        if label=="recovery":
+            return (p.returncode==0 and set(rows)=={"reference","koven"} and data["same_writer_semantics"]
+                    and all(x["match"] and x["koven_second_restart"]=="reference"
+                            and x["reference_second_restart"]=="koven" for x in rows.values()))
+        return (p.returncode==0 and len(rows)==expected and data["binary_case"]["match"]
+                and all(k.startswith("binlog_") and k!="binlog_v5" and r["koven"]["passed"]
+                        and r["reference"]["passed"] for k,r in rows.items()))
     checks = list(rows.values()) if isinstance(rows,dict) else rows
     n = len(checks)
     count = Counter("invalid" if row.get("valid") is False else

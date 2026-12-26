@@ -1,0 +1,153 @@
+package server
+import koven.io.*
+import koven.system.exitProcess
+import koven.text.*
+import koven.time.systemNow
+
+// The pinned 64-bit little-endian beanstalkd ABI writes an int32 tube
+// length then an 80-byte Jobrec. The older v5 layout used size_t, no
+// trailing struct padding, and microseconds rather than nanoseconds.
+fun walFailure(reason: String): Nothing {
+    val err = stderr.write("queue log: "+reason+"\n")
+    if (err is Err) exitProcess(2)
+    exitProcess(1)
+}
+
+fun fieldAt(data: Array<UByte>, pos: Int, width: Int): ULong {
+    if (pos < 0 || width > data.size-pos) walFailure("incomplete record")
+    var x = 0uL
+    var i = 0
+    while (i < width) {
+        x = x or (data[pos+i].toULong() shl (8*i).toULong())
+        i = i+1
+    }
+    return x
+}
+
+fun countAt(data: Array<UByte>, pos: Int): Int {
+    val n = fieldAt(data,pos,4)
+    if (n >= 2147483647uL) walFailure("record counter too large")
+    return n.toInt()
+}
+
+fun storeInt(inout data: Array<UByte>, pos: Int, width: Int, number: Long): Unit {
+    if (number < 0L) walFailure("negative output field")
+    var i = 0
+    var v = number.toULong()
+    while (i < width) {
+        data[pos+i] = (v and 255uL).toUByte()
+        v = v shr 8uL
+        i = i+1
+    }
+    if (v != 0uL) walFailure("field overflow")
+}
+
+fun epochMillis(): Long {
+    val now = systemNow()
+    return now.epochSeconds*1000L+now.nanosecondsOfSecond.toLong()/1000000L
+}
+
+fun diskState(state: Int): Int {
+    if (state == 0) return 1
+    if (state == 1) return 2
+    if (state == 2) return 4
+    if (state == 3) return 3
+    return 0
+}
+
+fun jobRecord(job: Job, t: Ticket, id: Int, tube: String, origin: Long): Array<UByte> {
+    val name = tube.toBytes()
+    val p = 4+name.size
+    val end = p+80
+    val body = if (name.size == 0) 0 else job.body.size+2
+    var data = Array<UByte>(end+body) { i -> 0u }
+    storeInt(&data,0,4,name.size.toLong())
+    var i = 0
+    while (i < name.size) {
+        data[4+i] = name[i]
+        i = i+1
+    }
+    storeInt(&data,p,8,id.toLong())
+    storeInt(&data,p+8,4,t.priority)
+    storeInt(&data,p+16,8,t.delay*1000000000L)
+    storeInt(&data,p+24,8,job.ttr*1000000000L)
+    storeInt(&data,p+32,4,job.body.size.toLong()+2L)
+    storeInt(&data,p+40,8,(origin+job.born)*1000000L)
+    if (t.state == 2 || t.state == 1) storeInt(&data,p+48,8,(origin+t.until)*1000000L)
+    storeInt(&data,p+56,4,t.reserves.toLong())
+    storeInt(&data,p+60,4,t.expiries.toLong())
+    storeInt(&data,p+64,4,t.releases.toLong())
+    storeInt(&data,p+68,4,t.buries.toLong())
+    storeInt(&data,p+72,4,t.kicks.toLong())
+    data[p+76] = diskState(t.state).toUByte()
+    if (body > 0) {
+        i = 0
+        while (i < job.body.size) {
+            data[end+i] = job.body[i]
+            i = i+1
+        }
+        data[end+i] = 13u
+        data[end+i+1] = 10u
+    }
+    return data
+}
+
+fun segmentBytes(capacity: Int): Array<UByte> =
+    Array<UByte>(capacity) { i -> if (i == 0) 7u else 0u }
+
+fun persist(file: String, data: Array<UByte>): Boolean {
+    val result = File.writeBytes(file,data)
+    return result is Ok
+}
+
+// V1 has only whole-file writes. Keep the current segment in memory and
+// rewrite it before replying. A segment is never split across records.
+// The test directory must have a single writer. No fsync or lock is implied.
+class Journal(val root: String, val capacity: Int, val origin: Long, val faults: Array<Char>,
+              var attempts: Int, var active: Int, var last: Int, var offset: Int,
+              var live: Int, var image: Array<UByte>) {
+    borrow fun path(n: Int): String = this.root+"/binlog."+n.toString()
+    inout fun allocate(): Boolean {
+        if (this.faults.size > 0) {
+            val n = this.attempts
+            this.attempts = n+1
+            if (n >= this.faults.size || this.faults[n] != '1') return false
+        }
+        val number = this.last+1
+        val blank = segmentBytes(this.capacity)
+        if (!persist(this.path(number),blank)) return false
+        this.last = number
+        return true
+    }
+
+    // Reserve one future short (delete) record for every live id. Round
+    // each segment separately because no record may straddle two files.
+    inout fun append(data: Array<UByte>, change: Int): Boolean {
+        if (data.size > this.capacity-4) return false
+        val full = data.size > this.capacity-this.offset
+        val start = if (full) 4 else this.offset
+        val segment = if (full) this.active+1 else this.active
+        val left = (this.capacity-start-data.size)/84
+        val available = (this.capacity-4)/84
+        val required = this.live+change-left
+        val extra = if (required <= 0) 0 else 1+(required-1)/available
+        while (this.last < segment+extra) {
+            if (!this.allocate()) return false
+        }
+        if (full) {
+            this.active = segment
+            this.image = segmentBytes(this.capacity)
+        }
+        var i = 0
+        while (i < data.size) {
+            this.image[start+i] = data[i]
+            i = i+1
+        }
+        if (!persist(this.path(segment),this.image)) walFailure("segment write")
+        this.live = this.live+change
+        this.offset = start+data.size
+        return true
+    }
+}
+
+fun disabledLog(): Journal = Journal("",0,0L,arrayOf<Char>(),0,0,0,0,0,emptyBytes())

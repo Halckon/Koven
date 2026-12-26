@@ -5,7 +5,7 @@ set -euo pipefail
 : "${WORK:?}" "${EVIDENCE:?}"
 if [[ $# == 0 ]]; then
     result=0
-    for phase in go bbolt cron lox goawk vectors hash jq; do
+    for phase in go bbolt cron lox goawk vectors hash jq queue; do
         printf '::group::%s\n' "$phase"
         bash "$0" "$phase" || result=1
         printf '::endgroup::\n'
@@ -69,13 +69,22 @@ checkout BLAKE3 BLAKE3-team/BLAKE3 5598db50296ffeb363f7fe37e81c99fa5eb35121
 python3 "$driver" hash 1236 hash_cases
 ;;
 jq)
+# GCC 15 defaults to C23. Oniguruma in jq 1.7.1 still uses pre-C23
+# unspecified parameter lists for its callbacks.
 checkout "$WORK/extended/ref/jq" jqlang/jq 71c2ab509a8628dbbad4bc7b3f98a64aa90d3297
 archive https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz jq.tar.gz \
     478c9ca129fd2e3443fe27314b455e211e0d8c60bc8ff7df703873deeee580c2
 tar -xzf jq.tar.gz
 (cd jq-1.7.1 && ./configure --disable-docs --disable-shared --with-oniguruma=builtin \
-    --enable-all-static CFLAGS="-O2 -g0" && make -j 3 && cp jq ../bin/)
+    --enable-all-static CFLAGS="-O2 -g0 -std=gnu17" && make -j 3 && cp jq ../bin/)
 python3 "$driver" jq 738 corpora jq
+;;
+queue)
+checkout beanstalkd beanstalkd/beanstalkd 25085c5f090031fd7110613a77fd6f816681d801
+make -C beanstalkd -j 2 CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17" beanstalkd
+export CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17"
+python3 "$driver" recovery 2 queue_persistence --current
+python3 "$driver" queue 8 queue_cases '^binlog_(?!v5$)'
 ;;
 *) exit 2 ;;
 esac

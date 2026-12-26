@@ -130,7 +130,7 @@ class Client(val id: Int, val stream: TcpStream, var using: Int, var watch: Muta
         else {
             val data = copy(this.body,0,n)
             val id = q.insert(this.using,this.priority,this.delay,this.ttr,data)
-            this.reply("INSERTED ${id}")
+            this.reply(if (id == 0) "OUT_OF_MEMORY" else "INSERTED ${id}")
         }
         this.body = emptyBytes()
     }

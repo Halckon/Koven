@@ -102,6 +102,7 @@ fun jobs(listener: TcpListener, args: Array<String>): Result<Unit,NetError> {
     val limit = if (requested > 67108864L) 67108864L else requested
     val drain = args.size > 3 && args[3] == "--drain"
     var q = queue(limit,drain)
+    if (args.size > 3 && args[3] == "--wal") restore(&q,args)
     var clients: MutableList<Client> = mutableListOf()
     var data = Array<UByte>(65536) { i -> 0u }
     var owner = 0

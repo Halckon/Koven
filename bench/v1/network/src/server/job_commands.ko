@@ -69,7 +69,7 @@ fun jobInfo(t: Ticket, j: Job, id: Int, tube: String, now: Long): String {
     val states = arrayOf("ready","reserved","delayed","buried")
     val age = (now-j.born)/1000L
     val left = if ((t.state == 1 || t.state == 2) && t.until > now) (t.until-now)/1000L else 0L
-    val text = "---\nid: ${id+1}\ntube: \""+tube+"\"\nstate: "+states[t.state]+"\npri: ${t.priority}\nage: ${age}\ndelay: ${t.delay}\nttr: ${j.ttr}\ntime-left: ${left}\nfile: 0\nreserves: ${t.reserves}\ntimeouts: ${t.expiries}\nreleases: ${t.releases}\nburies: ${t.buries}\nkicks: ${t.kicks}\n"
+    val text = "---\nid: ${id+1}\ntube: \""+tube+"\"\nstate: "+states[t.state]+"\npri: ${t.priority}\nage: ${age}\ndelay: ${t.delay}\nttr: ${j.ttr}\ntime-left: ${left}\nfile: ${j.file}\nreserves: ${t.reserves}\ntimeouts: ${t.expiries}\nreleases: ${t.releases}\nburies: ${t.buries}\nkicks: ${t.kicks}\n"
     return yaml(text)
 }
 
