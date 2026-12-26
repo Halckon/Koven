@@ -190,7 +190,6 @@ impl BodyChecker<'_> {
                 Some(
                     UnitTypeKind::Error
                     | UnitTypeKind::Deferred(_)
-                    | UnitTypeKind::TypeParameter(_)
                     | UnitTypeKind::StaticSelf(_)
                     | UnitTypeKind::Capability(_),
                 )
@@ -213,7 +212,13 @@ impl BodyChecker<'_> {
                     .iter()
                     .all(|argument| complete(checker, *argument, active)),
                 Some(UnitTypeKind::EnumCase { root, .. }) => complete(checker, *root, active),
-                Some(UnitTypeKind::Builtin(_) | UnitTypeKind::IntegerLiteral(_)) => true,
+                // 到达这里的类型参数属于当前 callable 或名义声明：在其体内它是确定的类型。泛型
+                // 调用预检实参时不传 expected，因此不会混入被调方尚未推导的参数。
+                Some(
+                    UnitTypeKind::Builtin(_)
+                    | UnitTypeKind::IntegerLiteral(_)
+                    | UnitTypeKind::TypeParameter(_),
+                ) => true,
             };
             active.remove(&ty);
             result

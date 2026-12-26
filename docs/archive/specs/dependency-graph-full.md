@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1198 份）"]
+subgraph Garchive["已完成（archive，1199 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1199,6 +1199,7 @@ subgraph Garchive["已完成（archive，1198 份）"]
   S1380["S1380<br/>容器元素字段的日常读写"]
   S1382["S1382<br/>Result 传播 Box 与 Rc，并就地读取别处持有的 Box"]
   S1383["S1383<br/>Result 的函数值载荷"]
+  S1385["S1385<br/>泛型函数内的 Result 传播与构造推断"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -4040,6 +4041,7 @@ S1330 --> S1334
 | SPEC-1380 | archive | [1380-v1-element-field-access.md](1380-v1-element-field-access.md) |
 | SPEC-1382 | archive | [1382-v1-n08-result-owned-handles.md](1382-v1-n08-result-owned-handles.md) |
 | SPEC-1383 | archive | [1383-v1-n08-result-function-payload.md](1383-v1-n08-result-function-payload.md) |
+| SPEC-1385 | archive | [1385-v1-n08-generic-result-propagation.md](1385-v1-n08-generic-result-propagation.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

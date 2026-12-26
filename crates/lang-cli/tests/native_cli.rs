@@ -62,6 +62,8 @@ mod resource_member_observation;
 mod result_closed_payload;
 #[path = "native_cli/result_function_payload.rs"]
 mod result_function_payload;
+#[path = "native_cli/result_generic_propagation.rs"]
+mod result_generic_propagation;
 #[path = "native_cli/run_exit_status.rs"]
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
