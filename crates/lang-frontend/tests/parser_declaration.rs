@@ -480,6 +480,40 @@ fn separator_fallbacks_preserve_the_next_valid_child_and_suppress_same_root_casc
     }
 }
 
+/// Guide 05：`:` 之后缺类型报 expected type reference；只有缺 `:` 本身才抑制它。
+#[test]
+fn parameter_type_that_is_not_a_type_reports_exactly_one_diagnostic() {
+    for (text, start, end) in [
+        ("fun f(p: &P): Int = 1", 9, 10),
+        ("fun f(p: &&P): Int = 1", 9, 11),
+        ("fun f(p: *): Int = 1", 9, 10),
+        ("fun f(p: 1 P, q: Int): Int = 1", 9, 10),
+        ("fun f(p: [P]): Int = 1", 9, 10),
+        ("fun f(p: ): Int = 1", 9, 9),
+        ("fun f(p:, q: Int): Int = 1", 8, 8),
+    ] {
+        assert_eq!(
+            fingerprints(text),
+            [(
+                "L0014".to_owned(),
+                Severity::Error,
+                "expected type reference".to_owned(),
+                start,
+                end
+            )],
+            "{text}"
+        );
+    }
+    // 词法错误与缺 `:` 已各有根因，不追加。
+    for (text, code) in [
+        ("fun f(p: ^P): Int = 1", "L0001"),
+        ("fun f(p &P): Int = 1", "L0023"),
+    ] {
+        let codes: Vec<_> = fingerprints(text).into_iter().map(|item| item.0).collect();
+        assert_eq!(codes, [code], "{text}");
+    }
+}
+
 #[test]
 fn missing_initializer_fallback_consumes_one_error_region_without_trailing_cascade() {
     let text = "val x ) junk";
