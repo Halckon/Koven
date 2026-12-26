@@ -1,7 +1,10 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
+mod guarded_string_return;
 mod receiver_routes;
 mod safe_clone;
+mod shared_string_loop;
+mod signature_routes;
 mod string_clone;
 mod unused_shared_literal;
 use lang_frontend::{
@@ -17,213 +20,36 @@ use lang_frontend::{
 };
 
 use super::{Checker, RefineBody};
+use shared_string_loop::SharedLoop;
 
 impl Checker<'_, '_> {
     /// SPEC-0454 only supplies a trigger; the enclosing signature/body/drop checks still apply.
     pub(super) fn linear_scalar_body(&self) -> bool {
-        self.inputs.function_item.is_some()
-            && self.inputs.receiver.is_none()
-            && self.inputs.static_self.is_none()
-            && self.inputs.borrow_return.is_none()
-            && self.inputs.carrier_return.is_none()
-            && (self.linear_scalar_parameters() || self.unused_shared_closed_scalar_signature())
-            && (self.scalar(self.inputs.return_type) || self.unit(self.inputs.return_type))
-            && match self.inputs.body {
-                RefineBody::Expression(expression) => self.linear_scalar_expression(expression),
-                RefineBody::Block(statement) => self.linear_scalar_statement(statement),
-                RefineBody::Lambda(_) => false,
-            }
-    }
-
-    fn linear_scalar_parameters(&self) -> bool {
-        use lang_frontend::ownership_checking::OwnershipBindingKind;
-
-        let inputs = self.inputs;
-        let mut entry_owner = None;
-        for (symbol, mode) in inputs.parameters.iter().zip(&inputs.modes) {
-            let Some(ty) = self.symbol_type(*symbol) else {
-                return false;
-            };
-            if !matches!(mode, ParameterMode::Value | ParameterMode::Borrow) {
-                return false;
-            }
-            // SPEC-0962：Char 与浮点和整数一样是按 copy 读取的内建标量。
-            if self.nullable_scalar_inner(ty) {
-                continue;
-            }
-            // The shared entry-drop emitter retires one unused pure owner
-            // before the scalar body. Do not let a reference to an observed
-            // resource (including one contained in a class) qualify this.
-            if *mode != ParameterMode::Value
-                || !(self.string(ty) || self.closed_nonresource_class(ty))
-                || inputs.owned.binding_kind(*symbol) != Some(OwnershipBindingKind::Owned)
-                || entry_owner.replace(*symbol).is_some()
-            {
-                return false;
-            }
-        }
-        entry_owner.is_none_or(|owner| {
-            inputs.substitutions.is_empty()
-                && inputs
-                    .function_item
-                    .is_some_and(|item| self.unique_owned_entry_drop(item, owner))
-        })
-    }
-
-    /// An empty ordinary sink needs only the already checked entry drop.
-    pub(super) fn empty_owned_class_sink(&self) -> bool {
-        use lang_frontend::ownership_checking::OwnershipBindingKind;
-
-        let inputs = self.inputs;
-        let (RefineBody::Block(body), Some(item), [parameter]) = (
-            &inputs.body,
-            inputs.function_item,
-            inputs.parameters.as_slice(),
-        ) else {
-            return false;
-        };
-        if inputs.receiver.is_some()
-            || inputs.static_self.is_some()
-            || inputs.borrow_return.is_some()
-            || inputs.carrier_return.is_some()
-            || !inputs.substitutions.is_empty()
-            || inputs.modes.as_slice() != [ParameterMode::Value]
-            || !self.unit(inputs.return_type)
-            || inputs.owned.binding_kind(*parameter) != Some(OwnershipBindingKind::Owned)
-            || !inputs.parsed.ast().statements().get(*body).is_ok_and(|node| {
-                matches!(node.payload(), Statement::Block { elements } if elements.is_empty())
-            })
-        {
-            return false;
-        }
-        let Some(ty) = self.symbol_type(*parameter) else {
-            return false;
-        };
-        self.closed_nonresource_class(ty) && self.unique_owned_entry_drop(item, *parameter)
-    }
-
-    pub(super) fn closed_nonresource_class(&self, ty: UnitTypeId) -> bool {
-        self.class(ty)
-            && self.inputs.typed.is_resource_type(ty) == Some(false)
-            && matches!(self.inputs.typed.types().get(ty),
-                Some(UnitTypeKind::Nominal { arguments, .. }) if arguments.is_empty())
-    }
-
-    fn unique_owned_entry_drop(
-        &self,
-        item: lang_frontend::ast::ItemId,
-        parameter: lang_frontend::name_resolution::UnitSymbolId,
-    ) -> bool {
-        use lang_frontend::{
-            ownership_checking::{UnitDropPoint, UnitDropTarget},
-            type_checking::UnitItemId,
-        };
-        let inputs = self.inputs;
-        let point = UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item));
-        let facts = inputs.owned.drops();
-        let (rows, fallback) = match inputs.drop_index {
-            Some(index) => (index.emission_rows(point, facts), &[][..]),
-            None => (&[][..], facts),
-        };
-        let mut entry = rows
-            .iter()
-            .filter_map(|&row| facts.get(row))
-            .chain(fallback)
-            .filter(|fact| fact.point() == point);
-        entry.next().is_some_and(|drop| {
-            drop.target() == UnitDropTarget::Named(parameter) && !drop.is_conditional_temporary()
-        }) && entry.next().is_none()
-    }
-
-    /// Direct owner transfer requires no ambient route trigger. The
-    /// ordinary body/signature and drop checks remain authoritative. A concrete
-    /// class may also coexist with a distinct, exactly retired entry owner.
-    pub(super) fn direct_owned_parameter_identity(&self) -> bool {
-        use lang_frontend::{
-            ownership_checking::OwnershipBindingKind, type_checking::ExpressionCategory,
-        };
-
-        let inputs = self.inputs;
-        let RefineBody::Expression(expression) = inputs.body else {
-            return false;
-        };
-        let Some(parameter) = self.reference(expression) else {
-            return false;
-        };
-        let Some(item) = inputs.function_item else {
-            return false;
-        };
-        if inputs.receiver.is_some()
-            || inputs.static_self.is_some()
-            || inputs.borrow_return.is_some()
-            || inputs.carrier_return.is_some()
-            || inputs.parameters.len() != inputs.modes.len()
-            || !inputs
-                .parameters
-                .iter()
-                .zip(&inputs.modes)
-                .all(|(&symbol, &mode)| {
-                    mode == ParameterMode::Value
-                        && inputs.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
-                })
-            || inputs.typed.expression_category(self.id(expression))
-                != Some(ExpressionCategory::Place)
-            || !matches!(
-                inputs
-                    .parsed
-                    .ast()
-                    .expressions()
-                    .get(expression)
-                    .ok()
-                    .map(|node| node.payload()),
-                Some(Expression::Name)
-            )
-        {
-            return false;
-        }
-        let Some(original) = inputs.typed.symbol_type(parameter) else {
-            return false;
-        };
-        let concrete = inputs.return_type;
-        if inputs.typed.expression_type(self.id(expression)) != Some(original)
-            || self.symbol_type(parameter) != Some(concrete)
-        {
-            return false;
-        }
-        if inputs.substitutions.is_empty() {
-            if original != concrete {
-                return false;
-            }
-            return match inputs.parameters.as_slice() {
-                [only] => {
-                    *only == parameter
-                        && (self.string(concrete) || self.closed_nonresource_class(concrete))
+        self.shared_string_scalar_loop()
+            || self.inputs.function_item.is_some()
+                && self.inputs.receiver.is_none()
+                && self.inputs.static_self.is_none()
+                && self.inputs.borrow_return.is_none()
+                && self.inputs.carrier_return.is_none()
+                && (self.linear_scalar_parameters() || self.unused_shared_closed_scalar_signature())
+                && (self.scalar(self.inputs.return_type) || self.unit(self.inputs.return_type))
+                && match self.inputs.body {
+                    RefineBody::Expression(expression) => self.linear_scalar_expression(expression),
+                    RefineBody::Block(statement) => self.linear_scalar_statement(statement),
+                    RefineBody::Lambda(_) => false,
                 }
-                [first, second] if self.closed_nonresource_class(concrete) => {
-                    let retired = match (*first == parameter, *second == parameter) {
-                        (true, false) => *second,
-                        (false, true) => *first,
-                        _ => return false,
-                    };
-                    self.symbol_type(retired)
-                        .is_some_and(|ty| self.closed_nonresource_class(ty))
-                        && self.unique_owned_entry_drop(item, retired)
-                }
-                _ => false,
-            };
-        }
-        let Some(UnitTypeKind::TypeParameter(type_parameter)) = inputs.typed.types().get(original)
-        else {
-            return false;
-        };
-        inputs.parameters.as_slice() == [parameter]
-            && inputs.substitutions.len() == 1
-            && inputs.substitutions.get(type_parameter) == Some(&concrete)
-            && (self.string(concrete) || self.closed_nonresource_class(concrete))
     }
 
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.
     pub(super) fn linear_scalar_expression(&self, expression: ExpressionId) -> bool {
+        self.linear_scalar_expression_with_string(expression, None)
+    }
+
+    fn linear_scalar_expression_with_string(
+        &self,
+        expression: ExpressionId,
+        shared: Option<SharedLoop<'_>>,
+    ) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
@@ -234,12 +60,16 @@ impl Checker<'_, '_> {
         let value_or_exit = scalar || ty.is_some_and(|ty| self.unit(ty) || self.nothing(ty));
         match node.payload() {
             Expression::Literal(_) | Expression::Name => scalar,
-            Expression::Group { expression } => self.linear_scalar_expression(*expression),
-            Expression::Prefix { operand, .. } => scalar && self.linear_scalar_expression(*operand),
+            Expression::Group { expression } => {
+                self.linear_scalar_expression_with_string(*expression, shared)
+            }
+            Expression::Prefix { operand, .. } => {
+                scalar && self.linear_scalar_expression_with_string(*operand, shared)
+            }
             Expression::Binary { left, right, .. } => {
                 scalar
-                    && self.linear_scalar_expression(*left)
-                    && self.linear_scalar_expression(*right)
+                    && self.linear_scalar_expression_with_string(*left, shared)
+                    && self.linear_scalar_expression_with_string(*right, shared)
             }
             Expression::If {
                 condition,
@@ -248,24 +78,31 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 value_or_exit
-                    && (self.linear_scalar_returning_if(expression)
-                        || self.linear_scalar_expression(*condition)
-                            && self.linear_scalar_statement(*then_branch)
-                            && else_branch
-                                .is_none_or(|branch| self.linear_scalar_statement(branch)))
+                    && ((shared.is_none() && self.linear_scalar_returning_if(expression))
+                        || self.linear_scalar_expression_with_string(*condition, shared)
+                            && self.linear_scalar_statement_with_string(*then_branch, shared)
+                            && else_branch.is_none_or(|branch| {
+                                self.linear_scalar_statement_with_string(branch, shared)
+                            }))
             }
             Expression::Call { arguments, .. } => {
                 value_or_exit
-                    && arguments
-                        .iter()
-                        .all(|argument| self.linear_scalar_expression(argument.value))
+                    && match shared {
+                        Some(shared) => self.shared_string_scalar_loop_call(expression, shared),
+                        None => arguments
+                            .iter()
+                            .all(|argument| self.linear_scalar_expression(argument.value)),
+                    }
             }
             Expression::Assignment {
                 target,
                 operator: AssignmentOperator::Assign,
                 value,
                 ..
-            } => self.linear_scalar_expression(*target) && self.linear_scalar_expression(*value),
+            } => {
+                self.linear_scalar_expression_with_string(*target, shared)
+                    && self.linear_scalar_expression_with_string(*value, shared)
+            }
             Expression::Assignment {
                 target,
                 operator,
@@ -300,10 +137,10 @@ impl Checker<'_, '_> {
                                 && fact.operator() == *operator
                                 && self.c(fact.target_type()) == target_ty
                         })
-                    && self.linear_scalar_expression(*value)
+                    && self.linear_scalar_expression_with_string(*value, shared)
             }
             Expression::Return { value, .. } => {
-                value.is_none_or(|value| self.linear_scalar_expression(value))
+                value.is_none_or(|value| self.linear_scalar_expression_with_string(value, shared))
             }
             Expression::Break { .. } | Expression::Continue { .. } => true,
             _ => false,
@@ -374,16 +211,25 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn linear_scalar_statement(&self, statement: StatementId) -> bool {
+        self.linear_scalar_statement_with_string(statement, None)
+    }
+
+    fn linear_scalar_statement_with_string(
+        &self,
+        statement: StatementId,
+        shared: Option<SharedLoop<'_>>,
+    ) -> bool {
         let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
             return false;
         };
         match node.payload() {
             Statement::Block { elements } | Statement::ControlBody { elements } => {
                 for element in elements {
-                    if !self.linear_scalar_statement(*element) {
+                    if !self.linear_scalar_statement_with_string(*element, shared) {
                         return false;
                     }
-                    if !self.statement_may_continue(*element)
+                    if shared.is_none()
+                        && !self.statement_may_continue(*element)
                         && self
                             .inputs
                             .parsed
@@ -404,7 +250,10 @@ impl Checker<'_, '_> {
             }
             Statement::While {
                 condition, body, ..
-            } => self.linear_scalar_expression(*condition) && self.linear_scalar_statement(*body),
+            } => {
+                self.linear_scalar_expression_with_string(*condition, shared)
+                    && self.linear_scalar_statement_with_string(*body, shared)
+            }
             Statement::Loop { body, .. } => {
                 self.inputs.typed.loop_falls_through(
                     lang_frontend::type_checking::UnitStatementId::new(
@@ -412,17 +261,18 @@ impl Checker<'_, '_> {
                         statement,
                     ),
                 ) == Some(true)
-                    && self.linear_scalar_statement(*body)
+                    && self.linear_scalar_statement_with_string(*body, shared)
             }
             Statement::Expression { expression } => {
-                self.linear_scalar_expression(*expression)
-                    || self.literal_string_abort(*expression)
-                    || crate::ssa::refine::nullable_when::static_output(
-                        self.inputs,
-                        *expression,
-                        Some(UnitStatementId::new(self.inputs.source_unit, statement)),
-                    )
-                    .is_some()
+                self.linear_scalar_expression_with_string(*expression, shared)
+                    || shared.is_none()
+                        && (self.literal_string_abort(*expression)
+                            || crate::ssa::refine::nullable_when::static_output(
+                                self.inputs,
+                                *expression,
+                                Some(UnitStatementId::new(self.inputs.source_unit, statement)),
+                            )
+                            .is_some())
             }
             Statement::LocalVariable { declaration } => self
                 .inputs
@@ -433,7 +283,7 @@ impl Checker<'_, '_> {
                 .is_ok_and(|item| {
                     matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
-                        if self.linear_scalar_expression(*initializer))
+                        if self.linear_scalar_expression_with_string(*initializer, shared))
                 }),
             _ => false,
         }

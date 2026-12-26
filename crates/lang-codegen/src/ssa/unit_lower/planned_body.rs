@@ -9,6 +9,8 @@ pub(super) struct PlannedBodyContext<'a> {
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
     pub(super) mixed_loop: Option<super::orchestrate::mixed_loop::Selection<'a>>,
     pub(super) sources: &'a SourceMap,
+    pub(super) nullable_lexical_resource:
+        Option<&'a lang_frontend::ownership_checking::PreparedNullableLexicalResource>,
     pub(super) when_resource: Option<&'a lang_frontend::ownership_checking::PreparedWhenResource>,
     pub(super) partial_resource: Option<
         &'a BTreeMap<UnitItemId, &'a lang_frontend::ownership_checking::PreparedPartialResource>,
@@ -70,10 +72,28 @@ impl PlannedBodyContext<'_> {
         let mixed_loop = self.mixed_loop.filter(|selection| selection.caller == item);
         let prepared_mixed = mixed_loop.is_some();
         let when_resource = self.when_resource.filter(|row| row.callable() == item);
-        let prepared_resource = when_resource.is_some()
+        let nullable_lexical_resource = self
+            .nullable_lexical_resource
+            .filter(|row| row.callable() == item);
+        let prepared_resource = nullable_lexical_resource.is_some()
+            || when_resource.is_some()
             || partial_resource.is_some()
             || loop_resource.is_some()
             || prepared_mixed;
+        if nullable_lexical_resource.is_some()
+            && (when_resource.is_some()
+                || partial_resource.is_some()
+                || loop_resource.is_some()
+                || prepared_mixed
+                || indexed.is_some()
+                || scoped.is_some()
+                || plan.instance.key().is_specialized())
+        {
+            return Err(lowering_error(
+                LoweringErrorKind::InvalidModel,
+                plan.instance.span(),
+            ));
+        }
         let fold_iteration = fold_companion
             .map(|companion| {
                 if prepared_resource || indexed.is_some() || scoped.is_some() {
@@ -223,6 +243,15 @@ impl PlannedBodyContext<'_> {
                 )
             })
         };
+        #[cfg(test)]
+        crate::ssa::refine::n09_scalar_probe::entry(
+            sources,
+            plan.instance.span(),
+            plan.instance.source_unit(),
+            refine_entry.is_some(),
+        );
+        #[cfg(test)]
+        crate::ssa::refine::route_gate_trace::entry(plan.instance.span(), refine_entry.is_some());
         let refine_callables = closure::refine_callables(callable_plans, plan.id);
         let guarded_captures = self.guarded_captures.get(&plan.id);
         if same_backing && refine_entry.is_none() {
@@ -332,6 +361,7 @@ impl PlannedBodyContext<'_> {
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,
                 direct_capture_calls: direct_calls,
+                nullable_lexical_resource: nullable_lexical_resource.map(|proof| super::nullable_lexical::prepare(proof, &plan, parsed, typed, (source_plan, function_ids), (module, types))).transpose()?,
                 when_resource: when_resource.map(|proof| {
                     let span = plan.instance.span();
                     let fail = || lowering_error(LoweringErrorKind::InvalidModel, span);
@@ -413,7 +443,7 @@ impl PlannedBodyContext<'_> {
                                 || column.resource()!=proof.resource() || inline_carrier.is_none() { return Err(fail()); }
                             Ok((id,parsed.ast().expressions().get(id.expression()).map_err(|_| fail())?.span()))
                         }).transpose()?;
-                        let point = if propagation.is_some() {
+                        let point = if propagation.is_some() || proof.complementary_peer_drops().is_some() {
                             lang_frontend::ownership_checking::UnitDropPoint::ControlTransfer(proof.returned())
                         } else { ordinary.ok_or_else(fail)?.point() };
                         let key = source_plan.call_site(plan.instance.source_token(), column.call())
@@ -440,6 +470,7 @@ impl PlannedBodyContext<'_> {
                     Ok(crate::ssa::refine::PartialResourceInput {
                         late_peer_errors: proof.late_peer_errors(),
                         three_owner_normal_drops: proof.three_owner_normal_drops(),
+                        complementary_peer_drops: proof.complementary_peer_drops(),
                         propagation_drops: proof.propagation_drops(),
                         carrier_first: proof.carrier_before_ordinary(),
                         second_close_error_drop: proof.second_close_error_drop().copied(),
@@ -569,6 +600,10 @@ impl PlannedBodyContext<'_> {
                 );
             }
             let route = crate::ssa::refine::route(&inputs);
+            #[cfg(test)]
+            crate::ssa::refine::n09_scalar_probe::route(&inputs, &route);
+            #[cfg(test)]
+            crate::ssa::refine::route_gate_trace::chosen(inputs.span, &route);
             #[cfg(test)]
             if crate::ssa::refine::map_replacement_probe::original(&inputs) {
                 let decision = match &route {

@@ -19,6 +19,40 @@ use lang_frontend::{
 use super::Checker;
 use crate::ssa::refine::RefineBody;
 
+// The production gate is evaluated exactly once in both configurations.
+// Only a scoped test observation records that already-computed result.
+macro_rules! observed_array_gate {
+    ($checker:expr, $source:expr, $stage:literal, $gate:expr) => {{
+        let admitted = $gate;
+        #[cfg(test)]
+        if let Ok(node) = $checker.inputs.parsed.ast().expressions().get($source) {
+            crate::ssa::refine::route_gate_trace::factory_gate(
+                $checker.inputs.span,
+                node.span(),
+                $stage,
+                admitted,
+            );
+        }
+        admitted
+    }};
+}
+
+macro_rules! observed_array_option {
+    ($checker:expr, $source:expr, $stage:literal, $gate:expr) => {{
+        let result = $gate;
+        #[cfg(test)]
+        if let Ok(node) = $checker.inputs.parsed.ast().expressions().get($source) {
+            crate::ssa::refine::route_gate_trace::factory_gate(
+                $checker.inputs.span,
+                node.span(),
+                $stage,
+                result.is_some(),
+            );
+        }
+        result
+    }};
+}
+
 mod borrowed_element;
 #[cfg(test)]
 mod compound_drop_work;
@@ -708,7 +742,7 @@ impl Checker<'_, '_> {
             self.strip_reassigned_loop_views(span, true);
         }
         if is_temporary {
-            if !self.expression(source) {
+            if !observed_array_gate!(self, source, "source-expression", self.expression(source)) {
                 return false;
             }
         } else if let Some(field) = success_field {
@@ -803,11 +837,27 @@ impl Checker<'_, '_> {
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
         // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
-        self.has_temporary_for_requiring_anchor |= ok
-            && is_temporary
-            && !self.inputs.is_joined_value(self.ungrouped(source))
-            && !self.record_temporary_iteration_exits(plan)
-            && !self.standalone_scalar_array_for(statement, plan, element_ty);
+        self.has_temporary_for_requiring_anchor |=
+            observed_array_gate!(self, source, "loop-body", ok)
+                && is_temporary
+                && !observed_array_gate!(
+                    self,
+                    source,
+                    "joined-source",
+                    self.inputs.is_joined_value(self.ungrouped(source))
+                )
+                && !observed_array_gate!(
+                    self,
+                    source,
+                    "transfer-exits",
+                    self.record_temporary_iteration_exits(plan)
+                )
+                && !observed_array_gate!(
+                    self,
+                    source,
+                    "standalone-anchor",
+                    self.standalone_scalar_array_for(statement, plan, element_ty)
+                );
         if ok && needs_local_destructuring {
             self.loop_route = super::LoopRoute::Verified;
         }

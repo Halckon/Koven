@@ -259,15 +259,6 @@ pub(crate) fn check_unit_frontend<'a>(
     check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Disabled)
 }
 
-/// Source admission for both single-file check and native commands. The sealed
-/// refinement facts permit frontend completion, not native entry or SSA success.
-pub(crate) fn check_single_unit_frontend<'a>(
-    snapshot: &'a UnitNameSnapshot,
-    type_environment: &TypeEnvironment,
-) -> Result<CheckedUnit<'a>, UnitBuildError> {
-    check_unit_frontend_for(snapshot, type_environment, ResourceIntake::Single)
-}
-
 pub(crate) fn check_project_unit_frontend<'a>(
     snapshot: &'a UnitNameSnapshot,
     type_environment: &TypeEnvironment,
@@ -283,6 +274,7 @@ pub(crate) fn check_project_unit_frontend<'a>(
 mod process_display;
 mod resource_intake;
 use resource_intake::ResourceIntake;
+pub(crate) use resource_intake::check_single_unit_frontend;
 mod test_discovery;
 pub(crate) use test_discovery::{TestEntry, TestSuite, discover_tests, emit_test_object};
 
@@ -640,7 +632,9 @@ pub(crate) fn emit_unit_object(
     object: &Path,
 ) -> Result<(), UnitBuildError> {
     let checked = match selection {
-        UnitEntrySelection::Single { .. } => check_single_unit_frontend(snapshot, type_environment),
+        UnitEntrySelection::Single { source, .. } => {
+            check_single_unit_frontend(snapshot, type_environment, source)
+        }
         UnitEntrySelection::Project {
             resource_sources, ..
         }

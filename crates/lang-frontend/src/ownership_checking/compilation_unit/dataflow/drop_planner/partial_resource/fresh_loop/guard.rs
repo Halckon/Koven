@@ -112,7 +112,7 @@ fn guard_condition(checker: &Checker<'_>, expression: ExpressionId, root: UnitSy
     let Ok(node) = checker.parsed.ast().expressions().get(expression) else {
         return false;
     };
-    match node.payload() {
+    let supported = match node.payload() {
         Expression::Group { expression } => guard_condition(checker, *expression, root),
         Expression::Prefix {
             operator: PrefixOperator::Not,
@@ -125,6 +125,27 @@ fn guard_condition(checker: &Checker<'_>, expression: ExpressionId, root: UnitSy
             right,
             ..
         } => scalar(checker, *left, root) && scalar(checker, *right, root),
+        // A threshold compares the authored scalar values, not inferred loop trips.
+        // The existing edge proof still authenticates both natural and taken exits.
+        Expression::Binary {
+            operator: BinaryOperator::GreaterEqual,
+            left,
+            right,
+            ..
+        } => {
+            let int = checker.typed.types().builtin(BuiltinType::Int);
+            int.is_some()
+                && [*left, *right].into_iter().all(|operand| {
+                    checker
+                        .typed
+                        .expression_type(checker.unit_expression(operand))
+                        == int
+                        && scalar(checker, operand, root)
+                })
+        }
         _ => false,
-    }
+    };
+    #[cfg(test)]
+    super::tests::observe_guard_condition(checker.unit_expression(expression), supported);
+    supported
 }

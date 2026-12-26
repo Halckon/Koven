@@ -255,3 +255,39 @@ fun main(): Unit {
         b"40 3\n",
     );
 }
+
+/// SC-01 / SPEC-1285: recoverable conversions and the actual loop continue
+/// share the lexical resource-exit contract; a present zero does not fall back.
+#[test]
+fn nested_conversion_elvis_continue_retires_one_resource_per_round_on_both_entries() {
+    assert_both_native_entries(
+        r#"
+class Guard(val id: Int) { deinit() { println("drop ${this.id}") } }
+
+fun primary(step: Int): Long {
+    println("primary ${step}")
+    return if (step == 0) 0L else if (step == 3) 9L else 5000000000L
+}
+
+fun secondary(step: Int): Long {
+    println("secondary ${step}")
+    return if (step == 1) 7L else 5000000000L
+}
+
+fun main(): Unit {
+    var i = 0
+    var total = 0
+    while (i < 4) {
+        val step = i
+        val guard = Guard(step)
+        i = i + 1
+        val value = primary(step).toIntOrNull() ?: secondary(step).toIntOrNull() ?: continue
+        println("hit ${guard.id}:${value}")
+        total = total + value
+    }
+    println("sum ${total}")
+}
+"#,
+        b"primary 0\nhit 0:0\ndrop 0\nprimary 1\nsecondary 1\nhit 1:7\ndrop 1\nprimary 2\nsecondary 2\ndrop 2\nprimary 3\nhit 3:9\ndrop 3\nsum 16\n",
+    );
+}

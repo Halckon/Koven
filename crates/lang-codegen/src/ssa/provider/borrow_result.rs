@@ -43,7 +43,7 @@ use lang_frontend::ownership_checking::UnitPreflightFacts;
 use lang_frontend::{
     ownership_checking::{
         BorrowBindingFact, BorrowBindingStorage, BorrowSourceLoan, NamedRangeLoopTransfer,
-        OwnershipBindingKind, UnitLoanTarget,
+        OwnershipBindingKind, UnitDropFact, UnitLoanTarget,
     },
     type_checking::{
         BorrowReturnOrigin, CallableResultSource, IntrinsicTypeConstructor,
@@ -739,6 +739,14 @@ fn validate_binding<'facts>(
             }
         }
     }
+    #[cfg(test)]
+    crate::ssa::refine::n09_scalar_probe::binding(
+        file,
+        fact,
+        owned,
+        scope,
+        allowed_controls.as_ref(),
+    );
     crate::ssa::borrow_result_support::binding(
         file,
         fact.marker_span(),
@@ -812,7 +820,7 @@ pub(crate) fn validate_bindings(
         parsed,
         names,
         typed,
-        owned,
+        (owned, None),
         legacy_gate,
         false,
         &IndependentCallbackBodies::default(),
@@ -824,7 +832,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
     parsed: &[&ParsedFile],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
+    (owned, drop_facts): (&dyn UnitPreflightFacts, Option<&[UnitDropFact]>),
     legacy_gate: bool,
     allow_derived_returns: bool,
     independent_callbacks: &IndependentCallbackBodies,
@@ -886,7 +894,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
                     .unwrap_or_default();
                 extend_observer_returns(file, owned, fact, &mut observers);
                 let mut allowed = ordinary_local::allowed_controls(
-                    file,
+                    (file, names, drop_facts),
                     typed,
                     owned,
                     fact,
@@ -926,7 +934,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
             {
                 let allowed = is_local_range_binding(file, names, typed, owned, fact).then(|| {
                     let mut allowed = ordinary_local::allowed_controls(
-                        file,
+                        (file, names, None),
                         typed,
                         owned,
                         fact,

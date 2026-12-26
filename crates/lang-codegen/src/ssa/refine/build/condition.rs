@@ -555,6 +555,13 @@ impl Builder<'_, '_> {
         // A nested if cannot enter a sibling arm still pending in its enclosing control.
         let outer_pending_views = std::mem::take(&mut self.pending_views);
         self.condition_for_control(condition, when_true, when_false, span)?;
+        self.split_nullable_lexical(
+            control,
+            branch_condition,
+            entry,
+            [when_true, when_false],
+            span,
+        )?;
         self.bind_mixed_loop_guard(
             control,
             branch_condition,
@@ -739,7 +746,15 @@ impl Builder<'_, '_> {
             .multi_plans
             .join(control, join, &branch_predecessors, span)?;
         self.coalesce_borrowed_proofs(&mut predecessors, span)?;
+        self.check_nullable_lexical_predecessors(control, &predecessors, span)?;
         let reached = self.join_views(predecessors, join, span)?;
+        self.join_nullable_lexical(
+            control,
+            [when_true, when_false],
+            &branch_predecessors,
+            join,
+            span,
+        )?;
         self.join_result_if(
             control,
             [when_true, when_false],
