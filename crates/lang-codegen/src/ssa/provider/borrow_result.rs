@@ -793,21 +793,10 @@ fn validate_binding<'facts>(
     Ok(())
 }
 
+mod binding_sources;
 mod cursor;
 mod legacy_binding;
-
-fn binding_parsed_sources<'a>(
-    parsed: &[&'a ParsedFile],
-) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {
-    let mut by_source = std::collections::HashMap::with_capacity(parsed.len());
-    for &file in parsed {
-        #[cfg(test)]
-        parsed_source_work::visit(1);
-        // Preserve the previous first-match walk, including duplicate IDs.
-        by_source.entry(file.source_id()).or_insert(file);
-    }
-    by_source
-}
+use binding_sources::binding_parsed_sources;
 
 #[cfg(test)]
 pub(crate) fn validate_bindings(
