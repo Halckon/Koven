@@ -50,8 +50,6 @@ pub use when_selector::{
 
 pub use checker::check_compilation_unit_types;
 pub(crate) use checker::copyability::UnitTransferability;
-pub(super) use checker::copyability::unit_copyability;
-pub(super) use checker::type_graph::ConcreteTypes;
 pub(crate) use checker::{
     check_compilation_unit_types_recovering, check_types_with_completed_calls,
 };

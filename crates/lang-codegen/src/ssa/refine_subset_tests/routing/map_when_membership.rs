@@ -280,8 +280,8 @@ fun f(key: Int?): Boolean = when (key) {{
                 assert!(
                     matches!(module.type_kind(map_ty),Some(SsaTypeKind::MapContainer{key,..}) if *key==key_ty)
                 );
-                let inner = module
-                    .nullable_int_map_key_payload(key_ty)
+                let (inner, _) = module
+                    .nullable_map_key_payload(key_ty)
                     .expect("authenticated root nullable Int identity");
                 if registered {
                     assert_eq!(module.map_result_value(key_ty), Some(inner));

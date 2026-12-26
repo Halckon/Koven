@@ -861,8 +861,8 @@ fn nullable_int_map_key_identity_follows_actual_unit_query_registration() {
             let [key] = keys.into_iter().collect::<Vec<_>>()[..] else {
                 panic!("expected one map key identity");
             };
-            let inner = module
-                .nullable_int_map_key_payload(key)
+            let (inner, _) = module
+                .nullable_map_key_payload(key)
                 .expect("authenticated nullable Int key");
             if query {
                 assert_eq!(module.map_result_value(key), Some(inner));

@@ -380,6 +380,17 @@ impl RefineInputs<'_> {
         .ok()
     }
 
+    /// 表达式的具体类型。收窄到 enum case 的读取交付整个枚举，而泛型实例的 case 类型
+    /// 不一定登记过，此时取其枚举根。
+    pub(super) fn concrete_expression_type(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
+        let ty = self.typed.expression_type(id)?;
+        self.concrete(ty)
+            .or_else(|| match self.typed.types().get(ty)? {
+                UnitTypeKind::EnumCase { root, .. } => self.concrete(*root),
+                _ => None,
+            })
+    }
+
     // Only a checked shared formal's existing nullable class slot can
     // contribute this view. Owned, Inout and lexical-loan roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {

@@ -583,7 +583,7 @@ pub(super) fn get_slot_type<'ctx>(
     key_ty: SsaTypeId,
     val_ty: SsaTypeId,
 ) -> Result<StructType<'ctx>, LlvmAdapterError> {
-    let key_llvm = types.basic_type(key_ty)?;
+    let key_llvm = types.value_storage_type(key_ty)?;
     let val_llvm = types.basic_type(val_ty)?;
     Ok(context.struct_type(
         &[
