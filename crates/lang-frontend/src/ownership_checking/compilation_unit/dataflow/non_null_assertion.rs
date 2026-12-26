@@ -5,7 +5,7 @@ use crate::{
     ownership_checking::{
         NonNullAssertionTransferKind, OwnershipCheckingError, UnitNonNullAssertionOwnershipPlan,
     },
-    type_checking::{Copyability, UnitExpressionId},
+    type_checking::{Copyability, UnitExpressionId, UnitTypeKind},
 };
 
 impl Checker<'_> {
@@ -20,12 +20,12 @@ impl Checker<'_> {
         let Some(descriptor) = self.typed.non_null_assertion(key).filter(|descriptor| {
             descriptor.operand() == UnitExpressionId::new(self.source_unit, operand)
         }) else {
-            // 操作数已有类型诊断时类型阶段不会发布 descriptor；只保留操作数自身的所有权检查。
+            // 操作数已有类型诊断，或类型未定（Deferred，由最终准入拒绝）时，类型阶段不会发布 descriptor；只保留操作数自身的所有权检查。
             if self.typed.has_rejected_signatures()
-                || self
-                    .typed
-                    .expression_type(key)
-                    .is_some_and(|ty| self.typed.is_diagnostic_error_type(ty))
+                || self.typed.expression_type(key).is_some_and(|ty| {
+                    self.typed.is_diagnostic_error_type(ty)
+                        || matches!(self.typed.types().get(ty), Some(UnitTypeKind::Deferred(_)))
+                })
             {
                 return self.check_expression(operand, state, ExpressionUse::Read);
             }

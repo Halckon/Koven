@@ -438,8 +438,10 @@ pub(super) fn line_indent(text: &str, offset: usize) -> &str {
 #[derive(Default)]
 struct BranchNarrowingGuards {
     names: BTreeSet<String>,
-    /// 直接受测试的名字；字段、`this` 与调用结果在 `if` 分支体内本来就不收窄。
+    /// 直接受测试的名字；字段与调用结果在 `if` 分支体内本来就不收窄。
     direct: BTreeSet<String>,
+    /// `this` 直接受测试；分支体可以裸写收窄后的载荷名，无法按名字判断是否依赖收窄。
+    direct_this: bool,
     has_unknown_or_this: bool,
 }
 
@@ -468,6 +470,9 @@ fn subjectless_when_breaks_branch_narrowing(
         }
         let mut own = BranchNarrowingGuards::default();
         collect_narrowing_guards(parsed, cond_id, text, 0, &mut own);
+        if own.direct_this {
+            return true;
+        }
         let direct = BranchNarrowingGuards {
             names: own.direct,
             ..Default::default()
@@ -727,7 +732,8 @@ fn record_guard_root(
                 }
                 return;
             }
-            _ => {
+            ref other => {
+                out.direct_this |= !through_member && matches!(other, Expression::This);
                 out.has_unknown_or_this = true;
                 return;
             }
