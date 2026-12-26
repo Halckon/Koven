@@ -484,6 +484,10 @@ impl Builder<'_, '_> {
             .collect();
         self.end_views_except(&sources, span)?;
         if !deferred.is_empty() {
+            // 推迟绑定的清理不含部分移出资源的收尾；两者并存时明确拒绝，不能静默漏掉析构。
+            if self.partial_resource_carrier.is_some() {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
             self.binding_iteration_cleanup(point, deferred)?;
         } else if !self.maybe_finish_partial_resource(point, span)? {
             self.drops_after_result_bindings(point)?;
