@@ -54,6 +54,11 @@ impl Builder<'_, '_> {
                 }));
             }
         }
+        if let Some((view, loans, reads)) = self.lend_stored_function(root, span)? {
+            // 实参求值中途退出时，与接收者借用一样由出口归还。
+            self.pending_call_loans.extend(loans.iter().copied());
+            return Ok(Some(PreparedCallee::Lent { view, loans, reads }));
+        }
         let Lowered::Value(slot) = self.expression_inner(callee)? else {
             return Ok(None);
         };
@@ -74,7 +79,12 @@ impl Builder<'_, '_> {
         return_type: UnitTypeId,
         span: Span,
     ) -> Result<(Lowered, Option<ExpressionId>), LoweringError> {
+        let mut lent = None;
         let (op, consumed_callee) = match prepared {
+            PreparedCallee::Lent { view, loans, reads } => {
+                lent = Some((loans, reads));
+                (ROp::CallableInvokeView { view, arguments }, None)
+            }
             PreparedCallee::DirectCaptureWorker => {
                 let id = self.unit(expression);
                 let worker = self
@@ -131,6 +141,17 @@ impl Builder<'_, '_> {
         } else {
             Lowered::Value(self.typed_value(op, expression)?)
         };
+        if let Some((loans, reads)) = lent
+            && result != Lowered::Diverged
+        {
+            for loan in loans.into_iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                self.pending_call_loans.retain(|&active| active != loan);
+            }
+            for read in reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+            }
+        }
         Ok((result, consumed_callee))
     }
 }

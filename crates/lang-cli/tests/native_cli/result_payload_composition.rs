@@ -116,8 +116,9 @@ fun main() {
     );
 }
 
+/// 视图只能借用，不能作为 `Result` 的载荷；函数值载荷见 `result_function_payload`。
 #[test]
-fn result_propagation_still_rejects_function_payloads() {
+fn result_still_rejects_view_payloads() {
     let directory = TestDirectory::create();
     fs::create_dir(directory.join("src")).unwrap();
     let source = directory.join("src/main.ko");
@@ -128,14 +129,17 @@ fn result_propagation_still_rejects_function_payloads() {
     )
     .unwrap();
 
-    for nested in ["(Int) -> Int", "move (Int) -> Int"] {
-        fs::write(
-            &source,
-            format!(
-                "class Token(val n: Int)\nfun forward(own input: Result<{nested}, Int>): Result<{nested}, Int> {{ return Ok(input?) }}"
-            ),
-        )
-        .unwrap();
+    for (program, expected) in [
+        (
+            "fun forward(own input: Result<View<Int>, Int>): Result<Int, Int> { return Ok(input?.size) }",
+            &["L0163"][..],
+        ),
+        (
+            "fun head(xs: List<Int>): Result<View<Int>, Int> { return Ok(xs[0..<1]) }",
+            &["L0162", "L0163"][..],
+        ),
+    ] {
+        fs::write(&source, program).unwrap();
         let single = run([
             OsStr::new("--message-format=json"),
             OsStr::new("check"),
@@ -148,10 +152,20 @@ fn result_propagation_still_rejects_function_payloads() {
             manifest.as_os_str(),
         ]);
         for output in [single, project] {
-            assert_eq!(output.status.code(), Some(1), "{nested}: {output:?}");
-            assert!(output.stdout.is_empty(), "{nested}: {output:?}");
-            let diagnostic: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-            assert_eq!(diagnostic["code"], "L0165", "{nested}: {diagnostic}");
+            assert_eq!(output.status.code(), Some(1), "{program}: {output:?}");
+            assert!(output.stdout.is_empty(), "{program}: {output:?}");
+            let codes = String::from_utf8(output.stderr)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            for code in expected {
+                assert!(
+                    codes.iter().any(|found| found == code),
+                    "{program}: {codes:?}"
+                );
+            }
         }
     }
 }

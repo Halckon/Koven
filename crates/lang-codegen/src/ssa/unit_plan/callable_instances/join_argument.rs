@@ -6,9 +6,29 @@ use super::*;
 use lang_frontend::{
     name_resolution::UnitReferenceTarget,
     parser::{Item, NameMarker, VariableKind},
+    type_checking::UnitAggregateProjectionReceiver,
 };
 
 impl CallablePlanner<'_> {
+    /// `apply(m.success)`：已收窄枚举的函数载荷（SPEC-1383）。被调方只收到 view，具体布局由
+    /// 细化层按载荷类型核对。
+    pub(super) fn is_active_payload(&self, argument: UnitExpressionId) -> bool {
+        self.typed
+            .aggregate_projection(argument)
+            .is_some_and(|projection| {
+                let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+                else {
+                    return false;
+                };
+                matches!(
+                    self.typed
+                        .expression_type(receiver)
+                        .and_then(|ty| self.typed.types().get(ty)),
+                    Some(UnitTypeKind::EnumCase { .. })
+                )
+            })
+    }
+
     /// Every continuing arm must be planned by another worklist already: a direct factory call,
     /// a known function (planned from its address), or a nested join of those. A local `val`
     /// stands for its initializer; any other name without an origin stays unknown.

@@ -248,7 +248,7 @@ impl Builder<'_, '_> {
             .get(&(root_ty, projection.field()))
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let target = self.ssa_type(parameter, span)?;
+        let target = self.payload_ssa_type(parameter, span)?;
         let base = self.value(
             ROp::TaggedPayloadPlace { owner, variant },
             EntityType::Place(payload_agg),
@@ -293,7 +293,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if let Some(field) = self.inputs.borrowed_case_field(id) {
             let base = self.borrowed_case_loan(field.case, span)?;
-            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
                     base,

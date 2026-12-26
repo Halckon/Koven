@@ -60,6 +60,8 @@ mod receiver_capture_closure;
 mod resource_member_observation;
 #[path = "native_cli/result_closed_payload.rs"]
 mod result_closed_payload;
+#[path = "native_cli/result_function_payload.rs"]
+mod result_function_payload;
 #[path = "native_cli/run_exit_status.rs"]
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]

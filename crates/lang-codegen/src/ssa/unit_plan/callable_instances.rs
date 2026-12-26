@@ -596,7 +596,8 @@ impl<'a> CallablePlanner<'a> {
             }
             // ADR-0034: the callee receives a view; the concrete callable is the caller's.
             if self.owned.callable_origin(expression).is_none()
-                && self.is_planned_callable_join(parsed, expression, operand_span)?
+                && (self.is_active_payload(expression)
+                    || self.is_planned_callable_join(parsed, expression, operand_span)?)
             {
                 continue;
             }

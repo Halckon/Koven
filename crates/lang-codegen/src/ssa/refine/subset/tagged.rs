@@ -172,10 +172,11 @@ impl Checker<'_, '_> {
         if !active.insert(ty) {
             return true;
         }
-        let ok = cases
-            .iter()
-            .flatten()
-            .all(|&payload| self.unit(payload) || self.storage_type_seen(payload, active));
+        let ok = cases.iter().flatten().all(|&payload| {
+            self.unit(payload)
+                || self.storage_type_seen(payload, active)
+                || self.stored_function_payload(ty, payload)
+        });
         active.remove(&ty);
         ok
     }
@@ -335,8 +336,12 @@ impl Checker<'_, '_> {
                     && delivery.argument() == value
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
-                    && self.adaptable(value.expression(), parameter)
-                    && self.delivered(value.expression())
+                    && if self.stored_function_payload(result, parameter) {
+                        self.stored_function_argument(value.expression(), parameter)
+                    } else {
+                        self.adaptable(value.expression(), parameter)
+                            && self.delivered(value.expression())
+                    }
             })
     }
 
@@ -408,7 +413,9 @@ impl Checker<'_, '_> {
         let take = self.copyability_of(field_ty) == Copyability::MoveOnly;
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_ty)
-            || !(self.unit(field_ty) || self.storage_type(field_ty))
+            || !(self.unit(field_ty)
+                || self.storage_type(field_ty)
+                || self.stored_function_read(expression).is_some())
             || !(take || self.copyability_of(field_ty) == Copyability::Copyable)
         {
             return false;

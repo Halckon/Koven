@@ -304,6 +304,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     >,
     /// Callable view targets of Borrow function types, by concrete function type.
     pub(in crate::ssa) views: &'a BTreeMap<UnitTypeId, SsaTypeId>,
+    /// `Result` 载荷中函数类型的具体布局（SPEC-1383）。
+    pub(in crate::ssa) stored_callables: &'a BTreeMap<UnitTypeId, SsaTypeId>,
     /// Concrete callable return types of planned functions that return a callable.
     pub(in crate::ssa) callable_returns: &'a BTreeMap<FunctionId, SsaTypeId>,
     /// Sealed known-function targets mapped to their `(FunctionId, FunctionPointer SsaTypeId)`.

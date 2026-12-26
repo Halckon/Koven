@@ -8,6 +8,9 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
     ) -> Option<crate::ssa::model::SsaTypeId> {
         let root = self.ungrouped(expression);
+        if let Some(stored) = self.stored_function_read(root) {
+            return Some(stored);
+        }
         let node = self.inputs.parsed.ast().expressions().get(root).ok()?;
         match node.payload() {
             Expression::Lambda { .. } => self
@@ -190,6 +193,9 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
     ) -> bool {
         let root = self.ungrouped(expression);
+        if self.stored_function_read(root).is_some() {
+            return self.expression(root);
+        }
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
@@ -299,6 +305,9 @@ impl Checker<'_, '_> {
     /// callable binding or a direct call to a function returning a concrete callable).
     pub(in crate::ssa::refine::subset) fn callable_value(&self, expression: ExpressionId) -> bool {
         let root = self.ungrouped(expression);
+        if self.stored_function_read(root).is_some() {
+            return true;
+        }
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };

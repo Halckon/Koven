@@ -333,8 +333,9 @@ impl BodyChecker<'_> {
         })
     }
 
-    /// 具体类型的自有载荷：范围、Map、`T?` 与闭合泛型名义类型。传播只移动整个载荷，
-    /// 与其内部结构无关，`Rc` 的计数也不变；函数与视图另有逃逸规则，不在此列。
+    /// 具体类型的自有载荷：范围、Map、函数值、`T?` 与闭合泛型名义类型。传播只移动整个载荷，
+    /// 与其内部结构无关，`Rc` 的计数也不变。能存入 `Result` 的函数值已通过逃逸检查，不再借用
+    /// 局部值；视图只能借用，不在此列。
     fn closed_result_payload(&self, ty: UnitTypeId) -> bool {
         let types = self.signatures.types();
         if !matches!(ConcreteTypes::default().is_concrete(types, ty), Ok(true)) {
@@ -359,6 +360,7 @@ impl BodyChecker<'_> {
                     | IntrinsicTypeConstructor::Box
                     | IntrinsicTypeConstructor::Rc
             ),
+            Some(UnitTypeKind::Function { .. }) => storage == ty,
             Some(UnitTypeKind::Nominal { declaration, .. }) => {
                 matches!(
                     self.copyability_of(storage),
