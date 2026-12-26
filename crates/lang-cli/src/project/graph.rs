@@ -131,69 +131,13 @@ pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> 
         }
         nodes.insert(project.name.clone(), (path, project));
     }
+    let order = lang_cli::package::dependency_order(&nodes, |(_, p)| &p.dependencies)
+        .map_err(ProjectLoadError::Graph)?;
     Ok(ProjectGraph {
         root_name,
-        nodes: dependency_order(nodes)?,
+        nodes: order
+            .into_iter()
+            .map(|name| nodes.remove(&name).expect("sorted project"))
+            .collect(),
     })
-}
-
-/// Emit complete dependency layers so the result is independent of traversal or declaration order.
-fn dependency_order(
-    mut nodes: BTreeMap<String, (PathBuf, ProjectManifest)>,
-) -> Result<Vec<(PathBuf, ProjectManifest)>, ProjectLoadError> {
-    let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut remaining = BTreeMap::new();
-    let mut ready = BTreeSet::new();
-    for (name, (_, project)) in &nodes {
-        remaining.insert(name.as_str(), project.dependencies.len());
-        if project.dependencies.is_empty() {
-            ready.insert(name.as_str());
-        }
-        for dependency in project.dependencies.keys() {
-            users.entry(dependency).or_default().push(name);
-        }
-    }
-    let mut order = Vec::with_capacity(nodes.len());
-    while !ready.is_empty() {
-        for name in std::mem::take(&mut ready) {
-            order.push(name.to_owned());
-            for &user in users.get(name).into_iter().flatten() {
-                let count = remaining.get_mut(user).expect("known dependency consumer");
-                *count -= 1;
-                if *count == 0 {
-                    ready.insert(user);
-                }
-            }
-        }
-    }
-    if order.len() < nodes.len() {
-        // Every blocked project has a blocked dependency. Follow sorted edges until a node repeats.
-        let mut current = *remaining
-            .iter()
-            .find(|(_, n)| **n > 0)
-            .expect("blocked graph")
-            .0;
-        let mut indices = BTreeMap::new();
-        let mut path = Vec::new();
-        loop {
-            if let Some(start) = indices.insert(current, path.len()) {
-                path.push(current);
-                return Err(ProjectLoadError::Graph(format!(
-                    "dependency cycle: {}",
-                    path[start..].join(" -> ")
-                )));
-            }
-            path.push(current);
-            current = nodes[current]
-                .1
-                .dependencies
-                .keys()
-                .find(|name| remaining[name.as_str()] > 0)
-                .expect("blocked dependency");
-        }
-    }
-    Ok(order
-        .into_iter()
-        .map(|name| nodes.remove(&name).expect("sorted project"))
-        .collect())
 }

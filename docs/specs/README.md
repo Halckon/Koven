@@ -25,6 +25,8 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
+[PR #994 的实施合同](../archive/specs/README.md)已按范围归档，覆盖所有权内核离线验证（1409–1412、1417）、项目工具与候选归档（1413–1415）及源码包解析、快照和索引（1418–1420）。
+
 - [SPEC-0567 v1 双宿主验收证据首片](../archive/specs/0567-v1-release-evidence.md)已按主干与同树合并候选的原件复核归档。
 
 - PR #477 的 F5/F6 [SPEC-0504–0509](../archive/specs/README.md)已按实现提交的双宿主 CI 和独立证明作业验收归档。

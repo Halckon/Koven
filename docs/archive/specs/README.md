@@ -1,5 +1,17 @@
 # 完成 Specs
 
+- [SPEC-1420：源码包索引和发布身份离线核验](1420-offline-registry-source-index.md)。
+- [SPEC-1419：固定 Git 快照和可复用源码缓存](1419-pinned-git-snapshot.md)。
+- [SPEC-1418：按构建根解析依赖和原子更新锁文件](1418-offline-package-resolver.md)。
+- [SPEC-1417：K02 直线操作独立等价验证](1417-k02-independent-equivalence.md)。
+- [SPEC-1415：双工具候选归档离线校验](1415-dual-tool-preview-contract.md)。
+- [SPEC-1414：独立项目工具复用同套编译器](1414-koven-project-driver.md)。
+- [SPEC-1413：源码包身份与独立锁定合同](1413-package-resolution-contract.md)。
+- [SPEC-1412：K04 分支重初始化与逐路径清理](1412-k04-branch-reinit.md)。
+- [SPEC-1411：K03 连续独占调用的结束身份](1411-k03-consecutive-inout.md)。
+- [SPEC-1410：K02 直线样本与范围反例清单](1410-k02-eligibility.md)。
+- [SPEC-1409：M1 第四窗口与 K02 收益复核](1409-m1-k02-window-four.md)。
+
 - [SPEC-1147](1147-field-compound-assignment.md)：普通类与值类字段的数值复合赋值（含 `this`/隐式字段、`inout` 形参与多层成员路径）。
 - [SPEC-1146](1146-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
 - [SPEC-1145](1145-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。

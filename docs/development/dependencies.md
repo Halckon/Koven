@@ -21,3 +21,23 @@
 
 第三方 API 只有在跨 crate 泄漏、不稳定、含 unsafe/native 或需要统一错误模型时才增加薄 adapter；
 单一局部调用不为“以后可替换”创建额外抽象。
+
+## 项目工具的离线依赖
+
+- **SPEC-1418** 直接使用锁中已有的 semver 1.0.28 解析版本与约束，启用已有 toml 1.2.3 的
+  display 编码锁图，沿用锁内 toml_writer。标准库没有 SemVer 约束求值或 TOML 编码。
+  不增加过程宏。项目自行决定何时保留旧版本和如何诊断冲突。
+- **SPEC-1419** 使用 sha2 0.11.1 的流式 API 核验快照。禁用默认 alloc 和 oid。
+  新增八个锁定包（含 sha2）。依赖树为 digest、block-buffer、crypto-common、hybrid-array、
+  typenum、cfg-if 和 cpufeatures，沿用既有 libc。复用系统 Git 的本地只读对象接口，
+  不链接 libgit2，不使用工作树过滤器。需支持 init --object-format 与 cat-file --batch。
+- **SPEC-1420** 复用同一 SHA-256 实现。tar 0.4.46 禁用默认 xattr，仅增加 tar 和 filetime
+  两项锁记录，沿用 libc 与 cfg-if。用原始条目迭代器，拒绝扩展记录和链接，不调用解包接口。
+  已查阅 [RustSec 目录项公告](https://rustsec.org/advisories/RUSTSEC-2026-0067.html)。
+  验收包括畸形路径、重复成员、截断及拼接归档。
+- 以上精确版本的本地包元数据允许 MIT 或 Apache-2.0，已核对随包许可文件和源码来源。
+  对应 MSRV 最高为 1.88，低于仓库 1.96。新增锁记录无构建脚本、过程宏或额外原生库。
+  依赖内部存在平台特化与 unsafe，本项目仅调用安全接口。检查范围限锁定版本和上述相关公告，
+  未做全依赖漏洞扫描或逐行源码审计。升级时复核上游维护状态、通告和 Preview 许可材料。
+- 成本边界为离线编译的十个新增锁记录。Git 逐块读正文、保留全树路径清单。
+  索引与 tar 由调用者提供完整内存输入。未测正式发行包体积和跨宿主性能。
