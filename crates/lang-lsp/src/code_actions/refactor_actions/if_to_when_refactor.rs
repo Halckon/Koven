@@ -438,11 +438,14 @@ pub(super) fn line_indent(text: &str, offset: usize) -> &str {
 #[derive(Default)]
 struct BranchNarrowingGuards {
     names: BTreeSet<String>,
+    /// 直接受测试的名字；字段、`this` 与调用结果在 `if` 分支体内本来就不收窄。
+    direct: BTreeSet<String>,
     has_unknown_or_this: bool,
 }
 
 /// 无主题 `when` 不会把前驱分支的否定判空/类型收窄传播到后续分支条件或分支体，
 /// 因此只要前驱条件对某绑定执行判空或 `is`/`!is` 测试且后续分支引用该绑定，便禁止转换。
+/// 它同样不在分支体内收窄自身条件测试过的名字；条件内部的后续合取项不受影响。
 fn subjectless_when_breaks_branch_narrowing(
     parsed: &ParsedFile,
     branches: &[(ExpressionId, StatementId)],
@@ -463,7 +466,20 @@ fn subjectless_when_breaks_branch_narrowing(
                 return true;
             }
         }
-        collect_narrowing_guards(parsed, cond_id, text, 0, &mut accumulated);
+        let mut own = BranchNarrowingGuards::default();
+        collect_narrowing_guards(parsed, cond_id, text, 0, &mut own);
+        let direct = BranchNarrowingGuards {
+            names: own.direct,
+            ..Default::default()
+        };
+        if stmts
+            .get(body_stmt)
+            .is_ok_and(|node| span_references_guarded(parsed, node.span(), text, &direct))
+        {
+            return true;
+        }
+        accumulated.names.extend(own.names);
+        accumulated.has_unknown_or_this |= own.has_unknown_or_this;
     }
 
     if let Some(else_stmt) = final_else
@@ -688,6 +704,7 @@ fn record_guard_root(
     depth: usize,
     out: &mut BranchNarrowingGuards,
 ) {
+    let mut through_member = false;
     for _ in depth..32 {
         let Ok(node) = parsed.ast().expressions().get(expr_id) else {
             out.has_unknown_or_this = true;
@@ -695,10 +712,16 @@ fn record_guard_root(
         };
         match *node.payload() {
             Expression::Group { expression } => expr_id = expression,
-            Expression::Member { receiver, .. } => expr_id = receiver,
+            Expression::Member { receiver, .. } => {
+                through_member = true;
+                expr_id = receiver;
+            }
             Expression::Name => {
                 if let Some(name) = text.get(node.span().start()..node.span().end()) {
                     out.names.insert(name.trim().to_owned());
+                    if !through_member {
+                        out.direct.insert(name.trim().to_owned());
+                    }
                 } else {
                     out.has_unknown_or_this = true;
                 }
