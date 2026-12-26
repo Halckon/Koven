@@ -24,7 +24,7 @@ TOOLS = ('preview_manager.py', 'check_tutorial.py', 'check_preview_install.py', 
 TARGET_HOSTS = {'aarch64-apple-darwin': ('Darwin', 'arm64'),
                 'x86_64-unknown-linux-gnu': ('Linux', 'x86_64')}
 BUILD_IDENTITY_FIELDS = ('source_commit', 'source_tree', 'lock_sha256', 'target', 'profile',
-                         'rustc', 'cargo', 'build_argv', 'binary_sha256', 'compiler_origin', 'path_remaps')
+                         'rustc', 'cargo', 'build_argv', 'binary_sha256', 'binaries', 'compiler_origin', 'path_remaps')
 REQUIRED = {'bin/kovenc', 'README.md', 'licenses/NOTICE',
             f'{EXAMPLE}/project.toml', f'{EXAMPLE}/contract.json',
             *(f'tools/{name}' for name in TOOLS),
@@ -78,7 +78,19 @@ def verify_archive_checksum(archive, checksum):
 
 
 def verify_archive(archive, checksum, *, bind_local_consumer=True):
-    """Preflight the complete archive and manifest; never execute unchecked tools."""
+    """Installation, management and release receipts still accept only v1."""
+    return _verify_archive(archive, checksum, dual_tool=False, bind_local_consumer=bind_local_consumer)
+
+
+def verify_dual_tool_candidate(archive, checksum):
+    """Inspect the proposed v2 layout offline without extracting or running package tools."""
+    manifest, _ = _verify_archive(archive, checksum, dual_tool=True, bind_local_consumer=False)
+    return manifest
+
+
+def _verify_archive(archive, checksum, *, dual_tool, bind_local_consumer):
+    schema = 'koven.preview.v2' if dual_tool else 'koven.preview.v1'
+    required = REQUIRED | {'bin/koven', 'provenance/build.json'} if dual_tool else REQUIRED
     verify_archive_checksum(archive, checksum)
     with tarfile.open(archive, 'r:*') as tar:
         entries = {}
@@ -95,7 +107,7 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
         if manifest_member is None or not manifest_member.isfile():
             raise ValueError('missing package manifest')
         manifest = load_json(tar.extractfile(manifest_member).read())
-        if (not isinstance(manifest, dict) or manifest.get('schema') != 'koven.preview.v1'
+        if (not isinstance(manifest, dict) or manifest.get('schema') != schema
                 or not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_commit', ''))
                 or not isinstance(manifest.get('target'), str) or not manifest['target']
                 or manifest.get('profile') != 'release' or not isinstance(manifest.get('host'), dict)
@@ -113,14 +125,13 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
                 or not isinstance(manifest.get('cargo'), str) or not manifest['cargo'].startswith('cargo 1.96.0')
                 or not isinstance(manifest.get('build_argv'), list) or not manifest['build_argv']
                 or any(not isinstance(arg, str) for arg in manifest['build_argv'])
-                or '--locked' not in manifest['build_argv'] or '--release' not in manifest['build_argv']
-                or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('binary_sha256', ''))):
+                or '--locked' not in manifest['build_argv'] or '--release' not in manifest['build_argv']):
             raise ValueError('missing or invalid source/build identity')
-        if not REQUIRED <= set(declared):
+        if not required <= set(declared):
             raise ValueError('missing required package files')
         for name, metadata in declared.items():
             safe_path(name)
-            if name not in REQUIRED and not name.startswith(('licenses/', 'provenance/')):
+            if name not in required and not name.startswith(('licenses/', 'provenance/')):
                 raise ValueError(f'undeclared package layout: {name}')
             if (not isinstance(metadata, dict) or set(metadata) != {'sha256', 'size', 'mode'}
                     or not isinstance(metadata['sha256'], str)
@@ -128,7 +139,20 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
                     or type(metadata['size']) is not int or metadata['size'] < 0
                     or type(metadata['mode']) is not int or metadata['mode'] not in (0o644, 0o755)):
                 raise ValueError(f'invalid file metadata: {name}')
-        if manifest['binary_sha256'] != declared['bin/kovenc']['sha256']:
+        if dual_tool:
+            expected = {name: {'source_commit': manifest['source_commit'], 'target': manifest['target'],
+                               'sha256': declared[name]['sha256']} for name in ('bin/koven', 'bin/kovenc')}
+            if 'binary_sha256' in manifest or manifest.get('binaries') != expected:
+                raise ValueError('dual-tool binary identity differs from manifest or files')
+            if declared['bin/koven']['sha256'] == declared['bin/kovenc']['sha256']:
+                raise ValueError('koven and kovenc must be distinct binaries')
+            if manifest['build_argv'] != ['cargo', 'build', '--locked', '--release', '-p', 'lang-cli',
+                                          '--bin', 'koven', '--bin', 'kovenc', '--target', manifest['target'],
+                                          '--message-format=json']:
+                raise ValueError('dual-tool build command differs from candidate contract')
+            if declared['bin/koven']['mode'] != 0o755:
+                raise ValueError('packaged koven is not executable')
+        elif 'binaries' in manifest or manifest.get('binary_sha256') != declared['bin/kovenc']['sha256']:
             raise ValueError('binary identity differs from the declared CLI file')
         expected_files = {f'{PREFIX}/{name}' for name in declared} | {f'{PREFIX}/manifest.json'}
         actual_files = {name for name, member in entries.items() if member.isfile()}

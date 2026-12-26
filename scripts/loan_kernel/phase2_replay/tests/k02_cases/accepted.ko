@@ -1,0 +1,21 @@
+class Handle(val id: Int) { deinit() {} }
+class Pure(val id: Int)
+fun take(own h: Handle): Unit {}
+
+fun consumeWhole(): Unit {
+    val h = Handle(1)
+    take(h)
+}
+
+fun reinitialize(): Unit {
+    var h = Handle(1)
+    take(h)
+    h = Handle(2)
+    take(h)
+}
+
+fun multipleLocals(): Unit {
+    var h = Handle(1)
+    val kept = Pure(2)
+    h = Handle(3)
+}

@@ -1,0 +1,26 @@
+class Handle(val id: Int) { deinit() {} }
+
+fun field(own h: Handle): Int = h.id
+
+fun loan(own h: Handle): Unit {
+    borrow val view = h
+}
+
+fun branch(own h: Handle, flag: Boolean): Unit {
+    if (flag) {
+        val moved = h
+    } else {
+        val other = h
+    }
+}
+
+fun loopBody(flag: Boolean): Unit {
+    while (flag) {
+        val h = Handle(1)
+    }
+}
+
+fun closure(own h: Handle): Int {
+    val read: () -> Int = { h.id }
+    return read()
+}

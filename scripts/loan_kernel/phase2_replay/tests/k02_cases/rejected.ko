@@ -1,0 +1,17 @@
+class Handle(val id: Int) { deinit() {} }
+fun take(own h: Handle): Unit {}
+
+fun repeatedMove(): Unit {
+    val h = Handle(1)
+    take(h)
+    take(h)
+}
+
+fun interleavedErrors(): Unit {
+    val a = Handle(1)
+    val b = Handle(2)
+    take(a)
+    take(b)
+    take(a)
+    take(b)
+}

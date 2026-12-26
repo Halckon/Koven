@@ -87,6 +87,29 @@ class PreviewInstallProtocol(unittest.TestCase):
         checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n')
         return archive, checksum
 
+    def dual_tool_package(self, mutate=None, *, driver=b'mock project driver'):
+        def dual(files, manifest):
+            path, data = 'bin/koven', driver
+            files[path] = data, 0o755
+            manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                       'size': len(data), 'mode': 0o755}
+            manifest['schema'] = 'koven.preview.v2'
+            del manifest['binary_sha256']
+            manifest['build_argv'][6:6] = ['--bin', 'koven']
+            manifest['binaries'] = {
+                name: {'source_commit': manifest['source_commit'], 'target': manifest['target'],
+                       'sha256': manifest['files'][name]['sha256']}
+                for name in ('bin/koven', 'bin/kovenc')
+            }
+            build = {key: value for key, value in manifest.items() if key not in ('schema', 'files', 'host')}
+            path, data = 'provenance/build.json', json.dumps(build).encode()
+            files[path] = data, 0o644
+            manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                       'size': len(data), 'mode': 0o644}
+            if mutate:
+                mutate(files, manifest)
+        return self.package(dual)
+
     def install(self, archive, checksum, **kwargs):
         return self.consumer.check(archive, checksum, self.evidence,
                                    work_parent=self.work, **kwargs)
@@ -529,6 +552,87 @@ class PreviewInstallProtocol(unittest.TestCase):
         self.assertFalse(Path(results['owned_root']).exists())
         self.assertEqual(self.sibling.read_bytes(), b'user data untouched')
         self.assertEqual(list(self.work.iterdir()), [self.sibling])
+
+    def test_dual_tool_candidate_does_not_enable_v2_installation(self):
+        archive, checksum = self.dual_tool_package()
+        with mock.patch.object(self.consumer, 'extract_verified') as extract, \
+                mock.patch.object(self.consumer.subprocess, 'run') as execute:
+            manifest = self.consumer.verify_dual_tool_candidate(archive, checksum)
+            self.assertEqual(set(manifest['binaries']), {'bin/koven', 'bin/kovenc'})
+            with self.assertRaisesRegex(ValueError, 'manifest identity'):
+                self.consumer.verify_archive(archive, checksum, bind_local_consumer=False)
+            self.assertEqual(self.install(archive, checksum, prepare_dependencies=True), 1)
+            extract.assert_not_called()
+            execute.assert_not_called()
+
+    def test_legacy_preview_remains_readable_but_cannot_claim_two_tools(self):
+        def old_consumer(files, manifest):
+            path, data = 'tools/check_preview_install.py', b'# older v1 bootstrap\n'
+            files[path] = data, 0o644
+            manifest['files'][path].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+        legacy = self.package(old_consumer)
+        manifest, _ = self.consumer.verify_archive(*legacy, bind_local_consumer=False)
+        self.assertNotIn('bin/koven', manifest['files'])
+        with self.assertRaisesRegex(ValueError, 'bootstrap differs'):
+            self.consumer.verify_archive(*legacy)
+        with self.assertRaisesRegex(ValueError, 'manifest identity'):
+            self.consumer.verify_dual_tool_candidate(*legacy)
+        forged = self.package(lambda files, manifest: manifest.update(binaries={'bin/koven': {}}))
+        with self.assertRaisesRegex(ValueError, 'binary identity'):
+            self.consumer.verify_archive(*forged)
+
+    def test_dual_tool_candidate_rejects_duplicate_binary_even_with_matching_provenance(self):
+        # Both digests and build.json match, but a driver installed twice would invoke itself.
+        archive = self.dual_tool_package(driver=b'mock binary')
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            self.consumer.verify_dual_tool_candidate(*archive)
+
+    def test_dual_tool_candidate_binds_each_executable_to_build_and_file(self):
+        for path in ('bin/koven', 'bin/kovenc'):
+            def lose_permission(files, manifest):
+                files[path] = files[path][0], 0o644
+                manifest['files'][path]['mode'] = 0o644
+
+            def corrupt_bytes(files, manifest):
+                data, mode = files[path]
+                files[path] = b'!' + data[1:], mode
+
+            for diagnostic, mutate in (
+                    ('file list', lambda files, m: files.pop(path)),
+                    ('missing required', lambda files, m: m['files'].pop(path)),
+                    ('not executable', lose_permission),
+                    ('checksum, size or mode', corrupt_bytes),
+                    ('binary identity', lambda files, m: m['binaries'].pop(path)),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(source_commit='d' * 40)),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(target='x86_64-unknown-linux-gnu')),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(sha256='e' * 64))):
+                with self.subTest(path=path, mutation=mutate):
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        self.consumer.verify_dual_tool_candidate(*self.dual_tool_package(mutate))
+
+    def test_dual_tool_candidate_requires_matching_provenance_and_build_command(self):
+        def stale_provenance(files, manifest):
+            path = 'provenance/build.json'
+            build = json.loads(files[path][0])
+            build['binaries']['bin/koven']['sha256'] = 'f' * 64
+            data = json.dumps(build).encode()
+            files[path] = data, 0o644
+            manifest['files'][path].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+        for diagnostic, mutate in (
+                ('missing required', lambda files, m: m['files'].pop('provenance/build.json')),
+                ('build provenance binaries', stale_provenance),
+                ('build provenance', lambda files, m: m.update(source_tree='e' * 40)),
+                ('build command', lambda files, m: m['build_argv'].remove('koven')),
+                ('binary identity', lambda files, m: m.update(binary_sha256='e' * 64))):
+            with self.subTest(mutation=mutate):
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    self.consumer.verify_dual_tool_candidate(*self.dual_tool_package(mutate))
+        archive, checksum = self.dual_tool_package()
+        checksum.write_text('0' * 64 + '  ' + archive.name + '\n')
+        with self.assertRaisesRegex(ValueError, 'archive SHA256'):
+            self.consumer.verify_dual_tool_candidate(archive, checksum)
 
     def test_corrupt_checksum_fails_without_running_package_tools(self):
         archive, checksum = self.package()
