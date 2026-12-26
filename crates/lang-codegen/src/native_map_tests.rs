@@ -902,6 +902,69 @@ fun entry(): Unit {
 }
 
 #[test]
+fn native_nullable_string_keys_release_each_key_and_query_once() {
+    let source = r#"
+value class Field(val text: String?, val lane: Int?)
+fun make(text: String): String? = text.clone()
+fun entry(): Unit {
+    var table = mutableMapOf<String?, Int>()
+    val absent: String? = null
+    table.put(null, 1)
+    table.put(make("a"), 2)
+    table.put(make("a"), 3)
+    if (table[make("a")] != 3 || make("b") in table) { error("temporary query") }
+    if (table.remove(make("a")) != 3 || table.remove(absent) != 1) { error("remove") }
+    table.put(make("c"), 4)
+    var fields = mutableMapOf<Field, Int>()
+    fields.put(Field(null, 1), 5)
+    fields.put(Field(make("a"), null), 6)
+    if (fields[Field(make("a"), null)] != 6 || Field(null, null) in fields) { error("field") }
+    println("nullable key allocations")
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("nullable_key_drops.ko", source);
+    // 两张表各一块缓冲区；`make` 共调用八次，每次分配一个 String。
+    let run = super::boxed_enum_tests::run_counted_allocations(&llvm, 10);
+    super::boxed_enum_tests::assert_success(&run, b"nullable key allocations\n");
+}
+
+/// 非空的自有值作可空键：放入时移入可空层，查询时借出具名键或释放临时值。
+#[test]
+fn native_present_owned_values_serve_as_nullable_keys_once() {
+    let source = r#"
+value class Name(val text: String)
+fun make(text: String): String = text.clone()
+fun early(table: Map<String?, Int>, stop: Boolean): Int {
+    var other = mutableMapOf<String?, Int>()
+    other.put(make("held"), if (stop) return 0 else 1)
+    return table[make("a")] ?: 9
+}
+fun entry(): Unit {
+    var table = mutableMapOf<String?, Int>()
+    val first = make("a")
+    table.put(first, 1)
+    val name = make("a")
+    val sure: String? = make("a")
+    if (table[name] != 1 || name !in table || table[make("a")] != 1) { error("query") }
+    if (sure != null && (table[sure] != 1 || sure !in table)) { error("narrowed") }
+    if (!table.withValue(name, { value -> println("scoped") })) { error("scoped") }
+    if (table.remove(name) != 1 || name in table) { error("remove") }
+    table.put(name, 2)
+    val fixed = table.consume()
+    if (early(fixed, true) != 0 || early(fixed, false) != 2) { error("early exit") }
+    var names = mutableMapOf<Name?, Int>()
+    names.put(Name(make("n")), 3)
+    if (names[Name(make("n"))] != 3 || Name(make("m")) in names) { error("value class") }
+    println("present keys")
+}
+"#;
+    let llvm = super::boxed_enum_tests::lower_to_llvm("present_nullable_keys.ko", source);
+    // `make` 共十次；Map 构造即分配缓冲区，共四张：table、两次 early 各一张 other、names。
+    let run = super::boxed_enum_tests::run_counted_allocations(&llvm, 14);
+    super::boxed_enum_tests::assert_success(&run, b"scoped\npresent keys\n");
+}
+
+#[test]
 fn native_string_enum_value_class_keys_release_each_owned_field() {
     let source = r#"
 value class Part(val text: String, val marker: String, val number: Long)

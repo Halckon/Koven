@@ -75,6 +75,8 @@ mod checked_integer_composition;
 mod checked_integer_conversion;
 #[path = "native_cli/enum_equality.rs"]
 mod enum_equality;
+#[path = "native_cli/hashable_map_keys.rs"]
+mod hashable_map_keys;
 #[path = "native_cli/inout_lambda_parameters.rs"]
 mod inout_lambda_parameters;
 #[path = "native_cli/integer_map_keys.rs"]

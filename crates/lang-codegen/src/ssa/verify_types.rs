@@ -131,9 +131,8 @@ fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
             continue;
         }
         let kind = match module.type_kind(ty) {
-            _ if ty == key && module.nullable_int_map_key_payload(ty).is_some() => {
-                MapKeyKind::NullableInt32
-            }
+            _ if module.nullable_map_key_payload(ty).is_some() => MapKeyKind::Nullable,
+            Some(SsaTypeKind::Unit) => MapKeyKind::Unit,
             Some(SsaTypeKind::StringOwner) => MapKeyKind::StringOwner,
             Some(SsaTypeKind::Boolean) => MapKeyKind::Boolean,
             Some(SsaTypeKind::Char) => MapKeyKind::Char,
@@ -155,6 +154,10 @@ fn is_supported_map_key(module: &Module, key: SsaTypeId) -> bool {
             return false;
         }
         if map_key_requires_member_check(kind) {
+            if let Some((inner, _)) = module.nullable_map_key_payload(ty) {
+                members.push(inner);
+                continue;
+            }
             match module.type_kind(ty) {
                 Some(SsaTypeKind::Aggregate { fields, .. }) => members.extend(fields),
                 Some(SsaTypeKind::TaggedUnion { variants, .. }) => members.extend(variants),

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1195 份）"]
+subgraph Garchive["已完成（archive，1198 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1196,6 +1196,9 @@ subgraph Garchive["已完成（archive，1195 份）"]
   S1377["S1377<br/>判空后原地改写对象"]
   S1378["S1378<br/>闭包读取外层已判空的绑定"]
   S1379["S1379<br/>选出的临时值直接作读取来源"]
+  S1380["S1380<br/>容器元素字段的日常读写"]
+  S1388["S1388<br/>Map 键按 Guide 03 的 Hashable 准入"]
+  S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -4034,6 +4037,9 @@ S1330 --> S1334
 | SPEC-1377 | archive | [1377-v1-n03-narrowed-object-mutation.md](1377-v1-n03-narrowed-object-mutation.md) |
 | SPEC-1378 | archive | [1378-v1-n03-narrowed-captures.md](1378-v1-n03-narrowed-captures.md) |
 | SPEC-1379 | archive | [1379-v1-n03-joined-temporaries.md](1379-v1-n03-joined-temporaries.md) |
+| SPEC-1380 | archive | [1380-v1-element-field-access.md](1380-v1-element-field-access.md) |
+| SPEC-1388 | archive | [1388-v1-hashable-map-keys.md](1388-v1-hashable-map-keys.md) |
+| SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

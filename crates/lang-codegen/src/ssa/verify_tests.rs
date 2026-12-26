@@ -953,7 +953,7 @@ fn nullable_int_map_key_verifier_rejects_niche_and_malformed_registry() {
                 niche: true,
             })
         };
-        assert_eq!(module.nullable_int_map_key_payload(key), None);
+        assert_eq!(module.nullable_map_key_payload(key), None);
         let map = module
             .add_map_container_type(MapContainerKind::Map, key, int)
             .unwrap();
