@@ -1,4 +1,5 @@
 //! Admission for a standalone temporary Array provider.
+mod scalar_surrounding;
 use super::Checker;
 use crate::ssa::refine::RefineBody;
 use lang_frontend::{
@@ -57,26 +58,47 @@ impl Checker<'_, '_> {
         let nullable_int_element = matches!(self.kind(element), Some(UnitTypeKind::Nullable(inner))
             if self.kind(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
                 && self.copyability_of(element) == Copyability::Copyable);
-        let (has_int_fallback, has_nullable_fallback) = match elements.as_slice() {
-            [only] if *only == statement => (false, false),
-            [first, fallback]
-                if *first == statement
-                    && self.kind(self.inputs.return_type)
-                        == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
-                    && self.is_literal_int_return_statement(*fallback) =>
-            {
-                (true, false)
-            }
-            [first, fallback]
-                if *first == statement
-                    && nullable_int_element
-                    && self.c(self.inputs.return_type) == element
-                    && self.is_exact_nullable_parameter_return(*fallback, element) =>
-            {
-                (false, true)
-            }
-            _ => return false,
-        };
+        let (has_int_fallback, has_nullable_fallback, scalar_surrounding) =
+            match elements.as_slice() {
+                [only] if *only == statement => (false, false, false),
+                [first, fallback]
+                    if *first == statement
+                        && self.kind(self.inputs.return_type)
+                            == Some(&UnitTypeKind::Builtin(BuiltinType::Int))
+                        && self.is_literal_int_return_statement(*fallback) =>
+                {
+                    (true, false, false)
+                }
+                [first, fallback]
+                    if *first == statement
+                        && nullable_int_element
+                        && self.c(self.inputs.return_type) == element
+                        && self.is_exact_nullable_parameter_return(*fallback, element) =>
+                {
+                    (false, true, false)
+                }
+                [prefix, provider, replacement, returned]
+                    if *provider == statement
+                        && self.string(element)
+                        && self.scalar_slot_around_array(*prefix, *replacement, *returned) =>
+                {
+                    (false, false, true)
+                }
+                [held, prefix, provider, observer, replacement, returned]
+                    if *provider == statement
+                        && self.string(element)
+                        && self.scalar_slot_around_array(*prefix, *replacement, *returned)
+                        && observed_array_gate!(
+                            self,
+                            plan.descriptor().source().expression(),
+                            "independent-held-string",
+                            self.independent_held_string(*held, *observer)
+                        ) =>
+                {
+                    (false, false, true)
+                }
+                _ => return false,
+            };
         if !matches!(
             plan.descriptor().binding(),
             UnitSequentialIterationBinding::Name(_)
@@ -127,6 +149,13 @@ impl Checker<'_, '_> {
                         if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
                         })
                 });
+            // A Copyable scalar slot outlives this literal provider without
+            // requiring new owner/loan transport. Keep the extension confined
+            // to normal fallthrough and exhaustion; all other edge families
+            // still require the original standalone shape.
+            if scalar_surrounding {
+                return literal && self.standalone_temporary_array_cleanup(statement, plan);
+            }
             // A direct factory is an independent provenance for the same
             // owned Array ABI. The callee dispatch and its argument cleanup
             // must be proved before opening the exact String provider.
@@ -252,10 +281,15 @@ impl Checker<'_, '_> {
                 || exact_unit_return()
                 || exact_continue_and_unit_return();
         }
-        if !self.standalone_array_owned_call(
-            source,
-            plan.descriptor().source_type(),
-            arguments.len(),
+        if !observed_array_gate!(
+            self,
+            source.expression(),
+            "owned-factory",
+            self.standalone_array_owned_call(
+                source,
+                plan.descriptor().source_type(),
+                arguments.len(),
+            )
         ) {
             return false;
         }
@@ -274,10 +308,23 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::MixedJumps,
             ) || exact_unit_return()
                 || exact_continue_and_unit_return());
-        (normal_edges || explicit_edges)
-            && (arguments.is_empty()
-                || ((explicit_edges || self.standalone_temporary_array_cleanup(statement, plan))
-                    && self.standalone_array_scalar_arguments(source, arguments)))
+        observed_array_gate!(
+            self,
+            source.expression(),
+            "provider-exits",
+            normal_edges || explicit_edges
+        ) && (arguments.is_empty()
+            || (observed_array_gate!(
+                self,
+                source.expression(),
+                "provider-cleanup",
+                explicit_edges || self.standalone_temporary_array_cleanup(statement, plan)
+            ) && observed_array_gate!(
+                self,
+                source.expression(),
+                "scalar-arguments",
+                self.standalone_array_scalar_arguments(source, arguments)
+            )))
     }
 
     fn is_exact_nullable_parameter_return(&self, fallback: StatementId, ty: UnitTypeId) -> bool {
@@ -638,17 +685,21 @@ impl Checker<'_, '_> {
             let actual = &arguments[argument.argument_index()];
             let id = self.id(actual.value);
             let ty = self.c(argument.parameter_type());
-            if argument.category() != ExpressionCategory::Temporary
-                || argument.crosses_thread()
-                || inputs.typed.expression_type(id).map(|ty| self.c(ty)) != Some(ty)
-                || inputs.typed.expression_falls_through(id) != Some(true)
-                || !matches!(
-                    self.kind(ty),
-                    Some(UnitTypeKind::Builtin(
-                        BuiltinType::Boolean | BuiltinType::Int
-                    ))
-                )
-            {
+            if !observed_array_gate!(
+                self,
+                source.expression(),
+                "scalar-typed-argument",
+                argument.category() == ExpressionCategory::Temporary
+                    && !argument.crosses_thread()
+                    && inputs.typed.expression_type(id).map(|ty| self.c(ty)) == Some(ty)
+                    && inputs.typed.expression_falls_through(id) == Some(true)
+                    && matches!(
+                        self.kind(ty),
+                        Some(UnitTypeKind::Builtin(
+                            BuiltinType::Boolean | BuiltinType::Int
+                        ))
+                    )
+            ) {
                 return false;
             }
             if argument.mode() == ParameterMode::Value {
@@ -698,17 +749,31 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-            let Some(loan) = index.exact_call_loan(source, id, inputs.owned.loans()) else {
+            let Some(loan) = observed_array_option!(
+                self,
+                source.expression(),
+                "borrow-loan-present",
+                index.exact_call_loan(source, id, inputs.owned.loans())
+            ) else {
                 return false;
             };
-            let Some(end) = exact_ends.remove(&id) else {
+            let Some(end) = observed_array_option!(
+                self,
+                source.expression(),
+                "borrow-end-present",
+                exact_ends.remove(&id)
+            ) else {
                 return false;
             };
-            if loan.kind() != LoanKind::Shared
-                || loan.target() != &UnitLoanTarget::Temporary(id)
-                || end.loan() != loan
-                || end.preceding_drops() != 0
-            {
+            if !observed_array_gate!(
+                self,
+                source.expression(),
+                "borrow-exact-target-and-end",
+                loan.kind() == LoanKind::Shared
+                    && loan.target() == &UnitLoanTarget::Temporary(id)
+                    && end.loan() == loan
+                    && end.preceding_drops() == 0
+            ) {
                 return false;
             }
         }

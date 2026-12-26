@@ -7,12 +7,7 @@ use lang_frontend::{
 
 impl Checker<'_, '_> {
     pub(super) fn closed_string_local_output(&self) -> Option<()> {
-        use lang_frontend::{
-            name_resolution::SymbolKind,
-            ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
-            parser::NameMarker,
-            type_checking::{CallableResultSource, ExpressionCategory, UnitCallTarget},
-        };
+        use lang_frontend::{parser::NameMarker, type_checking::ExpressionCategory};
 
         let inputs = self.inputs;
         if !inputs.parameters.is_empty()
@@ -67,7 +62,29 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let Statement::Expression { expression } = ast.statements().get(*observer).ok()?.payload()
+        self.closed_string_print_receipt(*observer, *name, ty)
+            .map(|_| ())
+    }
+
+    /// Authenticate the existing one-shot Shared print and its exact owner
+    /// retirement. The caller must independently prove formation and scope.
+    pub(in crate::ssa::refine::subset) fn closed_string_print_receipt(
+        &self,
+        observer: lang_frontend::ast::StatementId,
+        name: lang_frontend::source::Span,
+        ty: lang_frontend::type_checking::UnitTypeId,
+    ) -> Option<(
+        lang_frontend::name_resolution::UnitSymbolId,
+        lang_frontend::type_checking::UnitExpressionId,
+    )> {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+            type_checking::{CallableResultSource, ExpressionCategory, UnitCallTarget},
+        };
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let Statement::Expression { expression } = ast.statements().get(observer).ok()?.payload()
         else {
             return None;
         };
@@ -107,7 +124,7 @@ impl Checker<'_, '_> {
         };
         if symbol.source_unit() != inputs.source_unit
             || declared.kind() != SymbolKind::Variable
-            || declared.span() != *name
+            || declared.span() != name
             || self.symbol_type(symbol) != Some(ty)
             || inputs
                 .owned
@@ -160,9 +177,9 @@ impl Checker<'_, '_> {
         let drop = drops.get(*drop)?;
         (drop.point() == point
             && drop.target() == UnitDropTarget::Named(symbol)
-            && drop.value_origin() == *name
+            && drop.value_origin() == name
             && !drop.is_conditional_temporary())
-        .then_some(())
+        .then_some((symbol, argument))
     }
     fn static_string_selection(
         &self,

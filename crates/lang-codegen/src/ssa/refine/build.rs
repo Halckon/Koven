@@ -128,6 +128,7 @@ pub(super) struct Builder<'i, 'a> {
     checked_edge_receipts: Vec<checked_edge_receipt::Receipt>,
     types: &'i RefineTypes<'i>,
     body: RefinedBody,
+    nullable_lexical_phase: partial_resource::nullable_lexical::Phase,
     partial_resource_carrier: Option<partial_resource::PartialResourceCarrier>,
     partial_resource_reinit: Option<partial_resource::PartialReinitCarrier>,
     partial_resource_consumed: bool,
@@ -604,6 +605,9 @@ impl Builder<'_, '_> {
     /// Consumes every drop fact published at `point`, in publication order.
     fn drops(&mut self, point: UnitDropPoint) -> Result<(), LoweringError> {
         self.end_result_bindings(point)?;
+        if self.finish_nullable_lexical_at(point)? {
+            return Ok(());
+        }
         if let Some((proof, _)) = self.inputs.when_resource
             && point == proof.exit()
         {

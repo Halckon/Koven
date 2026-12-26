@@ -213,3 +213,103 @@ fn receiver_borrow_return_rejects_escape_conflict_and_invalid_sources() {
         );
     }
 }
+
+// Guide 10 permits a Copyable read from a borrowed binding. Exercise it in
+// the direct caller condition, rather than forwarding it to checkEq.
+#[test]
+fn generic_receiver_borrowed_scalar_condition_runs_in_both_entries() {
+    const SOURCE: &str = r#"class Holder<T>(val item: T) { fun get(): borrow T from this = this.item }
+fun consume(own h: Holder<Int>): Unit {}
+fun branch(value: Int): Unit {
+    val holder = Holder(value)
+    borrow val kept = holder.get()
+    if (kept == 42) {
+        println("match")
+    } else {
+        println("other")
+    }
+}
+fun main(): Unit {
+    branch(42)
+    branch(7)
+}
+"#;
+    const CONDITION: &str = "    if (kept == 42) {";
+    assert_eq!(SOURCE.matches(CONDITION).count(), 1);
+    let moved = SOURCE.replacen(CONDITION, "    consume(holder)\n    if (kept == 42) {", 1);
+    let mut observed = Vec::new();
+    for (label, project) in [("scalar-if-single", false), ("scalar-if-project", true)] {
+        let dir = TempDir::create(label);
+        let source = if project {
+            "src/app/Main.ko"
+        } else {
+            "main.ko"
+        };
+        let path = dir.join(source);
+        let invocation = if project {
+            dir.manifest()
+        } else {
+            path.clone()
+        };
+        let write = |text: &str| {
+            if project {
+                dir.write(source, &format!("package app\n{text}"));
+            } else {
+                dir.write(source, text);
+            }
+        };
+        let check = || {
+            if project {
+                run([
+                    OsStr::new("check"),
+                    OsStr::new("--project"),
+                    invocation.as_os_str(),
+                ])
+            } else {
+                run([OsStr::new("check"), invocation.as_os_str()])
+            }
+        };
+        write(SOURCE);
+        let checked = check();
+        let executed = checked.status.success().then(|| {
+            if project {
+                run([
+                    OsStr::new("run"),
+                    OsStr::new("--project"),
+                    invocation.as_os_str(),
+                    OsStr::new("--entry"),
+                    OsStr::new("app.main"),
+                ])
+            } else {
+                run([OsStr::new("run"), invocation.as_os_str()])
+            }
+        });
+
+        // The same borrow remains live at the condition, so consuming its
+        // owner before that read must still be rejected in both modes.
+        write(&moved);
+        let rejected = check();
+        observed.push((label, checked, executed, rejected));
+    }
+    // Collect both independent entries before the strict oracle so a first
+    // refusal cannot silently hide the other entry or its negative control.
+    for (label, checked, executed, rejected) in &observed {
+        assert!(
+            checked.status.success() && checked.stdout.is_empty() && checked.stderr.is_empty(),
+            "{label}: {observed:?}"
+        );
+        let executed = executed.as_ref().expect("positive check succeeded");
+        assert!(
+            executed.status.success()
+                && executed.stdout == b"match\nother\n"
+                && executed.stderr.is_empty(),
+            "{label}: {observed:?}"
+        );
+        assert!(
+            rejected.status.code() == Some(1)
+                && rejected.stdout.is_empty()
+                && String::from_utf8_lossy(&rejected.stderr).contains("error[L0135]"),
+            "{label}: {observed:?}"
+        );
+    }
+}

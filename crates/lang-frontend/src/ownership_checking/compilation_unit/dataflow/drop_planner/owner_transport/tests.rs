@@ -1,6 +1,7 @@
 //! Compare the exact same admitted checker with observation enabled/disabled.
 mod borrowed_auxiliary_migration;
 mod branch_boundaries;
+mod c1_raw_join;
 mod call_loan_end_migration;
 mod callback_replacement_lineage;
 mod carry_probe;
@@ -24,6 +25,7 @@ mod closed_while;
 mod closed_while_conditional;
 mod closed_while_fallthrough;
 mod combination;
+mod computed_scalar_loan_end;
 mod conditional_resource_own_call;
 mod control_tail;
 mod finite_selected_owned;

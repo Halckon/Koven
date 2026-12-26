@@ -70,6 +70,7 @@ impl CompilationUnitConstantOwnership {
             && self.0.deferred.is_empty()
             // Prepared resource joins are not a constant lowering capability.
             && self.0.when_observation.is_none()
+            && self.0.nullable_lexical_resource.is_none()
             && self.0.prepared_partial_resources.is_empty()
             && self.0.prepared_loop_resources.is_empty()
             && self.0.constant_materializations.is_some()

@@ -4,6 +4,8 @@ use super::*;
 pub(in crate::ownership_checking::compilation_unit) struct Analysis {
     pub(in crate::ownership_checking::compilation_unit) when_observation:
         Option<Box<super::super::PreparedWhenResource>>,
+    pub(in crate::ownership_checking::compilation_unit) nullable_lexical_resource:
+        Option<Box<super::super::PreparedNullableLexicalResource>>,
     pub(in crate::ownership_checking::compilation_unit) prepared_loop_resources:
         BTreeMap<UnitExpressionId, super::super::PreparedLoopResource>,
     pub(in crate::ownership_checking::compilation_unit) prepared_partial_resources:
@@ -242,6 +244,7 @@ impl Analysis {
             drops: Default::default(),
             indexed_copy_reads: Default::default(),
             when_observation: None,
+            nullable_lexical_resource: None,
             prepared_partial_resources: Default::default(),
             prepared_loop_resources: Default::default(),
             conditional_receiver_drops: Default::default(),

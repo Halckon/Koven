@@ -215,6 +215,7 @@ impl DropPlanner<'_, '_> {
             .then(|| state.closures.get(&symbol).copied())
             .flatten();
         let value = state.take(symbol);
+        self.observe_nullable_lexical_take(expression, symbol, value.as_ref());
         if let Some(arm) = &mut self.partial_resource.when_arm {
             arm.observe_take(expression, symbol, value.as_ref());
         }

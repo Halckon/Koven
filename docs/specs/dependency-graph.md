@@ -16,6 +16,7 @@ subgraph Gactive["现行 active"]
   S1336["S1336<br/>View 的 Copyable 元素下标与 List 一致"]
   S1337["S1337<br/>并发 println 与多线程 abort 的输出"]
   S1338["S1338<br/>同包不同文件的同名 private 与泛型 enum 值形式 case"]
+  S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -43,6 +44,7 @@ ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1335
 ARCH --> S1336
+ARCH --> S1408
 ```
 
 ## 节点链接
@@ -55,6 +57,7 @@ ARCH --> S1336
 | SPEC-1336 | active | [1336-view-copyable-index.md](active/1336-view-copyable-index.md) |
 | SPEC-1337 | active | [1337-concurrent-output.md](active/1337-concurrent-output.md) |
 | SPEC-1338 | active | [1338-file-private-names-enum-when.md](active/1338-file-private-names-enum-when.md) |
+| SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

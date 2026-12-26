@@ -59,7 +59,7 @@ pub(crate) fn lower_prepared_resource_unit(
     // even when the selected entry never calls it. Only entry is launched.
     // Keep the existing caller-root supplementation for tests.
     let mut entries = vec![entry];
-    if test || view.when_resource().is_some() {
+    if test || view.when_resource().is_some() || view.nullable_lexical_resource().is_some() {
         let owns = EitherCallerSet::Return(view);
         for decl in view.names().names().index().declarations() {
             let item = UnitItemId::new(decl.source_unit(), decl.root());
@@ -160,6 +160,9 @@ impl EitherCallerSet<'_, '_, '_> {
                 view.callers().contains_key(item)
                     || view
                         .when_resource()
+                        .is_some_and(|row| row.callable() == *item)
+                    || view
+                        .nullable_lexical_resource()
                         .is_some_and(|row| row.callable() == *item)
             }
             Self::Loop(view) => view.callers().contains_key(item),
@@ -367,7 +370,7 @@ fn lower_unit_roots_with_display(
             &parsed_by_source,
             names,
             typed,
-            owned,
+            (owned, Some(owned.drops())),
             (nullable_entry_returns.as_ref(), indexed_preparation),
             true,
             &super::borrow_result::IndependentCallbackBodies::default(),
@@ -377,7 +380,9 @@ fn lower_unit_roots_with_display(
         // Only the sealed resource-when process route may add a proof
         // consumer to ordinary instance planning; admission stays singleton.
         let resource_when_roots = entries.len() > 1
-            && partial_resource.is_some_and(|view| view.when_resource().is_some());
+            && partial_resource.is_some_and(|view| {
+                view.when_resource().is_some() || view.nullable_lexical_resource().is_some()
+            });
         if indexed_preparation.is_some()
             || (top_level_only && display.is_some())
             || resource_when_roots
@@ -518,7 +523,7 @@ fn lower_unit_roots_with_display(
                 &parsed_by_source,
                 names,
                 typed,
-                owned,
+                (owned, Some(owned.drops())),
                 (nullable_entry_returns.as_ref(), indexed_preparation),
                 true,
                 &callbacks,
@@ -548,7 +553,9 @@ fn lower_unit_roots_with_display(
     if let Some((expected, owns)) = partial_resource
         .map(|view| {
             (
-                view.callers().len() + usize::from(view.when_resource().is_some()),
+                view.callers().len()
+                    + usize::from(view.when_resource().is_some())
+                    + usize::from(view.nullable_lexical_resource().is_some()),
                 EitherCallerSet::Return(view),
             )
         })
@@ -557,7 +564,14 @@ fn lower_unit_roots_with_display(
         let mut consumers = std::collections::BTreeSet::new();
         for plan in &plans {
             let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
-            if owns.contains(&item) && !consumers.insert(item) {
+            if owns.contains(&item)
+                && (!consumers.insert(item)
+                    || partial_resource
+                        .and_then(|view| view.nullable_lexical_resource())
+                        .is_some_and(|row| {
+                            row.callable() == item && plan.instance.key().is_specialized()
+                        }))
+            {
                 return Err(lowering_error(
                     LoweringErrorKind::InvalidModel,
                     plan.instance.span(),
@@ -590,6 +604,8 @@ fn lower_unit_roots_with_display(
     let body_context = super::planned_body::PlannedBodyContext {
         indexed_route: indexed_route.as_ref(),
         mixed_loop,
+        nullable_lexical_resource: partial_resource
+            .and_then(|view| view.nullable_lexical_resource()),
         when_resource: partial_resource.and_then(|view| view.when_resource()),
         partial_resource: partial_resource.map(|view| view.callers()),
         loop_resource: loop_resource.map(|view| view.callers()),
@@ -817,6 +833,7 @@ pub(super) fn emit_thunk(
         indexed_borrow_preparation: None,
         direct_capture_worker: None,
         direct_capture_calls: None,
+        nullable_lexical_resource: None,
         when_resource: None,
         partial_resource: None,
         loop_resource: None,
@@ -882,6 +899,15 @@ pub(super) fn emit_thunk(
     let result = crate::ssa::refine::lower(&inputs, function, entry, &entities, &refine_types);
     if guarded && result.is_err() {
         return Err(lowering_error(LoweringErrorKind::InvalidModel, plan.span));
+    }
+    #[cfg(test)]
+    if result.is_ok() {
+        super::compatibility_census::generated_routes::completed(
+            super::compatibility_census::generated_routes::Kind::PlannedThunk,
+            plan.thunk,
+            function,
+            &inputs,
+        );
     }
     result
 }

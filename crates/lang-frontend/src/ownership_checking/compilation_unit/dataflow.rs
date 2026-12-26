@@ -227,7 +227,7 @@ pub(super) fn analyze(
     let mut conditional_receiver_drops = Vec::new();
     let mut deferred = Vec::new();
     let mut indexed_copy_reads = BTreeMap::new();
-    let mut when_observation = None;
+    let (mut when_observation, mut nullable_lexical_resource) = (None, None);
     let mut prepared_partial_resources = BTreeMap::new();
     let mut prepared_loop_resources = BTreeMap::new();
     let capture_index = closure::capture_index(closure_inputs.captures, typed);
@@ -481,6 +481,8 @@ pub(super) fn analyze(
         conditional_receiver_drops.extend(drop_analysis.conditional_receiver_drops);
         deferred.extend(drop_analysis.deferred);
         when_observation = when_observation.or(drop_analysis.when_observation);
+        nullable_lexical_resource =
+            nullable_lexical_resource.or(drop_analysis.nullable_lexical_resource);
         prepared_partial_resources.extend(drop_analysis.prepared_partial_resources);
         prepared_loop_resources.extend(drop_analysis.prepared_loop_resources);
         deferred.extend(checker.checker_deferred);
@@ -576,6 +578,18 @@ pub(super) fn analyze(
             && prepared_loop_resources.is_empty()
             && deferred.as_slice() == [row.marker]
     });
+    let nullable_lexical_resource = nullable_lexical_resource.filter(|row| {
+        diagnostics.is_empty()
+            && type_facts_valid
+            && when_observation.is_none()
+            && prepared_partial_resources.is_empty()
+            && prepared_loop_resources.is_empty()
+            && rotation.is_none()
+            && named_direct.is_none()
+            && finite.is_none()
+            && conditional_break_pending.is_none()
+            && deferred.as_slice() == [row.marker()]
+    });
     let covered_loop_resources = diagnostics.is_empty()
         && type_facts_valid
         && prepared_partial_resources.is_empty()
@@ -586,7 +600,10 @@ pub(super) fn analyze(
                 .get(&marker.expression())
                 .is_some_and(|row| row.marker == *marker)
         });
-    let ordinary_deferred = if when_observation.is_some() || covered_loop_resources {
+    let ordinary_deferred = if when_observation.is_some()
+        || nullable_lexical_resource.is_some()
+        || covered_loop_resources
+    {
         &[][..]
     } else {
         deferred.as_slice()
@@ -764,6 +781,7 @@ pub(super) fn analyze(
     Ok(Analysis {
         indexed_copy_reads,
         when_observation,
+        nullable_lexical_resource,
         prepared_partial_resources,
         prepared_loop_resources,
         conditional_break_pending,

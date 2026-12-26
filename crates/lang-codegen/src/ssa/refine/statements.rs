@@ -366,7 +366,8 @@ impl Emitter<'_> {
                     .and_then(|b| b.instructions.last().copied());
                 self.current.insert(*result, entity);
                 self.defined.insert(*result, entity);
-                self.slot_defs.entry(*result).or_default().push(
+                self.record_alias_debug_definition(
+                    *result,
                     crate::ssa::debug_locals::DebugLocalUpdate {
                         entity,
                         block: Some(target),

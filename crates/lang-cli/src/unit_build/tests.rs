@@ -899,7 +899,7 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
     assert!(row.result_test().is_none() && row.bound_test().is_none());
     assert!(row.ordered_preceding().next().is_none());
 
-    let single = super::ResourceIntake::Single.allows(&view);
+    let single = super::ResourceIntake::Single(*user).allows(&view);
     let project_allowed = super::ResourceIntake::Project(project).allows(&view);
     assert!(single && project_allowed);
     // Keep the real sealed receipt but change the host capability alone.
@@ -940,3 +940,6 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
         super::CheckedProducts::PreparedResource { .. }
     ));
 }
+
+mod c1_nullable_lexical_intake;
+mod four_owner_cf;

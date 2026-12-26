@@ -451,9 +451,10 @@ fn broken_narrowing_keeps_its_diagnostic() {
     }
 }
 
-/// 空值边清理只覆盖“直接判空、绑定不可改写”。其余不对称消费必须停在明确诊断，不能放行出重复析构。
+/// SPEC-1408：仅第一条原始两层形状晋级；其余两条仍明确 deferred，不放宽条件所有权。
 #[test]
 fn asymmetric_consumption_beyond_the_null_edge_stays_deferred() {
+    let mut first = true;
     let prelude = "class R(val n: Int) { deinit() { println(\"drop ${this.n}\") } }\n\
                    fun eat(own r: R): Unit { println(\"${r.n}\") }\n";
     for body in [
@@ -462,6 +463,42 @@ fn asymmetric_consumption_beyond_the_null_edge_stays_deferred() {
         "fun f(own p: R?): Unit { var o = p; if (o != null) { eat(o) } else { o = R(5) }; println(\"tail\") }",
     ] {
         let source = format!("{prelude}{body}\nfun main(): Unit {{}}\n");
+        // Keep this first original literal and empty-main template for the
+        // independently source-matched FE/SSA tests. Only replace its entry
+        // here to execute every real null/retained/consumed path once.
+        if std::mem::take(&mut first) {
+            let old = "fun main(): Unit {}";
+            assert_eq!(source.matches(old).count(), 1);
+            let program = source.replacen(
+                old,
+                "fun main(): Unit { f(null, false); f(null, true); f(R(1), false); f(R(2), true) }",
+                1,
+            );
+            let directory = TempDir::with_program(&program);
+            for (label, executable, checked) in directory.entries("check") {
+                assert!(
+                    checked.status.success() && checked.stderr.is_empty(),
+                    "{label}: {checked:?}"
+                );
+                assert!(!executable.exists(), "{label}: check created executable");
+            }
+            for (label, executable, built) in directory.entries("build") {
+                assert!(
+                    built.status.success() && built.stderr.is_empty(),
+                    "{label}: {built:?}"
+                );
+                let launched = Command::new(executable).output().unwrap();
+                assert!(
+                    launched.status.success() && launched.stderr.is_empty(),
+                    "{label}: {launched:?}"
+                );
+                assert_eq!(
+                    launched.stdout, b"mid\ndrop 1\n2\ndrop 2\nmid\n",
+                    "{label}: {program}"
+                );
+            }
+            continue;
+        }
         let directory = TempDir::with_program(&source);
         for (label, executable, built) in directory.entries("build") {
             let text = String::from_utf8_lossy(&built.stderr);
@@ -469,6 +506,35 @@ fn asymmetric_consumption_beyond_the_null_edge_stays_deferred() {
             assert!(!built.status.success(), "{label}: {source}\n{text}");
             assert!(text.contains("deferred codegen facts"), "{label}: {text}");
             assert!(!executable.exists(), "{label}: {source}");
+        }
+    }
+}
+
+/// SPEC-1408 must not turn the consumed nested arm into a usable nullable binding.
+#[test]
+fn nested_nullable_partial_move_keeps_l0131_on_both_entries() {
+    let source = r#"class R(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun eat(own r: R): Unit { println("${r.n}") }
+fun f(own o: R?, c: Boolean): Unit { if (o != null) { if (c) { eat(o); println("${o.n}") }; println("mid") } }
+fun main(): Unit {}
+"#;
+    let directory = TempDir::with_program(source);
+    for command in ["check", "build"] {
+        for (label, executable, output) in directory.entries(command) {
+            let text = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+            let text = String::from_utf8_lossy(&text);
+            assert!(
+                !output.status.success(),
+                "{label}/{command}: {source}\n{text}"
+            );
+            assert!(
+                text.contains("error[L0131]"),
+                "{label}/{command}: {source}\n{text}"
+            );
+            assert!(
+                !executable.exists(),
+                "{label}/{command}: invalid source created executable"
+            );
         }
     }
 }

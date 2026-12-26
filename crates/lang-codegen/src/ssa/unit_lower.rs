@@ -33,6 +33,7 @@ mod compatibility_census;
 ))]
 pub(in crate::ssa) mod e2_common;
 mod null_assertion;
+mod nullable_lexical;
 mod nullable_text;
 mod nullable_when;
 mod ownership;

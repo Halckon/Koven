@@ -193,6 +193,7 @@ pub(super) fn analyze_inner_with_policy(
     // The bounded resource retry may not adopt their potentially partitioned residue.
     if alternate_cleanup_selected || !owned.nested_ranges.is_empty() {
         owned.when_observation = None;
+        owned.nullable_lexical_resource = None;
         owned.prepared_partial_resources.clear();
         owned.prepared_loop_resources.clear();
     }

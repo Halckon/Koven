@@ -1,6 +1,6 @@
 //! One whole-unit preflight implementation; input queries do not grant lowering authority.
 use super::*;
-use lang_frontend::ownership_checking::UnitPreflightFacts;
+use lang_frontend::ownership_checking::{UnitDropFact, UnitPreflightFacts};
 
 // Ordinary lowering calls the same implementation directly with its plan queries.
 #[cfg(any(test, feature = "two-source-unit"))]
@@ -14,7 +14,7 @@ pub(in crate::ssa) fn validate(
         parsed_by_source,
         names,
         typed,
-        owned,
+        (owned, None),
         (None, None),
         false,
         &super::borrow_result::IndependentCallbackBodies::default(),
@@ -31,12 +31,14 @@ pub(super) fn validate_ordinary(
     parsed_by_source: &[&ParsedFile],
     names: &ValidatedCompilationUnitNames,
     typed: &CompilationUnitTypes,
-    owned: &dyn UnitPreflightFacts,
+    (owned, drop_facts): (&dyn UnitPreflightFacts, Option<&[UnitDropFact]>),
     (plans, indexed): EntryReturns<'_>,
     allow_derived_returns: bool,
     independent_callbacks: &super::borrow_result::IndependentCallbackBodies,
 ) -> Result<super::borrow_result::DerivedReturns, LoweringError> {
     // Callers must have checked the complete frontend identity chain before this query-only gate.
+    // Only the ordinary lowering caller supplies the original drop rows, from
+    // that same owned product. Query-only validation grants no scalar condition proof.
     // Declarations are validated unconditionally for every unit.
     super::borrow_result::validate_declarations(
         parsed_by_source,
@@ -54,7 +56,7 @@ pub(super) fn validate_ordinary(
         parsed_by_source,
         names,
         typed,
-        owned,
+        (owned, drop_facts),
         !unit_has_refine_constructs,
         allow_derived_returns,
         independent_callbacks,

@@ -45,10 +45,27 @@ pub(in crate::ssa::refine) struct Emitter<'f> {
     pub(in crate::ssa::refine) current: BTreeMap<Slot, EntityId>,
     pub(in crate::ssa::refine) defined: BTreeMap<Slot, EntityId>,
     pub(in crate::ssa::refine) slot_defs: BTreeMap<Slot, Vec<DebugLocalUpdate>>,
+    // First logical definitions emitted by Alias with no preceding physical
+    // instruction in the continuation block.
+    pub(in crate::ssa::refine) first_instructionless_alias_defs: BTreeSet<Slot>,
     pub(in crate::ssa::refine) scoped_snapshots: scoped_snapshot_origin::Emitted,
 }
 
 impl Emitter<'_> {
+    pub(in crate::ssa::refine) fn record_alias_debug_definition(
+        &mut self,
+        slot: Slot,
+        update: DebugLocalUpdate,
+    ) {
+        let definitions = self.slot_defs.entry(slot).or_default();
+        // enter_block records actual carried definitions first. A later
+        // Alias must never reclassify such a transport as a declaration.
+        if definitions.is_empty() && update.after_instruction.is_none() {
+            self.first_instructionless_alias_defs.insert(slot);
+        }
+        definitions.push(update);
+    }
+
     pub(in crate::ssa::refine) fn get(
         &self,
         slot: Slot,
@@ -909,6 +926,12 @@ pub(super) fn emit(
     emitter
         .scoped_snapshots
         .finish(emitter.function, &emitter.defined)?;
-    folding::emit_debug_locals(body, &emitter.defined, &emitter.slot_defs, emitter.function);
+    folding::emit_debug_locals(
+        body,
+        &emitter.defined,
+        &emitter.slot_defs,
+        &emitter.first_instructionless_alias_defs,
+        emitter.function,
+    );
     Ok(())
 }

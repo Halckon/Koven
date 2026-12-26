@@ -973,15 +973,15 @@ fn grouped_scalar_array_factory_ends_the_same_real_loans_before_the_provider() {
     assert!(grouped.contains("in make((0))") && grouped.contains("in pick((7), ((true)))"));
     assert_scalar_array_factory_loans(&grouped);
 
-    // Matching type and value are not an argument-end proof for a calculation.
+    // The original calculation now publishes its actual short-end witness.
     let computed = grouped.replace("in make((0))", "in make((0 + 0))");
     assert_ne!(computed, grouped);
     let (result, routed) = route(&computed);
     assert!(
-        !routed,
-        "the computed operand has no scalar short-end witness"
+        routed,
+        "the exact computed operand now has a normal scalar short-end witness"
     );
-    crate::ssa::verify::verify_program(&result.expect("valid Compatibility control")).unwrap();
+    crate::ssa::verify::verify_program(&result.expect("valid ordinary Refine control")).unwrap();
 }
 
 #[path = "temporary_sequential_for/literal_array_exits.rs"]

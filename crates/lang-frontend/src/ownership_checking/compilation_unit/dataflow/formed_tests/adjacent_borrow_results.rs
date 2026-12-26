@@ -853,8 +853,9 @@ fn grouped_direct_scalar_ends_keep_the_actual_outer_operand() {
     use crate::ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget};
     use crate::type_checking::UnitExpressionId;
 
-    // One literal, normal group and nested group for each scalar kind. Prefix
-    // or arithmetic computations must not gain a receipt merely via grouping.
+    // One literal, normal group and nested group for each scalar kind.
+    // Grouping alone does not authorize a prefix or arbitrary computation:
+    // only the closed checked Int Add has its separately proved normal receipt.
     for (ty, operand, ends) in [
         ("Int", "0", true),
         ("Int", "(0)", true),
@@ -863,7 +864,8 @@ fn grouped_direct_scalar_ends_keep_the_actual_outer_operand() {
         ("Boolean", "(true)", true),
         ("Boolean", "((true))", true),
         ("Int", "(-1)", false),
-        ("Int", "(1 + 2)", false),
+        ("Int", "(1 + 2)", true),
+        ("Int", "(1 - 2)", false),
         ("Boolean", "(!true)", false),
     ] {
         let invocation = format!("sink({operand})");
@@ -886,6 +888,15 @@ fn grouped_direct_scalar_ends_keep_the_actual_outer_operand() {
         assert_eq!(loan.kind(), LoanKind::Shared);
         assert_eq!(loan.argument(), argument);
         assert_eq!(loan.target(), &UnitLoanTarget::Temporary(argument));
+        let nodes = fixture.parsed[0].ast().expressions();
+        assert_eq!(
+            loan.begin_span(),
+            nodes.get(argument.expression()).unwrap().span()
+        );
+        assert_eq!(
+            loan.end_span(),
+            nodes.get(site.expression()).unwrap().span()
+        );
         let actual = facts
             .direct_call_loan_ends()
             .iter()
@@ -897,6 +908,8 @@ fn grouped_direct_scalar_ends_keep_the_actual_outer_operand() {
             };
             assert_eq!(end.loan(), loan);
             assert_eq!(end.point(), UnitDropPoint::CallReturn(site));
+            assert_eq!(end.preceding_drops(), 0);
+            assert_eq!(end.preceding_call_loan_ends(), 0);
         } else {
             assert!(actual.is_empty(), "{operand}: {actual:?}");
         }

@@ -23,34 +23,33 @@ pub(super) fn paired_columns(
     let [then, otherwise] = continuations else {
         return None;
     };
-    let [first, sentinel, second] = incoming.values.as_slice() else {
+    let [first, middle @ .., second] = incoming.values.as_slice() else {
         return None;
     };
-    if ![incoming, then, otherwise].into_iter().all(settled)
-        || first.symbol == second.symbol
-        || first.symbol == sentinel.symbol
-        || second.symbol == sentinel.symbol
+    if !matches!(middle.len(), 1..=3)
+        || ![incoming, then, otherwise].into_iter().all(settled)
+        || incoming.values.iter().enumerate().any(|(index, owner)| {
+            incoming.values[..index]
+                .iter()
+                .any(|older| older.symbol == owner.symbol)
+        })
     {
         return None;
     }
-    if let Some((absent_arm, transferred, second_transfer)) = complementary_moves(
-        checker,
-        control,
-        arms,
-        [first, sentinel, second],
-        [then, otherwise],
-    ) {
+    if let Some((absent_arm, transferred, second_transfer)) =
+        complementary_moves(checker, control, arms, &incoming.values, [then, otherwise])
+    {
         return Some(PartialResourceEdges {
             control,
             transferred,
             absent_arm,
             retained: first.clone(),
             original_rank: 0,
-            unaffected: vec![sentinel.clone()],
+            unaffected: middle.to_vec(),
             reinit: None,
             additional: Some(AdditionalEdge {
                 retained: second.clone(),
-                rank: 2,
+                rank: incoming.values.len() - 1,
                 transfer: second_transfer,
                 resource: checker.typed.symbol_type(second.symbol)?,
                 split: None,
@@ -59,6 +58,8 @@ pub(super) fn paired_columns(
             }),
         });
     }
+    // The same-arm pair is still the original three-owner slice only.
+    let [sentinel] = middle else { return None };
     let absent_arm = match (then.values.as_slice(), otherwise.values.as_slice()) {
         ([only], retained) if only == sentinel && retained == incoming.values.as_slice() => 0,
         (retained, [only]) if only == sentinel && retained == incoming.values.as_slice() => 1,
@@ -93,14 +94,20 @@ pub(super) fn paired_columns(
     })
 }
 
-// Only the exact two normal edges from the three-local source site enter here.
+// Only the two complementary normal edges from a bounded three-to-five-local site.
 fn complementary_moves(
     checker: &Checker<'_>,
     control: UnitExpressionId,
     arms: [StatementId; 2],
-    [first, sentinel, second]: [&OwnedValue; 3],
+    incoming: &[OwnedValue],
     [then, otherwise]: [&ValueState; 2],
 ) -> Option<(usize, NormalResourceMove, NormalResourceMove)> {
+    let [first, middle @ .., second] = incoming else {
+        return None;
+    };
+    if !matches!(middle.len(), 1..=3) {
+        return None;
+    }
     let ast = checker.parsed.ast().expressions();
     let Expression::If { condition, .. } = ast.get(control.expression()).ok()?.payload() else {
         return None;
@@ -109,7 +116,7 @@ fn complementary_moves(
     if !selector.is_root()
         || checker.symbol_kind(selector.root())
             != Some(crate::name_resolution::SymbolKind::ValueParameter)
-        || ![first, sentinel, second].into_iter().all(|row| {
+        || !incoming.iter().all(|row| {
             row.scope_depth == first.scope_depth
                 && row.symbol.source_unit() == checker.source_unit
                 && checker
@@ -121,20 +128,24 @@ fn complementary_moves(
     {
         return None;
     }
-    let [a, b] = then.values.as_slice() else {
-        return None;
+    // Preserve the exact real generation and original lexical order of every
+    // surviving owner on each arm, including all untouched peers.
+    let same_survivors = |state: &ValueState, absent: UnitSymbolId| {
+        state.values.len() + 1 == incoming.len()
+            && state
+                .values
+                .iter()
+                .zip(incoming.iter().filter(|row| row.symbol != absent))
+                .all(|(actual, expected)| super::peer_exit::same_generation(actual, expected))
     };
-    let [c, d] = otherwise.values.as_slice() else {
-        return None;
-    };
-    let same = super::peer_exit::same_generation;
-    let first_arm = if same(a, sentinel) && same(b, second) && same(c, first) && same(d, sentinel) {
-        0
-    } else if same(a, first) && same(b, sentinel) && same(c, sentinel) && same(d, second) {
-        1
-    } else {
-        return None;
-    };
+    let first_arm =
+        if same_survivors(then, first.symbol) && same_survivors(otherwise, second.symbol) {
+            0
+        } else if same_survivors(then, second.symbol) && same_survivors(otherwise, first.symbol) {
+            1
+        } else {
+            return None;
+        };
     let first = observe_normal_resource_move(
         checker,
         arm_expression(checker, arms[first_arm])?,
@@ -145,6 +156,20 @@ fn complementary_moves(
         arm_expression(checker, arms[1 - first_arm])?,
         second.symbol,
     )?;
+    if middle.len() >= 2 {
+        // The four/five-local slice is confined to the existing split-sibling
+        // contract; the host separately authenticates its exact root triple.
+        let declared_source = |movement: NormalResourceMove| {
+            let target = movement.free_declaration()?;
+            let row = checker.names.index().declarations().get(target.index())?;
+            (row.id() == target).then_some(row.source_unit())
+        };
+        let a = declared_source(first)?;
+        let b = declared_source(second)?;
+        if a == checker.source_unit || b == checker.source_unit || a == b {
+            return None;
+        }
+    }
     (first.call != second.call && first.argument != second.argument)
         .then_some((first_arm, first, second))
 }

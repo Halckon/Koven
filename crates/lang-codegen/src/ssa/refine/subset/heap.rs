@@ -280,7 +280,9 @@ impl Checker<'_, '_> {
                     && self.adaptable(value.expression(), parameter)
                     && self.delivered(value.expression())
             });
-        self.migrated |= supported && checked_arms;
+        self.migrated |= supported
+            && (checked_arms
+                || (!self.migrated && self.direct_companion_factory_construction(expression)));
         supported
     }
 

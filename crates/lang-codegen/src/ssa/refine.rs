@@ -27,9 +27,13 @@ mod control_bridge_receipt;
 pub(in crate::ssa) mod initializer_probe;
 #[cfg(test)]
 pub(in crate::ssa) mod map_replacement_probe;
+#[cfg(test)]
+pub(in crate::ssa) mod n09_scalar_probe;
 mod nested_body_receipt;
 mod nested_exit_receipt;
 mod nested_resume_receipt;
+#[cfg(test)]
+pub(in crate::ssa) mod net_guard_inner_trace;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support::{
     OwnerFault, observe_owner_actions, with_owner_fault,
@@ -69,6 +73,8 @@ pub(crate) mod receiver_receipt;
 pub(crate) mod single_receipt;
 mod subset;
 pub(in crate::ssa) use subset::integer as is_integer_builtin;
+#[cfg(test)]
+pub(in crate::ssa) use subset::trim_gate_probe::observe_inner as observe_trim_inner;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -196,6 +202,8 @@ pub(in crate::ssa) struct PartialResourceInput<'a> {
     pub(in crate::ssa) suffix_errors: Option<[lang_frontend::ownership_checking::UnitDropPoint; 2]>,
     pub(in crate::ssa) three_owner_normal_drops:
         Option<[lang_frontend::ownership_checking::UnitDropFact; 2]>,
+    pub(in crate::ssa) complementary_peer_drops:
+        Option<&'a [lang_frontend::ownership_checking::UnitDropFact]>,
     pub(in crate::ssa) propagation_drops: &'a [lang_frontend::ownership_checking::UnitDropFact],
     pub(in crate::ssa) late_peer_errors: Option<
         [(
@@ -240,6 +248,7 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) indexed_borrow_preparation:
         Option<&'a lang_frontend::ownership_checking::IndexedBorrowPreparation>,
     pub(in crate::ssa) sources: &'a SourceMap,
+    pub(in crate::ssa) nullable_lexical_resource: Option<nullable_lexical::Input<'a>>,
     pub(in crate::ssa) when_resource: Option<(
         &'a lang_frontend::ownership_checking::PreparedWhenResource,
         SsaTypeId,
@@ -314,7 +323,10 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) carrier_return: Option<usize>,
 }
 
+pub(in crate::ssa) mod nullable_lexical;
 mod route;
+#[cfg(test)]
+pub(in crate::ssa) mod route_gate_trace;
 pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNestedSite;
 #[cfg(test)]
 pub(crate) use route::with_per_family_lowering;

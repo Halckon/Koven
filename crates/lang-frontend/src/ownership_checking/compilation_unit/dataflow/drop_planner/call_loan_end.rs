@@ -18,6 +18,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 mod cleanup_receipts;
+mod computed_scalar;
 mod concat_prefix;
 mod projected_map_print;
 
@@ -554,6 +555,14 @@ impl DropPlanner<'_, '_> {
                                 && matches!(capture.source(), UnitClosureCaptureSource::Symbol(_))
                         })
                         && captures.next().is_none();
+                }
+                Expression::Binary { .. } => {
+                    // The same actual normal pending-loan retirement and
+                    // publication accept a bounded closed checked Int Add.
+                    // Transfer edges keep the original predicate.
+                    return !control_transfer
+                        && kind == LoanKind::Shared
+                        && self.observes_computed_scalar_return(loan, operand);
                 }
                 Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_)) => {
                     // Group traversal classifies the inner scalar, but the actual loan

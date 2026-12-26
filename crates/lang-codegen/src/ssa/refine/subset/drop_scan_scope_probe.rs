@@ -131,6 +131,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             direct_capture_calls: None,
             direct_capture_worker: None,
             indexed_borrow_preparation: None,
+            nullable_lexical_resource: None,
             when_resource: None,
             partial_resource: None,
             loop_resource: None,

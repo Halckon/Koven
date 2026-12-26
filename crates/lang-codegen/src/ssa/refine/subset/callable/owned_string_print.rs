@@ -437,8 +437,9 @@ impl Checker<'_, '_> {
         self.checked_imported_string_print(*root, *stmt, body)
     }
 
-    /// Two independently checked operations: observe the incoming String loan,
-    /// then return a typed Int literal or an owned copy of a distinct Int loan.
+    /// Observe the incoming String loan, then return a typed Int literal or an
+    /// owned copy of a distinct Int loan. The latter also admits a second
+    /// independently checked observation of the very same String loan.
     pub(in crate::ssa::refine::subset) fn imported_string_print_then_int_return(
         &self,
     ) -> Option<()> {
@@ -505,8 +506,10 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [print, ret] = elements.as_slice() else {
-            return None;
+        let (prints, ret) = match elements.as_slice() {
+            [print, ret] => (std::slice::from_ref(print), ret),
+            [_, _, ret] if scalar.is_some() => (&elements[..2], ret),
+            _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*ret).ok()?.payload()
         else {
@@ -540,7 +543,9 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        self.checked_imported_string_print(text, *print, body)?;
+        for &print in prints {
+            self.checked_imported_string_print(text, print, body)?;
+        }
 
         // Neither primitive operation forms a new owner or closes an imported loan.
         let index = inputs.drop_index?;

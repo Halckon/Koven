@@ -10,6 +10,20 @@ use lang_frontend::{
 };
 
 fn original_source() -> String {
+    original_source_for("break")
+}
+
+fn original_source_for(transfer: &str) -> String {
+    original_source_for_component("value", transfer)
+}
+
+fn original_source_for_component(component: &str, transfer: &str) -> String {
+    let previous = match component {
+        "key" => "value",
+        "value" => "key",
+        _ => panic!("original component"),
+    };
+    assert!(matches!(transfer, "break" | "continue" | "return"));
     // Consume the actual shared legacy source generator and prelude, not an
     // altered read/print program or a new cleanup-order fixture.
     let support = include_str!("../../../../../lang-frontend/tests/support/closure_safety.rs");
@@ -33,16 +47,99 @@ fn original_source() -> String {
         .unwrap()
         .0;
     let body = template
-        .replace("{previous}", "key")
-        .replace("{component}", "value")
-        .replace("{transfer}", "break")
+        .replace("{previous}", previous)
+        .replace("{component}", component)
+        .replace("{transfer}", transfer)
         .replace("{{", "{")
         .replace("}}", "}");
     assert_eq!(
         body,
-        "fun run(source: Map<String,String>, flag: Boolean): Unit { for ((key,value) in source) { var saved: () -> Unit = { read(key) }; saved = ({ read(value) }); if (flag) { break }; saved() } }"
+        format!(
+            "fun run(source: Map<String,String>, flag: Boolean): Unit {{ for ((key,value) in source) {{ var saved: () -> Unit = {{ read({previous}) }}; saved = ({{ read({component}) }}); if (flag) {{ {transfer} }}; saved() }} }}"
+        )
     );
     format!("{prelude}{body}\n")
+}
+
+fn authored_flag_condition(
+    unit: &UnitSource,
+    entry: lang_frontend::name_resolution::DeclarationId,
+    transfer: &str,
+) -> (lang_frontend::source::Span, lang_frontend::source::Span) {
+    // Resolve the authored if-condition against the actual second formal,
+    // rather than using whichever Boolean happens to select a cleanup edge.
+    use lang_frontend::{
+        name_resolution::UnitReferenceTarget,
+        ownership_checking::OwnershipBindingKind,
+        parser::Expression,
+        type_checking::{BuiltinType, ParameterMode, UnitExpressionId},
+    };
+    let origin = Origin::Source(unit.declaration_span(entry));
+    let owned = unit.ownership();
+    let signature = unit
+        .types()
+        .signatures()
+        .declaration(entry)
+        .unwrap()
+        .callable()
+        .unwrap();
+    let [_, flag] = signature.parameters() else {
+        panic!("the two original formals");
+    };
+    let flag_symbol = flag.symbol().expect("the source flag formal");
+    assert_eq!(
+        flag_symbol.source_unit(),
+        unit.names().names().index().declarations()[entry.index()].source_unit()
+    );
+    let boolean = unit.types().types().builtin(BuiltinType::Boolean).unwrap();
+    assert_eq!(flag.ty(), boolean);
+    assert_eq!(flag.mode(), ParameterMode::Borrow);
+    assert_eq!(
+        owned.binding_kind(flag_symbol),
+        Some(OwnershipBindingKind::Shared)
+    );
+    let ast = unit.parsed().ast().expressions();
+    let [(if_span, condition)] = ast
+        .iter()
+        .filter_map(|(_, node)| match node.payload() {
+            Expression::If { condition, .. }
+                if node.span().source_id() == origin.span().source_id()
+                    && node.span().start() >= origin.span().start()
+                    && node.span().end() <= origin.span().end() =>
+            {
+                Some((node.span(), *condition))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one authored if-condition");
+    };
+    let node = ast.get(condition).unwrap();
+    let condition_span = node.span();
+    assert_eq!(
+        unit.sources().slice(if_span).unwrap(),
+        format!("if (flag) {{ {transfer} }}")
+    );
+    assert!(matches!(node.payload(), Expression::Name));
+    assert_eq!(unit.sources().slice(condition_span), Ok("flag"));
+    let [reference] = unit
+        .names()
+        .names()
+        .references_at(flag_symbol.source_unit(), condition_span)
+    else {
+        panic!("one actual flag reference");
+    };
+    assert_eq!(
+        reference.target(),
+        &UnitReferenceTarget::Symbol(flag_symbol)
+    );
+    assert_eq!(
+        unit.types()
+            .expression_type(UnitExpressionId::new(flag_symbol.source_unit(), condition)),
+        Some(boolean)
+    );
+    (if_span, condition_span)
 }
 
 #[test]
@@ -132,69 +229,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
         println!("map-replacement-deferred\t{layout}\t{:?}", owned.deferred());
         let entry = unit.declaration("run", SymbolKind::Function);
         let origin = Origin::Source(unit.declaration_span(entry));
-        // Resolve the authored if-condition against the actual second formal,
-        // rather than using whichever Boolean happens to select a cleanup edge.
-        use lang_frontend::{
-            name_resolution::UnitReferenceTarget,
-            ownership_checking::OwnershipBindingKind,
-            parser::Expression,
-            type_checking::{BuiltinType, ParameterMode, UnitExpressionId},
-        };
-        let signature = unit
-            .types()
-            .signatures()
-            .declaration(entry)
-            .unwrap()
-            .callable()
-            .unwrap();
-        let [_, flag] = signature.parameters() else {
-            panic!("the two original formals");
-        };
-        let flag_symbol = flag.symbol().expect("the source flag formal");
-        let boolean = unit.types().types().builtin(BuiltinType::Boolean).unwrap();
-        assert_eq!(flag.ty(), boolean);
-        assert_eq!(flag.mode(), ParameterMode::Borrow);
-        assert_eq!(
-            owned.binding_kind(flag_symbol),
-            Some(OwnershipBindingKind::Shared)
-        );
-        let ast = unit.parsed().ast().expressions();
-        let [(if_span, condition)] = ast
-            .iter()
-            .filter_map(|(_, node)| match node.payload() {
-                Expression::If { condition, .. }
-                    if node.span().start() >= origin.span().start()
-                        && node.span().end() <= origin.span().end() =>
-                {
-                    Some((node.span(), *condition))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one authored if-condition");
-        };
-        let node = ast.get(condition).unwrap();
-        let condition_span = node.span();
-        assert_eq!(unit.sources().slice(if_span), Ok("if (flag) { break }"));
-        assert!(matches!(node.payload(), Expression::Name));
-        assert_eq!(unit.sources().slice(condition_span), Ok("flag"));
-        let [reference] = unit
-            .names()
-            .names()
-            .references_at(flag_symbol.source_unit(), condition_span)
-        else {
-            panic!("one actual flag reference");
-        };
-        assert_eq!(
-            reference.target(),
-            &UnitReferenceTarget::Symbol(flag_symbol)
-        );
-        assert_eq!(
-            unit.types()
-                .expression_type(UnitExpressionId::new(flag_symbol.source_unit(), condition)),
-            Some(boolean)
-        );
+        let condition = authored_flag_condition(&unit, entry, "break");
 
         let (lowered, routes) = observe(|| unit.lower_entry(entry));
         let (program, function_id) = match lowered {
@@ -232,12 +267,13 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
         };
         assert_eq!(route, "refine", "actual unchanged Map replacement route");
         crate::llvm::render_verified_program(&program).expect("actual Refine LLVM");
-        physical_rebind::assert_same_round_replacement(
+        physical_rebind::assert_replacement(
             module,
             function,
             [span_of(old.0), span_of(new.0)],
-            if_span,
-            condition_span,
+            physical_rebind::Transfer::Break,
+            false,
+            condition,
         );
         println!(
             "map-replacement-instance\t{layout}\t{route}\t{function_id:?}\t{span:?}\tdynamic-instance=unproven"
@@ -285,6 +321,7 @@ fn original_map_replacement_break_reports_actual_instance_boundary() {
 }
 
 mod admission_controls;
+mod continue_probe;
 mod physical_rebind;
 
 /// A directly used old environment cannot be retired at its declaration.

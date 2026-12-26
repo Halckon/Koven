@@ -18,52 +18,27 @@ impl Builder<'_, '_> {
             {
                 return Err(invalid());
             }
-            let facts = self.collect_drops(point);
-            let mut physical = [(carrier.slot, span); 2];
-            if facts.len() != rows.len() {
+            return self.finish_ordinary_peer_rows(&rows, (carrier.slot, None), point, span);
+        }
+        if let Some(rows) = proof.and_then(|proof| proof.complementary_peer_drops) {
+            let Some(secondary) = carrier.first_drop else {
                 return Err(invalid());
-            }
-            for ((expected, (_, target, origin)), output) in
-                rows.into_iter().zip(facts).zip(&mut physical)
+            };
+            if carrier.point != point
+                || carrier.ordinary.is_some()
+                || self.inputs.when_resource.is_some()
+                || secondary == carrier.slot
             {
-                let UnitDropTarget::Named(symbol) = target else {
-                    return Err(invalid());
-                };
-                let slot = *self.bindings.get(&symbol).ok_or_else(invalid)?;
-                if expected.point() != point
-                    || expected.target() != target
-                    || expected.value_origin() != origin
-                    || slot == carrier.slot
-                {
-                    return Err(invalid());
-                }
-                *output = (slot, origin);
-            }
-            if physical[0].0 == physical[1].0 {
                 return Err(invalid());
             }
-            self.push(
-                ROp::Drop {
-                    owner: carrier.slot,
-                },
-                Vec::new(),
+            // Reverse lexical order: newest conditional carrier, all exact
+            // ordinary peers, oldest conditional carrier.
+            return self.finish_ordinary_peer_rows(
+                rows,
+                (secondary, Some(carrier.slot)),
+                point,
                 span,
-            )?;
-            let block = self.current(span)?;
-            let start = self.body.blocks[block.0].statements.len();
-            self.drops_after_result_bindings(point)?;
-            if self.current(span)? != block
-                || !self.body.blocks[block.0].statements[start..]
-                    .iter()
-                    .filter_map(|stmt| match stmt.op {
-                        ROp::Drop { owner } => Some((owner, stmt.span)),
-                        _ => None,
-                    })
-                    .eq(physical)
-            {
-                return Err(invalid());
-            }
-            return Ok(());
+            );
         }
         if proof.is_some_and(|proof| proof.second_close_error_drop.is_some()) {
             let (Some(last), Some((symbol, origin))) = (carrier.first_drop, carrier.ordinary)
@@ -165,5 +140,62 @@ impl Builder<'_, '_> {
             Vec::new(),
             span,
         )
+    }
+
+    // Reuse exact ordinary-row authentication and emission: two ordinary
+    // peers for the existing single carrier; two or three only for the
+    // complementary pair that supplies the final carrier.
+    fn finish_ordinary_peer_rows(
+        &mut self,
+        rows: &[lang_frontend::ownership_checking::UnitDropFact],
+        (before, after): (Slot, Option<Slot>),
+        point: UnitDropPoint,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        if (rows.len() != 2 && !(rows.len() == 3 && after.is_some())) || after == Some(before) {
+            return Err(invalid());
+        }
+        let facts = self.collect_drops(point);
+        // The explicit admission above guarantees this bounded capacity.
+        let mut physical = [(before, span); 3];
+        if facts.len() != rows.len() {
+            return Err(invalid());
+        }
+        for (index, (expected, (_, target, origin))) in rows.iter().zip(facts).enumerate() {
+            let UnitDropTarget::Named(symbol) = target else {
+                return Err(invalid());
+            };
+            let slot = *self.bindings.get(&symbol).ok_or_else(invalid)?;
+            if expected.point() != point
+                || expected.target() != target
+                || expected.value_origin() != origin
+                || slot == before
+                || after == Some(slot)
+                || physical[..index].iter().any(|(prior, _)| *prior == slot)
+            {
+                return Err(invalid());
+            }
+            physical[index] = (slot, origin);
+        }
+        self.push(ROp::Drop { owner: before }, Vec::new(), span)?;
+        let block = self.current(span)?;
+        let start = self.body.blocks[block.0].statements.len();
+        self.drops_after_result_bindings(point)?;
+        if self.current(span)? != block
+            || !self.body.blocks[block.0].statements[start..]
+                .iter()
+                .filter_map(|stmt| match stmt.op {
+                    ROp::Drop { owner } => Some((owner, stmt.span)),
+                    _ => None,
+                })
+                .eq(physical[..rows.len()].iter().copied())
+        {
+            return Err(invalid());
+        }
+        if let Some(owner) = after {
+            self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        }
+        Ok(())
     }
 }

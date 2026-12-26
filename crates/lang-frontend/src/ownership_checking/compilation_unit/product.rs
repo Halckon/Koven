@@ -55,9 +55,16 @@ impl CompilationUnitOwnership {
                     && dataflow.prepared_loop_resources.is_empty()
             })
             .and_then(|_| dataflow.deferred.pop());
+        let (nullable_lexical_resource, covered_nullable) =
+            Self::take_covered_nullable_lexical_resource(
+                successful,
+                when_observation.is_none(),
+                &mut dataflow,
+            );
         let covered_loop_markers = Self::take_covered_loop_markers(successful, &mut dataflow);
         let raw_complete = dataflow.deferred.is_empty()
             && when_observation.is_none()
+            && nullable_lexical_resource.is_none()
             && covered_loop_markers.is_empty();
         let mut capture = capture;
         capture.filter_unvisited(&dataflow.visited_lambdas, dataflow.short_circuits.is_some());
@@ -201,6 +208,7 @@ impl CompilationUnitOwnership {
         };
         Self {
             when_observation,
+            nullable_lexical_resource,
             prepared_partial_resources,
             prepared_loop_resources,
             held_rotation: dataflow.rotation,
@@ -558,6 +566,7 @@ impl CompilationUnitOwnership {
                 deferred.extend(covered_resource_markers);
                 deferred.extend(covered_loop_markers);
                 deferred.extend(covered_when);
+                deferred.extend(covered_nullable);
                 deferred
             },
         }

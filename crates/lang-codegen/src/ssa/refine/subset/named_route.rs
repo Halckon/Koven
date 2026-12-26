@@ -1,5 +1,6 @@
 //! SPEC-0341 bounded caller routing triggers: owned String argument calls, owned-class
 //! receiver calls, and literal String temporary calls. The complete subset precheck remains mandatory.
+mod independent_call;
 mod local_borrow;
 #[path = "named_receiver_argument.rs"]
 mod receiver_argument;
@@ -109,6 +110,14 @@ impl Checker<'_, '_> {
         }
         if let [borrow, transfer] = elements.as_slice()
             && class
+            && let Some(call) = self.named_class_borrow_then_move(*borrow, *transfer, *symbol, ty)
+        {
+            return Some(call);
+        }
+        if let [borrow, middle, transfer] = elements.as_slice()
+            && class
+            && self.unit(inputs.return_type)
+            && self.independent_continuing_call(*middle).is_some()
             && let Some(call) = self.named_class_borrow_then_move(*borrow, *transfer, *symbol, ty)
         {
             return Some(call);

@@ -37,6 +37,7 @@ mod routing;
 mod scalar;
 mod shared_print_scalar_return;
 
+pub(in crate::ssa) use routing::from_same_producer;
 use routing::route;
 
 #[allow(unused_imports)]

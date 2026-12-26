@@ -158,11 +158,14 @@ impl DropPlanner<'_, '_> {
                                 self.begin_bounded_coverage(id, body, &mut state);
                             let coverage = self.begin_branch_coverage(&mut state);
                             let nested_coverage = self.begin_nested_coverage(&mut state);
+                            self.begin_nullable_lexical(id, body, &state);
                             let continues = self.function_block(body, &mut state)?;
                             self.observe_private_list_iteration(id, body);
                             if continues {
+                                self.before_nullable_lexical_finish(body, &state);
                                 self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                             }
+                            self.finish_nullable_lexical(body, &state, continues);
                             self.finish_branch_coverage(coverage, continues, &state);
                             self.finish_nested_coverage(nested_coverage, continues, &state);
                             self.finish_bounded_coverage(bounded_coverage, continues, &state);

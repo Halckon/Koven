@@ -160,6 +160,7 @@ pub struct PreparedResourceRefineView<'v, 'p: 'v> {
     typed: &'v ValidatedCompilationUnitTypes,
     owned: &'v super::CompilationUnitOwnership,
     when_resource: Option<&'v super::PreparedWhenResource>,
+    nullable_lexical_resource: Option<&'v super::PreparedNullableLexicalResource>,
     callers: std::collections::BTreeMap<
         crate::type_checking::UnitItemId,
         &'v super::PreparedPartialResource,
@@ -169,6 +170,10 @@ impl<'v, 'p: 'v> PreparedResourceRefineView<'v, 'p> {
     /// Mutually exclusive with the consuming-call map.
     pub fn when_resource(&self) -> Option<&'v super::PreparedWhenResource> {
         self.when_resource
+    }
+    /// Sole two-level nullable lexical resource receipt, mutually exclusive with other prepared lanes.
+    pub fn nullable_lexical_resource(&self) -> Option<&'v super::PreparedNullableLexicalResource> {
+        self.nullable_lexical_resource
     }
     pub fn sources(&self) -> &'v SourceMap {
         self.sources
@@ -212,10 +217,35 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
         environment,
         typed.types().signatures(),
     )?;
-    let (callers, when_resource) = if let Some(row) = owned.checked_when_resource(typed) {
-        (Default::default(), Some(row))
+    let (callers, when_resource, nullable_lexical_resource) = if let Some(row) =
+        owned.checked_nullable_lexical_resource(typed)
+    {
+        let unit = names
+            .names()
+            .index()
+            .source_units()
+            .get(row.callable().source_unit().index());
+        let mut declarations = names
+            .names()
+            .index()
+            .declarations()
+            .iter()
+            .filter(|declaration| {
+                declaration.source_unit() == row.callable().source_unit()
+                    && declaration.root() == row.callable().item()
+                    && declaration.kind() == crate::name_resolution::SymbolKind::Function
+            });
+        if !unit.is_some_and(|unit| unit.source_id() == row.original().source_id())
+            || declarations.next().is_none()
+            || declarations.next().is_some()
+        {
+            return Ok(None);
+        }
+        (Default::default(), None, Some(row))
+    } else if let Some(row) = owned.checked_when_resource(typed) {
+        (Default::default(), Some(row), None)
     } else if let Some(callers) = owned.checked_partial_resource_callers(typed) {
-        (callers, None)
+        (callers, None, None)
     } else {
         return Ok(None);
     };
@@ -227,6 +257,7 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
         owned,
         callers,
         when_resource,
+        nullable_lexical_resource,
     }))
 }
 

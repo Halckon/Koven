@@ -12,6 +12,36 @@ use lang_frontend::{
 #[test]
 fn original_mixed_linear_borrow_string_reports_actual_route_and_signature() {
     let source = include_str!("../../refine_subset_tests/scalar/mixed_linear.ko");
+    observe_mixed_linear(source, false);
+}
+
+#[test]
+fn original_mixed_linear_conditional_control_reports_actual_route_and_signature() {
+    // Consume the original native control's exact replacement rather than
+    // supplying a neighboring conditional with a different caller or literal.
+    let fixture = include_str!("../../refine_subset_tests/scalar/mixed_linear.ko");
+    let control = include_str!("../../refine_subset_tests/scalar.rs")
+        .split_once("fn refined_linear_and_legacy_branch_helpers_coexist_in_the_native_program()")
+        .unwrap()
+        .1
+        .split_once("let conditional = source.replacen(")
+        .unwrap()
+        .1
+        .split_once(");")
+        .unwrap()
+        .0;
+    let [_, old, _, new, tail] = control.split('"').collect::<Vec<_>>()[..] else {
+        panic!("exact native control replacement");
+    };
+    assert_eq!(old, "fun compat_tag(s: String): Int = 1");
+    assert_eq!(new, "fun compat_tag(s: String): Int = if (true) 1 else 0");
+    assert_eq!(tail.trim_end(), ",\n        1,");
+    assert_eq!(fixture.matches(old).count(), 1);
+    let source = fixture.replacen(old, new, 1);
+    observe_mixed_linear(&source, true);
+}
+
+fn observe_mixed_linear(source: &str, conditional: bool) {
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("mixed_linear.ko", source)
@@ -48,6 +78,47 @@ fn original_mixed_linear_borrow_string_reports_actual_route_and_signature() {
             Some(OwnershipBindingKind::Shared)
         );
         let ast = unit.parsed().ast();
+        if conditional {
+            use lang_frontend::parser::{Expression, LiteralKind};
+            let [(id, condition)] = ast
+                .expressions()
+                .iter()
+                .filter_map(|(id, node)| match node.payload() {
+                    Expression::If { condition, .. }
+                        if node.span().source_id() == span.source_id()
+                            && node.span().start() >= span.start()
+                            && node.span().end() <= span.end() =>
+                    {
+                        Some((id, *condition))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one exact authored conditional in compat_tag");
+            };
+            let expression = ast.expressions().get(id).unwrap();
+            let condition_node = ast.expressions().get(condition).unwrap();
+            assert_eq!(
+                unit.sources().slice(expression.span()),
+                Ok("if (true) 1 else 0")
+            );
+            assert!(matches!(
+                condition_node.payload(),
+                Expression::Literal(LiteralKind::Boolean(true))
+            ));
+            let id = UnitExpressionId::new(source_unit, id);
+            let condition = UnitExpressionId::new(source_unit, condition);
+            assert_eq!(
+                typed.expression_type(id),
+                typed.types().builtin(BuiltinType::Int)
+            );
+            assert_eq!(
+                typed.expression_type(condition),
+                typed.types().builtin(BuiltinType::Boolean)
+            );
+            assert_eq!(typed.syntactic_if_outcomes(id), (true, false));
+        }
         let [call] = ast
             .expressions()
             .iter()
@@ -109,34 +180,85 @@ fn original_mixed_linear_borrow_string_reports_actual_route_and_signature() {
             panic!("actual Shared formal ABI");
         };
         assert_eq!(module.type_kind(target), Some(&SsaTypeKind::StringOwner));
-        let [constant] = function
-            .instructions
-            .iter()
-            .filter(|instruction| {
-                matches!(
-                    instruction.operation,
-                    Operation::Constant(ScalarConstant::Integer(1))
-                )
-            })
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one actual constant return producer");
-        };
-        let [EntityId::Value(one)] = constant.results.as_slice() else {
-            panic!("one actual SSA value produced");
-        };
-        let [returned] = function
-            .blocks
-            .iter()
-            .filter_map(|block| match &block.terminator.as_ref()?.kind {
-                TerminatorKind::Return { values } => Some(values),
-                _ => None,
-            })
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one actual ordinary return");
-        };
-        assert_eq!(returned.as_slice(), [*one]);
+        if conditional {
+            // Retain the incoming Shared loan unchanged. This literal-only
+            // body requires no reads, acquisitions or cleanup of its formal.
+            assert!(
+                function
+                    .instructions
+                    .iter()
+                    .all(|row| matches!(row.operation, Operation::Constant(_)))
+            );
+            let [predicate] = function
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.operation,
+                        Operation::Constant(ScalarConstant::Boolean(true))
+                    )
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual source Boolean predicate");
+            };
+            assert_eq!(unit.sources().slice(predicate.origin.span()), Ok("true"));
+            let [EntityId::Value(value)] = predicate.results.as_slice() else {
+                panic!("actual Boolean SSA value");
+            };
+            let TerminatorKind::Conditional {
+                condition,
+                when_true,
+                when_false,
+            } = &function
+                .block(predicate.block)
+                .unwrap()
+                .terminator
+                .as_ref()
+                .unwrap()
+                .kind
+            else {
+                panic!("original conditional retains its structural edges");
+            };
+            assert_eq!(condition, value);
+            assert_ne!(when_true.target, when_false.target);
+            super::direct_unit_abi::assert_selected_literal_return(function, 1);
+            crate::llvm::render_verified_program(&program)
+                .expect("actual ordinary conditional LLVM verifies");
+            println!(
+                "mixed-linear conditional actual instructions={:?}",
+                function.instructions
+            );
+        } else {
+            let [constant] = function
+                .instructions
+                .iter()
+                .filter(|instruction| {
+                    matches!(
+                        instruction.operation,
+                        Operation::Constant(ScalarConstant::Integer(1))
+                    )
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual constant return producer");
+            };
+            let [EntityId::Value(one)] = constant.results.as_slice() else {
+                panic!("one actual SSA value produced");
+            };
+            let [returned] = function
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.terminator.as_ref()?.kind {
+                    TerminatorKind::Return { values } => Some(values),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual ordinary return");
+            };
+            assert_eq!(returned.as_slice(), [*one]);
+        }
         let key = (function.name.clone(), span.start(), span.end());
         let completed: Vec<_> = routes
             .iter()
@@ -147,10 +269,15 @@ fn original_mixed_linear_borrow_string_reports_actual_route_and_signature() {
         };
         assert_eq!(
             *route, "refine",
-            "the exact original Shared literal body must refine"
+            "both exact original native bodies must use ordinary Refine"
         );
+        let label = if conditional {
+            "mixed-linear-conditional"
+        } else {
+            "mixed-linear"
+        };
         println!(
-            "mixed-linear\trooted={rooted}\t{route}\t{}\t{}\t{}\tshared-unused=true",
+            "{label}\trooted={rooted}\t{route}\t{}\t{}\t{}\tshared-unused=true",
             function.name,
             span.start(),
             span.end()
