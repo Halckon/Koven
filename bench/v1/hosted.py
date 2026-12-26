@@ -12,7 +12,7 @@ from candidate import REV, candidate
 from check import write_json_atomic
 
 
-def extras(work, out):
+def extras(work, out, updated=False):
     """Recheck the new Koven programs with real loopback and pinned CLI results."""
     from hashlib import sha256
     import shutil
@@ -29,7 +29,18 @@ def extras(work, out):
         root = Path(tmp)
         app = root/"ledger"
         service = root/"service"
-        inputs = dict(ledger=build(compiler,"ledger",app),service=build(compiler,"service",service))
+        if updated:
+            programs = work/"updated/bench/v1"
+            inputs = {}
+            for name, folder, entry, target in (("ledger", "text", "ledger.run", app),
+                                                ("service", "network", "server.run", service)):
+                project = programs / folder / "project.toml"
+                inputs[name] = {str(f.relative_to(programs)): sha256_file(f)
+                                for f in [project, *sorted((project.parent/"src").rglob("*.ko"))]}
+                subprocess.run([compiler, "build", "--project", project, "--entry", entry, "-o", target],
+                               timeout=240, check=True)
+        else:
+            inputs = dict(ledger=build(compiler,"ledger",app),service=build(compiler,"service",service))
         states = {}
         for key,amount in gold["samples"].items():
             prefix = "P 2024/01/01 ABC $1.00\n" if key=="quoted" else ""
@@ -42,17 +53,21 @@ def extras(work, out):
                 proc = subprocess.run([app,"--args-only","-f","-",*args],input=data,env={"TZ":"America/Chicago"},
                                       cwd=root,capture_output=True,timeout=5)
                 digest = sha256(proc.stdout).hexdigest()
-                states[case] = dict(digest=digest,match=entry["outputs"][0]==digest,
+                states[case] = dict(digest=digest,match=proc.returncode==0 and not proc.stderr and entry["outputs"][0]==digest,
                       portable=proc.returncode==0 and not proc.stderr and entry["outputs"][1]==digest)
         for name in ("range.txt","a.txt"):
             shutil.copyfile(up/"mongoose/test/data"/name,root/name)
         web = http_extra(root,up,service)
         differences = sorted(k for k,r in states.items() if not r["match"])
         ok = (len(web)==9 and all(r["behavior_equal"] for r in web.values()) and
-              len(states)==105 and all(r["portable"] for r in states.values()) and
-              set(differences)=={"subcent/"+k for k in gold["commands"]} and len(differences)==5)
+              len(states)==105 and set(states)==set(gold["cases"]))
+        if updated:
+            ok = ok and not differences
+        else:
+            ok = (ok and all(r["portable"] for r in states.values()) and
+                  set(differences)=={"subcent/"+k for k in gold["commands"]} and len(differences)==5)
         print("HTTP",len(web),"ledger",len(states),"differences",differences)
-        write_json_atomic(out/"extras.json",dict(revision=REV,compiler=sha256_file(compiler),gate=gate,
+        write_json_atomic(out/("updated-extras.json" if updated else "extras.json"),dict(revision=REV,compiler=sha256_file(compiler),gate=gate,
                     source=inputs,lots=states,differences=differences,oracle=sha256_file(source),
                     mongoose=sha256_file(up/"bin/mongoose"),web=web,ok=ok))
         return ok
@@ -142,8 +157,8 @@ if __name__=="__main__":
     work = Path(os.environ["WORK"]).resolve()
     out = Path(os.environ["EVIDENCE"]).resolve()
     name = sys.argv[1]
-    if name=="extras":
-        ok = extras(work,out)
+    if name in ("extras","updated"):
+        ok = extras(work,out,updated=name=="updated")
     else:
         ok = compare(work,out,name,sys.argv[3:],int(sys.argv[2]))
     sys.exit(0 if ok else 1)

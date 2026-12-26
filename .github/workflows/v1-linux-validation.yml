@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 8c780af1048b427cd6026c411262227fc796ecc3
+      REPAIR_REV: ef95808195c91243b04bdb30706ec27a539ff6cd
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       FROZEN_REV: 127ac7f784cc437371824f0f7dd882f6d7856c58
@@ -87,6 +87,22 @@ jobs:
         if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
         timeout-minutes: 35
         run: bash bench/v1/upstream.sh
+      - name: Verify repaired queue, Ledger and PLB2 programs
+        if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          k="$WORK/target/release/kovenc"
+          python3 repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
+          p="$WORK/updated/bench/v1"
+          python3 "$p/wal_replay.py" "$WORK" "$k"
+          cp "$WORK"/queue-candidate-*/comparison.json "$EVIDENCE/updated-queue.json"
+          python3 bench/v1/hosted.py updated
+          git init -q "$WORK/upstream/plb2"
+          git -C "$WORK/upstream/plb2" fetch --depth=1 https://github.com/attractivechaos/plb2.git 1181b3b83fea52ee85a66548845f8bf92e33fb67
+          git -C "$WORK/upstream/plb2" checkout -q --detach FETCH_HEAD
+          clang -O2 "$WORK/upstream/plb2/src/c/matmul.c" -o "$WORK/upstream/bin/matmul"
+          python3 repair/bench/v1-repairs/program_costs.py "$k" "$WORK/upstream" "$WORK/program-costs" --repository oracle
+          cp "$WORK/program-costs/report.json" "$EVIDENCE/updated-programs.json"
       - name: Compare frozen workaround, rebuilt workaround and direct paths
         if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
         run: |
