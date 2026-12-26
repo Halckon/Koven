@@ -152,6 +152,7 @@ impl Builder<'_, '_> {
         let mut writebacks = Vec::new();
         let mut narrowed_receiver = None;
         let mut narrowed_owners = Vec::new();
+        let mut field_owners = Vec::new();
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -262,8 +263,11 @@ impl Builder<'_, '_> {
                 }
                 let field = self
                     .inputs
-                    .inout_field(call, value_expression, parameter_type);
-                if field.is_some() || self.move_only(self.c(parameter_type)) {
+                    .owned_inout_field(call, value_expression, parameter_type);
+                if field.is_some()
+                    || self.inputs.is_field_projection(value_expression)
+                    || self.move_only(self.c(parameter_type))
+                {
                     // Frontend facts already prove exclusive access during the remaining
                     // arguments. Materialize storage only in the actual call block.
                     reserved_inout.push((param_slot, value_expression, field));
@@ -665,6 +669,12 @@ impl Builder<'_, '_> {
                 loans.push(loan);
                 continue;
             }
+            if self.inputs.is_field_projection(expression) {
+                let path = self.nested_owner_loans(expression, self.span(expression))?;
+                lowered_slots[param_slot] = path.last().map(|leaf| leaf.loan);
+                field_owners.extend(path);
+                continue;
+            }
             let (loan, writeback) = self.inout_argument(expression)?;
             lowered_slots[param_slot] = Some(loan);
             if let Some(writeback) = writeback {
@@ -850,6 +860,9 @@ impl Builder<'_, '_> {
         for loan in loans.into_iter().rev() {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
+        }
+        for owner in field_owners.into_iter().rev() {
+            self.end_owner_loan(owner, span)?;
         }
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;

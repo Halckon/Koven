@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1219 份）"]
+subgraph Garchive["已完成（archive，1220 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1209,6 +1209,7 @@ subgraph Garchive["已完成（archive，1219 份）"]
   S1389["S1389<br/>when 分支条件中的 Map 键与 Range 值"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
+  S1392["S1392<br/>class 字段里的容器作接收者"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -4085,6 +4086,7 @@ S1418 --> S1420
 | SPEC-1389 | archive | [1389-when-map-range-membership.md](1389-when-map-range-membership.md) |
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
+| SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

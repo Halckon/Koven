@@ -22,7 +22,7 @@ use crate::ssa::{
 
 pub(super) mod element_operand;
 mod get_or_null;
-mod mutate;
+pub(super) mod mutate;
 pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;

@@ -459,7 +459,7 @@ pub(super) fn loan_parameter_requirement(
     }
 }
 
-fn is_exclusive_field_loan(
+pub(super) fn is_exclusive_field_loan(
     function: &Function,
     reborrows: &ReborrowDependencies,
     loan: LoanId,

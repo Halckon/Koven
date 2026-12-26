@@ -480,7 +480,8 @@ impl RefineInputs<'_> {
                     && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
                     && fact.receiver_type() == descriptor.container_type()
                     && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
-                        if (place.fields().last() == Some(&field.field())
+                        // `this.xs` 以字段符号自身为根，没有后续路径（SPEC-1392）。
+                        if (*place.fields().last().unwrap_or(&place.root()) == field.field()
                             && place.elements().is_empty())
                             // `xs[i].items.getOrNull(j)` 只登记整个元素（SPEC-1380）。
                             || (!place.elements().is_empty()
