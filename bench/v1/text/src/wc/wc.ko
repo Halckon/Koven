@@ -1,0 +1,282 @@
+package wc
+// File input preserves exact byte boundaries. Use --utf8 when the host
+// would normally select a multibyte locale through the environment.
+import runes.scalar
+import runes.space
+import runes.width
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun diagnostic(message: String): Unit {
+    val status = stderr.write("wc: " + message + "\n")
+    if (status is Err) exitProcess(1)
+}
+
+fun usage(message: String): Nothing {
+    diagnostic(message + "\nTry 'wc --help' for more information.")
+    exitProcess(1)
+}
+
+class Counts(val path: String, var lines: Long, var words: Long, var bytes: Long, var chars: Long, var longest: Long) {
+    inout fun scan(data: Array<UByte>, flags: String, unicode: Boolean): Unit {
+        this.bytes = data.size.toLong()
+        if (!unicode) this.chars = this.bytes
+        val needWidth = flags.contains("L")
+        val needWords = flags.contains("w")
+        if (!needWidth && !needWords && !flags.contains("l") && !(unicode && flags.contains("m"))) return
+        var inWord = false
+        var col = 0L
+        var i = 0
+        while (i < data.size) {
+            val c = if (unicode) scalar(data, i) else data[i].toInt()
+            i = i + (if (unicode) width(c) else 1)
+            if (unicode && c >= 0) this.chars = this.chars + 1L
+            if (c == 10) this.lines = this.lines + 1L
+            if (needWords) {
+                if (c == 32 || (c >= 9 && c <= 13) || (unicode && (space(c) || c == 8288))) inWord = false
+                else if (!inWord) {
+                    this.words = this.words + 1L
+                    inWord = true
+                }
+            }
+            if (needWidth) {
+                if (c == 10 || c == 13 || c == 12) col = 0L
+                else if (c == 9) col = col + 8L - col % 8L
+                else if (c >= 32 && c < 127) col = col + 1L
+                else if (unicode && c >= 160) col = col + cellWidth(c)
+                if (col > this.longest) this.longest = col
+            }
+        }
+    }
+
+    inout fun include(row: Counts): Unit {
+        this.lines = this.lines + row.lines
+        this.words = this.words + row.words
+        this.bytes = this.bytes + row.bytes
+        this.chars = this.chars + row.chars
+        if (row.longest > this.longest) this.longest = row.longest
+    }
+}
+
+// Common combining marks, CJK and emoji. Full wcwidth depends on the host.
+fun cellWidth(c: Int): Long {
+    if ((c >= 768 && c <= 879) || (c >= 8203 && c <= 8207) || c == 8288 ||
+        (c >= 65024 && c <= 65039)) return 0L
+    if ((c >= 4352 && c <= 4447) || (c >= 11904 && c <= 42191) ||
+        (c >= 44032 && c <= 55203) || (c >= 63744 && c <= 64255) ||
+        (c >= 65281 && c <= 65376) || (c >= 127744 && c <= 129791) ||
+        (c >= 131072 && c <= 262141)) return 2L
+    return 1L
+}
+
+fun cell(prefix: String, n: Long, width: Int): String {
+    var text = "${n}"
+    while (text.byteLength() < width) { text = " " + text }
+    if (prefix == "") return text
+    return prefix + " " + text
+}
+
+fun filename(path: String): String {
+    if (!path.contains("\n")) return path.clone()
+    var s = "'"
+    for (c in path.toCharArray()) {
+        if (c == '\n') s = s + "'\$'\\n''"
+        else if (c == '\'') s = s + "'\\''"
+        else s = s + "${c}"
+    }
+    return s + "'"
+}
+
+fun printCounts(row: Counts, flags: String, width: Int, showName: Boolean): Unit {
+    var s = ""
+    if (flags.contains("l")) s = cell(s, row.lines, width)
+    if (flags.contains("w")) s = cell(s, row.words, width)
+    if (flags.contains("m")) s = cell(s, row.chars, width)
+    if (flags.contains("c")) s = cell(s, row.bytes, width)
+    if (flags.contains("L")) s = cell(s, row.longest, width)
+    if (showName) s = s + " " + filename(row.path)
+    println(s)
+}
+
+fun option(s: String): String = when (s) {
+    "--lines" -> "l"
+    "--words" -> "w"
+    "--chars" -> "m"
+    "--bytes" -> "c"
+    "--max-line-length" -> "L"
+    else -> {
+        if (s.startsWith("--")) usage("unrecognized option '${s}'")
+        var opt = ""
+        var index = 0
+        for (ch in s.toCharArray()) {
+            if (index > 0) {
+                if (!"lwcmL".contains("${ch}")) usage("invalid option -- '${ch}'")
+                opt = opt + "${ch}"
+            }
+            index = index + 1
+        }
+        opt
+    }
+}
+
+fun suffix(s: String, start: Int): String {
+    val part = s.sliceBytes(start, s.byteLength())
+    return when (part) {
+        is Ok -> part.success
+        is Err -> exitProcess(1)
+    }
+}
+
+fun namesFrom(path: String, inout paths: MutableList<String>): Unit {
+    val file = if (path == "-") "/dev/stdin" else path.clone()
+    val raw = File.readText(file, 67108864)
+    when (raw) {
+        is Err -> {
+            diagnostic("cannot open '${path}' for reading: No such file or directory")
+            exitProcess(1)
+        }
+        is Ok -> {
+            val fields = raw.success.split("\0")
+            when (fields) {
+                is Ok -> {
+                    var i = 0
+                    for (field in fields.success) {
+                        if (field != "" || i + 1 < fields.success.size) paths.add(field.clone())
+                        i = i + 1
+                    }
+                }
+                is Err -> exitProcess(1)
+            }
+        }
+    }
+}
+
+// There is no stat on an open handle. For oversized regular files, -c
+// can still recover the byte count by enumerating the parent. Symlinks
+// and streams deliberately fall back to the original read failure.
+fun fileSize(path: String): Long {
+    val bytes = path.toBytes()
+    var i = bytes.size
+    while (i > 0 && bytes[i - 1].toInt() != 47) { i = i - 1 }
+    var parent = "."
+    if (i > 0) {
+        val dir = path.sliceBytes(0, i)
+        when (dir) {
+            is Ok -> parent = dir.success
+            is Err -> return -1L
+        }
+    }
+    val name = suffix(path, i)
+    val entries = Directory.list(parent, 100000)
+    when (entries) {
+        is Ok -> {
+            for (item in entries.success) {
+                if (item.name == name) return item.size ?: -1L
+            }
+        }
+        is Err -> return -1L
+    }
+    return -1L
+}
+
+public fun run(args: Array<String>): Unit {
+    var flags = ""
+    var paths: MutableList<String> = mutableListOf()
+    var total = "auto"
+    var names = ""
+    var options = true
+    var unicode = false
+    var regular = false
+    var i = 0
+    while (i < args.size) {
+        val arg = args[i].clone()
+        if (!options || !arg.startsWith("-") || arg == "-") paths.add(arg.clone())
+        else if (arg == "--") options = false
+        else if (arg == "--utf8") unicode = true
+        else if (arg == "--regular-stdin") regular = true
+        else if (arg == "--debug") {
+            val result = stderr.write("wc: using scalar loop\n")
+            if (result is Err) exitProcess(1)
+        } else if (arg == "--version") {
+            println("wc (Koven program survey) V1")
+            return
+        }
+        else if (arg.startsWith("--total=")) total = suffix(arg, 8)
+        else if (arg.startsWith("--files0-from=")) names = suffix(arg, 14)
+        else if (arg == "--total" || arg == "--files0-from") {
+            i = i + 1
+            if (i == args.size) usage("option '${arg}' requires an argument")
+            if (arg == "--total") total = args[i].clone()
+            else names = args[i].clone()
+        } else flags = flags + option(arg)
+        i = i + 1
+    }
+    if (total != "auto" && total != "only" && total != "never" && total != "always") {
+        usage("invalid argument '${total}' for '--total'")
+    }
+    if (flags == "") flags = "lwc"
+    val implicit = names == "" && paths.size == 0
+    if (implicit) paths.add("-")
+    if (names != "") {
+        if (paths.size > 0) usage("extra operand '${paths[0]}'\nfile operands cannot be combined with --files0-from")
+        namesFrom(names, &paths)
+    }
+    var list: MutableList<Counts> = mutableListOf()
+    var all = Counts("total", 0L, 0L, 0L, 0L, 0L)
+    var failed = false
+    var hasPipe = false
+    var number = 0
+    for (path in paths) {
+        number = number + 1
+        if (path == "" && names != "") {
+            diagnostic("${names}:${number}: invalid zero-length file name")
+            failed = true
+            continue
+        }
+        if (path == "-" && names == "-") {
+            diagnostic("when reading file names from standard input, no file name of '-' allowed")
+            failed = true
+            continue
+        }
+        val file = if (path == "-") "/dev/stdin" else path.clone()
+        if (path == "-") hasPipe = true
+        val data = File.readBytes(file, 67108864)
+        when (data) {
+            is Ok -> {
+                var row = Counts(path.clone(), 0L, 0L, 0L, 0L, 0L)
+                row.scan(data.success, flags, unicode)
+                all.include(row)
+                list.add(row)
+            }
+            is Err -> {
+                if (flags == "c" && path != "-" && data.error.kind == IoErrorKind.LimitExceeded) {
+                    val bytes = fileSize(path)
+                    if (bytes >= 0L) {
+                        val row = Counts(path.clone(), 0L, 0L, bytes, 0L, 0L)
+                        all.include(row)
+                        list.add(row)
+                        continue
+                    }
+                }
+                val reason = when (data.error.kind) {
+                    IoErrorKind.NotFound -> "No such file or directory"
+                    IoErrorKind.PermissionDenied -> "Permission denied"
+                    else -> data.error.description.clone()
+                }
+                diagnostic("${path}: ${reason}")
+                failed = true
+            }
+        }
+    }
+    var width = "${all.bytes}".byteLength()
+    if (hasPipe && width < 7) width = 7
+    if ((paths.size == 1 && flags.byteLength() == 1) || total == "only" || (names == "-" && !regular)) width = 1
+    if (total != "only") {
+        for (row in list) { printCounts(row, flags, width, !implicit) }
+    }
+    if (total == "only" || total == "always" || (total == "auto" && paths.size > 1)) {
+        printCounts(all, flags, width, total != "only")
+    }
+    if (failed) exitProcess(1)
+}

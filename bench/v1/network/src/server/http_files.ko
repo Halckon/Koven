@@ -1,0 +1,229 @@
+package server
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun part(s: String, i: Int, j: Int): String {
+    val result = s.sliceBytes(i,j)
+    return when (result) {
+        is Ok -> result.success
+        is Err -> ""
+    }
+}
+
+fun rest(s: String, i: Int): String = part(s,i,s.byteLength())
+fun before(s: String, sep: String): String {
+    val i = s.indexOfBytes(sep)
+    return if (i >= 0) part(s,0,i) else s.clone()
+}
+fun after(s: String, sep: String): String {
+    val i = s.indexOfBytes(sep)
+    return if (i >= 0) rest(s,i+sep.byteLength()) else ""
+}
+
+fun lower(s: String): String {
+    val chars = s.toCharArray()
+    return buildString { b ->
+        for (c in chars) {
+            if (c >= 'A' && c <= 'Z') b.append(Char(c.code+32))
+            else b.append(c)
+        }
+    }
+}
+
+fun nibble(x: Int): Int {
+    if (x >= 48 && x <= 57) return x-48
+    if (x >= 65 && x <= 70) return x-55
+    if (x >= 97 && x <= 102) return x-87
+    return -1
+}
+
+fun decodeUrl(path: String): String {
+    val a = path.toBytes()
+    var buf: MutableList<UByte> = mutableListOf()
+    var i = 0
+    while (i < a.size) {
+        var c = a[i].toInt()
+        if (c == 37) {
+            if (i+2 >= a.size) return ""
+            val hi = nibble(a[i+1].toInt())
+            val lo = nibble(a[i+2].toInt())
+            if (hi < 0 || lo < 0) return ""
+            c = 16*hi+lo
+            i = i+2
+        }
+        if (c < 32 || c == 127 || c == 92) return ""
+        buf.add(c.toUByte())
+        i = i+1
+    }
+    val bytes = Array<UByte>(buf.size) { j -> buf[j] }
+    val text = decodeUtf8(bytes)
+    return when (text) {
+        is Ok -> text.success
+        is Err -> ""
+    }
+}
+
+fun mime(path: String): String {
+    val extensions = arrayOf("html","htm","shtml","css","js","mjs","gif","png","jpg","jpeg","woff","ttf","svg","csv","ico","json","gz","pdf","webp","mp3","mp4","wav","zip")
+    val types = arrayOf("text/html","text/html","text/html","text/css","text/javascript","text/javascript","image/gif","image/png",
+        "image/jpeg","image/jpeg","font/woff","font/ttf","image/svg+xml","text/csv","image/x-icon","application/json","application/gzip",
+        "application/pdf","image/webp","audio/mpeg","video/mp4","audio/wav","application/zip")
+    val s = lower(path)
+    var i = 0
+    while (i < extensions.size) {
+        if (s.endsWith("."+extensions[i])) return types[i]+(if (i < 6) "; charset=utf-8" else "")
+        i = i+1
+    }
+    return "text/plain; charset=utf-8"
+}
+
+// Only serve the disposable fixture directory. Directory.list lets us reject
+// symlinks, non-regular files and parent components before each read.
+fun child(parent: String, name: String): Int {
+    val list = Directory.list(parent,65536)
+    when (list) {
+        is Ok -> {
+            for (entry in list.success) {
+                if (entry.name != name) continue
+                if (entry.kind == DirectoryEntryKind.File) return 1
+                if (entry.kind == DirectoryEntryKind.Directory) return 2
+                return -1
+            }
+        }
+        is Err -> return 0
+    }
+    return 0
+}
+
+fun kind(path: String): Int {
+    if (path.startsWith("/") || path.contains("\\") || path.contains("\0")) return -1
+    val parts = path.split("/")
+    var base = "."
+    var typ = 2
+    when (parts) {
+        is Ok -> {
+            for (name in parts.success) {
+                if (name == "") continue
+                if (name.startsWith("..") || name == ".") return -1
+                if (typ != 2) return 0
+                typ = child(base,name)
+                if (typ < 0) return -1
+                base = base+"/"+name
+            }
+        }
+        is Err -> return -1
+    }
+    return typ
+}
+
+fun directory(path: String): String {
+    val a = path.toBytes()
+    var i = a.size
+    while (i > 0 && a[i-1].toInt() != 47) { i = i-1 }
+    return part(path,0,i)
+}
+
+fun includeFile(path: String, depth: Int): String {
+    if (depth > 5 || kind(path) != 1) return ""
+    val result = File.readText(path,1048576)
+    var text = ""
+    when (result) {
+        is Ok -> text = result.success
+        is Err -> return ""
+    }
+    var answer = ""
+    val start = "<!--#include "
+    while (text.contains(start)) {
+        val prefix = before(text,start)
+        val suffix = after(text,start)
+        if (!suffix.contains("-->")) break
+        val arg = before(suffix,"-->")
+        answer = answer+prefix
+        if (arg.startsWith("file=\"") || arg.startsWith("virtual=\"/")) {
+            val file = before(after(arg,"\""),"\"")
+            val source = if (arg.startsWith("file=")) directory(path)+file else rest(file,1)
+            answer = answer+includeFile(source,depth+1)
+        } else answer = answer+start+arg+"-->"
+        if (answer.byteLength() > 8388608) return ""
+        text = after(suffix,"-->")
+    }
+    return answer+text
+}
+
+class Response(val status: String, val headers: String, val data: Array<UByte>)
+
+fun message(status: String, body: String): Response {
+    return Response(status.clone(),"",body.toBytes())
+}
+
+fun notFound(): Response = message("404 Not Found","Not found\n")
+
+fun headerValue(request: String, key: String): String {
+    for (line in request.lines()) {
+        if (lower(before(line,":")) == key) return after(line,":").trim()
+    }
+    return ""
+}
+
+fun rangeResponse(data: Array<UByte>, headers: String, range: String): Response {
+    val spec = rest(range,6)
+    // Keep the pinned Mongoose parser's one-number semantics, including
+    // suffix-only input. With only the second number parsed it starts at 0.
+    val first = unsigned(before(spec,"-"))
+    val second = unsigned(after(spec,"-"))
+    val lo = if (first < 0L && second >= 0L) 0L else first
+    val hi = if (first < 0L || second < 0L) data.size.toLong()-1L else second
+    if (lo < 0L || hi < lo || hi >= data.size.toLong()) {
+        return Response("416 Requested Range Not Satisfiable",headers+"Content-Range: bytes */${data.size}\r\n",emptyBytes())
+    }
+    val slice = copy(data,lo.toInt(),(hi-lo+1L).toInt())
+    return Response("206 Partial Content",headers+"Content-Range: bytes ${lo}-${hi}/${data.size}\r\n",slice)
+}
+
+// V1 DirectoryEntry lacks mtime. A content-derived validator is stable for
+// this read-only workload, but differs from Mongoose's size/mtime ETag.
+fun tag(data: Array<UByte>): String {
+    var code = 0uL
+    for (b in data) { code = (code*257uL+b.toULong()) and 0xffffffffuL }
+    return "\"${code}.${data.size}\""
+}
+
+fun serveFile(request: String, raw: String, fallback: String, ssi: String): Response {
+    var path = raw.clone()
+    var typ = kind(path)
+    if (typ < 0) return message("400 Bad Request","Invalid path")
+    if (typ == 2) {
+        if (path != "" && !path.endsWith("/")) return Response("301 Moved","Location: /"+path+"/\r\n",emptyBytes())
+        if (child(if (path == "") "." else path.clone(),"index.html") == 1) path = path+"index.html"
+        else if (kind(path+"index.shtml") == 1) path = path+"index.shtml"
+        else if (kind(path+"index.html.gz") == 1) path = path+"index.html"
+        else return message("403 Forbidden","Forbidden\n")
+        typ = kind(path)
+    }
+    if (typ == 1 && ssi != "" && path.endsWith(ssi)) {
+        return Response("200 OK","Content-Type: text/html; charset=utf-8\r\n",includeFile(path,0).toBytes())
+    }
+    val gzip = headerValue(request,"accept-encoding").contains("gzip") && kind(path+".gz") == 1
+    if (typ != 1 && !gzip) {
+        if (fallback == "" || kind(fallback) != 1) return notFound()
+        path = fallback.clone()
+    }
+    val file = if (gzip) path+".gz" else path.clone()
+    val result = File.readBytes(file,67108864)
+    when (result) {
+        is Ok -> {
+            val data = result.success
+            val etag = tag(data)
+            val match = headerValue(request,"if-none-match")
+            if (match == etag) return Response("304 Not Modified","",emptyBytes())
+            val extra = if (gzip) "Content-Encoding: gzip\r\n" else ""
+            val headers = "Content-Type: "+mime(path)+"\r\nEtag: "+etag+"\r\n"+extra
+            val range = headerValue(request,"range")
+            if (range.startsWith("bytes=")) return rangeResponse(data,headers,range)
+            return Response("200 OK",headers,data)
+        }
+        is Err -> return notFound()
+    }
+    return notFound()
+}

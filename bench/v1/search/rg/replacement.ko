@@ -1,0 +1,61 @@
+package rg
+import koven.text.*
+import pattern.*
+
+fun labelChar(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+
+fun lookupGroup(re: Regex, name: String): Int {
+    val parsed = parseInt(name)
+    if (parsed is Ok) return parsed.success
+    var i = 0
+    while (i < re.groups.size) {
+        if (groupName(re,i) == name) return i+1
+        i = i+1
+    }
+    return -1
+}
+
+fun groupValue(re: Regex, m: Match, text: Array<Char>, name: String): String {
+    val index = lookupGroup(re,name)
+    if (index == 0) return segment(text,m.start,m.end)
+    if (index <= 0 || index > m.marks.size/2) return ""
+    val start = m.marks[2*(index-1)]
+    val end = m.marks[2*index-1]
+    if (start < 0 || end < start) return ""
+    return segment(text,start,end)
+}
+
+fun interpolate(re: Regex, m: Match, text: Array<Char>, format: String): String {
+    val a = format.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size) {
+            val c = a[i]
+            i = i+1
+            if (c != '$' || i == a.size) b.append(c)
+            else if (a[i] == '$') {
+                b.append('$')
+                i = i+1
+            } else {
+                val braced = a[i] == '{'
+                val start = if (braced) i+1 else i
+                var j = start
+                while (j < a.size && (if (braced) a[j] != '}' else labelChar(a[j]))) { j = j+1 }
+                if (start == j || (braced && j == a.size)) b.append('$')
+                else {
+                    b.append(groupValue(re,m,text,segment(a,start,j)))
+                    i = if (braced) j+1 else j
+                }
+            }
+        }
+    }
+}
+
+fun substitute(pats: MutableList<Regex>, chars: Array<Char>, hit: Hit, value: String, o: Config): String {
+    if (!value.contains("$")) return value.clone()
+    for (p in pats) {
+        val m = captures(p,chars,hit.start,o.has("line-regexp"),o.has("word-regexp"),false,false)
+        if (m.start == hit.start && m.end == hit.end) return interpolate(p,m,chars,value)
+    }
+    return ""
+}

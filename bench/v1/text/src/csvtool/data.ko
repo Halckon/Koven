@@ -1,0 +1,164 @@
+package csvtool
+import koven.io.*
+import koven.text.*
+import runes.width
+
+// Row boundaries are exclusive offsets into the flat field list. Keep input
+// byte offsets separately for the csv-index big-endian seek table.
+class Table(val data: MutableList<String>, val ends: MutableList<Int>, val offsets: MutableList<Int>) {
+    borrow fun rows(): Int = this.ends.size
+    borrow fun start(i: Int): Int = if (i == 0) 0 else this.ends[i-1]
+    borrow fun cols(i: Int): Int = if (i >= this.ends.size) 0 else this.ends[i] - this.start(i)
+    borrow fun get(i: Int, j: Int): String {
+        if (i < 0 || j < 0 || j >= this.cols(i)) return ""
+        return item(this.data, this.start(i) + j)
+    }
+    borrow fun field(j: Int, first: Int): String = if (first == 0) "${j}" else this.get(0,j)
+}
+
+fun separator(s: String): Char {
+    if (s == "\\t") return '\t'
+    if (s.byteLength() != 1) die("Delimiter must be one byte")
+    return s.toCharArray()[0]
+}
+
+fun parse(text: String, delim: Char, flexible: Boolean): Table =
+    readRows(text,delim,flexible,'"',-1)
+
+fun fieldText(field: MutableList<Char>): String = buildString { b ->
+    for (ch in field) { b.append(ch) }
+}
+
+fun readRows(text: String, delim: Char, flexible: Boolean, quote: Char, escape: Int): Table {
+    val a = text.toCharArray()
+    var data: MutableList<String> = mutableListOf()
+    var ends: MutableList<Int> = mutableListOf()
+    var starts: MutableList<Int> = mutableListOf()
+    var i = 0
+    var byte = 0
+    var field: MutableList<Char> = mutableListOf()
+    var quoted = false
+    var fresh = true
+    var row = false
+    var last = 0
+    var offset = 0
+    if (a.size > 0 && a[0].code == 65279) {
+        i = 1
+        byte = 3
+    }
+    while (i <= a.size) {
+        val eof = i == a.size
+        val c = if (eof) '\n' else a[i]
+        i = i + 1
+        byte = byte + width(c.code)
+        if (!eof && quoted) {
+            if (c.code == escape && i < a.size) {
+                field.add(a[i])
+                byte = byte+width(a[i].code)
+                i = i+1
+            } else if (c == quote) {
+                if (escape == -1 && i < a.size && a[i] == quote) {
+                    field.add(quote)
+                    i = i+1
+                    byte = byte+1
+                } else quoted = false
+            } else field.add(c)
+        } else if (c == '\r' || c == '\n') {
+            if (row) {
+                data.add(fieldText(field))
+                if (!flexible && ends.size > 0 && data.size - last != ends[0]) die("CSV error: unequal lengths")
+                starts.add(offset)
+                ends.add(data.size)
+                last = data.size
+                offset = byte
+                field.clear()
+            }
+            row = false
+            fresh = true
+        } else {
+            row = true
+            if (c == delim) {
+                data.add(fieldText(field))
+                field.clear()
+                fresh = true
+            } else {
+                if (escape != -2 && c == quote && fresh) quoted = true
+                else field.add(c)
+                fresh = false
+            }
+        }
+    }
+    return Table(data, ends, starts)
+}
+
+fun load(path: String, o: Options): Table {
+    val file = if (path == "-") "/dev/stdin" else path.clone()
+    val input = File.readText(file, 67108864)
+    val delim = separator(o.option("--delimiter", ","))
+    val quote = if (o.cmd == "input") separator(o.option("--quote","\"")) else '"'
+    val escape = if (o.cmd != "input") -1 else if (o.has("--no-quoting")) -2 else
+        if (o.has("--escape")) separator(o.option("--escape","")).code else -1
+    return when (input) {
+        is Ok -> readRows(input.success,delim,o.cmd == "fixlengths" || o.cmd == "fmt",quote,escape)
+        is Err -> die(input.error.description)
+    }
+}
+
+fun writeIndex(t: Table, path: String, o: Options): Result<Unit, IoError> {
+    if (path == "-") die("Cannot index standard input")
+    var bytes = Array<UByte>((t.rows()+1)*8) { i -> 0u }
+    var i = 0
+    while (i <= t.rows()) {
+        var n = if (i == t.rows()) i else t.offsets[i]
+        var j = 7
+        while (n > 0) {
+            bytes[i*8+j] = (n%256).toUByte()
+            n = n/256
+            j = j - 1
+        }
+        i = i + 1
+    }
+    return File.writeBytes(o.option("--output", path + ".idx"), bytes)
+}
+
+fun encode(s: String, delimiter: String, force: Boolean): String {
+    return quoted(s,delimiter,force,'"','"',false)
+}
+
+fun quoted(s: String, delim: String, force: Boolean, quote: Char, escape: Char, ascii: Boolean): String {
+    val line = if (ascii) s.contains(Char(30).toString()) else s.contains("\n") || s.contains("\r")
+    if (!force && !s.contains(delim) && !s.contains(quote.toString()) && !line) return s.clone()
+    return buildString { b ->
+        b.append(quote)
+        for (ch in s.toCharArray()) {
+            if (ch == quote) b.append(escape)
+            b.append(ch)
+        }
+        b.append(quote)
+    }
+}
+
+fun records(t: Table, o: Options): String {
+    val ascii = o.has("--ascii")
+    val delim = if (ascii) Char(31).toString() else separator(o.option("--out-delimiter",",")).toString()
+    val n = if (o.cmd == "fixlengths") fixed(t,o) else 0
+    val eol = if (ascii) Char(30).toString() else if (o.has("--crlf")) "\r\n" else "\n"
+    val always = o.has("--quote-always")
+    val quote = if (o.cmd == "fmt") separator(o.option("--quote","\"")) else '"'
+    val escape = if (o.cmd == "fmt" && o.has("--escape")) separator(o.option("--escape","")) else quote
+    return buildString { b ->
+        var i = 0
+        while (i < t.rows()) {
+            var j = 0
+            val limit = if (n == 0) t.cols(i) else n
+            while (j < limit) {
+                val s = t.get(i,j)
+                if (j > 0) b.append(delim)
+                b.append(quoted(s,delim,always || (s == "" && limit == 1),quote,escape,ascii))
+                j = j+1
+            }
+            b.append(eol)
+            i = i+1
+        }
+    }
+}

@@ -1,0 +1,99 @@
+package jq
+import koven.text.*
+import koven.algorithms.*
+
+// A filter has one entry point. Bind leading definitions once and fold
+// pure scalar expressions once, outside the input-record loop.
+value class Filter(val code: Int, val env: Int, val literal: Int)
+
+fun scalarExpression(t: MutableList<Node>, id: Int, depth: Int): Boolean {
+    if (id < 0 || depth > 128) return false
+    val kind = kindAt(t,id)
+    if (kind == "num" || kind == "str" || kind == "const") return true
+    if (kind == "negative") return scalarExpression(t,left(t,id),depth+1)
+    if (kind != "op" || precedence(nameAt(t,id)) < 8) return false
+    // Avoid allocating an unbounded string at compile time.
+    if (nameAt(t,id) == "*" && (kindAt(t,left(t,id)) != "num" || kindAt(t,right(t,id)) != "num")) return false
+    return scalarExpression(t,left(t,id),depth+1) && scalarExpression(t,right(t,id),depth+1)
+}
+
+fun prepare(t: MutableList<Node>, start: Int, inout p: Pool, scope: Int): Filter {
+    var code = start
+    var env = scope
+    while (kindAt(t,code) == "def" || kindAt(t,code) == "use") {
+        val name = nameAt(t,code)
+        if (kindAt(t,code) == "use") env = importScope(t,left(t,code),&p,env,name)
+        else env = p.bind(env,signature(name,arity(t,code)),-1,code,env)
+        code = right(t,code)
+    }
+    if (scalarExpression(t,code,0)) {
+        val folded = eval(t,code,&p,0,env)
+        if (!halted(p) && folded.size == 1) return Filter(code,env,folded[0])
+        // Failure remains a runtime result. With empty stdin evaluation
+        // must never turn a speculative constant error into a CLI error.
+        p.error = -1
+    }
+    return Filter(code,env,-1)
+}
+
+fun runFilter(t: MutableList<Node>, f: Filter, inout p: Pool, x: Int): MutableList<Int> {
+    p.steps = 0
+    if (f.literal >= 0) return one(f.literal)
+    return eval(t,f.code,&p,x,f.env)
+}
+
+// Inspect lexical bindings including shadowing and alias closures. A
+// recursive definition contributes one section no matter how many calls.
+fun seenDef(defs: MutableList<Int>, id: Int): Boolean {
+    for (item in defs) {
+        if (item == id) return true
+    }
+    return false
+}
+
+fun reachable(t: MutableList<Node>, id: Int, p: Pool, env: Int, inout defs: MutableList<Int>, depth: Int): Unit {
+    if (id < 0 || depth > 256) return
+    val kind = kindAt(t,id)
+    if (kind == "location" || kind == "data" || kind == "use") return
+    if (kind == "call") {
+        var slot = p.lookup(env,signature(nameAt(t,id),arity(t,id)))
+        if (slot >= 0 && p.value(slot) == -3) slot = p.closure(slot)
+        if (slot >= 0 && p.function(slot) >= 0) {
+            val def = p.function(slot)
+            if (!seenDef(defs,def)) {
+                defs.add(def)
+                reachable(t,left(t,def),p,slot,&defs,depth+1)
+            }
+        }
+    }
+    reachable(t,left(t,id),p,env,&defs,depth+1)
+    reachable(t,right(t,id),p,env,&defs,depth+1)
+    val third = t[id].c
+    reachable(t,third,p,env,&defs,depth+1)
+    var i = 0
+    while (i < arity(t,id)) {
+        reachable(t,argAt(t,id,i),p,env,&defs,depth+1)
+        i = i+1
+    }
+}
+
+// The interpreter's general instruction is an AST evaluation. Show
+// that actual operation, not upstream bytecode for a different VM.
+fun dump(t: MutableList<Node>, f: Filter, p: Pool): Unit {
+    println("0000 TOP")
+    if (f.literal >= 0) println("0001 LOADK "+json(p,f.literal))
+    else println("0001 EVAL #"+f.code.toString()+" "+kindAt(t,f.code)+" "+nameAt(t,f.code))
+    println("0003 RET")
+    var defs = empty()
+    reachable(t,f.code,p,f.env,&defs,0)
+    defs.sort()
+    var i = 0
+    for (def in defs) {
+        println(nameAt(t,def)+":${i}:")
+        val body = left(t,def)
+        println("  0000 EVAL #"+body.toString()+" "+kindAt(t,body))
+        println("  0002 RET")
+        i = i+1
+    }
+    println("")
+}

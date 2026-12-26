@@ -1,0 +1,7 @@
+fun put(inout a: MutableMap<String,Int>): Unit { a["item"] = 1 }
+fun main(): Unit {
+    var data: MutableMap<String,Int> = mutableMapOf()
+    put(&data)
+    val n = data["item"] ?: 0
+    println(n.toString())
+}

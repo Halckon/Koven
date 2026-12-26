@@ -1,0 +1,347 @@
+package jq
+import koven.text.*
+import pattern.segment
+
+class Node(val kind: String, val name: String, val a: Int, val b: Int, val c: Int, val args: MutableList<Int>, val offset: Int)
+fun nodeKind(v: Node): String = v.kind.clone()
+fun nodeName(v: Node): String = v.name.clone()
+fun kindAt(nodes: MutableList<Node>, i: Int): String = nodeKind(nodes[i])
+fun nameAt(nodes: MutableList<Node>, i: Int): String = nodeName(nodes[i])
+fun left(nodes: MutableList<Node>, i: Int): Int = nodes[i].a
+fun right(nodes: MutableList<Node>, i: Int): Int = nodes[i].b
+fun argc(n: Node): Int = n.args.size
+fun arg(n: Node, i: Int): Int = n.args[i]
+fun argAt(nodes: MutableList<Node>, id: Int, i: Int): Int = arg(nodes[id],i)
+fun arity(nodes: MutableList<Node>, id: Int): Int = argc(nodes[id])
+
+// Node 0 is the identity filter. Optional children use -1.
+class Parser(var tokens: MutableList<Token>, var pos: Int, var depth: Int, var nodes: MutableList<Node>,
+             var file: String, var source: String, var pattern: Boolean, var labels: MutableList<String>, var issue: String) {
+    borrow fun offset(): Int = this.tokens[this.pos].at
+    // Retain the first error, unwind this filter at EOF and let the caller
+    // decide whether to exit or continue with the next --run-tests case.
+    inout fun note(own message: String): Unit {
+        if (this.issue == "") this.issue = message
+    }
+    inout fun error(at: Int, msg: String): Unit {
+        if (this.issue == "") this.issue = reportError(this.source.toCharArray(),this.file,at,msg)
+    }
+    inout fun unexpected(at: Int, token: String, expected: String): Unit {
+        val name = if (token == "}") "INVALID_CHARACTER" else "'"+token+"'"
+        this.error(at,"syntax error, unexpected "+name+expected+" (Unix shell quoting issues?)")
+    }
+    inout fun variable(own s: String, at: Int): Int {
+        if (s == "$__loc__") {
+            val line = lineAt(this.source.toCharArray(),at)
+            return this.add("location",this.file.clone(),line,-1,-1)
+        }
+        return this.save(Node("var",s,-1,-1,-1,empty(),if (this.file == "<top-level>") at else -1))
+    }
+    borrow fun peek(): String = if (this.issue != "") ":eof" else tokenAt(this.tokens,this.pos)
+    borrow fun text(): String = lexeme(this.tokens,this.pos)
+    inout fun take(): String {
+        if (this.peek() == ":eof") {
+            this.note("syntax error, unexpected end of file")
+            return ""
+        }
+        val s = this.text()
+        this.pos = this.pos+1
+        return s
+    }
+    inout fun eat(kind: String): Boolean {
+        if (this.peek() != kind) return false
+        val token = this.take()
+        return true
+    }
+    inout fun expect(kind: String): Unit {
+        if (!this.eat(kind)) {
+            val text = this.text()
+            this.note("syntax error, unexpected "+text+", expecting "+kind)
+        }
+    }
+    inout fun save(own n: Node): Int {
+        this.nodes.add(n)
+        return this.nodes.size-1
+    }
+    inout fun add(own kind: String, own name: String, a: Int, b: Int, c: Int): Int =
+        this.save(Node(kind,name,a,b,c,empty(),-1))
+    inout fun atom(own kind: String, own name: String): Int = this.add(kind,name,-1,-1,-1)
+    inout fun many(own kind: String, own name: String, a: Int, b: Int, own args: MutableList<Int>): Int =
+        this.save(Node(kind,name,a,b,-1,args,-1))
+}
+
+fun parser(s: String): Parser {
+    var nodes: MutableList<Node> = mutableListOf()
+    nodes.add(Node("id","",-1,-1,-1,empty(),-1))
+    return Parser(tokenize(s),0,0,nodes,"<top-level>",s.clone(),false,mutableListOf(),"")
+}
+
+fun precedence(op: String): Int {
+    if (op == "|") return 1
+    if (op == ",") return 2
+    if (op == "as") return 3
+    if (op == "//") return 4
+    if (op == "=" || op == "|=" || op == "//=" || op == "+=" || op == "-=" ||
+        op == "*=" || op == "/=" || op == "%=") return 5
+    if (op == "or") return 6
+    if (op == "and") return 7
+    if (op == "==" || op == "!=" || op == ">" || op == "<" || op == "<=" || op == ">=") return 8
+    if (op == "+" || op == "-") return 9
+    if (op == "*" || op == "/" || op == "%") return 10
+    return 0
+}
+
+fun textNode(inout p: Parser, format: String): Int {
+    p.expect(":begin")
+    var parts = empty()
+    while (p.issue == "" && !p.eat(":end")) {
+        if (p.peek() == ":text") {
+            val s = p.take()
+            parts.add(p.atom("str",s))
+        } else {
+            p.expect("(")
+            val item = expr(&p,1)
+            p.expect(")")
+            parts.add(item)
+        }
+    }
+    if (parts.size == 1) return parts[0]
+    return p.many("format",format.clone(),-1,-1,parts)
+}
+
+fun callArgs(inout p: Parser): MutableList<Int> {
+    var args = empty()
+    if (p.eat("(")) {
+        while (true) {
+            args.add(expr(&p,1))
+            if (!p.eat(";")) break
+        }
+        p.expect(")")
+    }
+    return args
+}
+
+fun field(inout p: Parser, base: Int): Int {
+    val name = p.take()
+    val key = p.atom("str",name)
+    return p.add("index","",base,key,-1)
+}
+
+fun objectNode(inout p: Parser): Int {
+    var items = empty()
+    val begin = p.offset()
+    if (p.pattern && p.peek() == "}") p.error(begin,"syntax error, unexpected '}' (Unix shell quoting issues?)")
+    while (p.issue == "" && p.peek() != "}") {
+        val offset = p.offset()
+        val token = p.peek()
+        var key = -1
+        var value = -1
+        if (token == ":begin") key = textNode(&p,"@text")
+        else if (p.eat("(")) {
+            key = expr(&p,1)
+            p.expect(")")
+            if (kindAt(p.nodes,key) == "num") {
+                val name = nameAt(p.nodes,key)
+                p.error(offset,"Cannot use number ("+name+") as object key")
+            }
+        } else if (token == ":var") {
+            val s = p.take()
+            val name = s.sliceBytes(1,s.byteLength())
+            when (name) {
+                is Ok -> key = p.atom("str",name.success)
+                is Err -> p.note("Invalid variable")
+            }
+            value = p.variable(s,offset)
+        } else {
+            val s = p.take()
+            key = p.atom("str",s)
+        }
+        if (p.eat(":")) {
+            val alias = value
+            if (!p.pattern && alias >= 0) key = alias
+            value = expr(&p,3)
+            if (p.pattern && alias >= 0) value = p.add("alias","",alias,value,-1)
+            while (p.eat("|")) {
+                val next = expr(&p,3)
+                value = p.add("op","|",value,next,-1)
+            }
+        } else if (value < 0) value = p.add("index","",0,key,-1)
+        items.add(key)
+        items.add(value)
+        if (!p.eat(",")) break
+    }
+    p.expect("}")
+    return p.many("object","",-1,-1,items)
+}
+
+fun conditional(inout p: Parser): Int {
+    val condition = expr(&p,1)
+    p.expect("then")
+    val yes = expr(&p,1)
+    var no = 0
+    if (p.eat("elif")) no = conditional(&p)
+    else {
+        if (p.eat("else")) no = expr(&p,1)
+        p.expect("end")
+    }
+    return p.add("if","",condition,yes,no)
+}
+
+fun patternNode(inout p: Parser): Int {
+    var parts = empty()
+    p.pattern = true
+    while (true) {
+        val x = primary(&p)
+        parts.add(x)
+        if (!p.eat("?//")) break
+    }
+    p.pattern = false
+    if (parts.size == 1) return parts[0]
+    return p.many("alt","",-1,-1,parts)
+}
+
+fun primary(inout p: Parser): Int {
+    val start = p.offset()
+    val token = p.peek()
+    if (token == ":eof") {
+        p.note("syntax error, unexpected end of file")
+        return 0
+    }
+    if (token == ":field") return field(&p,0)
+    if (token == ":begin") return textNode(&p,"@text")
+    var s = p.take()
+    if (token == ":var" || letter(token.toCharArray()[0])) {
+        while (p.eat("::")) { s = s+"::"+p.take() }
+    }
+    if (token == ".") {
+        if (p.peek() != ":begin") return 0
+        val key = textNode(&p,"@text")
+        return p.add("index","",0,key,-1)
+    }
+    if (token == "(") {
+        val result = expr(&p,1)
+        p.expect(")")
+        return result
+    }
+    if (token == "[") {
+        var item = -1
+        val pos = p.offset()
+        if (p.pattern && p.peek() == "]") p.unexpected(pos,"]",", expecting BINDING or '[' or '{'")
+        if (p.peek() != "]") item = expr(&p,1)
+        p.expect("]")
+        return p.add("array","",item,-1,-1)
+    }
+    if (token == "{") return objectNode(&p)
+    if (token == "-") {
+        val n = expr(&p,11)
+        return p.add("negative","",n,-1,-1)
+    }
+    if (token == ":var") return p.variable(s,start)
+    if (token == ":num") return p.atom("num",s)
+    if (token == ":format" && p.peek() == ":begin") return textNode(&p,s)
+    if (token == "if") return conditional(&p)
+    if (token == "try") {
+        val body = expr(&p,11)
+        var handler = -1
+        if (p.eat("catch")) handler = expr(&p,11)
+        return p.add("try","",body,handler,-1)
+    }
+    if (token == "def") {
+        val name = p.take()
+        val params = callArgs(&p)
+        p.expect(":")
+        val body = expr(&p,1)
+        p.expect(";")
+        if (p.peek() == ":eof" && p.file == "<top-level>") p.note("Top-level program not given (try \".\")")
+        val follow = if (p.peek() == ":eof" && p.file != "<top-level>") 0 else expr(&p,1)
+        return p.many("def",name,body,follow,params)
+    }
+    if (token == "label") {
+        val name = p.take()
+        p.expect("|")
+        p.labels.add(name.clone())
+        val body = expr(&p,1)
+        val removed = p.labels.removeLast()
+        return p.add("label",name,body,-1,-1)
+    }
+    if (token == "break") {
+        val name = p.take()
+        if (indexOf(p.labels,name) < 0) {
+            val chars = name.toCharArray()
+            p.error(start,"$*label-"+segment(chars,1,chars.size)+" is not defined")
+        }
+        return p.atom("break",name)
+    }
+    if (token == "reduce" || token == "foreach") {
+        val input = expr(&p,4)
+        p.expect("as")
+        val pat = patternNode(&p)
+        val args = callArgs(&p)
+        if (args.size < 2 || args.size > 3) p.note("Invalid reducer")
+        return p.many(token.clone(),"",input,pat,args)
+    }
+    if (token == "null" || token == "true" || token == "false") return p.atom("const",s)
+    if (token != ":format" && token != ".." && !letter(token.toCharArray()[0])) {
+        p.unexpected(start,s,", expecting end of file")
+    }
+    val args = callArgs(&p)
+    return p.save(Node("call",s,-1,-1,-1,args,if (p.file == "<top-level>") start else -1))
+}
+
+fun subscript(inout p: Parser, base: Int): Int {
+    if (p.eat("]")) return p.add("each","",base,-1,-1)
+    var key = -1
+    if (p.peek() != ":") key = expr(&p,1)
+    if (p.eat(":")) {
+        var end = -1
+        if (p.peek() != "]") end = expr(&p,1)
+        p.expect("]")
+        return p.add("slice","",base,key,end)
+    }
+    p.expect("]")
+    return p.add("index","",base,key,-1)
+}
+
+fun expr(inout p: Parser, minimum: Int): Int {
+    if (p.issue != "") return 0
+    p.depth = p.depth+1
+    if (p.depth > 256) p.note("Too many nested expressions")
+    var x = primary(&p)
+    while (true) {
+        val op = p.peek()
+        if (op == ":field") x = field(&p,x)
+        else if (p.eat(".")) {
+            if (p.peek() == ":begin") {
+                val key = textNode(&p,"@text")
+                x = p.add("index","",x,key,-1)
+            } else if (p.peek() != "[") p.note("Expected field or index")
+        } else if (p.eat("[")) x = subscript(&p,x)
+        else if (p.eat("?")) x = p.add("try","",x,-1,-1)
+        else {
+            val prec = precedence(op)
+            if (prec < minimum) break
+            val sign = p.take()
+            if (op == "as") {
+                val pattern = patternNode(&p)
+                p.expect("|")
+                val rest = expr(&p,1)
+                x = p.add("bind","",x,pattern,rest)
+            } else {
+                val rhs = expr(&p,if (prec == 1 || prec == 4) prec else prec+1)
+                x = p.add("op",sign,x,rhs,-1)
+            }
+        }
+    }
+    p.depth = p.depth-1
+    return x
+}
+
+fun parse(inout p: Parser): Int {
+    val root = expr(&p,1)
+    if (p.peek() != ":eof") {
+        val pos = p.offset()
+        val token = p.text()
+        p.unexpected(pos,token,", expecting end of file")
+    }
+    return root
+}

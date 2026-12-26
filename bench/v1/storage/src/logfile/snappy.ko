@@ -1,0 +1,64 @@
+package logfile
+import binary.*
+
+class BlockData(val bytes: Array<UByte>, val problem: String)
+
+fun badBlock(codec: String, part: String): BlockData =
+    BlockData(arrayOf<UByte>(),"corrupted "+codec+" compressed block "+part)
+
+// Raw Snappy (not the framed transport). All copy tags refer to bytes
+// already produced, even when the copy repeats a short overlapping run.
+fun snappy(a: Array<UByte>, start: Int, end: Int): BlockData {
+    var header = Cursor(start,end,true)
+    val length = header.size(a)
+    if (!header.ok || header.pos-start > 5) return badBlock("snappy","length")
+    var out = Array<UByte>(length) { i -> 0u }
+    var ip = header.pos
+    var op = 0
+    while (ip < end) {
+        val tag = a[ip].toInt()
+        val kind = tag%4
+        ip = ip+1
+        var count = tag/4+1
+        var offset = 0
+        if (kind == 0) {
+            if (count > 60) {
+                val width = count-60
+                if (width > end-ip) return badBlock("snappy","contents")
+                val size = little(a,ip,width)
+                if (size >= 67108864uL) return badBlock("snappy","contents")
+                ip = ip+width
+                count = size.toInt()+1
+            }
+            if (count > end-ip) return badBlock("snappy","contents")
+        } else {
+            val width = if (kind == 1) 1 else if (kind == 2) 2 else 4
+            if (width > end-ip) return badBlock("snappy","contents")
+            val distance = little(a,ip,width)
+            if (distance > op.toULong()) return badBlock("snappy","contents")
+            offset = distance.toInt()
+            if (kind == 1) {
+                offset = offset+256*(tag/32)
+                count = 4+(tag/4)%8
+            }
+            ip = ip+width
+            if (offset == 0 || offset > op) return badBlock("snappy","contents")
+        }
+        if (count > length-op) return badBlock("snappy","contents")
+        val limit = op+count
+        if (kind == 0) {
+            while (op < limit) {
+                out[op] = a[ip]
+                op = op+1
+                ip = ip+1
+            }
+        } else {
+            while (op < limit) {
+                out[op] = out[op-offset]
+                op = op+1
+            }
+        }
+    }
+    if (op != length) return badBlock("snappy","contents")
+    return BlockData(out,"")
+}

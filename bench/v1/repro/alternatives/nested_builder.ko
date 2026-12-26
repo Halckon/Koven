@@ -1,0 +1,7 @@
+import koven.text.*
+fun main(): Unit {
+    println(buildString { b ->
+        val found = mutableListOf(false,false)
+        b.append(found.size)
+    })
+}

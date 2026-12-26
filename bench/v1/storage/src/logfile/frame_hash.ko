@@ -1,0 +1,72 @@
+package logfile
+import binary.*
+
+// Zstandard content checksum. XXH64 uses arithmetic modulo 2^64, so
+// only the low halves of the two cross products can affect the result.
+fun sum64(a: ULong, b: ULong): ULong {
+    val mask = 0xffffffffuL
+    val low = (a and mask)+(b and mask)
+    val high = (a shr 32uL)+(b shr 32uL)+(low shr 32uL)
+    return (high shl 32uL) or (low and mask)
+}
+
+fun product64(a: ULong, b: ULong): ULong {
+    val mask = 0xffffffffuL
+    val x = a and mask
+    val y = b and mask
+    val low = x*y
+    val high = (low shr 32uL)+(((a shr 32uL)*y) and mask)+(((b shr 32uL)*x) and mask)
+    return (high shl 32uL) or (low and mask)
+}
+
+fun rotate(x: ULong, bits: ULong): ULong = (x shl bits) or (x shr (64uL-bits))
+
+fun accumulate(value: ULong, word: ULong): ULong {
+    val next = sum64(value,product64(word,0xc2b2ae3d27d4eb4fuL))
+    return product64(rotate(next,31uL),0x9e3779b185ebca87uL)
+}
+
+fun frameHash(data: Array<UByte>, size: Int): ULong {
+    val p = 0x9e3779b185ebca87uL
+    val q = 0xc2b2ae3d27d4eb4fuL
+    val r = 0x165667b19e3779f9uL
+    val s = 0x85ebca77c2b2ae63uL
+    val t = 0x27d4eb2f165667c5uL
+    var h = t
+    var pos = 0
+    if (size >= 32) {
+        var lanes = arrayOf(sum64(p,q),q,0uL,p.inv()+1uL)
+        while (pos+32 <= size) {
+            var i = 0
+            while (i < 4) {
+                lanes[i] = accumulate(lanes[i],little(data,pos,8))
+                pos = pos+8
+                i = i+1
+            }
+        }
+        h = sum64(sum64(rotate(lanes[0],1uL),rotate(lanes[1],7uL)),
+                  sum64(rotate(lanes[2],12uL),rotate(lanes[3],18uL)))
+        for (lane in lanes) {
+            h = sum64(product64(h xor accumulate(0uL,lane),p),s)
+        }
+    }
+    h = sum64(h,size.toULong())
+    while (pos+8 <= size) {
+        h = h xor accumulate(0uL,little(data,pos,8))
+        h = sum64(product64(rotate(h,27uL),p),s)
+        pos = pos+8
+    }
+    if (pos+4 <= size) {
+        h = h xor product64(little(data,pos,4),p)
+        h = sum64(product64(rotate(h,23uL),q),r)
+        pos = pos+4
+    }
+    while (pos < size) {
+        h = h xor product64(data[pos].toULong(),t)
+        h = product64(rotate(h,11uL),p)
+        pos = pos+1
+    }
+    h = product64(h xor (h shr 33uL),q)
+    h = product64(h xor (h shr 29uL),r)
+    return (h xor (h shr 32uL)) and 0xffffffffuL
+}

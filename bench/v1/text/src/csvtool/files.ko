@@ -1,0 +1,147 @@
+package csvtool
+import koven.io.*
+import koven.text.*
+
+// The V1 Directory API lists entries but cannot make a directory. --paths
+// exposes only the computed destinations for the optional host adapter.
+fun filename(pattern: String, name: String): String {
+    val parts = pattern.split("{}")
+    return when (parts) {
+        is Ok -> {
+            if (parts.success.size != 2) die("Expected one {} in filename")
+            val a = itemArray(parts.success,0)
+            val b = itemArray(parts.success,1)
+            val s = a + name + b
+            if (s.startsWith("/") || ("/" + s + "/").contains("/../") || s.contains("\n") || s.contains("\r")) die("Invalid filename")
+            s
+        }
+        is Err -> die("Invalid filename")
+    }
+}
+
+fun itemArray(a: Array<String>, i: Int): String = a[i].clone()
+
+fun safe(s: String): String {
+    val name = buildString { b ->
+        for (c in s.toCharArray()) {
+            if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                (c >= 'a' && c <= 'z') || c == '_' || c.code >= 128) b.append(c)
+        }
+    }
+    return if (name == "") "empty" else name
+}
+
+fun prefix(s: String, n: Int): String {
+    if (n >= s.byteLength()) return s.clone()
+    val a = s.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < n && i < a.size) {
+            b.append(a[i])
+            i = i + 1
+        }
+    }
+}
+
+fun group(t: Table, start: Int, links: Array<Int>, first: Int): String {
+    val n = t.cols(0)
+    return buildString { b ->
+        if (first == 1) {
+            b.append(row(t,0,n))
+            b.append('\n')
+        }
+        var r = start
+        while (r >= 0) {
+            b.append(row(t,r,n))
+            b.append('\n')
+            r = links[r]
+        }
+    }
+}
+
+fun distribute(t: Table, o: Options): Result<Unit, IoError> {
+    val byKey = o.cmd == "partition"
+    val size = o.amount("--size", 500)
+    if (size == 0) die("Expected positive chunk size")
+    val first = o.first()
+    val col = if (byKey) column(t, o.file(0), first, 0) else 0
+    val dir = o.file(if (byKey) 1 else 0)
+    val pattern = o.option("--filename", "{}.csv")
+    val limit = o.amount("--prefix-length", 2147483647)
+    var paths: MutableList<String> = mutableListOf()
+    var heads: MutableList<Int> = mutableListOf()
+    var tails: MutableList<Int> = mutableListOf()
+    var groups: MutableMap<String, Int> = mutableMapOf()
+    var used: MutableMap<String, Int> = mutableMapOf()
+    var next = Array<Int>(t.rows()) { i -> -1 }
+    var suffix = 1
+    var i = first
+    while (i < t.rows()) {
+        val k = if (byKey) prefix(t.get(i,col),limit) else "${((i-first)/size)*size}"
+        val groupId = groups[k] ?: -1
+        if (groupId < 0) {
+            val base = safe(k)
+            var name = base.clone()
+            while (used.contains(name)) {
+                name = base + "_${suffix}"
+                suffix = suffix + 1
+            }
+            val file = filename(pattern,name)
+            used[name] = 1
+            paths.add(file)
+            heads.add(i)
+            tails.add(i)
+            groups[k] = heads.size - 1
+        } else {
+            val last = tails[groupId]
+            next[last] = i
+            tails[groupId] = i
+        }
+        i = i + 1
+    }
+    var j = 0
+    while (j < paths.size) {
+        val name = paths[j].clone()
+        if (o.has("--paths")) println(dir + "/" + name)
+        else File.writeText(dir + "/" + name, group(t,heads[j],next,first))?
+        j = j + 1
+    }
+    return stdout.flush()
+}
+
+// csv-index stores row offsets followed by the row count as u64 big-endian.
+// mtime is absent from DirectoryEntry. A host can supply both timestamps.
+fun timestamp(o: Options, key: String): Long {
+    val stamp = parseLong(o.option(key, "0"))
+    return when (stamp) {
+        is Ok -> stamp.success
+        is Err -> die("Invalid timestamp")
+    }
+}
+
+fun indexedCount(path: String, o: Options): Int {
+    if (path == "-") return -1
+    val read = File.readBytes(path + ".idx", 67108864)
+    when (read) {
+        is Err -> {
+            if (read.error.kind != IoErrorKind.NotFound) die(read.error.description)
+            return -1
+        }
+        is Ok -> {
+            if (timestamp(o,"--data-time") > timestamp(o,"--index-time")) die("Index is older than input")
+            val bytes = read.success
+            val n = bytes.size
+            if (n < 8 || n%8 != 0) die("Truncated index")
+            var i = n-8
+            var count = 0
+            while (i < n) {
+                if (count > (n-8)/8) die("Invalid index")
+                count = count * 256 + bytes[i].toInt()
+                i = i + 1
+            }
+            if (count != (n-8)/8) die("Invalid row count")
+            return count
+        }
+    }
+    return -1
+}

@@ -1,0 +1,4 @@
+import koven.math.*
+fun main(): Unit {
+    println("${sin(1.0)}")
+}

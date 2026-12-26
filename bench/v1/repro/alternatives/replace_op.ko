@@ -1,0 +1,13 @@
+class Op(val code: Int)
+fun patch(inout ops: MutableList<Op>): Unit {
+    val last = ops.size
+    ops.add(Op(2))
+    ops.swap(0,last)
+    val old = ops.removeLast()
+}
+fun main(): Unit {
+    var ops = mutableListOf(Op(1))
+    patch(&ops)
+    val code = ops[0].code
+    println("${code}")
+}

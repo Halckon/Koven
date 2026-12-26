@@ -1,0 +1,7 @@
+class Event(val body: String)
+fun main(): Unit {
+    val original = Event("first")
+    val other = Event(original.body.clone())
+    println(original.body)
+    println(other.body)
+}

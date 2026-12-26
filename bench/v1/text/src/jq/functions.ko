@@ -1,0 +1,163 @@
+package jq
+import koven.text.*
+
+fun signature(name: String, count: Int): String = name+"/"+count.toString()
+
+fun destructure(t: MutableList<Node>, id: Int, inout p: Pool, value: Int, env: Int): Int {
+    val kind = kindAt(t,id)
+    if (kind == "alias") {
+        val bound = destructure(t,left(t,id),&p,value,env)
+        return destructure(t,right(t,id),&p,value,bound)
+    }
+    if (kind == "var") return p.bind(env,nameAt(t,id),value,-1,-1)
+    if (kind == "array") {
+        var stack = one(left(t,id))
+        var pos = 0
+        var scope = env
+        while (stack.size > 0) {
+            val part = stack.removeLast()
+            if (part < 0) break
+            if (kindAt(t,part) == "op" && nameAt(t,part) == ",") {
+                stack.add(right(t,part))
+                stack.add(left(t,part))
+            } else {
+                val key = p.int(pos)
+                val v = index(&p,value,key)
+                if (v < 0) return env
+                scope = destructure(t,part,&p,v,scope)
+                pos = pos+1
+            }
+        }
+        return scope
+    }
+    if (kind == "object") {
+        var i = 0
+        var scope = env
+        while (i < arity(t,id)) {
+            val key = first(eval(t,argAt(t,id,i),&p,value,env))
+            if (key < 0) return env
+            val v = index(&p,value,key)
+            if (v < 0) return env
+            scope = destructure(t,argAt(t,id,i+1),&p,v,scope)
+            i = i+2
+        }
+        return scope
+    }
+    syntaxError("Invalid destructuring pattern")
+}
+
+fun fold(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    var out = empty()
+    val starts = eval(t,arg(n,0),&p,x,env)
+    val values = eval(t,n.a,&p,x,env)
+    for (init in starts) {
+        var acc = init
+        for (v in values) {
+            val local = destructure(t,n.b,&p,v,env)
+            val updated = eval(t,arg(n,1),&p,acc,local)
+            if (updated.size == 0) acc = 0
+            for (z in updated) {
+                acc = z
+                if (n.kind == "foreach") {
+                    if (argc(n) == 3) append(&out,eval(t,arg(n,2),&p,z,local))
+                    else out.add(z)
+                }
+            }
+            if (halted(p)) break
+        }
+        if (n.kind == "reduce") out.add(acc)
+    }
+    return out
+}
+
+fun bindBody(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, value: Int, env: Int): MutableList<Int> {
+    if (kindAt(t,n.b) != "alt") {
+        val local = destructure(t,n.b,&p,value,env)
+        return eval(t,n.c,&p,x,local)
+    }
+    var names: MutableList<String> = mutableListOf()
+    declarations(t,n.b,&names)
+    var base = env
+    for (name in names) { base = p.bind(base,name.clone(),0,-1,-1) }
+    var i = 0
+    while (i < arity(t,n.b)) {
+        val local = destructure(t,argAt(t,n.b,i),&p,value,base)
+        val out = eval(t,n.c,&p,x,local)
+        i = i+1
+        if (p.error < 0 || i == arity(t,n.b) || out.size > 0) return out
+        p.error = -1
+    }
+    return empty()
+}
+
+fun binding(t: MutableList<Node>, id: Int, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    if (n.kind == "location") {
+        val file = p.str(n.name.clone())
+        val line = p.int(n.a)
+        return one(p.obj(mutableListOf("file","line"),mutableListOf(file,line)))
+    }
+    if (n.kind == "var") {
+        val slot = p.lookup(env,n.name)
+        if (slot < 0 && n.name == "$ENV") unsupported("pass environment via --argjson ENV")
+        if (slot < 0) syntaxError(n.name+" is not defined")
+        return one(p.value(slot))
+    }
+    if (n.kind == "bind") {
+        var out = empty()
+        for (value in eval(t,n.a,&p,x,env)) {
+            append(&out,bindBody(t,n,&p,x,value,env))
+            if (halted(p)) break
+        }
+        return out
+    }
+    if (n.kind == "use") {
+        val local = importScope(t,n.a,&p,env,n.name)
+        return eval(t,n.b,&p,x,local)
+    }
+    if (n.kind == "def") {
+        val local = p.bind(env,signature(n.name,argc(n)),-1,id,env)
+        return eval(t,n.b,&p,x,local)
+    }
+    if (n.kind == "reduce" || n.kind == "foreach") return fold(t,n,&p,x,env)
+    unsupported(n.kind)
+}
+
+// Filter parameters are lexical closures. $parameters instead enumerate
+// argument values once against the caller's input.
+fun scopes(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int, slot: Int): MutableList<Int> {
+    var result = one(slot)
+    val def = p.function(slot)
+    var i = 0
+    while (i < argc(n)) {
+        val param = nameAt(t,argAt(t,def,i))
+        val code = arg(n,i)
+        var next = empty()
+        if (param.startsWith("$")) {
+            val vals = eval(t,code,&p,x,env)
+            for (local in result) {
+                for (v in vals) { next.add(p.bind(local,param.clone(),v,-1,-1)) }
+            }
+        } else {
+            for (local in result) { next.add(p.bind(local,signature(param,0),-2,code,env)) }
+        }
+        result = transfer(next)
+        i = i+1
+    }
+    return result
+}
+
+fun call(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    var slot = p.lookup(env,signature(n.name,argc(n)))
+    if (slot >= 0 && p.value(slot) == -3) slot = p.closure(slot)
+    if (slot < 0) return builtin(t,n,&p,x,env)
+    val code = p.function(slot)
+    if (p.value(slot) == -2) {
+        val captured = p.closure(slot)
+        return eval(t,code,&p,x,captured)
+    }
+    var out = empty()
+    for (local in scopes(t,n,&p,x,env,slot)) {
+        append(&out,eval(t,left(t,code),&p,x,local))
+    }
+    return out
+}

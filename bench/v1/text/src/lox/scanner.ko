@@ -1,0 +1,86 @@
+package lox
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun report(text: String): Unit {
+    val status = stderr.write(text + "\n")
+    if (status is Err) exitProcess(74)
+}
+
+fun alpha(c: Char): Boolean = c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+fun keyword(s: String): Boolean =
+    s == "and" || s == "or" || s == "nil" || s == "true" || s == "false" ||
+    s == "class" || s == "fun" || s == "super" || s == "this" || s == "var" ||
+    s == "if" || s == "else" || s == "while" || s == "for" || s == "print" || s == "return"
+
+class Token(val kind: String, val text: String, val line: Int)
+
+fun slice(a: Array<Char>, start: Int, end: Int): String = buildString { b ->
+    var i = start
+    while (i < end) {
+        b.append(a[i])
+        i = i+1
+    }
+}
+
+fun scan(source: String): MutableList<Token> {
+    val a = source.toCharArray()
+    var result: MutableList<Token> = mutableListOf()
+    var line = 1
+    var i = 0
+    while (i < a.size) {
+        val start = i
+        val c = a[i]
+        i = i+1
+        if (c == ' ' || c == '\r' || c == '\t') continue
+        if (c == '\n') {
+            line = line+1
+            continue
+        }
+        if (c == '/' && i < a.size && a[i] == '/') {
+            while (i < a.size && a[i] != '\n') { i = i+1 }
+            continue
+        }
+        if (alpha(c)) {
+            while (i < a.size && (alpha(a[i]) || digit(a[i]))) { i = i+1 }
+            val word = slice(a,start,i)
+            val kind = if (keyword(word)) word.clone() else "id"
+            result.add(Token(kind,word,line))
+        } else if (digit(c)) {
+            while (i < a.size && digit(a[i])) { i = i+1 }
+            if (i+1 < a.size && a[i] == '.' && digit(a[i+1])) {
+                i = i+1
+                while (i < a.size && digit(a[i])) { i = i+1 }
+            }
+            result.add(Token("num",slice(a,start,i),line))
+        } else if (c == '"') {
+            while (i < a.size && a[i] != '"') {
+                if (a[i] == '\n') line = line+1
+                i = i+1
+            }
+            if (i == a.size) {
+                report("[line ${line}] Error: Unterminated string.")
+                exitProcess(65)
+            }
+            i = i+1
+            result.add(Token("str",slice(a,start,i),line))
+        } else if ("(){}.,-+;/*!<>=".contains("${c}")) {
+            if ((c == '!' || c == '=' || c == '<' || c == '>') && i < a.size && a[i] == '=') i = i+1
+            val text = slice(a,start,i)
+            result.add(Token(text.clone(),text,line))
+        } else {
+            report("[line ${line}] Error: Unexpected character.")
+            exitProcess(65)
+        }
+    }
+    result.add(Token("eof","",line))
+    return result
+}
+
+fun tokenKind(t: Token): String = t.kind.clone()
+fun tokenText(t: Token): String = t.text.clone()
+fun at(tokens: MutableList<Token>, i: Int): String = tokenKind(tokens[i])
+fun lexeme(tokens: MutableList<Token>, i: Int): String = tokenText(tokens[i])
+fun lineOf(tokens: MutableList<Token>, i: Int): Int = tokens[i].line

@@ -1,0 +1,155 @@
+package png
+import deflate.*
+
+class Image(val width: Int, val height: Int, val depth: Int, val color: Int,
+            val bits: Int, val stride: Int, val interlaced: Boolean)
+
+fun info(data: Array<UByte>): Image {
+    if (data.size < 33 || big(data,0) != 0x89504e47u || big(data,4) != 0x0d0a1a0au ||
+        big(data,8) != 13u || big(data,12) != 0x49484452u) invalid("invalid PNG signature or IHDR")
+    val w = big(data,16)
+    val h = big(data,20)
+    if (w == 0u || w > 8388608u || h == 0u || h > 8388608u) invalid("unsupported PNG dimensions")
+    val depth = data[24].toInt()
+    val color = data[25].toInt()
+    if (depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16) invalid("invalid bit depth")
+    val channels = when (color) {
+        0 -> 1
+        2 -> 3
+        3 -> 1
+        4 -> 2
+        6 -> 4
+        else -> invalid("invalid color type")
+    }
+    if ((channels != 1 && depth < 8) || (color == 3 && depth == 16)) invalid("invalid pixel format")
+    if (data[26].toInt() != 0 || data[27].toInt() != 0 || data[28].toInt() > 1) invalid("unknown PNG method")
+    val stride = (w.toInt()*channels*depth+7)/8
+    if ((stride+1).toLong()*h.toLong() > 67108864L) invalid("image over 64 MiB")
+    return Image(w.toInt(),h.toInt(),depth,color,depth*channels,stride,data[28].toInt() != 0)
+}
+
+fun abs(x: Int): Int = if (x < 0) -x else x
+
+fun predict(kind: Int, left: Int, above: Int, diag: Int): Int {
+    if (kind == 0) return 0
+    if (kind == 1) return left
+    if (kind == 2) return above
+    if (kind == 3) return (left+above)/2
+    if (kind != 4) invalid("invalid PNG filter")
+    val a = abs(above-diag)
+    val b = abs(left-diag)
+    val c = abs(left+above-2*diag)
+    if (a <= b && a <= c) return left
+    return if (b <= c) above else diag
+}
+
+fun readPass(src: Array<UByte>, inout pixels: Array<UByte>, image: Image, start: Int,
+             x0: Int, y0: Int, dx: Int, dy: Int): Int {
+    if (x0 >= image.width || y0 >= image.height) return start
+    val count = (image.width-x0+dx-1)/dx
+    val width = (count*image.bits+7)/8
+    val bpp = (image.bits+7)/8
+    var prior = Array<UByte>(width) { i -> 0u }
+    var row = Array<UByte>(width) { i -> 0u }
+    var y = y0
+    var offset = start
+    while (y < image.height) {
+        if (src.size-offset <= width) invalid("partial PNG scanline")
+        val mode = src[offset].toInt()
+        offset = offset+1
+        var i = 0
+        while (i < width) {
+            val a = if (i >= bpp) row[i-bpp].toInt() else 0
+            val b = prior[i].toInt()
+            val c = if (i >= bpp) prior[i-bpp].toInt() else 0
+            row[i] = ((src[offset+i].toInt()+predict(mode,a,b,c)) and 255).toUByte()
+            i = i+1
+        }
+        var x = x0
+        var j = 0
+        while (x < image.width) {
+            if (image.bits < 8) {
+                val b = image.bits
+                val mask = (1 shl b)-1
+                val value = (row[(j*b)/8].toInt() shr (8-b-(j*b)%8)) and mask
+                val dst = y*image.stride+x*b/8
+                pixels[dst] = (pixels[dst].toInt() or (value shl (8-b-(x*b)%8))).toUByte()
+            } else {
+                var k = 0
+                while (k < bpp) {
+                    pixels[y*image.stride+x*bpp+k] = row[j*bpp+k]
+                    k = k+1
+                }
+            }
+            x = x+dx
+            j = j+1
+        }
+        val swap = prior
+        prior = row
+        row = swap
+        offset = offset+width
+        y = y+dy
+    }
+    return offset
+}
+
+fun decode(image: Image, stream: Array<UByte>): Array<UByte> {
+    val unpacked = unzlib(stream,67108864)
+    var pixels = Array<UByte>(image.stride*image.height) { i -> 0u }
+    var offset = 0
+    if (!image.interlaced) offset = readPass(unpacked.data,&pixels,image,0,0,0,1,1)
+    else {
+        val x = arrayOf(0,4,0,2,0,1,0)
+        val y = arrayOf(0,0,4,0,2,0,1)
+        val dx = arrayOf(8,8,4,4,2,2,1)
+        val dy = arrayOf(8,8,8,4,4,2,2)
+        var pass = 0
+        while (pass < 7) {
+            offset = readPass(unpacked.data,&pixels,image,offset,x[pass],y[pass],dx[pass],dy[pass])
+            pass = pass+1
+        }
+    }
+    if (offset != unpacked.data.size) invalid("surplus PNG scanlines")
+    return pixels
+}
+
+// Re-encode as non-interlaced scanlines. Select the smallest sum of absolute
+// signed residual bytes, preserving the original samples and bit depth.
+fun filtered(image: Image, pixels: Array<UByte>): Array<UByte> {
+    val stride = image.stride
+    val bpp = (image.bits+7)/8
+    var out = Array<UByte>(image.height*(stride+1)) { i -> 0u }
+    var trial = Array<UByte>(stride) { i -> 0u }
+    var y = 0
+    while (y < image.height) {
+        val pos = y*stride
+        val dest = pos+y
+        var best = 9223372036854775807L
+        var f = 0
+        while (f < 5) {
+            var score = 0L
+            var i = 0
+            while (i < stride && score < best) {
+                val a = if (i < bpp) 0 else pixels[pos+i-bpp].toInt()
+                val b = if (y == 0) 0 else pixels[pos+i-stride].toInt()
+                val c = if (y == 0 || i < bpp) 0 else pixels[pos+i-stride-bpp].toInt()
+                val v = (pixels[pos+i].toInt()+256-predict(f,a,b,c)) and 255
+                trial[i] = v.toUByte()
+                score = score + (if (v < 128) v else 256-v).toLong()
+                i = i+1
+            }
+            if (score < best) {
+                out[dest] = f.toUByte()
+                i = 0
+                while (i < stride) {
+                    out[dest+1+i] = trial[i]
+                    i = i+1
+                }
+                best = score
+            }
+            f = f+1
+        }
+        y = y+1
+    }
+    return out
+}

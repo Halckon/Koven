@@ -1,0 +1,67 @@
+package server
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun atBytes(bytes: Array<UByte>, key: Array<UByte>, pos: Int): Boolean {
+    if (pos < 0 || key.size > bytes.size-pos) return false
+    var i = 0
+    while (i < key.size) {
+        if (bytes[pos+i] != key[i]) return false
+        i = i+1
+    }
+    return true
+}
+
+fun locate(bytes: Array<UByte>, key: Array<UByte>, pos: Int): Int {
+    var i = pos
+    while (i <= bytes.size-key.size) {
+        if (bytes[i] == key[0] && atBytes(bytes,key,i)) return i
+        i = i+1
+    }
+    return -1
+}
+
+fun uploadsEnabled(args: Array<String>): Boolean {
+    for (s in args) {
+        if (s == "--uploads") return true
+    }
+    return false
+}
+
+// The tutorial's opt-in multipart endpoint writes files inside an existing,
+// disposable upload directory. The test program never replaces old files.
+fun multipart(request: String, body: Array<UByte>): Response {
+    val content = headerValue(request,"content-type")
+    var boundary = before(after(content,"boundary="),";").trim()
+    if (boundary.startsWith("\"") && boundary.endsWith("\"")) boundary = part(boundary,1,boundary.byteLength()-1)
+    if (boundary == "" || boundary.byteLength() > 70) return message("400 Bad Request","Missing boundary\n")
+    if (child(".","uploads") != 2) return message("403 Forbidden","Missing upload directory\n")
+    val start = ("--"+boundary).toBytes()
+    val delimiter = ("\r\n--"+boundary).toBytes()
+    val separator = "\r\n\r\n".toBytes()
+    var files = 0
+    var bytes = 0
+    var pos = 0
+    while (atBytes(body,start,pos)) {
+        pos = pos+start.size
+        if (atBytes(body,"--".toBytes(),pos)) break
+        if (!atBytes(body,"\r\n".toBytes(),pos)) return message("400 Bad Request","Invalid part\n")
+        val head = locate(body,separator,pos+2)
+        if (head < 0 || head-pos > 65536) return message("400 Bad Request","Invalid headers\n")
+        val fields = requestText(copy(body,pos+2,head-pos-2),head-pos-2)
+        val file = before(after(headerValue(fields,"content-disposition"),"filename=\""),"\"")
+        val first = head+4
+        val end = locate(body,delimiter,first)
+        if (end < 0) return message("400 Bad Request","Missing end boundary\n")
+        if (file != "" && !file.contains("/") && !file.contains("\\") && !file.contains("\0") && !file.startsWith(".") && child("uploads",file) == 0) {
+            val chunk = copy(body,first,end-first)
+            val saved = File.writeBytes("uploads/"+file,chunk)
+            if (saved is Err) return message("500 Internal Server Error","Upload failed\n")
+            files = files+1
+            bytes = bytes+chunk.size
+        }
+        pos = end+2
+    }
+    return message("200 OK","Uploaded ${files} files, ${bytes} bytes\n")
+}

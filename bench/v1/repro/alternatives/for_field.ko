@@ -1,0 +1,6 @@
+class SetOfText(val items: MutableList<String>)
+fun main(): Unit {
+    val table = SetOfText(mutableListOf("hi"))
+    borrow val items = table.items
+    for (line in items) { println(line) }
+}

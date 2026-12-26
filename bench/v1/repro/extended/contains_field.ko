@@ -1,0 +1,13 @@
+class Amount(val symbol: String, val n: Int)
+fun store(inout map: MutableMap<String,Int>, key: String, n: Int): Unit {
+    map[key.clone()] = n
+}
+fun add(inout map: MutableMap<String,Int>, value: Amount): Unit {
+    if (!map.contains(value.symbol)) store(&map,value.symbol,value.n)
+}
+fun main(): Unit {
+    var map: MutableMap<String,Int> = mutableMapOf()
+    add(&map,Amount("X",3))
+    val n = map["X"] ?: 0
+    println(n.toString())
+}

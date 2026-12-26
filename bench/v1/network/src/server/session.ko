@@ -1,0 +1,236 @@
+package server
+import koven.net.*
+import koven.time.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun lineText(line: Array<UByte>, len: Int): String {
+    if (len < 1 || len > 223 || line[len-1] != 13u) return ""
+    val data = Array<UByte>(len-1) { i -> line[i] }
+    val result = decodeUtf8(data)
+    return when (result) {
+        is Ok -> result.success
+        is Err -> ""
+    }
+}
+
+fun emptyBytes(): Array<UByte> = Array<UByte>(0) { i -> 0u }
+fun copy(a: Array<UByte>, start: Int, len: Int): Array<UByte> = Array<UByte>(len) { i -> a[start+i] }
+
+class Client(val id: Int, val stream: TcpStream, var using: Int, var watch: MutableList<Int>,
+             var waiting: Long, var closed: Boolean, val line: Array<UByte>, var len: Int,
+             var priority: Long, var delay: Long, var ttr: Long, var remaining: Long,
+             var body: Array<UByte>, var pos: Int, var saved: Array<UByte>) {
+    inout fun reply(message: String): Unit {
+        val sent = this.stream.writeAll((message+"\r\n").toBytes(),5.seconds)
+        if (sent is Err) this.closed = true
+    }
+
+    inout fun give(q: Queue, item: Int, status: String): Unit {
+        if (item < 0 || !q.present(item)) this.reply("NOT_FOUND")
+        else if (!sendJob(this.stream,q.jobs,item,status)) this.closed = true
+    }
+
+    inout fun poll(inout q: Queue, now: Long): Unit {
+        if (this.waiting < 0L) return
+        val ready = q.selectJob(0,-1,this.watch,now)
+        if (ready >= 0 && q.reserve(ready,this.id,now)) this.give(q,ready,"RESERVED")
+        else if (q.urgent(this.id,now)) this.reply("DEADLINE_SOON")
+        else if (this.waiting <= now) this.reply("TIMED_OUT")
+        else return
+        this.waiting = -1L
+        counters(&q,this.watch,-1)
+    }
+
+    inout fun changeTube(inout q: Queue, cmd: String, name: String): Unit {
+        if (!validTube(name)) {
+            this.reply("BAD_FORMAT")
+            return
+        }
+        if (cmd == "stats-tube") {
+            this.reply(tubeStats(q,q.find(name)))
+            return
+        }
+        if (cmd == "use") {
+            q.count(this.using,-1,0,0,0,0)
+            this.using = q.ensure(name)
+            q.count(this.using,1,0,0,0,0)
+            this.reply("USING "+name)
+            return
+        }
+        val tube = if (cmd == "ignore") q.find(name) else q.ensure(name)
+        if (cmd == "watch") {
+            if (!watches(this.watch,tube)) {
+                this.watch.add(tube)
+                q.count(tube,0,1,0,0,0)
+            }
+        } else if (watches(this.watch,tube)) {
+            if (this.watch.size == 1) {
+                this.reply("NOT_IGNORED")
+                return
+            }
+            var i = 0
+            while (i < this.watch.size) {
+                if (this.watch[i] == tube) {
+                    val removed = this.watch.removeAt(i)
+                    q.count(removed,0,-1,0,0,0)
+                    break
+                }
+                i = i+1
+            }
+        }
+        val watching = this.watch.size
+        this.reply("WATCHING ${watching}")
+    }
+
+    inout fun target(inout q: Queue, cmd: String, args: MutableList<String>): Unit {
+        val count = if (cmd == "release") 4 else if (cmd == "bury") 3 else 2
+        if (args.size != count) {
+            this.reply("BAD_FORMAT")
+            return
+        }
+        val i = jobId(args[1])
+        val pri = if (count >= 3) unsigned(args[2]) else 0L
+        val delay = if (count == 4) unsigned(args[3]) else 0L
+        if (i == -2 || pri < 0L || delay < 0L) this.reply("BAD_FORMAT")
+        else if (cmd == "peek") this.give(q,i,"FOUND")
+        else if (cmd == "stats-job") this.reply(jobStats(q,i))
+        else if (cmd == "kick-job") this.reply(if (q.kick(i)) "KICKED" else "NOT_FOUND")
+        else if (cmd == "reserve-job") {
+            val now = q.now()
+            if (q.reserve(i,this.id,now)) this.give(q,i,"RESERVED")
+            else this.reply("NOT_FOUND")
+        } else this.reply(q.change(i,cmd,this.id,pri,delay))
+    }
+
+    inout fun begin(q: Queue, args: MutableList<String>): Unit {
+        if (args.size != 5) {
+            this.reply("BAD_FORMAT")
+            return
+        }
+        val n = unsigned(args[4])
+        this.priority = unsigned(args[1])
+        this.delay = unsigned(args[2])
+        this.ttr = unsigned(args[3])
+        if (n < 0L || this.priority < 0L || this.delay < 0L || this.ttr < 0L) {
+            this.reply("BAD_FORMAT")
+            return
+        }
+        this.remaining = n+2L
+        this.pos = 0
+        if (n > q.limit) this.body = emptyBytes()
+        else this.body = Array<UByte>(n.toInt()+2) { i -> 0u }
+    }
+
+    inout fun finish(inout q: Queue): Unit {
+        val n = this.body.size-2
+        if (n < 0) this.reply("JOB_TOO_BIG")
+        else if (this.body[n] != 13u || this.body[n+1] != 10u) this.reply("EXPECTED_CRLF")
+        else if (q.drain) this.reply("DRAINING")
+        else {
+            val data = copy(this.body,0,n)
+            val id = q.insert(this.using,this.priority,this.delay,this.ttr,data)
+            this.reply("INSERTED ${id}")
+        }
+        this.body = emptyBytes()
+    }
+
+    inout fun command(inout q: Queue, line: String): Unit {
+        val args = words(line)
+        if (line == "" || args.size == 0) {
+            this.reply("BAD_FORMAT")
+            return
+        }
+        val cmd = args[0].clone()
+        val now = q.now()
+        q.expire(now)
+        q.command(cmd)
+        if (cmd == "stats" && args.size == 1) this.reply(stats(q))
+        else if (cmd == "put") this.begin(q,args)
+        else if (line == "quit") this.closed = true
+        else if (cmd == "reserve" || cmd == "reserve-with-timeout") {
+            val seconds = if (args.size == 2) unsigned(args[1]) else 0L
+            if (seconds < 0L || args.size != (if (cmd == "reserve") 1 else 2)) this.reply("BAD_FORMAT")
+            else {
+                this.waiting = if (cmd == "reserve") 9223372036854775807L else now+seconds*1000L
+                counters(&q,this.watch,1)
+                this.poll(&q,now)
+            }
+        } else if (cmd == "use" || cmd == "watch" || cmd == "ignore" || cmd == "stats-tube") {
+            if (args.size != 2) this.reply("BAD_FORMAT")
+            else this.changeTube(&q,cmd,args[1])
+        } else if (cmd == "pause-tube") {
+            if (args.size != 3 || !validTube(args[1]) || unsigned(args[2]) < 0L) this.reply("BAD_FORMAT")
+            else {
+                val tube = q.find(args[1])
+                if (tube < 0) this.reply("NOT_FOUND")
+                else {
+                    q.pause(tube,unsigned(args[2]))
+                    this.reply("PAUSED")
+                }
+            }
+        } else if (line == "list-tubes" || line == "list-tubes-watched") this.reply(listing(q,this.watch,line == "list-tubes"))
+        else if (line == "list-tube-used") this.reply("USING "+q.name(this.using))
+        else if (line == "peek-ready" || line == "peek-delayed" || line == "peek-buried") {
+            val state = if (line == "peek-ready") 0 else if (line == "peek-delayed") 2 else 3
+            val i = q.selectJob(state,this.using,this.watch,now)
+            this.give(q,i,"FOUND")
+        } else if (cmd == "kick") {
+            val n = if (args.size == 2) unsigned(args[1]) else -1L
+            if (n < 0L) this.reply("BAD_FORMAT")
+            else {
+                var i = q.selectJob(3,this.using,this.watch,now)
+                val state = if (i >= 0) 3 else 2
+                var moved = 0L
+                while (moved < n) {
+                    i = q.selectJob(state,this.using,this.watch,now)
+                    if (i < 0 || !q.kick(i)) break
+                    moved = moved+1L
+                }
+                this.reply("KICKED ${moved}")
+            }
+        } else if (cmd == "delete" || cmd == "peek" || cmd == "release" || cmd == "bury" || cmd == "touch" ||
+                   cmd == "kick-job" || cmd == "reserve-job" || cmd == "stats-job") this.target(&q,cmd,args)
+        else this.reply("UNKNOWN_COMMAND")
+    }
+
+    // Bytes after the line header have an explicit length and may contain
+    // NUL, CRLF or arbitrary binary data. Discard oversized jobs in chunks.
+    inout fun feed(inout q: Queue, a: Array<UByte>, n: Int): Unit {
+        var i = 0
+        while (i < n && !this.closed) {
+            if (this.waiting >= 0L) {
+                this.saved = copy(a,i,n-i)
+                return
+            }
+            if (this.remaining > 0L) {
+                val count = if (this.remaining < (n-i).toLong()) this.remaining.toInt() else n-i
+                if (this.body.size > 0) {
+                    val end = i+count
+                    while (i < end) {
+                        this.body[this.pos] = a[i]
+                        this.pos = this.pos+1
+                        i = i+1
+                    }
+                } else i = i+count
+                this.remaining = this.remaining-count.toLong()
+                if (this.remaining == 0L) this.finish(&q)
+            } else {
+                if (a[i] == 10u) {
+                    val text = lineText(this.line,this.len)
+                    this.len = 0
+                    this.command(&q,text)
+                } else if (this.len < this.line.size) {
+                    this.line[this.len] = a[i]
+                    this.len = this.len+1
+                }
+                i = i+1
+            }
+        }
+    }
+}
+
+fun counters(inout q: Queue, list: MutableList<Int>, delta: Int): Unit {
+    q.waiters = q.waiters+delta
+    for (tube in list) { q.count(tube,0,0,delta,0,0) }
+}

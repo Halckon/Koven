@@ -1,0 +1,135 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+import numbers.general
+import pattern.matches
+
+fun ordinal(day: String): Int {
+    if (day.byteLength() != 10) unsupported("relative date "+day)
+    val y = integer(cut(day,0,4))
+    val m = integer(cut(day,5,7))
+    val d = integer(rest(day,8))
+    val start = arrayOf(0,31,59,90,120,151,181,212,243,273,304,334)
+    if (m < 1 || m > 12) die("invalid month")
+    val prior = y-1
+    val extra = if (m > 2 && y%4 == 0 && (y%100 != 0 || y%400 == 0)) 1 else 0
+    return prior*365+prior/4-prior/100+prior/400+start[m-1]+extra+d
+}
+
+class Counts(var first: String, var last: String, var posts: Int, var uncleared: Int,
+             var week: Int, var month: Int, var current: Int)
+
+fun countEntry(t: Transaction, posts: MutableList<Posting>, o: Options, today: String, inout c: Counts,
+               inout accounts: MutableMap<String,Int>, inout payees: MutableMap<String,Int>): Unit {
+    val day = dateOf(t,o)
+    val age = ordinal(today)-ordinal(day)
+    for (p in posts) {
+        if (!selected(t,p,o)) continue
+        if (c.first == "" || c.first > day) c.first = day.clone()
+        if (c.last == "" || c.last < day) c.last = day.clone()
+        accounts[p.account.clone()] = 1
+        payees[t.payee.clone()] = 1
+        c.posts = c.posts+1
+        if (p.marker != "*") c.uncleared = c.uncleared+1
+        if (age <= 7) c.week = c.week+1
+        if (age <= 30) c.month = c.month+1
+        if (cut(day,0,7) == cut(today,0,7)) c.current = c.current+1
+    }
+}
+
+fun stats(entries: MutableList<Entry>, o: Options): Unit {
+    if (!o.has("--now")) unsupported("stats needs --now")
+    val today = date(o.opt("--now"),"2030")
+    var accounts: MutableMap<String,Int> = mutableMapOf()
+    var payees: MutableMap<String,Int> = mutableMapOf()
+    var c = Counts("","",0,0,0,0,0)
+    for (e in entries) { countEntry(e.transaction,e.posts,o,today,&c,&accounts,&payees) }
+    if (c.posts == 0) return
+    val days = ordinal(c.last)-ordinal(c.first)+1
+    val gap = ordinal(today)-ordinal(c.last)
+    val average = general(c.posts.toDouble()/days.toDouble(),2)
+    println("Time period: "+shortDate(c.first,"")+" to "+shortDate(c.last,"")+" (${days} days)\n")
+    println("  Files these postings came from:")
+    println("    "+o.path+"\n")
+    println("  Unique payees:               ${payees.size}")
+    println("  Unique accounts:             ${accounts.size}\n")
+    println("  Number of postings:          ${c.posts} ("+average+" per day)")
+    println("  Uncleared postings:          ${c.uncleared}\n")
+    println("  Days since last post:        ${gap}")
+    println("  Posts in last 7 days:        ${c.week}")
+    println("  Posts in last 30 days:       ${c.month}")
+    println("  Posts seen this month:       ${c.current}")
+}
+
+fun equityLine(name: String, money: String): Unit {
+    val label = "    "+name
+    if (money == "") println(label)
+    else {
+        val pad = 52-label.toCharArray().size-money.toCharArray().size
+        println(label+spaces(if (pad < 40-label.toCharArray().size) 40-label.toCharArray().size else pad)+money)
+    }
+}
+
+fun equity(names: MutableList<String>, symbols: MutableList<String>, sums: MutableMap<String,Long>,
+           styles: MutableMap<String,Style>, day: String): Unit {
+    if (day == "") return
+    println(day+" Opening Balances")
+    for (name in names) {
+        for (symbol in symbols) {
+            val n = sums[code(name,symbol)] ?: 0L
+            if (n != 0L) equityLine(name,display(styles,symbol,n))
+        }
+    }
+    var nonzero = 0
+    for (symbol in symbols) {
+        val n = sums[code("",symbol)] ?: 0L
+        if (n != 0L) nonzero = nonzero+1
+    }
+    if (nonzero == 1) equityLine("Equity:Opening Balances","")
+    else {
+        for (symbol in symbols) {
+            val n = sums[code("",symbol)] ?: 0L
+            if (n != 0L) equityLine("Equity:Opening Balances",display(styles,symbol,-n))
+        }
+    }
+}
+
+fun priceFilter(filters: MutableList<Filter>, symbol: String): Boolean {
+    if (filters.size == 0) return true
+    var values: MutableList<Boolean> = mutableListOf()
+    for (f in filters) {
+        if (f.section != 0) continue
+        if (f.selector < 0) combine(&values,f.selector)
+        else values.add(matches(f.pattern,symbol))
+    }
+    return values.size == 0 || values[0]
+}
+
+// Long division tracks the remainder in ULong and emits exactly nine
+// fractional digits, followed by one rounding decision.
+fun divide(a: Long, b: Long): Long {
+    if (b == 0L) die("division by zero")
+    val den = abs(b).toULong()
+    var rem = abs(a).toULong()%den
+    var value = abs(a)/abs(b)
+    var i = 0
+    while (i < 9) {
+        var digit = 0L
+        var next = 0uL
+        var j = 0
+        while (j < 10) {
+            next = next+rem
+            if (next >= den) {
+                digit = digit+1L
+                next = next-den
+            }
+            j = j+1
+        }
+        rem = next
+        if (value > 922337203685477579L) unsupported("quotient range")
+        value = value*10L+digit
+        i = i+1
+    }
+    if (rem*2uL >= den) value = checkedAdd(value,1L)
+    return if ((a < 0L) != (b < 0L)) -value else value
+}

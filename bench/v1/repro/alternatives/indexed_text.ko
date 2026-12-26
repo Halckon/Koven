@@ -1,0 +1,7 @@
+class Row(val text: String)
+fun label(row: Row): String = row.text.clone()
+fun main(): Unit {
+    val rows = listOf(Row("item"))
+    val item = label(rows[0]) + "\n"
+    println(item)
+}

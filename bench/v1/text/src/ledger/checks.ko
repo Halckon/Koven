@@ -1,0 +1,139 @@
+package ledger
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun validateJournal(o: Options): Boolean =
+    o.has("--strict") || o.has("--pedantic") || o.has("--strict-commodity") || o.has("--pedantic-commodity")
+
+// Strict warnings continue. Pedantic checks reject the current transaction;
+// the journal reader continues to the next transaction to collect errors.
+fun issue(o: Options, line: Int, text: String, context: String, commodity: Boolean): Boolean {
+    val error = o.has("--pedantic") || (commodity && o.has("--pedantic-commodity"))
+    val file = if (o.path == "/dev/stdin") "" else o.path.clone()
+    val loc = "\""+file+"\", line ${line}"
+    val message = if (error) "While parsing file "+loc+":\n"+context+"Error: "+text else "Warning: "+loc+": "+text
+    if (error || o.has("--strict") || (commodity && o.has("--strict-commodity"))) {
+        val status = stderr.write(message+"\n")
+        if (status is Err) exitProcess(2)
+    }
+    return error
+}
+
+fun postContext(raw: String, value: String): String {
+    var marker = ""
+    if (value != "") {
+        val location = raw.indexOfBytes(value)
+        if (location >= 0) {
+            val offset = cut(raw,0,location).toCharArray().size+2
+            val arrows = buildString { b ->
+                for (c in value.toCharArray()) { b.append('^') }
+            }
+            marker = spaces(offset)+arrows
+        }
+    }
+    return "While parsing posting:\n  "+raw+"\n"+marker+"\n"
+}
+
+fun unknownTag(name: String, names: MutableMap<String,String>): Boolean {
+    val key = lower(name)
+    if (key == "" || key == "payee" || key == "uuid" || key == "date" || key == "value") return false
+    return get(names,code("defined tag",name)) == ""
+}
+
+fun checkTags(note: String, names: MutableMap<String,String>, o: Options, line: Int, last: Int,
+              lines: Array<String>, kind: String): Boolean {
+    for (row in note.lines()) {
+        if (!row.contains(":")) continue
+        val text = if (row.startsWith(":")) before(row," ") else before(row,":")
+        for (tag in split(text,":")) {
+            if (!unknownTag(tag,names)) continue
+            var context = "While checking "+kind+" metadata from \""+o.path+"\", lines ${line}-${last}:\n"
+            var i = line
+            while (i <= last && i <= lines.size) {
+                context = context+"> "+lines[i-1]+"\n"
+                i = i+1
+            }
+            val location = if (o.has("--pedantic")) last else line
+            if (issue(o,location,"Unknown metadata tag '"+tag+"'",context,false)) return true
+        }
+    }
+    return false
+}
+
+fun checkPost(p: Posting, names: MutableMap<String,String>, styles: MutableMap<String,Style>, o: Options, lines: Array<String>): Boolean {
+    if (p.line < 1 || p.line > lines.size) return false
+    val raw = lines[p.line-1].trim()
+    val name = p.account.clone()
+    if (get(names,code("defined account",name)) == "" && (p.original == name || p.virtual)) {
+        if (issue(o,p.line,"Unknown account '"+name+"'",postContext(raw,""),false)) return true
+    }
+    if (o.has("--check-payees")) {
+        val payee = tagValue(p.note,"Payee")
+        if (payee != "" && get(names,code("defined payee",payee)) == "" && csvMatch(names,"payee",payee) == "") {
+            if (issue(o,p.line,"Unknown payee '"+payee+"'",postContext(raw,""),false)) return true
+        }
+    }
+    if (p.implied) return false
+    val symbol = p.units.symbol.clone()
+    if (symbol == "" || symbol == "s" || symbol == "h" || symbol == "m") return false
+    val context = postContext(raw,p.raw)
+    if (get(names,code("defined commodity",symbol)) == "") {
+        return issue(o,p.line,"Unknown commodity '"+symbol+"'",context,true)
+    }
+    val digits = p.units.style.precision
+    val style = styles[symbol] ?: p.units.style
+    if (digits > style.precision && get(names,code("format",symbol)) != "") {
+        val allowed = style.precision
+        val problem = "Amount for commodity '"+symbol+"' has ${digits} decimal places but declared format only shows ${allowed}"
+        return issue(o,p.line,problem,context,true)
+    }
+    return false
+}
+
+fun checkedEntry(t: Transaction, posts: MutableList<Posting>, names: MutableMap<String,String>, styles: MutableMap<String,Style>,
+                 o: Options, no: Int, last: Int, lines: Array<String>): Boolean {
+    if (o.has("--check-payees") && t.payee != "" && get(names,code("defined payee",t.payee)) == "") {
+        if (issue(o,no,"Unknown payee '"+t.payee+"'","While parsing transaction:\n> "+t.header+"\n",false)) return false
+    }
+    for (p in posts) {
+        if (checkPost(p,names,styles,o,lines)) return false
+    }
+    if (checkTags(t.note,names,o,no,last,lines,"transaction")) return false
+    for (p in posts) {
+        if (p.line > 0 && checkTags(p.note,names,o,p.line,p.line,lines,"posting")) return false
+    }
+    return true
+}
+
+// Restrict in-journal options to the supported, local report settings.
+// Do not import scripts, open pagers or run external quote commands.
+fun localSetting(key: String): Boolean {
+    return key == "--strict" || key == "--pedantic" || key == "--permissive" || key == "--check-payees" ||
+        key == "--date-format" || key == "--input-date-format" || key == "--register-format" ||
+        key == "--account-value-expr" || key == "--commodity-value-expr" || key == "--value-expr"
+}
+
+fun localOptions(input: String, inout flags: MutableMap<String,String>): Unit {
+    if (!input.contains("--")) return
+    var skip = false
+    for (line in input.lines()) {
+        if (line.startsWith("test ") || line == "comment") skip = true
+        if (line == "end test" || line == "end comment") skip = false
+        if (!skip && line.startsWith("--")) {
+            val option = before(before(line," "),"=")
+            if (!localSetting(option)) continue
+            if (option == "--strict" && flags.contains("--permissive")) {
+                flags["--strict-commodity"] = "true"
+                continue
+            }
+            val key = flag(option)
+            if (flags.contains(key)) continue
+            if (toggle(key)) flags[key] = "true"
+            else {
+                val raw = if (line.startsWith(option+"=")) after(line,"=") else after(line," ")
+                flags[key] = unquote(raw.trim())
+            }
+        }
+    }
+}

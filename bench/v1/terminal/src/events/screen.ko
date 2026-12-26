@@ -1,0 +1,228 @@
+package events
+import koven.text.*
+import koven.io.*
+import koven.time.*
+import koven.system.exitProcess
+
+fun spaces(count: Int): String = buildString { b ->
+    var i = 0
+    while (i < count) {
+        b.append(' ')
+        i = i+1
+    }
+}
+
+fun clip(s: String, limit: Int): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size && i < limit) {
+            if (a[i].code < 32 || a[i].code == 127) b.append('?')
+            else b.append(a[i])
+            i = i+1
+        }
+    }
+}
+
+fun screenColumn(row: Row, end: Int): Int {
+    var x = 1
+    var i = 0
+    while (i < end && i < row.data.size) {
+        if (row.data[i].toInt() == 9) x = x+7-x%8
+        x = x+1
+        i = i+1
+    }
+    return x
+}
+
+fun decoded(row: Row): String {
+    val text = decodeUtf8(row.data)
+    return when (text) {
+        is Ok -> text.success
+        is Err -> buildString { b ->
+            var i = 0
+            while (i < row.data.size) {
+                val byte = row.data[i].toInt()
+                b.append(if (byte < 128) Char(byte) else '?')
+                i = i+1
+            }
+        }
+    }
+}
+
+fun letter(c: Char): Boolean = c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+fun numeric(c: Char): Boolean = c >= '0' && c <= '9'
+
+fun colors(chars: Array<Char>, block: Boolean): Array<Int> {
+    val flow = " switch if while for break continue return else struct union typedef static enum class case try throw catch "
+    val types = " int long double float char unsigned signed void short auto const bool "
+    var codes = Array<Int>(chars.size+1) { i -> 39 }
+    var i = 0
+    var comment = block
+    while (i < chars.size) {
+        val c = chars[i]
+        val next = if (i+1 < chars.size) chars[i+1] else ' '
+        if (!comment && c == '/' && next == '/') {
+            while (i < chars.size) {
+                codes[i] = 36
+                i = i+1
+            }
+        } else if (comment || (c == '/' && next == '*')) {
+            comment = true
+            codes[i] = 36
+            i = i+1
+            if (c == '*' && next == '/') {
+                codes[i] = 36
+                comment = false
+                i = i+1
+            }
+        } else if (c == '"' || c == '\'') {
+            codes[i] = 35
+            i = i+1
+            while (i < chars.size) {
+                codes[i] = 35
+                i = i+1
+                if (chars[i-1] == c) break
+                if (chars[i-1] == '\\' && i < chars.size) {
+                    codes[i] = 35
+                    i = i+1
+                }
+            }
+        } else if (letter(c)) {
+            val first = i
+            var key = " "
+            while (i < chars.size && (letter(chars[i]) || numeric(chars[i]))) {
+                key = key+chars[i].toString()
+                i = i+1
+            }
+            val color = if (flow.contains(key+" ")) 33 else if (types.contains(key+" ")) 32 else 39
+            var j = first
+            while (j < i) {
+                codes[j] = color
+                j = j+1
+            }
+        } else {
+            if (numeric(c) || (c == '.' && i > 0 && codes[i-1] == 31)) codes[i] = 31
+            i = i+1
+        }
+    }
+    if (comment) codes[chars.size] = 36
+    return codes
+}
+
+fun render(data: Array<Char>, style: Array<Int>, left: Int, width: Int, match: Int, count: Int): String {
+    val esc = csi()
+    return buildString { b ->
+        var x = 0
+        var i = 0
+        var color = 39
+        while (i < data.size && x < left+width) {
+            val c = data[i]
+            val code = if (i >= match && i < match+count) 34 else style[i]
+            if (c == '\t') {
+                var n = 8-(x+1)%8
+                while (n > 0 && x < left+width) {
+                    if (x >= left) b.append(" ")
+                    x = x+1
+                    n = n-1
+                }
+            } else {
+                if (x >= left) {
+                    if (code != color) {
+                        b.append(esc+"${code}m")
+                        color = code
+                    }
+                    if (c.code < 32 || c.code == 127) {
+                        b.append(esc+"7m")
+                        b.append(if (c.code <= 26) Char(64+c.code) else '?')
+                        b.append(esc+"0m")
+                    } else b.append(c)
+                }
+                x = x+1
+            }
+            i = i+1
+        }
+        b.append(esc+"39m")
+    }
+}
+
+fun screen(state: Editor, rows: MutableList<Row>, syntax: Boolean): String {
+    val esc = csi()
+    val status = clip(state.path,20)+" - ${rows.size} lines "+(if (state.dirty) "(modified)" else "")
+    val position = "${state.y+1}/${rows.size}"
+    val padding = state.width-status.toCharArray().size-position.byteLength()
+    val message = if (state.searching) "Search: "+state.query+" (Use ESC/Arrows/Enter)" else state.message.clone()
+    val col = if (state.y < rows.size) screenColumn(rows[state.y],state.x)-state.left else 1
+    return buildString { b ->
+        b.append(esc+"?25l"+esc+"H")
+        var y = 0
+        var block = false
+        while (y < state.height) {
+            val line = y+state.top
+            if (line < rows.size) {
+                val chars = decoded(rows[line]).toCharArray()
+                val style = if (syntax) colors(chars,block) else neutral(chars.size)
+                val begin = if (line == state.match) state.x else -1
+                val n = if (line == state.match) state.query.byteLength() else 0
+                b.append(render(chars,style,state.left,state.width,begin,n))
+                block = style[chars.size] == 36
+            } else if (rows.size == 0 && y == state.height/3) {
+                val welcome = "Kilo editor -- verison 0.0.1"
+                b.append("~"+spaces((state.width-welcome.byteLength()-6)/2-1)+welcome)
+            } else b.append('~')
+            b.append(esc+"0K\r\n")
+            y = y+1
+        }
+        b.append(esc+"0K"+esc+"7m")
+        b.append(clip(status,state.width))
+        if (padding >= 0) b.append(spaces(padding)+position)
+        else b.append(spaces(state.width-status.toCharArray().size))
+        b.append(esc+"0m\r\n"+esc+"0K")
+        b.append(clip(message,state.width))
+        b.append(esc+"${state.y-state.top+1};${col}H"+esc+"?25h")
+    }
+}
+
+fun neutral(n: Int): Array<Int> = Array<Int>(n+1) { i -> 39 }
+
+fun redraw(state: Editor): Result<Unit,IoError> {
+    val path = state.path.clone()
+    val syntax = path.endsWith(".c") || path.endsWith(".cpp") || path.endsWith(".h") || path.endsWith(".cc") || path.endsWith(".hpp")
+    stdout.write(screen(state,state.rows,syntax))?
+    return stdout.flush()
+}
+
+fun liveEditor(path: String): Result<Unit,IoError> {
+    var state = editor(path)
+    var changed = markNow()
+    redraw(state)?
+    while (true) {
+        val line = stdin.readLine(131072)?
+        if (line == null) break
+        if (line.startsWith("K ")) {
+            val packet = keys(line)
+            for (byte in packet) {
+                if (changed.elapsedNow().inWholeSeconds >= 5L) state.message = ""
+                if (state.key(byte.toInt())) return stdout.flush()
+                if (byte.toInt() == 19 || byte.toInt() == 17) changed = markNow()
+                if (state.escape == 0) redraw(state)?
+            }
+        } else if (line.startsWith("W ")) {
+            val size = fields(line)
+            if (size.size != 3) exitProcess(2)
+            val h = number(size[1])
+            val w = number(size[2])
+            if (h > 2 && h <= 512 && w > 1 && w <= 1024) {
+                state.height = h-2
+                state.width = w
+                state.clamp()
+                redraw(state)?
+            }
+        } else if (line == "T" && state.escape == 1) {
+            state.escape = 0
+            if (state.searching) state.searchKey(27)
+            redraw(state)?
+        }
+    }
+    return stdout.flush()
+}

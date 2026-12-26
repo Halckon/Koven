@@ -1,0 +1,320 @@
+package jq
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.segment
+import runes.scalar
+import runes.width
+
+fun die(code: Int, message: String): Nothing {
+    val result = stderr.write("jq: "+message+"\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(code)
+}
+
+fun read(path: String): String {
+    val data = File.readText(if (path == "-") "/dev/stdin" else path.clone(),67108864)
+    return when (data) {
+        is Ok -> data.success
+        is Err -> die(2,data.error.description)
+    }
+}
+
+class Options(var flags: String, var width: Int, var filter: String, var files: MutableList<String>, var env: Int, var skip: Int, var take: Int) {
+    borrow fun flag(s: String): Boolean = this.flags.contains(s)
+}
+
+fun longOption(s: String): String {
+    if (s == "--debug-dump-disasm") return "D"
+    if (s == "--color-output") return "C"
+    if (s == "--compact-output") return "c"
+    if (s == "--raw-output") return "r"
+    if (s == "--raw-output0") return "0r"
+    if (s == "--join-output") return "jr"
+    if (s == "--null-input") return "n"
+    if (s == "--raw-input") return "R"
+    if (s == "--slurp") return "s"
+    if (s == "--sort-keys") return "S"
+    if (s == "--ascii-output") return "a"
+    if (s == "--exit-status") return "e"
+    if (s == "--monochrome-output") return "M"
+    if (s == "--seq") return "Q"
+    if (s == "--stream") return "T"
+    if (s == "--stream-errors") return "TE"
+    if (s == "--binary") return "b"
+    if (s == "--tab") return "t"
+    if (s == "--from-file") return "f"
+    unsupported(s)
+}
+
+fun options(args: Array<String>, inout p: Pool): Options {
+    var o = Options("",2,"",mutableListOf(),-1,-1,-1)
+    var i = 0
+    var more = true
+    var filter = false
+    var home = ""
+    var explicit = false
+    var colors = ""
+    var positional = 0
+    var extras = empty()
+    var labels: MutableList<String> = mutableListOf()
+    var values = empty()
+    while (i < args.size) {
+        val s = args[i].clone()
+        i = i+1
+        if (more && s == "--") more = false
+        else if (more && s == "--host-tty") o.flags = o.flags+"C"
+        else if (more && s.startsWith("--host-")) {
+            if (i == args.size) die(2,"missing host value")
+            val value = args[i].clone()
+            i = i+1
+            if (s == "--host-cwd") p.context.cwd = value.clone()
+            else if (s == "--host-origin") p.context.executable = value.clone()
+            else if (s == "--host-home") home = value.clone()
+            else if (s == "--host-colors") colors = value.clone()
+            else if (s == "--host-locale") {
+                val days = parseJson(&p,value)
+                if (days < 0 || p.kind(days) != 5 || p.size(days) != 19) die(2,"invalid date names")
+                p.locale = days
+            } else if (s == "--host-env") {
+                val environment = parseJson(&p,value)
+                if (environment < 0 || p.kind(environment) != 6) die(2,"invalid environment")
+                o.env = p.bind(o.env,"$ENV",environment,-1,-1)
+            } else unsupported(s)
+        } else if (more && s == "--run-tests") {
+            o.flags = o.flags+"X"
+            filter = true
+        } else if (more && o.flag("X") && (s == "--skip" || s == "--take")) {
+            if (i >= args.size) die(2,"missing test count")
+            val value = parseInt(args[i])
+            when (value) {
+                is Ok -> {
+                    if (s == "--skip") o.skip = value.success
+                    else o.take = value.success
+                }
+                is Err -> die(2,"invalid test count")
+            }
+            i = i+1
+        } else if (more && (s == "--args" || s == "--jsonargs")) positional = if (s == "--args") 1 else 2
+        else if (more && s == "-L" && i < args.size) {
+            explicit = true
+            p.root = args[i].clone()
+            p.context.libraries.add(args[i].clone())
+            i = i+1
+        } else if (more && s.startsWith("-L") && s.byteLength() > 2) {
+            val chars = s.toCharArray()
+            explicit = true
+            p.root = segment(chars,2,chars.size)
+            p.context.libraries.add(segment(chars,2,chars.size))
+        } else if (more && (s == "--arg" || s == "--argjson" || s == "--rawfile" || s == "--slurpfile")) {
+            if (i+1 >= args.size) die(2,"missing argument")
+            val key = "$"+args[i]
+            val value = args[i+1].clone()
+            var v = -1
+            if (s == "--arg") v = p.str(value.clone())
+            else if (s == "--argjson") v = parseJson(&p,value)
+            else if (s == "--rawfile") v = p.str(read(value))
+            else {
+                val data = input(&p,read(value),false)
+                v = p.array(data)
+            }
+            if (v < 0) die(2,"invalid JSON text passed to "+s)
+            if (p.lookup(o.env,key) < 0) {
+                put(&labels,&values,args[i].clone(),v)
+                o.env = p.bind(o.env,key,v,-1,-1)
+            }
+            i = i+2
+        } else if (more && s == "--indent" && i < args.size) {
+            val width = parseInt(args[i])
+            when (width) {
+                is Ok -> o.width = width.success
+                is Err -> die(2,"invalid indent")
+            }
+            if (o.width < 0 || o.width > 7) die(2,"invalid indent")
+            i = i+1
+        } else if (more && s.startsWith("-") && s != "-" && s.byteLength() > 1) {
+            if (s.startsWith("--")) o.flags = o.flags+longOption(s)
+            else {
+                val chars = s.toCharArray()
+                var j = 1
+                while (j < chars.size) {
+                    if (!"bcrjnRsSaefMCt".contains(chars[j].toString())) unsupported(s)
+                    o.flags = o.flags+chars[j].toString()
+                    j = j+1
+                }
+            }
+        } else if (!filter) {
+            o.filter = if (o.flag("f")) read(s) else s.clone()
+            filter = true
+        } else if (positional == 1) extras.add(p.str(s.clone()))
+        else if (positional == 2) {
+            val v = parseJson(&p,s)
+            if (v < 0) die(2,"invalid JSON text passed to --jsonargs")
+            extras.add(v)
+        } else o.files.add(s)
+    }
+    val named = p.obj(labels,values)
+    val positions = p.array(extras)
+    val bindings = p.obj(mutableListOf("named","positional"),mutableListOf(named,positions))
+    o.env = p.bind(o.env,"$ARGS",bindings,-1,-1)
+    if (!filter) o.filter = "."
+    if (!explicit && home != "" && !o.flag("X")) {
+        val path = home+"/.jq"
+        val config = File.readText(path,8388608)
+        if (config is Ok) o.filter = config.success+"\n"+o.filter
+        else p.root = path.clone()
+    }
+    if (o.flag("C") && !o.flag("M")) p.colors = palette(colors)
+    if (o.files.size == 0) o.files.add("-")
+    if (o.flag("c")) o.width = 0
+    else if (o.flag("t")) o.width = -1
+    return o
+}
+
+fun input(inout p: Pool, text: String, raw: Boolean): MutableList<Int> {
+    val chars = text.toCharArray()
+    var data = empty()
+    if (raw) {
+        var start = 0
+        var i = 0
+        while (i < chars.size) {
+            if (chars[i] == '\n') {
+                data.add(p.str(segment(chars,start,i)))
+                start = i+1
+            }
+            i = i+1
+        }
+        if (start < i) data.add(p.str(segment(chars,start,i)))
+    } else {
+        var r = Reader(if (chars.size > 0 && chars[0].code == 65279) 1 else 0,empty(),"",false)
+        r.skip(chars)
+        while (r.pos < chars.size) {
+            val id = r.read(chars,&p,0)
+            if (id < 0) die(5,"parse error: Invalid JSON")
+            data.add(id)
+            r.skip(chars)
+        }
+    }
+    return data
+}
+
+fun unicode(data: Array<UByte>): String {
+    val text = decodeUtf8(data)
+    if (text is Ok) return text.success
+    return buildString { b ->
+        var i = 0
+        while (i < data.size) {
+            val c = scalar(data,i)
+            b.append(if (c < 0) Char(65533) else Char(c))
+            i = i+width(c)
+        }
+    }
+}
+
+fun readData(path: String): String {
+    val contents = File.readBytes(if (path == "-") "/dev/stdin" else path.clone(),67108864)
+    return when (contents) {
+        is Ok -> unicode(contents.success)
+        is Err -> die(2,contents.error.description)
+    }
+}
+
+fun rawSlurp(files: MutableList<String>): String = buildString { b ->
+    for (file in files) { b.append(file) }
+}
+
+fun readsInput(nodes: MutableList<Node>): Boolean {
+    for (node in nodes) {
+        if (node.kind == "call" && (node.name == "input" || node.name == "inputs")) return true
+    }
+    return false
+}
+
+fun loadInput(file: String, o: Options, inout p: Pool, inout data: MutableList<Int>,
+              inout rawFiles: MutableList<String>): Unit {
+    val name = if (file == "-") "<stdin>" else file.clone()
+    val label = p.str(name)
+    p.context.last = label
+    val text = readData(file)
+    if (o.flag("R")) {
+        val total = lineCount(text.toCharArray())
+        p.context.line = total
+        if (o.flag("s")) rawFiles.add(text.clone())
+        else {
+            val raw = input(&p,text,true)
+            var line = 0
+            for (id in raw) {
+                data.add(id)
+                if (line < total) line = line+1
+                record(&p,data.size,line)
+            }
+        }
+    } else framed(&p,text,o,&data)
+}
+
+fun inputs(o: Options, inout p: Pool, nodes: MutableList<Node>): MutableList<Int> {
+    if (o.flag("n") && !readsInput(nodes)) return empty()
+    var data = empty()
+    borrow val files = o.files
+    var rawFiles: MutableList<String> = mutableListOf()
+    for (file in files) { loadInput(file,o,&p,&data,&rawFiles) }
+    if (o.flag("s")) {
+        p.context.files.clear()
+        p.context.lines.clear()
+        if (o.flag("R")) {
+            val text = rawSlurp(rawFiles)
+            return one(p.str(text))
+        }
+        for (item in data) {
+            if (item < 0) return mutableListOf(item)
+        }
+        return one(p.array(data))
+    }
+    return data
+}
+
+fun output(p: Pool, v: Int, o: Options): Result<Unit,IoError> {
+    if (o.flag("Q")) stdout.write(Char(30).toString())?
+    if ((o.flag("r") || o.flag("j")) && p.kind(v) == 4) {
+        val text = p.text(v)
+        if (o.flag("0") && text.contains(Char(0).toString())) die(5,"Cannot dump a string containing NUL with --raw-output0")
+        stdout.write(text)?
+    } else stdout.write(renderValue(p,v,0,o.width,o.flag("S"),o.flag("a"),p.colors.size > 0))?
+    if (!o.flag("j")) stdout.write(if (o.flag("0")) Char(0).toString() else "\n")?
+    return stdout.flush()
+}
+
+public fun run(args: Array<String>): Result<Unit,IoError> {
+    var p = pool()
+    val o = options(args,&p)
+    if (o.flag("X")) return runTests(o,p)
+    var syntax = parser(o.filter)
+    val unit = parseUnit(&syntax,&p,"./",0)
+    val id = unit.code
+    val message = checkUnit(syntax,id,p,o.env)
+    if (message != "") syntaxError(message)
+    val filter = prepare(syntax.nodes,id,&p,o.env)
+    if (o.flag("D")) dump(syntax.nodes,filter,p)
+    val data = inputs(o,&p,syntax.nodes)
+    p.data = data
+    var last = -1
+    var once = o.flag("n")
+    while (once || (!o.flag("n") && p.cursor < p.data.size)) {
+        val x = if (once) 0 else p.data[p.cursor]
+        if (x < 0) die(5,"parse error: "+p.text(-x))
+        if (!once) p.cursor = p.cursor+1
+        once = false
+        val values = runFilter(syntax.nodes,filter,&p,x)
+        for (v in values) {
+            last = v
+            output(p,v,o)?
+        }
+        if (p.error >= 0) {
+            val name = inputName(p)
+            val location = if (name == 0) "<unknown>" else p.text(name)+":"+inputNumber(p).toString()
+            die(5,"error (at "+location+"): "+stringOf(p,p.error))
+        }
+    }
+    if (o.flag("e") && !truth(last)) exitProcess(if (last < 0) 4 else 1)
+    return stdout.flush()
+}

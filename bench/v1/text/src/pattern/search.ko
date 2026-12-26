@@ -1,0 +1,312 @@
+package pattern
+import runes.*
+import koven.text.*
+
+public class Hit(public val start: Int, public val end: Int)
+
+// The search interface uses scalar offsets. CLI callers can convert them
+// to byte offsets for display without confusing multi-byte characters.
+public fun segment(a: Array<Char>, start: Int, end: Int): String = buildString { b ->
+    var i = start
+    while (i < end) {
+        b.append(a[i])
+        i = i+1
+    }
+}
+
+public fun word(c: Int): Boolean =
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+    c == 95 || (c >= 192 && !space(c) && (c < 8192 || c > 12287) && c < 127744)
+
+fun property(ranges: Array<Int>, c: Int, flag: Int): Boolean {
+    val offset = intervalOffset(ranges,c,3)
+    return offset >= 0 && (ranges[offset+2] and flag) != 0
+}
+
+fun wordAt(p: Regex, c: Int): Boolean {
+    if (c < 128) return word(c)
+    if (p.table.size == 0) return false
+    if (p.classes.size > 0) return property(p.classes,c,8)
+    return word(c)
+}
+
+fun fold(c: Int, p: Regex): Int = if (p.ignore) lower(c,p.table) else c
+
+fun unescape(a: Array<Char>, start: Int, end: Int): Int {
+    val c = a[start+1]
+    if (c == 'n') return 10
+    if (c == 'r') return 13
+    if (c == 't') return 9
+    if (c == 'f') return 12
+    if (c == '0') return 0
+    if (c == 'x' || c == 'u') {
+        var i = start+2
+        var result = 0
+        while (i < end) {
+            val v = a[i].code
+            if (digit(a[i])) result = result*16+v-48
+            else if (v >= 65 && v <= 70) result = result*16+v-55
+            else if (v >= 97 && v <= 102) result = result*16+v-87
+            else if (v != 123 && v != 125) bad("invalid hex escape")
+            if (result > 1114111) bad("invalid code point")
+            i = i+1
+        }
+        return result
+    }
+    return c.code
+}
+
+fun escaped(p: Regex, a: Array<Char>, i: Int, end: Int, c: Int): Boolean {
+    val k = a[i+1]
+    if (k == 'w') return wordAt(p,c)
+    if (k == 'W') return !wordAt(p,c)
+    if (k == 'd' || k == 'D') {
+        val digit = if (c < 128) c >= 48 && c <= 57 else property(p.classes,c,2)
+        return digit == (k == 'd')
+    }
+    if (k == 's' || k == 'S') {
+        val white = (c < 128 || p.table.size > 0) && space(c)
+        return white == (k == 's')
+    }
+    if ((k == 'p' || k == 'P') && end > i+4) {
+        val name = segment(a,i+3,end-1)
+        val ok = when (name) {
+            "L" -> if (p.classes.size > 0) property(p.classes,c,1) else word(c) && c != 95 && !(c >= 48 && c <= 57)
+            "Any" -> true
+            "Greek" -> c >= 880 && c <= 1023
+            "Han" -> c >= 19968 && c <= 40959
+            "N" -> if (p.classes.size > 0) property(p.classes,c,16) else c >= 48 && c <= 57
+            else -> bad("unsupported Unicode property")
+        }
+        return if (k == 'p') ok else !ok
+    }
+    return fold(unescape(a,i,end),p) == fold(c,p)
+}
+
+fun inClass(p: Regex, a: Array<Char>, start: Int, end: Int, c: Int): Boolean {
+    var i = start+1
+    val invert = a[i] == '^'
+    if (invert) i = i+1
+    while (i < end-1) {
+        if (i+1 < end && a[i] == '[' && a[i+1] == ':') {
+            var j = i+2
+            while (j+1 < end && a[j] != ':' && a[j] != ']') { j = j+1 }
+            if (j+1 < end && a[j] == ':' && a[j+1] == ']') {
+                if (asciiClass(segment(a,i+2,j),c,p.ignore)) return !invert
+                i = j+2
+                continue
+            }
+        }
+        if (a[i] == '\\') {
+            val tail = afterEscape(a,i,end-1)
+            if (tail+1 < end-1 && a[tail] == '-') {
+                val lo = fold(unescape(a,i,tail),p)
+                val high = tail+1
+                val next = if (a[high].code == 92) afterEscape(a,high,end-1) else high+1
+                val hi = if (next == high+1) a[high].code else unescape(a,high,next)
+                val value = fold(c,p)
+                if (lo <= value && value <= fold(hi,p)) return !invert
+                i = next
+            } else {
+                if (escaped(p,a,i,tail,c)) return !invert
+                i = tail
+            }
+        } else if (i+2 < end-1 && a[i+1] == '-') {
+            val lo = fold(a[i].code,p)
+            val hi = fold(a[i+2].code,p)
+            val value = fold(c,p)
+            if (lo <= value && value <= hi) return !invert
+            i = i+3
+        } else {
+            if (fold(a[i].code,p) == fold(c,p)) return !invert
+            i = i+1
+        }
+    }
+    return invert
+}
+
+fun accepts(p: Regex, a: Array<Char>, op: Op, c: Int): Boolean {
+    if (op.kind == 1) return fold(c,p) == fold(a[op.a].code,p)
+    if (op.kind == 4) return p.dots || c != 10
+    if (op.kind == 5) return inClass(p,a,op.a,op.end,c)
+    if (op.kind == 6) return escaped(p,a,op.a,op.end,c)
+    return false
+}
+
+public fun canConsume(p: Regex, c: Char): Boolean {
+    return consumes(p,p.code,c)
+}
+
+fun consumes(p: Regex, ops: MutableList<Op>, c: Char): Boolean {
+    for (op in ops) {
+        if (accepts(p,p.source,op,c.code)) return true
+    }
+    return false
+}
+
+fun step(p: Regex, op: Op, text: Array<Char>, i: Int, base: Int): Int {
+    if (op.kind == 2) {
+        if (i == base) return i
+        val delim = if (p.terminator == 13) 10 else p.terminator
+        return if (p.source[op.a] == '^' && text[i-1].code == delim) i else -1
+    }
+    if (op.kind == 3) {
+        if (i == text.size) return i
+        if (p.source[op.a] != '$') return -1
+        if (p.terminator == 13) {
+            if (text[i] == '\r' && i+1 < text.size && text[i+1] == '\n') return i
+            if (text[i] == '\n' && (i == base || text[i-1] != '\r')) return i
+            return -1
+        }
+        return if (text[i].code == p.terminator) i else -1
+    }
+    if (op.kind == 7 || op.kind == 8) {
+        val before = i > base && wordAt(p,text[i-1].code)
+        val after = i < text.size && wordAt(p,text[i].code)
+        return if ((before != after) == (op.kind == 7)) i else -1
+    }
+    if (i >= text.size) return -1
+    return if (accepts(p,p.source,op,text[i].code)) i+1 else -1
+}
+
+public class Match(public val start: Int, public val end: Int, public val marks: Array<Int>)
+
+public fun groupName(p: Regex, i: Int): String {
+    borrow val names = p.groups
+    return names[i].clone()
+}
+
+// Explore the first branch before its fallback. A split records the undo
+// cursor, not a full copy of all captures. Backtracking restores the marks
+// before trying its other branch. Only the chosen path's marks escape.
+fun execute(p: Regex, code: MutableList<Op>, text: Array<Char>, from: Int,
+            whole: Boolean, words: Boolean, nonempty: Boolean, longest: Boolean,
+            entry: Int, anchored: Boolean, capture: Boolean, base: Int): Match {
+    var pcStack: MutableList<Int> = mutableListOf()
+    var posStack: MutableList<Int> = mutableListOf()
+    var checkpoints: MutableList<Int> = mutableListOf()
+    var undo: MutableList<Int> = mutableListOf()
+    val slots = if (capture) p.groups.size*2 else 0
+    var marks = Array<Int>(slots) { i -> -1 }
+    var seen: MutableMap<Long,Int> = mutableMapOf()
+    var start = from
+    while (start <= text.size) {
+        if ((whole && start > 0) || (anchored && start > from)) break
+        if (words && start > 0 && wordAt(p,text[start-1].code)) {
+            start = start+1
+            continue
+        }
+        pcStack.add(entry)
+        posStack.add(start)
+        checkpoints.add(0)
+        var bestEnd = -1
+        var best = Array<Int>(slots) { i -> -1 }
+        while (pcStack.size > 0) {
+            var pc = pcStack.removeLast()
+            var i = posStack.removeLast()
+            val restore = checkpoints.removeLast()
+            while (undo.size > restore) {
+                val prev = undo.removeLast()
+                val slot = undo.removeLast()
+                marks[slot] = prev
+            }
+            while (i >= 0) {
+                if (pc == 0) {
+                    if ((!whole || i == text.size) && (!words || i == text.size || !wordAt(p,text[i].code))
+                            && (!nonempty || i > start)) {
+                        if (!longest) return Match(start,i,marks)
+                        if (i > bestEnd) {
+                            bestEnd = i
+                            var j = 0
+                            while (j < slots) {
+                                best[j] = marks[j]
+                                j = j+1
+                            }
+                        }
+                    }
+                    break
+                }
+                val kind = code[pc].kind
+                if (kind == 9) {
+                    val key = i.toLong()*code.size.toLong()+pc.toLong()
+                    if (seen.contains(key)) break
+                    if (seen.size >= 2000000) bad("match state limit")
+                    seen[key] = 1
+                    val branchPc = code[pc].next
+                    pcStack.add(branchPc)
+                    posStack.add(i)
+                    checkpoints.add(undo.size)
+                    pc = code[pc].a
+                } else if (kind == 10 || kind == 11) {
+                    if (capture) {
+                        val slot = code[pc].a
+                        undo.add(slot)
+                        undo.add(marks[slot])
+                        marks[slot] = i
+                    }
+                    pc = code[pc].next
+                } else if (kind == 12 || kind == 13) {
+                    val target = code[pc].a
+                    val test = execute(p,code,text,i,false,false,false,false,target,true,false,base)
+                    if ((test.start >= 0) != (kind == 12)) break
+                    pc = code[pc].next
+                } else {
+                    i = step(p,code[pc],text,i,base)
+                    pc = code[pc].next
+                }
+            }
+        }
+        if (bestEnd >= 0) return Match(start,bestEnd,best)
+        start = start+1
+    }
+    return Match(-1,-1,marks)
+}
+
+public fun find(p: Regex, text: Array<Char>, from: Int, whole: Boolean, words: Boolean): Hit {
+    val hit = execute(p,p.code,text,from,whole,words,false,false,p.entry,false,false,0)
+    return Hit(hit.start,hit.end)
+}
+
+public fun captures(p: Regex, text: Array<Char>, from: Int, whole: Boolean, words: Boolean, nonempty: Boolean, longest: Boolean): Match =
+    execute(p,p.code,text,from,whole,words,nonempty,longest,p.entry,false,true,0)
+
+public fun longest(p: Regex, text: Array<Char>, from: Int): Hit {
+    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,0)
+    return Hit(hit.start,hit.end)
+}
+
+public fun matches(p: Regex, text: String): Boolean {
+    val hit = find(p,text.toCharArray(),0,false,false)
+    return hit.start >= 0
+}
+
+fun asciiClass(name: String, c: Int, ignore: Boolean): Boolean {
+    val lower = c >= 97 && c <= 122
+    val upper = c >= 65 && c <= 90
+    val digit = c >= 48 && c <= 57
+    val graph = c >= 33 && c <= 126
+    return when (name) {
+        "blank" -> c == 32 || c == 9
+        "alpha" -> lower || upper
+        "alnum" -> lower || upper || digit
+        "ascii" -> c >= 0 && c <= 127
+        "cntrl" -> c < 32 || c == 127
+        "digit" -> digit
+        "lower" -> lower || (ignore && upper)
+        "upper" -> upper || (ignore && lower)
+        "space" -> c == 32 || (c >= 9 && c <= 13)
+        "word" -> lower || upper || digit || c == 95
+        "print" -> graph || c == 32
+        "graph" -> graph
+        "punct" -> graph && !lower && !upper && !digit
+        "xdigit" -> digit || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+        else -> false
+    }
+}
+
+// Unlike a repeated search over one string, an AWK record separator
+// sees the unread suffix as a new input on each call.
+public fun separatorMatch(p: Regex, text: Array<Char>, from: Int): Hit {
+    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,from)
+    return Hit(hit.start,hit.end)
+}

@@ -1,0 +1,158 @@
+package goawk
+import koven.text.*
+import koven.math.*
+import pattern.*
+
+fun cache(inout vm: Machine, inout store: MutableMap<String,Value>, source: String): Int {
+    val key = "~"+source
+    val old = global(store,key)
+    if (old.tag != 0) return old.id
+    val id = vm.regexes.size
+    if (id > 8192) unsupported("regexp cache limit")
+    val error = regexProblem(source)
+    if (error != "") problem("invalid regex "+quoted(source)+": "+error)
+    vm.regexes.add(compileWith(awkPattern(source),false,false,true,false))
+    store[key] = Value(5,0.0,id)
+    return id
+}
+
+fun findFrom(regexes: MutableList<Regex>, id: Int, a: Array<Char>, pos: Int): Hit =
+    longest(regexes[id],a,pos)
+
+fun separate(a: Array<Char>, fs: String, paragraph: Boolean, regexes: MutableList<Regex>, regex: Int): MutableList<String> {
+    var fields: MutableList<String> = mutableListOf()
+    if (a.size == 0) return fields
+    var i = 0
+    var start = 0
+    if (fs == " " && regex < 0) {
+        while (i < a.size) {
+            while (i < a.size && blank(a[i])) { i = i+1 }
+            start = i
+            while (i < a.size && !blank(a[i])) { i = i+1 }
+            if (i > start) fields.add(segment(a,start,i))
+        }
+    } else if (fs == "") {
+        for (c in a) { fields.add(c.toString()) }
+    } else if (regex < 0) {
+        val sep = fs.toCharArray()[0]
+        while (i < a.size) {
+            if (a[i] == sep || (paragraph && a[i] == '\n')) {
+                fields.add(segment(a,start,i))
+                start = i+1
+            }
+            i = i+1
+        }
+        fields.add(segment(a,start,i))
+    } else {
+        while (i < a.size) {
+            val hit = findFrom(regexes,regex,a,i)
+            if (hit.start < 0) break
+            if (hit.end > hit.start) {
+                fields.add(segment(a,start,hit.start))
+                start = hit.end
+                i = hit.end
+            } else i = hit.start+1
+        }
+        fields.add(segment(a,start,a.size))
+    }
+    return fields
+}
+
+fun splitFields(inout vm: Machine, inout store: MutableMap<String,Value>, line: String, fs: String, csv: Boolean): MutableList<String> {
+    if (csv && vm.inputMode != "") return csvFields(line,vm.csvSep)
+    val id = if (fs.toCharArray().size > 1) cache(&vm,&store,fs) else -1
+    val paragraph = setting(vm,store,"RS") == ""
+    return separate(line.toCharArray(),fs,paragraph,vm.regexes,id)
+}
+
+fun setRow(inout vm: Machine, inout store: MutableMap<String,Value>, value: Value): Unit {
+    vm.row = value
+    val raw = text(vm,value)
+    val fs = setting(vm,store,"FS")
+    val fields = splitFields(&vm,&store,raw,fs,true)
+    vm.fields.clear()
+    for (entry in fields) {
+        val v = vm.dual(entry.clone())
+        vm.fields.add(v)
+    }
+    store["NF"] = integer(fields.size)
+}
+
+fun lineOf(vm: Machine, values: MutableList<Value>, sep: String): String {
+    return buildString { b ->
+        var i = 0
+        for (v in values) {
+            if (i > 0) b.append(sep)
+            val s = if (v.tag == 1) formattedNumber(vm,vm.ofmt,v.n,true) else text(vm,v)
+            if (vm.outputMode != "") b.append(quoteCSV(s,vm.outputSep))
+            else b.append(s)
+            i = i+1
+        }
+    }
+}
+
+fun refresh(inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    val sep = if (vm.outputMode != "") vm.outputSep.toString() else setting(vm,store,"OFS")
+    val line = lineOf(vm,vm.fields,sep)
+    vm.row = vm.str(line)
+    store["NF"] = integer(vm.fields.size)
+}
+
+fun limited(n: Double): String {
+    if (n >= 9223372036854775808.0) return "9223372036854775807"
+    if (n <= -9223372036854775808.0) return "-9223372036854775808"
+    if (n != n) return "0"
+    return n.toLong().toString()
+}
+
+fun resize(inout vm: Machine, size: Int): Unit {
+    while (vm.fields.size < size) { vm.fields.add(Value(2,0.0,0)) }
+    while (vm.fields.size > size) {
+        val drop = vm.fields.removeLast()
+    }
+}
+
+fun setField(inout vm: Machine, inout store: MutableMap<String,Value>, index: Double, v: Value): Unit {
+    val raw = text(vm,v)
+    val value = vm.str(raw)
+    if (index > 1000000.0) problem("field index too large: "+limited(index))
+    val i = asInt(index)
+    if (i == 0) {
+        setRow(&vm,&store,value)
+        return
+    }
+    val j = if (i < 0) vm.fields.size+i else i-1
+    if (j < 0) return
+    if (j >= vm.fields.size) resize(&vm,j+1)
+    vm.fields.add(value)
+    val last = vm.fields.size-1
+    vm.fields.swap(j,last)
+    val old = vm.fields.removeLast()
+    refresh(&vm,&store)
+}
+
+fun setScalar(inout vm: Machine, inout store: MutableMap<String,Value>, name: String, v: Value): Unit {
+    if (name == "NF" || name == "ARGC") {
+        val value = trunc(numberOf(vm,v))
+        if ((name == "NF" || name == "ARGC") && value > 1000000.0) problem(name+" set too large: "+limited(value))
+        if (name == "NF") {
+            if (value < 0.0) problem("NF set to negative value: "+limited(value))
+            resize(&vm,asInt(value))
+            refresh(&vm,&store)
+        }
+        store[name.clone()] = v
+    } else if (name == "INPUTMODE" || name == "OUTPUTMODE") {
+        val s = text(vm,v)
+        val option = mode(&vm,name == "INPUTMODE",s)
+        store[name.clone()] = vm.str(option)
+    } else if (name == "RS" || name == "FS" || name == "OFS" || name == "ORS" || name == "FILENAME" ||
+               name == "SUBSEP" || name == "OFMT" || name == "CONVFMT" || name == "RT") {
+        val s = text(vm,v)
+        if ((name == "FS" || name == "RS") && s.toCharArray().size > 1) {
+            val compiled = cache(&vm,&store,s)
+        }
+        if (name == "OFMT") vm.ofmt = s.clone()
+        if (name == "CONVFMT") vm.convfmt = s.clone()
+        store[name.clone()] = vm.str(s)
+    } else store[name.clone()] = v
+}

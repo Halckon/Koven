@@ -1,0 +1,77 @@
+package gzip
+import deflate.*
+
+// The Unix compress stream pads to groups of 8 codes at a width
+// change or block reset. Bytes in the final, short group need no pad.
+fun alignGroup(start: Int, bit: Int, width: Int): Int {
+    val group = width*8
+    return start+((bit-start+group-1)/group)*group
+}
+
+public fun unlzw(data: Array<UByte>): Array<UByte> {
+    if (data.size < 3 || little(data,0,2) != 0x9d1fu) invalid("invalid .Z header")
+    if (data.size == 4) invalid("truncated initial LZW code")
+    if (data.size >= 5 && (data[4].toInt() and 1) != 0) invalid("invalid initial LZW code")
+    val flags = data[2].toInt()
+    val declared = flags and 31
+    // Traditional compress switches to 10-bit codes even with -b 9.
+    val maximum = if (declared == 9) 10 else declared
+    val block = (flags and 128) != 0
+    if (maximum < 9 || maximum > 16 || (flags and 96) != 0) invalid("invalid LZW flags")
+    val limit = 1 shl maximum
+    var prefix = Array<Int>(limit) { i -> -1 }
+    var suffix = Array<UByte>(limit) { i -> (i and 255).toUByte() }
+    var stack: MutableList<UByte> = mutableListOf()
+    var out: MutableList<UByte> = mutableListOf()
+    val initial = if (block) 257 else 256
+    var next = initial
+    var width = 9
+    var previous = -1
+    var first = 0
+    var bit = 24
+    var start = bit
+    while (true) {
+        if (next == (1 shl width) && width < maximum) {
+            bit = alignGroup(start,bit,width)
+            start = bit
+            width = width+1
+        }
+        if (data.size*8-bit < width) break
+        val size = (width+bit%8+7)/8
+        val code = (little(data,bit/8,size).toInt() shr (bit%8)) and ((1 shl width)-1)
+        bit = bit+width
+        if (block && code == 256) {
+            bit = alignGroup(start,bit,width)
+            start = bit
+            previous = -1
+            next = initial
+            width = 9
+            continue
+        }
+        if (code > next || (previous == -1 && code >= 256)) invalid("invalid LZW code")
+        var at = code
+        if (at == next) {
+            stack.add(first.toUByte())
+            at = previous
+        }
+        while (at > 255) {
+            if (at >= next || prefix[at] < 0 || prefix[at] >= at) invalid("invalid LZW prefix")
+            stack.add(suffix[at])
+            at = prefix[at]
+        }
+        first = at
+        if (out.size+stack.size >= 67108864) invalid("LZW output too large")
+        out.add(first.toUByte())
+        while (stack.size > 0) {
+            val v = stack.removeLast()
+            out.add(v)
+        }
+        if (previous >= 0 && next < limit) {
+            prefix[next] = previous
+            suffix[next] = first.toUByte()
+            next = next+1
+        }
+        previous = code
+    }
+    return bytes(out)
+}

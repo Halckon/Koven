@@ -1,0 +1,130 @@
+package server
+import koven.net.*
+import koven.time.*
+import koven.system.exitProcess
+
+fun client(own stream: TcpStream, owner: Int): Client = Client(owner,stream,0,mutableListOf(0),
+    -1L,false,Array<UByte>(224) { i -> 0u },0,0L,0L,0L,0L,emptyBytes(),0,emptyBytes())
+
+fun disconnect(inout q: Queue, owner: Int, using: Int, list: MutableList<Int>, waiting: Long): Unit {
+    q.connections = q.connections-1
+    if (waiting >= 0L) q.waiters = q.waiters-1
+    q.disconnect(owner)
+    q.count(using,-1,0,0,0,0)
+    for (tube in list) { q.count(tube,0,-1,if (waiting >= 0L) -1 else 0,0,0) }
+}
+
+fun timeout(e: NetError): Boolean = when (e.kind) {
+    NetErrorKind.TimedOut -> true
+    else -> false
+}
+
+fun receive(stream: TcpStream, inout data: Array<UByte>, wait: Duration): Int {
+    val r = stream.read(&data,wait)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> if (timeout(r.error)) -1 else 0
+    }
+}
+
+fun stash(old: Array<UByte>, data: Array<UByte>, count: Int): Array<UByte> {
+    return Array<UByte>(old.size+count) { i -> if (i < old.size) old[i] else data[i-old.size] }
+}
+
+fun pump(inout c: Client, inout q: Queue, inout data: Array<UByte>, multi: Boolean): Boolean {
+    if (c.waiting >= 0L) {
+        // A waiting reservation must also observe EOF. Keep any pipelined
+        // commands in wire order until the outstanding reserve is resolved.
+        val n = receive(c.stream,&data,200.microseconds)
+        if (n == 0 || (n > 0 && c.saved.size > 1048576-n)) {
+            c.closed = true
+            return false
+        }
+        if (n > 0) c.saved = stash(c.saved,data,n)
+        val now = q.now()
+        q.expire(now)
+        c.poll(&q,now)
+        if (c.waiting >= 0L || c.closed) return false
+    }
+    if (c.saved.size > 0) {
+        val pending = copy(c.saved,0,c.saved.size)
+        c.saved = emptyBytes()
+        c.feed(&q,pending,pending.size)
+        return !c.closed
+    }
+    val wait = if (multi) 200.microseconds else 3.seconds
+    val n = receive(c.stream,&data,wait)
+    if (n == 0 || (n < 0 && !multi)) c.closed = true
+    else if (n > 0) c.feed(&q,data,n)
+    return n > 0 && !c.closed && c.waiting < 0L
+}
+
+fun incoming(listener: TcpListener, inout clients: MutableList<Client>, owner: Int): Int {
+    val wait = if (clients.size == 0) 10.seconds else 100.microseconds
+    val result = listener.accept(wait)
+    when (result) {
+        is Ok -> {
+            val net = result.success
+            clients.add(client(net,owner))
+            return 1
+        }
+        is Err -> {
+            if (!timeout(result.error)) exitProcess(2)
+            return if (clients.size == 0) -1 else 0
+        }
+    }
+    return 0
+}
+
+fun visit(inout clients: MutableList<Client>, inout q: Queue, inout data: Array<UByte>, multi: Boolean): Unit {
+    var c = clients.removeAt(0)
+    // Amortize one timed accept across a bounded burst of reads when just
+    // one client is connected. A timeout or blocked reserve yields at once.
+    var budget = if (multi && clients.size == 0) 16 else 1
+    while (budget > 0) {
+        if (!pump(&c,&q,&data,multi)) break
+        budget = budget-1
+    }
+    if (c.closed) {
+        disconnect(&q,c.id,c.using,c.watch,c.waiting)
+        return
+    }
+    clients.add(c)
+}
+
+// A shared scratch buffer, per-client frame cursors and short socket deadlines
+// replace the upstream kqueue/epoll loop. The single-session path blocks
+// between requests but processes the same protocol and ownership transitions.
+fun jobs(listener: TcpListener, args: Array<String>): Result<Unit,NetError> {
+    val multi = args.size > 1 && args[1] == "--serve"
+    val requested = if (args.size > 2) unsigned(args[2]) else 65535L
+    if (requested < 0L) exitProcess(2)
+    val limit = if (requested > 67108864L) 67108864L else requested
+    val drain = args.size > 3 && args[3] == "--drain"
+    var q = queue(limit,drain)
+    var clients: MutableList<Client> = mutableListOf()
+    var data = Array<UByte>(65536) { i -> 0u }
+    var owner = 0
+    while (true) {
+        if (clients.size == 0 || multi) {
+            val n = incoming(listener,&clients,owner)
+            if (n < 0) break
+            if (n == 1) {
+                q.count(0,1,1,0,0,0)
+                q.connections = q.connections+1
+                q.accepted = q.accepted+1
+                owner = owner+1
+            }
+        }
+        var remaining = clients.size
+        while (remaining > 0) {
+            visit(&clients,&q,&data,multi)
+            remaining = remaining-1
+        }
+        if (!multi && clients.size == 0) break
+    }
+    return Ok(done())
+}
+
+fun done(): Unit {
+}

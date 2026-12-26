@@ -1,0 +1,34 @@
+package jq
+import koven.text.*
+
+// The public catalog doubles as the call arity check. User closures are
+// resolved before these signatures, including redefinitions of builtins.
+fun publicFilters(count: Int): String {
+    if (count == 0) return "abs add all any arrays ascii_downcase ascii_upcase atan booleans builtins ceil combinations cos debug empty env error exp explode fabs finites first flatten floor halt halt_error stderr from_entries fromdate fromdateiso8601 fromjson gmtime implode infinite input inputs isfinite isinfinite isnan isnormal iterables keys keys_unsorted last length localtime log log2 log10 max min mktime modulemeta nan normals not nulls numbers objects paths recurse reverse round scalars sin sort sqrt strings to_entries todate todateiso8601 tojson tonumber tostream tostring transpose type unique utf8bytelength values now input_filename input_line_number get_prog_origin get_jq_origin get_search_list "+unaryFunctions()
+    if (count == 1) return "format debug all any bsearch capture combinations contains del delpaths endswith error first flatten fromstream getpath group_by halt_error has in index indices inside isempty join last ltrimstr map map_values match max_by min_by nth path paths pick range recurse repeat rindex rtrimstr scan select sort_by split splits startswith strflocaltime strftime strptime test truncate_stream unique_by walk with_entries IN INDEX"
+    if (count == 2) return "all any capture gsub limit match nth pow range recurse scan setpath split splits sub test until while IN INDEX JOIN "+binaryFunctions()
+    if (count == 3) return "gsub range sub JOIN fma"
+    return "JOIN"
+}
+
+fun supported(name: String, count: Int): Boolean {
+    if (count > 4) return false
+    if (count == 0 && (name == ".." || name.startsWith("@"))) return true
+    return (" "+publicFilters(count)+" ").contains(" "+name+" ")
+}
+
+fun catalog(inout p: Pool): Int {
+    var data = empty()
+    var i = 0
+    while (i <= 4) {
+        val result = publicFilters(i).split(" ")
+        when (result) {
+            is Ok -> {
+                for (name in result.success) { data.add(p.str(signature(name,i))) }
+            }
+            is Err -> unsupported("builtin registry")
+        }
+        i = i+1
+    }
+    return p.array(data)
+}

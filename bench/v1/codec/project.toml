@@ -1,0 +1,6 @@
+schema = "koven.project"
+version = 1
+[project]
+name = "codec"
+language-version = "1"
+source-roots = ["src"]

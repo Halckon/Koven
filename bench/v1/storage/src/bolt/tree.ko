@@ -1,0 +1,195 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.system.exitProcess
+
+// All offsets refer to a single immutable snapshot. Never follow a pointer
+// past its owning page, the committed high water mark or the end of the file.
+value class Catalog(val size: Int, val root: Int, val free: Int, val limit: Int, val active: Int)
+value class Page(val start: Int, val end: Int, val inlinePage: Boolean)
+value class Item(val k: Int, val kn: Int, val v: Int, val vn: Int, val bucket: Boolean)
+
+fun fail(message: String): Nothing {
+    val result = stderr.write(message + "\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(1)
+}
+
+fun invalid(): Nothing = fail("invalid value")
+fun num(a: Array<UByte>, start: Int, width: Int): Int {
+    val n = little(a,start,width)
+    if (n > 2147483647uL) invalid()
+    return n.toInt()
+}
+
+// FNV-1a, prime 2^40 + 435. Split the product because V1 checks overflow.
+fun valid(a: Array<UByte>, at: Int, size: Int): Boolean {
+    if (size < 1024 || size > a.size/2 || at < 0 || at > a.size-80) return false
+    if (little(a,at+16,4) != 0xed0cdaeduL || little(a,at+20,4) != 2uL) return false
+    if (little(a,at+24,4) != size.toULong()) return false
+    return little(a,at+72,8) == checksum(a,at)
+}
+
+fun checksum(a: Array<UByte>, at: Int): ULong {
+    var h = 0xcbf29ce484222325uL
+    var i = at+16
+    while (i < at+72) {
+        val x = h xor a[i].toULong()
+        val lo = (x and 0xffffffffuL)*435uL
+        val hi = (x shr 32uL)*435uL + (lo shr 32uL) + ((x and 0xffffffuL) shl 8uL)
+        h = (hi shl 32uL) or (lo and 0xffffffffuL)
+        i = i+1
+    }
+    return h
+}
+
+fun catalog(a: Array<UByte>): Catalog {
+    var size = 1024
+    var at = -1
+    while (size <= 16777216 && size <= a.size/2) {
+        if (valid(a,0,size)) at = 0
+        if (valid(a,size,size)) {
+            if (at < 0 || little(a,size+64,8) > little(a,64,8)) at = size
+        }
+        if (at >= 0) break
+        size = size*2
+    }
+    if (at < 0) invalid()
+    val limit = num(a,at+56,8)
+    val root = num(a,at+32,8)
+    val free = little(a,at+48,8)
+    if (limit > a.size/size || root < 2 || root >= limit) invalid()
+    if (free == 0xffffffffffffffffuL) return Catalog(size,root,-1,limit,at)
+    if (free < 2uL || free >= limit.toULong()) invalid()
+    return Catalog(size,root,free.toInt(),limit,at)
+}
+
+fun page(a: Array<UByte>, db: Catalog, id: Int): Page {
+    if (id < 0 || id >= db.limit) invalid()
+    val pos = id*db.size
+    val extra = num(a,pos+12,4)
+    if (extra >= db.limit-id || little(a,pos,8) != id.toULong()) invalid()
+    return Page(pos,pos+(extra+1)*db.size,false)
+}
+
+fun kind(a: Array<UByte>, p: Page): Int = num(a,p.start+8,2)
+fun count(a: Array<UByte>, p: Page): Int = num(a,p.start+10,2)
+fun item(a: Array<UByte>, p: Page, i: Int): Item {
+    val n = count(a,p)
+    val leaf = kind(a,p) == 2
+    if (i < 0 || i >= n || n > (p.end-p.start-16)/16) invalid()
+    val at = p.start+16+i*16
+    val h = if (leaf) at+4 else at
+    val delta = num(a,h,4)
+    val kn = num(a,h+4,4)
+    val vn = if (leaf) num(a,at+12,4) else 0
+    if (delta < (n-i)*16 || delta > p.end-at || kn == 0 || kn > p.end-at-delta) invalid()
+    val k = at+delta
+    if (vn > p.end-k-kn) invalid()
+    return Item(k,kn,if (leaf) k+kn else at+8,vn,leaf && (num(a,at,4) and 1) != 0)
+}
+
+fun nested(a: Array<UByte>, db: Catalog, entry: Item): Page {
+    if (!entry.bucket || entry.vn < 16) invalid()
+    val id = num(a,entry.v,8)
+    if (id > 0) return page(a,db,id)
+    if (entry.vn < 32) invalid()
+    return Page(entry.v+16,entry.v+entry.vn,true)
+}
+
+fun precedes(a: Array<UByte>, x: Item, y: Item): Boolean {
+    var i = 0
+    while (i < x.kn && i < y.kn) {
+        if (a[x.k+i] != a[y.k+i]) return a[x.k+i] < a[y.k+i]
+        i = i+1
+    }
+    return x.kn < y.kn
+}
+
+fun mark(inout used: Array<Int>, id: Int, tag: Int): Unit {
+    if (id < 2 || id >= used.size || used[id] != 0) invalid()
+    used[id] = tag
+}
+
+fun reserve(inout used: Array<Int>, p: Page, db: Catalog): Unit {
+    var i = p.start/db.size
+    while (i < p.end/db.size) {
+        mark(&used,i,1)
+        i = i+1
+    }
+}
+
+fun freelist(a: Array<UByte>, db: Catalog, inout used: Array<Int>): Unit {
+    if (db.free < 0) return
+    val p = page(a,db,db.free)
+    if (kind(a,p) != 16) invalid()
+    reserve(&used,p,db)
+    var n = count(a,p)
+    var pos = p.start+16
+    if (n == 65535) {
+        n = num(a,pos,8)
+        pos = pos+8
+    }
+    if (n > (p.end-pos)/8) invalid()
+    while (n > 0) {
+        mark(&used,num(a,pos,8),2)
+        pos = pos+8
+        n = n-1
+    }
+}
+
+// In-order walk. The positions list contains lightweight descriptors, never
+// copies of user keys/values. One shared page bitmap also detects cycles.
+class Walk(var rows: MutableList<Item>, var branches: Int, var leaves: Int,
+           var branchExtra: Int, var leafExtra: Int, var branchUsed: Int,
+           var leafUsed: Int, var inlineUsed: Int, var height: Int) {
+    inout fun visit(a: Array<UByte>, db: Catalog, p: Page, depth: Int, lower: Item, upper: Item, inout used: Array<Int>): Unit {
+        if (depth > 128) invalid()
+        if (!p.inlinePage) reserve(&used,p,db)
+        if (depth > this.height) this.height = depth
+        val typ = kind(a,p)
+        val n = count(a,p)
+        if (typ != 2 && (typ != 1 || n == 0 || p.inlinePage)) invalid()
+        var end = p.start+16
+        var i = 0
+        while (i < n) {
+            val e = item(a,p,i)
+            if (e.k < end) invalid()
+            if (lower.kn > 0 && precedes(a,e,lower)) invalid()
+            if (upper.kn > 0 && !precedes(a,e,upper)) invalid()
+            if (i > 0 && !precedes(a,item(a,p,i-1),e)) invalid()
+            end = e.k+e.kn+e.vn
+            if (typ == 2) {
+                if (this.rows.size > 0) {
+                    val last = this.rows.size-1
+                    if (!precedes(a,this.rows[last],e)) invalid()
+                }
+                this.rows.add(e)
+            } else {
+                val child = page(a,db,num(a,e.v,8))
+                val next = if (i+1 < n) item(a,p,i+1) else upper
+                this.visit(a,db,child,depth+1,e,next,&used)
+            }
+            i = i+1
+        }
+        val bytes = end-p.start
+        val extra = num(a,p.start+12,4)
+        if (p.inlinePage) this.inlineUsed = bytes
+        else if (typ == 2) {
+            this.leaves = this.leaves+1
+            this.leafExtra = this.leafExtra+extra
+            this.leafUsed = this.leafUsed+bytes
+        } else {
+            this.branches = this.branches+1
+            this.branchExtra = this.branchExtra+extra
+            this.branchUsed = this.branchUsed+bytes
+        }
+    }
+}
+
+fun walk(a: Array<UByte>, db: Catalog, p: Page, inout used: Array<Int>): Walk {
+    var tree = Walk(mutableListOf<Item>(),0,0,0,0,0,0,0,0)
+    val absent = Item(0,0,0,0,false)
+    tree.visit(a,db,p,1,absent,absent,&used)
+    return tree
+}

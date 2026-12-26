@@ -1,0 +1,7 @@
+fun lookup(ids: Map<String,Int>, key: String): Int = ids[key] ?: -1
+fun main(): Unit {
+    val ids = mapOf("alpha" to 1)
+    val tokens = listOf("alpha")
+    val n = lookup(ids,tokens[0])
+    println("${n}")
+}

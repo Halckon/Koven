@@ -96,6 +96,16 @@ chmod +x "$4"
             self.assertIsNone(missing["first_run"])
             self.assertIn("artifact", missing["build"]["error"])
 
+    def test_file_stdin_is_reopened_per_sample_without_relaxing_the_oracle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            data = work / "data"
+            data.write_bytes(b"one\x00two")
+            for _ in range(2):
+                self.assertTrue(bench.invoke(["/bin/cat"], work, 3, data.read_bytes(), stdin_path=data)["ok"])
+            self.assertFalse(bench.invoke(["/bin/cat"], work, 3, b"one", stdin_path=data)["ok"])
+            self.assertTrue(bench.invoke(["/bin/cat"], work, 3, b"")["ok"])
+
     def test_command_failure_timeout_and_exact_stderr(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

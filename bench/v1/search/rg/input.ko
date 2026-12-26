@@ -1,0 +1,179 @@
+package rg
+import pattern.*
+import gzip.gunzip
+import gzip.unlzw
+import koven.text.*
+import wire.*
+
+fun unit16(a: Array<UByte>, i: Int, little: Boolean): Int {
+    val x = a[i].toInt()
+    val y = a[i+1].toInt()
+    return if (little) x+y*256 else x*256+y
+}
+
+fun utf16(a: Array<UByte>, start: Int, little: Boolean): String {
+    val text = buildString { b ->
+        var i = start
+        while (i+1 < a.size) {
+            var n = unit16(a,i,little)
+            i = i+2
+            if (n >= 55296 && n < 56320 && i+1 < a.size) {
+                val lo = unit16(a,i,little)
+                if (lo >= 56320 && lo < 57344) {
+                    n = 65536+(n-55296)*1024+lo-56320
+                    i = i+2
+                }
+            }
+            b.append(if (n >= 55296 && n < 57344) Char(65533) else Char(n))
+        }
+        if (i < a.size) b.append(Char(65533)) else {}
+    }
+    guardText(text)
+    return text
+}
+
+// JIS X 0208 and single-byte kana. Vendor extensions and JIS X 0212
+// are outside this decoder. Unmapped input is marked U+FFFD.
+fun japanese(a: Array<UByte>, shift: Boolean): String {
+    val grid = jisTable()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size) {
+            val x = a[i].toInt()
+            i = i+1
+            if (x < 128) b.append(Char(x))
+            else if (shift && x >= 161 && x <= 223) b.append(Char(65377+x-161))
+            else if (i == a.size) b.append(Char(65533))
+            else {
+                val y = a[i].toInt()
+                var row = -1
+                var col = -1
+                var mapped = Char(65533)
+                if (shift && ((x >= 129 && x <= 159) || (x >= 224 && x <= 239)) && y >= 64 && y <= 252 && y != 127) {
+                    row = (if (x <= 159) x-129 else x-193)*2 + (if (y >= 159) 1 else 0)
+                    col = if (y >= 159) y-159 else if (y < 127) y-64 else y-65
+                    i = i+1
+                } else if (!shift && x == 142 && y >= 161 && y <= 223) {
+                    mapped = Char(65377+y-161)
+                    i = i+1
+                } else if (!shift && x >= 161 && x <= 254 && y >= 161 && y <= 254) {
+                    row = x-161
+                    col = y-161
+                    i = i+1
+                }
+                if (row >= 0 && row < 94 && col >= 0 && col < 94) {
+                    val cells = grid[row].toCharArray()
+                    mapped = cells[col]
+                }
+                b.append(mapped)
+            }
+        }
+    }
+}
+
+fun decodeInput(a: Array<UByte>, encoding: String): String {
+    if (encoding == "none") return decoded(a)
+    if (encoding == "sjis" || encoding == "shift_jis" || encoding == "shift-jis") return japanese(a,true)
+    if (encoding == "euc-jp") return japanese(a,false)
+    val auto = encoding == "auto"
+    val little = encoding == "utf-16le" || encoding == "utf-16"
+    val big = encoding == "utf-16be"
+    if (!auto && !little && !big && encoding != "utf8" && encoding != "utf-8") fatal("unsupported encoding: " + encoding)
+    val first = if (a.size >= 2) unit16(a,0,false) else 0
+    if (auto || little || big) {
+        if (first == 65534) return utf16(a,2,true)
+        if (first == 65279) return utf16(a,2,false)
+        if (!auto) return utf16(a,0,little)
+    }
+    val s = decoded(a)
+    if (first == 61371 && a.size >= 3 && a[2].toInt() == 191) return cut(s,3,s.byteLength())
+    return s
+}
+
+fun inputText(a: Array<UByte>, o: Config): String {
+    val limit = o.num("max-bytes",67108864)
+    val encoding = o.get("encoding","auto")
+    if (limit >= a.size) return decodeInput(a,encoding)
+    var part = Array<UByte>(limit) { i -> 0u }
+    var i = 0
+    while (i < limit) {
+        part[i] = a[i]
+        i = i+1
+    }
+    return decodeInput(part,encoding)
+}
+
+fun printable(s: String): String {
+    if (byteSize(s) == s.byteLength()) return s.clone()
+    return buildString { b ->
+        for (c in s.toCharArray()) {
+            b.append(if (isByte(c)) Char(65533) else c)
+        }
+    }
+}
+
+// The buffered grep implementation checks for a NUL in each 64 KiB
+// input chunk before exposing any complete lines from that chunk.
+class Binary(val offset: Int, val stop: Int, val skip: Boolean)
+
+fun binaryInfo(s: String, o: Config, recursive: Boolean, pats: MutableList<Regex>): Binary {
+    if (o.has("text") || o.has("null-data") || !s.contains("\0")) return Binary(-1,-1,false)
+    val a = asBytes(s)
+    var i = 0
+    while (i < a.size && a[i].toInt() != 0) { i = i+1 }
+    val skip = recursive && !o.has("binary")
+    if (o.has("mmap") && i >= 65536) {
+        var start = 0
+        var j = 0
+        while (j < a.size) {
+            if (a[j].toInt() == 10) start = j+1
+            if (a[j].toInt() == 0) {
+                var end = j
+                while (end < a.size && a[end].toInt() != 10) { end = end+1 }
+                var part = Array<UByte>(end-start) { n -> 0u }
+                var k = start
+                while (k < end) {
+                    part[k-start] = a[k]
+                    k = k+1
+                }
+                if (spans(decoded(part),pats,o).size != 0) return Binary(j,start,skip)
+                j = end
+                start = j+1
+            }
+            j = j+1
+        }
+        return Binary(-1,-1,false)
+    }
+    return Binary(i,i/65536*65536,skip)
+}
+
+fun binaryMessage(name: String, bin: Binary): Unit {
+    val prefix = if (name != "") name + ": " else ""
+    val reason = if (bin.skip) "WARNING: stopped searching binary file after match" else "binary file matches"
+    output(prefix + reason + " (found \"\\0\" byte around offset ${bin.offset})\n")
+}
+
+fun inputFile(a: Array<UByte>, path: String, o: Config): String {
+    if (o.has("search-zip") && (path.endsWith(".Z") || (a.size >= 2 && unit16(a,0,false) == 8093))) {
+        val data = unlzw(a)
+        return inputText(data,o)
+    }
+    if (o.has("search-zip") && (path.endsWith(".gz") || (a.size >= 2 && unit16(a,0,false) == 8075))) {
+        val data = gunzip(a)
+        return inputText(data,o)
+    }
+    return inputText(a,o)
+}
+
+fun beforeBinary(text: String, stop: Int): String {
+    val data = asBytes(text)
+    var p = stop
+    while (p > 0 && data[p-1].toInt() != 10) { p = p-1 }
+    return decoded(Array<UByte>(p) { i -> data[i] })
+}
+
+fun convertNul(s: String): String = buildString { b ->
+    for (c in s.toCharArray()) {
+        b.append(if (c == '\0') '\n' else c)
+    }
+}

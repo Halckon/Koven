@@ -1,0 +1,80 @@
+package logfile
+import binary.*
+import koven.text.*
+
+// leveldbutil uses default ReadOptions (no table block CRC verification).
+// An expanded index only holds offsets into the original file. The
+// index block itself must be readable before the iterator can be opened.
+fun compressed(a: Array<UByte>, offset: Int, size: Int): BlockData {
+    val codec = a[offset+size].toInt()
+    if (codec == 1) return snappy(a,offset,offset+size)
+    if (codec == 2) return zstd(a,offset,offset+size)
+    return BlockData(arrayOf<UByte>(),"bad block type")
+}
+
+fun dataBlock(a: Array<UByte>, offset: Int, size: Int): String {
+    if (offset < 0 || size < 0 || offset > a.size-size-5) return "truncated block read"
+    if (a[offset+size].toInt() == 0) return block(a,a,offset,size,false)
+    val decoded = compressed(a,offset,size)
+    if (decoded.problem != "") return decoded.problem.clone()
+    return block(a,decoded.bytes,0,decoded.bytes.size,false)
+}
+
+fun extendKey(old: Array<UByte>, shared: Int, a: Array<UByte>, start: Int, fresh: Int): Array<UByte> =
+    Array<UByte>(shared+fresh) { i -> if (i < shared) old[i] else a[start+i-shared] }
+
+// The footer points to a restart-compressed index. Its values point to
+// restart-compressed data blocks. Only data block payloads are user values.
+fun block(file: Array<UByte>, a: Array<UByte>, start: Int, size: Int, index: Boolean): String {
+    if (size < 4) return "bad block contents"
+    val restarts = little(a,start+size-4,4)
+    if (restarts > ((size-4)/4).toULong()) return "bad block contents"
+    if (restarts == 0uL) return ""
+    val end = start+size-4-restarts.toInt()*4
+    var cursor = Cursor(start,end,true)
+    var key = Array<UByte>(0) { i -> 0u.toUByte() }
+    var first = ""
+    while (cursor.pos < end) {
+        val shared = cursor.size(a)
+        val fresh = cursor.size(a)
+        val len = cursor.size(a)
+        if (!cursor.ok || shared > key.size || fresh+len > end-cursor.pos) return "bad entry in block"
+        key = extendKey(key,shared,a,cursor.pos,fresh)
+        cursor.pos = cursor.pos+fresh
+        if (index) {
+            var handle = Cursor(cursor.pos,cursor.pos+len,true)
+            val offset = handle.size(a)
+            val bytes = handle.size(a)
+            if (!handle.ok) return "bad block handle"
+            val nested = dataBlock(file,offset,bytes)
+            if (first == "") first = nested
+        } else {
+            val k = internalKey(key,0,key.size,true)
+            val value = escaped(a,cursor.pos,len)
+            println(k+" => '"+value+"'")
+        }
+        cursor.pos = cursor.pos+len
+    }
+    return first
+}
+
+fun table(a: Array<UByte>): String {
+    if (a.size < 48) return "file is too short to be an sstable"
+    if (little(a,a.size-8,8) != 0xdb4775248b80fb57uL) return "not an sstable (bad magic number)"
+    var footer = Cursor(a.size-48,a.size-8,true)
+    val meta = footer.varint(a)
+    val metaLength = footer.varint(a)
+    val index = footer.size(a)
+    val len = footer.size(a)
+    if (!footer.ok) return "bad block handle"
+    if (index > a.size-len-5) return "truncated block read"
+    var status = ""
+    if (a[index+len].toInt() == 0) status = block(a,a,index,len,true)
+    else {
+        val decoded = compressed(a,index,len)
+        if (decoded.problem != "") return decoded.problem.clone()
+        status = block(a,decoded.bytes,0,decoded.bytes.size,true)
+    }
+    if (status != "") println("iterator error: Corruption: "+status)
+    return ""
+}

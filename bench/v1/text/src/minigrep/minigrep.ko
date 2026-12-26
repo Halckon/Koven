@@ -1,0 +1,67 @@
+package minigrep
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import runes.*
+
+// The Rust version reads IGNORE_CASE. V1 exposes process exit but no getenv.
+// A trailing switch lets the driver test the search independently of that gap.
+fun cased(a: Array<Char>, at: Int, direction: Int, context: Array<Int>): Boolean {
+    var i = at+direction
+    while (i >= 0 && i < a.size) {
+        val offset = intervalOffset(context,a[i].code,3)
+        if (offset < 0) return false
+        if (context[offset+2] == 1) return true
+        i = i+direction
+    }
+    return false
+}
+
+fun lowercase(line: String, table: Array<Int>, context: Array<Int>): String {
+    val a = line.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size) {
+            val ch = a[i]
+            if (ch.code == 304) b.append("i̇")
+            else if (ch == 'Σ' && cased(a,i,-1,context) && !cased(a,i,1,context)) b.append('ς')
+            else b.append(Char(lower(ch.code,table)))
+            i = i+1
+        }
+    }
+}
+
+fun search(text: String, query: String, ignore: Boolean): Unit {
+    val table = if (ignore) lowerRanges() else Array<Int>(0) { i -> 0 }
+    val context = if (ignore && (text.contains("Σ") || query.contains("Σ"))) contexts() else Array<Int>(0) { i -> 0 }
+    val needle = if (ignore) lowercase(query,table,context) else query.clone()
+    for (line in text.lines()) {
+        if (ignore) {
+            if (lowercase(line,table,context).contains(needle)) println(line)
+        } else if (line.contains(needle)) println(line)
+    }
+}
+
+public fun run(args: Array<String>): Result<Unit, IoError> {
+    if (args.size < 2) {
+        stderr.write("Problem parsing arguments: not enough arguments\n")?
+        stderr.flush()?
+        exitProcess(1)
+    }
+    val text = File.readText(args[1], 67108864)
+    when (text) {
+        is Ok -> search(text.success, args[0], args.size >= 3 && args[args.size-1] == "--ignore-case")
+        is Err -> {
+            val reason = when (text.error.kind) {
+                IoErrorKind.NotFound -> "No such file or directory (os error 2)"
+                IoErrorKind.PermissionDenied -> "Permission denied (os error 13)"
+                IoErrorKind.InvalidEncoding -> "stream did not contain valid UTF-8"
+                else -> text.error.description.clone()
+            }
+            stderr.write("Application error: " + reason + "\n")?
+            stderr.flush()?
+            exitProcess(1)
+        }
+    }
+    return stdout.flush()
+}

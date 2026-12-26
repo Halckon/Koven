@@ -1,0 +1,296 @@
+package bolt
+import koven.io.*
+import koven.algorithms.*
+import koven.time.*
+import koven.text.*
+
+// The snapshot backend loads a complete B+ tree. Use a repeatable
+// permutation for random keys. A nested batch is one child bucket.
+value class Work(val n: Int, val batch: Int, val groups: Int, val kn: Int,
+                 val vn: Int, val size: Int, val randomKeys: Boolean, val randomReads: Boolean)
+value class Key(val code: Long, val row: Int)
+
+fun keyNumber(i: Int, random: Boolean): Long {
+    val x = i.toLong()+1L
+    if (!random) return x
+    return (x*2654435761L+1234567L) and 4294967295L
+}
+
+fun benchKey(inout data: Array<UByte>, at: Int, code: Long): Unit {
+    var i = 0
+    while (i < 4) {
+        data[at+3-i] = ((code shr (i*8).toLong()) and 255L).toUByte()
+        i = i+1
+    }
+}
+
+fun keyAt(a: Array<UByte>, k: Int): Long {
+    var n = 0L
+    var i = 0
+    while (i < 4) {
+        n = n*256L+a[k+i].toLong()
+        i = i+1
+    }
+    return n
+}
+
+fun order(start: Int, n: Int, random: Boolean): MutableList<Key> {
+    var keys: MutableList<Key> = mutableListOf()
+    var i = start
+    while (i < start+n) {
+        keys.add(Key(keyNumber(i,random),i))
+        i = i+1
+    }
+    if (random) keys.sortWith { x, y -> if (x.code < y.code) -1 else if (x.code == y.code) 0 else 1 }
+    return keys
+}
+
+class Batch(val plan: Image, val root: Int)
+
+fun batchImage(w: Work, n: Int, inout a: Array<UByte>): Batch {
+    // The values are all zeroes, so records can share an immutable
+    // source span. Each output value gets its own bytes on the leaf.
+    val base = 21+w.vn
+    var plan = image(w.size)
+    if (n == 0) {
+        val root = plan.pack(0)
+        return Batch(plan,root)
+    }
+    var roots: MutableList<Int> = mutableListOf()
+    val batch = if (w.groups == 0) n else w.batch
+    var start = 0
+    while (start < n) {
+        val first = plan.records.size
+        val offset = if (w.groups == 0) 0 else start/batch+1
+        val keys = order(start+offset,batch,w.randomKeys)
+        for (key in keys) {
+            val at = base+key.row*w.kn
+            benchKey(&a,at,key.code)
+            plan.records.add(Record(Item(at,w.kn,21,w.vn,false),0))
+        }
+        roots.add(plan.pack(first))
+        start = start+batch
+    }
+    var top = roots[0]
+    if (w.groups > 0) {
+        var labels: MutableList<Key> = mutableListOf()
+        var i = 0
+        while (i < n/batch) {
+            labels.add(Key(keyNumber(i*(batch+1),w.randomKeys),i))
+            i = i+1
+        }
+        if (w.randomKeys) labels.sortWith { x, y -> if (x.code < y.code) -1 else if (x.code == y.code) 0 else 1 }
+        val first = plan.records.size
+        for (key in labels) {
+            val at = base+key.row*(batch+1)*w.kn
+            benchKey(&a,at,key.code)
+            plan.records.add(Record(Item(at,w.kn,5,16,true),roots[key.row]))
+        }
+        top = plan.pack(first)
+    }
+    val directory = plan.records.size
+    plan.records.add(Record(Item(0,5,5,16,true),top))
+    val root = plan.pack(directory)
+    return Batch(plan,root)
+}
+
+// Keep both committed trees. The new freelist owns only the old pages.
+// The previous meta still has its own high water mark and empty freelist.
+// V1 has no mmap or positioned writes. Commit in memory and export the
+// last whole image, without promising durability between batches.
+fun commit(a: Array<UByte>, old: Batch, next: Batch, tx: Int): Array<UByte> {
+    val size = next.plan.size
+    val shift = old.plan.high-3
+    val free = next.plan.high+shift
+    val count = old.plan.high-2
+    val span = 1+(15+8*count+if (count >= 65535) 8 else 0)/size
+    val high = free+span
+    if (high > 67108864/size) fail("benchmark exceeds image budget")
+    var out = Array<UByte>(high*size) { i -> 0u }
+    val active = (tx%2)*size
+    publish(&out,size-active,size,old.root,old.plan.high,0uL,2,tx-1)
+    publish(&out,active,size,next.root+shift,high,0uL,free,tx)
+    writeNum(&out,2*size,8,2)
+    writeNum(&out,2*size+8,2,16)
+    emitPages(a,&out,old.plan,0)
+    emitPages(a,&out,next.plan,shift)
+    val offset = free*size
+    writeNum(&out,offset,8,free)
+    writeNum(&out,offset+8,2,16)
+    writeNum(&out,offset+10,2,if (count >= 65535) 65535 else count)
+    writeNum(&out,offset+12,4,span-1)
+    var pos = offset+16
+    if (count >= 65535) {
+        writeNum(&out,pos,8,count)
+        pos = pos+8
+    }
+    var i = 2
+    while (i < old.plan.high) {
+        writeNum(&out,pos,8,i)
+        pos = pos+8
+        i = i+1
+    }
+    return out
+}
+
+fun buildBench(w: Work): Array<UByte> {
+    val total = w.n+w.groups
+    var a = Array<UByte>(21+w.vn+total*w.kn) { i -> 0u }
+    transfer("bench".toBytes(),0,5,&a,0)
+    var previous = batchImage(w,0,&a)
+    var n = w.batch
+    while (n <= w.n) {
+        val next = batchImage(w,n,&a)
+        val tx = n/w.batch+1
+        val data = commit(a,previous,next,tx)
+        if (n == w.n) return data
+        val db = catalog(data)
+        if (db.active != (tx%2)*w.size) invalid()
+        previous = next
+        n = n+w.batch
+    }
+    invalid()
+}
+
+fun lookupCode(a: Array<UByte>, db: Catalog, start: Page, key: Long): Item {
+    var p = start
+    var depth = 0
+    while (depth < 128) {
+        var lo = 0
+        var hi = count(a,p)
+        while (lo < hi) {
+            val mid = (lo+hi)/2
+            val e = item(a,p,mid)
+            if (e.kn < 4) invalid()
+            if (keyAt(a,e.k) <= key) lo = mid+1
+            else hi = mid
+        }
+        if (lo == 0) invalid()
+        val found = item(a,p,lo-1)
+        if (kind(a,p) == 2) {
+            if (keyAt(a,found.k) != key) invalid()
+            return found
+        }
+        p = page(a,db,num(a,found.v,8))
+        depth = depth+1
+    }
+    invalid()
+}
+
+fun scanBench(a: Array<UByte>, db: Catalog, p: Page, w: Work, level: Int): Int {
+    if (level > 128) invalid()
+    var i = 0
+    var n = 0
+    val leaf = kind(a,p) == 2
+    while (i < count(a,p)) {
+        val e = item(a,p,i)
+        if (!leaf) n = n+scanBench(a,db,page(a,db,num(a,e.v,8)),w,level+1)
+        else if (e.bucket) n = n+scanBench(a,db,nested(a,db,e),w,level+1)
+        else {
+            if (e.kn != w.kn || e.vn != w.vn) invalid()
+            n = n+1
+        }
+        i = i+1
+    }
+    return n
+}
+
+fun nanos(mark: TimeMark): Long {
+    val elapsed = mark.elapsedNow()
+    return elapsed.inWholeNanoseconds
+}
+
+// Shuffle independently from the write-key permutation. Ordering by the
+// same key generator would turn rnd/rnd into a sorted scan.
+fun shuffled(n: Int): Array<Int> {
+    var rows = Array<Int>(n) { i -> i }
+    var seed = 1416L
+    var i = n
+    while (i > 1) {
+        seed = (seed*48271L)%2147483647L
+        val j = (seed%i.toLong()).toInt()
+        i = i-1
+        val old = rows[i]
+        rows[i] = rows[j]
+        rows[j] = old
+    }
+    return rows
+}
+
+fun benchReads(a: Array<UByte>, w: Work): Long {
+    val db = catalog(a)
+    val root = page(a,db,db.root)
+    val top = nested(a,db,item(a,root,0))
+    val keys = shuffled(if (w.randomReads) w.n else 0)
+    val started = markNow()
+    var total = 0L
+    while (total == 0L || nanos(started) < 1000000000L) {
+        if (w.randomReads) {
+            for (k in keys) {
+                var p = top
+                var row = k
+                if (w.groups > 0) {
+                    val group = row/w.batch
+                    val code = keyNumber(group*(w.batch+1),w.randomKeys)
+                    p = nested(a,db,lookupCode(a,db,top,code))
+                    row = row+group+1
+                }
+                val entry = lookupCode(a,db,p,keyNumber(row,w.randomKeys))
+                if (entry.kn != w.kn || entry.vn != w.vn || entry.bucket) invalid()
+            }
+        } else if (scanBench(a,db,top,w,0) != w.n) fail("iter mismatch")
+        total = total+w.n.toLong()
+    }
+    return total
+}
+
+fun benchReport(name: String, count: Long, ns: Long, go: Boolean): Unit {
+    if (ns <= 0L) invalid()
+    val avg = ns/count
+    val rate = if (avg == 0L) 0L else 1000000000L/avg
+    if (go) println("Benchmark${name}\t${count}\t${avg} ns/op")
+    else println("# ${name}\t${count}(ops)\t${ns}ns\t(${avg}ns/op)\t(${rate} op/sec)")
+}
+
+fun benchmark(m: MutableMap<String,String>): Result<Unit,IoError> {
+    val n = optNumber(m,"count",1000)
+    val by = optNumber(m,"batch-size",0)
+    val batch = if (by == 0) n else by
+    val size = optNumber(m,"page-size",4096)
+    val kn = optNumber(m,"key-size",8)
+    val vn = optNumber(m,"value-size",32)
+    val mode = if (m.contains("write-mode")) required(m,"write-mode") else "seq"
+    val read = if (m.contains("read-mode")) required(m,"read-mode") else "seq"
+    if (mode != "seq" && mode != "rnd" && mode != "seq-nest" && mode != "rnd-nest") fail("the write mode should be one of seq, rnd, seq-nest, or rnd-nest")
+    if (read != "seq" && read != "rnd") fail("invalid read mode: "+read)
+    if (size < 1024 || size > 65536 || (size and (size-1)) != 0) invalid()
+    if (n == 0 || n > 1000000 || kn < 4 || kn > 32768 || vn > 16777216) invalid()
+    if (n%batch != 0) fail("the number of iterations must be divisible by the batch size")
+    if (n/batch > 25000000/n) fail("too many full snapshot rewrites")
+    val groups = if (mode.endsWith("-nest")) n/batch else 0
+    if (n > 67108864/(kn+vn+16) || n+groups > 33554432/kn) fail("benchmark exceeds image budget")
+    val w = Work(n,batch,groups,kn,vn,size,mode.startsWith("rnd"),read == "rnd")
+    val path = if (m.contains("path")) required(m,"path") else ""
+    if (path != "") {
+        if (!m.contains("work") || required(m,"work") != "true") fail("explicit path requires --work")
+        destination(path,arrayOf<UByte>())
+        stderr.write("work: "+path+"\n")?
+    } else stderr.write("Koven snapshot benchmark (memory)\n")?
+    stderr.write("starting write benchmark.\n")?
+    val start = markNow()
+    val data = buildBench(w)
+    if (path != "") File.writeBytes(path,data)?
+    val writeNs = nanos(start)
+    stderr.write("starting read benchmark.\n")?
+    val ready = markNow()
+    var count = 0L
+    if (path == "") count = benchReads(data,w)
+    else {
+        val saved = File.readBytes(path,67108864)?
+        count = benchReads(saved,w)
+    }
+    val readNs = nanos(ready)
+    benchReport("Write",n.toLong(),writeNs,m.contains("gobench-output"))
+    benchReport("Read",count,readNs,m.contains("gobench-output"))
+    return stdout.flush()
+}

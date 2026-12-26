@@ -1,0 +1,10 @@
+class SortKey(val label: String)
+fun compare(x: SortKey, y: SortKey): Boolean = x.label < y.label
+fun less(a: MutableList<SortKey>, b: MutableList<SortKey>, i: Int): Boolean {
+    return compare(a[i],b[i])
+}
+fun main(): Unit {
+    val a = mutableListOf(SortKey("a"))
+    val b = mutableListOf(SortKey("b"))
+    println("${less(a,b,0)}")
+}

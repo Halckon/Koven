@@ -1,0 +1,161 @@
+package logfile
+import binary.*
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+// LevelDB stores the rotated, masked CRC32C of the record type and payload.
+fun checksum(data: Array<UByte>, start: Int, end: Int): UInt {
+    var crc = 0xffffffffu
+    var i = start
+    while (i < end) {
+        crc = crc xor data[i].toUInt()
+        var bit = 0
+        while (bit < 8) {
+            if ((crc and 1u) == 1u) crc = (crc shr 1u) xor 0x82f63b78u
+            else crc = crc shr 1u
+            bit = bit + 1
+        }
+        i = i + 1
+    }
+    val x = crc.inv()
+    val rotated = (x shr 15u) or (x shl 17u)
+    return ((rotated.toULong() + 0xa282ead8uL) and 0xffffffffuL).toUInt()
+}
+
+fun corruption(n: Int, message: String): Unit {
+    println("corruption: ${n} bytes; Corruption: "+message)
+}
+
+fun record(data: Array<UByte>, offset: Int, manifest: Boolean): Unit {
+    if (manifest) edit(data,offset)
+    else batch(data,offset)
+}
+
+fun logs(a: Array<UByte>, manifest: Boolean): Unit {
+    var pos = 0
+    var start = -1
+    var buf: MutableList<UByte> = mutableListOf()
+    while (pos < a.size) {
+        val block = (pos/32768+1)*32768
+        val end = if (block < a.size) block else a.size
+        if (end-pos < 7) {
+            pos = end
+            continue
+        }
+        val len = little(a,pos+4,2).toInt()
+        val tag = a[pos+6].toInt()
+        val next = pos+7+len
+        var bad = false
+        if (next > end) {
+            if (block > a.size) return
+            corruption(end-pos,"bad record length")
+            bad = true
+        } else if (tag == 0 && len == 0) bad = true
+        else if (little(a,pos,4).toUInt() != checksum(a,pos+6,next)) {
+            corruption(end-pos,"checksum mismatch")
+            bad = true
+        }
+        if (bad) {
+            if (start >= 0) corruption(buf.size,"error in middle of record")
+            buf = mutableListOf<UByte>()
+            start = -1
+            pos = end
+            continue
+        }
+        if (tag == 1 || tag == 2) {
+            if (start >= 0 && buf.size != 0) corruption(buf.size,"partial record without end(${tag})")
+            start = pos
+            buf = mutableListOf<UByte>()
+        } else if (tag == 3 || tag == 4) {
+            if (start < 0) {
+                corruption(len,"missing start of fragmented record(${tag-2})")
+                pos = next
+                continue
+            }
+        } else {
+            corruption(len+buf.size,"unknown record type ${tag}")
+            start = -1
+            buf = mutableListOf<UByte>()
+            pos = next
+            continue
+        }
+        if (tag == 1) {
+            val begin = pos+7
+            val data = Array<UByte>(len) { i -> a[begin+i] }
+            record(data,start,manifest)
+            start = -1
+        } else {
+            var i = pos+7
+            while (i < next) {
+                buf.add(a[i])
+                i = i+1
+            }
+            if (tag == 4) {
+                val data = Array<UByte>(buf.size) { j -> buf[j] }
+                record(data,start,manifest)
+                buf = mutableListOf<UByte>()
+                start = -1
+            }
+        }
+        pos = next
+    }
+}
+
+fun digits(a: Array<UByte>, start: Int, end: Int): Boolean {
+    var i = start
+    while (i < end) {
+        if (a[i].toInt() < 48 || a[i].toInt() > 57) return false
+        i = i+1
+    }
+    return end > start
+}
+
+fun fileType(path: String): Int {
+    val pathBytes = path.toBytes()
+    var first = pathBytes.size
+    while (first > 0 && pathBytes[first-1].toInt() != 47) { first = first-1 }
+    val name = field(pathBytes,first,pathBytes.size-first)
+    if (name == "CURRENT" || name == "LOCK" || name == "LOG" || name == "LOG.old") return -1
+    if (name.startsWith("MANIFEST-") && digits(pathBytes,first+9,pathBytes.size)) return 2
+    if (name.endsWith(".dbtmp") && digits(pathBytes,first,pathBytes.size-6)) return -1
+    if (!digits(pathBytes,first,pathBytes.size-4)) return 0
+    if (name.endsWith(".log")) return 1
+    if (name.endsWith(".ldb") || name.endsWith(".sst")) return 3
+    return 0
+}
+
+fun report(message: String): Unit {
+    val result = stderr.write(message+"\n")
+    if (result is Err) exitProcess(2)
+}
+
+public fun dump(args: Array<String>): Result<Unit, IoError> {
+    if (args.size == 0 || args[0] != "dump") {
+        report("Usage: leveldbutil command...\n   dump files...         -- dump contents of specified files")
+        exitProcess(1)
+    }
+    var i = 1
+    var failed = false
+    while (i < args.size) {
+        val path = args[i].clone()
+        val typ = fileType(path)
+        if (typ < 1) {
+            val why = if (typ == 0) "unknown file type" else "not a dump-able file type"
+            report("Invalid argument: "+path+": "+why)
+            failed = true
+        } else {
+            val data = File.readBytes(path,67108864)?
+            if (typ == 3) {
+                val error = table(data)
+                if (error != "") {
+                    report("Corruption: "+error)
+                    failed = true
+                }
+            } else logs(data,typ == 2)
+        }
+        i = i+1
+    }
+    if (failed) exitProcess(1)
+    return stdout.flush()
+}

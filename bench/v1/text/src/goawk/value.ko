@@ -1,0 +1,220 @@
+package goawk
+import koven.text.*
+import koven.math.*
+import numbers.*
+import pattern.segment
+import pattern.Regex
+import runes.lowerRanges
+import runes.upperRanges
+
+// An AWK numeric string retains its spelling. Only constants and arithmetic
+// results are always numeric. Strings from fields or -v are dual when the
+// complete text parses as a number, and string literals stay strings.
+value class Value(val tag: Int, val n: Double, val id: Int)
+fun nil(): Value = Value(0,0.0,0)
+fun num(n: Double): Value = Value(1,n,0)
+fun integer(i: Int): Value = num(i.toDouble())
+fun bool(value: Boolean): Value = integer(if (value) 1 else 0)
+fun isString(x: Value): Boolean = x.tag == 2 || x.tag == 3
+fun textAt(strings: MutableList<String>, i: Int): String = strings[i].clone()
+fun fieldAt(fields: MutableList<Value>, i: Int): Value = fields[i]
+
+class Machine(
+    var strings: MutableList<String>, var fields: MutableList<Value>, var regexes: MutableList<Regex>,
+    val lower: Array<Int>, val upper: Array<Int>, val chars: Boolean, var row: Value, var flow: String, var result: Value,
+    var status: Int, var frame: Int, var uid: Int, var steps: Int, var depth: Int,
+    var input: Array<Char>, var pos: Int, var arg: Int, var open: Boolean,
+    var inputMode: String, var outputMode: String, var newline: String, var header: Boolean,
+    var csvSep: Char, var csvComment: Char, var outputSep: Char,
+    var convfmt: String, var ofmt: String, var outPath: String, var bytes: MutableList<UByte>,
+    var random: Array<ULong>, var seed: Double, var tap: Int, var relay: String
+) {
+    borrow fun string(id: Int): String = textAt(this.strings,id)
+    borrow fun field(i: Int): Value {
+        if (i == 0) return this.row
+        val at = if (i < 0) this.fields.size+i else i-1
+        if (at < 0 || at >= this.fields.size) return Value(2,0.0,0)
+        return fieldAt(this.fields,at)
+    }
+    inout fun str(own s: String): Value {
+        if (this.strings.size > 2000000) unsupported("string pool limit")
+        this.strings.add(s)
+        return Value(2,0.0,this.strings.size-1)
+    }
+    inout fun dual(own s: String): Value {
+        val value = numericText(s,true)
+        this.strings.add(s)
+        return Value(if (value.kind == 3) 2 else 3,value.value,this.strings.size-1)
+    }
+    inout fun unique(): Int {
+        this.uid = this.uid+1
+        return this.uid
+    }
+    inout fun charge(): Unit {
+        this.steps = this.steps+1
+        if (this.steps > 50000000) unsupported("step limit")
+    }
+}
+
+fun machine(chars: Boolean): Machine =
+    Machine(mutableListOf(""),mutableListOf(),mutableListOf(),lowerRanges(),upperRanges(),chars,nil(),"",nil(),
+            0,0,0,0,0,arrayOf<Char>(),0,1,false,"","","\n",false,',',Char(0),',',"%.6g","%.6g","",mutableListOf(),arrayOf<ULong>(),1.0,0,"")
+
+fun numericText(s: String, strict: Boolean): Decimal {
+    val src = s.toCharArray()
+    var begin = 0
+    var stop = src.size
+    while (begin < stop && (blank(src[begin]) || src[begin].code == 11 || src[begin].code == 12)) { begin = begin+1 }
+    while (stop > begin && (blank(src[stop-1]) || src[stop-1].code == 11 || src[stop-1].code == 12)) { stop = stop-1 }
+    val a = segment(src,begin,stop).toCharArray()
+    if (a.size == 0) return Decimal(3,0.0)
+    val start = if (a[0] == '-' || a[0] == '+') 1 else 0
+    val sign = if (a[0] == '-') -1.0 else 1.0
+    if (a.size-start >= 3 && letter(a[start])) {
+        val name = segment(a,start,start+3)
+        if (name == "NaN" || name == "nan" || name == "NAN") return Decimal(2,sqrt(-1.0))
+        if (name == "inf" || name == "Inf" || name == "INF") return Decimal(2,sign*number("1e309").value)
+    }
+    val end = endNumber(a,start)
+    if (end <= start || (strict && end != a.size)) return Decimal(3,0.0)
+    if (end-start > 2 && a[start] == '0' && (a[start+1] == 'x' || a[start+1] == 'X')) {
+        var i = start+2
+        var n = 0.0
+        var fraction = false
+        var divisor = 1.0
+        while (i < end && a[i] != 'p' && a[i] != 'P') {
+            if (a[i] == '.') fraction = true
+            else {
+                n = n*16.0+hexDigit(a[i]).toDouble()
+                if (fraction) divisor = divisor*16.0
+            }
+            i = i+1
+        }
+        val exp = if (i < end) number(segment(a,i+1,end)).value else 0.0
+        return Decimal(2,n*sign/divisor*power(2.0,exp))
+    }
+    if (end-start >= 16 || s.contains("e") || s.contains("E")) {
+        val large = largeInteger(a,start,end)
+        if (large > 0.0) return Decimal(1,large*sign)
+    }
+    return number(segment(a,0,end))
+}
+
+fun numberOf(vm: Machine, v: Value): Double {
+    if (v.tag == 2) return numericText(vm.string(v.id),false).value
+    return v.n
+}
+
+fun trunc(n: Double): Double = if (n < 0.0) ceil(n) else floor(n)
+fun finite(n: Double): Boolean = n == n && (n == 0.0 || n+n != n)
+fun asInt(n: Double): Int {
+    if (n != n) return 0
+    if (n >= 2147483647.0) return 2147483647
+    if (n <= -2147483647.0) return -2147483647
+    return n.toInt()
+}
+
+fun truth(vm: Machine, v: Value): Boolean {
+    if (v.tag == 2) return vm.string(v.id) != ""
+    return v.n != 0.0
+}
+
+fun numericString(n: Double): String {
+    if (n != n) return "nan"
+    if (!finite(n)) return if (n < 0.0) "-inf" else "inf"
+    if (n == trunc(n) && abs(n) < 9223372036854775808.0) return n.toLong().toString()
+    if (n == trunc(n)) return (if (n < 0.0) "-" else "")+wholeText(abs(n))
+    return general(n,6)
+}
+
+fun text(vm: Machine, v: Value): String {
+    if (v.tag == 1) return formattedNumber(vm,vm.convfmt,v.n,false)
+    if (v.tag == 4) problem("array in scalar context")
+    if (v.tag == 0) return ""
+    return vm.string(v.id)
+}
+
+fun compare(vm: Machine, a: Value, b: Value): Int {
+    if (a.tag == 2 || b.tag == 2) {
+        val x = text(vm,a)
+        val y = text(vm,b)
+        return if (x < y) -1 else if (x > y) 1 else 0
+    }
+    if (a.n != a.n || b.n != b.n) return 2
+    return if (a.n < b.n) -1 else if (a.n > b.n) 1 else 0
+}
+
+fun arithmetic(op: String, a: Double, b: Double): Double {
+    if (op == "+") return a+b
+    if (op == "-") return a-b
+    if (op == "*") return a*b
+    if (op == "^") return if (a < 0.0 && b != trunc(b)) sqrt(-1.0) else power(a,b)
+    if (op == "/") {
+        if (b == 0.0) problem("division by zero")
+        return a/b
+    }
+    if (op == "%") {
+        if (b == 0.0) problem("division by zero in mod")
+        return a-trunc(a/b)*b
+    }
+    unsupported(op)
+}
+
+fun binary(inout vm: Machine, op: String, a: Value, b: Value): Value {
+    if (op == "concat") return vm.str(text(vm,a)+text(vm,b))
+    if (precedence(op) == 8) {
+        val cmp = compare(vm,a,b)
+        if (op == "==") return bool(cmp == 0)
+        if (op == "!=") return bool(cmp != 0)
+        if (cmp == 2) return bool(false)
+        if (op == "<") return bool(cmp < 0)
+        if (op == "<=") return bool(cmp <= 0)
+        if (op == ">") return bool(cmp > 0)
+        return bool(cmp >= 0)
+    }
+    return num(arithmetic(op,numberOf(vm,a),numberOf(vm,b)))
+}
+
+fun slot(store: MutableMap<String,Value>, frame: Int, name: String): String {
+    if (frame == 0) return name.clone()
+    val key = "${frame}:"+name
+    return if (store.contains(key)) key.clone() else name.clone()
+}
+
+fun global(store: MutableMap<String,Value>, name: String): Value = store[name] ?: nil()
+fun setting(vm: Machine, store: MutableMap<String,Value>, name: String): String = text(vm,global(store,name))
+
+fun arrayId(inout vm: Machine, inout store: MutableMap<String,Value>, name: String): Int {
+    val key = slot(store,vm.frame,name)
+    val value = global(store,key)
+    if (value.tag == 4) return value.id
+    if (value.tag != 0) problem("can't use scalar \""+name+"\" as array")
+    val id = vm.unique()
+    store[key] = Value(4,0.0,id)
+    return id
+}
+
+fun indexKey(array: Int, key: String): String = "@${array}:"+key
+fun indexes(store: MutableMap<String,Value>, array: Int): MutableList<String> {
+    val prefix = indexKey(array,"")
+    var list: MutableList<String> = mutableListOf()
+    for ((key,value) in store) {
+        if (key.startsWith(prefix)) {
+            val part = key.sliceBytes(prefix.byteLength(),key.byteLength())
+            when (part) {
+                is Ok -> list.add(part.success)
+                is Err -> problem("invalid subscript")
+            }
+        }
+    }
+    return list
+}
+
+fun clearArray(inout store: MutableMap<String,Value>, id: Int): Unit {
+    val keys = indexes(store,id)
+    for (key in keys) {
+        val removed = store.remove(indexKey(id,key))
+    }
+}
+
+fun currentLine(vm: Machine): String = text(vm,vm.row)

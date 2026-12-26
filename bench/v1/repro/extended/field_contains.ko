@@ -1,0 +1,7 @@
+class Flags(val entries: MutableMap<String, String>) {
+    borrow fun has(k: String): Boolean = this.entries.contains(k)
+}
+fun main(): Unit {
+    val flags = Flags(mutableMapOf())
+    if (flags.has("x")) println("x")
+}

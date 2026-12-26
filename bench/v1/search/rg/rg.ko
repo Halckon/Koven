@@ -1,0 +1,358 @@
+package rg
+import koven.io.*
+import koven.time.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.*
+import runes.*
+import wire.*
+
+fun compileAll(o: Config): MutableList<Regex> {
+    var result: MutableList<Regex> = mutableListOf()
+    val mode = o.get("case","")
+    val literal = o.has("fixed-strings")
+    val table = lowerRanges()
+    borrow val patterns = o.patterns
+    for (source in patterns) {
+        var fold = mode == "ignore-case" || mode == "smart-case"
+        if (mode == "smart-case") {
+            for (c in source.toCharArray()) {
+                if (lower(c.code,table) != c.code) fold = false
+            }
+        }
+        result.add(grepPattern(source,o,fold,literal))
+    }
+    return result
+}
+
+fun locate(pats: MutableList<Regex>, chars: Array<Char>, from: Int, whole: Boolean, word: Boolean): Hit {
+    var start = -1
+    var end = -1
+    for (p in pats) {
+        val m = find(p,chars,from,whole,word)
+        if (m.start >= 0 && (start < 0 || m.start < start)) {
+            start = m.start
+            end = m.end
+        }
+    }
+    return Hit(start,end)
+}
+
+fun spans(line: String, pats: MutableList<Regex>, o: Config): MutableList<Hit> {
+    var hits: MutableList<Hit> = mutableListOf()
+    val whole = o.has("line-regexp")
+    val words = o.has("word-regexp")
+    val offsets = o.has("column") || o.has("byte-offset") || o.has("vimgrep")
+    val all = ansi(o) || o.has("stats") || o.has("json") || o.has("multiline") || o.has("only-matching") || o.has("replace-enabled") || o.has("count-matches") || o.has("vimgrep")
+    if (!all && !words && !offsets && o.has("fixed-strings") && o.get("case","") == "") {
+        borrow val texts = o.patterns
+        for (text in texts) {
+            if ((whole && text == line) || (!whole && line.contains(text))) {
+                hits.add(Hit(0,0))
+                break
+            }
+        }
+        return hits
+    }
+    val chars = line.toCharArray()
+    var cursor = 0
+    var previous = -1
+    while (cursor <= chars.size) {
+        val hit = locate(pats,chars,cursor,whole,words)
+        if (hit.start < 0) break
+        val begin = hit.start
+        val end = hit.end
+        if (end != begin || previous != begin) hits.add(hit)
+        if (!all || whole) break
+        previous = end
+        cursor = if (end == begin) end+1 else end
+    }
+    return hits
+}
+
+fun separator(s: String): String {
+    if (s == "\\t") return "\t"
+    if (s == "\\n") return "\n"
+    if (s == "\\0") return "\0"
+    if (s == "\\\\") return "\\"
+    if (s.startsWith("\\x") && s.byteLength() == 4) {
+        var n = 0
+        for (c in cut(s,2,4).toCharArray()) {
+            if (c >= '0' && c <= '9') n = n*16+c.code-48
+            else if (c >= 'A' && c <= 'F') n = n*16+c.code-55
+            else if (c >= 'a' && c <= 'f') n = n*16+c.code-87
+            else fatal("Invalid hex escape")
+        }
+        return "${Char(n)}"
+    }
+    return s.clone()
+}
+
+fun label(path: String, o: Config): String {
+    if (path == "-") return if (o.has("json")) "<stdin>" else "(standard input)"
+    val sep = separator(o.get("path-separator","/"))
+    if (sep == "/") return path.clone()
+    return buildString { b ->
+        for (c in path.toCharArray()) {
+            if (c == '/') b.append(sep)
+            else b.append(c)
+        }
+    }
+}
+
+fun prefix(o: Config, name: String, number: Int, column: Int, offset: Int, context: Boolean): String {
+    val sep = if (context) separator(o.get("field-context-separator","-")) else separator(o.get("field-match-separator",":"))
+    var s = ""
+    if (name != "" && !o.has("heading")) s = paint(name,"path",o) + (if (o.has("null")) "\0" else sep.clone())
+    val col = o.has("column") || (o.has("vimgrep") && !o.has("no-column"))
+    if ((o.has("line-number") || o.has("pretty") || o.has("vimgrep") || col) && !o.has("no-line-number")) s = s + paint("${number}","line",o) + sep
+    if (col && column > 0) s = s + paint("${column}","column",o) + sep
+    if (o.has("byte-offset")) s = s + paint("${offset}","column",o) + sep
+    return s
+}
+
+fun shorten(line: String, o: Config, count: Int, context: Boolean): String {
+    val limit = o.num("max-columns",0)
+    val text = if (o.has("trim")) line.trimStart() else line.clone()
+    if (limit == 0 || text.byteLength() <= limit) return text
+    if (o.has("max-columns-preview")) {
+        val a = text.toCharArray()
+        if (a.size <= limit) return text
+        val visible = segment(a,0,limit)
+        if (o.has("vimgrep") || o.has("only-matching")) return visible + " [... 0 more matches]"
+        if (o.has("multiline") || o.has("replace-enabled") || o.has("column") || o.get("color","") == "always") {
+            val plural = if (count == 1) "" else "es"
+            return visible + " [... ${count} more match" + plural + "]"
+        }
+        return visible + " [... omitted end of long line]"
+    }
+    if (context) return "[Omitted long context line]"
+    if (!o.has("replace-enabled") && !o.has("column") && !o.has("multiline")) return "[Omitted long matching line]"
+    val plural = if (count == 1) "" else "es"
+    return "[Omitted long line with ${count} match" + plural + "]"
+}
+
+fun display(o: Config, pats: MutableList<Regex>, name: String, line: String, number: Int, offset: Int,
+            hits: MutableList<Hit>, context: Boolean, eol: String): String {
+    if (context || hits.size == 0) {
+        val p = prefix(o,name,number,0,offset,context)
+        return p + shorten(line,o,hits.size,context) + eol
+    }
+    val only = o.has("only-matching")
+    val each = only || o.has("vimgrep")
+    val replace = o.has("replace-enabled")
+    val value = o.get("replace","")
+    if (!each && !replace && !o.has("column") && !ansi(o)) {
+        return prefix(o,name,number,1,offset,false) + shorten(line,o,hits.size,false) + eol
+    }
+    val chars = line.toCharArray()
+    var result = ""
+    var cursor = 0
+    var leader = ""
+    var hidden = hits.size
+    val limit = o.num("max-columns",0)
+    for (hit in hits) {
+        val start = hit.start
+        val end = hit.end
+        val bytes = segment(chars,0,start).byteLength()
+        val s = segment(chars,start,end)
+        val sub = if (replace) substitute(pats,chars,hit,value,o) else s.clone()
+        if (each) {
+            val p = prefix(o,name,number,bytes+1,offset+(if (only) bytes else 0),false)
+            val section = if (only && limit == 0) paint(sub,"match",o) else if (only) sub.clone() else line.clone()
+            result = result + p + shorten(section,o,hits.size,false) + eol
+        } else {
+            if (leader == "") leader = prefix(o,name,number,bytes+1,offset,false)
+            result = result + segment(chars,cursor,start)
+            if (limit > 0 && result.toCharArray().size < limit) hidden = hidden-1
+            result = result + (if (limit == 0) paint(sub,"match",o) else sub.clone())
+            cursor = end
+        }
+    }
+    if (!each) {
+        val rest = result + segment(chars,cursor,chars.size)
+        val n = if (o.has("max-columns-preview")) hidden else hits.size
+        result = leader + shorten(rest,o,n,false) + eol
+    }
+    return result
+}
+
+fun rawOutput(s: String, o: Config): Unit {
+    if (o.has("host-raw")) {
+        val status = stdout.write(s)
+        if (status is Err) exitProcess(2)
+    } else output(s)
+}
+
+fun output(s: String): Unit {
+    val result = stdout.write(printable(s))
+    if (result is Err) exitProcess(2)
+}
+
+class Outcome(val found: Boolean, val lines: Int, val total: Int, val bytes: Int, val printed: Long)
+
+fun scan(text: String, filename: String, show: Boolean, previous: Boolean, o: Config, pats: MutableList<Regex>, bin: Binary): Outcome {
+    if (o.has("multiline") || o.has("json")) {
+        if (bin.skip && bin.stop == 0) return Outcome(false,0,0,0,0L)
+        if (bin.skip) {
+            val section = beforeBinary(text,bin.stop)
+            return scanBlocks(section,filename,show,previous,o,pats,bin)
+        }
+        return scanBlocks(text,filename,show,previous,o,pats,bin)
+    }
+    val invert = o.has("invert-match")
+    val without = o.has("files-without-match")
+    val list = without || o.has("files-with-matches")
+    val quiet = o.has("quiet")
+    val stats = o.has("stats") || o.has("json")
+    val countHits = o.has("count-matches") || (o.has("only-matching") && o.has("count"))
+    val counts = countHits || o.has("count")
+    val name = if (show) filename.clone() else ""
+    val before = o.num("before-context",o.num("context",0))
+    val after = o.num("after-context",o.num("context",0))
+    val context = before > 0 || after > 0
+    val pass = o.has("passthru")
+    val max = o.num("max-count",2147483647)
+    val delim = if (o.has("null-data")) "\0" else "\n"
+    val eol = if (o.has("crlf")) "\r\n" else delim.clone()
+    if (bin.skip && (bin.stop == 0 || counts || without)) return Outcome(false,0,0,0,0L)
+    val split = text.split(delim)
+    val lines = when (split) {
+        is Ok -> split.success
+        is Err -> fatal("invalid line terminator")
+    }
+    var end = lines.size
+    if ((text == "" || text.endsWith(delim)) && end > 0) end = end-1
+    var offsets = Array<Int>(end) { n -> 0 }
+    var matches = 0
+    var total = 0
+    var emitted = -1
+    var last = -1
+    var i = 0
+    var offset = 0
+    while (i < end) {
+        offsets[i] = offset
+        val raw = lines[i].clone()
+        val n = byteSize(raw)
+        val suppress = bin.offset >= 0 && offset+n+1 > bin.stop
+        if (suppress && (bin.skip || (matches > 0 && !counts && !stats))) break
+        val line = if (o.has("crlf") && raw.endsWith("\r")) cut(raw,0,raw.byteLength()-1) else raw.clone()
+        if (!pass && matches >= max && i > last) break
+        val hits = spans(line,pats,o)
+        val selected = matches < max && ((hits.size != 0) != invert)
+        if (selected) {
+            matches = matches+1
+            total = total+hits.size
+            last = if (after > end-i) end else i+after
+            if ((quiet || list) && !stats) break
+        }
+        if (!selected && matches > 0 && o.has("stop-on-nonmatch")) break
+        if (!suppress && !counts && !list && !quiet && (selected || i <= last || pass)) {
+            if (emitted == -1 && show && o.has("heading")) output((if (previous) "\n" else "") + paint(name,"path",o) + "\n")
+            var from = if (selected && before < i) i-before else if (selected) 0 else i
+            if (from <= emitted) from = emitted+1
+            if (context && emitted >= 0 && from > emitted+1 && !o.has("no-context-separator")) output(separator(o.get("context-separator","--")) + "\n")
+            while (from < i) {
+                rawOutput(display(o,pats,name,lines[from],from+1,offsets[from],hits,true,eol),o)
+                from = from+1
+            }
+            rawOutput(display(o,pats,name,line,i+1,offset,hits,!selected,eol),o)
+            emitted = i
+        }
+        offset = offset+n+1
+        i = i+1
+    }
+    val found = matches > 0
+    if (found && bin.offset >= 0 && !list && !counts && !quiet) binaryMessage(name,bin)
+    if (list && !quiet && found != without) output(filename + (if (o.has("null")) "\0" else "\n"))
+    if (!list && !quiet && counts && (found || o.has("include-zero"))) {
+        val n = if (countHits && !invert) total else matches
+        if (show) output(name + (if (o.has("null")) "\0" else ":"))
+        output("${n}\n")
+    }
+    return Outcome(found != without,matches,total,if (offset > text.byteLength()) text.byteLength() else offset,0L)
+}
+
+public fun run(args: Array<String>): Result<Unit, IoError> {
+    val o = options(args)
+    val pats = compileAll(o)
+    val targets = collect(o)
+    if (o.has("host-plan")) {
+        filePlan(targets.files,o)
+        return stdout.flush()
+    }
+    if (o.get("pre","") != "" && o.get("host-index","") == "") fatal("preprocessor requires the process relay")
+    val show = !o.has("no-filename") && (o.has("with-filename") || o.has("vimgrep") || targets.recursive || o.paths.size > 1)
+    return visit(o,pats,targets.files,show)
+}
+
+fun visit(o: Config, pats: MutableList<Regex>, files: MutableList<Source>, show: Boolean): Result<Unit,IoError> {
+    var found = false
+    val mark = markNow()
+    var matched = 0
+    var searched = 0
+    var lines = 0
+    var total = 0
+    var bytes = 0L
+    var printed = 0L
+    var errors = false
+    for (source in files) {
+        val path = source.path.clone()
+        if (source.error != "") {
+            errors = true
+            if (!o.has("no-messages")) stderr.write("rg: " + path + ": " + source.error + "\n")?
+            continue
+        }
+        val name = label(path,o)
+        if (o.has("files")) {
+            if (!o.has("quiet")) output(name + (if (o.has("null")) "\0" else "\n"))
+            found = true
+            continue
+        }
+        val file = if (path == "-") "/dev/stdin" else o.get("file:" + path,path)
+        val data = File.readBytes(file,67108864)
+        when (data) {
+            is Err -> {
+                if (!o.has("no-messages")) stderr.write("rg: " + path + ": " + data.error.description + "\n")?
+                errors = true
+            }
+            is Ok -> {
+                val dataText = inputFile(data.success,path,o)
+                val bin = binaryInfo(dataText,o,!source.explicit,pats)
+                val text = if (bin.offset >= 0 && !bin.skip) convertNul(dataText) else dataText.clone()
+                val result = scan(text,name,show,found,o,pats,bin)
+                searched = searched+1
+                lines = lines+result.lines
+                total = total+result.total
+                bytes = bytes+result.bytes.toLong()
+                printed = printed+result.printed
+                if (result.found) {
+                    found = true
+                    matched = matched+1
+                }
+                if (found && o.has("quiet") && !o.has("stats")) break
+            }
+        }
+    }
+    if (files.size == 0 && o.has("implicit") && !o.has("files")) {
+        errors = true
+        if (!o.has("no-messages")) {
+            stderr.write("rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped.\n")?
+        }
+    }
+    if (o.has("json")) {
+        val elapsed = mark.elapsedNow()
+        val ns = elapsed.inWholeNanoseconds
+        val summary = stats(ns,searched,matched,bytes,printed,lines,total)
+        output("{\"type\":\"summary\",\"data\":{\"elapsed_total\":" + duration(ns) + ",\"stats\":" + summary + "}}\n")
+    } else if (o.has("stats")) {
+        val elapsed = mark.elapsedNow()
+        val seconds = elapsed.inWholeNanoseconds.toDouble() / 1000000000.0
+        println("\n${total} matches\n${lines} matched lines\n${matched} files contained matches")
+        println("${searched} files searched\n${bytes} bytes searched\n${seconds} seconds")
+    }
+    stdout.flush()?
+    if (errors && !(found && o.has("quiet"))) exitProcess(2)
+    if (!found) exitProcess(1)
+    return stderr.flush()
+}

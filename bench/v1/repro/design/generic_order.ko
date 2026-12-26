@@ -1,0 +1,21 @@
+import koven.algorithms.*
+import koven.text.*
+
+// Use exactly one comparator-driven generic function at two concrete
+// types, including a non-copyable record. The order of equal keys is
+// explicit because V1 sortWith does not guarantee stability.
+fun <T> order(inout values: MutableList<T>, compare: (T,T) -> Int): Unit {
+    values.sortWith(compare)
+}
+class Row(val name: String, val n: Int, val index: Int)
+fun main(): Unit {
+    var ints = mutableListOf(4,2,3,1)
+    order(&ints) { a,b -> a-b }
+    for (n in ints) { println("${n}") }
+    var rows = mutableListOf(Row("b",2,0),Row("a",1,1),Row("c",2,2))
+    val reverse = -1
+    order(&rows) { a,b ->
+        if (a.n == b.n) a.index-b.index else reverse*(a.n-b.n)
+    }
+    for (row in rows) { println(row.name) }
+}

@@ -1,0 +1,15 @@
+import koven.concurrent.*
+
+fun emit(s: String): Unit {
+    var i = 0
+    while (i < 1000) {
+        println(s)
+        i = i + 1
+    }
+}
+
+fun main(): Unit {
+    val other: Thread<Unit> = thread(move { emit("a") })
+    emit("b")
+    other.join()
+}

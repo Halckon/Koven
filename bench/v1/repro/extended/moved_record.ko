@@ -1,0 +1,7 @@
+class Event(val body: String)
+fun main(): Unit {
+    var original = Event("first")
+    val other = original
+    println(original.body)
+    println(other.body)
+}

@@ -1,0 +1,100 @@
+package goawk
+import koven.text.*
+import pattern.segment
+
+fun modeChar(name: String, value: String): Char {
+    val chars = value.toCharArray()
+    if (chars.size != 1) problem("invalid CSV/TSV "+name+" \""+value+"\"")
+    return chars[0]
+}
+
+fun mode(inout vm: Machine, input: Boolean, s: String): String {
+    val parts = separate(s.toCharArray()," ",false,vm.regexes,-1)
+    val name = if (parts.size > 0) parts[0].clone() else ""
+    val type = if (input) "input" else "output"
+    if (name != "" && name != "csv" && name != "tsv") problem("invalid "+type+" mode \""+name+"\"")
+    val defaultSep = if (name == "tsv") '\t' else ','
+    var sep = defaultSep
+    var comment = Char(0)
+    var header = false
+    var i = 1
+    while (i < parts.size) {
+        val a = parts[i].toCharArray()
+        var j = 0
+        while (j < a.size && a[j] != '=') { j = j+1 }
+        val key = segment(a,0,j)
+        val value = if (j == a.size) "" else segment(a,j+1,a.size)
+        if (key == "separator") sep = modeChar(key,value)
+        else if (key == "comment" && input) comment = modeChar("comment character",value)
+        else if (key == "header" && input) {
+            if (value == "" || value == "true") header = true
+            else if (value == "false") header = false
+            else problem("invalid header value \""+value+"\"")
+        } else problem("invalid "+type+" mode key \""+key+"\"")
+        i = i+1
+    }
+    if (input) {
+        vm.inputMode = name.clone()
+        vm.csvSep = sep
+        vm.csvComment = comment
+        vm.header = header
+    } else {
+        vm.outputMode = name.clone()
+        vm.outputSep = sep
+    }
+    var result = name.clone()
+    if (sep != defaultSep) result = result+" separator="+sep.toString()
+    if (comment.code > 0) result = result+" comment="+comment.toString()
+    if (header) result = result+" header"
+    return result
+}
+
+fun csvFields(s: String, sep: Char): MutableList<String> {
+    var data: MutableList<String> = mutableListOf()
+    val a = s.toCharArray()
+    var i = 0
+    while (i <= a.size) {
+        val start = i
+        if (i < a.size && a[i] == '"') {
+            i = i+1
+            var quoted = ""
+            var from = i
+            while (i < a.size) {
+                if (a[i] == '"') {
+                    if (i+1 == a.size || a[i+1] == sep) {
+                        quoted = quoted+segment(a,from,i)
+                        i = i+1
+                        from = i
+                        break
+                    }
+                    if (a[i+1] == '"') {
+                        quoted = quoted+segment(a,from,i+1)
+                        i = i+1
+                        from = i+1
+                    }
+                }
+                i = i+1
+            }
+            data.add(quoted+segment(a,from,i))
+        } else {
+            while (i < a.size && a[i] != sep) { i = i+1 }
+            data.add(segment(a,start,i))
+        }
+        i = i+1
+    }
+    return data
+}
+
+fun quoteCSV(s: String, sep: Char): String {
+    val a = s.toCharArray()
+    if (a.size == 0) return ""
+    if (!blank(a[0]) && !s.contains(sep.toString()) && !s.contains("\"") && !s.contains("\n") && !s.contains("\r") && s != "\\.") return s.clone()
+    return buildString { b ->
+        b.append('"')
+        for (c in a) {
+            if (c == '"') b.append('"')
+            b.append(c)
+        }
+        b.append('"')
+    }
+}

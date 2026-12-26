@@ -1,0 +1,6 @@
+import koven.io.*
+fun main(): Result<Unit,IoError> {
+    val data = File.readBytes("/dev/stdin",1024)?
+    println("${data.size}")
+    return stdout.flush()
+}

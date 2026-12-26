@@ -1,0 +1,7 @@
+class Args(val entries: MutableList<String>) {
+    borrow fun file(i: Int): String = this.entries[i].clone()
+}
+fun main(): Unit {
+    val args = Args(mutableListOf("x"))
+    println(args.file(0))
+}

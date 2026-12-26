@@ -1,0 +1,75 @@
+package csvtool
+import koven.text.*
+import numbers.*
+
+class Sample(val kind: Int, val n: Long, val x: Double)
+
+// Preserve integer extrema and sums through i64::MAX. A decimal literal
+// outside the signed range still participates in xsv's float inference.
+fun sampleValue(text: String): Sample {
+    if (text == "") return Sample(0,0L,0.0)
+    val whole = parseLong(text)
+    if (whole is Ok) return Sample(1,whole.success,whole.success.toDouble())
+    val parsed = number(text)
+    if (parsed.kind < 3) return Sample(2,0L,parsed.value)
+    val lower = buildString { b ->
+        for (c in text.toCharArray()) {
+            if (c >= 'A' && c <= 'Z') b.append(Char(c.code+32))
+            else b.append(c)
+        }
+    }
+    if (lower == "inf" || lower == "+inf" || lower == "infinity" || lower == "+infinity") return Sample(2,0L,number("1e309").value)
+    if (lower == "-inf" || lower == "-infinity") return Sample(2,0L,number("-1e309").value)
+    if (lower == "nan" || lower == "+nan" || lower == "-nan") {
+        val inf = number("1e309").value
+        return Sample(2,0L,inf-inf)
+    }
+    return Sample(3,0L,0.0)
+}
+
+// Match the pinned Rust release build's signed wrapping sum explicitly.
+fun integerSum(a: Long, n: Long): Long {
+    val high = 9223372036854775807L
+    val low = -high-1L
+    if (n > 0L && a > high-n) return low+(a-(high-n)-1L)
+    if (n < 0L && a < low-n) return high-((low-n-1L)-a)
+    return a+n
+}
+
+fun statsText(n: Double): String {
+    if (n != n) return "NaN"
+    if (n != 0.0 && n+n == n) return if (n < 0.0) "-inf" else "inf"
+    val text = decimal(n)
+    val mark = text.indexOfBytes("E")
+    if (mark < 0) return text
+    val negative = n < 0.0
+    val digits = part(text,if (negative) 1 else 0,mark).toCharArray()
+    val exponent = integer(part(text,mark+1,text.byteLength()))
+    var end = digits.size
+    while (end > 1 && digits[end-1] == '0') { end = end-1 }
+    return buildString { b ->
+        if (negative) b.append('-')
+        var places = 0
+        if (exponent < 0) {
+            b.append("0.")
+            var zeros = -exponent-1
+            while (zeros > 0) {
+                b.append('0')
+                zeros = zeros-1
+            }
+        }
+        var i = 0
+        while (i < end) {
+            if (digits[i] != '.') {
+                if (exponent >= 0 && places == exponent+1) b.append('.')
+                b.append(digits[i])
+                places = places+1
+            }
+            i = i+1
+        }
+        while (places <= exponent) {
+            b.append('0')
+            places = places+1
+        }
+    }
+}

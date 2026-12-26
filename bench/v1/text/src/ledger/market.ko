@@ -1,0 +1,253 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+
+fun cutoff(o: Options): String {
+    if (o.has("--end")) return shifted(o.opt("--end"),-1)
+    if (o.has("--now")) return o.opt("--now")
+    return "9999/12/31"
+}
+
+fun quantity(n: Long, symbol: String, styles: MutableMap<String,Style>): Amount {
+    val style = styles[symbol] ?: Style(0,true,false,false,false)
+    return Amount(symbol.clone(),n,style)
+}
+
+fun marketTarget(source: String, date: String, quotes: MutableList<Quote>): String {
+    var dst = ""
+    for (q in quotes) {
+        if (q.day > date || (q.day == date && q.clock > "00:00:00")) break
+        if (q.source == source) dst = q.target.clone()
+    }
+    return dst
+}
+
+// Look up the newest quote for each pair on the valuation date. Search
+// direct edges before longer paths, and divide on reverse edges so a
+// repeating inverse is not rounded before applying it to the quantity.
+fun convert(a: Amount, target: String, day: String, book: Book): Amount = route(a,target,day,book,book.rates)
+
+fun route(a: Amount, target: String, day: String, book: Book, rates: MutableList<Quote>): Amount {
+    if (a.symbol == "s" && target == "h") return Amount("h",rounded(a.n/3600L,2),Style(2,false,false,false,false))
+    val src = canonicalName(book.names,"commodity",a.symbol)
+    val dst = canonicalName(book.names,"commodity",target)
+    if (src == dst) return quantity(a.n,dst,book.styles)
+    if (src == "" || dst == "") return copyAmount(a)
+    var found: MutableMap<String,Long> = mutableMapOf()
+    var queue: MutableList<String> = mutableListOf()
+    queue.add(src.clone())
+    found[src.clone()] = a.n
+    var index = 0
+    while (index < queue.size) {
+        val key = queue[index].clone()
+        index = index+1
+        val n = found[key] ?: 0L
+        var i = rates.size
+        while (i > 0) {
+            i = i-1
+            if (!visibleAt(rates[i],day) || rates[i].rate == 0L) continue
+            val from = adjacent(rates[i],false) == key
+            if (!from && adjacent(rates[i],true) != key) continue
+            val other = adjacent(rates[i],from)
+            if (found.contains(other)) continue
+            val rate = rates[i].rate
+            val value = if (from) multiply(n,rate) else divide(n,rate)
+            found[other.clone()] = value
+            if (other == dst) break
+            queue.add(other)
+        }
+        if (found.contains(dst)) break
+    }
+    if (!found.contains(dst)) return copyAmount(a)
+    val n = found[dst] ?: 0L
+    return quantity(n,dst,book.styles)
+}
+
+fun visibleAt(q: Quote, day: String): Boolean =
+    q.day < day || (q.day == day && q.clock == "00:00:00")
+
+fun adjacent(q: Quote, forward: Boolean): String = if (forward) q.target.clone() else q.source.clone()
+
+fun costBasis(p: Posting, o: Options): Amount {
+    if (!p.raw.contains(" {")) return copyAmount(p.weight)
+    val text = before(after(p.raw," {"),"}").trim()
+    val total = text.startsWith("{")
+    var value = if (total) rest(text,1) else text.clone()
+    if (value.startsWith("=")) value = rest(value,1).trim()
+    if (value == "") return copyAmount(p.weight)
+    val price = amount(value,"",o.has("--decimal-comma"))
+    val n = if (total) (if (p.units.n < 0L) -price.n else price.n) else multiply(p.units.n,price.n)
+    return Amount(price.symbol.clone(),n,price.style)
+}
+
+fun valuation(a: Amount, day: String, book: Book, o: Options): Amount {
+    val src = canonicalName(book.names,"commodity",a.symbol)
+    val target = before(o.opt("--exchange"),"=").trim()
+    if (target != "" && target != a.symbol && get(book.names,code("value",src)) == "") {
+        for (goal in split(target,",")) {
+            val symbol = before(goal.trim(),"!")
+            val converted = convert(a,symbol,day,book)
+            if (converted.symbol == canonicalName(book.names,"commodity",symbol)) return converted
+        }
+        return copyAmount(a)
+    }
+    val fixed = get(book.names,code("value",src))
+    if (fixed != "") {
+        val cost = amount(fixed,"",false)
+        return Amount(cost.symbol.clone(),multiply(a.n,cost.n),cost.style)
+    }
+    if (target != "" || a.symbol != src) return copyAmount(a)
+    val to = marketTarget(src,day,book.rates)
+    if (to == "") return copyAmount(a)
+    return convert(a,to,day,book)
+}
+
+fun pricePosting(p: Posting, day: String, book: Book, o: Options): Posting {
+    val basis = o.has("--basis")
+    val base = if (basis) costBasis(p,o) else if (o.has("--immediate")) copyAmount(p.weight) else copyAmount(p.units)
+    val use = o.has("--exchange") || (!basis && (!o.has("--immediate") || p.units.symbol == p.weight.symbol) &&
+        (o.has("--market") || o.has("--historical") || o.has("--gain")))
+    var a = if (use) valuation(base,day,book,o) else copyAmount(base)
+    if (use) {
+        var formula = o.opt("--value-expr")
+        if (o.has("--account-value-expr")) formula = o.opt("--account-value-expr")
+        if (o.has("--commodity-value-expr")) formula = o.opt("--commodity-value-expr")
+        val special = tagValue(p.note,"VALUE:")
+        if (special != "") formula = special.clone()
+        if (formula != "") {
+            var env = initial(o)
+            env["date"] = calendar(day)
+            env["amount"] = valOf(p.units)
+            val q = evalExpression(formula,&env,0)
+            if (q.kind != 1) unsupported("valuation expression")
+            val n = if (special != "") q.n else multiply(q.n,p.units.n)
+            a = Amount(q.text.clone(),n,q.style)
+        }
+    }
+    val displayStyle = a.style
+    val n = if (use && o.command != "bal" && a.symbol != p.units.symbol && !o.has("--unround") && !o.has("--no-rounding")) rounded(a.n,displayStyle.precision) else a.n
+    return Posting(p.account.clone(),copyAmount(p.units),Amount(a.symbol.clone(),n,displayStyle),p.note.clone(),
+        p.raw.clone(),p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun difference(t: Transaction, p: Posting, current: Posting, book: Book, o: Options): Long {
+    val basis = costBasis(p,o)
+    val unit = current.weight.symbol.clone()
+    val value = convert(basis,unit,postDate(t,p,o),book)
+    if (value.symbol != unit) return 0L
+    val delta = checkedAdd(current.weight.n,-value.n)
+    if (o.command == "bal") return delta
+    return rounded(delta,current.weight.style.precision)
+}
+
+fun gainPosting(p: Posting, gain: Long): Posting {
+    val paid = Amount(p.weight.symbol.clone(),gain,p.weight.style)
+    return Posting(p.account.clone(),copyAmount(p.units),paid,p.note.clone(),p.raw.clone(),p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun valuedPosts(t: Transaction, posts: MutableList<Posting>, day: String, book: Book, o: Options,
+                inout open: MutableMap<String,Long>, inout gains: MutableMap<String,Long>): MutableList<Posting> {
+    var result: MutableList<Posting> = mutableListOf()
+    for (p in posts) {
+        if (o.command == "reg" && selected(t,p,o)) add(&open,p.units.symbol,p.units.n)
+        val at = if (o.has("--historical") || o.has("--immediate")) postDate(t,p,o) else day.clone()
+        val current = pricePosting(p,at,book,o)
+        if (o.has("--gain")) {
+            val gain = difference(t,p,current,book,o)
+            if (gain != 0L || o.has("--empty")) result.add(gainPosting(current,gain))
+        } else {
+            if (o.has("--unrealized") && selected(t,p,o)) {
+                val gain = difference(t,p,current,book,o)
+                add(&gains,current.weight.symbol,gain)
+            }
+            result.add(current)
+        }
+    }
+    return result
+}
+
+fun renamed(t: Transaction, id: Int): Transaction = Transaction(id,t.date.clone(),t.effective.clone(),t.marker.clone(),
+    t.code.clone(),t.payee.clone(),t.note.clone(),t.header.clone())
+
+fun revalue(book: Book, open: MutableMap<String,Long>, first: String, last: String, o: Options,
+            inout result: MutableList<Entry>): Unit {
+    if (last <= first || open.size == 0 || o.has("--no-revalued")) return
+    for ((source,n) in open) {
+        if (n == 0L) continue
+        val base = quantity(n,source,book.styles)
+        val old = valuation(base,first,book,o)
+        val current = valuation(base,last,book,o)
+        if (current.symbol != old.symbol) continue
+        val delta = rounded(checkedAdd(current.n,-old.n),current.style.precision)
+        if (delta == 0L) continue
+        val amount = quantity(delta,current.symbol,book.styles)
+        val p = Posting("<Revalued>",copyAmount(amount),copyAmount(amount),"","","",false,false,"",0,false,false)
+        val t = Transaction(result.size,last.clone(),last.clone(),"","","Commodities revalued","","revaluation")
+        result.add(Entry(t,mutableListOf(p)))
+    }
+}
+
+fun valuedEntries(entries: MutableList<Entry>, book: Book, o: Options): MutableList<Entry> =
+    valueAll(entries,book,o,book.rates)
+
+fun valueAll(entries: MutableList<Entry>, book: Book, o: Options, rates: MutableList<Quote>): MutableList<Entry> {
+    val limit = cutoff(o)
+    val live = o.command == "reg" && !o.has("--historical") && !o.has("--immediate") && !o.has("--basis")
+    var result: MutableList<Entry> = mutableListOf()
+    var open: MutableMap<String,Long> = mutableMapOf()
+    var gains: MutableMap<String,Long> = mutableMapOf()
+    var prior = ""
+    var i = 0
+    for (e in entries) {
+        val day = dateOf(e.transaction,o)
+        if (live && day > prior) {
+            while (i < rates.size && dayOf(rates[i]) < day) {
+                val quoted = dayOf(rates[i])
+                if (quoted > prior && quoted <= limit) {
+                    revalue(book,open,prior,quoted,o,&result)
+                    prior = quoted
+                }
+                i = i+1
+            }
+            if (day <= limit) revalue(book,open,prior,day,o,&result)
+            prior = day.clone()
+        }
+        val t = renamed(e.transaction,result.size)
+        val posts = valuedPosts(t,e.posts,if (live) day.clone() else limit.clone(),book,o,&open,&gains)
+        result.add(Entry(t,posts))
+    }
+    if (live && prior < limit) {
+        while (i < rates.size && dayOf(rates[i]) <= limit) {
+            val quoted = dayOf(rates[i])
+            if (quoted > prior) {
+                revalue(book,open,prior,quoted,o,&result)
+                prior = quoted
+            }
+            i = i+1
+        }
+    }
+    if (live && prior != "" && prior < limit) revalue(book,open,prior,limit,o,&result)
+    if (o.has("--unrealized") && (o.command == "bal" || o.command == "cleared")) {
+        var units: MutableList<String> = mutableListOf()
+        for ((symbol,n) in gains) {
+            val style = quoteStyle(book.styles,symbol)
+            if (rounded(n,style.precision) != 0L) units.add(symbol.clone())
+        }
+        units.sort()
+        for (s in units) {
+            val n = gains[s] ?: 0L
+            val amount = quantity(-n,s,book.styles)
+            val custom = if (n > 0L) o.opt("--unrealized-gains") else o.opt("--unrealized-losses")
+            val fallback = if (n > 0L) "Equity:Unrealized Gains" else "Equity:Unrealized Losses"
+            val account = if (custom == "") fallback.clone() else custom.clone()
+            val post = Posting(account,copyAmount(amount),copyAmount(amount),"","","",false,false,"",0,false,false)
+            val t = Transaction(result.size,limit.clone(),limit.clone(),"","","Unrealized","","unrealized")
+            result.add(Entry(t,mutableListOf(post)))
+        }
+    }
+    return result
+}
+
+fun dayOf(q: Quote): String = q.day.clone()
+
+fun quoteStyle(styles: MutableMap<String,Style>, symbol: String): Style = styles[symbol] ?: unitStyle()

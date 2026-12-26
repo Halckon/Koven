@@ -1,0 +1,254 @@
+package logfile
+import binary.*
+
+// Zstandard frames with no external dictionary, up to 64 MiB per table block.
+// Retain entropy tables, repeated offsets and history across frame blocks.
+class ZState(var tree: Entropy, var ll: Entropy, var distance: Entropy, var ml: Entropy,
+             var first: Int, var second: Int, var third: Int, val window: Int) {
+    inout fun offset(v: Int, empty: Boolean): Int {
+        if (v > 3) {
+            this.third = this.second
+            this.second = this.first
+            this.first = v-3
+        } else {
+            val code = if (empty) v+1 else v
+            if (code == 1) return this.first
+            val prior = if (code == 2) this.second else if (code == 3) this.third else this.first-1
+            if (code != 2) this.third = this.second
+            this.second = this.first
+            this.first = prior
+        }
+        return this.first
+    }
+}
+
+fun lengths(a: Array<UByte>, inout bits: Reverse, code: Int, literal: Boolean): Int {
+    val small = if (literal) 16 else 32
+    if (code < small) return code+(if (literal) 0 else 3)
+    val k = code-small
+    if (literal && k >= 9) {
+        val n = k-3
+        return (1 shl n)+bits.read(a,n)
+    }
+    if (!literal && k >= 11) {
+        val n = k-4
+        return 3+(1 shl n)+bits.read(a,n)
+    }
+    if (k == 10) return 99+bits.read(a,5)
+    val width = if (k < 4) 1 else k/2
+    var base = 0
+    if (k < 4) base = 2*k
+    else if (k < 6) base = 8+4*(k-4)
+    else if (k < 8) base = 16+8*(k-6)
+    else base = 32+16*(k-8)
+    return (if (literal) 16 else 35)+base+bits.read(a,width)
+}
+
+fun sequenceCodes(a: Array<UByte>, at: Int, end: Int, inout ctx: ZState): Int {
+    if (at >= end) return -1
+    val mode = a[at].toInt()
+    if (mode%4 != 0) return -1
+    var pos = at+1
+    if (mode/64 != 3) {
+        ctx.ll = sequenceTable(a,pos,end,0,mode/64)
+        pos = ctx.ll.next
+    }
+    if (ctx.ll.log < 0) return -1
+    if (mode/16%4 != 3) {
+        ctx.distance = sequenceTable(a,pos,end,1,mode/16%4)
+        pos = ctx.distance.next
+    }
+    if (ctx.distance.log < 0) return -1
+    if (mode/4%4 != 3) {
+        ctx.ml = sequenceTable(a,pos,end,2,mode/4%4)
+        pos = ctx.ml.next
+    }
+    if (ctx.ml.log < 0) return -1
+    return pos
+}
+
+fun sequences(a: Array<UByte>, pos: Int, end: Int, count: Int, lit: Array<UByte>,
+              inout ctx: ZState, inout out: Array<UByte>, start: Int, limit: Int): Int {
+    var bits = reverse(a,pos,end)
+    var u = bits.read(a,ctx.ll.log)
+    var v = bits.read(a,ctx.distance.log)
+    var w = bits.read(a,ctx.ml.log)
+    var i = 0
+    var from = 0
+    var op = start
+    while (i < count) {
+        if (bits.left < 0) return -1
+        val ls = ctx.ll.entry(u)
+        val ds = ctx.distance.entry(v)
+        val ms = ctx.ml.entry(w)
+        if (ds.symbol > 26) return -1
+        val raw = (1 shl ds.symbol)+bits.read(a,ds.symbol)
+        val n = lengths(a,&bits,ms.symbol,false)
+        val len = lengths(a,&bits,ls.symbol,true)
+        val distance = ctx.offset(raw,len == 0)
+        if (distance <= 0 || distance > ctx.window || distance > op+len) return -1
+        if (len > lit.size-from || n+len > limit-op) return -1
+        val finish = op+len
+        while (op < finish) {
+            out[op] = lit[from]
+            from = from+1
+            op = op+1
+        }
+        while (op < finish+n) {
+            out[op] = out[op-distance]
+            op = op+1
+        }
+        i = i+1
+        if (i < count) {
+            u = ls.base+bits.read(a,ls.bits)
+            w = ms.base+bits.read(a,ms.bits)
+            v = ds.base+bits.read(a,ds.bits)
+        }
+    }
+    if (bits.left != 0 || lit.size-from > limit-op) return -1
+    while (from < lit.size) {
+        out[op] = lit[from]
+        op = op+1
+        from = from+1
+    }
+    return op
+}
+
+fun coded(a: Array<UByte>, start: Int, end: Int, inout ctx: ZState,
+          inout out: Array<UByte>, op: Int, limit: Int): Int {
+    val lit = literals(a,start,end,&ctx)
+    var at = lit.next
+    if (at < 0 || at >= end) return -1
+    val header = a[at].toInt()
+    at = at+1
+    if (header == 0) {
+        if (at != end || lit.data.size > limit-op) return -1
+        var j = 0
+        while (j < lit.data.size) {
+            out[op+j] = lit.data[j]
+            j = j+1
+        }
+        return op+j
+    }
+    var count = header
+    if (header == 255) {
+        if (at+2 > end) return -1
+        count = 32512+little(a,at,2).toInt()
+        at = at+2
+    } else if (header >= 128) {
+        if (at >= end) return -1
+        count = (header-128)*256+a[at].toInt()
+        at = at+1
+    }
+    val pos = sequenceCodes(a,at,end,&ctx)
+    if (pos < 0 || pos >= end) return -1
+    return sequences(a,pos,end,count,lit.data,&ctx,&out,op,limit)
+}
+
+// A streaming encoder can omit the content size. Bound the allocation
+// before decoding, with a maximum of 128 KiB per compressed block.
+fun capacity(a: Array<UByte>, start: Int, end: Int): Int {
+    var at = start
+    var total = 0
+    while (at+3 <= end) {
+        val header = little(a,at,3).toInt()
+        val kind = header/2%4
+        val n = header/8
+        if (kind == 3 || n > 131072) return -1
+        at = at+3+(if (kind == 1) 1 else n)
+        if (at > end) return -1
+        total = total+if (kind == 2) 131072 else n
+        if (total >= 67108864) return 67108864
+        if (header%2 == 1) return total
+    }
+    return -1
+}
+
+fun zstd(a: Array<UByte>, start: Int, end: Int): BlockData {
+    var stream = Cursor(start,end,true)
+    var all: MutableList<UByte> = mutableListOf()
+    while (stream.pos < end) {
+        val data = frame(a,&stream)
+        if (data.problem != "") return data
+        if (data.bytes.size > 67108864-all.size) return badBlock("zstd","length")
+        if (stream.pos == end && all.size == 0) return data
+        borrow val bytes = data.bytes
+        for (v in bytes) { all.add(v) }
+    }
+    if (start == end) return badBlock("zstd","length")
+    return BlockData(Array<UByte>(all.size) { i -> all[i] },"")
+}
+
+fun frame(a: Array<UByte>, inout stream: Cursor): BlockData {
+    val start = stream.pos
+    val end = stream.end
+    if (end-start >= 8 && (little(a,start,4) shr 4uL) == 0x184d2a5uL) {
+        val n = little(a,start+4,4)
+        if (n > (end-start-8).toULong()) return badBlock("zstd","contents")
+        stream.pos = start+8+n.toInt()
+        return BlockData(arrayOf<UByte>(),"")
+    }
+    if (end-start < 6 || little(a,start,4) != 0xfd2fb528uL) return badBlock("zstd","length")
+    val flag = a[start+4].toInt()
+    val single = (flag and 32) != 0
+    val fcs = if (!single && flag < 64) 0 else 1 shl (flag/64)
+    val dictionary = if (flag%4 == 0) 0 else 1 shl (flag%4-1)
+    var at = start+5
+    if ((flag and 8) != 0) return badBlock("zstd","length")
+    var window = 67108864
+    if (!single) {
+        val desc = a[at].toInt()
+        at = at+1
+        if (desc/8 < 16) {
+            val base = 1 shl (10+desc/8)
+            window = base+base/8*(desc%8)
+        }
+    }
+    if (at+dictionary+fcs > end) return badBlock("zstd","length")
+    if (little(a,at,dictionary) != 0uL) return badBlock("zstd","contents")
+    at = at+dictionary
+    val size = little(a,at,fcs)
+    if (size > 67108864uL) return badBlock("zstd","length")
+    val length = if (fcs == 0) capacity(a,at,end) else size.toInt()+(if (fcs == 2) 256 else 0)
+    if (length < 0) return badBlock("zstd","contents")
+    if (single) window = length
+    at = at+fcs
+    var out = Array<UByte>(length) { i -> 0u }
+    var ctx = ZState(absentTable(),absentTable(),absentTable(),absentTable(),1,4,8,window)
+    var op = 0
+    var last = false
+    val maxBlock = if (window < 131072) window else 131072
+    while (!last) {
+        if (at+3 > end) return badBlock("zstd","contents")
+        val hdr = little(a,at,3).toInt()
+        at = at+3
+        last = hdr%2 != 0
+        val kind = hdr/2%4
+        val n = hdr/8
+        val next = if (kind == 1) at+1 else at+n
+        if (n > maxBlock || next > end || kind == 3) return badBlock("zstd","contents")
+        if (kind < 2) {
+            if (n > length-op) return badBlock("zstd","contents")
+            var i = 0
+            while (i < n) {
+                out[op+i] = if (kind == 0) a[at+i] else a[at]
+                i = i+1
+            }
+            op = op+n
+        } else {
+            val limit = if (op+maxBlock < length) op+maxBlock else length
+            op = coded(a,at,next,&ctx,&out,op,limit)
+            if (op < 0) return badBlock("zstd","contents")
+        }
+        at = next
+    }
+    if (fcs != 0 && op != length) return badBlock("zstd","contents")
+    if ((flag and 4) != 0) {
+        if (at+4 > end || frameHash(out,op) != little(a,at,4)) return badBlock("zstd","contents")
+        at = at+4
+    }
+    stream.pos = at
+    if (op == length) return BlockData(out,"")
+    val trimmed = Array<UByte>(op) { i -> out[i] }
+    return BlockData(trimmed,"")
+}

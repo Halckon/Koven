@@ -1,0 +1,6 @@
+import koven.io.*
+fun main(): Result<Unit, IoError> {
+    val line = stdin.readLine(1024)?
+    if (line != null) println(line)
+    return stdout.flush()
+}

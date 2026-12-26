@@ -1,0 +1,6 @@
+import koven.time.*
+fun main(): Unit {
+    val mark = markNow()
+    val ns = mark.elapsedNow().inWholeNanoseconds
+    println("${ns >= 0L}")
+}

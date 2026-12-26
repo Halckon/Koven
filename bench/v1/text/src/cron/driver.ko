@@ -1,0 +1,381 @@
+package cron
+import dates.*
+// Supercronic cronexpr. Times are explicit and use a fixed RFC3339 offset.
+// Keep the calendar separate from expression parsing and output layouts.
+import koven.text.*
+import koven.io.*
+import koven.time.systemNow
+import koven.system.exitProcess
+
+fun error(why: String): Nothing {
+    val result = stderr.write("# cronexpr: "+why+"\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(1)
+}
+
+fun cut(s: String, i: Int, end: Int): String {
+    val result = s.sliceBytes(i,end)
+    return when (result) {
+        is Ok -> result.success
+        is Err -> error("bad field")
+    }
+}
+
+fun integer(s: String): Int {
+    val n = parseInt(s)
+    return when (n) {
+        is Ok -> n.success
+        is Err -> -1
+    }
+}
+
+fun split(s: String, sep: String): MutableList<String> {
+    val r = s.split(sep)
+    var items: MutableList<String> = mutableListOf()
+    when (r) {
+        is Ok -> {
+            for (v in r.success) {
+                if (v != "") items.add(v.clone())
+            }
+        }
+        is Err -> error("invalid separator")
+    }
+    return items
+}
+
+fun normalize(text: String): String {
+    if (text == "@yearly" || text == "@annually") return "0 0 1 1 *"
+    if (text == "@monthly") return "0 0 1 * *"
+    if (text == "@weekly") return "0 0 * * 0"
+    if (text == "@daily") return "0 0 * * *"
+    if (text == "@hourly") return "0 * * * *"
+    val chars = text.toCharArray()
+    return buildString { b ->
+        for (c in chars) {
+            if (c >= 'A' && c <= 'Z') b.append(Char(c.code+32))
+            else if (c == '\t' || c == '\n' || c == '\r') b.append(' ')
+            else b.append(c)
+        }
+    }
+}
+
+fun named(word: String, names: Array<String>): Int {
+    var i = 0
+    while (i < names.size) {
+        if (names[i] != "") {
+            val name = normalize(names[i])
+            if (word == name || word == cut(name,0,3)) return i
+        }
+        i = i+1
+    }
+    return -1
+}
+
+fun syntax(kind: Int, s: String): Nothing {
+    val keys = arrayOf("second","minute","hour","day-of-month","month","day-of-week","year")
+    error("syntax error in "+keys[kind]+" field: '"+s+"'")
+}
+
+fun term(kind: Int, s: String, min: Int, max: Int): Int {
+    var n = integer(s)
+    // The pinned Go parser accepts 01..07 but looks them up in a
+    // single-digit weekday table. Preserve its zero default (Sunday).
+    if (kind == 5 && (n == 7 || (n >= 0 && n < 8 && s.byteLength() == 2))) n = 0
+    if (n < 0 && kind == 4) n = named(s,months())
+    else if (n < 0 && kind == 5) n = named(s,week())
+    else if (kind != 6 && s.byteLength() > 2) syntax(kind,s)
+    if (n < min || n > max) syntax(kind,s)
+    return n
+}
+
+// The day fields also store selectors for L, LW, nW, dL and d#n. A plain
+// wildcard removes a restriction. A stepped wildcard is a restriction.
+fun field(kind: Int, text: String, min: Int, max: Int): Array<Boolean> {
+    val limit = if (kind == 3 || kind == 5) 68 else max+1
+    var flags = Array<Boolean>(limit) { i -> false }
+    val parts = split(text,",")
+    if (parts.size == 0) syntax(kind,text)
+    for (item in parts) {
+        val n = item.byteLength()
+        if (kind == 3 && item == "l") {
+            flags[33] = true
+            continue
+        }
+        if (kind == 3 && item.endsWith("w")) {
+            if (item == "lw") flags[34] = true
+            else flags[35+term(kind,cut(item,0,n-1),1,31)] = true
+            continue
+        }
+        if (kind == 5 && item.endsWith("l")) {
+            flags[8+term(kind,cut(item,0,n-1),0,6)] = true
+            continue
+        }
+        val hash = item.indexOfBytes("#")
+        if (kind == 5 && hash > 0) {
+            val nth = integer(cut(item,hash+1,n))
+            if (nth < 1 || nth > 5) syntax(kind,item)
+            flags[16+(nth-1)*7+term(kind,cut(item,0,hash),0,6)] = true
+            continue
+        }
+        val slash = item.indexOfBytes("/")
+        val range = if (slash < 0) item.clone() else cut(item,0,slash)
+        val step = if (slash < 0) 1 else integer(cut(item,slash+1,n))
+        if (step <= 0 || step > max) error("invalid interval "+item)
+        var lo = min
+        var hi = max
+        if (range == "*" || (range == "?" && slash < 0)) {
+            if ((kind == 3 || kind == 5) && slash < 0) flags[max+1] = true
+        } else {
+            val dash = range.indexOfBytes("-")
+            if (dash < 0) {
+                lo = term(kind,range,min,max)
+                if (slash < 0) hi = lo
+            } else {
+                lo = term(kind,cut(range,0,dash),min,max)
+                hi = term(kind,cut(range,dash+1,range.byteLength()),min,max)
+                if (lo > hi) error("invalid interval "+item+" (normalized to ${lo}-${hi})")
+            }
+        }
+        var j = lo
+        while (j <= hi) {
+            flags[j] = true
+            j = j+step
+        }
+    }
+    return flags
+}
+
+class Schedule(val secs: Array<Boolean>, val mins: Array<Boolean>, val hours: Array<Boolean>,
+               val dom: Array<Boolean>, val month: Array<Boolean>, val dow: Array<Boolean>,
+               val year: Array<Boolean>)
+
+fun parse(spec: String, strict: Boolean): Schedule {
+    val f = split(normalize(spec.trim())," ")
+    if (f.size < 5) error("missing field(s)")
+    if (strict && f.size > 7) error("too many fields")
+    val i = if (f.size >= 7) 1 else 0
+    val second = if (i == 1) f[0].clone() else "0"
+    val year = if (f.size >= 6) f[i+5].clone() else "*"
+    return Schedule(field(0,second,0,59),field(1,f[i],0,59),field(2,f[i+1],0,23),
+            field(3,f[i+2],1,31),field(4,f[i+3],1,12),field(5,f[i+4],0,6),field(6,year,1970,2099))
+}
+
+fun workday(d: Int, dow: Int, last: Int): Int {
+    if (dow == 6) return if (d == 1) 3 else d-1
+    if (dow == 0) return if (d == last) d-2 else d+1
+    return d
+}
+
+fun matches(dom: Array<Boolean>, dow: Array<Boolean>, d: Int, w: Int, last: Int): Boolean {
+    if (dom[32] && dow[7]) return true
+    if (!dow[7] && (dow[w] || (dow[8+w] && d+7 > last) || dow[16+(d-1)/7*7+w])) return true
+    if (dom[32]) return false
+    if (dom[d] || (dom[33] && d == last)) return true
+    if (dom[34] && workday(last,(w+last-d)%7,last) == d) return true
+    var day = if (d > 2) d-2 else 1
+    while (day <= d+2 && day <= last) {
+        if (dom[35+day] && workday(day,(w+day-d+7)%7,last) == d) return true
+        day = day+1
+    }
+    return false
+}
+
+value class Moment(val y: Int, val m: Int, val d: Int, val clock: Int)
+
+fun clockAt(s: Schedule, start: Int): Int {
+    var now = start
+    while (now < 86400) {
+        val hour = now/3600
+        val minute = now/60%60
+        if (!s.hours[hour]) now = (hour+1)*3600
+        else if (!s.mins[minute]) now = (now/60+1)*60
+        else if (!s.secs[now%60]) now = now+1
+        else return now
+    }
+    return -1
+}
+
+// Search at the coarsest failing unit. The next occurrence is strictly later.
+fun next(s: Schedule, t: Moment): Moment {
+    if (t.y == 1 && t.m == 1 && t.d == 1 && t.clock == 0) return Moment(0,0,0,0)
+    var y = if (t.y < 1970) 1970 else t.y
+    while (y <= 2099) {
+        if (s.year[y]) {
+            var m = if (y == t.y) t.m else 1
+            while (m <= 12) {
+                if (s.month[m]) {
+                    val last = days(y,m)
+                    var d = if (y == t.y && m == t.m) t.d else 1
+                    while (d <= last) {
+                        if (matches(s.dom,s.dow,d,weekday(y,m,d),last)) {
+                            val from = if (y == t.y && m == t.m && d == t.d) t.clock+1 else 0
+                            val clock = clockAt(s,from)
+                            if (clock >= 0) return Moment(y,m,d,clock)
+                        }
+                        d = d+1
+                    }
+                }
+                m = m+1
+            }
+        }
+        y = y+1
+    }
+    return Moment(0,0,0,0)
+}
+
+fun now(): Moment {
+    val t = systemNow()
+    var day = (t.epochSeconds/86400L).toInt()+1
+    var y = 1970
+    var m = 1
+    while (day > days(y,m)) {
+        day = day-days(y,m)
+        m = m+1
+        if (m == 13) {
+            m = 1
+            y = y+1
+        }
+    }
+    return Moment(y,m,day,(t.epochSeconds%86400L).toInt())
+}
+
+fun readDate(text: String): Moment {
+    val n = text.byteLength()
+    if (n == 0) return now()
+    if (n == 2) {
+        val year = integer(text)
+        if (year < 0) error("bad year")
+        return Moment(if (year < 69) year+2000 else year+1900,1,1,0)
+    }
+    if (n != 4 && n != 7 && n != 10 && n != 13 && n != 16 && n != 19 && n != 20 && n != 25) error("invalid time")
+    val y = integer(cut(text,0,4))
+    val m = if (n >= 7) integer(cut(text,5,7)) else 1
+    val d = if (n >= 10) integer(cut(text,8,10)) else 1
+    val hour = if (n >= 13) integer(cut(text,11,13)) else 0
+    val minute = if (n >= 16) integer(cut(text,14,16)) else 0
+    val second = if (n >= 19) integer(cut(text,17,19)) else 0
+    if (y < 0 || m < 1 || m > 12 || d < 1 || d > days(y,m)) error("invalid date")
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) error("invalid time")
+    val sep = arrayOf("-","-","T",":",":")
+    var i = 4
+    while (i < n && i < 19) {
+        if (cut(text,i,i+1) != sep[(i-4)/3]) error("invalid time")
+        i = i+3
+    }
+    return Moment(y,m,d,hour*3600+minute*60+second)
+}
+
+fun offset(s: String): String {
+    val n = s.byteLength()
+    if (n < 20 || (n == 20 && s.endsWith("Z"))) return "Z"
+    if (n != 25) error("invalid offset")
+    val zone = cut(s,19,25)
+    if (zone == "+00:00" || zone == "-00:00") return "Z"
+    val hh = integer(cut(zone,1,3))
+    val mm = integer(cut(zone,4,6))
+    if ((!zone.startsWith("+") && !zone.startsWith("-")) || cut(zone,3,4) != ":" || hh < 0 || hh > 24 || mm < 0 || mm > 60) error("invalid offset")
+    return zone
+}
+
+fun two(n: Int): String = if (n < 10) "0${n}" else n.toString()
+
+fun yearText(y: Int): String {
+    var s = y.toString()
+    while (s.byteLength() < 4) { s = "0"+s }
+    return s
+}
+
+fun stamp(t: Moment, zone: String): String {
+    return yearText(t.y)+"-"+two(t.m)+"-"+two(t.d)+"T"+two(t.clock/3600)+":"+two(t.clock/60%60)+":"+two(t.clock%60)+zone
+}
+
+fun format(t: Moment, layout: String, zone: String): String {
+    if (layout == "2006-01-02T15:04:05Z07:00") return stamp(t,zone)
+    if (layout == "2006-01-02T15:04:05Z") return stamp(t,"Z")
+    val monthsList = months()
+    val daysList = week()
+    val day = daysList[weekday(t.y,t.m,t.d)].clone()
+    val mon = monthsList[t.m].clone()
+    val hour = t.clock/3600
+    val h = (hour+11)%12+1
+    val min = t.clock/60%60
+    val sec = t.clock%60
+    val tz = if (zone == "Z") "+00:00" else zone.clone()
+    val compact = cut(tz,0,3)+cut(tz,4,6)
+    val tokens = arrayOf("Monday","January","Mon","Jan","MST","Z07:00","-07:00","Z0700","-0700",
+        "2006","06","01","02","03","04","05","15","PM","pm","1","2","3","4","5")
+    val values = arrayOf(day.clone(),mon.clone(),cut(day,0,3),cut(mon,0,3),if (zone == "Z") "UTC" else compact.clone(),
+        zone.clone(),tz.clone(),if (zone == "Z") "Z" else compact.clone(),compact.clone(),
+        yearText(t.y),two(t.y%100),two(t.m),two(t.d),two(h),two(min),two(sec),two(hour),
+        if (hour < 12) "AM" else "PM",if (hour < 12) "am" else "pm",
+        t.m.toString(),t.d.toString(),h.toString(),min.toString(),sec.toString())
+    val chars = layout.toCharArray()
+    return buildString { b ->
+        var pos = 0
+        var i = 0
+        while (i < chars.size) {
+            val c = chars[i]
+            val text = cut(layout,pos,layout.byteLength())
+            var j = 0
+            while (j < tokens.size && !text.startsWith(tokens[j])) { j = j+1 }
+            if (j < tokens.size) {
+                b.append(values[j])
+                i = i+tokens[j].byteLength()
+                pos = pos+tokens[j].byteLength()
+            } else {
+                b.append(c)
+                pos = pos+c.toString().byteLength()
+                i = i+1
+            }
+        }
+    }
+}
+
+public fun run(args: Array<String>): Unit {
+    if (args.size == 2 && (args[0] == "--strict" || args[0] == "--validate")) {
+        val schedule = parse(args[1],args[0] == "--strict")
+        return
+    }
+    if (args.size == 2 && !args[0].startsWith("-")) {
+        val schedule = parse(args[0]+" * * * * * *",false)
+        val at = next(schedule,readDate(args[1]))
+        if (at.y != 0) println(stamp(at,offset(args[1])))
+        return
+    }
+    var i = 0
+    var at = ""
+    var layout = "Mon, 02 Jan 2006 15:04:05 MST"
+    var count = 1
+    while (i < args.size && args[i].startsWith("-")) {
+        val flag = args[i].clone()
+        val eq = flag.indexOfBytes("=")
+        val opt = if (eq > 0) cut(flag,0,eq) else flag.clone()
+        i = i+1
+        var value = ""
+        if (eq > 0) value = cut(flag,eq+1,flag.byteLength())
+        else {
+            if (i >= args.size) error("missing flag value")
+            value = args[i].clone()
+            i = i+1
+        }
+        if (opt == "-t") at = value.clone()
+        else if (opt == "-l") layout = value.clone()
+        else if (opt == "-n") {
+            count = integer(value)
+            if (count < 0) error("bad count")
+            if (count == 0) count = 1
+        } else error("unknown flag "+opt)
+    }
+    if (i >= args.size) error("missing field(s)")
+    val spec = args[i].clone()
+    val schedule = parse(spec,false)
+    var time = readDate(at)
+    val zone = offset(at)
+    println("# \""+spec+"\" + \""+stamp(time,zone)+"\" =")
+    while (count > 0) {
+        time = next(schedule,time)
+        if (time.y == 0) break
+        println(format(time,layout,zone))
+        count = count-1
+    }
+}

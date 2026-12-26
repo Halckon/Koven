@@ -1,0 +1,159 @@
+package csvtool
+import koven.text.*
+
+fun column(t: Table, s: String, first: Int, fallback: Int): Int {
+    if (s == "") return fallback
+    var name = ""
+    var index = ""
+    var quoted = false
+    var bracket = false
+    var done = false
+    for (c in s.toCharArray()) {
+        if (done) die("Unexpected character after field index")
+        if (c == '"' && !bracket) quoted = !quoted
+        else if (c == '[' && !quoted) bracket = true
+        else if (bracket && c == ']') done = true
+        else if (bracket) index = index + "${c}"
+        else name = name + "${c}"
+    }
+    if (quoted || (bracket && !done)) die("Unclosed field name or index")
+    if (!s.startsWith("\"")) {
+        val n = parseInt(name)
+        when (n) {
+            is Ok -> {
+                val id = n.success
+                if (bracket || id < 1 || id > t.cols(0)) die("Field index out of range")
+                return id - 1
+            }
+            is Err -> {}
+        }
+    }
+    if (first == 0) die("Cannot select by name without headers")
+    var occurrence = if (bracket) integer(index) else 0
+    var i = 0
+    while (i < t.cols(0)) {
+        if (t.get(0, i) == name) {
+            if (occurrence == 0) return i
+            occurrence = occurrence - 1
+        }
+        i = i + 1
+    }
+    return die("Unknown field: " + name)
+}
+
+// Preserve order, repetitions, reversed ranges and quoted delimiters.
+fun columns(t: Table, spec: String, first: Int): MutableList<Int> {
+    var result: MutableList<Int> = mutableListOf()
+    val count = t.cols(0)
+    val omit = spec.startsWith("!")
+    val a = spec.toCharArray()
+    var i = if (omit) 1 else 0
+    if (i == a.size) {
+        var j = 0
+        while (j < count) {
+            result.add(j)
+            j = j + 1
+        }
+        return result
+    }
+    var quoted = false
+    var word = ""
+    var lo = -1
+    while (i <= a.size) {
+        val c = if (i == a.size) ',' else a[i]
+        if (c == '"') quoted = !quoted
+        if (!quoted && c == '-') {
+            if (lo != -1) die("Unexpected '-'")
+            lo = column(t, word, first, 0)
+            word = ""
+        } else if (!quoted && c == ',') {
+            if (word == "" && lo == -1) die("Empty selector")
+            val hi = column(t, word, first, count - 1)
+            if (lo < 0) lo = hi
+            val step = if (lo <= hi) 1 else -1
+            while (true) {
+                result.add(lo)
+                if (lo == hi) break
+                lo = lo + step
+            }
+            word = ""
+            lo = -1
+        } else word = word + "${c}"
+        i = i + 1
+    }
+    if (quoted) die("Unclosed quote")
+    if (!omit) return result
+    var kept: MutableList<Int> = mutableListOf()
+    i = 0
+    while (i < count) {
+        var found = false
+        for (n in result) {
+            if (n == i) found = true
+        }
+        if (!found) kept.add(i)
+        i = i + 1
+    }
+    return kept
+}
+
+fun fixed(t: Table, o: Options): Int {
+    if (o.has("--length")) return o.amount("--length", 1)
+    var size = 1
+    var i = 0
+    while (i < t.rows()) {
+        var n = t.cols(i)
+        while (n > size && t.get(i, n-1) == "") { n = n - 1 }
+        if (n > size) size = n
+        i = i + 1
+    }
+    return size
+}
+
+fun row(t: Table, i: Int, n: Int): String = buildString { b ->
+    var j = 0
+    while (j < n) {
+        val s = t.get(i, j)
+        if (j > 0) b.append(',')
+        b.append(encode(s, ",", n == 1 && s == ""))
+        j = j + 1
+    }
+}
+
+fun slice(t: Table, o: Options): String {
+    val first = o.first()
+    if ((o.has("--len") && o.has("--end")) ||
+        (o.has("--index") && (o.has("--start") || o.has("--end") || o.has("--len")))) die("Invalid range")
+    val start = o.amount("--index", o.amount("--start", 0))
+    val len = if (o.has("--index")) 1 else o.amount("--len", t.rows())
+    val end = o.amount("--end", t.rows())
+    if (o.has("--end") && start > end) die("Invalid range")
+    return buildString { b ->
+        var i = 0
+        while (i < t.rows()) {
+            val k = i - first
+            if (i < first || (k >= start && k < end && k - start < len)) {
+                b.append(row(t, i, t.cols(i)))
+                b.append('\n')
+            }
+            i = i + 1
+        }
+    }
+}
+
+fun select(t: Table, o: Options): String {
+    val cols = columns(t, o.file(0), o.first())
+    return buildString { b ->
+        var i = 0
+        while (i < t.rows()) {
+            var j = 0
+            while (j < cols.size) {
+                if (j > 0) b.append(',')
+                val value = t.get(i, cols[j])
+                b.append(encode(value, ",", cols.size == 1 && value == ""))
+                j = j + 1
+            }
+            b.append('\n')
+            i = i + 1
+        }
+    }
+}

@@ -1,0 +1,250 @@
+package ledger
+import dates.*
+import koven.text.*
+
+// Month and quarter samples advance from the original day, not from
+// February's clipped endpoint. This keeps a Jan 30 recurrence on Mar 30.
+fun offsetDay(anchor: String, kind: String, count: Int): String {
+    if (count < -100000 || count > 100000) unsupported("date offset")
+    if (kind == "day") return shifted(anchor,count)
+    if (kind == "week") return shifted(anchor,count*7)
+    val countMonths = if (kind == "month") 1 else if (kind == "quarter") 3 else if (kind == "year") 12 else unsupported("unit "+kind)
+    val base = integer(cut(anchor,0,4))*12+integer(cut(anchor,5,7))-1
+    val next = base+count*countMonths
+    val y = next/12
+    val m = next%12+1
+    if (y < 1000 || y > 9999) unsupported("calendar year outside range")
+    val max = days(y,m)
+    val d = integer(rest(anchor,8))
+    return "${y}/"+two(m)+"/"+two(if (d < max) d else max)
+}
+
+fun weekdayIndex(s: String): Int {
+    val names = week()
+    var i = 0
+    while (i < names.size) {
+        val name = lower(names[i])
+        if (name == s || cut(name,0,3) == s) return i
+        i = i+1
+    }
+    return -1
+}
+
+fun unitName(word: String): String {
+    val s = if (word.endsWith("s")) drop(word,1) else word.clone()
+    if (s == "day" || s == "week" || s == "month" || s == "quarter" || s == "year") return s
+    return ""
+}
+
+fun monthLabel(n: Int): String {
+    if (n < 1 || n > 12) die("Month number is out of range 1..12")
+    val labels = months()
+    return cut(labels[n],0,3)
+}
+
+fun weekLabel(n: Int): String {
+    val labels = week()
+    return cut(labels[n],0,3)
+}
+
+fun dayLabel(day: String, detail: String): String {
+    val year = "year "+cut(day,0,4)
+    if (detail == "year") return year
+    val month = year+" month "+monthLabel(integer(cut(day,5,7)))
+    if (detail == "month") return month
+    val d = integer(rest(day,8))
+    return month+" day ${d}"
+}
+
+fun rawLabel(word: String): String {
+    val numeric = parseInt(word)
+    if (numeric is Ok) {
+        if (word.byteLength() > 4) die("Invalid number in period: "+word)
+        return if (numeric.success <= 31) "day "+word else "year "+word
+    }
+    val parts = split(replaceText(replaceText(word,"-","/"),".","/"),"/")
+    if (parts.size == 2 && parts[0].byteLength() <= 2) {
+        val month = integer(parts[0])
+        val d = integer(parts[1])
+        return "month "+monthLabel(month)+" day ${d}"
+    }
+    if (parts.size < 2 || parts[0].byteLength() != 4 || parts.size > 3) die("Invalid date: "+word)
+    val day = date(word,"")
+    return dayLabel(day,if (parts.size == 2) "month" else "day")
+}
+
+fun upperToken(s: String): String = buildString { b ->
+    for (c in s.toCharArray()) {
+        if (c >= 'a' && c <= 'z') b.append(Char(c.code-32)) else b.append(c)
+    }
+}
+
+fun tokensForPeriod(s: String): Unit {
+    if (s == "") return
+    val a = s.toCharArray()
+    if (s == "/") println("TOK_SLASH: /")
+    else if (s == "-") println("TOK_DASH: -")
+    else if (s == ".") println("TOK_DOT: .")
+    else if (digit(a[0])) {
+        val description = rawLabel(s)
+        if (s.contains("/") || s.contains("-") || s.contains(".")) println("TOK_DATE:  "+description)
+        else println("TOK_INT: "+s)
+    } else if (s.contains("#") || s.contains("+")) {
+        val c = if (s.contains("#")) "#" else "+"
+        tokensForPeriod(before(s,c))
+        die("Invalid char '"+c+"'")
+    } else if (monthNumber(s) != 0) println("TOK_A_MONTH: "+monthLabel(monthNumber(s)))
+    else if (weekdayIndex(s) >= 0) println("TOK_A_WDAY: "+weekLabel(weekdayIndex(s)))
+    else {
+        var text = s.clone()
+        if (s == "from") text = "since"
+        if (s == "to") text = "until"
+        if (s == "yday") text = "yesterday"
+        if (s == "tmrw") text = "tomorrow"
+        if (s == "tday") text = "today"
+        val known = " ago hence since until in this next last every today tomorrow yesterday bimonthly "
+        if (unitName(text) == "" && frequency(text) == "" && !known.contains(" "+text+" ")) println("UNKNOWN: "+s)
+        else println("TOK_"+upperToken(text)+": "+text)
+    }
+}
+
+class CalendarRange(val label: String, val start: String, val finish: String)
+
+fun singleRange(raw: String, point: String, forward: Boolean): CalendarRange {
+    val a = raw.toCharArray()
+    if (a.size == 0) die("Expected a date specifier")
+    val word = before(raw," ")
+    val rest = after(raw," ")
+    var normalized = raw.clone()
+    var label = ""
+    if (digit(a[0]) && !raw.endsWith(" ago") && !raw.endsWith(" hence")) {
+        label = rawLabel(word)
+        if (label.startsWith("day ")) {
+            val day = cut(point,0,4)+"/01/"+two(integer(word))
+            return CalendarRange(label,day.clone(),shifted(day,1))
+        }
+        normalized = word.clone()
+    } else if (monthNumber(word) > 0) {
+        if (rest == "") label = "month "+monthLabel(monthNumber(word))
+    } else if (weekdayIndex(word) >= 0) label = "wday "+weekLabel(weekdayIndex(word))
+    else if (word != "last" && word != "this" && word != "next" && word != "today" && word != "tomorrow" &&
+             word != "yesterday" && word != "yday" && word != "tmrw" && word != "tday" && !digit(a[0])) {
+        die("Unexpected date period token '"+word+"'")
+    }
+    val span = relativeRange(normalized,point,forward)
+    if (label == "") {
+        val kind = if (rest == "year") "year" else if (rest == "month" || monthNumber(rest) > 0 ||
+            (monthNumber(word) > 0 && rest.byteLength() == 4)) "month" else "day"
+        label = dayLabel(span.start,kind)
+    }
+    return CalendarRange(label,span.start.clone(),span.finish.clone())
+}
+
+fun traceRange(raw: String, now: String): CalendarRange {
+    val first = before(raw," ")
+    val since = first == "from" || first == "since"
+    val until = first == "to" || first == "until"
+    val s = if (since || until || first == "in") after(raw," ") else raw.clone()
+    val dash = s.contains(" - ")
+    val mark = if (dash) " - " else if (s.contains(" until ")) " until " else " to "
+    val single = before(s,mark)
+    val left = singleRange(single,now,false)
+    if (until) return CalendarRange(" to "+left.label,"",left.start.clone())
+    if (s.contains(mark)) {
+        val last = after(s,mark)
+        val start = if (dash && monthNumber(last) > 0) cut(left.start,0,8)+"01" else left.start.clone()
+        val right = singleRange(last,start,true)
+        val end = if (dash) right.finish.clone() else right.start.clone()
+        return CalendarRange("from "+left.label+" to "+right.label,left.start.clone(),end)
+    }
+    if (since) return CalendarRange("from "+left.label,left.start.clone(),"")
+    val relative = first == "this" || first == "next" || first == "last"
+    val second = after(s," ")
+    if (relative && (second == "quarter" || second == "week" || second.contains(" "))) {
+        val label = "from "+dayLabel(left.start,"day")+" to "+dayLabel(left.finish,"day")
+        return CalendarRange(label,left.start.clone(),left.finish.clone())
+    }
+    val end = if (first == "in" && (second == "quarter" || second == "week")) shifted(left.start,1) else left.finish.clone()
+    return CalendarRange("in "+left.label,left.start.clone(),end)
+}
+
+fun debugCalendar(span: CalendarRange, kind: String, count: Int, align: Boolean): Unit {
+    var duration = ""
+    if (kind != "") duration = "duration: ${count} "+kind+(if (count == 1) "" else "s")
+    println("--- Before stabilization ---")
+    if (span.label != "") println("   range: "+span.label)
+    if (duration != "") println(duration)
+    println("\n--- After stabilization ---")
+    if (span.label != "") println("   range: "+span.label)
+    if (span.start != "") println("   start: "+shortDate(span.start,""))
+    if (span.finish != "") println("  finish: "+shortDate(span.finish,""))
+    if (duration != "") println(duration)
+    println("\n--- Sample dates in range (max. 20) ---")
+    if (span.start == "") return
+    var anchor = span.start.clone()
+    if (align && kind == "week") {
+        val week = bounds(span.start,"week",0)
+        anchor = week.start.clone()
+    }
+    var day = span.start.clone()
+    var i = 1
+    while (i <= 20 && (span.finish == "" || day < span.finish)) {
+        val prefix = right(i.toString(),2)+": "+shortDate(day,"")
+        if (kind == "") {
+            println(prefix)
+            break
+        }
+        var next = offsetDay(anchor,kind,count*i)
+        if (span.finish != "" && next > span.finish) next = span.finish.clone()
+        println(prefix+" -- "+shortDate(shifted(next,-1),""))
+        day = next
+        i = i+1
+    }
+}
+
+fun periodCommand(o: Options): Unit {
+    val expr = lower(o.opt("expr").trim())
+    if (!o.has("expr")) die("Usage: period TEXT")
+    val now = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+    println("--- Period expression tokens ---")
+    val tokens = split(expr," ")
+    for (token in tokens) { tokensForPeriod(token) }
+    println("END_REACHED: <EOF>\n")
+    if (expr == "") {
+        println("--- Before stabilization ---")
+        die("Invalid date interval: neither start, nor finish, nor duration")
+    }
+    val first = before(expr," ")
+    if (first == "ago" || first == "hence") die("Unexpected date period token '"+first+"'")
+    for (token in tokens) {
+        if (token == "." || token == "/") die("Unexpected date period token '"+token+"'")
+    }
+    var kind = frequency(first)
+    var count = 1
+    var raw = expr.clone()
+    if (kind == "biweek" || first == "bimonthly") {
+        count = 2
+        kind = if (first == "biweekly") "week" else "month"
+    }
+    if (first == "every") {
+        raw = after(raw," ")
+        val n = parseInt(before(raw," "))
+        if (n is Ok) {
+            count = n.success
+            if (count <= 0) die("Invalid period length: ${count}")
+            raw = after(raw," ")
+        }
+        val word = before(raw," ")
+        kind = unitName(word)
+        if (kind == "") die("Unexpected date period token '"+word+"'")
+    }
+    if (kind != "") raw = after(raw," ")
+    if (raw == "") {
+        val span = bounds(now,kind,0)
+        val start = if (kind == "week" && count == 2) shifted(span.start,-7) else span.start.clone()
+        debugCalendar(CalendarRange("",start,""),kind,count,false)
+    } else {
+        val span = traceRange(raw,now)
+        debugCalendar(span,kind,count,!span.label.contains(" day "))
+    }
+}

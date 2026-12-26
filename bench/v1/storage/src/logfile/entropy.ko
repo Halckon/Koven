@@ -1,0 +1,164 @@
+package logfile
+
+// Zstandard, RFC 8878 sections 3.1.1.3.2 and 4.1. The probability header
+// is read from low to high bits, the independent payloads in reverse.
+fun highBit(n: Int): Int {
+    var v = n
+    var bits = -1
+    while (v > 0) {
+        bits = bits+1
+        v = v/2
+    }
+    return bits
+}
+
+fun bitsAt(a: Array<UByte>, bit: Int, width: Int): Int {
+    var result = 0
+    var n = 0
+    while (n < width) {
+        val pos = bit+n
+        val shift = pos%8
+        val take = if (8-shift < width-n) 8-shift else width-n
+        val x = (a[pos/8].toInt() shr shift) and ((1 shl take)-1)
+        result = result or (x shl n)
+        n = n+take
+    }
+    return result
+}
+
+class Reverse(val start: Int, var left: Int) {
+    inout fun read(a: Array<UByte>, width: Int): Int {
+        if (width < 0 || width > this.left || width > 27) {
+            this.left = -1
+            return 0
+        }
+        this.left = this.left-width
+        return bitsAt(a,this.start+this.left,width)
+    }
+}
+
+fun reverse(a: Array<UByte>, start: Int, end: Int): Reverse {
+    if (start >= end || a[end-1].toInt() == 0) return Reverse(0,-1)
+    val n = 8*(end-start-1)+highBit(a[end-1].toInt())
+    return Reverse(start*8,n)
+}
+
+value class Transition(val symbol: Int, val bits: Int, val base: Int)
+class Entropy(val log: Int, val table: Array<Transition>, val next: Int) {
+    borrow fun entry(i: Int): Transition = this.table[i]
+}
+
+fun absentTable(): Entropy = Entropy(-1,arrayOf<Transition>(),0)
+
+// Place -1 symbols at the top. Spread positive counts across the
+// remaining slots and derive the bit count and successor interval.
+fun distribution(norm: Array<Int>, log: Int, end: Int): Entropy {
+    val size = 1 shl log
+    val step = size/2+size/8+3
+    var deck = Array<Int>(size) { i -> 0 }
+    var ranks = Array<Int>(norm.size) { i -> 0 }
+    var top = size
+    var total = 0
+    var i = 0
+    while (i < norm.size) {
+        val n = norm[i]
+        if (n < 0) {
+            if (n != -1 || top == 0) return absentTable()
+            top = top-1
+            deck[top] = i
+            ranks[i] = 1
+        } else {
+            total = total+n
+            ranks[i] = n
+        }
+        i = i+1
+    }
+    if (total != top) return absentTable()
+    var slot = 0
+    i = 0
+    while (i < norm.size) {
+        var n = norm[i]
+        while (n > 0) {
+            deck[slot] = i
+            slot = (slot+step)%size
+            while (slot >= top) { slot = (slot+step)%size }
+            n = n-1
+        }
+        i = i+1
+    }
+    if (slot != 0) return absentTable()
+    var items = Array<Transition>(size) { j -> Transition(0,0,0) }
+    i = 0
+    while (i < size) {
+        val symbol = deck[i]
+        val rank = ranks[symbol]
+        if (rank < 1 || rank >= size*2) return absentTable()
+        val width = log-highBit(rank)
+        items[i] = Transition(symbol,width,(rank shl width)-size)
+        ranks[symbol] = rank+1
+        i = i+1
+    }
+    return Entropy(log,items,end)
+}
+
+fun predefined(kind: Int, at: Int): Entropy {
+    // Normalized frequencies from the three default distributions.
+    if (kind == 0) return distribution(arrayOf(
+        4,3,2,2,2,2,2,2,2,2,2,2,2,1,1,1,2,2,2,2,2,2,2,2,2,3,2,1,1,1,1,1,-1,-1,-1,-1),6,at)
+    if (kind == 1) {
+        val offset = Array<Int>(29) { i -> if (i >= 24) -1 else if (i >= 6 && i <= 8) 2 else 1 }
+        return distribution(offset,5,at)
+    }
+    var match = Array<Int>(53) { i -> if (i >= 46) -1 else if (i >= 3 && i <= 8) 2 else 1 }
+    match[1] = 4
+    match[2] = 3
+    return distribution(match,6,at)
+}
+
+fun weights(a: Array<UByte>, at: Int, end: Int, symbols: Int, maxLog: Int): Entropy {
+    if (at >= end) return absentTable()
+    val log = 5+a[at].toInt()%16
+    if (log > maxLog) return absentTable()
+    var bit = at*8+4
+    var left = (1 shl log)+1
+    var i = 0
+    var norm = Array<Int>(symbols) { j -> 0 }
+    while (left > 1 && i < symbols) {
+        val bits = highBit(left)
+        val threshold = 1 shl bits
+        val cut = 2*threshold-1-left
+        if (bit+bits > end*8) return absentTable()
+        var n = bitsAt(a,bit,bits)
+        bit = bit+bits
+        if (n >= cut) {
+            if (bit == end*8) return absentTable()
+            if (bitsAt(a,bit,1) != 0) n = n+threshold-cut
+            bit = bit+1
+        }
+        n = n-1
+        norm[i] = n
+        i = i+1
+        left = left-(if (n < 0) 1 else n)
+        if (n == 0) {
+            var more = 3
+            while (more == 3) {
+                if (bit+2 > end*8 || i >= symbols) return absentTable()
+                more = bitsAt(a,bit,2)
+                bit = bit+2
+                i = i+more
+            }
+        }
+    }
+    if (left != 1 || i > symbols) return absentTable()
+    return distribution(norm,log,(bit+7)/8)
+}
+
+fun sequenceTable(a: Array<UByte>, at: Int, end: Int, kind: Int, mode: Int): Entropy {
+    if (mode == 0) return predefined(kind,at)
+    val symbols = if (kind == 0) 36 else if (kind == 1) 32 else 53
+    if (mode == 1) {
+        if (at >= end || a[at].toInt() >= symbols) return absentTable()
+        return Entropy(0,arrayOf(Transition(a[at].toInt(),0,0)),at+1)
+    }
+    return weights(a,at,end,symbols,if (kind == 1) 8 else 9)
+}

@@ -1,0 +1,302 @@
+package goawk
+import koven.text.*
+import koven.math.*
+import pattern.segment
+
+// Use exact decimal digits for printf, independent of the VM's shortest
+// round-trip string. Extract an integer mantissa by multiplying/dividing by
+// two, then accumulate the residual scale in base 10^8 limbs.
+class Digits(val text: String, val exponent: Int)
+
+fun decimalDigits(value: Double): Digits {
+    if (value == 0.0) return Digits("0",0)
+    var x = value
+    var scale = 0
+    while (x >= 9007199254740992.0) {
+        x = x/2.0
+        scale = scale+1
+    }
+    while (x < 9007199254740992.0 && x != floor(x)) {
+        x = x*2.0
+        scale = scale-1
+    }
+    var raw = x.toLong()
+    if (scale == 0) {
+        val s = raw.toString()
+        val degree = s.byteLength()-1
+        return Digits(s,degree)
+    }
+    var words = Array<Long>(100) { i -> 0L }
+    var size = 0
+    while (raw > 0L) {
+        words[size] = raw%100000000L
+        raw = raw/100000000L
+        size = size+1
+    }
+    val factor = if (scale > 0) 2L else 5L
+    var k = if (scale < 0) -scale else scale
+    while (k > 0) {
+        var multiple = 1L
+        while (k > 0 && multiple < 10000000L) {
+            multiple = multiple*factor
+            k = k-1
+        }
+        var carry = 0L
+        var i = 0
+        while (i < size) {
+            val v = words[i]*multiple+carry
+            carry = v/100000000L
+            words[i] = v%100000000L
+            i = i+1
+        }
+        if (carry > 0L) {
+            words[size] = carry
+            size = size+1
+        }
+    }
+    val length = size
+    val text = buildString { b ->
+        var i = length
+        while (i > 0) {
+            i = i-1
+            val word = words[i].toString()
+            if (i+1 < length) b.append(repeatText("0",8-word.byteLength()))
+            b.append(word)
+        }
+    }
+    val exp = text.byteLength()-1+(if (scale < 0) scale else 0)
+    return Digits(text,exp)
+}
+
+fun rounded(v: Digits, keep: Int): Digits {
+    if (keep < 0) return Digits("0",0)
+    if (keep >= v.text.byteLength()) return Digits(v.text.clone(),v.exponent)
+    var a = v.text.toCharArray()
+    var carry = a[keep] > '5'
+    if (a[keep] == '5') {
+        carry = keep > 0 && a[keep-1].code%2 != 0
+        var j = keep+1
+        while (j < a.size && !carry) {
+            if (a[j] != '0') carry = true
+            j = j+1
+        }
+    }
+    if (carry) {
+        var i = keep-1
+        while (i >= 0 && a[i] == '9') {
+            a[i] = '0'
+            i = i-1
+        }
+        if (i < 0) return Digits("1",v.exponent+1)
+        a[i] = Char(a[i].code+1)
+    }
+    if (keep == 0) return Digits("0",0)
+    return Digits(segment(a,0,keep),v.exponent)
+}
+
+fun exponent(k: Int, upper: Boolean, hex: Boolean): String {
+    val mark = if (hex) (if (upper) "P" else "p") else (if (upper) "E" else "e")
+    val sign = if (k < 0) "-" else "+"
+    val n = if (k < 0) -k else k
+    return mark+sign+(if (!hex && n < 10) "0" else "")+n.toString()
+}
+
+fun fixed(d: Digits, scale: Int, digits: Int, force: Boolean): String {
+    val a = d.text.toCharArray()
+    return buildString { b ->
+        var i = if (scale < 0) scale else 0
+        while (i <= scale) {
+            b.append(if (i < 0 || i >= a.size) '0' else a[i])
+            i = i+1
+        }
+        if (digits > 0 || force) b.append('.')
+        var j = 0
+        while (j < digits) {
+            b.append(if (i < 0 || i >= a.size) '0' else a[i])
+            i = i+1
+            j = j+1
+        }
+    }
+}
+
+fun realText(n: Double, verb: Char, precision: Int, hash: Boolean): String {
+    val source = decimalDigits(n)
+    val digits = if (precision < 0) 6 else precision
+    val upper = verb >= 'A' && verb <= 'Z'
+    if (verb == 'f' || verb == 'F') {
+        val d = rounded(source,source.exponent+1+digits)
+        return fixed(d,d.exponent,digits,hash)
+    }
+    val general = verb == 'g' || verb == 'G'
+    val keep = if (!general) digits+1 else if (digits == 0) 1 else digits
+    val d = rounded(source,keep)
+    val exp = d.exponent
+    val scientific = !general || exp < -4 || exp >= keep
+    val scale = if (scientific) 0 else exp
+    var end = keep
+    if (general && !hash) {
+        val a = d.text.toCharArray()
+        end = a.size
+        while (end > 1 && a[end-1] == '0') { end = end-1 }
+    }
+    val parts = if (end > scale) end-scale-1 else 0
+    val suffix = if (scientific) exponent(exp,upper,false) else ""
+    return fixed(d,scale,parts,hash)+suffix
+}
+
+fun alphabet(upper: Boolean): Array<Char> =
+    if (upper) "0123456789ABCDEF".toCharArray() else "0123456789abcdef".toCharArray()
+
+fun radix(n: Double, base: Int, upper: Boolean): String {
+    val letters = alphabet(upper)
+    if (base == 10 && n >= 0.0) return wholeText(n)
+    var digits: MutableList<Char> = mutableListOf()
+    if (n < 0.0 && n >= -9223372036854775808.0) {
+        var value = 18446744073709551615uL-(-(n.toLong()+1L)).toULong()
+        val b = base.toULong()
+        while (value > 0uL) {
+            digits.add(letters[(value%b).toInt()])
+            value = value/b
+        }
+    } else {
+        var value = abs(n)
+        val b = base.toDouble()
+        while (value > 0.0) {
+            val next = floor(value/b)
+            digits.add(letters[(value-next*b).toInt()])
+            value = next
+        }
+    }
+    if (digits.size == 0) return "0"
+    val result = buildString { b ->
+        var j = digits.size
+        while (j > 0) {
+            j = j-1
+            b.append(digits[j])
+        }
+    }
+    return if (n < -9223372036854775808.0) "-"+result else result.clone()
+}
+
+fun hexFloat(n: Double, upper: Boolean, prec: Int, force: Boolean): String {
+    val letters = alphabet(upper)
+    var x = n
+    var exp = 0
+    while (x > 0.0 && x < 1.0) {
+        x = x*2.0
+        exp = exp-1
+    }
+    while (x >= 2.0) {
+        x = x/2.0
+        exp = exp+1
+    }
+    var digits = Array<Int>(14) { i -> 0 }
+    var i = 0
+    while (i < 14) {
+        digits[i] = x.toInt()
+        x = (x-floor(x))*16.0
+        i = i+1
+    }
+    var count = prec
+    if (count < 0) {
+        count = 13
+        while (count > 0 && digits[count] == 0) { count = count-1 }
+    } else if (count < 13) {
+        var carry = digits[count+1] > 8
+        if (digits[count+1] == 8) {
+            carry = digits[count]%2 == 1
+            i = count+2
+            while (i < 14) {
+                if (digits[i] != 0) carry = true
+                i = i+1
+            }
+        }
+        if (carry) {
+            i = count
+            while (i > 0 && digits[i] == 15) {
+                digits[i] = 0
+                i = i-1
+            }
+            digits[i] = digits[i]+1
+        }
+    }
+    val size = count
+    val suffix = exponent(exp,upper,true)
+    return buildString { b ->
+        b.append(letters[digits[0]])
+        if (force || size > 0) b.append('.')
+        var k = 1
+        while (k <= size) {
+            b.append(if (k < 14) letters[digits[k]] else '0')
+            k = k+1
+        }
+        b.append(suffix)
+    }
+}
+
+fun wholeText(n: Double): String {
+    val digits = decimalDigits(n)
+    return digits.text.clone()
+}
+
+// Convert a long decimal integer to binary64 with a single ties-to-even
+// rounding step. Accumulating one Double per digit loses low-order bits.
+fun largeInteger(a: Array<Char>, start: Int, end: Int): Double {
+    var i = start
+    while (i < end && a[i] == '0') { i = i+1 }
+    val begin = i
+    while (i < end && digit(a[i])) { i = i+1 }
+    var size = i-begin
+    if (size == 0) return 0.0
+    if (i < end) {
+        if (a[i] != 'e' && a[i] != 'E') return -1.0
+        val power = parseInt(segment(a,i+1,end))
+        when (power) {
+            is Ok -> {
+                if (power.success < 0 || power.success > 309) return -1.0
+                size = size+power.success
+            }
+            is Err -> return -1.0
+        }
+    }
+    if (size < 16 || size > 309) return -1.0
+    val count = i-begin
+    var digits = Array<Int>(size) { j -> if (j < count) a[begin+j].code-48 else 0 }
+    var bits = Array<Int>(1028) { j -> 0 }
+    var first = 0
+    var used = 0
+    while (first < size) {
+        var carry = 0
+        var j = first
+        while (j < size) {
+            val byte = digits[j]+carry*10
+            digits[j] = byte/2
+            carry = byte%2
+            j = j+1
+        }
+        if (digits[first] == 0) first = first+1
+        bits[used] = carry
+        used = used+1
+    }
+    val tail = if (used > 53) used-53 else 0
+    var value = 0.0
+    while (used > tail) {
+        used = used-1
+        value = value*2.0+bits[used].toDouble()
+    }
+    if (tail > 0 && bits[tail-1] == 1) {
+        var up = bits[tail] == 1
+        var j = 0
+        while (j < tail-1 && !up) {
+            up = bits[j] == 1
+            j = j+1
+        }
+        if (up) value = value+1.0
+    }
+    var k = 0
+    while (k < tail) {
+        value = value*2.0
+        k = k+1
+    }
+    return value
+}

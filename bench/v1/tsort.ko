@@ -1,0 +1,202 @@
+import koven.io.*
+import koven.text.*
+import koven.algorithms.*
+import koven.system.exitProcess
+
+fun warn(message: String): Unit {
+    val status = stderr.write("tsort: " + message + "\n")
+    if (status is Err) exitProcess(2)
+}
+
+fun space(c: Int): Boolean = c == 32 || (c >= 9 && c <= 13)
+
+// Store each token once. Vertex numbers are assigned in bytewise name order.
+fun tokenize(text: String, inout tokens: MutableList<String>, inout names: MutableList<String>,
+             inout ids: MutableMap<String, Int>): Unit {
+    val data = text.toBytes()
+    var i = 0
+    while (i < data.size) {
+        // sbase tokenizes each line as a C string.
+        if (data[i].toInt() == 0) {
+            while (i < data.size && data[i].toInt() != 10) { i = i+1 }
+            continue
+        }
+        if (space(data[i].toInt())) {
+            i = i + 1
+            continue
+        }
+        val start = i
+        while (i < data.size && data[i].toInt() != 0 && !space(data[i].toInt())) { i = i + 1 }
+        val word = text.sliceBytes(start, i)
+        when (word) {
+            is Ok -> {
+                val token = word.success
+                if (!(token in ids)) {
+                    ids[token.clone()] = 0
+                    names.add(token.clone())
+                }
+                tokens.add(token)
+            }
+            is Err -> exitProcess(2)
+        }
+    }
+}
+
+// Borrow through a parameter to avoid both L0136 and a copy of each lookup key.
+fun lookup(ids: MutableMap<String, Int>, token: String): Int = ids[token] ?: -1
+
+class Edge(val src: Int, val dst: Int)
+
+fun usage(): Nothing {
+    val message = stderr.write("usage: tsort [file]\n")
+    if (message is Err) exitProcess(2)
+    exitProcess(2)
+}
+
+fun inputError(path: String, error: IoError): Unit {
+    val dir = Directory.list(path,0)
+    val folder = when (dir) {
+        is Ok -> true
+        is Err -> dir.error.kind == IoErrorKind.LimitExceeded
+    }
+    val reason = when (error.kind) {
+        IoErrorKind.NotFound -> "No such file or directory"
+        IoErrorKind.PermissionDenied -> "Permission denied"
+        else -> error.description.clone()
+    }
+    if (folder) warn("ferror "+path+": Is a directory")
+    else warn("fopen "+path+": "+reason)
+}
+
+// An isolated byte gets its own scalar only in explicit file-output mode.
+// Mapping the entire input preserves strcmp ordering, including mixed UTF-8.
+fun lossless(data: Array<UByte>): String = buildString { b ->
+    for (code in data) { b.append(Char(code.toInt())) }
+}
+
+fun readInput(path: String, binary: Boolean): String {
+    val raw = File.readBytes(path,67108864)
+    when (raw) {
+        is Ok -> {
+            if (binary) return lossless(raw.success)
+            val text = decodeUtf8(raw.success)
+            when (text) {
+                is Ok -> return text.success
+                is Err -> {
+                    warn("binary stdout requires --bytes-to")
+                    exitProcess(2)
+                }
+            }
+        }
+        is Err -> inputError(path,raw.error)
+    }
+    exitProcess(2)
+}
+
+fun emit(name: String, binary: Boolean, inout joined: MutableList<UByte>): Unit {
+    if (!binary) {
+        println(name)
+        return
+    }
+    for (c in name.toCharArray()) { joined.add(c.code.toUByte()) }
+    joined.add(10u)
+}
+
+fun main(args: Array<String>): Result<Unit, IoError> {
+    var offset = 0
+    var output = ""
+    var joined: MutableList<UByte> = mutableListOf()
+    if (args.size >= 2 && args[0] == "--bytes-to") {
+        output = args[1].clone()
+        offset = 2
+    }
+    if (offset < args.size && args[offset] == "--") offset = offset+1
+    else if (offset < args.size && args[offset].startsWith("-") && args[offset] != "-") usage()
+    if (args.size-offset > 1) usage()
+    val path = if (args.size == offset || args[offset] == "-") "/dev/stdin" else args[offset].clone()
+    val input = readInput(path,output != "")
+    var tokens: MutableList<String> = mutableListOf()
+    var names: MutableList<String> = mutableListOf()
+    var ids: MutableMap<String, Int> = mutableMapOf()
+    tokenize(input, &tokens, &names, &ids)
+    if (tokens.size % 2 != 0) {
+        warn("odd number of tokens in input")
+        exitProcess(2)
+    }
+    names.sort()
+    val n = names.size
+    var i = 0
+    while (i < n) {
+        ids[names[i].clone()] = i
+        i = i + 1
+    }
+    var edges: MutableList<Edge> = mutableListOf()
+    i = 0
+    while (i < tokens.size) {
+        val a = lookup(ids, tokens[i])
+        val b = lookup(ids, tokens[i + 1])
+        if (a != b) edges.add(Edge(a, b))
+        i = i + 2
+    }
+    edges.sortWith { a, b -> if (a.src != b.src) a.src - b.src else a.dst - b.dst }
+    // Compressed adjacency avoids the O(V²) matrix of the first survey.
+    var first = Array<Int>(n + 1) { idx -> 0 }
+    var degree = Array<Int>(n) { idx -> 0 }
+    var dest: MutableList<Int> = mutableListOf()
+    var prevSrc = -1
+    var prevDst = -1
+    for (edge in edges) {
+        if (edge.src == prevSrc && edge.dst == prevDst) continue
+        prevSrc = edge.src
+        prevDst = edge.dst
+        first[edge.src+1] = first[edge.src+1] + 1
+        degree[edge.dst] = degree[edge.dst] + 1
+        dest.add(edge.dst)
+    }
+    i = 1
+    while (i <= n) {
+        first[i] = first[i] + first[i-1]
+        i = i + 1
+    }
+    var cursor = Array<Int>(n) { idx -> first[idx] }
+    var color = Array<Int>(n) { idx -> 0 }
+    var stack: MutableList<Int> = mutableListOf()
+    var limit = 0
+    var left = true
+    var cycle = false
+    while (left) {
+        left = false
+        i = 0
+        while (i < n) {
+            if (color[i] == 0 && degree[i] > limit) left = true
+            else if (color[i] == 0) stack.add(i)
+            while (stack.size > 0) {
+                val top = stack[stack.size-1]
+                if (color[top] == 0) {
+                    color[top] = 1
+                    emit(names[top],output != "",&joined)
+                }
+                if (cursor[top] == first[top+1]) {
+                    color[top] = 2
+                    val done = stack.removeLast()
+                    continue
+                }
+                val next = dest[cursor[top]]
+                cursor[top] = cursor[top] + 1
+                if (color[next] == 0) {
+                    degree[next] = degree[next] - 1
+                    if (degree[next] == 0) stack.add(next)
+                } else if (color[next] == 1) {
+                    warn("loop detected between ${names[top]} and ${names[next]}")
+                    cycle = true
+                }
+            }
+            i = i + 1
+        }
+        limit = limit + 1
+    }
+    if (output != "") File.writeBytes(output,Array<UByte>(joined.size) { j -> joined[j] })?
+    stdout.flush()?
+    if (cycle) exitProcess(1)
+    return stderr.flush()
+}

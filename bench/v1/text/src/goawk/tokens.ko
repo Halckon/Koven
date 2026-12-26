@@ -1,0 +1,227 @@
+package goawk
+import wire.*
+import koven.system.exitProcess
+import koven.io.*
+import koven.text.*
+import pattern.segment
+
+fun fail(code: Int, msg: String): Nothing {
+    val r = stderr.write(msg+"\n")
+    if (r is Err) exitProcess(2)
+    exitProcess(code)
+}
+
+fun unsupported(why: String): Nothing = fail(64,"goawk: unsupported: "+why)
+fun problem(msg: String): Nothing = fail(1,msg)
+
+fun repeatText(s: String, n: Int): String = buildString { b ->
+    var i = 0
+    while (i < n) {
+        b.append(s)
+        i = i+1
+    }
+}
+
+fun diagnose(a: Array<Char>, file: String, offset: Int, msg: String): Nothing = problem(renderError(a,file,offset,msg))
+
+fun renderError(a: Array<Char>, file: String, offset: Int, msg: String): String {
+    val last = if (offset == a.size && offset > 0 && a[offset-1] == '\n') offset-1 else offset
+    val at = if (offset == a.size && last > 0 && a[last-1] == '\r') last-1 else last
+    var start = 0
+    var line = 1
+    var i = 0
+    var col = 0
+    while (i < at) {
+        if (a[i] == '\n') {
+            start = i+1
+            line = line+1
+            col = 0
+        } else col = col+(if (a[i] == '\t') 4 else 1)
+        i = i+1
+    }
+    var end = at
+    while (end < a.size && a[end] != '\n') { end = end+1 }
+    val begin = start
+    val stop = end
+    val excerpt = buildString { b ->
+        var j = begin
+        while (j < stop) {
+            if (a[j] == '\t') b.append("    ")
+            else b.append(a[j])
+            j = j+1
+        }
+    }
+    val bytes = segment(a,start,at).byteLength()+1
+    return file+":${line}:${bytes}: "+msg+"\n"+excerpt+"\n"+repeatText(" ",col)+"^"
+}
+
+class Token(val kind: String, val text: String, val at: Int, val end: Int)
+fun category(t: Token): String = t.kind.clone()
+fun spelling(t: Token): String = t.text.clone()
+fun tokenAt(ts: MutableList<Token>, i: Int): String = category(ts[i])
+fun lexeme(ts: MutableList<Token>, i: Int): String = spelling(ts[i])
+fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+fun letter(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+fun blank(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+
+fun hexDigit(c: Char): Int {
+    if (digit(c)) return c.code-48
+    if (c >= 'a' && c <= 'f') return c.code-87
+    if (c >= 'A' && c <= 'F') return c.code-55
+    return -1
+}
+
+fun keyword(s: String): String {
+    val control = " BEGIN END function func if else for in while do return printf print next nextfile break continue exit delete getline "
+    val builtin = " atan2 close cos exp fflush gsub index int length log match rand sin split sprintf sqrt srand sub substr system tolower toupper "
+    if (s == "func") return "function"
+    if (control.contains(" "+s+" ")) return s.clone()
+    if (builtin.contains(" "+s+" ")) return "builtin"
+    return "name"
+}
+
+fun endNumber(a: Array<Char>, begin: Int): Int {
+    var i = begin
+    val hex = i+2 < a.size && a[i] == '0' && (a[i+1] == 'x' || a[i+1] == 'X') && (hexDigit(a[i+2]) >= 0 || a[i+2] == '.')
+    if (hex) i = i+2
+    while (i < a.size && (digit(a[i]) || (hex && hexDigit(a[i]) >= 0))) { i = i+1 }
+    if (i < a.size && a[i] == '.') {
+        i = i+1
+        while (i < a.size && (digit(a[i]) || (hex && hexDigit(a[i]) >= 0))) { i = i+1 }
+    }
+    if (i < a.size && ((hex && (a[i] == 'p' || a[i] == 'P')) || (!hex && (a[i] == 'E' || a[i] == 'e')))) {
+        val at = i
+        i = i+1
+        if (i < a.size && (a[i] == '+' || a[i] == '-')) i = i+1
+        if (i >= a.size || !digit(a[i])) return at
+        while (i < a.size && digit(a[i])) { i = i+1 }
+    }
+    return i
+}
+
+fun escaped(c: Char): Char {
+    if (c == 'n') return '\n'
+    if (c == 'r') return '\r'
+    if (c == 't') return '\t'
+    if (c == 'a') return Char(7)
+    if (c == 'b') return Char(8)
+    if (c == 'f') return Char(12)
+    if (c == 'v') return Char(11)
+    return c
+}
+
+fun stringToken(a: Array<Char>, from: Int, delim: Int, regex: Boolean): Token {
+    var chars: MutableList<Char> = mutableListOf()
+    var i = from
+    while (i < a.size && a[i].code != delim) {
+        val c = a[i]
+        if ((c == '\n' || c == '\r') && delim >= 0) {
+            return Token("illegal",if (regex) "can't have newline in regex" else "can't have newline in string",i,i+1)
+        }
+        i = i+1
+        if (c != '\\' || i >= a.size) {
+            chars.add(c)
+            continue
+        }
+        val x = a[i]
+        i = i+1
+        if (regex) {
+            if (x != '/') chars.add('\\')
+            chars.add(x)
+        } else if (x == 'x' || x == 'u' || (x >= '0' && x <= '7')) {
+            val octal = digit(x)
+            val base = if (octal) 8 else 16
+            val count = if (octal || x == 'x') 2 else 8
+            val start = i
+            var code = if (octal) hexDigit(x) else 0
+            while (i < a.size && i-start < count) {
+                val d = hexDigit(a[i])
+                if (d < 0 || d >= base) break
+                if (code < 1114112) code = code*base+d
+                i = i+1
+            }
+            if (!octal && i == start) return Token("illegal",if (x == 'x') "1 or 2 hex digits expected" else "1-8 hex digits expected",i,i+1)
+            if (octal) code = code%256
+            if (code >= 1114112 || (code >= 55296 && code < 57344)) code = 65533
+            chars.add(if (x == 'u') Char(code) else asByte(code))
+        } else chars.add(escaped(x))
+    }
+    if (i >= a.size && delim >= 0) return Token("illegal",if (regex) "didn't find end slash in regex" else "didn't find end quote in string",i,i)
+    val text = buildString { b ->
+        for (c in chars) { b.append(c) }
+    }
+    return Token(if (regex) "regex" else "string",text,from-1,i+1)
+}
+
+fun unescape(s: String): String {
+    val tok = stringToken(s.toCharArray(),0,-1,false)
+    if (tok.kind == "illegal") problem(tok.text)
+    return tok.text.clone()
+}
+
+fun canDivide(prev: String): Boolean {
+    return prev == "name" || prev == "number" || prev == "string" || prev == "regex" ||
+           prev == ")" || prev == "]" || prev == "++" || prev == "--" || prev == "length"
+}
+
+fun opToken(a: Array<Char>, i: Int): Token {
+    if (i+1 < a.size) {
+        val pair = segment(a,i,i+2)
+        if (pair == "**") {
+            if (i+2 < a.size && a[i+2] == '=') return Token("^=","^=",i,i+3)
+            return Token("^","^",i,i+2)
+        }
+        if (" == <= >= != ++ -- && || !~ += -= *= /= %= ^= >> ".contains(" "+pair+" ")) {
+            return Token(pair.clone(),pair,i,i+2)
+        }
+    }
+    val c = a[i]
+    if (c == '.') return Token("illegal","expected digits",i+1,i+1)
+    if (c == '&') return Token("illegal","unexpected char after '&'",i+1,i+1)
+    if (c == '\n') return Token("newline","\n",i,i+1)
+    if (!"+-*/%<>!=^|~{}[]();,$@?:".contains(c.toString())) return Token("illegal","unexpected char",i,i+1)
+    return Token(c.toString(),c.toString(),i,i+1)
+}
+
+fun tokenize(a: Array<Char>): MutableList<Token> {
+    var tokens: MutableList<Token> = mutableListOf()
+    var i = 0
+    var prev = ""
+    while (i < a.size && a[i].code != 0) {
+        val c = a[i]
+        val start = i
+        if (c == ' ' || c == '\t' || c == '\r') {
+            i = i+1
+        } else if (c == '\\') {
+            i = i+1
+            if (i < a.size && a[i] == '\r') i = i+1
+            if (i == a.size || a[i] != '\n') {
+                tokens.add(Token("illegal","expected \\n after \\ line continuation",i,i))
+                break
+            }
+            i = i+1
+        } else if (c == '#') {
+            while (i < a.size && a[i] != '\n') { i = i+1 }
+        } else if (letter(c)) {
+            i = i+1
+            while (i < a.size && (letter(a[i]) || digit(a[i]))) { i = i+1 }
+            val name = segment(a,start,i)
+            val kind = keyword(name)
+            prev = if (name == "length") "length" else kind.clone()
+            tokens.add(Token(kind,name,start,i))
+        } else if (digit(c) || (c == '.' && i+1 < a.size && digit(a[i+1]))) {
+            i = endNumber(a,start)
+            tokens.add(Token("number",segment(a,start,i),start,i))
+            prev = "number"
+        } else {
+            val regex = c == '/' && !canDivide(prev)
+            val tok = if (c == '"' || c.code == 39 || regex) stringToken(a,i+1,c.code,regex) else opToken(a,i)
+            i = tok.end
+            prev = tok.kind.clone()
+            tokens.add(tok)
+            if (prev == "illegal") break
+        }
+    }
+    tokens.add(Token("EOF","",a.size,a.size))
+    return tokens
+}

@@ -1,0 +1,156 @@
+package goawk
+import koven.text.*
+
+// A formal parameter can denote a scalar or an array. Calls propagate
+// facts in both directions until the set of known roles stops growing.
+fun variable(facts: MutableMap<String,Int>, scope: String, name: String): String {
+    if (scope != "" && facts.contains("$"+scope+":"+name)) return scope+":"+name
+    return ":"+name
+}
+
+fun role(type: Int): String = if (type == 2) "array" else "scalar"
+
+fun requireRole(p: Parser, inout facts: MutableMap<String,Int>, scope: String, name: String, pos: Int, expected: Int): Unit {
+    val key = variable(facts,scope,name)
+    if (key.startsWith(":") && facts.contains("&"+name)) p.errorAt(pos,"global var \""+name+"\" can't also be a function")
+    val previous = facts[key] ?: 0
+    if (previous > 0 && expected != previous) {
+        p.errorAt(pos,"can't use "+role(previous)+" \""+name+"\" as "+role(expected))
+    }
+    facts[key] = expected
+}
+
+fun resolveCall(p: Parser, t: MutableList<Node>, n: Node, scope: String, inout facts: MutableMap<String,Int>): Unit {
+    val name = n.name.clone()
+    if (facts.contains("$"+scope+":"+name)) p.errorAt(n.at,"can't call local variable \""+name+"\" as function")
+    val def = facts["&"+name] ?: 0
+    if (def == 0) p.errorAt(n.at,"undefined function \""+name+"\"")
+    if (count(n) > arity(t,def)) p.errorAt(n.at,"\""+name+"\" called with more arguments than declared")
+    var i = 0
+    while (i < count(n)) {
+        val id = arg(n,i)
+        val param = nameAt(t,argAt(t,def,i))
+        val key = name+":"+param
+        val want = facts[key] ?: 0
+        if (kindAt(t,id) == "var") {
+            val actual = nameAt(t,id)
+            val local = variable(facts,scope,actual)
+            val has = facts[local] ?: 0
+            if (has == 0 && want != 0) requireRole(p,&facts,scope,actual,position(t,id),want)
+            else if (has != 0 && want == 0) facts[key.clone()] = has
+            else if (has != want) {
+                p.errorAt(position(t,id),"can't pass "+role(has)+" \""+actual+"\" as "+role(want)+" param")
+            }
+        } else {
+            if (want == 2) p.errorAt(n.at,"can't pass scalar "+nameAt(t,id)+" as array param")
+            resolve(p,t,id,scope,&facts,false)
+        }
+        i = i+1
+    }
+}
+
+fun visit(p: Parser, t: MutableList<Node>, n: Node, scope: String, inout facts: MutableMap<String,Int>, tuple: Boolean): Unit {
+    val k = n.kind.clone()
+    if (k == "function") {
+        resolve(p,t,n.a,n.name,&facts,false)
+        return
+    }
+    if (k == "var") {
+        requireRole(p,&facts,scope,n.name,n.at,1)
+        return
+    }
+    if (k == "tuple" && !tuple) p.errorAt(n.at,"unexpected comma-separated expression")
+    if (k == "call" && keyword(n.name) != "builtin") {
+        resolveCall(p,t,n,scope,&facts)
+        return
+    }
+    if (k == "call" && (n.name == "sub" || n.name == "gsub") && count(n) == 3) {
+        val target = arg(n,2)
+        if (!lvalue(kindAt(t,target))) p.errorAt(position(t,target),"3rd arg to sub/gsub must be lvalue")
+    }
+    resolve(p,t,n.a,scope,&facts,k == "in")
+    if (k == "each") requireRole(p,&facts,scope,n.name,n.at,2)
+    resolve(p,t,n.b,scope,&facts,false)
+    resolve(p,t,n.c,scope,&facts,false)
+    var i = 0
+    while (i < count(n)) {
+        val id = arg(n,i)
+        if (k == "call" && n.name == "split" && i == 1) {
+            requireRole(p,&facts,scope,nameAt(t,id),position(t,id),2)
+        } else if (!(k == "call" && n.name == "length" && kindAt(t,id) == "var")) {
+            val printList = (k == "print" || k == "printf") && count(n) == 1
+            resolve(p,t,id,scope,&facts,printList)
+        }
+        i = i+1
+    }
+    if (k == "index" || k == "delete" || k == "in") {
+        requireRole(p,&facts,scope,n.name,n.at,2)
+    }
+}
+
+fun resolve(p: Parser, t: MutableList<Node>, id: Int, scope: String, inout facts: MutableMap<String,Int>, tuple: Boolean): Unit {
+    if (id > 0) visit(p,t,t[id],scope,&facts,tuple)
+}
+
+fun resolveAll(p: Parser, rules: MutableList<Int>, inout store: MutableMap<String,Value>): Unit {
+    var facts: MutableMap<String,Int> = mutableMapOf()
+    val arrayNames = arrayOf("ARGV","ENVIRON","FIELDS")
+    val scalars = arrayOf("FS","RS","OFS","ORS","NF","FNR","NR","FILENAME","ARGC","RT","RSTART","RLENGTH","SUBSEP","OFMT","CONVFMT","INPUTMODE","OUTPUTMODE")
+    for (name in arrayNames) { facts[":"+name] = 2 }
+    for (name in scalars) { facts[":"+name] = 1 }
+    borrow val t = p.nodes
+    for (id in rules) {
+        if (kindAt(t,id) == "function") {
+            val name = nameAt(t,id)
+            if (facts.contains("&"+name)) p.errorAt(position(t,id),"function \""+name+"\" already defined")
+            facts["&"+name] = id
+            var i = 0
+            while (i < arity(t,id)) {
+                val param = nameAt(t,argAt(t,id,i))
+                facts["$"+name+":"+param] = 1
+                i = i+1
+            }
+        }
+    }
+    var ordered = ids()
+    var visited: MutableMap<Int,Int> = mutableMapOf()
+    for (id in rules) {
+        if (kindAt(t,id) == "function") dependencies(t,id,facts,&visited,&ordered)
+    }
+    for (phase in arrayOf("BEGIN","rule","END")) {
+        for (id in rules) {
+            if (kindAt(t,id) == phase) ordered.add(id)
+        }
+    }
+    var before = -1
+    while (before < facts.size) {
+        before = facts.size
+        for (id in ordered) { resolve(p,t,id,"",&facts,false) }
+    }
+    for ((key,type) in facts) {
+        if (type == 2 && !key.startsWith("&")) store["?"+key] = integer(1)
+    }
+}
+
+// Visit callees before callers, so errors point at the first conflicting
+// argument, not at the later declaration of the function body.
+fun dependencies(t: MutableList<Node>, id: Int, facts: MutableMap<String,Int>,
+                 inout visited: MutableMap<Int,Int>, inout order: MutableList<Int>): Unit {
+    if (id == 0 || visited.contains(id)) return
+    visited[id] = 1
+    val k = kindAt(t,id)
+    if (k == "call") {
+        val def = facts["&"+nameAt(t,id)] ?: 0
+        dependencies(t,def,facts,&visited,&order)
+    }
+    dependencies(t,left(t,id),facts,&visited,&order)
+    dependencies(t,right(t,id),facts,&visited,&order)
+    val third = t[id].c
+    dependencies(t,third,facts,&visited,&order)
+    var i = 0
+    while (i < arity(t,id)) {
+        dependencies(t,argAt(t,id,i),facts,&visited,&order)
+        i = i+1
+    }
+    if (k == "function") order.add(id)
+}

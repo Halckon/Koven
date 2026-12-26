@@ -1,0 +1,132 @@
+import koven.concurrent.*
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+// Emit the terminating newline in the same call. println can split an
+// event across two writes when several workers print at the same time.
+fun emit(line: String): Unit {
+    val written = stdout.write(line+"\n")
+    if (written is Err) exitProcess(2)
+}
+
+fun processed(index: Int, sum: Int): String = "processed segment ${index}, result=${sum}"
+
+fun digitSum(segment: String): Int {
+    var sum = 0
+    for (digit in segment.toBytes()) { sum = sum+digit.toInt()-48 }
+    return sum
+}
+
+fun launch(index: Int, own segment: String, joined: Boolean): Thread<Int> {
+    emit("data segment ${index} is \"${segment}\"")
+    return thread(move {
+        val sum = digitSum(segment)
+        if (!joined) emit(processed(index,sum))
+        return sum
+    })
+}
+
+fun enqueue(index: Int, own segment: String, own sink: Sender<String>): Thread<Int> {
+    emit("data segment ${index} is \"${segment}\"")
+    return thread(move {
+        val sum = digitSum(segment)
+        val sent = sink.send(processed(index,sum))
+        if (!sent) return -1
+        return sum
+    })
+}
+
+fun whitespace(c: Int): Boolean =
+    (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 ||
+    (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+
+fun segments(data: String): MutableList<String> {
+    val a = data.toCharArray()
+    var words: MutableList<String> = mutableListOf()
+    var i = 0
+    while (i < a.size) {
+        if (whitespace(a[i].code)) {
+            i = i+1
+            continue
+        }
+        val start = i
+        while (i < a.size && !whitespace(a[i].code)) {
+            if (a[i] < '0' || a[i] > '9') exitProcess(1)
+            i = i+1
+        }
+        val end = i
+        val word = buildString { b ->
+            var j = start
+            while (j < end) {
+                b.append(a[j])
+                j = j+1
+            }
+        }
+        words.add(word)
+    }
+    return words
+}
+
+fun reduce(inout workers: MutableList<Thread<Int>>, joined: Boolean): Int {
+    var total = 0
+    while (workers.size > 0) {
+        val worker = workers.removeLast()
+        val sum = worker.join()
+        if (sum < 0) exitProcess(2)
+        if (joined) emit(processed(workers.size,sum))
+        total = total+sum
+    }
+    return total
+}
+
+fun byChannel(words: MutableList<String>): Int {
+    val (sender,receiver) = channel<String>()
+    var workers: MutableList<Thread<Int>> = mutableListOf()
+    for (word in words) {
+        val index = workers.size
+        workers.add(enqueue(index,word.clone(),sender.clone()))
+    }
+    val total = reduce(&workers,false)
+    var i = 0
+    while (i < words.size) {
+        val line = receiver.receive()
+        if (line == null) exitProcess(2)
+        else emit(line)
+        i = i+1
+    }
+    return total
+}
+
+fun byJoin(words: MutableList<String>, joined: Boolean): Int {
+    var workers: MutableList<Thread<Int>> = mutableListOf()
+    for (word in words) {
+        val index = workers.size
+        workers.add(launch(index,word.clone(),joined))
+    }
+    return reduce(&workers,joined)
+}
+
+fun main(args: Array<String>): Result<Unit,IoError> {
+    var standard = false
+    var mode = ""
+    for (arg in args) {
+        if (arg == "--stdin") standard = true
+        else if (arg == "--after-join" || arg == "--channel") mode = arg.clone()
+        else exitProcess(2)
+    }
+    val initial = "86967897737416471853297327050364959\n" +
+               "11861322575564723963297542624962850\n" +
+               "70856234701860851907960690014725639\n" +
+               "38397966707106094172783238747669219\n" +
+               "52380795257888236525459303330302837\n" +
+               "58495327135744041048897885734297812\n" +
+               "69920216438980873548808413720956532\n" +
+               "16278424637452589860345374828574668"
+    val data = if (standard) File.readText("/dev/stdin",1048576)? else initial.clone()
+    val words = segments(data)
+    if (words.size > 256) exitProcess(2)
+    val total = if (mode == "--channel") byChannel(words) else byJoin(words,mode == "--after-join")
+    emit("Final sum result: ${total}")
+    return stdout.flush()
+}

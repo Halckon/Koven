@@ -1,0 +1,108 @@
+package rg
+import koven.algorithms.*
+import koven.text.*
+import koven.system.exitProcess
+import koven.io.*
+
+fun parts(s: String, delimiter: String): Array<String> {
+    val r = s.split(delimiter)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> fatal("invalid separator")
+    }
+}
+
+fun defineType(spec: String, inout names: MutableList<String>, inout types: MutableMap<String,String>): Unit {
+    val words = parts(spec,":")
+    val key = words[0].clone()
+    if (key == "" || key == "all") fatal("invalid file type")
+    var data = ""
+    if (words.size == 2) data = words[1].clone()
+    else if (words.size == 3 && words[1] == "include") {
+        for (item in parts(words[2],",")) {
+            val other = field(types,item,"")
+            if (other == "") fatal("unknown file type: " + item)
+            if (data != "") data = data + "\t"
+            data = data + other
+        }
+    }
+    if (data == "") fatal("invalid file type definition: " + spec)
+    if (!types.contains(key)) names.add(key.clone())
+    val old = field(types,key,"")
+    if (old == "") types[key.clone()] = data
+    else types[key.clone()] = old + "\t" + data
+}
+
+fun listTypes(names: MutableList<String>, types: MutableMap<String,String>): Unit {
+    for (name in names) {
+        val data = field(types,name,"")
+        if (data == "") continue
+        var patterns: MutableList<String> = mutableListOf()
+        for (item in parts(data,"\t")) { patterns.add(item.clone()) }
+        patterns.sort()
+        var line = name + ": "
+        var sep = ""
+        for (item in patterns) {
+            line = line + sep + item
+            sep = ", "
+        }
+        output(line + "\n")
+    }
+    val flushed = stdout.flush()
+    if (flushed is Err) exitProcess(2)
+}
+
+fun selectType(name: String, include: Boolean, types: MutableMap<String,String>, inout result: MutableList<Rule>): Unit {
+    val globs = field(types,name,"")
+    if (globs == "") fatal("unrecognized file type: " + name)
+    for (item in parts(globs,"\t")) { result.add(rule(item,include,false)) }
+}
+
+class TypeFilter(val rules: MutableList<Rule>, val defaultInclude: Boolean)
+
+fun typeFilter(specs: MutableList<String>, list: Boolean): TypeFilter {
+    var result: MutableList<Rule> = mutableListOf()
+    if (specs.size == 0 && !list) return TypeFilter(result,true)
+    var names: MutableList<String> = mutableListOf()
+    var types: MutableMap<String,String> = mutableMapOf()
+    for (data in builtinTypes()) {
+        val name = parts(data,"\t")
+        val key = name[0].clone()
+        names.add(key.clone())
+        types[key.clone()] = cut(data,key.byteLength()+1,data.byteLength())
+    }
+    for (s in specs) {
+        if (s.startsWith("+")) defineType(cut(s,1,s.byteLength()),&names,&types)
+        if (s.startsWith("-")) {
+            val key = cut(s,1,s.byteLength())
+            if (types.contains(key)) types[key.clone()] = ""
+        }
+    }
+    if (list) {
+        names.sort()
+        listTypes(names,types)
+        exitProcess(0)
+    }
+    var positive = false
+    for (s in specs) {
+        if (s.startsWith("+") || s.startsWith("-")) continue
+        val include = !s.startsWith("!")
+        val which = if (include) s.clone() else cut(s,1,s.byteLength())
+        if (include) positive = true
+        if (which == "all") {
+            for (name in names) {
+                if (field(types,name,"") != "") selectType(name,include,types,&result)
+            }
+        } else selectType(which,include,types,&result)
+    }
+    return TypeFilter(result,!positive)
+}
+
+fun typed(name: String, f: TypeFilter): Boolean {
+    borrow val rules = f.rules
+    var keep = f.defaultInclude
+    for (r in rules) {
+        if (applies(r,name,name,false)) keep = r.include
+    }
+    return keep
+}

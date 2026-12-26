@@ -1,0 +1,190 @@
+package logfile
+import binary.*
+import koven.text.*
+import koven.algorithms.*
+
+fun escaped(a: Array<UByte>, pos: Int, n: Int): String = buildString { b ->
+    var i = pos
+    while (i < pos+n) {
+        val c = a[i].toInt()
+        if (c >= 32 && c <= 126) b.append(Char(c))
+        else {
+            b.append("\\x")
+            b.append(digit(c/16))
+            b.append(digit(c%16))
+        }
+        i = i+1
+    }
+}
+
+fun internalKey(a: Array<UByte>, start: Int, n: Int, table: Boolean): String {
+    if (n < 8 || a[start+n-8].toInt() > 1) {
+        val prefix = if (table) "badkey '" else "(bad)"
+        return prefix+escaped(a,start,n)+(if (table) "'" else "")
+    }
+    val num = little(a,start+n-8,8)
+    val tag = (num and 255uL).toInt()
+    val kind = if (table) (if (tag == 1) "val" else "del") else tag.toString()
+    return "'"+escaped(a,start,n-8)+"' @ ${num shr 8uL} : "+kind
+}
+
+// Parsing failure sticks to this record. A bad batch does not consume the
+// following logical record or suppress earlier puts/deletes.
+class Cursor(var pos: Int, val end: Int, var ok: Boolean) {
+    inout fun varint(a: Array<UByte>): ULong {
+        var result = 0uL
+        var shift = 0
+        while (this.pos < this.end && shift <= 63) {
+            val v = a[this.pos].toULong()
+            this.pos = this.pos+1
+            result = result or ((v and 127uL) shl shift.toULong())
+            if (v < 128uL) return result
+            shift = shift+7
+        }
+        this.ok = false
+        return 0uL
+    }
+
+    inout fun size(a: Array<UByte>): Int {
+        val n = this.varint(a)
+        if (n > 67108864uL) {
+            this.ok = false
+            return 0
+        }
+        return n.toInt()
+    }
+
+    inout fun part(a: Array<UByte>, key: Boolean): String {
+        val n = this.size(a)
+        val start = this.pos
+        if (!this.ok || n > this.end-start) {
+            this.ok = false
+            return ""
+        }
+        this.pos = start+n
+        if (key) return internalKey(a,start,n,false)
+        return escaped(a,start,n)
+    }
+}
+
+fun batch(a: Array<UByte>, offset: Int): Unit {
+    if (a.size < 12) {
+        println("--- offset ${offset}; log record length ${a.size} is too small")
+        return
+    }
+    println("--- offset ${offset}; sequence ${little(a,0,8)}")
+    val count = little(a,8,4)
+    var cursor = Cursor(12,a.size,true)
+    var n = 0
+    while (cursor.pos < a.size) {
+        val tag = a[cursor.pos].toInt()
+        cursor.pos = cursor.pos+1
+        if (tag != 0 && tag != 1) {
+            println("  error: Corruption: unknown WriteBatch tag")
+            return
+        }
+        val key = cursor.part(a,false)
+        if (tag == 1) {
+            val value = cursor.part(a,false)
+            if (!cursor.ok) {
+                println("  error: Corruption: bad WriteBatch Put")
+                return
+            }
+            println("  put '"+key+"' '"+value+"'")
+        } else {
+            if (!cursor.ok) {
+                println("  error: Corruption: bad WriteBatch Delete")
+                return
+            }
+            println("  del '"+key+"'")
+        }
+        n = n+1
+    }
+    if (n.toULong() != count) println("  error: Corruption: WriteBatch has wrong count")
+}
+
+// VersionEdit stores the deleted files in a set ordered by (level, id).
+value class Removed(val level: ULong, val id: ULong)
+
+fun compareFile(a: Removed, b: Removed): Int {
+    if (a.level != b.level) return if (a.level < b.level) -1 else 1
+    if (a.id == b.id) return 0
+    return if (a.id < b.id) -1 else 1
+}
+
+fun deletionList(files: MutableList<Removed>): String {
+    return buildString { builder ->
+        var i = 0
+        for (file in files) {
+            if (i == 0 || compareFile(files[i-1],file) != 0) {
+                builder.append("\n  RemoveFile: ${file.level} ${file.id}")
+            }
+            i = i+1
+        }
+    }
+}
+
+fun edit(a: Array<UByte>, offset: Int): Unit {
+    var cursor = Cursor(0,a.size,true)
+    var fields = Array<String>(10) { i -> "" }
+    var removed: MutableList<Removed> = mutableListOf()
+    var message = ""
+    while (cursor.pos < a.size && cursor.ok) {
+        val tag = cursor.size(a)
+        if (!cursor.ok) {
+            message = "invalid tag"
+            break
+        }
+        if (tag == 1) {
+            message = "comparator name"
+            fields[1] = "\n  Comparator: "+cursor.part(a,false)
+        } else if (tag == 2 || tag == 3 || tag == 4 || tag == 9) {
+            val value = cursor.varint(a)
+            if (tag == 2) {
+                message = "log number"
+                fields[2] = "\n  LogNumber: ${value}"
+            } else if (tag == 3) {
+                message = "next file number"
+                fields[3] = "\n  NextFile: ${value}"
+            } else if (tag == 4) {
+                message = "last sequence number"
+                fields[4] = "\n  LastSeq: ${value}"
+            } else {
+                message = "previous log number"
+                fields[9] = "\n  PrevLogNumber: ${value}"
+            }
+        } else if (tag == 5 || tag == 6 || tag == 7) {
+            val level = cursor.varint(a)
+            if (level >= 7uL) cursor.ok = false
+            if (tag == 5) {
+                message = "compaction pointer"
+                fields[5] = fields[5]+"\n  CompactPointer: ${level} "+cursor.part(a,true)
+            } else {
+                val id = cursor.varint(a)
+                if (tag == 6) {
+                    message = "deleted file"
+                    removed.add(Removed(level,id))
+                } else {
+                    message = "new-file entry"
+                    val size = cursor.varint(a)
+                    val low = cursor.part(a,true)
+                    val high = cursor.part(a,true)
+                    fields[7] = fields[7]+"\n  AddFile: ${level} ${id} ${size} "+low+" .. "+high
+                }
+            }
+        } else {
+            cursor.ok = false
+            message = "unknown tag"
+        }
+    }
+    if (!cursor.ok) println("--- offset ${offset}; Corruption: VersionEdit: "+message)
+    else {
+        removed.sortWith { a,b -> compareFile(a,b) }
+        fields[6] = deletionList(removed)
+        var result = "--- offset ${offset}; VersionEdit {"
+        for (i in arrayOf(1,2,9,3,4,5,6,7)) {
+            result = result+fields[i]
+        }
+        println(result+"\n}")
+    }
+}

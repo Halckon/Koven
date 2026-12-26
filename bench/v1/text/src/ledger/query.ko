@@ -1,0 +1,254 @@
+package ledger
+import pattern.*
+import koven.text.*
+import dates.*
+
+// Postfix Boolean program. Limit applies before accumulation. Show and
+// only hide rows after the running total has already been updated.
+class Filter(val section: Int, val selector: Int, val source: String, val pattern: Regex)
+
+fun context(word: String): Int {
+    if (word == "payee" || word == "desc" || word == "@") return 1
+    if (word == "note" || word == "=" || word == ";") return 2
+    if (word == "meta" || word == "tag" || word == "data" || word == "%") return 3
+    if (word == "code" || word == "#") return 4
+    if (word == "expr") return 5
+    return -1
+}
+
+fun conjunction(word: String): Int {
+    if (word == "or" || word == "|") return 1
+    if (word == "and" || word == "&") return 2
+    if (word == "not" || word == "!") return 3
+    return 0
+}
+
+fun sectionName(s: String): Boolean =
+    s == "only" || s == "show" || s == "for" || s == "since" || s == "until"
+
+fun unquoteTerm(s: String): Boolean {
+    if (s.byteLength() < 2) return false
+    return (s.startsWith("/") && s.endsWith("/")) || (s.startsWith("'") && s.endsWith("'")) ||
+        (s.startsWith("\"") && s.endsWith("\""))
+}
+
+fun comparison(s: String): Boolean {
+    val a = s.toCharArray()
+    var i = 1
+    while (i+1 < a.size) {
+        if (a[i] == '<' || (a[i] == '>' && a[i-1] != '-')) {
+            val key = segment(a,0,i).trim()
+            if (key != "d" && key != "date" && key != "amount" && key != "a" && key != "cost" && key != "total") return false
+            val start = if (a[i+1] == '=') i+2 else i+1
+            val suffix = segment(a,start,a.size).trim()
+            if (suffix == "") return false
+            if (suffix.startsWith("[")) {
+                val day = before(rest(suffix,1),"]")
+                val parts = split(replaceText(day,"-","/"),"/")
+                if (parts.size == 3) {
+                    val year = integer(parts[0])
+                    val month = integer(parts[1])
+                    val date = integer(parts[2])
+                    if (month <= 0 || month > 12 || date < 1 || date > days(year,month)) return false
+                }
+            }
+            if (suffix.startsWith("$") && suffix.contains(" ") && !suffix.contains(" and ") && !suffix.contains(" or ")) return false
+            return true
+        }
+        i = i+1
+    }
+    return false
+}
+
+fun separateWord(s: String, inout words: MutableList<String>): Unit {
+    val key = before(s," ")
+    if (s.startsWith("expr ")) {
+        words.add("expr")
+        words.add(after(s," ").trim())
+        return
+    }
+    if (s.contains(" ") && (sectionName(key) || context(key) >= 0 || conjunction(key) > 0)) {
+        words.add(key.clone())
+        val tail = after(s," ").trim()
+        words.add(tail)
+        return
+    }
+    if (s.startsWith("tag(") && s.endsWith(")")) {
+        words.add("%"+cut(s,4,s.byteLength()-1))
+        return
+    }
+    if (unquoteTerm(s) || comparison(s)) {
+        words.add(s.clone())
+        return
+    }
+    val a = s.toCharArray()
+    var start = 0
+    var i = 0
+    while (i < a.size) {
+        val c = a[i]
+        if (c == '\\' && i+1 < a.size) i = i+1
+        else if (c == '&' || c == '|' || c == '!' || c == '(' || c == ')') {
+            if (i > start) words.add(segment(a,start,i))
+            words.add(c.toString())
+            start = i+1
+        }
+        i = i+1
+    }
+    if (start < i) words.add(segment(a,start,i))
+}
+
+fun queryArgs(args: MutableList<String>, inout flags: MutableMap<String,String>): Unit {
+    var tokens: MutableList<String> = mutableListOf()
+    for (arg in args) {
+        if (tokens.size > 0 && tokens[tokens.size-1] == "expr") tokens.add(arg.clone())
+        else separateWord(arg,&tokens)
+    }
+    var key = "filter"
+    for (word in tokens) {
+        if (sectionName(word)) {
+            if (word == "show" || word == "only") key = word.clone()
+            else if (word == "since") key = "--begin"
+            else if (word == "until") key = "--end"
+            else key = "--period"
+        } else {
+            val prev = get(flags,key)
+            val sep = if (key.startsWith("--")) " " else "\0"
+            flags[key.clone()] = if (prev == "") word.clone() else prev+sep+word
+        }
+    }
+}
+
+fun makeFilter(section: Int, field: Int, word: String, names: MutableMap<String,String>): Filter {
+    var selector = field
+    var query = word.clone()
+    var literal = false
+    if (unquoteTerm(word)) query = cut(word,1,word.byteLength()-1)
+    else if (field != 3 && comparison(word)) selector = 5
+    else if (selector == 0) {
+        val alias = get(names,code("account",word))
+        if (alias != "") {
+            literal = true
+            query = alias
+        }
+    }
+    val regex = if (selector == 5) "" else if (selector == 3) before(query,"=") else query.clone()
+    return Filter(section,selector,query,compile(regex,literal,true))
+}
+
+fun pushOperator(section: Int, op: Int, inout stack: MutableList<Int>, inout out: MutableList<Filter>): Unit {
+    while (stack.size > 0 && stack[stack.size-1] >= op && stack[stack.size-1] != 0) {
+        val last = stack.removeLast()
+        out.add(Filter(section,-last,"",compile("",true,false)))
+    }
+    if (op > 0) stack.add(op)
+}
+
+fun filterSection(section: Int, raw: String, names: MutableMap<String,String>, inout out: MutableList<Filter>): Unit {
+    if (raw == "") return
+    val terms = split(raw,"\0")
+    var stack: MutableList<Int> = mutableListOf()
+    var term = false
+    var i = 0
+    while (i < terms.size) {
+        var word = terms[i].clone()
+        i = i+1
+        val op = conjunction(word)
+        if (op != 0 && i == terms.size) die(word+" operator not followed by argument")
+        if (word == ")") {
+            pushOperator(section,0,&stack,&out)
+            if (stack.size == 0 && section > 0) break
+            if (stack.size == 0) die("Unexpected ')'")
+            val group = stack.removeLast()
+            continue
+        }
+        if (op == 1 || op == 2) {
+            if (!term) die(word+" operator not followed by argument")
+            pushOperator(section,op,&stack,&out)
+            term = false
+            continue
+        }
+        if (term) pushOperator(section,1,&stack,&out)
+        term = false
+        if (word == "(" || op == 3) {
+            stack.add(if (word == "(") 0 else 3)
+            continue
+        }
+        var field = context(word)
+        if (field >= 0) {
+            if (i == terms.size) {
+                val keys = arrayOf("account","payee","note","meta","code","expr")
+                die(keys[field]+" operator not followed by argument")
+            }
+            word = terms[i].clone()
+            i = i+1
+        } else if (word.startsWith("@") || word.startsWith("#") || word.startsWith("=") || word.startsWith(";") || word.startsWith("%")) {
+            field = context(cut(word,0,1))
+            word = rest(word,1)
+        } else field = 0
+        if (field == 3) {
+            if (i < terms.size && terms[i] == "=") {
+                if (i+1 == terms.size) die("Metadata equality operator not followed by term")
+                word = word+"="+terms[i+1]
+                i = i+2
+            }
+            if (word.endsWith("=")) die("Metadata equality operator not followed by term")
+        }
+        out.add(makeFilter(section,field,word,names))
+        term = true
+    }
+    pushOperator(section,0,&stack,&out)
+    if (stack.size > 0) die("Missing ')'")
+}
+
+fun queryProgram(flags: MutableMap<String,String>, names: MutableMap<String,String>): MutableList<Filter> {
+    var result: MutableList<Filter> = mutableListOf()
+    filterSection(0,get(flags,"filter"),names,&result)
+    filterSection(1,get(flags,"show"),names,&result)
+    filterSection(2,get(flags,"only"),names,&result)
+    return result
+}
+
+fun metadata(f: Filter, text: String): Boolean {
+    val expected = after(f.source,"=")
+    for (line in text.lines()) {
+        val key = if (line.startsWith(":")) line.clone() else before(line,":")
+        if (!line.contains(":") || !matches(f.pattern,key)) continue
+        if (expected == "" || matches(compile(expected,false,true),after(line,":").trim())) return true
+    }
+    return false
+}
+
+fun evaluateTerm(f: Filter, t: Transaction, p: Posting, o: Options): Boolean {
+    if (f.selector == 0) {
+        if (o.has("--pivot") && !o.has("--account")) return matches(f.pattern,pivotName(t,p,p.account,o,false))
+        return matches(f.pattern,p.account)
+    }
+    if (f.selector == 1) return matches(f.pattern,t.payee)
+    if (f.selector == 2) return matches(f.pattern,memo(t,p))
+    if (f.selector == 3) return metadata(f,memo(t,p))
+    if (f.selector == 4) return matches(f.pattern,t.code)
+    return included(t,p,o,f.source)
+}
+
+fun combine(inout values: MutableList<Boolean>, selector: Int): Unit {
+    if (values.size == 0) die("Missing query term")
+    val second = values.removeLast()
+    if (selector == -3) values.add(!second)
+    else {
+        if (values.size == 0) die("Missing query term")
+        val first = values.removeLast()
+        values.add(if (selector == -1) first || second else first && second)
+    }
+}
+
+fun matchFilters(filters: MutableList<Filter>, t: Transaction, p: Posting, o: Options, section: Int): Boolean {
+    if (filters.size == 0) return true
+    var values: MutableList<Boolean> = mutableListOf()
+    for (f in filters) {
+        if (f.section != section) continue
+        if (f.selector < 0) combine(&values,f.selector)
+        else values.add(evaluateTerm(f,t,p,o))
+    }
+    if (values.size > 1) die("Invalid query")
+    return values.size == 0 || values[0]
+}

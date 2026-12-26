@@ -1,0 +1,8 @@
+fun present(m: MutableMap<String,String>, key: String): Boolean = m.contains(key)
+class Flags(val entries: MutableMap<String, String>) {
+    borrow fun has(k: String): Boolean = present(this.entries,k)
+}
+fun main(): Unit {
+    val flags = Flags(mutableMapOf())
+    println("${flags.has("x")}")
+}

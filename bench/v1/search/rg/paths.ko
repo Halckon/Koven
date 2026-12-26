@@ -1,0 +1,226 @@
+package rg
+import koven.io.*
+import koven.text.*
+import koven.algorithms.*
+import pattern.*
+
+// Translate shell globs to the same pattern VM used by the line matcher.
+fun glob(s: String): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size) {
+            val c = a[i]
+            if (c == '*' && i+1 < a.size && a[i+1] == '*') {
+                i = i+1
+                if (i+1 < a.size && a[i+1] == '/') {
+                    b.append("(.*/)?")
+                    i = i+1
+                } else b.append(".*")
+            } else if (c == '*') b.append("[^/]*")
+            else if (c == '?') b.append("[^/]")
+            else if (c == '{') b.append('(')
+            else if (c == '}') b.append(')')
+            else if (c == ',' && s.contains("{")) b.append('|')
+            else {
+                if (".+()|^$".contains("${c}")) b.append('\\')
+                b.append(c)
+            }
+            i = i+1
+        }
+    }
+}
+
+class Rule(val regex: Regex, val include: Boolean, val directory: Boolean, val full: Boolean, val base: String, val priority: Int)
+
+fun rule(s: String, permit: Boolean, fold: Boolean): Rule = scopedRule(s,permit,fold,"",0)
+
+fun scopedRule(s: String, permit: Boolean, fold: Boolean, base: String, priority: Int): Rule {
+    val negate = s.startsWith("!")
+    val folder = s.endsWith("/")
+    var i = if (negate) 1 else 0
+    val end = if (folder) s.byteLength()-1 else s.byteLength()
+    val rooted = i < end && (s.startsWith("/") || s.startsWith("!/"))
+    if (rooted) i = i+1
+    val text = cut(s,i,end)
+    return Rule(compile(glob(text),false,fold), permit != negate, folder, rooted || text.contains("/"),base.clone(),priority)
+}
+
+fun applies(rule: Rule, name: String, path: String, directory: Boolean): Boolean {
+    if (rule.directory && !directory) return false
+    var text = name.clone()
+    if (rule.full) {
+        text = path.clone()
+        if (rule.base != "") {
+            val prefix = if (rule.base == "/") "/" else rule.base + "/"
+            if (path.startsWith(prefix)) text = cut(path,prefix.byteLength(),path.byteLength())
+            else if (rule.base.startsWith("..")) text = "../" + path
+            else return false
+        }
+    }
+    val a = text.toCharArray()
+    val hit = find(rule.regex,a,0,true,false)
+    return hit.start >= 0
+}
+
+class Filters(val globs: MutableList<Rule>, val positive: Boolean, val maxSize: Long, val maxDepth: Int, val types: TypeFilter)
+
+fun filters(o: Config): Filters {
+    var globs: MutableList<Rule> = mutableListOf()
+    var include = false
+    borrow val fieldsglobs = o.globs
+    for (s in fieldsglobs) {
+        if (!s.startsWith("!")) include = true
+        globs.add(rule(s,true,o.has("glob-case-insensitive")))
+    }
+    return Filters(globs,include,sizeLimit(o.get("max-filesize","")),o.num("max-depth",128),typeFilter(o.types,o.has("type-list")))
+}
+
+fun wanted(o: Config, f: Filters, name: String, path: String, logical: String, directory: Boolean, rules: MutableList<Rule>): Boolean {
+    var keep = !f.positive || directory
+    if (!o.has("hidden") && name.startsWith(".")) keep = false
+    var priority = -1
+    for (r in rules) {
+        if (r.priority >= priority && applies(r,name,logical,directory)) {
+            keep = r.include && (!f.positive || directory)
+            priority = r.priority
+        }
+    }
+    borrow val fieldsglobs = f.globs
+    for (r in fieldsglobs) {
+        if (applies(r,name,path,directory)) keep = r.include
+    }
+    return keep && (directory || typed(name,f.types))
+}
+
+fun walk(o: Config, f: Filters, path: String, prefix: String, entries: Array<DirectoryEntry>,
+         logical: String, inherited: Boolean, level: Int, inout rules: MutableList<Rule>, inout files: MutableList<Source>, inout chain: MutableList<String>): Unit {
+    if (level >= f.maxDepth || level >= 128) return
+    if (o.has("follow")) {
+        if (o.has("host-plan")) output(path + "\0dir\0")
+        chain.add(directoryKey(path,entries,o))
+    }
+    val base = rules.size
+    var repo = false
+    for (entry in entries) {
+        if (entry.name == ".git") repo = true
+    }
+    val git = inherited || repo
+    localRules(path,logical,git,repo,o,&rules)
+    for (entry in entries) {
+        val name = entry.name.clone()
+        val full = prefix + name
+        val folder = entry.kind == DirectoryEntryKind.Directory
+        val link = entry.kind == DirectoryEntryKind.Symlink
+        if (link && !o.has("follow")) continue
+        if (!folder && !link && entry.kind != DirectoryEntryKind.File) continue
+        val location = join(logical,name)
+        if (!wanted(o,f,name,full,location,folder,rules)) continue
+        if (folder || link) {
+            val next = Directory.list(full,100000)
+            when (next) {
+                is Ok -> {
+                    if (link && o.has("host-plan")) output(full + "\0dir\0")
+                    if (link && occurs(directoryKey(full,next.success,o),chain)) {
+                        files.add(Source(full.clone(),false,"directory loop or indistinguishable ancestor"))
+                    } else walk(o,f,full,full + "/",next.success,location,git,level+1,&rules,&files,&chain)
+                }
+                is Err -> {
+                    if (link) {
+                        files.add(Source(full.clone(),false,fileError(full)))
+                    }
+                }
+            }
+        } else if ((entry.size ?: 0L) <= f.maxSize) files.add(Source(full.clone(),false,""))
+    }
+    while (rules.size > base) { val discarded = rules.removeLast() }
+    if (o.has("follow")) { val last = chain.removeLast() }
+}
+
+fun fileError(path: String): String {
+    val result = File.readBytes(path,0)
+    if (result is Err) {
+        if (result.error.kind == IoErrorKind.NotFound) return "No such file or directory (os error 2)"
+        if (result.error.kind != IoErrorKind.LimitExceeded) return result.error.description.clone()
+    }
+    return ""
+}
+
+class Targets(val files: MutableList<Source>, val recursive: Boolean)
+
+fun collect(o: Config): Targets {
+    var files: MutableList<Source> = mutableListOf()
+    var rules: MutableList<Rule> = mutableListOf()
+    val f = filters(o)
+    if (!o.has("no-ignore-files")) {
+        borrow val fieldsignores = o.ignores
+        for (path in fieldsignores) { loadIgnore(path,o.get("host-cwd",""),o.has("ignore-file-case-insensitive"),0,&rules) }
+    }
+    var recursive = false
+    borrow val fieldspaths = o.paths
+    for (path in fieldspaths) {
+        if (path == "-") {
+            files.add(Source("-",true,""))
+            continue
+        }
+        val dir = Directory.list(path,100000)
+        when (dir) {
+            is Ok -> {
+                recursive = true
+                val prefix = if (o.has("implicit")) "" else if (path.endsWith("/")) path.clone() else path + "/"
+                val logical = logicalPath(o,path)
+                val base = rules.size
+                val git = ancestorRules(logical,o,&rules)
+                var chain: MutableList<String> = mutableListOf()
+                walk(o,f,path,prefix,dir.success,logical,git,0,&rules,&files,&chain)
+                while (rules.size > base) { val discarded = rules.removeLast() }
+            }
+            is Err -> {
+                val error = if (o.has("files")) fileError(path) else ""
+                files.add(Source(path.clone(),true,error))
+            }
+        }
+    }
+    if (o.get("sort","") == "path") files.sortWith { a,b -> pathOrder(a,b) }
+    if (o.get("sortr","") == "path") files.sortWith { a,b -> pathOrder(b,a) }
+    val mode = o.get("sort",o.get("sortr",""))
+    if ((mode == "accessed" || mode == "modified" || mode == "created") && !o.has("host-plan")) {
+        if (o.get("host-index","") == "") fatal("metadata ordering requires host file times")
+        val sign = if (o.get("sortr","") != "") -1 else 1
+        files.sortWith { x,y -> timeOrder(x.path,y.path,o,sign) }
+    }
+    return Targets(files, recursive)
+}
+
+class Source(val path: String, val explicit: Boolean, val error: String)
+
+// V1 does not expose file ids. On direct runs, conservatively stop on a
+// repeated directory listing in the current chain of followed links. The
+// relay supplies (device,inode) identities to distinguish equal listings.
+fun directoryKey(path: String, entries: Array<DirectoryEntry>, o: Config): String {
+    val id = o.get("identity:" + path,"")
+    if (id != "") return id
+    var keys: MutableList<String> = mutableListOf()
+    for (entry in entries) {
+        val kind = if (entry.kind == DirectoryEntryKind.Directory) "d" else if (entry.kind == DirectoryEntryKind.Symlink) "l" else "f"
+        val n = entry.size ?: 0L
+        keys.add(kind + "${n}:" + entry.name)
+    }
+    keys.sort()
+    return buildString { b ->
+        for (key in keys) {
+            b.append(key)
+            b.append('\0')
+        }
+    }
+}
+
+fun occurs(key: String, chain: MutableList<String>): Boolean {
+    for (id in chain) {
+        if (id == key) return true
+    }
+    return false
+}
+
+fun pathOrder(a: Source, b: Source): Int =
+    if (a.path < b.path) -1 else if (a.path > b.path) 1 else 0

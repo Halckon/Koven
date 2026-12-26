@@ -1,0 +1,114 @@
+package goawk
+import koven.algorithms.*
+import koven.text.*
+import pattern.segment
+
+// The frozen standard library cannot create a child process. These are
+// in-memory filters, not a shell. Reject unsupported commands explicitly.
+class Command(val data: String, val code: Int)
+class SortKey(val index: Int, val number: Boolean, val reverse: Boolean)
+
+fun pipeKey(spec: String): SortKey {
+    val a = spec.toCharArray()
+    var pos = 1
+    var col = 0
+    while (pos < a.size && digit(a[pos])) {
+        if (col > 1000) unsupported("sort key")
+        col = col*10+a[pos].code-48
+        pos = pos+1
+    }
+    return SortKey(col,spec.contains("n"),spec.contains("r"))
+}
+
+fun byField(text: String, sep: Char, index: Int): String {
+    val chars = text.toCharArray()
+    var start = 0
+    var i = 0
+    var col = 0
+    while (i < chars.size) {
+        if (chars[i] == sep) {
+            if (col == index) break
+            col = col+1
+            start = i+1
+        }
+        i = i+1
+    }
+    return if (col == index) segment(chars,start,i) else ""
+}
+
+fun orderLines(a: String, b: String, sep: Char, keys: MutableList<SortKey>): Int {
+    for (key in keys) {
+        val left = byField(a,sep,key.index)
+        val right = byField(b,sep,key.index)
+        val sign = if (key.reverse) -1 else 1
+        if (key.number) {
+            val x = numericText(left,false).value
+            val y = numericText(right,false).value
+            if (x != y) return if (x < y) -sign else sign
+        } else if (left != right) return if (left < right) -sign else sign
+    }
+    return if (a < b) -1 else if (a > b) 1 else 0
+}
+
+fun sortPipe(s: String, input: String): Command {
+    var separator = ' '
+    var keys: MutableList<SortKey> = mutableListOf()
+    val words = s.split(" ")
+    if (words is Ok) {
+        for (option in words.success) {
+            if (option.startsWith("-t") && option.toCharArray().size == 3) separator = option.toCharArray()[2]
+            else if (option.startsWith("+")) keys.add(pipeKey(option))
+            else if (option == "-r" || option == "-n" || option == "-nr") keys.add(pipeKey(option))
+            else if (option != "sort" && option != "LC_ALL=C" && option != "" && option != "-1") unsupported("sort option "+option)
+        }
+    }
+    var lines: MutableList<String> = mutableListOf()
+    val a = input.toCharArray()
+    var start = 0
+    var i = 0
+    while (i < a.size) {
+        if (a[i] == '\n') {
+            lines.add(segment(a,start,i))
+            start = i+1
+        }
+        i = i+1
+    }
+    if (i > start) lines.add(segment(a,start,i))
+    val sep = separator
+    lines.sortWith { x,y -> orderLines(x,y,sep,keys) }
+    val result = buildString { b ->
+        for (line in lines) {
+            b.append(line)
+            b.append('\n')
+        }
+    }
+    return Command(result,0)
+}
+
+fun command(source: String, input: String): Command {
+    val s = source.trim()
+    if (s == "true") return Command("",0)
+    if (s == "false") return Command("",1)
+    if (s == "cat") return Command(input.clone(),0)
+    if (s == "sort" || s.startsWith("sort ") || s == "LC_ALL=C sort") return sortPipe(s,input)
+    val a = s.toCharArray()
+    if (s.contains(";")) {
+        var i = 0
+        while (i < a.size && a[i] != ';') { i = i+1 }
+        val left = command(segment(a,0,i),input)
+        val right = command(segment(a,i+1,a.size),input)
+        return Command(left.data+right.data,right.code)
+    }
+    if (s.startsWith("read ")) return Command("",if (input == "") 1 else 0)
+    if (s.startsWith("exit ")) {
+        val status = parseInt(segment(a,5,a.size))
+        if (status is Ok) return Command("",status.success)
+    }
+    if (s == "echo") return Command("\n",0)
+    if (s.startsWith("echo ") && !s.contains("|") && !s.contains(">") && !s.contains("$")) {
+        val quoted = a.size >= 7 && (a[5] == '"' || a[5].code == 39) && a[a.size-1] == a[5]
+        val text = if (quoted) segment(a,6,a.size-1) else segment(a,5,a.size)
+        return Command(text+"\n",0)
+    }
+    unsupported("external command "+s)
+}

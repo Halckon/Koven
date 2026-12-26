@@ -1,0 +1,19 @@
+package dates
+
+public fun months(): Array<String> = arrayOf("","January","February","March","April","May","June","July","August","September","October","November","December")
+public fun week(): Array<String> = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
+
+public fun days(y: Int, m: Int): Int {
+    if (m == 2) {
+        if (y%400 == 0 || (y%4 == 0 && y%100 != 0)) return 29
+        return 28
+    }
+    if (m == 4 || m == 6 || m == 9 || m == 11) return 30
+    return 31
+}
+
+public fun weekday(year: Int, m: Int, d: Int): Int {
+    val y = if (m < 3) year-1 else year
+    val shifts = arrayOf(0,3,2,5,0,3,5,1,4,6,2,4)
+    return (y+y/4-y/100+y/400+shifts[m-1]+d)%7
+}

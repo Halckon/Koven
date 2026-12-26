@@ -1,0 +1,5 @@
+import koven.math.*
+fun main(): Unit {
+    val tolerance = 10.0.pow(-12)
+    println((tolerance < 0.000001).toString())
+}

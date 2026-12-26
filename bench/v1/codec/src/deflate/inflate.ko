@@ -1,0 +1,182 @@
+package deflate
+
+class Cursor(var pos: Int, var word: Int, var count: Int) {
+    inout fun take(a: Array<UByte>, n: Int): Int {
+        while (this.count < n) {
+            if (this.pos == a.size) invalid("truncated DEFLATE stream")
+            this.word = this.word or (a[this.pos].toInt() shl this.count)
+            this.pos = this.pos+1
+            this.count = this.count+8
+        }
+        val low = this.word and ((1 shl n)-1)
+        this.word = this.word shr n
+        this.count = this.count-n
+        return low
+    }
+    inout fun align(): Unit {
+        this.count = 0
+        this.word = 0
+    }
+}
+
+class Book(val counts: Array<Int>, val symbols: Array<Int>)
+
+// Canonical Huffman codes in length order, stable within a length.
+fun book(lens: Array<Int>, start: Int, n: Int, required: Boolean): Book {
+    var counts = Array<Int>(16) { i -> 0 }
+    var i = 0
+    while (i < n) {
+        val bits = lens[start+i]
+        if (bits < 0 || bits > 15) invalid("invalid code length")
+        counts[bits] = counts[bits]+1
+        i = i+1
+    }
+    var left = 1
+    var offsets = Array<Int>(16) { j -> 0 }
+    var total = 0
+    i = 1
+    while (i <= 15) {
+        left = left*2-counts[i]
+        if (left < 0) invalid("oversubscribed Huffman alphabet")
+        offsets[i] = total
+        total = total+counts[i]
+        i = i+1
+    }
+    if (left > 0 && (required || total > 1 || (total == 1 && counts[1] != 1))) invalid("incomplete Huffman alphabet")
+    var symbols = Array<Int>(total) { j -> 0 }
+    i = 0
+    while (i < n) {
+        val len = lens[start+i]
+        if (len != 0) {
+            symbols[offsets[len]] = i
+            offsets[len] = offsets[len]+1
+        }
+        i = i+1
+    }
+    return Book(counts,symbols)
+}
+
+fun symbol(data: Array<UByte>, inout bits: Cursor, tree: Book): Int {
+    var index = 0
+    var code = 0
+    var i = 1
+    while (i <= 15) {
+        code = code*2 + bits.take(data,1)
+        val count = tree.counts[i]
+        if (code < count) return tree.symbols[index+code]
+        code = code-count
+        index = index+count
+        i = i+1
+    }
+    return invalid("invalid Huffman symbol")
+}
+
+class Trees(val literal: Book, val dist: Book)
+
+fun fixed(): Trees {
+    val sizes = Array<Int>(288) { i -> if (i < 144) 8 else if (i < 256) 9 else if (i < 280) 7 else 8 }
+    val dist = Array<Int>(32) { i -> 5 }
+    return Trees(book(sizes,0,288,true),book(dist,0,32,true))
+}
+
+fun dynamic(data: Array<UByte>, inout bits: Cursor): Trees {
+    val literals = bits.take(data,5)+257
+    val distances = bits.take(data,5)+1
+    val n = bits.take(data,4)+4
+    if (literals > 286 || distances > 30) invalid("invalid dynamic alphabet")
+    val order = arrayOf(16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15)
+    var lengths = Array<Int>(19) { i -> 0 }
+    var i = 0
+    while (i < n) {
+        lengths[order[i]] = bits.take(data,3)
+        i = i+1
+    }
+    val codes = book(lengths,0,19,true)
+    var sizes = Array<Int>(literals+distances) { j -> 0 }
+    i = 0
+    while (i < sizes.size) {
+        val code = symbol(data,&bits,codes)
+        var len = 0
+        var count = 1
+        if (code < 16) len = code
+        else if (code == 16) {
+            if (i == 0) invalid("repeat without preceding length")
+            len = sizes[i-1]
+            count = 3 + bits.take(data,2)
+        } else if (code == 17) count = 3 + bits.take(data,3)
+        else count = 11 + bits.take(data,7)
+        if (count > sizes.size-i) invalid("code length overrun")
+        while (count > 0) {
+            sizes[i] = len
+            i = i+1
+            count = count-1
+        }
+    }
+    if (sizes[256] == 0) invalid("missing end of block")
+    return Trees(book(sizes,0,literals,false),book(sizes,literals,distances,false))
+}
+
+fun compressed(data: Array<UByte>, inout bits: Cursor, inout out: MutableList<UByte>,
+               trees: Trees, limit: Int): Unit {
+    val base = lengths()
+    while (true) {
+        val sym = symbol(data,&bits,trees.literal)
+        if (sym == 256) break
+        if (sym < 256) {
+            if (out.size >= limit) invalid("output limit")
+            out.add(sym.toUByte())
+        } else {
+            if (sym > 285) invalid("reserved length")
+            val code = sym-257
+            val n = base[code]+bits.take(data,lenBits(code))
+            val d = symbol(data,&bits,trees.dist)
+            if (d >= 30) invalid("reserved distance")
+            val back = distance(d)+bits.take(data,distanceBits(d))
+            if (back > out.size || n > limit-out.size) invalid("invalid back-reference or output limit")
+            var i = 0
+            while (i < n) {
+                val value = out[out.size-back]
+                out.add(value)
+                i = i+1
+            }
+        }
+    }
+}
+
+public class Decoded(public val data: Array<UByte>, public val next: Int)
+
+public fun inflate(data: Array<UByte>, start: Int, limit: Int): Decoded {
+    if (start < 0 || start >= data.size || limit < 0) invalid("invalid input range")
+    var cursor = Cursor(start,0,0)
+    var out: MutableList<UByte> = mutableListOf()
+    while (true) {
+        val last = cursor.take(data,1)
+        val type = cursor.take(data,2)
+        if (type == 0) {
+            cursor.align()
+            val n = cursor.take(data,16)
+            if (cursor.take(data,16) + n != 65535 || n > limit-out.size) invalid("invalid stored block")
+            var i = 0
+            while (i < n) {
+                out.add(cursor.take(data,8).toUByte())
+                i = i+1
+            }
+        } else if (type == 1) compressed(data,&cursor,&out,fixed(),limit)
+        else if (type == 2) {
+            val codes = dynamic(data,&cursor)
+            compressed(data,&cursor,&out,codes,limit)
+        } else invalid("reserved block type")
+        if (last == 1) break
+    }
+    return Decoded(bytes(out),cursor.pos)
+}
+
+public fun unzlib(data: Array<UByte>, limit: Int): Decoded {
+    if (data.size < 6) invalid("truncated zlib header")
+    val cmf = data[0].toInt()
+    val flg = data[1].toInt()
+    if (cmf%16 != 8 || cmf >= 128 || (flg and 32) != 0 || (cmf*256+flg)%31 != 0) invalid("invalid zlib header")
+    val result = inflate(data,2,limit)
+    if (data.size-result.next != 4 || big(data,result.next) != adler32(result.data)) invalid("invalid zlib checksum")
+    return result
+}

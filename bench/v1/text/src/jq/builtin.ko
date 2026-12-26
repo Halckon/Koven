@@ -1,0 +1,263 @@
+package jq
+import koven.algorithms.*
+import koven.text.*
+import koven.math.*
+import numbers.*
+import pattern.segment
+
+fun callerError(inout p: Pool, error: Int): MutableList<Int> {
+    if (error >= 0) p.error = error
+    return empty()
+}
+
+fun addValues(inout p: Pool, data: MutableList<Int>): Int {
+    var acc = 0
+    for (v in data) {
+        acc = binary(&p,"+",acc,v)
+        if (acc < 0) return -1
+    }
+    return acc
+}
+
+fun selectKind(name: String, k: Int): Boolean {
+    if (name == "arrays") return k == 5
+    if (name == "objects") return k == 6
+    if (name == "iterables") return k >= 5
+    if (name == "booleans") return k == 1 || k == 2
+    if (name == "numbers" || name == "normals" || name == "finites") return k == 3
+    if (name == "strings") return k == 4
+    if (name == "nulls") return k == 0
+    if (name == "values") return k > 0
+    if (name == "scalars") return k < 5
+    unsupported(name)
+}
+
+fun keys(inout p: Pool, x: Int, sort: Boolean): MutableList<Int> {
+    var data = empty()
+    if (p.kind(x) == 6) {
+        var names = p.keys(x)
+        if (sort) names.sort()
+        for (s in names) { data.add(p.str(s.clone())) }
+    } else if (p.kind(x) == 5) {
+        var i = 0
+        while (i < p.size(x)) {
+            data.add(p.int(i))
+            i = i+1
+        }
+    } else return one(p.fail(describe(p,x)+" has no keys"))
+    return data
+}
+
+fun unary(inout p: Pool, name: String, x: Int): Int {
+    val k = p.kind(x)
+    val meta = metadataValue(&p,name)
+    if (meta >= 0) return meta
+    if (name == "length") {
+        if (k == 3) return p.num(abs(p.n(x)))
+        if (k == 4) return p.int(p.text(x).toCharArray().size)
+        if (k == 1 || k == 2) return p.fail(describe(p,x)+" has no length")
+        return p.int(p.size(x))
+    }
+    if (name == "utf8bytelength") {
+        if (k != 4) return p.fail(describe(p,x)+" only strings have UTF-8 byte length")
+        return p.int(p.text(x).byteLength())
+    }
+    if (name == "keys" || name == "keys_unsorted") {
+        val data = keys(&p,x,name == "keys")
+        return p.array(data)
+    }
+    if (name == "fromdate" || name == "fromdateiso8601" || name == "todate" || name == "todateiso8601" ||
+        name == "gmtime" || name == "localtime" || name == "mktime") return timeValue(&p,name,x,"%Y-%m-%dT%H:%M:%SZ")
+    if (name == "modulemeta") return moduleMeta(&p,x)
+    if (name == "type") return p.str(typeName(k))
+    if (name == "not") return boolean(!truth(x))
+    val math = mathOp(&p,name,x)
+    if (math >= 0 || halted(p)) return math
+    if (name == "tojson") return p.str(json(p,x))
+    if (name == "tostring") return p.str(stringOf(p,x))
+    if (name == "tonumber") {
+        if (k == 3) return x
+        if (k != 4) return p.fail(describe(p,x)+" cannot be parsed as a number")
+        val s = p.text(x)
+        val v = p.literal(s)
+        if (v < 0) return p.fail("Invalid numeric literal at EOF at line 1, column "+s.toCharArray().size.toString()+" (while parsing '"+s+"')")
+        return v
+    }
+    if (name == "fromjson") {
+        if (k != 4) return p.fail(describe(p,x)+" only strings can be parsed")
+        val s = p.text(x)
+        val v = parseJson(&p,s)
+        if (v < 0) return p.fail("Invalid JSON (while parsing '"+s+"')")
+        return v
+    }
+    if (name == "add") {
+        val items = iterate(&p,x)
+        return addValues(&p,items)
+    }
+    if (name == "reverse") {
+        var data = empty()
+        var i = p.size(x)
+        while (i > 0) {
+            i = i-1
+            data.add(p.at(x,i))
+        }
+        return p.array(data)
+    }
+    if (name == "first" || name == "last") {
+        val key = p.int(if (name == "first") 0 else -1)
+        return index(&p,x,key)
+    }
+    if (name == "flatten") return flatten(&p,x,512)
+    if (name == "explode" || name == "implode" || name == "ascii_upcase" || name == "ascii_downcase" || name.startsWith("@")) return formatValue(&p,name,x)
+    if (name == "to_entries" || name == "from_entries" || name == "transpose") return transform(&p,name,x)
+    if (name == "empty") return -1
+    return if (selectKind(name,k)) x else -1
+}
+
+fun flatten(inout p: Pool, x: Int, level: Int): Int {
+    if (level < 0) return p.fail("flatten depth must not be negative")
+    var data = empty()
+    for (v in p.list(x)) {
+        if (p.kind(v) == 5 && level > 0) {
+            val sub = flatten(&p,v,level-1)
+            append(&data,p.list(sub))
+        } else data.add(v)
+    }
+    return p.array(data)
+}
+
+fun join(inout p: Pool, x: Int, sep: String): Int {
+    var pieces: MutableList<String> = mutableListOf()
+    for (v in p.list(x)) {
+        if (p.kind(v) >= 5) {
+            val prefix = buildString { b ->
+                for (piece in pieces) {
+                    b.append(piece)
+                    b.append(sep)
+                }
+            }
+            val id = p.str(prefix)
+            return p.fail(describe(p,id)+" and "+describe(p,v)+" cannot be added")
+        }
+        pieces.add(if (v == 0) "" else stringOf(p,v))
+    }
+    val text = buildString { b ->
+        var i = 0
+        for (s in pieces) {
+            if (i > 0) b.append(sep)
+            b.append(s)
+            i = i+1
+        }
+    }
+    return p.str(text)
+}
+
+fun two(inout p: Pool, name: String, x: Int, v: Int): Int {
+    if (name == "format") {
+        val spec = "@"+p.text(v)
+        return formatValue(&p,spec,x)
+    }
+    if (name == "select") return if (truth(v)) x else -1
+    if (name == "contains" || name == "inside") {
+        if (p.kind(x) != p.kind(v)) return p.fail(describe(p,x)+" and "+describe(p,v)+" cannot have their containment checked")
+        return boolean(if (name == "inside") containsValue(p,v,x) else containsValue(p,x,v))
+    }
+    if (name == "index" || name == "rindex" || name == "indices") return indices(&p,x,v,name)
+    if (name == "nth") return index(&p,x,v)
+    if (name == "flatten") {
+        val depth = integer(p,v)
+        return flatten(&p,x,depth)
+    }
+    if (name == "has" || name == "in") {
+        val obj = if (name == "has") x else v
+        val key = if (name == "has") v else x
+        if (obj == 0) return 1
+        if (p.kind(obj) == 6 && p.kind(key) == 4) return boolean(p.get(obj,p.text(key)) >= 0)
+        if (p.kind(obj) == 5 && p.kind(key) == 3) {
+            if (isNan(p,key)) return 1
+            val i = integer(p,key)
+            return boolean(i >= 0 && i < p.size(obj))
+        }
+        return p.fail("Cannot check whether "+typeName(p.kind(obj))+" has a "+typeName(p.kind(key))+" key")
+    }
+    val text = p.text(x)
+    val key = p.text(v)
+    if (name == "strptime" || name == "strftime" || name == "strflocaltime") return timeValue(&p,name,x,key)
+    if (name == "join") return join(&p,x,key)
+    if (name == "split") return splitText(&p,text,key)
+    if (name == "startswith") return boolean(text.startsWith(key))
+    if (name == "endswith") return boolean(text.endsWith(key))
+    if (name == "ltrimstr" || name == "rtrimstr") {
+        val chars = text.toCharArray()
+        val size = key.toCharArray().size
+        if (name == "ltrimstr" && text.startsWith(key)) return p.str(segment(chars,size,chars.size))
+        if (name == "rtrimstr" && text.endsWith(key)) return p.str(segment(chars,0,chars.size-size))
+        return x
+    }
+    if (name == "bsearch") {
+        var lo = 0
+        var hi = p.size(x)
+        while (lo < hi) {
+            val mid = (lo+hi)/2
+            val c = compare(p,p.at(x,mid),v)
+            if (c == 0) return p.int(mid)
+            if (c < 0) lo = mid+1
+            else hi = mid
+        }
+        return p.int(-lo-1)
+    }
+    unsupported(name)
+}
+
+fun builtin(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val name = n.name.clone()
+    val count = argc(n)
+    if (!supported(name,count)) unsupported(signature(name,count))
+    if (name == "builtins") return one(catalog(&p))
+    if (name == "env") {
+        val binding = p.lookup(env,"$ENV")
+        if (binding < 0) unsupported("pass environment via --argjson ENV")
+        return one(p.value(binding))
+    }
+    if (name == "halt" || name == "halt_error") {
+        val code = if (count == 0) -1 else first(eval(t,arg(n,0),&p,x,env))
+        terminate(p,x,name,code)
+    }
+    if (name == "debug" && count == 1) {
+        for (v in eval(t,arg(n,0),&p,x,env)) {
+            val written = inputEvent(&p,"debug",v)
+            if (halted(p)) return empty()
+        }
+        return one(x)
+    }
+    if (name == "stderr" || name == "debug" || name == "input" || name == "inputs") return inputEvent(&p,name,x)
+    if (name == "combinations" || name == "INDEX" || name == "JOIN") return tableFilter(t,n,&p,x,env)
+    if (name == "tostream" || name == "fromstream" || name == "truncate_stream") return fileStream(t,n,&p,x,env)
+    if ((name == "pow" && count == 2) || name == "fma" ||
+        (count == 2 && (" "+binaryFunctions()+" ").contains(" "+name+" "))) return numericArguments(t,n,&p,x,env)
+    if (name == "error") {
+        val error = if (count == 0) x else first(eval(t,arg(n,0),&p,x,env))
+        return callerError(&p,error)
+    }
+    if (name == "test" || name == "match" || name == "scan" || name == "capture" || name == "splits" ||
+        (name == "split" && count == 2) || name == "sub" || name == "gsub") return regex(t,n,&p,x,env)
+    if (name == "path" || name == "paths" || name == "del" || name == "pick" || name == "getpath" ||
+        name == "setpath" || name == "delpaths") return pathBuiltin(t,n,&p,x,env)
+    if (name == "map" || name == "map_values" || name == "walk" || name == "with_entries") return mapValues(t,n,&p,x,env)
+    if (name == "sort" || name == "sort_by" || name == "group_by" || name == "unique" || name == "unique_by" ||
+        name == "min" || name == "min_by" || name == "max" || name == "max_by") return order(t,n,&p,x,env)
+    if (name == "range" || name == "while" || name == "until" || name == "repeat" || name == ".." || name == "recurse" ||
+        name == "limit" || name == "isempty" || name == "any" || name == "all" || name == "IN" ||
+        ((name == "first" || name == "last") && count > 0) || (name == "nth" && count == 2)) return stream(t,n,&p,x,env)
+    if (count == 0) return one(unary(&p,name,x))
+    if (count == 1) {
+        var out = empty()
+        for (v in eval(t,arg(n,0),&p,x,env)) {
+            val y = two(&p,name,x,v)
+            if (y >= 0) out.add(y)
+            if (halted(p)) break
+        }
+        return out
+    }
+    unsupported(name)
+}

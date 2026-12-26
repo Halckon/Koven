@@ -1,0 +1,85 @@
+package gzip
+import koven.concurrent.*
+import deflate.*
+
+fun launch(own input: Array<UByte>, prefix: Int, level: Int, finalBlock: Boolean): Thread<Array<UByte>> =
+    thread(move { return pack(input,prefix,level,finalBlock) })
+
+fun parallel(inout out: MutableList<UByte>, data: Array<UByte>, workers: Int, block: Int,
+             level: Int, independent: Boolean): Unit {
+    var tasks: MutableList<Thread<Array<UByte>>> = mutableListOf()
+    var pos = 0
+    while (pos < data.size || tasks.size > 0) {
+        while (pos < data.size && tasks.size < workers) {
+            val n = if (data.size-pos < block) data.size-pos else block
+            val prefix = if (independent) 0 else if (pos < 32768) pos else 32768
+            val chunk = copyRange(data,pos-prefix,n+prefix)
+            pos = pos+n
+            tasks.add(launch(chunk,prefix,level,pos == data.size))
+        }
+        val job = tasks.removeAt(0)
+        val part = job.join()
+        append(&out,part)
+    }
+}
+
+fun gzip(data: Array<UByte>, level: Int, workers: Int, block: Int, independent: Boolean, strategy: String): Array<UByte> {
+    var out: MutableList<UByte> = mutableListOf(31u,139u,8u,0u,0u,0u,0u,0u,0u,255u)
+    if (workers == 1 || data.size == 0) {
+        val packed = packWith(data,0,level,true,strategy)
+        append(&out,packed)
+    } else parallel(&out,data,workers,block,level,independent)
+    put32(&out,crc32(data,0,data.size),true)
+    put32(&out,data.size.toUInt(),true)
+    return bytes(out)
+}
+
+fun header(data: Array<UByte>, start: Int): Int {
+    if (data.size-start < 18 || little(data,start,3) != 0x088b1fu) invalid("invalid gzip header")
+    val flags = data[start+3].toInt()
+    if (flags >= 32) invalid("reserved gzip flag")
+    var i = start+10
+    if ((flags and 4) != 0) i = i+2+little(data,i,2).toInt()
+    var flag = 8
+    while (flag <= 16) {
+        if ((flags and flag) != 0) {
+            while (i < data.size && data[i].toInt() != 0) { i = i+1 }
+            if (i >= data.size) invalid("truncated name or comment")
+            i = i+1
+        }
+        flag = flag*2
+    }
+    if ((flags and 2) != 0) {
+        if (little(data,i,2) != (crc32(data,start,i) and 65535u)) invalid("gzip header checksum")
+        i = i+2
+    }
+    return i
+}
+
+public fun gunzip(data: Array<UByte>): Array<UByte> = members(data,false,false)
+
+fun members(data: Array<UByte>, copyTail: Boolean, discardTail: Boolean): Array<UByte> {
+    var out: MutableList<UByte> = mutableListOf()
+    var i = 0
+    while (true) {
+        val start = header(data,i)
+        val decoded = inflate(data,start,67108864-out.size)
+        val end = decoded.next
+        if (little(data,end,4) != crc32(decoded.data,0,decoded.data.size)) invalid("gzip CRC mismatch")
+        if (little(data,end+4,4) != decoded.data.size.toUInt()) invalid("gzip length mismatch")
+        append(&out,decoded.data)
+        i = end+8
+        if (i == data.size) break
+        if ((copyTail || discardTail) && (data.size-i < 2 || little(data,i,2) != 0x8b1fu)) {
+            if (copyTail) {
+                if (data.size-i > 67108864-out.size) invalid("output too large")
+                while (i < data.size) {
+                    out.add(data[i])
+                    i = i+1
+                }
+            }
+            break
+        }
+    }
+    return bytes(out)
+}

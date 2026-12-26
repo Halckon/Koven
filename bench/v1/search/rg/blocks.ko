@@ -1,0 +1,261 @@
+package rg
+import koven.text.*
+import koven.time.*
+import pattern.*
+import wire.*
+import runes.width
+
+// Keep scalar indexes for the matcher and byte offsets for the user.
+// A trailing delimiter belongs to its preceding row, never a phantom row.
+class Rows(val chars: Array<Char>, val start: MutableList<Int>, val bytes: MutableList<Int>, val delimiter: Char) {
+    borrow fun offset(i: Int): Int = this.start[i]
+    borrow fun byte(i: Int): Int = this.bytes[i]
+    borrow fun size(): Int = this.start.size-1
+}
+
+fun rows(text: String, delim: Char): Rows {
+    val a = text.toCharArray()
+    var starts: MutableList<Int> = mutableListOf(0)
+    var bytes: MutableList<Int> = mutableListOf(0)
+    var i = 0
+    var offset = 0
+    while (i < a.size) {
+        val c = a[i]
+        offset = offset + (if (isByte(c)) 1 else width(c.code))
+        i = i+1
+        if (c == delim || i == a.size) {
+            starts.add(i)
+            bytes.add(offset)
+        }
+    }
+    return Rows(a,starts,bytes,delim)
+}
+
+fun rowAt(r: Rows, pos: Int): Int {
+    var lo = 0
+    var hi = r.size()
+    while (lo < hi) {
+        val mid = (lo+hi)/2
+        if (r.offset(mid+1) <= pos) lo = mid+1
+        else hi = mid
+    }
+    if (lo > 0 && lo == r.size() && r.chars[pos-1] != r.delimiter) return lo-1
+    return lo
+}
+
+fun rowText(r: Rows, i: Int, crlf: Boolean): String {
+    val from = r.offset(i)
+    var end = r.offset(i+1)
+    if (end > from && r.chars[end-1] == r.delimiter) {
+        end = end-1
+        if (end > from && crlf && r.chars[end-1] == '\r') end = end-1
+    }
+    return segment(r.chars,from,end)
+}
+
+fun allHits(r: Rows, text: String, pats: MutableList<Regex>, o: Config): MutableList<Hit> {
+    if (o.has("multiline") && !o.has("line-regexp")) return spans(text,pats,o)
+    var hits: MutableList<Hit> = mutableListOf()
+    var line = 0
+    while (line < r.size()) {
+        val part = rowText(r,line,o.has("crlf"))
+        val within = spans(part,pats,o)
+        val off = r.offset(line)
+        for (m in within) {
+            hits.add(Hit(off+m.start,off+m.end))
+        }
+        line = line+1
+    }
+    return hits
+}
+
+// Group hits by overlapping rows. Two adjacent rows still need distinct
+// JSON records. Text replacements can remove the boundary between them.
+class Block(val first: Int, val end: Int, val lo: Int, val hi: Int)
+
+fun matchingBlocks(r: Rows, hits: MutableList<Hit>, o: Config): MutableList<Block> {
+    var groups: MutableList<Block> = mutableListOf()
+    val max = o.num("max-count",2147483647)
+    val invert = o.has("invert-match")
+    val merge = o.has("replace-enabled") && !o.has("json") && !o.has("only-matching") && !o.has("vimgrep")
+    var i = 0
+    var line = 0
+    while (line < r.size() && groups.size < max) {
+        val lo = i
+        var end = line+1
+        while (i < hits.size) {
+            val start = hits[i].start
+            val stop = hits[i].end
+            val next = rowAt(r,start)
+            if (next >= end) {
+                if (!merge || next != end || i == lo || hits[i-1].end < r.offset(end) || next == r.size()) break
+            }
+            end = rowAt(r,if (start < stop) stop-1 else start)+1
+            i = i+1
+        }
+        if ((lo < i) != invert) groups.add(Block(line,end,lo,i))
+        else if (groups.size > 0 && o.has("stop-on-nonmatch")) break
+        line = end
+    }
+    return groups
+}
+
+fun rewritten(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>): String {
+    return buildString { out ->
+        var prev = r.offset(b.first)
+        var k = b.lo
+        while (k < b.hi) {
+            val pos = hits[k].start
+            out.append(segment(r.chars,prev,pos))
+            out.append(replacement(r,hits[k],o,pats))
+            prev = hits[k].end
+            k = k+1
+        }
+        out.append(segment(r.chars,prev,r.offset(b.end)))
+    }
+}
+
+fun pieces(s: String, first: Int, offset: Int, col: Int, name: String, n: Int, o: Config): Unit {
+    val delim = if (o.has("null-data")) '\0' else '\n'
+    val part = rows(s,delim)
+    val crlf = o.has("crlf")
+    val eol = if (crlf) "\r\n" else "${delim}"
+    var j = 0
+    while (j < part.size() || j == 0) {
+        val line = if (s == "") "" else rowText(part,j,crlf)
+        val head = prefix(o,name,first+j+1,if (j == 0) col else 1,offset+part.byte(j),false)
+        rawOutput(head + shorten(line,o,n,false) + eol,o)
+        j = j+1
+    }
+}
+
+fun textBlock(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>, name: String, context: Boolean): Unit {
+    val crlf = o.has("crlf")
+    val eol = if (crlf) "\r\n" else "${r.delimiter}"
+    val replace = o.has("replace-enabled")
+    if (!context && (o.has("only-matching") || o.has("vimgrep"))) {
+        var k = b.lo
+        while (k < b.hi) {
+            val pos = hits[k].start
+            val i = rowAt(r,pos)
+            val col = byteSize(segment(r.chars,r.offset(i),pos))+1
+            if (o.has("only-matching")) {
+                val stop = hits[k].end
+                val part = if (replace) replacement(r,hits[k],o,pats) else segment(r.chars,pos,stop)
+                pieces(part,i,r.byte(i)+col-1,col,name,1,o)
+            } else {
+                val part = rowText(r,i,crlf)
+                rawOutput(prefix(o,name,i+1,col,r.byte(i),false) + shorten(part,o,1,false) + eol,o)
+            }
+            k = k+1
+        }
+    } else if (!context && replace) {
+        pieces(rewritten(r,hits,b,o,pats),b.first,r.byte(b.first),1,name,b.hi-b.lo,o)
+    } else {
+        var i = b.first
+        var k = b.lo
+        while (i < b.end) {
+            val start = r.offset(i)
+            val end = r.offset(i+1)
+            while (k < b.hi && hits[k].end <= start && hits[k].start < start) { k = k+1 }
+            var col = if (context) 0 else 1
+            val pos = if (k < b.hi) hits[k].start else end
+            if (pos > start && pos < end) col = byteSize(segment(r.chars,start,pos))+1
+            val part = rowText(r,i,crlf)
+            rawOutput(prefix(o,name,i+1,col,r.byte(i),context) + shorten(part,o,b.hi-b.lo,context) + eol,o)
+            i = i+1
+        }
+    }
+}
+
+fun crossesLine(pats: MutableList<Regex>, delim: Char): Boolean {
+    for (p in pats) {
+        if (canConsume(p,delim)) return true
+    }
+    return false
+}
+
+fun replacement(r: Rows, h: Hit, o: Config, pats: MutableList<Regex>): String {
+    val format = o.get("replace","")
+    if (o.has("multiline") && !o.has("line-regexp")) return substitute(pats,r.chars,h,format,o)
+    val i = rowAt(r,h.start)
+    val start = r.offset(i)
+    val chars = rowText(r,i,o.has("crlf")).toCharArray()
+    return substitute(pats,chars,Hit(h.start-start,h.end-start),format,o)
+}
+
+fun scanBlocks(text: String, filename: String, show: Boolean, previous: Boolean, o: Config, pats: MutableList<Regex>, bin: Binary): Outcome {
+    val mark = markNow()
+    val json = o.has("json")
+    val r = rows(text,if (o.has("null-data")) '\0' else '\n')
+    val hits = allHits(r,text,pats,o)
+    val groups = matchingBlocks(r,hits,o)
+    val countHits = o.has("count-matches") || (o.has("only-matching") && o.has("count"))
+    val counts = !json && (countHits || o.has("count"))
+    val without = o.has("files-without-match")
+    val list = without || o.has("files-with-matches")
+    val quiet = o.has("quiet")
+    val silentBinary = !json && bin.offset >= 0 && !bin.skip
+    val display = !quiet && !list && !counts && !silentBinary
+    val name = if (show) filename.clone() else ""
+    var n = 0
+    var lines = 0
+    var printed = 0L
+    var emitted = 0
+    val before = o.num("before-context",o.num("context",0))
+    val after = o.num("after-context",o.num("context",0))
+    val pass = o.has("passthru")
+    var last = 0
+    var j = 0
+    var i = 0
+    while (i < r.size()) {
+        val selected = j < groups.size && i == groups[j].first
+        if (!selected && !pass && i >= last && (j == groups.size || groups[j].first-i > before)) {
+            if (j == groups.size) break
+            i = groups[j].first-before
+            continue
+        }
+        if (selected) {
+            n = n+groups[j].hi-groups[j].lo
+            lines = lines+groups[j].end-i
+            last = if (after >= r.size()-groups[j].end) r.size() else groups[j].end+after
+        }
+        val end = if (selected) groups[j].end else i+1
+        if (display) {
+            if (emitted == 0) {
+                if (json) printed = event("begin",filename,"")
+                else if (show && o.has("heading")) output((if (previous) "\n" else "") + name + "\n")
+            } else if (!json && i > emitted && (before > 0 || after > 0) && !o.has("no-context-separator")) {
+                output(separator(o.get("context-separator","--")) + "\n")
+            }
+            val context = Block(i,end,0,0)
+            if (json) {
+                if (selected) printed = printed+jsonBlock(r,hits,groups[j],o,pats,filename,false)
+                else printed = printed+jsonBlock(r,hits,context,o,pats,filename,true)
+            } else {
+                if (selected) textBlock(r,hits,groups[j],o,pats,name,false)
+                else textBlock(r,hits,context,o,pats,name,true)
+            }
+            emitted = end
+        }
+        i = end
+        if (selected) j = j+1
+    }
+    val found = lines > 0
+    val bytes = r.byte(r.size())
+    if (json && emitted > 0) {
+        val elapsed = mark.elapsedNow()
+        val s = stats(elapsed.inWholeNanoseconds,1,if (found) 1 else 0,bytes.toLong(),printed,lines,n)
+        val offset = if (bin.offset < 0) "null" else bin.offset.toString()
+        event("end",filename,",\"binary_offset\":" + offset + ",\"stats\":" + s)
+    }
+    if (!json && found && !list && !quiet && !counts && bin.offset >= 0) binaryMessage(name,bin)
+    if (list && !quiet && found != without) output(filename + (if (o.has("null")) "\0" else "\n"))
+    if (!list && !quiet && counts && (found || o.has("include-zero"))) {
+        val events = countHits || (o.has("multiline") && crossesLine(pats,r.delimiter))
+        val count = if (events && !o.has("invert-match")) n else lines
+        if (show) output(name + (if (o.has("null")) "\0" else ":"))
+        output("${count}\n")
+    }
+    return Outcome(found != without,lines,n,bytes,printed)
+}

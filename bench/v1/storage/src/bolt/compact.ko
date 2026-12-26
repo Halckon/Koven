@@ -1,0 +1,140 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.text.*
+
+// Plan the packed tree bottom-up. Keys and values stay in the source image
+// until emit, so overflow values are copied once and deleted pages never
+// reach the destination. The first key of a child is its branch separator.
+value class Record(val row: Item, val child: Int)
+value class Group(val id: Int, val span: Int, val begin: Int, val end: Int, val leaf: Boolean)
+
+class Image(val size: Int, var high: Int, var records: MutableList<Record>, var groups: MutableList<Group>) {
+    borrow fun row(i: Int): Item = this.records[i].row
+
+    inout fun pack(first: Int): Int {
+        var begin = first
+        var leaf = true
+        while (true) {
+            val end = this.records.size
+            val floor = this.high
+            var i = begin
+            while (i < end || begin == end) {
+                val start = i
+                var bytes = 16
+                while (i < end && i-start < 65534) {
+                    val e = this.row(i)
+                    val width = 16+e.kn+if (leaf) e.vn else 0
+                    // Do not split off a final single child. A group of
+                    // large keys or values can span several physical pages.
+                    if (bytes+width > this.size && i-start >= 2 && end-i >= 2) break
+                    bytes = bytes+width
+                    i = i+1
+                }
+                val span = (bytes-1)/this.size+1
+                val id = this.high
+                if (span > 67108864/this.size-id) fail("packed image too large")
+                this.groups.add(Group(id,span,start,i,leaf))
+                this.high = id+span
+                if (i == end && id == floor) return id
+                val low = this.row(start)
+                this.records.add(Record(low,id))
+            }
+            begin = end
+            leaf = false
+        }
+        invalid()
+    }
+}
+
+fun image(size: Int): Image = Image(size,3,mutableListOf<Record>(),mutableListOf<Group>())
+
+fun packTree(a: Array<UByte>, db: Catalog, p: Page, depth: Int, inout used: Array<Int>, inout target: Image): Int {
+    if (depth > 128) invalid()
+    val t = walk(a,db,p,&used)
+    borrow val rows = t.rows
+    var children: MutableList<Int> = mutableListOf()
+    for (e in rows) {
+        if (e.bucket) {
+            if (p.inlinePage) invalid()
+            val child = nested(a,db,e)
+            if (!child.inlinePage && e.vn != 16) invalid()
+            children.add(packTree(a,db,child,depth+1,&used,&target))
+        } else {
+            if (depth == 0) invalid()
+            children.add(0)
+        }
+    }
+    // A validated inline bucket already has relative offsets and id zero.
+    if (p.inlinePage) return 0
+    val first = target.records.size
+    var i = 0
+    for (e in rows) {
+        target.records.add(Record(e,children[i]))
+        i = i+1
+    }
+    return target.pack(first)
+}
+
+fun publish(inout out: Array<UByte>, at: Int, size: Int, root: Int, high: Int, sequence: ULong, free: Int, tx: Int): Unit {
+    val id = at/size
+    writeNum(&out,at,8,id)
+    writeNum(&out,at+8,2,4)
+    store(&out,at+16,4,0xed0cdaeduL)
+    writeNum(&out,at+20,4,2)
+    writeNum(&out,at+24,4,size)
+    writeNum(&out,at+32,8,root)
+    store(&out,at+40,8,sequence)
+    writeNum(&out,at+48,8,free)
+    writeNum(&out,at+56,8,high)
+    writeNum(&out,at+64,8,tx)
+    seal(&out,at)
+}
+
+fun emitGroup(a: Array<UByte>, inout out: Array<UByte>, img: Image, group: Group, shift: Int): Unit {
+    val start = img.size*(group.id+shift)
+    val n = group.end-group.begin
+    writeNum(&out,start,8,group.id+shift)
+    writeNum(&out,start+8,2,if (group.leaf) 2 else 1)
+    writeNum(&out,start+10,2,n)
+    writeNum(&out,start+12,4,group.span-1)
+    var i = group.begin
+    var at = start+16
+    var pos = at+16*n
+    while (i < group.end) {
+        val record = img.records[i]
+        pos = renderEntry(a,&out,at,pos,record.row,group.leaf,if (record.child == 0) 0 else record.child+shift)
+        at = at+16
+        i = i+1
+    }
+    if (pos > start+group.span*img.size) invalid()
+}
+
+fun renderImage(a: Array<UByte>, img: Image, root: Int, sequence: ULong): Array<UByte> {
+    var out = Array<UByte>(img.high*img.size) { i -> 0u }
+    publish(&out,0,img.size,root,img.high,sequence,2,2)
+    publish(&out,img.size,img.size,root,img.high,sequence,2,3)
+    writeNum(&out,2*img.size,8,2)
+    writeNum(&out,2*img.size+8,2,16)
+    emitPages(a,&out,img,0)
+    return out
+}
+
+fun emitPages(a: Array<UByte>, inout out: Array<UByte>, img: Image, shift: Int): Unit {
+    borrow val groups = img.groups
+    for (group in groups) { emitGroup(a,&out,img,group,shift) }
+}
+
+fun compact(a: Array<UByte>, db: Catalog, output: String): Result<Unit,IoError> {
+    var used = Array<Int>(db.limit) { i -> 0 }
+    freelist(a,db,&used)
+    var plan = image(db.size)
+    val root = packTree(a,db,page(a,db,db.root),0,&used,&plan)
+    val out = renderImage(a,plan,root,little(a,db.active+40,8))
+    File.writeBytes(output,out)?
+    val gain = (a.size.toLong()*100L+out.size.toLong()/2L)/out.size.toLong()
+    val cents = gain%100L
+    val decimal = if (cents < 10L) ".0" else "."
+    println("${a.size} -> ${out.size} bytes (gain=${gain/100L}"+decimal+cents.toString()+"x)")
+    return stdout.flush()
+}

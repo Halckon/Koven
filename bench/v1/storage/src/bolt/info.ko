@@ -1,0 +1,212 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.system.exitProcess
+import koven.text.*
+
+fun number(s: String): Int {
+    val result = parseInt(s)
+    return when (result) {
+        is Ok -> if (result.success < 0) fail("negative index") else result.success
+        is Err -> fail("expected an integer")
+    }
+}
+
+fun validate(cmd: String, n: Int): Unit {
+    if (cmd == "stats") {
+        if (n < 1 || n > 2) fail("accepts between 1 and 2 arg(s), received ${n}")
+    } else if (cmd == "page" || cmd == "dump" || cmd == "get" || cmd == "keys") {
+        val min = if (cmd == "page") 1 else if (cmd == "get") 3 else 2
+        if (n < min) fail("requires at least ${min} arg(s), only received ${n}")
+    } else {
+        val exact = if (cmd == "page-item") 3 else 1
+        if (n != exact) fail("accepts ${exact} arg(s), received ${n}")
+    }
+}
+
+fun inputKey(s: String, hex: Boolean): String {
+    val bytes = s.toBytes()
+    if (!hex) return hexText(bytes,0,bytes.size)
+    if (bytes.size%2 != 0) fail("invalid hex")
+    return buildString { b ->
+        for (c in bytes) {
+            val x = c.toInt()
+            if (x >= 65 && x <= 70) b.append(Char(x+32))
+            else if ((x >= 97 && x <= 102) || (x >= 48 && x <= 57)) b.append(Char(x))
+            else fail("invalid hex")
+        }
+    }
+}
+
+fun find(a: Array<UByte>, rows: MutableList<Item>, key: String): Item {
+    for (e in rows) {
+        if (hexText(a,e.k,e.kn) == key) return e
+    }
+    fail("key not found")
+}
+
+fun emit(a: Array<UByte>, pos: Int, n: Int, mode: String, inout raw: MutableList<UByte>): Unit {
+    if (mode != "raw-file") {
+        println(show(a,pos,n,mode))
+        return
+    }
+    var i = pos
+    while (i < pos+n) {
+        raw.add(a[i])
+        i = i+1
+    }
+    raw.add(10u)
+}
+
+fun lookup(a: Array<UByte>, db: Catalog, cmd: String, args: MutableList<String>, mode: String, form: String, inout raw: MutableList<UByte>): Unit {
+    var used = Array<Int>(db.limit) { i -> 0 }
+    var p = page(a,db,db.root)
+    var depth = 1
+    while (depth < args.size) {
+        val tree = walk(a,db,p,&used)
+        val get = depth == args.size-1 && cmd == "get"
+        val key = inputKey(args[depth],get && form == "hex")
+        val e = find(a,tree.rows,key)
+        if (get) {
+            if (e.bucket) fail("key not found")
+            emit(a,e.v,e.vn,mode,&raw)
+            return
+        }
+        p = nested(a,db,e)
+        depth = depth+1
+    }
+    val tree = walk(a,db,p,&used)
+    borrow val rows = tree.rows
+    for (e in rows) {
+        if (cmd == "buckets" && !e.bucket) continue
+        emit(a,e.k,e.kn,mode,&raw)
+    }
+}
+
+fun index(db: Catalog, s: String): Int {
+    val id = number(s)
+    if (id >= db.limit) fail("page out of bounds")
+    return id
+}
+
+fun pageItem(a: Array<UByte>, db: Catalog, args: MutableList<String>, mode: String, key: Boolean, value: Boolean, inout raw: MutableList<UByte>): Unit {
+    if (key && value) fail("the --key-only or --value-only flag may be set, but not both")
+    val p = page(a,db,index(db,args[1]))
+    val i = number(args[2])
+    val n = count(a,p)
+    if (i >= n) fail("leafPageElement: expected item index less than ${n}, but got ${i}")
+    if (kind(a,p) != 2) fail("leafPageElement: expected page type of 'leaf', but got '"+label(kind(a,p))+"'")
+    val e = item(a,p,i)
+    if (!value) emit(a,e.k,e.kn,mode,&raw)
+    if (!key) emit(a,e.v,e.vn,mode,&raw)
+}
+
+fun pageArgs(a: Array<UByte>, db: Catalog, cmd: String, args: MutableList<String>, mode: String, all: Boolean): Unit {
+    var ids: MutableList<Int> = mutableListOf()
+    var i = 1
+    while (i < args.size) {
+        if (args[i] != "") ids.add(index(db,args[i]))
+        i = i+1
+    }
+    val separator = "==============================================="
+    if (all) {
+        if (ids.size > 0) fail("invalid args: either use '--all' or 'pageid...'")
+        var id = 0
+        // The upstream raw page command reads the high water mark from
+        // physical page zero. Transactional commands use the active meta.
+        val rawLimit = num(a,56,8)
+        while (id < rawLimit && id < db.limit) {
+            if (id > 0) println(separator)
+            id = id+printPage(a,db,id,mode)
+        }
+        return
+    }
+    if (ids.size == 0) fail("page id required")
+    i = 0
+    for (id in ids) {
+        if (i > 0) println(separator)
+        if (cmd == "dump") dump(a,db,id)
+        else {
+            val consumed = printPage(a,db,id,mode)
+        }
+        i = i+1
+    }
+}
+
+public fun info(args: Array<String>): Result<Unit, IoError> {
+    if (args.size == 0) exitProcess(2)
+    val cmd = args[0].clone()
+    if (cmd == "version" || cmd == "--version") {
+        println("bbolt Version: 1.5.0")
+        println("Implementation: Koven V1 snapshot tools")
+        return stdout.flush()
+    }
+    if (cmd == "surgery" || cmd == "compact" || cmd == "bench") return edit(args)
+    var pos: MutableList<String> = mutableListOf()
+    var mode = "auto"
+    var output = ""
+    var raw: MutableList<UByte> = mutableListOf()
+    var form = "ascii-encoded"
+    var all = false
+    var from = 0
+    var key = false
+    var value = false
+    var i = 1
+    while (i < args.size) {
+        val text = args[i].clone()
+        val bytes = text.toBytes()
+        var cut = 0
+        if (text.startsWith("--")) {
+            while (cut < bytes.size && bytes[cut] != 61u) { cut = cut+1 }
+        } else cut = bytes.size
+        val arg = slice(text,0,cut)
+        val inline = cut < bytes.size
+        var param = if (inline) slice(text,cut+1,bytes.size) else ""
+        if (arg == "--all" || arg == "--key-only" || arg == "--value-only") {
+            val enable = !inline || param == "true" || param == "1" || param == "t"
+            if (!enable && param != "false" && param != "0" && param != "f") fail("invalid bool argument "+param)
+            if (arg == "--all") all = enable
+            else if (arg == "--key-only") key = enable
+            else value = enable
+        } else if (arg == "--bytes-to" || arg == "--format" || arg == "-f" || arg == "--format-value" || arg == "--parse-format" || arg == "--from-page") {
+            if (!inline) {
+                i = i+1
+                if (i >= args.size) fail("missing flag argument")
+                param = args[i].clone()
+            }
+            if (arg == "--bytes-to") output = param
+            else if (arg == "--parse-format") form = param
+            else if (arg == "--from-page") from = number(param)
+            else mode = param
+        } else if (arg.startsWith("--")) fail("unknown flag "+arg)
+        else pos.add(arg)
+        i = i+1
+    }
+    validate(cmd,pos.size)
+    if (cmd == "get") {
+        if (form != "ascii-encoded" && form != "hex") fail("parseBytes: unsupported format: "+form)
+        if (pos[pos.size-1] == "") fail("key is required: key required")
+    }
+    if (cmd == "buckets") mode = "bytes"
+    if (mode == "raw-file" || mode == "key") fail("formatBytes: unsupported format: "+mode)
+    if (output != "") {
+        if (output == pos[0] || mode != "bytes" || (cmd != "keys" && cmd != "get" && cmd != "page-item" && cmd != "buckets")) fail("invalid byte destination")
+        mode = "raw-file"
+    }
+    val data = File.readBytes(pos[0],67108864)?
+    if (output != "") destination(output,data)
+    val db = catalog(data)
+    if (cmd == "info") println("Page Size: ${db.size}")
+    else if (cmd == "keys" || cmd == "get" || cmd == "buckets") lookup(data,db,cmd,pos,mode,form,&raw)
+    else if (cmd == "page" || cmd == "dump") pageArgs(data,db,cmd,pos,mode,all)
+    else if (cmd == "page-item") pageItem(data,db,pos,mode,key,value,&raw)
+    else if (cmd == "inspect" || cmd == "check" || cmd == "pages" || cmd == "stats") {
+        val prefix = if (pos.size > 1) pos[1].clone() else ""
+        examine(data,db,cmd,prefix,from)
+    } else fail("unknown command "+cmd)
+    if (output != "") {
+        val bytes = Array<UByte>(raw.size) { j -> raw[j] }
+        return File.writeBytes(output,bytes)
+    }
+    return stdout.flush()
+}

@@ -1,0 +1,85 @@
+package deflate
+import koven.io.*
+import koven.system.exitProcess
+
+public fun invalid(message: String): Nothing {
+    val result = stderr.write(message + "\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(2)
+}
+
+public fun copyRange(a: Array<UByte>, start: Int, n: Int): Array<UByte> {
+    if (n < 0 || start < 0 || a.size - start < n) invalid("truncated input")
+    return Array<UByte>(n) { i -> a[i+start] }
+}
+
+public fun bytes(a: MutableList<UByte>): Array<UByte> = Array<UByte>(a.size) { i -> a[i] }
+
+public fun append(inout a: MutableList<UByte>, data: Array<UByte>): Unit {
+    for (b in data) { a.add(b) }
+}
+
+public fun crc32(data: Array<UByte>, start: Int, end: Int): UInt {
+    val table = Array<UInt>(256) { i ->
+        var a = i.toUInt()
+        var j = 0
+        while (j < 8) {
+            if ((a and 1u) != 0u) a = (a shr 1u) xor 0xedb88320u
+            else a = a shr 1u
+            j = j+1
+        }
+        return a
+    }
+    var state = 0xffffffffu
+    var i = start
+    while (i < end) {
+        state = (state shr 8u) xor table[((state xor data[i].toUInt()) and 255u).toInt()]
+        i = i+1
+    }
+    return state.inv()
+}
+
+public fun adler32(data: Array<UByte>): UInt {
+    var a = 1u
+    var b = 0u
+    for (v in data) {
+        a = (a + v.toUInt()) % 65521u
+        b = (b + a) % 65521u
+    }
+    return (b shl 16u) or a
+}
+
+public fun little(data: Array<UByte>, offset: Int, n: Int): UInt {
+    if (offset < 0 || offset > data.size-n || n > 4 || n < 1) invalid("truncated field")
+    var value = 0u
+    var i = 0
+    while (i < n) {
+        value = value or (data[offset+i].toUInt() shl (i*8).toUInt())
+        i = i+1
+    }
+    return value
+}
+
+public fun big(data: Array<UByte>, offset: Int): UInt {
+    if (offset < 0 || offset > data.size-4) invalid("truncated field")
+    return (data[offset].toUInt() shl 24u) or (data[offset+1].toUInt() shl 16u) or
+        (data[offset+2].toUInt() shl 8u) or data[offset+3].toUInt()
+}
+
+public fun put32(inout a: MutableList<UByte>, n: UInt, littleEndian: Boolean): Unit {
+    var i = 0
+    while (i < 4) {
+        val j = if (littleEndian) i else 3-i
+        a.add(((n shr (8*j).toUInt()) and 255u).toUByte())
+        i = i+1
+    }
+}
+
+// RFC 1951 section 3.2.5, also shared by the encoder.
+fun lengths(): Array<Int> = arrayOf(3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,
+    51,59,67,83,99,115,131,163,195,227,258)
+
+fun lenBits(code: Int): Int = if (code < 8 || code == 28) 0 else code/4 - 1
+fun distanceBits(code: Int): Int = if (code < 4) 0 else code/2 - 1
+fun distance(code: Int): Int =
+    if (code < 4) code+1 else ((2+(code%2)) shl distanceBits(code))+1

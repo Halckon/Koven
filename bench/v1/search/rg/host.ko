@@ -1,0 +1,44 @@
+package rg
+import koven.text.*
+import koven.io.*
+
+// The host returns only raw metadata and decompressed bytes. Both passes
+// use the same candidate file selection, labels, ordering and search code.
+fun filePlan(files: MutableList<Source>, o: Config): Unit {
+    val pre = o.get("pre","")
+    val pattern = o.get("pre-glob","**")
+    val filter = rule(pattern,true,false)
+    for (source in files) {
+        if (source.error != "") continue
+        val path = source.path.clone()
+        val names = parts(path,"/")
+        val leaf = names[names.size-1].clone()
+        var action = ""
+        if (pre != "" && applies(filter,leaf,path,false)) action = "pre:" + pre
+        else if (o.has("search-zip")) action = "decode"
+        output(path + "\0" + action + "\0")
+    }
+}
+
+fun readHostIndex(file: String, inout flags: MutableMap<String,String>): Unit {
+    val text = File.readText(file,16777216)
+    if (text is Err) fatal("cannot read host file index")
+    if (text is Ok) {
+        val pairs = parts(text.success,"\0")
+        if (pairs.size%3 != 1 || pairs[pairs.size-1] != "") fatal("invalid host file index")
+        var i = 0
+        while (i < pairs.size-1) {
+            val path = pairs[i].clone()
+            if (pairs[i+1].startsWith("dir:")) flags["identity:" + path] = pairs[i+1].clone()
+            else flags["time:" + path] = pairs[i+1].clone()
+            if (pairs[i+2] != "") flags["file:" + path] = pairs[i+2].clone()
+            i = i+3
+        }
+    }
+}
+
+fun timeOrder(a: String, b: String, o: Config, sign: Int): Int {
+    val x = o.get("time:" + a,"")
+    val y = o.get("time:" + b,"")
+    return if (x < y) 0-sign else if (x > y) sign else 0
+}

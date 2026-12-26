@@ -1,0 +1,27 @@
+package binary
+import koven.text.*
+
+public fun digit(n: Int): Char = if (n < 10) Char(n+48) else Char(n+87)
+
+public fun hexText(a: Array<UByte>, start: Int, n: Int): String = buildString { b ->
+    var i = start
+    while (i < start+n) {
+        val x = a[i].toInt()
+        b.append(digit(x/16))
+        b.append(digit(x%16))
+        i = i+1
+    }
+}
+
+public fun hexNumber(num: ULong, width: Int): String = buildString { b ->
+    var shift = 60
+    var seen = false
+    while (shift >= 0) {
+        val n = ((num shr shift.toULong()) and 15uL).toInt()
+        if (n != 0 || shift < width*4 || seen) {
+            seen = true
+            b.append(digit(n))
+        }
+        shift = shift-4
+    }
+}

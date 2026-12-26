@@ -1,0 +1,11 @@
+fun update(n: Int, inout last: String): Unit {
+    val current = n.toString()
+    if (last != current) println("new")
+    last = current
+}
+fun main(): Unit {
+    var value = ""
+    update(1,&value)
+    update(1,&value)
+    println(value)
+}

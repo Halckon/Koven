@@ -1,0 +1,19 @@
+import koven.concurrent.*
+import koven.text.*
+import koven.io.*
+fun bytes(s: String): String = buildString { b ->
+    var i = 0
+    while (i < 1000) {
+        b.append(s)
+        b.append('\n')
+        i = i+1
+    }
+}
+fun main(): Result<Unit,IoError> {
+    val other: Thread<String> = thread(move { return bytes("a") })
+    val main = bytes("b")
+    val peer = other.join()
+    stdout.write(main)?
+    stdout.write(peer)?
+    return stdout.flush()
+}

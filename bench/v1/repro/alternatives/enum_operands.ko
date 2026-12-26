@@ -1,0 +1,19 @@
+// Explicit tags avoid simultaneously projecting two enum payloads.
+// This loses the exhaustiveness check available on a when over an enum.
+class Value(val isText: Boolean, val n: Int, val s: String)
+fun num(n: Int): Value = Value(false,n,"")
+fun text(own s: String): Value = Value(true,0,s)
+fun plus(a: Value, b: Value): Value {
+    if (a.isText && b.isText) return text(a.s+b.s)
+    if (!a.isText && !b.isText) return num(a.n+b.n)
+    return num(0)
+}
+fun show(v: Value): Unit {
+    if (v.isText) println(v.s)
+    else println(v.n.toString())
+}
+fun main(): Unit {
+    show(plus(num(1),num(2)))
+    show(plus(text("k"),text("o")))
+    show(plus(text("k"),num(3)))
+}

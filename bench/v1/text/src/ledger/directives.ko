@@ -1,0 +1,184 @@
+package ledger
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.*
+
+fun journalError(o: Options, line: Int, context: String, problem: String): Nothing {
+    val result = stderr.write("While parsing file \""+o.path+"\", line ${line}:\n"+context+"Error: "+problem+"\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(1)
+}
+
+fun tagValue(text: String, name: String): String {
+    for (row in text.lines()) {
+        val line = row.trim()
+        if (line.startsWith(name+":")) return after(line,":").trim()
+        if (line.contains(":"+name+":")) return "true"
+    }
+    return ""
+}
+
+fun canonicalName(names: MutableMap<String,String>, kind: String, name: String): String {
+    val other = get(names,code(kind,name))
+    return if (other == "") name.clone() else other
+}
+
+fun expandAccount(names: MutableMap<String,String>, key: String, o: Options, line: Int, original: String): String {
+    if (key.startsWith(":") || key.endsWith(":") || key.contains("::")) {
+        journalError(o,line,"While parsing posting:\n  "+original+"\n\n","Account name contains an empty sub-account name")
+    }
+    if (o.has("--no-aliases")) return key.clone()
+    var name = key.clone()
+    var i = 0
+    while (i <= names.size) {
+        var expanded = get(names,code("account",name))
+        if (expanded == "" && name.contains(":")) {
+            val prefix = get(names,code("account",before(name,":")))
+            if (prefix != "") expanded = prefix+":"+after(name,":")
+        }
+        if (expanded == "") {
+            if (i > 0 || !o.has("--recursive-aliases") || !name.contains(":")) return name
+            val parts = split(name,":")
+            var result = ""
+            for (part in parts) {
+                if (result != "") result = result+":"
+                val value = canonicalName(names,"account",part)
+                if (name != value && !name.startsWith(value+":")) result = result+value
+                else result = result+part
+            }
+            return result
+        }
+        if (!o.has("--recursive-aliases")) return expanded
+        if (expanded == key) break
+        name = expanded
+        i = i+1
+    }
+    journalError(o,line,"While parsing posting:\n  "+original+"\n\n","Infinite recursion on alias expansion for "+key)
+}
+
+fun accountName(names: MutableMap<String,String>, key: String, o: Options, line: Int, original: String, payee: String): String {
+    val virtual = (key.startsWith("(") && key.endsWith(")")) || (key.startsWith("[") && key.endsWith("]"))
+    val inner = if (virtual) cut(key,1,key.byteLength()-1) else key.clone()
+    var name = expandAccount(names,inner,o,line,original)
+    if (name == "Unknown" || name.endsWith(":Unknown")) {
+        val account = get(names,code("payee-account",payee))
+        if (account != "") name = account
+    }
+    val scope = get(names,"account")
+    if (scope != "" && name == inner) name = scope+":"+name
+    if (virtual && key.startsWith("(")) return "("+name+")"
+    if (virtual) return "["+name+"]"
+    return name
+}
+
+fun canonicalAmount(a: Amount, names: MutableMap<String,String>): Amount {
+    return Amount(canonicalName(names,"commodity",a.symbol),a.n,a.style)
+}
+
+fun alias(line: String, no: Int, o: Options, inout names: MutableMap<String,String>): Unit {
+    val def = after(line," ").trim()
+    if (!def.contains("=")) return
+    val key = before(def,"=").trim()
+    val target = after(def,"=").trim()
+    val scope = get(names,"account")
+    val value = if (scope == "") target.clone() else scope+":"+target
+    if (target == "" && def.contains("=")) journalError(o,no,"","Account name contains an empty sub-account name")
+    if (key == value || key == "" || target == "") journalError(o,no,"","Illegal alias "+key+"="+value)
+    names[code("account",key)] = value
+}
+
+fun scope(line: String, no: Int, o: Options, inout stack: MutableList<String>, inout names: MutableMap<String,String>): Unit {
+    val raw = after(line," ").trim()
+    val kind = before(raw," ")
+    val param = after(raw," ").trim()
+    if (kind != "year" && kind != "tag" && kind != "account" && kind != "fixed") unsupported("apply "+kind)
+    if (param == "") journalError(o,no,"","Directive 'apply "+kind+"' requires an argument")
+    if (kind == "tag") {
+        val key = if (param.startsWith(":")) before(rest(param,1),":") else before(param,":")
+        names[code("defined tag",key)] = "1"
+    }
+    val saved = get(names,kind)
+    stack.add(kind+"\0"+saved)
+    if (kind == "account" && saved != "") names[kind.clone()] = saved+":"+param
+    else if (kind == "tag" && saved != "") names[kind.clone()] = saved+"\n"+param
+    else names[kind.clone()] = param.clone()
+}
+
+fun unapply(line: String, inout stack: MutableList<String>, inout names: MutableMap<String,String>): Unit {
+    if (stack.size == 0) die("Unmatched 'end'")
+    val frame = stack.removeLast()
+    val kind = before(frame,"\0")
+    val which = after(line,"apply ").trim()
+    if (which != "" && which != kind) die("Unmatched 'end apply "+which+"'")
+    names[kind.clone()] = after(frame,"\0")
+}
+
+fun declaration(line: String, content: MutableList<String>, comma: Boolean, inout names: MutableMap<String,String>,
+                inout styles: MutableMap<String,Style>): Unit {
+    val kind = before(line," ")
+    val local = after(line," ").trim()
+    val scope = get(names,"account")
+    val primary = if (kind == "account" && scope != "") scope+":"+local else local.clone()
+    names[code("defined "+kind,primary)] = "1"
+    var parents: MutableList<String> = mutableListOf()
+    var levels: MutableList<Int> = mutableListOf()
+    for (original in content) {
+        val row = original.trim()
+        val level = original.byteLength()-original.trimStart().byteLength()
+        while (levels.size > 0 && levels[levels.size-1] >= level) {
+            val popped = levels.removeLast()
+            val account = parents.removeLast()
+        }
+        val key = if (parents.size > 0) parents[parents.size-1].clone() else primary.clone()
+        val sub = before(row," ")
+        val value = after(row," ").trim()
+        if (sub == "account" && kind == "account") {
+            val child = key+":"+before(value,";").trim()
+            names[code("defined account",child)] = "1"
+            levels.add(level)
+            parents.add(child)
+        } else if (sub == "alias") names[code(kind,value)] = key.clone()
+        else if (kind == "account" && sub == "payee") names[code("payee-account",value)] = key.clone()
+        else if (kind == "account" && sub == "default") names["default-account"] = key.clone()
+        else if (kind == "commodity" && sub == "default") names["default-commodity"] = key.clone()
+        else if (kind == "payee" && sub == "uuid") names[code("uuid",value)] = key.clone()
+        else if (kind == "commodity" && sub == "format") {
+            val a = amount(value,"",comma)
+            remember(&styles,key,a.style)
+            names[code("format",key)] = "1"
+        } else if (kind == "commodity" && sub == "nomarket") names[code("no-market",key)] = "1"
+        else if (kind == "commodity" && sub == "value") names[code("value",key)] = value.clone()
+        else if (sub == "note" || sub == "assert" || sub == "check" || sub == "tag") names[code(kind+"-"+sub,key)] = value.clone()
+        else if (row != "" && !row.startsWith(";") && !row.startsWith("#")) unsupported(kind+" subdirective "+sub)
+    }
+}
+
+// Expand literal includes in the caller's scope, relative to the journal.
+// Suppress all include-like strings inside comments and test expectations.
+fun expandFiles(text: String, path: String, depth: Int): String {
+    if (!text.contains("include ")) return text.clone()
+    if (depth >= 16) unsupported("include depth")
+    val bytes = path.toBytes()
+    var i = bytes.size
+    while (i > 0 && bytes[i-1].toInt() != 47) { i = i-1 }
+    val dir = cut(path,0,i)
+    return buildString { b ->
+        var skip = false
+        for (line in text.lines()) {
+            if (line.startsWith("test ") || line == "comment") skip = true
+            if (!skip && line.startsWith("include ")) {
+                val child = after(line," ").trim()
+                if (child.startsWith("/") || child.startsWith("~") || child.contains("../")) unsupported("external include")
+                val file = dir+child
+                val data = File.readText(file,16777216)
+                when (data) {
+                    is Ok -> b.append(expandFiles(data.success,file,depth+1))
+                    is Err -> unsupported("include "+child)
+                }
+            } else b.append(line)
+            b.append('\n')
+            if (line == "end test" || line == "end comment") skip = false
+        }
+    }
+}

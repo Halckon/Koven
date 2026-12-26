@@ -1,0 +1,15 @@
+import koven.io.*
+import koven.system.exitProcess
+
+fun fail(path: String): Unit {
+    val result = File.readText(path,-1)
+    val invalid = when (result) {
+        is Ok -> false
+        is Err -> result.error.kind == IoErrorKind.InvalidInput
+    }
+    println(invalid.toString())
+}
+fun main(): Unit {
+    fail("input")
+    exitProcess(0)
+}

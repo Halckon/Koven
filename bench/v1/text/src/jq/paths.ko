@@ -1,0 +1,340 @@
+package jq
+import wire.quote
+import koven.text.*
+import koven.math.*
+
+fun plusPath(inout p: Pool, prefix: Int, key: Int): Int {
+    var items = p.list(prefix)
+    items.add(key)
+    return p.array(items)
+}
+
+fun getPath(inout p: Pool, x: Int, path: Int): Int {
+    if (p.kind(path) != 5) return p.fail("Path must be specified as an array")
+    var v = x
+    for (key in p.list(path)) {
+        v = index(&p,v,key)
+        if (v < 0) return -1
+    }
+    return v
+}
+
+fun bounds(p: Pool, key: Int, size: Int, upper: Boolean): Int {
+    if (key <= 0 || p.text(key) == "null") return if (upper) size else 0
+    val value = p.n(key)
+    val n = if (value < 0.0) value+size.toDouble() else value
+    if (n <= 0.0) return 0
+    if (n >= size.toDouble()) return size
+    return if (upper) ceil(n).toInt() else floor(n).toInt()
+}
+
+fun setPath(inout p: Pool, x: Int, path: Int, depth: Int, value: Int): Int {
+    if (p.kind(path) != 5) return p.fail("Path must be specified as an array")
+    if (depth == p.size(path)) return value
+    if (depth > 512) unsupported("path depth")
+    val key = p.at(path,depth)
+    val base = index(&p,x,key)
+    if (base < 0) return -1
+    val replacement = setPath(&p,base,path,depth+1,value)
+    if (replacement < 0) return -1
+    var data = p.list(x)
+    if (p.kind(key) == 4) {
+        var names = p.keys(x)
+        put(&names,&data,p.text(key),replacement)
+        return p.obj(names,data)
+    }
+    if (p.kind(key) == 6) {
+        if (p.kind(x) == 4) return p.fail("Cannot update string slices")
+        if (p.kind(replacement) != 5) return p.fail("A slice of an array can only be assigned another array")
+        val lo = bounds(p,p.get(key,"start"),data.size,false)
+        val hi = bounds(p,p.get(key,"end"),data.size,true)
+        var items = empty()
+        var i = 0
+        while (i < lo) {
+            items.add(data[i])
+            i = i+1
+        }
+        append(&items,p.list(replacement))
+        if (hi > i) i = hi
+        while (i < data.size) {
+            items.add(data[i])
+            i = i+1
+        }
+        return p.array(items)
+    }
+    if (p.kind(key) != 3) return p.fail("Invalid path component")
+    if (p.text(key) == "null") return p.fail("Cannot set array element at NaN index")
+    var i = integer(p,key)
+    if (i < 0) i = data.size+i
+    if (i < 0) return p.fail("Out of bounds negative array index")
+    if (i >= 1000000) return p.fail("Array index too large")
+    while (i >= data.size) { data.add(0) }
+    data[i] = replacement
+    return p.array(data)
+}
+
+fun selected(p: Pool, x: Int, pos: Int, key: Int): Boolean {
+    val n = p.size(x)
+    if (p.kind(x) == 6) return p.kind(key) == 4 && p.text(key) == p.key(x,pos)
+    if (p.kind(key) == 6) {
+        return pos >= bounds(p,p.get(key,"start"),n,false) && pos < bounds(p,p.get(key,"end"),n,true)
+    }
+    val i = integer(p,key)
+    return p.kind(key) == 3 && (i == pos || i == pos-n)
+}
+
+// All array indexes in a deletion refer to the pre-deletion array. Group
+// descendants per original child and only then pack the survivors.
+fun erase(inout p: Pool, x: Int, paths: MutableList<Int>, depth: Int): Int {
+    if (depth > 512) unsupported("path depth")
+    for (path in paths) {
+        if (p.kind(path) != 5) return p.fail("Path must be specified as an array")
+        if (depth >= p.size(path)) return 0
+    }
+    if (x == 0 || paths.size == 0) return x
+    if (p.kind(x) < 5) return p.fail("Cannot delete fields from "+typeName(p.kind(x)))
+    var keys: MutableList<String> = mutableListOf()
+    var items = empty()
+    var i = 0
+    while (i < p.size(x)) {
+        var sub = empty()
+        var drop = false
+        for (path in paths) {
+            val key = p.at(path,depth)
+            if (selected(p,x,i,key)) {
+                if (p.size(path) == depth+1) drop = true
+                else sub.add(path)
+            }
+        }
+        if (!drop) {
+            val base = p.at(x,i)
+            val v = if (sub.size == 0) base else erase(&p,base,sub,depth+1)
+            if (v < 0) return -1
+            items.add(v)
+            if (p.kind(x) == 6) keys.add(p.key(x,i))
+        }
+        i = i+1
+    }
+    if (p.kind(x) == 6) return p.obj(keys,items)
+    return p.array(items)
+}
+
+fun children(inout p: Pool, x: Int, prefix: Int, deep: Boolean, inout out: MutableList<Int>): Unit {
+    if (p.size(prefix) > 512) unsupported("path depth")
+    if (!deep && p.kind(x) < 5) {
+        val error = iterate(&p,x)
+        return
+    }
+    var i = 0
+    while (i < p.size(x)) {
+        val key = if (p.kind(x) == 6) p.str(p.key(x,i)) else p.int(i)
+        val path = plusPath(&p,prefix,key)
+        out.add(path)
+        if (deep) {
+            val v = p.at(x,i)
+            children(&p,v,path,true,&out)
+        }
+        i = i+1
+    }
+}
+
+fun invalidPath(inout p: Pool, x: Int, next: Int, t: MutableList<Node>): MutableList<Int> {
+    val s = json(p,x)
+    if (next >= 0 && kindAt(t,next) == "each") return one(p.fail("Invalid path expression near attempt to iterate through "+s))
+    if (next >= 0 && kindAt(t,next) == "index") {
+        val key = right(t,next)
+        val name = nameAt(t,key)
+        val repr = if (kindAt(t,key) == "str") quote(name,false) else name.clone()
+        return one(p.fail("Invalid path expression near attempt to access element "+repr+" of "+s))
+    }
+    return one(p.fail("Invalid path expression with result "+s))
+}
+
+fun traceCall(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int, prefix: Int, next: Int): MutableList<Int> {
+    val name = n.name.clone()
+    val slot = p.lookup(env,signature(name,argc(n)))
+    var out = empty()
+    if (slot >= 0) {
+        val code = p.function(slot)
+        if (p.value(slot) == -2) {
+            val scope = p.closure(slot)
+            return tracePath(t,code,&p,x,scope,prefix,next)
+        }
+        for (scope in scopes(t,n,&p,x,env,slot)) {
+            append(&out,tracePath(t,left(t,code),&p,x,scope,prefix,next))
+        }
+    } else if (name == "select") {
+        for (result in builtin(t,n,&p,x,env)) { out.add(prefix) }
+    } else if (name == "getpath" && argc(n) == 1) {
+        for (path in eval(t,arg(n,0),&p,x,env)) {
+            var full = p.list(prefix)
+            append(&full,p.list(path))
+            out.add(p.array(full))
+        }
+    } else if (name == ".." || (name == "recurse" && argc(n) == 0)) {
+        out.add(prefix)
+        children(&p,x,prefix,true,&out)
+    } else if ((name == "first" || name == "last") && argc(n) == 1) {
+        if (name == "first") return firstPath(t,arg(n,0),&p,x,env,prefix,next)
+        val paths = tracePath(t,arg(n,0),&p,x,env,prefix,next)
+        if (paths.size > 0) out.add(paths[paths.size-1])
+    } else if (name == "first" || name == "last") {
+        val key = p.int(if (name == "first") 0 else -1)
+        out.add(plusPath(&p,prefix,key))
+    } else {
+        val result = first(builtin(t,n,&p,x,env))
+        if (result >= 0) return invalidPath(&p,result,next,t)
+    }
+    return out
+}
+
+fun tracePath(t: MutableList<Node>, id: Int, inout p: Pool, x: Int, env: Int, prefix: Int, next: Int): MutableList<Int> {
+    if (halted(p) || id < 0 || x < 0) return empty()
+    if (p.depth > 512 || p.steps > 2000000) unsupported("path evaluation limit")
+    p.depth = p.depth+1
+    p.steps = p.steps+1
+    val result = traceNode(t,id,t[id],&p,x,env,prefix,next)
+    p.depth = p.depth-1
+    return result
+}
+
+fun traceNode(t: MutableList<Node>, id: Int, n: Node, inout p: Pool, x: Int, env: Int, prefix: Int, next: Int): MutableList<Int> {
+    val k = n.kind.clone()
+    if (k == "id") return one(prefix)
+    if (k == "call") return traceCall(t,n,&p,x,env,prefix,next)
+    var out = empty()
+    if (k == "bind") {
+        for (v in eval(t,n.a,&p,x,env)) {
+            val local = destructure(t,n.b,&p,v,env)
+            append(&out,tracePath(t,n.c,&p,x,local,prefix,next))
+        }
+        return out
+    }
+    if (k == "op" && n.name == ",") {
+        append(&out,tracePath(t,n.a,&p,x,env,prefix,next))
+        append(&out,tracePath(t,n.b,&p,x,env,prefix,next))
+        return out
+    }
+    if (k == "op" && n.name == "|") {
+        val start = p.array(empty())
+        for (path in tracePath(t,n.a,&p,x,env,start,n.b)) {
+            val v = getPath(&p,x,path)
+            var full = p.list(prefix)
+            append(&full,p.list(path))
+            val base = p.array(full)
+            append(&out,tracePath(t,n.b,&p,v,env,base,next))
+        }
+        return out
+    }
+    if (k == "each") {
+        val start = p.array(empty())
+        for (path in tracePath(t,n.a,&p,x,env,start,id)) {
+            val v = getPath(&p,x,path)
+            if (v < 0) break
+            var full = p.list(prefix)
+            append(&full,p.list(path))
+            val base = p.array(full)
+            children(&p,v,base,false,&out)
+        }
+        return out
+    }
+    if (k == "index" || k == "slice") {
+        val options = keysFor(t,n,&p,x,env)
+        val bases = tracePath(t,n.a,&p,x,env,prefix,id)
+        for (key in options) {
+            for (base in bases) { out.add(plusPath(&p,base,key)) }
+        }
+        return out
+    }
+    if (k == "try") {
+        val result = tracePath(t,n.a,&p,x,env,prefix,next)
+        p.error = -1
+        return result
+    }
+    val v = first(eval(t,id,&p,x,env))
+    if (v < 0) return empty()
+    return invalidPath(&p,v,next,t)
+}
+
+fun update(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val prefix = p.array(empty())
+    val paths = tracePath(t,n.a,&p,x,env,prefix,-1)
+    if (halted(p)) return empty()
+    val op = n.name.clone()
+    val rhs = if (op == "|=") one(0) else eval(t,n.b,&p,x,env)
+    var out = empty()
+    for (y in rhs) {
+        var root = x
+        var drop = empty()
+        for (path in paths) {
+            val old = getPath(&p,root,path)
+            if (old < 0) return out
+            var value = y
+            if (op == "|=") value = first(take(t,n.b,&p,old,env,1))
+            else if (op != "=") {
+                val sign = if (op == "//=") "//" else op.toCharArray()[0].toString()
+                value = binary(&p,sign,old,y)
+            }
+            if (halted(p)) return out
+            if (value < 0) drop.add(path)
+            else root = setPath(&p,root,path,0,value)
+            if (root < 0) return out
+        }
+        if (drop.size > 0) root = erase(&p,root,drop,0)
+        if (root >= 0) out.add(root)
+    }
+    return out
+}
+
+fun pathBuiltin(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val name = n.name.clone()
+    val prefix = p.array(empty())
+    var out = empty()
+    if (name == "paths") {
+        var list = empty()
+        children(&p,x,prefix,true,&list)
+        if (argc(n) == 0) return list
+        for (path in list) {
+            val value = getPath(&p,x,path)
+            if (truth(first(eval(t,arg(n,0),&p,value,env)))) out.add(path)
+        }
+        return out
+    }
+    if (argc(n) < 1) syntaxError("Expected a path")
+    val f = arg(n,0)
+    if (name == "path" || name == "pick" || name == "del") {
+        val paths = tracePath(t,f,&p,x,env,prefix,-1)
+        if (name == "path") return paths
+        if (name == "del") return one(erase(&p,x,paths,0))
+        var root = 0
+        for (path in paths) {
+            val value = getPath(&p,x,path)
+            if (value < 0) return empty()
+            root = setPath(&p,root,path,0,value)
+            if (root < 0) return empty()
+        }
+        return one(root)
+    }
+    for (path in eval(t,f,&p,x,env)) {
+        if (name == "getpath") append(&out,one(getPath(&p,x,path)))
+        else if (name == "delpaths") {
+            if (p.kind(path) != 5) return one(p.fail("Paths must be specified as an array"))
+            val list = p.list(path)
+            append(&out,one(erase(&p,x,list,0)))
+        } else if (argc(n) == 2) {
+            for (y in eval(t,arg(n,1),&p,x,env)) { append(&out,one(setPath(&p,x,path,0,y))) }
+        } else syntaxError("Missing setpath value")
+        if (halted(p)) break
+    }
+    return out
+}
+
+fun firstPath(t: MutableList<Node>, id: Int, inout p: Pool, x: Int, env: Int, prefix: Int, next: Int): MutableList<Int> {
+    if (kindAt(t,id) == "op" && nameAt(t,id) == ",") {
+        val earlier = firstPath(t,left(t,id),&p,x,env,prefix,next)
+        if (earlier.size > 0 || halted(p)) return earlier
+        return firstPath(t,right(t,id),&p,x,env,prefix,next)
+    }
+    val paths = tracePath(t,id,&p,x,env,prefix,next)
+    return one(first(paths))
+}

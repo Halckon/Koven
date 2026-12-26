@@ -1,0 +1,86 @@
+package numbers
+import koven.text.*
+
+// Significant digits and exponent selection for C-style %g. Work from
+// the VM's shortest decimal representation, keeping signed zero intact.
+public fun general(n: Double, precision: Int): String {
+    val a = "${n}".toCharArray()
+    val cap = if (precision < 1) 1 else precision
+    val sign = if (a[0] == '-') "-" else ""
+    var digits = Array<Int>(a.size+1) { i -> 0 }
+    var decimalPos = 0
+    var point = false
+    var power = 0
+    var length = 0
+    var i = sign.byteLength()
+    while (i < a.size) {
+        if (a[i] == 'E' || a[i] == 'e') {
+            i = i+1
+            var factor = 1
+            if (i < a.size && (a[i] == '+' || a[i] == '-')) {
+                if (a[i] == '-') factor = -1
+                i = i+1
+            }
+            while (i < a.size) {
+                power = power*10+a[i].code-48
+                i = i+1
+            }
+            power = power*factor
+            break
+        }
+        if (a[i] == '.') point = true
+        else if (digit(a[i])) {
+            if (!point) decimalPos = decimalPos+1
+            digits[length] = a[i].code-48
+            length = length+1
+        } else return decimal(n)
+        i = i+1
+    }
+    var first = 0
+    while (first < length && digits[first] == 0) { first = first+1 }
+    if (first == length) return sign + "0"
+    var exp = decimalPos-first-1+power
+    if (length-first > cap) {
+        val end = first+cap
+        var carry = digits[end] > 5
+        if (digits[end] == 5) {
+            carry = digits[end-1]%2 != 0
+            i = end+1
+            while (i < length) {
+                if (digits[i] != 0) carry = true
+                i = i+1
+            }
+        }
+        length = end
+        if (carry) {
+            i = end-1
+            while (i >= first && digits[i] == 9) {
+                digits[i] = 0
+                i = i-1
+            }
+            if (i < first) {
+                digits[first] = 1
+                exp = exp+1
+            } else digits[i] = digits[i]+1
+        }
+    }
+    while (length > first+1 && digits[length-1] == 0) { length = length-1 }
+    val scientific = exp < -4 || exp >= cap
+    val pos = if (scientific) 1 else exp+1
+    var s = sign.clone()
+    if (pos <= 0) s = s + "0."
+    i = if (pos < 0) pos else 0
+    while (i < length-first || i < pos) {
+        if (i == pos && pos > 0) s = s + "."
+        if (i < 0 || i >= length-first) s = s + "0"
+        else s = s + "${Char(48+digits[first+i])}"
+        i = i+1
+    }
+    if (scientific) {
+        s = s + (if (exp < 0) "e-" else "e+")
+        val k = if (exp < 0) -exp else exp
+        if (k < 10) s = s + "0"
+        s = s + "${k}"
+    }
+    return s
+}

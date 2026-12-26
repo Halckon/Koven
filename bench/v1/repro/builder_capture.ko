@@ -1,0 +1,10 @@
+import koven.text.*
+fun main(): Unit {
+    var i = 0
+    println(buildString { b ->
+        while (i < 3) {
+            b.append(i)
+            i = i + 1
+        }
+    })
+}

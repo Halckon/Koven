@@ -1,0 +1,164 @@
+package jq
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+fun recurseStream(inout p: Pool, v: Int, prefix: Int, inout out: MutableList<Int>): Unit {
+    if (p.size(prefix) > 512) unsupported("stream depth")
+    if (p.size(v) == 0) {
+        out.add(p.array(mutableListOf(prefix,v)))
+        return
+    }
+    var i = 0
+    var path = prefix
+    while (i < p.size(v)) {
+        val key = if (p.kind(v) == 5) p.int(i) else p.str(p.key(v,i))
+        path = plusPath(&p,prefix,key)
+        val value = p.at(v,i)
+        recurseStream(&p,value,path,&out)
+        i = i+1
+    }
+    out.add(p.array(one(path)))
+}
+
+fun fileStream(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    var out = empty()
+    if (n.name == "tostream") {
+        val prefix = p.array(empty())
+        recurseStream(&p,x,prefix,&out)
+        return out
+    }
+    if (argc(n) != 1) syntaxError("Expected a stream")
+    val records = eval(t,arg(n,0),&p,x,env)
+    var root = 0
+    for (event in records) {
+        if (p.kind(event) != 5 || p.size(event) < 1) return one(p.fail("Invalid stream"))
+        val path = p.at(event,0)
+        if (p.kind(path) != 5) return one(p.fail("Invalid path in stream"))
+        val pair = p.size(event) == 2
+        if (n.name == "truncate_stream") {
+            if (p.size(path) > integer(p,x)) {
+                val key = slice(&p,path,x,0)
+                if (key < 0) return empty()
+                var row = one(key)
+                if (pair) row.add(p.at(event,1))
+                out.add(p.array(row))
+            }
+        } else {
+            if (pair) {
+                val value = p.at(event,1)
+                root = setPath(&p,root,path,0,value)
+                if (root < 0) return empty()
+            }
+            if ((pair && p.size(path) == 0) || (!pair && p.size(path) == 1)) {
+                out.add(root)
+                root = 0
+            }
+        }
+    }
+    return out
+}
+
+fun product(inout p: Pool, x: Int, repeat: Int): MutableList<Int> {
+    var rows = one(p.array(empty()))
+    val count = if (repeat < 0) p.size(x) else repeat
+    if (count > 1000) unsupported("combination depth")
+    var i = 0
+    while (i < count) {
+        val choices = if (repeat < 0) p.at(x,i) else x
+        var next = empty()
+        for (prefix in rows) {
+            var j = 0
+            while (j < p.size(choices)) {
+                val v = p.at(choices,j)
+                next.add(plusPath(&p,prefix,v))
+                j = j+1
+            }
+        }
+        rows = transfer(next)
+        i = i+1
+    }
+    return rows
+}
+
+fun tableFilter(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val count = argc(n)
+    if (n.name == "combinations") {
+        if (count == 0) return product(&p,x,-1)
+        var out = empty()
+        for (value in eval(t,arg(n,0),&p,x,env)) {
+            val times = integer(p,value)
+            if (times < 0) return one(p.fail("Invalid repeat count"))
+            append(&out,product(&p,x,times))
+        }
+        return out
+    }
+    if (n.name == "INDEX" && (count == 1 || count == 2)) {
+        val rows = if (count == 1) iterate(&p,x) else eval(t,arg(n,0),&p,x,env)
+        var names: MutableList<String> = mutableListOf()
+        var items = empty()
+        for (row in rows) {
+            for (v in eval(t,arg(n,count-1),&p,row,env)) {
+                put(&names,&items,stringOf(p,v),row)
+            }
+        }
+        return one(p.obj(names,items))
+    }
+    if (n.name == "JOIN" && count >= 2 && count <= 4) {
+        var out = empty()
+        for (table in eval(t,arg(n,0),&p,x,env)) {
+            val rows = if (count == 2) iterate(&p,x) else eval(t,arg(n,1),&p,x,env)
+            val key = arg(n,if (count == 2) 1 else 2)
+            for (row in rows) {
+                for (v in eval(t,key,&p,row,env)) {
+                    val match = index(&p,table,v)
+                    if (match < 0) return empty()
+                    val pair = p.array(mutableListOf(row,match))
+                    if (count == 4) append(&out,eval(t,arg(n,3),&p,pair,env))
+                    else out.add(pair)
+                }
+            }
+        }
+        if (count == 2) return one(p.array(out))
+        return out
+    }
+    syntaxError("Invalid filter arity")
+}
+
+fun consume(inout p: Pool): Int {
+    val item = p.data[p.cursor]
+    p.cursor = p.cursor+1
+    if (item < 0) p.error = -item
+    return item
+}
+
+fun inputEvent(inout p: Pool, name: String, x: Int): MutableList<Int> {
+    if (name == "stderr") {
+        val result = stderr.write(stringOf(p,x))
+        if (result is Err) return one(p.fail("Cannot write stderr"))
+        return one(x)
+    }
+    if (name == "debug") {
+        val res = stderr.write("[\"DEBUG:\","+json(p,x)+"]\n")
+        if (res is Err) return one(p.fail("Cannot write debug message"))
+        return one(x)
+    }
+    var out = empty()
+    while (p.cursor < p.data.size) {
+        val item = consume(&p)
+        if (item < 0) return out
+        out.add(item)
+        if (name == "input") return out
+    }
+    if (name == "input") return one(p.fail("break"))
+    return out
+}
+
+fun terminate(p: Pool, x: Int, name: String, code: Int): Nothing {
+    if (name == "halt") exitProcess(0)
+    if (x != 0) {
+        val result = stderr.write(stringOf(p,x))
+        if (result is Err) exitProcess(2)
+    }
+    exitProcess(if (code < 0) 5 else integer(p,code))
+}

@@ -1,0 +1,173 @@
+package csvtool
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun die(reason: String): Nothing {
+    val status = stderr.write(reason + "\n")
+    if (status is Err) exitProcess(1)
+    exitProcess(1)
+}
+
+fun part(s: String, a: Int, b: Int): String {
+    val p = s.sliceBytes(a, b)
+    return when (p) {
+        is Ok -> p.success
+        is Err -> die("Invalid character boundary")
+    }
+}
+
+fun integer(s: String): Int {
+    val number = parseInt(s)
+    return when (number) {
+        is Ok -> number.success
+        is Err -> die("Expected an integer")
+    }
+}
+
+fun present(m: MutableMap<String, String>, k: String): Boolean = m.contains(k)
+
+fun flag(m: MutableMap<String, String>, k: String, fallback: String): String {
+    if (!m.contains(k)) return fallback.clone()
+    borrow val value = m.requireValue(k)
+    return value.clone()
+}
+
+fun item(a: MutableList<String>, i: Int): String = a[i].clone()
+
+class Options(val cmd: String, val args: MutableList<String>, val flags: MutableMap<String, String>) {
+    borrow fun has(k: String): Boolean = present(this.flags, k)
+    borrow fun option(k: String, fallback: String): String = flag(this.flags, k, fallback)
+    borrow fun file(i: Int): String {
+        if (i >= this.args.size) return "-"
+        return item(this.args, i)
+    }
+    borrow fun first(): Int = if (this.has("--no-headers")) 0 else 1
+    borrow fun amount(k: String, fallback: Int): Int {
+        if (!this.has(k)) return fallback
+        val n = integer(this.option(k, ""))
+        if (n < 0) die("Expected a non-negative integer")
+        return n
+    }
+}
+
+fun optionName(cmd: String, arg: String): String = when (arg) {
+    "-n" -> "--no-headers"
+    "-d" -> "--delimiter"
+    "-o" -> "--output"
+    "-t" -> "--out-delimiter"
+    "-c" -> "--condense"
+    "-w" -> "--width"
+    "-p" -> if (cmd == "partition") "--prefix-length" else "--pad"
+    "-j" -> if (cmd == "headers") "--just-names" else "--jobs"
+    "-R" -> "--reverse"
+    "-N" -> "--numeric"
+    "-i" -> if (cmd == "slice") "--index" else "--ignore-case"
+    "-s" -> if (cmd == "slice") "--start" else if (cmd == "split") "--size" else if (cmd == "flatten") "--separator" else "--select"
+    "-e" -> "--end"
+    "-l" -> if (cmd == "slice") "--len" else if (cmd == "fixlengths") "--length" else "--limit"
+    "-v" -> "--invert-match"
+    "-a" -> "--asc"
+    else -> arg.clone()
+}
+
+fun takesValue(cmd: String, key: String): Boolean =
+    key == "--delimiter" || key == "--out-delimiter" || key == "--jobs" ||
+    key == "--output" || key == "--select" || key == "--size" || key == "--index" ||
+    key == "--start" || key == "--end" || key == "--len" || key == "--length" ||
+    key == "--separator" || key == "--limit" || key == "--filename" ||
+    key == "--condense" || key == "--prefix-length" || key == "--quote" ||
+    key == "--seed" || key == "--data-time" || key == "--index-time" || key == "--escape" || key == "--padding" || key == "--width" || (cmd == "table" && key == "--pad")
+
+fun options(args: Array<String>): Options {
+    if (args.size == 0) die("Missing command")
+    val cmd = args[0].clone()
+    var flags: MutableMap<String, String> = mutableMapOf()
+    var files: MutableList<String> = mutableListOf()
+    var active = true
+    var i = 1
+    while (i < args.size) {
+        val arg = args[i].clone()
+        i = i + 1
+        if (!active || !arg.startsWith("-") || arg == "-") {
+            files.add(arg.clone())
+            continue
+        }
+        if (arg == "--") {
+            active = false
+            continue
+        }
+        val longName = arg.startsWith("--")
+        var j = if (longName) 2 else 1
+        val end = arg.byteLength()
+        while (j < end) {
+            val eq = if (longName) arg.indexOfBytes("=") else -1
+            val name = if (!longName) "-"+part(arg,j,j+1) else if (eq < 0) arg.clone() else part(arg,0,eq)
+            j = if (!longName) j+1 else if (eq < 0) end else eq+1
+            val key = optionName(cmd,name)
+            if (takesValue(cmd,key)) {
+                if (j < end || eq >= 0) {
+                    flags[key] = part(arg,j,end)
+                    j = end
+                } else {
+                    if (i == args.size) die("Missing option value")
+                    flags[key] = args[i].clone()
+                    i = i+1
+                }
+            } else {
+                if (eq >= 0) die("Unexpected flag value")
+                flags[key] = "1"
+            }
+        }
+    }
+    return Options(cmd, files, flags)
+}
+
+public fun run(args: Array<String>): Result<Unit, IoError> {
+    val o = options(args)
+    val cmd = o.cmd.clone()
+    val extra = if (cmd == "sample" || cmd == "search" || cmd == "select" || cmd == "split" || cmd == "cat" || cmd == "join") 1 else if (cmd == "partition") 2 else 0
+    if (o.args.size < extra) die("Missing argument")
+    val path = o.file(extra)
+    if ((cmd == "split" || cmd == "partition") && o.has("--host-input")) {
+        println(if (path == "-" || path == "/dev/stdin") "stdin" else "file")
+        return stdout.flush()
+    }
+    if (cmd == "count") {
+        val count = indexedCount(path,o)
+        if (count >= 0) {
+            val dataRows = if (count == 0) 0 else count - o.first()
+            println("${dataRows}")
+            return stdout.flush()
+        }
+    }
+    val table = load(path, o)
+    if (cmd == "split" || cmd == "partition") return distribute(table,o)
+    if (cmd == "index") return writeIndex(table, path, o)
+    if (cmd == "count") {
+        val n = if (table.rows() == 0) 0 else table.rows() - o.first()
+        println("${n}")
+        return stdout.flush()
+    }
+    val output = when (cmd) {
+        "select" -> select(table, o)
+        "slice" -> slice(table, o)
+        "stats" -> stats(table, o)
+        "sort" -> ordered(table, o)
+        "frequency" -> frequency(table, o)
+        "headers" -> headers(table, o)
+        "table" -> showTable(table, o)
+        "flatten" -> flatten(table, o)
+        "cat" -> catTables(table, o)
+        "join" -> joinTables(table, o)
+        "search" -> search(table, o)
+        "input" -> records(table,o)
+        "sample" -> sample(table,path,o)
+        "fmt" -> records(table, o)
+        "fixlengths" -> records(table, o)
+        else -> die("Unknown command: " + cmd)
+    }
+    if (o.has("--output")) return File.writeText(o.option("--output", ""), output)
+    stdout.write(output)?
+    return stdout.flush()
+}

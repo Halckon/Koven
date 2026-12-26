@@ -1,0 +1,298 @@
+package ledger
+import dates.*
+import koven.text.*
+import pattern.segment
+
+fun monthNumber(s: String): Int {
+    val names = months()
+    var i = 1
+    while (i <= 12) {
+        val name = lower(names[i])
+        if (s == name || s == cut(name,0,3)) return i
+        i = i+1
+    }
+    return 0
+}
+
+fun lower(text: String): String {
+    val chars = text.toCharArray()
+    return buildString { b ->
+        for (c in chars) {
+            if (c >= 'A' && c <= 'Z') b.append(Char(c.code+32))
+            else b.append(c)
+        }
+    }
+}
+
+fun shifted(day: String, delta: Int): String {
+    var y = integer(cut(day,0,4))
+    var m = integer(cut(day,5,7))
+    var d = integer(rest(day,8))
+    if (delta > 100000 || delta < -100000 || m < 1 || m > 12) unsupported("date offset")
+    d = d+delta
+    while (d > days(y,m)) {
+        d = d-days(y,m)
+        m = m+1
+        if (m == 13) {
+            m = 1
+            y = y+1
+        }
+    }
+    while (d < 1) {
+        m = m-1
+        if (m == 0) {
+            m = 12
+            y = y-1
+        }
+        d = d+days(y,m)
+    }
+    return "${y}/"+two(m)+"/"+two(d)
+}
+
+// For a period report, clip the first and last groups to the filter bounds.
+class Interval(val start: String, val finish: String)
+
+fun bounds(day: String, kind: String, offset: Int): Interval {
+    val y = integer(cut(day,0,4))
+    val m = integer(cut(day,5,7))
+    val d = integer(rest(day,8))
+    if (m < 1 || m > 12) die("invalid month")
+    if (kind == "day") return Interval(shifted(day,offset),shifted(day,offset+1))
+    if (kind == "week" || kind == "biweek") {
+        val span = if (kind == "week") 7 else 14
+        val start = shifted(day,offset*span-weekday(y,m,d))
+        return Interval(start.clone(),shifted(start,span))
+    }
+    val span = if (kind == "year") 12 else if (kind == "quarter") 3 else if (kind == "month") 1 else unsupported("period "+kind)
+    val month = y*12+(m-1)/span*span+offset*span
+    val start = "${month/12}/"+two(month%12+1)+"/01"
+    val end = "${(month+span)/12}/"+two((month+span)%12+1)+"/01"
+    return Interval(start,end)
+}
+
+// Yearless dates look backward from the report date. A yearless end
+// within a range looks forward from its start, including leap-day gaps.
+fun occurrence(month: Int, day: Int, point: String, forward: Boolean): String {
+    if (month < 1 || month > 12 || day < 1 || day > days(2000,month)) die("Invalid date")
+    var year = integer(cut(point,0,4))
+    var i = 0
+    while (i <= 8) {
+        val value = "${year}/"+two(month)+"/"+two(day)
+        if (day <= days(year,month) && ((forward && value >= point) || (!forward && value <= point))) return value
+        year = if (forward) year+1 else year-1
+        i = i+1
+    }
+    die("Invalid date")
+}
+
+fun dayRange(raw: String, now: String): Interval = relativeRange(raw,now,false)
+
+fun relativeRange(raw: String, now: String, forward: Boolean): Interval {
+    val spec = lower(raw.trim())
+    if (spec == "today" || spec == "tday") return bounds(now,"day",0)
+    if (spec == "tomorrow" || spec == "tmrw") return bounds(now,"day",1)
+    if (spec == "yesterday" || spec == "yday") return bounds(now,"day",-1)
+    val first = before(spec," ")
+    val second = after(spec," ").trim()
+    if (second.endsWith(" ago") || second.endsWith(" hence")) {
+        val unit = unitName(before(second," "))
+        val n = integer(first)
+        val day = offsetDay(now,unit,if (second.endsWith(" ago")) -n else n)
+        return bounds(day,"day",0)
+    }
+    if (first == "this" || first == "last" || first == "next") {
+        val shift = if (first == "this") 0 else if (first == "last") -1 else 1
+        if (second.contains(" ")) {
+            val n = integer(before(second," "))
+            val unit = unitName(after(second," "))
+            val day = offsetDay(now,unit,n*shift)
+            return if (shift < 0) Interval(day,now.clone()) else Interval(now.clone(),day)
+        }
+        val name = monthNumber(second)
+        if (name > 0) {
+            val year = integer(cut(now,0,4))+shift
+            return bounds("${year}/"+two(name)+"/01","month",0)
+        }
+        val index = weekdayIndex(second)
+        if (index >= 0) {
+            val span = bounds(now,"week",shift)
+            return bounds(span.start,"day",index)
+        }
+        return bounds(now,second,shift)
+    }
+    val index = weekdayIndex(spec)
+    if (index >= 0) {
+        val span = bounds(now,"week",0)
+        val day = shifted(span.start,index)
+        return bounds(day,"day",if (day > now) -7 else 0)
+    }
+    val month = monthNumber(first)
+    val year = cut(now,0,4)
+    if (month != 0) {
+        if (second == "") return bounds(occurrence(month,1,now,forward),"month",0)
+        if (second.byteLength() <= 2) return bounds(occurrence(month,integer(second),now,forward),"day",0)
+        if (second.byteLength() != 4) unsupported("month expression")
+        return bounds(second+"/"+two(month)+"/01","month",0)
+    }
+    if (second != "" || first == "") unsupported("date "+spec)
+    val chars = first.toCharArray()
+    if (!digit(chars[0])) unsupported("relative date "+first)
+    val separator = if (first.contains("/")) "/" else if (first.contains(".")) "." else "-"
+    val parts = split(first,separator)
+    if (parts.size == 2 && parts[0].byteLength() < 4) {
+        val monthDay = occurrence(integer(parts[0]),integer(parts[1]),now,forward)
+        return bounds(monthDay,"day",0)
+    }
+    val day = date(first,year)
+    if (day.byteLength() != 10) unsupported("date "+day)
+    if (parts.size == 1) return bounds(day,"year",0)
+    if (parts.size == 2) return bounds(day,"month",0)
+    return bounds(day,"day",0)
+}
+
+fun frequency(word: String): String {
+    if (word == "daily") return "day"
+    if (word == "weekly") return "week"
+    if (word == "biweekly") return "biweek"
+    if (word == "monthly") return "month"
+    if (word == "quarterly") return "quarter"
+    if (word == "yearly") return "year"
+    return ""
+}
+
+fun normalizeRange(inout flags: MutableMap<String,String>): Unit {
+    val fixed = get(flags,"--now")
+    val now = if (fixed == "") "2030/06/15" else date(fixed,"2030")
+    if (now.byteLength() != 10) unsupported("date context")
+    if (fixed != "") flags["--now"] = now.clone()
+    for (k in arrayOf("--daily","--weekly","--monthly","--quarterly","--yearly")) {
+        if (flags.contains(k)) flags["interval"] = frequency(rest(k,2))
+    }
+    var raw = lower(get(flags,"--period"))
+    val first = before(raw," ")
+    val interval = frequency(first)
+    if (interval != "") {
+        flags["interval"] = interval.clone()
+        raw = after(raw," ").trim()
+    } else if (first == "every" || first == "bimonthly") {
+        var what = if (first == "bimonthly") "2 months "+after(raw," ") else after(raw," ")
+        var count = 1
+        if (what != "" && digit(what.toCharArray()[0])) {
+            count = intervalStep(before(what," "))
+            what = after(what," ")
+        }
+        val label = before(what," ")
+        val unit = unitName(label)
+        if (unit == "") die("Unexpected date period token '"+label+"'")
+        flags["frequency"] = "${count}"
+        flags["interval"] = unit
+        raw = after(what," ").trim()
+    }
+    if (flags.contains("--start-of-week")) {
+        val checked = firstDay(get(flags,"--start-of-week"))
+    }
+    val since = raw.startsWith("from ") || raw.startsWith("since ")
+    val until = raw.startsWith("to ") || raw.startsWith("until ") || raw.startsWith("before ")
+    if (raw.startsWith("in ") || since || until) raw = after(raw," ").trim()
+    val dash = raw.contains(" - ")
+    val delim = if (dash) " - " else if (raw.contains(" until ")) " until " else " to "
+    if (raw != "") {
+        val span = reportRange(before(raw,delim),now,flags)
+        if (until) flags["--end"] = span.start.clone()
+        else {
+            flags["--begin"] = span.start.clone()
+            if (raw.contains(delim)) {
+                val finish = after(raw,delim)
+                val start = if (dash && monthNumber(finish) != 0) cut(span.start,0,8)+"01" else span.start.clone()
+                val stop = if (weekdayIndex(finish) >= 0 || finish == "today" || finish == "tomorrow" || finish == "yesterday" || finish.contains(" ")) reportRange(finish,now,flags) else relativeRange(finish,start,true)
+                if (dash) flags["--end"] = stop.finish.clone()
+                else flags["--end"] = stop.start.clone()
+            } else if (!since) flags["--end"] = span.finish.clone()
+        }
+    }
+    for (k in arrayOf("--begin","--end")) {
+        if (flags.contains(k)) {
+            val range = reportRange(lower(get(flags,k)),now,flags)
+            flags[k.clone()] = range.start.clone()
+        }
+    }
+}
+
+// A shifted calendar period is obtained by unshifting the point before
+// rounding. Shifting an already-clipped month end would lose the anchor.
+fun firstDay(raw: String): Int {
+    if (raw == "") return 0
+    val day = weekdayIndex(lower(raw))
+    if (day >= 0) return day
+    val n = parseInt(raw)
+    if (n is Ok && n.success >= 0 && n.success < 7) return n.success
+    die("Invalid value for --start-of-week: "+raw+"; expected a day name like Monday or Mon, or 0-6 with 0 for Sunday")
+}
+
+fun shiftGrid(kind: String, flags: MutableMap<String,String>): Int {
+    if (kind == "week" || kind == "biweek") return firstDay(get(flags,"--start-of-week"))
+    val raw = get(flags,"--period-shift")
+    if (raw == "" || kind == "day") return 0
+    val n = integer(raw)
+    if (n < -365 || n > 365) unsupported("large period shift")
+    return n
+}
+
+fun reportRange(s: String, now: String, flags: MutableMap<String,String>): Interval {
+    val first = before(s," ")
+    val unit = after(s," ")
+    if (s == "since" || s == "until") die("Unexpected end of expression")
+    if (first == "next" || first == "last" || first == "this") {
+        if (unitName(unit) != "") {
+            val delta = shiftGrid(unit,flags)
+            if (delta != 0) {
+                val interval = dayRange(s,shifted(now,-delta))
+                return Interval(shifted(interval.start,delta),shifted(interval.finish,delta))
+            }
+        }
+        val index = weekdayIndex(unit)
+        if (index >= 0) {
+            val anchor = firstDay(get(flags,"--start-of-week"))
+            val week = bounds(shifted(now,-anchor),"week",if (first == "this") 0 else if (first == "next") 1 else -1)
+            return bounds(week.start,"day",anchor+(7+index-anchor)%7)
+        }
+    }
+    if (monthNumber(unit) > 0 && first.byteLength() <= 2) {
+        val parsed = parseInt(first)
+        if (parsed is Ok) return bounds(occurrence(monthNumber(unit),parsed.success,now,false),"day",0)
+    }
+    return dayRange(s,now)
+}
+
+fun intervalStep(text: String): Int {
+    val n = parseInt(text)
+    if (n is Ok) {
+        if (n.success == 0) die("Invalid period length: 0")
+        if (n.success > 0 && n.success <= 65535) return n.success
+    }
+    die("Invalid number in period: "+text)
+}
+
+fun reportGrid(day: String, anchor: String, o: Options): Interval {
+    val kind = o.opt("interval")
+    val delta = shiftGrid(kind,o.flags)
+    if (!o.has("frequency") || anchor == "" || day < anchor) {
+        val span = bounds(shifted(day,-delta),kind,0)
+        return Interval(shifted(span.start,delta),shifted(span.finish,delta))
+    }
+    val n = integer(o.opt("frequency"))
+    var elapsed = 0
+    if (kind == "day" || kind == "week") {
+        val span = if (kind == "week") n*7 else n
+        elapsed = (ordinal(day)-ordinal(anchor))/span
+    } else {
+        val size = if (kind == "month") 1 else if (kind == "quarter") 3 else 12
+        val years = integer(cut(day,0,4))-integer(cut(anchor,0,4))
+        val months = years*12+integer(cut(day,5,7))-integer(cut(anchor,5,7))
+        elapsed = months/(size*n)
+        if (elapsed > 0 && offsetDay(anchor,kind,elapsed*n) > day) elapsed = elapsed-1
+    }
+    val start = offsetDay(anchor,kind,elapsed*n)
+    val end = offsetDay(anchor,kind,(elapsed+1)*n)
+    return Interval(start,end)
+}

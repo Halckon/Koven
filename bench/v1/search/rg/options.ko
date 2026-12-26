@@ -1,0 +1,288 @@
+package rg
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.*
+import runes.*
+
+fun fatal(message: String): Nothing {
+    val status = stderr.write("rg: " + message + "\n")
+    if (status is Err) exitProcess(2)
+    exitProcess(2)
+}
+
+fun field(flags: MutableMap<String,String>, key: String, fallback: String): String {
+    if (!flags.contains(key)) return fallback.clone()
+    borrow val valRef = flags.requireValue(key)
+    return valRef.clone()
+}
+
+fun cut(text: String, start: Int, end: Int): String {
+    val part = text.sliceBytes(start,end)
+    return when (part) {
+        is Ok -> part.success
+        is Err -> fatal("Invalid string offset")
+    }
+}
+
+fun count(s: String): Int {
+    val n = parseInt(s)
+    return when (n) {
+        is Ok -> if (n.success >= 0) n.success else fatal("Expected a non-negative integer")
+        is Err -> fatal("Invalid number: " + s)
+    }
+}
+
+fun sizeLimit(s: String): Long {
+    if (s == "") return 9223372036854775807L
+    var scale = 1L
+    if (s.endsWith("K")) scale = 1024L
+    else if (s.endsWith("M")) scale = 1048576L
+    else if (s.endsWith("G")) scale = 1073741824L
+    val end = if (scale == 1L) s.byteLength() else s.byteLength()-1
+    return count(cut(s,0,end)).toLong() * scale
+}
+
+class Config(val flags: MutableMap<String,String>, val patterns: MutableList<String>,
+             val paths: MutableList<String>, val globs: MutableList<String>,
+             val ignores: MutableList<String>, val types: MutableList<String>) {
+    borrow fun get(key: String, fallback: String): String = field(this.flags, key, fallback)
+    borrow fun has(key: String): Boolean = field(this.flags, key, "") == "1"
+    borrow fun num(key: String, fallback: Int): Int {
+        val s = this.get(key,"")
+        return if (s == "") fallback else count(s)
+    }
+}
+
+fun option(c: Char): String = when (c) {
+    'F' -> "fixed-strings"
+    'n' -> "line-number"
+    'N' -> "no-line-number"
+    'o' -> "only-matching"
+    'i' -> "ignore-case"
+    's' -> "case-sensitive"
+    'S' -> "smart-case"
+    'v' -> "invert-match"
+    'e' -> "regexp"
+    'f' -> "file"
+    'w' -> "word-regexp"
+    'x' -> "line-regexp"
+    'l' -> "files-with-matches"
+    'c' -> "count"
+    'H' -> "with-filename"
+    'I' -> "no-filename"
+    'A' -> "after-context"
+    'B' -> "before-context"
+    'C' -> "context"
+    'L' -> "follow"
+    'a' -> "text"
+    'u' -> "unrestricted"
+    'p' -> "pretty"
+    'q' -> "quiet"
+    '0' -> "null"
+    'M' -> "max-columns"
+    'm' -> "max-count"
+    'b' -> "byte-offset"
+    'r' -> "replace"
+    'g' -> "glob"
+    'G' -> "glob-not"
+    'j' -> "threads"
+    't' -> "type"
+    'T' -> "type-not"
+    'd' -> "max-depth"
+    'E' -> "encoding"
+    'U' -> "multiline"
+    'z' -> "search-zip"
+    '.' -> "hidden"
+    else -> fatal("unrecognized flag -${c}")
+}
+
+fun takesValue(key: String): Boolean {
+    return key == "regexp" || key == "file" || key == "glob" || key == "glob-not" || key == "iglob" || key == "threads" ||
+        key == "encoding" || key == "colors" || key == "color" || key == "ignore-file" ||
+        key == "sort" || key == "sortr" || key == "max-count" || key == "max-columns" ||
+        key == "before-context" || key == "after-context" || key == "context" || key == "replace" ||
+        key == "path-separator" || key == "field-match-separator" || key == "field-context-separator" ||
+        key == "context-separator" || key == "type" || key == "type-not" || key == "type-add" ||
+        key == "type-clear" || key == "max-filesize" || key == "max-depth" || key == "in" ||
+        key == "in0" || key == "engine" || key == "regex-size-limit" || key == "dfa-size-limit" ||
+        key == "max-bytes" || key == "host-cwd" || key == "host-git-config" || key == "pre" || key == "pre-glob" || key == "hyperlink-format" || key == "host-index"
+}
+
+fun toggle(key: String): Boolean {
+    val switches = " fixed-strings line-number no-line-number only-matching ignore-case case-sensitive smart-case invert-match " +
+        "word-regexp line-regexp files-with-matches files-without-match files count count-matches with-filename no-filename " +
+        "follow text unrestricted pretty quiet null byte-offset multiline search-zip hidden binary column crlf glob-case-insensitive " +
+        "heading ignore ignore-dot ignore-exclude ignore-file-case-insensitive ignore-files ignore-global ignore-parent ignore-vcs " +
+        "include-zero json max-columns-preview messages mmap multiline-dotall null-data passthru require-git sort-files stats " +
+        "stop-on-nonmatch trim type-list unicode vimgrep no-config no-context-separator no-pcre2 host-plan host-raw host-stdin "
+    if (switches.contains(" " + key + " ")) return true
+    if (key.startsWith("no-")) return switches.contains(" " + cut(key,3,key.byteLength()) + " ")
+    return false
+}
+
+fun normalize(args: Array<String>): MutableList<String> {
+    var result: MutableList<String> = mutableListOf()
+    var active = true
+    var i = 0
+    while (i < args.size) {
+        val s = args[i].clone()
+        i = i+1
+        if (!active || !s.startsWith("-") || s == "-") {
+            result.add(s.clone())
+            continue
+        }
+        if (s == "--") {
+            active = false
+            result.add("--")
+            continue
+        }
+        val chars = s.toCharArray()
+        var j = 1
+        while (j < chars.size) {
+            var key = ""
+            if (chars[j] == '-' && j == 1) {
+                j = 2
+                while (j < chars.size && chars[j] != '=') {
+                    key = key + "${chars[j]}"
+                    j = j+1
+                }
+                if (j < chars.size) j = j+1
+            } else {
+                key = option(chars[j])
+                j = j+1
+            }
+            if (key == "maxdepth") key = "max-depth"
+            if (!takesValue(key) && !toggle(key)) fatal("unknown flag --" + key)
+            result.add("--" + key)
+            if (takesValue(key)) {
+                if (j < chars.size || (s.startsWith("--") && s.endsWith("="))) {
+                    result.add(segment(chars,j,chars.size))
+                    j = chars.size
+                } else {
+                    if (i == args.size) fatal("missing value for --" + key)
+                    result.add(args[i].clone())
+                    i = i+1
+                }
+            }
+        }
+    }
+    return result
+}
+
+fun linesFrom(path: String, nul: Boolean, inout entries: MutableList<String>): Unit {
+    val input = if (path == "-") "/dev/stdin" else path.clone()
+    val read = File.readText(input,67108864)
+    when (read) {
+        is Ok -> {
+            if (!nul) {
+                for (line in read.success.lines()) { entries.add(line.clone()) }
+            } else {
+                val parts = read.success.split("\0")
+                when (parts) {
+                    is Ok -> {
+                        for (item in parts.success) {
+                            if (item != "") entries.add(item.clone())
+                        }
+                    }
+                    is Err -> fatal("invalid file list")
+                }
+            }
+        }
+        is Err -> fatal("cannot read " + path)
+    }
+}
+
+fun options(args: Array<String>): Config {
+    val argv = normalize(args)
+    var flags: MutableMap<String,String> = mutableMapOf()
+    var patterns: MutableList<String> = mutableListOf()
+    var paths: MutableList<String> = mutableListOf()
+    var globs: MutableList<String> = mutableListOf()
+    var ignores: MutableList<String> = mutableListOf()
+    var types: MutableList<String> = mutableListOf()
+    var explicit = false
+    var active = true
+    var i = 0
+    var pipes = 0
+    while (i < argv.size) {
+        val s = argv[i].clone()
+        i = i+1
+        if (active && s == "--") {
+            active = false
+            continue
+        }
+        if (active && s.startsWith("--")) {
+            val key = cut(s,2,s.byteLength())
+            if (takesValue(key)) {
+                val value = argv[i].clone()
+                if (key == "context" || key == "after-context" || key == "before-context") flags["passthru"] = "0"
+                if (key == "context-separator") flags["no-context-separator"] = "0"
+                if (key == "colors") colorOption(value,&flags)
+                if (key == "replace") flags["replace-enabled"] = "1"
+                i = i+1
+                if (key == "host-index") readHostIndex(value,&flags)
+                if (key == "regexp") {
+                    explicit = true
+                    patterns.add(value.clone())
+                } else if (key == "glob" || key == "glob-not" || key == "iglob") {
+                    if (key != "glob-not") globs.add(value.clone())
+                    else if (value.startsWith("!")) globs.add(cut(value,1,value.byteLength()))
+                    else globs.add("!" + value)
+                    if (key == "iglob") flags["glob-case-insensitive"] = "1"
+                } else if (key == "ignore-file") ignores.add(value.clone())
+                else if (key == "type-add") types.add("+" + value)
+                else if (key == "type-clear") types.add("-" + value)
+                else if (key == "type") types.add(value.clone())
+                else if (key == "type-not") types.add("!" + value)
+                else if (key == "file" || key == "in" || key == "in0") {
+                    if (value == "-") pipes = pipes+1
+                    if (pipes > 1) fatal("standard input can only be read once")
+                    if (key == "file") {
+                        explicit = true
+                        linesFrom(value,false,&patterns)
+                    } else {
+                        flags["from-list"] = "1"
+                        linesFrom(value,key == "in0",&paths)
+                    }
+                } else flags[key] = value.clone()
+            } else if (key == "unrestricted") {
+                if (field(flags,"no-ignore","") != "1") flags["no-ignore"] = "1"
+                else if (field(flags,"hidden","") != "1") flags["hidden"] = "1"
+                else flags["binary"] = "1"
+            } else {
+                if (key == "ignore-case" || key == "case-sensitive" || key == "smart-case") flags["case"] = key.clone()
+                if (!key.startsWith("no-")) flags["no-" + key] = "0"
+                if (key == "sort-files") flags["sort"] = "path"
+                if (key == "line-number") flags["no-line-number"] = "0"
+                if (key == "with-filename") flags["no-filename"] = "0"
+                if (key == "no-filename") flags["with-filename"] = "0"
+                if (key.startsWith("no-")) flags[cut(key,3,key.byteLength())] = "0"
+                flags[key] = "1"
+            }
+        } else paths.add(s.clone())
+    }
+    if (!explicit && !flags.contains("files") && !flags.contains("type-list")) {
+        if (paths.size == 0) fatal("a pattern is required")
+        patterns.add(paths[0].clone())
+        var rest: MutableList<String> = mutableListOf()
+        var j = 1
+        while (j < paths.size) {
+            rest.add(paths[j].clone())
+            j = j+1
+        }
+        paths = rest
+    }
+    for (path in paths) {
+        if (path == "-") pipes = pipes+1
+    }
+    if (pipes > 1) fatal("standard input can only be read once")
+    if (paths.size == 0 && flags.contains("from-list")) fatal("empty input list")
+    if (flags.contains("threads")) count(field(flags,"threads",""))
+    if (paths.size == 0 && pipes == 0 && field(flags,"host-stdin","") == "1" && !flags.contains("files")) paths.add("-")
+    if (paths.size == 0) {
+        flags["implicit"] = "1"
+        paths.add(".")
+    }
+    return Config(flags,patterns,paths,globs,ignores,types)
+}

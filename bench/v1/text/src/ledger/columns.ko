@@ -1,0 +1,116 @@
+package ledger
+import koven.text.*
+
+// Register and select use the same preferred widths. Register has four
+// separators, while select reserves a cell after every requested column.
+value class Columns(val date: Int, val payee: Int, val account: Int, val amount: Int, val total: Int, val meta: Int)
+
+fun optionWidth(flags: MutableMap<String,String>, key: String, fallback: Int): Int {
+    if (!flags.contains(key)) return fallback
+    val n = integer(get(flags,key))
+    if (n < -10000 || n > 10000) unsupported("column width")
+    return n
+}
+
+fun widths(flags: MutableMap<String,String>, kinds: MutableList<String>): Columns {
+    var columns = optionWidth(flags,"--columns",80)
+    if (columns <= 0) return Columns(0,0,0,0,0,0)
+    if (kinds.size == 0 && flags.contains("--meta")) columns = columns-metaWidth(get(flags,"--meta"))
+    val defaultDate = shortDate("2024/01/01",get(flags,"--date-format")).byteLength()
+    val date = optionWidth(flags,"--date-width",defaultDate)
+    val period = flags.contains("interval")
+    val amount = optionWidth(flags,"--amount-width",columns*157894/1000000)
+    val total = optionWidth(flags,"--total-width",amount)
+    val meta = optionWidth(flags,"--meta-width",10)
+    var pay = optionWidth(flags,"--payee-width",if (period) date+3 else columns*263157/1000000)
+    var account = optionWidth(flags,"--account-width",columns*302631/1000000)
+    val savedPay = pay
+    val savedAccount = account
+    val select = kinds.size > 0
+    var hasPayee = !select
+    var hasAccount = !select
+    var requested = 0
+    if (!select) {
+        requested = 4+date+pay+account+amount+total
+        if (flags.contains("--dc")) requested = requested+1+amount
+        if (flags.contains("--date-width") || flags.contains("--payee-width") || flags.contains("--account-width") ||
+            flags.contains("--amount-width") || flags.contains("--total-width")) requested = columns
+    }
+    for (kind in kinds) {
+        if (kind == "payee") hasPayee = true
+        if (kind == "account") hasAccount = true
+        val n = if (kind == "date") date else if (kind == "payee") pay else if (kind == "account") account
+            else if (kind == "amount") amount else if (kind == "total") total else meta
+        requested = requested+1+n
+    }
+    while (select && requested < columns && (hasAccount || (hasPayee && !period))) {
+        if (hasAccount) {
+            val change = if (requested == columns-1) 1 else 2
+            requested = requested+change
+            account = account+change
+        }
+        if (hasPayee && !period && requested < columns) {
+            pay = pay+1
+            requested = requested+1
+        }
+    }
+    while (requested > columns && (hasAccount || hasPayee) && account > 5 && pay > 5) {
+        if (hasAccount) {
+            val change = if (requested == columns+1) 1 else 2
+            requested = requested-change
+            account = account-change
+        }
+        if (hasPayee && requested > columns) {
+            pay = pay-1
+            requested = requested-1
+        }
+    }
+    if (flags.contains("--payee-width")) pay = savedPay
+    if (flags.contains("--account-width")) account = savedAccount
+    return Columns(date,pay,account,amount,total,meta)
+}
+
+fun metaWidth(entry: String): Int {
+    val limit = if (entry.contains(":")) integer(after(entry,":")) else 10
+    if (limit < 0 || limit > 10000) unsupported("metadata column width")
+    return limit
+}
+
+fun registerWidths(o: Options): Columns {
+    val none: MutableList<String> = mutableListOf()
+    return widths(o.flags,none)
+}
+
+fun registerLine(t: Transaction, p: Posting, o: Options, money: String, sum: String, first: Boolean): Unit {
+    val date = shortDate(postDate(t,p,o),o.opt("--date-format"))
+    val w = registerWidths(o)
+    val extra = if (o.has("--dc")) w.amount+1 else 0
+    val width = w.date+4+w.payee+w.account+w.amount+w.total+extra
+    val label = if (first) left(date,w.date)+" "+left(abbr(t.payee,w.payee,false),w.payee) else spaces(w.date+w.payee+1)
+    val virtual = if (p.virtual && p.original.startsWith("[")) "["+p.account+"]" else if (p.virtual) "("+p.account+")" else p.account.clone()
+    val name = left(abbr(virtual,w.account,true),w.account)
+    val parts = split(sum,"\n")
+    val column = optionWidth(o.flags,"--prepend-width",0)
+    var prefix = right(formatted(o.opt("--prepend-format"),t,p,o,money,sum),column)
+    if (o.has("--meta")) {
+        val meta = o.opt("--meta")
+        val value = tagValue(memo(t,p),before(meta,":"))
+        val width = metaWidth(meta)
+        prefix = left(abbr(value,width,false),width)+prefix
+    }
+    val suffix = formatted(o.opt("--append-format"),t,p,o,money,sum)
+    var price = right(money,w.amount)
+    if (o.has("--dc")) {
+        val negative = unit(p,o).n < 0L
+        val debit = if (negative) "0" else money.clone()
+        val credit = if (negative) replaceText(money,"-","") else "0"
+        price = right(debit,w.amount)+" "+right(credit,w.amount)
+    }
+    printText(prefix+label+" "+name+" "+price+" "+right(parts[0],w.total))
+    var i = 1
+    while (i < parts.size) {
+        printText("\n"+right(parts[i],width+column))
+        i = i+1
+    }
+    println(suffix)
+}

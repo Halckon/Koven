@@ -1,0 +1,150 @@
+package jq
+import koven.text.*
+import pattern.*
+
+fun extended(s: String): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        var i = 0
+        var bracket = false
+        while (i < a.size) {
+            val c = a[i]
+            i = i+1
+            if (c == '\\' && i < a.size) {
+                b.append(c)
+                b.append(a[i])
+                i = i+1
+            } else if (c == '#' && !bracket) {
+                while (i < a.size && a[i] != '\n') { i = i+1 }
+            } else {
+                if (c == '[') bracket = true
+                if (c == ']') bracket = false
+                if (bracket || !space(c)) b.append(c)
+            }
+        }
+    }
+}
+
+fun offsets(inout p: Pool, a: Array<Char>, begin: Int, end: Int, field: String, extra: Int): Int {
+    val text = if (begin < 0) 0 else p.str(segment(a,begin,end))
+    if (begin == end && field == "name") {
+        val absent = mutableListOf(p.int(begin),text,p.int(0),extra)
+        return p.obj(mutableListOf("offset","string","length",field.clone()),absent)
+    }
+    val items = mutableListOf(p.int(begin),p.int(end-begin),text,extra)
+    return p.obj(mutableListOf("offset","length","string",field.clone()),items)
+}
+
+fun captureObject(inout p: Pool, re: Regex, m: Match, a: Array<Char>, mode: String): Int {
+    var keys: MutableList<String> = mutableListOf()
+    var data = empty()
+    var i = 0
+    while (i < m.marks.size) {
+        val name = groupName(re,i/2)
+        var lo = m.marks[i]
+        var hi = m.marks[i+1]
+        // Oniguruma reports a zero-width capture at the empty match when
+        // the whole match consists of zero repetitions of a group.
+        if (lo < 0 && m.start == m.end && name == "") {
+            lo = m.start
+            hi = m.end
+        }
+        if (mode == "match") {
+            val id = if (name == "") 0 else p.str(name.clone())
+            data.add(offsets(&p,a,lo,hi,"name",id))
+        } else {
+            val text = if (lo < 0) 0 else p.str(segment(a,lo,hi))
+            if (mode == "scan") data.add(text)
+            else if (name != "") put(&keys,&data,name.clone(),text)
+        }
+        i = i+2
+    }
+    if (mode == "match") {
+        val captures = p.array(data)
+        return offsets(&p,a,m.start,m.end,"captures",captures)
+    }
+    if (mode == "scan") {
+        if (data.size == 0) return p.str(segment(a,m.start,m.end))
+        return p.array(data)
+    }
+    return p.obj(keys,data)
+}
+
+fun regexMatches(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int,
+                 source: String, flags: String): MutableList<Int> {
+    val mode = n.name.clone()
+    val split = mode == "split" || mode == "splits"
+    val replace = mode == "sub" || mode == "gsub"
+    val all = flags.contains("g") || split || mode == "scan" || mode == "gsub"
+    val nonempty = flags.contains("n")
+    val longest = flags.contains("l")
+    val re = compile(if (flags.contains("x")) extended(source) else source.clone(),false,flags.contains("i"))
+    val a = p.text(x).toCharArray()
+    var cursor = 0
+    var start = 0
+    var out = empty()
+    var lines: MutableList<String> = mutableListOf()
+    if (replace) lines.add("")
+    var count = 0
+    while (cursor <= a.size) {
+        val hit = captures(re,a,cursor,false,false,nonempty,longest)
+        if (hit.start < 0) break
+        if (mode == "test") return one(2)
+        if (split) out.add(p.str(segment(a,start,hit.start)))
+        else if (replace) {
+            val obj = captureObject(&p,re,hit,a,"capture")
+            val replacements = eval(t,arg(n,1),&p,obj,env)
+            if (halted(p) || replacements.size == 0) return empty()
+            val prefix = segment(a,start,hit.start)
+            if (count == 0) {
+                while (lines.size < replacements.size) { lines.add("") }
+            }
+            var j = 0
+            while (j < lines.size) {
+                val repl = stringOf(p,replacements[j%replacements.size])
+                val line = lines[j]+prefix+repl
+                lines[j] = line
+                j = j+1
+            }
+        } else out.add(captureObject(&p,re,hit,a,mode))
+        count = count+1
+        start = hit.end
+        cursor = if (hit.end > hit.start) hit.end else hit.end+1
+        if (!all) break
+    }
+    if (mode == "test") return one(1)
+    if (split) {
+        out.add(p.str(segment(a,start,a.size)))
+        if (mode == "split") return one(p.array(out))
+    }
+    if (replace) {
+        val suffix = segment(a,start,a.size)
+        for (line in lines) { out.add(p.str(line+suffix)) }
+    }
+    return out
+}
+
+fun regex(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val replace = n.name == "sub" || n.name == "gsub"
+    val count = argc(n)
+    val opt = if (replace) 2 else 1
+    if (count < opt || count > opt+1) syntaxError("Invalid regular expression arguments")
+    if (p.kind(x) != 4) return one(p.fail(describe(p,x)+" cannot be matched, as it is not a string"))
+    var out = empty()
+    val patterns = eval(t,arg(n,0),&p,x,env)
+    for (pattern in patterns) {
+        var id = pattern
+        var options = 0
+        if (p.kind(pattern) == 5 && p.size(pattern) > 0) {
+            id = p.at(pattern,0)
+            if (p.size(pattern) > 1) options = p.at(pattern,1)
+        }
+        val source = p.text(id)
+        val flags = if (count > opt) eval(t,arg(n,opt),&p,x,env) else one(options)
+        for (flag in flags) {
+            val chars = if (flag == 0) "" else p.text(flag)
+            append(&out,regexMatches(t,n,&p,x,env,source,chars))
+        }
+    }
+    return out
+}

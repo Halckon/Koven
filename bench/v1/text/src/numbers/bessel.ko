@@ -1,0 +1,104 @@
+package numbers
+import koven.math.*
+
+// Integer-order cylindrical Bessel functions. Dedicated J0/J1 and Y0/Y1
+// seeds avoid dividing through a zero of one of the two solutions.
+fun besselSeed(x: Double, order: Int, second: Boolean): Double {
+    val scale = 0.6366197723675814
+    if (x >= 12.0) {
+        val mu = if (order == 1) 4.0 else 0.0
+        var term = 1.0
+        var even = 1.0
+        var odd = 0.0
+        var i = 1
+        while (i <= 72) {
+            val k = i.toDouble()
+            val m = 2.0*k-1.0
+            val step = (mu-m*m)/(8.0*x*k)
+            if (abs(step) > 1.0) break
+            term = term*step
+            val next = if (i%4 < 2) term else -term
+            if (i%2 == 0) even = even+next else odd = odd+next
+            i = i+1
+        }
+        val angle = x-(if (order == 0) 0.7853981633974483 else 2.356194490192345)
+        val a = cosine(angle)
+        val b = sine(angle)
+        val combination = if (second) b*even+a*odd else a*even-b*odd
+        return sqrt(scale/x)*combination
+    }
+    val quarter = -0.25*x*x
+    var t = 1.0
+    var base = 1.0
+    var first = x/2.0
+    var harmonic = 0.0
+    var extra = 0.0
+    var slope = 0.0
+    var i = 1
+    while (i <= 64) {
+        val n = i.toDouble()
+        t = t*quarter/(n*n)
+        base = base+t
+        first = first+t*x/(2.0*(n+1.0))
+        harmonic = harmonic+1.0/n
+        extra = extra+t*harmonic
+        slope = slope+2.0*n*t*harmonic
+        if (abs(t) < 10.0.pow(-20)) break
+        i = i+1
+    }
+    if (!second) return if (order == 0) base else first
+    val ln = naturalLog(x)-0.11593151565841245
+    if (order == 0) return scale*(ln*base-extra)
+    return scale*(ln*first+(slope-base)/x)
+}
+
+fun backward(x: Double, n: Int, j0: Double, j1: Double): Double {
+    var higher = 0.0
+    var current = 1.0
+    var selected = 0.0
+    var i = n+48
+    while (i > 0) {
+        val prev = 2.0*i.toDouble()/x*current-higher
+        higher = current
+        current = prev
+        if (i == n) selected = higher
+        if (abs(current) > 10.0.pow(120)) {
+            current = current*10.0.pow(-120)
+            higher = higher*10.0.pow(-120)
+            selected = selected*10.0.pow(-120)
+        }
+        i = i-1
+    }
+    if (abs(j0) > abs(j1)) return selected/current*j0
+    return selected/higher*j1
+}
+
+public fun bessel(x: Double, signedOrder: Int, second: Boolean): Double {
+    val n = if (signedOrder < 0) -signedOrder else signedOrder
+    val a = abs(x)
+    val sign = if (n%2 == 1 && ((signedOrder < 0) != (x < 0.0))) -1.0 else 1.0
+    if (x == 0.0) {
+        if (second) return -sign*number("1e309").value
+        return if (n == 0) 1.0 else if (n%2 == 1) sign*x else 0.0
+    }
+    if (a+a == a) return 0.0
+    if (a < 10.0.pow(-100) && n > 0 && !second) {
+        if (n == 1) return sign*(a/2.0)
+        if (n == 2) return a*a/8.0
+        return 0.0
+    }
+    var prev = besselSeed(a,0,second)
+    if (n == 0) return prev
+    var value = besselSeed(a,1,second)
+    if (n == 1) return sign*value
+    if (!second && n.toDouble() > a) return sign*backward(a,n,prev,value)
+    var i = 1
+    while (i < n) {
+        val next = (2.0*i.toDouble()/a)*value-prev
+        prev = value
+        value = next
+        if (value != 0.0 && value+value == value) break
+        i = i+1
+    }
+    return sign*value
+}

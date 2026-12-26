@@ -1,0 +1,27 @@
+package csvtool
+import koven.text.*
+import pattern.*
+
+fun search(t: Table, o: Options): String {
+    val p = compile(o.file(0), false, o.has("--ignore-case"))
+    val first = o.first()
+    val invert = o.has("--invert-match")
+    val cols = columns(t, o.option("--select", ""), first)
+    return buildString { b ->
+        var i = 0
+        while (i < t.rows()) {
+            var found = false
+            for (j in cols) {
+                if (matches(p,t.get(i,j))) {
+                    found = true
+                    break
+                }
+            }
+            if (i < first || found != invert) {
+                b.append(row(t,i,t.cols(i)))
+                b.append('\n')
+            }
+            i = i+1
+        }
+    }
+}

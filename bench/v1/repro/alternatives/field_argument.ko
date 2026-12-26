@@ -1,0 +1,12 @@
+class Item(val n: Int)
+class Batch(var jobs: MutableList<Item>)
+fun show(v: Item, index: Int): Unit {
+    println("${v.n} ${index}")
+}
+fun main(): Unit {
+    val q = Batch(mutableListOf(Item(5)))
+    first(q.jobs)
+}
+fun first(jobs: MutableList<Item>): Unit {
+    show(jobs[0],0)
+}

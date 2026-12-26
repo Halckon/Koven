@@ -1,0 +1,155 @@
+package jq
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun emptyLine(line: String): Boolean {
+    val text = line.trimStart()
+    return text == "" || text.startsWith("#")
+}
+
+fun firstLine(s: String): String {
+    val lines = s.lines()
+    return if (lines.size == 0) "" else lines[0].clone()
+}
+
+fun testFilter(program: String, root: String, environment: String, failure: String,
+               lines: Array<String>, inputLine: Int, end: Int): Int {
+    // Each filter gets a fresh JSON pool, parser, lexical bindings and
+    // input cursor. Evaluate actual results before parsing the golden.
+    var p = pool()
+    p.root = root.clone()
+    val variables = parseJson(&p,environment)
+    val env = p.bind(-1,"$ENV",variables,-1,-1)
+    var q = parser(program)
+    val unit = parseUnit(&q,&p,"./",0)
+    val id = unit.code
+    val issue = checkUnit(q,id,p,env)
+    val line = inputLine+1
+    if (failure != "") {
+        if (issue == "") {
+            println("*** Test program compiled that should not have at line ${line}: "+program)
+            return -1
+        }
+        val header = "jq: error: "+firstLine(issue)
+        if (failure == "%%FAIL" && header != lines[inputLine]) {
+            println("*** Erroneous test program failed with wrong message ("+header+") at line ${line}: "+program)
+            return -1
+        }
+        return 1
+    }
+    if (issue != "") {
+        compileDiagnostic(issue)
+        println("*** Test program failed to compile at line ${inputLine}: "+program)
+        return -1
+    }
+    val x = parseJson(&p,lines[inputLine])
+    if (x < 0) {
+        println("*** Input is invalid on line ${line}: "+lines[inputLine])
+        return -1
+    }
+    val filter = prepare(q.nodes,id,&p,env)
+    val actual = runFilter(q.nodes,filter,&p,x)
+    var i = inputLine+1
+    var count = 0
+    var pass = true
+    while (i < end) {
+        val expected = parseJson(&p,lines[i])
+        val n = i+1
+        if (expected < 0) {
+            println("*** Expected result is invalid on line ${n}: "+lines[i])
+            return -1
+        }
+        if (count >= actual.size) {
+            println("*** Insufficient results for test at line number ${n}: "+program)
+            return 0
+        }
+        val value = actual[count]
+        if (compare(p,expected,value) != 0) {
+            println("*** Expected "+json(p,expected)+", but got "+json(p,value)+" for test at line number ${n}: "+program)
+            pass = false
+        }
+        val roundtrip = json(p,expected)
+        val rebuilt = parseJson(&p,roundtrip)
+        if (rebuilt < 0 || compare(p,rebuilt,expected) != 0) {
+            println("*** Expected value did not round-trip at line ${n}")
+            return -1
+        }
+        count = count+1
+        i = i+1
+    }
+    // jq_test.c treats the invalid jq_next() after the last expected
+    // value as exhaustion. corpora.py separately checks CLI runtime errors.
+    if (pass && actual.size > count) {
+        val n = if (end == lines.size) end else end+1
+        println("*** Superfluous result: "+json(p,actual[count])+" for test at line number ${n}, "+program)
+        return 0
+    }
+    return if (pass) 1 else 0
+}
+
+fun runTests(o: Options, args: Pool): Result<Unit,IoError> {
+    val path = testPath(o.files)
+    val lines = read(path).lines()
+    val slot = args.lookup(o.env,"$ENV")
+    val environment = if (slot < 0) "{}" else json(args,args.value(slot))
+    var i = 0
+    var tests = 0
+    var failed = 0
+    var malformed = 0
+    var skipped = 0
+    var announced = false
+    var failure = ""
+    while (i < lines.size) {
+        val program = lines[i].clone()
+        i = i+1
+        if (emptyLine(program)) continue
+        if (program == "%%FAIL" || program == "%%FAIL IGNORE MSG") {
+            failure = program.clone()
+            continue
+        }
+        if (skipped < o.skip) {
+            skipped = skipped+1
+            while (i < lines.size && lines[i] != "") { i = i+1 }
+            failure = ""
+            continue
+        }
+        if (!announced && o.skip >= 0) {
+            println("Skipped ${skipped} tests")
+            announced = true
+        }
+        if (tests == o.take) {
+            println("Hit the number of tests limit (${tests}), breaking")
+            break
+        }
+        tests = tests+1
+        val number = tests+skipped
+        println("Test #${number}: '"+program+"' at line number ${i}")
+        if (i >= lines.size) {
+            malformed = malformed+1
+            failed = failed+1
+            break
+        }
+        val first = i
+        i = i+1
+        if (failure == "") {
+            while (i < lines.size && !emptyLine(lines[i])) { i = i+1 }
+        }
+        val status = testFilter(program,args.root,environment,failure,lines,first,i)
+        if (status < 0) malformed = malformed+1
+        if (status <= 0) failed = failed+1
+        failure = ""
+    }
+    val passed = tests-failed
+    println("${passed} of ${tests} tests passed (${malformed} malformed, ${skipped} skipped)")
+    if (skipped < o.skip) {
+        println("WARN: skipped past the end of file, exiting with status 2")
+        stdout.flush()?
+        exitProcess(2)
+    }
+    stdout.flush()?
+    if (failed != 0) exitProcess(1)
+    return stderr.flush()
+}
+
+fun testPath(files: MutableList<String>): String = files[files.size-1].clone()

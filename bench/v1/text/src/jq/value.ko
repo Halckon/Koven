@@ -1,0 +1,199 @@
+package jq
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+import koven.algorithms.*
+import numbers.*
+
+// JSON is immutable once published. Arrays and objects store small indexes,
+// so path updates can share unchanged subtrees without borrowed references.
+// Slots 0/1/2 are null/false/true. -1 means absent, not an explicit null.
+class Json(val kind: Int, val precise: Boolean, val text: String, val n: Double, val keys: MutableList<String>, val items: MutableList<Int>)
+class Binding(val parent: Int, val name: String, val value: Int, val function: Int, val captured: Int)
+
+fun unsupported(feature: String): Nothing {
+    val result = stderr.write("jq: unsupported: "+feature+"\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(64)
+}
+
+fun primitive(kind: Int, own s: String, n: Double): Json = Json(kind,false,s,n,mutableListOf(),mutableListOf())
+fun textOf(v: Json): String = v.text.clone()
+fun fetch(values: MutableList<Json>, i: Int): String = textOf(values[i])
+fun length(v: Json): Int = v.items.size
+fun itemAt(v: Json, i: Int): Int = v.items[i]
+fun keyAt(v: Json, i: Int): String {
+    borrow val names = v.keys
+    return names[i].clone()
+}
+fun sizeOf(values: MutableList<Json>, i: Int): Int = length(values[i])
+fun valueAt(values: MutableList<Json>, id: Int, i: Int): Int = itemAt(values[id],i)
+fun keyOf(values: MutableList<Json>, id: Int, i: Int): String = keyAt(values[id],i)
+fun indexOfKey(v: Json, key: String): Int {
+    var i = 0
+    while (i < v.keys.size) {
+        if (keyAt(v,i) == key) return i
+        i = i+1
+    }
+    return -1
+}
+fun fieldOf(values: MutableList<Json>, id: Int, key: String): Int = indexOfKey(values[id],key)
+fun bindingName(v: Binding): String = v.name.clone()
+fun lookupName(list: MutableList<Binding>, i: Int): String = bindingName(list[i])
+
+fun boolean(ok: Boolean): Int = if (ok) 2 else 1
+fun truth(id: Int): Boolean = id > 1
+fun empty(): MutableList<Int> = mutableListOf<Int>()
+fun one(id: Int): MutableList<Int> {
+    if (id < 0) return empty()
+    return mutableListOf(id)
+}
+
+fun indexOf(keys: MutableList<String>, key: String): Int {
+    var i = 0
+    while (i < keys.size) {
+        if (keys[i] == key) return i
+        i = i+1
+    }
+    return -1
+}
+
+fun put(inout keys: MutableList<String>, inout items: MutableList<Int>, own name: String, id: Int): Unit {
+    val i = indexOf(keys,name)
+    if (i < 0) {
+        keys.add(name)
+        items.add(id)
+    } else items[i] = id
+}
+
+class Pool(var values: MutableList<Json>, var bindings: MutableList<Binding>,
+           var error: Int, var depth: Int, var steps: Int, var special: Int,
+           var data: MutableList<Int>, var cursor: Int, var root: String,
+           var locale: Int, var colors: Array<String>, var context: Context) {
+    borrow fun kind(i: Int): Int = this.values[i].kind
+    borrow fun text(i: Int): String = fetch(this.values,i)
+    borrow fun precise(i: Int): Boolean = this.values[i].precise
+    borrow fun n(i: Int): Double = this.values[i].n
+    borrow fun size(id: Int): Int = sizeOf(this.values,id)
+    borrow fun at(id: Int, i: Int): Int = valueAt(this.values,id,i)
+    borrow fun key(id: Int, i: Int): String = keyOf(this.values,id,i)
+    borrow fun position(id: Int, key: String): Int = fieldOf(this.values,id,key)
+    borrow fun get(id: Int, key: String): Int {
+        val i = this.position(id,key)
+        if (i < 0) return -1
+        return this.at(id,i)
+    }
+    borrow fun list(id: Int): MutableList<Int> {
+        var result = empty()
+        var i = 0
+        while (i < this.size(id)) {
+            result.add(this.at(id,i))
+            i = i+1
+        }
+        return result
+    }
+    borrow fun keys(id: Int): MutableList<String> {
+        var names: MutableList<String> = mutableListOf()
+        if (this.kind(id) != 6) return names
+        var i = 0
+        while (i < this.size(id)) {
+            names.add(this.key(id,i))
+            i = i+1
+        }
+        return names
+    }
+    inout fun save(own v: Json): Int {
+        if (this.values.size >= 2000000) unsupported("value limit")
+        this.values.add(v)
+        return this.values.size-1
+    }
+    inout fun str(own s: String): Int = this.save(primitive(4,s,0.0))
+    inout fun num(n: Double): Int = this.save(primitive(3,floatText(n),n))
+    inout fun int(n: Int): Int = this.save(primitive(3,n.toString(),n.toDouble()))
+    inout fun literal(s: String): Int {
+        val value = number(s)
+        if (value.kind != 1 && value.kind != 2) return -1
+        val text = expanded(s)
+        val result = if (text != s) number(text).value else value.value
+        return this.save(Json(3,true,text,result,mutableListOf(),mutableListOf()))
+    }
+    inout fun array(own data: MutableList<Int>): Int = this.save(Json(5,false,"",0.0,mutableListOf(),data))
+    inout fun obj(own keys: MutableList<String>, own data: MutableList<Int>): Int =
+        this.save(Json(6,false,"",0.0,keys,data))
+    inout fun fail(own msg: String): Int {
+        if (this.error < 0) {
+            val id = this.str(msg)
+            this.error = id
+        }
+        return -1
+    }
+    inout fun bind(parent: Int, own name: String, id: Int, fn: Int, captured: Int): Int {
+        this.bindings.add(Binding(parent,name,id,fn,captured))
+        return this.bindings.size-1
+    }
+    borrow fun lookup(env: Int, name: String): Int {
+        var i = env
+        while (i >= 0) {
+            if (lookupName(this.bindings,i) == name) return i
+            i = this.bindings[i].parent
+        }
+        return -1
+    }
+    borrow fun value(i: Int): Int = this.bindings[i].value
+    borrow fun function(i: Int): Int = this.bindings[i].function
+    borrow fun closure(i: Int): Int = this.bindings[i].captured
+}
+
+fun pool(): Pool {
+    var values: MutableList<Json> = mutableListOf()
+    values.add(primitive(0,"null",0.0))
+    values.add(primitive(1,"false",0.0))
+    values.add(primitive(2,"true",1.0))
+    return Pool(values,mutableListOf(),-1,0,0,-1,empty(),0,".",-1,arrayOf<String>(),environment())
+}
+
+fun typeName(kind: Int): String {
+    if (kind == 0) return "null"
+    if (kind <= 2) return "boolean"
+    if (kind == 3) return "number"
+    if (kind == 4) return "string"
+    if (kind == 5) return "array"
+    return "object"
+}
+
+fun compare(p: Pool, x: Int, y: Int): Int {
+    if (x == y) return 0
+    val kind = p.kind(x)
+    if (kind != p.kind(y)) return kind-p.kind(y)
+    if (kind <= 2) return 0
+    if (kind == 3) return compareNumbers(p,x,y)
+    if (kind == 4) return if (p.text(x) < p.text(y)) -1 else if (p.text(x) > p.text(y)) 1 else 0
+    var i = 0
+    val n = if (p.size(x) < p.size(y)) p.size(x) else p.size(y)
+    if (kind == 6) {
+        var a = p.keys(x)
+        var b = p.keys(y)
+        a.sort()
+        b.sort()
+        while (i < n) {
+            if (a[i] != b[i]) return if (a[i] < b[i]) -1 else 1
+            i = i+1
+        }
+        if (p.size(x) != p.size(y)) return p.size(x)-p.size(y)
+        for (k in a) {
+            val order = compare(p,p.get(x,k),p.get(y,k))
+            if (order != 0) return order
+        }
+    } else {
+        while (i < n) {
+            val order = compare(p,p.at(x,i),p.at(y,i))
+            if (order != 0) return order
+            i = i+1
+        }
+    }
+    return p.size(x)-p.size(y)
+}
+
+// The direct loop-carried assignment fails V1 lowering (loop_list.ko).
+// Move the previous temporary through an explicit ownership boundary.
+fun transfer(own values: MutableList<Int>): MutableList<Int> = values

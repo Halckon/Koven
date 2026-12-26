@@ -1,0 +1,93 @@
+package lox
+import koven.text.*
+
+fun precedence(op: String): Int {
+    if (op == "=") return 1
+    if (op == "or") return 2
+    if (op == "and") return 3
+    if (op == "==" || op == "!=") return 4
+    if (op == ">" || op == "<" || op == "<=" || op == ">=") return 5
+    if (op == "+" || op == "-") return 6
+    if (op == "*" || op == "/") return 7
+    if (op == "(" || op == ".") return 9
+    return 0
+}
+
+fun primary(inout p: Parser): Int {
+    val i = p.pos
+    val op = p.peek()
+    val line = p.line()
+    val text = lexeme(p.tokens,i)
+    p.advance()
+    if (op == "num" || op == "str") {
+        p.constant(i)
+        return p.add(op.clone(),text.clone(),line,0,0,0)
+    }
+    if (op == "false" || op == "true") return p.add(op.clone(),"",line,0,0,0)
+    if (op == "nil") return 0
+    if (op == "id") return resolve(&p,text,i)
+    if (op == "(") {
+        val inner = expression(&p,1)
+        p.expect(")","Expect ')' after expression.")
+        return p.add("group","",line,inner,0,0)
+    }
+    if (op == "-" || op == "!") {
+        val x = expression(&p,8)
+        return p.add("unary",op.clone(),line,x,0,0)
+    }
+    if (op == "this") {
+        if (p.classKind == 0) p.problem(i,"Can't use 'this' outside of a class.")
+        return p.add("this","this",line,0,0,0)
+    }
+    if (op == "super") {
+        if (p.classKind == 0) p.problem(i,"Can't use 'super' outside of a class.")
+        else if (p.classKind == 1) p.problem(i,"Can't use 'super' in a class with no superclass.")
+        p.expect(".","Expect '.' after 'super'.")
+        val method = p.id("Expect superclass method name.")
+        return p.add("super",method,line,0,0,0)
+    }
+    p.problem(i,"Expect expression.")
+    return 0
+}
+
+fun call(inout p: Parser, target: Int): Int {
+    var params: MutableList<Int> = mutableListOf()
+    if (p.peek() != ")") {
+        while (true) {
+            val index = p.pos
+            val arg = expression(&p,1)
+            if (params.size == 255) p.problem(index,"Can't have more than 255 arguments.")
+            params.add(arg)
+            if (!p.eat(",")) break
+        }
+    }
+    p.expect(")","Expect ')' after arguments.")
+    val line = p.prev()
+    return p.many("call","",line,target,0,params)
+}
+
+fun expression(inout p: Parser, min: Int): Int {
+    var left = primary(&p)
+    while (precedence(p.peek()) >= min) {
+        val op = p.peek()
+        val i = p.pos
+        val line = p.line()
+        p.advance()
+        if (op == "(") left = call(&p,left)
+        else if (op == ".") {
+            val field = p.id("Expect property name after '.'.")
+            val at = p.pos-1
+            p.constant(at)
+            left = p.add("get",field,line,left,0,0)
+        } else if (op == "=") {
+            val kind = kindAt(p.nodes,left)
+            if (kind != "global" && kind != "local" && kind != "get") p.problem(i,"Invalid assignment target.")
+            val right = expression(&p,1)
+            left = p.add("set","",line,left,right,0)
+        } else {
+            val right = expression(&p,precedence(op)+1)
+            left = p.add("binary",op,line,left,right,0)
+        }
+    }
+    return left
+}

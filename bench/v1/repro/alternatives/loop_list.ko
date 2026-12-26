@@ -1,0 +1,12 @@
+fun transfer(own items: MutableList<Int>): MutableList<Int> = items
+fun main(): Unit {
+    var items = mutableListOf(1)
+    var i = 0
+    while (i < 3) {
+        var next: MutableList<Int> = mutableListOf()
+        for (n in items) { next.add(n+1) }
+        items = transfer(next)
+        i = i+1
+    }
+    println("${items[0]}")
+}

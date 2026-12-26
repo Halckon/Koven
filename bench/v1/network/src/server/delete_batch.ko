@@ -1,0 +1,51 @@
+package server
+import koven.text.*
+import koven.system.exitProcess
+
+// Exercise the same put and delete methods as the TCP server, without
+// socket scheduling. Each retained id must still address its own payload.
+fun verifyPayload(job: Job, id: Int): Unit {
+    if (id%2 == 0) {
+        if (job.body.size != 0) exitProcess(2)
+    } else {
+        val text = decodeUtf8(job.body)
+        when (text) {
+            is Ok -> if (text.success != "payload-${id}") exitProcess(2)
+            is Err -> exitProcess(2)
+        }
+    }
+}
+
+fun checkJobs(jobs: MutableList<Job>): Unit {
+    var i = 0
+    for (job in jobs) {
+        verifyPayload(job,i)
+        i = i+1
+    }
+}
+
+public fun deleteBatch(): Unit {
+    var q = queue(0L,false)
+    val n = 8192
+    var i = 0
+    while (i < n) {
+        val id = q.insert(0,0L,0L,1L,"payload-${i}".toBytes())
+        if (id != i+1) exitProcess(2)
+        i = i+1
+    }
+    i = 0
+    while (i < n) {
+        if (q.change(i,"delete",0,0L,0L) != "DELETED") exitProcess(2)
+        i = i+2
+    }
+    if (q.jobs.size != n || q.tickets.size != n) exitProcess(2)
+    checkJobs(q.jobs)
+    var total = 0L
+    i = 0
+    while (i < n) {
+        if (q.present(i) != (i%2 == 1)) exitProcess(2)
+        if (q.present(i)) total = total+i.toLong()
+        i = i+1
+    }
+    println("${n} ${total}")
+}

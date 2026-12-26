@@ -1,0 +1,7 @@
+class Store(var data: MutableMap<String,Int>)
+fun put(inout a: MutableMap<String,Int>): Unit { a["item"] = 1 }
+fun write(inout s: Store): Unit { put(&s.data) }
+fun main(): Unit {
+    var s = Store(mutableMapOf())
+    write(&s)
+}

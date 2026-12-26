@@ -1,0 +1,12 @@
+class State(var last: String)
+fun update(n: Int, inout state: State): Unit {
+    val current = n.toString()
+    if (state.last != current) println("new")
+    state.last = current
+}
+fun main(): Unit {
+    var state = State("")
+    update(1,&state)
+    update(1,&state)
+    println(state.last)
+}

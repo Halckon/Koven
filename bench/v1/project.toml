@@ -1,0 +1,6 @@
+schema = "koven.project"
+version = 1
+[project]
+name = "search"
+language-version = "1"
+source-roots = ["search", "text/src", "codec/src"]

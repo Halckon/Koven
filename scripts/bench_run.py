@@ -89,7 +89,7 @@ def linux_launcher(scratch: Path) -> Path:
 
 
 def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: bytes = b"",
-           launcher: Path | None = None) -> dict:
+           launcher: Path | None = None, *, stdin_path: Path | None = None) -> dict:
     """Use a blocking wait4: polling would round short native launches up to the poll interval."""
     result = dict(ok=False, exit_code=None, timed_out=False, wall_ms=None, cpu_ms=None,
                   peak_rss_kib=None)
@@ -109,9 +109,11 @@ def invoke(argv: list[str], cwd: Path, timeout: float, stdout: bytes, stderr: by
             except ProcessLookupError:
                 pass
 
+        # Each launch consumes an independent input stream from offset zero.
+        stdin = files.enter_context(stdin_path.open("rb")) if stdin_path else subprocess.DEVNULL
         started = time.perf_counter_ns()
         try:
-            child = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+            child = subprocess.Popen(argv, cwd=cwd, stdin=stdin, stdout=out,
                                      stderr=err, start_new_session=True, pass_fds=pass_fds)
         except OSError as exc:
             return dict(result, error=str(exc))

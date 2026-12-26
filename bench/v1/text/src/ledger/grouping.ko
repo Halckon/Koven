@@ -1,0 +1,122 @@
+package ledger
+import koven.algorithms.*
+import koven.text.*
+
+// Filtering happens against the source posting before pivots and other
+// reporting expressions can rename fields or separate a transaction.
+class ReportPost(val group: String, val transaction: Transaction, val post: Posting)
+
+fun projects(o: Options): Boolean {
+    return o.has("--account") || o.has("--payee") || o.has("--date") || o.has("--group-by") ||
+        o.has("--account-rewrite") || o.has("--payee-rewrite") || o.has("--pivot") || o.has("--pivot-only")
+}
+
+fun rewritten(value: String, rules: String): String {
+    if (rules == "") return value.clone()
+    var result = value.clone()
+    for (rule in split(rules,"\0")) {
+        if (!rule.contains("=")) die("Expected a rewrite assignment")
+        if (result == before(rule,"=")) result = after(rule,"=")
+    }
+    return result
+}
+
+fun pivotName(t: Transaction, p: Posting, account: String, o: Options, afterFilter: Boolean): String {
+    val only = afterFilter && o.has("--pivot-only")
+    val name = if (only) o.opt("--pivot-only") else o.opt("--pivot")
+    if (name == "") return account.clone()
+    var value = tagValue(memo(t,p),name)
+    if (value == "" && name == "payee") value = t.payee.clone()
+    else if (value == "" && name == "account") value = p.account.clone()
+    else if (value == "" && name == "commodity") value = p.units.symbol.clone()
+    if (value == "") return account.clone()
+    val prefix = name+":"+value
+    return if (only) prefix.clone() else prefix+":"+account
+}
+
+fun projected(t: Transaction, p: Posting, o: Options): ReportPost {
+    var env = bindings(t,p,o)
+    var account = rewritten(p.account,o.opt("--account-rewrite"))
+    var payee = rewritten(t.payee,o.opt("--payee-rewrite"))
+    var day = postDate(t,p,o)
+    if (o.has("--account")) {
+        val prefix = stringOf(evalExpression(o.opt("--account"),&env,0))
+        if (prefix != "") account = prefix+":"+account
+    }
+    if (o.has("--payee")) payee = stringOf(evalExpression(o.opt("--payee"),&env,0))
+    if (o.has("--date")) day = stringOf(evalExpression(o.opt("--date"),&env,0))
+    if (!o.has("--account")) account = pivotName(t,p,account,o,true)
+    var group = ""
+    if (o.has("--group-by")) {
+        env["account"] = text(account)
+        env["payee"] = text(payee)
+        env["date"] = calendar(day)
+        group = stringOf(evalExpression(o.opt("--group-by"),&env,0))
+    }
+    val header = Transaction(t.id,day.clone(),day,p.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
+    val post = Posting(account,copyAmount(p.units),copyAmount(p.weight),p.note.clone(),p.raw.clone(),
+        p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+    return ReportPost(group,header,post)
+}
+
+fun collectRows(t: Transaction, posts: MutableList<Posting>, o: Options, inout rows: MutableList<ReportPost>,
+                inout groups: MutableMap<String,Int>): Unit {
+    for (p in posts) {
+        if (!selected(t,p,o)) continue
+        val row = projected(t,p,o)
+        groups[row.group.clone()] = 1
+        rows.add(row)
+    }
+}
+
+fun groupRows(rows: MutableList<ReportPost>, key: String, o: Options): MutableList<Entry> {
+    val split = o.has("--account") || o.has("--payee") || o.has("--date") || o.has("--pivot") || o.has("--pivot-only")
+    val cumulative = o.has("--group-by-cumulative")
+    var result: MutableList<Entry> = mutableListOf()
+    var i = 0
+    while (i < rows.size) {
+        if (!kept(rows[i],key,cumulative)) {
+            i = i+1
+            continue
+        }
+        val t = reportHeader(rows[i],result.size)
+        val id = inputId(rows[i])
+        var items: MutableList<Posting> = mutableListOf()
+        while (i < rows.size && inputId(rows[i]) == id) {
+            if (kept(rows[i],key,cumulative)) items.add(reportPosting(rows[i]))
+            i = i+1
+            if (split) break
+        }
+        result.add(Entry(t,items))
+    }
+    return result
+}
+
+fun inputId(row: ReportPost): Int = row.transaction.id
+fun reportHeader(row: ReportPost, id: Int): Transaction = renamed(row.transaction,id)
+fun reportPosting(row: ReportPost): Posting = copyPost(row.post)
+fun kept(row: ReportPost, key: String, cumulative: Boolean): Boolean =
+    row.group == key || (cumulative && row.group < key)
+
+fun groupedReports(entries: MutableList<Entry>, book: Book, o: Options): Unit {
+    var rows: MutableList<ReportPost> = mutableListOf()
+    var groups: MutableMap<String,Int> = mutableMapOf()
+    for (e in entries) { collectRows(e.transaction,e.posts,o,&rows,&groups) }
+    var names: MutableList<String> = mutableListOf()
+    for ((key,count) in groups) { names.add(key.clone()) }
+    names.sort()
+    var first = true
+    for (name in names) {
+        val selected = groupRows(rows,name,o)
+        if (!o.has("--no-titles") && o.has("--group-by")) {
+            if (!first) println("")
+            if (o.has("--group-title-format")) {
+                var env = initial(o)
+                env["value"] = text(name)
+                printText(template(o.opt("--group-title-format"),&env))
+            } else println(name)
+            first = false
+        }
+        report(selected,book,o)
+    }
+}

@@ -1,0 +1,161 @@
+package logfile
+import binary.*
+
+fun compressedWeights(a: Array<UByte>, at: Int, end: Int, inout values: Array<Int>): Int {
+    val tree = weights(a,at,end,256,6)
+    if (tree.log < 0 || tree.next >= end) return -1
+    var stream = reverse(a,tree.next,end)
+    var state = stream.read(a,tree.log)
+    var other = stream.read(a,tree.log)
+    var n = 0
+    // The two interleaved FSE streams terminate together when one state
+    // has too few bits for a transition. Both last symbols still count.
+    while (n < 255 && stream.left >= 0) {
+        val entry = tree.entry(state)
+        values[n] = entry.symbol
+        n = n+1
+        if (entry.bits > stream.left) {
+            if (n >= 255) return -1
+            val last = tree.entry(other)
+            values[n] = last.symbol
+            return n+1
+        }
+        val next = entry.base+stream.read(a,entry.bits)
+        state = other
+        other = next
+    }
+    return -1
+}
+
+fun huffman(a: Array<UByte>, at: Int, end: Int): Entropy {
+    if (at >= end) return absentTable()
+    val header = a[at].toInt()
+    var values = Array<Int>(256) { i -> 0 }
+    var n = 0
+    var next = at+1
+    var i = 0
+    if (header >= 128) {
+        n = header-127
+        next = next+(n+1)/2
+        if (next >= end) return absentTable()
+        while (i < n) {
+            val x = a[at+1+i/2].toInt()
+            values[i] = if (i%2 == 0) x/16 else x%16
+            i = i+1
+        }
+    } else {
+        next = next+header
+        if (next >= end) return absentTable()
+        n = compressedWeights(a,at+1,next,&values)
+        if (n < 0) return absentTable()
+    }
+    var size = 0
+    i = 0
+    while (i < n) {
+        val v = values[i]
+        if (v > 11) return absentTable()
+        if (v != 0) size = size+(1 shl (v-1))
+        i = i+1
+    }
+    val log = highBit(size)+1
+    if (log < 1 || log > 11) return absentTable()
+    val total = 1 shl log
+    val left = total-size
+    if ((left and (left-1)) != 0) return absentTable()
+    values[n] = highBit(left)+1
+    // Codes of equal weight are ordered by symbol. Expand each prefix
+    // into a lookup range, retaining its actual bit width.
+    var deck = Array<Transition>(total) { j -> Transition(0,0,0) }
+    var index = 0
+    var w = 1
+    while (w <= log) {
+        i = 0
+        while (i <= n) {
+            if (values[i] == w) {
+                val limit = index+(1 shl (w-1))
+                if (limit > total) return absentTable()
+                while (index < limit) {
+                    deck[index] = Transition(i,log+1-w,0)
+                    index = index+1
+                }
+            }
+            i = i+1
+        }
+        if (w == 1 && (index < 2 || index%2 != 0)) return absentTable()
+        w = w+1
+    }
+    if (index != total) return absentTable()
+    return Entropy(log,deck,next)
+}
+
+fun unpack(a: Array<UByte>, start: Int, end: Int, tree: Entropy,
+           inout out: Array<UByte>, pos: Int, count: Int): Boolean {
+    if (pos < 0 || count < 0 || count > out.size-pos) return false
+    var stream = reverse(a,start,end)
+    var i = pos
+    while (i < pos+count) {
+        if (stream.left <= 0) return false
+        val n = if (tree.log < stream.left) tree.log else stream.left
+        val prefix = bitsAt(a,stream.start+stream.left-n,n) shl (tree.log-n)
+        val entry = tree.entry(prefix)
+        if (stream.left < entry.bits) return false
+        stream.left = stream.left-entry.bits
+        out[i] = entry.symbol.toUByte()
+        i = i+1
+    }
+    return stream.left == 0
+}
+
+class Literals(val data: Array<UByte>, val next: Int)
+fun badLiterals(): Literals = Literals(arrayOf<UByte>(),-1)
+
+fun fromHuffman(a: Array<UByte>, start: Int, end: Int, tree: Entropy, n: Int, single: Boolean): Literals {
+    if (tree.log <= 0 || start >= end) return badLiterals()
+    var out = Array<UByte>(n) { i -> 0u }
+    if (single) {
+        if (!unpack(a,start,end,tree,&out,0,n)) return badLiterals()
+    } else {
+        if (start+6 > end) return badLiterals()
+        val chunk = (n+3)/4
+        var pos = start+6
+        var i = 0
+        while (i < 4) {
+            val next = if (i == 3) end else pos+little(a,start+2*i,2).toInt()
+            val count = if (i == 3) n-3*chunk else chunk
+            if (next > end || !unpack(a,pos,next,tree,&out,chunk*i,count)) return badLiterals()
+            pos = next
+            i = i+1
+        }
+    }
+    return Literals(out,end)
+}
+
+fun literals(a: Array<UByte>, start: Int, end: Int, inout ctx: ZState): Literals {
+    if (start >= end) return badLiterals()
+    val tag = a[start].toInt()
+    val kind = tag%4
+    val form = (tag/4)%4
+    if (kind < 2) {
+        val width = if (form == 1) 2 else if (form == 3) 3 else 1
+        val pos = start+width
+        if (pos > end) return badLiterals()
+        val n = if (width == 1) tag/8 else little(a,start,width).toInt()/16
+        val next = if (kind == 0) pos+n else pos+1
+        if (n > 131072 || next > end) return badLiterals()
+        val data = Array<UByte>(n) { i -> if (kind == 0) a[pos+i] else a[pos] }
+        return Literals(data,next)
+    }
+    val width = if (form < 2) 3 else form+2
+    if (start+width > end) return badLiterals()
+    val bits = width*4-2
+    val n = bitsAt(a,start*8+4,bits)
+    val size = bitsAt(a,start*8+4+bits,bits)
+    var pos = start+width
+    val next = pos+size
+    if (n > 131072 || next > end) return badLiterals()
+    if (kind == 2) {
+        ctx.tree = huffman(a,pos,next)
+        pos = ctx.tree.next
+    }
+    return fromHuffman(a,pos,next,ctx.tree,n,form == 0)
+}

@@ -1,0 +1,8 @@
+import koven.text.*
+fun good(s: String): Boolean {
+    if (parseInt(s) is Ok) return true
+    return false
+}
+fun main(): Unit {
+    println(good("1").toString()+" "+good("x").toString())
+}

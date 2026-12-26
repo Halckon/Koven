@@ -1,0 +1,164 @@
+package jq
+import koven.math.*
+import koven.text.*
+import pattern.segment
+import numbers.*
+
+fun isNan(p: Pool, x: Int): Boolean = p.kind(x) == 3 && p.text(x) == "null"
+fun finite(n: Double): Boolean = n == n && (n == 0.0 || n+n != n)
+fun notNumber(inout p: Pool): Int = p.save(primitive(3,"null",0.0))
+
+fun floatText(n: Double): String {
+    if (n != n) return "null"
+    if (!finite(n)) return if (n > 0.0) "1.7976931348623157e+308" else "-1.7976931348623157e+308"
+    if (n == floor(n) && abs(n) < 100000000000000000.0 && n != 0.0) return n.toLong().toString()
+    val s = decimal(n)
+    if (!s.contains("E")) return s.clone()
+    val a = s.toCharArray()
+    var i = 0
+    while (i < a.size && a[i] != 'E') { i = i+1 }
+    val digits = if (i > 2 && a[i-1] == '0' && a[i-2] == '.') i-2 else i
+    val sign = if (a[i+1] == '-' || a[i+1] == '+') "" else "+"
+    return segment(a,0,digits)+"e"+sign+segment(a,i+1,a.size)
+}
+
+// Preserve decimal precision of source literals independently of the
+// binary64 arithmetic path. This also preserves trailing significant zeros.
+fun expanded(s: String): String {
+    val chars = s.toCharArray()
+    val negative = chars.size > 0 && chars[0] == '-'
+    val begin = if (negative) 1 else 0
+    var j = begin
+    while (j+1 < chars.size && chars[j] == '0' && digit(chars[j+1])) { j = j+1 }
+    if (j > begin) return expanded((if (negative) "-" else "")+segment(chars,j,chars.size))
+    if (negative && chars.size > 1 && chars[1] == '.') return expanded("-0"+segment(chars,1,chars.size))
+    if (!s.contains("e") && !s.contains("E")) {
+        if (s.startsWith(".")) return "0"+s
+        if (s.endsWith(".")) return s+"0"
+        return s.clone()
+    }
+    val a = s.toCharArray()
+    val sign = if (a[0] == '-') "-" else ""
+    var digits: MutableList<Char> = mutableListOf()
+    var i = sign.byteLength()
+    var dot = -1
+    while (i < a.size && a[i] != 'e' && a[i] != 'E') {
+        if (a[i] == '.') dot = digits.size
+        else digits.add(a[i])
+        i = i+1
+    }
+    if (dot < 0) dot = digits.size
+    val power = parseInt(segment(a,i+1,a.size))
+    when (power) {
+        is Ok -> {
+            if (power.success > 0 || power.success < -100) {
+                var k = 0
+                while (k+1 < digits.size && digits[k] == '0') { k = k+1 }
+                val exponent = power.success.toLong()+(dot-k-1).toLong()
+                val mark = if (exponent < 0L) "E" else "E+"
+                val offset = k
+                val mantissa = buildString { b ->
+                    b.append(digits[offset])
+                    var j = offset+1
+                    if (j < digits.size) b.append('.')
+                    while (j < digits.size) {
+                        b.append(digits[j])
+                        j = j+1
+                    }
+                }
+                return sign+mantissa+mark+exponent.toString()
+            }
+            dot = dot+power.success
+        }
+        is Err -> return s.clone()
+    }
+    var start = 0
+    while (start+1 < digits.size && digits[start] == '0' && start+1 < dot) { start = start+1 }
+    val pos = dot
+    val first = start
+    return buildString { b ->
+        b.append(sign)
+        var j = first
+        if (pos <= 0) {
+            b.append("0.")
+            var pad = pos
+            while (pad < 0) {
+                b.append('0')
+                pad = pad+1
+            }
+        }
+        while (j < digits.size) {
+            if (j == pos && pos > 0) b.append('.')
+            b.append(digits[j])
+            j = j+1
+        }
+    }
+}
+
+fun exactIntegerCompare(a: String, b: String): Int {
+    for (c in a.toCharArray()) {
+        if (!digit(c) && c != '-') return 0
+    }
+    for (c in b.toCharArray()) {
+        if (!digit(c) && c != '-') return 0
+    }
+    val sign = if (a.startsWith("-")) -1 else 1
+    if (a.byteLength() != b.byteLength()) return sign*(a.byteLength()-b.byteLength())
+    return if (a == b) 0 else if (a < b) -sign else sign
+}
+
+fun compareNumbers(p: Pool, x: Int, y: Int): Int {
+    if (isNan(p,x) || isNan(p,y)) return if (isNan(p,x)) -1 else 1
+    if (p.n(x) < p.n(y)) return -1
+    if (p.n(x) > p.n(y)) return 1
+    if (p.precise(x) && p.precise(y) && abs(p.n(x)) >= 9007199254740992.0) {
+        return exactIntegerCompare(p.text(x),p.text(y))
+    }
+    return 0
+}
+
+fun mathOp(inout p: Pool, name: String, x: Int): Int {
+    val n = p.n(x)
+    if (name == "nan") return notNumber(&p)
+    if (name == "infinite") return p.num(number("1e309").value)
+    if (name == "isnan") return boolean(isNan(p,x))
+    if (name == "isinfinite") return boolean(p.kind(x) == 3 && !finite(n))
+    if (name == "isfinite" || name == "isnormal") {
+        return boolean(p.kind(x) == 3 && finite(n) && !isNan(p,x) && (name == "isfinite" || n != 0.0))
+    }
+    if (name != "abs" && name != "fabs" && name != "sin" && name != "cos" && name != "atan" &&
+        name != "exp" && name != "log" && name != "log2" && name != "log10" && name != "sqrt" &&
+        name != "floor" && name != "ceil" && name != "round") return moreMath(&p,name,x)
+    if (name == "abs" && (p.kind(x) != 3 || n >= 0.0)) return x
+    if (p.kind(x) != 3) return p.fail(describe(p,x)+" number required")
+    if (isNan(p,x)) return x
+    if (name == "sqrt") return if (n < 0.0) notNumber(&p) else p.num(sqrt(n))
+    if (name == "floor") return p.num(floor(n))
+    if (name == "ceil") return p.num(ceil(n))
+    if (name == "round") {
+        val whole = integerPart(n)
+        val part = n-whole
+        if (abs(part) < 0.5 || !finite(n)) return p.num(whole)
+        return p.num(if (part < 0.0) whole-1.0 else whole+1.0)
+    }
+    if (name == "fabs" || name == "abs") return p.num(abs(n))
+    if (name == "sin") return numberResult(&p,sine(n))
+    if (name == "cos") return numberResult(&p,cosine(n))
+    if (name == "atan") return p.num(arctangent(n))
+    if (name == "exp") return p.num(exponential(n))
+    if (name == "log" || name == "log2" || name == "log10") {
+        if (n < 0.0) return notNumber(&p)
+        if (n == 0.0) return p.num(-number("1e309").value)
+        val base = if (name == "log") 1.0 else if (name == "log2") 0.6931471805599453 else 2.302585092994046
+        return p.num(naturalLog(n)/base)
+    }
+    return -1
+}
+
+fun remainder(inout p: Pool, a: Double, b: Double): Int {
+    val cap = 9223372036854775807L
+    val left = if (a >= cap.toDouble()) cap else if (a <= -cap.toDouble()) -cap-1L else a.toLong()
+    val right = if (b >= cap.toDouble()) cap else if (b <= -cap.toDouble()) -cap-1L else b.toLong()
+    if (right == 1L || right == -1L) return p.int(0)
+    return p.num((left%right).toDouble())
+}

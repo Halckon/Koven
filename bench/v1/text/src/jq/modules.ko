@@ -1,0 +1,196 @@
+package jq
+import koven.text.*
+import koven.io.*
+import pattern.segment
+
+class UnitInfo(val code: Int, val meta: Int)
+class ModuleFile(val path: String, val directory: String, val text: String, val issue: String)
+
+fun moduleFile(root: String, name: String, data: Boolean): ModuleFile {
+    if (name == "" || name.startsWith("/") || name.contains("..")) return ModuleFile("","","","Invalid module path: "+name)
+    val a = name.toCharArray()
+    var i = a.size
+    while (i > 0 && a[i-1] != '/') { i = i-1 }
+    val suffix = if (data) ".json" else ".jq"
+    val file = segment(a,i,a.size)+suffix
+    val directory = root+"/"+segment(a,0,i)
+    val path = directory+file
+    val flat = File.readText(path,8388608)
+    when (flat) {
+        is Ok -> return ModuleFile(path.clone(),directory,flat.success,"")
+        is Err -> {}
+    }
+    val sub = root+"/"+name+"/"
+    val nested = File.readText(sub+file,8388608)
+    return when (nested) {
+        is Ok -> ModuleFile(sub+file,sub.clone(),nested.success,"")
+        is Err -> ModuleFile("","","","module not found: "+name)
+    }
+}
+
+fun constant(t: MutableList<Node>, id: Int): Boolean {
+    if (id < 0) return true
+    val kind = kindAt(t,id)
+    if (kind == "num" || kind == "str" || kind == "const") return true
+    if (kind == "array" || kind == "negative") return constant(t,left(t,id))
+    if (kind == "op" && nameAt(t,id) == ",") return constant(t,left(t,id)) && constant(t,right(t,id))
+    if (kind == "object") {
+        var i = 0
+        while (i < arity(t,id)) {
+            if (!constant(t,argAt(t,id,i))) return false
+            i = i+1
+        }
+        return true
+    }
+    return false
+}
+
+fun metadata(inout q: Parser, inout p: Pool): Int {
+    val code = expr(&q,1)
+    if (!constant(q.nodes,code)) q.error(0,"Module metadata must be constant")
+    if (kindAt(q.nodes,code) != "object") q.error(0,"Module metadata must be an object")
+    if (q.issue != "") return 0
+    return first(eval(q.nodes,code,&p,0,-1))
+}
+
+fun dependency(inout p: Pool, options: Int, name: String, alias: String): Int {
+    var names = p.keys(options)
+    var values = p.list(options)
+    val data = alias.startsWith("$")
+    if (alias != "") {
+        val text = if (data) segment(alias.toCharArray(),1,alias.toCharArray().size) else alias.clone()
+        put(&names,&values,"as",p.str(text))
+    }
+    put(&names,&values,"is_data",boolean(data))
+    put(&names,&values,"relpath",p.str(name.clone()))
+    return p.obj(names,values)
+}
+
+// Parse dependencies into the same AST arena. Each unit keeps its own
+// lexical scope. Only the declared top-level definitions are exported.
+fun loadModule(inout q: Parser, inout p: Pool, source: ModuleFile, depth: Int): UnitInfo {
+    if (depth > 32 || q.tokens.size > 1000000) unsupported("import limit")
+    val pos = q.pos
+    val file = q.file.clone()
+    val text = q.source.clone()
+    q.file = source.path.clone()
+    q.source = source.text.clone()
+    q.pos = q.tokens.size
+    val tokens = tokenize(source.text)
+    for (token in tokens) {
+        q.tokens.add(Token(token.kind.clone(),token.text.clone(),token.at))
+    }
+    val loaded = parseUnit(&q,&p,source.directory,depth)
+    q.pos = pos
+    q.file = file
+    q.source = text
+    return loaded
+}
+
+fun parseUnit(inout q: Parser, inout p: Pool, directory: String, depth: Int): UnitInfo {
+    var lex = q.pos
+    while (lex < q.tokens.size && tokenAt(q.tokens,lex) != ":eof") {
+        if (tokenAt(q.tokens,lex) == ":invalid") {
+            val message = lexeme(q.tokens,lex)
+            val at = q.tokens[lex].at
+            q.error(at,message)
+            return UnitInfo(0,0)
+        }
+        lex = lex+1
+    }
+    var meta = 0
+    if (q.eat("module")) {
+        meta = metadata(&q,&p)
+        q.expect(";")
+    }
+    var deps = empty()
+    var imports = empty()
+    var aliases: MutableList<String> = mutableListOf()
+    while (q.peek() == "import" || q.peek() == "include") {
+        val directive = q.take()
+        val at = q.offset()
+        val key = textNode(&q,"@text")
+        if (kindAt(q.nodes,key) != "str") q.error(at,"Import path must be constant")
+        val name = nameAt(q.nodes,key)
+        var alias = ""
+        if (directive == "import") {
+            q.expect("as")
+            alias = q.take()
+        }
+        val options = if (q.peek() == ";") 0 else metadata(&q,&p)
+        q.expect(";")
+        if (q.issue != "") return UnitInfo(0,0)
+        val search = p.get(options,"search")
+        val root = if (search < 0) p.root.clone() else directory+p.text(search)
+        val data = alias.startsWith("$")
+        val file = moduleFile(root,name,data)
+        if (file.issue != "") {
+            q.note(file.issue.clone())
+            return UnitInfo(0,0)
+        }
+        if (data) {
+            val records = input(&p,file.text,false)
+            val json = p.array(records)
+            imports.add(q.add("data","",json,-1,-1))
+        } else {
+            val dep = loadModule(&q,&p,file,depth+1)
+            imports.add(dep.code)
+        }
+        deps.add(dependency(&p,options,name,alias))
+        aliases.add(alias)
+    }
+    if (q.issue != "") return UnitInfo(0,0)
+    var code = parse(&q)
+    if (q.issue != "") return UnitInfo(0,0)
+    var defs = empty()
+    var current = code
+    while (kindAt(q.nodes,current) == "def") {
+        defs.add(p.str(signature(nameAt(q.nodes,current),arity(q.nodes,current))))
+        current = right(q.nodes,current)
+    }
+    var i = imports.size
+    while (i > 0) {
+        i = i-1
+        code = q.add("use",aliases[i].clone(),imports[i],code,-1)
+    }
+    if (depth == 0) return UnitInfo(code,meta)
+    var names = p.keys(meta)
+    var values = p.list(meta)
+    put(&names,&values,"deps",p.array(deps))
+    put(&names,&values,"defs",p.array(defs))
+    return UnitInfo(code,p.obj(names,values))
+}
+
+fun moduleMeta(inout p: Pool, x: Int): Int {
+    if (p.kind(x) != 4) return p.fail("Expected module name")
+    val file = moduleFile(p.root,p.text(x),false)
+    if (file.issue != "") return p.fail(file.issue.clone())
+    var q = parser("")
+    val result = loadModule(&q,&p,file,1)
+    if (q.issue != "") return p.fail(q.issue.clone())
+    return result.meta
+}
+
+fun importScope(t: MutableList<Node>, id: Int, inout p: Pool, env: Int, alias: String): Int {
+    if (kindAt(t,id) == "data") {
+        val value = left(t,id)
+        val scope = p.bind(env,alias.clone(),value,-1,-1)
+        val suffix = segment(alias.toCharArray(),1,alias.toCharArray().size)
+        return p.bind(scope,alias+"::"+suffix,value,-1,-1)
+    }
+    var local = -1
+    var exports = env
+    var code = id
+    while (kindAt(t,code) == "use") {
+        local = importScope(t,left(t,code),&p,local,nameAt(t,code))
+        code = right(t,code)
+    }
+    while (kindAt(t,code) == "def") {
+        val name = signature(nameAt(t,code),arity(t,code))
+        local = p.bind(local,name.clone(),-1,code,local)
+        val exported = if (alias == "") name.clone() else alias+"::"+name
+        exports = p.bind(exports,exported,-3,code,local)
+        code = right(t,code)
+    }
+    return exports
+}

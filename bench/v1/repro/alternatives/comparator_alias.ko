@@ -1,0 +1,7 @@
+import koven.algorithms.*
+fun main(): Unit {
+    var values = mutableListOf(2,1)
+    val count = values.size
+    values.sortWith { x,y -> (x-y)*count }
+    for (item in values) { println(item.toString()) }
+}

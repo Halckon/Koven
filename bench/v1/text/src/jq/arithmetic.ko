@@ -1,0 +1,158 @@
+package jq
+import koven.math.*
+import koven.text.*
+import numbers.*
+
+fun integerPart(x: Double): Double = if (x < 0.0) ceil(x) else floor(x)
+
+fun exponent(x: Double): Int {
+    if (x == 0.0 || !finite(x)) return 0
+    var a = abs(x)
+    var n = 0
+    while (a >= 2.0) {
+        a = a*0.5
+        n = n+1
+    }
+    while (a < 1.0) {
+        a = a*2.0
+        n = n-1
+    }
+    return n
+}
+
+fun scaled(n: Double, shift: Int): Double {
+    if (n == 0.0 || !finite(n)) return n
+    if (shift > 2098) return n*number("1e309").value
+    if (shift < -2098) return n*0.0
+    var x = n
+    var left = shift
+    while (left > 1023) {
+        x = x*2.0.pow(1023)
+        left = left-1023
+    }
+    while (left < -1022) {
+        x = x*2.0.pow(-1022)
+        left = left+1022
+    }
+    return x*2.0.pow(left)
+}
+
+fun adjacent(x: Double, toward: Double): Double {
+    if (x == toward) return toward
+    if (!finite(x)) return if (x > 0.0) number("1.7976931348623157e308").value else -number("1.7976931348623157e308").value
+    var k = exponent(x)-52
+    if (x == 0.0) k = -1074
+    else if (abs(toward) < abs(x) || (x < 0.0) != (toward < 0.0)) {
+        if (abs(x) == 2.0.pow(k+52)) k = k-1
+    }
+    if (k < -1074) k = -1074
+    val step = 2.0.pow(k)
+    return if (x < toward) x+step else x-step
+}
+
+// Subtract only aligned powers of two. Computing x/y first can lose
+// all low quotient bits for widely separated input exponents.
+fun residual(x: Double, y: Double, nearest: Boolean): Double {
+    var a = abs(x)
+    val unit = abs(y)
+    var step = unit
+    while (step+step <= a) { step = step+step }
+    while (step > unit) {
+        if (a >= step) a = a-step
+        step = step/2.0
+    }
+    val odd = a >= unit
+    if (odd) a = a-unit
+    if (nearest && (a > unit-a || (odd && a == unit-a))) a = a-unit
+    return if (signBit(x)) -a else a
+}
+
+// Dekker product split plus a compensated sum. Splitting normalized
+// mantissas avoids overflow from the splitter itself. This cannot promise
+// single-rounding parity across intermediate underflow/overflow.
+fun multiplyAdd(a: Double, b: Double, c: Double): Double {
+    val product = a*b
+    val sum = product+c
+    if (a == 0.0 || b == 0.0 || !finite(sum)) return sum
+    val ea = exponent(a)
+    val eb = exponent(b)
+    val x = scaled(a,-ea)
+    val y = scaled(b,-eb)
+    val sx = x*134217729.0
+    val sy = y*134217729.0
+    val highX = sx-(sx-x)
+    val highY = sy-(sy-y)
+    val lowX = x-highX
+    val lowY = y-highY
+    val diff = ((highX*highY-x*y)+highX*lowY+lowX*highY)+lowX*lowY
+    val error = if (abs(product) >= abs(c)) (product-sum)+c else (c-sum)+product
+    return sum+(error+scaled(diff,ea+eb))
+}
+
+fun numberResult(inout p: Pool, result: Double): Int =
+    if (result != result) notNumber(&p) else p.num(result)
+
+fun arithmetic2(inout p: Pool, name: String, x: Int, y: Int): Int {
+    if (p.kind(x) != 3) return p.fail(describe(p,x)+" number required")
+    if (p.kind(y) != 3) return p.fail(describe(p,y)+" number required")
+    if (isNan(p,x) || isNan(p,y)) {
+        if (name == "fmin" || name == "fmax") return if (isNan(p,x)) y else x
+        return notNumber(&p)
+    }
+    val a = p.n(x)
+    val b = p.n(y)
+    if (name == "pow") return numberResult(&p,a.pow(b))
+    if (name == "atan2") return numberResult(&p,polar(a,b))
+    if (name == "nextafter" || name == "nexttoward") return p.num(adjacent(a,b))
+    if (name == "ldexp" || name == "scalb" || name == "scalbln") {
+        val shift = integer(p,y)
+        return p.num(scaled(a,shift))
+    }
+    if (name == "copysign") return p.num(if (signBit(b)) -abs(a) else abs(a))
+    if (name == "fdim") return p.num(if (a > b) a-b else 0.0)
+    if (name == "fmin") return p.num(min(a,b))
+    if (name == "fmax") return p.num(max(a,b))
+    if (name == "fmod" || name == "drem" || name == "remainder") {
+        if (b == 0.0 || !finite(a)) return notNumber(&p)
+        if (!finite(b)) return p.num(a)
+        return p.num(residual(a,b,name != "fmod"))
+    }
+    if (name == "hypot") {
+        val hi = max(abs(a),abs(b))
+        if (hi == 0.0 || !finite(hi)) return p.num(hi)
+        val ratio = min(abs(a),abs(b))/hi
+        return p.num(hi*sqrt(1.0+ratio*ratio))
+    }
+    if (name == "jn" || name == "yn") {
+        if (abs(a) > 4096.0) unsupported("Bessel order limit")
+        if (name == "yn" && b < 0.0) return notNumber(&p)
+        return numberResult(&p,bessel(b,a.toInt(),name == "yn"))
+    }
+    unsupported(name)
+}
+
+fun numericArguments(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    var out = empty()
+    val count = argc(n)
+    // jq calls C builtins with the last argument as the outermost
+    // generator. Re-evaluate each inner generator for each outer value.
+    val last = if (count == 2) one(0) else eval(t,arg(n,2),&p,x,env)
+    for (c in last) {
+        for (b in eval(t,arg(n,1),&p,x,env)) {
+            for (a in eval(t,arg(n,0),&p,x,env)) {
+                if (count == 2) {
+                    val result = arithmetic2(&p,n.name,a,b)
+                    if (result < 0) return out
+                    out.add(result)
+                } else {
+                    if (p.kind(a) != 3 || p.kind(b) != 3 || p.kind(c) != 3) return one(p.fail("number required"))
+                    val value = multiplyAdd(p.n(a),p.n(b),p.n(c))
+                    if (isNan(p,a) || isNan(p,b) || isNan(p,c)) out.add(notNumber(&p))
+                    else out.add(numberResult(&p,value))
+                }
+                if (halted(p)) return out
+            }
+        }
+    }
+    return out
+}

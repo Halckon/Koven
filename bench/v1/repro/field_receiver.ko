@@ -1,0 +1,7 @@
+import koven.text.*
+class Job(val body: String)
+fun main(): Unit {
+    val q = listOf(Job("ok"))
+    val s = q[0].body.byteLength()
+    println("${s}")
+}

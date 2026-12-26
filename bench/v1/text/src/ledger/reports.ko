@@ -1,0 +1,176 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+import pattern.*
+
+fun spaces(count: Int): String = buildString { b ->
+    var i = 0
+    while (i < count) {
+        b.append(" ")
+        i = i+1
+    }
+}
+fun right(s: String, n: Int): String = spaces(n-s.toCharArray().size)+s
+fun left(s: String, n: Int): String = s+spaces(n-s.toCharArray().size)
+
+fun noteDay(note: String, effective: Boolean): String {
+    if (!note.contains("[")) return ""
+    for (line in note.lines()) {
+        if (before(line,"[").contains(":")) continue
+        val span = after(line,"[")
+        if (!span.contains("]")) continue
+        val tag = before(span,"]")
+        if (tag.byteLength() > 21) continue
+        val day = if (effective && tag.contains("=")) after(tag,"=") else before(tag,"=")
+        if (day == "" || !(day.contains("/") || day.contains("-"))) continue
+        var valid = true
+        for (c in day.toCharArray()) {
+            if (c != '/' && c != '-' && !digit(c)) valid = false
+        }
+        if (valid) return day
+    }
+    return ""
+}
+
+fun dateOf(t: Transaction, o: Options): String {
+    val use = o.has("--effective") && !o.has("--primary-date")
+    val fromNote = noteDay(t.note,use)
+    if (fromNote != "") return date(fromNote,before(t.date,"/"))
+    return if (use) t.effective.clone() else t.date.clone()
+}
+
+fun postDate(t: Transaction, p: Posting, o: Options): String {
+    val use = o.has("--effective") && !o.has("--primary-date")
+    val day = noteDay(p.note,use)
+    if (day == "") return dateOf(t,o)
+    return date(day,before(t.date,"/"))
+}
+
+fun memo(t: Transaction, p: Posting): String {
+    if (p.note == "") return t.note.clone()
+    if (t.note == "") return p.note.clone()
+    return t.note+"\n"+p.note
+}
+
+fun eligible(t: Transaction, p: Posting, o: Options): Boolean {
+    if (t.header == "projected" || t.header == "revaluation" || t.header == "unrealized") return true
+    if ((p.generated || t.header == "forecast" || t.header == "budget") && o.has("--actual")) return false
+    if (p.virtual && o.has("--real")) return false
+    if (p.marker != "*" && o.has("--cleared")) return false
+    if (p.marker == "*" && o.has("--uncleared")) return false
+    if (p.marker != "!" && o.has("--pending")) return false
+    val day = postDate(t,p,o)
+    if (o.has("--begin") && day < date(o.opt("--begin"),"2030")) return false
+    if (o.has("--begin-clock") && day == o.opt("--begin") && started(t) < o.opt("--begin-clock")) return false
+    if (o.has("--end")) {
+        val end = date(o.opt("--end"),"2030")
+        if (day > end || (day == end && started(t) >= o.opt("--end-clock"))) return false
+    }
+    if (o.has("--limit") && !included(t,p,o,o.opt("--limit"))) return false
+    return true
+}
+
+fun baseSelection(t: Transaction, p: Posting, o: Options): Boolean {
+    if (!eligible(t,p,o)) return false
+    if (o.command == "bal" && (!matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2))) return false
+    return matchFilters(o.filters,t,p,o,0)
+}
+
+fun relatedId(ids: MutableMap<Int,Boolean>, id: Int): Boolean = ids.contains(id)
+
+fun selected(t: Transaction, p: Posting, o: Options): Boolean {
+    if (t.header == "projected" || t.header == "revaluation" || t.header == "unrealized") return true
+    if (o.has("--related") || o.has("--related-all")) {
+        if (!relatedId(o.related,t.id)) return false
+        return o.has("--related-all") || !baseSelection(t,p,o)
+    }
+    return baseSelection(t,p,o)
+}
+
+fun unit(p: Posting, o: Options): Amount {
+    if (o.has("--gain") || o.has("--exchange") || o.has("--basis") || o.has("--market") || o.has("--historical") || o.has("--immediate")) return copyAmount(p.weight)
+    return copyAmount(p.units)
+}
+
+fun quoted(s: String): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        b.append('"')
+        for (c in a) {
+            if (c == '"' || c == '\\') b.append('\\')
+            if (c == '\n') b.append("\\n")
+            else b.append(c)
+        }
+        b.append('"')
+    }
+}
+
+fun csv(t: Transaction, p: Posting, o: Options): Unit {
+    val a = unit(p,o)
+    val symbol = if (a.symbol.startsWith("\"")) cut(a.symbol,1,a.symbol.byteLength()-1) else a.symbol.clone()
+    val amountText = decimal(a.n,0,false,false)
+    if (o.has("--display") && !included(t,p,o,o.opt("--display"))) return
+    if (o.has("--format")) {
+        printText(formatted(o.opt("--format"),t,p,o,stringOf(valOf(a)),"0"))
+        return
+    }
+    val cells = arrayOf(postDate(t,p,o),t.code.clone(),t.payee.clone(),p.account.clone(),symbol,amountText,p.marker.clone(),memo(t,p))
+    val output = buildString { b ->
+        var i = 0
+        for (v in cells) {
+            if (i != 0) b.append(',')
+            b.append(quoted(v))
+            i = i+1
+        }
+        b.append('\n')
+    }
+    printText(output)
+}
+
+fun tags(inout names: MutableMap<String,Long>, text: String, values: Boolean): Unit {
+    for (s in text.lines()) {
+        if (s.startsWith(":")) {
+            val words = split(before(s," "),":")
+            for (word in words) {
+                if (word != "") add(&names,word,1L)
+            }
+        } else if (s.contains(":")) {
+            val tag = if (values) s.clone() else before(s,":")
+            add(&names,tag,1L)
+        }
+    }
+}
+
+fun listEntry(t: Transaction, posts: MutableList<Posting>, o: Options, inout names: MutableMap<String,Long>): Unit {
+    for (p in posts) {
+        if (!selected(t,p,o)) continue
+        if (o.command == "csv") csv(t,p,o)
+        else if (o.command == "tags") tags(&names,memo(t,p),o.has("--values"))
+        else if (o.command == "accounts") add(&names,p.account,1L)
+        else if (o.command == "payees") add(&names,t.payee,1L)
+        else if (o.command == "commodities") {
+            if (p.units.symbol != "") add(&names,commodityName(p.units.symbol,true),1L)
+        }
+    }
+}
+
+fun listing(entries: MutableList<Entry>, o: Options): Unit {
+    var names: MutableMap<String,Long> = mutableMapOf()
+    for (e in entries) {
+        listEntry(e.transaction,e.posts,o,&names)
+    }
+    var keys: MutableList<String> = mutableListOf()
+    for ((k,v) in names) { keys.add(k.clone()) }
+    keys.sort()
+    for (k in keys) {
+        val n = names[k] ?: 0L
+        var env = initial(o)
+        env["account"] = text(k)
+        env["account_base"] = text(labelFor(k,parent(k)))
+        env["payee"] = text(k)
+        val prefix = right(template(o.opt("--prepend-format"),&env),optionWidth(o.flags,"--prepend-width",0))
+        val body = if (o.has("--count")) "${n} "+k else k.clone()
+        if (o.command == "accounts") println(prefix+body+template(o.opt("--append-format"),&env))
+        else println(body)
+    }
+}

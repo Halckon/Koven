@@ -1,0 +1,11 @@
+class Cursor(var pos: Int)
+fun getName(c: Cursor, key: String): String = key.clone()
+fun label(i: Int): String = i.toString()
+fun run(inout c: Cursor): String {
+    val key = label(c.pos)
+    return getName(c,key)
+}
+fun main(): Unit {
+    var c = Cursor(1)
+    println(run(&c))
+}

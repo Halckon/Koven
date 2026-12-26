@@ -1,0 +1,325 @@
+// BLAKE3 interoperability workload. Only use public test data.
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+fun add(a: UInt, b: UInt): UInt = ((a.toULong() + b.toULong()) and 0xffffffffuL).toUInt()
+fun rotate(a: UInt, n: UInt): UInt = (a shr n) or (a shl (32u - n))
+
+fun mix(inout v: Array<UInt>, a: Int, b: Int, c: Int, d: Int, x: UInt, y: UInt): Unit {
+    v[a] = add(add(v[a], v[b]), x)
+    v[d] = rotate(v[d] xor v[a], 16u)
+    v[c] = add(v[c], v[d])
+    v[b] = rotate(v[b] xor v[c], 12u)
+    v[a] = add(add(v[a], v[b]), y)
+    v[d] = rotate(v[d] xor v[a], 8u)
+    v[c] = add(v[c], v[d])
+    v[b] = rotate(v[b] xor v[c], 7u)
+}
+
+fun initial(): Array<UInt> = arrayOf(0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+    0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u)
+
+fun compress(cv: Array<UInt>, words: Array<UInt>, chunk: Int, len: Int, flags: UInt): Array<UInt> {
+    val iv = initial()
+    var v = Array<UInt>(16) { i -> 0u }
+    var i = 0
+    while (i < 8) {
+        v[i] = cv[i]
+        if (i < 4) v[i+8] = iv[i]
+        i = i + 1
+    }
+    v[12] = chunk.toUInt()
+    v[14] = len.toUInt()
+    v[15] = flags
+    val perm = arrayOf(2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8)
+    var schedule = Array<Int>(16) { idx -> idx }
+    var round = 0
+    while (round < 7) {
+        i = 0
+        while (i < 8) {
+            val a = i % 4
+            val step = i / 4
+            mix(&v, a, 4 + (a + step) % 4, 8 + (a + 2*step) % 4, 12 + (a + 3*step) % 4,
+                words[schedule[2*i]], words[schedule[2*i+1]])
+            i = i + 1
+        }
+        val next = Array<Int>(16) { idx -> schedule[perm[idx]] }
+        schedule = next
+        round = round + 1
+    }
+    return Array<UInt>(16) { idx ->
+        if (idx < 8) v[idx] xor v[idx+8] else v[idx] xor cv[idx-8]
+    }
+}
+
+// Keep the last block so successive output blocks need not rehash the input.
+class Output(val cv: Array<UInt>, val block: Array<UInt>, val counter: Int, val len: Int, val flags: UInt) {
+    borrow fun chaining(): Array<UInt> =
+        compress(this.cv, this.block, this.counter, this.len, this.flags)
+
+    borrow fun bytes(length: Int, skip: Int): Array<UByte> {
+        var out = Array<UByte>(length) { i -> 0u }
+        var i = 0
+        while (i < length) {
+            val blockNo = (i + skip) / 64
+            val words = compress(this.cv, this.block, blockNo, this.len, this.flags or 8u)
+            var j = (i + skip) % 64
+            while (j < 64 && i < length) {
+                out[i] = ((words[j/4] shr ((j%4)*8).toUInt()) and 255u).toUByte()
+                j = j + 1
+                i = i + 1
+            }
+        }
+        return out
+    }
+}
+
+fun subtree(data: Array<UByte>, start: Int, end: Int, key: Array<UInt>, mode: UInt): Output {
+    if (end - start > 1024) {
+        var span = 1024
+        while (span * 2 < end - start) { span = span * 2 }
+        val left = subtree(data, start, start + span, key, mode).chaining()
+        val right = subtree(data, start + span, end, key, mode).chaining()
+        val parent = Array<UInt>(16) { i -> if (i < 8) left[i] else right[i-8] }
+        return Output(Array<UInt>(8) { i -> key[i] }, parent, 0, 64, mode or 4u)
+    }
+    var cv = Array<UInt>(8) { i -> key[i] }
+    var pos = start
+    var flags = mode or 1u
+    while (true) {
+        var m = Array<UInt>(16) { i -> 0u }
+        var j = 0
+        while (j < 64 && pos < end) {
+            m[j/4] = m[j/4] or (data[pos].toUInt() shl ((j % 4)*8).toUInt())
+            pos = pos + 1
+            j = j + 1
+        }
+        if (pos == end) return Output(cv, m, start / 1024, j, flags or 2u)
+        cv = compress(cv, m, start / 1024, j, flags)
+        flags = mode
+    }
+    exitProcess(2)
+}
+
+fun keyWords(data: Array<UByte>): Array<UInt> {
+    if (data.size != 32) fail("Expected exactly 32 key bytes from stdin")
+    var key = Array<UInt>(8) { i -> 0u }
+    var i = 0
+    while (i < 32) {
+        key[i/4] = key[i/4] or (data[i].toUInt() shl ((i%4)*8).toUInt())
+        i = i + 1
+    }
+    return key
+}
+
+fun digit(n: Int): Char = if (n < 10) Char(n + 48) else Char(n + 87)
+
+fun hex(bytes: Array<UByte>): String = buildString { b ->
+    for (byte in bytes) {
+        val n = byte.toInt()
+        b.append(digit(n/16))
+        b.append(digit(n%16))
+    }
+}
+
+fun error(message: String): Unit {
+    val status = stderr.write("b3sum: " + message + "\n")
+    if (status is Err) exitProcess(1)
+}
+
+fun fail(message: String): Nothing {
+    error(message)
+    exitProcess(1)
+}
+
+fun part(s: String, a: Int, b: Int): String {
+    val value = s.sliceBytes(a, b)
+    return when (value) {
+        is Ok -> value.success
+        is Err -> ""
+    }
+}
+
+fun num(s: String): Int {
+    val value = parseInt(s)
+    return when (value) {
+        is Ok -> if (value.success >= 0) value.success else fail("Negative number")
+        is Err -> fail("Invalid number")
+    }
+}
+
+fun escaped(path: String): String = buildString { b ->
+    for (c in path.toCharArray()) {
+        if (c == '\\') b.append("\\\\")
+        else if (c == '\n') b.append("\\n")
+        else if (c == '\r') b.append("\\r")
+        else b.append(c)
+    }
+}
+
+fun unescape(path: String): String {
+    var result = ""
+    var slash = false
+    for (c in path.toCharArray()) {
+        if (slash) {
+            if (c == 'n') result = result + "\n"
+            else if (c == 'r') result = result + "\r"
+            else if (c == '\\') result = result + "\\"
+            else return ""
+            slash = false
+        } else if (c == '\\') slash = true
+        else result = result + "${c}"
+    }
+    if (slash) return ""
+    return result
+}
+
+fun reason(err: IoError): String = when (err.kind) {
+    IoErrorKind.NotFound -> "No such file or directory (os error 2)"
+    IoErrorKind.PermissionDenied -> "Permission denied (os error 13)"
+    else -> err.description.clone()
+}
+
+fun invalid(message: String): Boolean {
+    error(message)
+    return false
+}
+
+fun checkLine(line: String, quiet: Boolean): Boolean {
+    val quoted = line.startsWith("\\")
+    val s = if (quoted) part(line, 1, line.byteLength()) else line.clone()
+    val n = s.byteLength()
+    var name = ""
+    var hash = ""
+    if (n >= 76 && s.startsWith("BLAKE3 (") && part(s, n-68, n-64) == ") = ") {
+        name = part(s, 8, n-68)
+        hash = part(s, n-64, n)
+    } else if (n >= 66 && part(s, 64, 66) == "  ") {
+        name = part(s, 66, n)
+        hash = part(s, 0, 64)
+    } else return invalid("Invalid check line format")
+    if (name.contains("\0")) return invalid("Null character in path")
+    if (name.contains("�")) return invalid("Unicode replacement character in path")
+    val path = if (quoted) unescape(name) else name.clone()
+    if (quoted && path == "") return invalid("Invalid backslash escape")
+    val displayName = if (quoted) "\\" + name else name.clone()
+    val data = File.readBytes(path, 67108864)
+    when (data) {
+        is Err -> println(displayName + ": FAILED (" + reason(data.error) + ")")
+        is Ok -> {
+            val output = subtree(data.success, 0, data.success.size, initial(), 0u)
+            if (hex(output.bytes(32, 0)) == hash) {
+                if (!quiet) println(displayName + ": OK")
+                return true
+            }
+            println(displayName + ": FAILED")
+        }
+    }
+    return false
+}
+
+fun checkFile(data: Array<UByte>, quiet: Boolean): Int {
+    val contents = decodeUtf8(data)
+    var failed = 0
+    when (contents) {
+        is Ok -> {
+            for (line in contents.success.lines()) {
+                if (!checkLine(line, quiet)) failed = failed + 1
+            }
+        }
+        is Err -> {
+            error("Invalid UTF-8 in check file")
+            failed = 1
+        }
+    }
+    return failed
+}
+
+fun main(args: Array<String>): Result<Unit, IoError> {
+    var files: MutableList<String> = mutableListOf()
+    var length = 32
+    var skip = 0
+    var key = initial()
+    var mode = 0u
+    var tag = false
+    var names = true
+    var check = false
+    var quiet = false
+    var out = ""
+    var options = true
+    var i = 0
+    while (i < args.size) {
+        val arg = args[i].clone()
+        i = i + 1
+        if (!options || arg == "-" || !arg.startsWith("-")) files.add(arg.clone())
+        else if (arg == "--") options = false
+        else if (arg == "--tag") tag = true
+        else if (arg == "--no-names") names = false
+        else if (arg == "--no-mmap") continue
+        else if (arg == "--quiet") quiet = true
+        else if (arg == "--check" || arg == "-c") check = true
+        else if (arg == "--keyed") {
+            if (mode != 0u) fail("Conflicting modes")
+            val bytes = File.readBytes("/dev/stdin", 67108864)?
+            key = keyWords(bytes)
+            mode = 16u
+        } else if (arg == "--raw") fail("Raw stdout unavailable; use --raw-to FILE")
+        else if (arg.startsWith("--length=")) length = num(part(arg, 9, arg.byteLength()))
+        else if (arg.startsWith("--seek=")) skip = num(part(arg, 7, arg.byteLength()))
+        else {
+            if (i == args.size) fail("Missing option value")
+            val value = args[i].clone()
+            if (arg == "--length" || arg == "-l") length = num(value)
+            else if (arg == "--seek") skip = num(value)
+            else if (arg == "--raw-to") out = value.clone()
+            else if (arg == "--derive-key") {
+                if (mode != 0u) fail("Conflicting modes")
+                val context = value.toBytes()
+                val builder = subtree(context, 0, context.size, initial(), 32u)
+                key = keyWords(builder.bytes(32, 0))
+                mode = 64u
+            } else fail("Unknown option " + arg)
+            i = i + 1
+        }
+    }
+    if (files.size == 0) files.add("-")
+    if (out != "" && files.size != 1) fail("Only one filename can be provided when using --raw")
+    if (check && (mode != 0u || out != "" || length != 32 || skip != 0)) fail("Conflicting check options")
+    if (length > 16777216 || skip > 2147483647 - length) fail("Output range too large")
+    var errors = 0
+    var mismatch = 0
+    for (path in files) {
+        if (path == "-" && mode == 16u) fail("Cannot read both key and data from stdin")
+        val input = if (path == "-") "/dev/stdin" else path.clone()
+        val data = File.readBytes(input, 67108864)
+        when (data) {
+            is Err -> {
+                error(path + ": " + reason(data.error))
+                errors = errors + 1
+            }
+            is Ok -> {
+                if (check) mismatch = mismatch + checkFile(data.success, quiet)
+                else {
+                    val root = subtree(data.success, 0, data.success.size, key, mode)
+                    val bytes = root.bytes(length, skip)
+                    if (out != "") File.writeBytes(out, bytes)?
+                    else if (!names) println(hex(bytes))
+                    else {
+                        val name = escaped(path)
+                        val prefix = if (name == path) "" else "\\"
+                        if (tag) println(prefix + "BLAKE3 (" + name + ") = " + hex(bytes))
+                        else println(prefix + hex(bytes) + "  " + name)
+                    }
+                }
+            }
+        }
+    }
+    if (mismatch > 0) {
+        val plural = if (mismatch > 1) "s" else ""
+        error("WARNING: ${mismatch} computed checksum" + plural + " did NOT match")
+    }
+    stdout.flush()?
+    if (errors != 0 || mismatch != 0) exitProcess(1)
+    return stderr.flush()
+}

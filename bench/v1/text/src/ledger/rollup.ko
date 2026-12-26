@@ -1,0 +1,166 @@
+package ledger
+import koven.algorithms.*
+import koven.text.*
+import dates.*
+
+// A report group contains a date span and one subtotal per account and
+// commodity. The register renders those subtotals through the normal row
+// path so sorting, totals, display predicates and formatting stay shared.
+fun bandKey(t: Transaction, day: String, o: Options, anchor: String): String {
+    if (o.has("interval")) {
+        val interval = reportGrid(day,anchor,o)
+        val clip = o.has("--period") && !o.has("--average")
+        val start = if (clip && o.opt("--begin") > interval.start) o.opt("--begin") else interval.start.clone()
+        val end = if (clip && o.has("--end") && o.opt("--end") < interval.finish) o.opt("--end") else interval.finish.clone()
+        return code(start,end)
+    }
+    if (o.has("--subtotal")) return "all"
+    if (o.has("--dow")) {
+        val id = weekday(integer(cut(day,0,4)),integer(cut(day,5,7)),integer(rest(day,8)))
+        return id.toString()
+    }
+    if (o.has("--by-payee")) return t.payee.clone()
+    return right(t.id.toString(),10)
+}
+
+fun collectBand(t: Transaction, posts: MutableList<Posting>, o: Options, anchor: String, inout groups: MutableMap<String,Long>,
+                inout days: MutableMap<String,String>, inout ends: MutableMap<String,String>, inout titles: MutableMap<String,String>): Unit {
+    val date = dateOf(t,o)
+    val band = bandKey(t,date,o,anchor)
+    val depth = if (o.has("--depth")) integer(o.opt("--depth")) else 0
+    for (p in posts) {
+        if (!selected(t,p,o)) continue
+        val a = unit(p,o)
+        val account = accountPath(p.account,depth)
+        val key = band+"\n"+code(account,a.symbol)
+        val n = if (o.has("--invert")) -a.n else a.n
+        add(&groups,key,n)
+        if (!days.contains(band) || date < get(days,band)) days[band.clone()] = date.clone()
+        if (date > get(ends,band)) ends[band.clone()] = date.clone()
+        titles[band.clone()] = t.payee.clone()
+    }
+}
+
+fun bandTitle(band: String, end: String, title: String, o: Options): String {
+    if (o.has("interval")) return "- "+shortDate(shifted(after(band,"\0"),-1),o.opt("--date-format"))
+    if (o.has("--subtotal")) return "- "+shortDate(end,o.opt("--date-format"))
+    if (o.has("--dow")) {
+        val names = week()
+        return names[integer(band)]+"s"
+    }
+    return title.clone()
+}
+
+fun bandAmount(key: String, groups: MutableMap<String,Long>): Long = groups[key] ?: 0L
+
+fun collapsed(keys: MutableList<String>, groups: MutableMap<String,Long>, o: Options): MutableMap<String,Long> {
+    var result: MutableMap<String,Long> = mutableMapOf()
+    var i = 0
+    while (i < keys.size) {
+        val start = i
+        val band = before(keys[i],"\n")
+        val symbol = after(after(keys[i],"\n"),"\0")
+        var total = 0L
+        var single = true
+        while (i < keys.size && before(keys[i],"\n") == band) {
+            if (symbol != after(after(keys[i],"\n"),"\0")) single = false
+            total = checkedAdd(total,bandAmount(keys[i],groups))
+            i = i+1
+        }
+        if (single && i > start+1 && (o.has("--collapse") || (o.has("--collapse-if-zero") && total == 0L))) {
+            result[band+"\n"+code("<Total>",symbol)] = total
+        } else {
+            var j = start
+            while (j < i) {
+                val key = keys[j].clone()
+                val n = bandAmount(key,groups)
+                result[key] = n
+                j = j+1
+            }
+        }
+    }
+    return result
+}
+
+fun addMissing(o: Options, anchor: String, days: MutableMap<String,String>, inout groups: MutableMap<String,Long>): Unit {
+    var first = ""
+    var last = ""
+    for ((key,v) in days) {
+        val day = before(key,"\0")
+        if (first == "" || first > day) first = day.clone()
+        if (last < day) last = day.clone()
+    }
+    if (first == "") return
+    var day = if (o.has("--begin")) o.opt("--begin") else first.clone()
+    val stop = if (o.has("--end")) o.opt("--end") else shifted(last,1)
+    var n = 0
+    while (day < stop) {
+        val span = reportGrid(day,anchor,o)
+        val key = code(span.start,span.finish)
+        if (!days.contains(key)) groups[key+"\n"+code("<None>","")] = 0L
+        if (span.finish <= day || n > 20000) unsupported("period expansion")
+        day = span.finish.clone()
+        n = n+1
+    }
+}
+
+fun sortedGroups(groups: MutableMap<String,Long>, o: Options): MutableList<String> {
+    var keys: MutableList<String> = mutableListOf()
+    for ((key,n) in groups) { keys.add(key.clone()) }
+    keys.sort()
+    if (o.opt("--sort") == "amount") {
+        keys.sortWith { x,y ->
+            val a = before(x,"\n")
+            val b = before(y,"\n")
+            val u = bandAmount(x,groups)
+            val v = bandAmount(y,groups)
+            if (a < b || (a == b && u < v)) -1 else if (a > b || (a == b && u > v)) 1 else if (x < y) -1 else if (x > y) 1 else 0
+        }
+    }
+    return keys
+}
+
+fun grouped(entries: MutableList<Entry>, styles: MutableMap<String,Style>, o: Options): Unit {
+    var groups: MutableMap<String,Long> = mutableMapOf()
+    var days: MutableMap<String,String> = mutableMapOf()
+    var ends: MutableMap<String,String> = mutableMapOf()
+    var titles: MutableMap<String,String> = mutableMapOf()
+    var anchor = o.opt("--begin")
+    if (o.has("frequency") && anchor == "") {
+        for (e in entries) {
+            val day = dateOf(e.transaction,o)
+            if (anchor == "" || day < anchor) anchor = day
+        }
+        if (anchor != "" && o.opt("interval") != "day") {
+            val start = bounds(anchor,o.opt("interval"),0)
+            anchor = start.start.clone()
+        }
+    }
+    for (e in entries) { collectBand(e.transaction,e.posts,o,anchor,&groups,&days,&ends,&titles) }
+    if (o.has("interval") && (o.has("--empty") || o.has("--average"))) addMissing(o,anchor,days,&groups)
+    if (o.has("--collapse") || o.has("--collapse-if-zero")) {
+        val sorted = sortedGroups(groups,o)
+        groups = collapsed(sorted,groups,o)
+    }
+    val keys = sortedGroups(groups,o)
+    var sums: MutableMap<String,Long> = mutableMapOf()
+    var symbols: MutableList<String> = mutableListOf()
+    var last = LastRow(-1,"")
+    var previous = ""
+    var id = 0
+    for (k in keys) {
+        val band = before(k,"\n")
+        val account = before(after(k,"\n"),"\0")
+        val symbol = after(after(k,"\n"),"\0")
+        val n = groups[k] ?: 0L
+        if (n == 0L && !o.has("--empty") && !o.has("--average")) continue
+        if (band != previous || id == 0) id = id+1
+        previous = band.clone()
+        val day = if (o.has("interval")) before(band,"\0") else get(days,band)
+        val payee = bandTitle(band,get(ends,band),get(titles,band),o)
+        val style = styles[symbol] ?: unitStyle()
+        val t = Transaction(id,day.clone(),day.clone(),"","",payee,"","group")
+        val p = Posting(account,Amount(symbol.clone(),n,style),Amount(symbol.clone(),n,style),"","","",false,false,"",0,false,false)
+        renderRow(t,p,styles,o,true,&sums,&symbols,&last)
+    }
+}

@@ -1,0 +1,209 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.text.*
+
+fun updateField(inout out: Array<UByte>, at: Int, field: String): Unit {
+    val parts = field.split(":")
+    when (parts) {
+        is Err -> invalid()
+        is Ok -> {
+            if (parts.success.size != 2) fail("invalid key-value pair: "+field)
+            setField(&out,at,parts.success[0],parts.success[1])
+        }
+    }
+}
+
+fun setField(inout out: Array<UByte>, at: Int, key: String, value: String): Unit {
+    var n = 0uL
+    if (value == "") invalid()
+    for (digit in value.toBytes()) {
+        if (digit < 48u || digit > 57u) invalid()
+        val next = digit.toULong()-48uL
+        if (n > (0xffffffffffffffffuL-next)/10uL) invalid()
+        n = n*10uL+next
+    }
+    if (key == "root") {
+        store(&out,at+32,8,n)
+        store(&out,at+40,8,0uL)
+    } else if (key == "pageSize") store(&out,at+24,4,n)
+    else if (key == "freelist") store(&out,at+48,8,n)
+    else if (key == "pgid") store(&out,at+56,8,n)
+    else fail("field \""+key+"\" isn't allowed to be updated")
+}
+
+fun metaOffset(a: Array<UByte>, id: Int): Int {
+    if (a.size < 1024) fail("read meta page 0 failed: EOF")
+    if (id == 0) return 0
+    val size = num(a,24,4)
+    if (size < 1024 || size > a.size-1024) fail("read meta page 1 failed: EOF")
+    return size
+}
+
+fun metaIssue(a: Array<UByte>, at: Int): String {
+    if (little(a,at+16,4) != 0xed0cdaeduL) return "invalid database"
+    if (little(a,at+20,4) != 2uL) return "version mismatch"
+    if (little(a,at+72,8) != checksum(a,at)) return "checksum error"
+    return ""
+}
+
+fun validateMeta(a: Array<UByte>): Unit {
+    var i = 0
+    while (i < 2) {
+        val issue = metaIssue(a,metaOffset(a,i))
+        if (issue == "") println("The meta page ${i} is valid!")
+        else println("WARNING: The meta page ${i} isn't valid: "+issue+"!")
+        i = i+1
+    }
+}
+
+fun updateMeta(inout out: Array<UByte>, id: Int, fields: String): Unit {
+    if (id > 1) fail("invalid meta page id: "+id.toString())
+    val at = metaOffset(out,id)
+    if (fields != "") {
+        val parts = fields.split(",")
+        when (parts) {
+            is Err -> invalid()
+            is Ok -> {
+                for (field in parts.success) { updateField(&out,at,field) }
+            }
+        }
+    } else if (metaIssue(out,at) == "" && little(out,at+28,4) == 4uL) {
+        println("Nothing changed!")
+        return
+    }
+    store(&out,at+16,4,0xed0cdaeduL)
+    writeNum(&out,at+20,4,2)
+    writeNum(&out,at+28,4,4)
+    seal(&out,at)
+    val size = little(out,at+24,4)
+    if (id == 1 && at.toULong() != size) println("WARNING: The page size (${at}) in the first meta page doesn't match the second meta page (${size})")
+    println("The meta page ${id} has been updated!")
+}
+
+fun freeHint(): Unit {
+    val tick = Char(96).toString()
+    println("Please consider executing "+tick+"./bbolt surgery freelist abandon ..."+tick)
+}
+
+fun clearRange(a: Array<UByte>, db: Catalog, p: Page, start: Int, stop: Int, inout out: Array<UByte>): Unit {
+    val n = count(a,p)
+    val leaf = kind(a,p) == 2
+    if (!leaf && kind(a,p) != 1) fail("can't clear elements in this page")
+    if (n == 0) return
+    val end = if (stop == -1) n else stop
+    if (start < 0 || start >= n || end <= start || end > n) fail("invalid range")
+    val remaining = n-(end-start)
+    var i = 0
+    var at = p.start+16
+    var pos = at+16*remaining
+    while (i < n) {
+        if (i == start) i = end
+        if (i == n) break
+        val e = item(a,p,i)
+        if (e.kn+e.vn > p.end-pos) invalid()
+        if (end == n) pos = pos+e.kn+e.vn
+        else {
+            val child = if (leaf) 0 else num(a,e.v,8)
+            pos = renderEntry(a,&out,at,pos,e,leaf,child)
+        }
+        at = at+16
+        i = i+1
+    }
+    val extra = (pos-p.start-1)/db.size
+    writeNum(&out,p.start+10,2,remaining)
+    writeNum(&out,p.start+12,4,extra)
+    if (!leaf || extra != num(a,p.start+12,4)) {
+        println("WARNING: The clearing has abandoned some pages that are not yet referenced from free list.")
+        freeHint()
+    }
+}
+
+// Rebuild the free list from the active tree, including overflow extents
+// and nested buckets. Append it at high water and publish a new meta page.
+fun rebuild(a: Array<UByte>, db: Catalog): Array<UByte> {
+    if (db.free >= 0) fail("the file already has freelist, please consider to abandon the freelist to forcibly rebuild it")
+    var used = Array<Int>(db.limit) { i -> 0 }
+    var stats = Stats(0,0,0,0,0,0,0,0,0,0,0,0)
+    traverse(a,db,page(a,db,db.root),&used,&stats,0,"",false,"","")
+    var free = 0
+    var id = 2
+    while (id < db.limit) {
+        if (used[id] == 0) free = free+1
+        id = id+1
+    }
+    val span = 1+(15+8*free+if (free >= 65535) 8 else 0)/db.size
+    val at = db.limit*db.size
+    val length = at+span*db.size
+    var out = Array<UByte>(if (a.size > length) a.size else length) { i -> if (i < at) a[i] else 0u }
+    writeNum(&out,at,8,db.limit)
+    writeNum(&out,at+8,2,16)
+    writeNum(&out,at+10,2,if (free >= 65535) 65535 else free)
+    writeNum(&out,at+12,4,span-1)
+    var pos = at+16
+    if (free >= 65535) {
+        writeNum(&out,pos,8,free)
+        pos = pos+8
+    }
+    id = 2
+    while (id < db.limit) {
+        if (used[id] == 0) {
+            writeNum(&out,pos,8,id)
+            pos = pos+8
+        }
+        id = id+1
+    }
+    val next = db.size-db.active
+    val tx = little(a,db.active+64,8)
+    if (tx == 0xffffffffffffffffuL) invalid()
+    transfer(a,db.active,db.size,&out,next)
+    writeNum(&out,next,8,next/db.size)
+    writeNum(&out,next+48,8,db.limit)
+    writeNum(&out,next+56,8,db.limit+span)
+    store(&out,next+64,8,tx+1uL)
+    seal(&out,next)
+    println("The freelist was successfully rebuilt.")
+    return out
+}
+
+fun surgery(a: Array<UByte>, db: Catalog, m: MutableMap<String,String>, cmd: String): Array<UByte> {
+    if (cmd == "freelist rebuild") return rebuild(a,db)
+    var out = Array<UByte>(a.size) { i -> a[i] }
+    if (cmd == "revert-meta-page") {
+        // The raw surgery target is the larger transaction id even if its
+        // checksum is broken. Never promote an invalid previous snapshot.
+        val latest = if (little(a,64,8) < little(a,db.size+64,8)) db.size else 0
+        val older = db.size-latest
+        if (!valid(a,older,db.size)) fail("previous metadata is invalid")
+        transfer(a,older+8,db.size-8,&out,latest+8)
+        println("The meta page is reverted.")
+    } else if (cmd == "freelist abandon") {
+        store(&out,48,8,0xffffffffffffffffuL)
+        store(&out,db.size+48,8,0xffffffffffffffffuL)
+        seal(&out,0)
+        seal(&out,db.size)
+        println("The freelist was abandoned in both meta pages.\nIt may cause some delay on next startup because bbolt needs to scan the whole db to reconstruct the free list.")
+    } else if (cmd == "copy-page") {
+        val from = index(db,required(m,"from-page"))
+        val to = index(db,required(m,"to-page"))
+        val p = page(a,db,from)
+        if (from == to || p.end-p.start > (db.limit-to)*db.size) invalid()
+        transfer(a,p.start+8,p.end-p.start-8,&out,to*db.size+8)
+        writeNum(&out,to*db.size,8,to)
+        if (db.free >= 0) {
+            println("WARNING: the free list might have changed.")
+            freeHint()
+        }
+        println("The page ${from} was successfully copied to page ${to}")
+    } else if (cmd == "clear-page" || cmd == "clear-page-elements") {
+        val id = index(db,required(m,"pageId"))
+        val p = page(a,db,id)
+        val low = optNumber(m,"from-index",0)
+        val end = if (cmd == "clear-page") "-1" else required(m,"to-index")
+        val high = if (end == "-1") -1 else number(end)
+        clearRange(a,db,p,low,high,&out)
+        if (cmd == "clear-page") println("The page (${id}) was cleared")
+        else println("All elements in [${low}, ${high}) in page ${id} were cleared")
+    } else fail("unknown command "+cmd)
+    return out
+}

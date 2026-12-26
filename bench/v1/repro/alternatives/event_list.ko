@@ -1,0 +1,15 @@
+enum class Event { Read, Write, Closed }
+fun code(e: Event): Int = when (e) {
+    is Event.Read -> 1
+    is Event.Write -> 2
+    is Event.Closed -> 0
+}
+fun main(): Unit {
+    val events = arrayOf(Event.Read,Event.Write,Event.Closed)
+    var i = 0
+    while (i < events.size) {
+        val event = events[i]
+        println("${code(event)}")
+        i = i+1
+    }
+}

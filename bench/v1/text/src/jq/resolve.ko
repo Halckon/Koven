@@ -1,0 +1,124 @@
+package jq
+import koven.text.*
+import pattern.segment
+
+// Collect the union of names bound by alternative destructuring patterns.
+// A name that only occurs in an unselected branch still has the value null.
+fun declarations(t: MutableList<Node>, id: Int, inout names: MutableList<String>): Unit {
+    if (id <= 0) return
+    val k = kindAt(t,id)
+    if (k == "var") names.add(nameAt(t,id))
+    else if (k == "object" || k == "alt") {
+        var i = if (k == "object") 1 else 0
+        while (i < arity(t,id)) {
+            declarations(t,argAt(t,id,i),&names)
+            i = i+(if (k == "object") 2 else 1)
+        }
+    } else if (k == "array") declarations(t,left(t,id),&names)
+    else if (k == "alias" || k == "op") {
+        declarations(t,left(t,id),&names)
+        declarations(t,right(t,id),&names)
+    }
+}
+
+fun discard(inout names: MutableList<String>, size: Int): Unit {
+    while (names.size > size) {
+        val item = names.removeLast()
+    }
+}
+
+fun resolve(t: MutableList<Node>, id: Int, p: Pool, env: Int, inout names: MutableList<String>, inout issues: MutableList<Int>): Unit {
+    if (id <= 0 || issues.size > 0) return
+    val n = kindAt(t,id)
+    if (n == "var") {
+        val name = nameAt(t,id)
+        if (name != "$ENV" && indexOf(names,name) < 0 && p.lookup(env,name) < 0) {
+            issues.add(id)
+        }
+        return
+    }
+    if (n == "data" || n == "location") return
+    if (n == "call") {
+        val name = nameAt(t,id)
+        val key = signature(name,arity(t,id))
+        if (!supported(name,arity(t,id)) && indexOf(names,key) < 0 && p.lookup(env,key) < 0) {
+            issues.add(id)
+            return
+        }
+    }
+    val a = left(t,id)
+    val b = right(t,id)
+    val c = t[id].c
+    val saved = names.size
+    if (n == "use") {
+        if (kindAt(t,a) == "data") {
+            val alias = nameAt(t,id)
+            val chars = alias.toCharArray()
+            names.add(alias+"::"+segment(chars,1,chars.size))
+            names.add(alias)
+        } else {
+            resolve(t,a,p,env,&names,&issues)
+            val alias = nameAt(t,id)
+            var next = a
+            while (kindAt(t,next) == "use") { next = right(t,next) }
+            while (kindAt(t,next) == "def") {
+                val key = signature(nameAt(t,next),arity(t,next))
+                names.add(if (alias == "") key.clone() else alias+"::"+key)
+                next = right(t,next)
+            }
+        }
+        resolve(t,b,p,env,&names,&issues)
+    } else if (n == "def") {
+        names.add(signature(nameAt(t,id),arity(t,id)))
+        var j = 0
+        while (j < arity(t,id)) {
+            val param = argAt(t,id,j)
+            if (kindAt(t,param) == "call") names.add(signature(nameAt(t,param),0))
+            else declarations(t,param,&names)
+            j = j+1
+        }
+        resolve(t,a,p,env,&names,&issues)
+        discard(&names,saved+1)
+        resolve(t,b,p,env,&names,&issues)
+    } else {
+        resolve(t,a,p,env,&names,&issues)
+        var i = 0
+        if (n == "reduce" || n == "foreach") {
+            // The accumulator is initialized in the enclosing scope.
+            resolve(t,argAt(t,id,0),p,env,&names,&issues)
+            i = 1
+            declarations(t,b,&names)
+        } else if (n == "bind") declarations(t,b,&names)
+        else resolve(t,b,p,env,&names,&issues)
+        resolve(t,c,p,env,&names,&issues)
+        while (i < arity(t,id)) {
+            resolve(t,argAt(t,id,i),p,env,&names,&issues)
+            i = i+1
+        }
+    }
+    discard(&names,saved)
+}
+
+fun checkUnit(q: Parser, id: Int, p: Pool, env: Int): String {
+    if (q.issue != "") return q.issue.clone()
+    var names: MutableList<String> = mutableListOf()
+    var issues: MutableList<Int> = mutableListOf()
+    resolve(q.nodes,id,p,env,&names,&issues)
+    if (issues.size == 0) return ""
+    val bad = issues[0]
+    val offset = q.nodes[bad].offset
+    val key = nameAt(q.nodes,bad)
+    val label = if (kindAt(q.nodes,bad) == "call") signature(key,arity(q.nodes,bad)) else key.clone()
+    val message = label+" is not defined"
+    if (offset >= 0) return reportError(q.source.toCharArray(),q.file,offset,message)
+    var i = 0
+    while (i < q.tokens.size && tokenAt(q.tokens,i) != ":eof") {
+        val name = lexeme(q.tokens,i)
+        if (name != "" && (message.startsWith(name+"/") || message.startsWith(name+" "))) {
+            val position = q.tokens[i].at
+            return reportError(q.source.toCharArray(),q.file,position,message)
+        }
+        i = i+1
+    }
+    return message
+}

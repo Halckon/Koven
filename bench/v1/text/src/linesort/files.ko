@@ -1,0 +1,78 @@
+package linesort
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+import wire.*
+
+fun fileError(path: String, label: String, error: IoError, write: Boolean): String {
+    val probe = Directory.list(path,0)
+    val folder = when (probe) {
+        is Ok -> true
+        is Err -> probe.error.kind == IoErrorKind.LimitExceeded
+    }
+    val reason = when (error.kind) {
+        IoErrorKind.NotFound -> "No such file or directory"
+        IoErrorKind.PermissionDenied -> "Permission denied"
+        else -> error.description.clone()
+    }
+    val operation = if (folder && !write) "ferror " else "fopen "
+    val detail = if (folder) "Is a directory" else reason.clone()
+    return "sort: "+operation+label+": "+detail
+}
+
+fun load(path: String, label: String): String {
+    val data = File.readBytes(path,67108864)
+    return when (data) {
+        is Ok -> decoded(data.success)
+        is Err -> fail(fileError(path,label,data.error,false),2)
+    }
+}
+
+// The upstream -c path runs the same key extractor on raw getline()
+// buffers, including an unterminated last line.
+fun withoutLastByte(text: String): String {
+    val data = asBytes(text)
+    if (data.size == 0) return ""
+    return decoded(Array<UByte>(data.size-1) { i -> data[i] })
+}
+
+fun report(row: Row): String {
+    val newline = if (row.newline) "\n" else ""
+    return "sort: disorder "+row.source+": "+row.text+newline
+}
+
+fun verifyRows(rows: MutableList<Row>, unique: Boolean, quiet: Boolean): Unit {
+    var previous = 0
+    var i = 1
+    var skip = -1
+    var failed = false
+    while (i < rows.size) {
+        val current = rows[i].file
+        if (current != skip) {
+            val cmp = order(rows[i],rows[previous])
+            if (cmp < 0 || (unique && cmp == 0)) {
+                if (!quiet) {
+                    val result = stderr.write(report(rows[i]))
+                    if (result is Err) exitProcess(2)
+                }
+                failed = true
+                skip = current
+            } else previous = i
+        }
+        i = i+1
+    }
+    if (failed) exitProcess(1)
+}
+
+fun render(rows: MutableList<Row>, unique: Boolean): String = buildString { b ->
+    var i = 0
+    while (i < rows.size) {
+        if (!unique || i == 0 || order(rows[i-1],rows[i]) != 0) {
+            b.append(lineText(rows[i]))
+            b.append("\n")
+        }
+        i = i+1
+    }
+}
+
+fun lineText(row: Row): String = row.text.clone()

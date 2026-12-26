@@ -1,0 +1,432 @@
+package ledger
+import koven.text.*
+import koven.system.exitProcess
+import pattern.segment
+
+class Transaction(val id: Int, val date: String, val effective: String, val marker: String,
+                  val code: String, val payee: String, val note: String, val header: String)
+class Posting(val account: String, val units: Amount, val weight: Amount, val note: String,
+              val raw: String, val marker: String, val virtual: Boolean, val implied: Boolean, val original: String, val line: Int, val generated: Boolean, val separateNote: Boolean)
+class Entry(val transaction: Transaction, val posts: MutableList<Posting>)
+class Book(val entries: MutableList<Entry>, val styles: MutableMap<String,Style>, val rates: MutableList<Quote>, val cycles: MutableList<Schedule>, val names: MutableMap<String,String>)
+
+fun two(n: Int): String = if (n < 10) "0${n}" else n.toString()
+fun date(raw: String, year: String): String {
+    val splitAt = if (raw.contains("/")) "/" else if (raw.contains(".")) "." else "-"
+    val parts = split(raw,splitAt)
+    if (parts.size == 1 && raw.byteLength() == 4) return raw+"/01/01"
+    if (parts.size == 2 && parts[0].byteLength() == 4) return parts[0]+"/"+two(integer(parts[1]))+"/01"
+    if (parts.size == 2 && year.byteLength() == 10) return occurrence(integer(parts[0]),integer(parts[1]),year,false)
+    if (parts.size == 2) return year+"/"+two(integer(parts[0]))+"/"+two(integer(parts[1]))
+    if (parts.size != 3) unsupported("date "+raw)
+    if (parts[0].byteLength() <= 2 && parts[2].byteLength() == 4) return parts[2]+"/"+two(integer(parts[0]))+"/"+two(integer(parts[1]))
+    return parts[0]+"/"+two(integer(parts[1]))+"/"+two(integer(parts[2]))
+}
+
+fun header(line: String, id: Int, year: String, entries: MutableList<String>, names: MutableMap<String,String>): Transaction {
+    val head = before(line,";").trim()
+    val whenText = before(head," ")
+    val day = date(before(whenText,"="),year)
+    val aux = if (whenText.contains("=")) date(after(whenText,"="),year) else day.clone()
+    var payee = after(head," ").trim()
+    var marker = ""
+    if (payee.startsWith("*") || payee.startsWith("!")) {
+        marker = cut(payee,0,1)
+        payee = rest(payee,1).trim()
+    }
+    var label = ""
+    if (payee.startsWith("(") && payee.contains(")")) {
+        label = before(rest(payee,1),")")
+        payee = after(payee,")").trim()
+    }
+    var note = after(line,";").trim()
+    for (entry in entries) {
+        if (!entry.startsWith(";")) break
+        val text = rest(entry,1).trim()
+        if (lower(text).startsWith("payee:")) payee = rest(text,6).trim()
+        if (note != "") note = note+"\n"
+        note = note+text
+    }
+    if (payee == "") payee = "<Unspecified payee>"
+    val uuid = tagValue(note,"UUID")
+    val registered = get(names,code("uuid",uuid))
+    val alias = csvMatch(names,"payee",payee)
+    if (registered != "") payee = registered.clone()
+    else if (alias != "") payee = alias.clone()
+    val tag = get(names,"tag")
+    if (tag != "") {
+        for (key in tag.lines()) {
+            val value = if (key.contains(":")) key.clone() else ":"+key+":"
+            note = if (note == "") value.clone() else note+"\n"+value
+        }
+    }
+    return Transaction(id,day,aux,marker,label,payee,note,line.clone())
+}
+
+fun separator(s: String): Int {
+    val a = s.indexOfBytes("  ")
+    val b = s.indexOfBytes("\t")
+    if (a < 0 || (b >= 0 && b < a)) return b
+    return a
+}
+
+fun posting(key: String, original: String, at: Int, raw: String, marker: String, note: String, separate: Boolean, defaultUnit: String, comma: Boolean,
+            names: MutableMap<String,String>, inout styles: MutableMap<String,Style>): Posting {
+    val virtual = (key.startsWith("(") && key.endsWith(")")) || (key.startsWith("[") && key.endsWith("]"))
+    val name = if (virtual) cut(key,1,key.byteLength()-1) else key.clone()
+    if (raw == "" || raw.startsWith("=")) {
+        return Posting(name,Amount("",0L,unitStyle()),Amount("",0L,unitStyle()),note.clone(),raw.clone(),marker.clone(),virtual,true,original.clone(),at,false,separate)
+    }
+    val base = before(before(raw," =")," @").trim()
+    val value = before(before(before(base," {")," [")," (").trim()
+    val parsed = amount(value,defaultUnit,comma)
+    var a = canonicalAmount(parsed,names)
+    if ((a.symbol == "m" || a.symbol == "h") && !raw.contains(" @") && get(names,code("defined commodity",a.symbol)) == "") {
+        remember(&styles,a.symbol,a.style)
+        val scale = if (a.symbol == "m") 60L else 3600L
+        if (abs(a.n) > 9223372036854775807L/scale) unsupported("time span")
+        a = Amount("s",a.n*scale,unitStyle())
+    }
+    if (a.symbol != "" && a.symbol != parsed.symbol) styles[a.symbol.clone()] = a.style
+    else if (get(names,code("format",a.symbol)) == "") remember(&styles,a.symbol,a.style)
+    var cost = copyAmount(a)
+    if (base.contains(" {") && !raw.contains(" @")) {
+        val text = before(after(base," {"),"}").trim()
+        val fixed = text.startsWith("{")
+        var rawCost = if (fixed) rest(text,1) else text.clone()
+        if (rawCost.startsWith("=")) rawCost = rest(rawCost,1).trim()
+        if (rawCost == "") unsupported("lot without price")
+        val b = amount(rawCost,defaultUnit,comma)
+        val paid = if (fixed) (if (a.n < 0L) -b.n else b.n) else multiply(a.n,b.n)
+        cost = Amount(b.symbol.clone(),paid,b.style)
+    }
+    if (raw.contains(" @")) {
+        val total = raw.contains(" @@")
+        val text = if (total) after(raw," @@") else after(raw," @")
+        val b = amount(before(before(before(text," =")," {")," ["),defaultUnit,comma)
+        val weight = if (!total) multiply(a.n,b.n) else if (a.n < 0L) -b.n else b.n
+        cost = Amount(b.symbol.clone(),weight,b.style)
+    }
+    return Posting(name,a,cost,note.clone(),raw.clone(),marker.clone(),virtual,false,original.clone(),at,false,separate)
+}
+
+fun implicit(p: Posting, unit: String, n: Long, style: Style): Posting {
+    return Posting(p.account.clone(),Amount(unit.clone(),n,style),Amount(unit.clone(),n,style),
+        p.note.clone(),"",p.marker.clone(),p.virtual,true,p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun splitMemo(raw: String): Int {
+    if (!raw.contains(";")) return -1
+    if (!raw.contains("\"")) return raw.indexOfBytes(";")
+    val a = raw.toBytes()
+    var quoted = false
+    var i = 0
+    while (i < a.size) {
+        val code = a[i].toInt()
+        if (code == 92) i = i+1
+        else if (code == 34) quoted = !quoted
+        else if (code == 59 && !quoted) return i
+        i = i+1
+    }
+    return -1
+}
+
+fun transaction(t: Transaction, lines: MutableList<String>, defaultUnit: String, comma: Boolean,
+                no: Int, names: MutableMap<String,String>, o: Options, inout history: MutableList<Prior>,
+                inout styles: MutableMap<String,Style>): MutableList<Posting> {
+    var posts: MutableList<Posting> = mutableListOf()
+    var balances: MutableMap<String,Long> = mutableMapOf()
+    var missing = -1
+    var pairVirtual = false
+    var at = no
+    for (raw in lines) {
+        at = at+1
+        if (raw.startsWith(";") || raw.startsWith("#") || raw == "") continue
+        val comment = splitMemo(raw)
+        var line = if (comment < 0) raw.trim() else cut(raw,0,comment).trim()
+        if (line.startsWith("expr ")) {
+            var env = initial(o)
+            val evaluated = evalExpression(rest(line,5),&env,0)
+            continue
+        }
+        var marker = t.marker.clone()
+        if (line.startsWith("* ") || line.startsWith("! ")) {
+            marker = cut(line,0,1)
+            line = rest(line,2).trim()
+        }
+        val sep = separator(line)
+        val key = if (sep >= 0) cut(line,0,sep) else line.clone()
+        val value = if (sep >= 0) rest(line,sep).trim() else ""
+        var note = if (comment < 0) "" else rest(raw,comment+1).trim()
+        var n = at-no
+        while (n < lines.size && lines[n].startsWith(";")) {
+            if (note != "") note = note+"\n"
+            note = note+rest(lines[n],1).trim()
+            n = n+1
+        }
+        val expanded = accountName(names,key,o,at,raw,t.payee)
+        var p = posting(expanded,key,at,value,marker,note,comment < 0,defaultUnit,comma,names,&styles)
+        if (value.startsWith("=") || value.contains(" =")) {
+            p = checkBalance(p,t,o,at,raw,history,names,defaultUnit,comma,&styles)
+        }
+        record(t,p,o,&history)
+        if (p.implied && key.startsWith("[")) pairVirtual = true
+        if (p.implied && !p.virtual) {
+            if (missing != -1) die("Only one posting with null amount allowed per transaction")
+            missing = posts.size
+        } else if (!p.virtual) {
+            if (p.raw.contains(" {") && p.raw.contains(" @")) {
+                val paid = costBasis(p,o)
+                add(&balances,paid.symbol,paid.n)
+            } else add(&balances,p.weight.symbol,p.weight.n)
+        }
+        posts.add(p)
+    }
+    if (pairVirtual) posts = pairedVirtual(posts,styles,&history,t,o)
+    val bucket = get(names,"default-account")
+    if (posts.size == 1 && missing == -1 && bucket != "" && !posts[0].virtual) {
+        missing = posts.size
+        posts.add(Posting(bucket.clone(),Amount("",0L,unitStyle()),Amount("",0L,unitStyle()),"","",t.marker.clone(),false,true,"",0,false,false))
+    }
+    if (missing == -1) return posts
+    for (p in posts) {
+        if (p.implied) continue
+        val w = copyAmount(p.weight)
+        val name = w.symbol.clone()
+        val old = styles[name] ?: unitStyle()
+        if (!styles.contains(name) || (old.precision == 0 && w.style.precision > 0 && get(names,code("format",name)) == "")) {
+            remember(&styles,name,w.style)
+        }
+    }
+    var full: MutableList<Posting> = mutableListOf()
+    for (p in posts) {
+        if (p.implied && !p.virtual) {
+            var inserted = false
+            for ((unit,n) in balances) {
+                if (n == 0L) continue
+                val style = styles[unit] ?: unitStyle()
+                val extra = implicit(p,unit,-n,style)
+                record(t,extra,o,&history)
+                full.add(extra)
+                inserted = true
+            }
+            if (!inserted) full.add(implicit(p,"",0L,unitStyle()))
+        } else {
+            full.add(copyPost(p))
+        }
+    }
+    return full
+}
+
+fun journal(text: String, o: Options): Book {
+    var styles: MutableMap<String,Style> = mutableMapOf()
+    var entries: MutableList<Entry> = mutableListOf()
+    var active: MutableList<Stamp> = mutableListOf()
+    if (o.has("--base")) styles["\0base"] = unitStyle()
+    if (o.has("--time-colon")) styles["\0colon"] = unitStyle()
+    var prices: MutableList<Quote> = mutableListOf()
+    var history: MutableList<Prior> = mutableListOf()
+    var cycles: MutableList<Schedule> = mutableListOf()
+    var rules: MutableList<Automation> = mutableListOf()
+    var state: MutableMap<Int,Int> = mutableMapOf()
+    var seen: MutableMap<String,Int> = mutableMapOf()
+    var originalSpans: MutableMap<String,Location> = mutableMapOf()
+    val lines = expandFiles(text,o.path,0).lines()
+    var year = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+    var defaultUnit = ""
+    var names: MutableMap<String,String> = mutableMapOf()
+    var stack: MutableList<String> = mutableListOf()
+    var i = 0
+    var skip = false
+    var errors = 0
+    val checking = validateJournal(o)
+    val comma = o.has("--decimal-comma")
+    while (i < lines.size) {
+        val line = lines[i].trim()
+        i = i+1
+        if (line.startsWith("test ") || line == "comment") {
+            skip = true
+            continue
+        }
+        if (skip) {
+            if (line == "end test" || line == "end comment") skip = false
+            continue
+        }
+        if (line == "" || line.startsWith(";") || line.startsWith("#") || line.startsWith("*")) continue
+        if (line.startsWith("--") && localSetting(before(before(line," "),"="))) continue
+        if (line == "--day-break") {
+            names["day-break"] = "1"
+            continue
+        }
+        if (line.startsWith("--time-round ")) {
+            val value = after(line," ").trim()
+            val checked = timeRound(value,"--time-round","While parsing file \""+o.path+"\", line ${i}:\n")
+            names["time-round"] = value
+            continue
+        }
+        if (line.startsWith("i ") || line.startsWith("I ") || line.startsWith("o ") || line.startsWith("O ")) {
+            if (!styles.contains("s")) styles["s"] = unitStyle()
+            if (o.opt("--exchange") == "h") styles["h"] = Style(2,false,false,false,false)
+            clockEvent(line,i,o,names,&active,&entries,&history)
+            continue
+        }
+        if (line.startsWith("~")) {
+            if (lower(rest(line,1).trim()).startsWith("every 0 ")) {
+                journalError(o,i,"While parsing periodic transaction:\n> "+line+"\n","Invalid period length: 0")
+            }
+            var body: MutableList<String> = mutableListOf()
+            val first = i
+            while (i < lines.size && (lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
+                body.add(lines[i].trim())
+                i = i+1
+            }
+            val periodic = scheduleRule(line,first,body,defaultUnit,names,o,&styles)
+            if (!validGroups(periodic.posts,0,periodic.posts,styles,o,lines,Location(first,i),Location(0,0))) {
+                errors = errors+1
+                continue
+            }
+            cycles.add(periodic)
+            continue
+        }
+        if (line.startsWith("=") && o.command == "stats") {
+            while (i < lines.size && (lines[i].startsWith(" ") || lines[i].startsWith("\t"))) { i = i+1 }
+            continue
+        }
+        if (line.startsWith("=")) {
+            val no = i
+            val expr = rest(line,1).trim()
+            if (autoCommand(expr,line,no,o,rules,&state)) continue
+            val name = if (expr.contains(" :: ")) unquote(before(expr," :: ").trim()) else ""
+            val selector = if (expr.contains(" :: ")) after(expr," :: ").trim() else expr.clone()
+            var actions: MutableList<String> = mutableListOf()
+            while (i < lines.size && (lines[i].startsWith(" ") || lines[i].startsWith("\t"))) {
+                actions.add(lines[i].trim())
+                i = i+1
+            }
+            rules.add(Automation(name,selector,no,actions))
+            continue
+        }
+        if (line.startsWith("Y") && line.byteLength() == 5) {
+            val y = parseInt(rest(line,1))
+            if (y is Ok) {
+                year = rest(line,1)
+                continue
+            }
+        }
+        if (line.startsWith("N ")) {
+            names[code("no-market",after(line," ").trim())] = "1"
+            continue
+        }
+        if (line.startsWith("Y ") || line.startsWith("year ")) {
+            year = after(line," ").trim()
+            continue
+        }
+        if (line.startsWith("format ")) {
+            val style = amount(rest(line,7),"",comma)
+            remember(&styles,style.symbol,style.style)
+            continue
+        }
+        if (line.startsWith("D ")) {
+            val format = amount(rest(line,2),"",comma)
+            remember(&styles,format.symbol,format.style)
+            defaultUnit = format.symbol.clone()
+            names["default-commodity"] = defaultUnit.clone()
+            continue
+        }
+        if (line.startsWith("bucket ") || line.startsWith("A ")) {
+            val target = after(line," ").trim()
+            names["default-account"] = expandAccount(names,target,o,i,line)
+            continue
+        }
+        if (line.startsWith("alias ") || line.startsWith("@alias ")) {
+            alias(line,i,o,&names)
+            continue
+        }
+        if (line.startsWith("apply ")) {
+            scope(line,i,o,&stack,&names)
+            continue
+        }
+        if (line == "end tag" || line == "end account" || line == "end" || line == "end apply" || line.startsWith("end apply ")) {
+            unapply(line,&stack,&names)
+            continue
+        }
+        val no = i
+        val chars = line.toCharArray()
+        if (!digit(chars[0])) {
+            if (line.startsWith("P ")) {
+                if (wantPrices(o)) priceLine(rest(line,2),o,&prices)
+                continue
+            }
+            if (!line.startsWith("account ") && !line.startsWith("commodity ") &&
+                !line.startsWith("payee ") && !line.startsWith("tag ")) unsupported("directive "+before(line," "))
+        }
+        var content: MutableList<String> = mutableListOf()
+        while (i < lines.size) {
+            if (!(lines[i].startsWith(" ") || lines[i].startsWith("\t"))) break
+            if (line.startsWith("account ")) content.add(lines[i].clone())
+            else content.add(lines[i].trim())
+            i = i+1
+        }
+        if (!digit(chars[0])) {
+            declaration(line,content,comma,&names,&styles)
+            if (line.startsWith("commodity ") && names.contains("default-commodity")) defaultUnit = get(names,"default-commodity")
+            continue
+        }
+        val applied = get(names,"year")
+        val y = if (applied == "") year.clone() else applied.clone()
+        val t = header(line,entries.size,y,content,names)
+        val uuid = tagValue(t.note,"UUID")
+        val span = Location(no,i)
+        val begin = history.size
+        var posts = transaction(t,content,defaultUnit,comma,no,names,o,&history,&styles)
+        if (!validGroups(posts,0,posts,styles,o,lines,span,Location(0,0)) ||
+            (checking && !checkedEntry(t,posts,names,styles,o,no,i,lines))) {
+            errors = errors+1
+            revertHistory(&history,begin)
+            continue
+        }
+        if (rules.size > 0 && posts.size > 0) {
+            posts = automated(t,posts,rules,state,o,&styles,&history,lines,span)
+            if (posts.size == 0) {
+                errors = errors+1
+                revertHistory(&history,begin)
+                continue
+            }
+        }
+        if (uuid != "") {
+            val prev = seen[uuid] ?: -1
+            if (prev >= 0) {
+                if (!equivalent(entries[prev],posts,o)) {
+                    val previous = originalSpans[uuid] ?: span
+                    val context = "While comparing this previously seen transaction:\n"+excerpt(lines,previous)+
+                        "to this later transaction:\n"+excerpt(lines,span)
+                    val failed = rejected(o,span,context,"Transactions with the same UUID must have equivalent postings")
+                    errors = errors+1
+                }
+                revertHistory(&history,begin)
+                continue
+            }
+            seen[uuid.clone()] = entries.size
+            originalSpans[uuid.clone()] = span
+            names[code("seen",uuid)] = "1"
+        }
+        if (wantPrices(o)) inferredPrices(t,posts,&prices)
+        entries.add(Entry(t,posts))
+    }
+    if (errors != 0) exitProcess(if (errors < 64) errors else 63)
+    for (start in active) {
+        val now = o.opt("--now")
+        if (now == "") unsupported("open clock without --now")
+        if (now <= start.day) continue
+        val finish = Stamp(now,0,"","","",i,false)
+        charge(start,finish,o,names,&entries,&history)
+    }
+    if (!wantPrices(o)) return Book(entries,styles,prices,cycles,names)
+    if (o.opt("--exchange").contains("=")) {
+        val arg = o.opt("--exchange")
+        val day = cutoff(o)
+        priceLine(day+" "+before(arg,"=")+" "+after(arg,"="),o,&prices)
+    }
+    val rates = normalizePrices(prices,names,&styles)
+    return Book(entries,styles,rates,cycles,names)
+}

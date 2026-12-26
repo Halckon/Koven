@@ -1,0 +1,146 @@
+package goawk
+import koven.text.*
+import koven.io.*
+
+fun argumentsOf(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): MutableList<Value> {
+    var values: MutableList<Value> = mutableListOf()
+    var i = 0
+    while (i < count(n) && vm.flow == "") {
+        values.add(eval(t,arg(n,i),&vm,&store))
+        i = i+1
+    }
+    return values
+}
+
+fun printNode(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    val list = if (count(n) == 1 && kindAt(t,arg(n,0)) == "tuple") arg(n,0) else -1
+    val values = if (list >= 0) argumentsOf(t,t[list],&vm,&store) else argumentsOf(t,n,&vm,&store)
+    if (vm.flow != "") return
+    var output = ""
+    if (n.kind == "printf") output = format(vm,values)
+    else if (values.size == 0) output = currentLine(vm)+setting(vm,store,"ORS")
+    else {
+        val sep = if (vm.outputMode != "") vm.outputSep.toString() else setting(vm,store,"OFS")
+        val end = if (vm.outputMode != "") "\n" else setting(vm,store,"ORS")
+        output = lineOf(vm,values,sep)+end
+    }
+    val dest = eval(t,n.a,&vm,&store)
+    if (vm.flow != "") return
+    val name = text(vm,dest)
+    emit(&vm,&store,n.name,name,output)
+}
+
+fun afterLoop(inout vm: Machine): Boolean {
+    if (vm.flow == "") return true
+    val repeat = vm.flow == "continue"
+    if (repeat || vm.flow == "break") vm.flow = ""
+    return repeat
+}
+
+fun loop(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    if (n.kind == "each") {
+        val id = arrayId(&vm,&store,n.name)
+        val keys = indexes(store,id)
+        for (key in keys) {
+            val target = place(t,n.a,&vm,&store)
+            val value = vm.str(key.clone())
+            put(&vm,&store,target,value)
+            execute(t,n.b,&vm,&store)
+            if (!afterLoop(&vm)) break
+        }
+        return
+    }
+    val counted = n.kind == "for"
+    if (counted) execute(t,n.a,&vm,&store)
+    val check = if (counted) n.b else n.a
+    val body = if (counted) arg(n,0) else n.b
+    var first = n.kind == "do"
+    while (vm.flow == "") {
+        vm.charge()
+        if (!first && check != 0 && !choice(t,check,&vm,&store)) break
+        first = false
+        execute(t,body,&vm,&store)
+        if (!afterLoop(&vm)) break
+        if (counted) execute(t,arg(n,1),&vm,&store)
+    }
+}
+
+fun execute(t: MutableList<Node>, id: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    if (id == 0 || vm.flow != "") return
+    vm.charge()
+    statementNode(t,t[id],&vm,&store)
+}
+
+fun statementNode(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    val op = n.kind.clone()
+    if (op == "block") {
+        borrow val body = n.args
+        for (id in body) {
+            execute(t,id,&vm,&store)
+            if (vm.flow != "") break
+        }
+    } else if (op == "branch") {
+        val branch = if (choice(t,n.a,&vm,&store)) n.b else n.c
+        execute(t,branch,&vm,&store)
+    } else if (op == "for" || op == "each" || op == "while" || op == "do") loop(t,n,&vm,&store)
+    else if (op == "print" || op == "printf") printNode(t,n,&vm,&store)
+    else if (op == "delete") {
+        val id = arrayId(&vm,&store,n.name)
+        if (count(n) == 0) clearArray(&store,id)
+        else {
+            val key = subscript(t,n,&vm,&store)
+            val old = store.remove(indexKey(id,key))
+        }
+    } else if (op == "expr") {
+        val result = eval(t,n.a,&vm,&store)
+    } else {
+        val value = eval(t,n.a,&vm,&store)
+        if (vm.flow != "") return
+        if (op == "return") vm.result = value
+        if (op == "exit" && n.a != 0) vm.status = asInt(numberOf(vm,value))
+        vm.flow = op.clone()
+    }
+}
+
+fun phase(t: MutableList<Node>, rules: MutableList<Int>, name: String, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    for (id in rules) {
+        if (kindAt(t,id) == name) execute(t,left(t,id),&vm,&store)
+        if (vm.flow != "") break
+    }
+}
+
+fun interpret(t: MutableList<Node>, rules: MutableList<Int>, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    var records = false
+    var active = Array<Boolean>(t.size) { i -> false }
+    for (id in rules) {
+        val kind = kindAt(t,id)
+        if (kind == "END" || kind == "rule") records = true
+        if (kind == "function") store["&"+nameAt(t,id)] = integer(id)
+    }
+    phase(t,rules,"BEGIN",&vm,&store)
+    while (records && vm.flow != "exit") {
+        vm.flow = ""
+        val value = readRecord(&vm,&store)
+        if (value.tag == 0) break
+        setRow(&vm,&store,value)
+        for (id in rules) {
+            if (kindAt(t,id) != "rule") continue
+            val first = left(t,id)
+            val last = right(t,id)
+            if (!active[id] && first > 0 && !choice(t,first,&vm,&store)) continue
+            if (vm.flow != "") break
+            if (last > 0) active[id] = !choice(t,last,&vm,&store)
+            val code = t[id].c
+            if (code != 0) execute(t,code,&vm,&store)
+            else if (vm.flow == "") {
+                val raw = currentLine(vm)+setting(vm,store,"ORS")
+                emit(&vm,&store,"","",raw)
+            }
+            if (vm.flow != "") break
+        }
+        if (vm.flow == "nextfile") vm.open = false
+    }
+    vm.flow = ""
+    phase(t,rules,"END",&vm,&store)
+    finish(&vm,&store)
+}

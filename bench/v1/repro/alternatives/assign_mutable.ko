@@ -1,0 +1,9 @@
+fun add(inout values: MutableMap<String,Int>, own name: String): Unit {
+    values[name] = 7
+}
+fun main(): Unit {
+    var values: MutableMap<String,Int> = mutableMapOf()
+    add(&values,"answer")
+    val n = values["answer"] ?: 0
+    println(n.toString())
+}

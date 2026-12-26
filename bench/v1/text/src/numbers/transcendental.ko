@@ -1,0 +1,119 @@
+package numbers
+import koven.math.*
+
+// V1 supplies arithmetic, rounding and square root. Reduce to short
+// intervals before evaluating the series (normal finite arguments).
+public fun sine(angle: Double): Double {
+    if (angle == 0.0) return angle
+    val pi = 3.141592653589793
+    var a = angle-2.0*pi*floor((angle+pi)/(2.0*pi))
+    if (a > pi/2.0) a = pi-a
+    if (a < -pi/2.0) a = -pi-a
+    var term = a
+    var sum = a
+    var k = 2
+    while (k <= 24) {
+        term = -term*a*a/(k*(k+1)).toDouble()
+        sum = sum+term
+        k = k+2
+    }
+    return sum
+}
+
+public fun arctangent(x: Double): Double {
+    if (x == 0.0) return x
+    if (x < 0.0) return -arctangent(-x)
+    if (x > 1.0) return 1.5707963267948966-arctangent(1.0/x)
+    val a = x/(1.0+sqrt(1.0+x*x))
+    var term = a
+    var sum = 0.0
+    var k = 1
+    while (k < 49) {
+        sum = sum+term/k.toDouble()
+        term = -term*a*a
+        k = k+2
+    }
+    return sum*2.0
+}
+
+public fun naturalLog(x: Double): Double {
+    if (x <= 0.0 || x+x == x) return x
+    var n = x
+    var shift = 0
+    while (n >= 2.0) {
+        n = n/2.0
+        shift = shift+1
+    }
+    while (n < 1.0) {
+        n = n*2.0
+        shift = shift-1
+    }
+    val a = (n-1.0)/(n+1.0)
+    var term = a
+    var sum = 0.0
+    var k = 1
+    while (k <= 39) {
+        sum = sum+term/k.toDouble()
+        term = term*a*a
+        k = k+2
+    }
+    return shift.toDouble()*0.6931471805599453+sum*2.0
+}
+
+public fun exponential(x: Double): Double {
+    if (x < -746.0) return 0.0
+    if (x > 710.0) return number("1e309").value
+    if (x != x) return x
+    val shift = floor(x/0.6931471805599453)
+    val a = x-shift*0.6931471805599453
+    var term = 1.0
+    var sum = 1.0
+    var i = 1
+    while (i < 20) {
+        term = term*a/i.toDouble()
+        sum = sum+term
+        i = i+1
+    }
+    var steps = shift.toInt()
+    while (steps > 0) {
+        sum = sum*2.0
+        steps = steps-1
+    }
+    while (steps < 0) {
+        sum = sum/2.0
+        steps = steps+1
+    }
+    return sum
+}
+
+public fun power(x: Double, y: Double): Double {
+    if (y == 0.0) return 1.0
+    if (x == 0.0) return if (y < 0.0) number("1e309").value else 0.0
+    if (y == floor(y) && abs(y) < 1000000.0) {
+        var exponent = abs(y).toInt()
+        var base = if (y < 0.0) 1.0/x else x
+        var value = 1.0
+        while (exponent > 0) {
+            if (exponent%2 == 1) value = value*base
+            base = base*base
+            exponent = exponent/2
+        }
+        return value
+    }
+    return exponential(y*naturalLog(x))
+}
+
+public fun cosine(angle: Double): Double {
+    val pi = 3.141592653589793
+    val x = abs(angle-2.0*pi*floor((angle+pi)/(2.0*pi)))
+    val a = if (x <= pi/2.0) x else pi-x
+    var term = 1.0
+    var sum = 1.0
+    var k = 1
+    while (k < 24) {
+        term = -term*a*a/(k*(k+1)).toDouble()
+        sum = sum+term
+        k = k+2
+    }
+    return if (x > pi/2.0) -sum else sum
+}

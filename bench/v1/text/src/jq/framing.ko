@@ -1,0 +1,78 @@
+package jq
+import koven.text.*
+import koven.io.*
+import pattern.segment
+
+fun location(chars: Array<Char>, at: Int): String {
+    val line = lineAt(chars,at)
+    var start = at
+    while (start > 0 && chars[start-1] != '\n') { start = start-1 }
+    return " at line "+line.toString()+", column "+(at-start).toString()
+}
+
+fun warning(o: Options, message: String): Unit {
+    if (o.flag("n")) die(5,"error (at <stdin>:1): "+message)
+    val result = stderr.write("jq: ignoring parse error: "+message+"\n")
+    if (result is Err) die(2,"cannot write diagnostic")
+}
+
+// V1 reads a bounded file image. Emit the same leaf and closing records
+// after each complete JSON root, without claiming streaming memory usage.
+fun framed(inout p: Pool, text: String, o: Options, inout data: MutableList<Int>): Unit {
+    val chars = text.toCharArray()
+    val seq = o.flag("Q")
+    val total = lineCount(chars)
+    p.context.line = total
+    var scanned = 0
+    var line = 0
+    var pos = if (chars.size > 0 && chars[0].code == 65279) 1 else 0
+    if (seq) {
+        while (pos < chars.size && chars[pos].code != 30) { pos = pos+1 }
+        if (pos == chars.size && pos > 0) warning(o,"Unfinished abandoned text at EOF"+location(chars,pos))
+    }
+    while (pos < chars.size) {
+        if (seq && chars[pos].code == 30) pos = pos+1
+        var end = if (seq) pos else chars.size
+        while (end < chars.size && chars[end].code != 30) { end = end+1 }
+        val part = segment(chars,pos,end).toCharArray()
+        var reader = Reader(0,empty(),"",o.flag("E"))
+        reader.skip(part)
+        while (reader.pos < part.size) {
+            val v = reader.read(part,&p,0)
+            if (v < 0) {
+                if (seq) {
+                    val at = if (end < chars.size) end+1 else end
+                    warning(o,"Truncated value"+location(chars,at))
+                } else {
+                    val at = if (reader.pos < part.size) reader.pos+1 else part.size
+                    val msg = if (reader.reason == "") "Unfinished JSON term at EOF" else reader.reason.clone()
+                    val problem = msg+location(chars,pos+at)
+                    if (o.flag("E")) {
+                        var path = empty()
+                        append(&path,reader.path)
+                        val value = p.str(problem.clone())
+                        val key = p.array(path)
+                        data.add(p.array(mutableListOf(value,key)))
+                    } else {
+                        // A negative id marks a deferred parse error. A filter
+                        // that stops early must never observe unread errors.
+                        data.add(-p.str(problem))
+                    }
+                    record(&p,data.size,total)
+                }
+                break
+            }
+            if (o.flag("T")) {
+                val prefix = p.array(empty())
+                recurseStream(&p,v,prefix,&data)
+            } else data.add(v)
+            while (scanned < pos+reader.pos && scanned < chars.size) {
+                if (chars[scanned] == '\n') line = line+1
+                scanned = scanned+1
+            }
+            record(&p,data.size,if (line < total) line+1 else line)
+            reader.skip(part)
+        }
+        pos = end
+    }
+}

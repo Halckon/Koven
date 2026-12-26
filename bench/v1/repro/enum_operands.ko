@@ -1,0 +1,11 @@
+enum class Value { Num(n: Int), Text(s: String) }
+
+fun plus(a: Value, b: Value): Value {
+    if (a is Value.Num && b is Value.Num) return Value.Num(a.n + b.n)
+    if (a is Value.Text && b is Value.Text) return Value.Text(a.s + b.s)
+    return Value.Num(0)
+}
+fun main(): Unit {
+    val v = plus(Value.Num(1), Value.Num(2))
+    if (v is Value.Num) println("${v.n}")
+}

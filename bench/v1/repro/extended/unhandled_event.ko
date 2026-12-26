@@ -1,0 +1,8 @@
+enum class Event { Read, Write, Closed }
+fun code(e: Event): Int = when (e) {
+    is Event.Read -> 1
+    is Event.Write -> 2
+}
+fun main(): Unit {
+    println("${code(Event.Closed)}")
+}

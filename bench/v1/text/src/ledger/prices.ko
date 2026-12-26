@@ -1,0 +1,178 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+
+class Quote(val day: String, val clock: String, val source: String, val target: String,
+            val rate: Long, val precision: Int, val seq: Int, val explicit: Boolean)
+
+fun priceLine(raw: String, o: Options, inout prices: MutableList<Quote>): Unit {
+    var s = before(replaceText(raw,"\t"," "),";").trim()
+    if (s == "") return
+    val first = before(s," ")
+    var day = o.opt("--now")
+    var clock = "00:00:00"
+    if (digit(s.toCharArray()[0])) {
+        day = date(first,before(day,"/"))
+        s = after(s," ").trim()
+        if (before(s," ").contains(":")) {
+            clock = before(s," ")
+            if (clock.byteLength() == 5) clock = clock+":00"
+            s = after(s," ").trim()
+        }
+    }
+    var source = before(s," ")
+    if (s.startsWith("\"")) source = "\""+before(rest(s,1),"\"")+"\""
+    if (source == "" || source.byteLength() >= s.byteLength()) die("Expected a commodity and price")
+    val cost = amount(rest(s,source.byteLength()),"",o.has("--decimal-comma"))
+    val seq = prices.size
+    prices.add(Quote(day,clock,unquote(source),cost.symbol.clone(),cost.n,cost.style.precision,seq,true))
+}
+
+fun inferredPrices(t: Transaction, posts: MutableList<Posting>, inout prices: MutableList<Quote>): Unit {
+    var explicit = false
+    for (p in posts) {
+        if (!p.raw.contains(" @") || p.units.n == 0L || p.units.symbol == p.weight.symbol) continue
+        explicit = true
+        val exchange = rounded(divide(p.weight.n,p.units.n),8)
+        if (exchange <= 0L) continue
+        val seq = prices.size
+        prices.add(Quote(t.date.clone(),"00:00:00",p.units.symbol.clone(),p.weight.symbol.clone(),exchange,p.weight.style.precision,seq,false))
+    }
+    if (explicit || posts.size != 2 || posts[0].implied || posts[1].implied) return
+    inferredPair(t,posts[0],posts[1],&prices)
+}
+
+fun inferredPair(t: Transaction, a: Posting, b: Posting, inout prices: MutableList<Quote>): Unit {
+    if (a.virtual || b.virtual || a.units.symbol == b.units.symbol || a.units.n == 0L || b.units.n == 0L) return
+    if (a.raw.contains(" {") || b.raw.contains(" {") || a.raw.contains("(@") || b.raw.contains("(@")) return
+    val ratio = abs(rounded(divide(b.units.n,a.units.n),8))
+    if (ratio == 0L) return
+    val seq = prices.size
+    prices.add(Quote(t.date.clone(),"00:00:00",a.units.symbol.clone(),b.units.symbol.clone(),ratio,b.units.style.precision,seq,false))
+}
+
+fun byTime(a: Quote, b: Quote): Int {
+    if (a.day != b.day) return if (a.day < b.day) -1 else 1
+    if (a.clock != b.clock) return if (a.clock < b.clock) -1 else 1
+    if (a.source != b.source) return if (commodityName(a.source,true) < commodityName(b.source,true)) -1 else 1
+    if (a.explicit != b.explicit) return if (a.explicit) 1 else -1
+    return a.seq-b.seq
+}
+
+// Apply aliases only after reading the journal, including aliases declared
+// after a price. Keep one rate for each directed pair and timestamp.
+fun normalizePrices(prices: MutableList<Quote>, names: MutableMap<String,String>,
+                    inout styles: MutableMap<String,Style>): MutableList<Quote> {
+    var ordered: MutableList<Quote> = mutableListOf()
+    var digits: MutableMap<String,Int> = mutableMapOf()
+    for (q in prices) {
+        val src = canonicalName(names,"commodity",q.source)
+        val dst = canonicalName(names,"commodity",q.target)
+        if (src == dst) continue
+        val prec = digits[dst] ?: 0
+        if (prec <= q.precision) digits[dst.clone()] = q.precision
+        ordered.add(Quote(q.day.clone(),q.clock.clone(),src,dst,q.rate,q.precision,q.seq,q.explicit))
+    }
+    for ((unit,precision) in digits) {
+        val prior = styles[unit] ?: Style(0,true,false,false,false)
+        if (!styles.contains(unit) || (prior.precision == 0 && !prior.prefix && prior.spaced && precision > 0 && !names.contains(code("format",unit)))) {
+            styles[unit.clone()] = Style(precision,prior.prefix,prior.spaced,prior.grouped,prior.comma)
+        }
+    }
+    ordered.sortWith { a,b -> byTime(a,b) }
+    var seen: MutableMap<String,Int> = mutableMapOf()
+    var kept: MutableList<Quote> = mutableListOf()
+    var i = ordered.size
+    while (i > 0) {
+        i = i-1
+        val key = quoteKey(ordered[i])
+        if (seen.contains(key)) continue
+        seen[key] = 1
+        kept.add(copyQuote(ordered[i]))
+    }
+    kept.sortWith { a,b -> byTime(a,b) }
+    return kept
+}
+
+fun quoteKey(q: Quote): String = q.day+" "+q.clock+code(q.source,q.target)
+fun copyQuote(q: Quote): Quote = Quote(q.day.clone(),q.clock.clone(),q.source.clone(),q.target.clone(),q.rate,q.precision,q.seq,q.explicit)
+
+fun reverseQuote(q: Quote, index: Int): Quote {
+    val n = rounded(divide(1000000000L,q.rate),8)
+    return Quote(q.day.clone(),q.clock.clone(),q.target.clone(),q.source.clone(),n,0,index,false)
+}
+
+fun priceReportKey(q: Quote, o: Options): String {
+    if (o.has("--latest")) return q.source.clone()
+    if (o.has("interval")) {
+        val period = bounds(q.day,o.opt("interval"),0)
+        return code(q.source,period.start)
+    }
+    return quoteKey(q)
+}
+
+fun priceLineText(q: Quote, styles: MutableMap<String,Style>, o: Options): String {
+    val key = q.target.clone()
+    val style = styles[key] ?: Style(q.precision,true,false,false,false)
+    val number = decimal(q.rate,style.precision,style.grouped,style.comma)
+    val space = if (style.spaced) " " else ""
+    val value = if (style.prefix) key+space+number else number+space+key
+    var date = q.day+" "+q.clock
+    if (o.has("--datetime-format")) {
+        date = shortDate(q.day,o.opt("--datetime-format"))
+        date = replaceText(date,"%H",before(q.clock,":"))
+        date = replaceText(date,"%M",before(after(q.clock,":"),":"))
+        date = replaceText(date,"%S",after(after(q.clock,":"),":"))
+    }
+    if (o.has("projection")) {
+        val t = Transaction(0,q.day.clone(),q.day.clone(),"","","","","")
+        val amount = Amount(q.target.clone(),q.rate,style)
+        val post = Posting(q.source.clone(),copyAmount(amount),copyAmount(amount),"","","",false,false,"",0,false,false)
+        return formatted(o.opt("--format"),t,post,o,value,value)
+    }
+    if (o.has("--format")) {
+        var s = replaceText(o.opt("--format"),"%(datetime)",date)
+        s = replaceText(s,"%(date)",q.day)
+        s = replaceText(s,"%(account)",q.source)
+        s = replaceText(s,"%(scrub(display_amount))",value)
+        s = replaceText(s,"%(amount)",value)
+        return replaceText(s,"\\n","\n")
+    }
+    if (o.command == "pricedb") return "P "+date+" "+commodityName(q.source,true)+" "+value+"\n"
+    val label = if (o.has("--date-format")) shortDate(q.day,o.opt("--date-format")) else q.day.clone()
+    return label+" "+left(commodityName(q.source,true),8)+" "+right(value,12)+"\n"
+}
+
+fun prices(quotes: MutableList<Quote>, styles: MutableMap<String,Style>, o: Options): Unit {
+    var indices: MutableMap<String,Int> = mutableMapOf()
+    var names: MutableList<String> = mutableListOf()
+    var items: MutableList<Quote> = mutableListOf()
+    var seen: MutableMap<String,Int> = mutableMapOf()
+    for (q in quotes) {
+        if (o.has("--begin") && q.day < o.opt("--begin")) continue
+        if (o.has("--end") && q.day >= o.opt("--end")) continue
+        if (o.has("--now") && q.day > o.opt("--now")) continue
+        items.add(copyQuote(q))
+        if (o.has("--both-directions") && q.rate != 0L) {
+            val idx = items.size
+            items.add(reverseQuote(q,idx))
+        }
+    }
+    for (q in items) {
+        val key = q.source.clone()
+        if (!seen.contains(key)) {
+            names.add(key.clone())
+            seen[key.clone()] = 1
+        }
+        indices[priceReportKey(q,o)] = q.seq
+    }
+    for (s in names) {
+        if (!priceFilter(o.filters,s)) continue
+        for (q in items) {
+            if (q.source != s) continue
+            val key = priceReportKey(q,o)
+            val idx = indices[key] ?: -1
+            if (idx == q.seq) printText(priceLineText(q,styles,o))
+        }
+    }
+}

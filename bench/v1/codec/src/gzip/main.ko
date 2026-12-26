@@ -1,0 +1,207 @@
+package gzip
+import koven.io.*
+import koven.text.*
+import deflate.*
+
+fun amount(text: String): Int {
+    val n = parseInt(text)
+    return when (n) {
+        is Ok -> n.success
+        is Err -> invalid("invalid integer")
+    }
+}
+
+fun section(text: String, start: Int, end: Int): String {
+    val result = text.sliceBytes(start,end)
+    return when (result) {
+        is Ok -> result.success.clone()
+        is Err -> invalid("invalid path or argument")
+    }
+}
+
+class Settings(val mini: Boolean, var decode: Boolean, var test: Boolean, var stream: Boolean, var force: Boolean,
+               var mode: String, var level: Int, var workers: Int, var block: Int, var independent: Boolean,
+               var strategy: String, var target: String)
+
+fun options(args: Array<String>, mini: Boolean, decode: Boolean, inout files: MutableList<String>): Settings {
+    var o = Settings(mini,decode,false,false,false,"gzip",6,1,128,false,"","")
+    var i = 0
+    var literal = false
+    while (i < args.size) {
+        var arg = args[i].clone()
+        i = i+1
+        if (literal || !arg.startsWith("-") || arg == "-") {
+            files.add(arg.clone())
+            continue
+        }
+        if (arg == "--") literal = true
+        else if (arg == "--parallel") o.workers = 2
+        else if (arg == "--deflate") o.mode = "raw"
+        else if (arg == "--bytes-to") {
+            if (i >= args.size || args[i] == "" || o.target != "") invalid("missing or repeated byte output")
+            o.target = args[i].clone()
+            i = i+1
+            o.stream = true
+        } else {
+            if (arg == "--decompress" || arg == "--uncompress") arg = "-d"
+            if (arg == "--independent") arg = "-i"
+            if (arg == "--zlib") arg = "-z"
+            if (arg == "--zip") arg = "-K"
+            if (arg == "--force") arg = "-f"
+            if (arg == "--keep") arg = "-k"
+            if (arg == "--test") arg = "-t"
+            if (arg == "--stdout" || arg == "--to-stdout") arg = "-c"
+            if (arg == "--no-name") arg = "-n"
+            if (arg == "--processes") arg = "-p"
+            if (arg == "--blocksize") arg = "-b"
+            val chars = arg.toCharArray()
+            var j = 1
+            while (j < chars.size) {
+                val c = chars[j]
+                j = j+1
+                if (c == 'd') o.decode = true
+                else if (c == 't') {
+                    o.test = true
+                    o.decode = true
+                } else if (c == 'c') o.stream = true
+                else if (c == 'i') o.independent = true
+                else if (c == 'z') o.mode = "zlib"
+                else if (c == 'K') o.mode = "zip"
+                else if (c == 'k') continue
+                else if (c == 'f' && mini) o.strategy = "filtered"
+                else if (c == 'h' && mini) o.strategy = "huffman"
+                else if (c == 'r' && mini) o.strategy = "rle"
+                else if (c == 'f') o.force = true
+                else if (c == 'n' || c == 'm') continue
+                else if (c >= '0' && c <= '9') o.level = c.code-48
+                else if (c == 'p' || c == 'b') {
+                    var n = 0
+                    if (j < chars.size) {
+                        n = amount(section(arg,j,arg.byteLength()))
+                        j = chars.size
+                    } else {
+                        if (i == args.size) invalid("missing option value")
+                        n = amount(args[i])
+                        i = i+1
+                    }
+                    if (c == 'p') o.workers = n
+                    else o.block = n
+                } else invalid("unsupported option "+arg)
+            }
+        }
+    }
+    if (o.block < 32 || o.block > 65536 || o.workers < 1 || o.workers > 32) invalid("invalid block size or process count")
+    if (files.size == 0) files.add("-")
+    return o
+}
+
+// The original command line removes its input unless -k is supplied.
+// Keep inputs in the survey. Only derive a basename from the caller's
+// operand, never from untrusted archive metadata.
+fun derived(path: String, o: Settings): String {
+    if (!o.decode) {
+        if (o.mode == "zlib") return path+".zz"
+        if (o.mode == "zip") return path+".zip"
+        return path+".gz"
+    }
+    if (path.endsWith(".tgz")) return section(path,0,path.byteLength()-4)+".tar"
+    val extensions = arrayOf(".gz",".zz",".zip",".Z")
+    for (suffix in extensions) {
+        if (path.endsWith(suffix)) return section(path,0,path.byteLength()-suffix.byteLength())
+    }
+    invalid("unrecognized suffix")
+}
+
+fun checkOutput(path: String, force: Boolean): Unit {
+    val raw = path.toBytes()
+    var i = raw.size
+    while (i > 0 && raw[i-1].toInt() != 47) { i = i-1 }
+    val name = section(path,i,raw.size)
+    if (name == "" || name == "." || name == "..") invalid("empty output name")
+    val folder = if (i == 0) "." else section(path,0,i)
+    val listing = Directory.list(folder,65536)
+    when (listing) {
+        is Ok -> {
+            for (entry in listing.success) {
+                if (entry.name == name && (!force || entry.kind != DirectoryEntryKind.File)) invalid("output exists")
+            }
+        }
+        is Err -> invalid("cannot inspect output directory")
+    }
+}
+
+fun decode(data: Array<UByte>, o: Settings): Decoded {
+    if (o.mode == "raw") {
+        val result = inflate(data,0,67108864)
+        if (result.next != data.size) invalid("trailing raw DEFLATE data")
+        return result
+    }
+    if (o.mode == "zlib") return unzlib(data,67108864)
+    if (o.mode == "zip") return unarchive(data)
+    val magic = if (data.size < 2) 0u else little(data,0,2)
+    val copy = o.force && o.stream && !o.test
+    if (magic == 0x8b1fu) return Decoded(members(data,copy,o.mini),data.size)
+    if (o.mini) return Decoded(copyRange(data,0,data.size),data.size)
+    if (magic == 0x9d1fu) return Decoded(unlzw(data),data.size)
+    if (magic == 0x4b50u) return unarchive(data)
+    if ((magic and 15u) == 8u && ((magic and 255u)*256u+(magic shr 8u))%31u == 0u) return unzlib(data,67108864)
+    if (copy) return Decoded(copyRange(data,0,data.size),data.size)
+    invalid("unrecognized input")
+}
+
+fun encode(data: Array<UByte>, path: String, o: Settings): Array<UByte> {
+    if (o.mode == "raw") return pack(data,0,o.level,true)
+    if (o.mode == "zlib") return zlib(data,o.level)
+    if (o.mode == "zip") return archive(data,path,o.level,o.workers,o.block*1024,o.independent)
+    return gzip(data,o.level,o.workers,o.block*1024,o.independent,o.strategy)
+}
+
+fun output(data: Array<UByte>, dest: String, o: Settings, inout joined: MutableList<UByte>): Result<Unit,IoError> {
+    if (o.test) return stdout.flush()
+    if (dest != "") return File.writeBytes(dest,data)
+    if (o.target != "") {
+        if (data.size > 134217728-joined.size) invalid("combined output too large")
+        append(&joined,data)
+        return stdout.flush()
+    }
+    val text = decodeUtf8(data)
+    return when (text) {
+        is Ok -> stdout.write(text.success)
+        is Err -> invalid("binary stdout requires --bytes-to")
+    }
+}
+
+fun command(args: Array<String>, mini: Boolean, decodeByName: Boolean): Result<Unit,IoError> {
+    var files: MutableList<String> = mutableListOf()
+    val o = options(args,mini,decodeByName,&files)
+    // All positional operands are inputs. File output for the survey
+    // requires an explicit destination, including the two-file case.
+    if (o.target != "" && !o.test) checkOutput(o.target,false)
+    var joined: MutableList<UByte> = mutableListOf()
+    for (file in files) {
+        val path = if (file == "-") "/dev/stdin" else file.clone()
+        var dest = ""
+        if (o.target != "" && files.size == 1) dest = o.target.clone()
+        else if (!o.test && file != "-" && !o.stream) {
+            dest = derived(file,o)
+            for (name in files) {
+                if (name == dest) invalid("output would replace input")
+            }
+            checkOutput(dest,o.force)
+        }
+        val data = File.readBytes(path,67108864)?
+        if (o.decode) {
+            val result = decode(data,o)
+            output(result.data,dest,o,&joined)?
+        } else {
+            val result = encode(data,file,o)
+            output(result,dest,o,&joined)?
+        }
+    }
+    if (o.target != "" && !o.test && files.size > 1) return File.writeBytes(o.target,bytes(joined))
+    return stdout.flush()
+}
+
+public fun run(args: Array<String>): Result<Unit,IoError> = command(args,false,false)
+public fun unpigz(args: Array<String>): Result<Unit,IoError> = command(args,false,true)
+public fun minigzip(args: Array<String>): Result<Unit,IoError> = command(args,true,false)

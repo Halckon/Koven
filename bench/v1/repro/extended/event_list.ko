@@ -1,0 +1,11 @@
+enum class Event { Read, Write, Closed }
+fun code(e: Event): Int = when (e) {
+    is Event.Read -> 1
+    is Event.Write -> 2
+    is Event.Closed -> 0
+}
+fun main(): Unit {
+    for (event in arrayOf(Event.Read,Event.Write,Event.Closed)) {
+        println("${code(event)}")
+    }
+}

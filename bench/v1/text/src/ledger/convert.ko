@@ -1,0 +1,212 @@
+package ledger
+import csvtool.parse as parseCsv
+import csvtool.Table
+import pattern.*
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun csvError(path: String, line: Int, raw: String, reason: String): Nothing {
+    val message = "While parsing file \""+path+"\", line ${line}:\nWhile parsing CSV line:\n  "+raw+"\n\nError: "+reason+"\n"
+    val r = stderr.write(message)
+    if (r is Err) exitProcess(2)
+    exitProcess(1)
+}
+
+fun importDate(raw: String, o: Options, path: String, line: Int, source: String): String {
+    val s = replaceText(replaceText(raw,"-","/"),".","/")
+    val parts = split(s,"/")
+    if (parts.size != 3 || !amountToken(s)) csvError(path,line,source,"Invalid date: "+raw)
+    val day = if (o.opt("--input-date-format").startsWith("%d")) date(parts[2]+"/"+parts[1]+"/"+parts[0],"") else date(s,"")
+    val fmt = if (o.has("--date-format")) o.opt("--date-format") else "%Y/%m/%d"
+    return shortDate(day,fmt)
+}
+
+fun csvColumn(label: String): String {
+    val key = lower(label.trim())
+    val unspaced = replaceText(replaceText(key,"_","")," ","")
+    if (key == "date") return "date"
+    if (unspaced == "aux" || unspaced == "auxdate" || unspaced == "posted" || unspaced == "posteddate") return "aux"
+    if (key == "payee" || key.startsWith("desc")) return "payee"
+    if (key == "amount" || (key.contains("credit") && key.contains("debit"))) return "amount"
+    if (key.contains("debit")) return "debit"
+    if (key.contains("credit")) return "credit"
+    if (key == "total" || key == "balance") return "total"
+    if (key == "cost" || key == "code" || key == "note" || key == "uuid") return key
+    return ""
+}
+
+fun csvValues(labels: MutableList<String>, row: Table, inout extra: MutableList<String>): MutableMap<String,String> {
+    var values: MutableMap<String,String> = mutableMapOf()
+    var i = 0
+    for (label in labels) {
+        val key = csvColumn(label)
+        val value = row.get(0,i).trim()
+        if (key == "") {
+            if (label != "" && value != "") extra.add(label+": "+value)
+        } else if (value != "") values[key.clone()] = value
+        i = i+1
+    }
+    return values
+}
+
+fun csvMatch(names: MutableMap<String,String>, key: String, input: String): String {
+    var resolved = ""
+    val prefix = code(key,"")
+    for ((label,value) in names) {
+        if (!label.startsWith(prefix)) continue
+        val mask = rest(label,prefix.byteLength())
+        if (matches(compile(mask,false,true),input)) {
+            resolved = value.clone()
+            break
+        }
+    }
+    return resolved
+}
+
+fun importedAmount(s: String, negative: Boolean, defaultUnit: String, styles: MutableMap<String,Style>): Amount {
+    val a = amount(s,defaultUnit,false)
+    val key = a.symbol.clone()
+    val style = styles[key] ?: a.style
+    val value = if (negative) -a.n else a.n
+    return Amount(key,value,style)
+}
+
+fun suggestedAccount(entries: MutableList<Entry>, name: String, bucket: String): String {
+    val index = findHistory(entries,name)
+    if (index < 0) return ""
+    return firstOther(entries[index],bucket)
+}
+
+fun firstOther(e: Entry, bucket: String): String {
+    borrow val posts = e.posts
+    var found = ""
+    for (p in posts) {
+        if (p.account != bucket && !p.virtual && !p.generated) {
+            found = p.account.clone()
+            break
+        }
+    }
+    return found
+}
+
+fun convertRow(o: Options, book: Book, path: String, row: Int, raw: String, values: MutableMap<String,String>,
+               extra: MutableList<String>, prior: Boolean): Boolean {
+    if (!values.contains("date")) csvError(path,row,raw,"CSV line is missing a date field")
+    val day = importDate(get(values,"date"),o,path,row,raw)
+    val aux = if (values.contains("aux")) "="+importDate(get(values,"aux"),o,path,row,raw) else ""
+    var field = ""
+    for (column in arrayOf("debit","credit","amount")) {
+        if (values.contains(column)) {
+            if (field != "") csvError(path,row,raw,"Only one of credit, debit, or amount may have a value per transaction")
+            field = column.clone()
+        }
+    }
+    if (field == "") {
+        if (values.contains("cost")) csvError(path,row,raw,"Cannot determine if an uninitialized amount is zero")
+        csvError(path,row,raw,"Only one posting with null amount allowed per transaction")
+    }
+    val unit = get(book.names,"default-commodity")
+    val source = get(values,field)
+    val negate = (field == "debit" && !source.startsWith("-")) != o.has("--invert")
+    val a = importedAmount(source,negate,unit,book.styles)
+    var text = stringOf(valOf(a))
+    var charge = Amount(a.symbol.clone(),-a.n,a.style)
+    var balance = ""
+    if (values.contains("cost")) {
+        val cost = importedAmount(get(values,"cost"),false,unit,book.styles)
+        if (cost.symbol != a.symbol) {
+            text = text+" @@ "+stringOf(valOf(cost))
+            charge = Amount(cost.symbol.clone(),if (a.n < 0L) abs(cost.n) else -abs(cost.n),cost.style)
+            balance = stringOf(valOf(charge))
+        }
+    }
+    if (values.contains("total")) {
+        val total = importedAmount(get(values,"total"),false,unit,book.styles)
+        balance = stringOf(valOf(charge))+" = "+stringOf(valOf(total))
+    }
+    val uuid = if (values.contains("uuid")) get(values,"uuid") else csvId(raw)
+    if (get(book.names,code("seen",uuid)) != "") return prior
+    val input = get(values,"payee")
+    val alias = csvMatch(book.names,"payee",input)
+    var payee = if (alias == "") input.clone() else alias.clone()
+    var account = csvMatch(book.names,"payee-account",payee)
+    val mapped = get(book.names,code("uuid",uuid))
+    if (mapped != "") {
+        payee = mapped.clone()
+        if (account == "") account = csvMatch(book.names,"payee-account",payee)
+    }
+    val bucket = if (o.has("--account")) o.opt("--account") else "Equity:Unknown"
+    if (account == "" && o.has("--auto-match")) account = suggestedAccount(book.entries,payee,bucket)
+    if (account == "") account = "Expenses:Unknown"
+    if (prior) println("")
+    val note = if (values.contains("note")) "  ;"+get(values,"note") else ""
+    println(day+aux+" * "+codeText(get(values,"code"))+payee+note)
+    for (tag in extra) {
+        println("    ; "+tag)
+        if (o.has("--strict") && get(book.names,code("defined tag",before(tag,":"))) == "") {
+            val message = "Warning: \""+path+"\", line ${row}: Unknown metadata tag '"+before(tag,":")+"'\n"
+            val result = stderr.write(message)
+            if (result is Err) exitProcess(2)
+        }
+    }
+    if (o.has("--rich-data") || o.has("--detail")) {
+        val today = if (o.has("--date-format")) shortDate(o.opt("--now"),o.opt("--date-format")) else o.opt("--now")
+        println("    ; CSV: "+raw)
+        println("    ; Imported: "+today)
+        println("    ; UUID: "+uuid)
+    }
+    println(draftLine(account,text,""))
+    println(draftLine(bucket,balance,""))
+    return true
+}
+
+// The Ledger dialect consumes backslash escapes within quoted fields.
+// Normalize those escapes before calling the shared CSV parser.
+fun ledgerRow(s: String): String {
+    if (!s.contains("\\")) return s.clone()
+    val chars = s.toCharArray()
+    return buildString { b ->
+        var i = 0
+        var quoted = false
+        while (i < chars.size) {
+            val c = chars[i]
+            i = i+1
+            if (quoted && c == '\\' && i < chars.size) {
+                if (chars[i] == '"') b.append('"')
+                b.append(chars[i])
+                i = i+1
+            } else {
+                if (c == '"') quoted = !quoted
+                b.append(c)
+            }
+        }
+    }
+}
+
+fun convertFile(book: Book, o: Options): Result<Unit,IoError> {
+    val path = o.opt("csv-input")
+    val sep = o.opt("--csv-separator")
+    val delim = if (sep == "tab" || sep == "\\t") '\t' else if (sep == "") ',' else sep.toCharArray()[0]
+    val data = File.readText(path,67108864)?
+    var header: MutableList<String> = mutableListOf()
+    var prior = false
+    var line = 0
+    for (raw in data.lines()) {
+        line = line+1
+        if (raw.trim() == "" || raw.startsWith("#") || raw.startsWith(";")) continue
+        val row = parseCsv(ledgerRow(raw),delim,true)
+        if (header.size == 0) {
+            var i = 0
+            while (i < row.cols(0)) {
+                header.add(row.get(0,i))
+                i = i+1
+            }
+        } else {
+            var extra: MutableList<String> = mutableListOf()
+            val values = csvValues(header,row,&extra)
+            prior = convertRow(o,book,path,line,raw,values,extra,prior)
+        }
+    }
+    return stdout.flush()
+}

@@ -1,0 +1,42 @@
+package jq
+import dates.*
+import koven.math.*
+
+fun components(p: Pool, x: Int): Array<Int> {
+    if (p.kind(x) == 3 && !isNan(p,x) && p.n(x) >= -62135596800.0 && p.n(x) <= 253402300799.0) {
+        return utc(floor(p.n(x)).toLong())
+    }
+    if (p.kind(x) != 5 || p.size(x) < 6) return arrayOf<Int>()
+    var a = Array<Int>(6) { i -> 0 }
+    var i = 0
+    while (i < 6) {
+        val v = p.at(x,i)
+        if (p.kind(v) != 3) return arrayOf<Int>()
+        a[i] = integer(p,v)
+        i = i+1
+    }
+    if (a[1] < 0 || a[1] > 11) return arrayOf<Int>()
+    return fields(a[0],a[1]+1,a[2],a[3],a[4],a[5])
+}
+
+fun localized(p: Pool, x: Int, format: String): Array<Int> {
+    val labels = if (p.locale < 0) arrayOf<String>() else Array<String>(19) { i -> p.text(p.at(p.locale,i)) }
+    return parseUtc(p.text(x),format,labels)
+}
+
+fun timeValue(inout p: Pool, mode: String, x: Int, format: String): Int {
+    val reading = mode == "strptime" || mode == "fromdate" || mode == "fromdateiso8601"
+    val parts = if (reading) localized(p,x,format) else components(p,x)
+    if (parts.size == 0) {
+        if (reading) return p.fail("date \""+p.text(x)+"\" does not match format \""+format+"\"")
+        val suffix = if (mode == "mktime") "" else "/1"
+        return p.fail(mode+suffix+" requires parsed datetime inputs")
+    }
+    if (mode == "strptime" || mode == "gmtime" || mode == "localtime") {
+        var items = empty()
+        for (v in parts) { items.add(p.int(v)) }
+        return p.array(items)
+    }
+    if (mode == "mktime" || reading) return p.num(epoch(parts).toDouble())
+    return p.str(formatUtc(parts,format))
+}

@@ -1,0 +1,10 @@
+class Totals(val values: MutableMap<String,Long>)
+fun read(m: MutableMap<String,Long>, key: String): Long = m[key] ?: 0L
+fun total(t: Totals, key: String): Long = read(t.values,key)
+fun main(): Unit {
+    var values: MutableMap<String,Long> = mutableMapOf()
+    values["x"] = 7L
+    val t = Totals(values)
+    val n = total(t,"x")
+    println("${n}")
+}

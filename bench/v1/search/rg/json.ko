@@ -1,0 +1,66 @@
+package rg
+import koven.text.*
+import pattern.*
+import wire.*
+
+fun jsonData(s: String): String {
+    if (s.byteLength() == byteSize(s)) return "{\"text\":" + quote(s,false) + "}"
+    return "{\"bytes\":\"" + encode64(asBytes(s)) + "\"}"
+}
+
+fun submatches(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>): String {
+    return buildString { out ->
+        var offset = 0
+        var cursor = r.offset(b.first)
+        var k = b.lo
+        out.append('[')
+        while (k < b.hi) {
+            if (k > b.lo) out.append(',')
+            val left = hits[k].start
+            val right = hits[k].end
+            val text = segment(r.chars,left,right)
+            val start = offset+byteSize(segment(r.chars,cursor,left))
+            val end = start+byteSize(text)
+            out.append("{\"match\":" + jsonData(text))
+            if (o.has("replace-enabled")) {
+                val value = replacement(r,hits[k],o,pats)
+                out.append(",\"replacement\":" + jsonData(value))
+            }
+            out.append(",\"start\":${start},\"end\":${end}}")
+            offset = end
+            cursor = hits[k].end
+            k = k+1
+        }
+        out.append(']')
+    }
+}
+
+fun event(kind: String, name: String, fields: String): Long {
+    val s = "{\"type\":\"" + kind + "\",\"data\":{\"path\":" + jsonData(name) + fields + "}}\n"
+    output(s)
+    return s.byteLength().toLong()
+}
+
+fun jsonBlock(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>, name: String, context: Boolean): Long {
+    val data = segment(r.chars,r.offset(b.first),r.offset(b.end))
+    val number = if (o.has("no-line-number")) "null" else "${b.first+1}"
+    val fields = ",\"lines\":" + jsonData(data) + ",\"line_number\":" + number +
+        ",\"absolute_offset\":${r.byte(b.first)},\"submatches\":" + submatches(r,hits,b,o,pats)
+    return event(if (context) "context" else "match",name,fields)
+}
+
+fun duration(ns: Long): String {
+    val seconds = ns/1000000000L
+    val nanos = ns%1000000000L
+    val whole = (ns+500L)/1000000000L
+    val part = (ns+500L)%1000000000L/1000L
+    var fraction = "${part}"
+    while (fraction.byteLength() < 6) { fraction = "0" + fraction }
+    val human = "${whole}." + fraction
+    return "{\"secs\":${seconds},\"nanos\":${nanos},\"human\":\"${human}s\"}"
+}
+
+fun stats(ns: Long, searched: Int, matched: Int, bytes: Long, printed: Long, lines: Int, total: Int): String {
+    return "{\"elapsed\":" + duration(ns) + ",\"searches\":${searched},\"searches_with_match\":${matched}," +
+        "\"bytes_searched\":${bytes},\"bytes_printed\":${printed},\"matched_lines\":${lines},\"matches\":${total}}"
+}

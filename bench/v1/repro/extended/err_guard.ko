@@ -1,0 +1,11 @@
+import koven.text.*
+import koven.system.exitProcess
+
+fun read(s: String): Int {
+    val n = parseInt(s)
+    if (n is Err) exitProcess(1)
+    return n.success
+}
+fun main(): Unit {
+    println(read("11").toString())
+}

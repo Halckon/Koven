@@ -1,0 +1,98 @@
+package numbers
+import koven.math.*
+import koven.text.*
+
+// Preserve leading digits until the final binary rounding, including
+// values smaller than the least normal binary64. Each limb is below 10^8,
+// so doubling, appending a digit and subtraction all fit in Int.
+fun multiply(inout digits: MutableList<Int>, by: Int, digit: Int): Unit {
+    var carry = digit
+    var i = 0
+    while (i < digits.size) {
+        val n = digits[i]*by+carry
+        digits[i] = n%100000000
+        carry = n/100000000
+        i = i+1
+    }
+    if (carry != 0) digits.add(carry)
+}
+
+fun compareDigits(a: MutableList<Int>, b: MutableList<Int>): Int {
+    if (a.size != b.size) return a.size-b.size
+    var i = a.size
+    while (i > 0) {
+        i = i-1
+        if (a[i] != b[i]) return a[i]-b[i]
+    }
+    return 0
+}
+
+fun subtractDigits(inout a: MutableList<Int>, b: MutableList<Int>): Unit {
+    var debt = 0
+    var i = 0
+    while (i < b.size || debt > 0) {
+        val digit = if (i < b.size) b[i] else 0
+        val n = a[i]-debt-digit
+        debt = if (n < 0) 1 else 0
+        a[i] = if (n < 0) n+100000000 else n
+        i = i+1
+    }
+    while (a.size > 1 && a[a.size-1] == 0) {
+        val top = a.removeLast()
+    }
+}
+
+// Validated mantissa and net decimal exponent from number(). All binary64
+// midpoints have fewer than 800 significant decimal digits (at most
+// (2^54 - 1) * 5^1075). A longer tail only breaks an exact tie.
+fun roundedDecimal(chars: Array<Char>, exponent: Int): Double {
+    var num: MutableList<Int> = mutableListOf(0)
+    var den: MutableList<Int> = mutableListOf(1)
+    var significant = 0
+    var more = false
+    for (c in chars) {
+        if (c == 'e' || c == 'E') break
+        if (c < '0' || c > '9' || (significant == 0 && c == '0')) continue
+        significant = significant+1
+        if (significant <= 800) multiply(&num,10,c.code-48)
+        else if (c != '0') more = true
+    }
+    val size = significant+exponent
+    if (significant == 0 || size < -323) return 0.0
+    if (size > 309) return 2.0.pow(1024)
+    var scale = if (significant > 800) size-800 else exponent
+    while (scale < 0) {
+        multiply(&den,10,0)
+        scale = scale+1
+    }
+    while (scale > 0) {
+        multiply(&num,10,0)
+        scale = scale-1
+    }
+    var power = 0
+    while (compareDigits(num,den) >= 0) {
+        multiply(&den,2,0)
+        power = power+1
+    }
+    while (compareDigits(num,den) < 0) {
+        multiply(&num,2,0)
+        power = power-1
+    }
+    if (power < -1075) return 0.0
+    if (power > 1023) return 2.0.pow(1024)
+    val bits = if (power < -1022) power+1075 else 53
+    var i = 0
+    var integer = 0L
+    while (i < bits) {
+        integer = integer*2L
+        if (compareDigits(num,den) >= 0) {
+            subtractDigits(&num,den)
+            integer = integer+1L
+        }
+        multiply(&num,2,0)
+        i = i+1
+    }
+    val residue = compareDigits(num,den)
+    if (residue > 0 || (residue == 0 && (more || integer%2L == 1L))) integer = integer+1L
+    return integer.toDouble()*2.0.pow(power-bits+1)
+}

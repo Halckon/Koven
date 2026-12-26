@@ -1,0 +1,255 @@
+package lox
+import koven.time.*
+import koven.text.*
+import numbers.*
+
+fun closure(inout vm: Machine, id: Int, owner: Int): Value {
+    if (vm.env > vm.pinned) vm.pinned = vm.env
+    val uid = vm.uid()
+    return Value(5,0.0,uid,id,vm.env,0,owner,0)
+}
+
+fun method(inout vm: Machine, store: MutableMap<String,Value>, classId: Int, receiver: Value, name: String): Value {
+    var parent = classId
+    while (parent != 0) {
+        val key = property(parent,name)
+        val f = store[key] ?: nil()
+        if (f.tag != 0) {
+            val uid = vm.uid()
+            return Value(5,0.0,uid,f.node,f.env,receiver.id,f.parent,receiver.parent)
+        }
+        val obj = store[classKey(parent)] ?: nil()
+        parent = obj.parent
+    }
+    return nil()
+}
+
+fun member(inout vm: Machine, store: MutableMap<String,Value>, objectValue: Value, name: String, line: Int, superId: Int): Value {
+    if (objectValue.tag != 7) runtime(vm,line,"Only instances have properties.")
+    if (superId == 0) {
+        val key = property(objectValue.id,name)
+        if (store.contains(key)) return store[key] ?: nil()
+    }
+    val classId = if (superId == 0) objectValue.parent else superId
+    val found = method(&vm,store,classId,objectValue,name)
+    if (found.tag == 0) runtime(vm,line,"Undefined property '" + name + "'.")
+    return found
+}
+
+// A declaration has one stable slot name. On return we can reuse the
+// environment index and its slots unless a closure retained the frame.
+// this and super are dynamic bindings, so clear them before index reuse.
+fun leave(inout vm: Machine, inout store: MutableMap<String,Value>, outer: Int, method: Boolean): Unit {
+    if (vm.env > vm.pinned && vm.env+1 == vm.parents.size) {
+        if (method) {
+            val a = store.remove(binding(vm.env,"this"))
+            val b = store.remove(binding(vm.env,"super"))
+        }
+        val old = vm.parents.removeLast()
+    }
+    vm.env = outer
+}
+
+fun invoke(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>,
+           f: Value, def: Node, args: MutableList<Value>, line: Int): Value {
+    val expected = def.items.size
+    if (expected != args.size) runtime(vm,line,"Expected ${expected} arguments but got ${args.size}.")
+    if (vm.frames.size >= 63) runtime(vm,line,"Stack overflow.")
+    val old = vm.env
+    vm.enter(f.env)
+    vm.frames.add(Frame(def.name.clone(),line))
+    var receiver = nil()
+    if (f.receiver != 0) {
+        val cls = store[classKey(f.actualClass)] ?: nil()
+        receiver = Value(7,0.0,f.receiver,cls.node,0,0,cls.id,0)
+        define(vm,&store,"this",receiver)
+        val owner = store[classKey(f.parent)] ?: nil()
+        if (owner.parent != 0) {
+            val base = store[classKey(owner.parent)] ?: nil()
+            define(vm,&store,"super",base)
+        }
+    }
+    var i = 0
+    borrow val entries = def.items
+    while (i < expected) {
+        val key = nameAt(tree,entries[i])
+        define(vm,&store,key,args[i])
+        i = i+1
+    }
+    runBlock(&vm,&store,tree,tree[def.b],false)
+    val result = if (f.receiver != 0 && def.name == "init") receiver else vm.returned
+    vm.returned = nil()
+    vm.returning = false
+    leave(&vm,&store,old,f.receiver != 0)
+    val frame = vm.frames.removeLast()
+    return result
+}
+
+fun callValue(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>,
+              callee: Value, args: MutableList<Value>, line: Int): Value {
+    if (callee.tag == 4) {
+        val elapsed = vm.start.elapsedNow()
+        return numeric(elapsed.inWholeNanoseconds.toDouble()/1000000000.0)
+    }
+    if (callee.tag == 6) {
+        val uid = vm.uid()
+        val obj = Value(7,0.0,uid,callee.node,0,0,callee.id,0)
+        val init = method(&vm,store,callee.id,obj,"init")
+        if (init.tag == 5) return invoke(&vm,&store,tree,init,tree[init.node],args,line)
+        if (args.size > 0) runtime(vm,line,"Expected 0 arguments but got ${args.size}.")
+        return obj
+    }
+    if (callee.tag != 5) runtime(vm,line,"Can only call functions and classes.")
+    return invoke(&vm,&store,tree,callee,tree[callee.node],args,line)
+}
+
+fun assign(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>,
+           target: Node, expr: Int, line: Int): Value {
+    if (target.kind == "get") {
+        val receiver = evaluate(&vm,&store,tree,target.a)
+        val value = evaluate(&vm,&store,tree,expr)
+        if (receiver.tag != 7) runtime(vm,line,"Only instances have fields.")
+        store[property(receiver.id,target.name)] = value
+        return value
+    }
+    val value = evaluate(&vm,&store,tree,expr)
+    val key = slot(vm,store,target.name,line)
+    store[key] = value
+    return value
+}
+
+// Keep one constant per syntax node. Reconstructing an owned string for
+// every loop iteration retained millions of identical strings until exit.
+fun prepare(inout vm: Machine, node: Node): Unit {
+    var value = nil()
+    if (node.kind == "num") {
+        val parsed = number(node.name)
+        value = numeric(parsed.value)
+    } else if (node.kind == "str") value = vm.string(literal(node.name))
+    else if (node.kind == "true" || node.kind == "false") value = bool(node.kind == "true")
+    vm.constants.add(value)
+}
+
+fun constant(values: MutableList<Value>, id: Int): Value = values[id]
+
+fun evaluate(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>, id: Int): Value {
+    val c = constant(vm.constants,id)
+    if (c.tag != 0 || id == 0) return c
+    return evalNode(&vm,&store,tree,tree[id])
+}
+
+fun evalNode(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>, node: Node): Value {
+    val op = node.kind.clone()
+    val line = node.line
+    if (op == "local" || op == "global" || op == "this") return lookup(vm,store,node.name,line)
+    if (op == "group") return evaluate(&vm,&store,tree,node.a)
+    if (op == "set") return assign(&vm,&store,tree,tree[node.a],node.b,line)
+    if (op == "super") {
+        val self = lookup(vm,store,"this",line)
+        val base = lookup(vm,store,"super",line)
+        return member(&vm,store,self,node.name,line,base.id)
+    }
+    val a = evaluate(&vm,&store,tree,node.a)
+    if (op == "get") return member(&vm,store,a,node.name,line,0)
+    if (op == "unary") {
+        if (node.name == "!") return bool(!truth(a))
+        if (a.tag != 2) runtime(vm,line,"Operand must be a number.")
+        return numeric(-a.n)
+    }
+    if (op == "call") {
+        var args: MutableList<Value> = mutableListOf()
+        borrow val items = node.items
+        for (id in items) { args.add(evaluate(&vm,&store,tree,id)) }
+        return callValue(&vm,&store,tree,a,args,line)
+    }
+    if (node.name == "and") {
+        if (!truth(a)) return a
+        return evaluate(&vm,&store,tree,node.b)
+    }
+    if (node.name == "or") {
+        if (truth(a)) return a
+        return evaluate(&vm,&store,tree,node.b)
+    }
+    val b = evaluate(&vm,&store,tree,node.b)
+    return binary(&vm,line,node.name,a,b)
+}
+
+fun runBlock(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>,
+             block: Node, scoped: Boolean): Unit {
+    val outer = vm.env
+    if (scoped) vm.enter(outer)
+    borrow val items = block.items
+    for (id in items) {
+        execute(&vm,&store,tree,id,tree[id])
+        if (vm.returning) break
+        if (vm.frames.size == 0 && store.size > vm.threshold) {
+            store = compact(store)
+            vm.threshold = store.size*2+65536
+        }
+    }
+    if (scoped) leave(&vm,&store,outer,false)
+}
+
+fun makeClass(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>, id: Int, node: Node): Unit {
+    val uid = vm.uid()
+    var parent = 0
+    if (node.b != 0) {
+        val value = evaluate(&vm,&store,tree,node.b)
+        if (value.tag != 6) runtime(vm,node.line,"Superclass must be a class.")
+        parent = value.id
+    }
+    val obj = Value(6,0.0,uid,id,0,0,parent,0)
+    define(vm,&store,nameAt(tree,node.a),obj)
+    store[classKey(uid)] = obj
+    borrow val items = node.items
+    for (index in items) {
+        val key = property(uid,nameAt(tree,index))
+        val f = closure(&vm,index,uid)
+        store[key] = f
+    }
+}
+
+fun execute(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>, id: Int, node: Node): Unit {
+    val op = node.kind.clone()
+    if (op == "block") runBlock(&vm,&store,tree,node,true)
+    else if (op == "class") makeClass(&vm,&store,tree,id,node)
+    else if (op == "fun") {
+        val value = closure(&vm,id,0)
+        define(vm,&store,nameAt(tree,node.a),value)
+    } else if (op == "var") {
+        val value = evaluate(&vm,&store,tree,node.b)
+        define(vm,&store,nameAt(tree,node.a),value)
+    } else if (op == "if") {
+        val cond = evaluate(&vm,&store,tree,node.a)
+        val target = if (truth(cond)) node.b else node.c
+        if (target != 0) execute(&vm,&store,tree,target,tree[target])
+    } else if (op == "loop") {
+        while (!vm.returning) {
+            val cond = evaluate(&vm,&store,tree,node.a)
+            if (!truth(cond)) break
+            execute(&vm,&store,tree,node.b,tree[node.b])
+            if (!vm.returning && node.c != 0) {
+                val ignored = evaluate(&vm,&store,tree,node.c)
+            }
+        }
+    } else {
+        val result = evaluate(&vm,&store,tree,node.a)
+        if (op == "print") println(show(vm,tree,result))
+        else if (op == "return") {
+            vm.returned = result
+            vm.returning = true
+        }
+    }
+}
+
+fun machine(): Machine = Machine(mutableListOf(),mutableListOf(),mutableListOf(-1),
+    0,0,false,nil(),markNow(),0,mutableListOf(),65536)
+
+fun interpret(inout vm: Machine, inout store: MutableMap<String,Value>, tree: MutableList<Node>, root: Int): Unit {
+    var cursor = vm.constants.size
+    while (cursor < tree.size) {
+        prepare(&vm,tree[cursor])
+        cursor = cursor+1
+    }
+    runBlock(&vm,&store,tree,tree[root],false)
+}

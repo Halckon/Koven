@@ -1,0 +1,104 @@
+name: Frozen V1 program validation
+run-name: Linux x86_64 program replay · ${{ github.sha }}
+
+on:
+  push:
+    branches: ['feature/spec-1416-linux-validation']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+      options: --user 1001:1001
+    defaults:
+      run:
+        shell: bash
+    env:
+      FROZEN_REV: 127ac7f784cc437371824f0f7dd882f6d7856c58
+      CARGO_TERM_COLOR: never
+      TZ: UTC
+    steps:
+      - name: Check the native runner and writable directories
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]]
+          [[ "$(id -u)" == 1001 && -w "$RUNNER_TEMP" && -w "$HOME" ]]
+          mkdir -p "$HOME/.cargo" "$RUNNER_TEMP/v1-receipts" "$RUNNER_TEMP/survey"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/survey" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/v1-receipts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.FROZEN_REV }}
+          path: frozen-v1
+          persist-credentials: false
+      - name: Verify the two checkouts and the pinned toolchain
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C frozen-v1 rev-parse HEAD)" == "$FROZEN_REV" ]]
+          for src in crates conformance Cargo.lock Cargo.toml rust-toolchain.toml; do
+            [[ "$(git rev-parse "HEAD:$src")" == "$(git -C frozen-v1 rev-parse "HEAD:$src")" ]]
+          done
+          bash frozen-v1/scripts/verify_ci_toolchain_image.sh
+          python3 -m unittest scripts.tests.test_bench_run scripts.tests.test_bench_compare
+      - name: Build only the frozen compiler
+        working-directory: frozen-v1
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p lang-cli --bin kovenc --target-dir "$WORK/target"
+          git diff --exit-code HEAD --
+          sha256sum "$WORK/target/release/kovenc"
+      - name: Verify the unchanged public conformance corpus
+        working-directory: frozen-v1
+        run: |
+          set -euo pipefail
+          python3 scripts/conformance_gate.py --cli "$WORK/target/release/kovenc" --jobs 3 --compiler-commit "$FROZEN_REV" \
+            --baseline conformance/baseline-aef3f4f8.tsv --evidence "$WORK/linux-gate"
+          cp -R "$WORK/linux-gate" "$EVIDENCE/"
+      - name: Run the three repository calibration workloads
+        working-directory: frozen-v1
+        run: |
+          set -euo pipefail
+          k="$WORK/target/release/kovenc"
+          python3 scripts/bench_run.py --head "$k" --base "$k" \
+            --head-revision "$FROZEN_REV" --base-revision "$FROZEN_REV" --profile release \
+            --rustc "$(rustc --version)" --llvm "$(llvm-config --version)" \
+            --program varint_loop --program map_wordfreq --program rc_graph \
+            --runner ubuntu-26.04 --image ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e --rounds 10 --warm-runs 2 --output "$EVIDENCE/aa.json"
+          python3 scripts/bench_compare.py "$EVIDENCE/aa.json" > "$EVIDENCE/aa.md"
+      - name: Check all entries and replay the macOS inputs on Linux
+        id: portability
+        run: |
+          set -euo pipefail
+          p="$WORK/bundle"
+          python3 bench/v1/portable.py pack "$WORK" --destination "$p" --seed bench/v1/fixtures/portable
+          result=0
+          python3 "$p/bench/v1/portable.py" native-linux "$WORK" \
+            --golden bench/v1/fixtures/portable/golden.json || result=$?
+          cp "$p"/native-linux-*/receipt.json "$EVIDENCE/native.json"
+          python3 bench/v1/hosted.py receipt
+          exit "$result"
+      - name: Run frozen diagnostics and executable alternatives
+        if: ${{ !cancelled() && steps.portability.outcome != 'skipped' }}
+        run: python3 bench/v1/hosted.py repro
+      - name: Replay pinned C and Go tests against the Linux build
+        if: ${{ !cancelled() && steps.portability.outcome != 'skipped' }}
+        timeout-minutes: 35
+        run: bash bench/v1/upstream.sh
+      - name: Preserve program and conformance receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: frozen-v1-Linux-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v1-receipts
+          retention-days: 14
+          if-no-files-found: error

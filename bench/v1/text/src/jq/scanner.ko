@@ -1,0 +1,147 @@
+package jq
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.segment
+
+class Token(val kind: String, val text: String, val at: Int)
+
+fun compileDiagnostic(message: String): Unit {
+    val err = stderr.write("jq: error: "+message+"\njq: 1 compile error\n")
+    if (err is Err) exitProcess(2)
+}
+
+fun syntaxError(message: String): Nothing {
+    compileDiagnostic(message)
+    exitProcess(3)
+}
+
+fun letter(c: Char): Boolean = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+fun tokenKind(t: Token): String = t.kind.clone()
+fun tokenAt(ts: MutableList<Token>, i: Int): String = tokenKind(ts[i])
+fun spelling(t: Token): String = t.text.clone()
+fun lexeme(ts: MutableList<Token>, i: Int): String = spelling(ts[i])
+
+fun operatorLength(a: Array<Char>, i: Int): Int {
+    if (i+2 < a.size) {
+        val t = segment(a,i,i+3)
+        if (t == "?//" || t == "//=") return 3
+    }
+    if (i+1 < a.size) {
+        val t = segment(a,i,i+2)
+        if (t == ".." || t == "//" || t == "::") return 2
+        if (a[i+1] == '=' && "|+-*/%=!<>".contains(a[i].toString())) return 2
+    }
+    return 1
+}
+
+fun scanText(a: Array<Char>, begin: Int, inout out: MutableList<Token>, depth: Int): Int {
+    var i = begin+1
+    var start = i
+    out.add(Token(":begin","",begin))
+    while (i < a.size) {
+        val c = a[i]
+        if (c == '"' || (c == '\\' && i+1 < a.size && a[i+1] == '(')) {
+            val s = unpack(a,start,i)
+            val pos = begin+1
+            if (s == null) {
+                out.add(Token(":invalid",escapeMessage(a,begin,i),pos))
+                return a.size
+            } else out.add(Token(":text",s,start))
+            if (c == '"') {
+                out.add(Token(":end","",i))
+                return i+1
+            }
+            out.add(Token("(","(",i+1))
+            i = scan(a,i+2,&out,depth+1)
+            start = i
+        } else if (c == '\\') i = i+2
+        else i = i+1
+    }
+    out.add(Token(":invalid","Unterminated string",begin))
+    return a.size
+}
+
+// Interpolations reenter the filter scanner. Parentheses in nested strings
+// and comments are consumed by their own scanner before matching the end.
+fun scan(a: Array<Char>, begin: Int, inout out: MutableList<Token>, depth: Int): Int {
+    if (depth > 128) {
+        out.add(Token(":invalid","Too many nested interpolations",begin))
+        return a.size
+    }
+    var i = begin
+    var nested = 0
+    while (i < a.size) {
+        val c = a[i]
+        val start = i
+        if (space(c)) {
+            i = i+1
+        } else if (c == '#') {
+            while (i < a.size) {
+                if (a[i] == '\n' && a[i-1] != Char(92)) break
+                i = i+1
+            }
+        } else if (c == '"') i = scanText(a,i,&out,depth)
+        else if (letter(c) || c == '$' || c == '@' || (c == '.' && i+1 < a.size && letter(a[i+1]))) {
+            i = i+1
+            while (i < a.size && (digit(a[i]) || letter(a[i]))) { i = i+1 }
+            val token = segment(a,start,i)
+            if (c == '$') out.add(Token(":var",token,start))
+            else if (c == '@') out.add(Token(":format",token,start))
+            else if (c == '.') out.add(Token(":field",segment(a,start+1,i),start))
+            else out.add(Token(token.clone(),token,start))
+        } else if (digit(c) || (c == '.' && i+1 < a.size && digit(a[i+1]))) {
+            i = endOfNumber(a,i)
+            out.add(Token(":num",segment(a,start,i),start))
+        } else {
+            i = i+operatorLength(a,i)
+            val token = segment(a,start,i)
+            out.add(Token(token.clone(),token,start))
+            if (c == '(') nested = nested+1
+            if (c == ')') {
+                if (depth > 0 && nested == 0) return i
+                nested = nested-1
+            }
+        }
+    }
+    if (depth > 0) out.add(Token(":invalid","Unterminated interpolation",begin))
+    return i
+}
+
+fun tokenize(s: String): MutableList<Token> {
+    var out: MutableList<Token> = mutableListOf()
+    val end = scan(s.toCharArray(),0,&out,0)
+    out.add(Token(":eof","",s.toCharArray().size))
+    return out
+}
+
+fun lineAt(a: Array<Char>, position: Int): Int {
+    var line = 1
+    var i = 0
+    while (i < position && i < a.size) {
+        if (a[i] == '\n') line = line+1
+        i = i+1
+    }
+    return line
+}
+
+fun reportError(a: Array<Char>, file: String, position: Int, msg: String): String {
+    val line = lineAt(a,position)
+    var begin = position
+    while (begin > 0 && a[begin-1] != '\n') { begin = begin-1 }
+    var end = position
+    while (end < a.size && a[end] != '\n') { end = end+1 }
+    val offset = begin
+    val pad = buildString { b ->
+        var i = offset
+        while (i < position) {
+            b.append(' ')
+            i = i+1
+        }
+    }
+    return msg+" at "+file+", line "+line.toString()+":\n"+segment(a,begin,end)+pad
+}
+
+fun escapeMessage(a: Array<Char>, begin: Int, i: Int): String {
+    return "Invalid escape at line 1, column "+(i-begin+1).toString()+" (while parsing '"+segment(a,begin,i+1)+"')"
+}

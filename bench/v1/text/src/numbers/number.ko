@@ -1,0 +1,79 @@
+package numbers
+import koven.text.*
+
+// 0 is empty, 1 integer, 2 floating point and 3 non-numeric text.
+public class Decimal(public val kind: Int, public val value: Double)
+
+fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+
+public fun number(text: String): Decimal {
+    val a = text.toCharArray()
+    if (a.size == 0) return Decimal(0, 0.0)
+    var i = 0
+    var sign = 1.0
+    if (a[i] == '+' || a[i] == '-') {
+        if (a[i] == '-') sign = -1.0
+        i = i + 1
+    }
+    var n = 0.0
+    var kind = 1
+    var exponent = 0
+    var digits = 0
+    while (i < a.size && digit(a[i])) {
+        n = n * 10.0 + (a[i].code - 48).toDouble()
+        i = i + 1
+        digits = digits + 1
+    }
+    if (i < a.size && a[i] == '.') {
+        kind = 2
+        i = i + 1
+        while (i < a.size && digit(a[i])) {
+            n = n * 10.0 + (a[i].code - 48).toDouble()
+            exponent = exponent-1
+            i = i + 1
+            digits = digits + 1
+        }
+    }
+    if (digits == 0) return Decimal(3, 0.0)
+    if (i < a.size && (a[i] == 'e' || a[i] == 'E')) {
+        kind = 2
+        i = i + 1
+        var direction = 1
+        if (i < a.size && (a[i] == '+' || a[i] == '-')) {
+            if (a[i] == '-') direction = -1
+            i = i + 1
+        }
+        if (i == a.size || !digit(a[i])) return Decimal(3, 0.0)
+        var e = 0
+        while (i < a.size && digit(a[i])) {
+            if (e <= a.size+800 && e < 100000000) e = e * 10 + a[i].code - 48
+            i = i + 1
+        }
+        exponent = exponent+e*direction
+    }
+    if (i != a.size) return Decimal(3, 0.0)
+    // Both operands are exactly representable in this range.
+    if (digits <= 15 && exponent >= -22 && exponent <= 22) {
+        var scale = 1.0
+        var count = if (exponent < 0) -exponent else exponent
+        while (count > 0) {
+            scale = scale*10.0
+            count = count-1
+        }
+        val value = if (exponent < 0) n/scale else n*scale
+        return Decimal(kind,sign*value)
+    }
+    return Decimal(kind,sign*roundedDecimal(a,exponent))
+}
+
+public fun decimal(n: Double): String {
+    val s = "${n}"
+    if (s.endsWith(".0")) {
+        val prefix = s.sliceBytes(0, s.byteLength()-2)
+        when (prefix) {
+            is Ok -> return prefix.success
+            is Err -> {}
+        }
+    }
+    return s
+}

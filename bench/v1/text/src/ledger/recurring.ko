@@ -1,0 +1,231 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+
+// Keep a periodic definition separate from the journal. A normal report
+// must not count a budget or forecast as money that has already changed hands.
+class Schedule(val kind: String, val step: Int, val start: String, val end: String, val posts: MutableList<Posting>)
+class Occurrence(val day: String, val index: Int, val actual: Boolean, val unanchored: Boolean)
+
+fun budgeting(o: Options): Boolean = o.command == "budget" || o.has("--budget") || o.has("--add-budget") || o.has("--unbudgeted")
+fun repeating(o: Options): Boolean = budgeting(o) || o.has("--forecast") || o.has("--forecast-while")
+
+fun scheduleRule(header: String, no: Int, body: MutableList<String>, defaultUnit: String,
+                 names: MutableMap<String,String>, o: Options, inout styles: MutableMap<String,Style>): Schedule {
+    var range: MutableMap<String,String> = mutableMapOf()
+    val spec = rest(before(header,";"),1).trim()
+    range["--period"] = if (spec == "") "monthly" else spec.clone()
+    if (o.has("--now")) range["--now"] = o.opt("--now")
+    normalizeRange(&range)
+    var kind = get(range,"interval")
+    if (kind == "") die("Periodic transaction requires a duration")
+    var step = if (range.contains("frequency")) integer(get(range,"frequency")) else 1
+    if (kind == "biweek") {
+        kind = "week"
+        step = 2
+    }
+    val clock = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+    val t = Transaction(0,clock.clone(),clock.clone(),"","","","","periodic")
+    var history: MutableList<Prior> = mutableListOf()
+    val posts = transaction(t,body,defaultUnit,o.has("--decimal-comma"),no,names,o,&history,&styles)
+    return Schedule(kind,step,get(range,"--begin"),get(range,"--end"),posts)
+}
+
+fun planNames(posts: MutableList<Posting>, inout names: MutableMap<String,Boolean>): Unit {
+    for (p in posts) { names[p.account.clone()] = true }
+}
+
+fun planAccount(name: String, names: MutableMap<String,Boolean>): String {
+    var key = name.clone()
+    while (key != "") {
+        if (names.contains(key)) return key
+        key = parent(key)
+    }
+    return ""
+}
+
+fun postAs(p: Posting, account: String, reverse: Boolean): Posting {
+    val n = if (reverse) -p.units.n else p.units.n
+    val m = if (reverse) -p.weight.n else p.weight.n
+    val amount = Amount(p.units.symbol.clone(),n,p.units.style)
+    val cost = Amount(p.weight.symbol.clone(),m,p.weight.style)
+    return Posting(account.clone(),amount,cost,p.note.clone(),p.raw.clone(),p.marker.clone(),p.virtual,
+        p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun budgetActual(t: Transaction, posts: MutableList<Posting>, o: Options, plans: MutableMap<String,Boolean>,
+                 inout output: MutableList<Entry>): Unit {
+    var accepted: MutableList<Posting> = mutableListOf()
+    for (p in posts) {
+        val matched = planAccount(p.account,plans)
+        if (matched != "" && !o.has("--unbudgeted")) accepted.add(postAs(p,matched,false))
+        if (matched == "" && (o.has("--unbudgeted") || o.has("--add-budget"))) accepted.add(copyPost(p))
+    }
+    if (accepted.size != 0) {
+        val id = output.size
+        output.add(Entry(renamed(t,id),accepted))
+    }
+}
+
+fun applyActual(e: Entry, o: Options, plans: MutableMap<String,Boolean>, inout output: MutableList<Entry>): Unit {
+    budgetActual(e.transaction,e.posts,o,plans,&output)
+}
+
+fun instances(plan: Schedule, id: Int, start: String, stop: String, o: Options, inout dates: MutableList<Occurrence>): Unit {
+    val unit = plan.kind.clone()
+    val delta = if (plan.start == "") shiftGrid(unit,o.flags) else 0
+    val span = bounds(shifted(start,-delta),unit,0)
+    val origin = if (plan.start != "") plan.start.clone() else span.start.clone()
+    val until = if (plan.end != "" && plan.end < stop) plan.end.clone() else stop.clone()
+    var i = 0
+    var current = shifted(origin,delta)
+    val floor = if (budgeting(o) && plan.start != "") plan.start.clone() else start.clone()
+    if (current < floor && (unit == "day" || unit == "week")) {
+        val spanDays = if (unit == "day") 1 else 7
+        i = (ordinal(floor)-ordinal(current))/(spanDays*plan.step)
+        current = offsetDay(origin,unit,i*plan.step)
+    }
+    while (current < until) {
+        if (i > 50000 || dates.size >= 100000) unsupported("schedule size")
+        if (i*plan.step > 100000) unsupported("schedule span")
+        val next = shifted(offsetDay(origin,unit,(i+1)*plan.step),delta)
+        if (next <= current) unsupported("non-increasing schedule")
+        if (next > floor) dates.add(Occurrence(current.clone(),id,false,plan.start == "" && i == 0))
+        current = next
+        i = i+1
+    }
+}
+
+fun byDay(a: Occurrence, b: Occurrence): Int {
+    if (a.day != b.day) return if (a.day < b.day) -1 else 1
+    if (a.actual != b.actual) return if (a.actual) 1 else -1
+    if (a.unanchored != b.unanchored) return if (a.unanchored) -1 else 1
+    return a.index-b.index
+}
+
+fun carry(t: Transaction, posts: MutableList<Posting>, o: Options, inout balances: MutableMap<String,Long>): Unit {
+    val full = o.command == "print" && printSelection(t,posts,o,o.filters)
+    for (p in posts) {
+        if (full || selected(t,p,o)) add(&balances,p.units.symbol,p.units.n)
+    }
+}
+
+fun postPlan(posts: MutableList<Posting>, day: String, o: Options, gate: String, inout balances: MutableMap<String,Long>,
+             inout output: MutableList<Entry>): Unit {
+    val budget = budgeting(o)
+    val title = if (budget) "Budget transaction" else "Forecast transaction"
+    val header = if (budget) "budget" else "forecast"
+    for (post in posts) {
+        val id = output.size
+        val t = Transaction(id,day.clone(),day.clone(),"","",title.clone(),"",header.clone())
+        var items: MutableList<Posting> = mutableListOf()
+        val p = postAs(post,post.account,budget)
+        var hidden = false
+        if (!budget && selected(t,p,o)) {
+            val symbol = p.units.symbol.clone()
+            val n = checkedAdd(balances[symbol] ?: 0L,p.units.n)
+            var env = bindings(t,p,o)
+            env["total"] = Value(1,symbol.clone(),n,p.units.style)
+            env["O"] = Value(1,symbol.clone(),n,p.units.style)
+            env["T"] = Value(1,symbol.clone(),n,p.units.style)
+            balances[symbol] = n
+            if (!truth(evalExpression(gate,&env,0))) {
+                if (o.command != "reg" || o.has("interval")) continue
+                hidden = true
+            }
+        }
+        items.add(p)
+        if (hidden) output.add(Entry(Transaction(id,day.clone(),day.clone(),"","",title.clone(),"","forecast-hidden"),items))
+        else output.add(Entry(t,items))
+    }
+}
+
+fun applyPlan(p: Schedule, day: String, o: Options, gate: String, inout balances: MutableMap<String,Long>,
+              inout output: MutableList<Entry>): Unit {
+    postPlan(p.posts,day,o,gate,&balances,&output)
+}
+
+fun scheduled(entries: MutableList<Entry>, rules: MutableList<Schedule>, o: Options): MutableList<Entry> {
+    val budget = budgeting(o)
+    val now = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+    val expr = if (o.has("--forecast")) o.opt("--forecast") else o.opt("--forecast-while")
+    var start = now.clone()
+    var until = shifted(now,1)
+    if (!budget) {
+        val years = if (o.has("--forecast-years")) integer(o.opt("--forecast-years")) else 5
+        until = offsetDay(now,"year",years)
+    }
+    var output: MutableList<Entry> = mutableListOf()
+    var balances: MutableMap<String,Long> = mutableMapOf()
+    var accounts: MutableMap<String,Boolean> = mutableMapOf()
+    var dates: MutableList<Occurrence> = mutableListOf()
+    var i = 0
+    for (e in entries) {
+        if (budget) {
+            val day = dateOf(e.transaction,o)
+            if (day < start) start = day.clone()
+            if (day >= until) until = shifted(day,1)
+            dates.add(Occurrence(day,i,true,false))
+        } else {
+            carry(e.transaction,e.posts,o,&balances)
+            var items: MutableList<Posting> = mutableListOf()
+            cloneItems(e.posts,&items)
+            output.add(Entry(renamed(e.transaction,i),items))
+        }
+        i = i+1
+    }
+    if (o.has("--begin") && budget) start = o.opt("--begin")
+    if (o.has("--end")) until = o.opt("--end")
+    i = 0
+    for (rule in rules) {
+        planNames(rule.posts,&accounts)
+        if (!o.has("--unbudgeted")) instances(rule,i,start,until,o,&dates)
+        i = i+1
+    }
+    dates.sortWith { x,y -> byDay(x,y) }
+    for (event in dates) {
+        val index = event.index
+        if (event.actual) applyActual(entries[index],o,accounts,&output)
+        else applyPlan(rules[index],event.day,o,expr,&balances,&output)
+    }
+    return output
+}
+
+fun cloneItems(posts: MutableList<Posting>, inout to: MutableList<Posting>): Unit {
+    for (p in posts) { to.add(copyPost(p)) }
+}
+
+// Preserve actual and planned amounts even when the difference is zero.
+fun budgetKey(account: String, planned: Boolean): String = (if (planned) "\0\0plan" else "\0\0actual")+account
+fun budgetAmount(inout sums: MutableMap<String,Long>, name: String, unit: String, n: Long, planned: Boolean): Unit {
+    add(&sums,code(budgetKey(name,planned),unit),if (planned) -n else n)
+}
+
+fun budgetVisible(name: String, sums: MutableMap<String,Long>, symbols: MutableList<String>): Boolean {
+    return visible(budgetKey(name,false),sums,symbols) || visible(budgetKey(name,true),sums,symbols)
+}
+
+fun hasSum(sums: MutableMap<String,Long>, key: String, units: MutableList<String>): Boolean {
+    for (s in units) {
+        if (sums.contains(code(key,s))) return true
+    }
+    return false
+}
+
+fun budgetRow(name: String, data: Accounts, styles: MutableMap<String,Style>, o: Options): String {
+    val spent = budgetKey(name,false)
+    val plan = budgetKey(name,true)
+    val actual = if (name != "" && o.has("--exchange") && !hasSum(data.sums,spent,data.units)) spaces(12) else totals(data.sums,data.units,styles,spent,12,o)
+    val hasPlan = visible(plan,data.sums,data.units)
+    val planned = if (hasPlan || name == "" || hasSum(data.sums,plan,data.units)) totals(data.sums,data.units,styles,plan,12,o) else spaces(12)
+    val difference = totals(data.sums,data.units,styles,name,12,o)
+    val a = sortTotal(spent,data.sums,data.units)
+    val b = sortTotal(plan,data.sums,data.units)
+    var percent = "0"
+    if (a != 0L && b != 0L) {
+        val ratio = rounded(multiply(divide(a,b),100000000000L),0)
+        if (ratio != 0L) percent = decimal(ratio,0,false,false)+"%"
+    }
+    val booked = replaceText(difference,"\n","\n"+spaces(26))
+    return actual+" "+planned+" "+booked+" "+right(percent,5)
+}

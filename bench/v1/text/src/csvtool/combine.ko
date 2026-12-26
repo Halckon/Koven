@@ -1,0 +1,124 @@
+package csvtool
+import koven.text.*
+
+fun catTables(t: Table, o: Options): String {
+    val byRow = o.file(0) == "rows"
+    if (!byRow && o.file(0) != "columns") die("Expected rows or columns")
+    if (o.args.size < 2) die("Missing input")
+    var rest: MutableList<Table> = mutableListOf()
+    var i = 2
+    var n = t.rows()
+    val pad = o.has("--pad")
+    while (i < o.args.size) {
+        val other = load(o.file(i),o)
+        if (pad && n < other.rows()) n = other.rows()
+        if (!pad && n > other.rows()) n = other.rows()
+        rest.add(other)
+        i = i + 1
+    }
+    val header = o.first()
+    return buildString { b ->
+        if (byRow) {
+            var r = 0
+            while (r < t.rows()) {
+                b.append(row(t,r,t.cols(r)))
+                b.append('\n')
+                r = r + 1
+            }
+            for (table in rest) {
+                r = header
+                while (r < table.rows()) {
+                    b.append(row(table,r,table.cols(r)))
+                    b.append('\n')
+                    r = r + 1
+                }
+            }
+        } else {
+            var k = 0
+            while (k < n) {
+                b.append(row(t,k,t.cols(0)))
+                for (table in rest) {
+                    b.append(',')
+                    b.append(row(table,k,table.cols(0)))
+                }
+                b.append('\n')
+                k = k + 1
+            }
+        }
+    }
+}
+
+// Prefix each component with its UTF-8 length. Embedded separators and empty
+// keys then remain distinct across multi-column joins.
+fun joinKey(t: Table, i: Int, cols: MutableList<Int>, nulls: Boolean): String {
+    var key = ""
+    for (col in cols) {
+        val part = t.get(i,col)
+        if (part == "" && !nulls) return ""
+        key = key + "${part.byteLength()}:" + part
+    }
+    return key
+}
+
+fun combined(a: Table, i: Int, b: Table, j: Int, reverse: Boolean): String {
+    val left = row(a,i,a.cols(0))
+    val right = row(b,j,b.cols(0))
+    if (reverse) return right + "," + left + "\n"
+    return left + "," + right + "\n"
+}
+
+fun unmatched(n: Int): Array<Boolean> = Array<Boolean>(n) { index -> false }
+
+fun joined(a: Table, b: Table, ac: MutableList<Int>, bc: MutableList<Int>, o: Options): String {
+    val first = o.first()
+    val reverse = o.has("--right")
+    val full = o.has("--full")
+    val outer = full || reverse || o.has("--left")
+    val nulls = o.has("--nulls")
+    val cross = o.has("--cross")
+    if (!cross && ac.size != bc.size) die("Mismatched number of join columns")
+    // Prepend in reverse row order so duplicate keys retain source order.
+    var heads: MutableMap<String, Int> = mutableMapOf()
+    var links = Array<Int>(b.rows()) { i -> -1 }
+    var k = b.rows() - 1
+    while (k >= first) {
+        val key = if (cross) "*" else joinKey(b,k,bc,nulls)
+        if (key != "") {
+            links[k] = heads[key] ?: -1
+            heads[key] = k
+        }
+        k = k - 1
+    }
+    return buildString { out ->
+        var matched = unmatched(b.rows())
+        if (first == 1 && a.rows() > 0 && b.rows() > 0) out.append(combined(a,0,b,0,reverse))
+        var i = first
+        while (i < a.rows()) {
+            val key = if (cross) "*" else joinKey(a,i,ac,nulls)
+            var j = heads[key] ?: -1
+            if (j < 0 && outer) out.append(combined(a,i,b,-1,reverse))
+            while (j >= 0) {
+                out.append(combined(a,i,b,j,reverse))
+                matched[j] = true
+                j = links[j]
+            }
+            i = i + 1
+        }
+        if (full) {
+            i = first
+            while (i < b.rows()) {
+                if (!matched[i]) out.append(combined(a,-1,b,i,reverse))
+                i = i + 1
+            }
+        } else {}
+    }
+}
+
+fun joinTables(t: Table, o: Options): String {
+    if (o.args.size != 4) die("join needs two selectors and two files")
+    val b = load(o.file(3),o)
+    val x = columns(t,o.file(0),o.first())
+    val y = columns(b,o.file(2),o.first())
+    if (o.has("--right")) return joined(b,t,y,x,o)
+    return joined(t,b,x,y,o)
+}

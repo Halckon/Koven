@@ -1,0 +1,132 @@
+package jq
+import wire.encode64
+import koven.text.*
+
+fun digit64(c: Char): Int {
+    if (c >= 'A' && c <= 'Z') return c.code-65
+    if (c >= 'a' && c <= 'z') return c.code-71
+    if (digit(c)) return c.code+4
+    if (c == '+') return 62
+    if (c == '/') return 63
+    return -1
+}
+
+fun decode64(inout p: Pool, x: Int, text: String): Int {
+    val a = text.toCharArray()
+    var data: MutableList<UByte> = mutableListOf()
+    var n = 0
+    var scale = 1
+    for (c in a) {
+        if (c == '=') break
+        val digit = digit64(c)
+        if (digit < 0) return p.fail(describe(p,x)+" is not valid base64 data")
+        n = n*64+digit
+        scale = scale*64
+        if (scale >= 256) {
+            scale = scale/256
+            data.add((n/scale).toUByte())
+            n = n%scale
+        }
+    }
+    if (scale == 64) return p.fail(describe(p,x)+" trailing base64 byte found")
+    val bytes = Array<UByte>(data.size) { i -> data[i] }
+    val decoded = decodeUtf8(bytes)
+    return when (decoded) {
+        is Ok -> p.str(decoded.success)
+        is Err -> p.fail("Invalid UTF-8 in decoded base64")
+    }
+}
+
+fun uri(text: String): String {
+    val data = text.toBytes()
+    val hex = "0123456789ABCDEF".toCharArray()
+    return buildString { b ->
+        for (byte in data) {
+            val n = byte.toInt()
+            val c = Char(n)
+            if (letter(c) || digit(c) || c == '-' || c == '.' || c == '~') b.append(c)
+            else {
+                b.append('%')
+                b.append(hex[n/16])
+                b.append(hex[n%16])
+            }
+        }
+    }
+}
+
+fun escapeField(name: String, text: String): String {
+    val chars = text.toCharArray()
+    return buildString { b ->
+        if (name == "@csv") b.append('"')
+        if (name == "@sh") b.append(Char(39))
+        for (c in chars) {
+            if (name == "@html" && c == '<') b.append("&lt;")
+            else if (name == "@html" && c == '>') b.append("&gt;")
+            else if (name == "@html" && c == '&') b.append("&amp;")
+            else if (name == "@html" && c == '"') b.append("&quot;")
+            else if (name == "@html" && c.code == 39) b.append("&apos;")
+            else if (name == "@sh" && c.code == 39) b.append("'\\''")
+            else if (name == "@tsv" && c == '\t') b.append("\\t")
+            else if (name == "@tsv" && c == '\r') b.append("\\r")
+            else if (name == "@tsv" && c == '\n') b.append("\\n")
+            else if (name == "@tsv" && c == '\\') b.append("\\\\")
+            else if (name == "@csv" && c == '"') b.append("\"\"")
+            else if (name == "ascii_upcase" && c >= 'a' && c <= 'z') b.append(Char(c.code-32))
+            else if (name == "ascii_downcase" && c >= 'A' && c <= 'Z') b.append(Char(c.code+32))
+            else b.append(c)
+        }
+        if (name == "@csv") b.append('"')
+        if (name == "@sh") b.append(Char(39))
+        b.append("")
+    }
+}
+
+fun row(inout p: Pool, name: String, x: Int): Int {
+    if (name != "@sh" && p.kind(x) != 5) return p.fail(describe(p,x)+" cannot be formatted as a row")
+    val values = if (p.kind(x) == 5) p.list(x) else one(x)
+    val sep = if (name == "@csv") "," else if (name == "@tsv") "\t" else " "
+    var result = ""
+    var start = true
+    for (v in values) {
+        if (!start) result = result+sep
+        start = false
+        if (p.kind(v) >= 5) return p.fail(describe(p,v)+" is not valid in a row")
+        if (p.kind(v) == 4) result = result+escapeField(name,p.text(v))
+        else if (v != 0 || name == "@sh") result = result+json(p,v)
+    }
+    return p.str(result)
+}
+
+fun implode(inout p: Pool, x: Int): Int {
+    if (p.kind(x) != 5) return p.fail("implode input must be an array")
+    var chars: MutableList<Char> = mutableListOf()
+    for (v in p.list(x)) {
+        if (p.kind(v) != 3 || p.text(v) == "null") return p.fail(describe(p,v)+" can't be imploded, unicode codepoint needs to be numeric")
+        val c = integer(p,v)
+        if (c < 0 || c > 1114111 || (c >= 55296 && c < 57344)) chars.add(Char(65533))
+        else chars.add(Char(c))
+    }
+    val s = buildString { b ->
+        for (c in chars) { b.append(c) }
+    }
+    return p.str(s)
+}
+
+fun formatValue(inout p: Pool, name: String, value: Int): Int {
+    if (name == "implode") return implode(&p,value)
+    if (name == "@csv" || name == "@tsv" || name == "@sh") return row(&p,name,value)
+    val s = stringOf(p,value)
+    if (name == "explode") {
+        if (p.kind(value) != 4) return p.fail("explode input must be a string")
+        var items = empty()
+        for (c in s.toCharArray()) { items.add(p.int(c.code)) }
+        return p.array(items)
+    }
+    if (name == "@text") return p.str(s.clone())
+    if (name == "@json") return p.str(json(p,value))
+    if (name == "@base64") return p.str(encode64(s.toBytes()))
+    if (name == "@base64d") return decode64(&p,value,s)
+    if (name == "@uri") return p.str(uri(s))
+    if (name == "@html" || name == "ascii_upcase" || name == "ascii_downcase") return p.str(escapeField(name,s))
+    return p.fail(name+" is not a valid format")
+}

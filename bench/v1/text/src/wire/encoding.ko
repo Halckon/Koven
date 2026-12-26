@@ -1,0 +1,52 @@
+package wire
+import koven.text.*
+
+fun escaped(n: Int): String {
+    val hex = "0123456789abcdef".toCharArray()
+    return buildString { b ->
+        b.append("\\u")
+        b.append(hex[n/4096])
+        b.append(hex[n/256%16])
+        b.append(hex[n/16%16])
+        b.append(hex[n%16])
+    }
+}
+
+public fun quote(s: String, ascii: Boolean): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        b.append('"')
+        for (c in a) {
+            if (c == '"') b.append("\\\"")
+            else if (c == '\\') b.append("\\\\")
+            else if (c == '\n') b.append("\\n")
+            else if (c == '\r') b.append("\\r")
+            else if (c == '\t') b.append("\\t")
+            else if (c.code == 8) b.append("\\b")
+            else if (c.code == 12) b.append("\\f")
+            else if (ascii && c.code >= 65536) {
+                b.append(escaped(55296+(c.code-65536)/1024))
+                b.append(escaped(56320+(c.code-65536)%1024))
+            } else if (c.code < 32 || c.code == 127 || (ascii && c.code > 127)) b.append(escaped(c.code))
+            else b.append(c)
+        }
+        b.append('"')
+    }
+}
+
+public fun encode64(data: Array<UByte>): String {
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < data.size) {
+            val x = data[i].toInt()
+            val y = if (i+1 < data.size) data[i+1].toInt() else 0
+            val z = if (i+2 < data.size) data[i+2].toInt() else 0
+            b.append(alphabet[x/4])
+            b.append(alphabet[x%4*16+y/16])
+            b.append(if (i+1 < data.size) alphabet[y%16*4+z/64] else '=')
+            b.append(if (i+2 < data.size) alphabet[z%64] else '=')
+            i = i+3
+        }
+    }
+}

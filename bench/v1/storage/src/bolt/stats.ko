@@ -1,0 +1,137 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.system.exitProcess
+import koven.text.*
+
+fun put(s: String): Unit {
+    val result = stdout.write(s)
+    if (result is Err) exitProcess(2)
+}
+
+fun percent(amount: Int, total: Int): Int {
+    if (total == 0) return 0
+    return (amount.toLong()*100L/total.toLong()).toInt()
+}
+
+class Stats(var branches: Int, var leaves: Int, var branchExtra: Int, var leafExtra: Int,
+            var branchUsed: Int, var leafUsed: Int, var inlineUsed: Int, var buckets: Int,
+            var inlineCount: Int, var keys: Int, var levels: Int, var roots: Int) {
+    inout fun include(t: Walk): Unit {
+        this.buckets = this.buckets+1
+        this.branches = this.branches+t.branches
+        this.branchExtra = this.branchExtra+t.branchExtra
+        this.branchUsed = this.branchUsed+t.branchUsed
+        this.leaves = this.leaves+t.leaves
+        this.leafExtra = this.leafExtra+t.leafExtra
+        this.leafUsed = this.leafUsed+t.leafUsed
+        if (t.inlineUsed > 0) this.inlineCount = this.inlineCount+1
+        this.inlineUsed = this.inlineUsed+t.inlineUsed
+        this.keys = this.keys+t.rows.size
+    }
+
+    borrow fun printStats(size: Int): Unit {
+        val branch = (this.branches+this.branchExtra)*size
+        val leaf = (this.leaves+this.leafExtra)*size
+        println("Aggregate statistics for ${this.roots} buckets\n")
+        println("Page count statistics")
+        println("\tNumber of logical branch pages: ${this.branches}")
+        println("\tNumber of physical branch overflow pages: ${this.branchExtra}")
+        println("\tNumber of logical leaf pages: ${this.leaves}")
+        println("\tNumber of physical leaf overflow pages: ${this.leafExtra}")
+        println("Tree statistics")
+        println("\tNumber of keys/value pairs: ${this.keys}")
+        println("\tNumber of levels in B+tree: ${this.levels}")
+        println("Page size utilization")
+        println("\tBytes allocated for physical branch pages: ${branch}")
+        println("\tBytes actually used for branch data: ${this.branchUsed} (${percent(this.branchUsed,branch)}%)")
+        println("\tBytes allocated for physical leaf pages: ${leaf}")
+        println("\tBytes actually used for leaf data: ${this.leafUsed} (${percent(this.leafUsed,leaf)}%)")
+        println("Bucket statistics")
+        println("\tTotal number of buckets: ${this.buckets}")
+        println("\tTotal number on inlined buckets: ${this.inlineCount} (${percent(this.inlineCount,this.buckets)}%)")
+        println("\tBytes used for inlined buckets: ${this.inlineUsed} (${percent(this.inlineUsed,this.leafUsed)}%)")
+    }
+}
+
+fun bucketPrefix(a: Array<UByte>, e: Item, prefix: String): Boolean {
+    val raw = prefix.toBytes()
+    if (raw.size > e.kn) return false
+    var i = 0
+    while (i < raw.size) {
+        if (a[e.k+i] != raw[i]) return false
+        i = i+1
+    }
+    return true
+}
+
+// The database root is the bucket directory. Count descendant buckets only.
+fun traverse(a: Array<UByte>, db: Catalog, p: Page, inout used: Array<Int>, inout stats: Stats,
+             level: Int, prefix: String, json: Boolean, name: String, indent: String): Unit {
+    if (level > 128) invalid()
+    val t = walk(a,db,p,&used)
+    val depth = if (level == 0) 0 else level+t.height-1
+    if (level > 0) stats.include(t)
+    if (depth > stats.levels) stats.levels = depth
+    borrow val rows = t.rows
+    if (json) {
+        var keys = 0
+        for (e in rows) {
+            if (!e.bucket) keys = keys+1
+        }
+        println(indent+"{")
+        println(indent+"    \"name\": "+name+",")
+        put(indent+"    \"keyN\": ${keys}")
+    }
+    var first = true
+    for (e in rows) {
+        if (!e.bucket) continue
+        if (level == 0) {
+            if (prefix != "" && !bucketPrefix(a,e,prefix)) continue
+            stats.roots = stats.roots+1
+        }
+        if (json) {
+            if (first) println(",\n"+indent+"    \"buckets\": [")
+            else println(",")
+        }
+        first = false
+        val childName = if (json) quote(a,e.k,e.kn,true) else ""
+        val child = nested(a,db,e)
+        traverse(a,db,child,&used,&stats,depth+1,prefix,json,childName,indent+"        ")
+    }
+    if (json) {
+        if (!first) put("\n"+indent+"    ]")
+        put("\n"+indent+"}")
+    }
+}
+
+fun examine(a: Array<UByte>, db: Catalog, cmd: String, prefix: String, from: Int): Unit {
+    var used = Array<Int>(db.limit) { i -> 0 }
+    freelist(a,db,&used)
+    if (cmd == "pages" && db.free >= 0) {
+        pages(a,db,used)
+        return
+    }
+    if (from != 0 && (from < 2 || from >= db.limit)) {
+        println("page ID (${from}) out of range [2, ${db.limit})")
+        println("1 errors found")
+        invalid()
+    }
+    val start = if (from == 0) db.root else from
+    var stats = Stats(0,0,0,0,0,0,0,0,0,0,0,0)
+    traverse(a,db,page(a,db,start),&used,&stats,0,prefix,cmd == "inspect","\"root\"","")
+    if (cmd == "inspect") println("")
+    if (cmd == "stats") stats.printStats(db.size)
+    if (cmd == "check" || cmd == "pages") {
+        var i = 2
+        while (i < db.limit) {
+            if (used[i] == 0) {
+                if (db.free >= 0 && from == 0) invalid()
+                used[i] = 2
+            }
+            i = i+1
+        }
+        if (cmd == "pages") pages(a,db,used)
+        else println("OK")
+    }
+}

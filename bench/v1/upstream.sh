@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# All source checkouts and test output live below the runner's temporary
+# directory. No credentials or previously generated executables are needed.
+set -euo pipefail
+: "${WORK:?}" "${EVIDENCE:?}"
+if [[ $# == 0 ]]; then
+    result=0
+    for phase in go bbolt cron lox goawk vectors hash jq; do
+        printf '::group::%s\n' "$phase"
+        bash "$0" "$phase" || result=1
+        printf '::endgroup::\n'
+    done
+    exit "$result"
+fi
+driver="$PWD/bench/v1/hosted.py"
+mkdir -p "$WORK/upstream/bin" "$WORK/extended/ref"
+cd "$WORK/upstream"
+export LC_ALL=C TZ=UTC GOTOOLCHAIN=local
+export GOCACHE="$WORK/gocache" GOMODCACHE="$WORK/gomod"
+export PATH="$WORK/go/bin:$PATH"
+checkout() {
+    git init -q "$1"
+    git -C "$1" fetch -q --depth=1 "https://github.com/$2.git" "$3"
+    git -C "$1" checkout -q --detach FETCH_HEAD
+    test "$(git -C "$1" rev-parse HEAD)" = "$3"
+    printf '%s\t%s\n' "$2" "$3" >> "$EVIDENCE/upstream.tsv"
+}
+archive() {
+    curl --retry 3 -fsSL --max-time 180 "$1" -o "$2"
+    printf '%s  %s\n' "$3" "$2" | sha256sum --check -
+}
+case "$1" in
+go)
+archive https://go.dev/dl/go1.27.3.linux-amd64.tar.gz "$WORK/go.tar.gz" \
+    65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
+tar -xzf "$WORK/go.tar.gz" -C "$WORK"
+go version
+;;
+bbolt)
+checkout bbolt etcd-io/bbolt eeed89eccab9a8ebfe00e5f6f18d5bbce20148e5
+(cd bbolt && go build -mod=readonly -o ../bin/bbolt ./cmd/bbolt)
+python3 "$driver" bbolt 129 bolt_cases
+;;
+cron)
+checkout supercronic aptible/supercronic f3c366a413c50a240d91f52df125c3d5d2ad2896
+mkdir "$WORK/cron"
+cp -R supercronic/cronexpr "$WORK/cron/"
+(cd "$WORK/cron" && go mod init github.com/aptible/supercronic && go build -o "$WORK/upstream/bin/cronexpr" ./cronexpr/cronexpr/main.go)
+python3 "$driver" cron 70 cron_cases
+;;
+lox)
+checkout craftinginterpreters munificent/craftinginterpreters 71981404a0e283ef6a9981fbc9c71c1e57c8f23b
+clang -O2 -std=c99 -Icraftinginterpreters/c craftinginterpreters/c/*.c -o bin/clox
+python3 "$driver" lox 246 corpora lox
+;;
+goawk)
+checkout goawk benhoyt/goawk 3ac14d1fcb42a3a28b7b6d7c855edc33ae757c0c
+(cd goawk && go build -mod=readonly -o ../bin/goawk .)
+python3 "$driver" goawk 464 corpora goawk
+;;
+vectors)
+python3 "$driver" vectors 821 awk_vectors
+;;
+hash)
+checkout blake2 BLAKE2/BLAKE2 ed1974ea83433eba7b2d95c5dcd9ac33cb847913
+(cd blake2/b2sum && clang -O2 -I../ref b2sum.c ../ref/blake2{b,s,bp,sp}-ref.c -o ../../bin/b2sum)
+checkout BLAKE3 BLAKE3-team/BLAKE3 5598db50296ffeb363f7fe37e81c99fa5eb35121
+(cd BLAKE3/b3sum && cargo build --locked --release && cp target/release/b3sum ../../bin/)
+python3 "$driver" hash 1236 hash_cases
+;;
+jq)
+checkout "$WORK/extended/ref/jq" jqlang/jq 71c2ab509a8628dbbad4bc7b3f98a64aa90d3297
+archive https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz jq.tar.gz \
+    478c9ca129fd2e3443fe27314b455e211e0d8c60bc8ff7df703873deeee580c2
+tar -xzf jq.tar.gz
+(cd jq-1.7.1 && ./configure --disable-docs --disable-shared --with-oniguruma=builtin \
+    --enable-all-static CFLAGS="-O2 -g0" && make -j 3 && cp jq ../bin/)
+python3 "$driver" jq 738 corpora jq
+;;
+*) exit 2 ;;
+esac

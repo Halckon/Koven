@@ -1,0 +1,153 @@
+package numbers
+import koven.math.*
+
+// atan2 using the existing short-interval arctangent. Handle signed
+// zero before taking ratios.
+public fun signBit(n: Double): Boolean = n < 0.0 || (n == 0.0 && 1.0/n < 0.0)
+
+public fun polar(y: Double, x: Double): Double {
+    val pi = 3.141592653589793
+    val ydir = if (signBit(y)) -1.0 else 1.0
+    if (y == 0.0) return if (signBit(x)) ydir*pi else y
+    if (x == 0.0) return ydir*(pi/2.0)
+    if (abs(x) == number("1e309").value && abs(y) == abs(x)) {
+        return ydir*(if (x > 0.0) pi/4.0 else pi*0.75)
+    }
+    val angle = arctangent(y/x)
+    return if (x > 0.0) angle else angle+ydir*pi
+}
+
+public fun logPlus(x: Double): Double {
+    val shifted = 1.0+x
+    if (shifted == 1.0) return x
+    if (shifted == 0.0) return -number("1e309").value
+    if (abs(x) > 0.5) return naturalLog(shifted)
+    val a = x/(2.0+x)
+    var term = a
+    var sum = 0.0
+    var k = 1
+    while (k <= 39) {
+        sum = sum+term/k.toDouble()
+        term = term*a*a
+        k = k+2
+    }
+    return sum*2.0
+}
+
+public fun expMinusOne(x: Double): Double {
+    if (x == 0.0) return x
+    if (abs(x) > 0.5) return exponential(x)-1.0
+    var term = x
+    var sum = x
+    var k = 2
+    while (k <= 20) {
+        term = term*x/k.toDouble()
+        sum = sum+term
+        k = k+1
+    }
+    return sum
+}
+
+// Reflect to a positive argument, then advance before using the first
+// terms of Stirling's expansion. The result is log(abs(Gamma(x))).
+public fun logGamma(x: Double): Double {
+    if (x == 1.0 || x == 2.0) return 0.0
+    if (x != 0.0 && x+x == x) return abs(x)
+    if (x <= 0.0 && floor(x) == x) return number("1e309").value
+    // Near 1 and 2 the shifted Stirling terms nearly cancel. Use the
+    // log Gamma(1+u) Taylor series with zeta(k)/k coefficients instead.
+    if (abs(x-2.0) <= 0.01) return logPlus(x-2.0)+logGamma(x-1.0)
+    if (abs(x-1.0) <= 0.01) {
+        val u = x-1.0
+        var h = 0.12550966952474304
+        h = -0.1440498967688461+u*h
+        h = 0.1695571769974082+u*h
+        h = -0.207385551028674+u*h
+        h = 0.27058080842778455+u*h
+        h = -0.40068563438653143+u*h
+        h = 0.8224670334241132+u*h
+        return u*(-0.5772156649015329+u*h)
+    }
+    if (x < 0.5) {
+        val r = x-round(x)
+        return 1.1447298858494002-naturalLog(abs(sine(3.141592653589793*r)))-logGamma(1.0-x)
+    }
+    var y = x
+    var correction = 0.0
+    while (y < 12.0) {
+        correction = correction+naturalLog(y)
+        y = y+1.0
+    }
+    val z = (1.0/y)/y
+    var c = 1.0/156.0
+    c = -691.0/360360.0+z*c
+    c = 1.0/1188.0+z*c
+    c = -1.0/1680.0+z*c
+    c = 1.0/1260.0+z*c
+    c = -1.0/360.0+z*c
+    c = 1.0/12.0+z*c
+    return (y-0.5)*naturalLog(y)-y+0.9189385332046727+c/y-correction
+}
+
+public fun gammaSign(x: Double): Int {
+    if (x == 0.0) return if (signBit(x)) -1 else 1
+    if (x > 0.0 || x == floor(x)) return 1
+    val n = floor(-x)
+    return if (n == floor(n/2.0)*2.0) -1 else 1
+}
+
+public fun gamma(x: Double): Double {
+    if (x == 0.0) return 1.0/x
+    if (x > 0.0 && x < 24.0 && x == floor(x)) {
+        var n = 1.0
+        var product = 1.0
+        while (n < x) {
+            product = product*n
+            n = n+1.0
+        }
+        return product
+    }
+    return exponential(logGamma(x))*gammaSign(x).toDouble()
+}
+
+// Evaluate erf near zero by its alternating series. For large x compute
+// erfc directly from the continued fraction for Q(1/2,x²).
+public fun errorFunction(x: Double, complementary: Boolean): Double {
+    if (x == 0.0 && !complementary) return x
+    val a = abs(x)
+    val z = a*a
+    if (a < 1.5) {
+        var term = x
+        var sum = x
+        var k = 1
+        while (k <= 36) {
+            term = -term*z/k.toDouble()
+            sum = sum+term/(2*k+1).toDouble()
+            k = k+1
+        }
+        val value = sum*1.1283791670955126
+        return if (complementary) 1.0-value else value
+    }
+    var tail = 0.0
+    if (a <= 27.25) {
+        var b = z+0.5
+        var c = 10.0.pow(290)
+        var d = 1.0/b
+        var frac = d
+        var j = 1
+        while (j <= 160) {
+            val n = j.toDouble()
+            val factor = n*(0.5-n)
+            b = b+2.0
+            d = 1.0/(b+factor*d)
+            c = b+factor/c
+            val delta = c*d
+            frac = frac*delta
+            if (abs(delta-1.0) < (2.3*10.0.pow(-16))) break
+            j = j+1
+        }
+        tail = exponential(-z)*a*frac*0.5641895835477563
+    }
+    if (complementary) return if (x < 0.0) 2.0-tail else tail
+    return if (x < 0.0) tail-1.0 else 1.0-tail
+}

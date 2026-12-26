@@ -1,0 +1,137 @@
+package linesort
+import koven.text.*
+import wire.*
+import pattern.segment
+import runes.intervalOffset
+
+fun hex(c: Char): Int {
+    if (digit(c)) return c.code-48
+    if (c >= 'a' && c <= 'f') return c.code-87
+    if (c >= 'A' && c <= 'F') return c.code-55
+    return -1
+}
+
+fun delimiter(raw: String): Array<Char> {
+    if (raw == "") fail("sort: empty delimiter",1)
+    val a = raw.toCharArray()
+    var i = 0
+    var result = ""
+    while (i < a.size) {
+        var c = a[i]
+        i = i+1
+        if (c == '\\') {
+            if (i == a.size) fail("sort: null escape sequence",1)
+            c = a[i]
+            i = i+1
+            if (c == 't') c = '\t'
+            else if (c == 'n') c = '\n'
+            else if (c == 'r') c = '\r'
+            else if (c == 'b') c = Char(8)
+            else if (c == 'v') c = Char(11)
+            else if (c == 'a') c = Char(7)
+            else if (c == 'f') c = Char(12)
+            else if (c == 'e' || c == 'E') c = Char(27)
+            else if ((c >= '0' && c <= '7') || (c == 'x' && i < a.size && hex(a[i]) >= 0)) {
+                val base = if (c == 'x') 16 else 8
+                var n = if (base == 16) 0 else hex(c)
+                val end = i+2
+                while (i < end && i < a.size && hex(a[i]) >= 0 && hex(a[i]) < base) {
+                    n = n*base+hex(a[i])
+                    i = i+1
+                }
+                c = asByte(if (n > 255) 255 else n)
+            } else if (c != '\\' && c != '"' && c.code != 39) fail("sort: invalid escape sequence '\\${c}'",1)
+        }
+        result = result+c.toString()
+    }
+    return decoded(asBytes(result)).toCharArray()
+}
+
+fun blank(c: Char): Boolean = c == ' ' || c == '\t'
+
+fun separator(a: Array<Char>, i: Int, sep: Array<Char>): Boolean {
+    if (a.size-i < sep.size) return false
+    var j = 0
+    while (j < sep.size && a[i+j] == sep[j]) { j = j+1 }
+    return j == sep.size
+}
+
+fun boundary(a: Array<Char>, part: Bound, sep: Array<Char>, start: Boolean, trim: Boolean): Int {
+    if (part.field == 0) return a.size
+    var col = 1
+    var i = 0
+    while (col < part.field && i < a.size) {
+        if (sep.size == 0) {
+            while (i < a.size && blank(a[i])) { i = i+1 }
+            while (i < a.size && !blank(a[i])) { i = i+1 }
+        } else {
+            while (i < a.size && !separator(a,i,sep)) { i = i+1 }
+            if (i < a.size) i = i+sep.size
+        }
+        col = col+1
+    }
+    if (trim || part.flags.contains("b")) {
+        while (i < a.size && blank(a[i])) { i = i+1 }
+    }
+    if (!start && part.character == 0) {
+        if (sep.size == 0) {
+            while (i < a.size && blank(a[i])) { i = i+1 }
+            while (i < a.size && !blank(a[i])) { i = i+1 }
+        } else {
+            while (i < a.size && !separator(a,i,sep)) { i = i+1 }
+        }
+    } else if (part.character > 0) {
+        i = i+part.character
+        if (start) i = i-1
+    }
+    return if (i > a.size) a.size else i
+}
+
+fun collate(a: Array<Char>, begin: Int, end: Int, table: Array<Int>, flags: String): String {
+    val dictionary = flags.contains("d")
+    val print = flags.contains("i")
+    val fold = flags.contains("f")
+    return buildString { b ->
+        var i = begin
+        while (i < end) {
+            val c = if (isByte(a[i])) 65533 else a[i].code
+            val pos = intervalOffset(table,c,4)
+            val mask = if (pos < 0) 2 else table[pos+2]
+            val ignore = (dictionary && (mask and 1) == 0) || (print && (mask and 2) == 0)
+            i = i+1
+            // The reference skip loop cannot advance beyond the final rune.
+            if (ignore && i < end) continue
+            if (c == 0) break
+            if (pos >= 0 && fold) b.append(Char(c+table[pos+3]))
+            else b.append(Char(c))
+        }
+    }
+}
+
+class Part(val text: String, val number: Double, val numeric: Boolean, val reverse: Boolean)
+
+fun prepare(a: Array<Char>, spec: Key, sep: Array<Char>, table: Array<Int>): Part {
+    val flags = spec.flags.clone()
+    val begin = boundary(a,spec.first,sep,true,spec.trim)
+    val end = boundary(a,spec.last,sep,false,spec.trim)
+    val n = flags.contains("n")
+    val modified = flags.contains("f") || flags.contains("d") || flags.contains("i")
+    val text = if (n || !modified) segment(a,begin,end) else collate(a,begin,end,table,flags)
+    val value = if (n) numeric(text) else 0.0
+    if (!modified && !n) return Part(byteKey(text),value,n,flags.contains("r"))
+    return Part(text,value,n,flags.contains("r"))
+}
+
+// Raw memcmp must compare bytes, even when invalid octets and valid UTF-8
+// occur together. Unicode marker code points alone would order them last.
+fun byteKey(text: String): String {
+    val data = asBytes(text)
+    for (octet in data) {
+        if (octet.toInt() > 127) {
+            return buildString { b ->
+                for (v in data) { b.append(Char(v.toInt())) }
+            }
+        }
+    }
+    return text.clone()
+}

@@ -1,0 +1,59 @@
+import koven.text.*
+import koven.system.exitProcess
+
+fun matrix(n: Int): Array<Double> {
+    val scale = 1.0 / n.toDouble() / n.toDouble()
+    return Array<Double>(n*n) { k ->
+        val i = k / n
+        val j = k % n
+        scale * (i-j).toDouble() * (i+j).toDouble()
+    }
+}
+
+// PLB2 prints the centre as C %f. Match its six decimal places,
+// including round-to-nearest-even at an exact half step.
+fun formatted(x: Double): String {
+    val prefix = if (x < 0.0) "-" else ""
+    val scaled = (if (x < 0.0) -x else x) * 1000000.0
+    var units = scaled.toInt()
+    val diff = scaled-units.toDouble()
+    if (diff > 0.5 || (diff == 0.5 && units%2 != 0)) units = units+1
+    var rest = "${units%1000000}"
+    while (rest.byteLength() < 6) { rest = "0" + rest }
+    return prefix + "${units/1000000}." + rest
+}
+
+fun main(args: Array<String>): Unit {
+    var n = 1500
+    if (args.size > 0) {
+        val parsed = parseInt(args[0])
+        n = when (parsed) {
+            is Ok -> parsed.success
+            is Err -> exitProcess(2)
+        }
+    }
+    val full = args.size == 2 && args[1] == "--dump"
+    if (n < 1 || n > 4096 || (args.size > 1 && !full) || (full && n > 256)) exitProcess(2)
+    val a = matrix(n)
+    val b = matrix(n)
+    var c = Array<Double>(n*n) { i -> 0.0 }
+    var i = 0
+    while (i < n) {
+        val row = i*n
+        var k = 0
+        while (k < n) {
+            val value = a[row+k]
+            val start = k*n
+            var j = 0
+            while (j < n) {
+                c[row+j] = c[row+j] + value*b[start+j]
+                j = j + 1
+            }
+            k = k + 1
+        }
+        i = i + 1
+    }
+    if (full) {
+        for (x in c) { println("${x}") }
+    } else println(formatted(c[(n/2)*n+n/2]))
+}

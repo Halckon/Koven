@@ -1,0 +1,60 @@
+package runes
+import koven.text.*
+
+// A malformed lead byte consumes exactly one byte, just as Go's DecodeRune does.
+public fun scalar(data: Array<UByte>, i: Int): Int {
+    val lead = data[i].toInt()
+    if (lead < 128) return lead
+    if (lead < 194 || lead > 244) return -1
+    val size = if (lead < 224) 2 else if (lead < 240) 3 else 4
+    if (data.size - i < size) return -1
+    var c = lead % (if (size == 2) 32 else if (size == 3) 16 else 8)
+    var j = 1
+    while (j < size) {
+        val next = data[i + j].toInt()
+        if (next < 128 || next >= 192) return -1
+        c = c * 64 + next - 128
+        j = j + 1
+    }
+    if ((size == 3 && c < 2048) || (size == 4 && c < 65536)) return -1
+    if ((c >= 55296 && c <= 57343) || c > 1114111) return -1
+    return c
+}
+
+public fun width(c: Int): Int = if (c < 128) 1 else if (c < 2048) 2 else if (c < 65536) 3 else 4
+
+public fun space(c: Int): Boolean =
+    (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 ||
+    (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+
+public fun lower(c: Int, ranges: Array<Int>): Int {
+    if (c < 0) return 65533
+    if (c >= 65 && c <= 90) return c + 32
+    if (c < 128) return c
+    var left = 0
+    var right = ranges.size / 4
+    while (left < right) {
+        val mid = (left + right) / 2
+        val a = ranges[mid * 4]
+        if (c < a) right = mid
+        else if (c > ranges[mid * 4 + 1]) left = mid + 1
+        else if ((c - a) % ranges[mid * 4 + 2] == 0) return c + ranges[mid * 4 + 3]
+        else return c
+    }
+    return c
+}
+
+// Sorted inclusive Unicode ranges with 3 columns (properties or sigma)
+// or 4 columns (sbase collation). Return the first column of a match.
+public fun intervalOffset(table: Array<Int>, c: Int, columns: Int): Int {
+    var lo = 0
+    var hi = table.size/columns
+    while (lo < hi) {
+        val mid = (lo+hi)/2
+        val index = mid*columns
+        if (table[index] > c) hi = mid
+        else if (table[index+1] < c) lo = mid+1
+        else return index
+    }
+    return -1
+}

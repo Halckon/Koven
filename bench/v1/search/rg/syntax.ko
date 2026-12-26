@@ -1,0 +1,95 @@
+package rg
+import pattern.*
+import wire.*
+import koven.text.*
+
+fun hexDigit(c: Char): Int {
+    if (c >= '0' && c <= '9') return c.code-48
+    if (c >= 'a' && c <= 'f') return c.code-87
+    if (c >= 'A' && c <= 'F') return c.code-55
+    return fatal("invalid hex escape")
+}
+
+// Lower scoped dot-all groups without changing the capture numbering.
+// The grep caller encloses each alternative in a non-capturing group.
+fun grepRegex(source: String, raw: Boolean, allowNul: Boolean): String {
+    val a = source.toCharArray()
+    return buildString { b ->
+        var stack: MutableList<Boolean> = mutableListOf()
+        var depth = 0
+        var dots = false
+        var cls = false
+        var i = 0
+        b.append("(?:")
+        while (i < a.size) {
+            val c = a[i]
+            i = i+1
+            if (c == '\\' && i < a.size) {
+                if (a[i] == 'x' && i+2 < a.size && a[i+1] != '{') {
+                    val n = hexDigit(a[i+1])*16+hexDigit(a[i+2])
+                    if (!allowNul && n == 0) fatal("NUL byte in pattern requires --text")
+                    if (raw && n >= 128) b.append(asByte(n))
+                    else b.append(segment(a,i-1,i+3))
+                    i = i+3
+                } else {
+                    b.append(c)
+                    b.append(a[i])
+                    i = i+1
+                }
+            } else if (!cls && c == '(') {
+                stack.add(dots)
+                depth = depth+1
+                if (i+2 < a.size && a[i] == '?' && (a[i+1] == 's' || a[i+1] == 'm')) {
+                    var j = i+1
+                    while (j < a.size && (a[j] == 's' || a[j] == 'm')) {
+                        if (a[j] == 's') dots = true
+                        j = j+1
+                    }
+                    if (j == a.size || a[j] != ':') fatal("expected scoped modifiers")
+                    b.append("(?:")
+                    i = j+1
+                } else b.append(c)
+            } else if (!cls && c == ')' && depth > 0) {
+                depth = depth-1
+                dots = stack.removeLast()
+                b.append(c)
+            } else if (!cls && c == '.' && dots) b.append("\\p{Any}")
+            else {
+                if (c == '[') cls = true
+                if (c == ']') cls = false
+                b.append(c)
+            }
+        }
+        b.append(')')
+    }
+}
+
+fun grepPattern(source: String, o: Config, ignore: Boolean, literal: Boolean): Regex {
+    var fold = ignore
+    var raw = o.has("no-unicode")
+    var dots = o.has("multiline-dotall")
+    var lines = o.has("multiline")
+    var text = source.clone()
+    if (!literal) {
+        while (text.startsWith("(?i)") || text.startsWith("(?-i)") || text.startsWith("(?-u)") || text.startsWith("(?s)") || text.startsWith("(?m)") || text.startsWith("(?-m)")) {
+            if (text.startsWith("(?-u)")) raw = true
+            if (text.startsWith("(?-m)")) lines = false
+            if (text.startsWith("(?m)")) lines = true
+            if (text.startsWith("(?-i)")) fold = false
+            if (text.startsWith("(?i)")) fold = true
+            if (text.startsWith("(?s)")) dots = true
+            text = cut(text,if (text.startsWith("(?-")) 5 else 4,text.byteLength())
+        }
+        text = grepRegex(text,raw,o.has("text") || o.has("null-data"))
+    }
+    val delim = if (!lines) -1 else if (o.has("null-data")) 0 else if (o.has("crlf")) 13 else 10
+    val rich = !raw && (o.has("word-regexp") || (!literal && (text.contains("\\w") || text.contains("\\W") ||
+        text.contains("\\d") || text.contains("\\D") || text.contains("\\b") || text.contains("\\B") ||
+        text.contains("\\p{") || text.contains("\\P{"))))
+    val re = compileMode(text,literal,fold,dots,delim,raw,rich)
+    // Limit the payload of the actual compiled program and property tables.
+    // The Rust automata have a different layout, so limits can differ.
+    val size = re.code.size.toLong()*16L + (re.source.size+re.table.size+re.classes.size).toLong()*4L
+    if (size > sizeLimit(o.get("regex-size-limit",""))) fatal("compiled expression exceeds size limit")
+    return re
+}

@@ -1,0 +1,24 @@
+package binary
+import koven.system.exitProcess
+import koven.text.*
+
+public fun little(data: Array<UByte>, offset: Int, width: Int): ULong {
+    if (offset < 0 || width < 0 || width > 8 || offset > data.size - width) exitProcess(2)
+    var n = 0uL
+    var i = 0
+    while (i < width) {
+        n = n or (data[offset+i].toULong() shl (8*i).toULong())
+        i = i + 1
+    }
+    return n
+}
+
+public fun field(data: Array<UByte>, offset: Int, size: Int): String {
+    if (offset < 0 || size < 0 || offset > data.size - size) exitProcess(2)
+    val bytes = Array<UByte>(size) { i -> data[offset + i] }
+    val text = decodeUtf8(bytes)
+    return when (text) {
+        is Ok -> text.success
+        is Err -> exitProcess(2)
+    }
+}

@@ -1,0 +1,155 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+
+fun accountPath(raw: String, depth: Int): String {
+    if (depth == 0) return raw.clone()
+    val parts = split(raw,":")
+    var result = parts[0].clone()
+    var i = 1
+    while (i < depth && i < parts.size) {
+        result = result+":"+parts[i]
+        i = i+1
+    }
+    return result
+}
+
+fun parent(s: String): String {
+    val a = s.toBytes()
+    var i = a.size
+    while (i > 0) {
+        i = i-1
+        if (a[i].toInt() == 58) return cut(s,0,i)
+    }
+    return ""
+}
+
+fun code(name: String, unit: String): String = name+"\0"+unit
+
+fun totals(sums: MutableMap<String,Long>, units: MutableList<String>, styles: MutableMap<String,Style>,
+           account: String, width: Int, o: Options): String {
+    var result = ""
+    for (symbol in units) {
+        val n = sums[code(account,symbol)] ?: 0L
+        if (n != 0L) {
+            if (result != "") result = result+"\n"
+            val style = styles[symbol] ?: unitStyle()
+            val shown = if (symbol != "" && !o.has("--unround") && styles.contains(symbol)) rounded(n,style.precision) else n
+            result = result+right(display(styles,symbol,shown),width)
+        }
+    }
+    return if (result == "") right("0",width) else result
+}
+
+fun symbolFor(t: Transaction, p: Posting, a: Amount, o: Options): String {
+    if (o.has("--basis") || o.has("--exchange")) return a.symbol.clone()
+    val prices = o.has("--lots") || o.has("--lot-prices")
+    val dates = o.has("--lots") || o.has("--lot-dates")
+    if (!prices && !dates) return a.symbol.clone()
+    var suffix = ""
+    if (prices && p.raw.contains(" {")) suffix = " {"+before(after(p.raw," {"),"}")+"}"
+    else if (prices && p.raw.contains(" @") && !p.raw.contains(" @@")) suffix = " {"+after(p.raw," @").trim()+"}"
+    if (dates && p.raw.contains(" [")) suffix = suffix+" ["+before(after(p.raw," ["),"]")+"]"
+    else if (dates && p.raw.contains(" @")) suffix = suffix+" ["+t.date+"]"
+    if (suffix == "") return a.symbol.clone()
+    return a.symbol+"\0"+suffix
+}
+
+fun accumulate(t: Transaction, posts: MutableList<Posting>, o: Options, depth: Int, styles: MutableMap<String,Style>,
+               inout latest: MutableMap<String,String>, inout sums: MutableMap<String,Long>, inout seen: MutableMap<String,Int>, inout currencies: MutableMap<String,Int>): Unit {
+    for (p in posts) {
+        if (!selected(t,p,o)) continue
+        val a = unit(p,o)
+        val key = a.symbol.clone()
+        val style = styles[key] ?: a.style
+        var n = if (o.has("--exchange") || o.has("--round")) rounded(a.n,style.precision) else a.n
+        if (o.has("--amount")) {
+            var env = bindings(t,p,o)
+            val value = evalExpression(o.opt("--amount"),&env,0)
+            if (value.kind != 1) unsupported("non-numeric --amount")
+            n = value.n
+        }
+        if (o.has("--invert")) n = -n
+        val account = accountPath(p.account,depth)
+        val symbol = symbolFor(t,p,a,o)
+        currencies[symbol.clone()] = 1
+        seen[account.clone()] = 1
+        add(&sums,code(ownKey(account),symbol),n)
+        add(&sums,countKey(account,true),1L)
+        if (o.command == "budget") {
+            budgetAmount(&sums,account,symbol,n,t.header == "budget")
+            budgetAmount(&sums,"",symbol,n,t.header == "budget")
+        }
+        addFamily(&sums,account,symbol,n,o)
+        addFamily(&sums,"",symbol,n,o)
+        val day = postDate(t,p,o)
+        if (t.header.startsWith("i ")) {
+            val range = day+" "+started(t)+"\0"+after(after(t.header," ")," ")
+            latest[code("clock",account)] = range
+        }
+        if (day > get(latest,"")) latest[""] = day.clone()
+        if (p.marker == "*") {
+            add(&sums,code("!"+account,symbol),n)
+            add(&sums,code("!",symbol),n)
+            if (day > get(latest,account)) latest[account.clone()] = day.clone()
+        }
+        if ((!o.has("--flat") || o.has("--percent")) && !o.has("legacy") && o.command != "equity") {
+            var name = parent(account)
+            while (name != "") {
+                if (!o.has("--flat") && !seen.contains(name)) seen[name.clone()] = 0
+                if (o.command == "budget") budgetAmount(&sums,name,symbol,n,t.header == "budget")
+                addFamily(&sums,name,symbol,n,o)
+                if (p.marker == "*") add(&sums,code("!"+name,symbol),n)
+                name = parent(name)
+            }
+        }
+    }
+}
+
+fun visible(name: String, sums: MutableMap<String,Long>, symbols: MutableList<String>): Boolean {
+    for (s in symbols) {
+        val n = sums[code(name,s)] ?: 0L
+        if (n != 0L) return true
+    }
+    return false
+}
+
+// Roll up each commodity separately, then elide parents with only one
+// visible child. Sorting after aggregation keeps deterministic output.
+fun balance(entries: MutableList<Entry>, styles: MutableMap<String,Style>, metadata: MutableMap<String,String>, o: Options): Unit {
+    val depth = if (o.has("--no-subtotal") || o.has("--collapse")) 1 else if (o.has("--depth")) integer(o.opt("--depth")) else 0
+    var sums: MutableMap<String,Long> = mutableMapOf()
+    var seen: MutableMap<String,Int> = mutableMapOf()
+    var currencies: MutableMap<String,Int> = mutableMapOf()
+    var latest: MutableMap<String,String> = mutableMapOf()
+    for (e in entries) { accumulate(e.transaction,e.posts,o,depth,styles,&latest,&sums,&seen,&currencies) }
+    var names: MutableList<String> = mutableListOf()
+    var symbols: MutableList<String> = mutableListOf()
+    for ((key,value) in seen) { names.add(key.clone()) }
+    for ((key,value) in currencies) { symbols.add(key.clone()) }
+    names.sort()
+    symbols.sort()
+    if (o.command == "equity") {
+        equity(names,symbols,sums,styles,get(latest,""))
+        return
+    }
+    var children: MutableMap<String,Int> = mutableMapOf()
+    var show: MutableMap<String,Int> = mutableMapOf()
+    var i = names.size
+    val flat = o.has("--flat") || o.has("legacy")
+    while (i > 0) {
+        i = i-1
+        val name = names[i].clone()
+        val count = children[name] ?: 0
+        val direct = seen[name] ?: 0
+        val keep = o.has("--empty") || o.has("legacy") || visible(name,sums,symbols)
+        if (keep || count > 0 || (o.command == "budget" && budgetVisible(name,sums,symbols))) {
+            if (flat || count > 1 || direct == 1) show[name.clone()] = 1
+            val key = parent(name)
+            val prev = children[key] ?: 0
+            children[key] = prev+1
+        }
+    }
+    val data = Accounts(sums,symbols)
+    renderAccounts(names,show,children,latest,data,styles,metadata,o)
+}

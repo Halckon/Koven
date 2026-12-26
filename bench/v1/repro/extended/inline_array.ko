@@ -1,0 +1,16 @@
+import koven.text.*
+class Settings(var decode: Boolean, var mode: String)
+fun label(name: String, o: Settings): String {
+    if (!o.decode) {
+        if (o.mode == "one") return name+"one"
+        return name+"many"
+    }
+    for (suffix in arrayOf(".gz",".zip")) {
+        if (name.endsWith(suffix)) return "matched"
+    }
+    return "none"
+}
+fun main(): Unit {
+    println(label(".gz",Settings(true,"a")))
+    println(label("",Settings(false,"b")))
+}

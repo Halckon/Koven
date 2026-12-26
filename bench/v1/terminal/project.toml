@@ -1,0 +1,6 @@
+schema = "koven.project"
+version = 1
+[project]
+name = "terminal"
+language-version = "1"
+source-roots = ["src"]

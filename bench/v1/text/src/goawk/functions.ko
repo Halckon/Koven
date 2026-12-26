@@ -1,0 +1,262 @@
+package goawk
+import wire.*
+import koven.text.*
+import koven.math.*
+import numbers.*
+import pattern.segment
+import runes.lower
+
+fun argument(t: MutableList<Node>, n: Node, i: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    if (i >= count(n)) return nil()
+    return eval(t,arg(n,i),&vm,&store)
+}
+
+fun changeCase(s: String, table: Array<Int>, upper: Boolean): String {
+    val chars = s.toCharArray()
+    return buildString { b ->
+        for (c in chars) {
+            if (!upper || c.code >= 128) b.append(Char(lower(c.code,table)))
+            else if (c >= 'a' && c <= 'z') b.append(Char(c.code-32))
+            else b.append(c)
+        }
+    }
+}
+
+fun length(s: String, chars: Boolean): Int = if (chars) s.toCharArray().size else byteSize(s)
+
+fun substring(s: String, pos: Double, n: Double, chars: Boolean): String {
+    val size = length(s,chars)
+    val start = if (pos <= 1.0 || pos != pos) 0 else asInt(pos)-1
+    if (start >= size || start < 0 || n <= 0.0) return ""
+    val end = if (n >= (size-start).toDouble()) size else start+asInt(n)
+    if (chars) return segment(s.toCharArray(),start,end)
+    val part = s.sliceBytes(start,end)
+    return when (part) {
+        is Ok -> part.success
+        is Err -> {
+            val data = s.toBytes()
+            val bytes = Array<UByte>(end-start) { i -> data[start+i] }
+            return decoded(bytes)
+        }
+    }
+}
+
+fun indexOf(s: String, find: String, chars: Boolean): Int {
+    val a = s.toCharArray()
+    val key = find.toCharArray()
+    var i = 0
+    while (i+key.size <= a.size) {
+        var j = 0
+        while (j < key.size && a[i+j] == key[j]) { j = j+1 }
+        if (j == key.size) return if (chars) i+1 else segment(a,0,i).byteLength()+1
+        i = i+1
+    }
+    return 0
+}
+
+fun splitArray(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    if (count(n) < 2) problem("split requires a target array")
+    val value = argument(t,n,0,&vm,&store)
+    if (vm.flow != "") return nil()
+    val target = nameAt(t,arg(n,1))
+    val array = arrayId(&vm,&store,target)
+    val fs = if (count(n) == 2) setting(vm,store,"FS") else regexText(t,arg(n,2),&vm,&store)
+    val regex = count(n) == 3 && kindAt(t,arg(n,2)) == "regex" && fs != ""
+    val s = text(vm,value)
+    val id = if (regex || fs.toCharArray().size > 1) cache(&vm,&store,fs) else -1
+    val items = if (s == "") mutableListOf<String>()
+                else if (regex) separate(s.toCharArray(),fs,false,vm.regexes,id)
+                else if (count(n) == 2 && vm.inputMode != "") csvFields(s,vm.csvSep)
+                else separate(s.toCharArray(),fs,false,vm.regexes,id)
+    clearArray(&store,array)
+    var i = 1
+    for (item in items) {
+        store[indexKey(array,i.toString())] = vm.dual(item.clone())
+        i = i+1
+    }
+    return integer(items.size)
+}
+
+fun replacement(spec: Array<Char>, input: String): String = buildString { b ->
+    var i = 0
+    while (i < spec.size) {
+        val c = spec[i]
+        i = i+1
+        if (c == '&') b.append(input)
+        else if (c == '\\' && i < spec.size && (spec[i] == '&' || spec[i] == '\\')) {
+            b.append(spec[i])
+            i = i+1
+        } else b.append(c)
+    }
+}
+
+fun substitute(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    if (count(n) < 2) problem("sub requires pattern and replacement")
+    val source = regexText(t,arg(n,0),&vm,&store)
+    val id = cache(&vm,&store,source)
+    val spec = argument(t,n,1,&vm,&store)
+    if (vm.flow != "") return nil()
+    val repl = text(vm,spec).toCharArray()
+    val target = place(t,if (count(n) == 2) 0 else arg(n,2),&vm,&store)
+    val input = text(vm,get(vm,store,target))
+    val a = input.toCharArray()
+    var pieces: MutableList<String> = mutableListOf()
+    var i = 0
+    var start = 0
+    var matched = 0
+    while (i <= a.size) {
+        val hit = findFrom(vm.regexes,id,a,i)
+        if (hit.start < 0) break
+        if (hit.start != start || hit.start == 0 || hit.end > start) {
+            pieces.add(segment(a,start,hit.start))
+            pieces.add(replacement(repl,segment(a,hit.start,hit.end)))
+            start = hit.end
+            matched = matched+1
+            if (n.name == "sub") break
+        }
+        i = if (hit.start == hit.end) hit.end+1 else hit.end
+    }
+    if (matched > 0) {
+        pieces.add(segment(a,start,a.size))
+        val result = buildString { b ->
+            for (piece in pieces) { b.append(piece) }
+        }
+        val value = vm.str(result)
+        put(&vm,&store,target,value)
+    }
+    return integer(matched)
+}
+
+fun numericFunc(name: String, a: Double, b: Double): Value {
+    if (name == "int") return num(trunc(a))
+    if (name == "sin") return num(sine(a))
+    if (name == "cos") return num(cosine(a))
+    if (name == "sqrt") return num(sqrt(a))
+    if (name == "log") {
+        if (a < 0.0) return num(sqrt(-1.0))
+        if (a == 0.0) return num(-number("1e309").value)
+        return num(naturalLog(a))
+    }
+    if (name == "exp") return num(exponential(a))
+    if (name == "atan2") {
+        if (b > 0.0) return num(arctangent(a/b))
+        if (b < 0.0) return num(arctangent(a/b)+(if (a < 0.0) -3.141592653589793 else 3.141592653589793))
+        return num(if (a < 0.0) -1.5707963267948966 else if (a > 0.0) 1.5707963267948966 else 0.0)
+    }
+    unsupported(name)
+}
+
+fun builtin(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    val name = n.name.clone()
+    if (name == "sub" || name == "gsub") return substitute(t,n,&vm,&store)
+    if (name == "split") return splitArray(t,n,&vm,&store)
+    if (name == "sprintf") {
+        val args = argumentsOf(t,n,&vm,&store)
+        if (vm.flow != "") return nil()
+        return vm.str(format(vm,args))
+    }
+    val x = argument(t,n,0,&vm,&store)
+    if (vm.flow != "") return nil()
+    if (name == "srand" || name == "rand") return random(&vm,name,x,count(n))
+    if (name == "length") {
+        if (x.tag == 4) return integer(indexes(store,x.id).size)
+        val s = if (count(n) == 0) currentLine(vm) else text(vm,x)
+        return integer(length(s,vm.chars))
+    }
+    val s = text(vm,x)
+    if (name == "tolower") return vm.str(changeCase(s,vm.lower,false))
+    if (name == "toupper") return vm.str(changeCase(s,vm.upper,true))
+    if (name == "match" && count(n) == 2) {
+        val regex = regexText(t,arg(n,1),&vm,&store)
+        val found = test(&vm,&store,s,regex,true)
+        return global(store,"RSTART")
+    }
+    val y = argument(t,n,1,&vm,&store)
+    if (vm.flow != "") return nil()
+    if (name == "index") return integer(indexOf(s,text(vm,y),vm.chars))
+    if (name == "substr") {
+        val value = argument(t,n,2,&vm,&store)
+        val size = if (count(n) >= 3) numberOf(vm,value) else s.byteLength().toDouble()
+        val start = numberOf(vm,y)
+        return vm.str(substring(s,start,size,vm.chars))
+    }
+    if (name == "close" || name == "fflush" || name == "system") return ioFunction(&vm,&store,name,s)
+    return numericFunc(name,numberOf(vm,x),numberOf(vm,y))
+}
+
+// Array arguments alias the caller's map. Scalars and trailing locals are
+// scoped by call frame. Global variables keep their original names.
+fun call(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    val symbol = global(store,"&"+n.name)
+    if (symbol.tag == 0) return builtin(t,n,&vm,&store)
+    val def = asInt(symbol.n)
+    return userFunction(t,n,def,&vm,&store)
+}
+
+fun bindParams(t: MutableList<Node>, n: Node, def: Int, frame: Int,
+               inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    var i = 0
+    while (i < arity(t,def)) {
+        val param = nameAt(t,argAt(t,def,i))
+        val key = "${frame}:"+param
+        var value = nil()
+        if (i < count(n)) {
+            val actual = arg(n,i)
+            if (kindAt(t,actual) == "var" && store.contains("?"+n.name+":"+param)) {
+                val id = arrayId(&vm,&store,nameAt(t,actual))
+                value = Value(4,0.0,id)
+            } else value = eval(t,actual,&vm,&store)
+        }
+        store[key] = value
+        i = i+1
+    }
+}
+
+fun popFrame(t: MutableList<Node>, def: Int, frame: Int, inout store: MutableMap<String,Value>): Unit {
+    var i = arity(t,def)
+    while (i > 0) {
+        i = i-1
+        val param = nameAt(t,argAt(t,def,i))
+        val old = store.remove("${frame}:"+param)
+    }
+}
+
+// Execute a direct tail call in the current interpreter loop, counting
+// logical frames separately from the frozen compiler's native stack.
+fun userFunction(t: MutableList<Node>, n: Node, def: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    val parent = vm.frame
+    val body = left(t,def)
+    val size = arity(t,body)
+    val last = if (size > 0) argAt(t,body,size-1) else 0
+    val tail = left(t,last)
+    val lastKind = kindAt(t,last)
+    val recur = (lastKind == "expr" || lastKind == "return") && kindAt(t,tail) == "call" && nameAt(t,tail) == n.name
+    var frame = vm.unique()
+    bindParams(t,n,def,frame,&vm,&store)
+    if (vm.flow != "") return nil()
+    var depth = 0
+    var result = nil()
+    while (true) {
+        depth = depth+1
+        if (depth > 1000) problem("calling \""+n.name+"\" exceeded maximum call depth of 1000")
+        vm.frame = frame
+        var i = 0
+        val end = if (recur) size-1 else size
+        while (i < end && vm.flow == "") {
+            execute(t,argAt(t,body,i),&vm,&store)
+            i = i+1
+        }
+        if (!recur || vm.flow != "") break
+        val next = vm.unique()
+        bindParams(t,t[tail],def,next,&vm,&store)
+        popFrame(t,def,frame,&store)
+        frame = next
+    }
+    if (vm.flow == "return") {
+        if (depth == 1 || lastKind == "return") result = vm.result
+        vm.flow = ""
+    }
+    vm.frame = parent
+    popFrame(t,def,frame,&store)
+    return result
+}

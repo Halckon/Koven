@@ -1,0 +1,245 @@
+package jq
+import koven.text.*
+import koven.math.*
+import pattern.segment
+
+fun append(inout items: MutableList<Int>, more: MutableList<Int>): Unit {
+    if (items.size+more.size > 1000000) unsupported("stream limit")
+    for (v in more) { items.add(v) }
+}
+
+fun first(items: MutableList<Int>): Int = if (items.size == 0) -1 else items[0]
+
+fun integer(p: Pool, x: Int): Int {
+    val n = p.n(x)
+    if (n >= 2147483647.0) return 2147483647
+    if (n <= -2147483647.0) return -2147483647
+    if (n != n) return 0
+    return n.toInt()
+}
+
+fun describe(p: Pool, x: Int): String {
+    val text = json(p,x).toCharArray()
+    val valText = if (text.size > 14) segment(text,0,11)+"..." else segment(text,0,text.size)
+    return typeName(p.kind(x))+" ("+valText+")"
+}
+
+fun slice(inout p: Pool, x: Int, a: Int, b: Int): Int {
+    if (x == 0) return 0
+    val k = p.kind(x)
+    if (k != 5 && k != 4) return p.fail("Cannot index "+typeName(k)+" with object")
+    if ((a > 0 && p.kind(a) != 3) || (b > 0 && p.kind(b) != 3)) return p.fail("Start and end indices of a slice must be numbers")
+    val text = p.text(x).toCharArray()
+    val n = if (k == 5) p.size(x) else text.size
+    var i = bounds(p,a,n,false)
+    val end = bounds(p,b,n,true)
+    if (k == 4) return p.str(segment(text,i,if (i > end) i else end))
+    var items = empty()
+    while (i < end) {
+        items.add(p.at(x,i))
+        i = i+1
+    }
+    return p.array(items)
+}
+
+fun index(inout p: Pool, x: Int, key: Int): Int {
+    val k = p.kind(x)
+    val which = p.kind(key)
+    if (which == 4) {
+        if (x == 0) return 0
+        val field = p.text(key)
+        if (k != 6) return p.fail("Cannot index "+typeName(k)+" with string "+json(p,key))
+        val value = p.get(x,field)
+        return if (value < 0) 0 else value
+    }
+    if (which == 3 && (k == 5 || x == 0)) {
+        if (isNan(p,key)) return 0
+        val raw = integer(p,key)
+        val pos = if (raw < 0) raw+p.size(x) else raw
+        if (pos < 0 || pos >= p.size(x)) return 0
+        return p.at(x,pos)
+    }
+    if (which == 6 && (k == 4 || k == 5 || x == 0)) {
+        val lo = p.get(key,"start")
+        val hi = p.get(key,"end")
+        if (lo < 0 && hi < 0) return p.fail("Array slice indices must be integers")
+        return slice(&p,x,lo,hi)
+    }
+    if (k == 5 && which == 5) return indices(&p,x,key,"indices")
+    return p.fail("Cannot index "+typeName(k)+" with "+typeName(which))
+}
+
+fun iterate(inout p: Pool, x: Int): MutableList<Int> {
+    if (p.kind(x) >= 5) return p.list(x)
+    val e = p.fail("Cannot iterate over "+typeName(p.kind(x))+" ("+json(p,x)+")")
+    return empty()
+}
+
+fun indices(inout p: Pool, x: Int, key: Int, mode: String): Int {
+    var hits = empty()
+    var i = 0
+    if (p.kind(x) == 4 && p.kind(key) == 4) {
+        val text = p.text(x).toCharArray()
+        val needle = p.text(key).toCharArray()
+        while (needle.size > 0 && i+needle.size <= text.size) {
+            var j = 0
+            while (j < needle.size && text[i+j] == needle[j]) { j = j+1 }
+            if (j == needle.size) {
+                hits.add(p.int(i))
+                i = i+1
+            } else i = i+1
+        }
+    } else if (p.kind(x) == 5) {
+        val sub = p.kind(key) == 5
+        val n = if (sub) p.size(key) else 1
+        while (n > 0 && i+n <= p.size(x)) {
+            var j = 0
+            while (j < n) {
+                val item = if (sub) p.at(key,j) else key
+                if (compare(p,p.at(x,i+j),item) != 0) break
+                j = j+1
+            }
+            if (j == n) hits.add(p.int(i))
+            i = i+1
+        }
+    } else if (x == 0) return 0
+    else return p.fail("Cannot index "+typeName(p.kind(x))+" with "+typeName(p.kind(key)))
+    if (mode == "indices") return p.array(hits)
+    if (hits.size == 0) return 0
+    return if (mode == "index") hits[0] else hits[hits.size-1]
+}
+
+fun splitText(inout p: Pool, text: String, sep: String): Int {
+    var list = empty()
+    if (sep == "") {
+        for (c in text.toCharArray()) { list.add(p.str(c.toString())) }
+    } else if (text != "") {
+        val parts = text.split(sep)
+        when (parts) {
+            is Ok -> {
+                for (s in parts.success) { list.add(p.str(s.clone())) }
+            }
+            is Err -> return p.fail("Invalid separator")
+        }
+    }
+    return p.array(list)
+}
+
+fun repeatText(inout p: Pool, s: String, n: Int): Int {
+    if (n < 0) return 0
+    if (s == "") return p.str("")
+    if (n > 16777216/s.byteLength()) unsupported("string limit")
+    val result = buildString { b ->
+        var i = 0
+        while (i < n) {
+            b.append(s)
+            i = i+1
+        }
+    }
+    return p.str(result)
+}
+
+fun containsValue(p: Pool, x: Int, y: Int): Boolean {
+    val k = p.kind(x)
+    if (k != p.kind(y)) return false
+    if (k == 4) return p.text(x).contains(p.text(y))
+    if (k < 5) return compare(p,x,y) == 0
+    var i = 0
+    while (i < p.size(y)) {
+        val v = p.at(y,i)
+        if (k == 6) {
+            val field = p.get(x,p.key(y,i))
+            if (field < 0 || !containsValue(p,field,v)) return false
+        } else {
+            var j = 0
+            while (j < p.size(x) && !containsValue(p,p.at(x,j),v)) { j = j+1 }
+            if (j == p.size(x)) return false
+        }
+        i = i+1
+    }
+    return true
+}
+
+fun merge(inout p: Pool, x: Int, y: Int, deep: Boolean): Int {
+    var keys = p.keys(x)
+    var data = p.list(x)
+    var i = 0
+    while (i < p.size(y)) {
+        val name = p.key(y,i)
+        var v = p.at(y,i)
+        val old = p.get(x,name)
+        if (deep && old >= 0 && p.kind(old) == 6 && p.kind(v) == 6) v = merge(&p,old,v,true)
+        put(&keys,&data,name,v)
+        i = i+1
+    }
+    return p.obj(keys,data)
+}
+
+fun numberOp(inout p: Pool, op: String, x: Int, y: Int): Int {
+    if (isNan(p,x) || isNan(p,y)) return notNumber(&p)
+    val a = p.n(x)
+    val b = p.n(y)
+    if (op == "+") return p.num(a+b)
+    if (op == "-") return p.num(a-b)
+    if (op == "*") return p.num(a*b)
+    if (op == "/" && b != 0.0) return p.num(a/b)
+    if (op == "%" && integer(p,y) != 0) return remainder(&p,a,b)
+    val msg = if (op == "/") " cannot be divided because the divisor is zero" else " cannot be divided (remainder) because the divisor is zero"
+    return p.fail(describe(p,x)+" and "+describe(p,y)+msg)
+}
+
+fun binary(inout p: Pool, op: String, x: Int, y: Int): Int {
+    if (precedence(op) == 8) {
+        val c = compare(p,x,y)
+        if (op == "==") return boolean(c == 0)
+        if (op == "!=") return boolean(c != 0)
+        if (op == "<=") return boolean(c <= 0)
+        if (op == ">=") return boolean(c >= 0)
+        if (op == "<") return boolean(c < 0)
+        return boolean(c > 0)
+    }
+    if (op == "//") return if (truth(x)) x else y
+    val a = p.kind(x)
+    val b = p.kind(y)
+    if (a == 3 && b == 3) return numberOp(&p,op,x,y)
+    if (op == "+") {
+        if (x == 0) return y
+        if (y == 0) return x
+        if (a == 4 && b == 4) return p.str(p.text(x)+p.text(y))
+        if (a == 5 && b == 5) {
+            var data = p.list(x)
+            append(&data,p.list(y))
+            return p.array(data)
+        }
+        if (a == 6 && b == 6) return merge(&p,x,y,false)
+    }
+    if (op == "-" && a == 5 && b == 5) {
+        var data = empty()
+        for (v in p.list(x)) {
+            var j = 0
+            while (j < p.size(y) && compare(p,v,p.at(y,j)) != 0) { j = j+1 }
+            if (j == p.size(y)) data.add(v)
+        }
+        return p.array(data)
+    }
+    if (op == "*") {
+        if (a == 6 && b == 6) return merge(&p,x,y,true)
+        if (a == 4 && b == 3) {
+            val s = p.text(x)
+            val n = if (isNan(p,y) || p.n(y) < 0.0) -1 else integer(p,y)
+            return repeatText(&p,s,n)
+        }
+        if (a == 3 && b == 4) {
+            val s = p.text(y)
+            val n = if (isNan(p,x) || p.n(x) < 0.0) -1 else integer(p,x)
+            return repeatText(&p,s,n)
+        }
+    }
+    if (op == "/" && a == 4 && b == 4) {
+        val s = p.text(x)
+        val sep = p.text(y)
+        return splitText(&p,s,sep)
+    }
+    val verb = if (op == "+") "added" else if (op == "-") "subtracted" else if (op == "*") "multiplied" else "divided"
+    return p.fail(describe(p,x)+" and "+describe(p,y)+" cannot be "+verb)
+}

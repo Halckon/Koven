@@ -1,0 +1,5 @@
+import koven.algorithms.*
+fun main(): Unit {
+    var values = mutableListOf(2,1)
+    values.sortWith { x,y -> (x-y)*values.size }
+}

@@ -1,0 +1,141 @@
+package rg
+import koven.text.*
+import koven.io.*
+import pattern.*
+
+fun textFile(path: String): String {
+    val file = File.readText(path,1048576)
+    return when (file) {
+        is Ok -> file.success
+        is Err -> ""
+    }
+}
+
+fun loadIgnore(path: String, base: String, fold: Boolean, priority: Int, inout rules: MutableList<Rule>): Unit {
+    val data = textFile(path)
+    for (s in data.lines()) {
+        if (s == "" || s == "/" || s == "!" || s.startsWith("#")) continue
+        var line = s.clone()
+        if (s.contains("[") && !s.contains("]")) {
+            line = buildString { b ->
+                for (c in s.toCharArray()) {
+                    if (c == '[') b.append('\\')
+                    b.append(c)
+                }
+            }
+        }
+        rules.add(scopedRule(line,false,fold,base,priority))
+    }
+}
+
+fun join(base: String, path: String): String {
+    if (path.startsWith("/") || base == "" || base == ".") return path.clone()
+    if (path == "" || path == ".") return base.clone()
+    if (base.endsWith("/")) return base + path
+    return base + "/" + path
+}
+
+fun worktree(path: String, base: String, fold: Boolean, inout rules: MutableList<Rule>): Unit {
+    val git = join(path,".git")
+    val pointer = textFile(git).trim()
+    if (!pointer.startsWith("gitdir: ")) {
+        loadIgnore(git + "/info/exclude",base,fold,2,&rules)
+        return
+    }
+    val ref = cut(pointer,8,pointer.byteLength())
+    var dir = join(path,ref)
+    var common = textFile(dir + "/commondir").trim()
+    if (common == "" && !ref.startsWith("/")) {
+        dir = ref.clone()
+        common = textFile(ref + "/commondir").trim()
+    }
+    loadIgnore(join(dir,common) + "/info/exclude",base,fold,2,&rules)
+}
+
+fun globalExclude(o: Config, root: String, fold: Boolean, inout rules: MutableList<Rule>): Unit {
+    val config = o.get("host-git-config","")
+    if (config == "" || o.has("no-ignore-global")) return
+    var active = false
+    for (line in textFile(config).lines()) {
+        val s = line.trim()
+        if (s.startsWith("[")) active = s == "[core]"
+        else if (active) {
+            val pair = parts(s,"=")
+            if (pair.size == 2 && (pair[0].trim() == "excludesFile" || pair[0].trim() == "excludesfile")) {
+                val path = pair[1].trim()
+                loadIgnore(path,root,fold,1,&rules)
+            }
+        }
+    }
+}
+
+fun localRules(path: String, base: String, git: Boolean, repo: Boolean, o: Config, inout rules: MutableList<Rule>): Unit {
+    if (o.has("no-ignore")) return
+    val fold = o.has("ignore-file-case-insensitive")
+    if (git && !o.has("no-ignore-vcs")) {
+        if (repo && !o.has("no-ignore-exclude")) worktree(path,base,fold,&rules)
+        loadIgnore(join(path,".gitignore"),base,fold,3,&rules)
+    }
+    if (!o.has("no-ignore-dot")) {
+        loadIgnore(join(path,".ignore"),base,fold,4,&rules)
+        loadIgnore(join(path,".rgignore"),base,fold,5,&rules)
+    }
+}
+
+fun gitRoot(path: String): Boolean {
+    val check = File.readBytes(join(path,".git"),0)
+    return when (check) {
+        is Ok -> true
+        is Err -> check.error.kind != IoErrorKind.NotFound
+    }
+}
+
+fun logicalPath(o: Config, root: String): String {
+    val cwd = o.get("host-cwd","")
+    var path = join(cwd,root)
+    while (path.startsWith("./")) { path = cut(path,2,path.byteLength()) }
+    while (path.endsWith("/") && path != "/") { path = cut(path,0,path.byteLength()-1) }
+    if (path == ".") return ""
+    return path
+}
+
+fun parentOf(path: String): String {
+    if (path == "" || path == "." || path == ".." || path.endsWith("/..")) return join(path,"..")
+    val a = path.toCharArray()
+    var i = a.size
+    while (i > 0 && a[i-1] != '/') { i = i-1 }
+    if (i == 0) return "."
+    if (i == 1) return "/"
+    return segment(a,0,i-1)
+}
+
+// Absolute roots or --host-cwd give an exact path all the way to /.
+// Without getcwd, ancestor basename rules remain usable for relative paths.
+// Do not guess unknown directory names for anchored rules.
+fun ancestorRules(root: String, o: Config, inout rules: MutableList<Rule>): Boolean {
+    if (o.has("no-ignore")) return false
+    var chain: MutableList<String> = mutableListOf()
+    var path = root.clone()
+    var repo = -1
+    var i = 0
+    val max = if (root.startsWith("/")) 128 else 16
+    while (i <= max) {
+        if (repo == -1 && gitRoot(if (path == "") "." else path.clone())) repo = i
+        if (i != 0) chain.add(path.clone())
+        if (path == "/") break
+        path = parentOf(path)
+        i = i+1
+    }
+    val any = o.has("no-require-git")
+    if (repo >= 0 || any) globalExclude(o,root,o.has("ignore-file-case-insensitive"),&rules)
+    if (!o.has("no-ignore-parent")) {
+        i = chain.size
+        while (i > 0) {
+            val parent = chain[i-1].clone()
+            val base = if (parent == ".") "" else parent.clone()
+            localRules(parent,base,any || i <= repo,i == repo,o,&rules)
+            i = i-1
+        }
+    }
+    return any || repo >= 0
+}

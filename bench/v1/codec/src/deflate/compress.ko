@@ -1,0 +1,170 @@
+package deflate
+
+class Writer(var out: MutableList<UByte>, var word: Int, var used: Int) {
+    inout fun put(value: Int, n: Int): Unit {
+        this.word = this.word or (value shl this.used)
+        this.used = this.used+n
+        while (this.used >= 8) {
+            this.out.add((this.word and 255).toUByte())
+            this.used = this.used-8
+            this.word = this.word shr 8
+        }
+    }
+    inout fun pad(): Unit {
+        if (this.used != 0) {
+            val n = 8-this.used
+            this.put(0,n)
+        }
+    }
+}
+
+fun reverse(value: Int, length: Int): Int {
+    var n = value
+    var out = 0
+    var i = 0
+    while (i < length) {
+        out = out*2 + n%2
+        n = n/2
+        i = i+1
+    }
+    return out
+}
+
+fun fixedCode(n: Int): Int {
+    if (n < 144) return reverse(n+48,8)
+    if (n < 256) return reverse(n-144+400,9)
+    if (n < 280) return reverse(n-256,7)
+    return reverse(n-280+192,8)
+}
+
+fun fixedBits(n: Int): Int = if (n < 144) 8 else if (n < 256) 9 else if (n < 280) 7 else 8
+
+fun stored(a: Array<UByte>, offset: Int, last: Boolean): Array<UByte> {
+    var w = Writer(mutableListOf(),0,0)
+    var i = offset
+    while (true) {
+        val n = if (a.size-i < 65535) a.size-i else 65535
+        w.put(if (i+n == a.size && last) 1 else 0,8)
+        w.put(n,16)
+        w.put(65535-n,16)
+        val end = i+n
+        while (i < end) {
+            w.out.add(a[i])
+            i = i+1
+        }
+        if (end == a.size) break
+    }
+    return bytes(w.out)
+}
+
+fun hash3(a: Array<UByte>, i: Int): Int =
+    ((a[i].toInt()*251 + a[i+1].toInt())*251 + a[i+2].toInt()) and 65535
+
+fun reference(inout w: Writer, base: Array<Int>, codes: Array<Int>, n: Int, back: Int): Unit {
+    val k = lenCode(base,n)
+    w.put(codes[k+257],fixedBits(k+257))
+    w.put(n-base[k],lenBits(k))
+    val d = distCode(back)
+    w.put(reverse(d,5),5)
+    w.put(back-distance(d),distanceBits(d))
+}
+
+fun finish(inout w: Writer, last: Boolean): Unit {
+    if (!last) {
+        // Sync flush: a non-final empty stored block aligns the next chunk.
+        w.put(0,3)
+        w.pad()
+        w.put(0,16)
+        w.put(65535,16)
+    }
+    w.pad()
+}
+
+// Hash chains cover the 32 KiB history. A worker can seed the same window
+// from the preceding input while its neighbour is still compressing.
+public fun pack(a: Array<UByte>, offset: Int, level: Int, last: Boolean): Array<UByte> =
+    packWith(a,offset,level,last,"")
+
+public fun packWith(a: Array<UByte>, offset: Int, level: Int, last: Boolean, strategy: String): Array<UByte> {
+    if (offset < 0 || offset > a.size || offset > 32768) invalid("bad compression prefix")
+    if (level == 0) return stored(a,offset,last)
+    val match = strategy != "huffman"
+    val runs = strategy == "rle"
+    val filtered = strategy == "filtered"
+    val adaptive = level >= 3 && a.size-offset >= 64 && a.size-offset <= 1048576
+    var tokens: MutableList<Int> = mutableListOf()
+    val probes = if (level < 3) 4 else if (level < 6) 16 else if (level < 8) 64 else 256
+    val base = lengths()
+    val codes = Array<Int>(288) { i -> fixedCode(i) }
+    var heads = Array<Int>(65536) { i -> -1 }
+    var prev = Array<Int>(32768) { i -> -1 }
+    var w = Writer(mutableListOf(),0,0)
+    w.put(if (last) 3 else 2,3)
+    var i = 0
+    while (i < a.size) {
+        var best = 2
+        var back = 0
+        if (i >= offset && i+2 < a.size && match) {
+            val max = if (a.size-i < 258) a.size-i else 258
+            var j = heads[hash3(a,i)]
+            var remaining = probes
+            if (runs) {
+                j = i-1
+                remaining = 1
+            }
+            while (j >= 0 && i-j <= 32768 && remaining > 0) {
+                if (a[j+best] == a[i+best]) {
+                    var n = 0
+                    while (n < max && a[j+n] == a[i+n]) { n = n+1 }
+                    if (n > best) {
+                        best = n
+                        back = i-j
+                        if (n == max) break
+                    }
+                }
+                j = prev[j%32768]
+                remaining = remaining-1
+            }
+        }
+        var advance = 1
+        if (i >= offset) {
+            if (back > 0 && (!filtered || best > 5)) {
+                reference(&w,base,codes,best,back)
+                if (adaptive) tokens.add(best*32768+back-1)
+                advance = best
+            } else {
+                val literal = a[i].toInt()
+                if (adaptive) tokens.add(literal)
+                w.put(codes[literal],fixedBits(literal))
+            }
+        }
+        while (advance > 0) {
+            if (i+2 < a.size) {
+                val hash = hash3(a,i)
+                prev[i%32768] = heads[hash]
+                heads[hash] = i
+            }
+            i = i+1
+            advance = advance-1
+        }
+    }
+    w.put(codes[256],7)
+    finish(&w,last)
+    if (adaptive) {
+        val packed = dynamicBlock(tokens,last)
+        if (packed.size > 0 && packed.size < w.out.size && packed.size <= a.size-offset+5) return packed
+    }
+    val n = a.size-offset
+    if (w.out.size > n + 5*(n/65535+1)) return stored(a,offset,last)
+    return bytes(w.out)
+}
+
+public fun zlib(data: Array<UByte>, level: Int): Array<UByte> {
+    var out: MutableList<UByte> = mutableListOf()
+    out.add(120u)
+    out.add(1u)
+    val body = pack(data,0,level,true)
+    append(&out,body)
+    put32(&out,adler32(data),false)
+    return bytes(out)
+}

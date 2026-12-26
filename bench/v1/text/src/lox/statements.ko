@@ -1,0 +1,192 @@
+package lox
+import koven.text.*
+
+fun variable(inout p: Parser): Int {
+    val i = p.pos
+    val line = p.line()
+    val name = p.id("Expect variable name.")
+    val key = declare(&p,name,i)
+    p.pending = key
+    var value = 0
+    if (p.eat("=")) value = expression(&p,1)
+    p.pending = -1
+    p.expect(";","Expect ';' after variable declaration.")
+    return p.add("var","",line,key,value,0)
+}
+
+fun statements(inout p: Parser, nested: Boolean): Int {
+    val line = p.line()
+    var list: MutableList<Int> = mutableListOf()
+    while (p.peek() != "eof" && (!nested || p.peek() != "}")) {
+        val index = p.pos
+        val stmt = declaration(&p)
+        list.add(stmt)
+        if (index == p.pos) p.advance()
+    }
+    if (nested) p.expect("}","Expect '}' after block.")
+    return p.many("block","",line,0,0,list)
+}
+
+// 0 is script, 1 ordinary function, 2 method and 3 initializer.
+fun function(inout p: Parser, method: Boolean): Int {
+    val i = p.pos
+    val line = p.line()
+    val name = p.id("Expect function name.")
+    val binding = if (method) 0 else declare(&p,name,i)
+    val oldFunction = p.function
+    val oldKind = p.functionKind
+    val oldBase = p.localBase
+    val oldConstants = p.constants
+    val oldCount = p.captured
+    p.function = i
+    p.functionKind = if (!method) 1 else if (name == "init") 3 else 2
+    p.constants = 0
+    p.captured = 0
+    p.localBase = p.locals.size
+    p.scope = p.scope+1
+    p.expect("(","Expect '(' after function name.")
+    var args: MutableList<Int> = mutableListOf()
+    if (p.peek() != ")") {
+        while (true) {
+            val index = p.pos
+            if (args.size >= 255) p.problem(index,"Can't have more than 255 parameters.")
+            val param = p.id("Expect parameter name.")
+            args.add(declare(&p,param,index))
+            if (!p.eat(",")) break
+        }
+    }
+    p.expect(")","Expect ')' after parameters.")
+    p.expect("{","Expect '{' before function body.")
+    val body = statements(&p,true)
+    p.endScope()
+    p.function = oldFunction
+    p.functionKind = oldKind
+    p.localBase = oldBase
+    p.constants = oldConstants
+    p.captured = oldCount
+    return p.many("fun",name,line,binding,body,args)
+}
+
+fun classStatement(inout p: Parser): Int {
+    val i = p.pos
+    val line = p.line()
+    val name = p.id("Expect class name.")
+    val binding = declare(&p,name,i)
+    val previous = p.classKind
+    p.classKind = 1
+    var parent = 0
+    if (p.eat("<")) {
+        val j = p.pos
+        val base = p.id("Expect superclass name.")
+        if (base == name) p.problem(j,"A class can't inherit from itself.")
+        parent = resolve(&p,base,j)
+        p.classKind = 2
+    }
+    p.expect("{","Expect '{' before class body.")
+    var methods: MutableList<Int> = mutableListOf()
+    while (p.peek() != "}" && p.peek() != "eof") {
+        val index = p.pos
+        methods.add(function(&p,true))
+        if (index == p.pos) p.advance()
+    }
+    p.expect("}","Expect '}' after class body.")
+    p.classKind = previous
+    return p.many("class",name,line,binding,parent,methods)
+}
+
+fun loop(inout p: Parser, line: Int, isFor: Boolean): Int {
+    p.expect("(","Expect '(' before loop condition.")
+    var init = 0
+    if (isFor) {
+        p.scope = p.scope+1
+        if (p.eat("var")) init = variable(&p)
+        else if (!p.eat(";")) {
+            val start = expression(&p,1)
+            p.expect(";","Expect ';' after expression.")
+            init = p.add("expr","",line,start,0,0)
+        }
+    }
+    val begin = p.nodes.size
+    var condition = 0
+    if (isFor && p.peek() == ";") condition = p.add("true","",line,0,0,0)
+    else condition = expression(&p,1)
+    var next = 0
+    if (isFor) {
+        p.expect(";","Expect ';' after loop condition.")
+        if (p.peek() != ")") next = expression(&p,1)
+    }
+    p.expect(")","Expect ')' after loop condition.")
+    val body = statement(&p)
+    val last = p.pos-1
+    if (p.nodes.size-begin > 32767) p.problem(last,"Loop body too large.")
+    val repeat = p.add("loop","",line,condition,body,next)
+    if (!isFor) return repeat
+    p.endScope()
+    var program: MutableList<Int> = mutableListOf()
+    if (init != 0) program.add(init)
+    program.add(repeat)
+    return p.many("block","",line,0,0,program)
+}
+
+fun statement(inout p: Parser): Int {
+    val i = p.pos
+    val line = p.line()
+    if (p.eat("{")) {
+        p.scope = p.scope+1
+        val block = statements(&p,true)
+        p.endScope()
+        return block
+    }
+    if (p.eat("if")) {
+        p.expect("(","Expect '(' after 'if'.")
+        val condition = expression(&p,1)
+        p.expect(")","Expect ')' after condition.")
+        val yes = statement(&p)
+        var no = 0
+        if (p.eat("else")) no = statement(&p)
+        return p.add("if","",line,condition,yes,no)
+    }
+    if (p.eat("for")) return loop(&p,line,true)
+    if (p.eat("while")) return loop(&p,line,false)
+    if (p.eat("return")) {
+        if (p.functionKind == 0) p.problem(i,"Can't return from top-level code.")
+        var value = 0
+        if (p.peek() != ";") {
+            if (p.functionKind == 3) p.problem(i,"Can't return a value from an initializer.")
+            value = expression(&p,1)
+        }
+        p.expect(";","Expect ';' after return value.")
+        return p.add("return","",line,value,0,0)
+    }
+    val print = p.eat("print")
+    val value = expression(&p,1)
+    p.expect(";","Expect ';' after expression.")
+    val op = if (print) "print" else "expr"
+    return p.add(op,"",line,value,0,0)
+}
+
+fun atBoundary(p: Parser): Boolean {
+    if (p.pos == 0) return false
+    return at(p.tokens,p.pos-1) == ";"
+}
+
+fun synchronize(inout p: Parser): Unit {
+    p.recovering = false
+    while (p.peek() != "eof") {
+        if (atBoundary(p)) return
+        val k = p.peek()
+        if (k == "class" || k == "fun" || k == "var" || k == "for" ||
+            k == "if" || k == "while" || k == "print" || k == "return") return
+        p.advance()
+    }
+}
+
+fun declaration(inout p: Parser): Int {
+    var id = 0
+    if (p.eat("class")) id = classStatement(&p)
+    else if (p.eat("var")) id = variable(&p)
+    else if (p.eat("fun")) id = function(&p,false)
+    else id = statement(&p)
+    if (p.recovering) synchronize(&p)
+    return id
+}

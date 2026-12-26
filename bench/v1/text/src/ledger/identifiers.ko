@@ -1,0 +1,80 @@
+package ledger
+import koven.text.*
+
+// Ledger's CSV reader derives its legacy UUID from SHA-1 of the unmodified
+// line, without the newline. This is only a file-format compatibility key.
+fun wrap(x: UInt, y: UInt): UInt = ((x.toULong()+y.toULong()) and 0xffffffffuL).toUInt()
+fun rol(x: UInt, n: UInt): UInt = (x shl n) or (x shr (32u-n))
+
+fun csvId(raw: String): String {
+    val bytes = raw.toBytes()
+    val size = ((bytes.size+72)/64)*64
+    val bits = bytes.size.toULong()*8uL
+    val data = Array<UByte>(size) { i ->
+        if (i < bytes.size) bytes[i]
+        else if (i == bytes.size) 128.toUByte()
+        else if (i >= size-8) ((bits shr ((size-i-1)*8).toULong()) and 255uL).toUByte()
+        else 0.toUByte()
+    }
+    var state = arrayOf(0x67452301u,0xefcdab89u,0x98badcfeu,0x10325476u,0xc3d2e1f0u)
+    var words = Array<UInt>(80) { i -> 0u }
+    var base = 0
+    while (base < size) {
+        var i = 0
+        while (i < 16) {
+            val j = base+i*4
+            words[i] = (data[j].toUInt() shl 24u) or (data[j+1].toUInt() shl 16u) or
+                (data[j+2].toUInt() shl 8u) or data[j+3].toUInt()
+            i = i+1
+        }
+        while (i < 80) {
+            words[i] = rol(words[i-3] xor words[i-8] xor words[i-14] xor words[i-16],1u)
+            i = i+1
+        }
+        var a = state[0]
+        var b = state[1]
+        var c = state[2]
+        var d = state[3]
+        var e = state[4]
+        i = 0
+        while (i < 80) {
+            var f = b xor c xor d
+            var k = 0xca62c1d6u
+            if (i < 20) {
+                f = (b and c) or ((b xor 0xffffffffu) and d)
+                k = 0x5a827999u
+            } else if (i < 40) k = 0x6ed9eba1u
+            else if (i < 60) {
+                f = (b and c) or (c and d) or (b and d)
+                k = 0x8f1bbcdcu
+            }
+            val next = wrap(wrap(rol(a,5u),f),wrap(wrap(e,k),words[i]))
+            e = d
+            d = c
+            c = rol(b,30u)
+            b = a
+            a = next
+            i = i+1
+        }
+        state[0] = wrap(state[0],a)
+        state[1] = wrap(state[1],b)
+        state[2] = wrap(state[2],c)
+        state[3] = wrap(state[3],d)
+        state[4] = wrap(state[4],e)
+        base = base+64
+    }
+    return hexId(state)
+}
+
+fun hexId(words: Array<UInt>): String {
+    val alphabet = "0123456789abcdef".toCharArray()
+    return buildString { b ->
+        for (word in words) {
+            var i = 8
+            while (i > 0) {
+                i = i-1
+                b.append(alphabet[((word shr (i*4).toUInt()) and 15u).toInt()])
+            }
+        }
+    }
+}

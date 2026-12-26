@@ -1,0 +1,81 @@
+package bolt
+import binary.hexNumber
+
+// bbolt's redacted output includes a SHA-256 digest of the exact byte
+// range. Keep checked V1 sums in ULong until the 32-bit word boundary.
+fun right(x: ULong, n: ULong): ULong =
+    ((x shr n) or (x shl (32uL-n))) and 0xffffffffuL
+
+fun digest(a: Array<UByte>, start: Int, size: Int): String {
+    val state = arrayOf(0x6a09e667uL,0xbb67ae85uL,0x3c6ef372uL,0xa54ff53auL,
+                        0x510e527fuL,0x9b05688cuL,0x1f83d9abuL,0x5be0cd19uL)
+    val constants = arrayOf(
+        0x428a2f98uL,0x71374491uL,0xb5c0fbcfuL,0xe9b5dba5uL,0x3956c25buL,0x59f111f1uL,0x923f82a4uL,0xab1c5ed5uL,
+        0xd807aa98uL,0x12835b01uL,0x243185beuL,0x550c7dc3uL,0x72be5d74uL,0x80deb1feuL,0x9bdc06a7uL,0xc19bf174uL,
+        0xe49b69c1uL,0xefbe4786uL,0x0fc19dc6uL,0x240ca1ccuL,0x2de92c6fuL,0x4a7484aauL,0x5cb0a9dcuL,0x76f988dauL,
+        0x983e5152uL,0xa831c66duL,0xb00327c8uL,0xbf597fc7uL,0xc6e00bf3uL,0xd5a79147uL,0x06ca6351uL,0x14292967uL,
+        0x27b70a85uL,0x2e1b2138uL,0x4d2c6dfcuL,0x53380d13uL,0x650a7354uL,0x766a0abbuL,0x81c2c92euL,0x92722c85uL,
+        0xa2bfe8a1uL,0xa81a664buL,0xc24b8b70uL,0xc76c51a3uL,0xd192e819uL,0xd6990624uL,0xf40e3585uL,0x106aa070uL,
+        0x19a4c116uL,0x1e376c08uL,0x2748774cuL,0x34b0bcb5uL,0x391c0cb3uL,0x4ed8aa4auL,0x5b9cca4fuL,0x682e6ff3uL,
+        0x748f82eeuL,0x78a5636fuL,0x84c87814uL,0x8cc70208uL,0x90befffauL,0xa4506cebuL,0xbef9a3f7uL,0xc67178f2uL)
+    var hash = Array<ULong>(8) { i -> state[i] }
+    var w = Array<ULong>(64) { i -> 0uL }
+    val total = ((size+72)/64)*64
+    val bits = size.toULong()*8uL
+    var offset = 0
+    while (offset < total) {
+        var i = 0
+        while (i < 16) {
+            var word = 0uL
+            var j = 0
+            while (j < 4) {
+                val p = offset+i*4+j
+                var byte = 0uL
+                if (p < size) byte = a[start+p].toULong()
+                else if (p == size) byte = 128uL
+                else if (p >= total-8) byte = (bits shr ((total-p-1)*8).toULong()) and 255uL
+                word = (word shl 8uL) or byte
+                j = j+1
+            }
+            w[i] = word
+            i = i+1
+        }
+        val mask = 0xffffffffuL
+        while (i < 64) {
+            val s = w[i-15]
+            val t = w[i-2]
+            val x = right(s,7uL) xor right(s,18uL) xor (s shr 3uL)
+            val y = right(t,17uL) xor right(t,19uL) xor (t shr 10uL)
+            w[i] = (w[i-16]+x+w[i-7]+y) and mask
+            i = i+1
+        }
+        var v = Array<ULong>(8) { j -> hash[j] }
+        i = 0
+        while (i < 64) {
+            val u = v[0]
+            val z = v[4]
+            val choose = (z and v[5]) xor ((z xor mask) and v[6])
+            val majority = (u and v[1]) xor (u and v[2]) xor (v[1] and v[2])
+            val x = right(u,2uL) xor right(u,13uL) xor right(u,22uL)
+            val y = right(z,6uL) xor right(z,11uL) xor right(z,25uL)
+            val tmp = v[7]+y+choose+constants[i]+w[i]
+            var j = 7
+            while (j > 0) {
+                v[j] = v[j-1]
+                j = j-1
+            }
+            v[4] = (v[4]+tmp) and mask
+            v[0] = (tmp+x+majority) and mask
+            i = i+1
+        }
+        i = 0
+        while (i < 8) {
+            hash[i] = (hash[i]+v[i]) and mask
+            i = i+1
+        }
+        offset = offset+64
+    }
+    var out = ""
+    for (x in hash) { out = out+hexNumber(x,8) }
+    return out
+}

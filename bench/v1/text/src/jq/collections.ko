@@ -1,0 +1,132 @@
+package jq
+import koven.algorithms.*
+import koven.text.*
+
+fun entries(inout p: Pool, x: Int): Int {
+    var data = empty()
+    val names = keys(&p,x,false)
+    var i = 0
+    for (name in names) {
+        val value = p.at(x,i)
+        data.add(p.obj(mutableListOf("key","value"),mutableListOf(name,value)))
+        i = i+1
+    }
+    return p.array(data)
+}
+
+fun transform(inout p: Pool, name: String, x: Int): Int {
+    if (name == "to_entries") return entries(&p,x)
+    val rows = p.list(x)
+    if (name == "from_entries") {
+        var names: MutableList<String> = mutableListOf()
+        var data = empty()
+        for (entry in rows) {
+            var key = p.get(entry,"key")
+            if (key < 0) key = p.get(entry,"Key")
+            if (key < 0) key = p.get(entry,"name")
+            if (key < 0) key = p.get(entry,"Name")
+            if (key < 0 || p.kind(key) != 4) return p.fail("Cannot use non-string as object key")
+            var value = p.get(entry,"value")
+            if (value < 0) value = p.get(entry,"Value")
+            put(&names,&data,p.text(key),if (value < 0) 0 else value)
+        }
+        return p.obj(names,data)
+    }
+    var width = 0
+    for (row in rows) {
+        if (p.size(row) > width) width = p.size(row)
+    }
+    var columns = empty()
+    var col = 0
+    while (col < width) {
+        var values = empty()
+        for (row in rows) {
+            values.add(if (col < p.size(row)) p.at(row,col) else 0)
+        }
+        columns.add(p.array(values))
+        col = col+1
+    }
+    return p.array(columns)
+}
+
+fun mapValues(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    if (argc(n) != 1) syntaxError("Expected one filter")
+    val f = arg(n,0)
+    val walk = n.name == "walk"
+    val pairs = n.name == "with_entries"
+    val all = n.name == "map" || pairs
+    if (walk && p.kind(x) < 5) return eval(t,f,&p,x,env)
+    val base = if (pairs) entries(&p,x) else x
+    val obj = p.kind(base) == 6 && !all
+    var data = empty()
+    var names: MutableList<String> = mutableListOf()
+    val values = iterate(&p,base)
+    var i = 0
+    for (value in values) {
+        val children = if (walk) mapValues(t,n,&p,value,env) else eval(t,f,&p,value,env)
+        if (halted(p)) return empty()
+        if (all || (walk && !obj)) append(&data,children)
+        else if (children.size > 0) {
+            if (obj) names.add(p.key(base,i))
+            data.add(children[0])
+        }
+        i = i+1
+    }
+    val result = if (obj) p.obj(names,data) else p.array(data)
+    if (walk) return eval(t,f,&p,result,env)
+    if (pairs) return one(transform(&p,"from_entries",result))
+    return one(result)
+}
+
+fun permutation(p: Pool, keys: MutableList<Int>): MutableList<Int> {
+    var ids = empty()
+    var i = 0
+    while (i < keys.size) {
+        ids.add(i)
+        i = i+1
+    }
+    ids.sortWith { a,b ->
+        val cmp = compare(p,keys[a],keys[b])
+        if (cmp == 0) a-b else cmp
+    }
+    return ids
+}
+
+// Materialize each sort key once. A key may itself be a multi-value stream.
+fun order(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val name = n.name.clone()
+    val data = iterate(&p,x)
+    var keys = empty()
+    for (v in data) {
+        if (argc(n) == 0) keys.add(v)
+        else {
+            val items = eval(t,arg(n,0),&p,v,env)
+            if (halted(p)) return empty()
+            keys.add(p.array(items))
+        }
+    }
+    val ids = permutation(p,keys)
+    if (name == "min" || name == "min_by" || name == "max" || name == "max_by") {
+        if (ids.size == 0) return one(0)
+        return one(data[if (name.startsWith("min")) ids[0] else ids[ids.size-1]])
+    }
+    var out = empty()
+    var i = 0
+    while (i < ids.size) {
+        val start = i
+        i = i+1
+        if (name != "sort" && name != "sort_by") {
+            while (i < ids.size && compare(p,keys[ids[start]],keys[ids[i]]) == 0) { i = i+1 }
+        }
+        if (name == "group_by") {
+            var group = empty()
+            var j = start
+            while (j < i) {
+                group.add(data[ids[j]])
+                j = j+1
+            }
+            out.add(p.array(group))
+        } else out.add(data[ids[start]])
+    }
+    return one(p.array(out))
+}

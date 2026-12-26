@@ -1,0 +1,6 @@
+class Row(val text: String)
+fun main(): Unit {
+    val rows = listOf(Row("item"))
+    val item = rows[0].text + "\n"
+    println(item)
+}

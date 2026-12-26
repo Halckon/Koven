@@ -1,0 +1,135 @@
+package gzip
+import deflate.*
+import koven.text.*
+
+fun put16(inout out: MutableList<UByte>, n: Int): Unit {
+    out.add((n and 255).toUByte())
+    out.add(((n shr 8) and 255).toUByte())
+}
+
+fun zipHeader(inout out: MutableList<UByte>, central: Boolean, crc: UInt, length: Int, plain: Int,
+              name: Array<UByte>): Unit {
+    if (central) {
+        put32(&out,0x02014b50u,true)
+        put16(&out,20)
+    } else put32(&out,0x04034b50u,true)
+    put16(&out,20)
+    put16(&out,2048)
+    put16(&out,8)
+    // Fixed DOS timestamp for replicable archives, 1980-01-01.
+    put32(&out,0x00210000u,true)
+    put32(&out,crc,true)
+    put32(&out,length.toUInt(),true)
+    put32(&out,plain.toUInt(),true)
+    put16(&out,name.size)
+    put16(&out,0)
+    if (central) {
+        put16(&out,0)
+        put16(&out,0)
+        put16(&out,0)
+        put32(&out,0u,true)
+        put32(&out,0u,true)
+    }
+    append(&out,name)
+}
+
+fun archive(data: Array<UByte>, path: String, level: Int, workers: Int, block: Int, independent: Boolean): Array<UByte> {
+    var base = path.clone()
+    val parts = path.split("/")
+    when (parts) {
+        is Ok -> { for (component in parts.success) { base = component.clone() } }
+        is Err -> invalid("invalid file name")
+    }
+    val name = base.toBytes()
+    if (name.size == 0 || name.size > 65535 || base == "." || base == ".." || base.contains("\\")) invalid("invalid archive name")
+    val crc = crc32(data,0,data.size)
+    var blocks: MutableList<UByte> = mutableListOf()
+    if (workers < 2 || data.size == 0) append(&blocks,pack(data,0,level,true))
+    else parallel(&blocks,data,workers,block,level,independent)
+    var out: MutableList<UByte> = mutableListOf()
+    zipHeader(&out,false,crc,blocks.size,data.size,name)
+    for (b in blocks) { out.add(b) }
+    val offset = out.size
+    zipHeader(&out,true,crc,blocks.size,data.size,name)
+    val length = out.size-offset
+    put32(&out,0x06054b50u,true)
+    put32(&out,0u,true)
+    put16(&out,1)
+    put16(&out,1)
+    put32(&out,length.toUInt(),true)
+    put32(&out,offset.toUInt(),true)
+    put16(&out,0)
+    return bytes(out)
+}
+
+fun word(a: Array<UByte>, pos: Int): Int = little(a,pos,2).toInt()
+
+fun findDirectory(a: Array<UByte>): Int {
+    var pos = a.size-22
+    while (pos >= 0 && pos >= a.size-65557) {
+        if (little(a,pos,4) == 0x06054b50u && word(a,pos+20) == a.size-pos-22) {
+            if (little(a,pos+4,4) != 0u || word(a,pos+8) != 1 || word(a,pos+10) != 1) invalid("expected one ZIP member")
+            val offset = little(a,pos+16,4)
+            if (offset > pos.toUInt() || little(a,pos+12,4) != pos.toUInt()-offset) invalid("invalid ZIP directory offset")
+            val start = offset.toInt()
+            if (pos-start < 46 || little(a,start,4) != 0x02014b50u || little(a,start+42,4) != 0u ||
+                word(a,start+34) != 0 || 46+word(a,start+28)+word(a,start+30)+word(a,start+32) != pos-start)
+                invalid("invalid ZIP directory")
+            return start
+        }
+        pos = pos-1
+    }
+    invalid("missing ZIP directory")
+}
+
+fun zipSizes(a: Array<UByte>, pos: Int, wide: Boolean, crc: UInt, packed: UInt, plain: UInt): Unit {
+    val last = if (wide) pos+12 else pos+8
+    if (little(a,pos,4) != crc || little(a,pos+4,4) != packed || little(a,last,4) != plain) invalid("inconsistent ZIP data")
+    if (wide && (little(a,pos+8,4) != 0u || little(a,pos+16,4) != 0u)) invalid("ZIP member too large")
+}
+
+// pigz writes a ZIP64 descriptor even for small inputs. Use the central
+// directory to bound the payload before decoding. Names never select paths.
+fun unarchive(a: Array<UByte>): Decoded {
+    val dir = findDirectory(a)
+    if (dir < 30 || little(a,0,4) != 0x04034b50u) invalid("missing local ZIP header")
+    val flags = word(a,6)
+    val method = word(a,8)
+    if ((flags and 63473) != 0 || flags != word(a,dir+8) || method != word(a,dir+10) ||
+        (method != 8 && method != 0)) invalid("unsupported ZIP flags or compression")
+    val name = word(a,26)
+    val start = 30+name+word(a,28)
+    if (start > dir || name != word(a,dir+28)) invalid("invalid ZIP name")
+    var i = 0
+    while (i < name) {
+        if (a[30+i] != a[dir+46+i]) invalid("inconsistent ZIP name")
+        i = i+1
+    }
+    val crc = little(a,dir+16,4)
+    val packed = little(a,dir+20,4)
+    val plain = little(a,dir+24,4)
+    if (packed > (dir-start).toUInt() || plain > 67108864u) invalid("invalid ZIP lengths")
+    val end = start+packed.toInt()
+    if ((flags and 8) != 0) {
+        var pos = end
+        if ((dir-pos == 16 || dir-pos == 24) && little(a,pos,4) == 0x08074b50u) pos = pos+4
+        if (dir-pos != 12 && dir-pos != 20) invalid("invalid ZIP descriptor")
+        zipSizes(a,pos,dir-pos == 20,crc,packed,plain)
+    } else {
+        if (dir != end) invalid("trailing ZIP payload")
+        if (little(a,18,4) == 0xffffffffu && little(a,22,4) == 0xffffffffu) {
+            val at = 30+name
+            if (start-at < 20 || word(a,at) != 1 || word(a,at+2) != 16 || little(a,14,4) != crc ||
+                little(a,at+4,4) != plain || little(a,at+8,4) != 0u || little(a,at+12,4) != packed ||
+                little(a,at+16,4) != 0u) invalid("inconsistent ZIP64 sizes")
+        } else zipSizes(a,14,false,crc,packed,plain)
+    }
+    if (method == 0) {
+        if (packed != plain || crc32(a,start,end) != crc) invalid("invalid stored ZIP data")
+        return Decoded(copyRange(a,start,plain.toInt()),end)
+    }
+    val result = inflate(a,start,plain.toInt())
+    if (result.data.size.toUInt() != plain || result.next != end || crc32(result.data,0,result.data.size) != crc)
+        invalid("ZIP CRC or length mismatch")
+    return result
+}

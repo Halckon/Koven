@@ -1,0 +1,10 @@
+// Unicode White_Space ranges, as used in text/src/runes/utf8.ko.
+fun space(c: Int): Boolean =
+    (c >= 9 && c <= 13) || c == 32 || c == 133 || c == 160 || c == 5760 ||
+    (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288
+
+fun main(): Unit {
+    for (c in arrayOf(' ', 'A', Char(12288))) {
+        println("${space(c.code)}")
+    }
+}

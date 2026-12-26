@@ -1,0 +1,27 @@
+class Guard(val name: String) {
+    deinit() { println("drop "+this.name) }
+}
+
+fun read(ok: Boolean): Result<Int,String> {
+    val inner = Guard("reader")
+    if (!ok) return Err("failed")
+    return Ok(3)
+}
+
+fun copy(ok: Boolean): Result<Int,String> {
+    val input = Guard("input")
+    val output = Guard("output")
+    val size = read(ok)?
+    println("copy ${size}")
+    return Ok(size)
+}
+
+fun main(): Unit {
+    for (ok in arrayOf(false,true)) {
+        val state = copy(ok)
+        when (state) {
+            is Err -> println(state.error)
+            is Ok -> println("ok ${state.success}")
+        }
+    }
+}

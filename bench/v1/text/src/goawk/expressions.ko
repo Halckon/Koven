@@ -1,0 +1,183 @@
+package goawk
+import koven.text.*
+import koven.math.*
+import pattern.*
+
+// A field reference and a scalar or associative cell share the assignment
+// path. Capture the subscript once so pre/post increment has one side effect.
+class Place(val key: String, val field: Boolean, val index: Double)
+
+fun subscript(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): String {
+    var key = ""
+    var i = 0
+    while (i < count(n)) {
+        if (i > 0) key = key+setting(vm,store,"SUBSEP")
+        val part = eval(t,arg(n,i),&vm,&store)
+        key = key+text(vm,part)
+        i = i+1
+    }
+    return key
+}
+
+fun place(t: MutableList<Node>, id: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Place {
+    if (id == 0) return Place("",true,0.0)
+    val k = kindAt(t,id)
+    val name = nameAt(t,id)
+    if (k == "var") return Place(slot(store,vm.frame,name),false,0.0)
+    if (k == "index") {
+        val array = arrayId(&vm,&store,name)
+        val key = subscript(t,t[id],&vm,&store)
+        return Place(indexKey(array,key),false,0.0)
+    }
+    if (k == "field") {
+        val x = eval(t,left(t,id),&vm,&store)
+        return Place("",true,numberOf(vm,x))
+    }
+    problem("expected lvalue")
+}
+
+fun get(vm: Machine, store: MutableMap<String,Value>, loc: Place): Value {
+    if (loc.field) return vm.field(asInt(loc.index))
+    return global(store,loc.key)
+}
+
+fun put(inout vm: Machine, inout store: MutableMap<String,Value>, loc: Place, value: Value): Unit {
+    if (vm.flow != "") return
+    if (loc.field) setField(&vm,&store,loc.index,value)
+    else setScalar(&vm,&store,loc.key,value)
+}
+
+fun regexText(t: MutableList<Node>, id: Int, inout vm: Machine, inout store: MutableMap<String,Value>): String {
+    if (kindAt(t,id) == "regex") return nameAt(t,id)
+    val value = eval(t,id,&vm,&store)
+    return text(vm,value)
+}
+
+fun test(inout vm: Machine, inout store: MutableMap<String,Value>, s: String, regex: String, record: Boolean): Boolean {
+    val id = cache(&vm,&store,regex)
+    val a = s.toCharArray()
+    val hit = findFrom(vm.regexes,id,a,0)
+    if (record) {
+        var start = 0
+        var length = -1
+        if (hit.start >= 0) {
+            start = if (vm.chars) hit.start+1 else segment(a,0,hit.start).byteLength()+1
+            length = if (vm.chars) hit.end-hit.start else segment(a,hit.start,hit.end).byteLength()
+        }
+        store["RSTART"] = integer(start)
+        store["RLENGTH"] = integer(length)
+    }
+    return hit.start >= 0
+}
+
+fun choice(t: MutableList<Node>, id: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Boolean {
+    val value = eval(t,id,&vm,&store)
+    return truth(vm,value)
+}
+
+fun eval(t: MutableList<Node>, id: Int, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    if (id == 0 || vm.flow != "") return nil()
+    vm.charge()
+    if (vm.depth >= 96) unsupported("expression stack limit")
+    vm.depth = vm.depth+1
+    val result = evaluate(t,id,t[id],&vm,&store)
+    vm.depth = vm.depth-1
+    return result
+}
+
+fun change(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    if (n.kind == "assign" && n.name == "=") {
+        val v = eval(t,n.b,&vm,&store)
+        if (vm.flow != "") return nil()
+        val target = place(t,n.a,&vm,&store)
+        put(&vm,&store,target,v)
+        return v
+    }
+    val other = if (n.kind == "assign") eval(t,n.b,&vm,&store) else integer(1)
+    val target = place(t,n.a,&vm,&store)
+    if (vm.flow != "") return nil()
+    val old = get(vm,store,target)
+    val a = numberOf(vm,old)
+    val b = numberOf(vm,other)
+    val op = n.name.toCharArray()[0].toString()
+    val value = num(arithmetic(op,a,b))
+    put(&vm,&store,target,value)
+    return if (n.kind == "post") num(a) else value
+}
+
+fun evaluate(t: MutableList<Node>, id: Int, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    val k = n.kind.clone()
+    if (k == "number") return num(numericText(n.name,true).value)
+    if (k == "string") return vm.str(n.name.clone())
+    if (k == "var") {
+        val key = slot(store,vm.frame,n.name)
+        return global(store,key)
+    }
+    if (k == "index") {
+        val target = place(t,id,&vm,&store)
+        if (vm.flow != "") return nil()
+        val key = target.key.clone()
+        if (!store.contains(key)) store[key] = nil()
+        return get(vm,store,target)
+    }
+    if (k == "field" || k == "named") {
+        val x = eval(t,n.a,&vm,&store)
+        if (vm.flow != "") return nil()
+        if (k == "named") {
+            if (!store.contains(":header")) problem("no field names for @; use -H or add \"header\" to INPUTMODE, and use \"getline\" first if in BEGIN")
+            val column = global(store,":column:"+text(vm,x))
+            if (column.tag == 0) return Value(2,0.0,0)
+            return vm.field(asInt(column.n))
+        }
+        return vm.field(asInt(numberOf(vm,x)))
+    }
+    if (k == "group") return eval(t,n.a,&vm,&store)
+    if (k == "if") {
+        val branch = if (choice(t,n.a,&vm,&store)) n.b else n.c
+        return eval(t,branch,&vm,&store)
+    }
+    if (k == "regex") {
+        val row = currentLine(vm)
+        return bool(test(&vm,&store,row,n.name,false))
+    }
+    if (k == "assign" || k == "pre" || k == "post") return change(t,n,&vm,&store)
+    if (k == "unary") {
+        val v = eval(t,n.a,&vm,&store)
+        if (n.name == "!") return bool(!truth(vm,v))
+        if (n.name == "-") return num(-numberOf(vm,v))
+        return num(numberOf(vm,v))
+    }
+    if (k == "binary") {
+        val x = eval(t,n.a,&vm,&store)
+        if (vm.flow != "") return nil()
+        if (n.name == "&&") {
+            if (!truth(vm,x)) return bool(false)
+            return bool(choice(t,n.b,&vm,&store))
+        }
+        if (n.name == "||") {
+            if (truth(vm,x)) return bool(true)
+            return bool(choice(t,n.b,&vm,&store))
+        }
+        if (n.name == "~" || n.name == "!~") {
+            val regex = regexText(t,n.b,&vm,&store)
+            if (vm.flow != "") return nil()
+            val s = text(vm,x)
+            return bool(test(&vm,&store,s,regex,false) == (n.name == "~"))
+        }
+        val y = eval(t,n.b,&vm,&store)
+        if (vm.flow != "") return nil()
+        return binary(&vm,n.name,x,y)
+    }
+    if (k == "in") {
+        val array = arrayId(&vm,&store,n.name)
+        if (kindAt(t,n.a) == "tuple") {
+            val key = subscript(t,t[n.a],&vm,&store)
+            return bool(store.contains(indexKey(array,key)))
+        }
+        val key = eval(t,n.a,&vm,&store)
+        return bool(store.contains(indexKey(array,text(vm,key))))
+    }
+    if (k == "call") return call(t,n,&vm,&store)
+    if (k == "getline") return getline(t,n,&vm,&store)
+    unsupported(k)
+}

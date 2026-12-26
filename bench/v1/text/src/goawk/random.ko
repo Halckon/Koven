@@ -1,0 +1,67 @@
+package goawk
+import koven.time.systemNow
+import koven.math.abs
+
+// AWK rand()/srand() are for repeatable simulations. Match the GoAWK
+// seed convention using arithmetic because V1 lacks a float bit cast.
+fun seedIndex(seed: Double): ULong {
+    var x = abs(seed)
+    var exponent = 1023
+    var bits = 0uL
+    if (x != 0.0 && finite(x)) {
+        while (x >= 2.0) {
+            x = x/2.0
+            exponent = exponent+1
+        }
+        while (x < 1.0 && exponent > 1) {
+            x = x*2.0
+            exponent = exponent-1
+        }
+        if (x < 1.0) exponent = 0
+        else x = x-1.0
+        bits = (exponent.toULong() shl 52uL) or (x*4503599627370496.0).toULong()
+    }
+    val rem = bits%2147483647uL
+    return if (seed < 0.0) (rem+2147483645uL)%2147483647uL else rem
+}
+
+fun resetRandom(inout vm: Machine, seed: Double): Unit {
+    val table = seedTable()
+    var x = seedIndex(seed)
+    if (x == 0uL) x = 89482311uL
+    var data = Array<ULong>(607) { i -> 0uL }
+    var i = -20
+    while (i < 607) {
+        x = x*48271uL%2147483647uL
+        if (i >= 0) {
+            val a = x shl 40uL
+            x = x*48271uL%2147483647uL
+            val b = x shl 20uL
+            x = x*48271uL%2147483647uL
+            data[i] = (table[i] xor a xor b xor x) and 0x7fffffffffffffffuL
+        }
+        i = i+1
+    }
+    vm.seed = seed
+    vm.tap = 0
+    vm.random = data
+}
+
+fun random(inout vm: Machine, name: String, x: Value, count: Int): Value {
+    if (name == "srand") {
+        val old = vm.seed
+        val seed = if (count == 0) systemNow().epochSeconds.toDouble() else numberOf(vm,x)
+        resetRandom(&vm,seed)
+        return num(old)
+    }
+    if (vm.random.size == 0) resetRandom(&vm,1.0)
+    while (true) {
+        vm.tap = (vm.tap+606)%607
+        val index = (vm.tap+334)%607
+        val value = (vm.random[vm.tap]+vm.random[index]) and 0x7fffffffffffffffuL
+        vm.random[index] = value
+        val f = value.toDouble()/9223372036854775808.0
+        if (f < 1.0) return num(f)
+    }
+    return nil()
+}

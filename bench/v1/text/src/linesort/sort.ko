@@ -1,0 +1,305 @@
+package linesort
+import wire.*
+import numbers.number
+import pattern.segment
+// sbase-style line sort. Separate key preparation from comparisons so that
+// extracting a field does not allocate once per comparison.
+import koven.algorithms.*
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+fun fail(message: String, code: Int): Nothing {
+    val result = stderr.write(message + "\n")
+    if (result is Err) exitProcess(2)
+    exitProcess(code)
+}
+
+fun usage(): Nothing = fail("usage: sort [-Cbcdfimnru] [-o outfile] [-t delim] [-k def]... [file ...]", 2)
+
+fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+
+fun numeric(text: String): Double {
+    val a = text.trimStart().toCharArray()
+    var i = 0
+    var sign = 1.0
+    if (i < a.size && (a[i] == '-' || a[i] == '+')) {
+        if (a[i] == '-') sign = -1.0
+        i = i + 1
+    }
+    if (i+3 <= a.size) {
+        val lead = buildString { b ->
+            var j = i
+            while (j < i+3) {
+                val c = a[j]
+                b.append(if (c >= 'A' && c <= 'Z') Char(c.code+32) else c)
+                j = j+1
+            }
+        }
+        if (lead == "inf") return sign*number("1e309").value
+        if (lead == "nan") {
+            val inf = number("1e309").value
+            return inf-inf
+        }
+    }
+    var n = 0.0
+    if (i+2 < a.size && a[i] == '0' && (a[i+1] == 'x' || a[i+1] == 'X')) {
+        i = i+2
+        while (i < a.size && hex(a[i]) >= 0) {
+            n = n*16.0+hex(a[i]).toDouble()
+            i = i+1
+        }
+        if (i < a.size && a[i] == '.') {
+            i = i+1
+            var scale = 1.0
+            while (i < a.size && hex(a[i]) >= 0) {
+                scale = scale/16.0
+                n = n+scale*hex(a[i]).toDouble()
+                i = i+1
+            }
+        }
+        if (i < a.size && (a[i] == 'p' || a[i] == 'P')) {
+            i = i+1
+            var step = 2.0
+            if (i < a.size && (a[i] == '-' || a[i] == '+')) {
+                if (a[i] == '-') step = 0.5
+                i = i+1
+            }
+            var e = 0
+            while (i < a.size && digit(a[i]) && e < 2048) {
+                e = e*10+a[i].code-48
+                i = i+1
+            }
+            while (e > 0) {
+                n = n*step
+                e = e-1
+            }
+        }
+        return sign*n
+    }
+    // strtod accepts a numeric prefix. Keep its spelling intact until
+    // the common converter rounds it once, even with a trailing unit.
+    while (i < a.size && digit(a[i])) { i = i+1 }
+    if (i < a.size && a[i] == '.') {
+        i = i+1
+        while (i < a.size && digit(a[i])) { i = i+1 }
+    }
+    if (i < a.size && (a[i] == 'e' || a[i] == 'E')) {
+        var j = i+1
+        if (j < a.size && (a[j] == '-' || a[j] == '+')) j = j+1
+        if (j < a.size && digit(a[j])) {
+            while (j < a.size && digit(a[j])) { j = j+1 }
+            i = j
+        }
+    }
+    val decimal = number(segment(a,0,i))
+    return decimal.value
+}
+
+class Bound(val field: Int, val character: Int, val flags: String)
+
+fun bound(spec: String, start: Boolean): Bound {
+    val chars = spec.toCharArray()
+    var i = 0
+    var column = 0
+    var pos = 0
+    var flags = ""
+    if (!start && spec.startsWith("-")) fail("sort: invalid end column in key definition",2)
+    while (i < chars.size && digit(chars[i])) {
+        if (column > 1000000) usage()
+        column = column * 10 + chars[i].code - 48
+        i = i + 1
+    }
+    if (start && column == 0) fail("sort: invalid start column in key definition", 2)
+    if (i < chars.size && chars[i] == '.') {
+        i = i + 1
+        if (!start && i < chars.size && chars[i] == '-') fail("sort: invalid end character in key definition",2)
+        while (i < chars.size && digit(chars[i])) {
+            if (pos > 1000000) usage()
+            pos = pos * 10 + chars[i].code - 48
+            i = i + 1
+        }
+        if (start && pos == 0) fail("sort: invalid start character in key definition", 2)
+    }
+    while (i < chars.size) {
+        if (!"bdfinr".contains("${chars[i]}")) {
+            if (start) fail("sort: invalid start flags in key definition",2)
+            fail("sort: invalid end flags in key definition",2)
+        }
+        flags = flags + "${chars[i]}"
+        i = i + 1
+    }
+    return Bound(column, pos, flags)
+}
+
+class Key(val first: Bound, val last: Bound, val flags: String, val trim: Boolean)
+
+fun key(spec: String, global: String): Key {
+    val split = spec.split(",")
+    when (split) {
+        is Ok -> {
+            val fields = split.success
+            if (fields.size > 2) fail("sort: invalid key definition",2)
+            val first = bound(fields[0], true)
+            val last = if (fields.size > 1) bound(fields[1], false) else Bound(0, 0, "")
+            val flags = global + first.flags + last.flags
+            return Key(first,last,flags,global.contains("b"))
+        }
+        is Err -> usage()
+    }
+    usage()
+}
+
+class Row(val text: String, val parts: MutableList<Part>, val index: Int,
+          val reverse: Boolean, val keyed: Boolean, val source: String, val file: Int, val newline: Boolean, val rawKey: String)
+
+fun compare(a: Part, b: Part): Int {
+    val order = if (a.reverse) -1 else 1
+    if (a.numeric) {
+        if (a.number < b.number) return -order
+        if (a.number > b.number) return order
+    } else {
+        if (a.text < b.text) return -order
+        if (a.text > b.text) return order
+    }
+    return 0
+}
+
+fun parts(x: MutableList<Part>, y: MutableList<Part>): Int {
+    var i = 0
+    while (i < x.size) {
+        val cmp = compare(x[i], y[i])
+        if (cmp != 0) return cmp
+        i = i + 1
+    }
+    return 0
+}
+fun order(a: Row, b: Row): Int {
+    val result = parts(a.parts, b.parts)
+    if (result != 0) return result
+    if (a.keyed && a.parts.size != 0) return 0
+    val sign = if (a.reverse) -1 else 1
+    if (a.rawKey < b.rawKey) return -sign
+    if (a.rawKey > b.rawKey) return sign
+    return 0
+}
+
+fun stable(a: Row, b: Row): Int {
+    val result = order(a, b)
+    return if (result == 0) a.index - b.index else result
+}
+
+public fun run(args: Array<String>): Result<Unit, IoError> {
+    var keys: MutableList<Key> = mutableListOf()
+    var flags = ""
+    var unique = false
+    var check = false
+    var quiet = false
+    var sep = "".toCharArray()
+    var output = ""
+    var i = 0
+    var relay = ""
+    if (args.size >= 2 && args[0] == "--bytes-to") {
+        relay = args[1].clone()
+        i = 2
+    }
+    while (i < args.size) {
+        val arg = args[i].clone()
+        if (arg == "-" || !arg.startsWith("-")) break
+        i = i + 1
+        if (arg == "--") break
+        val opt = arg.toCharArray()
+        var j = 1
+        while (j < opt.size) {
+            val c = opt[j]
+            j = j + 1
+            if (c == 'u') unique = true
+            else if (c == 'c') check = true
+            else if (c == 'C') quiet = true
+            else if (c == 'k' || c == 'o' || c == 't') {
+                var value = ""
+                if (j < opt.size) {
+                    while (j < opt.size) {
+                        value = value + "${opt[j]}"
+                        j = j + 1
+                    }
+                } else {
+                    if (i == args.size) usage()
+                    value = args[i].clone()
+                    i = i + 1
+                }
+                if (c == 'k') keys.add(key(value, flags))
+                else if (c == 'o') output = value
+                else sep = delimiter(value)
+            } else if ("bdfinr".contains("${c}")) flags = flags + "${c}"
+            else if (c != 'm') usage()
+        }
+    }
+    val verify = check || quiet
+    val reverse = flags.contains("r")
+    if (keys.size == 0 && (flags.contains("n") || flags.contains("d") || flags.contains("i") || flags.contains("f"))) {
+        keys.add(Key(bound("1",true),Bound(0,0,""),flags,false))
+    }
+    // During checking sbase adds no default tie-breaker and -u still
+    // suppresses the last key when more than one key was given.
+    if (unique && verify && keys.size > 1) {
+        val removed = keys.removeLast()
+    }
+    val table = if (keys.size > 0) collation() else Array<Int>(0) { j -> 0 }
+    var rows: MutableList<Row> = mutableListOf()
+    var stdinUsed = false
+    while (true) {
+        val path = if (i < args.size) args[i].clone() else "-"
+        val file = if (path == "-") "/dev/stdin" else path.clone()
+        val source = if (path == "-") "<stdin>" else path.clone()
+        if (path != "-" || !stdinUsed) {
+            val raw = load(file,source)
+            if (raw == "" && verify && rows.size == 0) fail("sort: getline: Undefined error: 0",1)
+            val lines = raw.split("\n")
+            when (lines) {
+                is Ok -> {
+                    var n = 0
+                    for (line in lines.success) {
+                        n = n+1
+                        val terminated = n < lines.success.size
+                        if (line == "" && !terminated) break
+                        val text = if (verify && !terminated) withoutLastByte(line) else line.clone()
+                        var parts: MutableList<Part> = mutableListOf()
+                        if (keys.size > 0) {
+                            val chars = text.toCharArray()
+                            for (k in keys) { parts.add(prepare(chars,k,sep,table)) }
+                        }
+                        val index = rows.size
+                        rows.add(Row(line.clone(),parts,index,reverse,unique || verify,source.clone(),i,terminated,byteKey(text)))
+                    }
+                }
+                is Err -> usage()
+            }
+            if (path == "-") stdinUsed = true
+        }
+        i = i+1
+        if (i >= args.size) break
+    }
+    if (verify) {
+        verifyRows(rows,unique,quiet)
+        return stdout.flush()
+    }
+    rows.sortWith { a, b -> stable(a,b) }
+    if (output != "" || relay != "") {
+        val dest = if (output == "") relay.clone() else output.clone()
+        val content = render(rows,unique)
+        val written = File.writeBytes(dest,asBytes(content))
+        if (written is Err) fail(fileError(dest,dest,written.error,true),1)
+    } else {
+        i = 0
+        while (i < rows.size) {
+            if (!unique || i == 0 || order(rows[i-1],rows[i]) != 0) {
+                val text = lineText(rows[i])
+                if (byteSize(text) != text.byteLength()) fail("sort: binary stdout requires --bytes-to",2)
+                stdout.write(text+"\n")?
+            }
+            i = i+1
+        }
+    }
+    return stdout.flush()
+}

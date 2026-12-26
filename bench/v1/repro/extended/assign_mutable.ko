@@ -1,0 +1,7 @@
+class State(var values: MutableMap<String,Int>) {
+    inout fun add(own name: String): Unit { this.values[name] = 7 }
+}
+fun main(): Unit {
+    var s = State(mutableMapOf())
+    s.add("answer")
+}

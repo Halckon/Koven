@@ -1,0 +1,165 @@
+package server
+import koven.text.*
+import koven.net.*
+import koven.time.*
+import koven.system.exitProcess
+
+fun words(line: String): MutableList<String> {
+    var parts: MutableList<String> = mutableListOf()
+    val split = line.split(" ")
+    when (split) {
+        is Ok -> {
+            for (s in split.success) { parts.add(s.clone()) }
+        }
+        is Err -> {}
+    }
+    return parts
+}
+
+fun unsigned(s: String): Long {
+    val bytes = s.toBytes()
+    if (bytes.size == 0) return -1L
+    var v = 0L
+    for (b in bytes) {
+        val x = b.toInt()
+        if (x < 48 || x > 57) return -1L
+        v = v*10L+(x-48).toLong()
+        if (v > 4294967295L) return -1L
+    }
+    return v
+}
+
+// Return -2 for malformed input and -1 for a valid but impossible job id.
+fun jobId(s: String): Int {
+    val a = s.toBytes()
+    var i = 0
+    while (i < a.size && a[i].toInt() == 48) { i = i+1 }
+    val n = a.size-i
+    if (n > 20 || a.size == 0) return -2
+    if (n == 20) {
+        val value = s.sliceBytes(i,a.size)
+        when (value) {
+            is Ok -> if (value.success > "18446744073709551615") return -2
+            is Err -> return -2
+        }
+    }
+    var v = 0L
+    while (i < a.size) {
+        val c = a[i].toInt()
+        if (c < 48 || c > 57) return -2
+        if (v <= 2147483647L) v = v*10L+(c-48).toLong()
+        i = i+1
+    }
+    if (v > 2147483647L) return -1
+    return v.toInt()-1
+}
+
+fun validTube(s: String): Boolean {
+    if (s.byteLength() == 0 || s.byteLength() > 200 || s.startsWith("-")) return false
+    for (c in s.toCharArray()) {
+        if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') continue
+        if (!"-+/;.$_()".contains("${c}")) return false
+    }
+    return true
+}
+
+fun yaml(data: String): String = "OK ${data.byteLength()}\r\n"+data
+
+fun jobInfo(t: Ticket, j: Job, id: Int, tube: String, now: Long): String {
+    val states = arrayOf("ready","reserved","delayed","buried")
+    val age = (now-j.born)/1000L
+    val left = if ((t.state == 1 || t.state == 2) && t.until > now) (t.until-now)/1000L else 0L
+    val text = "---\nid: ${id+1}\ntube: \""+tube+"\"\nstate: "+states[t.state]+"\npri: ${t.priority}\nage: ${age}\ndelay: ${t.delay}\nttr: ${j.ttr}\ntime-left: ${left}\nfile: 0\nreserves: ${t.reserves}\ntimeouts: ${t.expiries}\nreleases: ${t.releases}\nburies: ${t.buries}\nkicks: ${t.kicks}\n"
+    return yaml(text)
+}
+
+fun jobStats(q: Queue, i: Int): String {
+    if (!q.present(i)) return "NOT_FOUND"
+    val tube = tubeOf(q.jobs,i)
+    return describe(q.tickets,q.jobs,i,q.name(tube),q.now())
+}
+
+fun describe(states: MutableList<Ticket>, jobs: MutableList<Job>, i: Int, tube: String, now: Long): String =
+    jobInfo(states[i],jobs[i],i,tube,now)
+
+fun tubeStats(q: Queue, tube: Int): String {
+    if (tube < 0) return "NOT_FOUND"
+    var count = Array<Int>(5) { i -> 0 }
+    var urgent = 0
+    var i = 0
+    while (i < q.jobs.size) {
+        if (tubeOf(q.jobs,i) == tube) {
+            val t = q.tickets[i]
+            count[t.state] = count[t.state]+1
+            if (t.state == 0 && t.priority < 1024L) urgent = urgent+1
+        }
+        i = i+1
+    }
+    val info = q.tubes[tube]
+    val now = q.now()
+    val left = if (info.until > now) (info.until-now)/1000L else 0L
+    val pause = if (info.until > now) info.pause else 0L
+    val data = "---\nname: \""+q.name(tube)+"\"\ncurrent-jobs-urgent: ${urgent}\ncurrent-jobs-ready: ${count[0]}\ncurrent-jobs-reserved: ${count[1]}\ncurrent-jobs-delayed: ${count[2]}\ncurrent-jobs-buried: ${count[3]}\ntotal-jobs: ${info.total}\ncurrent-using: ${info.users}\ncurrent-watching: ${info.watchers}\ncurrent-waiting: ${info.waiting}\ncmd-delete: ${info.deletes}\ncmd-pause-tube: ${info.pauses}\npause: ${pause}\npause-time-left: ${left}\n"
+    return yaml(data)
+}
+
+fun listing(q: Queue, watched: MutableList<Int>, all: Boolean): String {
+    var result = "---\n"
+    if (all) {
+        var i = 0
+        while (i < q.names.size) {
+            result = result+"- "+q.name(i)+"\n"
+            i = i+1
+        }
+    } else {
+        for (tube in watched) { result = result+"- "+q.name(tube)+"\n" }
+    }
+    return yaml(result)
+}
+
+fun jobBytes(j: Job, status: String, id: Int): Array<UByte> {
+    val head = "${status} ${id+1} ${j.body.size}\r\n".toBytes()
+    val end = head.size+j.body.size
+    return Array<UByte>(end+2) { k ->
+        if (k < head.size) head[k]
+        else if (k < end) j.body[k-head.size]
+        else if (k == end) 13u else 10u
+    }
+}
+
+fun sendJob(stream: TcpStream, list: MutableList<Job>, id: Int, status: String): Boolean {
+    val data = jobBytes(list[id],status,id)
+    val result = stream.writeAll(data,5.seconds)
+    return result is Ok
+}
+
+fun commandNames(): Array<String> = arrayOf("put","peek","reserve","delete","release","use","watch","ignore",
+    "bury","kick","stats","peek-buried","list-tubes","list-tube-used","list-tubes-watched","stats-tube",
+    "peek-ready","peek-delayed","reserve-with-timeout","touch","quit","pause-tube","kick-job","reserve-job","stats-job")
+
+fun stats(q: Queue): String {
+    var count = Array<Int>(5) { i -> 0 }
+    var urgent = 0
+    var expired = 0
+    var i = 0
+    while (i < q.tickets.size) {
+        val t = q.tickets[i]
+        if (t.state == 0 && t.priority < 1024L) urgent = urgent+1
+        count[t.state] = count[t.state]+1
+        expired = expired+t.expiries
+        i = i+1
+    }
+    var text = "---\ncurrent-jobs-urgent: ${urgent}\ncurrent-jobs-ready: ${count[0]}\ncurrent-jobs-reserved: ${count[1]}\ncurrent-jobs-delayed: ${count[2]}\ncurrent-jobs-buried: ${count[3]}\n"
+    i = 0
+    while (i < q.commands.size) {
+        val name = commandAt(q.commands,i)
+        text = text+"cmd-"+name+": ${q.calls[i]}\n"
+        i = i+1
+    }
+    val uptime = q.now()/1000L
+    text = text+"job-timeouts: ${expired}\ntotal-jobs: ${q.jobs.size}\nmax-job-size: ${q.limit}\ncurrent-tubes: ${q.names.size}\n"
+    text = text+"current-connections: ${q.connections}\ncurrent-waiting: ${q.waiters}\ntotal-connections: ${q.accepted}\nuptime: ${uptime}\ndraining: ${q.drain}\n"
+    return yaml(text)
+}
+
+fun commandAt(a: Array<String>, i: Int): String = a[i].clone()

@@ -1,0 +1,262 @@
+package goawk
+import koven.text.*
+
+// Node zero denotes an omitted pattern, expression, or optional branch.
+class Node(val kind: String, val name: String, val at: Int, val a: Int, val b: Int, val c: Int, val args: MutableList<Int>)
+fun kind(n: Node): String = n.kind.clone()
+fun label(n: Node): String = n.name.clone()
+fun kindAt(t: MutableList<Node>, i: Int): String = kind(t[i])
+fun nameAt(t: MutableList<Node>, i: Int): String = label(t[i])
+fun left(t: MutableList<Node>, i: Int): Int = t[i].a
+fun right(t: MutableList<Node>, i: Int): Int = t[i].b
+fun position(t: MutableList<Node>, i: Int): Int = t[i].at
+fun arg(n: Node, i: Int): Int = n.args[i]
+fun argAt(t: MutableList<Node>, id: Int, i: Int): Int = arg(t[id],i)
+fun count(n: Node): Int = n.args.size
+fun arity(t: MutableList<Node>, id: Int): Int = count(t[id])
+fun ids(): MutableList<Int> = mutableListOf<Int>()
+
+fun show(token: Token): String {
+    if (token.kind == "builtin") return token.text.clone()
+    if (token.kind == "EOF") return "EOF"
+    return token.kind.clone()
+}
+fun shown(ts: MutableList<Token>, i: Int): String = show(ts[i])
+
+class Parser(val file: String, val source: Array<Char>, val tokens: MutableList<Token>,
+             var pos: Int, var nodes: MutableList<Node>, var depth: Int,
+             var loops: Int, var phase: String) {
+    borrow fun peek(): String = tokenAt(this.tokens,this.pos)
+    borrow fun at(): Int = this.tokens[this.pos].at
+    borrow fun text(): String = lexeme(this.tokens,this.pos)
+    borrow fun current(): String = shown(this.tokens,this.pos)
+    borrow fun adjacent(): Boolean = this.pos > 0 && this.tokens[this.pos-1].end == this.tokens[this.pos].at
+    borrow fun errorAt(at: Int, msg: String): Nothing = diagnose(this.source,this.file,at,msg)
+    borrow fun error(msg: String): Nothing {
+        if (this.peek() == "illegal") return this.errorAt(this.at(),this.text())
+        return this.errorAt(this.at(),msg)
+    }
+    inout fun take(): String {
+        if (this.peek() == "illegal" || this.peek() == "EOF") this.error("unexpected EOF")
+        val text = this.text()
+        this.pos = this.pos+1
+        return text
+    }
+    inout fun eat(token: String): Boolean {
+        if (this.peek() != token) return false
+        val ignored = this.take()
+        return true
+    }
+    inout fun expect(token: String): Unit {
+        if (!this.eat(token)) this.error("expected "+token+" instead of "+this.current())
+    }
+    inout fun lines(): Unit {
+        while (this.peek() == "newline") { this.pos = this.pos+1 }
+    }
+    inout fun save(own item: Node): Int {
+        this.nodes.add(item)
+        return this.nodes.size-1
+    }
+    inout fun add(own kind: String, own name: String, at: Int, a: Int, b: Int, c: Int): Int =
+        this.save(Node(kind,name,at,a,b,c,ids()))
+    inout fun many(own kind: String, own name: String, at: Int, a: Int, b: Int, own args: MutableList<Int>): Int =
+        this.save(Node(kind,name,at,a,b,0,args))
+    inout fun atom(own kind: String, own name: String, at: Int): Int = this.add(kind,name,at,0,0,0)
+}
+
+fun parser(file: String, text: String): Parser {
+    val a = text.toCharArray()
+    val tokens = tokenize(a)
+    var nodes: MutableList<Node> = mutableListOf()
+    nodes.add(Node("none","",0,0,0,0,ids()))
+    return Parser(file.clone(),a,tokens,0,nodes,0,0,"")
+}
+
+fun precedence(op: String): Int {
+    if (op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "^=") return 1
+    if (op == "|") return 2
+    if (op == "?") return 3
+    if (op == "||") return 4
+    if (op == "&&") return 5
+    if (op == "in") return 6
+    if (op == "~" || op == "!~") return 7
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") return 8
+    if (op == "concat") return 9
+    if (op == "+" || op == "-") return 10
+    if (op == "*" || op == "/" || op == "%") return 11
+    if (op == "^") return 12
+    return 0
+}
+
+fun concatenates(token: String): Boolean {
+    return token == "name" || token == "builtin" || token == "number" || token == "string" ||
+           token == "(" || token == "$" || token == "@" || token == "!" || token == "++" || token == "--"
+}
+
+fun lvalue(k: String): Boolean = k == "var" || k == "index" || k == "field"
+
+fun arguments(inout p: Parser, close: String): MutableList<Int> {
+    var args = ids()
+    if (p.eat(close)) return args
+    while (true) {
+        args.add(expr(&p,1,false))
+        if (!p.eat(",")) break
+        p.lines()
+    }
+    p.expect(close)
+    return args
+}
+
+fun getlineNode(inout p: Parser, at: Int, command: Int): Int {
+    var target = 0
+    var path = 0
+    val i = p.pos
+    val following = i+1 < p.tokens.size && tokenAt(p.tokens,i+1) == "(" && p.tokens[i].end == p.tokens[i+1].at
+    if ((p.peek() == "name" && !following) || p.peek() == "$") target = primary(&p)
+    if (command == 0 && p.eat("<")) path = primary(&p)
+    return p.add("getline","",at,target,path,command)
+}
+
+fun primary(inout p: Parser): Int {
+    val token = p.peek()
+    val at = p.at()
+    if (token == "EOF") p.error("expected expression instead of EOF")
+    val s = p.take()
+    if (token == "regex") {
+        val error = regexProblem(s)
+        if (error != "") p.errorAt(at,error)
+    }
+    if (token == "string" || token == "number" || token == "regex") return p.atom(token.clone(),s,at)
+    if (token == "name" || token == "builtin") {
+        if (p.eat("[")) {
+            if (p.peek() == "]") p.error("expected expression instead of ]")
+            val args = arguments(&p,"]")
+            return p.many("index",s,at,0,0,args)
+        }
+        if (p.peek() == "(" && (token == "builtin" || p.adjacent())) {
+            p.expect("(")
+            val args = if (token == "builtin") builtinArguments(&p,s) else arguments(&p,")")
+            return p.many("call",s,at,0,0,args)
+        }
+        if (s == "length") return p.atom("call",s,at)
+        if (token == "builtin") p.error("expected ( instead of "+p.current())
+        return p.atom("var",s,at)
+    }
+    if (token == "(") {
+        if (p.peek() == ")") p.error("expected expression, not )")
+        val args = arguments(&p,")")
+        if (args.size == 1) return p.add("group","",at,args[0],0,0)
+        return p.many("tuple","",at,0,0,args)
+    }
+    if (token == "getline") return getlineNode(&p,at,0)
+    if (token == "$" || token == "@") {
+        val index = primary(&p)
+        val field = p.add(if (token == "$") "field" else "named","",at,index,0,0)
+        if (token == "$" && (p.peek() == "++" || p.peek() == "--")) {
+            val op = p.take()
+            return p.add("post",op,at,field,0,0)
+        }
+        return field
+    }
+    if (token == "+" || token == "-" || token == "!") {
+        val input = expr(&p,12,false)
+        return p.add("unary",s,at,input,0,0)
+    }
+    if (token == "++" || token == "--") {
+        if (p.peek() != "name" && p.peek() != "$") p.error("expected lvalue after "+token)
+        val input = primary(&p)
+        return p.add("pre",s,at,input,0,0)
+    }
+    p.errorAt(at,"expected expression instead of "+token)
+}
+
+fun assignInside(inout p: Parser, x: Int, sign: String, y: Int, at: Int, k: String): Int {
+    if (k == "binary") {
+        val op = nameAt(p.nodes,x)
+        val prec = precedence(op)
+        val lhs = left(p.nodes,x)
+        val rhs = right(p.nodes,x)
+        if (prec >= 4 && prec <= 8 && lvalue(kindAt(p.nodes,rhs))) {
+            val newValue = p.add("assign",sign.clone(),at,rhs,y,0)
+            return p.add("binary",op,at,lhs,newValue,0)
+        }
+    }
+    return 0
+}
+
+fun assign(inout p: Parser, x: Int, sign: String, y: Int, at: Int): Int {
+    val k = kindAt(p.nodes,x)
+    if (lvalue(k)) return p.add("assign",sign.clone(),at,x,y,0)
+    val nested = assignInside(&p,x,sign,y,at,k)
+    if (nested > 0) return nested
+    p.errorAt(at,"expected lvalue before "+sign)
+}
+
+fun expr(inout p: Parser, minimum: Int, printing: Boolean): Int {
+    val start = p.at()
+    p.depth = p.depth+1
+    if (p.depth > 512) p.error("expression too deeply nested")
+    var x = primary(&p)
+    while (true) {
+        val op = p.peek()
+        if (printing && (op == ">" || op == "|" || op == ">>")) break
+        if ((op == "++" || op == "--") && lvalue(kindAt(p.nodes,x))) {
+            val sign = p.take()
+            x = p.add("post",sign,start,x,0,0)
+            continue
+        }
+        val concat = concatenates(op)
+        val prec = if (concat) 9 else precedence(op)
+        if (prec < minimum) break
+        if (prec == 8 && kindAt(p.nodes,x) == "binary" && precedence(nameAt(p.nodes,x)) == 8) break
+        if (prec == 1 && kindAt(p.nodes,x) == "named") p.error("assigning @ expression not supported")
+        val sign = if (concat) "concat" else p.take()
+        if (op == "?") {
+            p.lines()
+            val yes = expr(&p,1,printing)
+            p.expect(":")
+            p.lines()
+            val no = expr(&p,1,printing)
+            x = p.add("if","",start,x,yes,no)
+        } else if (op == "|") {
+            p.expect("getline")
+            x = getlineNode(&p,start,x)
+        } else if (op == "in") {
+            val nameAt = p.at()
+            val name = p.text()
+            p.expect("name")
+            x = p.add("in",name,nameAt,x,0,0)
+        } else {
+            if (op == "||" || op == "&&") p.lines()
+            val rhs = expr(&p,if (prec == 1 || op == "^") prec else prec+1,printing)
+            if (prec == 1) x = assign(&p,x,sign,rhs,start)
+            else x = p.add("binary",sign,start,x,rhs,0)
+        }
+    }
+    p.depth = p.depth-1
+    return x
+}
+
+fun builtinArguments(inout p: Parser, name: String): MutableList<Int> {
+    val flexible = name == "split" || name == "sub" || name == "gsub" || name == "substr"
+    val pair = name == "atan2" || name == "index" || name == "match" || flexible
+    val optional = name == "length" || name == "srand" || name == "fflush"
+    val min = if (name == "rand" || optional) 0 else if (pair) 2 else 1
+    val max = if (name == "rand") 0 else if (name == "sprintf") 4096 else if (flexible) 3 else if (pair) 2 else 1
+    var args = ids()
+    while (args.size < max) {
+        if (args.size >= min && p.peek() == ")") break
+        if (args.size > 0) {
+            p.expect(",")
+            p.lines()
+        }
+        if (name == "split" && args.size == 1) {
+            val label = p.text()
+            val at = p.at()
+            p.expect("name")
+            args.add(p.atom("var",label,at))
+        } else args.add(expr(&p,1,false))
+    }
+    p.expect(")")
+    return args
+}

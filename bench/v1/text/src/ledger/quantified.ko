@@ -1,0 +1,147 @@
+package ledger
+import koven.text.*
+import pattern.segment
+
+// The expression evaluator sees a posting, not its siblings. Bind the
+// quantified subexpressions once per journal, before projection or sorting.
+class Condition(val name: String, val expr: String, val every: Boolean, val exclude: Boolean)
+class Facts(val tests: MutableList<Condition>, val hits: MutableMap<String,Boolean>)
+
+fun collectConditions(raw: String, inout tests: MutableList<Condition>): Unit {
+    if (!raw.contains("any(") && !raw.contains("all(")) return
+    val a = raw.toCharArray()
+    var i = 3
+    while (i < a.size) {
+        if (a[i] != '(') {
+            i = i+1
+            continue
+        }
+        val kind = segment(a,i-3,i)
+        if (kind != "any" && kind != "all") {
+            i = i+1
+            continue
+        }
+        var start = i-3
+        if (start >= 5) {
+            val prefix = segment(a,start-5,start)
+            if (prefix == "post." || prefix == "xact.") start = start-5
+        }
+        val field = spec(a,i)
+        val name = segment(a,start,field.end)
+        val args = field.key.toCharArray()
+        val comma = locate(args,",")
+        val filter = if (comma.at < 0) field.key.clone() else segment(args,0,comma.at)
+        val include = if (comma.at < 0) "true" else segment(args,comma.at+1,args.size).trim()
+        if (include != "true" && include != "false") unsupported("quantifier second argument "+include)
+        tests.add(Condition(name,filter,kind == "all",include == "false"))
+        i = field.end
+    }
+}
+
+fun gather(t: Transaction, posts: MutableList<Posting>, o: Options, c: Condition,
+           inout hits: MutableMap<String,Boolean>): Unit {
+    var matched: MutableList<Boolean> = mutableListOf()
+    var count = 0
+    for (p in posts) {
+        val ok = included(t,p,o,c.expr)
+        if (ok) count = count+1
+        matched.add(ok)
+        val key = code("account:"+p.account,c.name)
+        val prior = hits[key] ?: c.every
+        hits[key] = if (c.every) prior && ok else prior || ok
+    }
+    var i = 0
+    for (p in posts) {
+        val n = count-(if (c.exclude && matched[i]) 1 else 0)
+        val size = posts.size-(if (c.exclude) 1 else 0)
+        val ok = if (c.every) n == size else n > 0
+        hits[code("${t.id}:${p.line}",c.name)] = ok
+        i = i+1
+    }
+}
+
+fun quantify(entries: MutableList<Entry>, flags: MutableMap<String,String>, o: Options): Facts {
+    var hits: MutableMap<String,Boolean> = mutableMapOf()
+    var tests: MutableList<Condition> = mutableListOf()
+    for ((key,value) in flags) { collectConditions(value,&tests) }
+    for (c in tests) {
+        for (e in entries) { gather(e.transaction,e.posts,o,c,&hits) }
+    }
+    return Facts(tests,hits)
+}
+
+fun bindTests(scope: String, tests: MutableList<Condition>, hits: MutableMap<String,Boolean>, inout env: MutableMap<String,Value>): Unit {
+    for (c in tests) {
+        val key = code(scope,c.name)
+        val present = hits[key] ?: c.every
+        env[c.name.clone()] = flagValue(present)
+    }
+}
+
+fun includeRelated(t: Transaction, posts: MutableList<Posting>, o: Options): Boolean {
+    for (p in posts) {
+        if (baseSelection(t,p,o)) return true
+    }
+    return false
+}
+
+fun relatedIds(entries: MutableList<Entry>, o: Options): MutableMap<Int,Boolean> {
+    var ids: MutableMap<Int,Boolean> = mutableMapOf()
+    for (e in entries) {
+        if (includeRelated(e.transaction,e.posts,o)) ids[e.transaction.id] = true
+    }
+    return ids
+}
+
+// For print, positive predicates joined by AND have to match one posting.
+// Negation excludes the whole transaction if any sibling matched.
+class Mask(val values: MutableList<Boolean>)
+
+fun negate(values: MutableList<Boolean>): Mask {
+    var hit = false
+    for (b in values) { if (b) hit = true }
+    var result: MutableList<Boolean> = mutableListOf()
+    for (b in values) { result.add(!hit) }
+    return Mask(result)
+}
+
+fun pairMasks(a: MutableList<Boolean>, b: MutableList<Boolean>, both: Boolean): Mask {
+    var result: MutableList<Boolean> = mutableListOf()
+    var i = 0
+    while (i < a.size) {
+        result.add(if (both) a[i] && b[i] else a[i] || b[i])
+        i = i+1
+    }
+    return Mask(result)
+}
+
+fun printSelection(t: Transaction, posts: MutableList<Posting>, o: Options, filters: MutableList<Filter>): Boolean {
+    var stack: MutableList<Mask> = mutableListOf()
+    for (f in filters) {
+        if (f.section != 0) continue
+        if (f.selector >= 0) {
+            var mask: MutableList<Boolean> = mutableListOf()
+            val invert = f.selector == 5 && (f.source.contains(" != ") || f.source.contains(" !~ "))
+            for (p in posts) { mask.add(evaluateTerm(f,t,p,o) != invert) }
+            if (invert) stack.add(negate(mask))
+            else stack.add(Mask(mask))
+        } else {
+            if (stack.size == 0) die("Missing query term")
+            val y = stack.removeLast()
+            if (f.selector == -3) stack.add(negate(y.values))
+            else {
+                if (stack.size == 0) die("Missing query term")
+                val x = stack.removeLast()
+                stack.add(pairMasks(x.values,y.values,f.selector == -2))
+            }
+        }
+    }
+    if (stack.size == 0) return includeRelated(t,posts,o)
+    val result = stack.removeLast()
+    var i = 0
+    for (p in posts) {
+        if (result.values[i] && eligible(t,p,o)) return true
+        i = i+1
+    }
+    return false
+}

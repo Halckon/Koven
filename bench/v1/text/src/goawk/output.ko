@@ -1,0 +1,249 @@
+package goawk
+import wire.*
+import koven.io.*
+import koven.text.*
+import pattern.segment
+
+fun translate(s: String): String {
+    val a = s.toCharArray()
+    return buildString { b ->
+        var prev = 0
+        for (c in a) {
+            if (c == '\n' && prev != 13) b.append('\r')
+            b.append(c)
+            prev = c.code
+        }
+    }
+}
+
+fun send(inout vm: Machine, text: String): Unit {
+    val s = if (vm.newline == "\r\n") translate(text) else text.clone()
+    if (vm.outPath != "") {
+        for (v in asBytes(s)) { vm.bytes.add(v) }
+    } else if (byteSize(s) == s.byteLength()) {
+        val result = stdout.write(s)
+        if (result is Err) problem(result.error.description)
+    } else {
+        val raw = decodeUtf8(asBytes(s))
+        when (raw) {
+            is Ok -> {
+                val result = stdout.write(raw.success)
+                if (result is Err) problem(result.error.description)
+            }
+            is Err -> unsupported("non-UTF-8 stdout; use --bytes-to")
+        }
+    }
+}
+
+fun writeFile(path: String, s: String): Unit {
+    if (path == "/dev/null") return
+    if (path.startsWith("/dev/")) unsupported("device output")
+    val result = File.writeBytes(path,asBytes(s))
+    if (result is Err) problem(result.error.description)
+}
+
+fun emit(inout vm: Machine, inout store: MutableMap<String,Value>, op: String, path: String, output: String): Unit {
+    if (op == "" || path == "-" || path == "/dev/stdout") {
+        send(&vm,output)
+        return
+    }
+    if (path == "/dev/stderr") {
+        val r = stderr.write(output)
+        if (r is Err) problem("stderr")
+        return
+    }
+    if (store.contains("<"+path)) problem("can't write to reader stream")
+    val key = ">"+path
+    var prefix = ""
+    if (store.contains(key)) prefix = setting(vm,store,key)
+    else if (op == ">>") {
+        val old = File.readBytes(path,67108864)
+        if (old is Ok) prefix = decoded(old.success)
+    }
+    if (op == "|") store["|"+path] = integer(1)
+    store[key] = vm.str(prefix+output)
+}
+
+// Linux exposes /dev/full as a controlled failing output device.
+// File.writeBytes collapses ENOSPC into Other. Preserve the actual failure
+// and status. A host relay can additionally supply the operating system text.
+fun fullDevice(): Boolean {
+    val files = Directory.list("/dev",8192)
+    when (files) {
+        is Ok -> {
+            for (entry in files.success) {
+                if (entry.name == "full") return entry.kind == DirectoryEntryKind.Other
+            }
+        }
+        is Err -> {}
+    }
+    return false
+}
+
+fun redirectedWrite(vm: Machine, path: String, data: String, stage: String): Int {
+    if (path != "/dev/full" || !fullDevice()) {
+        writeFile(path,data)
+        return 0
+    }
+    var message = ""
+    if (vm.relay != "") {
+        val reply = exchange(vm,"WRITE",path,data)
+        if (reply.code == 0) return 0
+        message = reply.data.clone()
+    } else {
+        val written = File.writeBytes(path,asBytes(data))
+        when (written) {
+            is Ok -> return 0
+            is Err -> message = written.error.description.clone()
+        }
+    }
+    val logged = stderr.write("error "+stage+" \""+path+"\": write "+path+": "+message+"\n")
+    if (logged is Err) problem("stderr")
+    return -1
+}
+
+fun closeStream(inout vm: Machine, inout store: MutableMap<String,Value>, path: String): Int {
+    if (store.contains(">"+path)) {
+        val output = setting(vm,store,">"+path)
+        val old = store.remove(">"+path)
+        if (store.contains("|"+path)) {
+            val removed = store.remove("|"+path)
+            val result = pipeCommand(vm,path,output)
+            send(&vm,result.data)
+            return result.code
+        }
+        return redirectedWrite(vm,path,output,"closing")
+    }
+    if (store.contains("<"+path)) {
+        val code = asInt(global(store,"!"+path).n)
+        val status = store.remove("!"+path)
+        val data = store.remove("<"+path)
+        val pos = store.remove("#"+path)
+        return code
+    }
+    return -1
+}
+
+fun outputs(store: MutableMap<String,Value>): MutableList<String> {
+    var paths: MutableList<String> = mutableListOf()
+    for ((key,v) in store) {
+        if (key.startsWith(">")) {
+            val path = key.sliceBytes(1,key.byteLength())
+            if (path is Ok) paths.add(path.success)
+        }
+    }
+    return paths
+}
+
+fun bytes(data: MutableList<UByte>): Array<UByte> = Array<UByte>(data.size) { i -> data[i] }
+
+fun finish(inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    val names = outputs(store)
+    for (path in names) {
+        val closed = closeStream(&vm,&store,path)
+    }
+    if (vm.outPath != "") {
+        val result = File.writeBytes(vm.outPath,bytes(vm.bytes))
+        if (result is Err) problem(result.error.description)
+    }
+    val r = stdout.flush()
+    if (r is Err) problem("output")
+}
+
+fun flushFiles(vm: Machine, store: MutableMap<String,Value>, path: String): Int {
+    if (path != "" && !store.contains(">"+path)) {
+        val result = stderr.write("error flushing \""+path+"\": not an output file or pipe\n")
+        if (result is Err) problem("stderr")
+        return -1
+    }
+    val names = if (path == "") outputs(store) else mutableListOf(path.clone())
+    var status = 0
+    for (name in names) {
+        if (!store.contains("|"+name)) {
+            val value = setting(vm,store,">"+name)
+            if (redirectedWrite(vm,name,value,"flushing") != 0) status = -1
+        }
+    }
+    val r = stdout.flush()
+    return if (r is Err) -1 else status
+}
+
+fun ioFunction(inout vm: Machine, inout store: MutableMap<String,Value>, name: String, s: String): Value {
+    if (name == "close") return integer(closeStream(&vm,&store,s))
+    if (name == "fflush") return integer(flushFiles(vm,store,s))
+    val input = if (s == "cat" && vm.relay == "") readFile("-") else ""
+    val result = pipeCommand(vm,s,input)
+    send(&vm,result.data)
+    return integer(result.code)
+}
+
+fun redirected(inout vm: Machine, inout store: MutableMap<String,Value>, path: String, pipe: Boolean): Value {
+    if (store.contains(">"+path)) problem("can't read from writer stream")
+    val key = "<"+path
+    if (!store.contains(key)) {
+        if (pipe) {
+            val line = if (path == "cat" && vm.relay == "") readFile("-") else ""
+            val result = pipeCommand(vm,path,line)
+            store[key.clone()] = vm.str(result.data.clone())
+            store["!"+path] = integer(result.code)
+        } else if (path == "-" && store.contains(":stdin")) store[key.clone()] = vm.str("")
+        else {
+            val file = if (vm.relay == "") "/dev/stdin" else vm.relay+"/input"
+            val source = File.readBytes(if (path == "-") file.clone() else path.clone(),67108864)
+            when (source) {
+                is Ok -> store[key.clone()] = vm.str(decoded(source.success))
+                is Err -> return Value(-1,0.0,0)
+            }
+            if (path == "-") store[":stdin"] = integer(1)
+        }
+    }
+    val a = setting(vm,store,key).toCharArray()
+    val pos = asInt(global(store,"#"+path).n)
+    val rs = setting(vm,store,"RS")
+    val id = if (rs.toCharArray().size > 1) cache(&vm,&store,rs) else -1
+    val r = record(a,pos,rs,vm.regexes,id)
+    if (r.next < 0) return nil()
+    store["#"+path] = integer(r.next)
+    store["RT"] = vm.str(r.rt.clone())
+    return vm.dual(r.text.clone())
+}
+
+fun getline(t: MutableList<Node>, n: Node, inout vm: Machine, inout store: MutableMap<String,Value>): Value {
+    val path = eval(t,if (n.b > 0) n.b else n.c,&vm,&store)
+    if (vm.flow != "") return nil()
+    val text = text(vm,path)
+    val target = place(t,n.a,&vm,&store)
+    val value = if (n.b == 0 && n.c == 0) readRecord(&vm,&store) else redirected(&vm,&store,text,n.c != 0)
+    if (value.tag <= 0) return integer(value.tag)
+    if (n.a == 0) setRow(&vm,&store,value)
+    else put(&vm,&store,target,value)
+    return integer(1)
+}
+
+// Explicit test-only transport. Only host_awk.py can authorize a command.
+// Koven still performs all parsing, redirection and close-status handling.
+fun pipeCommand(vm: Machine, commandLine: String, data: String): Command {
+    if (vm.relay == "") return command(commandLine,data)
+    return exchange(vm,"RUN",commandLine,data)
+}
+
+fun exchange(vm: Machine, operation: String, commandLine: String, data: String): Command {
+    val root = vm.relay.clone()
+    writeFile(root+"/command",commandLine)
+    writeFile(root+"/payload",data)
+    val sent = stdout.write(operation+"\n")
+    if (sent is Err) problem("command transport")
+    val flushed = stdout.flush()
+    if (flushed is Err) problem("command transport")
+    val raw = stdin.readLine(32)
+    when (raw) {
+        is Err -> problem("command reply missing")
+        is Ok -> {
+            val status = raw.success
+            if (status == null) problem("command reply missing")
+            val code = parseInt(status)
+            if (code is Ok) return Command(readFile(root+"/result"),code.success)
+        }
+    }
+    problem("bad command reply")
+}

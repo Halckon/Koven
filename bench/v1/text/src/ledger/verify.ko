@@ -1,0 +1,163 @@
+package ledger
+import koven.algorithms.*
+import koven.io.*
+import koven.system.exitProcess
+import koven.text.*
+
+value class Location(val first: Int, val last: Int)
+
+fun excerpt(lines: Array<String>, span: Location): String = buildString { b ->
+    var i = span.first
+    while (i <= span.last && i <= lines.size) {
+        b.append("> ")
+        b.append(lines[i-1])
+        b.append("\n")
+        i = i+1
+    }
+}
+
+fun located(label: String, o: Options, lines: Array<String>, span: Location): String =
+    "While "+label+" from \""+o.path+"\", lines "+span.first.toString()+"-"+span.last.toString()+":\n"+excerpt(lines,span)
+
+fun rejected(o: Options, span: Location, context: String, description: String): Boolean {
+    val path = if (o.path == "/dev/stdin") "" else o.path.clone()
+    val last = span.last
+    val write = stderr.write("While parsing file \""+path+"\", line ${last}:\n"+context+"Error: "+description+"\n")
+    if (write is Err) exitProcess(2)
+    return false
+}
+
+// UUIDs identify a multiset. Equal totals can hide differences in individual
+// postings, and sorting by amount is not defined across commodities.
+fun postingIdentity(p: Posting, o: Options): String {
+    val key = code(p.account,p.units.symbol)
+    var suffix = ""
+    if (p.raw.contains(" {")) {
+        // Preserve lot fixation, commodity and value. Printed scale and
+        // spelling as unit/total price do not distinguish equal quantities.
+        val basis = costBasis(p,o)
+        val body = after(p.raw," {").trim()
+        val fixed = body.startsWith("=") || body.startsWith("{=")
+        suffix = code(if (fixed) "{=" else "{",basis.symbol)+code("",basis.n.toString())+"}"
+    }
+    if (p.raw.contains(" [")) {
+        val day = before(after(p.raw," ["),"]").trim()
+        suffix = suffix+"["+date(day,"2030")+"]"
+    }
+    if (p.raw.contains(" (")) suffix = suffix+"("+before(after(p.raw," ("),")")+")"
+    return code(key,p.units.n.toString())+suffix
+}
+
+fun equivalent(previous: Entry, posts: MutableList<Posting>, o: Options): Boolean {
+    borrow val old = previous.posts
+    if (old.size != posts.size) return false
+    var counts: MutableMap<String,Int> = mutableMapOf()
+    for (p in old) {
+        val id = postingIdentity(p,o)
+        val n = counts[id] ?: 0
+        counts[id] = n+1
+    }
+    for (p in posts) {
+        val id = postingIdentity(p,o)
+        val n = counts[id] ?: 0
+        if (n == 0) return false
+        counts[id] = n-1
+    }
+    return true
+}
+
+fun revertHistory(inout history: MutableList<Prior>, begin: Int): Unit {
+    while (history.size > begin) {
+        val unused = history.removeLast()
+    }
+}
+
+fun remainderText(totals: MutableMap<String,Long>, styles: MutableMap<String,Style>): String {
+    var names: MutableList<String> = mutableListOf()
+    for ((s,n) in totals) {
+        if (n != 0L) names.add(s.clone())
+    }
+    names.sort()
+    if (names.size == 0) return right("0",20)+"\n"
+    var result = ""
+    for (s in names) { result = result+right(display(styles,s,totals[s] ?: 0L),20)+"\n" }
+    return result
+}
+
+fun magnitude(posts: MutableList<Posting>, virtual: Boolean, inout positive: MutableMap<String,Long>): Unit {
+    for (p in posts) {
+        if (p.virtual != virtual || (virtual && !p.original.startsWith("["))) continue
+        if (p.units.n > 0L) add(&positive,p.weight.symbol,p.weight.n)
+    }
+}
+
+// Real and [] postings must balance independently. Parenthesized postings
+// are informational. Only a journal entry without explicit costs can imply
+// an exchange; generated groups must balance before the next rule runs.
+fun balanced(posts: MutableList<Posting>, begin: Int, existing: MutableList<Posting>, virtual: Boolean,
+             styles: MutableMap<String,Style>, o: Options, lines: Array<String>, span: Location, rule: Location): Boolean {
+    var totals: MutableMap<String,Long> = mutableMapOf()
+    var adjustments: MutableMap<String,Long> = mutableMapOf()
+    var formats: MutableMap<String,Style> = mutableMapOf()
+    var hasVirtual = false
+    var explicit = rule.first != 0
+    var i = 0
+    for (p in posts) {
+        i = i+1
+        if (p.original.startsWith("[")) hasVirtual = true
+        if (i <= begin || p.virtual != virtual || (virtual && !p.original.startsWith("["))) continue
+        val weighted = costBasis(p,o)
+        val unit = weighted.symbol.clone()
+        val cost = p.raw.contains(" @") || p.raw.contains(" {=")
+        if (cost) explicit = true
+        var format = styles[unit] ?: Style(0,true,false,false,false)
+        if (cost && format.precision == 0 && weighted.style.precision > 0) {
+            format = Style(weighted.style.precision,format.prefix,format.spaced,format.grouped,format.comma)
+        }
+        remember(&formats,unit,format)
+        add(&totals,unit,weighted.n)
+        if (cost && !p.raw.contains(" @@") && !p.raw.contains(" {") && weighted.style.precision > 0) {
+            val roundedCost = rounded(weighted.n,weighted.style.precision)
+            add(&adjustments,unit,roundedCost-weighted.n)
+        }
+    }
+    var count = 0
+    var signs = 0
+    var adjusted = true
+    for ((unit,n) in totals) {
+        val format = formats[unit] ?: unitStyle()
+        val precision = if (unit == "") 9 else format.precision
+        if (rounded(n,precision) != 0L) {
+            count = count+1
+            signs = signs+(if (n < 0L) -1 else 1)
+        }
+        if (rounded(checkedAdd(n,adjustments[unit] ?: 0L),precision) != 0L) adjusted = false
+    }
+    if (count == 0 || adjusted || (count == 2 && !explicit && signs == 0)) return true
+    var positive: MutableMap<String,Long> = mutableMapOf()
+    if (rule.first > 0) magnitude(existing,virtual,&positive)
+    magnitude(posts,virtual,&positive)
+    val group = if (virtual) " of balanced virtual postings" else if (hasVirtual) " of real postings" else ""
+    val periodic = lines[span.first-1].trim().startsWith("~")
+    val lead = if (periodic) "" else located("balancing transaction",o,lines,span)
+    var context = lead+"Unbalanced remainder"+group+" is:\n"
+    context = context+remainderText(totals,formats)+"Amount to balance against:\n"
+    for ((s,n) in positive) {
+        if (!formats.contains(s)) formats[s.clone()] = styles[s] ?: unitStyle()
+    }
+    context = context+remainderText(positive,formats)
+    if (periodic) context = context+"While parsing periodic transaction:\n"+excerpt(lines,span)
+    if (rule.first > 0) {
+        context = context+located("applying automated transaction",o,lines,rule)+located("extending transaction",o,lines,span)
+    }
+    return rejected(o,span,context,"Transaction does not balance")
+}
+
+fun validGroups(posts: MutableList<Posting>, begin: Int, existing: MutableList<Posting>, styles: MutableMap<String,Style>,
+                o: Options, lines: Array<String>, span: Location, rule: Location): Boolean {
+    if (!balanced(posts,begin,existing,false,styles,o,lines,span,rule)) return false
+    for (p in posts) {
+        if (p.original.startsWith("[")) return balanced(posts,begin,existing,true,styles,o,lines,span,rule)
+    }
+    return true
+}

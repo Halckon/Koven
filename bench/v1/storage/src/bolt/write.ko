@@ -1,0 +1,223 @@
+package bolt
+import binary.*
+import koven.io.*
+import koven.text.*
+
+fun store(inout out: Array<UByte>, at: Int, width: Int, v: ULong): Unit {
+    if (at < 0 || width < 1 || width > 8 || at > out.size-width) invalid()
+    var x = v
+    var i = 0
+    while (i < width) {
+        out[at+i] = (x and 255uL).toUByte()
+        x = x shr 8uL
+        i = i+1
+    }
+    if (x != 0uL) invalid()
+}
+
+fun writeNum(inout out: Array<UByte>, at: Int, width: Int, n: Int): Unit {
+    if (n < 0) invalid()
+    store(&out,at,width,n.toULong())
+}
+
+fun seal(inout out: Array<UByte>, at: Int): Unit {
+    val h = checksum(out,at)
+    store(&out,at+72,8,h)
+}
+
+fun transfer(a: Array<UByte>, k: Int, len: Int, inout out: Array<UByte>, at: Int): Unit {
+    if (k < 0 || at < 0 || len < 0 || k > a.size-len || at > out.size-len) invalid()
+    var i = 0
+    while (i < len) {
+        out[at+i] = a[k+i]
+        i = i+1
+    }
+}
+
+fun duplicate(data: Array<UByte>, other: Array<UByte>): Boolean {
+    if (data.size != other.size) return false
+    var i = 0
+    while (i < data.size) {
+        if (data[i] != other[i]) return false
+        i = i+1
+    }
+    return true
+}
+
+fun slice(s: String, i: Int, end: Int): String {
+    val r = s.sliceBytes(i,end)
+    return when (r) {
+        is Ok -> r.success
+        is Err -> invalid()
+    }
+}
+
+// Snapshot utilities run in private test directories. Directory.list also
+// sees dangling links. V1 has no exclusive create, inode id or rename, so
+// this is not a race-free replacement for O_EXCL on a shared directory.
+fun destination(path: String, data: Array<UByte>): Unit {
+    val bytes = path.toBytes()
+    var pos = bytes.size
+    while (pos > 0 && bytes[pos-1] != 47u) { pos = pos-1 }
+    val parent = if (pos == 0) "." else slice(path,0,pos)
+    val name = slice(path,pos,bytes.size)
+    if (name == "" || name == "." || name == "..") fail("output file required")
+    val entries = Directory.list(parent,100000)
+    val state = when (entries) {
+        is Err -> 3
+        is Ok -> inspectOutput(entries.success,name,path,data)
+    }
+    if (state == 3) fail("cannot check output directory")
+    if (state == 2) fail("source and destination are the same database file")
+    if (state == 1 || !absent(path)) fail("output exists")
+}
+
+fun inspectOutput(entries: Array<DirectoryEntry>, name: String, path: String, data: Array<UByte>): Int {
+    for (entry in entries) {
+        if (entry.name != name) continue
+        if (entry.kind == DirectoryEntryKind.File || entry.kind == DirectoryEntryKind.Symlink) {
+            val other = File.readBytes(path,data.size)
+            return when (other) {
+                is Ok -> if (duplicate(data,other.success)) 2 else 1
+                is Err -> 1
+            }
+        }
+        return 1
+    }
+    return 0
+}
+
+fun absent(path: String): Boolean {
+    val probe = File.readBytes(path,0)
+    return when (probe) {
+        is Ok -> false
+        is Err -> probe.error.kind == IoErrorKind.NotFound
+    }
+}
+
+fun required(m: MutableMap<String,String>, key: String): String {
+    if (!m.contains(key)) fail("required flag(s) \""+key+"\" not set")
+    borrow val text = m.requireValue(key)
+    return text.clone()
+}
+
+fun optNumber(m: MutableMap<String,String>, key: String, fallback: Int): Int {
+    if (!m.contains(key)) return fallback
+    return number(required(m,key))
+}
+
+fun parseEdit(args: Array<String>, start: Int, cmd: String, inout pos: MutableList<String>): MutableMap<String,String> {
+    var m: MutableMap<String,String> = mutableMapOf()
+    var i = start
+    while (i < args.size) {
+        val flag = args[i].clone()
+        i = i+1
+        if (flag != "-o" && !flag.startsWith("--")) {
+            pos.add(flag)
+            continue
+        }
+        val a = flag.toBytes()
+        var n = 2
+        while (n < a.size && a[n] != 61u) { n = n+1 }
+        val key = if (flag == "-o") "output" else slice(flag,2,n)
+        val multiple = key == "fields"
+        if (cmd == "bench") {
+            if (!(" count batch-size key-size value-size path page-size work write-mode read-mode gobench-output ").contains(" "+key+" ")) fail("unsupported flag "+flag)
+        } else if (key != "output") {
+            val copy = cmd == "copy-page" && (key == "from-page" || key == "to-page")
+            val clear = (cmd == "clear-page" || cmd == "clear-page-elements") && key == "pageId"
+            val range = cmd == "clear-page-elements" && (key == "from-index" || key == "to-index")
+            val meta = cmd == "meta update" && (multiple || key == "meta-page")
+            if (!copy && !clear && !range && !meta) fail("unsupported flag "+flag)
+        }
+        var text = ""
+        if (n < a.size) text = slice(flag,n+1,a.size)
+        else if (key == "work" || key == "gobench-output") text = "true"
+        else {
+            if (i == args.size) fail("missing flag argument")
+            text = args[i].clone()
+            i = i+1
+        }
+        if (multiple && m.contains(key)) text = required(m,key)+","+text
+        m[key] = text
+    }
+    return m
+}
+
+fun edit(args: Array<String>): Result<Unit,IoError> {
+    var cmd = args[0].clone()
+    var start = 1
+    if (cmd == "surgery") {
+        if (args.size < 2) fail("missing surgery command")
+        cmd = args[1].clone()
+        start = 2
+        if (cmd == "meta" || cmd == "freelist") {
+            if (args.size < 3) fail("missing subcommand")
+            cmd = cmd+" "+args[2]
+            start = 3
+        }
+    }
+    var pos: MutableList<String> = mutableListOf()
+    val m = parseEdit(args,start,cmd,&pos)
+    if (cmd == "bench") return benchmark(m)
+    if (cmd == "compact" && pos.size == 0) fail("requires at least 1 arg(s), only received 0")
+    if (pos.size != 1) fail("accepts 1 arg(s), received "+pos.size.toString())
+    val output = if (cmd == "meta validate") "" else required(m,"output")
+    if (cmd == "copy-page") {
+        val source = required(m,"from-page")
+        val target = required(m,"to-page")
+        if (source == target) fail("'--from-page' and '--to-page' have the same value: "+source)
+    }
+    if (cmd == "clear-page" || cmd == "clear-page-elements") {
+        val id = number(required(m,"pageId"))
+        if (id < 2) fail("the pageId must be at least 2, but got "+id.toString())
+        if (cmd == "clear-page-elements") {
+            val low = required(m,"from-index")
+            val high = required(m,"to-index")
+        }
+    }
+    val a = File.readBytes(pos[0],67108864)?
+    // Meta inspection and repair operate on raw pages. Requiring an
+    // openable committed tree here would rule out two broken checksums.
+    if (cmd == "meta validate") {
+        validateMeta(a)
+        return stdout.flush()
+    }
+    destination(output,a)
+    if (cmd == "meta update") {
+        val id = optNumber(m,"meta-page",0)
+        val fields = if (m.contains("fields")) required(m,"fields") else ""
+        var out = Array<UByte>(a.size) { i -> a[i] }
+        updateMeta(&out,id,fields)
+        File.writeBytes(output,out)?
+        return stdout.flush()
+    }
+    val db = catalog(a)
+    if (cmd == "compact") return compact(a,db,output)
+    val edited = surgery(a,db,m,cmd)
+    File.writeBytes(output,edited)?
+    return stdout.flush()
+}
+
+// The relative key offset is measured from the individual element, not
+// from the page. Child ids occupy different fields on branch and leaf pages.
+fun renderEntry(a: Array<UByte>, inout out: Array<UByte>, at: Int, pos: Int,
+                entry: Item, leaf: Boolean, child: Int): Int {
+    val h = if (leaf) at+4 else at
+    writeNum(&out,h,4,pos-at)
+    writeNum(&out,h+4,4,entry.kn)
+    transfer(a,entry.k,entry.kn,&out,pos)
+    if (!leaf) {
+        writeNum(&out,at+8,8,child)
+        return pos+entry.kn
+    }
+    writeNum(&out,at,4,if (entry.bucket) 1 else 0)
+    writeNum(&out,at+12,4,entry.vn)
+    val value = pos+entry.kn
+    transfer(a,entry.v,entry.vn,&out,value)
+    if (entry.bucket && child != 0) {
+        if (entry.vn < 16) invalid()
+        writeNum(&out,value,8,child)
+    }
+    return value+entry.vn
+}

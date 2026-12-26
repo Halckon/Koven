@@ -1,0 +1,7 @@
+import koven.text.*
+fun main(): Unit {
+    println(buildString { b ->
+        val found = Array<Boolean>(2) { i -> false }
+        b.append(found.size)
+    })
+}

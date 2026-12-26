@@ -1,0 +1,13 @@
+fun setup(inout flags: MutableMap<String,Int>): Unit {
+    flags["a"] = 1
+}
+class Options(var flags: MutableMap<String,Int>) {
+    inout fun apply(): Unit {
+        setup(&this.flags)
+    }
+}
+fun main(): Unit {
+    var o = Options(mutableMapOf())
+    o.apply()
+    println(o.flags.size.toString())
+}

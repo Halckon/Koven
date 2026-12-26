@@ -1,0 +1,16 @@
+class Item(val text: String)
+class Book(val items: MutableList<Item>)
+fun view(item: Item, inout count: Int): Unit {
+    println(item.text)
+    count = count+1
+}
+fun show(b: Book, i: Int, inout count: Int): Unit {
+    borrow val rows = b.items
+    view(rows[i],&count)
+}
+fun main(): Unit {
+    val book = Book(mutableListOf(Item("x")))
+    var count = 0
+    show(book,0,&count)
+    println("${count}")
+}

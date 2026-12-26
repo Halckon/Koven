@@ -1,0 +1,213 @@
+// Unkeyed b2sum for the BLAKE2 reference CLI and public vectors.
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+// V1 integer addition is checked. Carry from the low limb fits in ULong.
+fun add64(a: ULong, b: ULong): ULong {
+    val low = (a and 0xffffffffuL) + (b and 0xffffffffuL)
+    val high = (a shr 32uL) + (b shr 32uL) + (low shr 32uL)
+    return (high shl 32uL) or (low and 0xffffffffuL)
+}
+
+fun rotate(x: ULong, n: ULong): ULong = (x shr n) or (x shl (64uL - n))
+
+fun mix(inout v: Array<ULong>, a: Int, b: Int, c: Int, d: Int, x: ULong, y: ULong): Unit {
+    v[a] = add64(add64(v[a], v[b]), x)
+    v[d] = rotate(v[d] xor v[a], 32uL)
+    v[c] = add64(v[c], v[d])
+    v[b] = rotate(v[b] xor v[c], 24uL)
+    v[a] = add64(add64(v[a], v[b]), y)
+    v[d] = rotate(v[d] xor v[a], 16uL)
+    v[c] = add64(v[c], v[d])
+    v[b] = rotate(v[b] xor v[c], 63uL)
+}
+
+fun r32(x: ULong, n: ULong): ULong = ((x shr n) or (x shl (32uL - n))) and 0xffffffffuL
+
+fun mix32(inout v: Array<ULong>, a: Int, b: Int, c: Int, d: Int, x: ULong, y: ULong): Unit {
+    v[a] = (v[a] + v[b] + x) and 0xffffffffuL
+    v[d] = r32(v[d] xor v[a], 16uL)
+    v[c] = (v[c] + v[d]) and 0xffffffffuL
+    v[b] = r32(v[b] xor v[c], 12uL)
+    v[a] = (v[a] + v[b] + y) and 0xffffffffuL
+    v[d] = r32(v[d] xor v[a], 8uL)
+    v[c] = (v[c] + v[d]) and 0xffffffffuL
+    v[b] = r32(v[b] xor v[c], 7uL)
+}
+
+fun iv(): Array<ULong> = arrayOf(
+    0x6a09e667f3bcc908uL, 0xbb67ae8584caa73buL, 0x3c6ef372fe94f82buL, 0xa54ff53a5f1d36f1uL,
+    0x510e527fade682d1uL, 0x9b05688c2b3e6c1fuL, 0x1f83d9abfb41bd6buL, 0x5be0cd19137e2179uL
+)
+
+// Each leaf takes one complete block per stripe. Empty leaves and the final
+// leaf have distinct parameter blocks, even when the message is very short.
+fun node(data: Array<UByte>, word: Int, length: Int, lanes: Int, lane: Int, root: Boolean): Array<UByte> {
+    val sigma = arrayOf(
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+        11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+        7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+        9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+        2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+        12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+        13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+        6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+        10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0
+    )
+    val small = word == 4
+    val constants = iv()
+    val initial = Array<ULong>(8) { i -> if (small) constants[i] shr 32uL else constants[i] }
+    var h = Array<ULong>(8) { i -> initial[i] }
+    val depth = if (lanes == 1) 1 else 2
+    h[0] = h[0] xor (length + lanes * 65536 + depth * 16777216).toULong()
+    if (lanes != 1) {
+        val level = if (root) 1 else 0
+        h[8/word] = h[8/word] xor lane.toULong()
+        val i = if (small) 3 else 2
+        val param = (level + 256 * word * 8).toULong()
+        h[i] = h[i] xor (if (small) param shl 16uL else param)
+    }
+    val block = word * 16
+    val stepBytes = if (root) block else block * lanes
+    val mask = if (small) 0xffffffffuL else 0xffffffffffffffffuL
+    var offset = lane * block
+    var count = 0uL
+    while (true) {
+        var m = Array<ULong>(16) { i -> 0uL }
+        var v = Array<ULong>(16) { i -> 0uL }
+        var j = 0
+        while (j < block && offset + j < data.size) {
+            val shift = ((j % word) * 8).toULong()
+            m[j / word] = m[j / word] or (data[offset + j].toULong() shl shift)
+            j = j + 1
+        }
+        var k = 0
+        while (k < 8) {
+            v[k] = h[k]
+            v[k + 8] = initial[k]
+            k = k + 1
+        }
+        count = count + j.toULong()
+        offset = offset + stepBytes
+        v[12] = v[12] xor count
+        if (offset >= data.size) {
+            v[14] = v[14] xor mask
+            if (lanes != 1 && (root || lane == lanes - 1)) v[15] = v[15] xor mask
+        }
+        var round = 0
+        while (round < (if (small) 10 else 12)) {
+            var i = 0
+            while (i < 8) {
+                val p = (round % 10) * 16 + 2 * i
+                val a = i % 4
+                val step = i / 4
+                val b = 4 + (a + step) % 4
+                val c = 8 + (a + 2 * step) % 4
+                val d = 12 + (a + 3 * step) % 4
+                if (small) mix32(&v, a, b, c, d, m[sigma[p]], m[sigma[p+1]])
+                else mix(&v, a, b, c, d, m[sigma[p]], m[sigma[p+1]])
+                i = i + 1
+            }
+            round = round + 1
+        }
+        k = 0
+        while (k < 8) {
+            h[k] = h[k] xor v[k] xor v[k+8]
+            k = k + 1
+        }
+        if (offset >= data.size) break
+    }
+    val n = if (lanes != 1 && !root) 8*word else length
+    return Array<UByte>(n) { i -> ((h[i / word] shr ((i % word) * 8).toULong()) and 255uL).toUByte() }
+}
+
+fun digest(data: Array<UByte>, word: Int, length: Int, parallel: Boolean): Array<UByte> {
+    if (!parallel) return node(data, word, length, 1, 0, false)
+    val lanes = 32 / word
+    var input = Array<UByte>(256) { i -> 0u }
+    var lane = 0
+    while (lane < lanes) {
+        val bytes = node(data, word, length, lanes, lane, false)
+        var i = 0
+        while (i < bytes.size) {
+            input[lane * bytes.size + i] = bytes[i]
+            i = i + 1
+        }
+        lane = lane + 1
+    }
+    return node(input, word, length, lanes, 0, true)
+}
+
+fun hex(d: Int): Char = if (d < 10) Char(48 + d) else Char(87 + d)
+
+fun render(data: Array<UByte>): String = buildString { b ->
+    for (byte in data) {
+        b.append(hex(byte.toInt() / 16))
+        b.append(hex(byte.toInt() % 16))
+    }
+}
+
+fun main(args: Array<String>): Result<Unit, IoError> {
+    var algo = "BLAKE2b"
+    var bits = 0
+    var tag = false
+    var i = 0
+    while (i < args.size) {
+        val arg = args[i].clone()
+        if (arg == "--") {
+            i = i + 1
+            break
+        }
+        if (arg == "--tag") tag = true
+        else if (arg == "-a" || arg == "-l") {
+            i = i + 1
+            if (i == args.size) exitProcess(1)
+            if (arg == "-a") {
+                algo = when (args[i].clone()) {
+                    "blake2b" -> "BLAKE2b"
+                    "blake2s" -> "BLAKE2s"
+                    "blake2bp" -> "BLAKE2bp"
+                    "blake2sp" -> "BLAKE2sp"
+                    else -> exitProcess(111)
+                }
+            } else {
+                val n = parseInt(args[i])
+                when (n) {
+                    is Ok -> bits = n.success
+                    is Err -> exitProcess(111)
+                }
+            }
+        } else if (arg.startsWith("-") && arg != "-") exitProcess(1)
+        else break
+        i = i + 1
+    }
+    val word = if (algo.startsWith("BLAKE2s")) 4 else 8
+    if (bits == 0) bits = word * 64
+    if (bits < 0 || bits % 8 != 0 || bits > word * 64) exitProcess(111)
+    val label = if (bits == word * 64) algo.clone() else algo + "-${bits}"
+    var failed = false
+    while (true) {
+        val path = if (i == args.size) "-" else args[i].clone()
+        val input = if (path == "-") "/dev/stdin" else path.clone()
+        val data = File.readBytes(input, 67108864)
+        when (data) {
+            is Ok -> {
+                val text = render(digest(data.success, word, bits / 8, algo.endsWith("p")))
+                if (tag) println(label + " (" + path + ") = " + text)
+                else println(text + "  " + path)
+            }
+            is Err -> {
+                val reason = if (data.error.kind == IoErrorKind.NotFound) "No such file or directory" else data.error.description.clone()
+                stderr.write("Could not open `${path}': ${reason}\n")?
+                failed = true
+            }
+        }
+        i = i + 1
+        if (i >= args.size) break
+    }
+    stdout.flush()?
+    if (failed) exitProcess(1)
+    return stderr.flush()
+}

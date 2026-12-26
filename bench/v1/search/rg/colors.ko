@@ -1,0 +1,67 @@
+package rg
+import koven.text.*
+
+fun ansi(o: Config): Boolean {
+    val mode = o.get("color","")
+    return mode == "ansi" || mode == "always"
+}
+
+fun colorCode(s: String): Int = when (s) {
+    "black" -> 0
+    "red" -> 1
+    "green" -> 2
+    "yellow" -> 3
+    "blue" -> 4
+    "magenta" -> 5
+    "cyan" -> 6
+    "white" -> 7
+    else -> -1
+}
+
+fun colorOption(s: String, inout flags: MutableMap<String,String>): Unit {
+    val a = parts(s,":")
+    if (a.size < 2) fatal("invalid color option: " + s)
+    val key = a[0] + ":"
+    if (a[1] == "none") {
+        flags[key + "fg"] = ""
+        flags[key + "bg"] = ""
+        flags[key + "bold"] = "0"
+        flags[key + "intense"] = "0"
+        flags[key + "underline"] = "0"
+        flags[key + "italic"] = "0"
+        return
+    }
+    if (a.size != 3) fatal("invalid color option: " + s)
+    if (a[1] == "style") {
+        val v = a[2].clone()
+        val disable = v.startsWith("no")
+        val style = if (disable) cut(v,2,v.byteLength()) else v.clone()
+        if (style != "bold" && style != "intense" && style != "underline" && style != "italic") {
+            fatal("error parsing flag --colors: unrecognized style attribute '" + v +
+                "'. Choose from: nobold, bold, nointense, intense, nounderline, underline, noitalic, italic.")
+        }
+        flags[key + style] = if (disable) "0" else "1"
+    } else if (a[1] == "fg" || a[1] == "bg") {
+        if (colorCode(a[2]) < 0) fatal("unknown color: " + a[2])
+        flags[key + a[1]] = a[2].clone()
+    } else fatal("invalid color option: " + s)
+}
+
+fun paint(s: String, scope: String, o: Config): String {
+    if (!ansi(o) || s == "") return s.clone()
+    val key = scope + ":"
+    val reset = "${Char(27)}[0m"
+    val esc = "${Char(27)}["
+    var code = ""
+    if (o.get(key + "bold",if (scope == "match") "1" else "0") == "1") code = code + esc + "1m"
+    if (o.has(key + "italic")) code = code + esc + "3m"
+    if (o.has(key + "underline")) code = code + esc + "4m"
+    val extra = if (o.has(key + "intense")) 60 else 0
+    val defaultColor = if (scope == "match") "red" else if (scope == "path") "magenta" else if (scope == "line") "green" else ""
+    val fg = colorCode(o.get(key + "fg",defaultColor))
+    val bg = colorCode(o.get(key + "bg",""))
+    if (fg >= 0) code = code + esc + "${30+extra+fg}m"
+    if (bg >= 0) code = code + esc + "${40+extra+bg}m"
+    if (scope == "match" && code == "") return s.clone()
+    return reset + code + s + reset
+}

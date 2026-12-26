@@ -1,0 +1,54 @@
+package lox
+import koven.text.*
+
+// Between top-level statements the expression stack is empty. All bindings
+// (including those of captured scopes) are conservative roots at these points.
+// Trace both instance fields and bound-method receivers. Rebuild the property
+// table without unreachable cycles rather than deleting while iterating.
+fun ownerId(key: String): Int {
+    if (!key.startsWith("prop/")) return 0
+    val a = key.toBytes()
+    var id = 0
+    var i = 5
+    while (i < a.size && a[i].toInt() != 47) {
+        id = id*10+a[i].toInt()-48
+        i = i+1
+    }
+    return id
+}
+
+fun compact(store: MutableMap<String,Value>): MutableMap<String,Value> {
+    var heads: MutableMap<Int,Int> = mutableMapOf()
+    var refs: MutableList<Int> = mutableListOf()
+    var links: MutableList<Int> = mutableListOf()
+    var todo: MutableList<Int> = mutableListOf()
+    var live: MutableMap<Int,Int> = mutableMapOf()
+    for ((name,value) in store) {
+        val id = if (value.tag == 6 || value.tag == 7) value.id else value.receiver
+        if (id == 0) continue
+        val owner = ownerId(name)
+        if (owner == 0) todo.add(id)
+        else {
+            val last = heads[owner] ?: -1
+            links.add(last)
+            heads[owner] = refs.size
+            refs.add(id)
+        }
+    }
+    while (todo.size > 0) {
+        val id = todo.removeLast()
+        if (live.contains(id)) continue
+        live[id] = 1
+        var i = heads[id] ?: -1
+        while (i >= 0) {
+            todo.add(refs[i])
+            i = links[i]
+        }
+    }
+    var keep: MutableMap<String,Value> = mutableMapOf()
+    for ((key,value) in store) {
+        val id = ownerId(key)
+        if (id == 0 || live.contains(id)) keep[key.clone()] = value
+    }
+    return keep
+}

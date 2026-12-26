@@ -1,0 +1,29 @@
+import koven.text.*
+
+// The same allocation is reused for short and full blocks. A consumer
+// must not read the tail left by the preceding, longer block.
+fun fill(inout bytes: Array<UByte>, s: String): Int {
+    val input = s.toBytes()
+    var i = 0
+    while (i < input.size) {
+        bytes[i] = input[i]
+        i = i+1
+    }
+    return i
+}
+fun sum(data: Array<UByte>, n: Int): Int {
+    var result = 0
+    var i = 0
+    while (i < n) {
+        result = result+data[i].toInt()
+        i = i+1
+    }
+    return result
+}
+fun main(): Unit {
+    var buf = Array<UByte>(8) { i -> 0u }
+    for (s in arrayOf("abcdefgh","A","","XY")) {
+        val size = fill(&buf,s)
+        println("${sum(buf,size)}")
+    }
+}

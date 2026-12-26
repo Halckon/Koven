@@ -1,0 +1,136 @@
+package lox
+import koven.text.*
+import koven.time.*
+import koven.system.exitProcess
+import numbers.*
+
+// 0 nil, 1 bool, 2 number, 3 string, 4 clock, 5 closure, 6 class, 7 instance.
+// A value is a small copyable descriptor; cells, not references to the
+// interpreter stack, are shared by closures and bound methods.
+value class Value(val tag: Int, val n: Double, val id: Int, val node: Int,
+                  val env: Int, val receiver: Int, val parent: Int, val actualClass: Int)
+
+fun nil(): Value = Value(0,0.0,0,0,0,0,0,0)
+fun bool(b: Boolean): Value = Value(1,0.0,if (b) 1 else 0,0,0,0,0,0)
+fun numeric(n: Double): Value = Value(2,n,0,0,0,0,0,0)
+fun truth(v: Value): Boolean = v.tag != 0 && (v.tag != 1 || v.id != 0)
+fun stringAt(list: MutableList<String>, i: Int): String = list[i].clone()
+fun parentAt(parents: MutableList<Int>, i: Int): Int = parents[i]
+fun classKey(id: Int): String = "class/${id}"
+fun property(id: Int, name: String): String = "prop/${id}/" + name
+fun binding(env: Int, name: String): String = "${env}/" + name
+class Frame(val name: String, val line: Int)
+
+class Machine(var strings: MutableList<String>, var frames: MutableList<Frame>,
+              var parents: MutableList<Int>, var env: Int, var nextId: Int,
+              var returning: Boolean, var returned: Value, val start: TimeMark, var pinned: Int, var constants: MutableList<Value>, var threshold: Int) {
+    inout fun uid(): Int {
+        this.nextId = this.nextId+1
+        return this.nextId
+    }
+    inout fun string(own s: String): Value {
+        val id = this.strings.size
+        this.strings.add(s)
+        return Value(3,0.0,id,0,0,0,0,0)
+    }
+    inout fun enter(parent: Int): Unit {
+        this.env = this.parents.size
+        this.parents.add(parent)
+    }
+}
+
+fun stringValue(vm: Machine, v: Value): String = stringAt(vm.strings,v.id)
+
+fun show(vm: Machine, tree: MutableList<Node>, value: Value): String {
+    if (value.tag == 0) return "nil"
+    if (value.tag == 1) return if (value.id == 0) "false" else "true"
+    if (value.tag == 2) return general(value.n,6)
+    if (value.tag == 3) return stringValue(vm,value)
+    if (value.tag == 4) return "<native fn>"
+    val name = nameAt(tree,value.node)
+    if (value.tag == 5) return "<fn " + name + ">"
+    if (value.tag == 7) return name + " instance"
+    return name
+}
+
+fun frameName(f: Frame): String = f.name.clone()
+
+fun trace(stack: MutableList<Frame>, line: Int): Unit {
+    var at = line
+    var i = stack.size-1
+    while (i >= 0) {
+        val name = frameName(stack[i])
+        report("[line ${at}] in " + name + "()")
+        at = stack[i].line
+        i = i-1
+    }
+    report("[line ${at}] in script")
+}
+
+fun runtime(vm: Machine, line: Int, message: String): Nothing {
+    report(message)
+    trace(vm.frames,line)
+    exitProcess(70)
+}
+
+fun slot(vm: Machine, store: MutableMap<String,Value>, name: String, line: Int): String {
+    var id = vm.env
+    while (id >= 0) {
+        val key = binding(id,name)
+        if (store.contains(key)) return key
+        if (id == 0) break
+        id = parentAt(vm.parents,id)
+    }
+    return runtime(vm,line,"Undefined variable '" + name + "'.")
+}
+
+fun lookup(vm: Machine, store: MutableMap<String,Value>, name: String, line: Int): Value {
+    val key = slot(vm,store,name,line)
+    return store[key] ?: nil()
+}
+
+fun define(vm: Machine, inout store: MutableMap<String,Value>, name: String, v: Value): Unit {
+    val key = binding(vm.env,name)
+    store[key] = v
+}
+
+fun same(vm: Machine, left: Value, right: Value): Boolean {
+    if (left.tag != right.tag) return false
+    if (left.tag == 2) return left.n == right.n
+    if (left.tag == 3) return stringValue(vm,left) == stringValue(vm,right)
+    return left.id == right.id
+}
+
+fun binary(inout vm: Machine, line: Int, op: String, left: Value, right: Value): Value {
+    if (op == "==") return bool(same(vm,left,right))
+    if (op == "!=") return bool(!same(vm,left,right))
+    if (op == "+") {
+        if (left.tag == 3 && right.tag == 3) {
+            val joined = stringValue(vm,left) + stringValue(vm,right)
+            return vm.string(joined)
+        }
+        if (left.tag != 2 || right.tag != 2) runtime(vm,line,"Operands must be two numbers or two strings.")
+        return numeric(left.n + right.n)
+    }
+    if (left.tag != 2 || right.tag != 2) runtime(vm,line,"Operands must be numbers.")
+    val a = left.n
+    val b = right.n
+    return when (op) {
+        "-" -> numeric(a - b)
+        "*" -> numeric(a * b)
+        "/" -> numeric(a / b)
+        "<" -> bool(a < b)
+        ">" -> bool(a > b)
+        ">=" -> bool(!(a < b))
+        "<=" -> bool(!(a > b))
+        else -> runtime(vm,line,"Unknown operator.")
+    }
+}
+
+fun literal(text: String): String {
+    val parsed = text.sliceBytes(1,text.byteLength()-1)
+    return when (parsed) {
+        is Ok -> parsed.success
+        is Err -> exitProcess(65)
+    }
+}

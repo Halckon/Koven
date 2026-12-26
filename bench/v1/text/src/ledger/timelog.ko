@@ -1,0 +1,164 @@
+package ledger
+import koven.text.*
+import koven.io.*
+import koven.system.exitProcess
+
+class Stamp(val day: String, val second: Int, val account: String, val title: String,
+            val note: String, val line: Int, val clear: Boolean)
+
+fun secondsAt(s: String): Int {
+    val parts = split(s,":")
+    if (parts.size < 2 || parts.size > 3) die("Invalid time: "+s)
+    val h = integer(parts[0])
+    val m = integer(parts[1])
+    val t = if (parts.size == 3) integer(parts[2]) else 0
+    if (h < 0 || h >= 24 || m < 0 || m >= 60 || t < 0 || t >= 60) die("Invalid time: "+s)
+    return h*3600+m*60+t
+}
+
+fun clockText(sec: Int): String = two(sec/3600)+":"+two(sec/60%60)+":"+two(sec%60)
+
+fun stamp(raw: String, line: Int, o: Options, names: MutableMap<String,String>): Stamp {
+    val input = rest(raw,2).trim()
+    val day = date(before(before(input," "),"T"),o.opt("--now"))
+    val clock = if (before(input," ").contains("T")) after(input,"T") else after(input," ").trim()
+    val seconds = secondsAt(before(before(clock," "),"\t"))
+    val timed = clockText(seconds)
+    val skip = if (clock.startsWith(timed)) timed.byteLength() else before(before(clock," "),"\t").byteLength()
+    val suffix = cut(clock,skip,clock.byteLength())
+    val fields = suffix.trim()
+    val desc = before(fields,";").trim()
+    val pos = separator(desc)
+    var account = if (pos < 0) desc.clone() else cut(desc,0,pos)
+    var title = if (pos < 0) "" else cut(desc,pos,desc.byteLength()).trim()
+    if ((raw.startsWith("o ") || raw.startsWith("O ")) && suffix.startsWith("  ") && pos < 0) {
+        title = account.clone()
+        account = ""
+    }
+    if (account == "" && (raw.startsWith("i ") || raw.startsWith("I "))) journalError(o,line,"","Clock-in directive requires an account")
+    if (account != "") account = accountName(names,account,o,line,raw,title)
+    return Stamp(day,seconds,account,title,after(fields,";").trim(),line,raw.startsWith("O ") || raw.startsWith("I "))
+}
+
+fun timeRound(s: String, flag: String, context: String): Int {
+    val n = parseInt(if (s.startsWith("+")) rest(s,1) else s.clone())
+    if (n is Ok && n.success > 0 && n.success <= 35791394) return n.success*60
+    val state = stderr.write(context+"While parsing option '"+flag+"'\n")
+    if (state is Err) exitProcess(2)
+    if (s == "") die("No argument provided for --time-round")
+    die("Invalid value for --time-round: "+s+"; expected a positive number of minutes")
+}
+
+fun durationPost(name: String, seconds: Long, line: Int, marker: String): Posting {
+    if (abs(seconds) > 9223372036L) unsupported("time span")
+    val n = seconds*1000000000L
+    val a = Amount("s",n,unitStyle())
+    return Posting(name.clone(),copyAmount(a),a,"","${seconds}s",marker.clone(),false,false,name.clone(),line,false,false)
+}
+
+// The time ledger counts whole seconds. A day-break creates individual
+// postings; rounding is applied to each segment after splitting at midnight.
+fun charge(start: Stamp, end: Stamp, o: Options, names: MutableMap<String,String>,
+           inout entries: MutableList<Entry>, inout history: MutableList<Prior>): Unit {
+    val days = ordinal(end.day)-ordinal(start.day)
+    var left = days.toLong()*86400L+end.second.toLong()-start.second.toLong()
+    if (left < 0L) journalError(o,end.line,"","Timelog check-out date less than corresponding check-in")
+    if (left > 9223372036L) unsupported("time span")
+    val step = if (o.has("--time-round")) o.opt("--time-round") else get(names,"time-round")
+    val quantum = if (step == "") 1L else timeRound(step,"--time-round","").toLong()
+    val splitDay = o.has("--day-break") || names.contains("day-break")
+    val note = if (start.note == "") end.note.clone() else start.note.clone()
+    val title = if (start.title == "") end.title.clone() else start.title.clone()
+    val label = if (start.title == "") "" else end.title.clone()
+    var second = start.second
+    var day = start.day.clone()
+    val marker = if (end.clear || start.clear) "*" else ""
+    val bucket = get(names,"default-account")
+    while (left > 0L) {
+        val limit = (86400-second).toLong()
+        val part = if (splitDay && left > limit) limit else left
+        val actual = (part+quantum-1L)/quantum*quantum
+        val header = "i "+clockText(second)+" "+end.day+" "+clockText(end.second)
+        val t = Transaction(entries.size,day.clone(),day.clone(),marker.clone(),label.clone(),title.clone(),note.clone(),header)
+        var posts: MutableList<Posting> = mutableListOf()
+        posts.add(durationPost(start.account,actual,start.line,marker))
+        if (bucket != "") posts.add(durationPost(bucket,-actual,start.line,marker))
+        for (p in posts) { record(t,p,o,&history) }
+        entries.add(Entry(t,posts))
+        left = left-part
+        if (left > 0L) {
+            second = 0
+            day = shifted(day,1)
+        }
+    }
+}
+
+fun activeClock(active: MutableList<Stamp>, name: String): Int {
+    var index = -1
+    var i = 0
+    for (current in active) {
+        if (current.account == name || name == "") index = i
+        i = i+1
+    }
+    return index
+}
+
+fun clockEvent(raw: String, line: Int, o: Options, names: MutableMap<String,String>,
+               inout active: MutableList<Stamp>, inout entries: MutableList<Entry>, inout history: MutableList<Prior>): Unit {
+    val event = stamp(raw,line,o,names)
+    val index = activeClock(active,event.account)
+    if (raw.startsWith("i ") || raw.startsWith("I ")) {
+        if (index >= 0) journalError(o,line,"","Cannot double check-in to the same account")
+        active.add(event)
+        return
+    }
+    if (active.size == 0) journalError(o,line,"","Timelog check-out event without a check-in")
+    if (active.size > 1 && event.account == "") journalError(o,line,"","When multiple check-ins are active, checking out requires an account")
+    if (index < 0) journalError(o,line,"","Timelog check-out event does not match any current check-ins")
+    val start = active.removeAt(index)
+    charge(start,event,o,names,&entries,&history)
+}
+
+fun started(t: Transaction): String {
+    if (t.header.startsWith("i ")) return before(after(t.header," ")," ")
+    return "00:00:00"
+}
+
+fun formatClock(raw: String, fmt: String): String {
+    if (!raw.contains(" ")) return raw.clone()
+    val date = shortDate(before(raw," "),fmt)
+    val time = after(raw," ")
+    val hours = replaceText(date,"%H",before(time,":"))
+    val hour = integer(before(time,":"))
+    val clock = replaceText(hours,"%I",two((hour+11)%12+1))
+    val am = replaceText(clock,"%p",if (hour >= 12) "PM" else "AM")
+    val minutes = replaceText(am,"%M",before(after(time,":"),":"))
+    return replaceText(minutes,"%S",after(after(time,":"),":"))
+}
+
+fun showTime(n: Long, unit: String, precision: Int, colon: Boolean, grouped: Boolean): String {
+    val value = rounded(n,precision)
+    if (!colon || precision == 0) return decimal(value,precision,grouped,false)+unit
+    val fraction = (abs(value)%1000000000L*60L+500000000L)/1000000000L
+    val whole = abs(value)/1000000000L+fraction/60L
+    var tail = (fraction%60L).toString()
+    while (tail.byteLength() < precision) { tail = "0"+tail }
+    val sign = if (n < 0L) "-" else ""
+    val prefix = replaceText(decimal(whole*1000000000L,0,grouped,false),",",":")
+    return sign+prefix+":"+tail+unit
+}
+
+fun timeOptions(key: String, value: String): String {
+    val h = parseInt(before(value,":"))
+    if (h is Ok && h.success >= 0 && h.success < 24) return clockText(secondsAt(value))
+    val state = stderr.write("While parsing option '"+key+"'\n")
+    if (state is Err) exitProcess(2)
+    die("Invalid char ':'")
+}
+
+fun timeLabel(range: String, o: Options): String {
+    val fmt = if (o.has("--datetime-format")) o.opt("--datetime-format") else "%y-%b-%d %H:%M:%S"
+    val first = before(range,"\0")
+    val last = after(range,"\0")
+    return right(formatClock(first,fmt),19)+"  "+right(formatClock(last,fmt),19)
+}

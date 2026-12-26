@@ -1,0 +1,4 @@
+fun main(): Unit {
+    val tolerance = 1.0e-12
+    println((tolerance < 0.000001).toString())
+}

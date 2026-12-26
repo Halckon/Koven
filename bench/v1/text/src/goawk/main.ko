@@ -1,0 +1,118 @@
+package goawk
+import wire.*
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import pattern.segment
+
+class Options(var name: String, var program: String, var files: MutableList<String>, var vars: MutableList<String>,
+              var chars: Boolean, var input: String, var output: String, var header: Boolean, var newline: String, var outPath: String, var relay: String)
+
+fun options(args: Array<String>): Options {
+    var o = Options("<cmdline>","",mutableListOf(),mutableListOf(),false,"","",false,"\n","","")
+    var i = 0
+    var file = false
+    while (i < args.size) {
+        val s = args[i].clone()
+        if (s == "-" || !s.startsWith("-")) break
+        i = i+1
+        if (s == "--") break
+        if (s == "--relay-dir" && i < args.size) {
+            o.relay = args[i].clone()
+            i = i+1
+        } else if (s == "--bytes-to" && i < args.size) {
+            o.outPath = args[i].clone()
+            i = i+1
+        } else if (s == "-c") o.chars = true
+        else if (s == "-H") o.header = true
+        else if (s == "--csv" || s == "-csv") o.input = "csv"
+        else {
+            val a = s.toCharArray()
+            if (a.size < 2 || !"fFvioN".contains(a[1].toString())) unsupported(s)
+            var option = segment(a,2,a.size)
+            if (option == "") {
+                if (i >= args.size) problem("flag needs an argument: "+s)
+                option = args[i].clone()
+                i = i+1
+            }
+            if (a[1] == 'f') {
+                if (!file) o.name = option.clone()
+                val source = readFile(option)
+                o.program = o.program+source+(if (source.endsWith("\n")) "" else "\n")
+                file = true
+            } else if (a[1] == 'F') o.vars.add("FS="+option)
+            else if (a[1] == 'v') o.vars.add(option.clone())
+            else if (a[1] == 'i') o.input = option.clone()
+            else if (a[1] == 'o') o.output = option.clone()
+            else if (a[1] == 'N') {
+                if (option == "crlf") o.newline = "\r\n"
+                else if (option != "raw" && option != "smart") problem("invalid newline mode")
+            }
+        }
+    }
+    if (!file) {
+        if (i >= args.size) problem("expected AWK program")
+        o.program = args[i]+(if (args[i].endsWith("\n")) "" else "\n")
+        i = i+1
+    }
+    while (i < args.size) {
+        o.files.add(args[i].clone())
+        i = i+1
+    }
+    return o
+}
+
+fun init(o: Options, inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+    store["FS"] = vm.str(" ")
+    store["OFS"] = vm.str(" ")
+    store["ORS"] = vm.str("\n")
+    store["RS"] = vm.str("\n")
+    store["CONVFMT"] = vm.str("%.6g")
+    store["OFMT"] = vm.str("%.6g")
+    store["SUBSEP"] = vm.str(Char(28).toString())
+    store["FILENAME"] = vm.str("")
+    store["RSTART"] = integer(0)
+    store["RLENGTH"] = integer(0)
+    store["NF"] = integer(0)
+    store["NR"] = integer(0)
+    store["FNR"] = integer(0)
+    vm.newline = o.newline.clone()
+    vm.outPath = o.outPath.clone()
+    if (o.relay != "" && o.outPath == "") problem("relay requires separate output")
+    vm.relay = o.relay.clone()
+    val argv = arrayId(&vm,&store,"ARGV")
+    val environ = arrayId(&vm,&store,"ENVIRON")
+    store[indexKey(argv,"0")] = vm.str("goawk")
+    var i = 1
+    borrow val files = o.files
+    for (file in files) {
+        store[indexKey(argv,i.toString())] = vm.dual(file.clone())
+        i = i+1
+    }
+    store["ARGC"] = integer(i)
+    if (o.header || o.input != "") {
+        val input = vm.str(if (o.header) o.input+" header" else o.input.clone())
+        setScalar(&vm,&store,"INPUTMODE",input)
+    }
+    if (o.output != "") {
+        val output = vm.str(o.output.clone())
+        setScalar(&vm,&store,"OUTPUTMODE",output)
+    }
+    borrow val vars = o.vars
+    for (option in vars) {
+        if (!assigned(&vm,&store,option)) problem("-v argument must be in name=value format")
+    }
+}
+
+public fun run(args: Array<String>): Unit {
+    for (option in args) { guardText(option) }
+    val o = options(args)
+    var p = parser(o.name,o.program)
+    val rules = parse(&p)
+    var vm = machine(o.chars)
+    var store: MutableMap<String,Value> = mutableMapOf()
+    resolveAll(p,rules,&store)
+    init(o,&vm,&store)
+    interpret(p.nodes,rules,&vm,&store)
+    if (vm.status != 0) exitProcess(vm.status)
+}

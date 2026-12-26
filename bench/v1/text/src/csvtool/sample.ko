@@ -1,0 +1,68 @@
+package csvtool
+import koven.time.systemNow
+import koven.text.*
+
+// Park-Miller, with rejection of the incomplete final interval. This is
+// for CSV reservoir sampling. --seed makes the draw sequence replayable.
+class Picker(var state: Long) {
+    inout fun draw(limit: Int): Int {
+        val n = limit.toLong()
+        val cut = 2147483646L-2147483646L%n
+        while (true) {
+            this.state = this.state*48271L%2147483647L
+            if (this.state <= cut) return ((this.state-1L)%n).toInt()
+        }
+        return 0
+    }
+}
+
+fun choose(n: Int, size: Int, indexed: Boolean, seed: Long): Array<Int> {
+    var rng = Picker(seed)
+    if (size < 1) return Array<Int>(0) { i -> 0 }
+    if (indexed && size <= n/10) {
+        // The small indexed branch samples shuffled row ids. V1 still
+        // materializes the input once because File offers no offset reads.
+        var all = Array<Int>(n) { i -> i }
+        var i = 0
+        while (i < size) {
+            val j = i+rng.draw(n-i)
+            val tmp = all[i]
+            all[i] = all[j]
+            all[j] = tmp
+            i = i+1
+        }
+        return Array<Int>(size) { j -> all[j] }
+    }
+    val cap = if (n < size) n else size
+    var reservoir = Array<Int>(cap) { i -> i }
+    var i = cap
+    while (i < n) {
+        val j = rng.draw(i+1)
+        if (j < cap) reservoir[j] = i
+        i = i+1
+    }
+    return reservoir
+}
+
+fun sample(t: Table, path: String, o: Options): String {
+    val size = integer(o.file(0))
+    if (size < 0) die("Expected a non-negative sample size")
+    val indexed = indexedCount(path,o)
+    if (indexed >= 0 && indexed != t.rows()) die("Index row count differs from input")
+    if (t.rows() == 0) return ""
+    val clock = systemNow()
+    val start = if (o.has("--seed")) o.amount("--seed",0).toLong() else clock.nanosecondsOfSecond.toLong()
+    val first = o.first()
+    val selection = choose(t.rows()-first,size,indexed >= 0,start%2147483646L+1L)
+    val width = t.cols(0)
+    return buildString { b ->
+        if (first == 1) {
+            b.append(row(t,0,width))
+            b.append('\n')
+        }
+        for (i in selection) {
+            b.append(row(t,i+first,width))
+            b.append('\n')
+        }
+    }
+}

@@ -1,0 +1,75 @@
+package jq
+import koven.text.*
+import koven.time.systemNow
+
+class Context(var libraries: MutableList<String>, var cwd: String, var executable: String,
+              var files: MutableList<Int>, var lines: MutableList<Int>, var last: Int, var line: Int)
+
+fun environment(): Context = Context(mutableListOf(),"","",empty(),empty(),0,0)
+
+fun searchList(inout p: Pool): Int {
+    if (p.context.libraries.size == 0) {
+        val home = p.str("~/.jq")
+        val lib = p.str("$ORIGIN/../lib/jq")
+        val parent = p.str("$ORIGIN/../lib")
+        return p.array(mutableListOf(home,lib,parent))
+    }
+    val n = p.context.libraries.size
+    var labels = empty()
+    var i = 0
+    while (i < n) {
+        val name = textAt(p.context.libraries,i)
+        labels.add(p.str(name))
+        i = i+1
+    }
+    return p.array(labels)
+}
+
+fun textAt(a: MutableList<String>, i: Int): String = a[i].clone()
+
+fun lineCount(data: Array<Char>): Int {
+    var total = 0
+    for (c in data) {
+        if (c == '\n') total = total+1
+    }
+    return total
+}
+
+fun inputName(p: Pool): Int {
+    if (p.cursor == 0) return 0
+    if (p.cursor > p.context.files.size) return p.context.last
+    return p.context.files[p.cursor-1]
+}
+
+fun inputNumber(p: Pool): Int {
+    if (p.cursor == 0) return 0
+    if (p.cursor > p.context.lines.size) return p.context.line
+    return p.context.lines[p.cursor-1]
+}
+
+fun record(inout p: Pool, size: Int, line: Int): Unit {
+    while (p.context.lines.size < size) {
+        p.context.lines.add(line)
+        val name = p.context.last
+        p.context.files.add(name)
+    }
+}
+
+fun metadataValue(inout p: Pool, name: String): Int {
+    if (name == "now") {
+        val now = systemNow()
+        return p.num(now.epochSeconds.toDouble()+now.nanosecondsOfSecond.toDouble()/1000000000.0)
+    }
+    if (name == "get_search_list") return searchList(&p)
+    if (name == "input_filename") return inputName(p)
+    if (name == "input_line_number") {
+        val n = inputNumber(p)
+        return p.int(n)
+    }
+    if (name == "get_prog_origin" || name == "get_jq_origin") {
+        val value = if (name == "get_prog_origin") p.context.cwd.clone() else p.context.executable.clone()
+        if (value == "") unsupported("pass process paths explicitly")
+        return p.str(value)
+    }
+    return -1
+}

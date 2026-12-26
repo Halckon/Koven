@@ -1,0 +1,59 @@
+package countwords
+import koven.algorithms.*
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+import runes.*
+
+class Count(val word: String, val n: Int)
+
+// Keep loop state local to the builder. Capturing a mutable outer cursor
+// currently fails at code generation (repro/builder_capture.ko).
+fun folded(data: Array<UByte>, start: Int, end: Int, table: Array<Int>): String =
+    buildString { b ->
+        var i = start
+        while (i < end) {
+            val c = scalar(data, i)
+            b.append(Char(lower(c, table)))
+            i = i + width(c)
+        }
+    }
+
+public fun run(): Result<Unit, IoError> {
+    val data = File.readBytes("/dev/stdin", 67108864)?
+    val table = lowerRanges()
+    var counts: MutableMap<String, Int> = mutableMapOf()
+    var i = 0
+    while (i < data.size) {
+        val first = scalar(data, i)
+        if (space(first)) {
+            i = i + width(first)
+            continue
+        }
+        val start = i
+        var separator = 0
+        while (i < data.size) {
+            val c = scalar(data, i)
+            if (space(c)) {
+                separator = width(c)
+                break
+            }
+            i = i + width(c)
+        }
+        // Go Scanner has a 64 KiB token buffer, including the delimiter.
+        if (i - start >= 65536 || i - start + separator > 65536) {
+            stderr.write("bufio.Scanner: token too long\n")?
+            stderr.flush()?
+            exitProcess(1)
+        }
+        val word = folded(data, start, i, table)
+        val n = counts[word] ?: 0
+        counts[word] = n + 1
+        i = i + separator
+    }
+    var ordered: MutableList<Count> = mutableListOf()
+    for ((key, n) in counts) { ordered.add(Count(key.clone(), n)) }
+    ordered.sortWith { a, b -> b.n - a.n }
+    for (entry in ordered) { println(entry.word + " ${entry.n}") }
+    return stdout.flush()
+}

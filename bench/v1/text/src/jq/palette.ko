@@ -1,0 +1,35 @@
+package jq
+import koven.text.*
+import koven.io.*
+
+fun defaults(): Array<String> = arrayOf("0;90","0;39","0;39","0;39","0;32","1;39","1;39","1;34")
+
+fun palette(raw: String): Array<String> {
+    var base = defaults()
+    if (raw == "") return base
+    val codes = raw.split(":")
+    var bad = false
+    if (codes is Ok) {
+        var i = 0
+        for (part in codes.success) {
+            if (part.byteLength() > 12 || i >= base.size) {
+                bad = true
+                break
+            }
+            for (c in part.toCharArray()) {
+                if (!digit(c) && c != ';') bad = true
+            }
+            if (part != "") base[i] = part.clone()
+            i = i+1
+        }
+    }
+    if (bad) {
+        val status = stderr.write("Failed to set $JQ_COLORS\n")
+        if (status is Err) die(2,"cannot write color warning")
+        return defaults()
+    }
+    return base
+}
+
+fun colorCode(table: Array<String>, index: Int): String =
+    Char(27).toString()+"["+(if (index < 0) "0" else table[index].clone())+"m"

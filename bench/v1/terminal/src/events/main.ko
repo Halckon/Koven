@@ -1,0 +1,167 @@
+package events
+import koven.io.*
+import koven.text.*
+import koven.time.*
+import koven.system.exitProcess
+
+fun csi(): String = Char(27).toString()+"["
+
+fun hex(c: Int): Int {
+    if (c >= 48 && c <= 57) return c-48
+    if (c >= 97 && c <= 102) return c-87
+    exitProcess(2)
+}
+
+// The host transmits untouched key bytes in one ASCII line. Key decoding,
+// screen state, document editing and save decisions live in Koven.
+fun keys(line: String): Array<UByte> {
+    val a = line.toBytes()
+    if (a.size < 2 || a.size%2 != 0) exitProcess(2)
+    return Array<UByte>((a.size-2)/2) { i -> (hex(a[i*2+2].toInt())*16+hex(a[i*2+3].toInt())).toUByte() }
+}
+
+fun number(s: String): Int {
+    val result = parseInt(s)
+    return when (result) {
+        is Ok -> result.success
+        is Err -> exitProcess(2)
+    }
+}
+
+fun fields(s: String): Array<String> {
+    val r = s.split(" ")
+    return when (r) {
+        is Ok -> r.success
+        is Err -> exitProcess(2)
+    }
+}
+
+class Timer(var remaining: Int, var active: Boolean, var quit: Boolean) {
+    inout fun key(code: Int): Unit {
+        if (code == 113 || code == 3) this.quit = true
+        else if (code == 115) this.active = !this.active
+        else if (code == 114) this.remaining = 5000
+    }
+
+    inout fun tick(): Unit {
+        this.advance(1L)
+    }
+
+    inout fun advance(ms: Long): Unit {
+        if (this.active && this.remaining > 0) {
+            this.remaining = if (ms >= this.remaining.toLong()) 0 else this.remaining-ms.toInt()
+            if (this.remaining == 0) {
+                this.active = false
+                this.quit = true
+            }
+        }
+    }
+
+    borrow fun view(): String {
+        if (this.remaining == 0) return "All done!"
+        val time = duration(this.remaining)
+        if (this.quit) return time.clone()
+        val toggle = if (this.active) "stop" else "start"
+        return "Exiting in "+time+"\r\n\r\ns "+toggle+" • r reset • q quit"
+    }
+}
+
+fun duration(ms: Int): String {
+    if (ms == 0) return "0s"
+    if (ms < 1000) return "${ms}ms"
+    val sec = ms/1000
+    if (ms%1000 == 0) return "${sec}s"
+    val digits = if (ms%100 == 0) 1 else if (ms%10 == 0) 2 else 3
+    val a = (1000+ms%1000).toString()
+    val part = a.sliceBytes(1,1+digits)
+    return when (part) {
+        is Ok -> "${sec}."+part.success+"s"
+        is Err -> exitProcess(2)
+    }
+}
+
+fun trace(events: Array<String>, verbose: Boolean): Unit {
+    var timer = Timer(5000,true,false)
+    for (event in events) {
+        if (timer.quit) break
+        if (event == "tick") timer.tick()
+        else if (event == "q") timer.key(113)
+        else if (event == "s") timer.key(115)
+        else if (event == "r") timer.key(114)
+        else if (event == "ctrl+c") timer.key(3)
+        if (verbose) println("${timer.remaining} ${timer.active} ${timer.quit} "+duration(timer.remaining))
+    }
+    if (!verbose) println("${timer.remaining}")
+}
+
+fun liveTimer(): Result<Unit,IoError> {
+    var timer = Timer(5000,true,false)
+    var draw = true
+    val start = markNow()
+    var last = 0L
+    var previous = 0L
+    while (true) {
+        val now = start.elapsedNow().inWholeMilliseconds
+        if (draw || now-last >= 16L || timer.quit) {
+            stdout.write(csi()+"H"+csi()+"J"+timer.view())?
+            stdout.flush()?
+            draw = false
+            last = now
+        }
+        if (timer.quit) break
+        val line = stdin.readLine(131072)?
+        if (line == null) break
+        // Key traffic may suppress every idle pulse. Charge elapsed time
+        // before interpreting the key that pauses, resumes or resets us.
+        val elapsed = start.elapsedNow().inWholeMilliseconds
+        timer.advance(elapsed-previous)
+        previous = elapsed
+        if (!timer.quit && line.startsWith("K ")) {
+            val data = keys(line)
+            for (c in data) {
+                val code = c.toInt()
+                timer.key(code)
+                if (timer.quit) break
+                if (code == 115 || code == 114) draw = true
+            }
+        }
+    }
+    stdout.write("\r\n")?
+    return stdout.flush()
+}
+
+public fun run(args: Array<String>): Result<Unit,IoError> {
+    if (args.size == 0) exitProcess(2)
+    if (args[0] == "kilo" && args.size == 2) return liveEditor(args[1])
+    if (args[0] == "timer-live") return liveTimer()
+    if (args[0] == "countdown") {
+        var timer = Timer(5000,true,false)
+        val start = markNow()
+        var last = 0L
+        while (!timer.quit) {
+            println(timer.view())
+            sleep(1000.milliseconds)
+            val elapsed = start.elapsedNow().inWholeMilliseconds
+            timer.advance(elapsed-last)
+            last = elapsed
+        }
+        println(timer.view())
+        return stdout.flush()
+    }
+    val input = stdin.readLine(1048576)?
+    if (input == null) exitProcess(2)
+    val events = fields(input)
+    if (args[0] == "timer" || args[0] == "timer-trace") trace(events,args[0] == "timer-trace")
+    else if (args[0] == "edit" && args.size == 2) {
+        var state = editor(args[1])
+        for (item in events) {
+            if (item == "save") state.save()
+            else if (item == "backspace") state.backspace()
+            else {
+                for (c in item.toBytes()) { state.insert(c) }
+            }
+        }
+    }
+    else exitProcess(2)
+    return stdout.flush()
+}

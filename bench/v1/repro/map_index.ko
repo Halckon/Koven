@@ -1,0 +1,6 @@
+fun main(): Unit {
+    val ids = mapOf("alpha" to 1)
+    val tokens = listOf("alpha")
+    val n = ids[tokens[0]] ?: -1
+    println("${n}")
+}

@@ -1,0 +1,195 @@
+package goawk
+import koven.text.*
+
+fun ends(op: String): Boolean = op == ";" || op == "newline" || op == "}" || op == "EOF"
+fun redirect(op: String): Boolean = op == ">" || op == ">>" || op == "|"
+
+fun simple(inout p: Parser): Int {
+    val op = p.peek()
+    val at = p.at()
+    if (op == "print" || op == "printf") {
+        val mode = p.take()
+        var args = ids()
+        if (!ends(p.peek()) && !redirect(p.peek()) && p.peek() != ")") {
+            while (true) {
+                args.add(expr(&p,1,true))
+                if (!p.eat(",")) break
+                p.lines()
+            }
+        }
+        var direction = ""
+        var path = 0
+        if (redirect(p.peek())) {
+            direction = p.take()
+            path = expr(&p,1,false)
+        }
+        if (args.size == 0 && op == "printf") p.error("expected printf args, got none")
+        return p.many(mode,direction,at,path,0,args)
+    }
+    if (p.eat("delete")) {
+        val nameAt = p.at()
+        val name = p.text()
+        p.expect("name")
+        if (p.eat("[")) {
+            if (p.peek() == "]") p.error("expected expression instead of ]")
+            val args = arguments(&p,"]")
+            return p.many("delete",name,nameAt,0,0,args)
+        }
+        return p.atom("delete",name,nameAt)
+    }
+    val x = expr(&p,1,false)
+    return p.add("expr","",at,x,0,0)
+}
+
+fun block(inout p: Parser): Int {
+    val at = p.at()
+    p.expect("{")
+    var body = ids()
+    while (p.peek() != "}" && p.peek() != "EOF") {
+        if (p.eat(";") || p.eat("newline")) continue
+        body.add(statement(&p))
+    }
+    p.expect("}")
+    return p.many("block","",at,0,0,body)
+}
+
+fun condition(inout p: Parser): Int {
+    p.expect("(")
+    val value = expr(&p,1,false)
+    p.expect(")")
+    return value
+}
+
+fun body(inout p: Parser, loop: Boolean): Int {
+    p.lines()
+    if (loop) p.loops = p.loops+1
+    val result = if (p.eat(";")) 0 else statement(&p)
+    if (loop) p.loops = p.loops-1
+    p.lines()
+    return result
+}
+
+fun forLoop(inout p: Parser, at: Int): Int {
+    p.expect("(")
+    val init = if (p.peek() == ";") 0 else simple(&p)
+    if (init > 0 && p.peek() == ")") {
+        val test = left(p.nodes,init)
+        val key = left(p.nodes,test)
+        if (kindAt(p.nodes,test) != "in" || kindAt(p.nodes,key) != "var") {
+            p.error("expected 'for (var in array) ...'")
+        }
+        p.expect(")")
+        val loop = body(&p,true)
+        val name = nameAt(p.nodes,test)
+        val atArray = position(p.nodes,test)
+        return p.add("each",name,atArray,key,loop,0)
+    }
+    p.expect(";")
+    p.lines()
+    val cond = if (p.peek() == ";") 0 else expr(&p,1,false)
+    p.expect(";")
+    p.lines()
+    val step = if (p.peek() == ")") 0 else simple(&p)
+    p.expect(")")
+    val loop = body(&p,true)
+    return p.many("for","",at,init,cond,mutableListOf(loop,step))
+}
+
+fun instruction(inout p: Parser): Int {
+    val op = p.peek()
+    val at = p.at()
+    if (op == "{") return block(&p)
+    if (p.eat("if")) {
+        val test = condition(&p)
+        val yes = body(&p,false)
+        val no = if (p.eat("else")) body(&p,false) else 0
+        return p.add("branch","",at,test,yes,no)
+    }
+    if (p.eat("for")) return forLoop(&p,at)
+    if (p.eat("while")) {
+        val cond = condition(&p)
+        val loop = body(&p,true)
+        return p.add("while","",at,cond,loop,0)
+    }
+    if (p.eat("do")) {
+        val loop = body(&p,true)
+        p.expect("while")
+        val cond = condition(&p)
+        return p.add("do","",at,cond,loop,0)
+    }
+    if (op == "break" || op == "continue" || op == "next" || op == "nextfile" || op == "return" || op == "exit") {
+        if ((op == "break" || op == "continue") && p.loops == 0) p.error(op+" must be inside a loop body")
+        if ((op == "next" || op == "nextfile") && (p.phase == "BEGIN" || p.phase == "END")) p.error(op+" can't be inside BEGIN or END")
+        if (op == "return" && p.phase != "function") p.error("return must be inside a function")
+        val name = p.take()
+        var value = 0
+        if ((op == "return" || op == "exit") && !ends(p.peek())) value = expr(&p,1,false)
+        return p.add(name,"",at,value,0,0)
+    }
+    return simple(&p)
+}
+
+fun statement(inout p: Parser): Int {
+    p.depth = p.depth+1
+    if (p.depth > 512) p.error("statements too deeply nested")
+    val result = instruction(&p)
+    p.depth = p.depth-1
+    val index = p.pos-1
+    val prev = tokenAt(p.tokens,index)
+    if (!ends(p.peek()) && !ends(prev)) p.error("expected ; or newline between statements")
+    while (p.peek() == ";" || p.peek() == "newline") { p.pos = p.pos+1 }
+    return result
+}
+
+fun function(inout p: Parser): Int {
+    val at = p.at()
+    val name = p.text()
+    p.expect("name")
+    p.expect("(")
+    var vars = ids()
+    while (p.peek() != ")") {
+        if (vars.size > 0) {
+            p.expect(",")
+            p.lines()
+        }
+        val key = p.text()
+        if (key == name) p.error("can't use function name as parameter name")
+        for (id in vars) {
+            if (nameAt(p.nodes,id) == key) p.error("duplicate parameter name \""+key+"\"")
+        }
+        val pos = p.at()
+        p.expect("name")
+        vars.add(p.atom("var",key,pos))
+    }
+    p.expect(")")
+    p.lines()
+    val code = block(&p)
+    return p.many("function",name,at,code,0,vars)
+}
+
+fun parse(inout p: Parser): MutableList<Int> {
+    var rules = ids()
+    while (p.peek() != "EOF") {
+        if (p.eat(";") || p.eat("newline")) continue
+        val at = p.at()
+        val token = p.peek()
+        p.phase = token.clone()
+        if (p.eat("function")) rules.add(function(&p))
+        else if (p.eat("BEGIN") || p.eat("END")) {
+            val code = block(&p)
+            rules.add(p.add(token.clone(),"",at,code,0,0))
+        } else {
+            val first = if (p.peek() == "{") 0 else expr(&p,1,false)
+            var last = 0
+            if (!ends(p.peek()) && p.peek() != "{") {
+                p.expect(",")
+                p.lines()
+                last = expr(&p,1,false)
+            }
+            val code = if (p.peek() == "{") block(&p) else 0
+            if (code == 0 && !ends(p.peek())) p.error("expected ; or newline between items")
+            rules.add(p.add("rule","",at,first,last,code))
+        }
+    }
+    return rules
+}

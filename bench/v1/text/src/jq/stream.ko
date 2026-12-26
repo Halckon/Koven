@@ -1,0 +1,199 @@
+package jq
+import koven.text.*
+
+fun ranges(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int, limit: Int): MutableList<Int> {
+    val count = argc(n)
+    if (count < 1 || count > 3) syntaxError("Invalid range arity")
+    val starts = if (count == 1) one(p.int(0)) else eval(t,arg(n,0),&p,x,env)
+    val stops = eval(t,arg(n,if (count == 1) 0 else 1),&p,x,env)
+    val steps = if (count == 3) eval(t,arg(n,2),&p,x,env) else one(p.int(1))
+    var out = empty()
+    for (a in starts) {
+        for (b in stops) {
+            for (step in steps) {
+                val d = p.n(step)
+                var v = p.n(a)
+                while ((d > 0.0 && v < p.n(b)) || (d < 0.0 && v > p.n(b))) {
+                    if (out.size >= limit) return out
+                    if (out.size >= 1000000 || v+d == v) unsupported("range limit")
+                    out.add(p.num(v))
+                    v = v+d
+                }
+            }
+        }
+    }
+    return out
+}
+
+fun loopStream(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int, limit: Int): MutableList<Int> {
+    val recurse = n.name == "recurse" || n.name == ".."
+    val repeat = n.name == "repeat"
+    val until = n.name == "until"
+    val count = argc(n)
+    if (!recurse && !repeat && count < 2) syntaxError("Missing loop arguments")
+    var stack = one(x)
+    var out = empty()
+    while (stack.size > 0 && out.size < limit && !halted(p)) {
+        val v = stack.removeLast()
+        if (out.size > 1000000) unsupported("stream limit")
+        if (recurse) {
+            if (count > 1 && !truth(first(eval(t,arg(n,1),&p,v,env)))) continue
+            if (count == 1 && v == 0 && out.size > 0) continue
+            out.add(v)
+        } else if (!repeat) {
+            val pass = truth(first(eval(t,arg(n,0),&p,v,env)))
+            if (pass) out.add(v)
+            if (pass == until) continue
+        }
+        if (out.size >= limit) break
+        val next = if (repeat) take(t,arg(n,0),&p,v,env,limit-out.size)
+                   else if (recurse && count == 0) p.list(v)
+                   else eval(t,arg(n,if (recurse) 0 else 1),&p,v,env)
+        if (repeat) {
+            append(&out,next)
+            if (next.size > 0) stack.add(v)
+            continue
+        }
+        var i = next.size
+        while (i > 0) {
+            i = i-1
+            stack.add(next[i])
+        }
+    }
+    return out
+}
+
+// A bounded consumer does not evaluate a later comma branch once it has
+// enough values. This is observable for both infinite generators and errors.
+fun take(t: MutableList<Node>, id: Int, inout p: Pool, x: Int, env: Int, count: Int): MutableList<Int> {
+    if (p.depth >= 512 || p.steps >= 2000000) unsupported("generator limit")
+    p.depth = p.depth+1
+    p.steps = p.steps+1
+    val result = bounded(t,id,&p,x,env,count)
+    p.depth = p.depth-1
+    return result
+}
+
+fun bounded(t: MutableList<Node>, id: Int, inout p: Pool, x: Int, env: Int, count: Int): MutableList<Int> {
+    if (count <= 0 || halted(p)) return empty()
+    val kind = kindAt(t,id)
+    val name = nameAt(t,id)
+    if (kind == "op" && name == ",") {
+        var out = take(t,left(t,id),&p,x,env,count)
+        val needed = count-out.size
+        if (needed > 0) append(&out,take(t,right(t,id),&p,x,env,needed))
+        return out
+    }
+    if (kind == "op" && name == "|" && kindAt(t,left(t,id)) == "call" &&
+        nameAt(t,left(t,id)) == "inputs" && p.lookup(env,"inputs/0") < 0) {
+        var values = empty()
+        while (p.cursor < p.data.size && values.size < count && !halted(p)) {
+            val value = consume(&p)
+            if (value < 0) break
+            val remaining = count-values.size
+            append(&values,take(t,right(t,id),&p,value,env,remaining))
+        }
+        return values
+    }
+    if (kind == "def") {
+        val local = p.bind(env,signature(name,arity(t,id)),-1,id,env)
+        return take(t,right(t,id),&p,x,local,count)
+    }
+    if (kind == "call") {
+        var slot = p.lookup(env,signature(name,arity(t,id)))
+        if (slot >= 0 && p.value(slot) == -3) slot = p.closure(slot)
+        if (slot >= 0) {
+            val code = p.function(slot)
+            if (p.value(slot) == -2) {
+                val captured = p.closure(slot)
+                return take(t,code,&p,x,captured,count)
+            }
+            var result = empty()
+            for (local in scopes(t,t[id],&p,x,env,slot)) {
+                val remaining = count-result.size
+                if (remaining <= 0 || halted(p)) break
+                append(&result,take(t,left(t,code),&p,x,local,remaining))
+            }
+            return result
+        }
+        if (name == "inputs") {
+            var values = empty()
+            while (p.cursor < p.data.size && values.size < count) {
+                val item = consume(&p)
+                if (item < 0) break
+                values.add(item)
+            }
+            return values
+        }
+        if (name == "range") return ranges(t,t[id],&p,x,env,count)
+        if (name == "repeat" || name == "recurse" || name == "while" || name == "until" || name == "..") {
+            return loopStream(t,t[id],&p,x,env,count)
+        }
+    }
+    var out = eval(t,id,&p,x,env)
+    if (out.size >= count) p.error = -1
+    while (out.size > count) {
+        val dropped = out.removeLast()
+    }
+    return out
+}
+
+fun quantifier(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): Int {
+    val all = n.name == "all"
+    val count = argc(n)
+    val values = if (count == 2) eval(t,arg(n,0),&p,x,env) else iterate(&p,x)
+    val error = p.error
+    p.error = -1
+    for (v in values) {
+        val cond = if (count == 0) one(v) else eval(t,arg(n,count-1),&p,v,env)
+        for (result in cond) {
+            if (truth(result) != all) return boolean(!all)
+        }
+        if (halted(p)) return -1
+    }
+    p.error = error
+    return boolean(all)
+}
+
+fun stream(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+    val name = n.name.clone()
+    if (name == "range") return ranges(t,n,&p,x,env,1000001)
+    if (name == "while" || name == "until" || name == "repeat" || name == ".." || name == "recurse") {
+        return loopStream(t,n,&p,x,env,1000001)
+    }
+    if (name == "any" || name == "all") return one(quantifier(t,n,&p,x,env))
+    if (argc(n) == 0) syntaxError("Expected filter")
+    if (name == "first") return take(t,arg(n,0),&p,x,env,1)
+    if (name == "last") {
+        val items = eval(t,arg(n,0),&p,x,env)
+        if (items.size == 0) return empty()
+        return one(items[items.size-1])
+    }
+    if (name == "isempty") {
+        val items = take(t,arg(n,0),&p,x,env,1)
+        return one(boolean(items.size == 0))
+    }
+    if (name == "IN") {
+        val needles = if (argc(n) == 1) one(x) else eval(t,arg(n,0),&p,x,env)
+        val values = eval(t,arg(n,argc(n)-1),&p,x,env)
+        for (a in needles) {
+            for (b in values) {
+                if (compare(p,a,b) == 0) return one(2)
+            }
+        }
+        return one(1)
+    }
+    if (argc(n) < 2) syntaxError("Missing stream argument")
+    var out = empty()
+    for (c in eval(t,arg(n,0),&p,x,env)) {
+        val count = integer(p,c)
+        if (name == "limit") append(&out,take(t,arg(n,1),&p,x,env,count))
+        else {
+            if (count < 0) return one(p.fail("nth doesn't support negative indices"))
+            if (count > 1000000) unsupported("index limit")
+            val data = take(t,arg(n,1),&p,x,env,count+1)
+            if (count < data.size) out.add(data[count])
+        }
+    }
+    return out
+}

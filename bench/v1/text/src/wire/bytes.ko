@@ -1,0 +1,78 @@
+package wire
+import runes.scalar
+import koven.io.*
+import koven.system.exitProcess
+import koven.text.*
+import runes.width
+
+// V1 Strings are valid Unicode. Byte-oriented AWK can split a UTF-8
+// sequence. Keep isolated high bytes in a reserved private-use range until
+// they can be written to an explicit binary file or reassembled as UTF-8.
+public fun asByte(n: Int): Char = if (n < 128) Char(n) else Char(1113600+n)
+public fun isByte(c: Char): Boolean = c.code >= 1113728 && c.code < 1113856
+
+public fun byteSize(s: String): Int {
+    var size = s.byteLength()
+    for (c in s.toCharArray()) {
+        if (isByte(c)) size = size-3
+    }
+    return size
+}
+
+public fun asBytes(s: String): Array<UByte> {
+    val source = s.toBytes()
+    val len = byteSize(s)
+    if (len == source.size) return source
+    var data = Array<UByte>(len) { i -> 0u }
+    var i = 0
+    var j = 0
+    for (c in s.toCharArray()) {
+        val n = width(c.code)
+        if (isByte(c)) {
+            data[j] = (c.code-1113600).toUByte()
+            j = j+1
+        } else {
+            var k = 0
+            while (k < n) {
+                data[j] = source[i+k]
+                j = j+1
+                k = k+1
+            }
+        }
+        i = i+n
+    }
+    return data
+}
+
+public fun guardText(s: String): Unit {
+    if (s.byteLength() != byteSize(s)) reserved()
+}
+
+fun reserved(): Nothing {
+    val error = stderr.write("reserved private-use byte marker in text input\n")
+    if (error is Err) exitProcess(2)
+    exitProcess(64)
+}
+
+public fun decoded(bytes: Array<UByte>): String {
+    val s = decodeUtf8(bytes)
+    when (s) {
+        is Ok -> {
+            guardText(s.success)
+            return s.success
+        }
+        is Err -> {}
+    }
+    return buildString { b ->
+        var i = 0
+        while (i < bytes.size) {
+            val code = scalar(bytes,i)
+            if (code < 0) b.append(asByte(bytes[i].toInt()))
+            else {
+                if (isByte(Char(code))) reserved()
+                b.append(Char(code))
+            }
+            i = i+width(code)
+        }
+    }
+}

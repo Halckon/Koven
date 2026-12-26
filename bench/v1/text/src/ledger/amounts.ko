@@ -1,0 +1,196 @@
+package ledger
+import koven.text.*
+import pattern.segment
+
+// Signed billionths are sufficient for the fixed-scale CLI workload. Keep
+// commodity, sign position, printed precision and grouping independent.
+value class Style(val precision: Int, val prefix: Boolean, val spaced: Boolean, val grouped: Boolean, val comma: Boolean)
+class Amount(val symbol: String, val n: Long, val style: Style)
+
+fun unitStyle(): Style = Style(0,false,false,false,false)
+fun copyAmount(a: Amount): Amount = Amount(a.symbol.clone(),a.n,a.style)
+fun abs(n: Long): Long = if (n < 0L) -n else n
+
+fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+fun checkedAdd(a: Long, b: Long): Long {
+    if (a > 0L && b > 9223372036854775807L-a) unsupported("amount range")
+    if (a < 0L && b < -9223372036854775807L-a) unsupported("amount range")
+    return a+b
+}
+
+// Split the scaled product before multiplying. Both low limbs have
+// magnitude below 10^9, so their product and rounding bias fit in Long.
+fun multiply(n: Long, price: Long): Long {
+    val major = abs(n)/1000000000L
+    val minor = abs(n)%1000000000L
+    val rate = abs(price)
+    if (major != 0L && rate > 9223372036854775807L/major) unsupported("product range")
+    val high = major*rate
+    val low = minor*(rate/1000000000L)+(minor*(rate%1000000000L)+500000000L)/1000000000L
+    val result = checkedAdd(high,low)
+    return if ((n < 0L) != (price < 0L)) -result else result
+}
+
+fun remember(inout styles: MutableMap<String,Style>, key: String, style: Style): Unit {
+    val old = styles[key] ?: style
+    val precision = if (style.precision > old.precision) style.precision else old.precision
+    styles[key.clone()] = Style(precision,old.prefix || style.prefix,old.spaced || style.spaced,old.grouped || style.grouped,old.comma || style.comma)
+}
+
+fun amount(text: String, defaultUnit: String, decimalComma: Boolean): Amount {
+    val raw = text.trim()
+    if (raw.startsWith("=")) return amount(rest(raw,1).trim(),defaultUnit,decimalComma)
+    if (raw.startsWith("(") && raw.endsWith(")")) {
+        val expr = cut(raw,1,raw.byteLength()-1)
+        if (expr.contains("/") && !expr.contains(" ")) {
+            val numerator = amount(before(expr,"/"),defaultUnit,decimalComma)
+            val denominator = amount(after(expr,"/"),"",decimalComma)
+            return Amount(numerator.symbol.clone(),divide(numerator.n,denominator.n),numerator.style)
+        }
+        if (expr.contains(" + ") || expr.contains(" - ")) {
+            val sep = if (expr.contains(" + ")) " + " else " - "
+            val left = amount(before(expr,sep),defaultUnit,decimalComma)
+            val right = amount(after(expr,sep),defaultUnit,decimalComma)
+            if (left.symbol != right.symbol) unsupported("mixed expression")
+            val sum = if (sep == " + ") checkedAdd(left.n,right.n) else checkedAdd(left.n,-right.n)
+            return Amount(left.symbol.clone(),sum,left.style)
+        }
+        return amount(expr,defaultUnit,decimalComma)
+    }
+    val a = raw.toCharArray()
+    var begin = 0
+    var negative = false
+    var quoted = false
+    while (begin < a.size) {
+        val c = a[begin]
+        if (c == '"') quoted = !quoted
+        if (!quoted && (digit(c) || c == '.' || c == ',')) break
+        if (!quoted && c == '-') negative = true
+        begin = begin+1
+    }
+    if (begin == a.size) unsupported("amount "+raw)
+    var end = begin
+    var dot = -1
+    var comma = -1
+    var separators = 0
+    while (end < a.size) {
+        val c = a[end]
+        if (c == '.') dot = end
+        else if (c == ',') comma = end
+        else if (!digit(c)) break
+        if (!digit(c)) separators = separators+1
+        end = end+1
+    }
+    var prefix = segment(a,0,begin).trim()
+    if (prefix.startsWith("-") || prefix.startsWith("+")) prefix = rest(prefix,1).trim()
+    if (prefix.endsWith("-") || prefix.endsWith("+")) prefix = drop(prefix,1).trim()
+    val suffix = segment(a,end,a.size).trim()
+    if (prefix != "" && suffix != "") unsupported("amount expression "+raw)
+    val hasPrefix = prefix != ""
+    var symbol = if (hasPrefix) prefix.clone() else suffix.clone()
+    if (symbol.startsWith("\"") && symbol.endsWith("\"") && symbol.byteLength() >= 2) symbol = literal(symbol)
+    val spaced = (hasPrefix && begin > 0 && a[begin-1] == ' ') || (!hasPrefix && end < a.size && a[end] == ' ')
+    if (symbol == "") symbol = defaultUnit.clone()
+    val singleComma = separators == 1 && comma >= 0 && end-comma-1 != 3
+    val useComma = if (dot >= 0 && comma >= 0) comma > dot else decimalComma || singleComma
+    val point = if (useComma) comma else dot
+    val grouped = separators > (if (point >= 0) 1 else 0)
+    var scale = 0
+    var i = begin
+    var n = 0L
+    while (i < end) {
+        if (digit(a[i])) {
+            if (n > 900000000000000000L) unsupported("amount range")
+            n = n*10L+(a[i].code-48).toLong()
+            if (point >= 0 && i > point) scale = scale+1
+        }
+        i = i+1
+    }
+    if (scale > 9) unsupported("precision over nine decimals")
+    i = scale
+    while (i < 9) {
+        if (n > 900000000000000000L) unsupported("amount range")
+        n = n*10L
+        i = i+1
+    }
+    if (negative) n = -n
+    return Amount(symbol,n,Style(scale,hasPrefix,spaced,grouped,useComma))
+}
+
+fun decimal(n: Long, places: Int, grouped: Boolean, comma: Boolean): String {
+    val digits = (abs(n)/1000000000L).toString().toCharArray()
+    val frac = (1000000000L+abs(n)%1000000000L).toString()
+    var end = 10
+    while (end > places+1 && cut(frac,end-1,end) == "0") { end = end-1 }
+    val part = cut(frac,1,end)
+    return buildString { b ->
+        if (n < 0L) b.append('-')
+        var i = 0
+        while (i < digits.size) {
+            if (i != 0 && grouped && (digits.size-i)%3 == 0) b.append(if (comma) '.' else ',')
+            b.append(digits[i])
+            i = i+1
+        }
+        if (part != "") {
+            b.append(if (comma) ',' else '.')
+            b.append(part)
+        } else b.append("")
+    }
+}
+
+fun rounded(n: Long, precision: Int): Long {
+    var q = 1000000000L
+    var i = 0
+    while (i < precision) {
+        q = q/10L
+        i = i+1
+    }
+    if (q == 1L) return n
+    val base = abs(n)/q*q
+    val value = if (abs(n)%q < q/2L) base else checkedAdd(base,q)
+    return if (n < 0L) -value else value
+}
+
+// Journal syntax, amount rendering and commodity() deliberately use
+// different forms. An identifier consisting entirely of digits would be
+// parsed as a quantity even when used inside an amount.
+fun commodityName(symbol: String, journal: Boolean): String {
+    if (symbol == "") return ""
+    if (journal && (symbol == "if" || symbol == "and" || symbol == "or" || symbol == "not" || symbol == "true" || symbol == "false")) return quoted(symbol)
+    var numeric = true
+    for (c in symbol.toCharArray()) {
+        if (!digit(c)) numeric = false
+        if (journal && (digit(c) || " \t\n\r!&()*+,-./:;<=>?@[]^{}|~".contains(c.toString()))) return quoted(symbol)
+    }
+    return if (numeric) quoted(symbol) else symbol.clone()
+}
+
+fun display(styles: MutableMap<String,Style>, symbol: String, n: Long): String {
+    if (n == 0L) return "0"
+    if (symbol.contains("\0")) return display(styles,before(symbol,"\0"),n)+after(symbol,"\0")
+    val style = styles[symbol] ?: unitStyle()
+    if (symbol == "s" && !styles.contains("\0base")) {
+        val colon = styles.contains("\0colon")
+        if (abs(n) >= 3600000000000L || (n < 0L && styles.contains("h"))) {
+            val hours = styles["h"] ?: unitStyle()
+            return showTime(n/3600L,"h",if (hours.precision > 2) hours.precision else 2,colon,hours.grouped)
+        }
+        if (abs(n) >= 60000000000L) {
+            val minutes = styles["m"] ?: unitStyle()
+            return showTime(n/60L,"m",if (minutes.precision > 1) minutes.precision else 1,colon,minutes.grouped)
+        }
+    }
+    if ((symbol == "h" || symbol == "m") && styles.contains("\0colon")) return showTime(n,symbol,style.precision,true,style.grouped)
+    val precision = if (symbol == "") 0 else style.precision
+    val s = decimal(n,precision,style.grouped,style.comma)
+    val pad = if (style.spaced) " " else ""
+    if (symbol == "") return s
+    val name = commodityName(symbol,false)
+    if (style.prefix) return name+pad+s
+    return s+pad+name
+}
+
+fun add(inout sums: MutableMap<String,Long>, key: String, n: Long): Unit {
+    val old = sums[key] ?: 0L
+    sums[key.clone()] = checkedAdd(old,n)
+}

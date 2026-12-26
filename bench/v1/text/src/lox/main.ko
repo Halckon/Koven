@@ -1,0 +1,48 @@
+package lox
+import koven.io.*
+import koven.system.exitProcess
+
+public fun run(args: Array<String>): Result<Unit,IoError> {
+    if (args.size > 1) {
+        report("Usage: clox [path]")
+        exitProcess(64)
+    }
+    var vm = machine()
+    var store: MutableMap<String,Value> = mutableMapOf()
+    define(vm,&store,"clock",Value(4,0.0,0,0,0,0,0,0))
+    if (args.size == 1) {
+        val input = File.readText(args[0],67108864)
+        when (input) {
+            is Err -> {
+                report("Could not open file \"${args[0]}\".")
+                exitProcess(74)
+            }
+            is Ok -> {
+                var p = parser(input.success)
+                val root = statements(&p,false)
+                if (p.failed) exitProcess(65)
+                interpret(&vm,&store,p.nodes,root)
+            }
+        }
+    } else {
+        // Keep previous AST indices stable for functions defined in the REPL.
+        var p = parser("")
+        while (true) {
+            stdout.write("> ")?
+            stdout.flush()?
+            val line = stdin.readLine(1023)?
+            if (line == null) {
+                println("")
+                break
+            }
+            p.tokens = scan(line + "\n")
+            p.pos = 0
+            p.constants = 0
+            p.failed = false
+            p.recovering = false
+            val root = statements(&p,false)
+            if (!p.failed) interpret(&vm,&store,p.nodes,root)
+        }
+    }
+    return stdout.flush()
+}

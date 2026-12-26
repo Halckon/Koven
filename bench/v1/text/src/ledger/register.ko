@@ -1,0 +1,187 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+import pattern.segment
+
+fun abbr(name: String, n: Int, account: Boolean): String {
+    val chars = name.toCharArray()
+    if (chars.size <= n || n < 3) return name.clone()
+    if (!account) return segment(chars,0,n-2)+".."
+    val components = split(name,":")
+    var lens = Array<Int>(components.size) { idx -> 0 }
+    var i = 0
+    while (i < components.size) {
+        lens[i] = components[i].toCharArray().size
+        i = i+1
+    }
+    var excess = chars.size-n
+    val prefix = chars.size-lens[components.size-1]
+    var round = 1
+    while (excess > 0) {
+        val initial = excess
+        i = 0
+        while (i < components.size-1 && excess > 0) {
+            val depth = components.size-1-i
+            val denom = prefix-depth
+            if (lens[i] > 2 && denom > 0) {
+                val numer = excess.toLong()*(lens[i]+3*depth).toLong()*round.toLong()
+                val weight = (numer+denom.toLong()-1L)/denom.toLong()
+                var shrink = if (weight < excess.toLong()) weight.toInt() else excess
+                if (shrink > lens[i]-2) shrink = lens[i]-2
+                val part = components[i].toCharArray()
+                while (lens[i] > shrink && part[lens[i]-shrink-1] == ' ') { shrink = shrink+1 }
+                lens[i] = lens[i]-shrink
+                excess = excess-shrink
+            }
+            i = i+1
+        }
+        if (initial == excess) break
+        round = round+1
+    }
+    var shortened = ""
+    i = 0
+    while (i < components.size) {
+        if (i != 0) shortened = shortened+":"
+        val size = lens[i]
+        shortened = shortened+segment(components[i].toCharArray(),0,size)
+        i = i+1
+    }
+    val a = shortened.toCharArray()
+    if (a.size > n) return ".."+segment(a,a.size+2-n,a.size)
+    return shortened
+}
+
+fun replaceText(s: String, from: String, to: String): String {
+    if (!s.contains(from)) return s.clone()
+    val parts = split(s,from)
+    return buildString { b ->
+        var first = true
+        for (x in parts) {
+            if (!first) b.append(to)
+            b.append(x)
+            first = false
+        }
+    }
+}
+
+fun shortDate(day: String, format: String): String {
+    if (day.byteLength() != 10) return day.clone()
+    val months = arrayOf("Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")
+    val month = cut(day,5,7)
+    val n = integer(month)
+    if (n < 1 || n > 12) die("invalid month")
+    if (format == "") return cut(day,2,4)+"-"+months[n-1]+"-"+rest(day,8)
+    var result = replaceText(format,"%Y",cut(day,0,4))
+    result = replaceText(result,"%y",cut(day,2,4))
+    result = replaceText(result,"%m",month)
+    result = replaceText(result,"%b",months[n-1])
+    return replaceText(result,"%d",rest(day,8))
+}
+
+fun marker(text: String): String = if (text == "") "" else text+" "
+fun codeText(text: String): String = if (text == "") "" else "("+text+") "
+
+fun registerField(k: String, t: Transaction, p: Posting, o: Options, money: String, sum: String): String {
+    if (k == "D" || k == "date") return postDate(t,p,o)
+    if (k == "d" || k == "format_date(date)") return shortDate(postDate(t,p,o),o.opt("--date-format"))
+    if (k == "P" || k == "payee") return t.payee.clone()
+    if (k == "a" || k == "A" || k == "account" || k == "display_account") {
+        if (o.has("projection") && p.virtual) return if (p.original.startsWith("[")) "["+p.account+"]" else "("+p.account+")"
+        return p.account.clone()
+    }
+    if ((k == "amount" || k == "display_amount") && p.units.symbol == "s") return stringOf(valOf(p.units))
+    if (k == "t" || k == "amount" || k == "display_amount" || k == "scrub(display_amount)" || k == "scrub(amount)") return money.clone()
+    if (k == "display_total" && o.has("projection") && sum == "0") return stringOf(Value(1,p.units.symbol.clone(),0L,p.units.style))
+    if (k == "T" || k == "total" || k == "display_total") return sum.clone()
+    if (k == "N" || k == "note") {
+        val note = memo(t,p)
+        return if (o.has("projection") && note != "") " "+note else note.clone()
+    }
+    if (k == "C") return codeText(t.code)
+    if (k == "X") return marker(p.marker)
+    if (k == "code") return t.code.clone()
+    if (k == "commodity" || k == "commodity(amount)") return p.units.symbol.clone()
+    if (k == "quantity(amount)" || k == "strip(amount)") return decimal(p.units.n,0,false,false)
+    if (k == "cleared") return if (p.marker == "*") "true" else "false"
+    if (k == "pending") return if (p.marker == "!") "true" else "false"
+    if (k == "has_cost") return if (p.raw.contains(" @")) "true" else "false"
+    if (k == "filename") return o.path.clone()
+    if (k == "%") return "%"
+    var env = bindings(t,p,o)
+    if (o.has("projection") && p.virtual) env["account"] = text(if (p.original.startsWith("[")) "["+p.account+"]" else "("+p.account+")")
+    if (o.has("projection") && !sum.contains("\n")) {
+        val value = if (sum == "0") num(0L) else valOf(amount(sum,"",false))
+        env["total"] = dup(value)
+        env["display_total"] = dup(value)
+    } else {
+        env["total"] = text(sum)
+        env["display_total"] = text(sum)
+    }
+    return stringOf(evalExpression(k,&env,0))
+}
+
+fun formatted(fmt: String, t: Transaction, p: Posting, o: Options, money: String, sum: String): String {
+    val a = fmt.toCharArray()
+    return buildString { b ->
+        var i = 0
+        while (i < a.size) {
+            val c = a[i]
+            i = i+1
+            if (c == '\\' && i < a.size) {
+                b.append(escaped(a[i]))
+                i = i+1
+            } else if (c == '%' && i < a.size) {
+                val field = spec(a,i)
+                val value = registerField(field.key,t,p,o,money,sum)
+                b.append(pad(field,value,o.has("projection")))
+                i = field.end
+            } else b.append(c)
+        }
+    }
+}
+
+fun simpleAmount(p: Posting): Boolean {
+    return !p.implied && p.raw != "" && !p.raw.contains(" @") && !p.raw.contains(" =") && !p.raw.contains(" [") && !p.raw.contains(" {") &&
+        !p.raw.startsWith("(") && !p.original.startsWith("(")
+}
+
+fun canElide(a: Posting, b: Posting): Boolean {
+    return simpleAmount(a) && simpleAmount(b) && a.units.symbol == b.units.symbol && a.units.n == -b.units.n
+}
+
+fun printEntry(t: Transaction, posts: MutableList<Posting>, styles: MutableMap<String,Style>, o: Options, prior: Boolean): Boolean {
+    if (!printSelection(t,posts,o,o.filters)) return prior
+    if (prior) println("")
+    val fmt = if (o.has("--date-format")) o.opt("--date-format") else "%Y/%m/%d"
+    val aux = if (t.effective == t.date) "" else "="+shortDate(t.effective,fmt)
+    val payee = if (t.payee == "") "<Unspecified payee>" else originalPayee(t)
+    var title = shortDate(t.date,fmt)+aux+" "+marker(t.marker)+codeText(t.code)+payee
+    if (t.header.startsWith("i ")) {
+        title = shortDate(t.date,fmt)+" "+marker(t.marker)+"("+t.code+") "+t.payee
+        if (t.note != "") title = title+"  ;"+t.note
+    } else if (t.note != "") {
+        val joiner = if (t.header.contains(";")) "  ; " else "\n    ; "
+        title = title+joiner+replaceText(t.note,"\n","\n    ; ")
+    }
+    println(title)
+    val pair = posts.size == 2 && canElide(posts[0],posts[1])
+    var i = 0
+    for (p in posts) {
+        i = i+1
+        if ((p.generated || t.header == "forecast" || t.header == "budget") && !o.has("--generated")) continue
+        var account = if (p.virtual) p.original.clone() else p.account.clone()
+        if (p.marker != "" && p.marker != t.marker) account = marker(p.marker)+account
+        var raw = if (p.implied && (o.has("--explicit") || o.has("--generated"))) display(styles,p.units.symbol,p.units.n) else p.raw.clone()
+        if (pair && i == 2) raw = ""
+        if (p.note != "" && p.separateNote) {
+            println(draftLine(account,raw,""))
+            println("    ; "+replaceText(p.note,"\n","\n    ; "))
+        } else println(draftLine(account,raw,p.note))
+    }
+    return true
+}
+
+fun printBook(entries: MutableList<Entry>, styles: MutableMap<String,Style>, o: Options): Unit {
+    var prior = false
+    for (e in entries) { prior = printEntry(e.transaction,e.posts,styles,o,prior) }
+}

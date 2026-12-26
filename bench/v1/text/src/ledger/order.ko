@@ -1,0 +1,183 @@
+package ledger
+import koven.text.*
+import koven.algorithms.*
+
+class LastRow(var transaction: Int, var day: String)
+class OrderKey(val text: String, val n: Long, val sign: Int)
+class Order(val id: Int, val index: Int, val keys: MutableList<OrderKey>)
+
+fun ordering(x: Order, y: Order): Int {
+    var i = 0
+    while (i < x.keys.size) {
+        val c = compareKeys(x.keys,y.keys,i)
+        if (c != 0) return c
+        i = i+1
+    }
+    return if (x.id == y.id) x.index-y.index else x.id-y.id
+}
+
+fun compareKeys(a: MutableList<OrderKey>, b: MutableList<OrderKey>, i: Int): Int {
+    return compareOne(a[i],b[i])
+}
+
+fun compareOne(a: OrderKey, b: OrderKey): Int {
+    val sign = a.sign
+    if (a.text < b.text) return -sign
+    if (a.text > b.text) return sign
+    if (a.n < b.n) return -sign
+    if (a.n > b.n) return sign
+    return 0
+}
+
+fun collectOrder(t: Transaction, posts: MutableList<Posting>, o: Options, inout order: MutableList<Order>): Unit {
+    val sorts = split(o.opt("--sort"),",")
+    var i = 0
+    for (p in posts) {
+        val index = i
+        i = i+1
+        if (!selected(t,p,o) || (p.units.n == 0L && !o.has("--empty") && !o.has("--amount"))) continue
+        var keys: MutableList<OrderKey> = mutableListOf()
+        for (part in sorts) {
+            val raw = part.trim()
+            if (raw == "") continue
+            val sign = if (raw.startsWith("-")) -1 else 1
+            val term = if (sign == -1) rest(raw,1) else raw.clone()
+            if (term == "account" || term == "A") keys.add(OrderKey(p.account.clone(),0L,sign))
+            else if (term == "date" || term == "d") keys.add(OrderKey(postDate(t,p,o),0L,sign))
+            else if (term == "payee" || term == "P") keys.add(OrderKey(t.payee.clone(),0L,sign))
+            else {
+                var env = bindings(t,p,o)
+                val v = evalExpression(term,&env,0)
+                keys.add(OrderKey(v.text.clone(),v.n,sign))
+            }
+        }
+        order.add(Order(t.id,index,keys))
+    }
+}
+
+// Keep the running total over the selected sequence even where --display,
+// --head and --tail subsequently hide an entry.
+
+fun advance(inout sums: MutableMap<String,Long>, inout units: MutableList<String>, symbol: String, n: Long): Unit {
+    val key = code("",symbol)
+    if (!sums.contains(key)) {
+        units.add(symbol.clone())
+        units.sort()
+    }
+    add(&sums,key,n)
+}
+
+fun renderRow(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: Options, show: Boolean,
+              inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+    var a = unit(p,o)
+    val totalAmount = o.opt("--amount") == "total"
+    if (totalAmount) {
+        val key = code("",a.symbol)
+        val previous = sums[key] ?: 0L
+        if (previous != 0L) a = Amount(a.symbol.clone(),previous,a.style)
+    } else if (o.has("--amount")) {
+        var env = bindings(t,p,o)
+        val v = evalExpression(o.opt("--amount"),&env,0)
+        if (v.kind != 1) unsupported("non-numeric amount")
+        a = Amount(v.text.clone(),v.n,v.style)
+    }
+    if (o.has("--invert") && t.header != "group") a = Amount(a.symbol.clone(),-a.n,a.style)
+    if (o.has("--round")) {
+        val key = a.symbol.clone()
+        val style = styles[key] ?: a.style
+        a = Amount(key,rounded(a.n,style.precision),style)
+    }
+    val symbol = symbolFor(t,p,a,o)
+    advance(&sums,&symbols,symbol,a.n)
+    val periodic = o.has("interval")
+    var divisor = 1L
+    if (o.has("--average")) {
+        val key = code(if (periodic) p.account.clone() else "",symbol)
+        if (periodic) {
+            add(&sums,"avg:"+key,a.n)
+            divisor = t.id.toLong()
+        } else {
+            add(&sums,"avg-count",1L)
+            divisor = sums["avg-count"] ?: 1L
+        }
+    }
+    if (t.header == "forecast-hidden" || !show || !matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2)) return
+    var sum = totals(sums,symbols,styles,"",0,o)
+    val fmt = styles[symbol] ?: a.style
+    val shown = if (o.has("--unround") || symbol == "" || symbol == "s") a.n else rounded(a.n,fmt.precision)
+    var running = sums[code("",symbol)] ?: 0L
+    if (o.has("--average") || o.has("--deviation") || o.has("--percent")) {
+        if (o.has("--average") && periodic) running = sums["avg:"+code(p.account,symbol)] ?: 0L
+        if (divisor > 1L) running = running/divisor
+        if (o.has("--deviation")) running = checkedAdd(a.n,-running)
+        if (o.has("--percent")) running = 0L
+        val value = if (symbol != "") rounded(running,fmt.precision) else running
+        sum = display(styles,symbol,value)
+    }
+    val money = if (totalAmount) sum.clone() else display(styles,symbol,shown)
+    if (o.has("--display") || o.has("--total")) {
+        var env = bindings(t,p,o)
+        val n = sums[code("",symbol)] ?: 0L
+        env["total"] = Value(1,symbol.clone(),n,a.style)
+        if (o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return
+        if (o.has("--total")) sum = stringOf(evalExpression(o.opt("--total"),&env,0))
+    }
+    val day = postDate(t,p,o)
+    if (o.has("--format")) printText(formatted(o.opt("--format"),t,p,o,money,sum))
+    else if (o.has("--plot-total") || o.has("--plot-amount")) {
+        val number = if (o.has("--plot-total")) running else a.n
+        println(shortDate(day,"%Y-%m-%d")+" "+decimal(number,0,false,false))
+    }
+    else registerLine(t,p,o,money,sum,last.transaction != t.id || last.day != day)
+    last.transaction = t.id
+    last.day = day
+}
+
+fun renderEntry(t: Transaction, posts: MutableList<Posting>, i: Int, styles: MutableMap<String,Style>, o: Options, show: Boolean,
+                inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+    renderRow(t,posts[i],styles,o,show,&sums,&symbols,&last)
+}
+
+fun passEntry(e: Entry, i: Int, styles: MutableMap<String,Style>, o: Options, show: Boolean,
+              inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+    renderEntry(e.transaction,e.posts,i,styles,o,show,&sums,&symbols,&last)
+}
+
+fun shown(k: Int, size: Int, head: Int, tail: Int): Boolean {
+    if (head == 0 && tail == 0) return true
+    if (head > 0 && k < head) return true
+    if (tail > 0 && k >= size-tail) return true
+    if (head < 0 && k >= -head) return true
+    if (tail < 0 && k < size+tail) return true
+    return false
+}
+
+fun register(entries: MutableList<Entry>, styles: MutableMap<String,Style>, o: Options): Unit {
+    if (o.has("interval") || o.has("--by-payee") || o.has("--dow") || o.has("--subtotal") || o.has("--collapse") || o.has("--collapse-if-zero")) {
+        grouped(entries,styles,o)
+        return
+    }
+    var order: MutableList<Order> = mutableListOf()
+    for (e in entries) { collectOrder(e.transaction,e.posts,o,&order) }
+    if (o.has("--sort")) { order.sortWith { x, y -> ordering(x,y) } }
+    val head = if (o.has("--head")) integer(o.opt("--head")) else 0
+    val tail = if (o.has("--tail")) integer(o.opt("--tail")) else 0
+    var groups = 0
+    var prior = -1
+    for (row in order) {
+        if (prior != row.id) groups = groups+1
+        prior = row.id
+    }
+    var sums: MutableMap<String,Long> = mutableMapOf()
+    var symbols: MutableList<String> = mutableListOf()
+    var last = LastRow(-1,"")
+    var k = -1
+    prior = -1
+    for (row in order) {
+        val id = row.id
+        val index = row.index
+        if (prior != id) k = k+1
+        prior = id
+        passEntry(entries[id],index,styles,o,shown(k,groups,head,tail),&sums,&symbols,&last)
+    }
+}

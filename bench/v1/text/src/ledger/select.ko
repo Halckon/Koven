@@ -1,0 +1,97 @@
+package ledger
+import koven.text.*
+import pattern.segment
+
+// Parse the independent clauses first. Projection formats, filters and
+// ordering then use the same reports as the corresponding CLI commands.
+fun clauses(query: String): MutableMap<String,String> {
+    var result: MutableMap<String,String> = mutableMapOf()
+    val keys = arrayOf("from","where","display","collect","group by","style")
+    var key = "select"
+    var restText = replaceText(query.trim(),"group  by ","group by ")
+    while (restText != "") {
+        val text = lower(restText)
+        var end = text.byteLength()
+        var next = ""
+        for (k in keys) {
+            val pos = text.indexOfBytes(" "+k+" ")
+            if (pos >= 0 && pos < end) {
+                next = k.clone()
+                end = pos
+            }
+        }
+        result[key.clone()] = cut(restText,0,end).trim()
+        if (next == "") break
+        restText = rest(restText,end+next.byteLength()+2).trim()
+        key = next
+    }
+    return result
+}
+
+fun expressions(input: String): MutableList<String> {
+    var columns: MutableList<String> = mutableListOf()
+    var tail = input.clone()
+    while (tail != "") {
+        val chars = tail.toCharArray()
+        val comma = locate(chars,",")
+        if (comma.at < 0) {
+            columns.add(tail.trim())
+            break
+        }
+        columns.add(segment(chars,0,comma.at).trim())
+        tail = segment(chars,comma.at+1,chars.size)
+    }
+    return columns
+}
+
+fun principal(expr: String): String {
+    val a = expr.toCharArray()
+    var i = 0
+    var kind = "meta"
+    while (i < a.size) {
+        val start = i
+        while (i < a.size && ((a[i] >= 'a' && a[i] <= 'z') || a[i] == '_')) { i = i+1 }
+        val word = segment(a,start,i)
+        if (word == "amount" || word == "total" || word == "account" || word == "payee") kind = word.clone()
+        if (word == "date" || word == "aux_date") kind = "date"
+        i = i+1
+    }
+    return kind
+}
+
+fun columnFormat(expr: String, kind: String, w: Columns, accounts: Boolean, meta: Boolean): String {
+    if (kind == "account" && accounts) return "%(partial_account)"
+    val width = if (kind == "date") w.date else if (kind == "account") w.account else if (kind == "payee") w.payee
+        else if (kind == "amount") w.amount else if (kind == "total") w.total else w.meta
+    val numeric = kind == "amount" || kind == "total"
+    val size = if (width <= 0) "" else if (numeric) "${width}" else if (kind == "meta" && !meta) "-${width}" else "-${width}.${width}"
+    val term = if (kind == "date") "format_date("+expr+")" else expr.clone()
+    return "%"+size+"("+term+")"
+}
+
+fun selectReport(inout flags: MutableMap<String,String>): String {
+    val query = clauses(get(flags,"expr"))
+    val source = lower(get(query,"from"))
+    val fields = expressions(get(query,"select"))
+    if (fields.size == 0) return "empty"
+    var kinds: MutableList<String> = mutableListOf()
+    for (expr in fields) { kinds.add(principal(expr)) }
+    val w = widths(flags,kinds)
+    var format = ""
+    var i = 0
+    for (expr in fields) {
+        if (i != 0) format = format+" "
+        format = format+columnFormat(expr,kinds[i],w,source == "accounts",flags.contains("--meta-width"))
+        i = i+1
+    }
+    if (query.contains("where")) flags["--limit"] = get(query,"where")
+    if (query.contains("display")) flags["--display"] = get(query,"display")
+    if (query.contains("group by")) flags["--group-by"] = get(query,"group by")
+    if (source == "xacts" || source == "transactions" || source == "txns") return "print"
+    if (query.contains("collect")) flags["--amount"] = get(query,"collect")
+    flags["--format"] = format+"\n"
+    flags["projection"] = "true"
+    if (source == "accounts") return "bal"
+    if (source == "commodities") return "prices"
+    return "reg"
+}

@@ -1,0 +1,15 @@
+class Cursor(val tokens: MutableList<String>, var i: Int)
+fun at(a: MutableList<String>, i: Int): String = a[i].clone()
+fun skip(inout c: Cursor): Unit {
+    while (c.i < c.tokens.size) {
+        if (c.i > 0 && at(c.tokens,c.i-1) == ";") return
+        val k = at(c.tokens,c.i)
+        if (k == "var" || k == "for") return
+        c.i = c.i+1
+    }
+}
+fun main(): Unit {
+    var c = Cursor(mutableListOf("hi",";","x"),0)
+    skip(&c)
+    println("${c.i}")
+}

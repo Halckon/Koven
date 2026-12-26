@@ -1,0 +1,102 @@
+package ledger
+import koven.text.*
+
+// Assertions can see only prior postings, then exclude those dated later.
+// Keep the ordering of the source journal, not the final report sort.
+class Prior(val account: String, val day: String, val actual: String, val symbol: String, val amount: Long, val virtual: Boolean)
+
+fun record(t: Transaction, p: Posting, o: Options, inout history: MutableList<Prior>): Unit {
+    if (p.units.n == 0L) return
+    val primary = noteDay(p.note,false)
+    val actual = if (primary != "") date(primary,before(t.date,"/")) else t.date.clone()
+    history.add(Prior(p.account.clone(),postDate(t,p,o),actual,p.units.symbol.clone(),p.units.n,p.virtual))
+}
+
+fun assertionError(o: Options, line: Int, source: String, message: String): Nothing {
+    val afterEqual = after(source,"=").trimStart()
+    val col = source.toCharArray().size-afterEqual.toCharArray().size+2
+    val arrows = buildString { b ->
+        for (c in afterEqual.toCharArray()) { b.append('^') }
+    }
+    journalError(o,line,"While parsing posting:\n  "+source+"\n"+spaces(col)+arrows+"\n",message)
+}
+
+fun checkBalance(p: Posting, t: Transaction, o: Options, row: Int, source: String, history: MutableList<Prior>,
+                 names: MutableMap<String,String>, defaultUnit: String, comma: Boolean, inout styles: MutableMap<String,Style>): Posting {
+    // A repeated UUID still has to match the original set of postings.
+    // Its explicit assertion must not charge the same amount twice.
+    if (!p.implied && names.contains(code("seen",tagValue(t.note,"UUID")))) return copyPost(p)
+    val clause = p.raw.trim()
+    val raw = if (p.implied) clause.clone() else after(clause," =").trim()
+    val text = if (raw.startsWith("=")) rest(raw,1).trim() else raw.clone()
+    if (text == "" || text == "()") assertionError(o,row,source,"Expected balance amount")
+    val target = canonicalAmount(amount(text,defaultUnit,comma),names)
+    val date = postDate(t,p,o)
+    var prior: MutableMap<String,Long> = mutableMapOf()
+    val effective = o.has("--effective") && (before(t.header," ").contains("=") || p.note.contains("=") || t.note.contains("[="))
+    var real = false
+    for (item in history) {
+        if (item.account == p.account && !item.virtual) real = true
+    }
+    for (item in history) {
+        if (p.account != item.account || (!p.virtual && item.virtual && real)) continue
+        val day = if (effective) item.day.clone() else item.actual.clone()
+        if (day <= date || o.has("--check-in-file-order")) add(&prior,item.symbol,item.amount)
+    }
+    var symbol = target.symbol.clone()
+    if (symbol == "") {
+        for ((s,n) in prior) {
+            if (n == 0L) continue
+            if (s != "" && (target.n != 0L || symbol != "")) {
+                assertionError(o,row,source,"Cannot convert a balance with multiple commodities to an amount")
+            }
+            symbol = s.clone()
+        }
+    }
+    if (symbol == target.symbol) remember(&styles,symbol,target.style)
+    val style = styles[symbol] ?: target.style
+    val current = prior[symbol] ?: 0L
+    val delta = checkedAdd(target.n,-current)
+    if (!p.implied) {
+        val actual = if (p.units.symbol == symbol) checkedAdd(current,p.units.n) else current
+        val missing = checkedAdd(target.n,-actual)
+        if (missing != 0L && !o.has("--ignore-assertions")) {
+            val diff = display(styles,symbol,missing)
+            val expected = display(styles,symbol,actual)
+            assertionError(o,row,source,"Balance assertion off by "+diff+" (expected to see "+expected+")")
+        }
+        return copyPost(p)
+    }
+    return Posting(p.account.clone(),Amount(symbol.clone(),delta,style),Amount(symbol.clone(),delta,style),
+        p.note.clone(),"= "+text,p.marker.clone(),p.virtual,false,p.original.clone(),p.line,p.generated,p.separateNote)
+}
+
+fun copyPost(p: Posting): Posting =
+    Posting(p.account.clone(),copyAmount(p.units),copyAmount(p.weight),p.note.clone(),p.raw.clone(),
+            p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+
+fun pairedVirtual(posts: MutableList<Posting>, styles: MutableMap<String,Style>, inout history: MutableList<Prior>,
+                  t: Transaction, o: Options): MutableList<Posting> {
+    var totals: MutableMap<String,Long> = mutableMapOf()
+    var implied = false
+    for (p in posts) {
+        if (!p.original.startsWith("[")) continue
+        if (p.implied) {
+            if (implied) die("Only one posting with null amount allowed per transaction")
+            implied = true
+        } else add(&totals,p.weight.symbol,p.weight.n)
+    }
+    var result: MutableList<Posting> = mutableListOf()
+    for (p in posts) {
+        if (!p.implied || !p.original.startsWith("[")) result.add(copyPost(p))
+        else {
+            for ((s,n) in totals) {
+                val style = styles[s] ?: unitStyle()
+                val extra = implicit(p,s,-n,style)
+                record(t,extra,o,&history)
+                result.add(extra)
+            }
+        }
+    }
+    return result
+}

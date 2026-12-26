@@ -1,0 +1,16 @@
+class Cursor(val tokens: MutableList<String>, var i: Int)
+fun next(items: MutableList<String>, from: Int): Int {
+    var i = from
+    while (i < items.size) {
+        if (i > 0 && items[i-1] == ";") return i
+        if (items[i] == "var" || items[i] == "for") return i
+        i = i+1
+    }
+    return i
+}
+fun main(): Unit {
+    var c = Cursor(mutableListOf("hi",";","x"),0)
+    val i = next(c.tokens,c.i)
+    c.i = i
+    println("${c.i}")
+}

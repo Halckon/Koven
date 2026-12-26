@@ -1,0 +1,272 @@
+import koven.io.*
+import koven.math.*
+import koven.text.*
+import koven.system.exitProcess
+
+// V1 has no public sin or float bit cast. Twiddle factors use range
+// reduction and a Taylor recurrence on [-pi/2, pi/2]. File I/O mirrors
+// fftutil's finite, little-endian IEEE 754 binary32 samples.
+fun sine(angle: Double): Double {
+    val pi = 3.141592653589793
+    var a = angle
+    if (a > pi) a = a-2.0*pi
+    if (a > pi/2.0) a = pi-a
+    if (a < -pi/2.0) a = -pi-a
+    var term = a
+    var sum = a
+    var k = 2
+    while (k <= 24) {
+        term = -term*a*a / (k*(k+1)).toDouble()
+        sum = sum+term
+        k = k+2
+    }
+    return sum
+}
+
+fun sample(bytes: Array<UByte>, offset: Int): Double {
+    val bits = bytes[offset+2].toInt()
+    val hi = bytes[offset+3].toInt()
+    val sign = if (hi < 128) 1.0 else -1.0
+    val exp = (hi%128)*2 + bits/128
+    if (exp == 255) exitProcess(2)
+    val frac = (bits%128)*65536 + bytes[offset+1].toInt()*256 + bytes[offset].toInt()
+    var value = frac.toDouble()/8388608.0
+    if (exp > 0) value = value+1.0
+    var shift = if (exp == 0) -126 else exp-127
+    while (shift > 0) {
+        value = value*2.0
+        shift = shift-1
+    }
+    while (shift < 0) {
+        value = value/2.0
+        shift = shift+1
+    }
+    return value*sign
+}
+
+fun store(inout bytes: Array<UByte>, offset: Int, x: Double): Unit {
+    var v = abs(x)
+    var exp = 127
+    if (v == 0.0) exp = 0
+    else {
+        while (v >= 2.0 && exp < 255) {
+            v = v/2.0
+            exp = exp+1
+        }
+        while (v < 1.0 && exp > 1) {
+            v = v*2.0
+            exp = exp-1
+        }
+        if (v < 1.0) exp = 0
+        else v = v-1.0
+    }
+    if (exp >= 255) exitProcess(2)
+    val scaled = v*8388608.0
+    var mantissa = scaled.toInt()
+    val tail = scaled - mantissa.toDouble()
+    if (tail > 0.5 || (tail == 0.5 && mantissa%2 != 0)) mantissa = mantissa+1
+    if (mantissa == 8388608) {
+        exp = exp+1
+        mantissa = 0
+    }
+    bytes[offset] = (mantissa%256).toUByte()
+    bytes[offset+1] = (mantissa/256%256).toUByte()
+    bytes[offset+2] = (mantissa/65536+(exp%2)*128).toUByte()
+    bytes[offset+3] = (exp/2 + (if (x < 0.0) 128 else 0)).toUByte()
+}
+
+// Mixed-radix decimation in time. Prime subproblems use the direct
+// butterfly. The two scratch arrays are shared by sequential subproblems.
+fun transform(re: Array<Double>, im: Array<Double>, src: Int, stride: Int,
+              inout outR: Array<Double>, inout outI: Array<Double>, start: Int, n: Int,
+              cos: Array<Double>, sin: Array<Double>, inout tmpR: Array<Double>, inout tmpI: Array<Double>): Unit {
+    if (n == 1) {
+        outR[start] = re[src]
+        outI[start] = im[src]
+        return
+    }
+    var p = 2
+    while (p <= n/p && n%p != 0) { p = p+1 }
+    if (n%p != 0) p = n
+    val m = n/p
+    var j = 0
+    while (j < p) {
+        transform(re,im,src+j*stride,stride*p,&outR,&outI,start+j*m,m,cos,sin,&tmpR,&tmpI)
+        j = j+1
+    }
+    val step = cos.size/n
+    var k = 0
+    while (k < m) {
+        j = 0
+        while (j < p) {
+            tmpR[j] = outR[start+j*m+k]
+            tmpI[j] = outI[start+j*m+k]
+            j = j+1
+        }
+        var r = 0
+        while (r < p) {
+            val index = k+r*m
+            val advance = index*step
+            var wr = tmpR[0]
+            var wi = tmpI[0]
+            var pos = advance
+            j = 1
+            while (j < p) {
+                wr = wr+tmpR[j]*cos[pos]-tmpI[j]*sin[pos]
+                wi = wi+tmpR[j]*sin[pos]+tmpI[j]*cos[pos]
+                pos = pos+advance
+                if (pos >= cos.size) pos = pos-cos.size
+                j = j+1
+            }
+            outR[start+index] = wr
+            outI[start+index] = wi
+            r = r+1
+        }
+        k = k+1
+    }
+}
+
+fun fft(inout re: Array<Double>, inout im: Array<Double>, dims: MutableList<Int>, inverse: Boolean): Unit {
+    val direction = if (inverse) 1.0 else -1.0
+    var stride = 1
+    var axis = dims.size-1
+    while (axis >= 0) {
+        val n = dims[axis]
+        val phase = 6.283185307179586/n.toDouble()
+        val cos = Array<Double>(n) { i -> sine(i.toDouble()*phase+1.5707963267948966) }
+        val sin = Array<Double>(n) { i -> direction*sine(i.toDouble()*phase) }
+        var a = Array<Double>(n) { i -> 0.0 }
+        var b = Array<Double>(n) { i -> 0.0 }
+        var tempR = Array<Double>(n) { i -> 0.0 }
+        var tempI = Array<Double>(n) { i -> 0.0 }
+        var batch = 0
+        while (batch < re.size) {
+            var j = 0
+            while (j < stride) {
+                transform(re,im,batch+j,stride,&a,&b,0,n,cos,sin,&tempR,&tempI)
+                var k = 0
+                while (k < n) {
+                    val i = batch+j+k*stride
+                    re[i] = a[k]
+                    im[i] = b[k]
+                    k = k+1
+                }
+                j = j+1
+            }
+            batch = batch+n*stride
+        }
+        stride = stride*n
+        axis = axis-1
+    }
+}
+
+fun integer(value: String): Int {
+    val parsed = parseInt(value)
+    return when (parsed) {
+        is Ok -> parsed.success
+        is Err -> exitProcess(2)
+    }
+}
+
+fun mirror(index: Int, dims: MutableList<Int>): Int {
+    var j = dims.size-1
+    var step = 1
+    var reflected = 0
+    while (j >= 0) {
+        val n = dims[j]
+        reflected = reflected + (n-index/step%n)%n*step
+        step = step*n
+        j = j-1
+    }
+    return reflected
+}
+
+fun binary(input: Array<UByte>, dims: MutableList<Int>, real: Boolean, inverse: Boolean): Array<UByte> {
+    var n = 1
+    for (d in dims) {
+        if (d <= 0 || d > 1048576/n) exitProcess(2)
+        n = n*d
+    }
+    val last = dims[dims.size-1]
+    if (real && last%2 != 0) exitProcess(2)
+    val half = last/2+1
+    val packed = n/last*half
+    val read = if (!real) n*8 else if (inverse) packed*8 else n*4
+    val written = if (!real) n*8 else if (inverse) n*4 else packed*8
+    if (input.size%read != 0 || input.size/read > 67108864/written) exitProcess(2)
+    var out = Array<UByte>(input.size/read*written) { i -> 0u }
+    var re = Array<Double>(n) { i -> 0.0 }
+    var im = Array<Double>(n) { i -> 0.0 }
+    var frame = 0
+    while (frame < input.size/read) {
+        var i = 0
+        while (i < n) {
+            if (real && !inverse) {
+                re[i] = sample(input,frame*read+i*4)
+                im[i] = 0.0
+            } else {
+                val reflected = real && i%last >= half
+                val src = if (reflected) mirror(i,dims) else i
+                val pos = if (real) (src/last)*half+src%last else src
+                re[i] = sample(input,frame*read+pos*8)
+                val b = sample(input,frame*read+pos*8+4)
+                im[i] = if (reflected) -b else b
+            }
+            i = i+1
+        }
+        fft(&re,&im,dims,inverse)
+        i = 0
+        while (i < n) {
+            if (real && inverse) store(&out,frame*written+i*4,re[i])
+            else if (!real || i%last < half) {
+                val pos = if (real) (i/last)*half+i%last else i
+                store(&out,frame*written+pos*8,re[i])
+                store(&out,frame*written+pos*8+4,im[i])
+            }
+            i = i+1
+        }
+        frame = frame+1
+    }
+    return out
+}
+
+fun main(args: Array<String>): Result<Unit,IoError> {
+    var dims: MutableList<Int> = mutableListOf()
+    if (args.size == 0) exitProcess(2)
+    if (args[0] != "-n" && args[0] != "-i" && args[0] != "-R") {
+        dims.add(args.size)
+        var re = Array<Double>(args.size) { i -> integer(args[i]).toDouble() }
+        var im = Array<Double>(args.size) { i -> 0.0 }
+        fft(&re,&im,dims,false)
+        var i = 0
+        while (i < args.size) {
+            println("${re[i]} ${im[i]}")
+            i = i+1
+        }
+        return stdout.flush()
+    }
+    var inverse = false
+    var real = false
+    var i = 0
+    while (i < args.size) {
+        if (args[i] == "-n") {
+            i = i+1
+            if (i >= args.size) exitProcess(2)
+            val parts = args[i].split(",")
+            when (parts) {
+                is Ok -> {
+                    for (piece in parts.success) { dims.add(integer(piece)) }
+                }
+                is Err -> exitProcess(2)
+            }
+        } else if (args[i] == "-i") inverse = true
+        else if (args[i] == "-R") real = true
+        else break
+        i = i+1
+    }
+    if (dims.size == 0) dims.add(1024)
+    if (dims.size > 32 || i+2 != args.size) exitProcess(2)
+    val file = if (args[i] == "-") "/dev/stdin" else args[i].clone()
+    val bytes = File.readBytes(file,67108864)?
+    return File.writeBytes(args[i+1],binary(bytes,dims,real,inverse))
+}

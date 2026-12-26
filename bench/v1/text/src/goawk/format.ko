@@ -1,0 +1,178 @@
+package goawk
+import wire.*
+import koven.text.*
+import koven.math.*
+import pattern.segment
+
+class Spec(val flags: String, val width: Int, val prec: Int, val verb: Char)
+class Format(var pos: Int, var arg: Int) {
+    inout fun number(a: Array<Char>, vm: Machine, values: MutableList<Value>, def: Int): Int {
+        if (this.pos >= a.size) return def
+        if (a[this.pos] == '*') {
+            this.pos = this.pos+1
+            val index = this.arg
+            this.arg = index+1
+            if (index >= values.size) return def
+            val n = numberOf(vm,values[index])
+            if (n != n || (def == 0 && n <= -1.0)) return -1
+            if (abs(n) >= 1000001.0) problem("format error: width or precision too large")
+            return asInt(n)
+        }
+        if (!digit(a[this.pos])) return def
+        var n = 0
+        while (this.pos < a.size && digit(a[this.pos])) {
+            n = n*10+a[this.pos].code-48
+            if (n > 1000000) problem("format error: width or precision too large")
+            this.pos = this.pos+1
+        }
+        return n
+    }
+
+    inout fun spec(a: Array<Char>, vm: Machine, values: MutableList<Value>): Spec {
+        val start = this.pos
+        while (this.pos < a.size && "-+ #0'".contains(a[this.pos].toString())) { this.pos = this.pos+1 }
+        var flags = segment(a,start,this.pos)
+        var width = this.number(a,vm,values,-1000001)
+        if (width == -1000001) width = 0
+        if (width < 0) {
+            width = -width
+            flags = flags+"-"
+        }
+        var prec = -1
+        if (this.pos < a.size && a[this.pos] == '.') {
+            this.pos = this.pos+1
+            prec = this.number(a,vm,values,0)
+        }
+        while (this.pos+1 < a.size && "hlLqjzt".contains(a[this.pos].toString())) { this.pos = this.pos+1 }
+        if (this.pos >= a.size) problem("format error: expected type specifier after %")
+        val verb = a[this.pos]
+        if (verb == '\n') problem("format error: invalid format type '\\n'")
+        if (!"%diouxXeEfFgGaAcs".contains(verb.toString())) problem("format error: invalid format type '"+verb.toString()+"'")
+        this.pos = this.pos+1
+        return Spec(flags,width,prec,verb)
+    }
+}
+
+fun padded(spec: Spec, prefix: String, s: String, zero: Boolean, size: Int): String {
+    if (prefix.byteLength()+size >= spec.width) return prefix+s
+    val len = spec.width-prefix.byteLength()-size
+    if (spec.flags.contains("-")) return prefix+s+repeatText(" ",len)
+    if (zero && spec.flags.contains("0")) return prefix+repeatText("0",len)+s
+    return repeatText(" ",len)+prefix+s
+}
+
+fun numericFormat(spec: Spec, n: Double): String {
+    val c = spec.verb
+    val hash = spec.flags.contains("#")
+    val upper = c >= 'A' && c <= 'Z'
+    val integer = "diuoxX".contains(c.toString())
+    val unsign = "uoxX".contains(c.toString())
+    val value = if (integer) trunc(n) else n
+    val negative = value < 0.0 || (value == 0.0 && !integer && value.toString().startsWith("-"))
+    var prefix = if (unsign) "" else if (negative) "-" else if (spec.flags.contains("+")) "+" else if (spec.flags.contains(" ")) " " else ""
+    if (!finite(n)) {
+        val text = if (n != n) (if (upper) "NAN" else "nan") else (if (upper) "INF" else "inf")
+        return padded(spec,prefix,text,false,3)
+    }
+    var body = ""
+    if (integer) {
+        val base = if (c == 'o') 8 else if (c == 'x' || c == 'X') 16 else 10
+        body = radix(if (unsign) value else abs(value),base,upper)
+        if (value == 0.0 && spec.prec == 0) body = ""
+        if (spec.prec > body.byteLength()) body = repeatText("0",spec.prec-body.byteLength())+body
+        if (hash && base == 16 && value != 0.0) prefix = if (upper) "0X" else "0x"
+        if (hash && base == 8 && !body.startsWith("0")) prefix = "0"
+    } else if (c == 'a' || c == 'A') {
+        prefix = prefix+(if (upper) "0X" else "0x")
+        body = hexFloat(abs(value),upper,spec.prec,hash)
+    } else body = realText(abs(value),c,spec.prec,hash)
+    return padded(spec,prefix,body,!integer || spec.prec < 0,body.byteLength())
+}
+
+fun formatOne(vm: Machine, spec: Spec, v: Value): String {
+    if (spec.verb == 's') {
+        val s = text(vm,v)
+        val piece = if (spec.prec < 0) s.clone() else substring(s,1.0,spec.prec.toDouble(),vm.chars)
+        return padded(spec,"",piece,false,length(piece,vm.chars))
+    }
+    if (spec.verb == 'c') {
+        var code = asInt(v.n)
+        if (v.tag == 2) {
+            val s = text(vm,v)
+            if (s == "") code = 0
+            else if (vm.chars) code = s.toCharArray()[0].code
+            else code = s.toBytes()[0].toInt()
+        }
+        if (!vm.chars) {
+            if (v.tag != 2 && abs(v.n) > 2147483647.0) {
+                val shifted = trunc(v.n)-trunc(v.n/256.0)*256.0
+                code = asInt(shifted)
+            }
+            code = (code%256+256)%256
+            return padded(spec,"",asByte(code).toString(),false,1)
+        }
+        if (code < 0 || code > 1114111 || (code >= 55296 && code <= 57343)) code = 65533
+        return padded(spec,"",Char(code).toString(),false,1)
+    }
+    return numericFormat(spec,numberOf(vm,v))
+}
+
+fun format(vm: Machine, values: MutableList<Value>): String {
+    if (values.size == 0) problem("format error: expected format")
+    val a = text(vm,values[0]).toCharArray()
+    var f = Format(0,1)
+    var pieces: MutableList<String> = mutableListOf()
+    while (f.pos < a.size) {
+        val start = f.pos
+        while (f.pos < a.size && a[f.pos] != '%') { f.pos = f.pos+1 }
+        if (f.pos > start) pieces.add(segment(a,start,f.pos))
+        if (f.pos == a.size) break
+        f.pos = f.pos+1
+        val spec = f.spec(a,vm,values)
+        if (spec.verb == '%') pieces.add("%")
+        else {
+            if (f.arg < values.size) pieces.add(formatOne(vm,spec,values[f.arg]))
+            f.arg = f.arg+1
+        }
+    }
+    if (f.arg > values.size) problem("format error: got "+(values.size-1).toString()+" args, expected "+(f.arg-1).toString())
+    return buildString { b ->
+        for (piece in pieces) { b.append(piece) }
+    }
+}
+
+// A numeric conversion uses OFMT for print and CONVFMT for concatenation,
+// except that integers always use unrounded decimal text.
+fun formattedNumber(vm: Machine, pattern: String, n: Double, output: Boolean): String {
+    if (n == trunc(n) || !finite(n) || pattern == "%.6g") return numericString(n)
+    val a = pattern.toCharArray()
+    var i = 0
+    var conversions = 0
+    var string = false
+    while (i < a.size) {
+        if (a[i] == '%') {
+            i = i+1
+            while (i < a.size && "-+ #0'.123456789hlLqjzt".contains(a[i].toString())) { i = i+1 }
+            if (i == a.size || !"%diuoxXfFeEgGaAcs".contains(a[i].toString())) return pattern.clone()
+            if (a[i] != '%') conversions = conversions+1
+            if (a[i] == 's') string = true
+        }
+        i = i+1
+    }
+    if (conversions > 1) return pattern.clone()
+    if (string && !output) return ""
+    var f = Format(0,1)
+    val args = mutableListOf(nil(),num(n))
+    var result = ""
+    while (f.pos < a.size) {
+        val start = f.pos
+        while (f.pos < a.size && a[f.pos] != '%') { f.pos = f.pos+1 }
+        result = result+segment(a,start,f.pos)
+        if (f.pos >= a.size) break
+        f.pos = f.pos+1
+        val spec = f.spec(a,vm,args)
+        if (spec.verb == '%') result = result+"%"
+        else result = result+formatOne(vm,spec,num(n))
+    }
+    return result
+}

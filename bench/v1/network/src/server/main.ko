@@ -1,0 +1,149 @@
+package server
+import koven.net.*
+import koven.text.*
+import koven.io.*
+import koven.time.*
+import koven.system.exitProcess
+
+// Rust Book listing 21-09 reads only the request line, compares it exactly
+// and responds with a document from the working directory.
+fun book(line: String): Response {
+    val home = line == "GET / HTTP/1.1"
+    val status = if (home) "200 OK" else "404 NOT FOUND"
+    val data = File.readBytes(if (home) "hello.html" else "404.html",1048576)
+    return when (data) {
+        is Ok -> Response(status,"",data.success)
+        is Err -> notFound()
+    }
+}
+
+fun staticPage(request: String, path: String, args: Array<String>): Response {
+    val url = decodeUrl(before(path,"?"))
+    if (!url.startsWith("/")) return message("400 Bad Request","Invalid path")
+    if (url == "/upload") return message("403 Forbidden","Denied: file upload directory not set\n")
+    var ssi = ".html"
+    var resource = rest(url,1)
+    var fallback = ""
+    for (arg in args) {
+        if (arg.startsWith("--ssi=")) ssi = after(arg,"=")
+        else if (arg.startsWith("--mount=")) {
+            val option = after(arg,"=")
+            val prefix = before(option,":")
+            if (url.startsWith(prefix+"/")) {
+                resource = rest(url,prefix.byteLength()+1)
+                fallback = after(option,":")
+            }
+        } else if (arg.startsWith("--unmapped=") && url == after(arg,"=")) return message("400 Bad Request","Invalid path")
+    }
+    return serveFile(request,resource,fallback,ssi)
+}
+
+fun writeResponse(stream: TcpStream, r: Response, head: Boolean): Boolean {
+    val header = "HTTP/1.1 "+r.status+"\r\n"+r.headers+"Content-Length: ${r.data.size}\r\n\r\n"
+    val sent = stream.writeAll(header.toBytes(),5.seconds)
+    if (sent is Err) return false
+    if (!head && r.data.size > 0) {
+        val body = stream.writeAll(r.data,5.seconds)
+        if (body is Err) return false
+    }
+    return true
+}
+
+fun requestText(buf: Array<UByte>, n: Int): String {
+    val text = decodeUtf8(copy(buf,0,n))
+    return when (text) {
+        is Ok -> text.success
+        is Err -> ""
+    }
+}
+
+fun sendPage(stream: TcpStream, request: String, args: Array<String>, body: Array<UByte>): Boolean {
+    val line = before(before(request,"\n"),"\r")
+    if (args[0] == "web") {
+        val sent = writeResponse(stream,book(line),false)
+        return false
+    }
+    val tokens = words(line)
+    if (tokens.size != 3 || !tokens[2].startsWith("HTTP/")) return false
+    val method = tokens[0].clone()
+    val enabled = uploadsEnabled(args) && before(tokens[1],"?") == "/upload"
+    val r = if (enabled) multipart(request,body) else staticPage(request,tokens[1],args)
+    if (!writeResponse(stream,r,method == "HEAD")) return false
+    return tokens[2] == "HTTP/1.1" && lower(headerValue(request,"connection")) != "close"
+}
+
+// Frame LF or CRLF requests across reads, drain the declared body and keep
+// bytes already received for the next pipelined message.
+fun http(stream: TcpStream, args: Array<String>): Unit {
+    var data = Array<UByte>(16384) { i -> 0u }
+    var header = Array<UByte>(65536) { i -> 0u }
+    var used = 0
+    var request = ""
+    var remaining = 0L
+    var body = emptyBytes()
+    var stored = 0
+    while (true) {
+        val n = receive(stream,&data,3.seconds)
+        if (n <= 0) return
+        var i = 0
+        while (i < n) {
+            if (remaining > 0L) {
+                val count = if (remaining < (n-i).toLong()) remaining.toInt() else n-i
+                if (body.size > 0) {
+                    var j = 0
+                    while (j < count) {
+                        body[stored] = data[i+j]
+                        stored = stored+1
+                        j = j+1
+                    }
+                }
+                i = i+count
+                remaining = remaining-count.toLong()
+                if (remaining > 0L) continue
+            } else {
+                if (used == header.size) return
+                val c = data[i]
+                header[used] = c
+                used = used+1
+                i = i+1
+                if (c != 10u) continue
+                val end = (used >= 2 && header[used-2] == 10u) ||
+                          (used >= 3 && header[used-2] == 13u && header[used-3] == 10u)
+                if (!end && args[0] != "web") continue
+                request = requestText(header,used)
+                if (request == "") return
+                used = 0
+                if (headerValue(request,"transfer-encoding") != "") return
+                body = emptyBytes()
+                stored = 0
+                val length = headerValue(request,"content-length")
+                if (length != "") {
+                    remaining = unsigned(length)
+                    if (remaining < 0L || remaining > 67108864L) return
+                    if (uploadsEnabled(args) && remaining > 0L) body = Array<UByte>(remaining.toInt()) { k -> 0u }
+                    if (remaining > 0L) continue
+                }
+            }
+            if (!sendPage(stream,request,args,body)) return
+        }
+    }
+}
+
+public fun run(args: Array<String>): Result<Unit, NetError> {
+    if (args.size < 1 || (args[0] != "jobs" && args[0] != "web" && args[0] != "static")) exitProcess(2)
+    val listener = TcpListener.bind(SocketAddr(IpAddr.V4(127u,0u,0u,1u),0u))?
+    val address = listener.localAddr()?
+    println("${address.port}")
+    if (args[0] == "jobs") {
+        jobs(listener,args)?
+        return listener.close()
+    }
+    val multi = args.size > 1 && args[1] == "--serve"
+    while (true) {
+        val stream = listener.accept(10.seconds)?
+        http(stream,args)
+        stream.close()?
+        if (!multi) break
+    }
+    return listener.close()
+}

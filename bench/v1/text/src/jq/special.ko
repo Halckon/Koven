@@ -1,0 +1,92 @@
+package jq
+import koven.math.*
+import koven.text.*
+import numbers.*
+
+fun unaryFunctions(): String =
+    "acos acosh asin asinh atanh cbrt cosh erf erfc exp10 exp2 expm1 frexp gamma j0 j1 lgamma lgamma_r log1p logb modf nearbyint pow10 rint significand sinh tan tanh tgamma trunc y0 y1"
+
+fun binaryFunctions(): String =
+    "atan2 copysign drem fdim fmax fmin fmod hypot jn ldexp nextafter nexttoward remainder scalb scalbln yn"
+
+fun pair(inout p: Pool, a: Double, b: Double): Int {
+    val first = numberResult(&p,a)
+    val last = numberResult(&p,b)
+    return p.array(mutableListOf(first,last))
+}
+
+fun moreMath(inout p: Pool, name: String, x: Int): Int {
+    if (!(" "+unaryFunctions()+" ").contains(" "+name+" ")) return -1
+    if (p.kind(x) != 3) return p.fail(describe(p,x)+" number required")
+    if (isNan(p,x)) return x
+    val z = p.n(x)
+    val a = abs(z)
+    val sign = if (signBit(z)) -1.0 else 1.0
+    if (name == "atanh") {
+        if (a > 1.0) return notNumber(&p)
+        return p.num(sign*0.5*logPlus(2.0*a/(1.0-a)))
+    }
+    if (name == "acos" || name == "asin") {
+        if (a > 1.0) return notNumber(&p)
+        val other = sqrt((1.0-z)*(1.0+z))
+        return p.num(if (name == "acos") polar(other,z) else polar(z,other))
+    }
+    if (name == "acosh") {
+        if (z < 1.0) return notNumber(&p)
+        if (z > 10.0.pow(150)) return p.num(naturalLog(z)+0.6931471805599453)
+        return p.num(logPlus((z-1.0)+sqrt((z-1.0)*(z+1.0))))
+    }
+    if (name == "asinh") {
+        if (a > 10.0.pow(150)) return p.num(sign*(naturalLog(a)+0.6931471805599453))
+        return p.num(sign*logPlus(a+a*a/(sqrt(a*a+1.0)+1.0)))
+    }
+    if (name == "tan") {
+        if (!finite(z)) return notNumber(&p)
+        return numberResult(&p,sine(z)/cosine(z))
+    }
+    if (name == "sinh" || name == "cosh") {
+        if (a > 700.0) return p.num((if (name == "sinh") sign else 1.0)*exponential(a-0.6931471805599453))
+        val m = expMinusOne(a)
+        if (name == "sinh") return p.num(sign*0.5*(m+m/(m+1.0)))
+        return p.num(0.5*((m+1.0)+1.0/(m+1.0)))
+    }
+    if (name == "tanh") {
+        if (a > 20.0) return p.num(sign)
+        val q = expMinusOne(2.0*a)
+        return p.num(sign*q/(q+2.0))
+    }
+    if (name == "erf" || name == "erfc") return p.num(errorFunction(z,name == "erfc"))
+    if (name == "exp10" || name == "pow10") return p.num(10.0.pow(z))
+    if (name == "exp2") return p.num(2.0.pow(z))
+    if (name == "expm1") return p.num(expMinusOne(z))
+    if (name == "cbrt") return p.num(sign*a.pow(1.0/3.0))
+    if (name == "log1p") return if (z < -1.0) notNumber(&p) else p.num(logPlus(z))
+    if (name == "nearbyint" || name == "rint") return p.num(round(z))
+    if (name == "trunc") return p.num(integerPart(z))
+    if (name == "gamma" || name == "tgamma") {
+        if (z < 0.0 && z == floor(z)) return notNumber(&p)
+        return p.num(gamma(z))
+    }
+    if (name == "lgamma") return p.num(logGamma(z))
+    if (name == "lgamma_r") return pair(&p,logGamma(z),gammaSign(z).toDouble())
+    if (name == "j0" || name == "j1" || name == "y0" || name == "y1") {
+        val y = name.startsWith("y")
+        if (y && z < 0.0) return notNumber(&p)
+        return numberResult(&p,bessel(z,if (name.endsWith("1")) 1 else 0,y))
+    }
+    if (name == "modf") {
+        val whole = integerPart(z)
+        return pair(&p,if (finite(z) && z != whole) z-whole else sign*0.0,whole)
+    }
+    if (name == "logb") {
+        if (z == 0.0) return p.num(-number("1e309").value)
+        if (!finite(z)) return p.num(a)
+        return p.int(exponent(z))
+    }
+    if (name == "frexp") {
+        val e = if (z == 0.0 || !finite(z)) 0 else exponent(z)+1
+        return pair(&p,scaled(z,-e),e.toDouble())
+    }
+    if (name == "significand") return p.num(scaled(z,-exponent(z)))
+    unsupported(name)
+}

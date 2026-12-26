@@ -1,0 +1,8 @@
+fun at(items: MutableList<String>, i: Int): String = items[i].clone()
+class Args(val entries: MutableList<String>) {
+    borrow fun file(i: Int): String = at(this.entries,i)
+}
+fun main(): Unit {
+    val args = Args(mutableListOf("x"))
+    println(args.file(0))
+}

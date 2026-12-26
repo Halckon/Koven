@@ -1,0 +1,19 @@
+class Job(val s: String)
+class Queue(var data: MutableList<Job>) {
+    inout fun replace(i: Int): Unit {
+        val updated = Job("new")
+        val last = this.data.size
+        this.data.add(updated)
+        this.data.swap(i,last)
+        val old = this.data.removeLast()
+    }
+}
+fun main(): Unit {
+    var q = Queue(mutableListOf(Job("old")))
+    q.replace(0)
+    println("${q.data.size}")
+    emit(q.data)
+}
+fun emit(data: MutableList<Job>): Unit {
+    for (item in data) { println(item.s) }
+}

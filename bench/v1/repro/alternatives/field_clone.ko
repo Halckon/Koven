@@ -1,0 +1,7 @@
+class Job(val body: String)
+fun body(job: Job): String = job.body.clone()
+fun main(): Unit {
+    val q = listOf(Job("ok"))
+    val s = body(q[0])
+    println(s)
+}

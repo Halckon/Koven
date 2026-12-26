@@ -1,0 +1,12 @@
+import koven.concurrent.*
+import koven.text.*
+
+fun sum(chunk: String): Thread<Int> {
+    return thread(move { return chunk.byteLength() })
+}
+
+fun main(): Unit {
+    val worker = sum("abc")
+    val size = worker.join()
+    println("${size}")
+}

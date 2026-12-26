@@ -1,0 +1,84 @@
+import koven.io.*
+import koven.text.*
+import koven.system.exitProcess
+
+// File.readText preserves a missing final LF and CRLF, unlike stdin.readLine.
+// Output remains UTF-8: opening /dev/stdout with File.writeBytes could truncate
+// the caller's file when stdout was opened for append.
+fun main(args: Array<String>): Result<Unit, IoError> {
+    var index = 0
+    var output = ""
+    var joined: MutableList<UByte> = mutableListOf()
+    if (args.size >= 2 && args[0] == "--bytes-to") {
+        output = args[1].clone()
+        index = 2
+    }
+    while (index < args.size) {
+        if (args[index] == "--") {
+            index = index + 1
+            break
+        }
+        if (!args[index].startsWith("-") || args[index] == "-") break
+        val option = args[index].toCharArray()
+        var j = 1
+        while (j < option.size) {
+            if (option[j] != 'u') {
+                stderr.write("usage: cat [-u] [file ...]\n")?
+                stderr.flush()?
+                exitProcess(1)
+            }
+            j = j+1
+        }
+        index = index + 1
+    }
+    var used = false
+    var failed = false
+    while (true) {
+        val path = if (index == args.size) "-" else args[index].clone()
+        val input = if (path == "-") "/dev/stdin" else path.clone()
+        if (path != "-" || !used) {
+            val text = File.readBytes(input, 67108864)
+            when (text) {
+                is Ok -> {
+                    if (output != "") {
+                        for (b in text.success) { joined.add(b) }
+                    } else {
+                        val decoded = decodeUtf8(text.success)
+                        when (decoded) {
+                            is Ok -> stdout.write(decoded.success)?
+                            is Err -> {
+                                stderr.write("cat: ${path}: stdout requires UTF-8\n")?
+                                failed = true
+                            }
+                        }
+                    }
+                }
+                is Err -> {
+                    val reason = when (text.error.kind) {
+                        IoErrorKind.NotFound -> "No such file or directory"
+                        IoErrorKind.PermissionDenied -> "Permission denied"
+                        else -> text.error.description.clone()
+                    }
+                    val dir = Directory.list(input,0)
+                    val folder = when (dir) {
+                        is Ok -> true
+                        is Err -> dir.error.kind == IoErrorKind.LimitExceeded
+                    }
+                    if (folder) stderr.write("cat: read ${path}: Is a directory\n")?
+                    else stderr.write("cat: open ${path}: ${reason}\n")?
+                    failed = true
+                }
+            }
+            if (path == "-") used = true
+        }
+        index = index + 1
+        if (index >= args.size) break
+    }
+    if (output != "") {
+        val bytes = Array<UByte>(joined.size) { i -> joined[i] }
+        File.writeBytes(output, bytes)?
+    }
+    stdout.flush()?
+    if (failed) exitProcess(1)
+    return stderr.flush()
+}

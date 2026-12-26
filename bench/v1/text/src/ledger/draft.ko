@@ -1,0 +1,385 @@
+package ledger
+import koven.text.*
+import pattern.*
+import dates.*
+
+// A posting template ends at an amount. A subsequent cost still belongs
+// to that posting. The final account without an amount balances the others.
+class DraftLine(val account: String, val source: Boolean, val raw: String, val cost: String)
+class Draft(val day: String, val payee: String, val label: String, val note: String,
+            val posts: MutableList<DraftLine>)
+
+fun amountToken(s: String): Boolean {
+    if (s.contains(":")) return false
+    for (c in s.toCharArray()) {
+        if (digit(c)) return true
+    }
+    return false
+}
+
+fun previousWeekday(s: String, now: String): String {
+    val names = week()
+    var i = 0
+    while (i < names.size) {
+        val day = lower(names[i])
+        if (s == day || s == cut(day,0,3)) {
+            val interval = bounds(now,"week",0)
+            val value = shifted(interval.start,i)
+            return if (value >= now) shifted(value,-7) else value
+        }
+        i = i+1
+    }
+    return ""
+}
+
+fun draftDate(s: String, o: Options, now: String, required: Boolean): String {
+    val word = lower(s.trim())
+    if (word == "today" || word == "tday") return now.clone()
+    if (word == "yesterday" || word == "yday") return shifted(now,-1)
+    if (word == "tomorrow" || word == "tmrw") return shifted(now,1)
+    val dow = previousWeekday(word,now)
+    if (dow != "") return dow
+    if (matches(compile("^[0-9]+[-/.][0-9]+([-/\\.][0-9]+)?$",false,false),word)) {
+        val fields = split(replaceText(replaceText(word,"-","/"),".","/"),"/")
+        if (fields.size == 3 && o.opt("--input-date-format").startsWith("%d")) return date(fields[2]+"/"+fields[1]+"/"+fields[0],"")
+        if (fields.size == 3 && o.opt("--input-date-format").startsWith("%m")) return date(fields[2]+"/"+fields[0]+"/"+fields[1],"")
+        val interval = dayRange(word,now)
+        return interval.start.clone()
+    }
+    if (!required) return ""
+    if (word.endsWith(" days ago")) return shifted(now,-integer(before(word," ")))
+    val interval = dayRange(word,now)
+    return interval.start.clone()
+}
+
+fun draftArgs(args: MutableList<String>, o: Options, styles: MutableMap<String,Style>): Draft {
+    val now = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+    var day = ""
+    var payee = ""
+    var note = ""
+    var label = ""
+    var account = ""
+    var raw = ""
+    var cost = ""
+    var source = false
+    var hasTo = false
+    var hasFrom = false
+    var posts: MutableList<DraftLine> = mutableListOf()
+    var i = 0
+    while (i < args.size) {
+        val word = args[i].clone()
+        i = i+1
+        if (word == "rest") continue
+        if (word == "on" || word == "code" || word == "at" || word == "note" ||
+            word == "to" || word == "from" || word == "@" || word == "@@") {
+            if (i == args.size) die("Invalid xact command arguments")
+            val value = args[i].clone()
+            i = i+1
+            if (word == "on") day = draftDate(value,o,now,true)
+            else if (word == "code") label = value
+            else if (word == "at") payee = value
+            else if (word == "note") note = value
+            else if (word == "@" || word == "@@") {
+                if ((raw == "" && account == "") || !amountToken(value)) die("Invalid xact command arguments")
+                cost = word+" "+value
+            } else {
+                if (account != "" || raw != "") {
+                    posts.add(DraftLine(account.clone(),source,raw.clone(),cost.clone()))
+                    if (source) hasFrom = true else hasTo = true
+                    raw = ""
+                    cost = ""
+                }
+                source = word == "from"
+                account = value
+            }
+            continue
+        }
+        if (day == "" && payee == "") {
+            day = draftDate(word,o,now,false)
+            if (day != "") continue
+        }
+        if (payee == "") {
+            payee = word.clone()
+            continue
+        }
+        if (o.command != "template" && raw != "" && styles.contains(word)) {
+            val prior = amount(raw,"",false)
+            if (prior.symbol == "") {
+                raw = raw+" "+word
+                continue
+            }
+        }
+        val money = amountToken(word)
+        if (raw != "" || (account != "" && !money)) {
+            posts.add(DraftLine(account.clone(),source,raw.clone(),cost.clone()))
+            if (source) hasFrom = true else hasTo = true
+            source = false
+            account = ""
+            raw = ""
+            cost = ""
+        }
+        if (money) raw = word.clone() else account = word.clone()
+    }
+    if (raw != "" || account != "") {
+        if (posts.size > 0 && raw == "") source = true
+        posts.add(DraftLine(account,source,raw,cost))
+        if (source) hasFrom = true else hasTo = true
+    }
+    if (hasFrom && !hasTo) posts.insertAt(0,DraftLine("",false,"",""))
+    if (hasTo && !hasFrom) posts.add(DraftLine("",true,"",""))
+    return Draft(if (day == "") now.clone() else day,payee,label,note,posts)
+}
+
+fun showDraft(d: Draft, posts: MutableList<DraftLine>): Unit {
+    println("--- Transaction template ---")
+    println("Date:       <today>")
+    if (d.label != "") println("Code:       "+d.label)
+    if (d.note != "") println("Note:       "+d.note)
+    val mask = if (d.payee == "") "INVALID (template expression will cause an error)" else d.payee.clone()
+    println("Payee mask: "+mask)
+    if (posts.size == 0) println("\n<Posting copied from last related transaction>")
+    for (p in posts) {
+        val kind = if (p.source) "from" else "to"
+        println("\n[Posting \""+kind+"\"]")
+        val fallback = if (p.source) "last" else "first"
+        val key = if (p.account == "") "<use "+fallback+" of last related accounts>" else p.account.clone()
+        println("  Account mask: "+key)
+        if (p.raw != "") {
+            val n = amount(p.raw,"",false)
+            var styles: MutableMap<String,Style> = mutableMapOf()
+            styles[n.symbol.clone()] = Style(0,true,false,false,false)
+            println("  Amount:       "+display(styles,n.symbol,n.n))
+        }
+        if (p.cost != "") println("  Cost:         "+p.cost)
+    }
+}
+
+fun showArgs(args: MutableList<String>): Unit {
+    println("--- Input arguments ---")
+    printText("(")
+    var first = true
+    for (a in args) {
+        if (!first) printText(", ")
+        first = false
+        printText(quoted(a))
+    }
+    println(")\n")
+}
+
+fun originalPayee(t: Transaction): String {
+    if (tagValue(t.note,"Payee") == "") return t.payee.clone()
+    var title = before(after(t.header," "),";").trim()
+    if (title.startsWith("*") || title.startsWith("!")) title = rest(title,1).trim()
+    if (title.startsWith("(")) title = after(title,")").trim()
+    return title
+}
+
+fun historyMatch(t: Transaction, pattern: Regex): Boolean {
+    return matches(pattern,t.payee) || matches(pattern,originalPayee(t))
+}
+
+fun historyEntry(e: Entry, pattern: Regex): Boolean = historyMatch(e.transaction,pattern)
+fun relation(e: Entry, line: DraftLine): DraftAccount = related(e.posts,line.account,line.source)
+fun copyEntryLines(e: Entry): MutableList<String> = copyLines(e.posts)
+fun entryTitle(d: Draft, e: Entry): String = draftTitle(d,e.transaction)
+
+// Ledger ranks contiguous hits ahead of ordered and scattered matches.
+// Repeated characters resume at the next available occurrence. Fall back
+// to the original payee regex below the acceptance score.
+fun payeeScore(name: String, candidate: String): Int {
+    if (name == candidate) return 100
+    val text = lower(candidate).toCharArray()
+    var positions: MutableMap<Int,Int> = mutableMapOf()
+    var score = 0
+    var previous = -1
+    var run = 0
+    var i = 0
+    for (c in lower(name).toCharArray()) {
+        val last = positions[c.code] ?: -1
+        var pos = if (last+1 >= text.size) 0 else last+1
+        while (pos < text.size && text[pos] != c) { pos = pos+1 }
+        var points = -1
+        if (pos == text.size) {
+            run = 0
+            previous = -1
+        } else {
+            positions[c.code] = pos
+            if (pos == previous+1 && (previous >= 0 || i == 0)) {
+                points = if (run > 2) 8+run else 10
+                run = run+1
+            } else {
+                points = if (pos < i) 1 else 5
+                if (previous >= 0 && pos > previous && pos >= i && pos-i < 3) points = points+1
+                run = 0
+            }
+            previous = pos
+        }
+        score = score+points/(i/5+1)
+        i = i+1
+    }
+    return score
+}
+
+fun historyScore(e: Entry, name: String): Int {
+    val title = originalPayee(e.transaction)
+    val a = payeeScore(name,title)
+    val b = payeeScore(name,e.transaction.payee)
+    return if (a > b) a else b
+}
+
+fun findHistory(entries: MutableList<Entry>, name: String): Int {
+    val pattern = compile(name,false,true)
+    var i = entries.size
+    var best = 29
+    var index = -1
+    var fallback = -1
+    while (i > 0) {
+        i = i-1
+        val score = historyScore(entries[i],name)
+        if (score >= 100) return i
+        if (score > best) {
+            best = score
+            index = i
+        }
+        if (fallback < 0 && historyEntry(entries[i],pattern)) fallback = i
+    }
+    return if (index >= 0) index else fallback
+}
+
+// Account selection uses matching postings first, then any journal account.
+class DraftAccount(val name: String, val symbol: String, val raw: String)
+
+fun related(posts: MutableList<Posting>, mask: String, source: Boolean): DraftAccount {
+    var name = ""
+    var money = ""
+    var raw = ""
+    val pattern = compile(mask,false,true)
+    for (p in posts) {
+        if (p.generated || p.virtual || (mask != "" && !matches(pattern,p.account))) continue
+        name = p.account.clone()
+        money = p.units.symbol.clone()
+        raw = p.raw.clone()
+        if (!source || mask != "") break
+    }
+    return DraftAccount(name,money,raw)
+}
+
+fun chooseAccount(line: DraftLine, entries: MutableList<Entry>, index: Int): DraftAccount {
+    if (index >= 0) {
+        val found = relation(entries[index],line)
+        if (found.name != "") return found
+    }
+    if (line.account == "") {
+        return DraftAccount(if (line.source) "Liabilities:Unknown" else "Expenses:Unknown","","")
+    }
+    var i = entries.size
+    while (i > 0) {
+        i = i-1
+        val found = relation(entries[i],line)
+        if (found.name != "") return found
+    }
+    return DraftAccount(line.account.clone(),"","")
+}
+
+fun draftMoney(raw: String, inherited: String, neg: Boolean, styles: MutableMap<String,Style>): String {
+    val unitText = before(before(raw," {")," [")
+    val a = amount(unitText,inherited,false)
+    val n = if (neg) -a.n else a.n
+    val key = a.symbol.clone()
+    val style = styles[key] ?: a.style
+    val value = stringOf(Value(1,key,n,style))
+    return value+rest(raw,unitText.byteLength())
+}
+
+fun draftLines(posts: MutableList<DraftLine>, entries: MutableList<Entry>, index: Int, styles: MutableMap<String,Style>, defaultUnit: String): MutableList<String> {
+    var any = false
+    for (line in posts) {
+        if (line.raw != "") any = true
+        if (line.cost != "") {
+            val price = amount(after(line.cost," "),"",false)
+            if (price.n < 0L) die("A posting's cost may not be negative")
+        }
+    }
+    var lines: MutableList<String> = mutableListOf()
+    var first = ""
+    for (line in posts) {
+        val account = chooseAccount(line,entries,index)
+        var raw = ""
+        if (line.raw != "") {
+            val symbol = if (account.symbol == "") defaultUnit.clone() else account.symbol.clone()
+            raw = draftMoney(line.raw,symbol,line.source,styles)
+        }
+        else if (!any && account.raw != "") {
+            raw = account.raw.clone()
+            any = true
+        }
+        if (line.cost != "") {
+            if (raw == "") die("Invalid xact command arguments")
+            val op = before(line.cost," ")
+            raw = before(before(before(raw," {")," [")," (")
+            raw = before(raw," @")+" "+op+" "+draftMoney(after(line.cost," "),"",false,styles)
+        }
+        if (posts.size == 2 && raw != "" && line.source && first != "") {
+            val debit = amount(before(first," @"),"",false)
+            val credit = amount(before(raw," @"),"",false)
+            if (debit.symbol == credit.symbol && credit.n == -debit.n) raw = ""
+        }
+        if (lines.size == 0) first = raw.clone()
+        lines.add(draftLine(account.name,raw,""))
+    }
+    if (!any) die("Cannot balance transaction (no amounts to balance)")
+    return lines
+}
+
+fun draftLine(account: String, raw: String, note: String): String {
+    var line = "    "+account
+    if (raw != "") {
+        val size = before(before(before(raw," @")," (@")," =").toCharArray().size
+        val pad = 52-(if (size > 12) 12 else size)-line.toCharArray().size
+        line = line+spaces(if (pad < 2) 2 else pad)+raw
+    }
+    if (note != "") line = line+"  ; "+note
+    return line
+}
+
+fun copyLines(posts: MutableList<Posting>): MutableList<String> {
+    var lines: MutableList<String> = mutableListOf()
+    for (p in posts) {
+        if (p.generated) continue
+        val account = if (p.virtual) p.original.clone() else p.account.clone()
+        if (p.note != "" && p.separateNote) lines.add(draftLine(account,p.raw,"")+"\n    ; "+p.note)
+        else lines.add(draftLine(account,p.raw,p.note))
+    }
+    return lines
+}
+
+fun draftTitle(d: Draft, t: Transaction): String {
+    val label = if (d.label == "") t.code.clone() else d.label.clone()
+    var title = d.day+" "+codeText(label)+originalPayee(t)
+    if (d.note != "") title = title+"  ;"+d.note
+    else if (t.note != "" && !t.note.startsWith("UUID:")) {
+        if (t.header.contains(";")) title = title+"  ;"+after(t.header,";")
+        else title = title+"\n    ; "+replaceText(t.note,"\n","\n    ; ")
+    }
+    return title
+}
+
+fun draftReport(d: Draft, entries: MutableList<Entry>, styles: MutableMap<String,Style>, defaultUnit: String): Unit {
+    if (d.payee == "") die("'xact' command requires at least a payee")
+    val index = findHistory(entries,d.payee)
+    if (index < 0 && d.posts.size == 0) die("No accounts, and no past transaction matching '"+d.payee+"'")
+    val lines = if (d.posts.size == 0) copyEntryLines(entries[index]) else draftLines(d.posts,entries,index,styles,defaultUnit)
+    if (index < 0) {
+        val note = if (d.note == "") "" else "  ;"+d.note
+        println(d.day+" "+codeText(d.label)+d.payee+note)
+    } else println(entryTitle(d,entries[index]))
+    for (line in lines) { println(line) }
+}
+
+fun draft(book: Book, o: Options): Unit {
+    val args = split(o.opt("draft"),"\0")
+    if (o.command == "template") showArgs(args)
+    val d = draftArgs(args,o,book.styles)
+    if (o.command == "template") showDraft(d,d.posts)
+    else draftReport(d,book.entries,book.styles,get(book.names,"default-commodity"))
+}
