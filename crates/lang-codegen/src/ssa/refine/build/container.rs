@@ -495,6 +495,11 @@ impl Builder<'_, '_> {
             (loan, Vec::new(), Vec::new())
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&parent, receiver_span)? else {
+                return Ok(None);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             if let Some(source) = self.inout_loan(symbol) {
                 let loan = self.value(
@@ -572,6 +577,12 @@ impl Builder<'_, '_> {
             let symbol = self.named_container_symbol(receiver, span)?;
             let (view, created) = self.view_descriptor_loan(symbol, span)?;
             (view, created, Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `xss[i][j]`：外层元素借用到内层元素读完为止。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            loan
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -706,6 +717,12 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(parent) = self.inputs.move_only_element(receiver) {
+            // `f(xss[i][j])`：外层元素不可读出，只能沿借用继续投影。
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(None);
+            };
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);

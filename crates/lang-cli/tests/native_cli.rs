@@ -6,6 +6,8 @@ mod borrowed_class_field_argument;
 mod bounded_iteration_run;
 #[path = "support/build_outputs.rs"]
 mod build_outputs;
+#[path = "native_cli/build_parity.rs"]
+mod build_parity;
 #[path = "native_cli/builtin_members.rs"]
 mod builtin_members;
 #[path = "native_cli/callable_join_argument.rs"]

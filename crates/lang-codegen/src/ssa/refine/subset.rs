@@ -102,6 +102,8 @@ struct Checker<'i, 'a> {
     has_local_destructuring: bool,
     /// A temporary sequential source can refine only in an already migrated scope.
     has_temporary_for_requiring_anchor: bool,
+    /// 就地构造可空元素容器的 `for` 只能走本路线，同函数的其他临时来源随之迁移。
+    has_nullable_element_for: bool,
     /// A reached When that cannot be lowered on the ordinary route.
     has_refine_only_when: bool,
     /// A validated function-value call needs the refinement callable ABI.
@@ -157,6 +159,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
+        has_nullable_element_for: false,
         has_refine_only_when: false,
         has_function_value_call: false,
         loop_route,
@@ -426,11 +429,14 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
             loop_ok,
             loop_route == LoopRoute::Existing
                 || checker.loop_route == LoopRoute::Verified
-                    && (checker.has_local_destructuring || checker.has_refine_only_when)
+                    && (checker.has_local_destructuring
+                        || checker.has_refine_only_when
+                        || checker.has_nullable_element_for)
         )
         && visited_gate!(
             temporary_ok,
             !checker.has_temporary_for_requiring_anchor
+                || checker.has_nullable_element_for
                 || checker.has_local_destructuring
                 || checker.has_refine_only_when
                 || checker.has_function_value_call
@@ -555,6 +561,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         migrated: false,
         has_local_destructuring: false,
         has_temporary_for_requiring_anchor: false,
+        has_nullable_element_for: false,
         has_refine_only_when: false,
         has_function_value_call: false,
         loop_route: LoopRoute::Existing,

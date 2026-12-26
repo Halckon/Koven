@@ -759,10 +759,7 @@ pub(super) fn owned_call_temporary_join(
     left: ExpressionId,
     right: ExpressionId,
 ) -> Option<(ExpressionId, UnitTypeId)> {
-    if inputs.borrow_return.is_some()
-        || inputs.carrier_return.is_some()
-        || inputs.constant_owned.is_some()
-    {
+    if inputs.borrow_return.is_some() || inputs.carrier_return.is_some() {
         return None;
     }
     let ast = inputs.parsed.ast();

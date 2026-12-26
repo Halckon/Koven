@@ -11,12 +11,14 @@ impl Checker<'_, '_> {
         parameter: UnitTypeId,
     ) -> bool {
         self.migrated = true;
-        if let Some(element) =
-            self.inputs
-                .inout_array_element_argument(self.id(call), value, parameter)
+        if let Some(element) = self
+            .inputs
+            .inout_element_argument(self.id(call), value, parameter)
         {
-            return self.named_container_binding(element.receiver, element.container)
-                == Some(element.owner)
+            return self.storage_type(parameter)
+                && self.parameter_mode(element.owner) != Some(ParameterMode::Borrow)
+                && self.named_container_binding(element.receiver, element.container)
+                    == Some(element.owner)
                 && self.is_int_index(element.index)
                 && self.expression(element.index);
         }

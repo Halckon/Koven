@@ -276,6 +276,7 @@ impl Checker<'_, '_> {
             .named_container_binding(receiver, container_ty)
             .is_some()
             || self.narrowed_container(receiver, container_ty)
+            || self.nested_element_container(receiver)
             || self.expression(receiver))
             && self
                 .inputs
@@ -372,6 +373,7 @@ impl Checker<'_, '_> {
                         .is_some_and(|symbol| {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
+                || self.nested_element_container(receiver)
                 || (self.copyability_of(element_ty) == Copyability::Copyable
                     && self.inputs.typed.expression_category(descriptor.receiver())
                         == Some(ExpressionCategory::Temporary)
@@ -679,7 +681,8 @@ impl Checker<'_, '_> {
         let needs_local_destructuring = !narrowed_source
             && self.scope_has_potentially_repeating_while()
             && if is_temporary {
-                !self.scope_requires_refine_without_when()
+                !self.constructs_nullable_elements(source)
+                    && !self.scope_requires_refine_without_when()
             } else {
                 !self.scope_requires_refine()
             };
@@ -806,10 +809,13 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
+        let nullable_elements = is_temporary && self.constructs_nullable_elements(source);
+        self.has_nullable_element_for |= ok && nullable_elements;
         // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
         self.has_temporary_for_requiring_anchor |= ok
             && is_temporary
             && !self.inputs.is_joined_value(self.ungrouped(source))
+            && !nullable_elements
             && !self.record_temporary_iteration_exits(plan)
             && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {
@@ -817,6 +823,19 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         ok
+    }
+
+    /// 就地构造的可空元素容器要先把元素转换为可空表示，旧循环路线没有这一步。
+    fn constructs_nullable_elements(&self, source: ExpressionId) -> bool {
+        self.inputs
+            .typed
+            .container_construction(self.id(self.ungrouped(source)))
+            .is_some_and(|construction| {
+                matches!(
+                    self.kind(self.c(construction.element_type())),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+            })
     }
 
     pub(super) fn span_has_control_transfer(&self, span: Span) -> bool {
