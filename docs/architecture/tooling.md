@@ -71,7 +71,7 @@ typed diagnostics 先由宿主收集，再调用同一 `analyze_basic_unit_owner
 不进入基础 ownership；raw ownership 即使有诊断或 deferred 仍保留，typed recovery 继续导航。
 同轮产物交内部 `UnitAnalysisSnapshot`：先排序完整诊断再建 definition，不增加 CLI 最终类型准入门。
 完整 snapshot 与全部诊断 payload 准备成功、逐项发布成功后才替换内存状态；分析、映射或发送
-失败保留 last-good。`--workspace-manifest` 的增量同步及单文档模式先提交客户端文本再分析，失败只留下过期快照；过期期间可能依赖过期文件位置的请求返回 `ContentModified`，文本未变的其他源集文件仍可做单文件查询。磁盘重载因分析失败未完成时记为待重载，之后每次文档或文件通知后重试，不需要客户端重发事件。未启用该选项的显式源集按 ADR-0021 连同 overlay 保留 last-good。已发消息不能撤回，此边界不是 wire 事务。非空诊断批次按 SourceId 建立
+失败保留 last-good。`--workspace-manifest` 的增量同步及单文档模式先提交客户端文本再分析，失败只留下过期快照；过期期间可能依赖过期文件位置的请求返回 `ContentModified`，文本未变的其他源集文件仍可做单文件查询。磁盘重载因分析失败未完成时记为待重载，之后每次文档或文件通知后重试，不需要客户端重发事件；磁盘项目启动时首次分析失败同样如此，期间以过期的空快照占位。未启用该选项的显式源集按 ADR-0021 连同 overlay 保留 last-good。已发消息不能撤回，此边界不是 wire 事务。非空诊断批次按 SourceId 建立
 URI 查找索引，主位置和关联位置共享索引。发布仍按配置的 URI 顺序分组，组内保留诊断顺序。
 definition 直接消费已保存的 name/type target，不重新解析 package/import 或 overload。
 

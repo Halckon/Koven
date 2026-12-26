@@ -141,19 +141,40 @@ pub(crate) fn run_with_options(
         (source_set, None)
     };
     let mut selection = WorkspaceSelection::new(member);
+    let mut startup_error = None;
     let (mut state, initial_publications) = match source_set {
-        Some(config) => match UnitSession::new_with_options(
-            config,
-            options.diagnostic_context,
-            options.workspace_manifest,
-        ) {
-            Ok(session) => match session.publications() {
-                Ok(publications) => (
+        Some(config) => {
+            // 显式源集由客户端提供全部输入，分析失败仍按协议错误拒绝；磁盘项目降级启动。
+            let fallback_config = (!explicit_source_set).then(|| config.clone());
+            let started = UnitSession::new_with_options(
+                config,
+                options.diagnostic_context,
+                options.workspace_manifest,
+            )
+            .and_then(|session| {
+                let publications = session.publications()?;
+                Ok((session, Some(publications)))
+            })
+            .or_else(|error| {
+                let Some(config) = fallback_config else {
+                    return Err(error);
+                };
+                let session = UnitSession::new_outdated(
+                    config,
+                    options.diagnostic_context,
+                    options.workspace_manifest,
+                )?;
+                selection.mark_reload_pending();
+                startup_error = Some(error);
+                Ok((session, None))
+            });
+            match started {
+                Ok((session, publications)) => (
                     SessionState::Unit {
                         session: Box::new(session),
                         fallback: BTreeMap::new(),
                     },
-                    Some(publications),
+                    publications,
                 ),
                 Err(error) => {
                     send_response(
@@ -166,19 +187,8 @@ pub(crate) fn run_with_options(
                     )?;
                     return Ok(());
                 }
-            },
-            Err(error) => {
-                send_response(
-                    &connection,
-                    Response::new_err(
-                        initialize_id,
-                        ErrorCode::InternalError as i32,
-                        error.to_string(),
-                    ),
-                )?;
-                return Ok(());
             }
-        },
+        }
         None => (SessionState::SingleDocument(BTreeMap::new()), None),
     };
     let initialize_result = InitializeResult {
@@ -204,6 +214,9 @@ pub(crate) fn run_with_options(
     connection.initialize_finish(initialize_id, initialize_result_value)?;
     if let Some(error) = discovery_error {
         notifications::report_discovery_error(&connection, error)?;
+    }
+    if let Some(error) = startup_error {
+        notifications::show_error(&connection, error.to_string())?;
     }
     if let Some(publications) = initial_publications {
         publish_unit(&connection, &publications)

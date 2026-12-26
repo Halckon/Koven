@@ -118,6 +118,25 @@ impl UnitSession {
         })
     }
 
+    /// 首次分析就失败时的降级会话：以空文本快照占位并标记为过期，不用于作答，
+    /// 直到后续文本变化或重载分析成功。
+    pub(crate) fn new_outdated(
+        config: SourceSetConfig,
+        enrich_diagnostics: bool,
+        workspace_manifest: bool,
+    ) -> Result<Self, UnitSessionError> {
+        let mut blank = config.clone();
+        for source in config.sources() {
+            blank.update_base_text(source.uri(), String::new());
+        }
+        let session = Self::new_with_options(blank, enrich_diagnostics, workspace_manifest)?;
+        Ok(Self {
+            config,
+            current: false,
+            ..session
+        })
+    }
+
     /// 是否使用项目图进行分析。
     pub(crate) fn is_graph(&self) -> bool {
         self.config.is_graph()

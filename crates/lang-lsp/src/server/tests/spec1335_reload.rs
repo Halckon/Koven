@@ -1,6 +1,6 @@
 //! SPEC-1335 F1：重载因打开文档分析失败而未完成时，恢复后自动补上，不依赖客户端重发事件。
 
-use super::spec1335_sync::{MAIN, MATH, Project, at, codes, open, replace, start, stop};
+use super::spec1335_sync::{MAIN, MATH, Project, ask, at, codes, open, replace, start, stop};
 use super::*;
 use crate::analysis::INJECTED_FAILURE;
 use std::collections::BTreeMap;
@@ -159,4 +159,35 @@ fn manifest_change_and_batched_file_change_survive_a_failed_reload() {
         Some(&vec!["L0080".to_owned()])
     );
     stop(&client, handle);
+}
+
+/// 启动时已含分析内部失败的源码：服务仍须可用，修好后（无论经磁盘还是编辑器）自动恢复。
+#[test]
+fn startup_survives_a_source_that_fails_analysis() {
+    for through_editor in [false, true] {
+        let fixture = Fixture::new(&format!("reload-startup-{through_editor}"));
+        fixture.write("math.ko", &format!("{MATH}{INJECTED_FAILURE}\n"));
+        let root = format!("file://{}", fixture.project.dir.display());
+        let (client, handle) = start(Some(&root));
+        open(&client, &fixture.main, 1, MAIN);
+        // 未完成分析时不得给出跨文件误报，也不得用占位快照作答。
+        assert_eq!(settled(&client).get(&fixture.main), None);
+        let position = Position::new(2, 6);
+        assert_eq!(
+            ask(&client, GotoDefinition::METHOD, &fixture.main, position),
+            Err(lsp_server::ErrorCode::ContentModified as i32)
+        );
+        if through_editor {
+            open(&client, &fixture.math, 1, MATH);
+        } else {
+            fixture.write("math.ko", MATH);
+            watch(&client, &[(fixture.math.clone(), 2)]);
+        }
+        let latest = settled(&client);
+        assert_eq!(latest.get(&fixture.main), Some(&Vec::new()));
+        assert_eq!(latest.get(&fixture.math), Some(&Vec::new()));
+        let target = ask(&client, GotoDefinition::METHOD, &fixture.main, position);
+        assert_eq!(target.expect("definition")["uri"], fixture.math);
+        stop(&client, handle);
+    }
 }

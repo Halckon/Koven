@@ -371,6 +371,132 @@ fn spec1335_if_to_when_keeps_early_exit_narrowing() {
     ]);
 }
 
+/// 无主语 `when` 不在分支体内收窄条件测试过的名字；分支体依赖该收窄时不得转换。
+#[test]
+fn spec1335_if_to_when_keeps_own_branch_narrowing() {
+    assert_never_rewritten(&[
+        (
+            "return value",
+            "fun f(s: Int?): Int {\n    if (s != null) return s\n    return 0\n}\n",
+            "if (",
+            false,
+            "s != null ->",
+        ),
+        (
+            "conjunction",
+            "fun f(s: Int?, n: Int): Int {\n    if (s != null && n > 1) return s\n    return 0\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+        (
+            "later conjunct",
+            "fun f(s: Int?, n: Int): Int = if (n > 1 && s != null) s else 0\n",
+            "if (",
+            false,
+            "n > 1 && s != null ->",
+        ),
+        (
+            "interpolated",
+            "fun f(s: Int?, n: Int): Unit {\n    if (s != null && n > 1) { println(\"${s + 1}\") }\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+        (
+            "grouped",
+            "fun f(s: Int?): Int = if ((s != null)) s else 0\n",
+            "if (",
+            false,
+            "(s != null) ->",
+        ),
+        (
+            "negated",
+            "fun f(s: Int?): Int = if (!(s == null)) s else 0\n",
+            "if (",
+            false,
+            "!(s == null) ->",
+        ),
+        (
+            "negated disjunction",
+            "fun f(s: Int?, n: Int): Int = if (!(s == null || n > 1)) s else 0\n",
+            "if (",
+            false,
+            "!(s == null || n > 1) ->",
+        ),
+        (
+            "two names",
+            "fun f(s: Int?, t: Int?): Int = if (s != null && t != null) s + t else 0\n",
+            "if (",
+            false,
+            "s != null && t != null ->",
+        ),
+        (
+            "type test",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(s: S): Int {\n    if (s is S.A) { return s.n }\n    return 0\n}\n",
+            "if (",
+            false,
+            "s is S.A ->",
+        ),
+        (
+            "member in body",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P?): Int {\n    if (p != null && p.x > 1) { return p.x }\n    return 0\n}\n",
+            "if (",
+            false,
+            "p != null && p.x > 1 ->",
+        ),
+        (
+            "middle of a chain",
+            "fun f(s: Int?, n: Int): Int {\n    return if (n > 3) 1 else if (s != null && n > 1) s else 0\n}\n",
+            "if (",
+            false,
+            "s != null && n > 1 ->",
+        ),
+    ]);
+    assert_rewritten(&[
+        (
+            "body does not use the name",
+            "fun f(s: Int?): Int = if (s != null) 1 else 0\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "s != null -> 1",
+        ),
+        (
+            "conjunct inside the condition",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P?): Unit {\n    if (p != null && p.x > 1) println(\"a\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "p != null && p.x > 1 -> println(\"a\")",
+        ),
+        (
+            "call operand",
+            "fun nx(): Int? = 1\nfun f(s: Int): Unit {\n    if (nx() == null) println(\"${s}\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "nx() == null -> println(\"${s}\")",
+        ),
+        (
+            "field operand never narrows",
+            "enum class S { A(n: Int), B }\nclass P(val x: Int, val y: Int?)\nfun f(p: P): Unit {\n    if (p.y == null) println(\"${p.x}\")\n}\n",
+            "if (",
+            false,
+            "Replace 'if' with 'when'",
+            "p.y == null -> println(\"${p.x}\")",
+        ),
+        (
+            "shared subject keeps narrowing",
+            "fun f(s: Int?): Int = if (s == null) 0 else if (s == 1) 5 else s + 1\n",
+            "if (",
+            false,
+            "Convert 'if' to 'when'",
+            "when (s) {",
+        ),
+    ]);
+}
+
 /// 没有提前退出，或其后不再引用被收窄的名字时，转换仍然可用。
 #[test]
 fn spec1335_if_to_when_stays_available_without_flow_narrowing() {
