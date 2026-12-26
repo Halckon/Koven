@@ -70,6 +70,22 @@ impl Checker<'_, '_> {
             && self.element_operand_place(&parent, None)
     }
 
+    /// 嵌套元素的具名根容器与到达 `receiver` 的下标层数。
+    pub(super) fn nested_element_root(
+        &self,
+        receiver: ExpressionId,
+    ) -> Option<(UnitSymbolId, usize)> {
+        let mut outer = self.inputs.move_only_element(receiver)?.receiver;
+        let mut depth = 1;
+        while let Some(parent) = self.inputs.move_only_element(outer.expression()) {
+            outer = parent.receiver;
+            depth += 1;
+        }
+        let container = self.expression_type_of(outer)?;
+        let root = self.named_container_binding(outer.expression(), container)?;
+        Some((root, depth))
+    }
+
     fn element_operand_place(
         &mut self,
         element: &BorrowedElement,

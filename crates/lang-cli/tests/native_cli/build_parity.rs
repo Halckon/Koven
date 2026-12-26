@@ -129,7 +129,7 @@ fun main(): Unit {
     b"7 5\nfallback\ntext\n5 7\n0 text\n2 text\n",
 );
 
-/// `for` 直接遍历就地构造的可空元素容器，含提前返回与外层 `while`。
+/// `for` 直接遍历就地构造的可空元素容器，含提前返回、外层 `while` 与外层非空临时容器。
 const TEMPORARY_NULLABLE_FOR: Program = (
     "for_nullable",
     r#"
@@ -151,15 +151,29 @@ fun loops(): Unit {
         i = i + 1
     }
 }
+fun nested(): Unit {
+    for (a in listOf(1, 2)) {
+        for (x in listOf<Int?>(null, a)) { println("n${a} ${x == null}") }
+    }
+}
+fun nestedText(): Unit {
+    for (a in listOf("p" + "q")) {
+        println(a)
+        for (x in listOf<Tag?>(null, Tag("r" + "s"))) { tag(x) }
+    }
+}
 fun main(): Unit {
     for (x in listOf<String?>("a" + "b", null)) { text(x) }
     for (x in mutableListOf<Tag?>(Tag("t" + "g"), null)) { tag(x) }
     early(true)
     early(false)
     loops()
+    nested()
+    nestedText()
 }
 "#,
-    b"false\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\nend\nwfalse\nwtrue\nwfalse\nwtrue\n",
+    b"false\ntrue\nfalse\ntrue\ntrue\ntrue\nfalse\nend\nwfalse\nwtrue\nwfalse\nwtrue\n\
+n1 true\nn1 false\nn2 true\nn2 false\npq\ntrue\nfalse\n",
 );
 
 /// `&xs[i]` 作 `inout` 实参：自有与 `inout` 容器、标量与 MoveOnly 元素、多个实参、有返回值的调用。
@@ -259,6 +273,27 @@ i = i + 1 }
     b"3 2 2\n6 2 2\n9 2\n5\n40 1\n6 10 70 4\n2\n3\n",
 );
 
+/// `f(xss[i][j])` 把 MoveOnly 的内层元素借给被调方，元素仍由最外层容器析构一次。
+const NESTED_ELEMENT_ARGUMENT: Program = (
+    "element_nested_argument",
+    r#"
+class D(val n: Int) { deinit() { println("drop ${this.n}") } }
+fun show(d: D): Unit { println("show ${d.n}") }
+fun both(a: D, b: D): Int { return a.n * 10 + b.n }
+fun text(l: List<List<String>>, i: Int): Unit { println(l[i][i + 1]) }
+fun deep(l: List<List<List<D>>>): Unit { show(l[0][1][0]) }
+fun main(): Unit {
+    val l = listOf(listOf(D(1)), listOf(D(2), D(3)))
+    show(l[1][1])
+    println("${both(l[0][0], l[1][0])}")
+    text(listOf(listOf("a" + "b", "c" + "d")), 0)
+    deep(listOf(listOf(listOf(D(4)), listOf(D(5)))))
+    println("end")
+}
+"#,
+    b"show 3\n12\ncd\nshow 5\ndrop 5\ndrop 4\nend\ndrop 3\ndrop 2\ndrop 1\n",
+);
+
 #[test]
 fn diverging_elvis_accepts_map_result_representation() {
     assert_both_native_entries(ELVIS_MAP_RESULT.1, ELVIS_MAP_RESULT.2);
@@ -294,6 +329,11 @@ fn nested_element_reads_borrow_the_outer_element() {
     assert_both_native_entries(NESTED_ELEMENT_READ.1, NESTED_ELEMENT_READ.2);
 }
 
+#[test]
+fn nested_move_only_elements_are_shared_arguments() {
+    assert_both_native_entries(NESTED_ELEMENT_ARGUMENT.1, NESTED_ELEMENT_ARGUMENT.2);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn build_parity_programs_report_zero_leaks() {
@@ -305,6 +345,7 @@ fn build_parity_programs_report_zero_leaks() {
         ELEMENT_INOUT_ARGUMENT,
         ELEMENT_INOUT_DROP,
         NESTED_ELEMENT_READ,
+        NESTED_ELEMENT_ARGUMENT,
     ];
     let failures = super::macos_leaks::check_programs("", &programs, &[]);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

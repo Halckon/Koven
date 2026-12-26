@@ -764,9 +764,11 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
+        let nullable_elements = is_temporary && self.constructs_nullable_elements(source);
+        self.has_nullable_element_for |= ok && nullable_elements;
         self.has_temporary_for_requiring_anchor |= ok
             && is_temporary
-            && !self.constructs_nullable_elements(source)
+            && !nullable_elements
             && !self.record_temporary_iteration_exits(plan)
             && !self.standalone_scalar_array_for(statement, plan, element_ty);
         if ok && needs_local_destructuring {

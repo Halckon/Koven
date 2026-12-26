@@ -44,6 +44,15 @@ impl Checker<'_, '_> {
             return false;
         }
         let projected = self.borrowed_container_enum_field(receiver);
+        // `f(xss[i][j])`：外层元素只借用，地址事实须从同一具名根逐层到达该元素。
+        let nested = if symbol.is_none() && projected.is_none() {
+            self.nested_element_root(receiver)
+        } else {
+            None
+        };
+        if nested.is_some() && !self.nested_element_container(receiver) {
+            return false;
+        }
         let index = descriptor.index.expression();
         if projected.is_some() {
             let Ok(node) = self.inputs.parsed.ast().expressions().get(index) else {
@@ -55,20 +64,23 @@ impl Checker<'_, '_> {
             {
                 return false;
             }
-        } else if symbol.is_none() && !self.expression(receiver) {
+        } else if symbol.is_none() && nested.is_none() && !self.expression(receiver) {
             return false;
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
-            let Some((fields, _)) = place.as_terminal_element_path() else {
+            let Some((fields, elements)) = place.as_terminal_element_path() else {
                 return false;
             };
+            if let Some((root, depth)) = nested {
+                return place.root() == root && fields.is_empty() && elements.len() == depth + 1;
+            }
             match (symbol, projected) {
                 (Some(root), None) => place.root() == root && fields.is_empty(),
                 (None, Some((root, field))) => place.root() == root && fields == [field],
                 _ => false,
             }
         };
-        let is_temporary = symbol.is_none() && projected.is_none();
+        let is_temporary = symbol.is_none() && projected.is_none() && nested.is_none();
         let receiver_target = display_target
             .or_else(|| self.shared_text_element_receiver(self.id(call), self.id(value)));
         let loan_ok = self.inputs.owned.loans().iter().any(|loan| {
