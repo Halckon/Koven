@@ -29,8 +29,9 @@ lang-frontend = { path = "crates/lang-frontend" }
 lang-frontend-kernel = { path = "crates/lang-frontend-kernel" }
 lsp-server = "0.10.0"
 lsp-types = { version = "0.97.0", default-features = false }
+semver = "=1.0.28"
 serde_json = "1.0.140"
-toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde", "display"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

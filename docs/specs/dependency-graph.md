@@ -21,6 +21,7 @@ subgraph Gactive["现行 active"]
   S1414["S1414<br/>独立项目工具复用同套编译器"]
   S1415["S1415<br/>双工具候选归档离线校验"]
   S1417["S1417<br/>K02 直线操作独立等价验证"]
+  S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -35,6 +36,7 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
 S1410 --> S1417
+S1413 --> S1418
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -70,6 +72,7 @@ ARCH --> S1415
 | SPEC-1414 | active | [1414-koven-project-driver.md](active/1414-koven-project-driver.md) |
 | SPEC-1415 | active | [1415-dual-tool-preview-contract.md](active/1415-dual-tool-preview-contract.md) |
 | SPEC-1417 | active | [1417-k02-independent-equivalence.md](active/1417-k02-independent-equivalence.md) |
+| SPEC-1418 | active | [1418-offline-package-resolver.md](active/1418-offline-package-resolver.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

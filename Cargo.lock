@@ -121,6 +121,7 @@ dependencies = [
  "lang-codegen",
  "lang-frontend",
  "libc",
+ "semver",
  "serde_json",
  "toml",
 ]
