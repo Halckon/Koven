@@ -106,7 +106,7 @@ pub(super) fn verify_operation(
         }
         Operation::File(call) => file_call_contract(module, function, *call, &results),
         Operation::Net(call) => net::net_call_contract(module, function, *call, &results),
-        Operation::Utf8ErrorOffset { source } => {
+        Operation::Utf8ErrorOffset { source } | Operation::StreamWriteBytes { source, .. } => {
             integer::shared_byte_array(module, function, *source)
                 && single_value_result(&results).is_some_and(|ty| is_koven_int(module, ty))
         }

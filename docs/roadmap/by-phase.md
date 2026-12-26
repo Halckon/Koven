@@ -14,10 +14,10 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 4 | 0 | 1 | 0 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 50 | 6 | 2 | 0 | 0 | 0 | 58 |
-| Phase 3 所有权 | 31 | 4 | 3 | 0 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 42 | 7 | 3 | 0 | 0 | 0 | 52 |
-| Phase 5 标准库 | 8 | 3 | 1 | 0 | 0 | 0 | 12 |
+| Phase 2 名称/类型 | 50 | 6 | 3 | 0 | 0 | 0 | 59 |
+| Phase 3 所有权 | 31 | 4 | 4 | 0 | 0 | 0 | 39 |
+| Phase 4 SSA/native | 42 | 7 | 4 | 0 | 0 | 0 | 53 |
+| Phase 5 标准库 | 8 | 3 | 2 | 0 | 0 | 0 | 13 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
 ## 矩阵
@@ -96,6 +96,7 @@
 | ✅ 已交付 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 已定义 |  | ● | ● | ● | ● |  |  |
 | ✅ 已交付 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | L6 | 同步 IO 的文件读写、目录路径、标准流错误与 exitProcess（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
+| ▶ 进行中 | L6c | 标准流字节写入与字符空白判定 | P4 | 已定义 |  |  | ● | ● | ● | ● |  |
 | ✅ 已交付 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | T1 | 受限线程：thread(move { }) : Thread<T>、join()、channel（多生产者单消费者）；drop 时隐式 join；worker abort 即进程 abort；只转移所有权（D5） | P4 | 已定义 |  |  | ● | ● | ● | ● |  |
 | ✅ 已交付 | L6b | time/sleep/math 基础 API | P4 | 已定义 |  |  | ● |  | ● | ● |  |

@@ -45,6 +45,7 @@ pub(super) fn apply_operation(
         | Operation::PrintString { .. }
         | Operation::StdoutWrite { .. }
         | Operation::StderrWrite { .. }
+        | Operation::StreamWriteBytes { .. }
         | Operation::Utf8ErrorOffset { .. }
         | Operation::StringCopyBytes { .. }
         | Operation::File(_) => {

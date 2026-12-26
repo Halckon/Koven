@@ -318,3 +318,33 @@ fn embedded_assertions_move_away_from_the_user_key_without_authorizing_either_fi
     assert_eq!(unresolved.code().to_string(), "L0080");
     assert_eq!(unresolved.primary_span().source_id(), user);
 }
+
+#[test]
+fn standard_path_spelling_does_not_grant_the_byte_writer_primitive() {
+    for (path, name) in [
+        (STDOUT_PATH, "stdOutputWriteBytes"),
+        (STDERR_PATH, "stdErrorWriteBytes"),
+    ] {
+        let mut sources = SourceMap::new();
+        let text = format!("package koven.io\nfun probe(data: Array<UByte>): Int = {name}(data)\n");
+        let user = sources
+            .add_source(format!("koven-std/{path}"), &text)
+            .unwrap();
+        let mut descriptors = vec![UnitSourceDescriptor::new(STANDARD_ROOT, path, user)];
+        let (mut names, mut types) = standard_environments();
+        append_standard_sources(&mut sources, &mut descriptors, &mut names, &mut types).unwrap();
+        let snapshot = analyze_unit_names(sources, descriptors, names).unwrap();
+        let [error] = snapshot.names().diagnostics() else {
+            panic!("only the hidden byte writer should be unresolved");
+        };
+        let start = text.find(name).unwrap();
+        assert_eq!(error.code().to_string(), "L0080");
+        assert_eq!(
+            error.primary_span(),
+            snapshot
+                .sources()
+                .span(user, start, start + name.len())
+                .unwrap()
+        );
+    }
+}

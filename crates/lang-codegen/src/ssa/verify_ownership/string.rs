@@ -97,6 +97,7 @@ pub(super) fn apply(
         }
         Operation::PrintString { value }
         | Operation::Utf8ErrorOffset { source: value }
+        | Operation::StreamWriteBytes { source: value, .. }
         | Operation::StringCopyBytes { source: value } => {
             if !state.loans.contains(value) {
                 errors.push(error(

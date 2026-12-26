@@ -59,3 +59,58 @@ fn trim_requires_explicit_import() {
     let output = run([OsStr::new("check"), source.as_os_str()]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
+
+/// 逐个核对 Unicode scalar，既验证 trim 同源，也由 Guide 固定的 28 个码点独立约束结果。
+#[test]
+fn char_is_whitespace_matches_trim_and_the_exact_scalar_set() {
+    assert_both_native_entries(
+        r#"
+import koven.text.isWhitespace
+import koven.text.trim
+
+fun inspect(c: Char): Unit {
+    val space = c.isWhitespace()
+    if (space != ("${c}".trim() == "")) { error("trim mismatch at ${c.code}") }
+    if (space) { println("${c.code}") }
+}
+
+fun main(): Unit {
+    var code = 0
+    while (code <= 1114111) {
+        if (code < 55296 || code > 57343) { inspect(Char(code)) }
+        code = code + 1
+    }
+}
+"#,
+        concat!(
+            "9\n10\n11\n12\n13\n28\n29\n30\n31\n32\n160\n5760\n",
+            "8192\n8193\n8194\n8195\n8196\n8197\n8198\n8199\n8200\n8201\n8202\n",
+            "8232\n8233\n8239\n8287\n12288\n",
+        )
+        .as_bytes(),
+    );
+}
+
+#[test]
+fn char_is_whitespace_requires_import_and_char_receiver() {
+    let directory = TestDirectory::create();
+    for (name, program, code) in [
+        (
+            "hidden",
+            "fun main(): Unit { println(' '.isWhitespace()) }\n",
+            "L0165",
+        ),
+        (
+            "wrong_receiver",
+            "import koven.text.*\nfun main(): Unit { println(32.isWhitespace()) }\n",
+            "L0080",
+        ),
+    ] {
+        let source = directory.join(&format!("{name}.ko"));
+        fs::write(&source, program).unwrap();
+        let output = run([OsStr::new("check"), source.as_os_str()]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}: {stderr}");
+        assert!(stderr.contains(code), "{name}: {stderr}");
+    }
+}

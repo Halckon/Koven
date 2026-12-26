@@ -7,8 +7,8 @@
   <rect width="142920" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140200" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="70140" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1219 份）</text>
-  <rect x="140304" y="7050" width="280" height="12604" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="140444" y="7070" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="140304" y="6582" width="280" height="13072" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="140444" y="6602" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="140648" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="140788" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="140992" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1366,6 +1366,7 @@
   <path d="M 1764 762 C 1764 794, 1764 812, 1764 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 762 C 1764 794, 2556 968, 2556 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 6378 C 1764 6410, 2292 6428, 2292 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 6341 C 71104 6341, 71104 6644, 140324 6644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 918 C 1764 950, 2556 968, 2556 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 450 C 4404 482, 2292 500, 2292 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 450 C 4404 482, 2028 656, 2028 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1419,6 +1420,7 @@
   <path d="M 8628 312 C 8628 344, 1764 656, 1764 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 5598 C 1236 5630, 2028 5648, 2028 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 56676 138 C 56676 170, 2028 5648, 2028 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2412 6497 C 71368 6497, 71368 6644, 140324 6644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 57996 120 C 57996 152, 2028 5648, 2028 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 58524 138 C 58524 170, 9420 188, 9420 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 59316 138 C 59316 170, 9156 188, 9156 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1436,6 +1438,7 @@
   <path d="M 2556 918 C 2556 950, 1500 968, 1500 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2556 918 C 2556 950, 1500 1124, 1500 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9420 294 C 9420 326, 5724 344, 5724 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 9540 257 C 74932 257, 74932 6644, 140324 6644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 62220 138 C 62220 170, 9684 188, 9684 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 294 C 9684 326, 5988 344, 5988 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9684 294 C 9684 326, 7308 344, 7308 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -7000,4 +7003,7 @@
   <rect x="6132" y="532" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="6252" y="555" text-anchor="middle" font-size="13">SPEC-1420</text>
   <text x="6252" y="573" text-anchor="middle" font-size="13">源码包索引和发布身份离线核验</text>
+  <rect x="140324" y="6616" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140444" y="6639" text-anchor="middle" font-size="13" font-weight="600">SPEC-1431</text>
+  <text x="140444" y="6657" text-anchor="middle" font-size="13">标准流字节写入与字符空白判定</text>
 </svg>

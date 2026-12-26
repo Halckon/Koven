@@ -159,6 +159,35 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     ),
                 )?;
             }
+            Operation::StreamWriteBytes { source, stderr } => {
+                let [result] = results.as_slice() else {
+                    return Err(invalid_result_count(
+                        "standard byte write",
+                        1,
+                        results.len(),
+                    ));
+                };
+                let name = value_name(*result);
+                let stream = if *stderr {
+                    StandardStream::Stderr
+                } else {
+                    StandardStream::Stdout
+                };
+                let (data, length) = self.byte_array_parts(*source, &name)?;
+                let length = self.builder.build_int_z_extend_or_bit_cast(
+                    length,
+                    self.dependencies.runtime.size_type(),
+                    &format!("{name}.size"),
+                )?;
+                let status = self.dependencies.runtime.emit_stream_write(
+                    &self.builder,
+                    stream,
+                    data,
+                    length,
+                    &name,
+                )?;
+                self.values.insert(*result, status.into());
+            }
             Operation::StdoutWrite { source } | Operation::StderrWrite { source } => {
                 let stream = if matches!(instruction.operation, Operation::StdoutWrite { .. }) {
                     StandardStream::Stdout

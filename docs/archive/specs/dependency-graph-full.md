@@ -1233,6 +1233,7 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
+  S1431["S1431<br/>标准流字节写入与字符空白判定"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2599,6 +2600,7 @@ S0840 --> S0855
 S0841 --> S0843
 S0841 --> S0845
 S0842 --> S0878
+S0842 --> S1431
 S0843 --> S0845
 S0844 --> S0847
 S0844 --> S0848
@@ -2652,6 +2654,7 @@ S0874 --> S0778
 S0874 --> S0841
 S0875 --> S0884
 S0877 --> S0884
+S0878 --> S1431
 S0883 --> S0884
 S0886 --> S0906
 S0889 --> S0895
@@ -2669,6 +2672,7 @@ S0905 --> S0742
 S0905 --> S0781
 S0905 --> S0797
 S0906 --> S0907
+S0906 --> S1431
 S0908 --> S0909
 S0909 --> S0910
 S0909 --> S0947
@@ -4107,6 +4111,7 @@ S1418 --> S1420
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
+| SPEC-1431 | active | [1431-stream-bytes-char-whitespace.md](../../specs/active/1431-stream-bytes-char-whitespace.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

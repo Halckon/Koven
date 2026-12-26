@@ -22,6 +22,10 @@ pub enum StandardPrimitiveKind {
     StdoutWrite,
     /// SPEC-0878: write borrowed UTF-8 bytes to stderr and return the internal status.
     StderrWrite,
+    /// Write a shared byte array to stdout without decoding.
+    StdoutWriteBytes,
+    /// Write a shared byte array to stderr without decoding.
+    StderrWriteBytes,
     /// SPEC-0879: `koven.math` 的浮点运算，按 `double` 选择 Double 或 Float 位宽。
     Math {
         /// 具体浮点运算。
@@ -286,7 +290,9 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::TimeSleepNanos) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
-            Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
+            Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
+                (&[Bytes], B(Int))
+            }
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
             Self::NetTcpOpen => (&[B(Long), B(Long), B(Long)], B(Long)),
@@ -363,8 +369,12 @@ impl StandardPrimitiveKind {
         source: SourceId,
     ) -> bool {
         match self {
-            Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
-            Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
+            Self::StdoutWrite | Self::StdoutWriteBytes => {
+                environment.primitive_sources.stdout == Some(source)
+            }
+            Self::StderrWrite | Self::StderrWriteBytes => {
+                environment.primitive_sources.stderr == Some(source)
+            }
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
             Self::File(FileOperation::ProcessExit) => {
                 environment.primitive_sources.system == Some(source)

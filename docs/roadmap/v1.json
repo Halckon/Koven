@@ -2028,6 +2028,28 @@
       ]
     },
     {
+      "id": "L6c",
+      "stage": "P4",
+      "area": "text-io",
+      "priority": "must",
+      "status": "active",
+      "guide": "enabled",
+      "phases": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "title": "标准流字节写入与字符空白判定",
+      "links": [
+        "guide/13-program-runtime-standard-library.md"
+      ],
+      "note": "Guide v0.102 启用两条标准流的 writeBytes 和 koven.text 的 Char.isWhitespace，独立验收原始字节与空白集合。",
+      "specs": [
+        "1431"
+      ]
+    },
+    {
       "id": "L21",
       "stage": "P4",
       "area": "text-io",

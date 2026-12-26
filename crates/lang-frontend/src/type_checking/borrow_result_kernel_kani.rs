@@ -16,7 +16,7 @@ fn param_mode_opt_from_tag(tag: u8) -> Option<ParameterMode> {
     }
 }
 
-/// 覆盖全部 62 个原语：7 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
+/// 覆盖全部 64 个原语：9 个文本/流原语，`MathOperation::ALL` 前 7 种运算的 Double/Float 各 7 个，
 /// 加 SPEC-0926 的 5 个文件原语、SPEC-0927 的 4 个 socket 原语、SPEC-0942 的 `stdinReadLine`
 /// 与 NET1 的 `netTcpConnect`、`netAccept`、`netRead`、`netWrite`、`netShutdownWrite`、`netPeerAddr`，
 /// 以及 SPEC-0965 的 `directoryLoad`、SPEC-0969 的 `processExit`、SPEC-0974 的 Double/Float `Pow`
@@ -77,6 +77,8 @@ fn text_primitive_from_tag(tag: u8) -> StandardPrimitiveKind {
         59 => StandardPrimitiveKind::NetSendToTimed,
         60 => StandardPrimitiveKind::NetSendTimed,
         61 => StandardPrimitiveKind::NetResolveTimed,
+        62 => StandardPrimitiveKind::StdoutWriteBytes,
+        63 => StandardPrimitiveKind::StderrWriteBytes,
         _ => {
             let math = tag - 7;
             StandardPrimitiveKind::Math {
@@ -163,7 +165,8 @@ fn verify_run_parameter_borrow_return_first_match_len_6() {
 fn verify_text_primitive_signatures_exhaustive() {
     let tag: u8 = kani::any();
     // 标签 0–49、SPEC-1034 的 50–55、L6b `koven.time` 的 56–58、SPEC-1044 的 59–60 与 SPEC-1045 的 61。
-    kani::assume(tag < 62);
+    // SPEC-1431 的两个标准流字节写入追加在 62、63。
+    kani::assume(tag < 64);
     let kind = text_primitive_from_tag(tag);
     let (params, result) = kind.signature();
 
@@ -199,7 +202,9 @@ fn verify_text_primitive_signatures_exhaustive() {
                 PrimitiveOperandType::Builtin(BuiltinType::UByte)
             ));
         }
-        StandardPrimitiveKind::Utf8ErrorOffset => {
+        StandardPrimitiveKind::Utf8ErrorOffset
+        | StandardPrimitiveKind::StdoutWriteBytes
+        | StandardPrimitiveKind::StderrWriteBytes => {
             assert_eq!(params.len(), 1);
             assert!(matches!(params[0], PrimitiveOperandType::Bytes));
             assert!(matches!(

@@ -51,6 +51,11 @@ pub(crate) enum Operation {
     StderrWrite {
         source: LoanId,
     },
+    /// Write a shared byte array to the selected standard stream.
+    StreamWriteBytes {
+        source: LoanId,
+        stderr: bool,
+    },
     /// Read one byte after checking the signed Int index; invalid indices Abort.
     StringByteAt {
         source: LoanId,
@@ -645,6 +650,7 @@ impl Operation {
             | Self::StringByteLength { source }
             | Self::StdoutWrite { source }
             | Self::StderrWrite { source }
+            | Self::StreamWriteBytes { source, .. }
             | Self::Utf8ErrorOffset { source }
             | Self::StringCopyBytes { source } => {
                 vec![EntityId::Loan(*source)]
