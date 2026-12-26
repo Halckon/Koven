@@ -6,7 +6,8 @@ impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn map_when_contains(
         &mut self,
         fact: UnitMapWhenMembershipDescriptor,
-        key: Slot,
+        subject: Slot,
+        subject_expression: ExpressionId,
         (matched, next): (BlockRef, BlockRef),
         span: Span,
     ) -> Result<(), LoweringError> {
@@ -14,6 +15,14 @@ impl Builder<'_, '_> {
         let key_ty = self.ssa_type(self.c(fact.key_type()), span)?;
         let map_ty = self.ssa_type(self.c(fact.map_type()), span)?;
         let borrowed = fact.borrowed_formals();
+        let receiver_key = self.c(fact.key_type());
+        // Copyable 主体按值查询；借用形参沿用传入的 loan；其余 String 主体在求值 Map 之后才出借。
+        let lent = borrowed.is_none() && self.move_only(receiver_key);
+        let mut key = if borrowed.is_some() || lent {
+            subject
+        } else {
+            self.adapt(subject, subject_expression, receiver_key)?
+        };
         let key_valid = if let Some((formal, _)) = borrowed {
             self.borrowed.get(&formal) == Some(&key)
                 && self.borrowed_string_loan(fact.subject().expression())? == Some(key)
@@ -23,7 +32,7 @@ impl Builder<'_, '_> {
                         target: key_ty,
                     })
         } else {
-            self.body.slots.get(key.0) == Some(&EntityType::Value(key_ty))
+            lent || self.body.slots.get(key.0) == Some(&EntityType::Value(key_ty))
         };
         if !key_valid
             || !matches!(self.types.ssa_types.get(map_ty.index()),
@@ -41,6 +50,8 @@ impl Builder<'_, '_> {
             alternative: fact.alternative(),
         };
         let owner_type = self.body.slots.get(owner.0);
+        // 判空后的 Map 以借用视图到达，不是由本条件析构的临时值。
+        let temporary = temporary && !matches!(owner_type, Some(EntityType::Loan { .. }));
         if let Some((key_formal, map_formal)) = borrowed {
             if temporary
                 || self.borrowed.get(&map_formal) != Some(&owner)
@@ -84,12 +95,20 @@ impl Builder<'_, '_> {
         {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
+        let mut loans = Vec::new();
+        if lent {
+            (key, loans) =
+                self.when_subject_element(subject, subject_expression, receiver_key, span)?;
+        }
         let boolean = self.boolean_type(span)?;
         let condition = self.value(
             ROp::MapContains { owner, key },
             EntityType::Value(boolean),
             span,
         )?;
+        for loan in loans.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         self.drops(point)?;
         let (when_true, when_false) = if fact.negated() {
             (next, matched)

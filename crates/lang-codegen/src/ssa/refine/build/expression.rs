@@ -26,7 +26,10 @@ use crate::ssa::{
         string_literal,
     },
     model::{EntityType, ScalarConstant},
-    refine::body::{BlockRef, RAbort, ROp, RTerm, Slot},
+    refine::{
+        body::{BlockRef, RAbort, ROp, RTerm, Slot},
+        value_equality::ValueEquality,
+    },
 };
 
 pub(super) struct ConditionValue {
@@ -567,7 +570,8 @@ impl Builder<'_, '_> {
         expected: UnitTypeId,
         span: Span,
     ) -> Result<Slot, LoweringError> {
-        let actual = self.expression_type(expression)?;
+        // 收窄到 enum case 的读取仍交付整个枚举值。
+        let actual = ValueEquality::storage(self.inputs, self.expression_type(expression)?);
         if actual == expected {
             return Ok(value);
         }
@@ -707,12 +711,9 @@ impl Builder<'_, '_> {
             ) {
                 return self.returning_scalar_elvis(expression, left, right, payload, span);
             }
-            if let Some((symbol, payload)) = crate::ssa::refine::elvis::named_owned_parameter_join(
-                self.inputs,
-                expression,
-                left,
-                right,
-            ) {
+            if let Some((symbol, payload)) =
+                crate::ssa::refine::elvis::named_owned_join(self.inputs, expression, left, right)
+            {
                 return self.named_owned_elvis_join(expression, left, right, symbol, payload, span);
             }
             if let Some((source, payload)) = crate::ssa::refine::elvis::owned_call_temporary_join(
@@ -753,19 +754,8 @@ impl Builder<'_, '_> {
             return Ok(lowered);
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-            && let Some(plan) = crate::ssa::refine::value_equality::ValueEquality::nominal(
-                self.inputs,
-                left_type,
-                self.expression_type(right)?,
-            )
-            .or_else(|| {
-                let right_type = self.expression_type(right).ok()?;
-                crate::ssa::refine::value_equality::ValueEquality::move_value_class(
-                    self.inputs,
-                    left_type,
-                    right_type,
-                )
-            })
+            && let Some(plan) =
+                ValueEquality::comparison(self.inputs, left_type, self.expression_type(right)?)
         {
             return self.nominal_equality(expression, left, operator, right, plan, span);
         }

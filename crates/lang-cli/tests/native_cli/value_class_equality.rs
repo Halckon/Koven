@@ -1,6 +1,4 @@
-use std::{ffi::OsStr, fs, path::Path};
-
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 #[test]
 fn original_value_class_equality_probe_runs_in_both_entries() {
@@ -455,60 +453,7 @@ fun main(): Unit {
 }
 
 #[test]
-fn nested_enum_equality_preserves_existing_payload_and_expansion_boundaries() {
-    for (declarations, left, right) in [
-        (
-            "enum class Inner { Number(number: Int), Empty }\n\
-             enum class Outer { First(first: Inner), Second(second: Inner) }",
-            "Outer.First(Inner.Number(1))",
-            "Outer.Second(Inner.Empty)",
-        ),
-        (
-            "enum class Inner { Number(number: Float), Empty }\n\
-             enum class Outer { Nested(value: Inner), Empty }",
-            "Outer.Nested(Inner.Number(1f))",
-            "Outer.Empty",
-        ),
-        (
-            "enum class Inner { Number(number: Long), Empty }\n\
-             enum class Middle { Nested(value: Inner), Empty }\n\
-             enum class Outer { Number(x: Double), Nested(value: Middle), Empty }",
-            "Outer.Number(1.0)",
-            "Outer.Empty",
-        ),
-    ] {
-        let directory = TestDirectory::create();
-        let source = directory.join("main.ko");
-        let comparison = directory.join("comparison");
-        let fixture = format!(
-            "{declarations}\n\
-             fun equal(left: Outer, right: Outer): Boolean = left == right\n\
-             fun main(): Unit {{ if (equal({left}, {right})) {{ println(\"equal\") }} }}"
-        );
-        let build = |output: &Path| {
-            run([
-                OsStr::new("build"),
-                source.as_os_str(),
-                OsStr::new("-o"),
-                output.as_os_str(),
-            ])
-        };
-        fs::write(&source, fixture.replace("left == right", "false")).unwrap();
-        let control = build(&directory.join("control"));
-        assert_eq!(control.status.code(), Some(0), "{fixture}\n{control:?}");
-
-        fs::write(&source, &fixture).unwrap();
-        let checked = run([OsStr::new("check"), source.as_os_str()]);
-        assert_eq!(checked.status.code(), Some(0), "{fixture}\n{checked:?}");
-        let built = build(&comparison);
-        assert_eq!(built.status.code(), Some(2), "{fixture}\n{built:?}");
-        assert!(
-            String::from_utf8_lossy(&built.stderr).contains("UnsupportedNode"),
-            "{fixture}\n{built:?}"
-        );
-        assert!(!comparison.exists());
-        assert!(!directory.join("comparison.dSYM").exists());
-    }
+fn move_only_enum_equality_distinguishes_text_from_empty() {
     // SPEC-1279: MoveOnly enum `String` payload equality is now supported.
     assert_both_native_entries(
         "enum class Outer { Text(text: String), Empty }\n\

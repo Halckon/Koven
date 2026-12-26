@@ -559,7 +559,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 let ty = self.resolve_map_type(key)?;
                 let pointer = self.access(PlaceAccess::Loan(loan))?;
                 Ok(self.builder.build_load(
-                    self.dependencies.type_map.basic_type(ty)?,
+                    self.dependencies.type_map.value_storage_type(ty)?,
                     pointer,
                     "map.key",
                 )?)

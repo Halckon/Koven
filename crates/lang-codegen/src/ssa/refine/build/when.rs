@@ -3,6 +3,7 @@
 //! Copyable enum subject is tested by case.
 mod boolean;
 mod joins;
+mod membership;
 mod nullable;
 mod string;
 use std::collections::BTreeSet;
@@ -124,17 +125,14 @@ impl Builder<'_, '_> {
         };
         // Selectors compare the original scalar, even if one of them rebinds
         // the local. Keep its symbol for the existing narrowing checks.
-        let map_selector = root.is_some_and(|ty| !self.move_only(ty))
+        let membership_selector = root.is_some_and(|ty| !self.move_only(ty))
             && entries.iter().enumerate().any(|(entry, row)| {
                 row.conditions.iter().enumerate().any(|(alternative, _)| {
-                    self.inputs
-                        .typed
-                        .map_when_membership(control, entry, alternative)
-                        .is_some()
+                    self.inputs.is_when_membership(control, entry, alternative)
                 })
             });
         if !string
-            && (root.is_none() || map_selector)
+            && (root.is_none() || membership_selector)
             && let Some(expression) = subject_expression
             && let Some(
                 WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
@@ -251,31 +249,14 @@ impl Builder<'_, '_> {
                         _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
                     };
                     string_view = Some((borrow.symbol, slot, borrowed_source));
-                } else if self
-                    .inputs
-                    .typed
-                    .map_when_membership(control, index, alternative)
-                    .is_some()
-                {
-                    let input = subject_expression
-                        .and_then(|expression| {
-                            self.inputs.map_when_selector(
-                                (control, index, alternative),
-                                expression,
-                                condition,
-                            )
-                        })
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, entry.span))?;
-                    let key = match subject {
-                        Some(WhenSubject::Value(key)) => key,
-                        Some(WhenSubject::CopyableNullable { owner, .. })
-                            if self.inputs.is_nullable_int_map_when_key(input.key_type()) =>
-                        {
-                            owner
-                        }
-                        _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
-                    };
-                    self.map_when_contains(input, key, (matched, next), entry.span)?;
+                } else if self.inputs.is_when_membership(control, index, alternative) {
+                    self.when_membership(
+                        (control, index, alternative),
+                        (subject_expression, subject),
+                        condition,
+                        (matched, next),
+                        entry.span,
+                    )?;
                 } else {
                     self.when_condition(
                         &mut subject,

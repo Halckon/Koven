@@ -73,6 +73,10 @@ mod checked_integer_arithmetic;
 mod checked_integer_composition;
 #[path = "native_cli/checked_integer_conversion.rs"]
 mod checked_integer_conversion;
+#[path = "native_cli/enum_equality.rs"]
+mod enum_equality;
+#[path = "native_cli/hashable_map_keys.rs"]
+mod hashable_map_keys;
 #[path = "native_cli/inout_lambda_parameters.rs"]
 mod inout_lambda_parameters;
 #[path = "native_cli/integer_map_keys.rs"]
@@ -98,6 +102,10 @@ mod sequential_membership;
 mod string_builder;
 #[path = "native_cli/structural_map_keys.rs"]
 mod structural_map_keys;
+#[path = "native_cli/when_map_range_membership.rs"]
+mod when_map_range_membership;
+#[path = "native_cli/when_sequential_membership.rs"]
+mod when_sequential_membership;
 #[path = "native_cli/while_flow.rs"]
 mod while_flow;
 
@@ -158,6 +166,10 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_named_exit.rs"]
+mod elvis_named_exit;
+#[path = "native_cli/elvis_named_fallback.rs"]
+mod elvis_named_fallback;
 #[path = "native_cli/elvis_read_only_fallback.rs"]
 mod elvis_read_only_fallback;
 #[path = "native_cli/narrowed_capture.rs"]
@@ -168,6 +180,8 @@ mod narrowed_container_for;
 mod narrowed_container_mutation;
 #[path = "native_cli/narrowed_edge_reads.rs"]
 mod narrowed_edge_reads;
+#[path = "native_cli/narrowed_inout_field.rs"]
+mod narrowed_inout_field;
 #[path = "native_cli/narrowed_object_mutation.rs"]
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]

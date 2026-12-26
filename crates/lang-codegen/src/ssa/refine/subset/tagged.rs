@@ -12,7 +12,9 @@ use lang_frontend::{
 };
 
 use super::Checker;
-use crate::ssa::unit_plan::resolve_enum_runtime_payload_types;
+use crate::ssa::{
+    refine::value_equality::ValueEquality, unit_plan::resolve_enum_runtime_payload_types,
+};
 
 impl Checker<'_, '_> {
     /// A concrete Copyable enum whose payloads have supported inline layouts.
@@ -96,10 +98,8 @@ impl Checker<'_, '_> {
                             Some(UnitTypeKind::Nullable(inner))
                                 if self.nullable_scalar_inner(*inner)
                                     || self.range_type(*inner)
-                                    || self.copyable_enum_value_payload(
-                                        *inner,
-                                        &mut BTreeSet::new(),
-                                    )
+                                    || self.copyable_enum_type_seen(*inner, active, completed)
+                                    || self.copyable_enum_value_payload(*inner, active, completed)
                         )
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Err" && nullable_result_error == Some(payload))
@@ -110,7 +110,7 @@ impl Checker<'_, '_> {
                             && result_value_error == Some(payload)
                             && self.value_class_seen(payload, active))
                         || self.copyable_enum_type_seen(payload, active, completed)
-                        || self.copyable_enum_value_payload(payload, &mut BTreeSet::new())
+                        || self.copyable_enum_value_payload(payload, active, completed)
                 })
             });
         active.remove(&ty);
@@ -118,11 +118,12 @@ impl Checker<'_, '_> {
         supported
     }
 
-    /// A concrete Copyable value-class payload with Copyable leaf or nested value-class storage.
+    /// A concrete Copyable value-class payload with Copyable leaf, value-class or enum storage.
     fn copyable_enum_value_payload(
         &self,
         ty: UnitTypeId,
         active: &mut BTreeSet<UnitTypeId>,
+        completed: &mut BTreeMap<UnitTypeId, bool>,
     ) -> bool {
         let Some((nominal, arguments)) = self.value_signature(ty) else {
             return false;
@@ -142,10 +143,12 @@ impl Checker<'_, '_> {
                         Some(UnitTypeKind::Nullable(inner))
                             if self.nullable_scalar_inner(*inner)
                                 || self.range_type(*inner)
-                                || self.copyable_enum_value_payload(*inner, active)
+                                || self.copyable_enum_type_seen(*inner, active, completed)
+                                || self.copyable_enum_value_payload(*inner, active, completed)
                     )
                     || self.range_type(field)
-                    || self.copyable_enum_value_payload(field, active)
+                    || self.copyable_enum_type_seen(field, active, completed)
+                    || self.copyable_enum_value_payload(field, active, completed)
             })
         });
         active.remove(&ty);
@@ -232,7 +235,10 @@ impl Checker<'_, '_> {
             // 与具名 Borrow 形参同样只在 Copyable 时按值读取。
             return self.name(expression);
         };
-        let ok = self.expression_type(expression) == Some(receiver.ty)
+        let ok = self
+            .expression_type(expression)
+            .map(|ty| ValueEquality::storage(self.inputs, ty))
+            == Some(receiver.ty)
             && self.storage_type(receiver.ty)
             && (receiver.mode == lang_frontend::type_checking::ParameterMode::Value
                 || self.copyability_of(receiver.ty) == Copyability::Copyable);

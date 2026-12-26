@@ -21,8 +21,19 @@ impl Checker<'_, '_> {
                 && self.expression(element.index);
         }
         if let Some(field) = self.inputs.inout_field(self.id(call), value, parameter) {
+            let owner_ready = if field.narrowed.is_some() {
+                self.view_symbols.contains(&field.owner)
+                    && self.owned_proof(field.owner)
+                    && !self.is_map_remove_symbol(field.owner)
+                    && !self.owner_lent_across(self.id(call), field.owner)
+            } else {
+                matches!(
+                    self.parameter_mode(field.owner),
+                    None | Some(ParameterMode::Value)
+                )
+            };
             return self.known.contains(&field.owner)
-                && self.parameter_mode(field.owner).is_none()
+                && owner_ready
                 && self.class_field(field.owner_ty, field.field)
                 && self.storage_type(field.target);
         }
@@ -54,6 +65,40 @@ impl Checker<'_, '_> {
                     && matches!(fact.target(), lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place)
                         if place.is_root() && place.root() == symbol)
             }))
+    }
+
+    /// 判空后的 `owner` 在 `call` 期间须整体取出，因此覆盖该调用的其他借用都不得经过它：
+    /// 同一调用的其他独占字段实参除外，它们共用取出的载荷。
+    fn owner_lent_across(
+        &self,
+        call: lang_frontend::type_checking::UnitExpressionId,
+        owner: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        use lang_frontend::ownership_checking::{
+            LoanKind, UnitLoanTarget, UnitReceiverOwnershipTarget,
+        };
+        let expressions = self.inputs.parsed.ast().expressions();
+        let Ok(at) = expressions.get(call.expression()).map(|node| node.span()) else {
+            return true;
+        };
+        let covers = |other: lang_frontend::type_checking::UnitExpressionId| {
+            other.source_unit() == call.source_unit()
+                && expressions.get(other.expression()).is_ok_and(|node| {
+                    node.span().start() <= at.start() && at.end() <= node.span().end()
+                })
+        };
+        self.inputs.owned.loans().iter().any(|loan| {
+            matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == owner)
+                && !(loan.call() == call && loan.kind() == LoanKind::Exclusive)
+                && covers(loan.call())
+        }) || expressions.iter().any(|(expression, _)| {
+            let id = self.id(expression);
+            covers(id)
+                && self.inputs.owned.receiver_fact(id).is_some_and(|fact| {
+                    matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                        if place.root() == owner)
+                })
+        })
     }
 
     pub(in crate::ssa::refine::subset) fn direct_place_symbol(

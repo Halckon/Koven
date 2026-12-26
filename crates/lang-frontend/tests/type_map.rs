@@ -281,9 +281,10 @@ fn copyable_enum_map_keys_accept_hashable_value_class_leaves() {
 fn copyable_enum_map_keys_require_hashable_leaf_fields_in_value_class_payloads() {
     for declaration in [
         "value class Part(val number: Float)",
-        "value class Part(val empty: Unit)",
-        "value class Inner(val number: Int)\nvalue class Part(val inner: Inner)",
-        "enum class Inner { Number(number: Int), Empty }\nvalue class Part(val inner: Inner)",
+        "value class Part(val number: Double?)",
+        "value class Inner(val x: Int)\nvalue class Part(val owned: Box<Inner>)",
+        "value class Inner(val number: Float)\nvalue class Part(val inner: Inner)",
+        "enum class Inner { Number(number: Double), Empty }\nvalue class Part(val inner: Inner)",
     ] {
         let source = format!(
             "{declaration}\n\

@@ -792,14 +792,15 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
-            if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
-                .is_some()
+            if super::super::elvis::named_owned_join(self.inputs, expression, left, right).is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
                 .is_some()
+                || super::super::elvis::named_owner_exit(self.inputs, expression, left, right)
+                    .is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
@@ -839,14 +840,7 @@ impl Checker<'_, '_> {
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && let Some(plan) = self.expression_type(right).and_then(|right| {
-                super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
-                    .or_else(|| {
-                        super::super::value_equality::ValueEquality::move_value_class(
-                            self.inputs,
-                            operand,
-                            right,
-                        )
-                    })
+                super::super::value_equality::ValueEquality::comparison(self.inputs, operand, right)
             })
         {
             self.migrated = true;

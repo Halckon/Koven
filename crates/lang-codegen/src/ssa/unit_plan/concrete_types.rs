@@ -823,7 +823,7 @@ mod verify_map_tests {
     }
 
     #[test]
-    fn map_key_nullable_int_requires_authentic_root_identity() {
+    fn nullable_map_key_requires_authentic_identity_and_hashable_payload() {
         for case in 0..6 {
             let mut program = Program::default();
             let id = program.add_module("test");
@@ -839,9 +839,12 @@ mod verify_map_tests {
             let lookalike = module
                 .add_aggregate_type("ordinary", vec![boolean, int])
                 .unwrap();
-            assert_eq!(module.nullable_int_map_key_payload(inline), Some(int));
-            assert_eq!(module.nullable_int_map_key_payload(registered), Some(int));
-            assert_eq!(module.nullable_int_map_key_payload(lookalike), None);
+            assert_eq!(module.nullable_map_key_payload(inline), Some((int, false)));
+            assert_eq!(
+                module.nullable_map_key_payload(registered),
+                Some((int, false))
+            );
+            assert_eq!(module.nullable_map_key_payload(lookalike), None);
             let key = match case {
                 0 => inline,
                 1 => registered,
@@ -855,7 +858,8 @@ mod verify_map_tests {
                 .unwrap();
             assert_eq!(
                 crate::ssa::verify::verify_program(&program).is_ok(),
-                case < 3
+                // 可空键可以嵌在聚合字段里；浮点载荷在任何位置都不可哈希。
+                !matches!(case, 3 | 4)
             );
         }
     }

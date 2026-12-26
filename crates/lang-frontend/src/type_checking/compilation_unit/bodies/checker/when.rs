@@ -25,6 +25,7 @@ use super::{
     while_flow::{PendingBooleanEdges, PendingControlSite},
 };
 
+mod membership;
 mod selector;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

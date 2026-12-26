@@ -111,7 +111,7 @@ Borrow。四者的满足条件：
 | 类型 | Equatable | Hashable | Display | Comparable |
 |---|---|---|---|---|
 | 八种整数、`Boolean`、`Char`、`String` | ✓ | ✓ | ✓ | 整数、`Char`、`String` |
-| `Unit` | ✓ | ✓（注：现行前端在泛型 `<T : Hashable>` 上界与 `Map` 键检查中均拒绝 `Unit` 并报 `L0161`，不仅限于缺失原生实现） | ✗ | ✗ |
+| `Unit` | ✓ | ✓ | ✗ | ✗ |
 | `Float`、`Double` | ✓（IEEE 754，`NaN != NaN`） | ✗ | ✓ | ✓ |
 | `IntRange`、`LongRange` | ✓（同型升序元素序列相等） | ✓（按升序元素序列一致作 Map 键） | ✗ | ✗ |
 | `T?` | `T` 满足时 | `T` 满足时 | ✗ | ✗ |
