@@ -14,30 +14,95 @@ impl DropPlanner<'_, '_> {
         if state.closures.contains_key(&symbol) {
             return state.closure_asap.get(&symbol) == Some(&true);
         }
-        if let Some(resource) = self.checker.typed.is_resource_type(ty) {
-            return !resource;
+        match self.checker.typed.is_resource_type(ty) {
+            Some(true) => false,
+            Some(false) => !self.stores_function_value(ty) || !self.unit_has_resource_source(),
+            None => {
+                let mut environment = ty;
+                while let Some(
+                    UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. },
+                ) = self.checker.typed.types().get(environment)
+                {
+                    environment = *inner;
+                }
+                matches!(
+                    self.checker.typed.types().get(environment),
+                    Some(UnitTypeKind::Function { .. })
+                ) && !self.unit_has_resource_source()
+            }
         }
-        let mut environment = ty;
-        while let Some(
-            crate::type_checking::UnitTypeKind::Nullable(inner)
-            | crate::type_checking::UnitTypeKind::EnumCase { root: inner, .. },
-        ) = self.checker.typed.types().get(environment)
-        {
-            environment = *inner;
+    }
+
+    /// SPEC-1391：该类型的值自身或其拥有的内容里是否存有函数值。`move` 前缀只约束“没有借用捕获”，
+    /// 不带它的 `() -> T` 同样可以交付 `move` 闭包，因此类型本身证明不了环境是纯内存。
+    fn stores_function_value(&self, ty: UnitTypeId) -> bool {
+        let typed = self.checker.typed;
+        let mut pending = vec![ty];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) {
+                continue;
+            }
+            match typed.types().get(ty) {
+                Some(UnitTypeKind::Function { .. }) => return true,
+                Some(
+                    UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. },
+                ) => {
+                    pending.push(*inner);
+                }
+                // View 与通道端点不拥有元素，不构成资源类型。
+                Some(UnitTypeKind::Intrinsic {
+                    constructor:
+                        IntrinsicTypeConstructor::View
+                        | IntrinsicTypeConstructor::Sender
+                        | IntrinsicTypeConstructor::Receiver,
+                    ..
+                }) => {}
+                Some(UnitTypeKind::Intrinsic { arguments, .. }) => pending.extend(arguments),
+                Some(UnitTypeKind::Nominal {
+                    declaration,
+                    arguments,
+                }) => {
+                    pending.extend(arguments);
+                    if let Some(nominal) = typed
+                        .signatures()
+                        .declaration(*declaration)
+                        .and_then(|declaration| declaration.nominal())
+                    {
+                        pending.extend(
+                            nominal
+                                .fields()
+                                .iter()
+                                .chain(nominal.enum_cases().iter().flat_map(|case| case.payloads()))
+                                .map(|field| field.ty()),
+                        );
+                    }
+                }
+                _ => {}
+            }
         }
-        if !matches!(
-            self.checker.typed.types().get(environment),
-            Some(crate::type_checking::UnitTypeKind::Function { .. })
-        ) {
-            return false;
-        }
-        self.checker
-            .typed
+        false
+    }
+
+    /// 编译单元内是否存在任何资源来源；不存在时，未知环境也只可能是纯内存。
+    fn unit_has_resource_source(&self) -> bool {
+        let typed = self.checker.typed;
+        typed
             .signatures()
             .declarations()
             .iter()
             .filter_map(|declaration| declaration.nominal())
-            .all(|nominal| !nominal.has_deinit())
+            .any(|nominal| nominal.has_deinit())
+            || (0..typed.types().len()).any(|index| {
+                matches!(
+                    typed.types().get(UnitTypeId::new(index)),
+                    Some(UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::Thread
+                            | IntrinsicTypeConstructor::NetHandle,
+                        ..
+                    })
+                )
+            })
     }
 
     /// 接收者模板的资源性。泛型字段与接口默认方法的 `Self` 本身无法分类，
@@ -91,17 +156,7 @@ impl DropPlanner<'_, '_> {
                 return instances.contains(&true);
             }
         }
-        nominals().any(|nominal| nominal.has_deinit())
-            || (0..typed.types().len()).any(|index| {
-                matches!(
-                    typed.types().get(UnitTypeId::new(index)),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Thread
-                            | IntrinsicTypeConstructor::NetHandle,
-                        ..
-                    })
-                )
-            })
+        self.unit_has_resource_source()
     }
 
     /// Read the replacement environment before Consume removes its captured owners.

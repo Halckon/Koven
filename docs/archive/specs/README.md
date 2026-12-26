@@ -301,7 +301,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1206 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1207 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1444,3 +1444,4 @@
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
+- [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
