@@ -197,7 +197,7 @@ impl Checker<'_, '_> {
         };
         let owned = self.inputs.owned;
         match self.parameter_mode(symbol) {
-            None => owned.formed_owned_locals().binary_search(&symbol).is_ok(),
+            None => self.inputs.holds_owned_local(symbol),
             Some(ParameterMode::Value) => {
                 owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
             }

@@ -923,6 +923,8 @@ impl Builder<'_, '_> {
                 }
                 Action::EndBinding { statement, symbol } => {
                     let span = self.statement_span(statement.statement())?;
+                    // 早退留下的非空视图借自这个绑定，须先归还。
+                    self.end_views_of(symbol, span)?;
                     if let Some(seq) = self.seq_for_frame(statement) {
                         let loan = *self
                             .borrowed

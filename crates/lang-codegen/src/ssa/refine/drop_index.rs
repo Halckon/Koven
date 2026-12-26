@@ -257,7 +257,7 @@ impl super::RefineInputs<'_> {
         }
     }
 
-    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定或借用形参、载荷为 MoveOnly：
+    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定、借用形参或循环元素，载荷为 MoveOnly：
     /// 与 `if (x == null) … else …` 等价，非空分支沿用普通判空视图，不需要专用的使用事实。
     pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
         use lang_frontend::type_checking::{
@@ -290,7 +290,10 @@ impl super::RefineInputs<'_> {
                     && match descriptor.source_category() {
                         OwnedRoot => true,
                         // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
-                        BorrowRoot => mode == Some(ParameterMode::Borrow) && !boxed,
+                        BorrowRoot => {
+                            (mode == Some(ParameterMode::Borrow) || self.loop_lent_binding(root))
+                                && !boxed
+                        }
                         _ => false,
                     }
             })

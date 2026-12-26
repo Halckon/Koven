@@ -518,6 +518,11 @@ fun demo(
         .find(|i| i.label == "getOrNull")
         .expect("getOrNull");
     assert_eq!(xs_get.detail.as_deref(), Some("(index: Int) -> Int?"));
+    // SPEC-1398：首尾查询与 getOrNull 同样只在元素 Copyable 时提供。
+    for name in ["firstOrNull", "lastOrNull"] {
+        let item = xs_items.iter().find(|i| i.label == name).expect(name);
+        assert_eq!(item.detail.as_deref(), Some("() -> Int?"));
+    }
 
     // 2. List<Int?> must not emit double `?` (`Int??`), and must not offer mutating `add`.
     let ys_items = query_dot(3, 1721, "ys.");

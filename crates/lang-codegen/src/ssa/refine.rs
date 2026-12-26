@@ -68,6 +68,7 @@ mod receiver_field_replace;
 mod receiver_scalar_return;
 mod thin_owned;
 mod unit_argument;
+mod unit_value;
 mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;

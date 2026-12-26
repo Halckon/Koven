@@ -95,6 +95,14 @@ impl BodyChecker<'_> {
             });
         }
         let normal_return = match value {
+            // Guide 03：`return Unit` 与裸 `return` 等价；其他带值形式仍报 L0087。
+            Some(value)
+                if self.is_builtin(return_type, BuiltinType::Unit)
+                    && self.is_unit_value(source, value) =>
+            {
+                self.check_expression(source, value, None, None, return_type)?;
+                true
+            }
             Some(value) if self.is_builtin(return_type, BuiltinType::Unit) => {
                 self.check_expression(source, value, None, None, return_type)?;
                 let primary = self

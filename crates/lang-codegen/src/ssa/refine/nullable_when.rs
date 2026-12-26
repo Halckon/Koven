@@ -296,7 +296,10 @@ pub(super) fn source<'i, 'a>(
                 .ok_or_else(missing)?;
             if !matches!(
                 symbol.kind(),
-                SymbolKind::Variable | SymbolKind::ValueParameter
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
             ) || symbol.is_synthetic()
             {
                 return Err(unsupported());
@@ -306,8 +309,10 @@ pub(super) fn source<'i, 'a>(
                 | (BorrowRoot, Some(OwnershipBindingKind::Shared))
                 | (InoutRoot, Some(OwnershipBindingKind::Exclusive)) => true,
                 (OwnedRoot, None) => {
-                    symbol.kind() == SymbolKind::Variable
-                        && inputs.owned.formed_owned_locals().contains(&root)
+                    matches!(
+                        symbol.kind(),
+                        SymbolKind::Variable | SymbolKind::DestructuringBinding
+                    ) && inputs.holds_owned_local(root)
                 }
                 (BorrowRoot, None) if symbol.kind() == SymbolKind::Variable => {
                     let bindings = inputs.owned.borrow_results().bindings();

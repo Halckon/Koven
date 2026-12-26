@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1220 份）"]
+subgraph Garchive["已完成（archive，1224 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1210,6 +1210,9 @@ subgraph Garchive["已完成（archive，1220 份）"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
   S1392["S1392<br/>class 字段里的容器作接收者"]
+  S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
+  S1396["S1396<br/>Unit 作值"]
+  S1398["S1398<br/>firstOrNull 与 lastOrNull"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1229,6 +1232,7 @@ subgraph Garchive["已完成（archive，1220 份）"]
   S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
   S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
   S1420["S1420<br/>源码包索引和发布身份离线核验"]
+  S1430["S1430<br/>复合赋值作 lambda 的尾 expression"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4087,6 +4091,9 @@ S1418 --> S1420
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
 | SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
+| SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
+| SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4106,6 +4113,7 @@ S1418 --> S1420
 | SPEC-1418 | archive | [1418-offline-package-resolver.md](1418-offline-package-resolver.md) |
 | SPEC-1419 | archive | [1419-pinned-git-snapshot.md](1419-pinned-git-snapshot.md) |
 | SPEC-1420 | archive | [1420-offline-registry-source-index.md](1420-offline-registry-source-index.md) |
+| SPEC-1430 | archive | [1430-v1-callback-compound-assignment-unit.md](1430-v1-callback-compound-assignment-unit.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

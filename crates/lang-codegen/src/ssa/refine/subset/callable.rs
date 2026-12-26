@@ -384,7 +384,7 @@ impl Checker<'_, '_> {
         }
         let (field_ok, is_migrated_field) = if let Some(field) = self.inputs.borrowed_case_field(id)
         {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             (active, active)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
             (ok, ok)
@@ -660,7 +660,7 @@ impl Checker<'_, '_> {
             return None;
         }
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             self.migrated |= active;
             return active.then_some(field_ty);
         }

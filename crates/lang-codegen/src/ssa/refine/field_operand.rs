@@ -228,12 +228,7 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == self.concrete(*root)
-            && (self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok()
-                || self.owned_parameter(symbol)))
+            && (self.holds_owned_local(symbol) || self.owned_parameter(symbol)))
         .then_some(())
     }
 
@@ -243,7 +238,7 @@ impl RefineInputs<'_> {
         matches!(
             owned.binding_kind(symbol),
             Some(OwnershipBindingKind::Shared | OwnershipBindingKind::Exclusive)
-        ) || owned.formed_owned_locals().binary_search(&symbol).is_ok()
+        ) || self.holds_owned_local(symbol)
             || self.owned_parameter(symbol)
     }
 
@@ -334,11 +329,7 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
-            && self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok())
+            && self.holds_owned_local(symbol))
         .then_some(projection)
     }
 

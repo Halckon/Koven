@@ -313,7 +313,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1220 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1224 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1459,3 +1459,7 @@
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
 - [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
+- [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄
+- [SPEC-1396](1396-v1-n08-unit-value.md)：`Unit` 作值
+- [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`
+- [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression

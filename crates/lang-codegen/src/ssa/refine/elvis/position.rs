@@ -530,7 +530,7 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         return inputs.owned.receiver_fact(id).is_some_and(|fact| {
             matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
-        }) && read(lookup.receiver()) && read(lookup.index());
+        }) && read(lookup.receiver()) && lookup.position().index().is_none_or(read);
     }
     if let Some((receiver, key)) = inputs
         .typed
