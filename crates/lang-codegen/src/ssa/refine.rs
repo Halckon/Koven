@@ -56,6 +56,7 @@ mod inout_field;
 pub(crate) mod loan_receipt;
 pub(crate) mod loop_receipt;
 mod map_exit;
+mod map_field;
 #[deny(dead_code)]
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]

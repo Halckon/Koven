@@ -14,7 +14,8 @@ use crate::ssa::{
     refine::body::{ROp, Slot},
 };
 
-enum MutateTarget {
+/// `MutableList` 与 `MutableMap` 的改写目标。
+pub(in crate::ssa::refine::build) enum MutateTarget {
     Owned(MutationOwner),
     Inout {
         loan: Slot,
@@ -23,7 +24,7 @@ enum MutateTarget {
 }
 
 impl Builder<'_, '_> {
-    fn mutate_target(
+    pub(in crate::ssa::refine::build) fn mutate_target(
         &mut self,
         receiver: UnitExpressionId,
         span: Span,
@@ -53,7 +54,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    fn finish_mutate_field_loans(
+    pub(in crate::ssa::refine::build) fn finish_mutate_field_loans(
         &mut self,
         field_loans: Vec<super::super::field::OwnerLoan>,
         receiver: UnitExpressionId,
