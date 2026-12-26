@@ -73,7 +73,7 @@ fn check_native_roles(llvm: &str, observable: bool) {
     // List<Boolean> then one 4-byte List<Int>. Entry keeps the flags buffer
     // until run returns. Any attempt to visit a tail allocates another Int buffer.
     write_counted_allocations(
-        &crate::test_support::hook_writes(&llvm, "marked_write"),
+        &crate::test_support::hook_writes(llvm, "marked_write"),
         4,
         Some(&[1, 0, 3, 2]),
         &ir,
