@@ -53,10 +53,10 @@ checkout craftinginterpreters munificent/craftinginterpreters 71981404a0e283ef6a
 clang -O2 -std=c99 -Icraftinginterpreters/c craftinginterpreters/c/*.c -o bin/clox
 python3 "$driver" lox 246 corpora lox
 ;;
-goawk)
+goawk|goawk-cli)
 checkout goawk benhoyt/goawk 3ac14d1fcb42a3a28b7b6d7c855edc33ae757c0c
 (cd goawk && go build -mod=readonly -o ../bin/goawk .)
-python3 "$driver" goawk 464 corpora goawk
+if [[ "$1" == goawk ]]; then python3 "$driver" goawk 464 corpora goawk; fi
 ;;
 vectors)
 python3 "$driver" vectors 821 awk_vectors
