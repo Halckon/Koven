@@ -215,13 +215,11 @@ def project_sources(root, *, named):
     sources = {p: template.replace("@PACKAGE@", p.parent.name).replace("@PEER@", other.parent.name)
                for p, other in [(caller, peer), (peer, caller)]}
     if named:
-        params = ",\n".join(f"    {MARKER}own {name}: Handle" for name in ("one", "two", "six"))
-        sources[peer] = sources[peer].replace("own h: Handle", f"\n{params}\n")
-        sources[caller] = sources[caller].replace(
-            "    send(x)\n    send(y)",
-            f"    val z = Other(3)\n    send(\n        six = {MARKER}x,\n"
-            f"        two = {MARKER}y,\n        one = {MARKER}z\n    )",
-        )
+        # 离线候选复用完全相同的跨文件参数与调用，包括 Unicode 定位标记。
+        params = (CASES / "project/NamedParameters.ko.in").read_text(encoding="utf-8")
+        call = (CASES / "project/NamedCall.ko.in").read_text(encoding="utf-8")
+        sources[peer] = sources[peer].replace("own h: Handle", "\n" + params)
+        sources[caller] = sources[caller].replace("    send(x)\n    send(y)\n", call)
     return sources
 
 

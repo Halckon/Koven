@@ -318,7 +318,7 @@ impl<'a> Body<'a> {
 }
 
 impl Source<'_> {
-    fn ungroup(&self, mut id: ExpressionId) -> Result<ExpressionId, String> {
+    pub(super) fn ungroup(&self, mut id: ExpressionId) -> Result<ExpressionId, String> {
         while let Expression::Group { expression } = *self.expression(id)?.payload() {
             id = expression;
         }

@@ -5,6 +5,49 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
 };
 
+// 沿本函数的首次建槽核对声明。整根转移只带右值位置，需要经初始化表达式取回左侧名字。
+fn check_root(
+    f: &output_host::Source<'_>,
+    steps: &[lang_frontend_kernel::input::Statement],
+    local: usize,
+    symbol: UnitSymbolId,
+) -> Result<(), String> {
+    let name = f.names.source_units()[f.unit.index()]
+        .resolution()
+        .symbols()
+        .iter()
+        .find(|s| UnitSymbolId::new(f.unit, s.id()) == symbol)
+        .ok_or("missing local declaration")?
+        .span();
+    for step in steps {
+        match step.op {
+            Op::Init(slot) if slot == local => {
+                if step.span.start <= name.start() && name.end() <= step.span.end {
+                    return Ok(());
+                }
+                break;
+            }
+            Op::Transfer { to, .. } if to == local => {
+                for (_, node) in f.ast.items().iter() {
+                    if let Item::Variable {
+                        name: NameMarker::Present(id),
+                        initializer,
+                        ..
+                    } = *node.payload()
+                        && id == name
+                        && bytes(f.expression(f.ungroup(initializer)?)?.span()) == step.span
+                    {
+                        return Ok(());
+                    }
+                }
+                break;
+            }
+            _ => {}
+        }
+    }
+    Err("different root declaration".into())
+}
+
 // 内核只提供字节坐标。按本次调用点取回已选形参，不能复用首次移出所选的形参。
 fn selected(
     f: &output_host::Source<'_>,
@@ -26,22 +69,6 @@ fn selected(
     else {
         return Err("expected a direct call rejection".into());
     };
-    let ([arg], Some([mode])) = (
-        arguments.as_slice(),
-        input.callees.get(*callee).map(Vec::as_slice),
-    ) else {
-        return Err("expected one argument".into());
-    };
-    if mode.mode != Mode::Own
-        || arg.local != error.local
-        || arg.span != error.span
-        || arg.receiver
-        || arg.field.is_some()
-        || arg.element.is_some()
-        || arg.name.is_some()
-    {
-        return Err("expected a whole-root move".into());
-    }
     let (expr, args) = f
         .ast
         .expressions()
@@ -57,30 +84,64 @@ fn selected(
         })
         .ok_or("missing source call")?;
     let call = f.typed.call(f.id(expr)).ok_or("missing selected call")?;
-    let (UnitCallTarget::Declaration(id), [binding], [actual]) =
-        (call.target(), call.arguments(), args)
-    else {
-        return Err("expected a unary declaration".into());
+    let UnitCallTarget::Declaration(id) = call.target() else {
+        return Err("expected a directly selected declaration".into());
     };
-    let formal = f
+    let modes = input
+        .callees
+        .get(*callee)
+        .ok_or("missing kernel signature")?;
+    let signature = f
         .typed
         .signatures()
         .declaration(id)
         .and_then(|s| s.callable())
-        .and_then(|s| s.parameters().get(binding.parameter_index()))
-        .ok_or("missing formal")?;
-    let operand = f.expression(actual.value)?.span();
-    let symbol = f.named_symbol(actual.value)?;
-    if bytes(operand) != error.span
-        || binding.argument_index() != 0
-        || binding.mode() != ParameterMode::Value
-        || formal.mode() != binding.mode()
-        || binding.parameter_type() != formal.ty()
-        || f.typed.symbol_type(symbol) != Some(formal.ty())
+        .ok_or("missing signature")?;
+    if call.receiver().is_some()
+        || arguments.len() != args.len()
+        || args.len() != call.arguments().len()
+        || args.len() != modes.len()
     {
-        return Err("different source operand or signature".into());
+        return Err("different call argument list".into());
     }
-    Ok((operand, symbol, formal.span()))
+    // 按源码顺序逐项核对操作数，用定型映射取声明下标。同一根可能被多次使用。
+    let mut selected = None;
+    for (index, actual) in args.iter().enumerate() {
+        let arg = &arguments[index];
+        let binding = call.arguments()[index];
+        let formal = signature
+            .parameters()
+            .get(binding.parameter_index())
+            .ok_or("missing formal")?;
+        let operand = f.expression(actual.value)?.span();
+        let symbol = f.named_symbol(actual.value)?;
+        if bytes(operand) != arg.span
+            || binding.argument_index() != index
+            || modes[index].mode != Mode::Own
+            || input
+                .locals
+                .get(arg.local)
+                .is_none_or(|s| s.ty != modes[index].ty)
+            || binding.mode() != ParameterMode::Value
+            || arg.receiver
+            || arg.field.is_some()
+            || arg.element.is_some()
+            || arg.name.is_some()
+            || formal.mode() != binding.mode()
+            || binding.parameter_type() != formal.ty()
+            || f.typed.symbol_type(symbol) != Some(formal.ty())
+        {
+            return Err("different source operand or signature".into());
+        }
+        check_root(f, &block.statements[..error.statement], arg.local, symbol)?;
+        if arg.span == error.span {
+            if arg.local != error.local || selected.is_some() {
+                return Err("ambiguous rejected operand".into());
+            }
+            selected = Some((operand, symbol, formal.span()));
+        }
+    }
+    selected.ok_or_else(|| "missing rejected operand".into())
 }
 
 // 构造入口自己取得整份拒绝序列。调用方不能截断或挑选证据，参考侧复用同一结果。
@@ -122,10 +183,11 @@ fn render_all(
         .map_err(host::message)?;
     let mut result = Vec::new();
     let mut previous = None;
-    for error in errors {
+    for (index, error) in errors.iter().enumerate() {
+        let order = (error.statement, error.span.start);
         if error.code != "MOVE_UNAVAILABLE"
             || error.conflict.is_some()
-            || previous.is_some_and(|i| i >= error.statement)
+            || previous.is_some_and(|i| i >= order)
         {
             return Err("unsupported or unordered candidate rejection".into());
         }
@@ -138,6 +200,7 @@ fn render_all(
             return Err("missing prior reference".into());
         };
         if prior.end() > operand.start()
+            || errors[..index].iter().any(|failed| failed.span == origin)
             || reference.target() != &UnitReferenceTarget::Symbol(symbol)
         {
             return Err("different prior move".into());
@@ -157,7 +220,7 @@ fn render_all(
             .add_label(sources, formal, "selected parameter declared here")
             .map_err(host::message)?;
         result.push(diagnostic);
-        previous = Some(error.statement);
+        previous = Some(order);
     }
     Ok(result)
 }
@@ -230,6 +293,102 @@ fn matching_flattened_sequence_cannot_move_a_diagnostic_across_functions() -> Re
                 .eq(owned.diagnostics())
         );
         assert!(compare_product(unit, &rows, owned).is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn equal_diagnostics_cannot_hide_a_different_consumed_root() -> Result<(), String> {
+    let text = "class Handle(val id: Int) { deinit() {} }
+fun send(own a: Handle, own b: Handle, own c: Handle): Unit {}
+fun caller(): Unit {
+    val x = Handle(1)
+    val y = Handle(2)
+    send(c = x, b = x, a = x)
+}";
+    with_source(text, |unit| {
+        let body = unit.function("caller")?;
+        let mut input = projected(unit, &body)?.input;
+        let run = |input: &Input| replay(unit.snapshot.sources(), body.facts(), input);
+        let (errors, diagnostics) = run(&input)?;
+        assert_eq!(diagnostics, unit.observe()?.diagnostics());
+        assert_eq!(errors.len(), 2);
+        let Op::CallUnit { arguments, .. } =
+            &mut input.blocks[input.entry].statements[errors[0].statement].op
+        else {
+            return Err("expected direct call".into());
+        };
+        for arg in arguments {
+            assert_eq!(arg.local, 0);
+            arg.local = 1;
+        }
+        assert!(run(&input).is_err(), "same spans but different local");
+        Ok(())
+    })
+}
+
+#[test]
+fn already_moved_root_cannot_be_moved_again_by_the_first_argument() -> Result<(), String> {
+    let text = "class Handle(val id: Int) { deinit() {} }
+fun take(own a: Handle): Unit {}
+fun send(own a: Handle, own b: Handle): Unit {}
+fun caller(own x: Handle): Unit { take(x)
+    send(x, x) }";
+    with_source(text, |unit| {
+        let body = unit.function("caller")?;
+        let input = projected(unit, &body)?.input;
+        let sources = unit.snapshot.sources();
+        let (mut errors, diagnostics) = replay(sources, body.facts(), &input)?;
+        assert_eq!(diagnostics, unit.observe()?.diagnostics());
+        assert_eq!(errors.len(), 2);
+        assert_eq!(errors[0].prior_move, errors[1].prior_move);
+        errors[1].prior_move = Some(errors[0].span);
+        assert!(render_all(sources, body.facts(), &input, &errors).is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn same_call_rejections_must_retain_distinct_operand_positions() -> Result<(), String> {
+    let text = "class Handle(val id: Int) { deinit() {} }
+fun send(own a: Handle, own b: Handle, own c: Handle): Unit {}
+fun caller(own source: Handle): Unit {
+    val x = ((source))
+    send(x, x, x)
+}";
+    with_source(text, |unit| {
+        let body = unit.function("caller")?;
+        let input = projected(unit, &body)?.input;
+        let f = body.facts();
+        let (errors, diagnostics) = replay(unit.snapshot.sources(), f, &input)?;
+        let [first, last] = errors.as_slice() else {
+            return Err("expected two errors from one call".into());
+        };
+        assert_eq!(first.statement, last.statement);
+        assert_ne!(first.span, last.span);
+        assert_eq!(first.prior_move, last.prior_move);
+        assert_eq!(diagnostics, unit.observe()?.diagnostics());
+        let render =
+            |rows: &[LinearRejection]| render_all(unit.snapshot.sources(), f, &input, rows);
+        let mut wrong = errors.clone();
+        wrong.reverse();
+        assert!(render(&wrong).is_err());
+        wrong[1] = wrong[0];
+        assert!(render(&wrong).is_err());
+        let mut stale = errors.clone();
+        stale[1].prior_move = Some(first.span);
+        assert!(
+            render(&stale).is_err(),
+            "failed use cannot be a move origin"
+        );
+        let mut changed = input.clone();
+        let Op::CallUnit { arguments, .. } =
+            &mut changed.blocks[input.entry].statements[last.statement].op
+        else {
+            return Err("expected direct call".into());
+        };
+        arguments.swap(1, 2);
+        assert!(render_all(unit.snapshot.sources(), f, &changed, &errors).is_err());
         Ok(())
     })
 }

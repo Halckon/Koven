@@ -1,0 +1,6 @@
+    val z = Other(3)
+    send(
+        six = /*中😀*/ x,
+        two = /*中😀*/ y,
+        one = /*中😀*/ z
+    )
