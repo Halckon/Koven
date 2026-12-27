@@ -33,7 +33,7 @@ pub enum K02Outcome {
     AgreeAcceptedAndCleanup {
         /// 词法资源（`LexicalResource`）在作用域离域、覆盖及返回处的析构数量。
         lexical_drops: usize,
-        /// 纯移动（`PureMoveOnly`）槽的立即释放数量。
+        /// 纯移动槽的立即释放数量。单块按次计数，多块或闭包按不同符号计数。
         immediate_releases: usize,
     },
     /// 双方均接受本函数且内核 `dag_flags` 成功，但同编译单元存在其他函数报错或 deferred codegen facts 导致前端未产出公开 `drops()`。
@@ -72,15 +72,15 @@ pub enum K02Outcome {
         /// 前端实际提供的次级标签区间列表。
         frontend_labels: Vec<(usize, usize)>,
     },
-    /// 双方均接受，但内核清理计划与前端公开 `UnitDropFact` 的具名清理集合或词法逆序不一致。
+    /// 双方均接受，但内核清理计划与前端公开 `UnitDropFact` 的具名符号、单块释放次数或词法逆序不一致。
     CleanupDiffers {
         /// 内核预测的词法返回析构符号序列（逆声明序）。
         kernel_lexical: Vec<UnitSymbolId>,
         /// 前端公开 `UnitDropFact` 中属于本函数跟踪词法资源的符号序列。
         frontend_lexical: Vec<UnitSymbolId>,
-        /// 内核预测的纯移动槽释放符号集合（排序后）。
+        /// 内核预测的纯移动槽释放符号，排序后单块保留重复项，多块或闭包去重。
         kernel_immediate: Vec<UnitSymbolId>,
-        /// 前端公开 `UnitDropFact` 中属于本函数跟踪纯移动槽的符号集合（排序后）。
+        /// 前端公开 `UnitDropFact` 中的纯移动槽符号，按与内核相同的规则整理。
         frontend_immediate: Vec<UnitSymbolId>,
     },
     /// 投影成功但内核报告输入无效。
@@ -556,8 +556,8 @@ fn compare_cleanup(
         .chain(plan.immediate.returns.get(&entry).into_iter().flatten())
         .filter_map(|slot| symbol_of(projection, slot.owner))
         .collect();
+    // 纯移动值可在最后使用后提前释放。单块按符号比较次数，同槽重建不能合并。
     kernel_immediate.sort_unstable();
-    kernel_immediate.dedup();
 
     let mut frontend_lexical = Vec::new();
     let mut frontend_immediate = Vec::new();
@@ -578,7 +578,6 @@ fn compare_cleanup(
         }
     }
     frontend_immediate.sort_unstable();
-    frontend_immediate.dedup();
 
     if kernel_lexical != frontend_lexical || kernel_immediate != frontend_immediate {
         return K02Outcome::CleanupDiffers {
@@ -825,3 +824,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod immediate_tests;

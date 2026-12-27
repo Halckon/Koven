@@ -110,3 +110,82 @@ fn two_mutable_roots_keep_each_instance_and_original_move() -> Result<(), String
     assert_eq!((moves, drops), (52, 126));
     Ok(())
 }
+
+// SPEC-1446：只去掉析构器。每个根的构造次数减成功移出次数，等于该根的释放次数。
+// 纯移动值可提前释放，不将词法资源的清理时刻和顺序套用到这组对照。
+#[test]
+fn pure_overwrites_keep_release_counts_per_root() -> Result<(), String> {
+    let prelude = sequence::PRELUDE.replace(" { deinit() { println(this.id) } }", "");
+    let mut counts = [0; 3];
+    let mut sequences = BTreeSet::new();
+    let mut releases = 0;
+    for case in sequence::cases() {
+        let steps = operations(&case);
+        assert!(sequences.insert(steps.clone()));
+        let source = format!("{prelude}{}", case.function);
+        with_source(&source, |unit| {
+            let body = unit.function(&case.name)?;
+            let facts = body.facts();
+            let input = projected(unit, &body)?.input;
+            assert_eq!(input.locals.len(), 2);
+            let owned = unit.observe()?;
+            let rows = shadow(unit, &owned);
+            let [take, caller] = rows.as_slice() else {
+                return Err("expected take and trial".into());
+            };
+            assert_eq!(take.row.name, "take");
+            assert_eq!(caller.row.name, case.name);
+            let mut total = 0;
+            for (index, root) in ["a", "b"].into_iter().enumerate() {
+                let at = source.find(&format!("var {root}")).unwrap() + 4;
+                let name = unit
+                    .snapshot
+                    .sources()
+                    .span(facts.ast.source_id(), at, at + 1)
+                    .map_err(host::message)?;
+                let symbol = facts.symbol_at(name, SymbolKind::Variable)?;
+                let ty = facts.typed.symbol_type(symbol).ok_or("untyped root")?;
+                assert_eq!(host::type_class(facts.typed, ty)?, TypeClass::PureMoveOnly);
+                assert_eq!(input.types[input.locals[index].ty], TypeClass::PureMoveOnly);
+                if case.drops.is_some() {
+                    let created = 1 + steps.matches(&format!("{root} = ")).count();
+                    let moved = steps.matches(&format!("take({root})")).count();
+                    let expected = created - moved;
+                    assert_eq!(
+                        owned
+                            .drops()
+                            .iter()
+                            .filter(|d| d.target() == UnitDropTarget::Named(symbol))
+                            .count(),
+                        expected
+                    );
+                    total += expected;
+                }
+            }
+            let rejected_count = owned.diagnostics().len();
+            counts[rejected_count] += 1;
+            if let Some(order) = &case.drops {
+                let cleanup = |immediate_releases| AgreeAcceptedAndCleanup {
+                    lexical_drops: 0,
+                    immediate_releases,
+                };
+                assert_eq!(take.row.outcome, cleanup(1));
+                assert_eq!(caller.row.outcome, cleanup(total), "{}", case.function);
+                assert_eq!(owned.drops().len(), total + 1);
+                assert_eq!(order.len(), total + owned.value_deliveries().len());
+                assert!(owned.validate().is_ok());
+                releases += total;
+            } else {
+                assert!(rejected_count > 0);
+                assert_eq!(take.row.outcome, AgreeAcceptedWithoutUnitDrops);
+                assert_eq!(caller.row.outcome, AgreeDiagnostics { rejected_count });
+                assert_unpublished(&owned);
+            }
+            Ok(())
+        })?;
+    }
+    assert_eq!(sequences.len(), 64);
+    assert_eq!(counts, [46, 16, 2]);
+    assert_eq!(releases, 126);
+    Ok(())
+}
