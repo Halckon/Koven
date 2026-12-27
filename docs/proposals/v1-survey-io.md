@@ -1,6 +1,10 @@
 # V1 真实程序的字节输出、持久化与空白分类
 
-> **性质**：非规范候选 · **状态**：未启用 · **读取时机**：确定 SPEC-1424 的 S2 标准库合同 · **唯一真源**：本页只定义候选范围，现行规则见 [Guide 13](../guide/13-program-runtime-standard-library.md)
+> **性质**：非规范候选 · **状态**：部分已采纳，其余未启用 · **读取时机**：确定 SPEC-1424 的 S2 标准库合同 · **唯一真源**：本页只定义候选范围，现行规则见 [Guide 13](../guide/13-program-runtime-standard-library.md)
+
+标准流和字符分类已由 v0.102 启用，有界定位写及文件、目录同步由 v0.103 启用。
+现行合同见 [Guide 13](../guide/13-program-runtime-standard-library.md)，实现与验证见
+[SPEC-1432](../specs/active/1432-positioned-file-write-and-sync.md)。后文保留候选时的取舍，追加和替换仍待决策。
 
 ## 先保护现有调用者
 

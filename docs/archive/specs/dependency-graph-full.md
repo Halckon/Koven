@@ -1235,6 +1235,7 @@ subgraph Gactive["现行 active"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
   S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
   S1431["S1431<br/>标准流字节写入与字符空白判定"]
+  S1432["S1432<br/>普通文件定位写与文件、目录同步"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2697,6 +2698,7 @@ S0922 --> S0964
 S0925 --> S0953
 S0926 --> S0947
 S0926 --> S0959
+S0926 --> S1432
 S0927 --> S0971
 S0927 --> S0992
 S0927 --> S1031
@@ -2731,6 +2733,7 @@ S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
 S0960 --> S1123
+S0965 --> S1432
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -4114,6 +4117,7 @@ S1418 --> S1420
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
 | SPEC-1424 | active | [1424-v1-survey-repairs.md](../../specs/active/1424-v1-survey-repairs.md) |
 | SPEC-1431 | active | [1431-stream-bytes-char-whitespace.md](../../specs/active/1431-stream-bytes-char-whitespace.md) |
+| SPEC-1432 | active | [1432-positioned-file-write-and-sync.md](../../specs/active/1432-positioned-file-write-and-sync.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

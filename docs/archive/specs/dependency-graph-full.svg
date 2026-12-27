@@ -1462,6 +1462,7 @@
   <path d="M 64068 156 C 64068 188, 1500 5492, 1500 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 64332 138 C 64332 170, 7308 344, 7308 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 64332 138 C 64332 170, 12324 188, 12324 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 64452 101 C 102388 101, 102388 257, 140324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 64596 156 C 64596 188, 708 7520, 708 7552" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 64596 156 C 64596 188, 708 7676, 708 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 64596 156 C 64596 188, 708 7832, 708 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1496,6 +1497,7 @@
   <path d="M 67236 156 C 67236 188, 12852 188, 12852 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 67236 156 C 67236 188, 13116 188, 13116 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 67236 156 C 67236 188, 13644 188, 13644 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 67620 101 C 103972 101, 103972 257, 140324 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 762 C 3084 794, 3084 812, 3084 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7676, 708 7708" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 708 7608 C 708 7640, 708 7832, 708 7864" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -7010,4 +7012,8 @@
   <rect x="140324" y="6616" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="140444" y="6639" text-anchor="middle" font-size="13" font-weight="600">SPEC-1431</text>
   <text x="140444" y="6657" text-anchor="middle" font-size="13">标准流字节写入与字符空白判定</text>
+  <rect x="140324" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140444" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1432</text>
+  <text x="140444" y="261" text-anchor="middle" font-size="13">普通文件定位写与文件、目录同</text>
+  <text x="140444" y="279" text-anchor="middle" font-size="13">步</text>
 </svg>

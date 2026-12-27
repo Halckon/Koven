@@ -654,6 +654,13 @@ impl Builder<'_, '_> {
                 path: *path,
                 bytes: *bytes,
             },
+            (FileOperation::WriteAt, [path, offset, bytes]) => FileCall::WriteAt {
+                path: *path,
+                offset: self.text_index_slot(*offset, span)?,
+                bytes: *bytes,
+            },
+            (FileOperation::Sync, [path]) => FileCall::Sync { path: *path },
+            (FileOperation::DirectorySync, [path]) => FileCall::DirectorySync { path: *path },
             (FileOperation::ReadLine, [limit]) => FileCall::ReadLine {
                 limit: self.text_index_slot(*limit, span)?,
             },

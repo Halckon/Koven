@@ -154,11 +154,17 @@ pub enum FileOperation {
     TimeWallNanos,
     /// L6b：`timeSleepNanos(nanos)` 按单调时钟睡足至少 `nanos` 纳秒（EINTR 重试），只授权给 `koven/time/time.ko`。
     TimeSleepNanos,
+    /// Write borrowed bytes into an existing regular file, within its current length.
+    WriteAt,
+    /// Synchronize an existing regular file.
+    Sync,
+    /// Synchronize an existing directory's entries.
+    DirectorySync,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -170,6 +176,9 @@ impl FileOperation {
         Self::TimeMonotonicNanos,
         Self::TimeWallNanos,
         Self::TimeSleepNanos,
+        Self::WriteAt,
+        Self::Sync,
+        Self::DirectorySync,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -186,6 +195,9 @@ impl FileOperation {
             Self::TimeMonotonicNanos => "timeMonotonicNanos",
             Self::TimeWallNanos => "timeWallNanos",
             Self::TimeSleepNanos => "timeSleepNanos",
+            Self::WriteAt => "fileWriteAt",
+            Self::Sync => "fileSync",
+            Self::DirectorySync => "directorySync",
         }
     }
 }
@@ -281,6 +293,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
+            Self::File(FileOperation::WriteAt) => (&[B(String), B(Long), Bytes], B(Int)),
+            Self::File(FileOperation::Sync | FileOperation::DirectorySync) => {
+                (&[B(String)], B(Int))
+            }
             Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
             // 名义结果 Int 从不产生；`exitProcess` 在 Koven 侧把调用接到 `Nothing`。
             Self::File(FileOperation::ProcessExit) => (&[B(Int)], B(Int)),

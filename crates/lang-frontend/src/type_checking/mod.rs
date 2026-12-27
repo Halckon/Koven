@@ -330,6 +330,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::TimeMonotonicNanos
                     | FileOperation::TimeWallNanos
                     | FileOperation::TimeSleepNanos
+                    | FileOperation::WriteAt
+                    | FileOperation::Sync
+                    | FileOperation::DirectorySync
             )
         })
         .map(|operation| {
@@ -388,6 +391,20 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     }
     // Append new hidden symbols without renumbering existing identities.
     let (stdout_bytes, stderr_bytes) = names.register_stream_byte_writes();
+    // Preserve all previous symbol IDs, including the v0.102 byte writers.
+    for operation in [
+        FileOperation::WriteAt,
+        FileOperation::Sync,
+        FileOperation::DirectorySync,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("file primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),

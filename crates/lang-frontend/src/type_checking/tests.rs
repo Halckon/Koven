@@ -113,6 +113,9 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "timeSleepNanos",
         "stdOutputWriteBytes",
         "stdErrorWriteBytes",
+        "fileWriteAt",
+        "fileSync",
+        "directorySync",
     ]);
     let actual = first_names
         .symbols()

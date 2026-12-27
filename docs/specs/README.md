@@ -25,6 +25,8 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
+- [SPEC-1432 普通文件定位写与文件、目录同步](active/1432-positioned-file-write-and-sync.md)按 Guide v0.103 实施。
+
 - [SPEC-1431 标准流字节写入与字符空白判定](active/1431-stream-bytes-char-whitespace.md)按 Guide v0.102 实施。
 
 [PR #994 的实施合同](../archive/specs/README.md)已按范围归档，覆盖所有权内核离线验证（1409–1412、1417）、项目工具与候选归档（1413–1415）及源码包解析、快照和索引（1418–1420）。

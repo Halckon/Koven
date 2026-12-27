@@ -120,10 +120,22 @@ UnsupportedNode；single 的直接 case 调用实参仍保留 MissingFact 精确
 `StreamWriteBytes` 携带数组的共享 loan 和目标流标记。`llvm/adapter/instruction/text.rs`
 从借用数组提取数据指针和长度，复用文本写入的 `emit_stream_write`，无需构造 String。
 `llvm/runtime/stdout_write.rs` 用 `StandardStream` 区分进程标准输出、标准错误和调用方提供的文件描述符。
-`stdout_write/native.rs` 以指针和长度处理部分进展与重试。普通文件路径另由文件运行时负责打开、截断和关闭，
+`stdout_write/native.rs` 以指针和长度处理部分进展与重试。`File.writeBytes` 与 `File.writeText` 由文件运行时负责打开、截断和关闭，
 标准流路径直接使用进程句柄。`koven/io/stdout.ko` 与 `stderr.ko` 将标准流状态转换为公开错误。
 [标准流字节写入](../guide/13-program-runtime-standard-library.md#无库缓冲的-stdout)与字符空白判定的公开入口验收见
 [SPEC-1431](../specs/active/1431-stream-bytes-char-whitespace.md)。
+
+## 普通文件定位写与文件、目录同步
+
+`koven/io/file.ko` 在调用 `fileWriteAt`、`fileSync` 或 `directorySync` 前检查路径中的 NUL。
+定位写先检查负偏移与区间溢出。标准源将宿主状态转换为带有公开操作名和原路径的 `IoError`。
+前端在两条标准流字节写入原语之后登记这三个隐藏符号，保留既有符号编号。
+
+typed SSA 通过 `FileCall::WriteAt`、`Sync` 与 `DirectorySync` 区分三种调用。
+`ssa/verify_operation/file.rs` 校验共享路径借用与 Int 状态，定位写另校验 Long 偏移和共享字节数组借用。
+`llvm/adapter/instruction/file.rs` 复用整写的字节数组解包逻辑，将偏移单独传给定位写入口。
+[Guide 13 合同](../guide/13-program-runtime-standard-library.md#定位写与同步)的验证范围见
+[SPEC-1432](../specs/active/1432-positioned-file-write-and-sync.md)。
 
 ## 网络 owner 与 koven.net
 
