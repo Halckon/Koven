@@ -45,10 +45,14 @@ fn run_check_pair(text: &str) -> (Output, Output) {
 }
 
 fn check_in(dir: &TempDir, args: &[&str]) -> (Output, Output) {
+    run_in(dir, "check", args)
+}
+
+fn run_in(dir: &TempDir, command: &str, args: &[&str]) -> (Output, Output) {
     let run = |k02: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kovenc"));
         cmd.current_dir(&dir.0)
-            .arg("check")
+            .arg(command)
             .args(args)
             .env_remove(SHADOW)
             .env_remove(SHADOW_K02);
