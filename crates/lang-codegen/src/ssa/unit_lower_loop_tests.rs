@@ -396,7 +396,7 @@ fn nested_continue_targets_the_inner_while_header() {
     let (source, parsed) = parsed(
         &mut sources,
         "p/main.ko",
-        include_str!("test_fixtures/control_flow/nested_continue.ko"),
+        include_str!("test_fixtures/control_flow/nested_continue.ko.in"),
     );
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
     let (name_environment, type_environment) = standard_environments();
@@ -469,7 +469,7 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
     let (source, parsed) = parsed(
         &mut sources,
         "p/main.ko",
-        include_str!("test_fixtures/control_flow/nested_break.ko"),
+        include_str!("test_fixtures/control_flow/nested_break.ko.in"),
     );
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
     let (name_environment, type_environment) = standard_environments();

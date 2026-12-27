@@ -49,7 +49,7 @@ fn conditional(
 
 #[test]
 fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
-    let text = include_str!("../../test_fixtures/control_flow/nested_break.ko");
+    let text = include_str!("../../test_fixtures/control_flow/nested_break.ko.in");
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("p/main.ko", text)

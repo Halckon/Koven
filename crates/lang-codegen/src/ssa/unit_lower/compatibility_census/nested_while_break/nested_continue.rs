@@ -52,7 +52,7 @@ fn authored_jump(function: &Function, span: Span) -> (BlockId, BlockId) {
 
 #[test]
 fn original_nested_continue_reports_actual_default_route_and_inner_header() {
-    let text = include_str!("../../../test_fixtures/control_flow/nested_continue.ko");
+    let text = include_str!("../../../test_fixtures/control_flow/nested_continue.ko.in");
     for rooted in [false, true] {
         let unit = if rooted {
             UnitSource::analyze_rooted("p/main.ko", text)
