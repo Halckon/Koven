@@ -70,6 +70,45 @@ class PreviewManagerTests(unittest.TestCase):
         self.assertEqual(self.run_manager('list')['versions'], [])
         self.assertEqual(self.fixture.sibling.read_bytes(), b'user data untouched')
 
+    def test_dual_switch_rollback_and_uninstall_keep_legacy_compiler_usable(self):
+        legacy = self.install()['id']
+        self.run_manager('use', version=legacy)
+        self.archive, self.checksum = self.fixture.dual_tool_package(
+            prepare=lambda f, m: m.update(source_commit='b' * 40))
+        dual = self.install()['id']
+        self.run_manager('use', version=dual)
+        current = self.root / 'current/bin'
+        self.assertEqual((current / 'koven').read_bytes(), b'mock project driver')
+        self.assertEqual((current / 'kovenc').read_bytes(), b'mock binary')
+        self.run_manager('use', version=legacy)
+        self.assertFalse((current / 'koven').exists())
+        package = self.root / 'versions' / dual
+        path = package / 'manifest.json'
+        original = path.read_bytes()
+        for mutate in (lambda m: m['files'].pop('bin/koven'),
+                       lambda m: m.update(source_tree='c' * 40),
+                       lambda m: m['binaries']['bin/koven'].update(target='wrong'),
+                       lambda m: m.update(schema='koven.preview.v1')):
+            manifest = json.loads(original)
+            mutate(manifest)
+            path.write_text(json.dumps(manifest))
+            with self.assertRaises(ValueError):
+                self.run_manager('use', version=dual)
+            self.assertEqual(self.run_manager('list')['current'], legacy)
+        path.write_bytes(original)
+        (package / 'bin/koven').unlink()
+        with self.assertRaises(ValueError):
+            self.run_manager('use', version=dual)
+        self.run_manager('uninstall', version=dual)
+        self.assertEqual(self.run_manager('list')['current'], legacy)
+        self.assertEqual((current / 'kovenc').read_bytes(), b'mock binary')
+
+    def test_unlisted_driver_in_legacy_bin_is_never_activated(self):
+        legacy = self.install()['id']
+        (self.root / 'versions' / legacy / 'bin/koven').write_bytes(b'unverified')
+        with self.assertRaises(ValueError):
+            self.run_manager('use', version=legacy)
+
     def test_archive_name_does_not_collide_with_private_install_paths(self):
         for name in ('input.sha256', 'extracted'):
             with self.subTest(name=name):
