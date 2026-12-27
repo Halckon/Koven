@@ -37,24 +37,45 @@ pub(crate) fn export_target(output: &Path) -> Result<PathBuf, String> {
 }
 
 /// The protected path may be a not-yet-created test root below an existing alias.
-pub(crate) fn export_overlaps(target: &Path, protected: &Path) -> bool {
+pub(crate) fn export_overlaps(target: &Path, protected: &Path) -> Result<bool, String> {
     let overlaps = |p: &Path| {
         lang_cli_kernel::root_overlap::roots_logically_overlap_bytes(
             target.as_os_str().as_encoded_bytes(),
             p.as_os_str().as_encoded_bytes(),
         )
     };
-    overlaps(protected)
-        || protected
-            .ancestors()
-            .find_map(|ancestor| {
-                let mut base = ancestor.canonicalize().ok()?;
-                if ancestor != protected {
-                    base.push(protected.strip_prefix(ancestor).ok()?);
-                }
-                Some(overlaps(&base))
-            })
-            .unwrap_or(false)
+    if overlaps(protected) {
+        return Ok(true);
+    }
+    for ancestor in protected.ancestors() {
+        let Ok(base) = ancestor.canonicalize() else {
+            continue;
+        };
+        if ancestor == protected {
+            return Ok(overlaps(&base));
+        }
+        let suffix = protected
+            .strip_prefix(ancestor)
+            .map_err(|_| "invalid protected path")?;
+        if overlaps(&base.join(suffix)) {
+            return Ok(true);
+        }
+        // The target's parent already exists. Only the first missing component
+        // in that same directory can alias the proposed name. Ask the volume
+        // inside a private sibling so the real destination remains unpublished.
+        if target.parent() == Some(&base)
+            && let Some(name) = target.file_name()
+            && let Some(std::path::Component::Normal(other)) = suffix.components().next()
+            && !(name.as_encoded_bytes().is_ascii() && other.as_encoded_bytes().is_ascii())
+        {
+            let probe = git_cache::Stage::create(&base)?;
+            return fs::create_dir(probe.0.join(name))
+                .and_then(|_| probe.0.join(other).try_exists())
+                .map_err(|_| "cannot check output name equivalence".into());
+        }
+        return Ok(false);
+    }
+    Ok(false)
 }
 
 /// Build privately on the destination filesystem. Even an empty directory created
@@ -75,12 +96,12 @@ pub(crate) fn export_directory(
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(failed.into()),
     }
-    if let Some(home) = cache_home()
-        && ["git", "registry", "sources.toml"]
-            .iter()
-            .any(|name| export_overlaps(output, &home.join(name)))
-    {
-        return Err("output overlaps the source cache or configuration".into());
+    if let Some(home) = cache_home() {
+        for name in ["git", "registry", "sources.toml"] {
+            if export_overlaps(output, &home.join(name))? {
+                return Err("output overlaps the source cache or configuration".into());
+            }
+        }
     }
     let parent = output.parent().ok_or(failed)?;
     let stage = git_cache::Stage::create(parent).map_err(|_| failed)?;

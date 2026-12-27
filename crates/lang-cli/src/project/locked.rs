@@ -82,7 +82,8 @@ fn vendor(local: LocalGraph, dir: &Path, output: &Path) -> Result<(), String> {
         super::check_export_output(path, project, &output)?;
     }
     if !local.has_remote() {
-        local.finish().map_err(|e| e.to_string())?;
+        let graph = local.finish().map_err(|e| e.to_string())?;
+        discovery::discover_graph(graph, ProjectMode::Production).map_err(|e| e.to_string())?;
         return crate::package::export_directory(&output, |_| Ok(()));
     }
 

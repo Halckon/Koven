@@ -43,3 +43,10 @@ package_git、package_registry、project_cli、source_set_cli、test_cli、works
 
 复核补入大小写变体与反向软链接覆盖。采用已有逻辑根重叠判定，同一次导出复用已解析的目标。
 合流后 package_driver_cli 全部 28 项通过，包含另行验收的 4 项发布测试。
+
+## PR 复核
+
+纯 path 闭包缺少依赖生产源码根时曾返回成功。复用生产发现后返回 2，不创建交付目录。
+对尚未创建的路径，保留可移植的 ASCII 检查。非 ASCII 名称在目标卷的私有临时目录中比较，
+不占用最终输出名。实测本机卷将 `Épreuves`、小写开头和组合重音形式视为相同目录，
+修复前会写入测试根，修复后拒绝冲突并允许无关名称。合流后 package_driver_cli 30 项通过。

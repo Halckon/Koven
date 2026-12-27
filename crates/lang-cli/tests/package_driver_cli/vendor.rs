@@ -272,6 +272,18 @@ fn outputs_cannot_replace_existing_entries_or_pollute_sources_and_cache() {
 }
 
 #[test]
+fn local_export_rejects_a_missing_dependency_source_root_before_publication() {
+    let app = App::new();
+    app.declare("bridge={path='../bridge'}");
+    bridge(&app, "");
+    fs::remove_dir_all(app.0.join("bridge/src")).unwrap();
+    fails(app.run(VENDOR), "bridge/src");
+    assert!(!app.0.join("vendor").exists());
+    assert!(!app.0.join("report/koven.lock").exists());
+    assert!(!app.0.join("home").exists());
+}
+
+#[test]
 fn local_graph_needs_neither_lock_nor_home() {
     let app = App::new();
     app.declare("bridge={path='../bridge'}");

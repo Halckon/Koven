@@ -77,7 +77,7 @@ pub(crate) fn check_export_output(
         .map(String::as_str)
         .chain(["koven.lock", "koven.lock.tmp"])
     {
-        if crate::package::export_overlaps(output, &base.join(name)) {
+        if crate::package::export_overlaps(output, &base.join(name))? {
             return Err("output overlaps a project source root or lock".into());
         }
     }
