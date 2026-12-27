@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 import base64
 import subprocess
+import sys
 
 PATH = Path(__file__).resolve().parents[1] / 'preview_host.py'
 
@@ -65,6 +66,35 @@ class PreviewHostTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.host.verify_dyld_loads(text, Path('/private/tmp/kovenc'),
                                        [{'resolved': '/opt/homebrew/lib/expected.dylib'}])
+
+    def test_system_only_driver_requires_real_dyld_observations_and_never_relaxes_compiler(self):
+        trace = 'dyld[1]: <UUID> /usr/lib/libSystem.B.dylib\n'
+        driver = Path('/private/tmp/koven')
+        self.assertEqual(self.host.verify_dyld_loads(trace, driver, []), [])
+        for text, binary in [('', driver), (f'dyld[1]: <UUID> {driver}\n', driver),
+                             (trace, driver.with_name('kovenc'))]:
+            with self.assertRaises(ValueError):
+                self.host.verify_dyld_loads(text, binary, [])
+        host = {'system': 'Darwin', 'arch': 'arm64', 'minimum_os': '14.0',
+                'os_version': '14.8', 'libraries': [], 'actual_loaded': []}
+        self.assertFalse(self.host.compare_hosts(host, host, driver=True))
+        self.assertTrue(self.host.compare_hosts(host, host))
+
+    def test_system_only_driver_receipt_cannot_end_at_the_executable(self):
+        with mock.patch.object(sys, 'path', [str(PATH.parent), *sys.path]):
+            from check_preview_release import verify_install_loader
+
+        driver = Path('/private/tmp/bin/koven')
+        record = {'argv': [str(driver), '--help'], 'env': {'DYLD_PRINT_LIBRARIES': '1'},
+                  'exit': 0, 'timed_out': False, 'stdout_base64': base64.b64encode(b'usage: koven resolve\n')}
+        receipt = {'driver_host': {'system': 'Darwin', 'libraries': [], 'actual_loaded': []},
+                   'driver_host_inspection': {'commands': [record]}}
+        executable = f'dyld[1]: <UUID> {driver}\n'.encode()
+        record['stderr_base64'] = base64.b64encode(executable + b'dyld[1]: <UUID> /usr/lib/libSystem.B.dylib\n')
+        verify_install_loader(receipt, driver)
+        record['stderr_base64'] = base64.b64encode(executable)
+        with self.assertRaisesRegex(ValueError, 'dyld'):
+            verify_install_loader(receipt, driver)
 
     def test_failed_inspection_command_preserves_exit_and_original_bytes(self):
         evidence = {'commands': []}
