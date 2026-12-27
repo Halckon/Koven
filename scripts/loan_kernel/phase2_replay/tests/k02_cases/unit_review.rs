@@ -1,7 +1,15 @@
 //! SPEC-1438：原单元的正式结果和只读回放证据必须分开。成功也不产生可执行能力。
+#[path = "multifile.rs"]
+mod multifile;
+
 use super::*;
-use lang_frontend::ownership_checking::{
-    CompilationUnitOwnership, kernel_projection::shadow::k02::K02ShadowFunction,
+use lang_frontend::{
+    analysis::UnitNameSnapshot,
+    ownership_checking::{
+        CompilationUnitOwnership, kernel_projection::shadow::k02::K02ShadowFunction,
+    },
+    source::SourceId,
+    type_checking::CompilationUnitTypes,
 };
 
 // 同一轮 typed 结果可以多次检查所有权。每行单独保留产生它的分析，防止混入旧行。
@@ -15,12 +23,26 @@ fn shadow<'a>(
     owned: &'a CompilationUnitOwnership,
 ) -> Vec<Observation<'a>> {
     let snapshot = unit.snapshot;
+    shadow_for(
+        snapshot,
+        unit.validated.types(),
+        &[snapshot.parsed_files()[0].source_id()],
+        owned,
+    )
+}
+
+fn shadow_for<'a>(
+    snapshot: &UnitNameSnapshot,
+    typed: &CompilationUnitTypes,
+    users: &[SourceId],
+    owned: &'a CompilationUnitOwnership,
+) -> Vec<Observation<'a>> {
     k02_shadow_compare(
         snapshot.sources(),
         &snapshot.inputs(),
         snapshot.names(),
-        unit.validated.types(),
-        &[snapshot.parsed_files()[0].source_id()],
+        typed,
+        users,
         owned,
     )
     .into_iter()

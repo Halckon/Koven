@@ -20,6 +20,33 @@ class K02EntriesTest(unittest.TestCase):
         self.published = gate.publication(self.path, self.records)
         self.errors = self.published["diagnostics"]
 
+    def test_parameter_at_same_offset_in_same_named_caller_is_not_the_callee(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            caller = root / "Transfer.ko"
+            callee = root / "peer/Transfer.ko"
+            callee.parent.mkdir()
+            for path in (caller, callee):
+                path.write_bytes(self.path.read_bytes())
+            records = gate.expected_errors(caller, caller.read_text(encoding="utf-8"))
+            local = gate.publication(caller, records)
+            for error in records:
+                error["details"][1]["location"]["source"] = "peer/Transfer.ko"
+            with self.assertRaises(ValueError):
+                gate.verify(caller, records, records, local)
+            for error in local["diagnostics"]:
+                error["relatedInformation"][1]["location"]["uri"] = callee.as_uri()
+            gate.verify(caller, records, records, local)
+
+    def test_late_old_errors_cannot_follow_the_final_clear(self):
+        replies = {1: {"capabilities": {"positionEncoding": "utf-16"}}}
+        replies.update({key: None for key in (2, 3, 4, 6, 5, 99)})
+        stale = {key: [] for key in (2, 3, 4, 6, 5)}
+        with patch.object(gate.subprocess, "check_output", return_value=b""), \
+                patch.object(gate, "results", return_value=(replies, stale)):
+            with self.assertRaisesRegex(ValueError, "sequence"):
+                gate.lsp_batches("lang-lsp", {}, [], unit={})
+
     def test_lsp_boolean_and_float_do_not_match_integer_fields(self):
         for field, key, value in (
             (self.published, "version", True),

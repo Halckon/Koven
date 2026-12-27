@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""K02 正式诊断基线。CLI 影子关闭、开启、再关闭，LSP 在相同环境作旧路径对照。
-每轮都用新进程，不验证生产接管、实际回退或原单元清理。
+"""K02 正式诊断基线。单文件用新进程关闭、开启、再关闭 CLI 影子。
+项目启用 CLI 影子，同一 LSP 会话连续编辑。LSP 均作旧路径对照，不验证生产回退。
 """
 
 import argparse
 from io import BytesIO
+from itertools import product
 import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from check_agent_navigation import frame, opened, results
+from check_agent_navigation import (
+    MANIFEST, change, check_batches, frame, opened, references, results, source_set,
+)
 from check_agent_pilot import location, matches_fields
 import check_ownership_k02_shadow as shadow
 from loan_kernel.kernel_differential import load_unique_json
@@ -20,39 +23,43 @@ CASES = shadow.ROOT / "scripts/loan_kernel/phase2_replay/tests/k02_cases"
 MARKER = "/*中😀*/ "
 
 
+def moved_value(use, move, parameter):
+    return {
+        "schema": "koven.diagnostic", "version": 1, "severity": "error",
+        "code": "L0131", "message": "use of moved value", "primary": use,
+        "details": [
+            {"kind": "label", "location": move, "message": "value was moved here"},
+            {"kind": "label", "location": parameter, "message": "selected parameter declared here"},
+        ],
+    }
+
+
 def expected_errors(path, source, marker=""):
     """按原始行号和拼写定位，拒绝两端同步错序或误指另一次 take。"""
     parameter = location(path, source, 2, "fun take(" + marker, "own h: Handle")
     prefix = "    take(" + marker
-    return [{
-        "schema": "koven.diagnostic", "version": 1, "severity": "error",
-        "code": "L0131", "message": "use of moved value",
-        "primary": location(path, source, use, prefix, name),
-        "details": [
-            {"kind": "label", "location": location(path, source, move, prefix, name),
-             "message": "value was moved here"},
-            {"kind": "label", "location": parameter, "message": "selected parameter declared here"},
-        ],
-    } for name, move, use in [("h", 6, 7), ("a", 13, 15), ("b", 14, 16)]]
+    return [moved_value(location(path, source, use, prefix, name),
+                        location(path, source, move, prefix, name), parameter)
+            for name, move, use in [("h", 6, 7), ("a", 13, 15), ("b", 14, 16)]]
 
 
-def publication(path, records):
-    content = path.read_bytes()
-    uri = path.as_uri()
-
-    def position(offset):
+def publication(path, records, *, root=None, version=1):
+    def position(content, offset):
         prefix = content[:offset].decode()
         line = prefix.rsplit("\n", 1)[-1]
         return {"line": prefix.count("\n"), "character": len(line.encode("utf-16-le")) // 2}
 
-    def span(loc):
-        return {key: position(loc["byte_" + key]) for key in ("start", "end")}
+    def mapped(loc):
+        file = (root or path.parent) / loc["source"]
+        content = file.read_bytes()
+        span = {key: position(content, loc["byte_" + key]) for key in ("start", "end")}
+        return {"uri": file.as_uri(), "range": span}
 
-    return {"uri": uri, "version": 1, "diagnostics": [{
+    return {"uri": path.as_uri(), "version": version, "diagnostics": [{
         "source": "kovenc", "severity": 1, "code": d["code"], "message": d["message"],
-        "range": span(d["primary"]),
+        "range": mapped(d["primary"])["range"],
         "relatedInformation": [
-            {"location": {"uri": uri, "range": span(label["location"])}, "message": label["message"]}
+            {"location": mapped(label["location"]), "message": label["message"]}
             for label in d["details"]
         ],
     } for d in records]}
@@ -77,21 +84,49 @@ class StrictLspFrames(BytesIO):
         return body
 
 
-def lsp_publication(lsp, path, source, env):
+def lsp_batches(lsp, env, events, *, unit=None):
     init = {"capabilities": {"textDocument": {"publishDiagnostics": {"relatedInformation": True}}}}
+    if unit is not None:
+        init["initializationOptions"] = {"koven": {"sourceSet": unit}}
     request = b"".join([
         frame("initialize", init, 1), frame("initialized", {}),
-        opened({"uri": path.as_uri()}, 1, source),
+        *events,
         frame("shutdown", None, 99), frame("exit", None),
     ])
     output = subprocess.check_output([lsp], input=request, env=env, timeout=60)
     replies, batches = results(StrictLspFrames(output))
-    if set(replies) != {1, 99} or replies[99] is not None or set(batches) != {99}:
-        raise ValueError(f"{path.name}: unexpected LSP sequence: {replies!r}, {batches!r}")
+    # The probe assigns increasing IDs as publication barriers. A late stale
+    # batch after a clear must not pass merely because the same IDs exist.
+    barriers = sorted(batches.keys() - {99})
+    if list(replies) != [1, *barriers, 99] or replies[99] is not None:
+        raise ValueError(f"unexpected LSP sequence: {replies!r}, {batches!r}")
     if replies[1]["capabilities"]["positionEncoding"] != "utf-16":
         raise ValueError("expected UTF-16 positions")
+    return batches
+
+
+def lsp_publication(lsp, path, source, env):
+    batches = lsp_batches(lsp, env, [opened({"uri": path.as_uri()}, 1, source)])
+    if set(batches) != {99}:
+        raise ValueError(f"{path.name}: unexpected LSP batches: {batches!r}")
     published, = batches[99]
     return published
+
+
+def cli_check(cli, root, args, env, diag, cleanup):
+    result = subprocess.run([cli, "--message-format=json", "check", *args],
+                            cwd=root, env=env, capture_output=True, timeout=60)
+    if result.returncode != int(bool(diag)) or result.stdout:
+        raise ValueError(f"{args}: unexpected CLI result: {result!r}")
+    raw = result.stderr
+    if shadow.SWITCH in env:
+        header, sep, raw = raw.partition(b"\n")
+        # CLI 影子统计覆盖面比拟接管清单更宽，excluded 也有报告。
+        if not sep or shadow.parse(header.decode()) != shadow.K02Report(
+            functions=diag + cleanup, agree_diag=diag, agree_cleanup=cleanup
+        ):
+            raise ValueError(f"{args}: unexpected K02 report: {header!r}")
+    return raw
 
 
 def check(cli, lsp, path, diag, cleanup, marker=""):
@@ -102,18 +137,7 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
     del off[shadow.SWITCH]
     baseline = None
     for mode, env in (("off", off), ("on", on), ("off-again", off)):
-        result = subprocess.run([cli, "--message-format=json", "check", "./" + path.name],
-                                cwd=path.parent, env=env, capture_output=True, timeout=60)
-        if result.returncode != int(bool(expected)) or result.stdout:
-            raise ValueError(f"{path.name} ({mode}): unexpected CLI result: {result!r}")
-        raw = result.stderr
-        if mode == "on":
-            header, sep, raw = raw.partition(b"\n")
-            # CLI 影子统计覆盖面比拟接管清单更宽，excluded 也有报告。
-            if not sep or shadow.parse(header.decode()) != shadow.K02Report(
-                functions=diag + cleanup, agree_diag=diag, agree_cleanup=cleanup
-            ):
-                raise ValueError(f"{path.name}: unexpected K02 report: {header!r}")
+        raw = cli_check(cli, path.parent, ["./" + path.name], env, diag, cleanup)
         if baseline is None:
             baseline = raw
         elif raw != baseline:
@@ -121,6 +145,61 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
         verify(path, expected, [load_unique_json(line) for line in BytesIO(raw)],
                lsp_publication(lsp, path, source, env))
     print(f"{path.name}: CLI shadow off/on/off, LSP control, diagnostics={len(expected)}")
+
+
+def transfer_error(root, caller, peer):
+    def anchor(file, line, prefix, spelling):
+        loc = location(file, file.read_text(encoding="utf-8"), line, prefix, spelling)
+        return {**loc, "source": file.relative_to(root).as_posix()}
+
+    return moved_value(anchor(caller, 10, "    send(", "x"), anchor(caller, 9, "    send(", "x"),
+                       anchor(peer, 5, "fun take(", "own h: Handle"))
+
+
+def check_project(cli, lsp, root):
+    """同一 source-set 中依次引入两处错误，再逐个修复。每次发布都与真实项目检查对照。"""
+    manifest = root / "project.toml"
+    manifest.write_text(MANIFEST, encoding="utf-8")
+    template = (CASES / "project/Transfer.ko.in").read_text(encoding="utf-8")
+    files = [root / f"src/{pkg}/Transfer.ko" for pkg in ("a", "b")]
+    originals = {}
+    for path, peer in zip(files, reversed(files)):
+        path.parent.mkdir(parents=True)
+        text = template.replace("@PACKAGE@", path.parent.name).replace("@PEER@", peer.parent.name)
+        originals[path] = text
+        path.write_text(text, encoding="utf-8")
+    unit, uris = source_set(cli, manifest)
+    if (uris != {p.relative_to(root / "src").as_posix(): p.as_uri() for p in files}
+            or [(s["uri"], s["text"]) for s in unit["sources"]] !=
+            [(p.as_uri(), originals[p]) for p in files]):
+        raise ValueError(f"unexpected project sources: {uris!r}")
+
+    # 每次发出 references 请求作为发布边界，避免只比较最终的空诊断。
+    env = shadow.k02_environment(dict(os.environ))
+    events = [references({"uri": files[0].as_uri()}, 2)]
+    versions = {p: None for p in files}
+    wanted = {2: [publication(p, [], version=None) for p in files]}
+    for key, (version, path) in enumerate(product((1, 2), files), 3):
+        doc = {"uri": path.as_uri()}
+        text = originals[path]
+        if version == 1:
+            text = text.replace("send(y)", "send(x)")
+        path.write_text(text, encoding="utf-8")
+        event = opened(doc, 1, text) if version == 1 else change(doc, 2, text)
+        events.extend([event, references(doc, key)])
+        versions[path] = version
+        expected = [transfer_error(root, p, peer) for p, peer in zip(files, reversed(files))
+                    if versions[p] == 1]
+        raw = cli_check(cli, root, ["--project", manifest.name], env, len(expected), 4 - len(expected))
+        records = [load_unique_json(line) for line in BytesIO(raw)]
+        if not matches_fields(records, expected):
+            raise ValueError(f"project edit {key}: wrong cross-file diagnostics: {records!r}")
+        wanted[key] = [
+            publication(p, [d for d in records if root / d["primary"]["source"] == p],
+                        root=root, version=versions[p]) for p in files
+        ]
+    check_batches(lsp_batches(lsp, env, events, unit=unit), wanted)
+    print("K02 project: CLI shadow on, LSP source-set control, diagnostics=1/2/1/0")
 
 
 if __name__ == "__main__":
@@ -137,3 +216,4 @@ if __name__ == "__main__":
         source = (CASES / "rejected.ko").read_text(encoding="utf-8")
         variant.write_text(source.replace("take(", "take(" + MARKER), encoding="utf-8")
         check(cli, lsp, variant, 2, 1, MARKER)
+        check_project(cli, lsp, Path(tmp).resolve())

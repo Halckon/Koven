@@ -55,6 +55,8 @@
   正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
   [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
   拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
+  [多文件回放](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/multifile.rs)将同名、同字节区间的
+  两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
   [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
   核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。CLI 汇总中的 agree_cleanup 包括未发布清理的接受项。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
