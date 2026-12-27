@@ -30,6 +30,32 @@ archive() {
     printf '%s  %s\n' "$3" "$2" | sha256sum --check -
 }
 case "$1" in
+rg-cli|xsv-cli)
+if [[ "$1" == rg-cli ]]; then
+    checkout ripgrep BurntSushi/ripgrep 669cb4c755db20b26c3af3d923c042ae224c7496
+    dir=ripgrep; name=rg; test_name=integration
+else
+    checkout xsv BurntSushi/xsv 2b4cbaa0eecf7b507a612632fe00289b1b358c15
+    dir=xsv; name=xsv; test_name=tests
+fi
+(
+    cd "$dir"
+    # Build the integration executable without running unrelated tests.
+    export CARGO_TARGET_DIR="$WORK/rust-$name"
+    cargo test --locked --no-run --test "$test_name" --message-format=json > "$WORK/$name-build.jsonl"
+    python3 - "$name" "$test_name" "$WORK" <<'PYTHON'
+import json, sys, shutil
+from pathlib import Path
+name, target, work = sys.argv[1:]
+events = map(json.loads, (Path(work)/(name+"-build.jsonl")).read_text().splitlines())
+binaries = {e["target"]["name"]: e["executable"] for e in events
+            if e.get("reason") == "compiler-artifact" and e.get("executable")}
+for key, filename in ((name, name), (target, name+"-test")):
+    shutil.copy(binaries[key], Path(work)/"upstream/bin"/filename)
+PYTHON
+    git diff --exit-code HEAD --
+)
+;;
 go)
 archive https://go.dev/dl/go1.27.3.linux-amd64.tar.gz "$WORK/go.tar.gz" \
     65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40
