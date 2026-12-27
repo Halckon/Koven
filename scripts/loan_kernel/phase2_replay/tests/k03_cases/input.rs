@@ -12,6 +12,10 @@ pub(super) fn source(exchange: bool, style: SecondCall) -> String {
     } else {
         ("left", "right")
     };
+    source_with_roots(write, read, style)
+}
+
+pub(super) fn source_with_roots(write: &str, read: &str, style: SecondCall) -> String {
     let arguments = match style {
         SecondCall::Positional => format!("&{write}, {read}"),
         SecondCall::ReversedNamed => format!("other = {read}, target = &{write}"),

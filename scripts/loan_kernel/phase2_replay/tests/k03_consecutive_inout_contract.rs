@@ -4,6 +4,9 @@ mod call_graph;
 #[allow(dead_code)]
 mod call_loans;
 #[allow(dead_code)]
+#[path = "baseline/compare.rs"]
+mod compare;
+#[allow(dead_code)]
 #[path = "call_graph/guarded.rs"]
 mod guarded;
 #[allow(dead_code)]
@@ -13,6 +16,8 @@ mod input;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
+#[path = "host/rejected.rs"]
+mod rejected;
 
 use call_graph::Kind;
 use call_loans::{Effect, Event, Evidence};
@@ -21,6 +26,92 @@ use lang_frontend::ownership_checking::{
     LoanKind, UnitDropPoint, UnitIterationCleanupAction as Cleanup, UnitLoanAction as Action,
     kernel_projection::project_function,
 };
+use lang_frontend_kernel::{
+    Failure,
+    input::{Mode, Op},
+};
+
+#[test]
+fn second_call_conflict_follows_argument_order_and_selected_root() -> Result<(), String> {
+    for style in [Positional, ReversedNamed] {
+        for (root, name) in ["left", "right"].into_iter().enumerate() {
+            let source = input::source_with_roots(name, name, style);
+            check_conflict(&source, style, root)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_conflict(source: &str, style: SecondCall, root: usize) -> Result<(), String> {
+    call_graph::with_source(source, |unit| {
+        let body = unit.function("transfer")?;
+        let graph = body.project()?;
+        let trace = call_loans::reference(&body, &graph)?;
+        let f = body.facts();
+        let projection = project_function(source, f.ast, f.names, f.typed, body.declaration())?;
+        let input = projection.single()?;
+        call_loans::slots::verify(&body, &graph, input)?;
+        let calls: Vec<_> = input.blocks[input.entry]
+            .statements
+            .iter()
+            .filter_map(|s| {
+                let Op::CallUnit {
+                    callee, arguments, ..
+                } = &s.op
+                else {
+                    return None;
+                };
+                Some((arguments.as_slice(), &input.callees[*callee]))
+            })
+            .collect();
+        let [(first @ [_, _], _), ([earlier, later], modes), ([take], _)] = calls[..] else {
+            return Err("expected two inspections followed by one consume".into());
+        };
+        assert_eq!([first[0].local, first[1].local], [0, 1]);
+        assert_eq!([earlier.local, later.local, take.local], [root; 3]);
+        let (roles, selected) = match style {
+            Positional => ([Mode::Inout, Mode::Shared], 1),
+            ReversedNamed => ([Mode::Shared, Mode::Inout], 0),
+        };
+        assert_eq!([modes[0].mode, modes[1].mode], roles);
+        let parameters = unit.function("inspect")?.signature().parameters();
+        let formal = host::bytes(parameters[selected].span());
+        let expected = ("L0135", later.span, earlier.span, Some(formal));
+        assert_eq!(trace.errors, [expected]);
+        assert_eq!(
+            projection.check(),
+            Err(Failure::Reject {
+                code: "LOAN_CONFLICT",
+                local: root,
+                span: later.span,
+                conflict: Some(earlier.span),
+            })
+        );
+        let owned = unit.observe()?;
+        assert_eq!(trace.verify(unit, &owned)?, Evidence::Rejected);
+        rejected::assert_unpublished(&owned);
+        let id = f.ast.source_id();
+        assert_eq!(
+            compare::compare_observed(owned.clone(), id, trace.errors.into_iter())?,
+            compare::Comparison::Match
+        );
+
+        // 分别把主位置或起点错挂到第一次调用的同根实参，或换成另一个同型形参。
+        let prior = first[root].span;
+        let other = host::bytes(parameters[1 - selected].span());
+        for wrong in [
+            ("L0135", prior, earlier.span, Some(formal)),
+            ("L0135", later.span, prior, Some(formal)),
+            ("L0135", later.span, earlier.span, Some(other)),
+        ] {
+            assert!(matches!(
+                compare::compare_observed(owned.clone(), id, [wrong].into_iter())?,
+                compare::Comparison::Different(_)
+            ));
+        }
+        Ok(())
+    })
+}
 
 #[test]
 fn borrow_same_root_twice_then_consume() -> Result<(), String> {
