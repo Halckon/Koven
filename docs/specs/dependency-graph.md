@@ -8,18 +8,11 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1225 份"))
+ARCH(("已完成<br/>archive 1236 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1438["S1438<br/>K02 拒绝单元整体回退离线验证"]
-  S1439["S1439<br/>K02 双入口诊断与撤回基线"]
-  S1440["S1440<br/>K02 维护成本与逐笔归因复核"]
-  S1441["S1441<br/>K04 分支替换与原生析构顺序"]
-  S1442["S1442<br/>K03 连续独占调用原生对照"]
-  S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
-  S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
   S1446["S1446<br/>K02 同槽纯移动值的释放计数"]
   S1447["S1447<br/>K02 多错求值顺序与来源角色"]
   S1448["S1448<br/>K02 随机差分的目标函数覆盖"]
@@ -82,13 +75,6 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1408
-ARCH --> S1438
-ARCH --> S1439
-ARCH --> S1440
-ARCH --> S1441
-ARCH --> S1442
-ARCH --> S1443
-ARCH --> S1445
 ARCH --> S1446
 ARCH --> S1447
 ARCH --> S1448
@@ -126,13 +112,6 @@ ARCH --> S1483
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1438 | active | [1438-k02-unit-fallback.md](active/1438-k02-unit-fallback.md) |
-| SPEC-1439 | active | [1439-k02-entry-parity.md](active/1439-k02-entry-parity.md) |
-| SPEC-1440 | active | [1440-k02-cost-evidence.md](active/1440-k02-cost-evidence.md) |
-| SPEC-1441 | active | [1441-k04-native-replay.md](active/1441-k04-native-replay.md) |
-| SPEC-1442 | active | [1442-k03-native-inout.md](active/1442-k03-native-inout.md) |
-| SPEC-1443 | active | [1443-k02-multifile.md](active/1443-k02-multifile.md) |
-| SPEC-1445 | active | [1445-k02-whole-move-matrix.md](active/1445-k02-whole-move-matrix.md) |
 | SPEC-1446 | active | [1446-k02-immediate-releases.md](active/1446-k02-immediate-releases.md) |
 | SPEC-1447 | active | [1447-k02-diagnostic-order.md](active/1447-k02-diagnostic-order.md) |
 | SPEC-1448 | active | [1448-k02-fuzz-coverage.md](active/1448-k02-fuzz-coverage.md) |
@@ -174,4 +153,4 @@ ARCH --> S1483
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1225 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1236 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

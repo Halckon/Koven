@@ -1,18 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="149256" height="22084" viewBox="0 0 149256 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="148464" height="22084" viewBox="0 0 148464 22084" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="149256" height="22084" fill="#ffffff"/>
+  <rect width="148464" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140464" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70272" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1225 份）</text>
-  <rect x="140568" y="342" width="6352" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="143744" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
-  <rect x="146984" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="147124" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
-  <rect x="147328" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="148260" y="362" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
+  <text x="70272" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1236 份）</text>
+  <rect x="140568" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="143348" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="146192" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="146332" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
+  <rect x="146536" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="147468" y="362" text-anchor="middle" font-size="13" fill="#64748b">v0.44（draft）</text>
   <path d="M 180 138 C 180 170, 180 188, 180 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 444 344, 444 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 138 C 180 170, 180 500, 180 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1036,7 +1036,7 @@
   <path d="M 180 8268 C 180 8300, 180 8612, 180 8644" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8268 C 180 8300, 180 8768, 180 8800" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8268 C 180 8300, 708 8300, 708 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 564 8213 C 73784 8213, 73784 8369, 147004 8369" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 564 8213 C 73388 8213, 73388 8369, 146212 8369" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 444 8250 C 444 8282, 444 8300, 444 8332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 180 8406 C 180 8438, 180 8456, 180 8488" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 7044 138 C 7044 170, 1500 188, 1500 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1072,13 +1072,13 @@
   <path d="M 9156 138 C 9156 170, 6780 188, 6780 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 9948 138 C 9948 170, 1764 188, 1764 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 294 C 1500 326, 1236 344, 1236 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 74484 257, 74484 422, 147348 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 74616 257, 74616 422, 147612 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74088 257, 74088 422, 146556 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74220 257, 74220 422, 146820 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74352 257, 74352 413, 147084 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74484 257, 74484 413, 147348 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74616 257, 74616 413, 147612 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 74748 257, 74748 413, 147876 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 74880 257, 74880 413, 148140 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 75012 257, 75012 413, 148404 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 75144 257, 75144 413, 148668 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 257 C 75276 257, 75276 422, 148932 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1620 257 C 74880 257, 74880 422, 148140 422" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1620 257 C 71104 257, 71104 7130, 140588 7130" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 140588 7130 C 70972 7130, 70972 7277, 1356 7277" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 140588 7130 C 71104 7130, 71104 7286, 1620 7286" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1647,26 +1647,30 @@
   <path d="M 13908 276 C 13908 308, 11004 344, 11004 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 13908 276 C 13908 308, 11268 344, 11268 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 134148 101 C 137368 101, 137368 7589, 140588 7589" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14292 257 C 77440 257, 77440 413, 140588 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14292 257 C 78232 257, 78232 413, 142172 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14172 294 C 14172 326, 12060 344, 12060 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14292 257 C 77836 257, 77836 413, 141380 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14436 294 C 14436 326, 11532 344, 11532 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14556 257 C 77968 257, 77968 413, 141380 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14820 257 C 77968 257, 77968 404, 141116 404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14556 257 C 77572 257, 77572 413, 140588 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14700 294 C 14700 326, 12588 344, 12588 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14820 257 C 77836 257, 77836 413, 140852 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 14820 257 C 78232 257, 78232 413, 141644 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 14820 257 C 78628 257, 78628 413, 142436 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 15084 257 C 77968 257, 77968 413, 140852 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 14964 294 C 14964 326, 12324 344, 12324 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 15084 257 C 78100 257, 78100 413, 141116 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 15084 257 C 78496 257, 78496 413, 141908 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 15084 257 C 78892 257, 78892 413, 142700 413" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 15228 276 C 15228 308, 11796 344, 11796 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2556 6516 C 2556 6548, 3084 6584, 3084 6616" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11532 432 C 11532 464, 6516 500, 6516 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 76120 404, 76120 560, 140588 560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11532 432 C 11532 464, 6780 500, 6780 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11532 432 C 11532 464, 7044 500, 7044 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11532 432 C 11532 464, 7308 500, 7308 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11652 404 C 76120 404, 76120 569, 140588 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 76252 404, 76252 569, 140852 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 76384 404, 76384 569, 141116 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 76516 404, 76516 569, 141380 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 76648 404, 76648 569, 141644 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11652 404 C 76648 404, 76648 560, 141644 560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 76780 404, 76780 569, 141908 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 76912 404, 76912 569, 142172 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 77044 404, 77044 560, 142436 560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 11652 404 C 77044 404, 77044 569, 142436 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 77176 404, 77176 569, 142700 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 77308 404, 77308 569, 142964 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 77440 404, 77440 569, 143228 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -1680,20 +1684,20 @@
   <path d="M 11652 404 C 78496 404, 78496 569, 145340 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 78628 404, 78628 569, 145604 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11652 404 C 78760 404, 78760 569, 145868 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 78892 404, 78892 569, 146132 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 79024 404, 79024 569, 146396 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 11652 404 C 79156 404, 79156 569, 146660 569" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11796 450 C 11796 482, 5988 500, 5988 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 11796 450 C 11796 482, 6252 500, 6252 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 606 C 5988 638, 5460 656, 5460 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6252 588 C 6252 620, 5724 656, 5724 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 6636 569 C 73612 569, 73612 725, 140588 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 6636 569 C 74140 569, 74140 725, 141644 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 143348 606 C 143348 638, 140972 656, 140972 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 143348 606 C 143348 638, 141500 656, 141500 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 140972 762 C 140972 794, 140708 812, 140708 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 143612 606 C 143612 638, 141236 656, 141236 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 141500 762 C 141500 794, 140972 812, 140972 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6516 606 C 6516 638, 5988 656, 5988 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6516 606 C 6516 638, 6252 656, 6252 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6636 569 C 74008 569, 74008 725, 141380 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5460 762 C 5460 794, 4932 812, 4932 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5724 762 C 5724 794, 5196 812, 5196 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 142556 606 C 142556 638, 140708 656, 140708 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 142556 606 C 142556 638, 141236 656, 141236 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 140708 762 C 140708 794, 140708 812, 140708 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 142820 606 C 142820 638, 140972 656, 140972 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 141236 762 C 141236 794, 140972 812, 140972 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -2861,10 +2865,10 @@
   <text x="7044" y="87" text-anchor="middle" font-size="13">SPEC-0291</text>
   <text x="7044" y="105" text-anchor="middle" font-size="13">非空只读 Map 构造与插入</text>
   <text x="7044" y="123" text-anchor="middle" font-size="13">序共享存储</text>
-  <rect x="147004" y="8332" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="147124" y="8355" text-anchor="middle" font-size="13" font-weight="600">SPEC-0292</text>
-  <text x="147124" y="8373" text-anchor="middle" font-size="13">链内立即消费序列与 owne</text>
-  <text x="147124" y="8391" text-anchor="middle" font-size="13">d 结果</text>
+  <rect x="146212" y="8332" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="146332" y="8355" text-anchor="middle" font-size="13" font-weight="600">SPEC-0292</text>
+  <text x="146332" y="8373" text-anchor="middle" font-size="13">链内立即消费序列与 owne</text>
+  <text x="146332" y="8391" text-anchor="middle" font-size="13">d 结果</text>
   <rect x="7188" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="7308" y="87" text-anchor="middle" font-size="13">SPEC-0293</text>
   <text x="7308" y="105" text-anchor="middle" font-size="13">PR 普通文档追加提交复用真</text>
@@ -3029,37 +3033,37 @@
   <text x="1236" y="399" text-anchor="middle" font-size="13">SPEC-0333</text>
   <text x="1236" y="417" text-anchor="middle" font-size="13">静态 Map 返回调用的双入</text>
   <text x="1236" y="435" text-anchor="middle" font-size="13">口闭合</text>
-  <rect x="147348" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="147468" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0334</text>
-  <text x="147468" y="417" text-anchor="middle" font-size="13">String nullabl</text>
-  <text x="147468" y="435" text-anchor="middle" font-size="13">e 表示与 Map 组合 A</text>
-  <text x="147468" y="453" text-anchor="middle" font-size="13">BI 前置</text>
-  <rect x="147612" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="147732" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0335</text>
-  <text x="147732" y="417" text-anchor="middle" font-size="13">Map Borrow 结果的</text>
-  <text x="147732" y="435" text-anchor="middle" font-size="13"> caller contin</text>
-  <text x="147732" y="453" text-anchor="middle" font-size="13">uation 证明</text>
+  <rect x="146556" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="146676" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0334</text>
+  <text x="146676" y="417" text-anchor="middle" font-size="13">String nullabl</text>
+  <text x="146676" y="435" text-anchor="middle" font-size="13">e 表示与 Map 组合 A</text>
+  <text x="146676" y="453" text-anchor="middle" font-size="13">BI 前置</text>
+  <rect x="146820" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="146940" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0335</text>
+  <text x="146940" y="417" text-anchor="middle" font-size="13">Map Borrow 结果的</text>
+  <text x="146940" y="435" text-anchor="middle" font-size="13"> caller contin</text>
+  <text x="146940" y="453" text-anchor="middle" font-size="13">uation 证明</text>
+  <rect x="147084" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="147204" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0336</text>
+  <text x="147204" y="417" text-anchor="middle" font-size="13">Single 函数值的 ow</text>
+  <text x="147204" y="435" text-anchor="middle" font-size="13">ned Map 结果交付</text>
+  <rect x="147348" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="147468" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0337</text>
+  <text x="147468" y="417" text-anchor="middle" font-size="13">Single Map 条件结</text>
+  <text x="147468" y="435" text-anchor="middle" font-size="13">果与重绑 owner 运输</text>
+  <rect x="147612" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="147732" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0338</text>
+  <text x="147732" y="417" text-anchor="middle" font-size="13">Never 条件的普通求值与</text>
+  <text x="147732" y="435" text-anchor="middle" font-size="13"> provider 不获取</text>
   <rect x="147876" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="147996" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0336</text>
-  <text x="147996" y="417" text-anchor="middle" font-size="13">Single 函数值的 ow</text>
-  <text x="147996" y="435" text-anchor="middle" font-size="13">ned Map 结果交付</text>
-  <rect x="148140" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="148260" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0337</text>
-  <text x="148260" y="417" text-anchor="middle" font-size="13">Single Map 条件结</text>
-  <text x="148260" y="435" text-anchor="middle" font-size="13">果与重绑 owner 运输</text>
-  <rect x="148404" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="148524" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0338</text>
-  <text x="148524" y="417" text-anchor="middle" font-size="13">Never 条件的普通求值与</text>
-  <text x="148524" y="435" text-anchor="middle" font-size="13"> provider 不获取</text>
-  <rect x="148668" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="148788" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0339</text>
-  <text x="148788" y="417" text-anchor="middle" font-size="13">Unit 值实参与待决调用求</text>
-  <text x="148788" y="435" text-anchor="middle" font-size="13">值</text>
-  <rect x="148932" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="149052" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0340</text>
-  <text x="149052" y="417" text-anchor="middle" font-size="13">名义类型 nullable </text>
-  <text x="149052" y="435" text-anchor="middle" font-size="13">retest view 的普</text>
-  <text x="149052" y="453" text-anchor="middle" font-size="13">通读取</text>
+  <text x="147996" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0339</text>
+  <text x="147996" y="417" text-anchor="middle" font-size="13">Unit 值实参与待决调用求</text>
+  <text x="147996" y="435" text-anchor="middle" font-size="13">值</text>
+  <rect x="148140" y="376" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="148260" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-0340</text>
+  <text x="148260" y="417" text-anchor="middle" font-size="13">名义类型 nullable </text>
+  <text x="148260" y="435" text-anchor="middle" font-size="13">retest view 的普</text>
+  <text x="148260" y="453" text-anchor="middle" font-size="13">通读取</text>
   <rect x="140588" y="7084" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="140708" y="7107" text-anchor="middle" font-size="13" font-weight="600">SPEC-0341</text>
   <text x="140708" y="7125" text-anchor="middle" font-size="13">D10 统一 compila</text>
@@ -7071,160 +7075,173 @@
   <text x="15756" y="243" text-anchor="middle" font-size="13">SPEC-1432</text>
   <text x="15756" y="261" text-anchor="middle" font-size="13">普通文件定位写与文件、目录同</text>
   <text x="15756" y="279" text-anchor="middle" font-size="13">步</text>
-  <rect x="140588" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140708" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1438</text>
-  <text x="140708" y="729" text-anchor="middle" font-size="13">K02 拒绝单元整体回退离线</text>
-  <text x="140708" y="747" text-anchor="middle" font-size="13">验证</text>
-  <rect x="140588" y="532" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140708" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1439</text>
-  <text x="140708" y="573" text-anchor="middle" font-size="13">K02 双入口诊断与撤回基线</text>
-  <rect x="140588" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140708" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1440</text>
-  <text x="140708" y="417" text-anchor="middle" font-size="13">K02 维护成本与逐笔归因复</text>
-  <text x="140708" y="435" text-anchor="middle" font-size="13">核</text>
-  <rect x="140852" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140972" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1441</text>
-  <text x="140972" y="417" text-anchor="middle" font-size="13">K04 分支替换与原生析构顺</text>
-  <text x="140972" y="435" text-anchor="middle" font-size="13">序</text>
-  <rect x="141116" y="376" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1442</text>
-  <text x="141236" y="417" text-anchor="middle" font-size="13">K03 连续独占调用原生对照</text>
+  <rect x="5868" y="688" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5988" y="711" text-anchor="middle" font-size="13">SPEC-1433</text>
+  <text x="5988" y="729" text-anchor="middle" font-size="13">K02 生产接管评审</text>
+  <rect x="4812" y="844" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4932" y="867" text-anchor="middle" font-size="13">SPEC-1434</text>
+  <text x="4932" y="885" text-anchor="middle" font-size="13">按锁交付源码与严格离线复现</text>
+  <rect x="2964" y="6616" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3084" y="6639" text-anchor="middle" font-size="13">SPEC-1435</text>
+  <text x="3084" y="6657" text-anchor="middle" font-size="13">双工具 Preview 发行</text>
+  <text x="3084" y="6675" text-anchor="middle" font-size="13">与版本切换</text>
+  <rect x="5076" y="844" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="867" text-anchor="middle" font-size="13">SPEC-1436</text>
+  <text x="5196" y="885" text-anchor="middle" font-size="13">私有源发布准备与归属协议验证</text>
+  <rect x="6132" y="688" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="6252" y="711" text-anchor="middle" font-size="13">SPEC-1438</text>
+  <text x="6252" y="729" text-anchor="middle" font-size="13">K02 拒绝单元整体回退离线</text>
+  <text x="6252" y="747" text-anchor="middle" font-size="13">验证</text>
+  <rect x="6660" y="532" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="6780" y="555" text-anchor="middle" font-size="13">SPEC-1439</text>
+  <text x="6780" y="573" text-anchor="middle" font-size="13">K02 双入口诊断与撤回基线</text>
+  <rect x="11940" y="376" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="12060" y="399" text-anchor="middle" font-size="13">SPEC-1440</text>
+  <text x="12060" y="417" text-anchor="middle" font-size="13">K02 维护成本与逐笔归因复</text>
+  <text x="12060" y="435" text-anchor="middle" font-size="13">核</text>
+  <rect x="12204" y="376" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="12324" y="399" text-anchor="middle" font-size="13">SPEC-1441</text>
+  <text x="12324" y="417" text-anchor="middle" font-size="13">K04 分支替换与原生析构顺</text>
+  <text x="12324" y="435" text-anchor="middle" font-size="13">序</text>
+  <rect x="12468" y="376" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="12588" y="399" text-anchor="middle" font-size="13">SPEC-1442</text>
+  <text x="12588" y="417" text-anchor="middle" font-size="13">K03 连续独占调用原生对照</text>
+  <rect x="6924" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="7044" y="555" text-anchor="middle" font-size="13">SPEC-1443</text>
+  <text x="7044" y="573" text-anchor="middle" font-size="13">K02 多文件同名来源与整单</text>
+  <text x="7044" y="591" text-anchor="middle" font-size="13">元边界</text>
+  <rect x="7188" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="7308" y="555" text-anchor="middle" font-size="13">SPEC-1445</text>
+  <text x="7308" y="573" text-anchor="middle" font-size="13">K02 同型资源整值操作的有</text>
+  <text x="7308" y="591" text-anchor="middle" font-size="13">界验证</text>
+  <rect x="140588" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140708" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1446</text>
+  <text x="140708" y="573" text-anchor="middle" font-size="13">K02 同槽纯移动值的释放计</text>
+  <text x="140708" y="591" text-anchor="middle" font-size="13">数</text>
   <rect x="140852" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140972" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1443</text>
-  <text x="140972" y="573" text-anchor="middle" font-size="13">K02 多文件同名来源与整单</text>
-  <text x="140972" y="591" text-anchor="middle" font-size="13">元边界</text>
+  <text x="140972" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1447</text>
+  <text x="140972" y="573" text-anchor="middle" font-size="13">K02 多错求值顺序与来源角</text>
+  <text x="140972" y="591" text-anchor="middle" font-size="13">色</text>
+  <rect x="140588" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140708" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1448</text>
+  <text x="140708" y="417" text-anchor="middle" font-size="13">K02 随机差分的目标函数覆</text>
+  <text x="140708" y="435" text-anchor="middle" font-size="13">盖</text>
   <rect x="141116" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1445</text>
-  <text x="141236" y="573" text-anchor="middle" font-size="13">K02 同型资源整值操作的有</text>
-  <text x="141236" y="591" text-anchor="middle" font-size="13">界验证</text>
+  <text x="141236" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1450</text>
+  <text x="141236" y="573" text-anchor="middle" font-size="13">K02 只读对照的产物来源核</text>
+  <text x="141236" y="591" text-anchor="middle" font-size="13">验</text>
   <rect x="141380" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141500" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1446</text>
-  <text x="141500" y="573" text-anchor="middle" font-size="13">K02 同槽纯移动值的释放计</text>
-  <text x="141500" y="591" text-anchor="middle" font-size="13">数</text>
-  <rect x="141644" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141764" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1447</text>
-  <text x="141764" y="573" text-anchor="middle" font-size="13">K02 多错求值顺序与来源角</text>
-  <text x="141764" y="591" text-anchor="middle" font-size="13">色</text>
-  <rect x="141380" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141500" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1448</text>
-  <text x="141500" y="417" text-anchor="middle" font-size="13">K02 随机差分的目标函数覆</text>
-  <text x="141500" y="435" text-anchor="middle" font-size="13">盖</text>
+  <text x="141500" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1451</text>
+  <text x="141500" y="573" text-anchor="middle" font-size="13">K02 同签名调用的声明与实</text>
+  <text x="141500" y="591" text-anchor="middle" font-size="13">参归属</text>
+  <rect x="141644" y="532" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141764" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1452</text>
+  <text x="141764" y="573" text-anchor="middle" font-size="13">K02 整根转移与实例归属</text>
   <rect x="141908" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142028" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1450</text>
-  <text x="142028" y="573" text-anchor="middle" font-size="13">K02 只读对照的产物来源核</text>
-  <text x="142028" y="591" text-anchor="middle" font-size="13">验</text>
+  <text x="142028" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1453</text>
+  <text x="142028" y="573" text-anchor="middle" font-size="13">K02 整根转移后的拒绝与回</text>
+  <text x="142028" y="591" text-anchor="middle" font-size="13">退</text>
   <rect x="142172" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142292" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1451</text>
-  <text x="142292" y="573" text-anchor="middle" font-size="13">K02 同签名调用的声明与实</text>
-  <text x="142292" y="591" text-anchor="middle" font-size="13">参归属</text>
-  <rect x="142436" y="532" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142556" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1452</text>
-  <text x="142556" y="573" text-anchor="middle" font-size="13">K02 整根转移与实例归属</text>
-  <rect x="142700" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142820" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1453</text>
-  <text x="142820" y="573" text-anchor="middle" font-size="13">K02 整根转移后的拒绝与回</text>
-  <text x="142820" y="591" text-anchor="middle" font-size="13">退</text>
-  <rect x="142964" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="143084" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1454</text>
-  <text x="143084" y="573" text-anchor="middle" font-size="13">K02 只读对照核验历史移动</text>
-  <text x="143084" y="591" text-anchor="middle" font-size="13">标签角色</text>
-  <rect x="141644" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141764" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1455</text>
-  <text x="141764" y="417" text-anchor="middle" font-size="13">K03 连续独占调用与倒序具</text>
-  <text x="141764" y="435" text-anchor="middle" font-size="13">名实参</text>
-  <rect x="143228" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="143348" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1456</text>
-  <text x="143348" y="573" text-anchor="middle" font-size="13">K02 分开报告清理核对和未</text>
-  <text x="143348" y="591" text-anchor="middle" font-size="13">发布清理</text>
-  <rect x="141908" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142028" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1457</text>
-  <text x="142028" y="417" text-anchor="middle" font-size="13">K04 when 路径的投影</text>
-  <text x="142028" y="435" text-anchor="middle" font-size="13">与原生析构</text>
-  <rect x="140852" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="140972" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1458</text>
-  <text x="140972" y="729" text-anchor="middle" font-size="13">K02 双入口和随机差分核对</text>
-  <text x="140972" y="747" text-anchor="middle" font-size="13">清理证据</text>
+  <text x="142292" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1454</text>
+  <text x="142292" y="573" text-anchor="middle" font-size="13">K02 只读对照核验历史移动</text>
+  <text x="142292" y="591" text-anchor="middle" font-size="13">标签角色</text>
+  <rect x="140852" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140972" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1455</text>
+  <text x="140972" y="417" text-anchor="middle" font-size="13">K03 连续独占调用与倒序具</text>
+  <text x="140972" y="435" text-anchor="middle" font-size="13">名实参</text>
+  <rect x="142436" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="142556" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1456</text>
+  <text x="142556" y="573" text-anchor="middle" font-size="13">K02 分开报告清理核对和未</text>
+  <text x="142556" y="591" text-anchor="middle" font-size="13">发布清理</text>
+  <rect x="141116" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1457</text>
+  <text x="141236" y="417" text-anchor="middle" font-size="13">K04 when 路径的投影</text>
+  <text x="141236" y="435" text-anchor="middle" font-size="13">与原生析构</text>
+  <rect x="140588" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140708" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1458</text>
+  <text x="140708" y="729" text-anchor="middle" font-size="13">K02 双入口和随机差分核对</text>
+  <text x="140708" y="747" text-anchor="middle" font-size="13">清理证据</text>
   <rect x="140588" y="844" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="140708" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-1460</text>
   <text x="140708" y="885" text-anchor="middle" font-size="13">K02 跨文件声明变更与覆盖</text>
   <text x="140708" y="903" text-anchor="middle" font-size="13">撤回</text>
-  <rect x="143492" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="143612" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1461</text>
-  <text x="143612" y="573" text-anchor="middle" font-size="13">K02 发散调用的词法清理边</text>
-  <text x="143612" y="591" text-anchor="middle" font-size="13">界</text>
-  <rect x="141116" y="688" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1462</text>
-  <text x="141236" y="729" text-anchor="middle" font-size="13">K02 发散前的纯内存值释放</text>
-  <rect x="141380" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141500" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1464</text>
-  <text x="141500" y="729" text-anchor="middle" font-size="13">K02 逐文件核对缺报和未比</text>
-  <text x="141500" y="747" text-anchor="middle" font-size="13">较状态</text>
-  <rect x="143756" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="143876" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1465</text>
-  <text x="143876" y="573" text-anchor="middle" font-size="13">K02 单文件排除与完整项目</text>
-  <text x="143876" y="591" text-anchor="middle" font-size="13">装配</text>
+  <rect x="142700" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="142820" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1461</text>
+  <text x="142820" y="573" text-anchor="middle" font-size="13">K02 发散调用的词法清理边</text>
+  <text x="142820" y="591" text-anchor="middle" font-size="13">界</text>
+  <rect x="140852" y="688" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="140972" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1462</text>
+  <text x="140972" y="729" text-anchor="middle" font-size="13">K02 发散前的纯内存值释放</text>
+  <rect x="141116" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1464</text>
+  <text x="141236" y="729" text-anchor="middle" font-size="13">K02 逐文件核对缺报和未比</text>
+  <text x="141236" y="747" text-anchor="middle" font-size="13">较状态</text>
+  <rect x="142964" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="143084" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1465</text>
+  <text x="143084" y="573" text-anchor="middle" font-size="13">K02 单文件排除与完整项目</text>
+  <text x="143084" y="591" text-anchor="middle" font-size="13">装配</text>
   <rect x="140852" y="844" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="140972" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-1466</text>
   <text x="140972" y="885" text-anchor="middle" font-size="13">K02 同进程核对影子报告的</text>
   <text x="140972" y="903" text-anchor="middle" font-size="13">覆盖范围</text>
-  <rect x="141644" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141764" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1467</text>
-  <text x="141764" y="729" text-anchor="middle" font-size="13">K02 原拒绝单元诊断复核与</text>
-  <text x="141764" y="747" text-anchor="middle" font-size="13">整体回退</text>
+  <rect x="141380" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141500" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1467</text>
+  <text x="141500" y="729" text-anchor="middle" font-size="13">K02 原拒绝单元诊断复核与</text>
+  <text x="141500" y="747" text-anchor="middle" font-size="13">整体回退</text>
+  <rect x="143228" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="143348" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1468</text>
+  <text x="143348" y="573" text-anchor="middle" font-size="13">K02 跨文件项目与构建入口</text>
+  <text x="143348" y="591" text-anchor="middle" font-size="13">回退</text>
+  <rect x="141380" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141500" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1469</text>
+  <text x="141500" y="417" text-anchor="middle" font-size="13">K02 工时评审窗口的历史连</text>
+  <text x="141500" y="435" text-anchor="middle" font-size="13">续性</text>
+  <rect x="141644" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141764" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1470</text>
+  <text x="141764" y="417" text-anchor="middle" font-size="13">K03 第二次调用的同根冲突</text>
+  <text x="141764" y="435" text-anchor="middle" font-size="13">归属</text>
+  <rect x="141908" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="142028" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1471</text>
+  <text x="142028" y="417" text-anchor="middle" font-size="13">K04 选择分支的静态清理归</text>
+  <text x="142028" y="435" text-anchor="middle" font-size="13">属</text>
+  <rect x="143492" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="143612" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1472</text>
+  <text x="143612" y="573" text-anchor="middle" font-size="13">K02 单块清理的槽位与符号</text>
+  <text x="143612" y="591" text-anchor="middle" font-size="13">完整性</text>
+  <rect x="143756" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="143876" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1474</text>
+  <text x="143876" y="573" text-anchor="middle" font-size="13">K02 单块清理与同轮声明归</text>
+  <text x="143876" y="591" text-anchor="middle" font-size="13">属</text>
   <rect x="144020" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="144140" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1468</text>
-  <text x="144140" y="573" text-anchor="middle" font-size="13">K02 跨文件项目与构建入口</text>
-  <text x="144140" y="591" text-anchor="middle" font-size="13">回退</text>
-  <rect x="142172" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142292" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1469</text>
-  <text x="142292" y="417" text-anchor="middle" font-size="13">K02 工时评审窗口的历史连</text>
-  <text x="142292" y="435" text-anchor="middle" font-size="13">续性</text>
-  <rect x="142436" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142556" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1470</text>
-  <text x="142556" y="417" text-anchor="middle" font-size="13">K03 第二次调用的同根冲突</text>
-  <text x="142556" y="435" text-anchor="middle" font-size="13">归属</text>
-  <rect x="142700" y="376" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="142820" y="399" text-anchor="middle" font-size="13" font-weight="600">SPEC-1471</text>
-  <text x="142820" y="417" text-anchor="middle" font-size="13">K04 选择分支的静态清理归</text>
-  <text x="142820" y="435" text-anchor="middle" font-size="13">属</text>
+  <text x="144140" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1475</text>
+  <text x="144140" y="573" text-anchor="middle" font-size="13">K02 直线整值移出诊断的实</text>
+  <text x="144140" y="591" text-anchor="middle" font-size="13">参与形参归属</text>
   <rect x="144284" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="144404" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1472</text>
-  <text x="144404" y="573" text-anchor="middle" font-size="13">K02 单块清理的槽位与符号</text>
-  <text x="144404" y="591" text-anchor="middle" font-size="13">完整性</text>
+  <text x="144404" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1476</text>
+  <text x="144404" y="573" text-anchor="middle" font-size="13">K02 独立回放凭据与原函数</text>
+  <text x="144404" y="591" text-anchor="middle" font-size="13">绑定</text>
   <rect x="144548" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="144668" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1474</text>
-  <text x="144668" y="573" text-anchor="middle" font-size="13">K02 单块清理与同轮声明归</text>
-  <text x="144668" y="591" text-anchor="middle" font-size="13">属</text>
+  <text x="144668" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1477</text>
+  <text x="144668" y="573" text-anchor="middle" font-size="13">K02 生成样本逐次移出与正</text>
+  <text x="144668" y="591" text-anchor="middle" font-size="13">式诊断核销</text>
   <rect x="144812" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="144932" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1475</text>
-  <text x="144932" y="573" text-anchor="middle" font-size="13">K02 直线整值移出诊断的实</text>
-  <text x="144932" y="591" text-anchor="middle" font-size="13">参与形参归属</text>
+  <text x="144932" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1479</text>
+  <text x="144932" y="573" text-anchor="middle" font-size="13">K02 接管评审的收益与独立</text>
+  <text x="144932" y="591" text-anchor="middle" font-size="13">回放联合核对</text>
   <rect x="145076" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="145196" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1476</text>
-  <text x="145196" y="573" text-anchor="middle" font-size="13">K02 独立回放凭据与原函数</text>
-  <text x="145196" y="591" text-anchor="middle" font-size="13">绑定</text>
+  <text x="145196" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1480</text>
+  <text x="145196" y="573" text-anchor="middle" font-size="13">K02 离线独立构造整单元移</text>
+  <text x="145196" y="591" text-anchor="middle" font-size="13">出诊断</text>
   <rect x="145340" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="145460" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1477</text>
-  <text x="145460" y="573" text-anchor="middle" font-size="13">K02 生成样本逐次移出与正</text>
-  <text x="145460" y="591" text-anchor="middle" font-size="13">式诊断核销</text>
+  <text x="145460" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1481</text>
+  <text x="145460" y="573" text-anchor="middle" font-size="13">K02 双文件具名交付的离线</text>
+  <text x="145460" y="591" text-anchor="middle" font-size="13">诊断与双入口核对</text>
   <rect x="145604" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="145724" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1479</text>
-  <text x="145724" y="573" text-anchor="middle" font-size="13">K02 接管评审的收益与独立</text>
-  <text x="145724" y="591" text-anchor="middle" font-size="13">回放联合核对</text>
+  <text x="145724" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1482</text>
+  <text x="145724" y="573" text-anchor="middle" font-size="13">K02 直线整根转移与失败写</text>
+  <text x="145724" y="591" text-anchor="middle" font-size="13">入诊断候选</text>
   <rect x="145868" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="145988" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1480</text>
-  <text x="145988" y="573" text-anchor="middle" font-size="13">K02 离线独立构造整单元移</text>
-  <text x="145988" y="591" text-anchor="middle" font-size="13">出诊断</text>
-  <rect x="146132" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="146252" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1481</text>
-  <text x="146252" y="573" text-anchor="middle" font-size="13">K02 双文件具名交付的离线</text>
-  <text x="146252" y="591" text-anchor="middle" font-size="13">诊断与双入口核对</text>
-  <rect x="146396" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="146516" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1482</text>
-  <text x="146516" y="573" text-anchor="middle" font-size="13">K02 直线整根转移与失败写</text>
-  <text x="146516" y="591" text-anchor="middle" font-size="13">入诊断候选</text>
-  <rect x="146660" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="146780" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1483</text>
-  <text x="146780" y="573" text-anchor="middle" font-size="13">K02 局部声明失败后的多诊</text>
-  <text x="146780" y="591" text-anchor="middle" font-size="13">断恢复</text>
+  <text x="145988" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1483</text>
+  <text x="145988" y="573" text-anchor="middle" font-size="13">K02 局部声明失败后的多诊</text>
+  <text x="145988" y="591" text-anchor="middle" font-size="13">断恢复</text>
 </svg>

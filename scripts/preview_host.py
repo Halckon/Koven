@@ -84,16 +84,23 @@ def dyld_load_paths(text):
     return re.findall(r'^dyld\[\d+\]: <[^>]+> (.+)$', text, re.M)
 
 
+def observed_system_driver(binary, paths):
+    """A system-only driver still needs a library observation beyond its own image."""
+    return binary.name == 'koven' and any(
+        path != str(binary) and path.startswith(DYLD_SYSTEM_PREFIXES) for path in paths)
+
+
 def verify_dyld_loads(text, binary, libraries):
     actual = set()
-    for value in dyld_load_paths(text):
+    paths = dyld_load_paths(text)
+    for value in paths:
         if Path(value).resolve() == Path(binary).resolve():
             continue
         if value.startswith(DYLD_SYSTEM_PREFIXES):
             continue
         actual.add(str(allowed_path(value, ['/opt/homebrew'])))
     expected = {row['resolved'] for row in libraries}
-    if not expected or actual != expected:
+    if actual != expected or (not expected and not observed_system_driver(Path(binary), paths)):
         raise ValueError('actual dyld loading closure differs from declared dependencies')
     return sorted(actual)
 
@@ -179,7 +186,8 @@ def mac_libraries(binary, evidence=None):
                 external[name] = {'name': name, 'resolved': str(dependency),
                                   'sha256': digest(dependency)}
                 pending.append(Path(name))
-    if not any('libLLVM' in name for name in external):
+    # The driver only delegates compilation. It may link just the system libraries.
+    if Path(binary).name != 'koven' and not any('libLLVM' in name for name in external):
         raise ValueError('candidate does not dynamically load external LLVM')
     return sorted(external.values(), key=lambda row: row['name']), records, max(minimums, key=version_tuple)
 
@@ -368,7 +376,8 @@ def _inspect_host(binary, evidence):
         libraries, records, minimum = mac_libraries(binary, evidence)
         host.update(libraries=libraries, load_records=records, minimum_os=minimum)
         probe = run_probe([binary, '--help'], {**os.environ, 'DYLD_PRINT_LIBRARIES': '1'}, evidence)
-        if probe.returncode != 0 or not probe.stdout.startswith(b'usage: kovenc'):
+        usage = b'usage: koven ' if binary.name == 'koven' else b'usage: kovenc'
+        if probe.returncode != 0 or not probe.stdout.startswith(usage):
             raise ValueError('actual CLI loader probe did not reach the command boundary')
         loaded = verify_dyld_loads(probe.stderr.decode('utf-8', errors='strict'), binary, libraries)
         host.update(os_version=platform.mac_ver()[0], libraries=libraries,
@@ -384,7 +393,7 @@ def _inspect_host(binary, evidence):
             raise ValueError('Linux preview currently requires Ubuntu 24.04')
         dynamic = command(['/usr/bin/readelf', '-d', binary], evidence)
         headers = command(['/usr/bin/readelf', '-l', binary], evidence)
-        if not re.search(r'\(NEEDED\).*\[libLLVM[^\]]*\]', dynamic):
+        if binary.name != 'koven' and not re.search(r'\(NEEDED\).*\[libLLVM[^\]]*\]', dynamic):
             raise ValueError('candidate does not dynamically load external LLVM')
         for search in re.findall(r'\((?:RPATH|RUNPATH)\).*\[([^\]]*)\]', dynamic):
             for part in search.split(':'):
@@ -933,7 +942,7 @@ def _libz_comparison_host(producer, consumer):
         for row in consumer['libraries']]}
 
 
-def compare_hosts(producer, consumer):
+def compare_hosts(producer, consumer, *, driver=False):
     """Match the actual closure, rather than trusting an installed package name."""
     errors = []
     for key in ('system', 'arch', 'llvm_version', 'llvm_prefix', 'c_driver', 'sdk', 'sdk_path', 'glibc'):
@@ -942,7 +951,10 @@ def compare_hosts(producer, consumer):
     consumer = _libz_comparison_host(producer, consumer)
     expected = [(row['name'], row.get('resolved'), row['sha256']) for row in producer.get('libraries', [])]
     actual = [(row['name'], row.get('resolved'), row['sha256']) for row in consumer.get('libraries', [])]
-    if not expected or sorted(expected) != sorted(actual):
+    system_only = (driver and producer.get('system') == 'Darwin'
+                   and all(host.get('libraries') == [] and host.get('actual_loaded') == []
+                           for host in (producer, consumer)))
+    if (not expected and not system_only) or sorted(expected) != sorted(actual):
         if not _libxml_difference_allowed(producer, consumer):
             errors.append('actual loading libraries differ from the candidate')
     if producer.get('system') == 'Darwin':
