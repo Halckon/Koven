@@ -504,11 +504,8 @@ impl Builder<'_> {
         }))
     }
 
-    pub(super) fn ungroup(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
-        while let Expression::Group { expression } = self.src.expression(expr)?.payload() {
-            expr = *expression;
-        }
-        Ok(expr)
+    pub(super) fn ungroup(&self, expr: ExpressionId) -> Result<ExpressionId, String> {
+        self.src.ungroup(expr)
     }
 
     /// 在同一函数的槽表中比较声明形参与实际根，返回可跟踪的实际槽。

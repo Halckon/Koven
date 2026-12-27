@@ -73,6 +73,13 @@ impl<'a> Source<'a> {
         self.ast.expressions().get(expr).map_err(message)
     }
 
+    pub(super) fn ungroup(&self, mut expr: ExpressionId) -> Result<ExpressionId, String> {
+        while let Expression::Group { expression } = self.expression(expr)?.payload() {
+            expr = *expression;
+        }
+        Ok(expr)
+    }
+
     pub(super) fn statement(&self, id: StatementId) -> Result<&'a AstNode<Statement>, String> {
         self.ast.statements().get(id).map_err(message)
     }

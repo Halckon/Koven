@@ -535,10 +535,7 @@ fn compare_multi_diagnostics(
                 };
             }
         }
-        if matches!(k.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
-            && let Some(difference) =
-                single.and_then(|sites| sites.parameter_difference(index, k.span, f))
-        {
+        if let Some(difference) = single.and_then(|sites| sites.parameter_difference(index, k, f)) {
             return difference;
         }
     }
@@ -914,7 +911,7 @@ mod tests {
             code: code.to_owned(),
             unsupported: false,
             prior_move: labels.first().copied(),
-            selected_parameter: None,
+            argument_labels: Default::default(),
             labels,
         }
     }

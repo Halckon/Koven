@@ -1,31 +1,23 @@
-//! SPEC-1475：直接调用按已选形参核对 L0131，不能凭类型、实参次序或文件内坐标猜测。
+//! SPEC-1475 / 1485：直接调用按已选形参核对 L0131 和 L0135，不能凭类型、实参次序或文件内坐标猜测。
 use super::*;
 use crate::{
     analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},
     diagnostic::{Diagnostic, DiagnosticDetail, codes},
+    source::Span,
     type_checking::{check_compilation_unit_types, standard_environments},
 };
 
-#[test]
-fn moved_arguments_identify_the_selected_parameter_across_files() {
-    // pair 和 peer 的同名参数占据相同字节区间。两次调用的第二个实参分别交给 left 和 right。
-    let provider = "package p
-fun pair(own left: Handle, own right: Handle): Unit {}
-fun see(h: Handle): Unit {}
-fun edit(inout h: Handle): Unit {}";
-    let caller = "package p
-fun peer(own left: Handle, own right: Handle): Unit {}
-class Handle(val id: Int) { deinit() {} }
-fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
-    pair(right = a, left = a)
-    pair(b, b)
-    val x = c
-    val y = c
-    var d = Handle(4)
-    val e = d
-    see(d)
-    edit(&d)
-}";
+fn with_probe(
+    caller: &str,
+    provider: &str,
+    check: impl FnOnce(
+        &SourceMap,
+        SourceId,
+        SourceId,
+        &[Diagnostic],
+        &dyn Fn(&[Diagnostic]) -> K02Outcome,
+    ),
+) {
     let mut sources = SourceMap::new();
     let user = sources.add_source("p/caller.ko", caller).unwrap();
     let peer = sources.add_source("p/provider.ko", provider).unwrap();
@@ -68,7 +60,54 @@ fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
             &sites,
         )
     };
-    let original = owned.diagnostics();
+    check(sources, user, peer, owned.diagnostics(), &compare);
+}
+
+fn with_labels(sources: &SourceMap, diag: &Diagnostic, labels: &[(Span, &str)]) -> Diagnostic {
+    let mut changed = Diagnostic::new(
+        sources,
+        diag.severity(),
+        diag.code(),
+        diag.message(),
+        diag.primary_span(),
+    )
+    .unwrap();
+    for &(span, role) in labels {
+        changed.add_label(sources, span, role).unwrap();
+    }
+    changed
+}
+
+#[test]
+fn moved_arguments_identify_the_selected_parameter_across_files() {
+    // pair 和 peer 的同名参数占据相同字节区间。两次调用的第二个实参分别交给 left 和 right。
+    let provider = "package p
+fun pair(own left: Handle, own right: Handle): Unit {}
+fun see(h: Handle): Unit {}
+fun edit(inout h: Handle): Unit {}";
+    let caller = "package p
+fun peer(own left: Handle, own right: Handle): Unit {}
+class Handle(val id: Int) { deinit() {} }
+fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
+    pair(right = a, left = a)
+    pair(b, b)
+    val x = c
+    val y = c
+    var d = Handle(4)
+    val e = d
+    see(d)
+    edit(&d)
+}";
+    with_probe(caller, provider, check_moved_arguments);
+}
+
+fn check_moved_arguments(
+    sources: &SourceMap,
+    user: SourceId,
+    peer: SourceId,
+    original: &[Diagnostic],
+    compare: &dyn Fn(&[Diagnostic]) -> K02Outcome,
+) {
     assert_eq!(
         compare(original),
         K02Outcome::AgreeDiagnostics { rejected_count: 5 }
@@ -110,19 +149,8 @@ fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
         vec![formal, moved],
         vec![moved, (left.span(), "unrelated declaration")],
     ] {
-        let mut changed = Diagnostic::new(
-            sources,
-            named.severity(),
-            named.code(),
-            named.message(),
-            named.primary_span(),
-        )
-        .unwrap();
-        for &(span, role) in &labels {
-            changed.add_label(sources, span, role).unwrap();
-        }
         let mut altered = original.to_vec();
-        altered[0] = changed;
+        altered[0] = with_labels(sources, named, &labels);
         let outcome = compare(&altered);
         assert!(
             matches!(&outcome, K02Outcome::DiagnosticLabelDiffers { index: 0, code, .. }
@@ -141,18 +169,7 @@ fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
             panic!("expected history and parameter: {diag:?}")
         };
         assert_eq!(parameter.span().source_id(), peer);
-        let mut changed = Diagnostic::new(
-            sources,
-            diag.severity(),
-            diag.code(),
-            diag.message(),
-            diag.primary_span(),
-        )
-        .unwrap();
-        changed
-            .add_label(sources, first.span(), first.message())
-            .unwrap();
-        changed
+        with_labels(sources, diag, &[(first.span(), first.message())])
     };
     let mut mismatches = Vec::new();
     for (index, diag) in [(3, shared), (4, exclusive)] {
@@ -182,5 +199,107 @@ fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
             ]
         ),
         "{mismatches:?}"
+    );
+}
+
+#[test]
+fn conflicting_arguments_identify_the_active_loan_and_selected_parameter_across_files() {
+    for (left, right) in [("left", "right"), ("((left))", "(right)")] {
+        check_conflicting_arguments(left, right);
+    }
+}
+
+fn check_conflicting_arguments(left: &str, right: &str) {
+    // inspect 和 pretend 的形参在两文件中完全同位。第一次调用的两个借用均已结束。
+    let provider = "package p
+fun inspect(inout target: Packet, borrow other: Packet) {}";
+    let caller = format!(
+        "package p
+fun pretend(inout target: Packet, borrow other: Packet) {{}}
+class Packet(val seq: Int)
+fun probe() {{
+    var left = Packet(1)
+    var right = Packet(2)
+    inspect(&left, right)
+    inspect(&left, {left})
+    inspect(other = {right}, target = &right)
+}}"
+    );
+    with_probe(
+        &caller,
+        provider,
+        |sources, user, peer, original, compare| {
+            assert_eq!(
+                compare(original),
+                K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+            );
+            let span = |file, text: &str, part: &str| {
+                let start = sources.source_text(file).unwrap().find(text).unwrap()
+                    + text.find(part).unwrap();
+                sources.span(file, start, start + part.len()).unwrap()
+            };
+            let other = span(peer, "borrow other: Packet", "borrow other: Packet");
+            let target = span(peer, "inout target: Packet", "inout target: Packet");
+            let earlier = "inspect(&left, right)";
+            for (index, primary, origin, previous, parameter, wrong) in [
+                (
+                    0,
+                    span(user, &format!("{left})"), left),
+                    span(user, &format!("&left, {left}"), "&"),
+                    span(user, earlier, "&"),
+                    other,
+                    target,
+                ),
+                (
+                    1,
+                    span(user, "&right", "&"),
+                    span(user, &format!("other = {right}"), right),
+                    span(user, earlier, "right"),
+                    target,
+                    other,
+                ),
+            ] {
+                let diag = &original[index];
+                assert_eq!(diag.code().to_string(), codes::LOAN_CONFLICT);
+                assert_eq!(diag.primary_span(), primary);
+                let [
+                    DiagnosticDetail::Label(first),
+                    DiagnosticDetail::Label(second),
+                ] = diag.details()
+                else {
+                    panic!("{diag:?}")
+                };
+                let loan = (origin, "conflicting loan starts here");
+                let formal = (parameter, "selected parameter declared here");
+                assert_eq!((first.span(), first.message()), loan);
+                assert_eq!((second.span(), second.message()), formal);
+                let fake = sources
+                    .span(user, parameter.start(), parameter.end())
+                    .unwrap();
+                assert_eq!(
+                    sources.slice(fake).unwrap(),
+                    sources.slice(parameter).unwrap()
+                );
+                for labels in [
+                    vec![loan, (wrong, formal.1)],
+                    vec![loan, (fake, formal.1)],
+                    vec![loan],
+                    vec![loan, formal, formal],
+                    vec![loan, (parameter, "unrelated declaration")],
+                    vec![(origin, "value was moved here"), formal],
+                    vec![formal, loan],
+                    vec![(previous, loan.1), formal],
+                ] {
+                    let mut altered = original.to_vec();
+                    altered[index] = with_labels(sources, diag, &labels);
+                    let outcome = compare(&altered);
+                    assert!(
+                        matches!(&outcome, K02Outcome::DiagnosticLabelDiffers { index: at, code, .. }
+                        if *at == index && code == codes::LOAN_CONFLICT),
+                        "{index} {labels:?}: {outcome:?}"
+                    );
+                }
+            }
+        },
     );
 }

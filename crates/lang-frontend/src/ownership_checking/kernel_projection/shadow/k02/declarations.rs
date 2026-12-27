@@ -1,8 +1,8 @@
 //! SPEC-1474：从同轮语法和名称解析取得声明，不从待核对的投影反推。
-use super::{FrontendDiag, HashMap, K02Outcome, UnitSymbolId};
+use super::{FrontendDiag, HashMap, K02Outcome, LinearRejection, UnitSymbolId};
 use crate::{
     ownership_checking::kernel_projection::source::{Source, bytes},
-    parser::{Expression, Item, NameMarker, Statement},
+    parser::{Expression, Item, NameMarker, ParameterModeMarker, Statement},
     type_checking::{Copyability, DestructuringMode, UnitCallTarget, UnitStatementId},
 };
 use lang_frontend_kernel::input::{Input, Op, Span};
@@ -15,7 +15,7 @@ struct Site {
 
 pub(super) struct Declarations {
     sites: HashMap<UnitSymbolId, Site>,
-    parameters: HashMap<Span, crate::source::Span>,
+    parameters: HashMap<Span, (crate::ast::ExpressionId, crate::source::Span)>,
 }
 
 impl Declarations {
@@ -107,11 +107,18 @@ impl Declarations {
             for binding in call.arguments() {
                 if let Some(arg) = arguments.get(binding.argument_index())
                     && let Ok(value) = src.expression(arg.value)
-                    && matches!(value.payload(), Expression::Name)
+                    && let Ok(inner) = src.ungroup(arg.value).and_then(|id| src.expression(id))
+                    && matches!(inner.payload(), Expression::Name)
                     && let Some(parameter) =
                         signature.and_then(|s| s.parameters().get(binding.parameter_index()))
                 {
-                    parameters.insert(bytes(value.span()), parameter.span());
+                    let site = (id, parameter.span());
+                    // 透明分组不改变根，但共享冲突使用包含括号的实参区间。
+                    parameters.insert(bytes(value.span()), site);
+                    // 已移出的 inout 实参定位名称，独占冲突定位显式 &。
+                    if let Some(ParameterModeMarker::Inout(marker)) = arg.mode_marker {
+                        parameters.insert(bytes(marker), site);
+                    }
                 }
             }
         }
@@ -121,22 +128,41 @@ impl Declarations {
     pub(super) fn parameter_difference(
         &self,
         index: usize,
-        operand: Span,
+        rejection: &LinearRejection,
         diagnostic: &FrontendDiag,
     ) -> Option<K02Outcome> {
-        let &expected = self.parameters.get(&operand)?;
-        (diagnostic.selected_parameter != Some(expected)).then(|| {
-            K02Outcome::DiagnosticLabelDiffers {
-                index,
-                code: diagnostic.code.clone(),
-                expected_label: (expected.start(), expected.end()),
-                frontend_labels: diagnostic
-                    .selected_parameter
-                    .filter(|span| span.source_id() == expected.source_id())
-                    .map(|span| (span.start(), span.end()))
-                    .into_iter()
-                    .collect(),
+        let &(call, expected) = self.parameters.get(&rejection.span)?;
+        let labels = &diagnostic.argument_labels;
+        match rejection.code {
+            "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE" => {}
+            "LOAN_CONFLICT" => {
+                let origin = rejection.conflict?;
+                // 只收紧同一调用中直接名称实参之间的冲突，外部持有的借用沿用原检查。
+                if self.parameters.get(&origin)?.0 != call {
+                    return None;
+                }
+                let at = (origin.start, origin.end);
+                if labels.conflict != Some(at) {
+                    return Some(K02Outcome::DiagnosticLabelDiffers {
+                        index,
+                        code: diagnostic.code.clone(),
+                        expected_label: at,
+                        frontend_labels: labels.conflict.into_iter().collect(),
+                    });
+                }
             }
+            _ => return None,
+        }
+        (labels.parameter != Some(expected)).then(|| K02Outcome::DiagnosticLabelDiffers {
+            index,
+            code: diagnostic.code.clone(),
+            expected_label: (expected.start(), expected.end()),
+            frontend_labels: labels
+                .parameter
+                .filter(|span| span.source_id() == expected.source_id())
+                .map(|span| (span.start(), span.end()))
+                .into_iter()
+                .collect(),
         })
     }
 

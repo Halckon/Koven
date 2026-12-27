@@ -244,7 +244,7 @@ struct FrontendDiag {
     unsupported: bool,
     labels: Vec<(usize, usize)>,
     prior_move: Option<(usize, usize)>,
-    selected_parameter: Option<crate::source::Span>,
+    argument_labels: ArgumentLabels,
 }
 
 // K02 在原始标签顺序上识别历史来源。形参可能位于别的文件，必须先核角色再筛同源位置。
@@ -280,8 +280,14 @@ fn prior_move_label(diagnostic: &Diagnostic, source: SourceId) -> Option<(usize,
     Some((span.start(), span.end()))
 }
 
-// 直线整值移出时，第二个标签指向已选形参。必须在筛同源、排序和去重前取证。
-fn selected_parameter_label(diagnostic: &Diagnostic) -> Option<crate::source::Span> {
+#[derive(Default)]
+struct ArgumentLabels {
+    conflict: Option<(usize, usize)>,
+    parameter: Option<crate::source::Span>,
+}
+
+// 直接调用的冲突起点在首位，所选形参在第二位。必须在筛同源、排序和去重前取证。
+fn argument_labels(diagnostic: &Diagnostic) -> ArgumentLabels {
     let mut labels = diagnostic
         .details()
         .iter()
@@ -289,9 +295,23 @@ fn selected_parameter_label(diagnostic: &Diagnostic) -> Option<crate::source::Sp
             DiagnosticDetail::Label(label) => Some(label),
             _ => None,
         });
-    let formal = labels.nth(1)?;
-    (formal.message() == "selected parameter declared here" && labels.next().is_none())
-        .then(|| formal.span())
+    let conflict = labels
+        .next()
+        .filter(|label| {
+            label.message() == "conflicting loan starts here"
+                && label.span().source_id() == diagnostic.primary_span().source_id()
+        })
+        .map(|label| (label.span().start(), label.span().end()));
+    let parameter = labels
+        .next()
+        .filter(|label| {
+            label.message() == "selected parameter declared here" && labels.next().is_none()
+        })
+        .map(|label| label.span());
+    ArgumentLabels {
+        conflict,
+        parameter,
+    }
 }
 
 fn collect_frontend_diags(
@@ -329,7 +349,7 @@ fn collect_frontend_diags(
                 code,
                 unsupported,
                 prior_move: prior_move_label(d, source),
-                selected_parameter: selected_parameter_label(d),
+                argument_labels: argument_labels(d),
                 labels,
             }
         })
