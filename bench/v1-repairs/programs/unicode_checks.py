@@ -7,6 +7,22 @@ import tempfile
 
 def cases():
     for mode in ([], ["-c"]):
+        # A bad byte is valid input, a replacement, or a single literal
+        # separator. Only an actual regex pattern must be valid UTF-8.
+        yield [*mode, r'BEGIN { x="A\xffB"; print split(x,a,"\xff"),a[1],a[2]; print match(x,"�"),RLENGTH }'], b''
+        yield [*mode, r'BEGIN { print split("",a,"bad\xff"); x="ab"; print gsub("a","\x80",x),x }'], b''
+        yield [*mode, r'BEGIN { x="\xff"; print match(x,"\xef\xbf\xbd"),match(x,"\u10FEFF"),x }'], b''
+        yield [*mode, r'BEGIN { x="\u10FEFF"; print match(x,x),RLENGTH,split(x "\xff",a,x),a[2] }'], b''
+        yield [*mode, r'BEGIN { FS="\xff" } { print NF,$1,$2 }'], b'a\xffb\n'
+        yield [*mode, r'BEGIN { RS="\xff" } { print NR,$0 }'], b'a\xffb\n'
+        # -F forwards the separator verbatim. Only -v decodes byte escapes.
+        yield [*mode, '-F', r'a\xff', '{ print FS,NF,$1,$2 }'], b'a\xffb\n'
+        yield [*mode, '-F', r'\xff', '{ print FS,NF,$1,$2 }'], 'aÿb\n'.encode()
+        yield [*mode, '-v', r'FS=\xff', '-F', ':', '{ print NF,$1,$2 }'], b'a\xffb\n'
+        # Quoted literal spans and escaped operators are not syntax.
+        yield [*mode, r'BEGIN { print match("x*.[z]", "\\Q*.[z]\\E"),RLENGTH }'], b''
+        yield [*mode, r'BEGIN { print match("\\q", "\\Q\\q\\E"),match("*","\\*") }'], b''
+        yield [*mode, r'BEGIN { print match("aaa", "a+?"), match("1","\\d+"),match("?", "[?*]") }'], b''
         # A one-byte literal separator is allowed to split inside UTF-8.
         for sep in (r'\xa9', r'\xc3'):
             yield [*mode, r'BEGIN { x="\xc3\xa9"; print split(x,a,"'+sep+r'"),a[1],a[2] }'], b''
@@ -57,6 +73,52 @@ def cases():
     yield ["-c", r'BEGIN { x="\u10FEFF"; print split(x "Z",a,""),a[1],a[2] }'], b""
 
 
+def invalid_patterns():
+    for mode in ([], ["-c"]):
+        # Compare whichever failure is reached first. The invalid UTF-8
+        # span ends at the closing \E only inside a quoted literal.
+        for pattern in (
+            r'\\q\xff', r'\\y\x80', r'\\1\xff', r'[\\q]\xff', r'\xff\\q',
+            r'*\xff', r'+?\xff', r'?\x80', r'a|*\xff', r'(?:*\xff', r'a**\xff', r'a+?*\xff',
+            r'\xff*', r'\\*\xff', r'[*]\xff', r'a*?\xff', r'\\d\xff', r'\\12\xff',
+            r'\\Q\xff\\E', r'\\Qfoo\xfftail\\Eafter', r'\\Q\xff\\E\\q',
+            r'\\Q*\\E\xff', r'\\Q\\q\xff\\E', r'\\Qfoo\xff', r'\\\\Q\xff\\E',
+            r'\\Q\\E*\xff', r'\\Q\\q\\E\\Q\xfftail\\E', r'[\\Q\xff\\E]',
+            r'\\q', r'*',
+        ):
+            yield [*mode, 'BEGIN { r="'+pattern+'"; print match("*",r) }'], b''
+        for program in (
+            r'BEGIN { x="\xff"; y="\x80"; print match(x,y) }',
+            r'BEGIN { print "before"; print "abc" ~ "a\xff"; print "after" }',
+            r'BEGIN { print "abc" !~ "\xc0\xafA" }',
+            r'BEGIN { x="ab"; print sub("x\xc3","!",x) }',
+            r'BEGIN { x="ab"; print gsub("\xed\xa0\x80","!",x) }',
+            r'BEGIN { print match("", "\xf4\x90\x80\x80") }',
+            r'BEGIN { print match("", "[\xff]") }',
+            r'BEGIN { print match("", "\n\xff\t\r\x7f\x01") }',
+            r'BEGIN { print match("", "\u10FEFF\xff") }',
+            r'BEGIN { print match("", "\xff\u10FEFF") }',
+            r'BEGIN { print match("", "�\x80中") }',
+            r'BEGIN { print match("", "\xff[") }',
+            # Go quotes unassigned and noncharacter code points, but
+            # preserves printable letters, combining marks, and emoji.
+            r'BEGIN { print match("", "\u0378\xff") }',
+            r'BEGIN { print match("", "\uffff\xff") }',
+            r'BEGIN { print match("", "\xff\u0001fffe") }',
+            r'BEGIN { print match("", "Ά中e\u0301😀\xff") }',
+            r'BEGIN { print match("", "\u0377\xff\ufffd") }',
+            r'BEGIN { print match("", "\xff\u200B\u200D\uFEFF") }',
+            r'BEGIN { print match("", "\x00\t\x07\\\x84\u10FEFF") }',
+            r'BEGIN { print match("", "\\8\xff") }',
+            r'BEGIN { print split("abc",a,"x\xff") }',
+            r'BEGIN { FS="x\xff" }',
+            r'BEGIN { RS="x\xff" }',
+        ):
+            yield [*mode, program], b''
+        yield [*mode, '-v', r're=x\xff', r'BEGIN { print match("abc",re) }'], b''
+        yield [*mode, '{ print match($1,$2) }'], b'a b\x80\n'
+
+
 def run(app, args, data, work):
     p = subprocess.run([app, *args], cwd=work, input=data, capture_output=True, timeout=5)
     return p.returncode, p.stdout, p.stderr
@@ -80,7 +142,18 @@ def check(candidate, reference):
                 if result != expected or (to_file and (not path.exists() or path.read_bytes() != out)):
                     print(args, to_file, expected, result)
                     failures += 1
-    if total != 166:
+        # Failure is immediate. Compare stderr as bytes, including the
+        # offending suffix, and preserve any stdout preceding the error.
+        for args, data in invalid_patterns():
+            expected = run(reference, args, data, work)
+            if expected[0] != 1 or not expected[2].startswith(b'invalid regex "'):
+                raise ValueError((args, expected))
+            actual = run(candidate, args, data, work)
+            total += 1
+            if expected != actual:
+                print(args, expected, actual)
+                failures += 1
+    if total != 324:
         raise ValueError("incomplete Unicode probes")
     print(total-failures, "/", total)
     return int(bool(failures))

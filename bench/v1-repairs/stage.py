@@ -67,6 +67,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "2ee573ec16698db459e7f0541ea401a3df2c7a888bdd4d209c9c9b3c74916d2b")
                 apply(("http-ranges",),
                       "01bde4b4ddc7db909dd9efd133380d3bb0ff37b71b12ef2edd9b64315c420a7a")
+                apply(("regex-bytes",),
+                      "3885a747f3b3f1c3898ee8e8b242bcfc81287bb2ea0adf465324bedc3ed0873d")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

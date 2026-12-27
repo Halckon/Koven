@@ -155,9 +155,11 @@ python3 -B "$WORK/streams/bench/v1/byte_replay.py" "$CLI" "$WORK/byte-out"
 
 只构建 sort、tsort、GoAWK、minigzip、pigz、unpigz 六个入口。运行后核对
 bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
-`--upstream "$WORK/upstream"`，额外执行 166 次 Unicode 对照与双向压缩管线，并核对内置样本。
+`--upstream "$WORK/upstream"`，额外执行 324 次 Unicode 与正则对照与双向压缩管线，并核对内置样本。
 参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
-GoAWK 对照包括转义和拼接生成的多字节字符、非法字节、正则替换位置与单字节分隔。
+GoAWK 对照包括 214 次正常输出和文件转接，以及 110 次错误退出。动态正则在匹配前校验
+UTF-8，保留合法替换字符、单字节分隔和已输出的字节。原版使用 Go 1.27.3。
+在导出目录的 text 下运行 go run gen_printable.go 可重新生成 src/runes/printable.ko 对应的区间表。
 未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。
 
 ## 静态文件条件请求与范围
