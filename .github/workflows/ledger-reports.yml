@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 198ec1364d7bd9d6041bf8df8234f341ecf1f295
+      REPAIR_REV: 9c0671a6ddd1b74aa2dd84a9843e618f91b4e67d
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       CARGO_TERM_COLOR: never
