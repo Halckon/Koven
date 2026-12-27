@@ -215,7 +215,7 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let before = self.diagnostics.len();
-        let left_element = self.is_element_read(left)?;
+        let left_element = self.is_binary_element_read(left)?;
         let mut flows = if left_element {
             self.chain_element_read(Flows::next(state), binary, left)?
         } else {
@@ -279,7 +279,7 @@ impl Checker<'_> {
                 });
             }
         }
-        let mut flows = if self.is_element_read(right)? {
+        let mut flows = if self.is_binary_element_read(right)? {
             self.chain_element_read(flows, binary, right)?
         } else {
             self.chain_expression(flows, right, ExpressionUse::Read)?

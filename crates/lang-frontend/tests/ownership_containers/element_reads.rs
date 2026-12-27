@@ -159,6 +159,20 @@ fn indexed_string_field_with_an_unrepresented_owner_never_issues_a_loan() {
 }
 
 #[test]
+fn string_binary_operands_cannot_borrow_a_field_of_a_temporary_element() {
+    for read in [
+        r#"listOf(Row("x"))[0].text + "!""#,
+        r#""!" + (listOf(Row("x"))[0].text)"#,
+        r#""x" == listOf(Row("x"))[0].text"#,
+    ] {
+        let text = format!("class Row(val text: String)\nfun run() {{ val r = {read} }}");
+        check_each(&text, &["L0164"], |_, _, _, owned| {
+            assert!(owned.loans().is_empty(), "{read}")
+        });
+    }
+}
+
+#[test]
 fn indexed_string_field_never_lends_a_skipped_receiver() {
     let text = "class Row(val text: String)\nfun run(own rows: List<Row>): String { return rows[return \"stop\"].text.clone() }";
     check_each(text, &[], |_, _, _, owned| {
