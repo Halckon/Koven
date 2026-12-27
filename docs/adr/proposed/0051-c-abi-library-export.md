@@ -49,12 +49,20 @@ Koven 现有原生构建链以可执行文件（隐式/显式进程入口 `main`
 
 ### 5. CLI 参数合同
 
-单文件库构建复用 `kovenc build` 并在出现 `--lib-kind` 时分派到独立库编排路径（原有可执行 `build`/`run` 零改动）：
+单文件与多文件项目库构建均复用 `kovenc build`，在出现 `--lib-kind` 时分派到独立库编排路径（原有可执行 `build`/`run` 零改动）：
 
 ```text
 kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
   --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
+
+kovenc build --project <project.toml> --lib-kind <static|shared> \
+  --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
 ```
+
+补充约束：
+- `--lib-name` 仅允许 ASCII 字母、数字、`_`、`-`，`--header-name` 仅允许不含路径分隔符的普通文件名，默认回退为 `<lib_name>.h`；`-o` 可作为 `--out-dir` 别名。
+- 多文件 `--project` 库构建下，`--export` 仅允许导出非 `private` 且带函数体的顶层函数；带包限定符（含 `.`）的导出必须显式提供 `:<c_name>`，不自动改名。
+- 同时支持基础单元与含 `const val` 的常量单元，并保持 `--message-format=json` 前端诊断退出码 `1` 与 JSON Lines 输出一致。
 
 ## 替代方案
 

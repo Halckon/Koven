@@ -580,6 +580,7 @@ fn cli_help_documents_c_library_build_flags() {
         stdout.contains("--lib-kind <static|shared>")
             && stdout.contains("--lib-name <name>")
             && stdout.contains("--export <fn[:c_name]>...")
+            && stdout.contains("--project <project.toml> --lib-kind <static|shared>")
             && stdout.contains("--out-dir <dir>"),
         "kovenc --help missing C library build flags:\n{stdout}"
     );
