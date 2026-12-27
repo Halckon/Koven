@@ -245,6 +245,28 @@ CURRENT 中的 xsv 来自上面的 OUT，ledger 使用 posting_reports.py 所打
 python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$CURRENT" "$WORK/report-costs"
 ```
 
+## 输入消费、字节直出与零报价
+
+cat 使用 sbase 52f075d1 的 cat。全部对照均直接向进程传入原命令与输入，
+不使用 --bytes-to 或宿主转接。jq 用下面的 1.7.1 及原始脚本，另验 IN、单值参数、limit、
+repeat 和 range 的消费顺序。读取剩余输入，区分结果相同但提前消费的情形。
+上面的 posting_reports.py 同时核对零价、缺价、首次报价、恢复非零价与持仓抵销。
+
+```sh
+"$CLI" build "$p/cat.ko" -o "$OUT/cat"
+python3 -B "$p/cat_checks.py" "$OUT/cat" "$UP/sbase/cat"
+"$CLI" build --project "$p/text/project.toml" --entry jq.run -o "$OUT/jq"
+python3 -B "$p/jq_input_checks.py" "$OUT/jq" "$UP/bin/jq"
+```
+
+下面的 PREVIOUS 使用同一编译器构建 ace1d7c7b 回放的三个程序。CURRENT 中保留同名 cat、
+jq 和 ledger，最后一个来自上面的 ledger-suite 目录。上游、前版与当前版本先比较退出码和
+两个标准流，前版不同的组合只记录差异。两批计时含进程启动、文件读取与输出。
+
+```sh
+python3 -B bench/v1-repairs/record_costs.py --inputs "$p" "$UP" "$PREVIOUS" "$CURRENT" "$WORK/input-costs"
+```
+
 ## 字节匹配、原始记录和 LevelDB
 
 沿用上面的目录和 rg 构建命令。jq 使用 1.7.1 发布包，JQ_TESTS 指向 71c2ab50 的 tests，

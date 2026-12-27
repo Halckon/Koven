@@ -1667,6 +1667,7 @@
   <path d="M 12060 450 C 12060 482, 6780 500, 6780 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6780 606 C 6780 638, 5988 656, 5988 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5988 762 C 5988 794, 4932 812, 4932 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5052 881 C 73084 881, 73084 1037, 141116 1037" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7097,4 +7098,8 @@
   <text x="4932" y="867" text-anchor="middle" font-size="13">SPEC-1478</text>
   <text x="4932" y="885" text-anchor="middle" font-size="13">V1 流水排序、批次合计与 </text>
   <text x="4932" y="903" text-anchor="middle" font-size="13">CSV 二进制字段</text>
+  <rect x="141116" y="1000" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="1023" text-anchor="middle" font-size="13" font-weight="600">SPEC-1486</text>
+  <text x="141236" y="1041" text-anchor="middle" font-size="13">V1 输入消费、字节直出与零</text>
+  <text x="141236" y="1059" text-anchor="middle" font-size="13">价重估回放</text>
 </svg>

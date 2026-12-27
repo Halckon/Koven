@@ -50,6 +50,21 @@ def report_cases():
     yield "declared-scale", "ledger", [*args, "--no-rounding", "-f", "scale.dat"], fractional.encode()
 
 
+def input_cases():
+    yield "cat-text", "cat", ["text"], b"hello\r\n\0" * 32768
+    yield "cat-binary", "cat", ["binary"], bytes(range(256)) * 1024
+    data = b"".join(b"%d\n" % i for i in range(512))
+    for key, target in (("first", 0), ("last", 511), ("miss", 512)):
+        yield "jq-"+key, "jq", ["-nc", f"IN({target};inputs)", "items"], data
+    # The remaining input is observable even when the boolean result agrees.
+    yield "jq-tail", "jq", ["-nc", "IN(0;inputs), ([inputs] | length)", "items"], data
+    for price in (0, 2):
+        journal = f"P 2024/02/01 ABC ${price}\n\n" + "".join(
+            f"2024/01/01 {i}\n    Stock    1 ABC\n    Equity\n\n" for i in range(48))
+        args = ["--args-only", "--columns=80", "--now=2024/03/01", "reg", "Stock", "-V"]
+        yield f"quote-{price}", "ledger", [*args, "-f", f"price-{price}.dat"], journal.encode()
+
+
 def digest(data):
     return sha256(data).hexdigest()
 
@@ -127,11 +142,17 @@ def batch(root, commands, expected, checks, launcher):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root, reports=False):
+def main(replay, upstream, previous, current, root, reports=False, inputs=False):
     sys.path.insert(0, str(replay))
-    tools = ("xsv", "ledger") if reports else ("jq", "rg", "leveldb")
+    if inputs:
+        tools, workloads = ("cat", "jq", "ledger"), input_cases()
+    elif reports:
+        tools, workloads = ("xsv", "ledger"), report_cases()
+    else:
+        tools, workloads = ("jq", "rg", "leveldb"), cases()
+    paths = {"cat": "sbase/cat", "leveldb": "level-build/leveldbutil"}
     bins = {
-        "reference": {tool: upstream / ("level-build/leveldbutil" if tool == "leveldb" else "bin/" + tool)
+        "reference": {tool: upstream / paths.get(tool, "bin/" + tool)
                       for tool in tools},
         "previous": {tool: previous / tool for tool in tools},
         "current": {tool: current / tool for tool in tools},
@@ -142,7 +163,7 @@ def main(replay, upstream, previous, current, root, reports=False):
         os.environ.pop(name, None)
     launcher = linux_launcher(root) if sys.platform == "linux" else None
     hashes = identities(bins)
-    commands, expected, checks = prepare(root, bins, report_cases() if reports else cases())
+    commands, expected, checks = prepare(root, bins, workloads)
     save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
                                    arch=platform.machine(), python=platform.python_version(), checks=checks))
     summary = []
@@ -163,7 +184,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("replay", "upstream", "previous", "current", "root"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
+    groups = parser.add_mutually_exclusive_group()
+    groups.add_argument("--inputs", action="store_true", help="measure cat, jq and Ledger")
+    groups.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
     args = parser.parse_args()
     main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
-         args.current.resolve(), args.root.resolve(), args.reports)
+         args.current.resolve(), args.root.resolve(), args.reports, args.inputs)
