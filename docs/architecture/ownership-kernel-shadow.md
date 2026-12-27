@@ -94,9 +94,12 @@
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
   第二次调用也覆盖倒序具名实参，共享实参先求值，独占实参后求值，分别绑定第二和第一形参。
+  第二次调用若共享与独占指向同一根，核对本次冲突的主位置、较早实参和所选形参，保留前端拒绝。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
   旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。
+  [when 静态核对](../../scripts/loan_kernel/phase2_replay/tests/k04_cases/static_drops.rs)按同轮声明与语法树
+  逐行检查具名根和临时量的清理点与来源。合流位置记录可达的最早来源，路径回放另核对实际选中的实例。
   [when 回放](../../scripts/loan_kernel/phase2_replay/tests/k04_cases/when.rs)直接读取通用投影，
   用赋值与调用位置绑定分支方向，在相同的四组变体上核对八条路径及原生析构。
   一臂移出后未重建的条件清理保留延后状态。

@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 31 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 33 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -35,3 +35,5 @@
 - [SPEC-1467：K02 原拒绝单元诊断复核与整体回退](1467-k02-rejection-review.md)。
 - [SPEC-1468：K02 跨文件项目与构建入口回退](1468-k02-project-build-boundary.md)。
 - [SPEC-1469：K02 工时评审窗口的历史连续性](1469-k02-window-lineage.md)。
+- [SPEC-1470：K03 第二次调用的同根冲突归属](1470-k03-second-call-conflict.md)。
+- [SPEC-1471：K04 选择分支的静态清理归属](1471-k04-when-static-drops.md)。

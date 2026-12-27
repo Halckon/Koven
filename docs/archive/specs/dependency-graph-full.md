@@ -1267,6 +1267,8 @@ subgraph Gactive["现行 active"]
   S1467["S1467<br/>K02 原拒绝单元诊断复核与整体回退"]
   S1468["S1468<br/>K02 跨文件项目与构建入口回退"]
   S1469["S1469<br/>K02 工时评审窗口的历史连续性"]
+  S1470["S1470<br/>K03 第二次调用的同根冲突归属"]
+  S1471["S1471<br/>K04 选择分支的静态清理归属"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2920,8 +2922,10 @@ S1410 --> S1417
 S1410 --> S1448
 S1411 --> S1442
 S1411 --> S1455
+S1411 --> S1470
 S1412 --> S1441
 S1412 --> S1457
+S1412 --> S1471
 S1413 --> S1418
 S1417 --> S1421
 S1417 --> S1439
@@ -4211,6 +4215,8 @@ S1464 --> S1466
 | SPEC-1467 | active | [1467-k02-rejection-review.md](../../specs/active/1467-k02-rejection-review.md) |
 | SPEC-1468 | active | [1468-k02-project-build-boundary.md](../../specs/active/1468-k02-project-build-boundary.md) |
 | SPEC-1469 | active | [1469-k02-window-lineage.md](../../specs/active/1469-k02-window-lineage.md) |
+| SPEC-1470 | active | [1470-k03-second-call-conflict.md](../../specs/active/1470-k03-second-call-conflict.md) |
+| SPEC-1471 | active | [1471-k04-when-static-drops.md](../../specs/active/1471-k04-when-static-drops.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
