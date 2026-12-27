@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1230 份）"]
+subgraph Garchive["已完成（archive，1231 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1239,6 +1239,7 @@ subgraph Garchive["已完成（archive，1230 份）"]
   S1449["S1449<br/>V1 报表、字符和文件请求的增量对照"]
   S1459["S1459<br/>V1 二进制管道与静态服务多连接回放"]
   S1463["S1463<br/>V1 搜索、CSV 原始字节与分录日估值回放"]
+  S1473["S1473<br/>V1 字节匹配、原始记录和存储回放"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1251,7 +1252,6 @@ subgraph Gactive["现行 active"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
-  S1473["S1473<br/>V1 字节匹配、原始记录和存储回放"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4154,6 +4154,7 @@ S1463 --> S1473
 | SPEC-1449 | archive | [1449-v1-program-replay.md](1449-v1-program-replay.md) |
 | SPEC-1459 | archive | [1459-v1-stream-replay.md](1459-v1-stream-replay.md) |
 | SPEC-1463 | archive | [1463-v1-text-replay.md](1463-v1-text-replay.md) |
+| SPEC-1473 | archive | [1473-v1-record-replay.md](1473-v1-record-replay.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4164,7 +4165,6 @@ S1463 --> S1473
 | SPEC-1442 | active | [1442-k03-native-inout.md](../../specs/active/1442-k03-native-inout.md) |
 | SPEC-1443 | active | [1443-k02-multifile.md](../../specs/active/1443-k02-multifile.md) |
 | SPEC-1445 | active | [1445-k02-whole-move-matrix.md](../../specs/active/1445-k02-whole-move-matrix.md) |
-| SPEC-1473 | active | [1473-v1-record-replay.md](../../specs/active/1473-v1-record-replay.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
