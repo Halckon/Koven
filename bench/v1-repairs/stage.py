@@ -83,6 +83,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "abb6ade061dde0a331cdd819b84309da3a05edb6336abe14a00426c5b1010dab")
                 apply(("ledger-posting-date",),
                       "2ab76e32d999f167c79937ee73030c7e46286afe4b5d4d84a292548a1db43d70")
+                apply(("rg-mode", "level-bytes", "jq-raw"),
+                      "7d1235ac610b2e234a562cd77b7b231fad136c9c56e15d0f89da0918630e8835")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
