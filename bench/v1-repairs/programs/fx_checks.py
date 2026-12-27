@@ -809,8 +809,14 @@ for trade_day, bad_day, reason in (
 """
     for app in ('upstream/bin/ledger', sys.argv[1]):
         code, stdout, stderr = invoke(app, data, 'reg --now 2025/01/05 Offset')
-        if code != 1 or stdout or 'Error: ' + reason not in stderr:
-            invalid_lots.append((trade_day, bad_day, code, stdout, stderr))
+        # Ledger reports day zero as an invalid date on Linux and a day
+        # range error on macOS. Keep the candidate's range error mandatory.
+        error = stderr.rstrip().split('\n')[-1]
+        expected = error.startswith('Error: ' + reason)
+        if app == 'upstream/bin/ledger' and bad_day == '2024/01/00':
+            expected = expected or error == 'Error: Invalid date: 2024/01/00'
+        if code != 1 or stdout or not expected:
+            invalid_lots.append((app, trade_day, bad_day, code, stdout, stderr))
 if invalid_lots:
     raise ValueError(('invalid virtual lot dates', invalid_lots))
 
