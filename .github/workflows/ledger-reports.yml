@@ -1,5 +1,5 @@
 name: V1 Ledger and wc validation
-run-name: Ledger reports and wc · ${{ github.sha }}
+run-name: Ledger reports, wc and byte streams · ${{ github.sha }}
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 9c0671a6ddd1b74aa2dd84a9843e618f91b4e67d
+      REPAIR_REV: 3fa1f97290f2c0a6897d766a10c58f9f432a9b66
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       CARGO_TERM_COLOR: never
@@ -81,6 +81,25 @@ jobs:
           done
           python3 -B "$WORK/updated/bench/v1/wc_checks.py" "$WORK/updated-wc" \
             --previous "$WORK/before-wc" | tee "$EVIDENCE/wc.txt"
+      - name: Replay byte, diagnostic and compression samples
+        run: |
+          set -euo pipefail
+          python3 -B "$WORK/updated/bench/v1/byte_replay.py" "$WORK/target/release/kovenc" "$WORK/bytes" \
+            | tee "$EVIDENCE/byte-tests.txt"
+      - name: Save any completed program receipts
+        if: always()
+        run: |
+          set -euo pipefail
+          for file in "$WORK/bytes/bytes.json" "$WORK/bytes/receipts.json"; do
+            if [[ -f "$file" ]]; then cp "$file" "$EVIDENCE/"; fi
+          done
+      - name: Compare generated Unicode against the pinned GoAWK CLI
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh go
+          bash bench/v1/upstream.sh goawk-cli
+          python3 -B "$WORK/updated/bench/v1/unicode_checks.py" "$WORK/bytes/goawk" "$WORK/upstream/bin/goawk" \
+            | tee "$EVIDENCE/unicode-tests.txt"
       - name: Keep report receipts
         if: always()
         uses: actions/upload-artifact@v7
