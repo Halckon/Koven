@@ -1,10 +1,10 @@
 # SPEC-1433：K02 生产接管评审
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：检查本项验收时 · **唯一真源**：本项交付与验收记录
+> **性质**：实施合同 · **状态**：done · **读取时机**：检查本项验收时 · **唯一真源**：本项交付与验收记录
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P3-1433` |
 | 所属 Phase | Phase 3 |
 | 语言规范 | [批准时 v0.101](../../archive/guides/v0.101/README.md)，[合流时 v0.103](../../guide/README.md)，无语言语义变化 |
@@ -19,7 +19,7 @@
 ## 验收
 
 - [x] [窗口 5 评审](../../proposals/v2-k01-m1-readiness-review.md)列出分母、排除项、缺口与回退条件。建议继续只读影子，生产准入为零。
-- [ ] 核对最新合并候选的适用 CI 与独立门禁。
+- [x] [PR #998 实现候选](https://github.com/Halckon/Koven/actions/runs/52132674572) `e0f6b376d` 的适用 CI、Code CI Evidence v2 和独立门禁通过。
 
 ## 本地复核
 

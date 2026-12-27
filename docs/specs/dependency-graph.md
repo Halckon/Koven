@@ -8,15 +8,11 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1232 份"))
+ARCH(("已完成<br/>archive 1236 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1433["S1433<br/>K02 生产接管评审"]
-  S1434["S1434<br/>按锁交付源码与严格离线复现"]
-  S1435["S1435<br/>双工具 Preview 发行与版本切换"]
-  S1436["S1436<br/>私有源发布准备与归属协议验证"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -41,10 +37,6 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1408
-ARCH --> S1433
-ARCH --> S1434
-ARCH --> S1435
-ARCH --> S1436
 ```
 
 ## 节点链接
@@ -54,10 +46,6 @@ ARCH --> S1436
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1433 | active | [1433-k02-takeover-review.md](active/1433-k02-takeover-review.md) |
-| SPEC-1434 | active | [1434-offline-source-delivery.md](active/1434-offline-source-delivery.md) |
-| SPEC-1435 | active | [1435-dual-tool-preview.md](active/1435-dual-tool-preview.md) |
-| SPEC-1436 | active | [1436-registry-publication.md](active/1436-registry-publication.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -66,4 +54,4 @@ ARCH --> S1436
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1232 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1236 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

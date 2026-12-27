@@ -1,10 +1,10 @@
 # SPEC-1435：双工具 Preview 发行与版本切换
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：检查本项验收时 · **唯一真源**：本项交付与验收记录
+> **性质**：实施合同 · **状态**：done · **读取时机**：检查本项验收时 · **唯一真源**：本项交付与验收记录
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P6-1435` |
 | 所属 Phase | Phase 6 |
 | 语言规范 | [批准时 v0.101](../../archive/guides/v0.101/README.md)，[合流时 v0.103](../../guide/README.md)，无语言语义变化 |
@@ -19,7 +19,7 @@
 ## 验收
 
 - [x] Linux x86_64 glibc 与 macOS arm64 对同一候选核验身份、独立安装、双入口行为、混合 PATH、新旧切换与回退，保留用户文件。
-- [ ] 核对最新合并候选的适用 CI 与独立门禁。
+- [x] [PR #998 实现候选](https://github.com/Halckon/Koven/actions/runs/52132674572) `e0f6b376d` 的适用 CI、Code CI Evidence v2 和独立门禁通过。
 
 ## 验收记录
 

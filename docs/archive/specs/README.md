@@ -1,5 +1,10 @@
 # 完成 Specs
 
+- [SPEC-1436：私有源发布准备与归属协议验证](1436-registry-publication.md)。
+- [SPEC-1435：双工具 Preview 发行与版本切换](1435-dual-tool-preview.md)。
+- [SPEC-1434：按锁交付源码与严格离线复现](1434-offline-source-delivery.md)。
+- [SPEC-1433：K02 生产接管评审](1433-k02-takeover-review.md)。
+
 - [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
 - [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。
 - [SPEC-1442：K03 连续独占调用原生对照](1442-k03-native-inout.md)。
