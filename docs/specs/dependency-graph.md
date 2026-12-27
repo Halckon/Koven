@@ -35,6 +35,9 @@ subgraph Gactive["现行 active"]
   S1460["S1460<br/>K02 跨文件声明变更与覆盖撤回"]
   S1461["S1461<br/>K02 发散调用的词法清理边界"]
   S1462["S1462<br/>K02 发散前的纯内存值释放"]
+  S1464["S1464<br/>K02 逐文件核对缺报和未比较状态"]
+  S1465["S1465<br/>K02 单文件排除与完整项目装配"]
+  S1466["S1466<br/>K02 同进程核对影子报告的覆盖范围"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -49,8 +52,10 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
 S1456 --> S1458
+S1456 --> S1464
 S1458 --> S1460
 S1461 --> S1462
+S1464 --> S1466
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -81,6 +86,7 @@ ARCH --> S1455
 ARCH --> S1456
 ARCH --> S1457
 ARCH --> S1461
+ARCH --> S1465
 ```
 
 ## 节点链接
@@ -112,6 +118,9 @@ ARCH --> S1461
 | SPEC-1460 | active | [1460-k02-overlay-restore.md](active/1460-k02-overlay-restore.md) |
 | SPEC-1461 | active | [1461-k02-diverging-lexical.md](active/1461-k02-diverging-lexical.md) |
 | SPEC-1462 | active | [1462-k02-diverging-pure.md](active/1462-k02-diverging-pure.md) |
+| SPEC-1464 | active | [1464-k02-source-coverage.md](active/1464-k02-source-coverage.md) |
+| SPEC-1465 | active | [1465-k02-fixture-assembly.md](active/1465-k02-fixture-assembly.md) |
+| SPEC-1466 | active | [1466-k02-paired-reports.md](active/1466-k02-paired-reports.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

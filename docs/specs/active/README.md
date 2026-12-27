@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 25 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 28 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -29,3 +29,6 @@
 - [SPEC-1460：K02 跨文件声明变更与覆盖撤回](1460-k02-overlay-restore.md)。
 - [SPEC-1461：K02 发散调用的词法清理边界](1461-k02-diverging-lexical.md)。
 - [SPEC-1462：K02 发散前的纯内存值释放](1462-k02-diverging-pure.md)。
+- [SPEC-1464：K02 逐文件核对缺报和未比较状态](1464-k02-source-coverage.md)。
+- [SPEC-1465：K02 单文件排除与完整项目装配](1465-k02-fixture-assembly.md)。
+- [SPEC-1466：K02 同进程核对影子报告的覆盖范围](1466-k02-paired-reports.md)。
