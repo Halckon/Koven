@@ -685,3 +685,34 @@ fn unchanged_git_target_cannot_unlock_a_consumer_that_moved_upstream() {
 
 #[path = "package_driver_cli/preflight.rs"]
 mod preflight;
+
+#[path = "package_driver_cli/vendor.rs"]
+mod vendor;
+
+#[path = "package_driver_cli/publication.rs"]
+mod publication;
+
+#[test]
+fn future_test_roots_use_the_target_filesystems_unicode_name_rules() {
+    for alias in ["épreuves", "E\u{301}preuves", "e\u{301}preuves", "autre"] {
+        let app = App::new();
+        let probe = app.0.join("probe");
+        fs::create_dir_all(probe.join("Épreuves")).unwrap();
+        let equivalent = probe.join(alias).try_exists().unwrap();
+        let project = app.0.join("report");
+        write(
+            &app.0.join(PROJECT),
+            library("report", "test-roots=['Épreuves/tests']\n", ""),
+        );
+        let destination = format!("report/{alias}");
+        let result = app.run(&["vendor", "--project", PROJECT, "-o", &destination]);
+        if equivalent {
+            fails(result, "overlap");
+            assert!(!project.join(alias).exists());
+        } else {
+            ok(result);
+            assert!(project.join(alias).is_dir());
+        }
+        assert!(!project.join("Épreuves").exists());
+    }
+}

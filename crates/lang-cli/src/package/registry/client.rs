@@ -18,8 +18,8 @@ use super::{
     validate_package, verify_tar,
 };
 
-const INDEX_LIMIT: usize = 8 * 1024 * 1024;
-const TAR_LIMIT: usize = 64 * 1024 * 1024;
+pub(super) const INDEX_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const TAR_LIMIT: usize = 64 * 1024 * 1024;
 const IO: &str = "cannot access private registry files";
 const HTTPS: &str = "private registry HTTPS request failed";
 const MISMATCH: &str = "registry cache disagrees with locked source";
@@ -65,10 +65,7 @@ pub fn fetch(
         ));
     }
     let cached = if ready {
-        // A concurrent rename can drop the old index's link count to zero between
-        // open and metadata. Hold the writer's directory lock through the read.
-        let guard = File::open(&root).map_err(|_| IO)?;
-        guard.lock_shared().map_err(|_| IO)?;
+        let _guard = index_read_lock(&root)?;
         cached_index(&root, registry)?
     } else {
         None
@@ -130,6 +127,58 @@ fn locked_release<'a>(
     Ok(release)
 }
 
+/// Keep only locked releases. Re-serializing drops comments and copying named
+/// inputs individually excludes local configuration and unrelated bundle files.
+pub(crate) fn vendor(lock: &Lock, cache: &Path, output: &Path) -> Result<(), String> {
+    use std::collections::BTreeMap;
+
+    let mut registries = BTreeMap::new();
+    for p in &lock.packages {
+        if let Source::Registry { registry, version } = &p.source {
+            registries
+                .entry(registry)
+                .or_insert_with(BTreeMap::new)
+                .insert(p.name.as_str(), (version.to_string(), p.sha256.as_str()));
+        }
+    }
+    for (registry, pins) in registries {
+        let root = registry_dir(cache, registry)?;
+        let dest = registry_dir(output, registry)?;
+        let bytes = {
+            let _guard = index_read_lock(&root)?;
+            read_file(&root.join("index.toml"), INDEX_LIMIT)?.ok_or(MISMATCH)?
+        };
+        let mut table = std::str::from_utf8(&bytes)
+            .map_err(|_| MISMATCH)?
+            .parse::<toml::Table>()
+            .map_err(|_| MISMATCH)?;
+        let releases = table
+            .get_mut("release")
+            .and_then(toml::Value::as_array_mut)
+            .ok_or(MISMATCH)?;
+        releases.retain(|row| {
+            row.get("name")
+                .and_then(toml::Value::as_str)
+                .and_then(|name| pins.get(name))
+                .is_some_and(|(version, _)| {
+                    row.get("version").and_then(toml::Value::as_str) == Some(version)
+                })
+        });
+        fs::create_dir_all(&dest).map_err(|_| IO)?;
+        let index = toml::to_string(&table).map_err(|_| MISMATCH)?;
+        write_new(&dest.join("index.toml"), index.as_bytes())?;
+        for (_, sha) in pins.into_values() {
+            let bundle = root.join(sha);
+            let target = dest.join(sha);
+            let bytes = read_file(&bundle.join("source.tar"), TAR_LIMIT)?.ok_or(MISMATCH)?;
+            fs::create_dir(&target).map_err(|_| IO)?;
+            write_new(&target.join("source.tar"), &bytes)?;
+            super::super::git_cache::copy_tree(&bundle.join("tree"), &target.join("tree"))?;
+        }
+    }
+    Ok(())
+}
+
 fn verified(
     bundle: &Path,
     release: &Release,
@@ -156,6 +205,11 @@ fn verify_tree(tree: &Path, files: &Files<'_>) -> Result<(), String> {
 }
 
 fn registry_dir(cache: &Path, registry: &str) -> Result<PathBuf, String> {
+    validate_registry(registry)?;
+    Ok(cache.join(finish_digest(Sha256::new_with_prefix(registry))))
+}
+
+pub(super) fn validate_registry(registry: &str) -> Result<(), String> {
     let invalid = "expected a private HTTPS registry base without a trailing slash";
     let uri = fluent_uri::Uri::parse(registry).map_err(|_| invalid)?;
     let path = uri.path().as_str();
@@ -165,7 +219,7 @@ fn registry_dir(cache: &Path, registry: &str) -> Result<PathBuf, String> {
     {
         return Err(invalid.into());
     }
-    Ok(cache.join(finish_digest(Sha256::new_with_prefix(registry))))
+    Ok(())
 }
 
 // Restrict the G02 transport to plain path segments. G01 can separately verify CDN addresses.
@@ -178,7 +232,7 @@ fn plain_path(path: &str) -> bool {
     })
 }
 
-fn private_index(registry: &str, bytes: &[u8]) -> Result<Index, String> {
+pub(super) fn private_index(registry: &str, bytes: &[u8]) -> Result<Index, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "expected a UTF-8 registry index")?;
     let index = Index::parse(registry, text)?;
     let base = format!("{registry}/");
@@ -192,6 +246,14 @@ fn private_index(registry: &str, bytes: &[u8]) -> Result<Index, String> {
         }
     }
     Ok(index)
+}
+
+// A concurrent rename can drop the old index's link count to zero between
+// open and metadata. Hold the writer's directory lock through each read.
+fn index_read_lock(root: &Path) -> Result<File, String> {
+    let guard = File::open(root).map_err(|_| IO)?;
+    guard.lock_shared().map_err(|_| IO)?;
+    Ok(guard)
 }
 
 fn cached_index(root: &Path, registry: &str) -> Result<Option<Index>, String> {
@@ -337,4 +399,44 @@ fn download(mirror: Option<&Path>, name: &str, url: &str, limit: usize) -> Resul
     }
     bytes.truncate(bytes.len() - 3);
     Ok(bytes)
+}
+
+#[test]
+fn vendor_waits_for_an_index_writer_before_reopening_the_index() {
+    use std::{sync::mpsc, thread, time::Duration};
+    let parent = Stage::create(&std::env::temp_dir()).unwrap();
+    let registry = "https://example.org";
+    let root = registry_dir(&parent.0, registry).unwrap();
+    fs::create_dir(&root).unwrap();
+    let writer = File::open(&root).unwrap();
+    writer.lock().unwrap();
+    let lock = Lock {
+        root: "app".into(),
+        dependencies: Default::default(),
+        packages: vec![Package {
+            name: "lib".into(),
+            source: Source::Registry {
+                registry: registry.into(),
+                version: semver::Version::new(1, 0, 0),
+            },
+            sha256: "a".repeat(64),
+            dependencies: Default::default(),
+            yanked: false,
+        }],
+    };
+    thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel();
+        let home = &parent.0;
+        scope.spawn(move || {
+            tx.send(None).unwrap();
+            tx.send(Some(vendor(&lock, home, &home.join("output"))))
+                .unwrap();
+        });
+        assert_eq!(rx.recv().unwrap(), None);
+        let blocked = rx.recv_timeout(Duration::from_millis(250));
+        writer.unlock().unwrap();
+        // A reader cannot observe the absent index until the writer has finished.
+        assert_eq!(blocked, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(rx.recv().unwrap(), Some(Err(MISMATCH.into())));
+    });
 }

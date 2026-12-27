@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_docs import DocsChecker  # noqa: E402
+from check_preview_install import dual_build_args  # noqa: E402
 
 SPEC = importlib.util.spec_from_file_location(
     "check_ci_results", Path(__file__).resolve().parents[1] / "check_ci_results.py"
@@ -185,8 +186,9 @@ class CheckCiResultsTests(unittest.TestCase):
         self.assertEqual(["cargo test --locked -p lang-codegen --features " + feature],
                          [line for line in core.splitlines() if "--features" in line])
         producer = (root / "scripts/package_preview.py").read_text()
-        build = producer.split("build_args = [", 1)[1].split("]", 1)[0]
-        self.assertIn("'cargo', 'build', '--locked', '--release', '-p', 'lang-cli'", build)
+        self.assertIn("build_args = consumer.dual_build_args(target)", producer)
+        build = dual_build_args("aarch64-apple-darwin")
+        self.assertEqual(["cargo", "build", "--locked", "--release", "-p", "lang-cli"], build[:6])
         self.assertNotIn("--features", build)
         self.assertNotIn("--all-features", build)
 
@@ -748,14 +750,26 @@ class CheckCiResultsTests(unittest.TestCase):
 
     def test_consumers_have_no_checkout_or_cargo_build_and_depend_on_matching_producer(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
+        self.assertIn("- 'scripts/check_preview_lifecycle.py'", workflow.split('            preview:\n')[1])
         for host in ('macos', 'linux'):
             name = f'preview-{host}-consume'
+            producer = workflow.split(f'  preview-{host}-produce:\n')[1].split(f'  {name}:\n')[0]
+            self.assertIn('cp scripts/check_preview_lifecycle.py "$RUNNER_TEMP/preview-producer/"', producer)
+            self.assertIn('preview-producer/check_preview_lifecycle.py', producer)
             job = re.split(r'^  [a-z][a-z-]+:\s*$', workflow.split(f'  {name}:\n', 1)[1], maxsplit=1, flags=re.M)[0]
             self.assertIn(f'needs: preview-{host}-produce', job)
             self.assertNotIn('actions/checkout', job)
             self.assertNotIn('cargo ', job)
             self.assertIn('actions/download-artifact', job)
             self.assertIn('--prepare-dependencies', job)
+            python = '/usr/bin/python3' if host == 'linux' else 'python3'
+            invocation = f'{python} "$RUNNER_TEMP/preview-download/check_preview_lifecycle.py"'
+            self.assertLess(job.index('--prepare-dependencies'), job.index(invocation))
+            lifecycle = job.split(invocation)[1].split('- name: Preserve installation')[0]
+            for argument in ('--archive "$RUNNER_TEMP/preview-download/"*.tar.gz',
+                             '--sha256 "$RUNNER_TEMP/preview-download/"*.sha256',
+                             '--evidence "$RUNNER_TEMP/preview-consumer-evidence"'):
+                self.assertIn(argument, lifecycle)
 
     def test_linux_preview_uses_system_python_without_loader_environment_injection(self):
         # Both release inspection and downstream CLI commands need the ordinary loader.

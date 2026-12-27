@@ -84,6 +84,12 @@ class ReleaseActionsTests(unittest.TestCase):
                 for name in ("check_preview_install.py", "preview_manager.py"):
                     (package / name).write_bytes(f"scripts/{name}".encode())
             self.assertEqual(verify_preview_tool_sources(receipt, self.source, evidence), tools)
+            lifecycle = evidence / "linux_preview_package/check_preview_lifecycle.py"
+            candidates["linux"]["binaries"] = {}
+            with self.assertRaisesRegex(ValueError, "preview linux bootstrap check_preview_lifecycle.py"):
+                verify_preview_tool_sources(receipt, self.source, evidence)
+            lifecycle.write_bytes(b"scripts/check_preview_lifecycle.py")
+            self.assertEqual(verify_preview_tool_sources(receipt, self.source, evidence), tools)
             for lane, name, replace in (("macos", "check_preview_install.py", None),
                                         ("linux", "preview_manager.py", b"wrong manager")):
                 with self.subTest(lane=lane, bootstrap=name):
@@ -136,7 +142,15 @@ class ReleaseActionsTests(unittest.TestCase):
                 consumer.mkdir()
                 for stream in ("stdout", "stderr"):
                     (consumer / f"managed.{stream}").write_bytes(managed[stream].encode())
-            receipt = {"example_sha256": expected}
+            receipt = {"example_sha256": expected, "candidates": {"macos": {}, "linux": {}}}
+            self.assertEqual(verify_preview_example_evidence(receipt, self.source, evidence), expected)
+            receipt["candidates"]["linux"]["binaries"] = {}
+            for label in ("managed.driver", "managed.rollback"):
+                for stream in ("stdout", "stderr"):
+                    with self.assertRaisesRegex(ValueError, f"preview linux {label}.{stream}"):
+                        verify_preview_example_evidence(receipt, self.source, evidence)
+                    path = evidence / "linux_preview_install" / f"{label}.{stream}"
+                    path.write_bytes(managed[stream].encode())
             self.assertEqual(verify_preview_example_evidence(receipt, self.source, evidence), expected)
             for name in expected:
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
@@ -199,6 +213,18 @@ class ReleaseActionsTests(unittest.TestCase):
                     (consumer / name).write_bytes(data)
                     digests[lane][name] = hashlib.sha256(data).hexdigest()
             self.assertEqual(verify_preview_management_evidence(receipt, self.source, evidence), digests)
+            receipt["candidates"]["linux"]["binaries"] = {}
+            with self.assertRaisesRegex(ValueError, "preview linux managed.list.rollback.json is missing"):
+                verify_preview_management_evidence(receipt, self.source, evidence)
+            rollback = evidence / "linux_preview_install/managed.list.rollback.json"
+            rollback.write_text(json.dumps(before_states["linux"]))
+            with self.assertRaisesRegex(ValueError, "preview linux managed.list.rollback.json differs"):
+                verify_preview_management_evidence(receipt, self.source, evidence)
+            old_id = f"{'0' * 40}-{targets['linux']}"
+            rollback.write_text(json.dumps({"current": old_id, "versions": [
+                {"id": old_id, "source_commit": "0" * 40, "target": targets["linux"]}]}))
+            digests["linux"][rollback.name] = hashlib.sha256(rollback.read_bytes()).hexdigest()
+            self.assertEqual(verify_preview_management_evidence(receipt, self.source, evidence), digests)
 
             for lane, before in before_states.items():
                 cases = (
@@ -249,7 +275,7 @@ class ReleaseActionsTests(unittest.TestCase):
                 (target / "candidate.tar.gz").touch()
             return {"sha256": self.digest}
 
-        release = mock.Mock(return_value=b"{}")
+        release = mock.Mock(return_value=b'{"candidates":{"linux":{},"macos":{}}}')
         management = {lane: {name: self.digest for name in ("managed.list.before.json", "managed.list.after.json")}
                       for lane in ("macos", "linux")}
         boundaries = {
@@ -313,7 +339,7 @@ class ReleaseActionsTests(unittest.TestCase):
                     verify_actions(args, Path(work))
 
             # Prefer the genuine coverage gap when both gates are incomplete.
-            release.side_effect = [b"{}", ReleaseGateFailure(3, "incomplete coverage")]
+            release.side_effect = [release.return_value, ReleaseGateFailure(3, "incomplete coverage")]
             with tempfile.TemporaryDirectory() as work:
                 with self.assertRaises(ReleaseGateFailure) as incomplete:
                     verify_actions(args, Path(work))
@@ -322,6 +348,10 @@ class ReleaseActionsTests(unittest.TestCase):
             release.side_effect = None
 
             args.v1_program_sanitizers = False
+            with tempfile.TemporaryDirectory() as work:
+                release.return_value = b'{"candidates":{"linux":{"binaries":{}},"macos":{"binaries":{}}}}'
+                with self.assertRaisesRegex(ValueError, "dual-tool Preview requires management lifecycle"):
+                    verify_actions(args, Path(work))
             for checking_aborts, producer in ((False, probe), (True, abort)):
                 args.v1_probe_sanitizers = not checking_aborts
                 args.v1_abort_sanitizers = checking_aborts

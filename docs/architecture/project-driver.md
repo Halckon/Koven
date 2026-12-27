@@ -5,7 +5,7 @@
 ## `koven` 项目入口
 
 [项目工具](../../crates/lang-cli/src/koven.rs)与 `kovenc` 同属 `lang-cli`。
-`cargo build --locked -p lang-cli` 会在同一目录生成两个工具。Preview 仍只安装编译器。
+`cargo build --locked -p lang-cli` 会在同一目录生成两个工具。Preview v2 从同一次 release 构建打包两者。
 版本选择与获取由 `koven` 执行，两个入口共用[项目加载器](../../crates/lang-cli/src/project/mod.rs)。
 编译和运行用 `exec` 调用同目录的 `kovenc`，保留标准流与退出码，不搜索 PATH。
 同目录缺编译器或解析到驱动自身时退出 2。[入口测试](../../crates/lang-cli/tests/koven_cli.rs)核对这一约定。
@@ -66,7 +66,37 @@ koven build --offline --project project.toml --entry report.main -o report
 只使用自己信任的来源和镜像。镜像由使用者绑定，不从依赖清单选择本机目录。
 锁内摘要用于复核已选字节，不提供作者身份认证。当前客户端没有登录或发布命令。
 
-## 双工具归档的离线检查
+### 离线项目交付
+
+在有网络或镜像的机器先执行 `koven fetch --project project.toml`，再执行
+`koven vendor --project project.toml -o vendor`。后者只读本地锁和缓存，也支持选定工作区成员。
+目标目录必须尚不存在，父目录必须存在。随项目携带本地 path、原锁及导出目录。
+接收方从构建根运行以下命令。
+
+```sh
+export KOVEN_HOME="$PWD/vendor"
+koven check --project project.toml
+koven build --offline --project project.toml --entry report.main -o report
+koven test --project project.toml
+```
+
+按锁去重复制 Git 提交的完整文件树，包含已跟踪的非源码文件，转交前应检查分发权限与内容。
+私有源只复制选定记录、原归档及校验树。不复制访问配置。发布前用新目录重读闭包，缺件或损坏即失败。
+纯 path 项目可导出空目录。复现目标是依赖图、程序行为和锁，不承诺产物逐字节一致。
+
+### 为私有源准备候选
+
+```sh
+koven package --project project.toml --registry https://packages.example.org/team --version 1.0.0 -o candidate
+```
+
+[打包器](../../crates/lang-cli/src/package/registry/publish.rs)接受单项目和精确 SemVer。
+清单必须显式声明语言版本，依赖只能指向同一私有源的其他包。生产源码使用项目发现器的排序与路径检查。
+只写入去掉测试根并补入版本的清单和生产 .ko。新目录包含单条发布记录的 `index.toml` 和
+`<sha256>.tar`，二者通过现有私有源读取器复核。该命令不解析依赖、不编译、不上传。
+候选索引只描述本次提交，不可覆盖已有仓库索引。
+
+## 双工具归档和安装
 
 [验包器](../../scripts/check_preview_install.py)的 `verify_dual_tool_candidate` 只检查
 `koven.preview.v2` 候选，不解包、执行、安装或激活。两个格式共用路径、文件清单、内容与权限校验。
@@ -78,7 +108,7 @@ koven build --offline --project project.toml --entry report.main -o report
   [协议测试](../../scripts/tests/test_preview_install.py)验证缺件、内容损坏、相同二进制与版本错配。
 
 该检查证明输入归档和清单内部一致。实际产物来源、宿主依赖以及双宿主安装验收仍需独立证据。
-现有[安装和版本管理](../development/preview-candidate.md)只接受 v1。
+[安装和版本管理](../development/preview-candidate.md)按清单选择单工具或双工具流程。激活前核对所声明的入口、来源和宿主依赖。
 
 ## 锁图和源码核验
 

@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
@@ -386,6 +386,28 @@ fn verified(root: &Path, expected: &str) -> Result<PathBuf, String> {
         return Err(MISMATCH.into());
     }
     Ok(root.to_owned())
+}
+
+/// Copy regular file bodies only, never cache links, permissions or host metadata.
+/// The consumer re-verifies the staged graph before publishing it.
+pub(crate) fn copy_tree(root: &Path, output: &Path) -> Result<(), String> {
+    let io = "cannot copy locked sources";
+    for path in snapshot_files(root)? {
+        let mut source = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(root.join(&path))
+            .map_err(|_| io)?;
+        let meta = source.metadata().map_err(|_| io)?;
+        if !meta.is_file() || meta.nlink() != 1 {
+            return Err(UNSAFE.into());
+        }
+        let target = output.join(path);
+        fs::create_dir_all(target.parent().ok_or(io)?).map_err(|_| io)?;
+        let mut out = fs::File::create_new(target).map_err(|_| io)?;
+        io::copy(&mut source, &mut out).map_err(|_| io)?;
+    }
+    Ok(())
 }
 
 /// Locate a library inside a verified snapshot. Every reachable path edge must stay
