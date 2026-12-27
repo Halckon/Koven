@@ -7,7 +7,7 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-P6-1436` |
 | 所属 Phase | Phase 6 |
-| 语言规范 | [Guide v0.101](../../guide/README.md)，无语言语义变化 |
+| 语言规范 | [批准时 v0.101](../../archive/guides/v0.101/README.md)，[合流时 v0.103](../../guide/README.md)，无语言语义变化 |
 | 批准依据 | 2026-12-27 用户要求推进 K02 评审、P06、D02 和 Registry，主干基点 `ce6924add` |
 | 前置 Spec | [SPEC-1423](../../archive/specs/1423-private-registry-consumer.md) |
 | 关联 ADR | [ADR-0051](../../adr/accepted/0051-locked-source-projects.md) |

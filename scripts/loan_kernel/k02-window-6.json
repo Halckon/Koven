@@ -1,0 +1,16 @@
+{
+  "range": "ce6924addaf648742317fec07a35befab98172d7..6669b4dde0e37ebbe48917d18a278c57de62f101",
+  "overhead_minutes": null,
+  "fixes": [
+    {
+      "sha": "8c780af1048b427cd6026c411262227fc796ecc3",
+      "scope": "excluded",
+      "reason": "涉及容器元素、字段借用、接收者与析构规划。K02 直线整值移出诊断不能消除该修复。"
+    },
+    {
+      "sha": "bbf5946f6c0b5806e5a5c59d5438f699fb6b383a",
+      "scope": "excluded",
+      "reason": "受活动 Err 保护的可空字段借入同步调用，生产改动仅在 SSA Refine。"
+    }
+  ]
+}

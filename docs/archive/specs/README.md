@@ -1,5 +1,13 @@
 # 完成 Specs
 
+- [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
+- [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。
+- [SPEC-1442：K03 连续独占调用原生对照](1442-k03-native-inout.md)。
+- [SPEC-1441：K04 分支替换与原生析构顺序](1441-k04-native-replay.md)。
+- [SPEC-1440：K02 维护成本与逐笔归因复核](1440-k02-cost-evidence.md)。
+- [SPEC-1439：K02 双入口诊断与撤回基线](1439-k02-entry-parity.md)。
+- [SPEC-1438：K02 拒绝单元整体回退离线验证](1438-k02-unit-fallback.md)。
+
 - [SPEC-1432：普通文件定位写与文件、目录同步](1432-positioned-file-write-and-sync.md)。
 - [SPEC-1431：标准流字节写入与字符空白判定](1431-stream-bytes-char-whitespace.md)。
 - [SPEC-1424：冻结 V1 复写缺口分阶段修复](1424-v1-survey-repairs.md)。
