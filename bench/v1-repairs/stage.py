@@ -69,6 +69,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "01bde4b4ddc7db909dd9efd133380d3bb0ff37b71b12ef2edd9b64315c420a7a")
                 apply(("regex-bytes",),
                       "3885a747f3b3f1c3898ee8e8b242bcfc81287bb2ea0adf465324bedc3ed0873d")
+                apply(("bolt-bytes",),
+                      "f18a11fe3b7a327b0b9cb43c63ae9f0b93980586035b898b532e0cd9bf4b9330")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
