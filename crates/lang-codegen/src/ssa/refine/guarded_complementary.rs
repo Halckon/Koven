@@ -1,4 +1,4 @@
-//! Independent source/route authentication for SPEC-1437. No alternative
+//! Independent source/route authentication for SPEC-1446. No alternative
 //! route or generic partial-resource shortcut may grant this guarded receipt.
 use super::{RefineBody, RefineInputs};
 use lang_frontend::{

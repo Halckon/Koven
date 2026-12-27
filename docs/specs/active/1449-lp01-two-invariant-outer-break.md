@@ -1,11 +1,11 @@
-# SPEC-1441：LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break
+# SPEC-1449：LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break
 
 > **性质**：实施合同 · **状态**：approved · **读取时机**：实施和验收本有界 E2/E3 切片时 · **唯一真源**：本实施范围与验收，语言语义以现行 Guide 为准
 
 | 字段 | 值 |
 |---|---|
 | 状态 | approved |
-| Goal ID | `KOV-P4-1441` |
+| Goal ID | `KOV-P4-1449` |
 | 所属 Phase | Phase 3、4（消费既有 Phase 2 typed facts） |
 | 语言规范 | 批准时 [Guide v0.101](../../guide/README.md)，[Guide 10](../../guide/10-ownership-borrowing-drop.md)；无新规范启用 |
 | 批准依据 | 2026-12-27 17:20 SGT 用户批准三项窄实施合同；仅本文件范围，未授权更广形态或 Guide/ABI 变更 |

@@ -1,4 +1,4 @@
-//! Strict, opt-in SPEC-1440 acceptance of the exact original source. The
+//! Strict, opt-in SPEC-1448 acceptance of the exact original source. The
 //! independent runtime CLI oracle checks actual hit/miss behavior; this test
 //! authenticates both physical arms for every possible Map result.
 use super::{SymbolKind, UnitSource, observe, original_source};
@@ -558,7 +558,7 @@ fn record_print(path: &mut Path, index: usize) -> Result<(), &'static str> {
 }
 
 #[test]
-#[ignore = "SPEC-1440 strict physical acceptance; pending actual ownership receipt and Refine implementation"]
+#[ignore = "SPEC-1448 strict physical acceptance; pending actual ownership receipt and Refine implementation"]
 fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
     let source = original_source();
     for rooted in [false, true] {

@@ -313,7 +313,7 @@ fun main(): Unit { example(true); example(false) }
 "#;
 
 #[test]
-#[ignore = "SPEC-1444: retained Map callback Refine/native acceptance is not delivered yet"]
+#[ignore = "SPEC-1453: retained Map callback Refine/native acceptance is not delivered yet"]
 fn prebound_map_callback_choice_is_lent_on_hits_and_misses() {
     assert_both_native_entries(
         PREBOUND_MAP_CHOICE,
