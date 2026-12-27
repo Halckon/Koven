@@ -168,6 +168,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
 
     let kind = kind.ok_or_else(|| format!("missing --lib-kind\n{LIB_BUILD_USAGE}"))?;
     let lib_name = lib_name.ok_or_else(|| format!("missing --lib-name\n{LIB_BUILD_USAGE}"))?;
+    validate_library_name(&lib_name)?;
     let out_dir = out_dir.ok_or_else(|| format!("missing --out-dir\n{LIB_BUILD_USAGE}"))?;
     if exports.is_empty() {
         return Err(format!(
@@ -175,6 +176,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         ));
     }
     let header_name = header_name.unwrap_or_else(|| format!("{lib_name}.h"));
+    validate_header_name(&header_name)?;
 
     Ok(LibraryBuildArgs {
         source,
@@ -185,6 +187,34 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         exports,
         out_dir,
     })
+}
+
+fn validate_library_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return Err(format!(
+            "invalid --lib-name `{name}`; expected ASCII letters, digits, `_`, or `-`\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_header_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+    {
+        return Err(format!(
+            "invalid --header-name `{name}`; expected a plain filename without path separators\n{LIB_BUILD_USAGE}"
+        ));
+    }
+    Ok(())
 }
 
 fn usage_error(message: &str) -> CommandOutput {
