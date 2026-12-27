@@ -49,7 +49,7 @@ def stage(destination, repository, base_only=False, before_fx=False):
               "053713ee3cc3b2488120be8732b88d1be7b229e8a1e2fb67cd676a81396cf5dd")
         if not before_fx:
             apply(("ledger-fx",),
-                  "e56c14a67a3c5ee3b63da5af68d15d2cd5bde155d43b4b09dd178c29dd84f8ad")
+                  "cb723e1c0c24c43c40aa601b11656f84a7f403d1b5a7b1876d2a34fde7195bc0")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

@@ -16,9 +16,9 @@ def invoke(app, data, cmd):
 rows = []
 
 
-def check(data, cmd, **fields):
+def check(data, cmd, *, empty=False, **fields):
     a, b = [invoke(exe, data, cmd) for exe in ('upstream/bin/ledger', sys.argv[1])]
-    if a[0] or a[2] or not a[1]:
+    if a[0] or a[2] or bool(a[1]) == empty:
         raise ValueError((fields, cmd, a))
     rows.append(dict(**fields, cmd=cmd, match=a == b,
                      input=hashlib.sha256(data.encode()).hexdigest(), reference=a, candidate=b))
@@ -184,6 +184,104 @@ for lot, goal in product(('{=$3}', '{{=$6}}'), ('DEF', 'CHF!', 'DEF:DEF,DEF:$', 
     Assets:Stock    2 DEF {lot} @ $3
     Assets:Cash
 """, 'bal -X ' + goal, lot=lot)
+
+# Fixed lots retain their value across both price changes. In a mixed
+# register only the floating lot moves, even when the two quantities net
+# to zero and the only distinction between the lots is the '=' marker.
+quotes = """P 2024/01/02 DEF $5
+P 2024/01/03 DEF $7
+"""
+trade = """2024/01/01 Trade
+    Assets:Stock    {units} DEF {lot}
+    Assets:Cash
+
+"""
+for lot, units in product(('{=$3} @ $3', '{{=$6}} @@ $6'), (2, -2)):
+    fixed = trade.format(units=units, lot=lot)
+    mixed = fixed + """2024/01/01 Buy
+    Assets:Other    2 DEF {$3} @ $3
+    Assets:Cash
+
+""" + quotes
+    for cmd in ('reg -V', 'reg Stock -X $', 'reg Stock -X DEF'):
+        check(fixed + quotes, cmd, lot=lot, units=units)
+    for cmd in ('reg -V', 'reg Stock -V', 'reg Other -V', 'reg -V --end 2024/01/03',
+                'reg -V --no-revalued', 'reg -X DEF:$', 'reg -X $!,DEF'):
+        check(mixed, cmd, lot=lot, units=units)
+
+# -V leaves primary and non-market commodities alone. -X may explicitly
+# request them, but exchanging into an alias of the holding is an identity.
+for directive, target in (('N DEF', '$'), ('P 2023/12/01 ABC 4 DEF', '$'),
+                          ('commodity DEF\n    alias GBP', 'GBP')):
+    for cmd in ('reg Stock -V', 'reg Stock -X ' + target):
+        check(directive + '\n' + trade.format(units=2, lot='{=$3} @ $3') + quotes, cmd, directive=directive)
+
+# An annotation after the trade marker belongs to the settlement, not
+# the holding. DEF must still follow the next market quote.
+for lot in ('@ $3 {=$3}', '@@ $6 {{=$6}}', '(@) $3 {=$3}', '(@@) $6 {{=$6}}'):
+    check("P 2023/12/01 DEF $3\n" + trade.format(units=2, lot=lot) + quotes, 'reg Stock -V', lot=lot)
+
+# A CHF settlement annotation must not override the holding's USD quote.
+check("P 2023/12/01 DEF $9\n" + trade.format(units=2, lot='(@) $3 {=2 CHF}'), 'reg Stock -V', lot='(@) $3 {=2 CHF}')
+
+# An explicit single target may use the lot price before the first
+# market quote. Settlement annotations do not set the holding's price.
+for trade, quote, cmd in product(
+        ('(@) $3 {=$4}', '(@@) $6 {{=$6}}', '{$2} (@) $3', '(@) $3'),
+        ('', 'P 2023/12/01 DEF $9\n'),
+        ('reg Stock -X $', 'bal Stock -X $', 'reg Stock -X CHF', 'reg Stock -X DEF:$')):
+    check(quote + f"""2024/01/01 Trade
+    Assets:Stock    2 DEF {trade}
+    Assets:Cash
+""", cmd, trade=trade, quote=quote)
+
+# Without -H, a balance can only fall back to a lot on a single
+# amount. Additional postings also affect parent and grand totals.
+for second, account, cmd in product(
+        ('-2 DEF (@) $4', '1 DEF (@) $4', '1 DEF (@) $3', '1 XYZ (@) $3'),
+        ('Stock', 'Other'), ('bal -X $', 'bal Stock -X $ --empty', 'bal -H -X $', 'bal --flat -X $', 'reg Stock -H -X $')):
+    check(f"""2024/01/01 Buy
+    Assets:Stock    2 DEF (@) $3
+    Assets:Cash
+
+2024/01/02 Trade
+    Assets:{account}    {second}
+    Assets:Cash
+""", cmd, second=second, account=account)
+
+# Expressions see raw quantities, while display fields use the matching
+# price of a single lot. Filtering on the raw value must see two, not six.
+for field in ('total', 'amount', 'display_total', 'display_amount', 'T', 't'):
+    data = """2024/01/01 Trade
+    Assets:Stock    2 DEF (@) $3
+    Assets:Cash
+"""
+    check(data, f'bal Stock -X $ --format %(quantity({field}))')
+    check(data, f'bal Stock -X $ --display quantity({field})>3', empty=field in ('total', 'amount'))
+
+# The two units in A have a higher display value than the three in B.
+for field, wrapper in product(('total', 'amount', 'display_total', 'display_amount'),
+                              ('{}', 'quantity({})', '-quantity({})', 'abs(quantity({}))')):
+    check("""2024/01/01 Buy
+    Assets:A    2 DEF (@) $3
+    Assets:Cash
+
+2024/01/02 Buy
+    Assets:B    3 DEF (@) $1
+    Assets:Cash
+""", 'bal Assets:[AB] --flat -X $ --no-total --format %(account) --sort ' + wrapper.format(field))
+
+# A lot fallback only affects the displayed amount. Both unpriced
+# raw keys tie, whether or not one holding has a lot annotation.
+for key in ('total', '-total,-account', 'amount', '-amount,-account'):
+    check("""2024/01/01 Trade
+    Assets:A    3 DEF
+    Assets:Cash
+
+2024/01/02 Trade
+    Assets:B    3 DEF (@) $1
+    Assets:Cash
+""", 'bal Assets:[AB] --flat -X $ --no-total --format %(account) --sort ' + key)
 
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))

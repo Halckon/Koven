@@ -14,7 +14,8 @@ REQUIRED = {
     f"regress/{name}.test#{line}"
     for name, lines in (("unrealized-basis-exchange", (56, 65, 74)),
                         ("unrealized-unconvertible-proceeds", (42, 52)),
-                        ("report-temp-accounts", (35, 45, 68)))
+                        ("report-temp-accounts", (35, 45, 68)),
+                        ("1738", (23, 27)), ("1660", (12,)), ("include-listing-cache-case", (12,)))
     for line in lines
 }
 
@@ -117,7 +118,9 @@ def main(work, compiler, before, after, output):
           "required cases still failing", delta["missing"])
     if delta["regressions"] or delta["missing"]:
         raise ValueError("Ledger assertions regressed or targeted fixes missing")
-    for name, count in (("rewrite", 70), ("valuation", 90), ("fx", 123)):
+    subprocess.run([sys.executable, "-B", after/"include_checks.py", folder/"ledger", work/"upstream"],
+                   cwd=work, check=True, timeout=120)
+    for name, count in (("rewrite", 70), ("valuation", 90), ("fx", 278)):
         subprocess.run([sys.executable, "-B", after/(name+"_checks.py"), folder/"ledger",
                         output/(name+".json")], cwd=work, check=True, timeout=180)
         rows = json.loads((output/(name+".json")).read_text())
