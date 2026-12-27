@@ -25,9 +25,7 @@ Spec 定义一次可独立验证的 Goal；路线图或 proposal 不会自动批
 
 ### Active
 
-- [SPEC-1432 普通文件定位写与文件、目录同步](active/1432-positioned-file-write-and-sync.md)按 Guide v0.103 实施。
-
-- [SPEC-1431 标准流字节写入与字符空白判定](active/1431-stream-bytes-char-whitespace.md)按 Guide v0.102 实施。
+[PR #997 的实施合同](../archive/specs/README.md)已按范围归档，涵盖冻结 V1 复写缺口的分阶段修复（1424）、标准流字节写入与字符空白判定（1431）、普通文件定位写与文件及目录同步（1432）。剩余上游差异见 [1424 验收记录](../archive/specs/1424-v1-survey-repairs.md)。
 
 [PR #996 的实施合同](../archive/specs/README.md)已按范围归档，涵盖 K02 拒绝单元证据（1421）、按锁准备项目图（1422）与私有 Registry 消费（1423）。
 

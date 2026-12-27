@@ -4,7 +4,7 @@
 
 标准流和字符分类已由 v0.102 启用，有界定位写及文件、目录同步由 v0.103 启用。
 现行合同见 [Guide 13](../guide/13-program-runtime-standard-library.md)，实现与验证见
-[SPEC-1432](../specs/active/1432-positioned-file-write-and-sync.md)。后文保留候选时的取舍，追加和替换仍待决策。
+[SPEC-1432](../archive/specs/1432-positioned-file-write-and-sync.md)。后文保留候选时的取舍，追加和替换仍待决策。
 
 ## 先保护现有调用者
 

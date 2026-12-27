@@ -1,13 +1,13 @@
 # SPEC-1431：标准流字节写入与字符空白判定
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：开发或验收 v0.102 的标准流与字符接口 · **唯一真源**：本次范围与验收，语言语义见 Guide
+> **性质**：实施合同 · **状态**：done · **读取时机**：开发或验收 v0.102 的标准流与字符接口 · **唯一真源**：本次范围与验收，语言语义见 Guide
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P4-1431` |
 | 所属 Phase | Phase 2–5，公开 CLI 验收 |
-| 语言规范 | [Guide v0.102](../../guide/README.md)、[文本字节与严格解析](../../guide/13-program-runtime-standard-library.md#文本字节与严格解析)、[标准流字节写入](../../guide/13-program-runtime-standard-library.md#无库缓冲的-stdout) |
+| 语言规范 | [Guide v0.102](../guides/v0.102/README.md)、[文本字节与严格解析](../guides/v0.102/13-program-runtime-standard-library.md#文本字节与严格解析)、[标准流字节写入](../guides/v0.102/13-program-runtime-standard-library.md#无库缓冲的-stdout) |
 | 批准依据 | 用户确认 v0.101 已占用时另升一版，启用两条标准流的字节写入与字符空白判定，见[启用账本](../../archive/migrations/v0.102-enablement.md) |
 | 前置 Spec | [SPEC-0842](../../archive/specs/0842-unbuffered-stdout.md)、[SPEC-0878](../../archive/specs/0878-unbuffered-stderr.md)、[SPEC-0906](../../archive/specs/0906-text-trim.md) |
 | 影响范围 | 可信标准源、前端、SSA、原生运行时及相应测试 |
@@ -52,3 +52,8 @@ macOS ARM64 对应测试如下。
 - 交叉复用 98c91b22c 的 write_driver.c，临时追加两个标准流非空写无进展断言。短写后 EINTR
   从正确偏移续写、失败保留前缀、标准流不关闭和零进展拒绝均通过。故障注入后已核对驱动恢复。
   该项验证宿主写尽 helper，公开方法另由原生双入口验收。未把本机回执计为 Linux 通过。
+
+[Linux x86_64 专项 52038525086](https://github.com/Halckon/Koven/actions/runs/52038525086)
+在 `a8939eb31` 上通过标准流与空白分类 11 项、cat 原版对照 33 项和补充 11 项。
+本次归档限 `stdout.writeBytes`、`stderr.writeBytes` 与 `Char.isWhitespace`。
+后续定位写和同步由 [SPEC-1432](1432-positioned-file-write-and-sync.md) 单独验收。

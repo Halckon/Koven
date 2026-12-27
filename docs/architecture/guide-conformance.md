@@ -123,7 +123,7 @@ UnsupportedNode；single 的直接 case 调用实参仍保留 MissingFact 精确
 `stdout_write/native.rs` 以指针和长度处理部分进展与重试。`File.writeBytes` 与 `File.writeText` 由文件运行时负责打开、截断和关闭，
 标准流路径直接使用进程句柄。`koven/io/stdout.ko` 与 `stderr.ko` 将标准流状态转换为公开错误。
 [标准流字节写入](../guide/13-program-runtime-standard-library.md#无库缓冲的-stdout)与字符空白判定的公开入口验收见
-[SPEC-1431](../specs/active/1431-stream-bytes-char-whitespace.md)。
+[SPEC-1431](../archive/specs/1431-stream-bytes-char-whitespace.md)。
 
 ## 普通文件定位写与文件、目录同步
 
@@ -135,7 +135,7 @@ typed SSA 通过 `FileCall::WriteAt`、`Sync` 与 `DirectorySync` 区分三种�
 `ssa/verify_operation/file.rs` 校验共享路径借用与 Int 状态，定位写另校验 Long 偏移和共享字节数组借用。
 `llvm/adapter/instruction/file.rs` 复用整写的字节数组解包逻辑，将偏移单独传给定位写入口。
 [Guide 13 合同](../guide/13-program-runtime-standard-library.md#定位写与同步)的验证范围见
-[SPEC-1432](../specs/active/1432-positioned-file-write-and-sync.md)。
+[SPEC-1432](../archive/specs/1432-positioned-file-write-and-sync.md)。
 
 ## 网络 owner 与 koven.net
 

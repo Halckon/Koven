@@ -97,7 +97,7 @@ replacement/alias、Resource source及三种跨循环组合，均保留同轮真
 
 活动标准 Result.Ok 的直接 Array、List 和 MutableList 成功字段，复用活动载荷的共享 loan 和顺序 provider。
 上述原始范围见 [SPEC-0838](../archive/specs/0838-result-success-sequential-iteration.md)。
-[SPEC-1424](../specs/active/1424-v1-survey-repairs.md) 另支持具名所有者的直接容器字段。
+[SPEC-1424](../archive/specs/1424-v1-survey-repairs.md) 另支持具名所有者的直接容器字段。
 typed 投影、根与字段路径必须匹配。局部所有者的父借用晚于来源结束。
 提前返回和错误传播沿每条退出路径结束元素和来源，再按词法顺序结束关联绑定与所有者。
 临时枚举数组的正常遍历和临时字符串数组的字面量返回须验证相应出口。
@@ -171,7 +171,7 @@ provider 验证器只投影入口不可用历史，保留完整 lineage 与 inac
 
 ## V1 用户程序的借用和交付
 
-[SPEC-1424](../specs/active/1424-v1-survey-repairs.md) 的元素 String 字段读取以整个元素为共享借用目标，
+[SPEC-1424](../archive/specs/1424-v1-survey-repairs.md) 的元素 String 字段读取以整个元素为共享借用目标，
 typed 字段投影选择具体成员。二元运算在两个操作数都完成后释放借用。Map 下标查询和成员检测复用源码顺序，
 求第二项期间不得移动或修改第一项的来源。Map 字段写入及转发核对独占字段来源与活动后代。
 

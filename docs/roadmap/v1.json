@@ -2032,7 +2032,7 @@
       "stage": "P4",
       "area": "text-io",
       "priority": "must",
-      "status": "active",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,
@@ -2054,7 +2054,7 @@
       "stage": "P4",
       "area": "text-io",
       "priority": "must",
-      "status": "active",
+      "status": "done",
       "guide": "enabled",
       "phases": [
         2,

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1222 份）"]
+subgraph Garchive["已完成（archive，1225 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1231,14 +1231,14 @@ subgraph Garchive["已完成（archive，1222 份）"]
   S1421["S1421<br/>K02 拒绝单元的清理义务与发布边界"]
   S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
   S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
+  S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
+  S1431["S1431<br/>标准流字节写入与字符空白判定"]
+  S1432["S1432<br/>普通文件定位写与文件、目录同步"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
-  S1431["S1431<br/>标准流字节写入与字符空白判定"]
-  S1432["S1432<br/>普通文件定位写与文件、目录同步"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4121,12 +4121,12 @@ S1420 --> S1423
 | SPEC-1421 | archive | [1421-k02-rejected-unit-evidence.md](1421-k02-rejected-unit-evidence.md) |
 | SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
 | SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
+| SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
+| SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
+| SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1424 | active | [1424-v1-survey-repairs.md](../../specs/active/1424-v1-survey-repairs.md) |
-| SPEC-1431 | active | [1431-stream-bytes-char-whitespace.md](../../specs/active/1431-stream-bytes-char-whitespace.md) |
-| SPEC-1432 | active | [1432-positioned-file-write-and-sync.md](../../specs/active/1432-positioned-file-write-and-sync.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
