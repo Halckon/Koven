@@ -244,6 +244,7 @@ struct FrontendDiag {
     unsupported: bool,
     labels: Vec<(usize, usize)>,
     prior_move: Option<(usize, usize)>,
+    selected_parameter: Option<crate::source::Span>,
 }
 
 // K02 在原始标签顺序上识别历史来源。形参可能位于别的文件，必须先核角色再筛同源位置。
@@ -277,6 +278,20 @@ fn prior_move_label(diagnostic: &Diagnostic, source: SourceId) -> Option<(usize,
         return None;
     }
     Some((span.start(), span.end()))
+}
+
+// 直线整值移出时，第二个标签指向已选形参。必须在筛同源、排序和去重前取证。
+fn selected_parameter_label(diagnostic: &Diagnostic) -> Option<crate::source::Span> {
+    let mut labels = diagnostic
+        .details()
+        .iter()
+        .filter_map(|detail| match detail {
+            DiagnosticDetail::Label(label) => Some(label),
+            _ => None,
+        });
+    let formal = labels.nth(1)?;
+    (formal.message() == "selected parameter declared here" && labels.next().is_none())
+        .then(|| formal.span())
 }
 
 fn collect_frontend_diags(
@@ -314,6 +329,7 @@ fn collect_frontend_diags(
                 code,
                 unsupported,
                 prior_move: prior_move_label(d, source),
+                selected_parameter: selected_parameter_label(d),
                 labels,
             }
         })

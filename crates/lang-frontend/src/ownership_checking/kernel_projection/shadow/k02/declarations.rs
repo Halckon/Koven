@@ -1,9 +1,9 @@
 //! SPEC-1474：从同轮语法和名称解析取得声明，不从待核对的投影反推。
-use super::{HashMap, UnitSymbolId};
+use super::{FrontendDiag, HashMap, K02Outcome, UnitSymbolId};
 use crate::{
     ownership_checking::kernel_projection::source::{Source, bytes},
-    parser::{Item, NameMarker, Statement},
-    type_checking::{Copyability, DestructuringMode, UnitStatementId},
+    parser::{Expression, Item, NameMarker, Statement},
+    type_checking::{Copyability, DestructuringMode, UnitCallTarget, UnitStatementId},
 };
 use lang_frontend_kernel::input::{Input, Op, Span};
 
@@ -13,7 +13,10 @@ struct Site {
     ordinal: usize,
 }
 
-pub(super) struct Declarations(HashMap<UnitSymbolId, Site>);
+pub(super) struct Declarations {
+    sites: HashMap<UnitSymbolId, Site>,
+    parameters: HashMap<Span, crate::source::Span>,
+}
 
 impl Declarations {
     pub(super) fn new(src: &Source<'_>) -> Self {
@@ -81,7 +84,60 @@ impl Declarations {
                 }
             }
         }
-        Self(sites)
+        let mut parameters = HashMap::new();
+        // 只读 Phase 2 的已选签名，不用诊断自身或恢复期间留下的前端交付记录推断形参。
+        for (id, node) in src.ast.expressions().iter() {
+            let Expression::Call { arguments, .. } = node.payload() else {
+                continue;
+            };
+            let Some(call) = src.typed.call(src.id(id)) else {
+                continue;
+            };
+            let UnitCallTarget::Declaration(target) = call.target() else {
+                continue;
+            };
+            if call.receiver().is_some() {
+                continue;
+            }
+            let signature = src
+                .typed
+                .signatures()
+                .declaration(target)
+                .and_then(|d| d.callable());
+            for binding in call.arguments() {
+                if let Some(arg) = arguments.get(binding.argument_index())
+                    && let Ok(value) = src.expression(arg.value)
+                    && matches!(value.payload(), Expression::Name)
+                    && let Some(parameter) =
+                        signature.and_then(|s| s.parameters().get(binding.parameter_index()))
+                {
+                    parameters.insert(bytes(value.span()), parameter.span());
+                }
+            }
+        }
+        Self { sites, parameters }
+    }
+
+    pub(super) fn parameter_difference(
+        &self,
+        index: usize,
+        operand: Span,
+        diagnostic: &FrontendDiag,
+    ) -> Option<K02Outcome> {
+        let &expected = self.parameters.get(&operand)?;
+        (diagnostic.selected_parameter != Some(expected)).then(|| {
+            K02Outcome::DiagnosticLabelDiffers {
+                index,
+                code: diagnostic.code.clone(),
+                expected_label: (expected.start(), expected.end()),
+                frontend_labels: diagnostic
+                    .selected_parameter
+                    .filter(|span| span.source_id() == expected.source_id())
+                    .map(|span| (span.start(), span.end()))
+                    .into_iter()
+                    .collect(),
+            }
+        })
     }
 
     pub(super) fn matches(&self, input: &Input, bindings: &[Option<UnitSymbolId>]) -> bool {
@@ -96,7 +152,7 @@ impl Declarations {
             let Some(&Some(symbol)) = bindings.get(local) else {
                 continue; // 非自有代理不携带声明。
             };
-            let Some(site) = self.0.get(&symbol) else {
+            let Some(site) = self.sites.get(&symbol) else {
                 return false;
             };
             // 整根转移定位右值，普通初始化定位整个声明。解构多个槽共享语句区间。

@@ -68,15 +68,15 @@ pub enum K02Outcome {
         /// 前端实际的 `(code, start, end)`。
         frontend: (String, usize, usize),
     },
-    /// 第 `index` 条拒绝的冲突来源或历史移动点标签不符合预期。
+    /// 第 `index` 条拒绝的冲突来源、历史移动点或所选形参标签不符合预期。
     DiagnosticLabelDiffers {
         /// 首个不匹配的诊断序号（0-based）。
         index: usize,
         /// 诊断码。
         code: String,
-        /// 内核期望的次级标签区间 `(start, end)`。
+        /// 对照期望的次级标签区间 `(start, end)`。
         expected_label: (usize, usize),
-        /// 前端实际提供的次级标签区间列表。
+        /// 前端实际提供的次级标签区间列表。核对形参时仅列出同一声明文件内符合角色的标签。
         frontend_labels: Vec<(usize, usize)>,
     },
     /// 双方均接受，但内核清理计划与前端公开 `UnitDropFact` 的具名符号、单块释放次数或词法逆序不一致。
@@ -266,7 +266,7 @@ fn compare_projection(
             return compare_multi_block_accepted(&projection, owned);
         }
         return match collect_projection_diagnostics(&projection) {
-            Ok(errors) => compare_multi_diagnostics(&errors, &rejects),
+            Ok(errors) => compare_multi_diagnostics(&errors, &rejects, None),
             Err(Failure::Unsupported(reason)) => K02Outcome::OutOfK02Scope {
                 reason: reason.to_owned(),
             },
@@ -321,7 +321,8 @@ fn compare_projection(
     };
 
     if !kernel_errors.is_empty() || !rejects.is_empty() {
-        return compare_multi_diagnostics(&kernel_errors, &rejects);
+        let single = (projection.input.blocks.len() == 1).then_some(declarations);
+        return compare_multi_diagnostics(&kernel_errors, &rejects, single);
     }
 
     let plan = match dag_flags(&projection.input).or_else(|err| match err {
@@ -483,6 +484,7 @@ fn collect_projection_diagnostics(
 fn compare_multi_diagnostics(
     kernel_errors: &[LinearRejection],
     frontend_rejects: &[&FrontendDiag],
+    single: Option<&Declarations>,
 ) -> K02Outcome {
     if kernel_errors.is_empty() != frontend_rejects.is_empty() {
         return K02Outcome::VerdictDiffers {
@@ -530,6 +532,12 @@ fn compare_multi_diagnostics(
                     frontend_labels: f.labels.clone(),
                 };
             }
+        }
+        if matches!(k.code, "MOVE_UNAVAILABLE" | "LOAN_UNAVAILABLE")
+            && let Some(difference) =
+                single.and_then(|sites| sites.parameter_difference(index, k.span, f))
+        {
+            return difference;
         }
     }
     K02Outcome::AgreeDiagnostics {
@@ -847,7 +855,7 @@ mod tests {
             }
             let frontend = collect_frontend_diags(&[diag], file, 0, text.len());
             let err = linear_err(1, "MOVE_UNAVAILABLE", 20, 21, Some((10, 11)));
-            compare_multi_diagnostics(&[err], &[&frontend[0]])
+            compare_multi_diagnostics(&[err], &[&frontend[0]], None)
         };
         let value = "use of moved value";
         let history = "value was moved here";
@@ -904,6 +912,7 @@ mod tests {
             code: code.to_owned(),
             unsupported: false,
             prior_move: labels.first().copied(),
+            selected_parameter: None,
             labels,
         }
     }
@@ -917,12 +926,12 @@ mod tests {
         let f1 = fe_diag(20, 21, "L0131", vec![(10, 11)]);
         let f2 = fe_diag(30, 31, "L0131", vec![(10, 11)]);
         assert_eq!(
-            compare_multi_diagnostics(&k, &[&f1, &f2]),
+            compare_multi_diagnostics(&k, &[&f1, &f2], None),
             K02Outcome::AgreeDiagnostics { rejected_count: 2 }
         );
         // 丢掉第二条前端诊断
         assert_eq!(
-            compare_multi_diagnostics(&k, &[&f1]),
+            compare_multi_diagnostics(&k, &[&f1], None),
             K02Outcome::DiagnosticCountDiffers {
                 kernel: 2,
                 frontend: 1,
@@ -930,13 +939,13 @@ mod tests {
         );
         // 颠倒两条诊断顺序
         assert!(matches!(
-            compare_multi_diagnostics(&k, &[&f2, &f1]),
+            compare_multi_diagnostics(&k, &[&f2, &f1], None),
             K02Outcome::DiagnosticOrderOrSpanDiffers { index: 0, .. }
         ));
         // 篡改第二条诊断的历史移动点标签
         let f2_bad_label = fe_diag(30, 31, "L0131", vec![(99, 100)]);
         assert_eq!(
-            compare_multi_diagnostics(&k, &[&f1, &f2_bad_label]),
+            compare_multi_diagnostics(&k, &[&f1, &f2_bad_label], None),
             K02Outcome::DiagnosticLabelDiffers {
                 index: 1,
                 code: "L0131".into(),
@@ -952,3 +961,6 @@ mod immediate_tests;
 
 #[cfg(test)]
 mod identity_tests;
+
+#[cfg(test)]
+mod parameter_tests;
