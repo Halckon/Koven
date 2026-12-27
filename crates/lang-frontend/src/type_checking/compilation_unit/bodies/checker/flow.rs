@@ -38,6 +38,20 @@ enum FlowFact {
     GuardPayload(UnitTypeId),
 }
 
+impl FlowFact {
+    // A guard proves field access, not that the whole value has a case type.
+    // Joining it with a stronger proof of the same case retains only access.
+    fn common(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Narrowed(a), Self::GuardPayload(b))
+            | (Self::GuardPayload(a), Self::Narrowed(b)) => {
+                (a == b).then_some(Self::GuardPayload(a))
+            }
+            _ => (self == other).then_some(self),
+        }
+    }
+}
+
 /// Narrowings in the current body state. Snapshots share an unchanged map.
 #[derive(Clone, Default)]
 pub(super) struct FlowFacts(Snapshot<FlowFact>);
@@ -115,7 +129,7 @@ impl FlowFacts {
     }
 
     pub(super) fn intersect(&self, other: &Self) -> Self {
-        let (joined, _visits) = self.0.join(&other.0, false, |a, b| (a == b).then_some(a));
+        let (joined, _visits) = self.0.join(&other.0, false, FlowFact::common);
         #[cfg(test)]
         crate::type_checking::short_circuit_cost_tests::record_flow_merge_visits(0, _visits);
         Self(joined)
