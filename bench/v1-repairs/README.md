@@ -209,3 +209,26 @@ done
 bbolt 的 --bytes-to 和 FFT 文件输出均要求私有目录和新文件名。为避免大小写或 Unicode
 等价名命中悬空链接，直接父目录含其他符号链接时也会拒绝。V1 缺少原子排他创建，无法保证
 检查和写入之间没有外部替换。FFT 保留有限小端 binary32 和 64 MiB 输入、输出上限。
+
+## 搜索、CSV 与分录日估值
+
+沿用上述 p、CLI、WORK 和 OUT。UP 是 WORK 下的 upstream，放置固定上游及其 bin 目录。
+ripgrep 669cb4c7、xsv 2b4cbaa0 分别用 cargo test --locked --no-run 构建 integration、
+tests 测试目标，测试可执行文件路径分别为 RG_TEST、XSV_TEST。驱动在隔离目录运行原有测试，
+核对 Rust 用例名清单、退出码和结果。xsv 的 QuickCheck 每个属性要求通过 100 次，
+两侧使用上游各自的随机输入。原始字节对照使用同一批确定输入。
+
+```sh
+"$CLI" build --project "$p/project.toml" --entry rg.run -o "$OUT/rg"
+"$CLI" build --project "$p/text/project.toml" --entry csvtool.run -o "$OUT/xsv"
+python3 -B "$p/rg_byte_checks.py" "$OUT/rg" "$UP/bin/rg" "$OUT/rg-bytes.json"
+python3 -B "$p/rg_unicode_checks.py" "$OUT/rg" "$UP/bin/rg"
+python3 -B "$p/xsv_byte_checks.py" "$OUT/xsv" "$UP/bin/xsv"
+python3 -B bench/v1-repairs/rust_text.py rg "$RG_TEST" "$UP/bin/rg" "$OUT/rg" "$OUT/rg-upstream.json"
+python3 -B bench/v1-repairs/rust_text.py xsv "$XSV_TEST" "$UP/bin/xsv" "$OUT/xsv" "$OUT/xsv-upstream.json"
+python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
+```
+
+macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
+会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
+Ledger 使用原有的 211 条固定报表与 138 条估值对照，保留每项退出状态和输出摘要。
