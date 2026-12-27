@@ -590,6 +590,39 @@ fn transfer_recovery_from_an_empty_source_leaves_destination_empty() {
 }
 
 #[test]
+fn transfer_into_a_new_binding_recovers_only_for_local_diagnostics() {
+    let ops = [
+        (Op::Init(0), 1),
+        (Op::Move(0), 3),
+        (Op::Transfer { from: 0, to: 1 }, 5),
+        (Op::Move(1), 7),
+        (Op::Move(1), 9),
+        (Op::Move(0), 11),
+    ];
+    let mut input = scoped_input(vec![block(&ops, Edge::Return)]);
+    input.locals[1].scoped = false;
+    let reports = |errors: Vec<LinearRejection>| {
+        errors
+            .into_iter()
+            .map(|e| (e.statement, e.prior_move))
+            .collect::<Vec<_>>()
+    };
+    let ordinary = [(2, Some(span(3))), (3, None), (4, None), (5, Some(span(3)))];
+    assert_eq!(reports(linear_diagnostics(&input).unwrap()), ordinary);
+    assert_eq!(reports(linear_flow_diagnostics(&input).unwrap()), ordinary);
+    assert_eq!(reports(flow_diagnostics(&input).unwrap()), ordinary);
+    let recovered = [(2, Some(span(3))), (4, Some(span(7))), (5, Some(span(3)))];
+    assert_eq!(
+        reports(linear_binding_diagnostics(&input).unwrap()),
+        recovered
+    );
+    assert_eq!(
+        reports(linear_flow_binding_diagnostics(&input).unwrap()),
+        recovered
+    );
+}
+
+#[test]
 fn transfer_recovery_from_a_maybe_source_preserves_both_path_outcomes() {
     let after_transfer = |op| {
         vec![

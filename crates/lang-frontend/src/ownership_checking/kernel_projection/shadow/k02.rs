@@ -1,7 +1,7 @@
 //! K02（ADR-0050 阶段 A：直线局部与整值移出）多错误顺序、历史移动点标签与公开清理事实只读对照。
 //!
 //! 严格维持 ADR-0048 只读边界：不修改任何前端诊断或 lowering facts，仅在单块直线 MoveOnly
-//! 切片上并行运行 `linear_diagnostics` 与 `cleanup::dag_flags`，并与前端公开产物逐项核对。
+//! 切片上并行运行 `linear_flow_binding_diagnostics` 与 `cleanup::dag_flags`，并与前端公开产物逐项核对。
 mod declarations;
 mod divergence;
 
@@ -20,7 +20,8 @@ use lang_frontend_kernel::{
     cleanup::{checked_flow_flags, dag_flags, flow_flags},
     input::{LocalId, Root, TypeClass},
     ownership::{
-        LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet, linear_flow_diagnostics,
+        LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet,
+        linear_flow_binding_diagnostics,
     },
 };
 
@@ -278,7 +279,8 @@ fn compare_projection(
             },
         };
     }
-    let kernel_errors = match linear_flow_diagnostics(&projection.input) {
+    // 本投影仅在 declare 为新局部生成 Transfer。对已有目标的赋值使用 ReplaceFrom。
+    let kernel_errors = match linear_flow_binding_diagnostics(&projection.input) {
         Ok(errors) => errors,
         Err(Failure::Unsupported("linear diagnostics require one returning block")) => {
             if rejects.is_empty() {

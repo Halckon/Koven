@@ -377,15 +377,81 @@ fn failed_binding_preserves_the_first_move_and_checks_the_new_slot() -> Result<(
             compare::Comparison::Match
         );
 
-        // 改绑到稍后声明的同类型空槽，内核拒绝序列不变，仍须按声明身份拒绝候选。
+        // 同时交换两个新槽，避免恢复后第二次初始化同槽使测试仅因图无效而通过。
         let Op::Transfer { to, .. } = &mut input.blocks[0].statements[2].op else {
             return Err("missing binding".into());
         };
         *to = 2;
+        let Op::Init(other) = &mut input.blocks[0].statements[4].op else {
+            return Err("missing other initializer".into());
+        };
+        assert_eq!(*other, 2);
+        *other = 1;
         assert_eq!(linear_diagnostics(&input).unwrap(), errors);
-        assert!(candidate::replay(unit.snapshot.sources(), body.facts(), &input).is_err());
+        assert_eq!(
+            lang_frontend_kernel::ownership::linear_binding_diagnostics(&input).unwrap(),
+            errors
+        );
+        assert_eq!(
+            candidate::replay(unit.snapshot.sources(), body.facts(), &input).unwrap_err(),
+            "different destination of local binding"
+        );
         Ok(())
     })
+}
+
+// SPEC-1483：失败绑定后的新名字仍可移出一次，后续拒绝应回指这次移出。
+#[test]
+fn failed_binding_recovers_a_fresh_move_history() -> Result<(), String> {
+    for (steps, prior_tmp) in [
+        ("take(tmp)", None),
+        ("take(tmp)\n    take(tmp)", Some("tmp)")),
+        (
+            "val next = tmp\n    take(next)\n    take(tmp)",
+            Some("tmp\n"),
+        ),
+    ] {
+        let source = format!(
+            "{}fun bad(): Unit {{\n    val a = Handle(\"1\")\n    take(a)\n    val tmp = a\n    {steps}\n    take(a)\n    val other = Handle(\"2\")\n}}\n",
+            sequence::PRELUDE
+        );
+        with_source(&source, |unit| {
+            let body = unit.function("bad")?;
+            let input = projected(unit, &body)?.input;
+            let owned = unit.observe()?;
+            assert_unpublished(&owned);
+            let formal = bytes(unit.function("take")?.signature().parameters()[0].span());
+            let name = |start, len| Site {
+                start,
+                end: start + len,
+            };
+            let first = name(source.find("take(a)").unwrap() + 5, 1);
+            let rhs = name(source.find("= a\n").unwrap() + 2, 1);
+            let retry = name(source.rfind("take(a)").unwrap() + 5, 1);
+            let mut labels = vec![("L0131", rhs, first, None)];
+            if let Some(marker) = prior_tmp {
+                let prior = name(source.find(marker).unwrap(), 3);
+                let repeated = name(source.rfind("tmp)").unwrap(), 3);
+                labels.push(("L0131", repeated, prior, Some(formal)));
+            }
+            labels.push(("L0131", retry, first, Some(formal)));
+            let rejected_count = labels.len();
+            assert_eq!(
+                shadow(unit, &owned)[1].row.outcome,
+                AgreeDiagnostics { rejected_count },
+                "{steps}"
+            );
+            let (_, candidate) = candidate::replay(unit.snapshot.sources(), body.facts(), &input)?;
+            assert_eq!(candidate.as_slice(), owned.diagnostics());
+            assert_eq!(
+                compare::compare_observed(owned, body.facts().ast.source_id(), labels.into_iter())?,
+                compare::Comparison::Match
+            );
+            Ok(())
+        })
+        .map_err(|e| format!("{steps}: {e}"))?;
+    }
+    Ok(())
 }
 
 #[test]

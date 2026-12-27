@@ -5,6 +5,7 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
 };
 use lang_frontend_kernel::input::Statement as KernelStep;
+use lang_frontend_kernel::ownership::linear_binding_diagnostics;
 
 // Transfer 仅记录右值的内部名称区间。由同轮局部声明取回绑定目标。
 fn binding_at(
@@ -250,7 +251,7 @@ pub(super) fn replay(
     {
         return Err("foreign diagnostic input".into());
     }
-    let errors = linear_diagnostics(input).map_err(|e| format!("{e:?}"))?;
+    let errors = linear_binding_diagnostics(input).map_err(|e| format!("{e:?}"))?;
     let candidate = render_all(sources, f, input, &errors)?;
     Ok((errors, candidate))
 }
