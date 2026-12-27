@@ -433,7 +433,7 @@ fn unsigned_max(bits: u32) -> u128 {
 pub(crate) mod type_map {
     //! Target-aware LLVM type and aggregate layout mapping.
 
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     use inkwell::{
         AddressSpace,
@@ -453,7 +453,7 @@ pub(crate) mod type_map {
         void_type: VoidType<'ctx>,
         pointer_type: PointerType<'ctx>,
         types: BTreeMap<SsaTypeId, BasicTypeEnum<'ctx>>,
-        // Unit storage is selected only at explicit container and tagged case boundaries.
+        // Unit 只在容器元素、Map 键值与聚合字段中占零大小存储，没有一等值。
         unit_storage: BTreeMap<SsaTypeId, BasicTypeEnum<'ctx>>,
         aggregates: BTreeMap<SsaTypeId, StructType<'ctx>>,
         tagged_layouts: BTreeMap<SsaTypeId, TaggedLayout<'ctx>>,
@@ -694,12 +694,6 @@ pub(crate) mod type_map {
                 })
                 .collect::<Result<BTreeMap<_, _>, _>>()?;
 
-            let tagged_payloads = tagged
-                .keys()
-                .filter_map(|id| module.tagged_variants(*id))
-                .flatten()
-                .copied()
-                .collect::<BTreeSet<_>>();
             for (id, aggregate) in &aggregates {
                 let fields = module.aggregate_fields(*id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("aggregate type 缺少字段定义".to_owned())
@@ -709,11 +703,7 @@ pub(crate) mod type_map {
                     .map(|field| {
                         types
                             .get(field)
-                            .or_else(|| {
-                                unit_storage
-                                    .get(field)
-                                    .filter(|_| tagged_payloads.contains(id))
-                            })
+                            .or_else(|| unit_storage.get(field))
                             .copied()
                             .ok_or_else(|| {
                                 LlvmAdapterError::Unsupported(

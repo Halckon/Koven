@@ -6,6 +6,7 @@
 //! 绑定不经过名字解析，不受 import 与用户同名声明影响。
 use super::super::{
     UnitCallArgumentDescriptor, UnitCallDescriptor, UnitCallTarget, UnitCallableInstanceKey,
+    UnitSequentialWhenMembershipDescriptor, UnitWhenSelector,
 };
 use super::{BodyChecker, ExpressionCheck, UnitExpressionId};
 use crate::{
@@ -110,6 +111,76 @@ impl BodyChecker<'_> {
             );
         }
         Ok(Some(result))
+    }
+
+    /// SPEC-0981：subject 充当左侧，不重新定型；诊断报在容器上。右侧不是顺序容器时返回 `None`。
+    pub(super) fn check_sequential_when_membership(
+        &mut self,
+        source: SourceUnitId,
+        selector: Option<UnitWhenSelector>,
+        (subject, subject_type): (ExpressionId, UnitTypeId),
+        (receiver, rhs): (ExpressionId, ExpressionCheck),
+        negated: bool,
+    ) -> Result<Option<bool>, CompilationUnitTypeError> {
+        if let Some(UnitTypeKind::Nullable(inner)) = self.signatures.types().get(rhs.ty)
+            && self.sequential_parts(*inner).is_some()
+        {
+            let span = self.expression_span(source, receiver)?;
+            self.emit(
+                codes::TYPE_MISMATCH,
+                "expression type does not match the expected type",
+                span,
+            )?;
+            return Ok(Some(false));
+        }
+        let Some((constructor, element)) = self.sequential_parts(rhs.ty) else {
+            return Ok(None);
+        };
+        if self.is_error(subject_type)
+            || self.is_deferred(subject_type)
+            || self.is_error(element)
+            || self.is_deferred(element)
+        {
+            return Ok(Some(true));
+        }
+        let span = self.expression_span(source, receiver)?;
+        if !self.is_equatable_type(element) {
+            self.emit(
+                codes::HASHABLE_TYPE_ARGUMENT_BOUND,
+                "type argument does not satisfy its Equatable bound",
+                span,
+            )?;
+            return Ok(Some(false));
+        }
+        if !self.assignable(subject_type, element) {
+            let label = self.expression_span(source, subject)?;
+            self.emit_maybe_label(
+                codes::INVALID_WHEN_CONDITION,
+                "when condition does not match its subject form or type",
+                span,
+                Some(label),
+                "when subject appears here",
+            )?;
+            return Ok(Some(false));
+        }
+        // 宿主未加载可信标准源时不登记；后端缺少事实时结构化失败。
+        if let Some(selector) = selector
+            && let Some(helper) = self.sequential_membership_helper(constructor)
+        {
+            self.parts.sequential_when_memberships.insert(
+                selector,
+                UnitSequentialWhenMembershipDescriptor {
+                    selector,
+                    subject: UnitExpressionId::new(source, subject),
+                    receiver: UnitExpressionId::new(source, receiver),
+                    element_type: element,
+                    container_type: rhs.ty,
+                    helper,
+                    negated,
+                },
+            );
+        }
+        Ok(Some(true))
     }
 
     pub(super) fn expression_span(

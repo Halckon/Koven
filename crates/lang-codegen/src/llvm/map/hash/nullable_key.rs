@@ -1,7 +1,8 @@
-//! Bounded nullable Int keys: absence is independent of inactive payload and slot state.
+//! Nullable keys: absence is independent of inactive payload and slot state.
 use super::{
-    BasicValueEnum, Context, FunctionValue, IntPredicate, Linkage, LlvmAdapterError, LlvmModule,
-    Module, RuntimeAbi, SsaTypeId, TypeMap, build_key_equal, build_key_hash, missing_parameter,
+    BasicValueEnum, Builder, Context, FunctionValue, IntPredicate, IntValue, Linkage,
+    LlvmAdapterError, LlvmModule, Module, RuntimeAbi, SsaTypeId, StructValue, TypeMap,
+    build_key_equal, build_key_hash, missing_parameter,
 };
 
 pub(super) struct NullableKey<'a, 'ctx> {
@@ -12,9 +13,36 @@ pub(super) struct NullableKey<'a, 'ctx> {
     pub(super) module: &'a Module,
     pub(super) key_ty: SsaTypeId,
     pub(super) inner: SsaTypeId,
+    /// String 以空数据指针表示 `null`，没有独立存在位。
+    pub(super) niche: bool,
 }
 
 impl<'ctx> NullableKey<'_, 'ctx> {
+    fn present(
+        &self,
+        builder: &Builder<'ctx>,
+        key: StructValue<'ctx>,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let first = builder.build_extract_value(key, 0, name)?;
+        if self.niche {
+            return Ok(builder.build_is_not_null(first.into_pointer_value(), name)?);
+        }
+        Ok(first.into_int_value())
+    }
+
+    fn payload(
+        &self,
+        builder: &Builder<'ctx>,
+        key: StructValue<'ctx>,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, LlvmAdapterError> {
+        if self.niche {
+            return Ok(key.into());
+        }
+        Ok(builder.build_extract_value(key, 1, name)?)
+    }
+
     pub(super) fn hash(&self) -> Result<FunctionValue<'ctx>, LlvmAdapterError> {
         let name = format!("koven.map.hash.t{}", self.key_ty.index());
         if let Some(helper) = self.llvm.get_function(&name) {
@@ -33,16 +61,14 @@ impl<'ctx> NullableKey<'_, 'ctx> {
             .get_first_param()
             .ok_or_else(missing_parameter)?
             .into_struct_value();
-        let present = builder
-            .build_extract_value(owner, 0, "present")?
-            .into_int_value();
+        let present = self.present(&builder, owner, "present")?;
         let absent = self.context.append_basic_block(helper, "absent");
         let payload = self.context.append_basic_block(helper, "payload");
         builder.build_conditional_branch(present, payload, absent)?;
         builder.position_at_end(absent);
         builder.build_return(Some(&size.const_zero()))?;
         builder.position_at_end(payload);
-        let value = builder.build_extract_value(owner, 1, "key.payload")?;
+        let value = self.payload(&builder, owner, "key.payload")?;
         let hash = build_key_hash(
             self.context,
             self.llvm,
@@ -77,12 +103,8 @@ impl<'ctx> NullableKey<'_, 'ctx> {
         let extract = |index| helper.get_nth_param(index).ok_or_else(missing_parameter);
         let left = extract(0)?.into_struct_value();
         let right = extract(1)?.into_struct_value();
-        let l = builder
-            .build_extract_value(left, 0, "left.present")?
-            .into_int_value();
-        let r = builder
-            .build_extract_value(right, 0, "right.present")?
-            .into_int_value();
+        let l = self.present(&builder, left, "left.present")?;
+        let r = self.present(&builder, right, "right.present")?;
         let same = builder.build_int_compare(IntPredicate::EQ, l, r, "same.presence")?;
         let matched = self.context.append_basic_block(helper, "matched");
         let different = self.context.append_basic_block(helper, "different");
@@ -96,8 +118,8 @@ impl<'ctx> NullableKey<'_, 'ctx> {
         builder.position_at_end(absent);
         builder.build_return(Some(&boolean.const_all_ones()))?;
         builder.position_at_end(payload);
-        let left: BasicValueEnum<'ctx> = builder.build_extract_value(left, 1, "left.payload")?;
-        let right = builder.build_extract_value(right, 1, "right.payload")?;
+        let left = self.payload(&builder, left, "left.payload")?;
+        let right = self.payload(&builder, right, "right.payload")?;
         let equal = build_key_equal(
             self.context,
             self.llvm,

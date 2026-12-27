@@ -1,18 +1,10 @@
 //! Source-qualified ownership and type proofs consumed by Refine lowering.
 use super::*;
 mod argument_borrow;
+mod sequential_when;
 mod shared_map_when;
 
 impl RefineInputs<'_> {
-    /// L1 root nullable Int key, not arbitrary nullable or a Range payload.
-    pub(super) fn is_nullable_int_map_when_key(&self, key: UnitTypeId) -> bool {
-        self.concrete(key).is_some_and(|concrete| {
-            matches!(self.typed.types().get(concrete),
-            Some(UnitTypeKind::Nullable(inner))
-                if self.typed.types().get(*inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Int)))
-        })
-    }
-
     /// Revalidate the checked Map selector against its actual `when` site.
     pub(super) fn map_when_selector(
         &self,
@@ -66,16 +58,20 @@ impl RefineInputs<'_> {
             return None;
         };
         (*expected_key == key
-            && (!matches!(self.typed.types().get(key)?, UnitTypeKind::Nullable(_))
-                || self.is_nullable_int_map_when_key(key))
             && (self.typed.copyability(key) == Copyability::Copyable
-                || self.shared_map_when_formals(fact, key, map))
+                || if fact.borrowed_formals().is_some() {
+                    self.shared_map_when_formals(fact, key, map)
+                } else {
+                    self.typed.types().get(key) == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                })
             && self.typed.signatures().satisfies_hashable_bound(key)
             && self
                 .typed
                 .expression_type(subject)
                 .and_then(|ty| self.concrete(ty))
-                == Some(key)
+                .is_some_and(|ty| {
+                    ty == key || self.typed.types().get(key) == Some(&UnitTypeKind::Nullable(ty))
+                })
             && self
                 .typed
                 .expression_type(receiver)
@@ -384,17 +380,37 @@ impl RefineInputs<'_> {
         .ok()
     }
 
-    // Only a checked shared formal's existing nullable class slot can
-    // contribute this view. Owned, Inout and lexical-loan roots stay separate.
+    /// 表达式的具体类型。收窄到 enum case 的读取交付整个枚举，而泛型实例的 case 类型
+    /// 不一定登记过，此时取其枚举根。
+    pub(super) fn concrete_expression_type(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
+        let ty = self.typed.expression_type(id)?;
+        self.concrete(ty)
+            .or_else(|| match self.typed.types().get(ty)? {
+                UnitTypeKind::EnumCase { root, .. } => self.concrete(*root),
+                _ => None,
+            })
+    }
+
+    /// 共享借用形参，或直接借自既有存储的借用局部（`borrow val` 与 SPEC-1381 游标）。
+    fn lends_shared_storage(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::ownership_checking::{BorrowBindingStorage, OwnershipBindingKind};
+        let bindings = self.owned.borrow_results().bindings();
+        bindings
+            .binary_search_by_key(&symbol, |fact| fact.binding())
+            .is_ok_and(|row| bindings[row].storage() == BorrowBindingStorage::BorrowedStorage)
+            || self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+                && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+    }
+
+    // Only existing nullable class storage behind a shared loan can contribute
+    // this view. Owned and Inout roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
-        use lang_frontend::{ownership_checking::OwnershipBindingKind, type_checking::NominalKind};
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::NominalKind;
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
@@ -417,17 +433,8 @@ impl RefineInputs<'_> {
         &self,
         symbol: UnitSymbolId,
     ) -> Option<UnitTypeId> {
-        use lang_frontend::{
-            ownership_checking::OwnershipBindingKind,
-            type_checking::{IntrinsicTypeConstructor, NominalKind},
-        };
-        if !self
-            .parameters
-            .iter()
-            .zip(&self.modes)
-            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
-        {
+        use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;

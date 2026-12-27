@@ -540,6 +540,13 @@ pub(crate) enum Operation {
     SharedReborrow {
         source: LoanId,
     },
+    /// Re-attach a shared projection to the enclosing shared loan it was derived from (SPEC-1381).
+    /// The result names the same storage as `source` but depends only on `root`.
+    #[allow(dead_code, reason = "SPEC-1381 lowering is a later step")]
+    SharedLoanRebase {
+        root: LoanId,
+        source: LoanId,
+    },
     /// Follow a shared reference slot to a shared target view within its parent loan's extent.
     SharedReferenceFollow {
         source: LoanId,
@@ -894,6 +901,9 @@ impl Operation {
             | Self::SharedHeapFieldLoan { base, .. }
             | Self::ExclusiveHeapFieldLoan { base, .. } => {
                 vec![EntityId::Loan(*base)]
+            }
+            Self::SharedLoanRebase { root, source } => {
+                vec![EntityId::Loan(*root), EntityId::Loan(*source)]
             }
             Self::SharedReborrow { source }
             | Self::ExclusiveRootReborrow { source }

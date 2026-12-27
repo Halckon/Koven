@@ -86,3 +86,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.98 koven.net 区间读写、connectHost 与 UDP 发送的带时限重载启用账本](migrations/v0.98-enablement.md)
 - [v0.99 koven.net 主机名解析的带时限重载启用账本](migrations/v0.99-enablement.md)
 - [v0.100 `else ->` 归属、扩展查找与元素只读运算启用账本](migrations/v0.100-enablement.md)
+- [v0.101 只读 `borrow var` 游标启用账本](migrations/v0.101-enablement.md)

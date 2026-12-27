@@ -58,7 +58,7 @@ impl Builder<'_, '_> {
                             field.begin,
                         )?
                     } else {
-                        self.borrow_inout_field(field)?
+                        self.borrow_inout_field(field, &mut Vec::new())?
                     };
                     self.pending_call_loans.push(loan);
                     continue;

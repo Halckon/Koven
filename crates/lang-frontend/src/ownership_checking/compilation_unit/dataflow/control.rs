@@ -528,11 +528,7 @@ impl Checker<'_> {
         if !escaping && usage == ExpressionUse::Read && self.no_carry_arm_scope(statement) {
             return self.check_borrow_scope(statement, &elements, state);
         }
-        let parents = state
-            .borrow_bindings
-            .keys()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
+        let parents = Self::borrow_scope_parents(&state);
         let Some((&tail, prefix)) = elements.split_last() else {
             return Ok(Flows::next(state));
         };

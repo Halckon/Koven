@@ -1,6 +1,7 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
+use super::super::container::narrowed_owner::MutationOwner;
 use super::{nullable_argument::WhenArgument, *};
-use lang_frontend::type_checking::BuiltinType;
+use lang_frontend::{name_resolution::UnitSymbolId, type_checking::BuiltinType};
 
 impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn call(
@@ -150,6 +151,7 @@ impl Builder<'_, '_> {
         let mut loans = Vec::new();
         let mut writebacks = Vec::new();
         let mut narrowed_receiver = None;
+        let mut narrowed_owners = Vec::new();
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -418,10 +420,11 @@ impl Builder<'_, '_> {
                     self.c(parameter_type),
                 )
             {
-                let (loan, receiver) = self.box_value_call_loan(access, call_arg_span)?;
-                loans.push(loan);
-                self.pending_call_loans.push(loan);
-                view_reads.extend([receiver, value_expression]);
+                let (loan, created, reads) = self.box_value_call_loan(access, call_arg_span)?;
+                loans.extend(created.iter().copied());
+                self.pending_call_loans.extend(created);
+                view_reads.extend(reads);
+                view_reads.push(value_expression);
                 lowered_slots[param_slot] = Some(loan);
                 continue;
             }
@@ -659,7 +662,7 @@ impl Builder<'_, '_> {
                 let loan = if let Some(field) =
                     self.inputs.inout_field(call, expression, parameter_type)
                 {
-                    self.borrow_inout_field(field)?
+                    self.borrow_inout_field(field, &mut narrowed_owners)?
                 } else {
                     let field = self
                         .inputs
@@ -874,7 +877,10 @@ impl Builder<'_, '_> {
         for writeback in writebacks {
             self.write_back(writeback)?;
         }
-        if let Some(owner) = narrowed_receiver {
+        for owner in narrowed_receiver
+            .into_iter()
+            .chain(narrowed_owners.into_iter().map(|(_, owner)| owner))
+        {
             self.finish_mutation(owner, span)?;
         }
         if let Some(callee) = invoked_callee {
@@ -908,6 +914,7 @@ impl Builder<'_, '_> {
     pub(in crate::ssa::refine::build) fn borrow_inout_field(
         &mut self,
         field: crate::ssa::refine::inout_field::InoutField,
+        narrowed: &mut Vec<(UnitSymbolId, MutationOwner)>,
     ) -> Result<Slot, LoweringError> {
         let span = field.begin;
         let target = self.ssa_type(field.target, span)?;
@@ -920,12 +927,21 @@ impl Builder<'_, '_> {
                 span,
             );
         }
-        self.end_views_of(field.owner, span)?;
-        self.forget_narrowing(field.owner);
-        let owner = *self
-            .bindings
-            .get(&field.owner)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let held = narrowed.iter().find(|(symbol, _)| *symbol == field.owner);
+        let owner = if let Some((_, owner)) = held {
+            owner.slot
+        } else if let Some(receiver) = field.narrowed {
+            let owner = self.mutation_owner(receiver, field.owner, span)?;
+            narrowed.push((field.owner, owner));
+            owner.slot
+        } else {
+            self.end_views_of(field.owner, span)?;
+            self.forget_narrowing(field.owner);
+            *self
+                .bindings
+                .get(&field.owner)
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+        };
         let index = *self
             .types
             .field_indices

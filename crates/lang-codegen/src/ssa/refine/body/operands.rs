@@ -106,6 +106,10 @@ impl ROp {
             | Self::RangeLength { view: slot }
             | Self::IntegerRangeSize { range: slot } => vec![*slot],
             Self::Compare { left, right, .. }
+            | Self::SharedLoanRebase {
+                root: left,
+                source: right,
+            }
             | Self::Binary { left, right, .. }
             | Self::IntegerBitwise { left, right, .. }
             | Self::CheckedArithmetic { left, right, .. }

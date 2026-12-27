@@ -2,7 +2,7 @@
 use lang_frontend::type_checking::UnitExpressionId;
 
 use super::*;
-use crate::ssa::refine::BorrowedElement;
+use crate::ssa::refine::{BorrowedElement, value_equality::ValueEquality};
 
 impl Checker<'_, '_> {
     /// `None` 表示操作数不是借用读取的元素，调用方继续按原有规则判断。
@@ -50,7 +50,37 @@ impl Checker<'_, '_> {
                 });
             self.known.contains(&symbol) && !self.callables.contains(&symbol) && !inline_inout
         });
-        (uses_loans && named) || self.operand(binary, operand, false)
+        (uses_loans && named)
+            || self.case_refined_operand(root)
+            || self.operand(binary, operand, false)
+    }
+
+    /// 已收窄到 enum case 的名字或 `this`：读取的仍是整个枚举值。
+    fn case_refined_operand(&mut self, root: ExpressionId) -> bool {
+        let Some(ty) = self.expression_type(root) else {
+            return false;
+        };
+        let owner = ValueEquality::storage(self.inputs, ty);
+        if owner == ty || !self.plain(root) {
+            return false;
+        }
+        match self
+            .inputs
+            .parsed
+            .ast()
+            .expressions()
+            .get(root)
+            .map(|node| node.payload())
+        {
+            Ok(Expression::Name) => {
+                self.reference(root)
+                    .and_then(|symbol| self.symbol_type(symbol))
+                    == Some(owner)
+                    && self.name(root)
+            }
+            Ok(Expression::This) => self.this_expression(root),
+            _ => false,
+        }
     }
 
     fn element_operand_place(

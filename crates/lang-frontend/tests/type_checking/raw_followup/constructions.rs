@@ -24,10 +24,24 @@ fn invalid_and_underconstrained_constructions_fail_without_typed_facts() {
     }
 }
 
+/// 返回标注里的 `T` 属于当前函数，在其体内已经确定，可作 Guide 11 推导第 1 步的输入（SPEC-1385）。
 #[test]
-fn uninstantiated_outer_type_parameters_do_not_complete_constructor_inference() {
+fn a_functions_own_type_parameter_completes_constructor_inference() {
     let text = "class Marker<T> {}
-                fun <T> invalid(): Marker<T> = Marker()";
+                fun <T> accepted(): Marker<T> = Marker()";
+    let (_, _, entries) = checked_entries(text);
+    for (_, typed) in entries {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+        assert_eq!(typed.constructions().len(), 1);
+    }
+}
+
+/// 被调方的类型参数要靠这次构造反向推导，不能作第 1 步输入。
+#[test]
+fn uninstantiated_callee_type_parameters_do_not_complete_constructor_inference() {
+    let text = "class Marker<T> {}
+                fun <T> take(value: Marker<T>): Int = 1
+                fun rejected(): Int = take(Marker())";
     let (_, _, entries) = checked_entries(text);
     for (_, typed) in entries {
         assert_eq!(codes(typed.diagnostics()), ["L0144"]);

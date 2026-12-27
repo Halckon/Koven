@@ -1,8 +1,8 @@
-# Koven v0.100：调用、Lambda 与 Closure
+# Koven v0.101：调用、Lambda 与 Closure
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审调用匹配、lambda、capture 与 overload trial 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Closure Capture 与跨线程转移
 
@@ -308,7 +308,7 @@ trivia token 起严格匹配完整前缀 `[ Identifier { "," Identifier } ] "->"
 误判为 lambda 参数，`{ x y -> z }` 也不是可恢复 header，而是带非法 body token 的零参数
 lambda。严格前缀的 DFA 与共享索引见[Parser 工程合同](../compiler-specs/parser-algorithms.md#lambda-header-试探-dfa)。
 
-Body 复用[block 与控制流规则](06-blocks-control-flow.md)的全部 `block_element` 形态（含局部 `val`/`var`/`borrow val`/解构、expression、`block { ... }` 及 `while`/`for`/`loop`）和最大 element / 显式 stop 规则，但使用独立 lambda-body
+Body 复用[block 与控制流规则](06-blocks-control-flow.md)的全部 `block_element` 形态（含局部 `val`/`var`/`borrow val`/`borrow var`/解构、expression、`block { ... }` 及 `while`/`for`/`loop`）和最大 element / 显式 stop 规则，但使用独立 lambda-body
 payload，不能复用静态类型固定为 `Unit` 的 `Statement::Block`。若最后一个 element 是
 expression statement，该 expression 是 lambda 的尾值；空 body 或最后一项为局部声明 / nested
 block 时尾值为 `Unit`。Body 内部各 element 遵循 block 的换行与分号 `;` 分隔契约：普通 expression-start

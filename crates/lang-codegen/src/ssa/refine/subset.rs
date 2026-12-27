@@ -621,8 +621,7 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
                     checker.expression_type(*right),
                 )
             {
-                compares_discriminants = ValueEquality::nominal(inputs, left, right)
-                    .or_else(|| ValueEquality::move_value_class(inputs, left, right))
+                compares_discriminants = ValueEquality::comparison(inputs, left, right)
                     .is_some_and(|plan| plan.requires_discriminant());
             }
             let id = UnitExpressionId::new(inputs.source_unit, expression);
@@ -776,10 +775,7 @@ impl Checker<'_, '_> {
 
     /// Typed facts carry template types; a generic instance reads them concretely.
     fn expression_type_of(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
-        self.inputs
-            .typed
-            .expression_type(id)
-            .and_then(|ty| self.inputs.concrete(ty))
+        self.inputs.concrete_expression_type(id)
     }
 
     fn symbol_type(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {

@@ -205,7 +205,9 @@ impl<'a> Source<'a> {
         let mutable = match kind {
             VariableKind::Val => false,
             VariableKind::Var => true,
-            VariableKind::BorrowVal(_) => return Err("expected an owning local".into()),
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                return Err("expected an owning local".into());
+            }
         };
         Ok((symbol, mutable, *initializer))
     }

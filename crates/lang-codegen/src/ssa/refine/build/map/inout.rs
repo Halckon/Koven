@@ -24,16 +24,17 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
         let key_expr = descriptor.key().expression();
-        let Some(key) = self.required(key_expr)? else {
+        let Some(key) = self.required_element(key_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let key = self.snapshot_binding_if_name(key_expr, key)?;
-        let key = self.adapt(key, key_expr, self.c(descriptor.key_type()))?;
         let value_expr = descriptor.value().expression();
         let Some(val) = self.required(value_expr)? else {
             return Ok(Lowered::Diverged);
         };
         let value_ty = self.c(descriptor.value_type());
+        // 值求值可能提前离开；键到此时才装入可空层，此前仍由原所有者清理。
+        let key = self.adapt(key, key_expr, self.c(descriptor.key_type()))?;
         let val = self.adapt(val, value_expr, value_ty)?;
         if self.move_only(self.c(descriptor.key_type())) {
             self.deliver(key_expr);
@@ -109,6 +110,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
         let key_expr = descriptor.key().expression();
+        let key_loans = self.pending_call_loans.len();
         let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
             return Ok(Lowered::Diverged);
         };
@@ -116,6 +118,7 @@ impl Builder<'_, '_> {
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
         self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
+        self.end_query_key_loans(key_loans, span)?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(removed))
     }

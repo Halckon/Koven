@@ -67,6 +67,10 @@ where
         self.ids.get(kind).copied()
     }
 
+    pub(crate) fn kinds(&self) -> impl Iterator<Item = &K> {
+        self.kinds.iter()
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.kinds.len()
     }

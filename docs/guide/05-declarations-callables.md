@@ -1,8 +1,8 @@
-# Koven v0.100：声明与 Callable
+# Koven v0.101：声明与 Callable
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审声明、函数签名、参数与返回契约时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Callable 与函数值
 
@@ -110,7 +110,7 @@ borrow_return       = "borrow", type_ref, "from", ( Identifier | "this" ) ;
 carrier_return      = type_ref, "from", ( Identifier | "this" ) ;
 function_head       = Identifier | qualified_type, [ "?" ], ".", Identifier ;
 receiver_mode       = "borrow" | "inout" ;
-local_borrow        = "borrow", "val", Identifier, [ type_annotation ], "=", expression ;
+local_borrow        = "borrow", ( "val" | "var" ), Identifier, [ type_annotation ], "=", expression ;
 
 value_parameter = [ parameter_mode ], Identifier, ":", type_ref ;
 parameter_mode = "own" | "borrow" | "inout" ;

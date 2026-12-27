@@ -454,6 +454,12 @@ mod e2_main429_combination_tests;
 pub(crate) mod two_source_unit;
 
 #[cfg(test)]
+mod loan_rebase_native_tests;
+#[cfg(test)]
+mod loan_rebase_test_support;
+#[cfg(test)]
+mod loan_rebase_tests;
+#[cfg(test)]
 mod native_bounded;
 
 #[cfg(any(

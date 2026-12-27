@@ -16,6 +16,8 @@ use lang_frontend::{
 
 pub(super) struct InoutField {
     pub(super) owner: UnitSymbolId,
+    /// 拥有者是判空后的 `T?`：借用期间须先从可空包装取出载荷（SPEC-1387）。
+    pub(super) narrowed: Option<ExpressionId>,
     pub(super) owner_ty: UnitTypeId,
     pub(super) field: UnitSymbolId,
     pub(super) target: UnitTypeId,
@@ -60,13 +62,21 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        let receiver = nodes.get(ungrouped(receiver.expression())?).ok()?;
+        let receiver_id = ungrouped(receiver.expression())?;
+        let receiver = nodes.get(receiver_id).ok()?;
         if !matches!(receiver.payload(), Expression::Name) {
             return None;
         }
         let span = receiver.span();
         let owner = *self.references.get(&(span.start(), span.end()))?;
-        let owner_ty = self.concrete(self.typed.symbol_type(owner)?)?;
+        let proof = self
+            .typed
+            .non_null_use(UnitExpressionId::new(self.source_unit, receiver_id));
+        let owner_ty = self.concrete(match proof {
+            Some(fact) if fact.symbol() == owner => fact.narrowed_type(),
+            Some(_) => return None,
+            None => self.typed.symbol_type(owner)?,
+        })?;
         let UnitTypeKind::Nominal {
             declaration,
             arguments,
@@ -111,6 +121,7 @@ impl RefineInputs<'_> {
         };
         Some(InoutField {
             owner,
+            narrowed: proof.map(|_| receiver_id),
             owner_ty,
             field,
             target,

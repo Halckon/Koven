@@ -105,18 +105,15 @@ impl BodyChecker<'_> {
         if valid
             && let Some(selector) = selector
             && self.body_path_reachable
-            && subject_type == key_type
-            // L1 authenticates only the concrete root Int? key. Other
-            // nullable Hashable contracts remain outside this selector slice.
-            && match self.signatures.types().get(key_type) {
-                Some(UnitTypeKind::Nullable(inner)) => self.is_builtin(*inner, BuiltinType::Int),
-                _ => true,
-            }
+            // 主体保留自己的类型；只有非空主体可以在可空键的 Map 中查找。
+            && (subject_type == key_type
+                || self.signatures.types().get(key_type)
+                    == Some(&UnitTypeKind::Nullable(subject_type)))
             && (self.copyability_of(key_type) == Copyability::Copyable
-                || borrowed_formals.is_some())
+                || self.is_builtin(key_type, BuiltinType::String))
             && self.is_hashable_type(key_type)
             && super::type_graph::ConcreteTypes::default()
-                .is_concrete(self.signatures.types(), rhs.ty)?
+                .is_concrete(self.signatures.types(), key_type)?
         {
             self.parts.map_descriptors.when_memberships.insert(
                 selector,

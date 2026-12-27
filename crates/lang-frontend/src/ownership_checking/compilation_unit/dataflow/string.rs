@@ -389,7 +389,7 @@ impl Checker<'_> {
             self.parsed.ast().expressions().get(operand)?.span(),
             self.parsed.ast().expressions().get(binary)?.span(),
             None,
-        ));
+        ))?;
         Ok(())
     }
 
@@ -461,7 +461,7 @@ impl Checker<'_> {
                 .get(expression.expression())?
                 .span(),
             None,
-        ));
+        ))?;
         Ok(flows)
     }
 }

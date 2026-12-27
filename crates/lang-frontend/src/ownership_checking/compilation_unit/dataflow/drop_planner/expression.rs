@@ -462,7 +462,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         .element_field_reads
                         .get(&self.checker.unit_expression(id)) =>
             {
-                self.element_copy_field(id, read, state)
+                self.element_copy_field(id, read, usage, state)
             }
             Expression::Member { receiver, .. } => {
                 if let Some(&root) = self
@@ -602,8 +602,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                     let place = if box_payload {
                                         self.checker.loan_place(receiver)?
                                     } else {
-                                        self.checker
-                                            .place(self.checker.element_read_source(receiver)?)?
+                                        match self.checker.borrowed_operand_place(receiver)? {
+                                            Some(place) => Some(place),
+                                            None => self.checker.place(
+                                                self.checker.element_read_source(receiver)?,
+                                            )?,
+                                        }
                                     };
                                     if let Some(place) = place {
                                         if !self.expression(
@@ -785,7 +789,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                 borrowed_roots.push(place.root());
                                 state.pending_borrows.push((id, place.root()));
                             }
-                            if let Some(place) = self.checker.place(argument.value)? {
+                            let place = self.checker.borrowed_operand_place(argument.value)?;
+                            if let Some(place) = place {
                                 let root = place.root();
                                 if !self.expression(
                                     argument.value,

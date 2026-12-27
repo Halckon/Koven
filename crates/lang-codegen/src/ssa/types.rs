@@ -290,30 +290,15 @@ impl Module {
         }
     }
 
-    /// The bounded nullable Int key uses a real inline wrapper or its registered
-    /// Map query result identity. Ordinary aggregates are not nullable keys.
-    pub(crate) fn nullable_int_map_key_payload(&self, ty: SsaTypeId) -> Option<SsaTypeId> {
-        let inner = match self.type_kind(ty)? {
-            SsaTypeKind::InlineNullable {
-                inner,
-                niche: false,
-            } => *inner,
-            _ => {
-                let inner = self.map_result_value(ty)?;
-                if !self.valid_map_result_type(ty, inner) {
-                    return None;
-                }
-                inner
-            }
-        };
-        matches!(
-            self.type_kind(inner),
-            Some(SsaTypeKind::Integer {
-                bits: 32,
-                signed: true
-            })
-        )
-        .then_some(inner)
+    /// 可空 Map 键（含结构键的字段）的 `(载荷, 是否用空指针 niche)`：真实的内联可空类型，
+    /// 或已登记的 Map 查询结果。普通 aggregate 不是可空键；载荷是否可哈希由调用方继续检查。
+    pub(crate) fn nullable_map_key_payload(&self, ty: SsaTypeId) -> Option<(SsaTypeId, bool)> {
+        if let Some((inner, niche)) = self.inline_nullable(ty) {
+            return (inline_nullable_niche(self, inner) == Some(niche)).then_some((inner, niche));
+        }
+        let inner = self.map_result_value(ty)?;
+        self.valid_map_result_type(ty, inner)
+            .then_some((inner, false))
     }
 
     pub(crate) fn tagged_variants(&self, id: SsaTypeId) -> Option<&[SsaTypeId]> {

@@ -313,16 +313,16 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
              own fun finish(): Unit {}\n\
              own fun forward(): Unit { val result = finish() }\n\
          }\n\
-         class Resource {}\n\
-         class Holder(var payload: Resource)",
+         class Holder(val count: Int)\n\
+         fun make(): List<Holder> { return listOf(Holder(1)) }",
     );
+    // SPEC-1380：具名容器的元素字段已有借用或 L0136 诊断；临时容器仍暂缓。
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
         "package q\n\
-         import p.Holder\n\
-         fun deferred(holders: List<Holder>): Unit {\n\
-             val projected = holders[0].payload\n\
+         fun deferred(): Unit {\n\
+             val projected = p.make()[0].count\n\
          }",
     );
     let inputs = [
@@ -361,7 +361,7 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
                     .span()
             )
             .expect("deferred source"),
-        "holders[0].payload"
+        "p.make()[0].count"
     );
     assert!(ownership.clone().validate().is_err());
 }
