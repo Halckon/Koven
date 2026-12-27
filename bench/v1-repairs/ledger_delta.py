@@ -32,13 +32,23 @@ REPORT_REQUIRED.update({
     "baseline/opt-revalued-only.test#57", "regress/1794.test#119",
     "regress/cov2-revalued-opts.test#19", "regress/cov9-revalued-only.test#13",
     "regress/cov9b-revalued-only.test#13", "regress/coverage-wave9-report-opts-b.test#79",
+    "regress/plot-period-revaluation-points.test#25",
+    "regress/plot-period-revaluation-points.test#32",
+    "regress/plot-period-revaluation-points.test#41",
+    "regress/unrealized-footing-posting-date.test#47",
+    "regress/unrealized-footing-posting-date.test#54",
+    "regress/unrealized-footing-posting-date.test#65",
+    "regress/unrealized-footing-posting-date.test#74",
+    "regress/unrealized-footing-posting-date.test#83",
 })
 REQUIRED = REPORT_REQUIRED | {
     f"regress/{name}.test#{line}"
     for name, lines in (("unrealized-basis-exchange", (56, 65, 74)),
                         ("unrealized-unconvertible-proceeds", (42, 52)),
                         ("report-temp-accounts", (35, 45, 68)),
-                        ("1738", (23, 27)), ("1660", (12,)), ("include-listing-cache-case", (12,)))
+                        ("1738", (23, 27)), ("1660", (12,)), ("include-listing-cache-case", (12,)),
+                        ("3314_exchange", (47,)), ("3314_parens", (17,)),
+                        ("xact-price-inference-hours", (58,)))
     for line in lines
 }
 
@@ -158,7 +168,7 @@ def main(work, compiler, before, after, output, reports=False):
     if not reports:
         subprocess.run([sys.executable, "-B", after/"include_checks.py", folder/"ledger", work/"upstream"],
                        cwd=work, check=True, timeout=120)
-    suites = (("fx", 765), ("settlement", 69),)
+    suites = (("fx", 849), ("settlement", 69),)
     if not reports:
         suites += (("rewrite", 70), ("valuation", 90))
     for name, count in suites:

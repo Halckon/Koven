@@ -63,6 +63,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "458727adc5ef8a0bffc274e1d67f5fc7e5f380f34642e07ec501bb6f9f9028ac")
                 apply(("goawk-utf8",),
                       "b3167b2eec275c9184b561dd9aad649669d34064fa5d1f34715fcccbeae1ec70")
+                apply(("ledger-next",),
+                      "2ee573ec16698db459e7f0541ea401a3df2c7a888bdd4d209c9c9b3c74916d2b")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

@@ -7,8 +7,8 @@
   <rect width="144240" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1227 份）</text>
-  <rect x="141096" y="342" width="808" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="141500" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
+  <rect x="141096" y="186" width="808" height="19468" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="141500" y="206" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="141968" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="142108" y="8318" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
   <rect x="142312" y="342" width="1864" height="142" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1661,6 +1661,8 @@
   <path d="M 5988 606 C 5988 638, 5460 656, 5460 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6252 588 C 6252 620, 5724 656, 5724 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6636 569 C 73876 569, 73876 725, 141116 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 140748 101 C 140932 101, 140932 257, 141116 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 141012 92 C 141064 92, 141064 257, 141116 257" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7071,4 +7073,8 @@
   <text x="141764" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1445</text>
   <text x="141764" y="573" text-anchor="middle" font-size="13">K02 同型资源整值操作的有</text>
   <text x="141764" y="591" text-anchor="middle" font-size="13">界验证</text>
+  <rect x="141116" y="220" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="243" text-anchor="middle" font-size="13" font-weight="600">SPEC-1449</text>
+  <text x="141236" y="261" text-anchor="middle" font-size="13">V1 报表、字符和文件请求的</text>
+  <text x="141236" y="279" text-anchor="middle" font-size="13">增量对照</text>
 </svg>
