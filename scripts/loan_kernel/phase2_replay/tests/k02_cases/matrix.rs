@@ -176,7 +176,7 @@ fn compare_case(case: &sequence::Case) -> Result<(usize, usize, usize), String> 
             };
             assert_eq!(take.row.outcome, cleanup(1));
             assert_eq!(caller.row.outcome, cleanup(trial.drops.len()));
-            assert_eq!(evidence, [Checked(1), Checked(trial.drops.len())]);
+            assert_eq!(evidence, [Checked(1, 0), Checked(trial.drops.len(), 0)]);
             let input = projected(unit, &unit.function(&case.name)?)?.input;
             let events = lang_frontend_kernel::cleanup::trace::replay(&input, &[0])
                 .map_err(|e| format!("{e:?}"))?;

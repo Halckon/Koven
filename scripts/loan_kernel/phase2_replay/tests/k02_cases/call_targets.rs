@@ -124,7 +124,7 @@ fn verify(unit: &call_graph::Unit<'_>, original: &str) -> Result<Vec<Expected>, 
     rows.push(trial);
     let evidence = compare_product(unit, &rows, owned)?;
     if original == SUCCESS {
-        assert_eq!(evidence, [Checked(1), Checked(1), Checked(1)]);
+        assert_eq!(evidence, [Checked(1, 0), Checked(1, 0), Checked(1, 0)]);
     } else {
         assert_eq!(evidence, [MissingUnitDrops, MissingUnitDrops, Rejected(2)]);
     }

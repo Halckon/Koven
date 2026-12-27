@@ -114,11 +114,12 @@ fn review<'a>(
         {
             return Err("different comparison".into());
         }
-        let evidence = compare_product(unit, &references(unit, &names)?, owned.clone())?;
+        let verified = verify_product(unit, &names, owned.clone())?;
+        let evidence: Vec<_> = verified.iter().map(|v| v.outcome()).collect();
         let checked: Vec<_> = names
             .into_iter()
-            .zip(&evidence)
-            .map(|(name, &outcome)| (case.path.as_str(), name, Verified { input, outcome }))
+            .zip(verified)
+            .map(|(name, row)| (case.path.as_str(), name, row))
             .collect();
         let complete = admitted(std::slice::from_ref(&case), &checked);
         // SPEC-1467：只有原单元完整重放才能说明诊断一致。缺少正式清理表仍须整体回退。
@@ -217,7 +218,7 @@ fn a_matching_prefix_cannot_substitute_for_the_complete_unit() -> Result<(), Str
         let rows = shadow(unit, &owned);
         assert_eq!(
             review(unit, &owned, &rows).map_err(|(_, e)| e)?,
-            [Checked(1), NoDropDue(1), NoDropDue(2), Checked(3)]
+            [Checked(1, 0), NoDropDue(1), NoDropDue(2), Checked(2, 1)]
         );
         retained(unit, &owned, &rows[..3], "incomplete comparison");
         Ok(())

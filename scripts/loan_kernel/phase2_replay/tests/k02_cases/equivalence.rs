@@ -25,8 +25,8 @@ type Diagnostic = (&'static str, Site, Site, Site);
 type Delivery = (UnitExpressionId, UnitExpressionId, UnitSymbolId, Span, Span);
 type NamedDrop = (UnitDropPoint, UnitSymbolId, Span);
 
-#[derive(Default)]
 struct Expected {
+    name_span: Span,
     errors: Vec<Diagnostic>,
     moves: Vec<Delivery>,
     drops: Vec<NamedDrop>,
@@ -297,7 +297,12 @@ fn check_with_targets(
         .filter(|s| matches!(s.kind, Kind::Call(_)));
     let mut targets = targets.map(|entries| entries.iter());
     let mut slots: Vec<Slot> = vec![];
-    let mut expected = Expected::default();
+    let mut expected = Expected {
+        name_span: body.declaration().name_span(),
+        errors: vec![],
+        moves: vec![],
+        drops: vec![],
+    };
     let mut errors = vec![];
     let mut trace = vec![];
     let mut plan = FlowFlagPlan::default();
@@ -490,7 +495,7 @@ fn check_with_targets(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Evidence {
     NoDropDue(usize),
-    Checked(usize),
+    Checked(usize, usize),
     MissingUnitDrops,
     Rejected(usize),
 }
@@ -552,6 +557,7 @@ fn compare_product(
         return Err("incomplete ownership facts".into());
     }
     let published = owned.diagnostics().is_empty();
+    let typed = unit.validated.types();
     let mut deliveries = owned.value_deliveries().iter();
     let mut drops = owned.drops().iter();
     let mut diagnostics = Vec::new();
@@ -578,6 +584,8 @@ fn compare_product(
                 return Err("missing or different handoff".into());
             }
         }
+        let mut lexical = 0;
+        let mut immediate = 0;
         for &(point, root, origin) in &row.drops {
             if !drops.next().is_some_and(|d| {
                 d.point() == point
@@ -587,11 +595,17 @@ fn compare_product(
             }) {
                 return Err("missing or different cleanup".into());
             }
+            // 覆盖和离开作用域都可能析构词法资源，不能仅按清理点的形态分类。
+            match host::type_class(typed, typed.symbol_type(root).ok_or("untyped cleanup")?)? {
+                TypeClass::LexicalResource => lexical += 1,
+                TypeClass::PureMoveOnly => immediate += 1,
+                _ => return Err("unexpected cleanup class".into()),
+            }
         }
         evidence.push(if row.drops.is_empty() {
             NoDropDue(row.moves.len())
         } else {
-            Checked(row.drops.len())
+            Checked(lexical, immediate)
         });
     }
     if deliveries.next().is_some() || drops.next().is_some() {
@@ -633,66 +647,7 @@ fn references(unit: &call_graph::Unit<'_>, names: &[&str]) -> Result<Vec<Expecte
     Ok(rows)
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Verified {
-    input: u64,
-    outcome: Evidence,
-}
-
-fn verify(source: &str, names: &[&str]) -> Result<Vec<Verified>, String> {
-    with_source(source, |unit| {
-        // 取实际参与本轮分析的完整源码。调用方附上的清单路径不能替代输入身份。
-        let user = unit.snapshot.parsed_files()[0].source_id();
-        let text = unit
-            .snapshot
-            .sources()
-            .source_text(user)
-            .map_err(host::message)?;
-        let input = fingerprint(text);
-        let outcomes = compare_unit(unit, &references(unit, names)?)?;
-        Ok(outcomes
-            .into_iter()
-            .map(|outcome| Verified { input, outcome })
-            .collect())
-    })
-}
-
-// 只有原路径、原函数都有完整证据才允许准入。拆出的 take 不能替代原单元。
-fn admitted(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> bool {
-    let mut actual = rows.iter();
-    for unit in cases {
-        for (name, scope, outcome) in &unit.rows {
-            if *scope != Required {
-                continue;
-            }
-            let Some(&(path, function, ref evidence)) = actual.next() else {
-                return false;
-            };
-            if path != unit.path || function != name || evidence.input != unit.input {
-                return false;
-            }
-            match (outcome, &evidence.outcome) {
-                (AgreeDiagnostics { rejected_count }, Rejected(n)) if rejected_count == n => {}
-                (
-                    AgreeAcceptedAndCleanup {
-                        lexical_drops: 0,
-                        immediate_releases: 0,
-                    },
-                    NoDropDue(_),
-                ) => {}
-                (
-                    AgreeAcceptedAndCleanup {
-                        lexical_drops,
-                        immediate_releases,
-                    },
-                    Checked(n),
-                ) if lexical_drops + immediate_releases == *n => {}
-                _ => return false,
-            }
-        }
-    }
-    actual.next().is_none()
-}
+use admission::{admitted, verify, verify_product};
 
 fn isolated_source() -> &'static str {
     REJECTED
@@ -730,13 +685,13 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     let rejected = "k02_cases/rejected.ko";
     assert_eq!(
         rows.iter()
-            .map(|&(path, name, verified)| (path, name, verified.outcome))
+            .map(|&(path, name, ref verified)| (path, name, verified.outcome()))
             .collect::<Vec<_>>(),
         [
-            (accepted, "take", Checked(1)),
+            (accepted, "take", Checked(1, 0)),
             (accepted, "consumeWhole", NoDropDue(1)),
             (accepted, "reinitialize", NoDropDue(2)),
-            (accepted, "multipleLocals", Checked(3)),
+            (accepted, "multipleLocals", Checked(2, 1)),
             (rejected, "take", MissingUnitDrops),
             (rejected, "repeatedMove", Rejected(1)),
             (rejected, "interleavedErrors", Rejected(2)),
@@ -746,12 +701,12 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     assert!(!admitted(&cases, &rows));
     assert!(!admitted(&cases, &rows[..4]));
     let [isolated_take] = verify(isolated_source(), &["take"])?.try_into().unwrap();
-    assert_eq!(isolated_take.outcome, Checked(1));
-    assert_ne!(isolated_take.input, rows[4].2.input);
-    let mut replaced = rows.clone();
-    replaced[4].2 = isolated_take;
+    assert_eq!(isolated_take.outcome(), Checked(1, 0));
+    assert_ne!(isolated_take.input(), rows[4].2.input());
+    let mut replaced = rows;
+    replaced[4].2 = isolated_take.clone();
     assert!(!admitted(&cases, &replaced));
-    // 即使目标行本来就是 Checked(1)，同名同结论也不能替换整份输入。
+    // 即使目标行本来就是 Checked(1, 0)，同名同结论也不能替换整份输入。
     replaced[0].2 = isolated_take;
     assert!(!admitted(&cases[..1], &replaced[..4]));
     Ok(())
@@ -978,3 +933,6 @@ mod unit_review;
 
 #[path = "call_targets.rs"]
 mod call_targets;
+
+#[path = "admission.rs"]
+mod admission;
