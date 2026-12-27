@@ -83,6 +83,27 @@ def compatible(checks):
                for row in checks)
 
 
+def legacy_assertion(directory, data, rc):
+    """Retain the upstream failure when both readers quote the restored tube."""
+    if set(data["cases"]) != {"binlog_v5"} or not data["binary_case"]["match"]:
+        return False
+    sides = data["cases"]["binlog_v5"]
+    if rc == 0:
+        return all(sides[k]["passed"] for k in ("koven", "reference"))
+    if rc != 1:
+        return False
+    for side in ("koven", "reference"):
+        log = directory/("binlog_v5-"+side+".log")
+        text = log.read_text(errors="replace")
+        if (sides[side]["passed"] or sides[side]["code"] != 1 or sides[side]["log"] != sha256_file(log)
+                or "skipping" in text or "INSERTED 2" not in text
+                or 'tube: test\n" not in "---\nid: 1\ntube: "test"\nstate: delayed' not in text
+                or "1 failures; 0 errors." not in text):
+            return False
+    data["known_difference"] = "Both restored readers quote the tube name"
+    return True
+
+
 def compare(work, out, label, command, expected):
     # A comparison can produce useful evidence with exit 1. An invalid
     # reference, missing envelope or changed denominator must fail the job.
@@ -125,6 +146,12 @@ def compare(work, out, label, command, expected):
         write_json_atomic(out/(label+".json"),dict(data,runner_exit=p.returncode,counts=counts))
         return ok and len(data["extra"])==11 and counts["direct"]>=795 and all(x["match"] for x in data["extra"].values())
     rows = data["cases"]
+    if label=="queue-v5":
+        ok = (data["legacy"] == sha256_file(work/"extended/legacy-bin/real-1.4.6")
+              and legacy_assertion(paths[0], data, p.returncode))
+        write_json_atomic(out/"queue-v5.json", dict(data, runner_exit=p.returncode))
+        print("Original binlog_v5 assertion", data.get("known_difference", p.returncode))
+        return ok
     if label in ("queue","recovery"):
         write_json_atomic(out/(label+".json"),data)
         if label=="recovery":

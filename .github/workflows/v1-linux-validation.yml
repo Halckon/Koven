@@ -11,7 +11,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 160
     container:
       image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
       options: --user 1001:1001
@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: a8939eb31bad588e9c013dedbc0f6ac6810fcbe7
+      REPAIR_REV: 21f7819cbd5f92c9e3ccf0c89e643621d1845439
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       FROZEN_REV: 127ac7f784cc437371824f0f7dd882f6d7856c58
@@ -87,13 +87,32 @@ jobs:
         if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
         timeout-minutes: 35
         run: bash bench/v1/upstream.sh
+      - name: Build pinned Ledger and historical beanstalkd references
+        if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
+        id: references
+        timeout-minutes: 45
+        run: bash bench/v1/build_ledger_legacy.sh
       - name: Stage the previous and updated programs from the same survey
         id: staged
         if: ${{ !cancelled() && steps.repro.outcome != 'skipped' }}
         run: |
           set -euo pipefail
           python3 repair/bench/v1-repairs/stage.py "$WORK/previous" --base-only --repository oracle
+          python3 repair/bench/v1-repairs/stage.py "$WORK/before-fx" --before-fx --repository oracle
           python3 repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
+      - name: Replay both Ledger versions with the full upstream assertion inventory
+        if: ${{ !cancelled() && steps.staged.outcome == 'success' && steps.references.outcome == 'success' }}
+        timeout-minutes: 55
+        run: |
+          set -euo pipefail
+          python3 -B repair/bench/v1-repairs/ledger_delta.py "$WORK" "$WORK/target/release/kovenc" \
+            "$WORK/before-fx/bench/v1" "$WORK/updated/bench/v1" "$EVIDENCE/ledger"
+      - name: Preserve the historical C assertion separately from cross-recovery
+        if: ${{ !cancelled() && steps.references.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          export CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17"
+          python3 bench/v1/hosted.py queue-v5 1 queue_cases '^binlog_v5$'
       - name: Compare WAL writes, timings and recovery with one compiler
         if: ${{ !cancelled() && steps.staged.outcome == 'success' }}
         run: |
@@ -106,7 +125,9 @@ jobs:
           cp "$WORK"/wal/cost-*/receipt.json "$EVIDENCE/wal-cost.json"
           python3 "$wal/timing.py" "$WORK"/wal/cost-*/receipt.json
           cp "$WORK"/wal/cost-*/timing-*/timing.json "$EVIDENCE/wal-timing.json"
-          python3 "$wal/replay.py" "${args[@]}" --scripts "$PWD/repair/scripts" --work "$WORK"
+          python3 -B "$wal/latency.py" "$WORK"/wal/cost-*/receipt.json --compiler "$k" --out "$WORK/wal-latency"
+          cp "$WORK"/wal-latency/latency-*/latency.json "$EVIDENCE/wal-latency.json"
+          python3 "$wal/replay.py" "${args[@]}" --scripts "$PWD/repair/scripts" --work "$WORK" --legacy
           cp "$WORK"/wal/replay-*/receipt.json "$EVIDENCE/wal-replay.json"
       - name: Verify repaired queue, Ledger and PLB2 programs
         if: ${{ !cancelled() && steps.staged.outcome == 'success' }}
@@ -114,7 +135,7 @@ jobs:
           set -euo pipefail
           k="$WORK/target/release/kovenc"
           p="$WORK/updated/bench/v1"
-          python3 "$p/wal_replay.py" "$WORK" "$k"
+          python3 "$p/wal_replay.py" "$WORK" "$k" --legacy
           cp "$WORK"/queue-candidate-*/comparison.json "$EVIDENCE/updated-queue.json"
           python3 bench/v1/hosted.py updated
           git init -q "$WORK/upstream/plb2"
