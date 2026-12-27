@@ -283,15 +283,15 @@ fn path_oracle(function: &Function, sites: AuthoredSites) -> Result<Acceptance, 
                     return Err("edge arity");
                 }
                 let mut state = path.clone();
-                if let Some(flag) = flag {
-                    if state.flag.replace(flag).is_some() {
-                        return Err("duplicate selector");
-                    }
+                if let Some(flag) = flag
+                    && state.flag.replace(flag).is_some()
+                {
+                    return Err("duplicate selector");
                 }
-                if let Some(result) = result {
-                    if state.result_test.replace(result).is_some() {
-                        return Err("duplicate result comparison branch");
-                    }
+                if let Some(result) = result
+                    && state.result_test.replace(result).is_some()
+                {
+                    return Err("duplicate result comparison branch");
                 }
                 let mut transferred = 0;
                 for (&argument, &formal) in edge.arguments.iter().zip(&target.parameters) {

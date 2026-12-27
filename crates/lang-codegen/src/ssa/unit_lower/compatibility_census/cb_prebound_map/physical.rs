@@ -387,15 +387,15 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
                     return Err("edge arity");
                 }
                 let mut next = path.clone();
-                if let Some(arm) = arm {
-                    if next.arm.replace(arm).is_some() {
-                        return Err("duplicate flag split");
-                    }
+                if let Some(arm) = arm
+                    && next.arm.replace(arm).is_some()
+                {
+                    return Err("duplicate flag split");
                 }
-                if let Some((site, value)) = result {
-                    if next.results[site].replace(value).is_some() {
-                        return Err("duplicate result split");
-                    }
+                if let Some((site, value)) = result
+                    && next.results[site].replace(value).is_some()
+                {
+                    return Err("duplicate result split");
                 }
                 for (&argument, &formal) in edge.arguments.iter().zip(&target.parameters) {
                     if let Some(proof) = path.values.get(&argument) {
