@@ -685,3 +685,9 @@ fn unchanged_git_target_cannot_unlock_a_consumer_that_moved_upstream() {
 
 #[path = "package_driver_cli/preflight.rs"]
 mod preflight;
+
+#[path = "package_driver_cli/vendor.rs"]
+mod vendor;
+
+#[path = "package_driver_cli/publication.rs"]
+mod publication;

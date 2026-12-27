@@ -61,6 +61,29 @@ fn manifest_directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+/// A directory of dependency sources must stay outside this project's inputs and lock.
+pub(crate) fn check_export_output(
+    path: &Path,
+    project: &manifest::ProjectManifest,
+    output: &Path,
+) -> Result<(), String> {
+    let base = manifest_directory(path)
+        .canonicalize()
+        .map_err(|_| "cannot access local project")?;
+    for name in project
+        .source_roots
+        .iter()
+        .chain(&project.test_roots)
+        .map(String::as_str)
+        .chain(["koven.lock", "koven.lock.tmp"])
+    {
+        if crate::package::export_overlaps(output, &base.join(name)) {
+            return Err("output overlaps a project source root or lock".into());
+        }
+    }
+    Ok(())
+}
+
 fn read_manifest(manifest_path: &Path) -> Result<manifest::ManifestFile, ProjectLoadError> {
     if manifest_path.file_name() != Some(OsStr::new("project.toml")) {
         return Err(ProjectLoadError::InvalidManifestFileName {
@@ -79,4 +102,18 @@ fn read_manifest(manifest_path: &Path) -> Result<manifest::ManifestFile, Project
         path: manifest_path.to_path_buf(),
     })?;
     manifest::parse_file(manifest_path, &text)
+}
+
+/// A release only contains its own production files. Discover without resolving dependencies.
+pub(crate) fn publication_sources(
+    path: &Path,
+    project: manifest::ProjectManifest,
+) -> Result<ProjectSourceSet, ProjectLoadError> {
+    discovery::discover_graph(
+        graph::ProjectGraph {
+            root_name: project.name.clone(),
+            nodes: vec![(path.to_owned(), project)],
+        },
+        ProjectMode::Production,
+    )
 }
