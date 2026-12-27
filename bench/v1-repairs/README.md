@@ -39,3 +39,41 @@ python3 bench/v1-repairs/program_costs.py "$CLI" "$WORK/upstream" "$WORK/program
   每种先与原版 C 的每项数值比较，并核实原写法和分块写法的完整输出逐字节一致。--large 另跑一次默认
   1500 阶的中心值校验。队列在相同编译器上比较原始追加交换与直接槽位替换，检查 8192 个稳定编号及内容。
   各程序先预热，再交替计时，保留原始样本和噪声标记。
+
+## v0.103 定位写与同步
+
+默认 stage 先校验 SPEC-1424 原始修复版，再应用 WAL 和 Ledger 差异并校验第二组源码。
+--base-only 保留前一组。OLD_CLI 可以是 v0.102 的编译器。只比较应用改动时，两者均用 CLI。
+以下命令的 WORK 取绝对路径，重跑请换空的结果目录。
+
+```sh
+python3 bench/v1-repairs/stage.py "$WORK/previous" --base-only
+wal=bench/v1-repairs/wal
+set -- --base "$WORK/previous/bench/v1" --candidate "$p" --compiler "$CLI" \
+  --old-compiler "$OLD_CLI" --out "$WORK/wal"
+python3 -B "$wal/probe.py" "$@"
+python3 -B "$wal/timing.py" "$WORK"/wal/cost-*/receipt.json
+python3 -B "$wal/replay.py" "$@" --scripts "$PWD/scripts" --work "$WORK" --legacy
+```
+
+没有 1.4.6 时去掉 --legacy，保留四对 v7 读写组合。省略 --work 将跳过全部上游检查。
+回环测试包括新旧 Koven 交叉恢复、缺段和短段、预分配失败、错误同步路径、记录前缀写入中断及单字节发布失败。
+所有写者均独占目录。新段写满后先同步文件和目录。每条记录先用无效长度 255 写入，再写回实际长度，
+最后同步文件并应答。这能避免顺序写入中断后零填充被错误解释为删除。同步失败不会撤销已经写出的记录。
+目录或段被外部替换不在合同内。未模拟掉电、设备写重排或并发写者。
+
+每组从空目录开始，64 次插入及 64 次删除，原整段写、相同同步策略的整段写和定位写各三轮。
+对照计数副本与正常程序的应答和完整 v7 段，只归一化经核对的出生时间。
+分母为有效记录字节，含删除和记录头。分子为成功传给写接口的字节，含发布长度的 128 字节，
+总量另含整段预分配。计时只用无计数的可执行文件，交错执行，预热后每组十轮，保留噪声标记。
+该口径不能换算设备实际写入量或断电耐久性。
+
+## Ledger 补充对照
+
+上面的 ledger_cases.py 输出目录第一行给出本次产物位置。确认 comparison.json 完整后，将该绝对路径设为 SUITE。
+以下两组核对退出码、标准输出及标准错误，不加入上游 9,936 项的计数。
+
+```sh
+(cd "$WORK" && python3 -B "$p/rewrite_checks.py" "$SUITE/ledger" "$SUITE/rewrite.json")
+(cd "$WORK" && python3 -B "$p/valuation_checks.py" "$SUITE/ledger" "$SUITE/valuation.json")
+```

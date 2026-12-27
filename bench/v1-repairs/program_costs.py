@@ -1,5 +1,6 @@
 """Check the full PLB2 product and time real queue and matrix implementations."""
 import argparse
+from collections import Counter
 import json
 import math
 import os
@@ -22,10 +23,13 @@ def run(*args):
     return result.stdout
 
 
-def check_projects(cli, folder):
+def check_projects(cli, folder, previous=None):
     """Keep the complete projects in shadow coverage, including unmodified modules."""
     results = {}
-    for name, minimum in (("matmul", 2), ("network", 73), ("text", 1031)):
+    # The WAL no longer needs persist(). Check the original floor on the
+    # previous source set and require identical exclusions on both builds.
+    floors = (73, 1031) if previous is None else (72, 1038)
+    for name, minimum in (("matmul", 2), ("network", floors[0]), ("text", floors[1])):
         args = ["matmul.ko"] if name == "matmul" else ["--project", name + "/project.toml"]
         proc = subprocess.run([cli, "check", *args], cwd=folder, capture_output=True,
                               text=True, timeout=240, env=shadow_environment(os.environ))
@@ -33,6 +37,8 @@ def check_projects(cli, folder):
         if (proc.returncode or report is None or report.not_compared or report.divergences
                 or report.frontend_unsupported or report.agree < minimum):
             raise ValueError((name, proc.returncode, proc.stderr))
+        if previous is not None and Counter(previous[name]["excluded"]) != Counter(report.scoped):
+            raise ValueError(("shadow exclusions changed", name, report.scoped))
         results[name] = dict(functions=report.functions, agree=report.agree, excluded=report.scoped)
     return results
 
@@ -41,6 +47,7 @@ def main(cli, up, out, large, repository):
     out.mkdir()
     compiler = sha256_file(cli)
     current = stage(out / "candidate", repository)
+    previous = check_projects(cli, stage(out / "previous", repository, base_only=True))
     original = export_survey(out / "original", repository)
     if run("git", "-C", up/"plb2", "rev-parse", "HEAD").strip() != b"1181b3b83fea52ee85a66548845f8bf92e33fb67":
         raise ValueError("unexpected PLB2 revision")
@@ -55,7 +62,7 @@ def main(cli, up, out, large, repository):
             run(cli, "build", *args, "-o", binary)
             programs[binary.name] = sha256_file(binary)
     report = dict(compiler=compiler, survey=SURVEY, reference=sha256_file(reference),
-                  shadow=check_projects(cli, current),
+                  previous_shadow=previous, shadow=check_projects(cli, current, previous),
                   binaries=programs, matrices={}, samples=[], summary={})
     for n in (1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 31, 63, 96, 127, 128, 255, 256):
         expected = run(samples, str(n)).splitlines()

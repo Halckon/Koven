@@ -31,16 +31,22 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository):
+def stage(destination, repository, base_only=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
-    subprocess.run(["git", "apply", "--no-index", "--whitespace=error",
-                    programs / "matmul.patch", programs / "network.patch",
-                    programs / "text.patch"], cwd=target, check=True,
-                   env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)})
-    if source_digest(target) != "61c3343be34daa605cc4f925b5c9eccab267612c219ac8de91bdd73818646444":
-        raise ValueError("staged Koven programs differ from the validated source set")
+    def apply(names, expected):
+        subprocess.run(["git", "apply", "--no-index", "--whitespace=error",
+                        *(programs / f"{name}.patch" for name in names)], cwd=target, check=True,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)})
+        if source_digest(target) != expected:
+            raise ValueError(f"staged Koven programs differ after {names}")
+
+    apply(("matmul", "network", "text"),
+          "61c3343be34daa605cc4f925b5c9eccab267612c219ac8de91bdd73818646444")
+    if not base_only:
+        apply(("wal", "ledger"),
+              "053713ee3cc3b2488120be8732b88d1be7b229e8a1e2fb67cd676a81396cf5dd")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
@@ -51,5 +57,7 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("--repository", type=Path, default=HERE.parents[1],
                         help="Git checkout containing the pinned validation commit")
+    parser.add_argument("--base-only", action="store_true",
+                        help="export the pre-positioned-write SPEC-1424 programs")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository))
+    print(stage(args.destination.resolve(), args.repository, args.base_only))
