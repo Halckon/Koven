@@ -55,12 +55,17 @@
   正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
   [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
   拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
+  单块投影对纯移动值按符号逐次核对释放。覆盖同一个槽三次不再折成一个符号。
+  前端可以在最后使用后提前释放，不比较纯移动值的具体释放时刻。多块和闭包仍仅对照集合。
   [三步矩阵](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/sequence.rs)为两个同型根分别提供
   移出和新值赋值，生成 64 个函数体。离线按单元检查，原生合并可运行函数并观察构造实例的析构顺序。
+  [随机差分](../../scripts/ownership_k02_shadow_fuzz.py)按种子检查目标函数是否完成对照。
+  四个辅助函数的结果不能抵消漏检，只有空 main 可以排除。拒绝时还核对正式诊断的来源文件和目标行。
   [多文件回放](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/multifile.rs)将同名、同字节区间的
   两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
   [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
-  核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。CLI 汇总中的 agree_cleanup 包括未发布清理的接受项。
+  核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。跨文件命名实参即使同码、同主位置，也须逐条核对形参标签。
+  CLI 汇总中的 agree_cleanup 包括未发布清理的接受项。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。

@@ -1246,6 +1246,9 @@ subgraph Gactive["现行 active"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
+  S1446["S1446<br/>K02 同槽纯移动值的释放计数"]
+  S1447["S1447<br/>K02 多错求值顺序与来源角色"]
+  S1448["S1448<br/>K02 随机差分的目标函数覆盖"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2895,6 +2898,7 @@ S1330 --> S1334
 S1376 --> S1408
 S1409 --> S1440
 S1410 --> S1417
+S1410 --> S1448
 S1411 --> S1442
 S1412 --> S1441
 S1413 --> S1418
@@ -2902,6 +2906,8 @@ S1417 --> S1421
 S1417 --> S1439
 S1417 --> S1443
 S1417 --> S1445
+S1417 --> S1446
+S1417 --> S1447
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
@@ -4148,6 +4154,9 @@ S1421 --> S1438
 | SPEC-1442 | active | [1442-k03-native-inout.md](../../specs/active/1442-k03-native-inout.md) |
 | SPEC-1443 | active | [1443-k02-multifile.md](../../specs/active/1443-k02-multifile.md) |
 | SPEC-1445 | active | [1445-k02-whole-move-matrix.md](../../specs/active/1445-k02-whole-move-matrix.md) |
+| SPEC-1446 | active | [1446-k02-immediate-releases.md](../../specs/active/1446-k02-immediate-releases.md) |
+| SPEC-1447 | active | [1447-k02-diagnostic-order.md](../../specs/active/1447-k02-diagnostic-order.md) |
+| SPEC-1448 | active | [1448-k02-fuzz-coverage.md](../../specs/active/1448-k02-fuzz-coverage.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
