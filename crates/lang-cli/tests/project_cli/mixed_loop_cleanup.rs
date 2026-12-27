@@ -779,4 +779,5 @@ fn mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup() {
     );
 }
 
+#[path = "mixed_loop_cleanup/two_outer_common.rs"]
 mod two_outer_common;
