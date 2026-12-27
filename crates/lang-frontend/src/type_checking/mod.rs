@@ -386,6 +386,8 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
             IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
         ));
     }
+    // Append new hidden symbols without renumbering existing identities.
+    let (stdout_bytes, stderr_bytes) = names.register_stream_byte_writes();
     let mut types = TypeEnvironment::new(&names);
     for (symbol, constructor) in [
         (concurrent.thread, IntrinsicTypeConstructor::Thread),
@@ -456,18 +458,16 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     types
         .bind_capability(comparable, Capability::Comparable)
         .expect("the Comparable capability symbol must match its type environment");
-    types
-        .bind_intrinsic_callable(
-            stdout_write,
-            IntrinsicCallable::Primitive(StandardPrimitiveKind::StdoutWrite),
-        )
-        .expect("the stdout primitive symbol must match its type environment");
-    types
-        .bind_intrinsic_callable(
-            stderr_write,
-            IntrinsicCallable::Primitive(StandardPrimitiveKind::StderrWrite),
-        )
-        .expect("the stderr primitive symbol must match its type environment");
+    for (symbol, kind) in [
+        (stdout_write, StandardPrimitiveKind::StdoutWrite),
+        (stderr_write, StandardPrimitiveKind::StderrWrite),
+        (stdout_bytes, StandardPrimitiveKind::StdoutWriteBytes),
+        (stderr_bytes, StandardPrimitiveKind::StderrWriteBytes),
+    ] {
+        types
+            .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
+            .expect("stream primitives must match their type environment");
+    }
     for (symbol, callable) in math_primitives {
         types
             .bind_intrinsic_callable(symbol, callable)

@@ -65,6 +65,7 @@ impl ROp {
             | Self::StringByteLength { source: slot }
             | Self::StdoutWrite { source: slot }
             | Self::StderrWrite { source: slot }
+            | Self::StreamWriteBytes { source: slot, .. }
             | Self::NullableWrap { owner: slot, .. }
             | Self::NullableIsNull { owner: slot }
             | Self::NullableLoanIsNull { source: slot }

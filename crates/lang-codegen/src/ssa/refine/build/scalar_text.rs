@@ -390,6 +390,14 @@ impl Builder<'_, '_> {
             }
             (StandardPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
             (StandardPrimitiveKind::StderrWrite, [source]) => ROp::StderrWrite { source: *source },
+            (StandardPrimitiveKind::StdoutWriteBytes, [source]) => ROp::StreamWriteBytes {
+                source: *source,
+                stderr: false,
+            },
+            (StandardPrimitiveKind::StderrWriteBytes, [source]) => ROp::StreamWriteBytes {
+                source: *source,
+                stderr: true,
+            },
             (StandardPrimitiveKind::ByteAt, [source, index]) => {
                 let index = self.text_index_slot(*index, span)?;
                 ROp::StringByteAt {

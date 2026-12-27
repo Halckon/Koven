@@ -111,6 +111,20 @@ UnsupportedNode；single 的直接 case 调用实参仍保留 MissingFact 精确
 `R?` 与 enum 载荷都判为资源类型。缺口在 lowering，所以这三类形态的析构时机目前不能端到端
 观察；未定位到具体的 lowering 节点，也未探测 unit 入口。
 
+## 标准流与字符空白集合
+
+`koven/text/text.ko` 中的 `Char.isWhitespace()` 和 `String.trim` 系列共用 `textWhitespace`。
+前者按 scalar 码值判断，后者在合法 UTF-8 边界读取，保留按字节切片的索引。
+
+两条标准流各由标准源调用隐藏的 `stdOutputWriteBytes` 或 `stdErrorWriteBytes`。SSA 的
+`StreamWriteBytes` 携带数组的共享 loan 和目标流标记。`llvm/adapter/instruction/text.rs`
+从借用数组提取数据指针和长度，复用文本写入的 `emit_stream_write`，无需构造 String。
+`llvm/runtime/stdout_write.rs` 用 `StandardStream` 区分进程标准输出、标准错误和调用方提供的文件描述符。
+`stdout_write/native.rs` 以指针和长度处理部分进展与重试。普通文件路径另由文件运行时负责打开、截断和关闭，
+标准流路径直接使用进程句柄。`koven/io/stdout.ko` 与 `stderr.ko` 将标准流状态转换为公开错误。
+[标准流字节写入](../guide/13-program-runtime-standard-library.md#无库缓冲的-stdout)与字符空白判定的公开入口验收见
+[SPEC-1431](../specs/active/1431-stream-bytes-char-whitespace.md)。
+
 ## 网络 owner 与 koven.net
 
 [Guide 13 的网络 owner 与 `koven.net`](../guide/13-program-runtime-standard-library.md#网络-owner-与-kovennet)

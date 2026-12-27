@@ -8,3 +8,4 @@
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
 - [SPEC-1408：C1 可空资源局部条件消费至词法清理](1408-c1-nullable-lexical-resource.md)。
 - [SPEC-1424：冻结 V1 复写缺口分阶段修复](1424-v1-survey-repairs.md)。
+- [SPEC-1431：标准流字节写入与字符空白判定](1431-stream-bytes-char-whitespace.md)。

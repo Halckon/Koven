@@ -111,6 +111,8 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         "timeMonotonicNanos",
         "timeWallNanos",
         "timeSleepNanos",
+        "stdOutputWriteBytes",
+        "stdErrorWriteBytes",
     ]);
     let actual = first_names
         .symbols()
@@ -208,6 +210,14 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
         ("stdOutputWrite", super::StandardPrimitiveKind::StdoutWrite),
         ("stdErrorWrite", super::StandardPrimitiveKind::StderrWrite),
         (
+            "stdOutputWriteBytes",
+            super::StandardPrimitiveKind::StdoutWriteBytes,
+        ),
+        (
+            "stdErrorWriteBytes",
+            super::StandardPrimitiveKind::StderrWriteBytes,
+        ),
+        (
             "fileLoad",
             super::StandardPrimitiveKind::File(super::FileOperation::Load),
         ),
@@ -255,11 +265,18 @@ fn standard_environments_declare_all_compiler_bound_identities_once() {
             &ExternalTypeBinding::IntrinsicCallable(IntrinsicCallable::Primitive(kind))
         );
     }
-    assert!(
-        first_names
-            .lookup(crate::name_resolution::Namespace::Value, "stdOutputWrite")
-            .is_none()
-    );
+    for name in [
+        "stdOutputWrite",
+        "stdErrorWrite",
+        "stdOutputWriteBytes",
+        "stdErrorWriteBytes",
+    ] {
+        assert!(
+            first_names
+                .lookup(crate::name_resolution::Namespace::Value, name)
+                .is_none()
+        );
+    }
     // SPEC-0927：NetHandle 与 socket 原语有编译器绑定，但都不进入全局查找。
     assert_eq!(
         binding("NetHandle"),

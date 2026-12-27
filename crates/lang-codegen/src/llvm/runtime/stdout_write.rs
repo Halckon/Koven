@@ -26,7 +26,7 @@ impl StandardStream {
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
-    /// The byte pointer and length come from a verified shared String operand.
+    /// The byte pointer and length come from a verified shared String or Array<UByte> loan.
     pub(in crate::llvm) fn emit_stream_write(
         &self,
         builder: &Builder<'ctx>,

@@ -87,3 +87,4 @@ Archive 不参与现行语言语义、实现授权或默认 Agent 路由。历�
 - [v0.99 koven.net 主机名解析的带时限重载启用账本](migrations/v0.99-enablement.md)
 - [v0.100 `else ->` 归属、扩展查找与元素只读运算启用账本](migrations/v0.100-enablement.md)
 - [v0.101 只读 `borrow var` 游标启用账本](migrations/v0.101-enablement.md)
+- [v0.102 标准流字节写入与字符空白判定启用账本](migrations/v0.102-enablement.md)

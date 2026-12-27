@@ -35,6 +35,8 @@ fn text_primitive_signatures_never_return_raw_bytes() {
         StandardPrimitiveKind::CopySlice,
         StandardPrimitiveKind::StdoutWrite,
         StandardPrimitiveKind::StderrWrite,
+        StandardPrimitiveKind::StdoutWriteBytes,
+        StandardPrimitiveKind::StderrWriteBytes,
     ]
     .into_iter()
     .chain(super::FileOperation::ALL.map(StandardPrimitiveKind::File))

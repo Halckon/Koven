@@ -18,7 +18,7 @@
 | 所有权、借用与析构 | 9 | 0 | 0 | 0 | 0 | 0 | 9 |
 | 函数类型与闭包 | 1 | 1 | 0 | 0 | 0 | 0 | 2 |
 | 集合与迭代 | 8 | 1 | 0 | 0 | 0 | 0 | 9 |
-| 文本与 IO | 6 | 0 | 0 | 0 | 0 | 0 | 6 |
+| 文本与 IO | 6 | 0 | 1 | 0 | 0 | 0 | 7 |
 | 标准库与运行时 | 7 | 0 | 0 | 0 | 0 | 0 | 7 |
 | 编译器结构 | 4 | 0 | 3 | 0 | 0 | 0 | 7 |
 | 工具链 | 4 | 0 | 0 | 0 | 0 | 0 | 4 |
@@ -126,6 +126,7 @@
 | ✅ 已交付 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 语言增量 | v1 必做 | 已定义 | 2,4 | [0824](../archive/specs/0824-result-payload-display-interpolation.md) [0826](../archive/specs/0826-enum-value-display-interpolation.md) [0751](../archive/specs/0751-active-nominal-payload-display.md) [1053](../archive/specs/1053-v1-fallible-expressions.md) [1370](../archive/specs/1370-v1-l2-value-class-scalar-field-chains.md) [1371](../archive/specs/1371-v1-l2-nested-string-field-borrows.md) |
 | ✅ 已交付 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0903](../archive/specs/0903-text-checked-plus-collision.md) [0731](../archive/specs/0731-public-text-segmentation.md) [0746](../archive/specs/0746-active-result-string-clone.md) [0886](../archive/specs/0886-text-queries.md) [0906](../archive/specs/0906-text-trim.md) [0907](../archive/specs/0907-text-to-char-array.md) [0913](../archive/specs/0913-string-builder.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) |
 | ✅ 已交付 | L6 | 同步 IO 的文件读写、目录路径、标准流错误与 exitProcess（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0831](../archive/specs/0831-path-join.md) [0842](../archive/specs/0842-unbuffered-stdout.md) [0878](../archive/specs/0878-unbuffered-stderr.md) [0926](../archive/specs/0926-file-io.md) [0942](../archive/specs/0942-stdin-read-line.md) [0965](../archive/specs/0965-directory-list.md) [0969](../archive/specs/0969-exit-process.md) [1047](../archive/specs/1047-v1-value-and-io.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) [text-input-and-io](../proposals/text-input-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
+| ▶ 进行中 | L6c | 标准流字节写入与字符空白判定 | P4 文本与 IO | v1 必做 | 已定义 | 2,3,4,5 | [1431](../specs/active/1431-stream-bytes-char-whitespace.md) [13-program-runtime-standard-library](../guide/13-program-runtime-standard-library.md) |
 | ✅ 已交付 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 文本与 IO | v1 必做 | 已定义 | 2,4,5 | [0858](../archive/specs/0858-unit-result-carrier.md) [0859](../archive/specs/0859-result-process-entry.md) [0861](../archive/specs/0861-nominal-result-display.md) [0864](../archive/specs/0864-run-child-exit-forwarding.md) [0732](../archive/specs/0732-result-entry-oracle-unit.md) [0830](../archive/specs/0830-active-result-error-display.md) [0846](../archive/specs/0846-scalar-result-process-entry.md) [0938](../archive/specs/0938-std-errors-display.md) [1047](../archive/specs/1047-v1-value-and-io.md) [v1-freeze-decisions](../proposals/v1-freeze-decisions.md) |
 
 ## 标准库与运行时

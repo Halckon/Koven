@@ -56,14 +56,14 @@ mod block_tests {
         let other_id = sources.add_source("other/text.ko", source).unwrap();
         let parsed = parse_file(&sources, &lex(&sources, id).unwrap()).unwrap();
         let other = parse_file(&sources, &lex(&sources, other_id).unwrap()).unwrap();
-        let identity = |(start, end)| {
+        let identity = |declaration: &str| {
             let [root] = parsed
                 .roots()
                 .iter()
                 .copied()
                 .filter(|root| {
                     let span = parsed.ast().items().get(*root).unwrap().span();
-                    (span.start(), span.end()) == (start, end)
+                    source[span.start()..span.end()].starts_with(declaration)
                 })
                 .collect::<Vec<_>>()[..]
             else {
@@ -90,7 +90,11 @@ mod block_tests {
             assert_eq!(name.source_id(), id);
             (root, item, name, body)
         };
-        let [a, b] = [(4777, 5033), (5138, 5477)].map(identity);
+        let [a, b] = [
+            "private fun textTrimStartOffset(",
+            "private fun textTrimEndOffset(",
+        ]
+        .map(identity);
         for (root, item, name, body) in [a, b] {
             assert_eq!(
                 source_function_item(&parsed, root, name, item, &RefineBody::Block(body)),

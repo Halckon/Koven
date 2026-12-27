@@ -1,8 +1,8 @@
-# Koven v0.101：程序入口、Runtime 与标准库
+# Koven v0.102：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.102） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.102 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -328,13 +328,12 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 
 ## 文本字节与严格解析
 
-文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
+文本函数、TextError、ParseError 与 String、Char 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
-
 
 默认参数为 Borrow；表中所有 String、Array 返回值都是独立 owner，不借用 receiver 的存储。
 采用 UTF-8 **字节偏移**，避免把 Unicode scalar、字节和用户感知字符混为同一种索引。
-所有外部字节严格解码；不替换非法序列、不正规化、不做 locale 处理。
+外部字节转为 String 时严格解码；不替换非法序列、不正规化、不做 locale 处理。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -350,6 +349,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 | `text.contains(needle: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
 | `text.indexOfBytes(needle: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
+| `Char.isWhitespace(): Boolean`（v0.102） | `koven.text` 的 [`borrow` 可信扩展](05-declarations-callables.md#可信扩展声明)，显式导入后以 `c.isWhitespace()` 调用。当且仅当该 scalar 属于上行 `trim` 的空白集合时返回 true，与 locale 无关。U+001C 与 U+00A0 为 true，U+0085 为 false |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
 `buildString(body: (inout StringBuilder) -> Unit): String`（v0.69）以空的 `StringBuilder` 调用 `body`，
@@ -405,6 +405,7 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 | `Directory.list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError>` | 非递归；排除 . 与 ..；超过显式非负上限报错；结果本身无顺序保证 |
 | `Path.join(parent: String, child: String): Result<String, IoError>` | 词法拼接，遵循下文 [Path.join](#pathjoin-词法拼接) 合同 |
 | `stdout.write(text: String)`／`stderr.write(text: String)` | 返回 Result<Unit, IoError>；write-all，不自动加换行；不改变现有 println 行为 |
+| `stdout.writeBytes(bytes: Array<UByte>)`／`stderr.writeBytes(bytes: Array<UByte>)`（v0.102） | 返回 `Result<Unit, IoError>`，仅在调用期间共享借用整个数组，按顺序[写尽全部字节](#无库缓冲的-stdout)，成功或失败后数组仍可用 |
 | `stdout.flush()`／`stderr.flush()` | 返回 Result<Unit, IoError>；把本库缓冲交给宿主，不等于磁盘 fsync |
 | `stdin.readLine(maxBytes: Int): Result<String?, IoError>` | EOF 前无字节为 null，空行为空 String；LF／CRLF 去终止符；EOF 的剩余字节仍返回一行 |
 
@@ -430,13 +431,13 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 
 #### 无库缓冲的 stdout
 
-`koven.io.stdout` 是显式导入的标准单例。`write(text: String): Result<Unit, IoError>`
-以 Borrow 读取 text，按顺序将全部 UTF-8 字节写到进程标准输出，包括内嵌的 U+0000。
-不添加换行。短写后从已完成位置继续，EINTR 重试。失败时已写入前缀可以保留。
-空写直接返回成功。`flush(): Result<Unit, IoError>` 在无库缓冲的首版直接成功。
-`println` 保留原有公开行为。
-
-write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分类如下。
+`koven.io.stdout` 是显式导入的标准单例。`write(text: String): Result<Unit, IoError>` 以 Borrow 读取 text，
+写出全部 UTF-8 字节，包括 U+0000。`writeBytes(bytes: Array<UByte>): Result<Unit, IoError>` 原样写出数组内容，
+包括零字节和非法 UTF-8 序列，不做文本转换。两者按调用顺序同步写入继承的进程标准输出，不加换行。
+空输入直接成功。非空输入全部写完才成功，短写后从未写后缀继续，EINTR 重试。失败时已写入前缀可以保留。
+不重新打开、不截断、不关闭宿主句柄，不保证原子写入或持久化。`flush(): Result<Unit, IoError>` 在无库缓冲的首版直接成功。
+`println` 保留原有公开行为。写入失败只返回 Err，不另写诊断。两种写入的错误均为 `path = null`，
+`operation` 分别为 `"stdout.write"` 与 `"stdout.writeBytes"`。失败分类如下。
 
 | 宿主原因 | 分类 |
 |---|---|
@@ -449,11 +450,11 @@ write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分
 
 #### 无库缓冲的 stderr
 
-`koven.io.stderr` 是显式导入的标准单例，`write(text: String): Result<Unit, IoError>` 与
-`flush(): Result<Unit, IoError>` 沿用[无库缓冲的 stdout](#无库缓冲的-stdout)的写完、重试、空写、
-flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operation = "stderr.write"` 与
-`path = null`，分类与 stdout 表相同。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序
-交给宿主；两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
+`koven.io.stderr` 是显式导入的标准单例，目标为进程标准错误。`write(text: String)`、
+`writeBytes(bytes: Array<UByte>)` 和 `flush()` 均返回 `Result<Unit, IoError>`，沿用[标准输出](#无库缓冲的-stdout)
+的借用、写尽、重试、空写、flush、宿主句柄与错误分类合同。写入错误的 `path = null`，`operation` 分别为
+`"stderr.write"` 与 `"stderr.writeBytes"`。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序交给宿主。
+两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
 
 #### 便利文件读写
 

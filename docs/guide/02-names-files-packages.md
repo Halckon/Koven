@@ -1,8 +1,8 @@
-# Koven v0.101：名称、文件、Package 与 Import
+# Koven v0.102：名称、文件、Package 与 Import
 
-> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.102） · **读取时机**：实现或评审文件组合、名称解析、可见性与跨文件绑定时 · **唯一真源**：本页
 
-本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.102 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 单文件输入与共同名称解析
 
@@ -40,7 +40,7 @@ frontend 仍不得自行推根或读取文件系统。
 |---|---|---|
 | `koven.test` | `crates/lang-std/koven/test/assert.ko` | [项目测试模式](13-program-runtime-standard-library.md#用户项目测试)显式 import 断言 |
 | `koven.algorithms` | `crates/lang-std/koven/algorithms/ranges.ko`（v0.91 集合算法源按实施 Spec 续增） | 按本页 import/可见性规则使用 List/View `take`、`drop`、`dropLast` 与[只读集合算法与高层基础 API](12-collections-destructuring.md#只读集合算法与高层基础-api)（v0.91） |
-| `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String 扩展，不自动进入内建环境 |
+| `koven.text` | `crates/lang-std/koven/text/text.ko` | 显式 import 文本函数、错误类型与 String、Char 扩展，不自动进入内建环境 |
 | `koven.io` | `crates/lang-std/koven/io/{file,path,stdout,stderr}.ko`（`stdin` 按实施 Spec 续增） | 显式 import File、Path、标准流及错误类型；Directory、DirectoryEntry、DirectoryEntryKind 由 `file.ko` 提供（`stdin` 待对应实施 Spec 落地） |
 | `koven.math` | `crates/lang-std/koven/math/math.ko` | 显式 import [基础数学](13-program-runtime-standard-library.md#基础数学-kovenmath) 的 `abs`、`checkedAbs`、`min`、`max`、`sqrt`、`floor`、`ceil`、`round` 与 `Double`/`Float` 的可信扩展 `pow`（v0.92），不自动进入内建环境 |
 | `koven.system` | `crates/lang-std/koven/system/system.ko` | 显式 import [`exitProcess`](13-program-runtime-standard-library.md#进程退出-kovensystemexitprocess)，不自动进入内建环境（v0.90） |

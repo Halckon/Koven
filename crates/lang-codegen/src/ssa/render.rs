@@ -336,6 +336,14 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("stdout.write ")?;
             write_entity_id(output, EntityId::Loan(*source))
         }
+        Operation::StreamWriteBytes { source, stderr } => {
+            output.write_str(if *stderr {
+                "stderr.write_bytes "
+            } else {
+                "stdout.write_bytes "
+            })?;
+            write_entity_id(output, EntityId::Loan(*source))
+        }
         Operation::StderrWrite { source } => {
             output.write_str("stderr.write ")?;
             write_entity_id(output, EntityId::Loan(*source))
