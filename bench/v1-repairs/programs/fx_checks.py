@@ -1,6 +1,6 @@
 """Check posting settlement, price history and per-lot currency against Ledger."""
 import hashlib
-from itertools import product
+from itertools import permutations, product
 import json
 from pathlib import Path
 import subprocess
@@ -282,6 +282,208 @@ for key in ('total', '-total,-account', 'amount', '-amount,-account'):
     Assets:B    3 DEF (@) $1
     Assets:Cash
 """, 'bal Assets:[AB] --flat -X $ --no-total --format %(account) --sort ' + key)
+
+# A virtual trade can supply a posting's display amount before the first
+# quote. Combining postings removes the price from the running balance.
+def journal(*items):
+    return ''.join(f"""2024/01/{i:02d} Trade
+    Assets:Stock    {item}
+    Assets:Cash
+
+""" for i, item in enumerate(items, 1))
+
+
+for second in ('1 DEF (@) $3', '1 DEF (@) $4', '-2 DEF (@) $4', '1 DEF',
+               '1 XYZ (@) $3', '1 DEF (@) 4 CHF', '1 DEF {=$4} (@) $4',
+               '1 DEF (@@) $3', '1 DEF {$3} (@) $4'):
+    data = journal('2 DEF (@) $3', second)
+    for cmd in ('reg Stock -X $', 'reg Stock -H -X $', 'reg Stock -X $ --tail 1',
+                'reg Stock -X $ --no-rounding', r'reg Stock -X $ --format %A=%t/%T\n'):
+        check(data, cmd, second=second)
+    check('P 2023/12/01 DEF $9\n' + data, 'reg Stock -X $', second=second, prior_quote=True)
+
+for items in (('2 DEF (@) $3',), ('1 DEF',), ('2 DEF (@) $3', '1 DEF (@) $4'),
+              ('1 DEF', '2 DEF (@) $3'), ('2 DEF (@) $3', '-2 DEF (@) $4', '1 DEF (@) $5')):
+    for quote in ('', 'P 2024/01/04 DEF $6\nP 2024/01/05 DEF $8\n'):
+        check(journal(*items) + quote, 'reg Stock -X $', items=items, quote=quote)
+
+for cmd in ('reg -X $', 'reg Stock -X $ --head 1', 'reg Stock -X $ --amount-width 18 --total-width 13'):
+    check(journal('2 DEF (@) $3', '1 XYZ (@) $4'), cmd)
+
+
+# An aggregate of identical lots keeps the lot price until it meets
+# another lot. An implicit trade date also contributes to lot identity.
+for second in ('2 DEF {$3}', '2 DEF {$3.00}', '2 DEF {$3} (@) $4',
+               '2 DEF {$3} [2023/04/02]', '2 DEF {$4}'):
+    for end in ('', 'P 2024/01/04 DEF $4\n'):
+        check(journal('1 DEF {$3}', second) + end, 'reg Stock -X $', second=second, end=end)
+check(journal('1 DEF {$3}', '2 DEF {$3}', '1 DEF {$4}') + 'P 2024/01/04 DEF $4\n', 'reg Stock -X $')
+check(journal('1 DEF (@) $3', '2 DEF (@) $3').replace('01/02', '01/01'), 'reg Stock -X $')
+for condition in ('false', 'false --tail 1', 'date<[2024/01/02]', 'date>=[2024/01/02]'):
+    check(journal('2 DEF (@) $3', '1 DEF (@) $4'), 'reg Stock -X $ --display ' + condition,
+          empty=condition.startswith('false'))
+
+# The lot's precision is independent of the market's display scale.
+for price, quote in product(('2.5', '3.9', '3.5', '4.5', '4.6', '5.5'), ('4', '5')):
+    check(journal('1 DEF {$' + price + '}') + f'P 2024/01/04 DEF ${quote}\n',
+          'reg Stock -X $', price=price, quote=quote)
+for quote in ('4', '4.0', '4.00'):
+    check(journal('1 DEF {$3.50}', '2 DEF {$3.5}') + f'P 2024/01/04 DEF ${quote}\n',
+          'reg Stock -X $', quote=quote)
+
+# Each column's continuation starts at its own offset. The first line keeps
+# the fixed 14-character field even with custom report or total widths.
+multi = """2024/01/01 First
+    Assets:Cash    25 GBP
+    Equity
+
+2024/01/02 Second
+    Assets:Cash    12 EUR
+    Equity
+
+2024/01/03 Third
+    Assets:Cash    -3 CHF
+    Assets:Other
+"""
+for option in ('', '--flat', '--no-total', '--columns=60', '--columns=120',
+               '--total-width=18', '--prepend-width=3', '--force-color'):
+    check(multi, 'bal --dc ' + option)
+
+# An explicit scalar is column zero, even when negative. A bare identifier
+# before --dc is replaced by its pair. Inversion never swaps the columns.
+deposit = """2024/01/01 Deposit
+    Assets:Cash    $12
+    Equity
+"""
+for expr in ('abs(amount)', 'amount', '-amount', 'quantity(amount)'):
+    for options in (('--dc', '--amount ' + expr), ('--dc', '--amount ' + expr, '--invert')):
+        for order in permutations(options):
+            check(deposit, 'bal ' + ' '.join(order))
+
+for order in ('--dc --invert', '--invert --dc'):
+    check(deposit, 'bal ' + order)
+
+# Revalue each side independently, including losses, short positions and a
+# full sale that has zero net units but nonzero debit and credit adjustments.
+for units, price, mode in product((3, -3), (8, 14), ('-V', '-X $')):
+    data = f"""2024/01/10 Trade
+    Assets:Shares    {units} ABC @ $10
+    Assets:Bank
+
+P 2024/02/01 ABC ${price}
+"""
+    for order in ('--dc --invert', '--invert --dc'):
+        check(data, 'bal --unrealized ' + mode + ' ' + order)
+    # Revaluing a scalar must compare its transformed cost and market
+    # amount. In particular the number of shares is not a cash value.
+    for expr in ('abs(amount)', '-amount', 'amount*2', 'quantity(amount)'):
+        check(data, 'bal --unrealized ' + mode + ' --dc --amount ' + expr)
+    check(data, 'bal --unrealized ' + mode + ' --amount abs(amount) --invert --dc')
+    for other in ('', multi + '\n'):
+        check(other + data, 'bal --dc --unrealized ' + mode)
+
+for mode in ('-V', '-X $'):
+    check("""2024/01/01 Buy
+    Assets:Broker    3 ABC @ $10
+    Assets:Broker    $-30
+
+2024/02/01 Sell
+    Assets:Broker    -3 ABC {$10} @ $14
+    Income:Gain    $-12
+    Assets:Broker    $42
+""", 'bal --dc --unrealized ' + mode)
+
+check("""2024/01/01 Swap
+    Assets:Swap    3 ABC
+    Assets:Swap    -6 DEF
+""", 'bal --dc -X ABC Assets:Swap')
+
+check("""2024/01/01 Trade
+    Assets:Stock    2 ABC @ 0.2 XYZ
+    Assets:Bank
+
+2024/01/02 Deposit
+    Assets:Bank    3 XYZ
+    Equity
+""", 'bal --dc --flat')
+
+for cmd in ('bal --dc -B', 'bal -B --dc'):
+    check("""2024/01/01 Buy
+    Assets:Shares    3 ABC @ $10
+    Assets:Bank
+""", cmd)
+
+
+# A two-commodity swap with one unpaired lot publishes its balancing
+# rate and the lot quote. Reversing the postings keeps the same source.
+for lot, reverse in product(('{3 CHF}', '{{30 CHF}}'), (False, True)):
+    legs = ['10 ABC ' + lot, '-20 DEF']
+    if reverse:
+        legs.reverse()
+    data = f"""2024/02/01 Swap
+    Assets:Stock    {legs[0]}
+    Assets:Other    {legs[1]}
+"""
+    for cmd in ('prices', 'reg -X CHF'):
+        check(data, cmd, lot=lot, reverse=reverse)
+
+# A transfer, a fixed lot and virtual costs publish no rate. A real
+# explicit sale publishes the execution rate alone, never its lot basis.
+for lot, other, empty in (
+        ('{3 CHF}', '', True), ('{3 CHF}', '-10 ABC {3 CHF}', True),
+        ('{=3 CHF}', '-30 CHF', True), ('{3 CHF} (@) 2 DEF', '-20 DEF', True),
+        ('{3 CHF} (@@) 20 DEF', '-20 DEF', True), ('{3 CHF} @ 2 DEF', '-20 DEF', False),
+        ('{3 CHF} @@ 20 DEF', '-20 DEF', False)):
+    data = f"""2024/02/01 Move
+    Assets:Stock    10 ABC {lot}
+    Assets:Other    {other}
+"""
+    check(data, 'prices', lot=lot, other=other, empty=empty)
+
+# Keep each pair's quote history together. If ABC is already a quote
+# currency, the other posting is the source and ABC has no CHF quote.
+data = """2024/02/01 First
+    Assets:Stock    10 ABC {3 CHF}
+    Assets:Other    -20 DEF
+
+2024/02/02 Second
+    Assets:Stock    10 ABC {{40 CHF}}
+    Assets:Other    -50 DEF
+"""
+check(data, 'prices')
+check('P 2024/01/01 X 2 ABC\n' + data, 'prices ABC', empty=True)
+
+# A one-post collapse retains the posting's amount for show/only.
+for acct, predicate, section in product(('Stock', 'Other'), ('amount>0', 'amount<0', 'amount'), ('show', 'only')):
+    hidden = (acct, predicate) in (('Stock', 'amount<0'), ('Other', 'amount>0'))
+    check("""2024/01/01 Cash
+    Assets:Stock    10 USD
+    Assets:Other    -10 USD
+""", f'reg --dc --collapse {acct} {section} expr {predicate}', empty=hidden)
+
+
+# The default CSV quantity preserves the unrounded converted number,
+# including a per-lot price with more digits than the commodity display.
+for basis, prefix in ((' {3.15 CHF}', ''), (' {3.125 CHF}', ''),
+                      ('', 'P 2023/12/31 ABC 3.1254 CHF\n')):
+    for cmd in ('csv -X CHF Stock', 'csv --dc -X CHF', 'csv --dc -X CHF --no-rounding'):
+        check(prefix + f"""2024/01/01 Cash
+    Assets:Stock    10 ABC{basis}
+    Assets:Other    -20 DEF
+""", cmd, basis=basis, prefix=prefix)
+
+
+# Inversion changes the net total, not the side of a posting.
+for flags, acct in product(('--dc --collapse --invert', '--invert --dc --collapse'), ('Stock', 'Other', '')):
+    check("""2024/01/01 Cash
+    Assets:Stock    10 USD
+    Assets:Other    -10 USD
+""", f'reg {flags} {acct}')
+check("""2024/01/01 Cash
+    Assets:Stock    10 USD
+    Assets:Stock    -3 USD
+    Assets:Other    -7 USD
+""", 'reg --dc --collapse Stock --invert')
 
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))

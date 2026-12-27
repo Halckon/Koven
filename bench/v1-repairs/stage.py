@@ -31,7 +31,7 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository, base_only=False, before_fx=False):
+def stage(destination, repository, base_only=False, before_fx=False, before_reports=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
@@ -50,6 +50,9 @@ def stage(destination, repository, base_only=False, before_fx=False):
         if not before_fx:
             apply(("ledger-fx",),
                   "cb723e1c0c24c43c40aa601b11656f84a7f403d1b5a7b1876d2a34fde7195bc0")
+            if not before_reports:
+                apply(("ledger-reports",),
+                      "b8c8e90e798464580a9c16e4dcbc99f252178e6742fb2fa47f764dffc6507909")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
@@ -65,5 +68,7 @@ if __name__ == "__main__":
                         help="export the pre-positioned-write SPEC-1424 programs")
     variants.add_argument("--before-fx", action="store_true",
                           help="export the a8939eb31 Ledger and positioned WAL sources")
+    variants.add_argument("--before-reports", action="store_true",
+                          help="export the Ledger report sources merged in PR #997")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx))
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx, args.before_reports))
