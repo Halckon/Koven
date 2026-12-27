@@ -65,6 +65,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "b3167b2eec275c9184b561dd9aad649669d34064fa5d1f34715fcccbeae1ec70")
                 apply(("ledger-next",),
                       "2ee573ec16698db459e7f0541ea401a3df2c7a888bdd4d209c9c9b3c74916d2b")
+                apply(("http-ranges",),
+                      "01bde4b4ddc7db909dd9efd133380d3bb0ff37b71b12ef2edd9b64315c420a7a")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

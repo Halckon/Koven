@@ -159,3 +159,16 @@ bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
 参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
 GoAWK 对照包括转义和拼接生成的多字节字符、非法字节、正则替换位置与单字节分隔。
 未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。
+
+## 静态文件条件请求与范围
+
+从已组装的程序目录编译服务，在 127.0.0.1 上与 Mongoose 96cb3f81d 的
+tutorials/http/http-server 示例对照。各自使用服务端返回的 ETag。
+
+```sh
+"$CLI" build --project "$p/network/project.toml" --entry server.run -o "$WORK/static-server"
+python3 -B "$p/http_checks.py" "$WORK/static-server" "$WORK/upstream/bin/mongoose"
+```
+
+32 个样本覆盖 GET、HEAD、范围解析、64 位边界、条件优先级和空白字符。
+V1 缺少文件修改时间接口，内容未变而修改时间变动时，原版会更新 ETag，复写仍保留旧值。
