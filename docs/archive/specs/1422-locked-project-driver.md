@@ -1,13 +1,13 @@
 # SPEC-1422：按锁准备 Git 源码与只读项目图
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：核对本项范围和验收时 · **唯一真源**：本项交付与验收记录
+> **性质**：实施合同 · **状态**：done · **读取时机**：核对本项范围和验收时 · **唯一真源**：本项交付与验收记录
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | `KOV-P6-1422` |
 | 所属 Phase | Phase 6 |
-| 语言规范 | [Guide v0.100](../../guide/README.md)，无语言语义变化 |
+| 语言规范 | [批准时 v0.100](../guides/v0.100/README.md)，[合流时 v0.101](../../guide/README.md)，无语言语义变化 |
 | 批准依据 | 2026-12-26 用户确认在 #994 合并后推进 K02 缺失证据、P05 与 Registry，基点 `fd1f24972` |
 | 前置 Spec | [SPEC-1419](../../archive/specs/1419-pinned-git-snapshot.md) |
 | 关联 ADR | [ADR-0051](../../adr/accepted/0051-locked-source-projects.md) |
@@ -19,7 +19,7 @@
 ## 验收
 
 - [x] report → textkit → codec 的依赖层、可见性和执行结果一致。缺锁、换选择器、缺缓存、改内容或删除传递边时拒绝错误图。冷缓存按锁补齐，热缓存断网可用，读入口无副作用。
-- [ ] 合并候选的适用 CI 和独立门禁核对。
+- [x] [PR #996 实现候选](https://github.com/Halckon/Koven/actions/runs/52034351435) `75c9a096f` 通过双宿主 CI、Code CI Evidence v2 和独立门禁。
 
 ## 本地验证
 
@@ -40,3 +40,7 @@
 合流后 `cargo test --locked --offline -p lang-cli --test package_driver_cli --test package_resolve --no-fail-fast`
 通过，分别为 16 项与 15 项。补充直接项目只读父目录回归后，定向验证预检 3 项及两条有效构建路径通过。
 父目录权限仅用于判断是否预取，最终写入权限和临时产物预留仍由编译器检查。
+
+## 主干合流复核
+
+`3e023b3da` 本机构建双工具后，在回环 TLS 1.3 上使用真实 Git 和 `git-http-backend`。未信任临时 CA 时连接被拒绝。仅为测试进程指定 CA 后，`resolve` 固定 `92dc3d9b`，上游 main 前移后清空缓存。离线构建提示预取且无网络请求，随后 `fetch` 的请求仍指定旧提交，未重选分支。停服后 `check`、`source-set --graph`、`build --offline` 通过，程序输出 `first`，锁字节未变。仅覆盖本机匿名 HTTPS，不涉及生产源认证。
