@@ -24,13 +24,13 @@ MARKER = "/*中😀*/ "
 
 
 def moved_value(use, move, parameter):
+    details = [{"kind": "label", "location": move, "message": "value was moved here"}]
+    if parameter is not None:
+        details.append({"kind": "label", "location": parameter, "message": "selected parameter declared here"})
     return {
         "schema": "koven.diagnostic", "version": 1, "severity": "error",
         "code": "L0131", "message": "use of moved value", "primary": use,
-        "details": [
-            {"kind": "label", "location": move, "message": "value was moved here"},
-            {"kind": "label", "location": parameter, "message": "selected parameter declared here"},
-        ],
+        "details": details,
     }
 
 
