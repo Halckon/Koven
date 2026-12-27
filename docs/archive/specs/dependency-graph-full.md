@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1219 份）"]
+subgraph Garchive["已完成（archive，1222 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1228,6 +1228,9 @@ subgraph Garchive["已完成（archive，1219 份）"]
   S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
   S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
   S1420["S1420<br/>源码包索引和发布身份离线核验"]
+  S1421["S1421<br/>K02 拒绝单元的清理义务与发布边界"]
+  S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
+  S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2877,8 +2880,11 @@ S1330 --> S1334
 S1376 --> S1408
 S1410 --> S1417
 S1413 --> S1418
+S1417 --> S1421
 S1418 --> S1419
 S1418 --> S1420
+S1419 --> S1422
+S1420 --> S1423
 ```
 
 ## 节点链接
@@ -4104,6 +4110,9 @@ S1418 --> S1420
 | SPEC-1418 | archive | [1418-offline-package-resolver.md](1418-offline-package-resolver.md) |
 | SPEC-1419 | archive | [1419-pinned-git-snapshot.md](1419-pinned-git-snapshot.md) |
 | SPEC-1420 | archive | [1420-offline-registry-source-index.md](1420-offline-registry-source-index.md) |
+| SPEC-1421 | archive | [1421-k02-rejected-unit-evidence.md](1421-k02-rejected-unit-evidence.md) |
+| SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
+| SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

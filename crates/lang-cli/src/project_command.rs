@@ -8,10 +8,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use lang_frontend::{
-    lexer::{LexemeKind, TokenKind, lex},
-    source::SourceMap,
-};
+use lang_cli::project_preflight::parse_selector;
 
 use crate::{
     MessageFormat,
@@ -225,40 +222,8 @@ fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
     );
 }
 
-fn parse_selector(selector: &OsString) -> Result<Vec<String>, String> {
-    let selector = selector
-        .to_str()
-        .ok_or_else(|| "project entry selector must be valid UTF-8".to_owned())?;
-    let segments = selector.split('.').collect::<Vec<_>>();
-    let all_valid = segments.iter().all(|segment| is_koven_identifier(segment));
-    if !lang_cli_kernel::selector_segments_guard::is_valid_selector_shape(segments.len(), all_valid)
-    {
-        return Err(format!(
-            "project entry selector {selector:?} must be dot-separated Koven identifiers"
-        ));
-    }
-    Ok(segments.into_iter().map(str::to_owned).collect())
-}
-
 fn is_option(argument: &OsString) -> bool {
     argument.to_string_lossy().starts_with('-')
-}
-
-fn is_koven_identifier(segment: &str) -> bool {
-    let mut sources = SourceMap::new();
-    let Ok(source) = sources.add_source("<project-entry-selector>", segment) else {
-        return false;
-    };
-    let Ok(lexed) = lex(&sources, source) else {
-        return false;
-    };
-    lexed.diagnostics().is_empty()
-        && matches!(
-            lexed.lexemes(),
-            [identifier, eof]
-                if identifier.kind() == LexemeKind::Token(TokenKind::Identifier)
-                    && eof.kind() == LexemeKind::Eof
-        )
 }
 
 fn require_absent_output(path: &Path) -> Result<(), CommandOutput> {

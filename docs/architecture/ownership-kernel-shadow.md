@@ -47,9 +47,12 @@
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
   [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
   已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
-  拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝有完整证据，
-  `rejected.ko` 的 `take` 缺少原单元清理表。隔离回放虽有一次析构，但源码指纹不同，
-  不能替换原行。该清单仍不满足生产接管条件。
+  投影直接读取当前源码快照，保留声明的 `SourceId` 与区间，回放时再核对完整源码长度和基本块区间。
+  拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝可对照正式产物。
+  对 `rejected.ko` 的 `take`，[历史单文件前端测试](../../crates/lang-frontend/src/ownership_checking/checker/k02_rejected.rs)
+  保留完整文件的三条 L0131，另行只读运行历史规划器。它与内核回放按[原文指纹和区间](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/rejected_witness.rs)
+  核对同一形参在函数体出口的一次无条件析构。隔离源码不能替代原文件。
+  正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中

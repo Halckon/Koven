@@ -29,9 +29,7 @@ fn project_required(path: &Path) -> ProjectLoadError {
 }
 
 /// Explicit workspace members are independent compilation roots; a mixed root includes itself.
-pub(crate) fn load_workspace_members(
-    path: &Path,
-) -> Result<Vec<(String, PathBuf)>, ProjectLoadError> {
+pub fn load_workspace_members(path: &Path) -> Result<Vec<(String, PathBuf)>, ProjectLoadError> {
     let directory = manifest_directory(path);
     let boundary = canonical(directory)?;
     if !canonical(path)?.starts_with(&boundary) {
@@ -102,7 +100,13 @@ fn dependency_matches(expected: &str, actual: &str, path: &Path) -> Result<(), P
     )))
 }
 
-pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> {
+pub(super) struct LocalGraph {
+    pub(super) root_name: String,
+    pub(super) nodes: BTreeMap<String, (PathBuf, ProjectManifest)>,
+}
+
+/// Resolve only mutable path edges before reading the root lock or any remote source.
+pub(super) fn local_graph(path: &Path) -> Result<LocalGraph, ProjectLoadError> {
     let manifest = read_manifest(path)?;
     let project = manifest.project.ok_or_else(|| project_required(path))?;
     let root_name = project.name.clone();
@@ -112,6 +116,9 @@ pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> 
     let mut pending = vec![(path.to_owned(), project)];
     while let Some((path, project)) = pending.pop() {
         for (name, relative) in &project.dependencies {
+            let super::manifest::Dependency::Path(relative) = relative else {
+                continue;
+            };
             let dir = manifest_directory(&path).join(relative);
             let physical = canonical(&dir)?;
             let manifest = physical.join("project.toml");
@@ -131,13 +138,23 @@ pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> 
         }
         nodes.insert(project.name.clone(), (path, project));
     }
-    let order = lang_cli::package::dependency_order(&nodes, |(_, p)| &p.dependencies)
-        .map_err(ProjectLoadError::Graph)?;
-    Ok(ProjectGraph {
-        root_name,
-        nodes: order
-            .into_iter()
-            .map(|name| nodes.remove(&name).expect("sorted project"))
-            .collect(),
-    })
+    Ok(LocalGraph { root_name, nodes })
+}
+
+impl LocalGraph {
+    pub(super) fn finish(self) -> Result<ProjectGraph, ProjectLoadError> {
+        let Self {
+            root_name,
+            mut nodes,
+        } = self;
+        let order = crate::package::dependency_order(&nodes, |(_, p)| &p.dependencies)
+            .map_err(ProjectLoadError::Graph)?;
+        Ok(ProjectGraph {
+            root_name,
+            nodes: order
+                .into_iter()
+                .map(|name| nodes.remove(&name).expect("sorted project"))
+                .collect(),
+        })
+    }
 }

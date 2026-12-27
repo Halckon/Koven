@@ -1,4 +1,4 @@
-//! P04 uses local repositories only. Git's working tree is never the source of snapshot bytes.
+//! Git snapshots come from immutable objects, even when a branch moves or a checkout changes.
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
@@ -11,12 +11,18 @@ use std::{
     thread,
 };
 
-use lang_cli::package::git_cache::{fetch, project_dir, snapshot_digest};
+use lang_cli::package::git_cache::{ensure, fetch, project_dir, select, snapshot_digest};
+
+const ORIGIN: &str = "https://git.example.invalid/tools.git";
 
 struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_format("sha1")
+    }
+
+    fn with_format(format: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!(
             "koven-package-git-{}-{}",
@@ -26,7 +32,13 @@ impl Fixture {
         fs::create_dir(&root).unwrap();
         let fixture = Self(root);
         fs::create_dir(fixture.repo()).unwrap();
-        fixture.git(&["init", "-q", "--template=", "--initial-branch=main"]);
+        fixture.git(&[
+            "init",
+            "-q",
+            "--template=",
+            "--initial-branch=main",
+            &format!("--object-format={format}"),
+        ]);
         fixture
     }
 
@@ -292,6 +304,7 @@ fn one_git_snapshot_pins_sibling_edges_without_persisting_machine_paths() {
         repository: "https://example.org/tools.git".into(),
         commit,
         subdir: "libs/textkit".into(),
+        reference: None,
     };
     let catalog = fetch_catalog(&f.repo(), &f.cache(), &direct, &digest).unwrap();
     let edges = Dependencies::from([("textkit".to_owned(), direct)]);
@@ -317,5 +330,250 @@ fn project_and_edge_spellings_must_match_the_git_tree_even_on_case_folding_hosts
     let snapshot = f.snapshot();
     for subdir in ["libs/Codec", "Libs/codec", "libs/textkit", "other"] {
         assert!(project_dir(&snapshot, subdir).is_err(), "{subdir}");
+    }
+}
+
+#[test]
+fn only_explicit_selection_follows_refs_and_peels_annotated_tags() {
+    let f = Fixture::new();
+    f.write("a", "old");
+    let old = f.commit();
+    let old_digest = snapshot_digest(&f.repo(), &old).unwrap();
+    f.git(&["tag", "-a", "main", "-m", "release"]);
+    f.git(&["tag", "release/v1"]);
+    f.git(&["tag", "blob", "HEAD:a"]);
+    let tag_object = f.git(&["rev-parse", "refs/tags/main"]);
+    f.git(&["pack-refs", "--all"]);
+    f.write("a", "new");
+    let new = f.commit();
+    f.git(&["replace", &old, &new]);
+    f.write("a", "checkout");
+
+    let resolve = |revision: &str| select(ORIGIN, revision, Some(&f.repo()), &f.cache());
+    let pinned = resolve(&old).unwrap();
+    assert_eq!(pinned.0, old);
+    assert_eq!(pinned.1, old_digest);
+    assert_eq!(fs::read(pinned.2.join("a")).unwrap(), b"old");
+    assert_eq!(resolve("refs/tags/main").unwrap(), pinned);
+    assert_eq!(resolve("refs/tags/release/v1").unwrap(), pinned);
+    assert!(resolve(&tag_object).is_err(), "a tag id is not a commit id");
+    let branch = resolve("refs/heads/main").unwrap();
+    assert_eq!(branch.0, new);
+    assert_eq!(fs::read(branch.2.join("a")).unwrap(), b"new");
+    assert!(resolve("refs/heads/Main").is_err());
+    assert!(resolve("refs/tags/release").is_err());
+    assert!(resolve("refs/tags/blob").is_err());
+    assert!(resolve("refs/tags/missing").is_err());
+    assert_eq!(fs::read_dir(f.cache()).unwrap().count(), 2);
+}
+
+#[test]
+fn offline_misses_do_not_write_and_locked_misses_fetch_only_the_pin() {
+    let f = Fixture::new();
+    f.write("a", "old");
+    let commit = f.commit();
+    let digest = snapshot_digest(&f.repo(), &commit).unwrap();
+    f.write("a", "moved branch");
+    f.commit();
+    let load = |offline| {
+        ensure(
+            ORIGIN,
+            &commit,
+            &digest,
+            Some(&f.repo()),
+            &f.cache(),
+            offline,
+        )
+    };
+    assert!(load(true).is_err());
+    assert!(!f.cache().exists());
+    assert!(
+        ensure(
+            ORIGIN,
+            &commit,
+            &"0".repeat(64),
+            Some(&f.repo()),
+            &f.cache(),
+            false
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_dir(f.cache()).unwrap().count(), 0);
+    let root = load(false).unwrap();
+    assert_eq!(fs::read(root.join("a")).unwrap(), b"old");
+    fs::rename(f.repo(), f.0.join("offline")).unwrap();
+    assert_eq!(load(false).unwrap(), root);
+    assert_eq!(
+        ensure(ORIGIN, &commit, &digest, None, &f.cache(), true).unwrap(),
+        root
+    );
+    fs::rename(f.0.join("offline"), f.repo()).unwrap();
+    fs::write(root.join("a"), "tampered").unwrap();
+    assert!(load(true).is_err());
+    assert!(load(false).is_err());
+    assert!(select(ORIGIN, &commit, Some(&f.repo()), &f.cache()).is_err());
+    assert_eq!(fs::read(root.join("a")).unwrap(), b"tampered");
+}
+
+#[test]
+fn invalid_selectors_addresses_and_mirror_paths_fail_before_cache_creation() {
+    let f = Fixture::new();
+    f.write("a", "source");
+    let commit = f.commit();
+    for invalid in [
+        "main",
+        "HEAD",
+        &commit[..12],
+        "refs/remotes/origin/main",
+        "refs/heads/",
+        "refs/heads//main",
+        "refs/heads/main^",
+        "refs/heads/main~1",
+        "refs/heads/main:dst",
+        "refs/heads/main@{0}",
+        "refs/tags/.bad",
+        "refs/tags/x.lock/y",
+        "refs/tags/..",
+        "refs/tags/v*",
+        "refs/tags/a b",
+        "refs/tags/bad.",
+        "refs/heads/a\nb",
+    ] {
+        assert!(
+            select(ORIGIN, invalid, Some(&f.repo()), &f.cache()).is_err(),
+            "{invalid}"
+        );
+    }
+    for invalid in [
+        "http://example.org/repo",
+        "file:///tmp/dir",
+        "https://user@example.org/repo",
+        "https://example.org/repo?key=value",
+        "git@example.org:repo",
+    ] {
+        assert!(select(invalid, &commit, Some(&f.repo()), &f.cache()).is_err());
+    }
+    assert!(select(ORIGIN, &commit, Some(Path::new(".")), &f.cache()).is_err());
+    assert!(!f.cache().exists());
+}
+
+#[test]
+fn bare_mirror_resolves_packed_branches_without_loading_repository_configuration() {
+    let f = Fixture::new();
+    f.write("a", "source");
+    let commit = f.commit();
+    f.git(&["pack-refs", "--all"]);
+    let bare = f.0.join("bare");
+    fs::rename(f.repo().join(".git"), &bare).unwrap();
+    fs::write(bare.join("forbidden"), "invalid config\n").unwrap();
+    fs::write(bare.join("config"), "[include]\npath = forbidden\n").unwrap();
+    let selected = select(ORIGIN, "refs/heads/main", Some(&bare), &f.cache()).unwrap();
+    assert_eq!(selected.0, commit);
+    assert_eq!(fs::read(selected.2.join("a")).unwrap(), b"source");
+}
+
+#[test]
+fn sha256_mirrors_resolve_tags_and_pin_full_object_ids() {
+    let f = Fixture::with_format("sha256");
+    f.write("a", "source");
+    let commit = f.commit();
+    assert_eq!(commit.len(), 64);
+    f.git(&["tag", "-am", "release", "v1"]);
+    let resolve = |revision: &str| select(ORIGIN, revision, Some(&f.repo()), &f.cache());
+    let selected = resolve("refs/tags/v1").unwrap();
+    assert_eq!(selected.0, commit);
+    assert_eq!(resolve(&commit).unwrap(), selected);
+    assert_eq!(resolve("refs/heads/main").unwrap(), selected);
+}
+
+#[test]
+fn mirror_aliases_and_alternate_object_databases_cannot_redirect_the_source() {
+    let f = Fixture::new();
+    f.write("a", "source");
+    let commit = f.commit();
+    let alias = f.0.join("alias");
+    symlink(f.repo(), &alias).unwrap();
+    assert!(select(ORIGIN, &commit, Some(&alias), &f.cache()).is_err());
+    fs::write(f.repo().join(".git/objects/info/alternates"), "../other\n").unwrap();
+    assert!(select(ORIGIN, &commit, Some(&f.repo()), &f.cache()).is_err());
+    assert_eq!(fs::read_dir(f.cache()).unwrap().count(), 0);
+}
+
+#[test]
+fn https_selection_fetches_only_the_exact_object_and_hits_never_spawn_git() {
+    // Keep the transport shim confined to one process. Use real git-upload-pack locally.
+    if std::env::var_os("KOVEN_TEST_GIT_TRANSPORT").is_some() {
+        let (id, sha, tree) = select(ORIGIN, "refs/tags/v1", None, Path::new("selected")).unwrap();
+        assert_eq!(fs::read(tree.join("a")).unwrap(), b"old");
+        let cache = Path::new("cold");
+        let read = |offline| ensure(ORIGIN, &id, &sha, None, cache, offline);
+        let calls = || fs::read_to_string("calls").unwrap();
+        let first = calls();
+        assert!(read(true).is_err());
+        let missing = std::env::current_dir().unwrap().join("missing");
+        assert!(ensure(ORIGIN, &id, &sha, Some(&missing), cache, false).is_err());
+        assert_eq!(calls(), first);
+        let root = read(false).unwrap();
+        assert_eq!(fs::read(root.join("a")).unwrap(), b"old");
+        let before_hits = calls();
+        assert_eq!(read(false).unwrap(), root);
+        assert_eq!(read(true).unwrap(), root);
+        assert_eq!(calls(), before_hits);
+        return;
+    }
+
+    let f = Fixture::new();
+    f.write("a", "old");
+    let commit = f.commit();
+    f.git(&["tag", "-a", "v1", "-m", "release"]);
+    let tag = f.git(&["rev-parse", "refs/tags/v1"]);
+    f.write("a", "new");
+    f.commit();
+    let shim = f.0.join("git");
+    fs::write(
+        &shim,
+        r#"#!/bin/sh
+set -eu
+fixture=${0%/*}
+PATH=${PATH#*:}
+printf '%s\n' "$*" >> "$fixture/calls"
+[ "$GIT_ALLOW_PROTOCOL" = https ] || exec git "$@"
+[ "$GIT_CONFIG_NOSYSTEM" = 1 ] && [ "$GIT_CONFIG_GLOBAL" = /dev/null ] || exit 1
+[ "$GIT_TERMINAL_PROMPT" = 0 ] && [ "$GIT_NO_REPLACE_OBJECTS" = 1 ] || exit 1
+[ -z "${GIT_ASKPASS-}" ] && [ -z "${GIT_SSL_NO_VERIFY-}" ] || exit 1
+printf '%s\n' "$*" >> "$fixture/requests"
+export GIT_ALLOW_PROTOCOL=file
+exec git -c "url.file://$fixture/upstream.insteadOf=https://git.example.invalid/tools.git" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o700)).unwrap();
+    let system = std::env::var_os("PATH").unwrap();
+    let path =
+        std::env::join_paths(std::iter::once(f.0.clone()).chain(std::env::split_paths(&system)))
+            .unwrap();
+    let result = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", thread::current().name().unwrap()])
+        .current_dir(&f.0)
+        .env("KOVEN_TEST_GIT_TRANSPORT", "1")
+        .env("GIT_ASKPASS", "unused")
+        .env("GIT_SSL_NO_VERIFY", "1")
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let requests = fs::read_to_string(f.0.join("requests")).unwrap();
+    let calls: Vec<_> = requests.lines().collect();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].ends_with(&format!(
+        "ls-remote --refs --exit-code -- {ORIGIN} refs/tags/v1"
+    )));
+    for line in &calls {
+        assert!(line.contains("http.followRedirects=false"));
+        assert!(line.contains("credential.helper="));
+    }
+    for (line, id) in calls[1..].iter().zip([tag, commit]) {
+        assert!(line.contains("fetch --quiet --depth=1 --no-tags --no-recurse-submodules"));
+        assert!(line.ends_with(&format!("-- {ORIGIN} {id}")));
     }
 }

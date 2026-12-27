@@ -19,6 +19,7 @@ use lang_frontend_kernel::{
     input::{Edge, Input, Mode, Op, Root, Span as Site, TypeClass},
     ownership::{LinearRejection, linear_diagnostics},
 };
+use rejected_witness::SOURCE as REJECTED;
 
 type Diagnostic = (&'static str, Site, Site, Site);
 type Delivery = (UnitExpressionId, UnitExpressionId, UnitSymbolId, Span, Span);
@@ -134,20 +135,71 @@ fn selected_call(
     Ok((owner, (site.id, arg.id, symbol, span, formal.span())))
 }
 
-// 清单内一个 own 形参或一条语句对应一个操作。操作数的槽号不能充当源码符号。
-fn check(body: &Body<'_>, input: &Input) -> Result<Expected, String> {
+fn function_block(body: &Body<'_>) -> Result<UnitStatementId, String> {
     let f = body.facts();
+    f.ast
+        .statements()
+        .iter()
+        .find(|(_, s)| s.span() == body.span() && matches!(s.payload(), Statement::Block { .. }))
+        .map(|(id, _)| UnitStatementId::new(f.unit, id))
+        .ok_or_else(|| "missing block".into())
+}
+
+// 内核的字节坐标不含 SourceId。投影时一并保留实际声明，禁止从待比较的 Body 补造来源。
+struct Projected {
+    declaration: Span,
+    input: Input,
+}
+
+fn source_and_declaration<'a>(
+    unit: &'a call_graph::Unit<'_>,
+    body: &Body<'_>,
+) -> Result<(&'a str, Span), String> {
+    let f = body.facts();
+    let text = unit
+        .snapshot
+        .sources()
+        .source_text(f.ast.source_id())
+        .map_err(host::message)?;
+    let node = f
+        .ast
+        .items()
+        .get(body.declaration().root())
+        .map_err(host::message)?;
+    Ok((text, node.span()))
+}
+
+fn projected(unit: &call_graph::Unit<'_>, body: &Body<'_>) -> Result<Projected, String> {
+    let f = body.facts();
+    let (source, declaration) = source_and_declaration(unit, body)?;
+    let projection = project_function(source, f.ast, f.names, f.typed, body.declaration())?;
+    Ok(Projected {
+        declaration,
+        input: projection.single()?.clone(),
+    })
+}
+
+// 清单内一个 own 形参或一条语句对应一个操作。操作数的槽号不能充当源码符号。
+fn check(
+    unit: &call_graph::Unit<'_>,
+    body: &Body<'_>,
+    projection: &Projected,
+) -> Result<Expected, String> {
+    let f = body.facts();
+    let input = &projection.input;
+    let (text, declaration) = source_and_declaration(unit, body)?;
     let graph = body.project()?;
     body.verify(&graph)?;
     let ([source], [block]) = (graph.blocks.as_slice(), input.blocks.as_slice()) else {
         return Err("expected straight-line input".into());
     };
-    let (root, _) = f
-        .ast
-        .statements()
-        .iter()
-        .find(|(_, s)| s.span() == body.span() && matches!(s.payload(), Statement::Block { .. }))
-        .ok_or("missing block")?;
+    if projection.declaration != declaration
+        || input.source_len != text.len()
+        || block.span != bytes(declaration)
+    {
+        return Err("projection source or declaration differs".into());
+    }
+    let root = function_block(body)?.statement();
     let statements = f.block(root)?;
     let params = body.signature().parameters();
     if !matches!(source.edge, Edge::Return)
@@ -324,15 +376,6 @@ fn check(body: &Body<'_>, input: &Input) -> Result<Expected, String> {
     Ok(expected)
 }
 
-fn projected(source: &str, body: &Body<'_>) -> Result<Input, String> {
-    let f = body.facts();
-    Ok(
-        project_function(source, f.ast, f.names, f.typed, body.declaration())?
-            .single()?
-            .clone(),
-    )
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Evidence {
     NoDropDue(usize),
@@ -342,6 +385,47 @@ enum Evidence {
 }
 
 use Evidence::*;
+
+// 与历史前端的整文件规划共用坐标。只核对原清单的离线义务，正式表仍须为空。
+fn check_rejected_take(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result<(), String> {
+    let [take, first, second] = rows else {
+        return Err("incomplete rejected unit".into());
+    };
+    let body = unit.function("take")?;
+    let f = body.facts();
+    let [parameter] = body.signature().parameters() else {
+        return Err("expected one parameter".into());
+    };
+    let [(UnitDropPoint::AfterStatement(exit), owner, origin)] = take.drops.as_slice() else {
+        return Err("expected one lexical drop of take's parameter".into());
+    };
+    let (source, declaration) = source_and_declaration(unit, &body)?;
+    if !take.errors.is_empty()
+        || !take.moves.is_empty()
+        || parameter.symbol() != Some(*owner)
+        || *exit != function_block(&body)?
+        || !rejected_witness::matches_take(
+            source,
+            body.declaration().name(),
+            declaration,
+            parameter.span(),
+            *origin,
+            f.statement(exit.statement())?.span(),
+        )
+    {
+        return Err("different rejected-unit parameter or exit".into());
+    }
+    let name = |start| Site {
+        start,
+        end: start + 1,
+    };
+    let errors = rejected_witness::REJECTIONS
+        .map(|(primary, prior)| ("L0131", name(primary), name(prior), bytes(parameter.span())));
+    if first.errors != errors[..1] || second.errors != errors[1..] {
+        return Err("different rejected-unit errors".into());
+    }
+    Ok(())
+}
 
 // 同轮前端的整张表按原顺序核销，不能在按函数分组时漏掉无主的诊断或多出的动作。
 fn compare_unit(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result<Vec<Evidence>, String> {
@@ -396,23 +480,37 @@ fn compare_unit(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result<Vec<Ev
         return Err("extra handoff or cleanup".into());
     }
     let user = unit.snapshot.parsed_files()[0].source_id();
+    let owned = if published {
+        owned
+    } else {
+        *owned
+            .validate()
+            .err()
+            .ok_or("rejected unit granted execution")?
+    };
     if let compare::Comparison::Different(reason) =
         compare::compare_observed(owned, user, diagnostics.into_iter())?
     {
         return Err(reason);
     }
+    let source = unit
+        .snapshot
+        .sources()
+        .source_text(user)
+        .map_err(host::message)?;
+    if source == REJECTED {
+        check_rejected_take(unit, rows)?;
+    }
     Ok(evidence)
 }
 
-fn references(
-    unit: &call_graph::Unit<'_>,
-    source: &str,
-    names: &[&str],
-) -> Result<Vec<Expected>, String> {
+fn references(unit: &call_graph::Unit<'_>, names: &[&str]) -> Result<Vec<Expected>, String> {
     let mut rows = vec![];
     for name in names {
         let body = unit.function(name)?;
-        rows.push(check(&body, &projected(source, &body)?).map_err(|e| format!("{name}: {e}"))?);
+        rows.push(
+            check(unit, &body, &projected(unit, &body)?).map_err(|e| format!("{name}: {e}"))?,
+        );
     }
     Ok(rows)
 }
@@ -433,15 +531,13 @@ fn verify(source: &str, names: &[&str]) -> Result<Vec<Verified>, String> {
             .source_text(user)
             .map_err(host::message)?;
         let input = fingerprint(text);
-        let outcomes = compare_unit(unit, &references(unit, text, names)?)?;
+        let outcomes = compare_unit(unit, &references(unit, names)?)?;
         Ok(outcomes
             .into_iter()
             .map(|outcome| Verified { input, outcome })
             .collect())
     })
 }
-
-const REJECTED: &str = include_str!("rejected.ko");
 
 // 只有原路径、原函数都有完整证据才允许准入。拆出的 take 不能替代原单元。
 fn admitted(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> bool {
@@ -478,6 +574,13 @@ fn admitted(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> bool {
         }
     }
     actual.next().is_none()
+}
+
+fn isolated_source() -> &'static str {
+    REJECTED
+        .split_once("fun repeatedMove")
+        .expect("missing rejected caller")
+        .0
 }
 
 #[test]
@@ -524,10 +627,7 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     assert!(admitted(&cases[..1], &rows[..4]));
     assert!(!admitted(&cases, &rows));
     assert!(!admitted(&cases, &rows[..4]));
-    let (isolated, _) = REJECTED
-        .split_once("fun repeatedMove")
-        .ok_or("missing rejected caller")?;
-    let [isolated_take] = verify(isolated, &["take"])?.try_into().unwrap();
+    let [isolated_take] = verify(isolated_source(), &["take"])?.try_into().unwrap();
     assert_eq!(isolated_take.outcome, Checked(1));
     assert_ne!(isolated_take.input, rows[4].2.input);
     let mut replaced = rows.clone();
@@ -540,15 +640,106 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
 }
 
 #[test]
+fn take_projection_requires_the_original_source_even_at_identical_offsets() -> Result<(), String> {
+    let changed = REJECTED.replace("Handle(2)", "Handle(3)");
+    assert_ne!(changed, REJECTED);
+    assert_eq!(changed.len(), REJECTED.len());
+    with_source(REJECTED, |unit| {
+        let body = unit.function("take")?;
+        let original = projected(unit, &body)?;
+        check(unit, &body, &original)?;
+        for source in [isolated_source(), &changed, REJECTED] {
+            let foreign = with_source(source, |other| {
+                let foreign_body = other.function("take")?;
+                let projection = projected(other, &foreign_body)?;
+                check(other, &foreign_body, &projection)?;
+                Ok(projection)
+            })?;
+            assert_ne!(
+                foreign.declaration.source_id(),
+                original.declaration.source_id()
+            );
+            assert_eq!(foreign.input.blocks[0].span, original.input.blocks[0].span);
+            assert_eq!(
+                foreign.input.blocks[0].statements[0].span,
+                original.input.blocks[0].statements[0].span
+            );
+            assert_eq!(
+                check(unit, &body, &foreign).err().as_deref(),
+                Some("projection source or declaration differs")
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn take_input_requires_full_length_and_the_entire_declaration_span() -> Result<(), String> {
+    with_source(REJECTED, |unit| {
+        let body = unit.function("take")?;
+        let mut projection = projected(unit, &body)?;
+        check(unit, &body, &projection)?;
+        // 只换入截短文件的原始 Input，保留原文件声明，仍不能沿用重叠的 Init。
+        let isolated = with_source(isolated_source(), |other| {
+            projected(other, &other.function("take")?)
+        })?;
+        let original = std::mem::replace(&mut projection.input, isolated.input);
+        assert_ne!(projection.input.source_len, original.source_len);
+        assert!(check(unit, &body, &projection).is_err());
+        projection.input = original;
+        projection.input.blocks[0].span.start += 1;
+        assert!(check(unit, &body, &projection).is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn unpublished_take_still_requires_its_own_lexical_drop() -> Result<(), String> {
+    with_source(REJECTED, |unit| {
+        let mut rows = references(unit, &["take", "repeatedMove", "interleavedErrors"])?;
+        assert_eq!(
+            compare_unit(unit, &rows)?,
+            [MissingUnitDrops, Rejected(1), Rejected(2)]
+        );
+        let (point, parameter, origin) = rows[0].drops[0];
+        let (call, _, other, moved, _) = rows[1].moves[0];
+        let wrong_exit =
+            UnitDropPoint::AfterStatement(function_block(&unit.function("repeatedMove")?)?);
+        // 截出的 take 仍在原位置。数值相同的字节区间不能抵消另一份 SourceMap 的身份。
+        let [foreign] = with_source(isolated_source(), |other| references(other, &["take"]))?
+            .try_into()
+            .map_err(|_| "expected the isolated take row")?;
+        assert_eq!(bytes(foreign.drops[0].2), bytes(origin));
+        for damaged in [
+            vec![],
+            vec![(point, parameter, origin); 2],
+            vec![(point, other, origin)],
+            vec![(point, parameter, moved)],
+            vec![(UnitDropPoint::AfterExpression(call), parameter, origin)],
+            vec![(wrong_exit, parameter, origin)],
+            foreign.drops,
+        ] {
+            rows[0].drops = damaged;
+            assert!(
+                compare_unit(unit, &rows).is_err(),
+                "unverified take lifetime: {:?}",
+                rows[0].drops
+            );
+        }
+        Ok(())
+    })
+}
+
+#[test]
 fn matching_zero_drops_cannot_hide_an_entire_missing_lifetime() -> Result<(), String> {
     with_source(ACCEPTED, |unit| {
         let body = unit.function("reinitialize")?;
-        let mut input = projected(ACCEPTED, &body)?;
-        check(&body, &input)?;
-        input.blocks[0].statements.truncate(2);
-        input.callees.truncate(1);
+        let mut projection = projected(unit, &body)?;
+        check(unit, &body, &projection)?;
+        projection.input.blocks[0].statements.truncate(2);
+        projection.input.callees.truncate(1);
         assert!(
-            check(&body, &input).is_err(),
+            check(unit, &body, &projection).is_err(),
             "second initialization and its handoff vanished"
         );
         Ok(())
@@ -558,11 +749,7 @@ fn matching_zero_drops_cannot_hide_an_entire_missing_lifetime() -> Result<(), St
 #[test]
 fn ordered_rejections_require_move_and_formal_in_their_roles() -> Result<(), String> {
     with_source(REJECTED, |unit| {
-        let mut rows = references(
-            unit,
-            REJECTED,
-            &["take", "repeatedMove", "interleavedErrors"],
-        )?;
+        let mut rows = references(unit, &["take", "repeatedMove", "interleavedErrors"])?;
         let original = rows[2].errors.clone();
         let faults: [fn(&mut Vec<Diagnostic>); 6] = [
             |errors| errors.swap(0, 1),
@@ -592,7 +779,6 @@ fn equal_counts_cannot_hide_a_duplicate_delivery_or_wrong_drop_origin() -> Resul
     with_source(ACCEPTED, |unit| {
         let mut rows = references(
             unit,
-            ACCEPTED,
             &["take", "consumeWhole", "reinitialize", "multipleLocals"],
         )?;
         compare_unit(unit, &rows)?;
@@ -614,16 +800,17 @@ fn equal_counts_cannot_hide_a_duplicate_delivery_or_wrong_drop_origin() -> Resul
 fn malformed_input_and_a_different_same_typed_owner_cannot_pass() -> Result<(), String> {
     with_source(REJECTED, |unit| {
         let body = unit.function("interleavedErrors")?;
-        let mut input = projected(REJECTED, &body)?;
-        check(&body, &input)?;
-        let Op::CallUnit { arguments, .. } = &mut input.blocks[0].statements[2].op else {
+        let mut projection = projected(unit, &body)?;
+        check(unit, &body, &projection)?;
+        let Op::CallUnit { arguments, .. } = &mut projection.input.blocks[0].statements[2].op
+        else {
             return Err("expected a call".into());
         };
         arguments[0].local = 1;
-        assert!(check(&body, &input).is_err());
-        let mut input = projected(REJECTED, &body)?;
-        input.source_len = 0;
-        assert!(check(&body, &input).is_err());
+        assert!(check(unit, &body, &projection).is_err());
+        let mut projection = projected(unit, &body)?;
+        projection.input.source_len = 0;
+        assert!(check(unit, &body, &projection).is_err());
         Ok(())
     })
 }
@@ -634,10 +821,10 @@ fn same_signature_does_not_identify_the_selected_declaration() -> Result<(), Str
         ACCEPTED.replace("    take(h)", "    give(h)") + "\nfun give(own h: Handle): Unit {}\n";
     with_source(&changed, |unit| {
         let body = unit.function("consumeWhole")?;
-        let input = projected(&changed, &body)?;
-        assert!(linear_diagnostics(&input).unwrap().is_empty());
+        let projection = projected(unit, &body)?;
+        assert!(linear_diagnostics(&projection.input).unwrap().is_empty());
         assert_eq!(
-            check(&body, &input).err().as_deref(),
+            check(unit, &body, &projection).err().as_deref(),
             Some("different call, formal or owner")
         );
         Ok(())
@@ -651,7 +838,7 @@ fn repeated_rejections_keep_the_successful_move_of_the_new_value() -> Result<(),
         "h = Handle(2)\n    take(h)\n    take(h)\n    take(h)",
     );
     with_source(&source, |unit| {
-        let rows = references(unit, &source, &["reinitialize"])?;
+        let rows = references(unit, &["reinitialize"])?;
         let [old, new] = rows[0].moves.as_slice() else {
             return Err("expected one successful handoff per initialization".into());
         };
