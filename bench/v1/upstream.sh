@@ -98,7 +98,18 @@ checkout BLAKE3 BLAKE3-team/BLAKE3 5598db50296ffeb363f7fe37e81c99fa5eb35121
 (cd BLAKE3/b3sum && cargo build --locked --release && cp target/release/b3sum ../../bin/)
 python3 "$driver" hash 1236 hash_cases
 ;;
-jq)
+level-cli)
+checkout leveldb google/leveldb 29465588d3dfdc80fba5e198037582b8fdb5dd60
+# The compiler build image does not include CMake.
+archive https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-linux-x86_64.tar.gz cmake.tar.gz \
+    630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
+tar -xzf cmake.tar.gz
+cmake=./cmake-3.31.8-linux-x86_64/bin/cmake
+"$cmake" -S leveldb -B level-build -DCMAKE_BUILD_TYPE=Release -DLEVELDB_BUILD_TESTS=OFF \
+    -DLEVELDB_BUILD_BENCHMARKS=OFF -DHAVE_SNAPPY=OFF -DHAVE_ZSTD=OFF -DHAVE_CRC32C=OFF -DHAVE_TCMALLOC=OFF
+"$cmake" --build level-build --target leveldbutil -j 3
+;;
+jq|jq-cli)
 # GCC 15 defaults to C23. Oniguruma in jq 1.7.1 still uses pre-C23
 # unspecified parameter lists for its callbacks.
 checkout "$WORK/extended/ref/jq" jqlang/jq 71c2ab509a8628dbbad4bc7b3f98a64aa90d3297
@@ -107,7 +118,7 @@ archive https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-1.7.1.tar.gz 
 tar -xzf jq.tar.gz
 (cd jq-1.7.1 && ./configure --disable-docs --disable-shared --with-oniguruma=builtin \
     --enable-all-static CFLAGS="-O2 -g0 -std=gnu17" && make -j 3 && cp jq ../bin/)
-python3 "$driver" jq 738 corpora jq
+if [[ "$1" == jq ]]; then python3 "$driver" jq 738 corpora jq; fi
 ;;
 queue)
 checkout beanstalkd beanstalkd/beanstalkd 25085c5f090031fd7110613a77fd6f816681d801

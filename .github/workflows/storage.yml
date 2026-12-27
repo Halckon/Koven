@@ -1,0 +1,124 @@
+name: V1 byte and storage validation
+run-name: ripgrep, jq and LevelDB · ${{ github.sha }}
+
+on:
+  push:
+    branches: ['feature/spec-1473-linux-validation']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 160
+    container:
+      image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+      options: --user 1001:1001
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPAIR_REV: e04c8bce3743a3b92138fd86fb504a753784bb56
+      SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
+      LC_ALL: C.UTF-8
+      CARGO_TERM_COLOR: never
+      TZ: UTC
+    steps:
+      - name: Check the native runner and writable directories
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]]
+          [[ "$(id -u)" == 1001 && -w "$RUNNER_TEMP" && -w "$HOME" ]]
+          mkdir -p "$HOME/.cargo" "$RUNNER_TEMP/v1-receipts" "$RUNNER_TEMP/survey"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/survey" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/v1-receipts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REPAIR_REV }}
+          path: repair
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SURVEY_REV }}
+          path: oracle
+          persist-credentials: false
+      - name: Bind input, compiler and validation identities
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C repair rev-parse HEAD)" == "$REPAIR_REV" ]]
+          [[ "$(git -C oracle rev-parse HEAD)" == "$SURVEY_REV" ]]
+          bash repair/scripts/verify_ci_toolchain_image.sh
+          printf '%s\n' "$GITHUB_SHA" "$REPAIR_REV" "$SURVEY_REV" > "$EVIDENCE/revisions.txt"
+      - name: Build the pinned compiler
+        working-directory: repair
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p lang-cli --bin kovenc --target-dir "$WORK/target"
+          git diff --exit-code HEAD --
+          k="$WORK/target/release/kovenc"
+          sha256sum "$k" > "$EVIDENCE/compiler.sha256"
+      - name: Export the pinned programs and build rg, jq and leveldb
+        run: |
+          set -euo pipefail
+          python3 -B repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
+          p="$WORK/updated/bench/v1"
+          echo "P=$p" >> "$GITHUB_ENV"
+          cli="$WORK/target/release/kovenc"
+          "$cli" build --project "$p/project.toml" --entry rg.run -o "$WORK/rg"
+          "$cli" build --project "$p/text/project.toml" --entry jq.run -o "$WORK/jq"
+          "$cli" build --project "$p/storage/project.toml" --entry logfile.dump -o "$WORK/leveldb"
+          (cd "$p" && find search/rg text/src/{jq,wire,pattern} storage/src/logfile -name '*.ko' -print0 |
+              sort -z | xargs -0 sha256sum) > "$EVIDENCE/sources.sha256"
+      - name: Check ripgrep bytes, Unicode and upstream Rust tests
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh rg-cli
+          ref="$WORK/upstream/bin/rg"
+          python3 -B "$P/rg_mode_checks.py" "$WORK/rg" "$ref" | tee "$EVIDENCE/rg-mode.txt"
+          python3 -B "$P/rg_byte_checks.py" "$WORK/rg" "$ref" "$EVIDENCE/rg-bytes.json"
+          python3 -B "$P/rg_unicode_checks.py" "$WORK/rg" "$ref" | tee "$EVIDENCE/rg-unicode.txt"
+          status=0
+          python3 -B repair/bench/v1-repairs/rust_text.py rg "$ref-test" "$ref" "$WORK/rg" "$EVIDENCE/rg-upstream.json" || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]]
+          python3 -B bench/v1/rg_path_check.py "$EVIDENCE/rg-upstream.json" "$ref" "$WORK/rg" "$EVIDENCE/rg-path.json" "$status"
+      - name: Check jq generators and unmodified shell assertions
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh jq-cli
+          ref="$WORK/upstream/bin/jq"
+          suite="$WORK/extended/ref/jq/tests/shtest"
+          python3 -B "$P/jq_raw_checks.py" "$WORK/jq" "$ref" | tee "$EVIDENCE/jq-records.txt"
+          python3 -B "$P/jq_raw_upstream.py" "$suite" "$ref" "$WORK/jq" | tee "$EVIDENCE/jq-direct.txt"
+          python3 -B "$P/jq_raw_upstream.py" "$suite" "$ref" "$WORK/jq" --host=adapted | tee "$EVIDENCE/jq-adapted.txt"
+          status=0
+          python3 -B "$P/jq_raw_upstream.py" "$suite" "$ref" "$WORK/jq" --host=raw > "$EVIDENCE/jq-host.txt" || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]]
+          grep -E '^passed [0-8]/8 groups,' "$EVIDENCE/jq-host.txt"
+      - name: Check LevelDB log and table recovery with the original writer
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh level-cli
+          up="$WORK/upstream"
+          c++ -std=c++17 -fno-rtti -fno-exceptions -I"$up/leveldb/include" repair/bench/v1-repairs/level_fixture.cc \
+            "$up/level-build/libleveldb.a" -pthread -o "$WORK/create"
+          python3 -B "$P/level_checks.py" "$WORK/leveldb" "$up/level-build/leveldbutil" \
+            --create "$WORK/create" --evidence "$WORK/level" | tee "$EVIDENCE/level.txt"
+          cp "$WORK/level/stdout-errors.json" "$EVIDENCE/"
+          (cd "$WORK/level" && sha256sum -- *) > "$EVIDENCE/level.sha256"
+          (cd "$up" && sha256sum bin/{rg,jq} level-build/leveldbutil) > "$EVIDENCE/reference.sha256"
+      - name: Keep report receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v1-receipts
+          retention-days: 14
+          if-no-files-found: error
