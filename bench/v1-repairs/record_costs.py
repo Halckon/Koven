@@ -1,0 +1,145 @@
+"""Run two serial CLI batches in a fresh child folder, checking every invocation."""
+from pathlib import Path
+from hashlib import sha256
+import json
+import os
+import platform
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / 'scripts'))
+from bench_run import invoke, linux_launcher, schedule, sha256_file
+from bench_compare import statistics, noise_rules, MIN_ROUNDS
+
+
+def cases():
+    from level_checks import comparator, physical_record
+    rows = b''.join(b'{"id":"sku-%04d","count":%d}\n' % (i, i % 9) for i in range(512))
+    yield 'jq-json', 'jq', ['-c', '.id', 'items.jsonl'], rows
+    yield 'jq-raw', 'jq', ['--raw-output0', '-n', 'inputs | .id', 'items.jsonl'], rows
+    # Both inputs contain 256 complete, CRC-protected edits, under one 32 KiB block.
+    name = b'leveldb.BytewiseComparator'
+    special = b'leveldb.' + '比较器'.encode() + b'\x00\xff\x80' + b'.v0001'
+    if len(name) != len(special):
+        raise ValueError((name, special))
+    for i, (tag, key) in enumerate([('ascii', name),('special', special)], 1):
+        payload = physical_record(1, comparator(key)) * 256
+        yield 'level-'+tag, 'leveldb', ['dump', f'MANIFEST-{i:06d}'], payload
+    # Find one complete UTF-8 character or just its continuation byte at each hit.
+    text = (b'item ' + b'q'*56 + 'é'.encode() + b'\n') * 128
+    yield 'rg-utf8', 'rg', ['-ob', 'é', 'rows.txt'], text
+    yield 'rg-bytes', 'rg', ['--no-unicode', '-ob', r'\xa9', 'rows.txt'], text
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def observed(result):
+    return dict(status=result[0], stdout=digest(result[1]), stderr=digest(result[2]),
+                stdout_len=len(result[1]), stderr_len=len(result[2]))
+
+
+def identities(bins):
+    return {side: {tool: sha256_file(path) for tool, path in paths.items()}
+            for side, paths in bins.items()}
+
+
+def save(path, report):
+    path.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+
+
+def prepare(root, bins):
+    commands, expected, checks = {}, {}, {}
+    for key, tool, args, data in cases():
+        path = root/args[-1]
+        if path.exists():
+            if path.read_bytes() != data:
+                raise ValueError(('reused file mismatch', key))
+        else:
+            path.write_bytes(data)
+        commands[key] = {side: [str(programs[tool]), *args] for side, programs in bins.items()}
+        case = checks[key] = dict(tool=tool, argv=args, input=digest(data), size=len(data),
+                                  observed={}, valid=[])
+        for side, cmd in commands[key].items():
+            proc = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            result = proc.returncode, proc.stdout, proc.stderr
+            case['observed'][side] = observed(result)
+            if side == 'reference':
+                if proc.returncode or not proc.stdout or proc.stderr:
+                    raise ValueError(('bad reference', key, case))
+                if tool == 'leveldb' and (b'Corruption' in proc.stdout or proc.stdout.count(b'Comparator:') != 256):
+                    raise ValueError(('unexpected MANIFEST', key, proc.stdout[:140]))
+                expected[key] = result
+            if result == expected[key]:
+                case['valid'].append(side)
+            if path.read_bytes() != data:
+                raise ValueError((side, key, 'mutated input'))
+        print(key, len(data), 'bytes, equivalent:', *case['valid'], flush=True)
+        if 'current' not in case['valid']:
+            raise ValueError(('candidate mismatch', key, case))
+    return commands, expected, checks
+
+
+def batch(root, commands, expected, checks, launcher):
+    samples, stats = [], {}
+    sides = list(next(iter(commands.values())))
+    for turn, key, side in schedule(list(commands), sides, MIN_ROUNDS):
+        if side not in checks[key]['valid']:
+            continue
+        _, stdout, stderr = expected[key]
+        row = invoke(commands[key][side], root, 15, stdout, stderr, launcher)
+        if not row['ok']:
+            raise ValueError((key, side, turn, row))
+        for stream in ('stdout', 'stderr'):
+            del row[stream+'_b64']
+        samples.append(dict(case=key, side=side, turn=turn, **row))
+    for key, check in checks.items():
+        if sha256_file(root/check['argv'][-1]) != check['input']:
+            raise ValueError(('input changed', key))
+        stats[key] = {}
+        for side in check['valid']:
+            rows = [s for s in samples if s['case'] == key and s['side'] == side]
+            if [s['turn'] for s in rows] != list(range(MIN_ROUNDS + 1)):
+                raise ValueError(('round inventory', key, side))
+            wall = statistics([s['wall_ms'] for s in rows[1:]])
+            cpu = statistics([s['cpu_ms'] for s in rows[1:]])
+            stats[key][side] = dict(wall=wall, cpu=cpu, noise=noise_rules('run_wall_ms', wall))
+    return dict(stats=stats, samples=samples)
+
+
+def main(replay, upstream, previous, current, root):
+    sys.path.insert(0, str(replay))
+    bins = {
+        'reference': {'rg': upstream/'bin/rg', 'jq': upstream/'bin/jq',
+                      'leveldb': upstream/'level-build/leveldbutil'},
+        'previous': {tool: previous/tool for tool in ('jq', 'rg', 'leveldb')},
+        'current': {tool: current/tool for tool in ('jq', 'rg', 'leveldb')},
+    }
+    root.mkdir()
+    os.environ.update(LC_ALL='C', TZ='UTC', TMPDIR=str(root))
+    for name in ('RIPGREP_CONFIG_PATH', 'JQ_COLORS', 'NO_COLOR'):
+        os.environ.pop(name, None)
+    launcher = linux_launcher(root) if sys.platform == "linux" else None
+    hashes = identities(bins)
+    commands, expected, checks = prepare(root, bins)
+    save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
+                                   arch=platform.machine(), python=platform.python_version(), checks=checks))
+    summary = []
+    for label in ('a', 'b'):
+        report = batch(root, commands, expected, checks, launcher)
+        if identities(bins) != hashes:
+            raise ValueError('program changed during timing')
+        save(root/f'batch-{label}.json', report)
+        for key, sides in report['stats'].items():
+            for side, data in sides.items():
+                summary.append(f"{label} {key} {side} {data['wall']['median']:.3f} {'+'.join(data['noise']) or '-'}")
+    (root/'medians.txt').write_text('batch case side median_wall_ms noise\n'+'\n'.join(summary)+'\n')
+    print('\n'.join(summary))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 6:
+        sys.exit('usage: record_costs.py REPLAY_DIR UPSTREAM_DIR PREVIOUS_DIR CURRENT_DIR OUTPUT_DIR')
+    main(*(Path(arg).resolve() for arg in sys.argv[1:]))

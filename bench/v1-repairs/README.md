@@ -232,3 +232,34 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
 Ledger 使用原有的 211 条固定报表与 138 条估值对照，保留每项退出状态和输出摘要。
+
+## 字节匹配、原始记录和 LevelDB
+
+沿用上面的目录和 rg 构建命令。jq 使用 1.7.1 发布包，JQ_TESTS 指向 71c2ab50 的 tests，
+用例脚本和夹具按摘要固定。LevelDB 29465588 用 CMake 关闭测试、基准和可选外部库，
+静态库与 leveldbutil 来自同一构建。每次使用新的输出目录。
+
+```sh
+"$CLI" build --project "$p/text/project.toml" --entry jq.run -o "$OUT/jq"
+"$CLI" build --project "$p/storage/project.toml" --entry logfile.dump -o "$OUT/leveldb"
+c++ -std=c++17 -fno-rtti -fno-exceptions -I"$UP/leveldb/include" \
+  bench/v1-repairs/level_fixture.cc "$UP/level-build/libleveldb.a" -pthread -o "$OUT/create"
+python3 -B "$p/level_checks.py" "$OUT/leveldb" "$UP/level-build/leveldbutil" --create "$OUT/create"
+python3 -B "$p/rg_mode_checks.py" "$OUT/rg" "$UP/bin/rg"
+python3 -B "$p/jq_raw_checks.py" "$OUT/jq" "$UP/bin/jq"
+python3 -B "$p/jq_raw_upstream.py" "$JQ_TESTS/shtest" "$UP/bin/jq" "$OUT/jq"
+python3 -B "$p/jq_raw_upstream.py" "$JQ_TESTS/shtest" "$UP/bin/jq" "$OUT/jq" --host=adapted
+```
+
+jq 的 29 组选段按原 shell 断言、实际调用次数和每次退出码核对。另 8 组依赖环境变量、
+终端和区域设置。单独将 --host=adapted 换成 --host=raw 可复现缺口，差异会返回 1。
+适配模式通过现有 --host-* 参数传递宿主信息。缺少非英语 UTF-8 区域时该组明确标记跳过。
+LevelDB 的只读输出对照要求候选报告写失败，上游可能忽略此错误。
+
+性能对照的 PREVIOUS 指向同一编译器构建的 165e58fba 回放二进制目录，文件名和 OUT 一致。
+每个组合在各批次先预热一次，再按现有基准的轮数交错运行。只有退出码和两个标准流
+均与原版一致的版本参与计时。输入摘要、未计时原因、各轮记录及噪声标记留在输出目录。
+
+```sh
+python3 -B bench/v1-repairs/record_costs.py "$p" "$UP" "$PREVIOUS" "$OUT" "$WORK/record-costs"
+```
