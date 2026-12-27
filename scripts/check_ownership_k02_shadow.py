@@ -45,6 +45,7 @@ class K02Report:
     out_of_scope: int = 0
     frontend_unsupported: int = 0
     divergences: list[str] = field(default_factory=list)
+    out_of_scope_functions: list[tuple[str, str]] = field(default_factory=list)
     out_of_scope_reasons: Counter = field(default_factory=Counter)
 
 
@@ -92,6 +93,7 @@ def parse(stderr: str) -> K02Report | None:
             report.divergences.append(detail)
         elif kind == "out-of-scope":
             scoped += 1
+            report.out_of_scope_functions.append((parts[0], parts[1]))
             reason = parts[3] if len(parts) > 3 else ""
             report.out_of_scope_reasons[reason] += 1
         else:
@@ -117,9 +119,11 @@ def crashed(result: subprocess.CompletedProcess[str]) -> bool:
     return result.returncode < 0 or result.returncode == 101 or "panicked at" in result.stderr
 
 
-def run_one(cli: Path, name: str, root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run_one(cli: Path, name: str, root: Path, env: dict[str, str], *,
+            json_diagnostics: bool = False) -> subprocess.CompletedProcess[str]:
+    flags = ["--message-format=json"] if json_diagnostics else []
     return subprocess.run(
-        [str(cli), "check", name],
+        [str(cli), *flags, "check", name],
         cwd=root,
         env=env,
         capture_output=True,

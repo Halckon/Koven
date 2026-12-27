@@ -14,12 +14,15 @@ import os
 from pathlib import Path
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_ownership_k02_shadow as gate  # noqa: E402
+from check_agent_pilot import matches_fields  # noqa: E402
+from loan_kernel.kernel_differential import load_unique_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,19 +78,52 @@ def program(seed: int) -> str:
 
 
 def judge(cli: Path, name: str, root: Path, env: dict[str, str]):
-    result = gate.run_one(cli, name, root, env)
+    try:
+        result = gate.run_one(cli, name, root, env, json_diagnostics=True)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+        # One broken process must not discard the rest of the batch or its reproducers.
+        return "failure", f"cannot complete K02 check: {error}"
     if gate.crashed(result):
         return "failure", f"kovenc crashed (exit {result.returncode})"
+    if result.stdout:
+        return "failure", "unexpected kovenc check stdout"
     if result.returncode not in gate.KNOWN_EXIT_CODES:
         return "failure", f"unexpected kovenc check exit {result.returncode}"
     try:
         report = gate.parse(result.stderr)
     except ValueError as error:
         return "failure", str(error)
-    if result.returncode == gate.OPERATIONAL_FAILURE and (report is None or report.not_compared):
-        return "failure", f"operational failure before K02 comparison: {result.stderr.strip()[-200:]}"
-    if report is not None and report.divergences:
+    if result.returncode == gate.OPERATIONAL_FAILURE:
+        return "failure", f"operational failure during K02 check: {result.stderr.strip()[-200:]}"
+    if report is None or report.not_compared:
+        return "failure", "no_report" if report is None else "not_compared"
+    if report.divergences:
         return "failure", "; ".join(report.divergences)
+    # Only f varies. The four fixed helpers agree, and only the empty main
+    # lacks tracked locals. Counts alone cannot distinguish an excluded f.
+    main_line = PRELUDE.count("\n") + 2
+    if (report.functions != 6 or report.frontend_unsupported
+            or report.out_of_scope_functions != [(f"{name}:{main_line}:1", "main")]
+            or report.agree_diag != result.returncode):
+        return "failure", f"missing or inconsistent target comparison (exit {result.returncode}): {report}"
+    # The summary counts rejected functions, not individual errors. Bind
+    # every formal error to the generated one-line body, never a helper.
+    expected = {
+        "schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0131",
+        "primary": {"source": name, "start": {"line": main_line - 1}},
+    }
+    errors = 0
+    try:
+        for line in result.stderr.splitlines():
+            if line.startswith(gate.PREFIX):
+                continue
+            if not matches_fields(load_unique_json(line.encode()), expected):
+                return "failure", f"unexpected diagnostic for f: {line}"
+            errors += 1
+    except ValueError as error:
+        return "failure", f"invalid CLI diagnostic: {error}"
+    if bool(errors) != bool(report.agree_diag):
+        return "failure", "formal errors disagree with target comparison"
     return "report", report
 
 
@@ -106,21 +142,20 @@ def fuzz(cli: Path, seeds, jobs: int, keep: Path | None):
         for name, (kind, value) in zip(names, outcomes):
             stats["programs"] += 1
             if kind == "failure":
+                if value in ("no_report", "not_compared"):
+                    stats[value] += 1
                 failures.append(f"{name}: {value}")
                 if keep is not None:
                     keep.mkdir(parents=True, exist_ok=True)
                     shutil.copy(root / name, keep / name)
-            elif value is None:
-                stats["no_report"] += 1
-            elif value.not_compared:
-                stats["not_compared"] += 1
             else:
+                stats["target_rejected" if value.agree_diag else "target_accepted"] += 1
                 stats["agree_diag"] += value.agree_diag
                 stats["agree_cleanup"] += value.agree_cleanup
                 stats["out_of_scope"] += value.out_of_scope
                 stats["frontend_unsupported"] += value.frontend_unsupported
                 reasons.update(value.out_of_scope_reasons)
-    if (stats["agree_diag"] + stats["agree_cleanup"]) == 0 and not failures:
+    if not stats["programs"]:
         failures.append("k02 fuzz agreed on zero functions; generator or switch is broken")
     return stats, reasons, failures
 
@@ -142,6 +177,8 @@ if __name__ == "__main__":
             f"{k}={stats[k]}"
             for k in (
                 "programs",
+                "target_accepted",
+                "target_rejected",
                 "agree_diag",
                 "agree_cleanup",
                 "out_of_scope",
