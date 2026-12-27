@@ -36,10 +36,14 @@ archive https://go.dev/dl/go1.27.3.linux-amd64.tar.gz "$WORK/go.tar.gz" \
 tar -xzf "$WORK/go.tar.gz" -C "$WORK"
 go version
 ;;
-bbolt)
+bbolt|bbolt-cli)
 checkout bbolt etcd-io/bbolt eeed89eccab9a8ebfe00e5f6f18d5bbce20148e5
 (cd bbolt && go build -mod=readonly -o ../bin/bbolt ./cmd/bbolt)
-python3 "$driver" bbolt 129 bolt_cases
+if [[ "$1" == bbolt ]]; then python3 "$driver" bbolt 129 bolt_cases; fi
+;;
+fft-cli)
+checkout kissfft mborgerding/kissfft de93ec32a1bed6360d6c37a71bea4d984394bb42
+(cd kissfft && clang -O2 -I. tools/fftutil.c kiss_fft.c kiss_fftr.c kiss_fftnd.c kiss_fftndr.c -lm -o ../bin/fftutil)
 ;;
 cron)
 checkout supercronic aptible/supercronic f3c366a413c50a240d91f52df125c3d5d2ad2896
