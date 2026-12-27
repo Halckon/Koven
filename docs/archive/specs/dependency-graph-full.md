@@ -1280,6 +1280,7 @@ subgraph Gactive["现行 active"]
   S1482["S1482<br/>K02 直线整根转移与失败写入诊断候选"]
   S1483["S1483<br/>K02 局部声明失败后的多诊断恢复"]
   S1484["S1484<br/>K02 新绑定与已有目标恢复的进程差分"]
+  S1485["S1485<br/>K03 单块直接调用的借用冲突标签核对"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2934,6 +2935,7 @@ S1410 --> S1448
 S1411 --> S1442
 S1411 --> S1455
 S1411 --> S1470
+S1411 --> S1485
 S1412 --> S1441
 S1412 --> S1457
 S1412 --> S1471
@@ -4250,6 +4252,7 @@ S1464 --> S1466
 | SPEC-1482 | active | [1482-k02-whole-transfer-diagnostics.md](../../specs/active/1482-k02-whole-transfer-diagnostics.md) |
 | SPEC-1483 | active | [1483-k02-binding-recovery.md](../../specs/active/1483-k02-binding-recovery.md) |
 | SPEC-1484 | active | [1484-k02-transfer-recovery-matrix.md](../../specs/active/1484-k02-transfer-recovery-matrix.md) |
+| SPEC-1485 | active | [1485-k03-direct-conflict-labels.md](../../specs/active/1485-k03-direct-conflict-labels.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

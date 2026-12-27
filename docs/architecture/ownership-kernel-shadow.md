@@ -118,6 +118,9 @@
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
   第二次调用也覆盖倒序具名实参，共享实参先求值，独占实参后求值，分别绑定第二和第一形参。
   第二次调用若共享与独占指向同一根，核对本次冲突的主位置、较早实参和所选形参，保留前端拒绝。
+  在单块、无接收者的直接调用中，[只读影子](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)
+  也核对同一调用中整根实参的 L0135 冲突起点和已选形参。共享实参保留透明括号，
+  独占冲突使用 `&` 的位置。外部持有的借用和多块路径仍沿用原有区间核对。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
   旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。
