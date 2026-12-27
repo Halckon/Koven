@@ -703,12 +703,15 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     let [isolated_take] = verify(isolated_source(), &["take"])?.try_into().unwrap();
     assert_eq!(isolated_take.outcome(), Checked(1, 0));
     assert_ne!(isolated_take.input(), rows[4].2.input());
+    // 先保留原单元的核销结果，替换反例也通过后再输出。
+    let receipt = admission::receipt(&cases, &rows);
     let mut replaced = rows;
     replaced[4].2 = isolated_take.clone();
     assert!(!admitted(&cases, &replaced));
     // 即使目标行本来就是 Checked(1, 0)，同名同结论也不能替换整份输入。
     replaced[0].2 = isolated_take;
     assert!(!admitted(&cases[..1], &replaced[..4]));
+    println!("{receipt}");
     Ok(())
 }
 

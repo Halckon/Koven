@@ -98,6 +98,35 @@ pub(super) fn admitted(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> bool 
     !rows.is_empty() && actual.next().is_none()
 }
 
+pub(super) fn receipt(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> String {
+    let entries = cases.iter().flat_map(|unit| &unit.rows);
+    let required = entries
+        .clone()
+        .filter(|(_, scope, _)| *scope == Required)
+        .count();
+    let excluded = entries.count() - required;
+    let mut cleanup = 0;
+    let mut rejected = 0;
+    let mut missing = vec![];
+    for (path, name, evidence) in rows {
+        match evidence.outcome() {
+            Checked(..) | NoDropDue(_) => cleanup += 1,
+            Rejected(_) => rejected += 1,
+            MissingUnitDrops => missing.push(format!("{path}#{name}")),
+        }
+    }
+    let missing = if missing.is_empty() {
+        "-".to_owned()
+    } else {
+        missing.join(",")
+    };
+    let admitted = admitted(cases, rows);
+    format!(
+        "K02_REPLAY required={required} excluded={excluded} cleanup={cleanup} \
+         rejected={rejected} missing={missing} admitted={admitted}"
+    )
+}
+
 fn accepted(case: &Unit) -> Result<Vec<(&str, &str, Verified)>, String> {
     let names: Vec<_> = case.rows.iter().map(|(name, ..)| name.as_str()).collect();
     let evidence = verify(ACCEPTED, &names)?;
