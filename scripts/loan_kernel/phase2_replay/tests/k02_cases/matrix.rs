@@ -261,7 +261,8 @@ fn failed_source_read_preserves_both_slot_histories() -> Result<(), String> {
             sequence::PRELUDE
         );
         with_source(&source, |unit| {
-            let input = projected(unit, &unit.function("bad")?)?.input;
+            let body = unit.function("bad")?;
+            let input = projected(unit, &body)?.input;
             let formal = bytes(unit.function("take")?.signature().parameters()[0].span());
             let name = |start| Site {
                 start,
@@ -301,9 +302,12 @@ fn failed_source_read_preserves_both_slot_histories() -> Result<(), String> {
                     1,
                     rhs,
                     Some((expr, target)),
-                ) && linear_diagnostics(candidate).unwrap() == failures
+                )
             };
             assert!(matches(&input));
+            let (errors, candidate) =
+                candidate::replay(unit.snapshot.sources(), body.facts(), &input)?;
+            assert_eq!(errors, failures);
             let mut wrong = input.clone();
             let Op::ReplaceFrom { to, .. } = &mut wrong.blocks[0].statements[assignment].op else {
                 return Err("missing assignment".into());
@@ -314,7 +318,9 @@ fn failed_source_read_preserves_both_slot_histories() -> Result<(), String> {
                 !matches(&wrong),
                 "assignment to the wrong slot must not pass"
             );
+            assert!(candidate::replay(unit.snapshot.sources(), body.facts(), &wrong).is_err());
             let owned = unit.observe()?;
+            assert_eq!(candidate.as_slice(), owned.diagnostics());
             assert_unpublished(&owned);
             let rows = shadow(unit, &owned);
             assert_eq!(
@@ -332,6 +338,54 @@ fn failed_source_read_preserves_both_slot_histories() -> Result<(), String> {
         })?;
     }
     Ok(())
+}
+
+#[test]
+fn failed_binding_preserves_the_first_move_and_checks_the_new_slot() -> Result<(), String> {
+    let source = format!(
+        "{}fun bad(): Unit {{\n    val a = Handle(\"1\")\n    take(a)\n    val tmp = a\n    take(a)\n    val other = Handle(\"2\")\n}}\n",
+        sequence::PRELUDE
+    );
+    with_source(&source, |unit| {
+        let body = unit.function("bad")?;
+        let mut input = projected(unit, &body)?.input;
+        let name = |start| Site {
+            start,
+            end: start + 1,
+        };
+        let first = name(source.find("take(a)").unwrap() + 5);
+        let rhs = name(source.find("= a\n").unwrap() + 2);
+        let retry = name(source.rfind("take(a)").unwrap() + 5);
+        assert!(transfer_matches(
+            &input.blocks[0].statements[2],
+            0,
+            1,
+            rhs,
+            None
+        ));
+        let (errors, candidate) = candidate::replay(unit.snapshot.sources(), body.facts(), &input)?;
+        let owned = unit.observe()?;
+        assert_unpublished(&owned);
+        assert_eq!(candidate.as_slice(), owned.diagnostics());
+        let formal = bytes(unit.function("take")?.signature().parameters()[0].span());
+        let labels = [
+            ("L0131", rhs, first, None),
+            ("L0131", retry, first, Some(formal)),
+        ];
+        assert_eq!(
+            compare::compare_observed(owned, body.facts().ast.source_id(), labels.into_iter())?,
+            compare::Comparison::Match
+        );
+
+        // 改绑到稍后声明的同类型空槽，内核拒绝序列不变，仍须按声明身份拒绝候选。
+        let Op::Transfer { to, .. } = &mut input.blocks[0].statements[2].op else {
+            return Err("missing binding".into());
+        };
+        *to = 2;
+        assert_eq!(linear_diagnostics(&input).unwrap(), errors);
+        assert!(candidate::replay(unit.snapshot.sources(), body.facts(), &input).is_err());
+        Ok(())
+    })
 }
 
 #[test]

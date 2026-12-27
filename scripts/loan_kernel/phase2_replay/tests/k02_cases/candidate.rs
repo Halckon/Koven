@@ -1,14 +1,109 @@
-//! SPEC-1480：只在离线宿主构造直线整根调用的候选，不读取正式所有权产物。
+//! 只在离线宿主构造直线整根消费的候选，不读取正式所有权产物。
 use super::*;
 use lang_frontend::{
     diagnostic::{Diagnostic as Structured, Severity, codes},
     name_resolution::UnitReferenceTarget,
 };
+use lang_frontend_kernel::input::Statement as KernelStep;
+
+// Transfer 仅记录右值的内部名称区间。由同轮局部声明取回绑定目标。
+fn binding_at(
+    f: &output_host::Source<'_>,
+    at: Site,
+) -> Result<(Span, lang_frontend::ast::ExpressionId, bool), String> {
+    for (_, node) in f.ast.items().iter() {
+        if let Item::Variable {
+            name: NameMarker::Present(name),
+            initializer,
+            kind,
+            ..
+        } = *node.payload()
+            && kind.borrow_marker().is_none()
+        {
+            let value = f.ungroup(initializer)?;
+            if bytes(f.expression(value)?.span()) == at {
+                return Ok((name, value, kind == VariableKind::Var));
+            }
+        }
+    }
+    Err("missing local transfer".into())
+}
+
+// 失败的右值不产生调用交付，必须保留原来的移出位置，不能附加形参。
+fn failed_transfer(
+    f: &output_host::Source<'_>,
+    input: &Input,
+    error: &LinearRejection,
+    step: &KernelStep,
+    before: &[KernelStep],
+) -> Result<(Span, UnitSymbolId, Option<Span>), String> {
+    let (value, target, to, mutable, assignment) = match step.op {
+        Op::Transfer { to, .. } => {
+            let (name, value, mutable) = binding_at(f, step.span)?;
+            // 当前切片无临时槽，形参与每个局部按声明顺序分配新槽。
+            let next = before
+                .iter()
+                .filter(|s| matches!(s.op, Op::Init(_) | Op::Transfer { .. }))
+                .count();
+            if next != to {
+                return Err("different destination of local binding".into());
+            }
+            (
+                value,
+                f.symbol_at(name, SymbolKind::Variable)?,
+                to,
+                mutable,
+                None,
+            )
+        }
+        Op::ReplaceFrom { to, .. } => {
+            let (lhs, rhs) = f
+                .ast
+                .expressions()
+                .iter()
+                .find_map(|(_, node)| {
+                    if let Expression::Assignment { target, value, .. } = *node.payload()
+                        && bytes(node.span()) == step.span
+                    {
+                        Some((target, value))
+                    } else {
+                        None
+                    }
+                })
+                .ok_or("missing assignment")?;
+            let target = f.named_symbol(lhs)?;
+            check_root(f, before, to, target)?;
+            let at = bytes(f.expression(lhs)?.span());
+            (f.ungroup(rhs)?, target, to, true, Some((step.span, at)))
+        }
+        _ => return Err("unsupported non-call rejection".into()),
+    };
+    let symbol = f.named_symbol(value)?;
+    let operand = f.expression(value)?.span();
+    check_root(f, before, error.local, symbol)?;
+    let src = input.locals.get(error.local).ok_or("missing source slot")?;
+    let dst = input.locals.get(to).ok_or("missing target slot")?;
+    let ty = f.typed.symbol_type(symbol).ok_or("untyped transfer")?;
+    if bytes(operand) != error.span
+        || !transfer_matches(step, error.local, to, error.span, assignment)
+        || src.root != Root::Owned
+        || dst.root != Root::Owned
+        || src.scoped
+        || dst.scoped
+        || src.ty != dst.ty
+        || dst.mutable != mutable
+        || f.typed.symbol_type(target) != Some(ty)
+        || input.types.get(src.ty) != Some(&host::type_class(f.typed, ty)?)
+    {
+        return Err("different whole transfer".into());
+    }
+    Ok((operand, symbol, None))
+}
 
 // 沿本函数的首次建槽核对声明。整根转移只带右值位置，需要经初始化表达式取回左侧名字。
 fn check_root(
     f: &output_host::Source<'_>,
-    steps: &[lang_frontend_kernel::input::Statement],
+    steps: &[KernelStep],
     local: usize,
     symbol: UnitSymbolId,
 ) -> Result<(), String> {
@@ -28,17 +123,8 @@ fn check_root(
                 break;
             }
             Op::Transfer { to, .. } if to == local => {
-                for (_, node) in f.ast.items().iter() {
-                    if let Item::Variable {
-                        name: NameMarker::Present(id),
-                        initializer,
-                        ..
-                    } = *node.payload()
-                        && id == name
-                        && bytes(f.expression(f.ungroup(initializer)?)?.span()) == step.span
-                    {
-                        return Ok(());
-                    }
+                if binding_at(f, step.span)?.0 == name {
+                    return Ok(());
                 }
                 break;
             }
@@ -53,7 +139,7 @@ fn selected(
     f: &output_host::Source<'_>,
     input: &Input,
     error: &LinearRejection,
-) -> Result<(Span, UnitSymbolId, Span), String> {
+) -> Result<(Span, UnitSymbolId, Option<Span>), String> {
     let [block] = input.blocks.as_slice() else {
         return Err("expected straight-line input".into());
     };
@@ -67,7 +153,7 @@ fn selected(
         reserved_receiver: false,
     } = &step.op
     else {
-        return Err("expected a direct call rejection".into());
+        return failed_transfer(f, input, error, step, &block.statements[..error.statement]);
     };
     let (expr, args) = f
         .ast
@@ -138,7 +224,7 @@ fn selected(
             if arg.local != error.local || selected.is_some() {
                 return Err("ambiguous rejected operand".into());
             }
-            selected = Some((operand, symbol, formal.span()));
+            selected = Some((operand, symbol, Some(formal.span())));
         }
     }
     selected.ok_or_else(|| "missing rejected operand".into())
@@ -216,9 +302,11 @@ fn render_all(
         diagnostic
             .add_label(sources, prior, "value was moved here")
             .map_err(host::message)?;
-        diagnostic
-            .add_label(sources, formal, "selected parameter declared here")
-            .map_err(host::message)?;
+        if let Some(formal) = formal {
+            diagnostic
+                .add_label(sources, formal, "selected parameter declared here")
+                .map_err(host::message)?;
+        }
         result.push(diagnostic);
         previous = Some(order);
     }
