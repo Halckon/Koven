@@ -298,3 +298,212 @@ fn cli_passes_boundary_extremes_stack_spilled_args_and_control_flow_in_static_an
         "abi_stress ok"
     );
 }
+
+const DLOPEN_MT_KOVEN_SOURCE: &str = r#"
+fun hiddenHelper(x: Long, b: Long): Long = x + x + x + b
+
+fun mixI64(a: Long, b: Long): Long = hiddenHelper(a, b)
+
+fun fib(n: Int): Int {
+    if (n <= 1) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fun sumUpTo(n: Int): Int {
+    var acc: Int = 0
+    var i: Int = 1
+    while (i <= n) {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+"#;
+
+const DLOPEN_MT_C_CLIENT: &str = r#"
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int32_t (*fib_fn)(int32_t);
+typedef int32_t (*sum_fn)(int32_t);
+typedef int64_t (*mix_fn)(int64_t, int64_t);
+
+struct WorkerCtx {
+    int tid;
+    fib_fn fib;
+    sum_fn sum_up_to;
+    mix_fn mix_i64;
+    int failed;
+};
+
+static void *worker_main(void *arg) {
+    struct WorkerCtx *ctx = (struct WorkerCtx *)arg;
+    for (int iter = 0; iter < 200; ++iter) {
+        if (ctx->fib(10) != 55) {
+            ctx->failed = 1;
+            return NULL;
+        }
+        if (ctx->sum_up_to(100) != 5050) {
+            ctx->failed = 2;
+            return NULL;
+        }
+        int64_t a = (int64_t)ctx->tid * 1000LL + (int64_t)iter;
+        int64_t b = (int64_t)iter - 50LL;
+        int64_t expected = a * 3LL + b;
+        if (ctx->mix_i64(a, b) != expected) {
+            ctx->failed = 3;
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        fprintf(stderr, "usage: %s <libpath>\n", argv[0]);
+        return 2;
+    }
+
+    void *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        fprintf(stderr, "dlopen failed: %s\n", dlerror());
+        return 1;
+    }
+
+    void *raw_fib = dlsym(handle, "mt_fib");
+    void *raw_sum = dlsym(handle, "mt_sum_up_to");
+    void *raw_mix = dlsym(handle, "mt_mix_i64");
+    if (!raw_fib || !raw_sum || !raw_mix) {
+        fprintf(stderr, "missing expected exported symbol\n");
+        dlclose(handle);
+        return 1;
+    }
+
+    if (dlsym(handle, "hiddenHelper") != NULL) {
+        fprintf(stderr, "unexported helper leaked into dynamic symbol table\n");
+        dlclose(handle);
+        return 1;
+    }
+    if (dlsym(handle, "main") != NULL) {
+        fprintf(stderr, "unexpected main symbol in shared library\n");
+        dlclose(handle);
+        return 1;
+    }
+
+    fib_fn fib = NULL;
+    sum_fn sum_up_to = NULL;
+    mix_fn mix_i64 = NULL;
+    memcpy(&fib, &raw_fib, sizeof(fib));
+    memcpy(&sum_up_to, &raw_sum, sizeof(sum_up_to));
+    memcpy(&mix_i64, &raw_mix, sizeof(mix_i64));
+
+    pthread_t threads[8];
+    struct WorkerCtx ctxs[8];
+    for (int i = 0; i < 8; ++i) {
+        ctxs[i].tid = i;
+        ctxs[i].fib = fib;
+        ctxs[i].sum_up_to = sum_up_to;
+        ctxs[i].mix_i64 = mix_i64;
+        ctxs[i].failed = 0;
+        if (pthread_create(&threads[i], NULL, worker_main, &ctxs[i]) != 0) {
+            fprintf(stderr, "pthread_create failed\n");
+            dlclose(handle);
+            return 1;
+        }
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        pthread_join(threads[i], NULL);
+        if (ctxs[i].failed != 0) {
+            fprintf(stderr, "worker %d failed with code %d\n", i, ctxs[i].failed);
+            dlclose(handle);
+            return 1;
+        }
+    }
+
+    if (dlclose(handle) != 0) {
+        fprintf(stderr, "dlclose failed: %s\n", dlerror());
+        return 1;
+    }
+
+    printf("dlopen_mt ok\n");
+    return 0;
+}
+"#;
+
+#[test]
+fn cli_supports_dlopen_dlsym_and_multithreaded_concurrent_calls() {
+    let dir = TempDir::create("dlopen-mt");
+    let source = dir.path().join("mt.ko");
+    let dist = dir.path().join("dist");
+    fs::write(&source, DLOPEN_MT_KOVEN_SOURCE).expect("write mt.ko");
+
+    let built = run_kovenc(&[
+        "build",
+        source.to_str().unwrap(),
+        "--lib-kind",
+        "shared",
+        "--lib-name",
+        "mt_koven",
+        "--export",
+        "fib:mt_fib",
+        "--export",
+        "sumUpTo:mt_sum_up_to",
+        "--export",
+        "mixI64:mt_mix_i64",
+        "--out-dir",
+        dist.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "mt shared build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    let shared_lib = dist.join(if cfg!(target_os = "macos") {
+        "libmt_koven.dylib"
+    } else {
+        "libmt_koven.so"
+    });
+    assert!(shared_lib.is_file(), "missing {}", shared_lib.display());
+
+    let client_c = dir.path().join("dlopen_mt.c");
+    fs::write(&client_c, DLOPEN_MT_C_CLIENT).expect("write dlopen_mt.c");
+    let exe = dir.path().join("dlopen_mt");
+
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-std=c11", "-O0", "-fno-lto", "-Wall", "-Wextra", "-Werror", "-pthread",
+    ])
+    .arg(&client_c)
+    .arg("-o")
+    .arg(&exe);
+    if cfg!(target_os = "linux") {
+        cc.arg("-ldl");
+    }
+    let cc_out = cc.output().expect("compile dlopen_mt client");
+    assert!(
+        cc_out.status.success(),
+        "compile dlopen_mt failed:\n{}",
+        String::from_utf8_lossy(&cc_out.stderr)
+    );
+
+    let run = Command::new(&exe)
+        .arg(&shared_lib)
+        .output()
+        .expect("run dlopen_mt");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "dlopen_mt run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "dlopen_mt ok");
+}
