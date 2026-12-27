@@ -6,8 +6,8 @@ use std::fmt::{self, Write};
 
 use super::model::{
     BinaryOperator, CallableSignature, CheckedArithmeticOperator, ClosureCaptureOperand,
-    ComparisonOperator, Edge, EntityId, EntityType, FileCall, Function, IntegerBitwiseOperator,
-    LoanKind, Module, Operation, Origin, PlaceAccess, Program, SsaTypeId, TerminatorKind,
+    ComparisonOperator, Edge, EntityId, EntityType, Function, IntegerBitwiseOperator, LoanKind,
+    Module, Operation, Origin, PlaceAccess, Program, SsaTypeId, TerminatorKind,
 };
 
 use super::verify_types::render_types::{map, write_type_kind};
@@ -336,25 +336,21 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str("stdout.write ")?;
             write_entity_id(output, EntityId::Loan(*source))
         }
+        Operation::StreamWriteBytes { source, stderr } => {
+            output.write_str(if *stderr {
+                "stderr.write_bytes "
+            } else {
+                "stdout.write_bytes "
+            })?;
+            write_entity_id(output, EntityId::Loan(*source))
+        }
         Operation::StderrWrite { source } => {
             output.write_str("stderr.write ")?;
             write_entity_id(output, EntityId::Loan(*source))
         }
         // SPEC-0926：实体按 path、bytes、标量顺序渲染。
         Operation::File(call) => {
-            output.write_str(match call {
-                FileCall::Load { .. } => "file.load ",
-                FileCall::LoadedSize { .. } => "file.loaded_size ",
-                FileCall::LoadedByte { .. } => "file.loaded_byte ",
-                FileCall::Release { .. } => "file.release ",
-                FileCall::Write { .. } => "file.write ",
-                FileCall::ReadLine { .. } => "file.read_line ",
-                FileCall::DirectoryLoad { .. } => "file.directory_load ",
-                FileCall::ProcessExit { .. } => "file.process_exit ",
-                FileCall::TimeMonotonicNanos { .. } => "time.monotonic_nanos ",
-                FileCall::TimeWallNanos { .. } => "time.wall_nanos ",
-                FileCall::TimeSleepNanos { .. } => "time.sleep_nanos ",
-            })?;
+            output.write_str(call.render_name())?;
             write_entity_ids(output, &operation.entities())
         }
         // SPEC-0927：实体按借用句柄、值操作数顺序渲染。

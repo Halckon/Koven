@@ -645,3 +645,44 @@ fn explicit_this_field_cannot_supply_inout_from_borrow_or_value_receiver() {
         assert_eq!(diagnostic_codes(&ownership), expected, "{mode}");
     }
 }
+
+#[test]
+fn indexed_string_field_receiver_holds_the_element_until_text_extension_returns() {
+    let mut sources = SourceMap::new();
+    let (source, file) = parsed(
+        &mut sources,
+        "koven-std/koven/text/text.ko",
+        "package koven.text\nborrow fun String.byteLength(): Int = 0\nclass Row(val text: String)\nfun run(own rows: List<Row>): Int = rows[0].text.byteLength()",
+    );
+    let (names, mut types) = standard_environments();
+    types.authorize_text_source(&sources, source).unwrap();
+    for input in [
+        SourceUnitInput::memory_document(source, &file),
+        SourceUnitInput::new("koven-std", "koven/text/text.ko", source, &file),
+    ] {
+        let inputs = [input];
+        let names = validated_names(&sources, &inputs, &names);
+        let typed = validated_types(&sources, &inputs, &names, &types);
+        let owned =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert!(owned.deferred().is_empty(), "{:?}", owned.deferred());
+        let call = UnitExpressionId::new(
+            source_unit(&names, source),
+            expression_with_text(&sources, &file, "rows[0].text.byteLength()"),
+        );
+        let fact = owned.receiver_fact(call).unwrap();
+        assert_eq!(fact.kind(), UnitReceiverOwnershipKind::SharedLoan);
+        let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
+            panic!("{fact:?}")
+        };
+        assert!(place.element().is_some());
+        assert!(
+            owned
+                .drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(place.root())
+                    && drop.point() == UnitDropPoint::CallReturn(call))
+        );
+    }
+}

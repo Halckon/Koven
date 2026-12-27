@@ -79,6 +79,7 @@ pub(super) fn build_inner<'a>(
         borrowed: BTreeMap::new(),
         cursors: borrow_cursor::CursorRoots::default(),
         borrowed_cases: Vec::new(),
+        borrowed_if_guards: BTreeMap::new(),
         capture_loans: Vec::new(),
         direct_capture_worker: None,
         shared_wrapper_parent: None,

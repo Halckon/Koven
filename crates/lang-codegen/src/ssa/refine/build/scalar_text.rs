@@ -390,6 +390,14 @@ impl Builder<'_, '_> {
             }
             (StandardPrimitiveKind::StdoutWrite, [source]) => ROp::StdoutWrite { source: *source },
             (StandardPrimitiveKind::StderrWrite, [source]) => ROp::StderrWrite { source: *source },
+            (StandardPrimitiveKind::StdoutWriteBytes, [source]) => ROp::StreamWriteBytes {
+                source: *source,
+                stderr: false,
+            },
+            (StandardPrimitiveKind::StderrWriteBytes, [source]) => ROp::StreamWriteBytes {
+                source: *source,
+                stderr: true,
+            },
             (StandardPrimitiveKind::ByteAt, [source, index]) => {
                 let index = self.text_index_slot(*index, span)?;
                 ROp::StringByteAt {
@@ -646,6 +654,13 @@ impl Builder<'_, '_> {
                 path: *path,
                 bytes: *bytes,
             },
+            (FileOperation::WriteAt, [path, offset, bytes]) => FileCall::WriteAt {
+                path: *path,
+                offset: self.text_index_slot(*offset, span)?,
+                bytes: *bytes,
+            },
+            (FileOperation::Sync, [path]) => FileCall::Sync { path: *path },
+            (FileOperation::DirectorySync, [path]) => FileCall::DirectorySync { path: *path },
             (FileOperation::ReadLine, [limit]) => FileCall::ReadLine {
                 limit: self.text_index_slot(*limit, span)?,
             },

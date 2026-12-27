@@ -394,6 +394,50 @@ fun f(ok: Boolean): Int {
 }
 
 #[test]
+fn result_error_field_nullable_string_call_releases_child_before_payload() {
+    let program = lower_refined_result(
+        r#"
+class Failure(val path: String?)
+fun absent(path: String?): Boolean = path == null
+fun result(): Result<Int, Failure> = Err(Failure(null))
+fun f(): Unit {
+    val r = result()
+    if (r is Err) { if (absent(r.error.path)) { println("absent") } }
+}
+"#,
+    );
+    let instructions = &program.modules[0]
+        .functions
+        .iter()
+        .find(|f| f.name.starts_with("koven.p.f.d"))
+        .unwrap()
+        .instructions;
+    assert!(
+        !instructions
+            .iter()
+            .any(|i| matches!(i.operation, Operation::TaggedTake { .. }))
+    );
+    let start = instructions
+        .iter()
+        .position(|i| matches!(i.operation, Operation::SharedHeapFieldLoan { .. }))
+        .unwrap();
+    let [field, call, end_field, end_parent, ..] = &instructions[start..] else {
+        panic!("missing field call cleanup");
+    };
+    let (Operation::SharedHeapFieldLoan { base, field: 0 }, [EntityId::Loan(child)]) =
+        (&field.operation, field.results.as_slice())
+    else {
+        panic!("expected the nullable path loan")
+    };
+    assert!(
+        matches!(&call.operation, Operation::DirectCall { receiver: None, arguments, .. }
+        if arguments == &[EntityId::Loan(*child)])
+    );
+    assert_eq!(end_field.operation, Operation::BorrowEnd { loan: *child });
+    assert_eq!(end_parent.operation, Operation::BorrowEnd { loan: *base });
+}
+
+#[test]
 fn result_error_field_lends_only_the_selected_string_to_print() {
     for branch in [
         "if (r is Err) { println(r.error.message) } else {}",
@@ -469,4 +513,95 @@ fun f(ok: Boolean): Unit {{
         assert_eq!(end_child.operation, Operation::BorrowEnd { loan: value });
         assert_eq!(end_parent.operation, Operation::BorrowEnd { loan: base });
     }
+}
+
+#[test]
+fn tests_temporary_result_before_dropping_the_carrier() {
+    for producer in ["result(ok)", "(result(ok))"] {
+        let program = lower_refined_result(&format!(
+            r#"
+fun result(ok: Boolean): Result<Int, String> {{
+    if (ok) {{ return Ok(17) }}
+    return Err("failure")
+}}
+fun f(ok: Boolean): Boolean {{
+    if ({producer} is Ok) return true
+    return false
+}}
+"#,
+        ));
+        let f = program.modules[0]
+            .functions
+            .iter()
+            .find(|f| f.name.starts_with("koven.p.f.d"))
+            .unwrap();
+        let mut events = f.instructions.iter().filter_map(|i| match i.operation {
+            Operation::TaggedDiscriminant { owner } => Some((true, owner)),
+            Operation::Drop { owner } => Some((false, owner)),
+            _ => None,
+        });
+        let Some((true, carrier)) = events.next() else {
+            panic!("tag must precede cleanup")
+        };
+        assert_eq!(events.next(), Some((false, carrier)));
+        assert_eq!(events.next(), None, "only the tested carrier is retired");
+    }
+}
+
+#[test]
+fn reads_result_field_before_diverging_after_the_join() {
+    lower_refined_result(
+        r#"
+enum class Code { Problem, Other }
+class Failure(val code: Code)
+fun result(ok: Boolean): Result<Int, Failure> {
+    if (ok) { return Ok(17) }
+    return Err(Failure(Code.Problem))
+}
+fun f(ok: Boolean): Nothing {
+    val r = result(ok)
+    val invalid = when (r) {
+        is Ok -> false
+        is Err -> r.error.code == Code.Problem
+    }
+    println("${invalid}")
+    error("stop")
+}
+"#,
+    );
+}
+
+#[test]
+fn diverging_error_guard_leaves_only_the_success_payload() {
+    lower_refined_result(
+        r#"
+fun result(ok: Boolean): Result<Int, Int> {
+    if (ok) { return Ok(11) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    if (r is Err) error("failed")
+    return r.success
+}
+"#,
+    );
+}
+
+#[test]
+fn diverging_error_guard_can_still_test_the_result_again() {
+    lower_refined_result(
+        r#"
+fun result(ok: Boolean): Result<Int, Int> {
+    if (ok) { return Ok(11) }
+    return Err(17)
+}
+fun f(ok: Boolean): Int {
+    val r = result(ok)
+    if (r is Err) error("failed")
+    if (r is Ok) return r.success
+    return 0
+}
+"#,
+    );
 }

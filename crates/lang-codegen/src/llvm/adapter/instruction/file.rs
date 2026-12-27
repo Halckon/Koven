@@ -71,7 +71,16 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 (files.byte, vec![handle.into(), index.into()])
             }
             FileCall::Release { handle } => (files.release, vec![self.int_value(handle)?.into()]),
-            FileCall::Write { path, bytes } => {
+            FileCall::Sync { path } | FileCall::DirectorySync { path } => {
+                let view = self.string_view(EntityId::Loan(path))?;
+                let helper = if matches!(call, FileCall::Sync { .. }) {
+                    files.sync
+                } else {
+                    files.directory_sync
+                };
+                (helper, vec![view.bytes().into(), view.length().into()])
+            }
+            FileCall::Write { path, bytes } | FileCall::WriteAt { path, bytes, .. } => {
                 let view = self.string_view(EntityId::Loan(path))?;
                 let (data, length) = self.byte_array_parts(bytes, &name)?;
                 let length = self.builder.build_int_z_extend_or_bit_cast(
@@ -79,15 +88,18 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                     self.dependencies.runtime.size_type(),
                     &format!("{name}.length"),
                 )?;
-                (
-                    files.write,
-                    vec![
-                        view.bytes().into(),
-                        view.length().into(),
-                        data.into(),
-                        length.into(),
-                    ],
-                )
+                let mut args = vec![
+                    view.bytes().into(),
+                    view.length().into(),
+                    data.into(),
+                    length.into(),
+                ];
+                if let FileCall::WriteAt { offset, .. } = call {
+                    args.push(self.int_value(offset)?.into());
+                    (files.write_at, args)
+                } else {
+                    (files.write, args)
+                }
             }
         };
         let value = self.call_integer(helper, &arguments, &name)?;
@@ -95,6 +107,9 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             call,
             FileCall::Load { .. }
                 | FileCall::Write { .. }
+                | FileCall::WriteAt { .. }
+                | FileCall::Sync { .. }
+                | FileCall::DirectorySync { .. }
                 | FileCall::ReadLine { .. }
                 | FileCall::DirectoryLoad { .. }
         ) {

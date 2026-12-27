@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1432：普通文件定位写与文件、目录同步](1432-positioned-file-write-and-sync.md)。
+- [SPEC-1431：标准流字节写入与字符空白判定](1431-stream-bytes-char-whitespace.md)。
+- [SPEC-1424：冻结 V1 复写缺口分阶段修复](1424-v1-survey-repairs.md)。
+
 - [SPEC-1423：私有 Registry 按锁获取与缓存复核](1423-private-registry-consumer.md)。
 - [SPEC-1422：按锁准备 Git 源码与只读项目图](1422-locked-project-driver.md)。
 - [SPEC-1421：K02 拒绝单元的清理义务与发布边界](1421-k02-rejected-unit-evidence.md)。

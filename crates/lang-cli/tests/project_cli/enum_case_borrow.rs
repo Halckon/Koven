@@ -363,3 +363,39 @@ fun main(): Unit { val message: Message = Message.Text("text"); inspect(message)
         assert_eq!(&text[start..end], fragment);
     }
 }
+
+#[test]
+fn enum_guard_payload_survives_a_second_test_in_both_entry_modes() {
+    let types = "enum class Reply { Empty, Count(value: Int) }";
+    let source = r#"
+fun read(input: Reply): Int {
+    val reply = input
+    if (reply is Reply.Empty) return 0
+    if (reply is Reply.Count) {}
+    return reply.value
+}
+fun main(): Unit {
+    println(read(Reply.Empty).toString())
+    println(read(Reply.Count(42)).toString())
+}
+"#;
+    let project = TestProject::create("guard-payload-retest");
+    let manifest = project.manifest(&["src"]);
+    project.write("single.ko", &format!("{types}\n{source}"));
+    project.write("src/app/Reply.ko", &format!("package app\n{types}"));
+    project.write("src/app/Main.ko", &format!("package app\n{source}"));
+    for result in [
+        run([OsStr::new("run"), project.join("single.ko").as_os_str()]),
+        run([
+            OsStr::new("run"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+        ]),
+    ] {
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"0\n42\n");
+        assert!(result.stderr.is_empty(), "{result:?}");
+    }
+}

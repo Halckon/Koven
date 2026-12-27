@@ -1,4 +1,5 @@
 //! Admission for a standalone temporary Array provider.
+mod literal;
 mod scalar_surrounding;
 use super::Checker;
 use crate::ssa::refine::RefineBody;
@@ -26,6 +27,7 @@ use lang_frontend::{
 #[derive(Clone, Copy)]
 enum TemporaryArrayEdges {
     Normal,
+    LiteralStringReturn,
     ConditionalBreak,
     TerminalBreak(UnitExpressionId),
     ConditionalContinue,
@@ -529,6 +531,7 @@ impl Checker<'_, '_> {
                     if (matches!(
                         permitted,
                         TemporaryArrayEdges::UnitReturn
+                            | TemporaryArrayEdges::LiteralStringReturn
                             | TemporaryArrayEdges::ConditionalUnitReturn
                     ) && jumps.is_empty()
                         || (mixed_return || nullable_return || conditional_mixed_unit)
@@ -557,8 +560,16 @@ impl Checker<'_, '_> {
                                             matches!(operand.payload(), Expression::Name)
                                         })
                                 }
+                                Expression::Return { value: Some(value), .. }
+                                    if matches!(permitted, TemporaryArrayEdges::LiteralStringReturn) =>
+                                {
+                                    ast.expressions().get(*value).is_ok_and(|node| {
+                                        matches!(node.payload(), Expression::String { parts, .. }
+                                            if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+                                    })
+                                }
                                 Expression::Return { value: None, .. } => {
-                                    !int_return && !nullable_return
+                                    !int_return && !nullable_return && !matches!(permitted, TemporaryArrayEdges::LiteralStringReturn)
                                 }
                                 _ => false,
                             },
@@ -592,7 +603,8 @@ impl Checker<'_, '_> {
                 TemporaryArrayEdges::ConditionalBreak => fallthrough && breaking,
                 TemporaryArrayEdges::TerminalBreak(_) => !fallthrough && breaking,
                 TemporaryArrayEdges::ConditionalContinue => fallthrough && continuing,
-                TemporaryArrayEdges::ConditionalUnitReturn => fallthrough && returning,
+                TemporaryArrayEdges::ConditionalUnitReturn
+                | TemporaryArrayEdges::LiteralStringReturn => fallthrough && returning,
                 TemporaryArrayEdges::MixedJumps | TemporaryArrayEdges::UnitReturn => {
                     !jumps.is_empty()
                 }

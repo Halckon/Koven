@@ -89,38 +89,29 @@ borrow fun String.indexOfBytes(needle: String): Int = textIndexOf(this, needle)
 
 borrow fun String.contains(needle: String): Boolean = textIndexOf(this, needle) != -1
 
-// SPEC-0906：offset 处 scalar 属于 Kotlin Char.isWhitespace 集合时返回其 UTF-8 字节数，否则为 0。
-// 集合：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000。
-// String 总是合法 UTF-8，多字节前导字节之后的续字节必然存在。
+// Char 与 trim 系列共用 Guide 13 的空白集合，不依赖宿主 locale。
+private fun textWhitespace(code: Int): Boolean {
+    if (code < 128) { return (code >= 9 && code <= 13) || (code >= 28 && code <= 32) }
+    if (code == 160 || code == 5760 || (code >= 8192 && code <= 8202)) { return true }
+    return code == 8232 || code == 8233 || code == 8239 || code == 8287 || code == 12288
+}
+
+borrow fun Char.isWhitespace(): Boolean = textWhitespace(this.code)
+
+// offset 位于合法 UTF-8 scalar 边界；空白返回其字节数，否则返回 0。
 private fun textWhitespaceAt(text: String, offset: Int): Int {
     val lead = textByteAt(text, offset).toInt()
-    // 0x09–0x0D、0x1C–0x20
-    if ((lead >= 9 && lead <= 13) || (lead >= 28 && lead <= 32)) { return 1 }
-    // U+00A0 = C2 A0
-    if (lead == 194) {
-        if (textByteAt(text, offset + 1).toInt() == 160) { return 2 }
-        return 0
+    if (lead < 128) { return if (textWhitespace(lead)) 1 else 0 }
+    if (lead < 224) {
+        val code = (lead - 192) * 64 + textContinuation(text, offset + 1)
+        return if (textWhitespace(code)) 2 else 0
     }
-    if (lead < 225 || lead > 227) { return 0 }
-    val second = textByteAt(text, offset + 1).toInt()
-    val third = textByteAt(text, offset + 2).toInt()
-    // U+1680 = E1 9A 80；U+3000 = E3 80 80
-    if (lead == 225) {
-        if (second == 154 && third == 128) { return 3 }
-        return 0
+    if (lead < 240) {
+        val code = (lead - 224) * 4096 + textContinuation(text, offset + 1) * 64 +
+            textContinuation(text, offset + 2)
+        return if (textWhitespace(code)) 3 else 0
     }
-    if (lead == 227) {
-        if (second == 128 && third == 128) { return 3 }
-        return 0
-    }
-    // U+205F = E2 81 9F
-    if (second == 129) {
-        if (third == 159) { return 3 }
-        return 0
-    }
-    if (second != 128) { return 0 }
-    // U+2000–200A = E2 80 80–8A；U+2028/2029/202F = E2 80 A8/A9/AF
-    if ((third >= 128 && third <= 138) || third == 168 || third == 169 || third == 175) { return 3 }
+    // 空白集合中没有四字节 scalar。
     return 0
 }
 

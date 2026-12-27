@@ -1,0 +1,740 @@
+diff --git a/text/src/ledger/accounts.ko b/text/src/ledger/accounts.ko
+--- a/text/src/ledger/accounts.ko
++++ b/text/src/ledger/accounts.ko
+@@ -5,6 +5,9 @@
+ class Accounts(val sums: MutableMap<String,Long>, val units: MutableList<String>)
+
+ fun ownKey(name: String): String = "\0\0own"+name
++// Only exchangeSingle separates the raw amount from its displayed price.
++fun rawKey(name: String): String = "\0\0raw"+name
++
+ fun countKey(name: String, local: Boolean): String = (if (local) "\0\0n" else "\0\0count")+name
+
+ fun addFamily(inout sums: MutableMap<String,Long>, name: String, symbol: String, n: Long, o: Options): Unit {
+@@ -35,6 +38,12 @@
+     }
+     val style = if (first == "") unitStyle() else styles[first] ?: unitStyle()
+     return Value(1,first,n,style)
++}
++
++fun rawField(name: String, shown: Value, data: Accounts, styles: MutableMap<String,Style>, o: Options): Value {
++    val key = rawKey(name)
++    if (!data.sums.contains(key)) return dup(shown)
++    return totalField(key,data.sums,data.units,styles,o)
+ }
+
+ fun accountFields(name: String, ancestor: String, indent: Int, children: Int, data: Accounts, styles: MutableMap<String,Style>,
+@@ -62,10 +71,10 @@
+     env["n"] = num(ownCount*1000000000L)
+     env["subcount"] = num(ownCount*1000000000L)
+     env["note"] = text(get(metadata,code("account-note",name)))
+-    env["amount"] = dup(amount)
++    env["amount"] = rawField(ownKey(name),amount,data,styles,o)
+     env["display_amount"] = dup(amount)
+     env["t"] = dup(amount)
+-    env["total"] = dup(total)
++    env["total"] = rawField(name,total,data,styles,o)
+     if (o.command == "budget") {
+         val a = totalField(budgetKey(name,false),data.sums,data.units,styles,o)
+         val b = totalField(budgetKey(name,true),data.sums,data.units,styles,o)
+@@ -84,9 +93,15 @@
+     return 0L
+ }
+
+-fun compareParts(x: String, y: String, field: String, data: Accounts, own: Boolean): Int {
++fun unpricedKey(name: String, data: Accounts, target: String): Boolean {
++    if (data.sums.contains(rawKey(name))) return true
++    if (amountFor(data.sums,code(name,target)) != 0L) return false
++    return sortTotal(name,data.sums,data.units) != 0L
++}
++
++fun compareParts(x: String, y: String, field: String, data: Accounts, own: Boolean, target: String): Int {
+     if (field == "account" || field == "name") return if (x < y) -1 else if (x == y) 0 else 1
+-    if (field == "account_base") return compareParts(labelFor(x,parent(x)),labelFor(y,parent(y)),"account",data,false)
++    if (field == "account_base") return compareParts(labelFor(x,parent(x)),labelFor(y,parent(y)),"account",data,false,target)
+     var a = 0L
+     var b = 0L
+     if (field == "count" || field == "n") {
+@@ -94,8 +109,18 @@
+         b = amountFor(data.sums,countKey(y,field == "n"))
+     } else {
+         val local = own && field != "total" && field != "display_total"
+-        a = sortTotal(if (local) ownKey(x) else x.clone(),data.sums,data.units)
+-        b = sortTotal(if (local) ownKey(y) else y.clone(),data.sums,data.units)
++        val left = if (local) ownKey(x) else x.clone()
++        val right = if (local) ownKey(y) else y.clone()
++        // Exchange of a sort key has no lot fallback. Raw unpriced
++        // amounts sort as null. Explicit display fields are already valued.
++        val raw = field == "amount" || field == "total" || field == "abs(amount)" || field == "abs(total)"
++        if (raw && target != "" && !target.contains(",") && !target.contains(":") && !target.contains("=") && !target.contains("!")) {
++            val first = unpricedKey(left,data,target)
++            val second = unpricedKey(right,data,target)
++            if (first || second) return if (first && second) 0 else if (first) -1 else 1
++        }
++        a = sortTotal(left,data.sums,data.units)
++        b = sortTotal(right,data.sums,data.units)
+         if (field.startsWith("abs(")) {
+             a = abs(a)
+             b = abs(b)
+@@ -125,7 +150,10 @@
+         val raw = part.trim()
+         val neg = raw.startsWith("-")
+         val key = if (neg) rest(raw,1) else raw.clone()
+-        val cmp = compareParts(x,y,key,data,local)
++        // quantity strips the commodity before -X converts sort keys.
++        // Both unitless keys are unpriced, so proceed to the next key.
++        if (o.has("--exchange") && (key.startsWith("quantity(") || key.startsWith("abs(quantity("))) continue
++        val cmp = compareParts(x,y,key,data,local,o.opt("--exchange"))
+         if (cmp != 0) return if (neg) -cmp else cmp
+     }
+     return if (x < y) -1 else 1
+diff --git a/text/src/ledger/balance.ko b/text/src/ledger/balance.ko
+--- a/text/src/ledger/balance.ko
++++ b/text/src/ledger/balance.ko
+@@ -62,8 +62,16 @@
+             // Ledger rounds the aggregate to the commodity display scale.
+             val single = styles.contains("\0settle"+symbol) && (sums[settledCount(account,symbol)] ?: 0L) <= 1L
+             val shown = if (symbol != "" && !o.has("--unround") && styles.contains(symbol) && !single) rounded(n,style.precision) else n
+-            val inferred = sums.contains(settlementKey(account,symbol))
+-            val line = if (inferred) stringOf(Value(1,symbol.clone(),n,priceStyle(o.lotStyles,symbol))) else display(styles,symbol,shown)
++            // A single cost retains the commodity's own scale under -B.
++            // The inferred counterposting separately keeps the quote scale.
++            val basis = o.has("--basis") && sums.contains(code("\0\0basis"+account,symbol)) &&
++                amountFor(sums,countKey(account,false)) == 1L
++            val inferred = basis || sums.contains(settlementKey(account,symbol))
++            val line = if (inferred) {
++                val scale = priceStyle(o.lotStyles,symbol)
++                val cost = if (basis && !o.has("--unround") && scale.precision > 0) rounded(n,scale.precision) else n
++                stringOf(Value(1,symbol.clone(),cost,scale))
++            } else display(styles,symbol,shown)
+             if (width > 0 && line.toCharArray().size > longest) longest = line.toCharArray().size
+             if (color && shown < 0L) result = result+alignStyled(namedStyle(line,"red",o),width,false)
+             else result = result+right(line,width)
+@@ -105,6 +113,9 @@
+             budgetAmount(&sums,account,symbol,n,t.header == "budget")
+             budgetAmount(&sums,"",symbol,n,t.header == "budget")
+         }
++        if (o.has("--basis") && !o.has("--exchange") && hasTrade(p.raw)) {
++            sums[code("\0\0basis"+account,symbol)] = 1L
++        }
+         val residual = hiddenSettlement(posts,p,o)
+         if (residual) {
+             sums[settlementKey(account,symbol)] = 1L
+@@ -154,6 +165,43 @@
+
+ // Roll up each commodity separately, then elide parents with only one
+ // visible child. Sorting after aggregation keeps deterministic output.
++// Only a single annotated amount keeps its price. An aggregate of
++// several postings loses the annotation, even if all prices are equal.
++// Apply this independently to each selected account and its ancestors.
++fun exchangeSingle(name: String, local: Boolean, source: String, lot: Amount, o: Options,
++                   inout sums: MutableMap<String,Long>): Unit {
++    if (amountFor(sums,countKey(name,local)) != 1L) return
++    val key = if (local) ownKey(name) else name.clone()
++    val raw = rawKey(key)
++    val units = amountFor(sums,code(key,source))
++    sums[raw.clone()] = 1L
++    sums[code(raw,source)] = units
++    sums[code(key,source)] = 0L
++    sums[code(key,lot.symbol)] = if (o.has("--invert")) -lot.n else lot.n
++}
++
++fun exchangeSingles(entries: MutableList<Entry>, depth: Int, names: MutableMap<String,String>, o: Options,
++                    inout sums: MutableMap<String,Long>, inout currencies: MutableMap<String,Int>): Unit {
++    for (e in entries) {
++        for (p in e.posts) {
++            if (p.units.symbol != p.weight.symbol || fixedLot(p.raw) || !selected(e.transaction,p,o)) continue
++            if (!hasTrade(p.raw) && !p.raw.contains(" {")) continue
++            val raw = tradeText(p.raw)
++            val lot = if (before(raw," @").contains(" {")) costBasis(p,o)
++                      else tradeCost(raw,p.units,"",o.has("--decimal-comma"))
++            if (!matchesLot(p.units,lot,names,o)) continue
++            currencies[lot.symbol.clone()] = 1
++            var name = accountPath(p.account,depth)
++            exchangeSingle(name,true,p.units.symbol,lot,o,&sums)
++            while (true) {
++                exchangeSingle(name,false,p.units.symbol,lot,o,&sums)
++                if (name == "") break
++                name = if (o.has("--flat") && !o.has("--percent")) "" else parent(name)
++            }
++        }
++    }
++}
++
+ fun balance(entries: MutableList<Entry>, styles: MutableMap<String,Style>, metadata: MutableMap<String,String>, o: Options): Unit {
+     val depth = if (o.has("--no-subtotal") || o.has("--collapse")) 1 else if (o.has("--depth")) integer(o.opt("--depth")) else 0
+     var sums: MutableMap<String,Long> = mutableMapOf()
+@@ -161,6 +209,10 @@
+     var currencies: MutableMap<String,Int> = mutableMapOf()
+     var latest: MutableMap<String,String> = mutableMapOf()
+     for (e in entries) { accumulate(e.transaction,e.posts,o,depth,styles,&latest,&sums,&seen,&currencies) }
++    if (o.command == "bal" && o.has("--exchange") && !o.has("--historical") && !o.has("--immediate") &&
++        !o.has("--basis") && !o.has("--gain") && !o.has("--amount")) {
++        exchangeSingles(entries,depth,metadata,o,&sums,&currencies)
++    }
+     var names: MutableList<String> = mutableListOf()
+     var symbols: MutableList<String> = mutableListOf()
+     for ((key,value) in seen) { names.add(key.clone()) }
+@@ -182,7 +234,9 @@
+         val direct = seen[name] ?: 0
+         val keep = o.has("--empty") || o.has("legacy") || visibleBalance(name,sums,symbols,o)
+         if (keep || count > 0 || (o.command == "budget" && budgetVisible(name,sums,symbols))) {
+-            if (flat || count > 1 || direct == 1) show[name.clone()] = 1
++            if (flat || count > 1 || direct == 1 || (count == 1 && metadata.contains(code("posted",name)))) {
++                show[name.clone()] = 1
++            }
+             val key = parent(name)
+             val prev = children[key] ?: 0
+             children[key] = prev+1
+diff --git a/text/src/ledger/directives.ko b/text/src/ledger/directives.ko
+--- a/text/src/ledger/directives.ko
++++ b/text/src/ledger/directives.ko
+@@ -154,6 +154,47 @@
+     }
+ }
+
++// Check each literal component before reading. A successful open alone does
++// not establish the spelling of the name on a case-insensitive filesystem.
++fun literalInclude(path: String, dir: String, child: String, line: Int): String {
++    if (child.startsWith("/") || child.startsWith("~") || child.contains("../") ||
++        child == ".." || child.endsWith("/..")) unsupported("external include")
++    if (path == "/dev/stdin" || child.contains("*") || child.contains("?") || child.contains("[") ||
++        child.contains("\\") || child.startsWith("\"") || child.startsWith("'")) unsupported("include "+child)
++    val parts = split(child,"/")
++    var parent = if (dir == "") "./" else dir.clone()
++    var i = 0
++    for (name in parts) {
++        i = i+1
++        val last = i == parts.size
++        if (name == "." || name == "") {
++            if (last) unsupported("include "+child)
++            continue
++        }
++        val entries = Directory.list(parent,65536)
++        var found = false
++        when (entries) {
++            is Ok -> {
++                for (entry in entries.success) {
++                    if (entry.name != name) continue
++                    val expected = if (last) DirectoryEntryKind.File else DirectoryEntryKind.Directory
++                    if (entry.kind != expected) unsupported("include "+child)
++                    found = true
++                    break
++                }
++            }
++            is Err -> unsupported("include "+child)
++        }
++        if (!found) {
++            val status = stderr.write("While parsing file \""+path+"\", line ${line}:\n")
++            if (status is Err) exitProcess(2)
++            die("File to include was not found: "+dir+child)
++        }
++        if (!last) parent = parent+name+"/"
++    }
++    return dir+child
++}
++
+ // Expand literal includes in the caller's scope, relative to the journal.
+ // Suppress all include-like strings inside comments and test expectations.
+ fun expandFiles(text: String, path: String, depth: Int): String {
+@@ -165,12 +206,13 @@
+     val dir = cut(path,0,i)
+     return buildString { b ->
+         var skip = false
++        var no = 0
+         for (line in text.lines()) {
++            no = no+1
+             if (line.startsWith("test ") || line == "comment") skip = true
+             if (!skip && line.startsWith("include ")) {
+                 val child = after(line," ").trim()
+-                if (child.startsWith("/") || child.startsWith("~") || child.contains("../")) unsupported("external include")
+-                val file = dir+child
++                val file = literalInclude(path,dir,child,no)
+                 val data = File.readText(file,16777216)
+                 when (data) {
+                     is Ok -> b.append(expandFiles(data.success,file,depth+1))
+diff --git a/text/src/ledger/journal.ko b/text/src/ledger/journal.ko
+--- a/text/src/ledger/journal.ko
++++ b/text/src/ledger/journal.ko
+@@ -71,8 +71,17 @@
+     return a
+ }
+
+-fun posting(key: String, original: String, at: Int, raw: String, marker: String, note: String, separate: Boolean, defaultUnit: String, comma: Boolean,
++fun tradeCost(raw: String, a: Amount, defaultUnit: String, comma: Boolean): Amount {
++    val total = raw.contains(" @@")
++    val text = if (total) after(raw," @@") else after(raw," @")
++    val b = amount(before(before(before(text," =")," {")," ["),defaultUnit,comma)
++    val weight = if (!total) multiply(a.n,b.n) else if (a.n < 0L) -b.n else b.n
++    return Amount(b.symbol.clone(),weight,b.style)
++}
++
++fun posting(key: String, original: String, at: Int, input: String, marker: String, note: String, separate: Boolean, defaultUnit: String, comma: Boolean,
+             names: MutableMap<String,String>, inout styles: MutableMap<String,Style>): Posting {
++    val raw = tradeText(input)
+     val virtual = (key.startsWith("(") && key.endsWith(")")) || (key.startsWith("[") && key.endsWith("]"))
+     val name = if (virtual) cut(key,1,key.byteLength()-1) else key.clone()
+     if (raw == "" || raw.startsWith("=")) {
+@@ -102,13 +111,9 @@
+         cost = Amount(b.symbol.clone(),paid,b.style)
+     }
+     if (raw.contains(" @")) {
+-        val total = raw.contains(" @@")
+-        val text = if (total) after(raw," @@") else after(raw," @")
+-        val b = amount(before(before(before(text," =")," {")," ["),defaultUnit,comma)
+-        val weight = if (!total) multiply(a.n,b.n) else if (a.n < 0L) -b.n else b.n
+-        cost = Amount(b.symbol.clone(),weight,b.style)
+-    }
+-    return Posting(name,a,cost,note.clone(),raw.clone(),marker.clone(),virtual,false,original.clone(),at,false,separate)
++        cost = tradeCost(raw,a,defaultUnit,comma)
++    }
++    return Posting(name,a,cost,note.clone(),input.clone(),marker.clone(),virtual,false,original.clone(),at,false,separate)
+ }
+
+ fun implicit(p: Posting, unit: String, n: Long, style: Style): Posting {
+@@ -176,7 +181,7 @@
+             if (missing != -1) die("Only one posting with null amount allowed per transaction")
+             missing = posts.size
+         } else if (!p.virtual) {
+-            if (p.raw.contains(" {") && p.raw.contains(" @")) {
++            if (p.raw.contains(" {") && hasTrade(p.raw)) {
+                 val paid = settlementCost(p,o)
+                 add(&balances,paid.symbol,paid.n)
+             } else add(&balances,p.weight.symbol,p.weight.n)
+@@ -196,8 +201,8 @@
+         val name = w.symbol.clone()
+         val old = styles[name] ?: unitStyle()
+         if (!styles.contains(name) || (old.precision == 0 && w.style.precision > 0 && get(names,code("format",name)) == "")) {
+-            val exchange = p.raw.contains(" @") && before(p.raw," @").contains(" {") && costBasis(p,o).symbol != name
+-            if (exchange && !styles.contains(name)) remember(&styles,name,counterStyle(p,name,w.n,w.style))
++            val exchange = virtualTrade(p.raw) || (p.raw.contains(" @") && before(p.raw," @").contains(" {") && costBasis(p,o).symbol != name)
++            if (exchange && !styles.contains(name)) remember(&styles,name,counterStyle(p,name,balances[name] ?: w.n,w.style))
+             else remember(&styles,name,w.style)
+         }
+     }
+@@ -444,6 +449,13 @@
+         val finish = Stamp(now,0,"","","",i,false)
+         charge(start,finish,o,names,&entries,&history)
+     }
++    // A posting may be filtered out or renamed for a report. Its journal
++    // account still separates a single visible child from its parent.
++    if (o.command == "bal" && !o.has("--flat")) {
++        for (e in entries) {
++            for (p in e.posts) { names[code("posted",p.account)] = "1" }
++        }
++    }
+     if (showLots(o) && !wantPrices(o) && !o.has("--basis")) {
+         val known = collectLotStyles(entries,styles)
+         for (e in entries) { applyLotStyles(e.posts,known,&styles) }
+diff --git a/text/src/ledger/lots.ko b/text/src/ledger/lots.ko
+--- a/text/src/ledger/lots.ko
++++ b/text/src/ledger/lots.ko
+@@ -13,7 +13,25 @@
+ fun hasDetails(raw: String): Boolean =
+     raw.contains(" {") || raw.contains(" [") || raw.contains(" (")
+
+-fun transferRequired(p: Posting): Boolean = hasDetails(p.raw) && !p.raw.contains(" @") && !p.virtual && !p.implied
++// Parenthesized costs settle like ordinary costs but never publish a
++// market quote. Keep the original marker on Posting for inferredPrices.
++fun virtualTrade(raw: String): Boolean = raw.contains(" (@)") || raw.contains(" (@@)")
++fun hasTrade(raw: String): Boolean = raw.contains(" @") || virtualTrade(raw)
++
++fun tradeText(raw: String): String {
++    if (raw.contains(" (@@)")) return before(raw," (@@)")+" @@"+after(raw," (@@)")
++    if (raw.contains(" (@)")) return before(raw," (@)")+" @"+after(raw," (@)")
++    return raw.clone()
++}
++
++// An annotation after the trade belongs to the settlement commodity.
++fun fixedLot(raw: String): Boolean {
++    if (!raw.contains(" {")) return false
++    val units = before(tradeText(raw)," @")
++    return units.contains(" {=") || units.contains(" {{=")
++}
++
++fun transferRequired(p: Posting): Boolean = hasDetails(p.raw) && !hasTrade(p.raw) && !p.virtual && !p.implied
+
+ fun recordLotStyles(posts: MutableList<Posting>, inout styles: MutableMap<String,Style>): Unit {
+     for (p in posts) {
+@@ -38,7 +56,7 @@
+     if (posts.size != 2) return
+     var exchange = false
+     for (p in posts) {
+-        if (p.raw.contains(" @")) exchange = true
++        if (hasTrade(p.raw)) exchange = true
+     }
+     if (!exchange) return
+     for (p in posts) {
+@@ -67,9 +85,9 @@
+ // separately for lot_price and for the duplicate transaction check.
+ fun settlementCost(p: Posting, o: Options): Amount {
+     val basis = costBasis(p,o)
+-    if (!p.raw.contains(" @") || basis.symbol == p.weight.symbol) return basis
++    if (!hasTrade(p.raw) || basis.symbol == p.weight.symbol) return basis
+     // In a swap, both lots can still be denominated in a common base.
+-    val trade = after(p.raw," @")
++    val trade = after(tradeText(p.raw)," @")
+     if (trade.contains(" {")) {
+         var raw = before(after(trade," {"),"}").trim()
+         if (raw.startsWith("{")) raw = rest(raw,1).trim()
+@@ -84,7 +102,7 @@
+ }
+
+ fun counterStyle(source: Posting, unit: String, n: Long, fallback: Style): Style {
+-    if (!source.raw.contains(" @") || source.weight.symbol != unit) return fallback
++    if (!hasTrade(source.raw) || source.weight.symbol != unit) return fallback
+     val precision = if (n%1000000000L == 0L) 0 else source.weight.style.precision
+     return Style(precision,true,false,false,false)
+ }
+@@ -96,7 +114,7 @@
+ class Lot(val price: Value, val fixed: Boolean, val day: String, val tag: String)
+
+ fun details(t: Transaction, p: Posting, o: Options): Lot {
+-    val raw = before(p.raw," =")
++    val raw = before(tradeText(p.raw)," =")
+     var day = ""
+     var tag = ""
+     var price = nothing()
+diff --git a/text/src/ledger/market.ko b/text/src/ledger/market.ko
+--- a/text/src/ledger/market.ko
++++ b/text/src/ledger/market.ko
+@@ -32,9 +32,9 @@
+     return dst
+ }
+
+-// Look up the newest quote for each pair on the valuation date. Search
+-// direct edges before longer paths, and divide on reverse edges so a
+-// repeating inverse is not rounded before applying it to the quantity.
++// Ledger chooses the path whose oldest quote is freshest. Settle one
++// commodity at a time, preserving a direct quote on a tie. A reverse
++// edge divides the quantity without first rounding the reciprocal.
+ fun convert(a: Amount, target: String, day: String, book: Book): Amount = route(a,target,day,book,book.rates)
+
+ fun route(a: Amount, target: String, day: String, book: Book, rates: MutableList<Quote>): Amount {
+@@ -43,15 +43,25 @@
+     val dst = canonicalName(book.names,"commodity",target)
+     if (src == dst) return quantity(a.n,dst,book.styles)
+     if (src == "" || dst == "") return copyAmount(a)
+-    var found: MutableMap<String,Long> = mutableMapOf()
++    var via: MutableMap<String,Int> = mutableMapOf()
+     var queue: MutableList<String> = mutableListOf()
+     queue.add(src.clone())
+-    found[src.clone()] = a.n
+-    var index = 0
+-    while (index < queue.size) {
+-        val key = queue[index].clone()
+-        index = index+1
+-        val n = found[key] ?: 0L
++    var freshness: MutableMap<String,String> = mutableMapOf()
++    var done: MutableMap<String,Int> = mutableMapOf()
++    freshness[src.clone()] = day+" 00:00:00"
++    while (done.size < queue.size) {
++        var key = ""
++        var latest = ""
++        for (unit in queue) {
++            if (done.contains(unit)) continue
++            val stamp = get(freshness,unit)
++            if (stamp > latest) {
++                key = unit.clone()
++                latest = stamp.clone()
++            }
++        }
++        if (key == dst) break
++        done[key.clone()] = 1
+         var i = rates.size
+         while (i > 0) {
+             i = i-1
+@@ -59,17 +69,34 @@
+             val from = adjacent(rates[i],false) == key
+             if (!from && adjacent(rates[i],true) != key) continue
+             val other = adjacent(rates[i],from)
+-            if (found.contains(other)) continue
+-            val rate = rates[i].rate
+-            val value = if (from) multiply(n,rate) else divide(n,rate)
+-            found[other.clone()] = value
+-            if (other == dst) break
+-            queue.add(other)
+-        }
+-        if (found.contains(dst)) break
+-    }
+-    if (!found.contains(dst)) return copyAmount(a)
+-    val n = found[dst] ?: 0L
++            if (done.contains(other)) continue
++            val stamp = rates[i].day+" "+rates[i].clock
++            val oldest = if (stamp < latest) stamp.clone() else latest.clone()
++            if (oldest <= get(freshness,other)) continue
++            if (!via.contains(other)) queue.add(other.clone())
++            freshness[other.clone()] = oldest
++            via[other] = i
++        }
++    }
++    if (!via.contains(dst)) return copyAmount(a)
++    // Unused quotes may overflow even when the chosen path is safe.
++    var path: MutableList<Int> = mutableListOf()
++    var unit = dst.clone()
++    while (unit != src) {
++        val i = via[unit] ?: -1
++        if (i < 0) return copyAmount(a)
++        path.add(i)
++        unit = adjacent(rates[i],rates[i].source == unit)
++    }
++    var n = a.n
++    var pos = path.size
++    while (pos > 0) {
++        pos = pos-1
++        val i = path[pos]
++        val forward = rates[i].source == unit
++        n = if (forward) multiply(n,rates[i].rate) else divide(n,rates[i].rate)
++        unit = adjacent(rates[i],forward)
++    }
+     return quantity(n,dst,book.styles)
+ }
+
+@@ -90,26 +117,118 @@
+     return Amount(price.symbol.clone(),n,price.style)
+ }
+
++fun exchangeTarget(goal: String): String {
++    val target = if (goal.contains(":")) after(goal,":") else goal.clone()
++    return before(target,"!").trim()
++}
++
++// A component already listed as a destination stays in its currency.
++// An explicit source or forced target can still select it for exchange.
++fun exchangeGoals(original: String, target: String, book: Book): MutableList<String> {
++    val src = canonicalName(book.names,"commodity",original)
++    val goals = split(target,",")
++    var listed = false
++    if (goals.size > 1 || target.contains(":")) {
++        for (goal in goals) {
++            if (canonicalName(book.names,"commodity",exchangeTarget(goal)) == src) listed = true
++        }
++    }
++    var selected: MutableList<String> = mutableListOf()
++    for (goal in goals) {
++        val source = if (goal.contains(":")) before(goal,":").trim() else ""
++        if (source != "") {
++            if (canonicalName(book.names,"commodity",source) != src) continue
++        } else if (listed && !goal.trim().endsWith("!")) continue
++        val symbol = exchangeTarget(goal)
++        // A matching identity goal ends the search. A later alias can
++        // still require conversion to the canonical display symbol.
++        if (symbol == original) break
++        selected.add(symbol)
++    }
++    return selected
++}
++
+ fun valuation(a: Amount, day: String, book: Book, o: Options): Amount {
+     val src = canonicalName(book.names,"commodity",a.symbol)
+     val target = before(o.opt("--exchange"),"=").trim()
+-    if (target != "" && target != a.symbol && get(book.names,code("value",src)) == "") {
+-        for (goal in split(target,",")) {
+-            val symbol = before(goal.trim(),"!")
+-            val converted = convert(a,symbol,day,book)
+-            if (converted.symbol == canonicalName(book.names,"commodity",symbol)) return converted
+-        }
+-        return copyAmount(a)
+-    }
+     val fixed = get(book.names,code("value",src))
++    if (target != "") {
++        if (target == a.symbol) return copyAmount(a)
++        val goals = exchangeGoals(a.symbol,target,book)
++        if (goals.size == 0) return copyAmount(a)
++        if (fixed == "") {
++            for (symbol in goals) {
++                val converted = convert(a,symbol,day,book)
++                if (converted.symbol == canonicalName(book.names,"commodity",symbol)) return converted
++            }
++            return copyAmount(a)
++        }
++    }
+     if (fixed != "") {
+         val cost = amount(fixed,"",false)
+         return Amount(cost.symbol.clone(),multiply(a.n,cost.n),cost.style)
+     }
+-    if (target != "" || a.symbol != src) return copyAmount(a)
++    if (a.symbol != src || book.names.contains(code("no-market",src))) return copyAmount(a)
+     val to = marketTarget(src,day,book.rates)
+     if (to == "") return copyAmount(a)
+     return convert(a,to,day,book)
++}
++
++// A cost after the trade marker annotates the settlement instead.
++fun holdingCost(p: Posting, o: Options): Amount {
++    if (before(tradeText(p.raw)," @").contains(" {")) return costBasis(p,o)
++    return copyAmount(p.weight)
++}
++
++fun matchesLot(base: Amount, lot: Amount, names: MutableMap<String,String>, o: Options): Boolean {
++    val goal = o.opt("--exchange").trim()
++    if (goal == "" || goal.contains(",") || goal.contains(":") || goal.contains("!") || goal.contains("=")) return false
++    val dst = canonicalName(names,"commodity",goal)
++    return lot.symbol != "" && canonicalName(names,"commodity",base.symbol) != dst &&
++        canonicalName(names,"commodity",lot.symbol) == dst
++}
++
++// A lot's purchase currency selects the market target even when its
++// newest quote uses a different currency. Explicit -X takes precedence.
++fun holdingValue(p: Posting, base: Amount, day: String, book: Book, o: Options): Amount {
++    val src = canonicalName(book.names,"commodity",base.symbol)
++    // A fixed lot price outranks both the commodity directive and the
++    // market. Only ordinary lots use their price as a target currency.
++    if (!o.has("--basis") && !o.has("--immediate") && fixedLot(p.raw)) {
++        val target = before(o.opt("--exchange"),"=").trim()
++        if (target == "") {
++            if (primaryUnit(base.symbol,book.rates) || book.names.contains(code("no-market",base.symbol))) return copyAmount(base)
++        } else {
++            val goals = exchangeGoals(base.symbol,target,book)
++            if (goals.size == 0 || canonicalName(book.names,"commodity",goals[0]) == base.symbol) return copyAmount(base)
++        }
++        return costBasis(p,o)
++    }
++    if (book.names.contains(code("value",src))) return valuation(base,day,book,o)
++    if (!o.has("--exchange") && !o.has("--basis") && !o.has("--immediate") &&
++        (p.raw.contains(" {") || hasTrade(p.raw)) && !primaryUnit(base.symbol,book.rates) &&
++        !book.names.contains(code("no-market",base.symbol))) {
++        val lot = holdingCost(p,o)
++        if (lot.symbol != "") {
++            val value = convert(base,lot.symbol,day,book)
++            // The price graph uses the referent, but -V displays the
++            // currency recorded on a lot before a later alias directive.
++            if (value.symbol != lot.symbol && value.symbol == canonicalName(book.names,"commodity",lot.symbol)) {
++                return quantity(value.n,lot.symbol,book.styles)
++            }
++            return value
++        }
++    }
++    val result = valuation(base,day,book,o)
++    // Before the first quote a single matching -X target can use the
++    // lot price.
++    if (o.command == "bal" && !o.has("--historical")) return result
++    if (result.symbol == base.symbol && o.has("--exchange") && !o.has("--basis") && !o.has("--immediate") &&
++        (p.raw.contains(" {") || hasTrade(p.raw))) {
++        val lot = holdingCost(p,o)
++        if (matchesLot(base,lot,book.names,o)) return lot
++    }
++    return result
+ }
+
+ fun pricePosting(p: Posting, day: String, book: Book, o: Options): Posting {
+@@ -117,7 +236,7 @@
+     val base = if (basis) settlementCost(p,o) else if (o.has("--immediate")) copyAmount(p.weight) else copyAmount(p.units)
+     val use = o.has("--exchange") || (!basis && (!o.has("--immediate") || p.units.symbol == p.weight.symbol) &&
+         (o.has("--market") || o.has("--historical") || o.has("--gain")))
+-    var a = if (use) valuation(base,day,book,o) else copyAmount(base)
++    var a = if (use) holdingValue(p,base,day,book,o) else copyAmount(base)
+     if (use) {
+         var formula = o.opt("--value-expr")
+         if (o.has("--account-value-expr")) formula = o.opt("--account-value-expr")
+@@ -141,7 +260,9 @@
+ }
+
+ fun difference(t: Transaction, p: Posting, current: Posting, book: Book, o: Options): Long {
+-    val basis = costBasis(p,o)
++    val unrealized = o.command == "bal" && !o.has("--gain") && !o.has("--historical") &&
++        !o.has("--immediate") && !o.opt("--exchange").contains(",")
++    val basis = if (unrealized) settlementCost(p,o) else costBasis(p,o)
+     val unit = current.weight.symbol.clone()
+     // The gain display values both columns at the terminus. Unrealized
+     // balances instead compare with cost on the transaction's date. A
+@@ -156,7 +277,9 @@
+                  !o.has("--payee") && !o.has("--date")) day = dateOf(t,o)
+         if (day > limit) day = limit.clone()
+     }
+-    val value = convert(basis,unit,day,book)
++    // A sale can settle in a different primary currency. Only compare
++    // values the report itself brings to the holding's denomination.
++    val value = if (unrealized) valuation(basis,day,book,o) else convert(basis,unit,day,book)
+     if (value.symbol != unit) return 0L
+     val delta = checkedAdd(current.weight.n,-value.n)
+     if (o.command == "bal") return delta
+@@ -172,7 +295,9 @@
+                 inout open: MutableMap<String,Long>, inout gains: MutableMap<String,Long>): MutableList<Posting> {
+     var result: MutableList<Posting> = mutableListOf()
+     for (p in posts) {
+-        if (o.command == "reg" && selected(t,p,o)) add(&open,p.units.symbol,p.units.n)
++        // Fixed lots contribute to the running total but their value cannot
++        // change between quotes. Only floating units enter the revaluation.
++        if (o.command == "reg" && selected(t,p,o) && !fixedLot(p.raw)) add(&open,p.units.symbol,p.units.n)
+         val at = if (o.has("--historical") || o.has("--immediate")) postDate(t,p,o) else day.clone()
+         val current = pricePosting(p,at,book,o)
+         if (o.has("--gain")) {
+diff --git a/text/src/ledger/prices.ko b/text/src/ledger/prices.ko
+--- a/text/src/ledger/prices.ko
++++ b/text/src/ledger/prices.ko
+@@ -35,8 +35,12 @@
+ fun inferredPrices(t: Transaction, posts: MutableList<Posting>, o: Options, inout prices: MutableList<Quote>): Unit {
+     var explicit = false
+     for (p in posts) {
+-        if (!p.raw.contains(" @") || p.units.n == 0L || p.units.symbol == p.weight.symbol) continue
++        if (!hasTrade(p.raw)) continue
+         explicit = true
++        // A fixed, virtual or commodity-free cost settles the posting but
++        // cannot publish a quote, including an inferred reverse pair.
++        if (fixedLot(p.raw) || virtualTrade(p.raw) || p.units.symbol == "" || p.weight.symbol == "" ||
++            p.units.n == 0L || p.units.symbol == p.weight.symbol) continue
+         // A cost consuming a lot priced in the original commodity does
+         // not establish an inverse exchange rate or another primary unit.
+         if (p.raw.indexOfBytes(" {") > p.raw.indexOfBytes(" @")) {
+@@ -54,7 +58,7 @@
+
+ fun inferredPair(t: Transaction, a: Posting, b: Posting, inout prices: MutableList<Quote>): Unit {
+     if (a.virtual || b.virtual || a.units.symbol == b.units.symbol || a.units.n == 0L || b.units.n == 0L) return
+-    if (a.raw.contains(" {") || b.raw.contains(" {") || a.raw.contains("(@") || b.raw.contains("(@")) return
++    if (a.raw.contains(" {") || b.raw.contains(" {")) return
+     val ratio = abs(rounded(divide(b.units.n,a.units.n),8))
+     if (ratio == 0L) return
+     val seq = prices.size
+diff --git a/text/src/ledger/register.ko b/text/src/ledger/register.ko
+--- a/text/src/ledger/register.ko
++++ b/text/src/ledger/register.ko
+@@ -104,7 +104,7 @@
+     if (k == "quantity(amount)" || k == "strip(amount)") return decimal(p.units.n,0,false,false)
+     if (k == "cleared") return if (p.marker == "*") "true" else "false"
+     if (k == "pending") return if (p.marker == "!") "true" else "false"
+-    if (k == "has_cost") return if (p.raw.contains(" @") || p.raw.contains(" {")) "true" else "false"
++    if (k == "has_cost") return if (hasTrade(p.raw) || p.raw.contains(" {")) "true" else "false"
+     if (k == "filename") return o.path.clone()
+     if (k == "%") return "%"
+     var env = bindings(t,p,o)
+@@ -141,7 +141,7 @@
+ }
+
+ fun simpleAmount(p: Posting): Boolean {
+-    return !p.implied && p.raw != "" && !p.raw.contains(" @") && !p.raw.contains(" =") && !p.raw.contains(" [") && !p.raw.contains(" {") &&
++    return !p.implied && p.raw != "" && !hasTrade(p.raw) && !p.raw.contains(" =") && !p.raw.contains(" [") && !p.raw.contains(" {") &&
+         !p.raw.startsWith("(") && !p.original.startsWith("(")
+ }
+
+diff --git a/text/src/ledger/verify.ko b/text/src/ledger/verify.ko
+--- a/text/src/ledger/verify.ko
++++ b/text/src/ledger/verify.ko
+@@ -44,7 +44,8 @@
+         val day = before(after(p.raw," ["),"]").trim()
+         suffix = suffix+"["+date(day,"2030")+"]"
+     }
+-    if (p.raw.contains(" (")) suffix = suffix+"("+before(after(p.raw," ("),")")+")"
++    val lot = tradeText(p.raw)
++    if (lot.contains(" (")) suffix = suffix+"("+before(after(lot," ("),")")+")"
+     return code(key,p.units.n.toString())+suffix
+ }
+
+@@ -108,7 +109,7 @@
+         if (i <= begin || p.virtual != virtual || (virtual && !p.original.startsWith("["))) continue
+         val weighted = settlementCost(p,o)
+         val unit = weighted.symbol.clone()
+-        val cost = p.raw.contains(" @") || p.raw.contains(" {=")
++        val cost = hasTrade(p.raw) || p.raw.contains(" {=")
+         if (cost) explicit = true
+         var format = styles[unit] ?: Style(0,true,false,false,false)
+         if (cost && format.precision == 0 && weighted.style.precision > 0) {
+@@ -116,7 +117,7 @@
+         }
+         remember(&formats,unit,format)
+         add(&totals,unit,weighted.n)
+-        if (cost && !p.raw.contains(" @@") && !p.raw.contains(" {") && weighted.style.precision > 0) {
++        if (cost && !p.raw.contains(" @@") && !p.raw.contains(" (@@)") && !p.raw.contains(" {") && weighted.style.precision > 0) {
+             val roundedCost = rounded(weighted.n,weighted.style.precision)
+             add(&adjustments,unit,roundedCost-weighted.n)
+         }

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1222 份）"]
+subgraph Garchive["已完成（archive，1225 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1231,6 +1231,9 @@ subgraph Garchive["已完成（archive，1222 份）"]
   S1421["S1421<br/>K02 拒绝单元的清理义务与发布边界"]
   S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
   S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
+  S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
+  S1431["S1431<br/>标准流字节写入与字符空白判定"]
+  S1432["S1432<br/>普通文件定位写与文件、目录同步"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2602,6 +2605,7 @@ S0840 --> S0855
 S0841 --> S0843
 S0841 --> S0845
 S0842 --> S0878
+S0842 --> S1431
 S0843 --> S0845
 S0844 --> S0847
 S0844 --> S0848
@@ -2655,6 +2659,7 @@ S0874 --> S0778
 S0874 --> S0841
 S0875 --> S0884
 S0877 --> S0884
+S0878 --> S1431
 S0883 --> S0884
 S0886 --> S0906
 S0889 --> S0895
@@ -2672,6 +2677,7 @@ S0905 --> S0742
 S0905 --> S0781
 S0905 --> S0797
 S0906 --> S0907
+S0906 --> S1431
 S0908 --> S0909
 S0909 --> S0910
 S0909 --> S0947
@@ -2695,6 +2701,7 @@ S0922 --> S0964
 S0925 --> S0953
 S0926 --> S0947
 S0926 --> S0959
+S0926 --> S1432
 S0927 --> S0971
 S0927 --> S0992
 S0927 --> S1031
@@ -2729,6 +2736,7 @@ S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
 S0960 --> S1123
+S0965 --> S1432
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -4113,6 +4121,9 @@ S1420 --> S1423
 | SPEC-1421 | archive | [1421-k02-rejected-unit-evidence.md](1421-k02-rejected-unit-evidence.md) |
 | SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
 | SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
+| SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
+| SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
+| SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

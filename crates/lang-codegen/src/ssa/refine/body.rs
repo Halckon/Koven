@@ -158,6 +158,11 @@ pub(super) enum ROp {
     StderrWrite {
         source: Slot,
     },
+    /// Write a shared byte array to the selected standard stream.
+    StreamWriteBytes {
+        source: Slot,
+        stderr: bool,
+    },
     StringByteAt {
         source: Slot,
         index: Slot,

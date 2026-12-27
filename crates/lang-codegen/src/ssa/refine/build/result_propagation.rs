@@ -119,7 +119,7 @@ impl Builder<'_, '_> {
             || (pending_receiver_state
                 && !self.get_or_null_exit_covers_receivers(exit)
                 && !self.exit_covers_pending_temporaries(exit))
-            || !self.result_source_loans.is_empty()
+            || !self.propagation_closes_place_bindings(exit)
         {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
@@ -182,6 +182,25 @@ impl Builder<'_, '_> {
             span,
         )
         .map(Lowered::Value)
+    }
+
+    /// Only ordinary place bindings with an explicit Err edge end can be
+    /// retired by finish_return_drops without consuming the Ok path state.
+    fn propagation_closes_place_bindings(&self, exit: UnitDropPoint) -> bool {
+        let facts = self.inputs.owned.borrow_results();
+        self.result_source_loans.keys().all(|symbol| {
+            self.borrowed.contains_key(symbol)
+                && !self.range_views.contains_key(symbol)
+                && facts.bindings().iter().any(|fact| {
+                    fact.binding() == *symbol
+                        && fact.source_loan().is_none()
+                        && matches!(fact.origin(), UnitLoanTarget::Place(_))
+                })
+                && facts
+                    .ends()
+                    .iter()
+                    .any(|end| end.binding() == *symbol && end.point() == exit)
+        })
     }
 
     /// Ok retains the iteration loans. On Err, `finish_return_drops` consumes

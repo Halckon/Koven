@@ -22,6 +22,10 @@ pub enum StandardPrimitiveKind {
     StdoutWrite,
     /// SPEC-0878: write borrowed UTF-8 bytes to stderr and return the internal status.
     StderrWrite,
+    /// Write a shared byte array to stdout without decoding.
+    StdoutWriteBytes,
+    /// Write a shared byte array to stderr without decoding.
+    StderrWriteBytes,
     /// SPEC-0879: `koven.math` 的浮点运算，按 `double` 选择 Double 或 Float 位宽。
     Math {
         /// 具体浮点运算。
@@ -150,11 +154,17 @@ pub enum FileOperation {
     TimeWallNanos,
     /// L6b：`timeSleepNanos(nanos)` 按单调时钟睡足至少 `nanos` 纳秒（EINTR 重试），只授权给 `koven/time/time.ko`。
     TimeSleepNanos,
+    /// Write borrowed bytes into an existing regular file, within its current length.
+    WriteAt,
+    /// Synchronize an existing regular file.
+    Sync,
+    /// Synchronize an existing directory's entries.
+    DirectorySync,
 }
 
 impl FileOperation {
     /// 全部操作，按原语注册顺序。
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::Load,
         Self::LoadedSize,
         Self::LoadedByte,
@@ -166,6 +176,9 @@ impl FileOperation {
         Self::TimeMonotonicNanos,
         Self::TimeWallNanos,
         Self::TimeSleepNanos,
+        Self::WriteAt,
+        Self::Sync,
+        Self::DirectorySync,
     ];
 
     /// 宿主原语名；只在授权的对应标准源内可调用。
@@ -182,6 +195,9 @@ impl FileOperation {
             Self::TimeMonotonicNanos => "timeMonotonicNanos",
             Self::TimeWallNanos => "timeWallNanos",
             Self::TimeSleepNanos => "timeSleepNanos",
+            Self::WriteAt => "fileWriteAt",
+            Self::Sync => "fileSync",
+            Self::DirectorySync => "directorySync",
         }
     }
 }
@@ -277,6 +293,10 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::LoadedSize | FileOperation::Release) => (&[B(Long)], B(Int)),
             Self::File(FileOperation::LoadedByte) => (&[B(Long), B(Int)], B(UByte)),
             Self::File(FileOperation::Write) => (&[B(String), Bytes], B(Int)),
+            Self::File(FileOperation::WriteAt) => (&[B(String), B(Long), Bytes], B(Int)),
+            Self::File(FileOperation::Sync | FileOperation::DirectorySync) => {
+                (&[B(String)], B(Int))
+            }
             Self::File(FileOperation::ReadLine) => (&[B(Int)], B(Long)),
             // 名义结果 Int 从不产生；`exitProcess` 在 Koven 侧把调用接到 `Nothing`。
             Self::File(FileOperation::ProcessExit) => (&[B(Int)], B(Int)),
@@ -286,7 +306,9 @@ impl StandardPrimitiveKind {
             Self::File(FileOperation::TimeSleepNanos) => (&[B(Long)], B(Int)),
             Self::ByteLength | Self::StdoutWrite | Self::StderrWrite => (&[B(String)], B(Int)),
             Self::ByteAt => (&[B(String), B(Int)], B(UByte)),
-            Self::Utf8ErrorOffset => (&[Bytes], B(Int)),
+            Self::Utf8ErrorOffset | Self::StdoutWriteBytes | Self::StderrWriteBytes => {
+                (&[Bytes], B(Int))
+            }
             Self::CopyBytes => (&[Bytes], B(String)),
             Self::CopySlice => (&[B(String), B(Int), B(Int)], B(String)),
             Self::NetTcpOpen => (&[B(Long), B(Long), B(Long)], B(Long)),
@@ -363,8 +385,12 @@ impl StandardPrimitiveKind {
         source: SourceId,
     ) -> bool {
         match self {
-            Self::StdoutWrite => environment.primitive_sources.stdout == Some(source),
-            Self::StderrWrite => environment.primitive_sources.stderr == Some(source),
+            Self::StdoutWrite | Self::StdoutWriteBytes => {
+                environment.primitive_sources.stdout == Some(source)
+            }
+            Self::StderrWrite | Self::StderrWriteBytes => {
+                environment.primitive_sources.stderr == Some(source)
+            }
             Self::Math { .. } => environment.primitive_sources.math == Some(source),
             Self::File(FileOperation::ProcessExit) => {
                 environment.primitive_sources.system == Some(source)
