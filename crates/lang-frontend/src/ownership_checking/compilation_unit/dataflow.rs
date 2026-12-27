@@ -3,6 +3,7 @@ mod assignment;
 mod borrow_binding;
 mod borrow_call_admission;
 mod borrow_call_use;
+mod borrow_cursor;
 mod borrow_result;
 mod call_contract;
 mod callable_provenance;
@@ -775,6 +776,8 @@ pub(super) fn analyze(
     nullable_whens.sort_by_key(|plan| plan.descriptor().expression());
     borrow_return_origins.sort_by_key(|fact| fact.expression());
     borrow_results.bindings.sort_by_key(|fact| fact.binding);
+    borrow_results.rebinds.sort_by_key(|fact| fact.assignment);
+    borrow_results.rebinds.dedup();
     borrow_results
         .range_uses
         .sort_by_key(|fact| fact.expression());

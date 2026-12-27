@@ -11,6 +11,7 @@ mod nullable_place;
 mod owned_string_print;
 mod projected_map_print;
 mod shared_field_argument;
+mod stored_function;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -67,34 +68,36 @@ impl Checker<'_, '_> {
             return false;
         };
         let callee = self.ungrouped(*callee);
-        let callee_ok = match self
-            .inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(callee)
-            .map(|node| node.payload())
-        {
-            Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
-                self.known.contains(&symbol)
-                    && (self.view_parameter(symbol)
-                        || self.callables.contains(&symbol)
-                        || values.is_empty()
-                            && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+        let callee_ok = self.lent_stored_function(callee)
+            || match self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(callee)
+                .map(|node| node.payload())
+            {
+                Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
+                    self.known.contains(&symbol)
+                        && (self.view_parameter(symbol)
+                            || self.callables.contains(&symbol)
+                            || values.is_empty()
+                                && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
-            }),
-            Ok(
-                Expression::Lambda { .. } | Expression::CallableReference { receiver: None, .. },
-            ) => self.callable_value_expr(callee),
-            Ok(Expression::If {
-                condition,
-                else_branch: Some(_),
-                ..
-            }) => self.conditional_callable_target(id, callee, *condition, values),
-            // Other temporary callees lack the frontend cleanup facts a call needs.
-            _ => false,
-        };
+                }),
+                Ok(
+                    Expression::Lambda { .. }
+                    | Expression::CallableReference { receiver: None, .. },
+                ) => self.callable_value_expr(callee),
+                Ok(Expression::If {
+                    condition,
+                    else_branch: Some(_),
+                    ..
+                }) => self.conditional_callable_target(id, callee, *condition, values),
+                // Other temporary callees lack the frontend cleanup facts a call needs.
+                _ => false,
+            };
         let supported = descriptor.target() == UnitCallTarget::FunctionValue
             && descriptor.receiver().is_none()
             // A loop jump out of an argument stays on the per-family path unless the scope
@@ -125,6 +128,9 @@ impl Checker<'_, '_> {
     /// callable binding lent as a view, or a lambda literal formed and lent at the call.
     pub(super) fn callable_argument(&mut self, value: ExpressionId) -> bool {
         let root = self.ungrouped(value);
+        if self.lent_stored_function(root) {
+            return true;
+        }
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };

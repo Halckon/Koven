@@ -396,15 +396,13 @@ impl DropPlanner<'_, '_> {
                 let (can_match, can_miss) = match condition {
                     WhenCondition::Expression(expression)
                     | WhenCondition::Contains { expression, .. } => {
-                        let map_selector = self
-                            .checker
-                            .typed
-                            .map_when_membership(control, entry_index, alternative)
-                            .is_some_and(|descriptor| {
-                                descriptor.receiver() == self.checker.unit_expression(*expression)
-                            });
-                        let continues = if map_selector {
-                            self.map_when_query(
+                        let membership = self.checker.typed.when_membership_receiver(
+                            control,
+                            entry_index,
+                            alternative,
+                        ) == Some(self.checker.unit_expression(*expression));
+                        let continues = if membership {
+                            self.when_membership_query(
                                 id,
                                 entry_index,
                                 alternative,

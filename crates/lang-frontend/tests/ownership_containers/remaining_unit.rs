@@ -11,7 +11,7 @@ use lang_frontend::{
     type_checking::{check_compilation_unit_types, complete_compilation_unit_types},
 };
 
-fn checked(text: &str, deferred: bool) -> Vec<(SourceMap, ParsedFile, CompilationUnitOwnership)> {
+fn checked(text: &str) -> Vec<(SourceMap, ParsedFile, CompilationUnitOwnership)> {
     [false, true]
         .into_iter()
         .map(|rooted| {
@@ -49,16 +49,11 @@ fn checked(text: &str, deferred: bool) -> Vec<(SourceMap, ParsedFile, Compilatio
             for loan in owned.loans() {
                 assert_eq!(loan.call().source_unit(), entry.id());
             }
-            if deferred {
-                assert!(!owned.deferred().is_empty());
-                assert!(owned.clone().validate().is_err());
-            } else {
-                assert!(owned.deferred().is_empty());
-                assert_eq!(
-                    owned.clone().validate().is_ok(),
-                    owned.diagnostics().is_empty()
-                );
-            }
+            assert!(owned.deferred().is_empty());
+            assert_eq!(
+                owned.clone().validate().is_ok(),
+                owned.diagnostics().is_empty()
+            );
             (sources, parsed, owned)
         })
         .collect()
@@ -72,7 +67,7 @@ fn field_container_paths_preserve_parent_element_overlap() {
                    fun valid(own holder: Holder): Unit {\n\
                        val result = mutate(&holder.items[0])\n\
                    }";
-    for (_, _, passing) in checked(passing, false) {
+    for (_, _, passing) in checked(passing) {
         assert!(
             passing.diagnostics().is_empty(),
             "{:?}",
@@ -91,7 +86,7 @@ fn field_container_paths_preserve_parent_element_overlap() {
                    fun invalid(own holder: Holder): Unit {\n\
                        val result = outer(holder.items, mutate(&holder.items[0]))\n\
                    }";
-    for (_, _, failing) in checked(failing, false) {
+    for (_, _, failing) in checked(failing) {
         assert_eq!(codes(failing.diagnostics()), ["L0135"]);
     }
 }
@@ -103,7 +98,7 @@ fn replacement_rejects_moved_owner_and_drops_the_old_element_after_commit() {
                    fun invalid(own list: MutableList<Resource>): Unit {\n\
                        val result = (list[0] = consumeAndCreate(list))\n\
                    }";
-    for (sources, _, failing) in checked(failing, false) {
+    for (sources, _, failing) in checked(failing) {
         assert_eq!(codes(failing.diagnostics()), ["L0131"]);
         assert_eq!(
             sources
@@ -116,7 +111,7 @@ fn replacement_rejects_moved_owner_and_drops_the_old_element_after_commit() {
                    fun valid(own list: MutableList<Resource>, own replacement: Resource): Unit {\n\
                        val result = (list[0] = replacement)\n\
                    }";
-    for (_, _, passing) in checked(passing, false) {
+    for (_, _, passing) in checked(passing) {
         assert!(
             passing.diagnostics().is_empty(),
             "{:?}",
@@ -141,7 +136,7 @@ fn temporary_container_lifetime_matches_element_access_mode() {
                     val borrowed = inspect(makeResources()[0])\n\
                     val exclusive = mutate(&makeResources()[0])\n\
                 }";
-    let first = checked(text, false);
+    let first = checked(text);
     for (_, _, owned) in &first {
         assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
         assert!(owned.loans().iter().any(|loan| {
@@ -166,7 +161,7 @@ fn temporary_container_lifetime_matches_element_access_mode() {
                 .any(|fact| fact.reason() == OwnershipDeferredReason::IndexPlace)
         );
     }
-    let repeated = checked(text, false);
+    let repeated = checked(text);
     for ((_, _, owned), (_, _, repeated)) in first.iter().zip(&repeated) {
         assert_eq!(
             format!("{:?}", owned.loans()),
@@ -179,21 +174,16 @@ fn temporary_container_lifetime_matches_element_access_mode() {
     }
 }
 
+/// SPEC-1380：移出元素的 MoveOnly 字段是结构化拒绝，不再暂缓，也不发布析构计划。
 #[test]
-fn post_index_field_projection_stays_deferred_without_an_early_drop_plan() {
+fn moving_a_field_out_of_an_element_is_rejected_without_a_drop_plan() {
     let text = "class Resource {}\n\
                 class Holder(var payload: Resource)\n\
-                fun deferred(own list: List<Holder>): Unit {\n\
+                fun moved(own list: List<Holder>): Unit {\n\
                     val projected = list[0].payload\n\
                 }";
-    for (_, _, owned) in checked(text, true) {
-        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-        assert!(
-            owned
-                .deferred()
-                .iter()
-                .any(|fact| fact.reason() == OwnershipDeferredReason::IndexPlace)
-        );
+    for (_, _, owned) in checked(text) {
+        assert_eq!(codes(owned.diagnostics()), ["L0136"]);
         assert!(owned.drops().is_empty());
     }
 }

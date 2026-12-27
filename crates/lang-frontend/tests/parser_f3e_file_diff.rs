@@ -198,7 +198,9 @@ fn prod_item(ast: &SyntaxAst, sources: &SourceMap, id: ItemId, parent: Span) -> 
             let k = match kind {
                 VariableKind::Val => "val",
                 VariableKind::Var => "var",
-                VariableKind::BorrowVal(_) => panic!("unexpected borrow val"),
+                VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                    panic!("unexpected borrow local")
+                }
             };
             let n = name_of(sources, span, *name);
             let init = prod_expr(ast, sources, *initializer, span);
@@ -293,7 +295,9 @@ fn prod_item(ast: &SyntaxAst, sources: &SourceMap, id: ItemId, parent: Span) -> 
                         let fk = match f.kind {
                             VariableKind::Val => "val",
                             VariableKind::Var => "var",
-                            VariableKind::BorrowVal(_) => panic!("unexpected borrow val"),
+                            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                                panic!("unexpected borrow local")
+                            }
                         };
                         let fnm = name_of(sources, f.span, f.name);
                         let fty = prod_type(ast, sources, f.type_ref, f.span);

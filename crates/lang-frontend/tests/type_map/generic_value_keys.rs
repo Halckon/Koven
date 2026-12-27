@@ -55,7 +55,7 @@ fn nullable_nominal_fields_share_the_equatable_bound_of_their_stored_value() {
 }
 
 #[test]
-fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
+fn floating_value_fields_do_not_widen_hashable() {
     let source = r#"
         value class Measure(val weight: Double)
         value class Named(val sample: Measure, val label: String)
@@ -67,12 +67,15 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
         fun <K: Hashable> hashed(key: K): Unit {}
         fun <T: Equatable> compare(x: T): Boolean = x == x
         fun badMap(table: Map<Measure, Int>): Unit {}
-        fun badOptional(table: Map<Optional, Int>, item: Optional): Unit { hashed(item) }
-        fun invalid(measure: Measure, named: Named, choice: Choice, labelled: Labelled): Unit {
+        fun optional(table: Map<Optional, Int>, item: Optional): Unit { hashed(item) }
+        fun invalid(measure: Measure, named: Named, choice: Choice): Unit {
             hashed(measure)
             hashed(named)
             hashed(choice)
-            compare(labelled)
+        }
+        fun labelled(value: Labelled): Unit {
+            compare(value)
+            hashed(value)
         }
         // SPEC-1306: a MoveOnly value class with floating fields satisfies `Equatable`, not `Hashable`.
         fun accepted(named: Named): Boolean = compare(named)
@@ -80,9 +83,7 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
-        let expected = [
-            "Measure", "Optional", "item", "measure", "named", "choice", "labelled",
-        ];
+        let expected = ["Measure", "measure", "named", "choice"];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {
             assert_eq!(diagnostic.code().to_string(), "L0161");
@@ -92,7 +93,7 @@ fn floating_value_fields_do_not_widen_hashable_move_only_or_enum_layouts() {
 }
 
 #[test]
-fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() {
+fn embedded_floating_payloads_satisfy_equatable_not_hashable() {
     for (declaration, field) in [
         ("enum class E<T> { Item(x: T), Empty }", "E<String>"),
         (
@@ -103,28 +104,6 @@ fn embedded_enum_payloads_and_nullable_fields_keep_native_equality_boundaries() 
             "value class D(val x: Double)\nvalue class C(val d: D)\nenum class E { Item(c: C), Empty }",
             "E",
         ),
-    ] {
-        let source = format!(
-            "{declaration}\nvalue class V(val tag: {field}, val y: Float)\n\
-             fun <T: Equatable> compare(x: T): Boolean = x == x\n\
-             fun invalid(value: V): Boolean = compare(value)"
-        );
-        let (sources, entries) = checked_entries(&source);
-        for typed in entries {
-            let diagnostics = typed.diagnostics();
-            assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
-            assert_eq!(diagnostics[0].code().to_string(), "L0161");
-            assert_eq!(
-                sources.slice(diagnostics[0].primary_span()).unwrap(),
-                "value"
-            );
-        }
-    }
-    // SPEC-1272: Copyable nullable `IntRange?` fields now satisfy `Equatable`.
-    // SPEC-1304/1306: MoveOnly value classes with `String?` or nullable MoveOnly value class
-    // fields next to a floating field satisfy `Equatable`, but the floating field keeps them
-    // out of `Hashable` and `Map` keys.
-    for (declaration, field) in [
         ("", "IntRange?"),
         ("", "String?"),
         ("value class C(val text: String)", "C?"),
@@ -197,10 +176,10 @@ fn concrete_generic_value_keys_share_signature_body_and_bound_admission() {
 }
 
 #[test]
-fn concrete_generic_value_keys_require_supported_hashable_field_layouts() {
+fn concrete_generic_value_keys_require_hashable_fields() {
     for (declarations, key) in [
         ("value class Key<T>(val field: T)", "Key<Double>"),
-        ("value class Key<T>(val field: T)", "Key<Int?>"),
+        ("value class Key<T>(val field: T)", "Key<Double?>"),
     ] {
         let source = format!(
             "{declarations}\n\
@@ -220,18 +199,20 @@ fn concrete_generic_value_keys_require_supported_hashable_field_layouts() {
 }
 
 #[test]
-fn generic_value_keys_require_closed_type_arguments_even_with_a_bound() {
+fn open_generic_value_keys_require_a_hashable_bound_on_stored_parameters() {
     let source = r#"
         value class Key<T>(val field: T)
         value class Phantom<T>(val field: Int)
-        fun <T: Hashable> bad(table: Map<Key<T>, Int>): Unit {}
-        fun <T: Hashable> badPhantom(table: Map<Phantom<T?>, Int>): Unit {}
+        fun <T: Hashable> good(table: Map<Key<T>, Int>, nullable: Map<Key<T?>, Int>): Unit {}
+        fun <T> phantom(table: Map<Phantom<T>, Int>): Unit {}
+        fun <T> unbound(table: Map<Key<T>, Int>): Unit {}
+        fun <T: Equatable> weaker(table: Map<Key<T?>, Int>): Unit {}
     "#;
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
         assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-        for (diagnostic, key) in diagnostics.iter().zip(["Key<T>", "Phantom<T?>"]) {
+        for (diagnostic, key) in diagnostics.iter().zip(["Key<T>", "Key<T?>"]) {
             assert_eq!(diagnostic.code().to_string(), "L0161");
             assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), key);
         }
@@ -239,11 +220,11 @@ fn generic_value_keys_require_closed_type_arguments_even_with_a_bound() {
 }
 
 #[test]
-fn composite_generic_value_keys_keep_copyability_and_enum_boundaries() {
+fn composite_generic_keys_reject_nested_floating_arguments() {
     for declarations in [
         "value class Outer(val key: Key<Double>)",
-        "enum class Outer { Keyed(key: Key<Int>), Empty }",
-        "enum class Choice<T> { Picked(value: T), Empty }\nvalue class Outer(val key: Choice<Int>)",
+        "enum class Outer { Keyed(key: Key<Float>), Empty }",
+        "enum class Choice<T> { Picked(value: T), Empty }\nvalue class Outer(val key: Choice<Key<Double?>>)",
     ] {
         let source = format!(
             "value class Key<T>(val value: T)\n\
@@ -327,5 +308,28 @@ fn concrete_generic_move_only_value_keys_with_string_satisfy_hashable_admission(
     "#;
     for typed in checked_entries(source).1 {
         assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+}
+
+#[test]
+fn composite_keys_follow_the_bound_of_their_open_parameter() {
+    // 键准入与 `<K : Hashable>` 上界是同一判定，因此 `K?` 与 `Cell<K>` 随 K 满足或不满足。
+    let source = |bound: &str| {
+        format!(
+            "value class Cell<T>(val value: T, val id: Int)
+             fun <K : {bound}> optional(m: Map<K?, Int>, k: K?): Boolean = k in m
+             fun <K : {bound}> nested(m: Map<Cell<K?>, Int>, k: Cell<K?>): Int? = m[k]"
+        )
+    };
+    for typed in checked_entries(&source("Hashable")).1 {
+        assert!(typed.diagnostics().is_empty(), "{:?}", typed.diagnostics());
+    }
+    for typed in checked_entries(&source("Equatable")).1 {
+        let codes: Vec<_> = typed
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, ["L0161", "L0161"]);
     }
 }

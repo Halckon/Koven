@@ -17,7 +17,10 @@ use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
-    refine::body::{ROp, Slot},
+    refine::{
+        body::{ROp, Slot},
+        value_equality::ValueEquality,
+    },
 };
 
 impl Builder<'_, '_> {
@@ -86,7 +89,7 @@ impl Builder<'_, '_> {
         if self.inputs.receiver.is_none() {
             return self.owner_name(expression, span);
         }
-        let ty = self.expression_type(expression)?;
+        let ty = ValueEquality::storage(self.inputs, self.expression_type(expression)?);
         self.this_value_of(ty, span)
     }
 

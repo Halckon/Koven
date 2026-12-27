@@ -441,6 +441,7 @@ impl Builder<'_> {
                             declared: span.start,
                             exclusive: capture.exclusive,
                         }),
+                        cursor: None,
                     });
                     let source = Argument {
                         local,

@@ -371,7 +371,7 @@ impl Builder<'_, '_> {
             .field_indices
             .get(&(carrier, field))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let ty = self.ssa_type(field_type, span)?;
+        let ty = self.payload_ssa_type(field_type, span)?;
         let aggregate = if self.move_only(carrier) {
             if field != 0 {
                 return Err(error(LoweringErrorKind::MissingFact, span));

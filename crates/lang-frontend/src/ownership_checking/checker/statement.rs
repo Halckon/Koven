@@ -38,7 +38,7 @@ impl Checker<'_> {
                 else {
                     return Ok(Flows::next(state));
                 };
-                if let VariableKind::BorrowVal(marker) = kind {
+                if let Some(marker) = kind.borrow_marker() {
                     return self.check_borrow_binding(name, initializer, marker, state);
                 }
                 let diagnostic_count = self.diagnostics.len();

@@ -345,27 +345,21 @@ impl Checker<'_> {
                     UnitValueDeliverySource::BorrowedProjection { owner },
                 )));
             }
+            // SPEC-1380：求值时已按元素检查读取冲突，可复制字段复制后交付；MoveOnly 字段在求值时
+            // 已报 L0136。
+            if kind == UnitValueDeliveryKind::Copy
+                && let Some(place) = self.element_field_place(expression)?
+            {
+                return Ok(Some((kind, UnitValueDeliverySource::Place(place))));
+            }
             if self.is_element_field_projection(expression)? {
-                // SPEC-0961: no named place represents a field after an index.
-                // A MoveOnly field would leave a hole in the element (Guide 12);
-                // a Copyable field read has no proven element loan yet.
-                let (code, message) = if kind == UnitValueDeliveryKind::Move {
-                    (
-                        self.codes.container_element_move,
-                        "cannot move a non-Copyable field out of a sequential container element",
-                    )
-                } else {
-                    (
-                        crate::diagnostic::codes::catalog()?
-                            .resolve(crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW)?,
-                        "passing a field of a container element by value is not yet supported",
-                    )
-                };
+                // SPEC-0961: a temporary container has no proven element loan yet.
                 let mut diagnostic = Diagnostic::new(
                     self.sources,
                     Severity::Error,
-                    code,
-                    message,
+                    crate::diagnostic::codes::catalog()?
+                        .resolve(crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW)?,
+                    "passing a field of a container element by value is not yet supported",
                     contract.argument_span(),
                 )?;
                 add_parameter_label(self.sources, &mut diagnostic, contract.parameter_span())?;
@@ -408,7 +402,7 @@ impl Checker<'_> {
         if let Some(receiver) = self.rc_value_receiver(expression)? {
             return self.place(receiver);
         }
-        self.place(expression)
+        self.borrowed_operand_place(expression)
     }
 
     /// Follow only typed projections to the Box whose storage backs this view.
@@ -901,6 +895,16 @@ impl Checker<'_> {
                     return Ok(self.current_receiver.is_some_and(|receiver| {
                         receiver.mode == crate::type_checking::ParameterMode::Inout
                     }));
+                }
+                // 元素里的字段：class 字段也只有在元素可独占时才可写。
+                if let Some(element) = self.projected_element(expression)? {
+                    return Ok(self.is_mutable_element(element)?
+                        && (self
+                            .element_place_descriptor(receiver.expression())?
+                            .is_some()
+                            || self.expression_nominal_kind(receiver.expression())
+                                == Some(NominalKind::Class)
+                            || self.is_mutable_place(receiver.expression())?));
                 }
                 if self.expression_nominal_kind(receiver.expression()) == Some(NominalKind::Class) {
                     let Some(place) = self.place(receiver.expression())? else {

@@ -38,7 +38,7 @@ pub(crate) fn has_borrow_ops(input: &Input) -> bool {
     input.blocks.iter().flat_map(|b| &b.statements).any(|s| {
         matches!(
             s.op,
-            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_)
+            Op::BorrowOpen { .. } | Op::BorrowRebind { .. } | Op::BorrowUse(_) | Op::BorrowClose(_)
         )
     })
 }
@@ -48,6 +48,7 @@ pub(crate) fn has_borrow_ops(input: &Input) -> bool {
 pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
     let mut opened: Vec<Option<Hold>> = Vec::new();
     let mut referenced = 0;
+    let mut rebound = Vec::new();
     // 稠密编号各有一处开启，合法编号必小于语句总数；先界定，再做加法与分配。
     let statements = input
         .blocks
@@ -55,8 +56,10 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
         .map(|b| b.statements.len())
         .sum::<usize>();
     for statement in input.blocks.iter().flat_map(|b| &b.statements) {
-        if let Op::BorrowOpen { borrow, .. } | Op::BorrowUse(borrow) | Op::BorrowClose(borrow) =
-            statement.op
+        if let Op::BorrowOpen { borrow, .. }
+        | Op::BorrowRebind { borrow, .. }
+        | Op::BorrowUse(borrow)
+        | Op::BorrowClose(borrow) = statement.op
             && borrow >= statements
         {
             return Err(Failure::Invalid("借用局部编号越界"));
@@ -123,6 +126,20 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
                     return Err(Failure::Invalid("借用局部须恰有一处开启"));
                 }
             }
+            Op::BorrowRebind { borrow, source } => {
+                if source.local >= input.locals.len()
+                    || source.field.is_some()
+                    || source.element.is_some()
+                    || source.receiver
+                    || source.span.start < statement.span.start
+                    || source.span.start >= source.span.end
+                    || source.span.end > statement.span.end
+                {
+                    return Err(Failure::Invalid("游标换绑的来源须折算到整根"));
+                }
+                rebound.push(borrow);
+                referenced = referenced.max(borrow + 1);
+            }
             Op::BorrowUse(borrow) | Op::BorrowClose(borrow) => {
                 referenced = referenced.max(borrow + 1);
             }
@@ -132,10 +149,18 @@ pub(crate) fn roots(input: &Input) -> Result<Vec<Hold>, Failure> {
     if referenced > opened.len() {
         return Err(Failure::Invalid("借用局部须恰有一处开启"));
     }
-    opened
+    let holds = opened
         .into_iter()
         .map(|root| root.ok_or(Failure::Invalid("借用局部须恰有一处开启")))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    // 按字段持有的游标换绑到同根的另一字段会失去保护，所以游标只以整根共享开启。
+    if rebound
+        .iter()
+        .any(|&id| holds[id].field.is_some() || holds[id].kind != BorrowKind::Shared)
+    {
+        return Err(Failure::Invalid("可换绑的游标须以整根共享开启"));
+    }
+    Ok(holds)
 }
 
 /// 报告语句对持有中借用局部的根所做的冲突访问（排他访问对任一持有，共享读取对独占持有），返回是否
@@ -202,11 +227,13 @@ pub(super) fn conflicts(
 }
 
 /// 开启要求来源可用（否则沿用 `LOAN_UNAVAILABLE`），独占开启还要求根可写（否则 `LOAN_IMMUTABLE`），
-/// 并置为持有；读取不改变状态；关闭解除持有。
+/// 并置为持有；换绑要求来源可用且与开启时同根（否则 `BORROW_ROOT`），持有不变；读取不改变状态；
+/// 关闭解除持有。
 pub(super) fn transfer(
     input: &Input,
     op: &Op,
     values: &Slots,
+    roots: &[Hold],
     held: &mut Slots,
     emit: &mut impl FnMut(FlowEvent),
 ) {
@@ -228,6 +255,24 @@ pub(super) fn transfer(
                 emit(FlowEvent::Rejected(rejection));
             }
             set_slot(held, borrow, Availability::Present);
+        }
+        Op::BorrowRebind { borrow, source } => {
+            // 右侧先求值，来源不可用先于不同根。
+            let rejection = if values[source.local] != Availability::Present {
+                Some(("LOAN_UNAVAILABLE", None))
+            } else if source.local != roots[borrow].local {
+                Some(("BORROW_ROOT", Some(roots[borrow].open)))
+            } else {
+                None
+            };
+            if let Some((code, label)) = rejection {
+                emit(FlowEvent::Rejected((
+                    source.span,
+                    source.local,
+                    code,
+                    label,
+                )));
+            }
         }
         Op::BorrowClose(borrow) => set_slot(held, borrow, Availability::Empty),
         _ => {}
@@ -275,6 +320,7 @@ fn exclusive_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
         | Op::StorageLive(_)
         | Op::Init(_)
         | Op::BorrowOpen { .. }
+        | Op::BorrowRebind { .. }
         | Op::BorrowUse(_)
         | Op::BorrowClose(_) => Vec::new(),
     }
@@ -303,6 +349,7 @@ fn shared_accesses(input: &Input, op: &Op, at: Span) -> Vec<Access> {
                 source.span
             },
         )],
+        Op::BorrowRebind { source, .. } => vec![(source.local, None, source.span)],
         _ => Vec::new(),
     }
 }
@@ -336,12 +383,14 @@ pub(super) fn holder(
     (first, priority)
 }
 
-/// 开闭序列的宿主错误：重复开启、在未持有时读取或关闭。
+/// 开闭序列的宿主错误：重复开启、在未持有时换绑、读取或关闭。
 pub(super) fn check_sequence(op: &Op, held: &[Availability]) -> Result<(), Failure> {
     let state = |borrow: BorrowId| held[borrow];
     let valid = match *op {
         Op::BorrowOpen { borrow, .. } => state(borrow) == Availability::Empty,
-        Op::BorrowUse(borrow) | Op::BorrowClose(borrow) => state(borrow) == Availability::Present,
+        Op::BorrowRebind { borrow, .. } | Op::BorrowUse(borrow) | Op::BorrowClose(borrow) => {
+            state(borrow) == Availability::Present
+        }
         _ => true,
     };
     if !valid {

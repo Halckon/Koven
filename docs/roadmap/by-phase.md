@@ -13,10 +13,10 @@
 | Phase | ✅ 已交付 | ◐ 部分 | ▶ 进行中 | ☐ 未开始 | ❓ 待决策 | ⏸ 延后 | 合计 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 1 Parser | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
-| Phase 2 名称/类型 | 49 | 6 | 2 | 1 | 0 | 0 | 58 |
-| Phase 3 所有权 | 30 | 4 | 3 | 1 | 0 | 0 | 38 |
-| Phase 4 SSA/native | 41 | 7 | 3 | 0 | 0 | 0 | 51 |
+| Phase 1 Parser | 4 | 0 | 1 | 0 | 0 | 0 | 5 |
+| Phase 2 名称/类型 | 50 | 6 | 2 | 0 | 0 | 0 | 58 |
+| Phase 3 所有权 | 31 | 4 | 3 | 0 | 0 | 0 | 38 |
+| Phase 4 SSA/native | 42 | 7 | 3 | 0 | 0 | 0 | 52 |
 | Phase 5 标准库 | 8 | 3 | 1 | 0 | 0 | 0 | 12 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
@@ -65,7 +65,7 @@
 | ✅ 已交付 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ✅ 已交付 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | N08 | Result + 后缀 ? 的 Int 与 String payload 全路径 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ◐ 部分 | N08 | Result 与后缀 ? 的自有载荷全路径（标量、名义类型、容器、Box、Rc、函数值与泛型函数内传播） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
@@ -93,7 +93,7 @@
 | ◐ 部分 | S3 | 集合算法 map、fold、contains、indexOf、reverse 与后续原地算法 | P3 | 已定义 |  |  | ● | ● | ● | ● |  |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
-| ☐ 未开始 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 需新增 |  |  | ● | ● |  |  |  |
+| ✅ 已交付 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 已定义 |  | ● | ● | ● | ● |  |  |
 | ✅ 已交付 | L5 | 文本 API：已启用字节长度、复制/严格UTF-8、字节切片、split/lines、parseLong、checkedPlus、字节级查询、trim系列、toCharArray与StringBuilder | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | L6 | 同步 IO 的文件读写、目录路径、标准流错误与 exitProcess（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | L21 | main 可返回 Result<Unit, E>（E : Display）：Err 时 stderr 输出 `error: …`，退出码 1（D9） | P4 | 已定义 |  |  | ● |  | ● | ● |  |

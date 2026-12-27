@@ -15,6 +15,10 @@ impl UnitExpressionLowerer<'_> {
             .iter()
             .find(|fact| fact.binding() == symbol && fact.initializer() == id)
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        if fact.is_cursor() {
+            // 游标只由所有权细化层归根（SPEC-1381）；按普通绑定处理会漏掉换绑。
+            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+        }
         // Only direct root Borrow parameter aliases remain here (SPEC-0393).
         let origin = match fact.origin() {
             UnitLoanTarget::Place(origin)

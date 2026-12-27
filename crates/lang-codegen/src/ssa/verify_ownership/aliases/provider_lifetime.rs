@@ -213,6 +213,7 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                     | Operation::ExclusiveHeapFieldLoan { .. }
                     | Operation::ExclusiveRootReborrow { .. }
                     | Operation::SharedHeapFieldLoan { .. }
+                    | Operation::SharedLoanRebase { .. }
                     | Operation::SharedHeapPayloadLoan { .. }
                     | Operation::BorrowedTaggedDiscriminant { .. }
                     | Operation::NullableLoanIsNull { .. }
@@ -352,6 +353,23 @@ pub(in crate::ssa) fn verify(function: &Function, errors: &mut Vec<VerifyError>)
                         return;
                     }
                     reference
+                }
+                // 归根后只继承 root 的世系：旧链结束不影响结果，root 结束则结果失效。
+                Operation::SharedLoanRebase { root, source } => {
+                    if let Some(loan) = [root, source].into_iter().find(|loan| {
+                        state
+                            .loans
+                            .get(loan)
+                            .is_some_and(|reference| !reference.live)
+                    }) {
+                        errors.push(VerifyError {
+                            kind: VerifyErrorKind::LoanInactive { loan },
+                            location: VerifyLocation::Instruction(*id),
+                            origin: Some(instruction.origin.clone()),
+                        });
+                        return;
+                    }
+                    state.loans.get(&root).cloned()
                 }
                 Operation::BorrowBegin { place, .. }
                 | Operation::FieldPlace { base: place, .. }

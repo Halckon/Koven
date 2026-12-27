@@ -15,10 +15,11 @@ use lang_frontend::{
     },
 };
 
-const PROVIDER: &str = "package p\r\nclass Resource {}\r\nclass Holder(var payload: Resource)\r\nfun take(own value: Resource): Unit {}\r\nfun inspect(value: Resource): Int = 1";
+const PROVIDER: &str = "package p\r\nclass Resource {}\r\nclass Holder(var items: List<Int>)\r\nfun take(own value: Resource): Unit {}\r\nfun inspect(value: Resource): Int = 1";
 const VALID: &str = "package q\r\nimport p.Resource\r\nimport p.take\r\nimport p.inspect as read\r\nfun use(own value: Resource): Unit { val count = /* 界é😀 */ read(value)\r\ntake(value) }";
 const MOVED: &str = "package q\r\nimport p.Resource\r\nimport p.take\r\nfun use(own value: Resource): Unit { take(value)\r\n/* 界é😀 */ take(value) }";
-const DEFERRED: &str = "package q\r\nimport p.Holder\r\nfun use(holders: List<Holder>): Unit { val projected = holders[0].payload }";
+// 元素字段中的容器再取下标仍暂缓（SPEC-1380 显式边界）。
+const DEFERRED: &str = "package q\r\nimport p.Holder\r\nfun use(holders: List<Holder>): Unit { val projected = holders[0].items[0] }";
 
 #[test]
 fn temporary_move_only_enum_has_one_drop_at_each_when_exit() {

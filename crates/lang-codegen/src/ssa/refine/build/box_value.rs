@@ -1,12 +1,11 @@
 //! Read, lend and transfer authorized payloads of unique Box owners.
 use lang_frontend::{
-    ast::ExpressionId,
     ownership_checking::UnitDropPoint,
     source::Span,
     type_checking::{Copyability, UnitExpressionId},
 };
 
-use super::{Builder, Lowered};
+use super::{Builder, Lowered, callable::ProjectionLoan};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId},
@@ -54,6 +53,7 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
         let owner = match access.owner {
+            BoxValueOwner::Lent => return Err(error(LoweringErrorKind::InvalidModel, span)),
             BoxValueOwner::SharedParameter(symbol) => {
                 let source = *self
                     .borrowed
@@ -107,6 +107,18 @@ impl Builder<'_, '_> {
         if self.copyability_of(access.payload) != Copyability::Copyable {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
+        if matches!(access.owner, BoxValueOwner::Lent) {
+            let payload = self.ssa_type(access.payload, span)?;
+            let (loan, created, reads) = self.box_value_call_loan(access, span)?;
+            let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(payload), span)?;
+            for loan in created.into_iter().rev() {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
+            for read in reads {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
+            }
+            return Ok(Lowered::Value(value));
+        }
         let receiver = self.unit(access.receiver);
         let borrowed = access.borrowed();
         let (source, target) = self.box_value_projection(access, span)?;
@@ -123,16 +135,45 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(value))
     }
 
+    /// 载荷的共享借用、为它建立的全部借用，以及借用归还后要处理的读取。
     pub(super) fn box_value_call_loan(
         &mut self,
         access: BoxValueAccess,
         span: Span,
-    ) -> Result<(Slot, ExpressionId), LoweringError> {
+    ) -> Result<ProjectionLoan, LoweringError> {
         let receiver = access.receiver;
+        if matches!(access.owner, BoxValueOwner::Lent) {
+            let shared = |target| EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            };
+            let target = self.ssa_type(access.payload, span)?;
+            let owner_type = self.ssa_type(access.box_type, span)?;
+            // 字段与判空视图的借出方式和 `Rc` 句柄相同，只有载荷布局不同。
+            let (source, mut created, mut reads) = self.rc_owner(receiver)?;
+            if self.types.heap_payloads.get(&owner_type) != Some(&target)
+                || self.body.slots[source.0] != shared(owner_type)
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            let loan = self.value(
+                ROp::SharedPayloadLoan {
+                    source,
+                    boxed: true,
+                },
+                shared(target),
+                span,
+            )?;
+            created.push(loan);
+            if !reads.contains(&receiver) {
+                reads.push(receiver);
+            }
+            return Ok((loan, created, reads));
+        }
         let borrowed = access.borrowed();
         let (source, target) = self.box_value_projection(access, span)?;
         if borrowed {
-            return Ok((source, receiver));
+            return Ok((source, vec![source], vec![receiver]));
         }
         let loan = self.value(
             ROp::BorrowBegin {
@@ -145,6 +186,6 @@ impl Builder<'_, '_> {
             },
             span,
         )?;
-        Ok((loan, receiver))
+        Ok((loan, vec![loan], vec![receiver]))
     }
 }

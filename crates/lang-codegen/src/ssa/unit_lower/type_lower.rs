@@ -1,6 +1,7 @@
 //! compilation-unit concrete storage type 到 SSA type identity/layout 的映射。
 
 mod map;
+mod stored_callable;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ use lang_frontend::{
     },
 };
 
-use super::lowering_error;
+use super::{closure::stored::StoredCallables, lowering_error};
 use crate::ssa::{
     LoweringError, LoweringErrorKind,
     model::{
@@ -32,6 +33,8 @@ pub(in crate::ssa) struct UnitTypeLowering {
     active_inline: BTreeSet<UnitTypeId>,
     active_owner_definitions: BTreeMap<UnitTypeId, Span>,
     pending_owners: BTreeMap<UnitTypeId, PendingOwnerDefinition>,
+    /// `Result` 载荷中函数类型的唯一具体布局（SPEC-1383）。
+    stored_callables: StoredCallables,
 }
 
 enum PendingOwnerDefinition {
@@ -78,6 +81,7 @@ impl UnitTypeLowering {
             active_inline: BTreeSet::new(),
             active_owner_definitions: BTreeMap::new(),
             pending_owners: BTreeMap::new(),
+            stored_callables: StoredCallables::default(),
         }
     }
 
@@ -713,7 +717,9 @@ impl UnitTypeLowering {
                     .payloads()
                     .iter()
                     .zip(concrete)
-                    .map(|(payload, ty)| self.intern_inner(module, typed, ty, payload.span()))
+                    .map(|(payload, ty)| {
+                        self.intern_payload(module, typed, declaration, ty, payload.span())
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 let payload = module
                     .add_aggregate_type(

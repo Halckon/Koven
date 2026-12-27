@@ -1,4 +1,4 @@
-//! 顺序容器元素的读取、借用与替换（SPEC-1054）。只有同源定型的直接名称根能携带逻辑下标。
+//! 顺序容器元素及其字段的读取、借用与替换（SPEC-1054、SPEC-1380）。只有同源定型的直接名称根能携带逻辑下标。
 //! 元素权限来自容器种类，写入不改变根绑定自身的可写性、可用性或借用寿命。
 use super::expr::Operand;
 use super::source::{bytes, message};
@@ -14,7 +14,8 @@ use crate::{
     },
 };
 use lang_frontend_kernel::input::{
-    Argument, ElementIndex, LocalId, Mode, Op, Root, Span, TypeClass,
+    Argument, BorrowId, BorrowKind, ElementIndex, FieldAccess, LocalId, Mode, Op, Root, Span,
+    TypeClass,
 };
 
 pub(super) enum ElementOperand {
@@ -94,6 +95,162 @@ impl Builder<'_> {
         Ok(())
     }
 
+    /// 二元运算左侧或插值片段就地借用 MoveOnly 元素字段（SPEC-1380）时，后续操作数求值期间
+    /// 保留其容器。其他操作数，以及后续操作数不触及该容器时返回空。
+    pub(super) fn hold_element_field_operand(
+        &mut self,
+        left: ExpressionId,
+        right: ExpressionId,
+    ) -> Result<Vec<BorrowId>, String> {
+        let Some(mut base) = self.element_field_base(left)? else {
+            return Ok(Vec::new());
+        };
+        if self.copyable_expr(left)? {
+            return Ok(Vec::new());
+        }
+        while let Some(place) = self.src.typed.element_place(self.src.id(base)) {
+            base = self.ungroup(place.receiver().expression())?;
+        }
+        let local = match self.chain_root(base)?.map(|root| self.name(root)) {
+            Some(Ok(Some(Val::Place(local, _)))) => local,
+            // 未跟踪的借用绑定不会被右侧移走。
+            Some(Ok(Some(Val::Borrowed | Val::Other))) => return Ok(Vec::new()),
+            _ if self.touches(right)? => {
+                return Err("general: element field operand without a tracked root".into());
+            }
+            _ => return Ok(Vec::new()),
+        };
+        if !self.mentions(right, &[local])? {
+            return Ok(Vec::new());
+        }
+        let field = self.first_field(base)?;
+        let deep = self.folds_deeper(base, field)?;
+        if deep && field.is_none() {
+            return Err("general: element field operand behind an unproven field".into());
+        }
+        let argument = Argument {
+            local,
+            span: bytes(self.src.expression(left)?.span()),
+            field,
+            element: None,
+            receiver: false,
+            name: None,
+        };
+        Ok(vec![self.hold_element(argument, deep.then_some(base))?])
+    }
+
+    /// 元素字段的隐藏共享借用以整个容器登记；期间对可分离元素的独占访问由 `direct_element` 排除。
+    fn hold_element(
+        &mut self,
+        argument: Argument,
+        deep: Option<ExpressionId>,
+    ) -> Result<BorrowId, String> {
+        let held = self.open_reserved(argument, BorrowKind::Shared, deep)?;
+        self.element_holds.push(held);
+        Ok(held)
+    }
+
+    /// `xs[i].f = v` 与 `xs[i].f op= v`（SPEC-1380）：先求元素地址，右值求值期间以隐藏共享借用
+    /// 保留容器，再按整个元素写入。右值改动或移走同一容器由内核在右值处拒绝（L0135）。
+    /// 目标不是元素字段时返回 false。
+    pub(super) fn element_field_assign(
+        &mut self,
+        target: ExpressionId,
+        value: ExpressionId,
+        span: Span,
+    ) -> Result<bool, String> {
+        let Some(element) = self.element_field_base(target)? else {
+            return Ok(false);
+        };
+        let place = self
+            .src
+            .typed
+            .element_place(self.src.id(element))
+            .ok_or("general: element field without an element fact")?;
+        if !place.is_mutable() {
+            return Err("general: field write into a read-only container".into());
+        }
+        if !self.element_field_writable(target)? {
+            return Err("general: field write through a read-only element field".into());
+        }
+        let index = place.index().expression();
+        for operand in [index, value] {
+            if self.has_nothing(operand)? || self.has_jump(operand)? {
+                return Err("general: element field write with a diverging operand".into());
+            }
+        }
+        if !self.pending.is_empty() {
+            return Err("general: writes inside a call argument".into());
+        }
+        let at = bytes(self.src.expression(target)?.span());
+        let Some(write) = self.direct_element(element, place, Mode::Inout, at)? else {
+            return Err("general: element field write without a direct container name".into());
+        };
+        if self.mutating_captures.contains(&write.local)
+            || self.loans.iter().any(|loan| {
+                loan.open
+                    && loan.root == write.local
+                    && loan.closure.as_ref().is_some_and(|hold| hold.exclusive)
+            })
+        {
+            return Err("general: element field write under a closure capture".into());
+        }
+        let name = write
+            .name
+            .ok_or("general: element field write without a name")?;
+        self.read(write.local, name);
+        self.read_expr(index)?;
+        let before = (self.current, self.lambdas.len());
+        let held = self.hold_element(
+            Argument {
+                name: None,
+                ..write
+            },
+            None,
+        )?;
+        if !self.escape(value, true)? {
+            self.consume(value)?;
+        }
+        self.release_reserved(vec![held]);
+        // 跨块右值的错误无法在写入块回溯。目标也可能拒绝时不能保证首错区间。
+        if before != (self.current, self.lambdas.len())
+            && (matches!(self.locals[write.local].root, Root::Shared | Root::Captured)
+                || self
+                    .loans
+                    .iter()
+                    .any(|loan| loan.open && loan.root == write.local))
+        {
+            return Err("general: guarded element field write with a branching value".into());
+        }
+        // 根的可用性已由隐藏借用在完整目标区间核对。
+        self.push(
+            Op::Write(Argument {
+                name: None,
+                ..write
+            }),
+            span,
+        );
+        Ok(true)
+    }
+
+    /// 自末级字段向上，直到普通 class 或元素本身：每一级都须为 `var`（前端 `is_mutable_place`）。
+    fn element_field_writable(&self, target: ExpressionId) -> Result<bool, String> {
+        let mut member = self.ungroup(target)?;
+        while let Expression::Member { receiver, .. } = *self.src.expression(member)?.payload() {
+            if !matches!(
+                self.member_field_access(member, receiver)?,
+                Some(FieldAccess::Payload | FieldAccess::Inline)
+            ) {
+                return Ok(false);
+            }
+            if self.class_handle(receiver)? {
+                return Ok(true);
+            }
+            member = self.ungroup(receiver)?;
+        }
+        Ok(true)
+    }
+
     /// 直接名称或字段链根的顺序容器元素读取。先由内到外求地址与下标，
     /// 仅在末级元素取值时复核根可用性或独占借用冲突。
     pub(super) fn read_index(
@@ -103,7 +260,14 @@ impl Builder<'_> {
         index: ExpressionId,
     ) -> Result<(), String> {
         if !self.read_element(expr)? {
-            self.read_expr(receiver)?;
+            // 元素字段中的容器再取下标：中间元素只求地址，不取值。
+            let addressed = match self.element_field_base(receiver)? {
+                Some(element) => self.element_address(element)?.is_some(),
+                None => false,
+            };
+            if !addressed {
+                self.read_expr(receiver)?;
+            }
             self.read_expr(index)?;
         }
         Ok(())
@@ -116,10 +280,16 @@ impl Builder<'_> {
         receiver: ExpressionId,
     ) -> Result<(), String> {
         // 可复制的元素字段在成员处按整个元素取值（SPEC-1375），诊断标在末级字段名上。
-        if let Some(element) = self.copied_element_field(member)?
+        if let Some(element) = self.element_field_base(member.expression())?
             && let Some((local, recheck)) = self.element_address(element)?
         {
             if recheck {
+                // MoveOnly 字段由外层消费者在元素上取得借用，诊断位置随消费者而变（SPEC-1380）。
+                if !self.copyable_expr(member.expression())? {
+                    return Err(
+                        "general: move-only element field behind an index effect or closure".into(),
+                    );
+                }
                 let Expression::Member { name_span, .. } =
                     *self.src.expression(member.expression())?.payload()
                 else {
@@ -177,32 +347,22 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// `xs[i].child.id`：叶子可复制时，字段链起点处的元素下标表达式。
-    fn copied_element_field(
-        &self,
-        member: UnitExpressionId,
-    ) -> Result<Option<ExpressionId>, String> {
+    /// `xs[i].child.id`：字段链起点处的元素下标表达式。
+    fn element_field_base(&self, expr: ExpressionId) -> Result<Option<ExpressionId>, String> {
         let typed = self.src.typed;
-        if !typed
-            .expression_type(member)
-            .is_some_and(|ty| typed.copyability(ty) == Copyability::Copyable)
-        {
-            return Ok(None);
-        }
-        let mut current = member;
+        let mut current = self.ungroup(expr)?;
         loop {
             let Some(UnitAggregateProjectionReceiver::Expression(receiver)) = typed
-                .aggregate_projection(current)
+                .aggregate_projection(self.src.id(current))
                 .filter(|field| field.kind() == UnitAggregateProjectionKind::Field)
                 .map(|field| field.receiver())
             else {
                 return Ok(None);
             };
-            let receiver = self.src.id(self.ungroup(receiver.expression())?);
-            if typed.element_place(receiver).is_some() {
-                return Ok(Some(receiver.expression()));
+            current = self.ungroup(receiver.expression())?;
+            if typed.element_place(self.src.id(current)).is_some() {
+                return Ok(Some(current));
             }
-            current = receiver;
         }
     }
 
@@ -248,11 +408,23 @@ impl Builder<'_> {
         operand: &Operand,
         mode: Mode,
     ) -> Result<Option<ElementOperand>, String> {
-        if operand.two_phase || operand.receiver || mode == Mode::Inout && operand.marker.is_none()
+        // 借出元素字段（含方法 receiver）时，访问范围是整个元素（SPEC-1380）。
+        let field_element = if mode == Mode::Shared {
+            self.element_field_base(operand.value)?
+        } else {
+            None
+        };
+        if field_element.is_none()
+            && (operand.two_phase
+                || operand.receiver
+                || mode == Mode::Inout && operand.marker.is_none())
         {
             return Ok(None);
         }
-        let inner = self.ungroup(operand.value)?;
+        let inner = match field_element {
+            Some(element) => element,
+            None => self.ungroup(operand.value)?,
+        };
         let Some(place) = self.src.typed.element_place(self.src.id(inner)) else {
             return Ok(None);
         };
@@ -403,6 +575,14 @@ impl Builder<'_> {
             })
         {
             return Err("general: nested access to distinct reserved elements".into());
+        }
+        if mode == Mode::Inout
+            && self
+                .element_holds
+                .iter()
+                .any(|&id| self.loans[id].open && self.loans[id].root == local)
+        {
+            return Err("general: exclusive element access under an element field borrow".into());
         }
         let element = match identity {
             ElementIndexIdentity::Known(i) => ElementIndex::Known(i),

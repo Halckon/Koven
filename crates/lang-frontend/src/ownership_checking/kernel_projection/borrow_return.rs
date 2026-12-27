@@ -10,7 +10,6 @@ use crate::{
     parser::{
         BorrowReturnSource, CallArgument, Expression, FunctionResultSource, Item, LiteralKind,
         NameMarker, ParameterModeMarker, PrefixOperator, Statement, StringPart, ValueParameter,
-        VariableKind,
     },
     type_checking::{
         BorrowReturnOrigin, BuiltinType, CallableResultSource, Copyability, ExpressionCategory,
@@ -275,7 +274,7 @@ impl Builder<'_> {
             else {
                 continue;
             };
-            if matches!(kind, VariableKind::BorrowVal(_)) {
+            if kind.borrow_marker().is_some() {
                 return Ok(false);
             }
             let call = self.ungroup(*initializer)?;

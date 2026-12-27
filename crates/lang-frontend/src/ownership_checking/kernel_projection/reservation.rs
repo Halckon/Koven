@@ -161,7 +161,8 @@ impl Builder<'_> {
             Op::BorrowOpen { source, kind, .. } => {
                 *kind == BorrowKind::Exclusive && guarded(&source.local)
             }
-            Op::BorrowUse(_)
+            Op::BorrowRebind { .. }
+            | Op::BorrowUse(_)
             | Op::BorrowClose(_)
             | Op::StorageLive(_)
             | Op::StorageDead(_)
@@ -267,6 +268,7 @@ impl Builder<'_> {
             field: argument.field,
             deep,
             closure: None,
+            cursor: None,
         });
         self.push(
             Op::BorrowOpen {

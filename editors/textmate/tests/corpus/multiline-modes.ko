@@ -4,3 +4,4 @@ fun sample(
 ): Unit {}
 val callback: move (own Thing) -> Unit
 borrow val selected = source
+borrow var cursor = selected

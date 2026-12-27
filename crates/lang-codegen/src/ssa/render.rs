@@ -895,9 +895,9 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             write_entity_id(output, EntityId::Loan(*base))?;
             write!(output, ", {field}")
         }
-        Operation::SharedHeapFieldLoan { .. } | Operation::ExclusiveHeapFieldLoan { .. } => {
-            heap_fields::write(output, operation)
-        }
+        Operation::SharedHeapFieldLoan { .. }
+        | Operation::ExclusiveHeapFieldLoan { .. }
+        | Operation::SharedLoanRebase { .. } => heap_fields::write(output, operation),
         Operation::SharedReborrow { source } => {
             write_op(output, "shared_reborrow", &[EntityId::Loan(*source)])
         }

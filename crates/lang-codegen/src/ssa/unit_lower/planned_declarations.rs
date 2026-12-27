@@ -77,6 +77,14 @@ pub(super) fn declare(
     let mut function_ids = BTreeMap::new();
     let mut callable_returns = BTreeMap::new();
     let mut plans = Vec::new();
+    *types.stored_callables_mut() = closure::stored::collect(
+        parsed_by_source,
+        &instances,
+        &source_plan,
+        names,
+        typed,
+        owned,
+    )?;
     type_plan::intern_map_result_types(module, parsed_by_source, &instances, typed, &mut types)?;
     type_plan::intern_range_get_or_null_results(
         module,
@@ -566,6 +574,22 @@ pub(super) fn declare(
         }
     }
 
+    // 就地调用 `Result` 函数载荷时，借出的也是 callable view。
+    let stored = types.stored_callables().types().clone();
+    for &ty in stored.keys() {
+        if !callable_abi.views().contains_key(&ty) {
+            let span = plans
+                .first()
+                .map(|plan| plan.instance.span())
+                .ok_or(LoweringError {
+                    kind: LoweringErrorKind::MissingFact,
+                    span: None,
+                })?;
+            let view = callable_abi::view_type(module, typed, &mut types, ty, span)?;
+            callable_abi.record_view(ty, view);
+        }
+    }
+    callable_abi.record_stored(stored);
     Ok(DeclaredUnit {
         types,
         function_ids,

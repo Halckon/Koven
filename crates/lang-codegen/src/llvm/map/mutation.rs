@@ -246,7 +246,7 @@ pub(in crate::llvm) fn put<'ctx>(
             "slot_key_ptr",
         )?
     };
-    let slot_key = builder.build_load(types.basic_type(key_ty)?, key_ptr, "slot_key")?;
+    let slot_key = builder.build_load(types.value_storage_type(key_ty)?, key_ptr, "slot_key")?;
     let key_matches = build_key_equal(
         context, llvm, builder, function, types, runtime, module, key_ty, key, slot_key, "put.cmp",
     )?;
@@ -550,7 +550,7 @@ pub(in crate::llvm) fn remove<'ctx>(
             "slot_key_ptr",
         )?
     };
-    let slot_key = builder.build_load(types.basic_type(key_ty)?, key_ptr, "slot_key")?;
+    let slot_key = builder.build_load(types.value_storage_type(key_ty)?, key_ptr, "slot_key")?;
     let key_matches = build_key_equal(
         context, llvm, builder, function, types, runtime, module, key_ty, key, slot_key, "rem.cmp",
     )?;

@@ -31,7 +31,13 @@ impl Checker<'_> {
                     .range_element_place(id)
                     .map(|place| place.element_type())
             });
-        Ok(element.is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly))
+        let ty = match element {
+            Some(ty) => Some(ty),
+            // SPEC-1380：具名容器元素的 MoveOnly 字段（`xs[0].name`）借用同一个元素。
+            None if self.element_field_place(root)?.is_some() => self.typed.expression_type(id),
+            None => None,
+        };
+        Ok(ty.is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly))
     }
 
     /// 比较或 `+` 的任一侧读取 MoveOnly 元素时，整个运算须走两侧只读的路径。
@@ -112,7 +118,7 @@ impl Checker<'_> {
             span,
             self.parsed.ast().expressions().get(consumer)?.span(),
             None,
-        ));
+        ))?;
         Ok(())
     }
 
