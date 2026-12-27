@@ -17,8 +17,12 @@ mod host;
 #[path = "host/output.rs"]
 mod output_host;
 
+#[path = "k04_cases/input.rs"]
+mod input;
+
 use call_cleanup::{Comparison, project};
 use call_graph::with_source;
+use input::{OVERWRITE, REINIT, SOURCE};
 use lang_frontend_kernel::{
     Failure,
     cleanup::{
@@ -30,25 +34,6 @@ use lang_frontend_kernel::{
     },
     graph, ownership,
 };
-
-const SOURCE: &str = r#"
-class Resource(val name: String) { deinit() { println(this.name) } }
-fun consume(own item: Resource): Unit { println("consume") }
-fun replace(flag: Boolean): Unit {
-    var current = Resource("old")
-    val sibling = Resource("sibling")
-    if (flag) {
-        current = Resource("overwritten")
-    } else {
-        consume(current)
-        current = Resource("reinitialized")
-    }
-    println("join")
-}
-"#;
-
-const OVERWRITE: &str = r#"current = Resource("overwritten")"#;
-const REINIT: &str = r#"current = Resource("reinitialized")"#;
 
 const fn site(block: usize, init_index: usize) -> ResourceId {
     ResourceId { block, init_index }
@@ -90,10 +75,7 @@ fn reject(replay: &Replay<'_>, path: &[usize], bad: &[Event]) {
 #[test]
 fn each_arm_drops_only_its_own_replacement_at_exit() -> Result<(), String> {
     for early in [None, Some(OVERWRITE), Some(REINIT)] {
-        let source = match early {
-            Some(stmt) => SOURCE.replace(stmt, &format!("{stmt}\n        return")),
-            None => SOURCE.to_owned(),
-        };
+        let source = input::branch(early);
         with_source(&source, |unit| {
             let r = project(unit, "replace")?;
             assert_eq!(r.compare(&unit.observe()?)?, Comparison::Match);
@@ -186,7 +168,7 @@ fn each_arm_drops_only_its_own_replacement_at_exit() -> Result<(), String> {
 
 #[test]
 fn after_join_only_the_replacement_is_delivered() -> Result<(), String> {
-    let source = SOURCE.replace(r#"println("join")"#, "consume(current)");
+    let source = input::deliver_at_join();
     with_source(&source, |unit| {
         let r = project(unit, "replace")?;
         assert_eq!(r.compare(&unit.observe()?)?, Comparison::Match);

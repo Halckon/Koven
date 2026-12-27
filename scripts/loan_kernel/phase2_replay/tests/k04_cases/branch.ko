@@ -1,0 +1,20 @@
+class Resource(val name: String) { deinit() { println(this.name) } }
+fun consume(own item: Resource): Unit { println("consume") }
+fun replace(flag: Boolean): Unit {
+    var current = Resource("old")
+    val sibling = Resource("sibling")
+    if (flag) {
+        current = Resource("overwritten")
+    } else {
+        consume(current)
+        current = Resource("reinitialized")
+    }
+    println("join")
+}
+
+fun main(): Unit {
+    println("true")
+    replace(true)
+    println("false")
+    replace(false)
+}

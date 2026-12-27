@@ -4,6 +4,10 @@
 
 #[path = "ownership_shadow_cli/captures.rs"]
 mod captures;
+#[path = "ownership_shadow_cli/k03.rs"]
+mod k03;
+#[path = "ownership_shadow_cli/k04.rs"]
+mod k04;
 
 use std::{
     fs,
@@ -17,6 +21,24 @@ static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 struct TestDirectory(PathBuf);
 
 impl TestDirectory {
+    // K03/K04 直接核对关闭影子后的原生效果，与同源离线轨迹分开判定。
+    fn assert_native(&self, source: &str, expected: &str) {
+        let file = self.0.join("main.ko");
+        fs::write(&file, source).expect("source must be writable");
+        let output = Command::new(env!("CARGO_BIN_EXE_kovenc"))
+            .arg("run")
+            .arg(&file)
+            .env_remove(SHADOW)
+            .env_remove("KOVEN_OWNERSHIP_SHADOW_K02")
+            .output()
+            .expect("kovenc run must start");
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{source}\n{output:?}"
+        );
+        assert_eq!(output.stdout, expected.as_bytes(), "{source}\n{output:?}");
+    }
+
     fn create() -> Self {
         let path = std::env::temp_dir().join(format!(
             "koven ownership shadow cli test-{}-{}",
