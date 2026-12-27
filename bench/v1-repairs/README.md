@@ -146,6 +146,7 @@ python3 -B "$WORK/streams/bench/v1/byte_replay.py" "$CLI" "$WORK/byte-out"
 
 只构建 sort、tsort、GoAWK、minigzip、pigz、unpigz 六个入口。运行后核对
 bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
-`--upstream "$WORK/upstream"`，额外执行 Unicode 对照与双向压缩管线，并核对内置样本。
+`--upstream "$WORK/upstream"`，额外执行 166 次 Unicode 对照与双向压缩管线，并核对内置样本。
 参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
+GoAWK 对照包括转义和拼接生成的多字节字符、非法字节、正则替换位置与单字节分隔。
 未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。
