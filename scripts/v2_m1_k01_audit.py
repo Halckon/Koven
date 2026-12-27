@@ -461,7 +461,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if len(endpoints) != 2 or not all(endpoints) or "..." in args.rev_range:
             parser.error("expected base..head for a K02 review")
         try:
-            args.rev_range = "..".join(
+            base, head = (
                 subprocess.check_output(
                     ["git", "rev-parse", "--verify", "--end-of-options", rev + "^{commit}"],
                     cwd=REPO_ROOT, text=True,
@@ -470,7 +470,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         except subprocess.CalledProcessError:
             parser.error("cannot resolve the K02 window")
-    raw = run_git_numstat(args.rev_range)
+        # A..B also accepts unrelated histories and backwards ranges. Neither
+        # measures the effort between two successive states of the project.
+        try:
+            subprocess.check_output(["git", "merge-base", "--is-ancestor", base, head], cwd=REPO_ROOT)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                parser.error("cannot verify the K02 window history")
+            parser.error("K02 base must be a strict ancestor of head")
+        if base == head:
+            parser.error("K02 base must be a strict ancestor of head")
+        args.rev_range = f"{base}..{head}"
+    raw = run_git_numstat(args.rev_range, REPO_ROOT)
     commits = parse_git_numstat_text(raw)
     report = audit_commits(commits, rev_range=args.rev_range, threshold=args.threshold)
 
