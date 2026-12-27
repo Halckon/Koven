@@ -63,6 +63,9 @@
   请求文件的顺序决定报告顺序，同一文件内按声明位置排序。
   单块清理先核对自有槽的符号映射。槽位越界、重复绑定、缺少自有槽映射或清理动作找不到符号时报告内部故障。
   非自有代理槽无需符号，不能承担自有值的释放。
+  [声明索引](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)
+  按本轮文件建立。单块中的形参与局部初始化定位声明，整根转移定位初始化右值。
+  同一条解构语句按 Phase 2 的构造器字段顺序核对槽位，消费式拆分只给移动专属分量建槽。
   单块投影对纯移动值按符号逐次核对释放。覆盖同一个槽三次不再折成一个符号。
   前端可以在最后使用后提前释放，不比较纯移动值的具体释放时刻。多块和闭包仍仅对照集合。
   当语句级 `Nothing` 调用不返回，[对照层](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/divergence.rs)
