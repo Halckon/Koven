@@ -1,5 +1,5 @@
 name: V1 Ledger and wc validation
-run-name: Ledger reports, wc and byte streams · ${{ github.sha }}
+run-name: Ledger, HTTP and byte streams · ${{ github.sha }}
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 55a7909d7b62bfca4aa78ad4cf03e68fec93c4b3
+      REPAIR_REV: a5ff8fb451511e7985a29696d2ca138881172b16
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       CARGO_TERM_COLOR: never
@@ -100,6 +100,59 @@ jobs:
           bash bench/v1/upstream.sh goawk-cli
           python3 -B "$WORK/updated/bench/v1/unicode_checks.py" "$WORK/bytes/goawk" "$WORK/upstream/bin/goawk" \
             | tee "$EVIDENCE/unicode-tests.txt"
+      - name: Replay the 74 cost and exchange examples
+        run: |
+          set -euo pipefail
+          status=0
+          python3 -B "$WORK/updated/bench/v1/ledger_cases.py" "$WORK" "$WORK/target/release/kovenc" \
+            --select='regress/(3314[^/ ]*|xact-price-inference-[^/ ]*|1130)\.test |\b(?:bal|balance)\b.*(?:--basis|-B\b)' \
+            > "$WORK/basis.log" || status=$?
+          cat "$WORK/basis.log"
+          python3 -B - "$WORK/basis.log" "$status" "$EVIDENCE/basis.json" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          log = Path(sys.argv[1]).resolve()
+          folder = Path(log.read_text().splitlines()[0]).resolve()
+          if folder.parent != log.parent or not folder.name.startswith("ledger-suite-"):
+              raise ValueError("invalid suite path")
+          rows = list(map(json.loads, (folder/"cases.jsonl").open()))
+          inventory = sorted(row["id"] for row in rows)
+          passed = sorted(row["id"] for row in rows if row["result"] == "passed")
+          def signature(ids):
+              return hashlib.sha256("\n".join(ids).encode()).hexdigest()
+          if len(inventory) != 74 or signature(inventory) != "7ef3bc24f13bcfc1d6a652aa921e80542e89875e951fa2080bc8c77ac2492375":
+              raise ValueError("unexpected Ledger selection")
+          if int(sys.argv[2]) != int(len(passed) != len(inventory)) or any(row["result"] == "skipped" for row in rows):
+              raise ValueError("incomplete Ledger replay")
+          summary = json.loads((folder/"comparison.json").read_text())
+          counts = {name: sum(r["result"] == name for r in rows) for name in {r["result"] for r in rows}}
+          if counts != summary["results"] or hashlib.sha256((folder/"cases.jsonl").read_bytes()).hexdigest() != summary["cases"]:
+              raise ValueError("incomplete Ledger receipt")
+          for name, size in (("colors",31), ("lots",210), ("uuid_checks",9)):
+              if len(summary[name]) != size or not all(r["match"] for r in summary[name].values()):
+                  raise ValueError(("Ledger supplemental failure",name))
+          outcomes = sorted((r["id"], r["result"], r["exit"]) for r in rows)
+          stamp = hashlib.sha256(json.dumps(outcomes, separators=(",",":")).encode()).hexdigest()
+          if stamp != "83d9b80aa6d2652b2761b81b3f00b94e7d5de38a1d21bdc0110f63f58e4c9e96":
+              raise ValueError("Ledger outcomes changed")
+          records = [{k: row[k] for k in ("id","result","exit","stdout","stderr")} for row in rows]
+          Path(sys.argv[3]).write_text(json.dumps(records, indent=2))
+          if signature(passed) != "315b7112049ef8320aff5c81df6bebaac8872f8388a6a5d742b2a84aa35dff11":
+              raise ValueError("passing IDs changed across hosts")
+          print("Ledger basis:", len(passed), "/", len(rows))
+          PY
+      - name: Compare HTTP ranges and validators on loopback
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh mongoose-cli
+          "$WORK/target/release/kovenc" build --project "$WORK/updated/bench/v1/network/project.toml" \
+            --entry server.run -o "$WORK/http-service"
+          python3 -B "$WORK/updated/bench/v1/http_checks.py" "$WORK/http-service" "$WORK/upstream/bin/mongoose" \
+            | tee "$EVIDENCE/http-ranges.txt"
+      - name: Record single-file and project iteration build outcomes
+        run: |
+          set -euo pipefail
+          python3 -B repair/bench/v1-repairs/iteration_probe.py "$WORK/target/release/kovenc" "$EVIDENCE/iteration.json"
       - name: Keep report receipts
         if: always()
         uses: actions/upload-artifact@v7

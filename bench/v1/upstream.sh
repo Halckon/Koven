@@ -86,11 +86,11 @@ export CC=clang USE_SYSTEMD=no CFLAGS="-std=gnu17"
 python3 "$driver" recovery 2 queue_persistence --current
 python3 "$driver" queue 8 queue_cases '^binlog_(?!v5$)'
 ;;
-extras)
+extras|mongoose-cli)
 checkout mongoose cesanta/mongoose 96cb3f81d145c30883f141fd2fc7b0963b01a422
 make -C mongoose/tutorials/http/http-server CC=clang example
 cp mongoose/tutorials/http/http-server/example bin/mongoose
-python3 "$driver" extras
+if [[ "$1" == extras ]]; then python3 "$driver" extras; fi
 ;;
 *) exit 2 ;;
 esac
