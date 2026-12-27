@@ -8,6 +8,8 @@ mod call_loans;
 mod guarded;
 #[allow(dead_code)]
 mod host;
+#[path = "k03_cases/input.rs"]
+mod input;
 #[allow(dead_code)]
 #[path = "host/output.rs"]
 mod output_host;
@@ -21,27 +23,16 @@ use lang_frontend::ownership_checking::{
 
 #[test]
 fn borrow_same_root_twice_then_consume() -> Result<(), String> {
-    consecutive_calls("left", "right")
+    consecutive_calls(false)
 }
 
 #[test]
 fn exchange_equal_typed_roots_then_consume_second_exclusive_root() -> Result<(), String> {
-    consecutive_calls("right", "left")
+    consecutive_calls(true)
 }
 
-fn consecutive_calls(write: &str, read: &str) -> Result<(), String> {
-    let source = format!(
-        "class Packet(val seq: Int)
-         fun inspect(inout target: Packet, borrow other: Packet) {{}}
-         fun consume(own packet: Packet) {{}}
-         fun transfer() {{
-             var left = Packet(1)
-             var right = Packet(2)
-             inspect(&left, right)
-             inspect(&{write}, {read})
-             consume({write})
-         }}"
-    );
+fn consecutive_calls(exchange: bool) -> Result<(), String> {
+    let source = input::source(exchange);
     call_graph::with_source(&source, |unit| {
         let body = unit.function("transfer")?;
         let graph = body.project()?;
@@ -74,9 +65,16 @@ fn consecutive_calls(write: &str, read: &str) -> Result<(), String> {
         assert_ne!(first_write.id, second_write.id);
         let root = f.named_symbol(second_write.id.expression())?;
         assert_eq!(root, f.named_symbol(value.id.expression())?);
+        let left = f.named_symbol(first_write.id.expression())?;
+        let right = f.named_symbol(first_read.id.expression())?;
+        assert_ne!(left, right);
         assert_eq!(
-            root == f.named_symbol(first_write.id.expression())?,
-            write == "left"
+            (root, f.named_symbol(second_read.id.expression())?),
+            if exchange {
+                (right, left)
+            } else {
+                (left, right)
+            }
         );
         assert!(trace.moves().eq([(take, value.id, root)]));
         assert_eq!(

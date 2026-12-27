@@ -1,7 +1,7 @@
 //! The compiler can only reach the read-only branch. Selection and writes belong to koven.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -26,6 +26,8 @@ pub enum Preparation<'a> {
     Update(&'a str),
     /// Obtain only sources named by an already valid lock.
     Fetch,
+    /// Export only verified local artifacts for this build root.
+    Vendor(&'a Path),
     /// Preflight a build, deferring local project errors to the compiler.
     Build,
 }
@@ -37,6 +39,9 @@ pub fn prepare(path: &Path, mode: Preparation<'_>) -> Result<(), String> {
         Err(_) if matches!(mode, Preparation::Build) => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
+    if let Preparation::Vendor(output) = mode {
+        return vendor(local, manifest_directory(path), output);
+    }
     if !local.has_remote() {
         if matches!(mode, Preparation::Build) {
             return Ok(());
@@ -69,6 +74,46 @@ pub fn prepare(path: &Path, mode: Preparation<'_>) -> Result<(), String> {
         })?;
     }
     Ok(())
+}
+
+fn vendor(local: LocalGraph, dir: &Path, output: &Path) -> Result<(), String> {
+    let output = crate::package::export_target(output)?;
+    for (path, project) in local.nodes.values() {
+        super::check_export_output(path, project, &output)?;
+    }
+    if !local.has_remote() {
+        let graph = local.finish().map_err(|e| e.to_string())?;
+        discovery::discover_graph(graph, ProjectMode::Production).map_err(|e| e.to_string())?;
+        return crate::package::export_directory(&output, |_| Ok(()));
+    }
+
+    let lock = read_lock(dir)?;
+    let mut sources = Sources::new(true)?;
+    sources.materialize(&local, &lock)?;
+    crate::package::export_directory(&output, |stage| {
+        let mut copied = BTreeSet::new();
+        for (_, snapshot) in sources.snapshots.values() {
+            if copied.insert(snapshot) {
+                let name = snapshot.file_name().ok_or("invalid Git snapshot path")?;
+                git_cache::copy_tree(snapshot, &stage.join("git").join(name))?;
+            }
+        }
+        registry::vendor(
+            &lock,
+            &sources.home.join("registry"),
+            &stage.join("registry"),
+        )?;
+
+        // Reopen the copy as an isolated offline cache. No path or verification
+        // result retained from the original cache may satisfy this pass.
+        sources.home = stage.to_owned();
+        sources.snapshots.clear();
+        let paths = sources.materialize(&local, &lock)?;
+        let graph = local.join(&lock, paths)?;
+        discovery::discover_graph(graph, ProjectMode::Production)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    })
 }
 
 pub(super) fn load_graph(path: &Path) -> Result<ProjectGraph, ProjectLoadError> {
@@ -222,11 +267,7 @@ struct Sources {
 
 impl Sources {
     fn new(offline: bool) -> Result<Self, String> {
-        let home = env::var_os("KOVEN_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".koven")))
-            .filter(|p| p.is_absolute())
-            .ok_or("set KOVEN_HOME to an absolute directory")?;
+        let home = crate::package::cache_home().ok_or("set KOVEN_HOME to an absolute directory")?;
         let mut mirrors = toml::Table::new();
         if !offline {
             match fs::read_to_string(home.join("sources.toml")) {

@@ -1,6 +1,9 @@
 //! Offline koven.registry v1 validation and explicit private source preparation.
 mod client;
+mod publish;
+pub(crate) use client::vendor;
 pub use client::{catalog, fetch};
+pub use publish::package;
 
 use std::{collections::BTreeMap, path::Path};
 

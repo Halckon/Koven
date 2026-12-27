@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1225 份）"]
+subgraph Garchive["已完成（archive，1236 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1234,6 +1234,17 @@ subgraph Garchive["已完成（archive，1225 份）"]
   S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
   S1431["S1431<br/>标准流字节写入与字符空白判定"]
   S1432["S1432<br/>普通文件定位写与文件、目录同步"]
+  S1433["S1433<br/>K02 生产接管评审"]
+  S1434["S1434<br/>按锁交付源码与严格离线复现"]
+  S1435["S1435<br/>双工具 Preview 发行与版本切换"]
+  S1436["S1436<br/>私有源发布准备与归属协议验证"]
+  S1438["S1438<br/>K02 拒绝单元整体回退离线验证"]
+  S1439["S1439<br/>K02 双入口诊断与撤回基线"]
+  S1440["S1440<br/>K02 维护成本与逐笔归因复核"]
+  S1441["S1441<br/>K04 分支替换与原生析构顺序"]
+  S1442["S1442<br/>K03 连续独占调用原生对照"]
+  S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
+  S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -2901,13 +2912,24 @@ S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
 S1408 --> S1446
+S1409 --> S1440
 S1410 --> S1417
+S1411 --> S1442
+S1412 --> S1441
 S1413 --> S1418
+S1415 --> S1435
 S1417 --> S1421
+S1417 --> S1439
+S1417 --> S1443
+S1417 --> S1445
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
 S1420 --> S1423
+S1421 --> S1433
+S1421 --> S1438
+S1422 --> S1434
+S1423 --> S1436
 ```
 
 ## 节点链接
@@ -4139,6 +4161,17 @@ S1420 --> S1423
 | SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
 | SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
 | SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
+| SPEC-1433 | archive | [1433-k02-takeover-review.md](1433-k02-takeover-review.md) |
+| SPEC-1434 | archive | [1434-offline-source-delivery.md](1434-offline-source-delivery.md) |
+| SPEC-1435 | archive | [1435-dual-tool-preview.md](1435-dual-tool-preview.md) |
+| SPEC-1436 | archive | [1436-registry-publication.md](1436-registry-publication.md) |
+| SPEC-1438 | archive | [1438-k02-unit-fallback.md](1438-k02-unit-fallback.md) |
+| SPEC-1439 | archive | [1439-k02-entry-parity.md](1439-k02-entry-parity.md) |
+| SPEC-1440 | archive | [1440-k02-cost-evidence.md](1440-k02-cost-evidence.md) |
+| SPEC-1441 | archive | [1441-k04-native-replay.md](1441-k04-native-replay.md) |
+| SPEC-1442 | archive | [1442-k03-native-inout.md](1442-k03-native-inout.md) |
+| SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
+| SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

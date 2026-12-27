@@ -74,6 +74,7 @@ class DependencyContracts(unittest.TestCase):
 
 class CompositionContracts(unittest.TestCase):
     graph_step = "python3 scripts/check_lsp_source_graph.py fixture-target/debug/kovenc fixture-target/debug/lang-lsp"
+    k02_step = "python3 scripts/check_ownership_k02_entries.py --cli fixture-target/debug/kovenc --lsp fixture-target/debug/lang-lsp"
     python_steps = ("check_tutorial", "check_kovenlings", "check_api_examples", "check_agent_pilot",
                     "check_agent_navigation", "check_agent_project_tests")
 
@@ -153,13 +154,13 @@ class CompositionContracts(unittest.TestCase):
                        "unit_recovery_this", "unit_recovery_this_context", "unit_recovery_nominal_error"):
             self.assertEqual(1, targets.count(target))
         self.assertEqual(26, len(cargo))
-        self.assertEqual([self.graph_step] + [self.python_command(step) for step in self.python_steps],
+        self.assertEqual([self.graph_step, self.k02_step] + [self.python_command(step) for step in self.python_steps],
                          [line for line in calls if line.startswith("python3 ")])
 
     def test_each_phase_propagates_failure_and_stops_following_phases(self):
         # The source graph probe follows core and precedes the remaining Cargo phases.
         core = ("--lib", "lang-codegen", "lang-cli", "lang-lsp", "lang-std")
-        for fail in (*core, "check_lsp_source_graph", "ownership_iteration", "numeric_literals",
+        for fail in (*core, "check_lsp_source_graph", "check_ownership_k02_entries", "ownership_iteration", "numeric_literals",
                      "parser_class_family", "parser_prefix_truncation_matrix",
                      "parser_long_invalid_number_boundaries", "parser_token_inventory",
                      "guide_litmus", *self.python_steps):
@@ -176,6 +177,10 @@ class CompositionContracts(unittest.TestCase):
                     ], calls)
                 count = self.python_steps.index(fail) + 1 if fail in self.python_steps else 0
                 prefix = [] if fail in core else [self.graph_step]
+                if prefix and fail != "check_lsp_source_graph":
+                    prefix.append(self.k02_step)
+                if fail == "check_ownership_k02_entries":
+                    self.assertEqual(self.k02_step, calls[-1])
                 self.assertEqual(prefix + [self.python_command(step) for step in self.python_steps[:count]],
                                  [line for line in calls if line.startswith("python3 ")])
 

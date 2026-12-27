@@ -12,6 +12,8 @@ const HELP: &str = "\
 usage: koven resolve <selection>
        koven update <name> <selection>
        koven fetch <selection>
+       koven package --project <project.toml> --registry <url> --version <version> -o <new-directory>
+       koven vendor <selection> -o <new-directory>
        koven build [--offline] <selection> --entry <name> -o <executable>
 
 selection: --project <project.toml> | --workspace <project.toml> --member <name>
@@ -111,6 +113,45 @@ fn dispatch(args: &mut Vec<OsString>) -> Result<bool, String> {
         }
         Some("resolve") => (Preparation::Resolve, tail),
         Some("fetch") => (Preparation::Fetch, tail),
+        Some("package") => {
+            let [
+                project,
+                path,
+                source,
+                registry,
+                release,
+                version,
+                flag,
+                output,
+            ] = tail
+            else {
+                return Err(HELP.into());
+            };
+            if project != "--project"
+                || source != "--registry"
+                || release != "--version"
+                || flag != "-o"
+                || ![path, registry, version, output].into_iter().all(value)
+            {
+                return Err(HELP.into());
+            }
+            lang_cli::package::registry::package(
+                Path::new(path),
+                registry.to_str().ok_or(HELP)?,
+                version.to_str().ok_or(HELP)?,
+                Path::new(output),
+            )?;
+            return Ok(true);
+        }
+        Some("vendor") => {
+            let [selection @ .., flag, output] = tail else {
+                return Err(HELP.into());
+            };
+            if flag != "-o" || !value(output) {
+                return Err(HELP.into());
+            }
+            (Preparation::Vendor(Path::new(output)), selection)
+        }
         Some("update") => {
             let (name, rest) = tail.split_first().filter(|(n, _)| value(n)).ok_or(HELP)?;
             (Preparation::Update(name.to_str().ok_or(HELP)?), rest)

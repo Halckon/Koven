@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.loan_kernel.kernel_differential import load_unique_json  # noqa: E402
 from scripts.loan_kernel.ir0_attribution_sampler import (  # noqa: E402
     AttributionEntry,
     CommitRecord,
@@ -290,6 +291,57 @@ def audit_commits(
     )
 
 
+def review_k02(report: AuditReport, ledger: dict) -> dict:
+    """Reconcile human attribution with the full fix population, including exclusions."""
+    if not isinstance(ledger, dict) or set(ledger) != {"range", "fixes", "overhead_minutes"}:
+        raise ValueError("expected range, fixes and overhead_minutes")
+    if ledger["range"] != report.rev_range:
+        raise ValueError("review belongs to a different window")
+    if not isinstance(ledger["fixes"], list):
+        raise ValueError("expected a list of reviewed fixes")
+
+    def minutes(value):
+        if value is not None and (type(value) is not int or value < 0):
+            raise ValueError("cost must be non-negative whole minutes or null")
+        return value
+
+    remaining = {row.sha: row for row in report.fix_rows}
+    overhead = minutes(ledger["overhead_minutes"])
+    matched = measured = delta = 0
+    for item in ledger["fixes"]:
+        if not isinstance(item, dict) or not isinstance(item.get("sha"), str):
+            raise ValueError("expected a full fix SHA")
+        row = remaining.pop(item["sha"], None)
+        if row is None:
+            raise ValueError("repeated fix or fix outside the audited window")
+        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
+            raise ValueError(f"missing review basis for {row.sha}")
+        fields = {"sha", "scope", "reason"}
+        if item.get("scope") == "excluded" and set(item) == fields:
+            continue
+        if (item.get("scope") != "matched" or not row.legacy_fe_files
+                or set(item) != fields | {"legacy_minutes", "candidate_minutes"}):
+            raise ValueError(f"invalid K02 comparison for {row.sha}")
+        matched += 1
+        old = minutes(item["legacy_minutes"])
+        new = minutes(item["candidate_minutes"])
+        if old is not None and new is not None:
+            measured += 1
+            delta += old - new
+    if remaining:
+        raise ValueError("unreviewed fixes: " + ", ".join(sorted(remaining)))
+
+    net = None
+    if not matched:
+        status = "NO_MATCHED_REPAIRS"
+    elif measured < matched or overhead is None:
+        status = "MISSING_COSTS"
+    else:
+        net = delta - overhead
+        status = "POSITIVE_DELTA" if net > 0 else "NO_NET_SAVING"
+    return {"matched": matched, "measured": measured, "net_minutes": net, "status": status}
+
+
 def format_markdown(report: AuditReport) -> str:
     dp = report.dual_path_cost
     lines = [
@@ -397,16 +449,53 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Emit Markdown summary tables (default if --json is not set).",
     )
+    parser.add_argument(
+        "--k02-review", type=Path,
+        help="Reconcile this window with an explicit, per-fix K02 cost review.",
+    )
     args = parser.parse_args(argv)
 
+    if args.k02_review:
+        # Two ranges can have the same fixes but different rollout costs.
+        endpoints = args.rev_range.split("..")
+        if len(endpoints) != 2 or not all(endpoints) or "..." in args.rev_range:
+            parser.error("expected base..head for a K02 review")
+        try:
+            args.rev_range = "..".join(
+                subprocess.check_output(
+                    ["git", "rev-parse", "--verify", "--end-of-options", rev + "^{commit}"],
+                    cwd=REPO_ROOT, text=True,
+                ).strip()
+                for rev in endpoints
+            )
+        except subprocess.CalledProcessError:
+            parser.error("cannot resolve the K02 window")
     raw = run_git_numstat(args.rev_range)
     commits = parse_git_numstat_text(raw)
     report = audit_commits(commits, rev_range=args.rev_range, threshold=args.threshold)
 
+    review = None
+    if args.k02_review:
+        try:
+            ledger = load_unique_json(args.k02_review.read_bytes())
+            review = review_k02(report, ledger)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+
     if args.json:
-        print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
+        result = asdict(report)
+        if review:
+            result["k02_review"] = review
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(format_markdown(report))
+        if review:
+            net = review["net_minutes"]
+            print("\n### K02 reviewed repair costs\n")
+            print(f"Matched {review['matched']}/{report.in_scope_fix_commits}, "
+                  f"measured pairs {review['measured']}, "
+                  f"net minutes {net if net is not None else 'unknown'} "
+                  f"(`{review['status']}`).")
     return 0
 
 
