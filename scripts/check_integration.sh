@@ -13,6 +13,7 @@ bash scripts/check_core.sh
 # Both integration crates have just built their public binaries in this target.
 debug_dir="${CARGO_TARGET_DIR:-target}/debug"
 python3 scripts/check_lsp_source_graph.py "$debug_dir/kovenc" "$debug_dir/lang-lsp"
+python3 scripts/check_ownership_k02_entries.py --cli "$debug_dir/kovenc" --lsp "$debug_dir/lang-lsp"
 cargo test --locked -p lang-frontend --test ownership_iteration
 cargo test --locked -p lang-frontend --test unit_iteration_nested_capture_scope
 cargo test --locked -p lang-frontend --test unit_iteration_sources

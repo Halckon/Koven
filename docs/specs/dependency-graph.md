@@ -13,6 +13,13 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
+  S1438["S1438<br/>K02 拒绝单元整体回退离线验证"]
+  S1439["S1439<br/>K02 双入口诊断与撤回基线"]
+  S1440["S1440<br/>K02 维护成本与逐笔归因复核"]
+  S1441["S1441<br/>K04 分支替换与原生析构顺序"]
+  S1442["S1442<br/>K03 连续独占调用原生对照"]
+  S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
+  S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -37,6 +44,13 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1408
+ARCH --> S1438
+ARCH --> S1439
+ARCH --> S1440
+ARCH --> S1441
+ARCH --> S1442
+ARCH --> S1443
+ARCH --> S1445
 ```
 
 ## 节点链接
@@ -46,6 +60,13 @@ ARCH --> S1408
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
+| SPEC-1438 | active | [1438-k02-unit-fallback.md](active/1438-k02-unit-fallback.md) |
+| SPEC-1439 | active | [1439-k02-entry-parity.md](active/1439-k02-entry-parity.md) |
+| SPEC-1440 | active | [1440-k02-cost-evidence.md](active/1440-k02-cost-evidence.md) |
+| SPEC-1441 | active | [1441-k04-native-replay.md](active/1441-k04-native-replay.md) |
+| SPEC-1442 | active | [1442-k03-native-inout.md](active/1442-k03-native-inout.md) |
+| SPEC-1443 | active | [1443-k02-multifile.md](active/1443-k02-multifile.md) |
+| SPEC-1445 | active | [1445-k02-whole-move-matrix.md](active/1445-k02-whole-move-matrix.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
