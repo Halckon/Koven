@@ -125,3 +125,16 @@ python3 -B bench/v1-repairs/programs/wc_checks.py "$WORK/current-wc" --previous 
 不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30 条 UTF-8
 定向样本，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
 en_US.UTF-8 时，可使用 wc_checks.py /path/to/wc --gnu 复核样本。
+
+## 定向复跑标准流
+
+```sh
+python3 -B bench/v1-repairs/stage.py "$WORK/streams"
+python3 -B "$WORK/streams/bench/v1/byte_replay.py" "$CLI" "$WORK/byte-out"
+```
+
+只构建 sort、tsort、GoAWK、minigzip、pigz、unpigz 六个入口。运行后核对
+bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
+`--upstream "$WORK/upstream"`，额外执行 Unicode 对照与双向压缩管线，并核对内置样本。
+参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
+未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。
