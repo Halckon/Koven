@@ -53,10 +53,16 @@
   保留完整文件的三条 L0131，另行只读运行历史规划器。它与内核回放按[原文指纹和区间](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/rejected_witness.rs)
   核对同一形参在函数体出口的一次无条件析构。隔离源码不能替代原文件。
   正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
+  [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
+  拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
+  [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
+  核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。CLI 汇总中的 agree_cleanup 包括未发布清理的接受项。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
+  [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
-  旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作，逐路径实例与次序来自离线模型。
+  旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
+  [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。
   一臂移出后未重建的条件清理保留延后状态。
 
 ## 实现与测试位置
