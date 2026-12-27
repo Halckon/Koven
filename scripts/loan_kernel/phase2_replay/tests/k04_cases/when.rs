@@ -1,7 +1,13 @@
 //! SPEC-1457：B04 不构造 when 图。直接使用通用投影，并从同源样例独立列出每条路径的预期。
+#[path = "static_drops.rs"]
+mod static_drops;
+
 use super::*;
 use lang_frontend::{
-    ownership_checking::{UnitValueDeliveryKind, kernel_projection::project_function},
+    ownership_checking::{
+        UnitDropPoint, UnitDropTarget, UnitValueDeliveryKind, kernel_projection::project_function,
+    },
+    source::Span,
     type_checking::UnitCallTarget,
 };
 use lang_frontend_kernel::input::{Edge, Input, Op};
@@ -168,7 +174,7 @@ fn projected_when_paths_keep_the_selected_instance() -> Result<(), String> {
                 .observe()?
                 .validate()
                 .map_err(|_| "incomplete when ownership")?;
-            // 正式单元只核对静态交付点。汇合后交付的是哪个实例，由路径重放核对。
+            // 汇合后交付的是哪个实例，由路径重放核对。
             let target = unit.function("consume")?;
             let moves = owned.ownership().value_deliveries();
             assert_eq!(moves.len(), if deliver { 2 } else { 1 });
@@ -199,7 +205,50 @@ fn projected_when_paths_keep_the_selected_instance() -> Result<(), String> {
                         .is_some_and(|p| p.is_root() && p.root() == root)
                 );
             }
-            check_paths(&source, projected.single()?, early, deliver)
+            let actual: Vec<_> = owned
+                .ownership()
+                .drops()
+                .iter()
+                .map(|d| {
+                    assert!(!d.is_conditional_temporary());
+                    (d.point(), d.target(), d.value_origin())
+                })
+                .collect();
+            check_paths(&source, projected.single()?, early, deliver)?;
+            let expected = static_drops::expected(unit, &source, early, deliver)?;
+            let check = |drops: &[static_drops::Row]| {
+                if drops != expected {
+                    return Err(format!(
+                        "different static drops: {drops:?}, expected {expected:?}"
+                    ));
+                }
+                Ok(())
+            };
+            check(&actual)?;
+            // 两条 main 打印动作之前是 replace 的最后一次清理。交付后仅余 sibling。
+            let last = actual.len() - 3;
+            let sibling = if deliver { last } else { last - 1 };
+            let mut wrong = actual.clone();
+            wrong.swap(last - 1, last);
+            assert!(check(&wrong).is_err(), "swapped cleanup order");
+            // 在覆盖旧值处分别替换根、清理时机和来源，不改变路径或清理次数。
+            let (point, current, old) = actual[2];
+            for row in [
+                (point, actual[sibling].1, old),
+                (actual[last].0, current, old),
+                (point, current, actual[last].2),
+            ] {
+                wrong.clone_from(&actual);
+                wrong[2] = row;
+                assert!(check(&wrong).is_err(), "wrong replacement: {row:?}");
+            }
+            if early.is_some() {
+                // 两个出口清理同一槽，只交换两臂的构造来源。
+                wrong.clone_from(&actual);
+                wrong[last].2 = actual[4].2;
+                assert!(check(&wrong).is_err(), "origin on the returning arm");
+            }
+            Ok(())
         })?;
     }
     Ok(())

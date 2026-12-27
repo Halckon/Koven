@@ -219,16 +219,6 @@ fn selected_call(
     Ok((owner, (site.id, arg.id, symbol, span, formal.span())))
 }
 
-fn function_block(body: &Body<'_>) -> Result<UnitStatementId, String> {
-    let f = body.facts();
-    f.ast
-        .statements()
-        .iter()
-        .find(|(_, s)| s.span() == body.span() && matches!(s.payload(), Statement::Block { .. }))
-        .map(|(id, _)| UnitStatementId::new(f.unit, id))
-        .ok_or_else(|| "missing block".into())
-}
-
 // 内核的字节坐标不含 SourceId。投影时一并保留实际声明，禁止从待比较的 Body 补造来源。
 struct Projected {
     declaration: Span,
@@ -293,7 +283,7 @@ fn check_with_targets(
     {
         return Err("projection source or declaration differs".into());
     }
-    let root = function_block(body)?.statement();
+    let root = body.block_id()?.statement();
     let statements = f.block(root)?;
     let params = body.signature().parameters();
     if !matches!(source.edge, Edge::Return)
@@ -524,7 +514,7 @@ fn check_rejected_take(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result
     if !take.errors.is_empty()
         || !take.moves.is_empty()
         || parameter.symbol() != Some(*owner)
-        || *exit != function_block(&body)?
+        || *exit != body.block_id()?
         || !rejected_witness::matches_take(
             source,
             body.declaration().name(),
@@ -831,8 +821,7 @@ fn unpublished_take_still_requires_its_own_lexical_drop() -> Result<(), String> 
         );
         let (point, parameter, origin) = rows[0].drops[0];
         let (call, _, other, moved, _) = rows[1].moves[0];
-        let wrong_exit =
-            UnitDropPoint::AfterStatement(function_block(&unit.function("repeatedMove")?)?);
+        let wrong_exit = UnitDropPoint::AfterStatement(unit.function("repeatedMove")?.block_id()?);
         // 截出的 take 仍在原位置。数值相同的字节区间不能抵消另一份 SourceMap 的身份。
         let [foreign] = with_source(isolated_source(), |other| references(other, &["take"]))?
             .try_into()
