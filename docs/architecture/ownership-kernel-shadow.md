@@ -50,6 +50,7 @@
   对单块无接收者直接调用的名称实参，L0131 还按 Phase 2 的实参映射逐条核对
   [已选形参](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)。
   按值、共享及独占传参均要求标签位于历史移动点之后，声明文件与区间一致。
+  已投影的按值和共享实参若仅给名称加括号，L0131 的形参映射使用内层名称位置。
   [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
   已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
   [离线诊断候选](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/candidate.rs)以完整内核拒绝序列和同轮定型结果

@@ -115,6 +115,10 @@ impl Declarations {
                     let site = (id, parameter.span());
                     // 透明分组不改变根，但共享冲突使用包含括号的实参区间。
                     parameters.insert(bytes(value.span()), site);
+                    // L0131 指向括号内的名称。
+                    if inner.span() != value.span() {
+                        parameters.insert(bytes(inner.span()), site);
+                    }
                     // 已移出的 inout 实参定位名称，独占冲突定位显式 &。
                     if let Some(ParameterModeMarker::Inout(marker)) = arg.mode_marker {
                         parameters.insert(bytes(marker), site);

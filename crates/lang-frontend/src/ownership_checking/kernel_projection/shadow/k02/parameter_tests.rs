@@ -101,6 +101,42 @@ fun probe(own a: Handle, own b: Handle, own c: Handle): Unit {
     with_probe(caller, provider, check_moved_arguments);
 }
 
+#[test]
+fn grouped_moved_arguments_still_require_the_selected_parameter() {
+    let provider = "package p
+fun take(own p: Handle): Unit {}
+fun see(h: Handle): Unit {}";
+    let caller = "package p
+class Handle(val id: Int) { deinit() {} }
+fun probe(own a: Handle) {
+    take(a)
+    see(((a)))
+    take((a))
+}";
+    with_probe(caller, provider, |sources, _, peer, original, compare| {
+        assert_eq!(
+            compare(original),
+            K02Outcome::AgreeDiagnostics { rejected_count: 2 }
+        );
+        for (i, diag) in original.iter().enumerate() {
+            assert_eq!(sources.slice(diag.primary_span()).unwrap(), "a");
+            let [
+                DiagnosticDetail::Label(prior),
+                DiagnosticDetail::Label(formal),
+            ] = diag.details()
+            else {
+                panic!("{diag:?}")
+            };
+            assert_eq!(formal.span().source_id(), peer);
+            let mut changed = original.to_vec();
+            changed[i] = with_labels(sources, diag, &[(prior.span(), prior.message())]);
+            assert!(
+                matches!(compare(&changed), K02Outcome::DiagnosticLabelDiffers {index, ..} if index == i)
+            );
+        }
+    });
+}
+
 fn check_moved_arguments(
     sources: &SourceMap,
     user: SourceId,
