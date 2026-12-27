@@ -2,6 +2,7 @@
 //!
 //! 严格维持 ADR-0048 只读边界：不修改任何前端诊断或 lowering facts，仅在单块直线 MoveOnly
 //! 切片上并行运行 `linear_diagnostics` 与 `cleanup::dag_flags`，并与前端公开产物逐项核对。
+mod declarations;
 mod divergence;
 
 use super::{FrontendDiag, collect_frontend_diags, expected_frontend_code};
@@ -23,7 +24,8 @@ use lang_frontend_kernel::{
     },
 };
 
-use super::super::{Projection, project_function};
+use super::super::{Projection, project_function, source::Source};
+use declarations::Declarations;
 use std::collections::HashMap;
 
 /// 单个顶层函数的 K02 多错与清理影子对照结论。
@@ -158,6 +160,7 @@ pub fn k02_shadow_compare(
     }
     let index = names.index();
     let mut rows = Vec::new();
+    let mut sites = HashMap::new();
     for decl in index.declarations() {
         if decl.kind() != SymbolKind::Function {
             continue;
@@ -201,6 +204,14 @@ pub fn k02_shadow_compare(
                     project_function(text, ast, names, typed, decl),
                     &collect_frontend_diags(owned.diagnostics(), source, start, end),
                     owned,
+                    sites.entry(decl.source_unit()).or_insert_with(|| {
+                        Declarations::new(&Source {
+                            ast,
+                            names,
+                            typed,
+                            unit: decl.source_unit(),
+                        })
+                    }),
                 ),
                 Err(error) => K02Outcome::KernelFailed {
                     reason: error.to_string(),
@@ -235,6 +246,7 @@ fn compare_projection(
     projection: Result<Projection, String>,
     inside: &[FrontendDiag],
     owned: &CompilationUnitOwnership,
+    declarations: &Declarations,
 ) -> K02Outcome {
     let rejects: Vec<&FrontendDiag> = inside.iter().filter(|d| !d.unsupported).collect();
     if !inside.is_empty() && rejects.is_empty() {
@@ -338,7 +350,7 @@ fn compare_projection(
         return K02Outcome::AgreeAcceptedWithoutUnitDrops;
     }
 
-    compare_cleanup(&projection, &plan, owned)
+    compare_cleanup(&projection, &plan, owned, declarations)
 }
 
 /// 递归收集带 lambda 体与借用返回来源错误的完整多错误列表，按前端捕获跳过规则、静音循环回边
@@ -536,6 +548,7 @@ fn compare_cleanup(
     projection: &Projection,
     plan: &lang_frontend_kernel::cleanup::FlowFlagPlan,
     owned: &CompilationUnitOwnership,
+    declarations: &Declarations,
 ) -> K02Outcome {
     // 两侧都依赖这张映射。若同时跳过无符号的清理，缺证会被误报成一致。
     // 只约束已接受的单块：借用代理没有所有权，匿名逃逸在诊断阶段已拒绝。
@@ -561,6 +574,11 @@ fn compare_cleanup(
         return invalid();
     }
 
+    if !declarations.matches(&projection.input, &by_local) {
+        return K02Outcome::KernelFailed {
+            reason: "cleanup: symbol does not match its declaration".into(),
+        };
+    }
     let entry = projection.input.entry;
     let mut lexical_events: Vec<_> = plan
         .overwrites
