@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: 21f7819cbd5f92c9e3ccf0c89e643621d1845439
+      REPAIR_REV: ea27f7686d5ebb3f2e4f12f951be4053280087e0
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C
       FROZEN_REV: 127ac7f784cc437371824f0f7dd882f6d7856c58
@@ -162,6 +162,10 @@ jobs:
           sha256sum bench/v1/streams/{field.ko,cat.patch,streams.py} >> "$EVIDENCE/streams-revision.txt"
           (
             cd repair
+            cargo test --locked -p lang-frontend --test type_checking -- remaining_case:: | tee "$EVIDENCE/flow-tests.txt"
+            cargo test --locked -p lang-cli --test project_cli -- enum_guard_payload_survives_a_second_test | tee "$EVIDENCE/retest.txt"
+            grep -F 'test result: ok. 9 passed; 0 failed; 0 ignored;' "$EVIDENCE/flow-tests.txt"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$EVIDENCE/retest.txt"
             cargo test --locked -p lang-cli --test project_cli -- result_error_field:: | tee "$EVIDENCE/field-tests.txt"
             cargo test --locked -p lang-cli --test native_cli -- io_stdout:: io_stderr:: text_trim:: | tee "$EVIDENCE/byte-tests.txt"
             cargo test --locked -p lang-cli --test native_cli -- io_file:: io_directory:: | tee "$EVIDENCE/file-tests.txt"
