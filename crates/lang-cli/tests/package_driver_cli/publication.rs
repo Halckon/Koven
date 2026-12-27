@@ -85,6 +85,7 @@ fn invalid_release_never_exposes_partial_output() {
 struct Mirror<'a> {
     root: PathBuf,
     owner: &'a str,
+    pending_owner: Option<&'a str>,
     publisher: &'a str,
 }
 
@@ -105,11 +106,19 @@ impl<'a> Mirror<'a> {
         fs::rename(candidate, &self.root).unwrap();
         Ok(())
     }
-    fn transfer(&mut self, actor: &str, successor: &'a str) -> Result<(), &'static str> {
-        if actor != self.owner {
+    fn initiate_transfer(&mut self, actor: &str, successor: &'a str) -> Result<(), &'static str> {
+        if actor != self.owner || actor == successor {
             return Err("forbidden");
         }
-        self.owner = successor;
+        self.pending_owner = Some(successor);
+        Ok(())
+    }
+    fn accept_transfer(&mut self, actor: &'a str) -> Result<(), &'static str> {
+        if self.pending_owner != Some(actor) {
+            return Err("forbidden");
+        }
+        self.owner = actor;
+        self.pending_owner = None;
         Ok(())
     }
     fn yank(&self, actor: &str) -> Result<(), &'static str> {
@@ -142,6 +151,7 @@ fn a_withdrawn_release_can_still_reproduce_an_existing_lock() {
     let mut mirror = Mirror {
         root: app.0.join("mirror"),
         owner: "owner",
+        pending_owner: None,
         publisher: "maintainer",
     };
     ok(package(&app, "1.0.0", "staging"));
@@ -168,10 +178,6 @@ fn a_withdrawn_release_can_still_reproduce_an_existing_lock() {
     write(&path, good);
     mirror.publish("maintainer", &candidate).unwrap();
     ok(package(&app, "1.0.0", "staging"));
-    assert_eq!(
-        mirror.publish("owner", &candidate).unwrap_err(),
-        "duplicate"
-    );
     let a = mirror.consumer();
     let b = mirror.consumer();
     for consumer in [&a, &b] {
@@ -180,9 +186,40 @@ fn a_withdrawn_release_can_still_reproduce_an_existing_lock() {
     }
     let lock = a.lock();
     assert_eq!(lock, b.lock());
-    assert_eq!(mirror.transfer("maintainer", "other"), Err("forbidden"));
-    mirror.transfer("owner", "other").unwrap();
+    assert_eq!(
+        mirror.initiate_transfer("maintainer", "other"),
+        Err("forbidden")
+    );
+    assert_eq!(mirror.initiate_transfer("owner", "owner"), Err("forbidden"));
+    mirror.initiate_transfer("owner", "other").unwrap();
+    assert_eq!(mirror.yank("other"), Err("forbidden"));
+    assert_eq!(
+        mirror.publish("other", &candidate).unwrap_err(),
+        "forbidden"
+    );
+    for actor in ["stranger", "maintainer", "owner"] {
+        assert_eq!(mirror.accept_transfer(actor), Err("forbidden"));
+    }
+    // Only authorized publishers reach the single-release duplicate check.
+    assert_eq!(
+        mirror.publish("owner", &candidate).unwrap_err(),
+        "duplicate"
+    );
+    mirror.accept_transfer("other").unwrap();
+    assert_eq!(mirror.accept_transfer("other"), Err("forbidden"));
+    assert_eq!(
+        mirror.publish("owner", &candidate).unwrap_err(),
+        "forbidden"
+    );
     assert_eq!(mirror.yank("owner"), Err("forbidden"));
+    assert_eq!(
+        mirror.initiate_transfer("owner", "stranger"),
+        Err("forbidden")
+    );
+    for actor in ["other", "maintainer"] {
+        assert_eq!(mirror.publish(actor, &candidate).unwrap_err(), "duplicate");
+    }
+    assert_eq!(mirror.yank("maintainer"), Err("forbidden"));
     mirror.yank("other").unwrap();
     let c = mirror.consumer();
     fails(c.run(RESOLVE), "textkit");
