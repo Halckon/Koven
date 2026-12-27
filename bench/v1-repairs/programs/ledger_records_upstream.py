@@ -1,0 +1,81 @@
+"""Run 34 additional original assertions outside the 211-report selection."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from ledger_cases import direct, run_one
+
+
+# The parent verifies the checkout, fixture tree and original report inventory.
+# Each key is an upstream regress file and the line of its test terminator.
+EXTRA = {
+    "1054": (28, 37),
+    "1197": (22, 28, 42),
+    "2205_a": (15,),
+    "coverage-display-amount-total": (10,),
+    "coverage-report-t-T": (7,),
+    "display-total-lot-annotations": (20, 28, 34, 48, 52, 59, 65, 71, 76),
+    "display-total-readers": (21, 26, 30, 35, 40, 47),
+    "flat-unrealized": (84,),
+    "lookup-function-names": (163,),
+    "register-base-rounding": (24, 31, 43, 49),
+    "register-rounding-hidden-postings": (35, 46, 56, 74, 82),
+}
+
+
+def check(source, reference, candidate, output):
+    sys.path.insert(0, str(source / "test"))
+    import RegressTests
+    from LedgerHarness import LedgerHarness, sanitized_env
+
+    class Commands(LedgerHarness):
+        def run(self, command, verify=None, gmalloc=None, columns=True, now=None):
+            argv = [self.ledger, "--args-only"]
+            if columns:
+                argv.append("--columns=80")
+            if now:
+                argv.append("--now=" + now)
+            words, stream, chain = direct(command, self.sourcepath)
+            if stream or chain:
+                raise ValueError(("expected direct command", command))
+            self.process = subprocess.Popen([*argv, *words], cwd=folder, env=sanitized_env(),
+                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, start_new_session=True)
+            return self.process
+
+        def communicate(self, process, input=None):
+            result = super().communicate(process, input)
+            if result is None:
+                raise TimeoutError("upstream Ledger assertion timed out")
+            self.evidence.update(stdout=sha256(result[0]).hexdigest(), stderr=sha256(result[1]).hexdigest())
+            return result
+
+    rows = {}
+    for side, app in (("reference", reference), ("candidate", candidate)):
+        with tempfile.TemporaryDirectory() as folder:
+            harness = Commands(app, source, timeout=5)
+            RegressTests.harness = harness
+            for name, numbers in EXTRA.items():
+                with RegressTests.RegressFile(source / "test/regress" / (name + ".test")) as entry:
+                    while case := entry.read_test():
+                        if entry.line_num not in numbers:
+                            continue
+                        key = f"regress/{name}.test#{entry.line_num}"
+                        row = rows.setdefault(key, {})
+                        if side in row:
+                            raise ValueError(("duplicate Ledger case", key))
+                        row[side] = {}
+                        run_one(entry, case, harness, row[side])
+    if len(rows) != 34 or any(r["reference"]["result"] != "passed" for r in rows.values()):
+        raise ValueError("incomplete or failing Ledger reference")
+    failures = [key for key, r in rows.items() if r["reference"] != r["candidate"]]
+    output.write_text(json.dumps(rows, indent=2) + "\n")
+    print("original Ledger assertions", len(rows) - len(failures), "/", len(rows), failures)
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    sys.exit(check(*(Path(arg).resolve() for arg in sys.argv[1:])))

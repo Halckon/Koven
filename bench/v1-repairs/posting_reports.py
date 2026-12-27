@@ -8,9 +8,18 @@ import sys
 from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
-# SPEC-1449, native Linux 52136909685. Compare every prior pass, not just a count.
-PREVIOUS = "2d6d04a2242eca484106a6ea56cec1f36f061017703b2606c5c33c0f5ef54aae"
-ADDED = {f"regress/unrealized-excluded-reports.test#{n}" for n in (151, 163, 194)}
+# SPEC-1463, native Linux 52145160433. Retain the digest of all 155 prior passes.
+PREVIOUS = "a6b2a183a94cbb16c36ad82eae1ac5e9bfda583476755ef085a40d43afcd27ae"
+ADDED = {
+    f"regress/{name}.test#{line}"
+    for name, lines in (
+        ("1054", (45,)), ("1556", (32,)), ("register-base-rounding", (37,)),
+        ("register-rounding-hidden-postings", (64,)), ("sort-exchange-report-date", (55, 60)),
+        ("sort-key-report-scope", (76,)), ("display-total-lot-annotations", (43,)),
+        ("flat-unrealized", (91,)),
+    )
+    for line in lines
+}
 
 
 def validate(rows):
@@ -19,7 +28,7 @@ def validate(rows):
     signature = sha256(json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if signature != PREVIOUS:
         raise ValueError("prior passing report inventory or output changed")
-    failed = sorted(k for k in REPORT_REQUIRED if rows[k]["result"] != "passed")
+    failed = sorted(k for k in REPORT_REQUIRED | ADDED if rows[k]["result"] != "passed")
     if failed:
         raise ValueError(("targeted reports failed", failed))
 
@@ -32,6 +41,10 @@ def main(work, compiler, programs, output):
     folder, rows, summary = replay("posting", work, compiler, programs, output, reports=True)
     validate(rows)
     print("Ledger reports", summary["results"])
+    subprocess.run([sys.executable, "-B", programs/"ledger_records_upstream.py", work/"upstream/ledger",
+                    work/"upstream/bin/ledger", folder/"ledger", output/"extra.json"], check=True, timeout=120)
+    subprocess.run([sys.executable, "-B", programs/"ledger_record_checks.py", work/"upstream/bin/ledger",
+                    folder/"ledger", output/"records.json"], check=True, timeout=180)
     subprocess.run([sys.executable, "-B", programs/"posting_checks.py", work/"upstream/bin/ledger",
                     folder/"ledger", output/"posting-checks.json"], check=True, timeout=180)
 

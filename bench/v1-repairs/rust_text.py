@@ -17,8 +17,8 @@ from bench_run import sha256_file
 
 
 SUITES = {
-    "xsv": (["test_" + name + "::" for name in ("count", "select", "fmt", "slice", "fixlengths")],
-            "76ae06b766b733d64a05f12b23e0fe7a966934ce6f6e98001b32f0afba7ed5a2"),
+    "xsv": (["test_" + name + "::" for name in ("count", "select", "fmt", "slice", "fixlengths", "sort", "search")],
+            "e2756645d02b72639d78969ca97139f40476088275c5fff665d0b724fb5c103f"),
     "rg": (["max_columns", "encoding", "byte_offset", "utf16", "crlf", "notutf8"],
            "17b5bfe7ec8e869949652dfedc9640a66743ead7d6ca1bbeff7c641638793b80"),
 }
