@@ -20,7 +20,8 @@ REPORT_PASSES = "c79846d85173e3c8b118df7ec9548f81e2eedf263b8ef9732c60e36bbe25e03
 REPORT_REQUIRED = {"baseline/opt-dc-inferred.test#23"} | {
     f"regress/{name}.test#{line}"
     for name, lines in (("1845", (20,)), ("3231", (87,)), ("3232", (53, 61, 70, 76)),
-                        ("3279", (110,)), ("697", (21, 35)), ("868", (45,)), ("870", (31,)),
+                        ("3279", (110,)), ("3314_lot_gains", (33,)),
+                        ("697", (21, 35)), ("868", (45,)), ("870", (31,)),
                         ("999-b", (21,)), ("unrealized-footing-debit-credit", (23, 32)),
                         ("unrealized-footing-two-lots", (54,)), ("unrealized-grouped-lot-sale", (58,)),
                         ("unrealized-lot-price-fallback", (61,)), ("unrealized-null-commodity", (52,)),
@@ -152,7 +153,7 @@ def main(work, compiler, before, after, output, reports=False):
     if not reports:
         subprocess.run([sys.executable, "-B", after/"include_checks.py", folder/"ledger", work/"upstream"],
                        cwd=work, check=True, timeout=120)
-    suites = (("fx", 541),)
+    suites = (("fx", 576),)
     if not reports:
         suites += (("rewrite", 70), ("valuation", 90))
     for name, count in suites:

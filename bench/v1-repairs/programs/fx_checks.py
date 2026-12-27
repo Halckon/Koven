@@ -485,6 +485,108 @@ check("""2024/01/01 Cash
     Assets:Other    -7 USD
 """, 'reg --dc --collapse Stock --invert')
 
+# Each [] group settles independently of real and informational postings.
+# Compare quantities so display rounding cannot hide fractional lot gains.
+check("""2025/01/01 Trade
+    [Stock]  1 GAL {$2} @@ $3
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Separate groups
+    Assets:Stock  10 GAL {$2.00} @@ $25.30
+    [Budget:Stock]  11 GAL {$2.10} @@ $25.37
+    Assets:Offset
+    [Budget:Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Sub-unit swap
+    Assets:Coins  -10 BTC {100 EUR} @ 2 ETH {50.02 EUR}
+    [Budget:Coins]  -10 BTC {100 EUR} @ 2 ETH {49.97 EUR}
+    Assets:Coins  20 ETH {50.02 EUR}
+    [Budget:Coins]  20 ETH {49.97 EUR}
+    Assets:Offset
+    [Budget:Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Total lot
+    [Fund]  -101 FOO {{$250.50}} @@ $500
+    [Cash]  $500
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Sale
+    [Fund]  -3 FOO {$2.50} @ $4
+    [Offset]
+    (Memo)  $99
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Purchase
+    [Offset]
+    [Fund]  3 FOO {$2} @ $4
+    [Fees]  $1
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 No lot
+    [Fund]  2 FOO @ $3
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Explicit offset
+    [Fund]  2 FOO {$3} @ $4
+    [Offset]  $-6
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+check("""2025/01/01 Real only
+    Fund  2 FOO {$3} @ $4
+    Offset
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))\n Offset')
+
+# Check currency and quantity. The suffix after @ annotates settlement,
+# never the original holding. An unpaired swap has two offset components.
+for item in ('0.1 FOO @ $20 {$19}', '0.1 FOO @ 14 EUR {13 EUR}', '3 FOO @ 4 EUR {$2}',
+             '3 FOO (@) 4 EUR {$2}', '1 GAL {$2}', '1 GAL {=$2}', '1 GAL {$2} @ 3 CHF',
+             '-10 BTC {100 EUR} @ 2 ETH {49.97 EUR}', '10 BTC {100 EUR} @ 2 ETH {49.97 EUR}',
+             '-10 BTC {100 EUR} @ 2 ETH {50 EUR}', '-10 BTC {100 EUR} @ 2 ETH {51 EUR}',
+             '-10 BTC {100 EUR} @@ 20 ETH {49.97 EUR}', '-10 BTC {100 EUR} @ 2 ETH {51 USD}'):
+    check(f"""2025/01/01 Test
+    [Stock]  {item}
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))-%(commodity(amount))\n Offset', item=item)
+for units in (5, 20):
+    check(f"""2025/01/01 Swap
+    [Stock]  -10 BTC {{100 EUR}} @ 2 ETH {{49.97 EUR}}
+    [Wallet]  {units} ETH {{49.97 EUR}}
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))-%(commodity(amount))\n Offset', units=units)
+
+
+# Counterpart lots with different prices remain separate, ordered by
+# commodity, then by numeric price. A total on the trade has its own scale.
+for leg in ('10 ETH {5 EUR}', '20 ETH {51 EUR}', '20 ETH', '5 ABC', '5 XAU'):
+    check(f"""2025/01/01 Swap
+    [Stock]  -10 BTC {{100 EUR}} @ 2 ETH {{49.97 EUR}}
+    [Other]  {leg}
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))-%(commodity(amount))\n Offset', leg=leg)
+for item in ('-10 BTC {100 EUR} @@ 20 ETH {{999.4 EUR}}',
+             '-10 BTC {100 EUR} @ 2 ETH {{999.4 EUR}}',
+             '-10 BTC {100 EUR} @@ 20 ETH {{=999.4 EUR}}',
+             '1 GAL {$2} @ $3 {5 EUR}', '1 GAL {$2} @ $3 {$2}', '-1 GAL {$2} @@ $3 {$2}'):
+    check(f"""2025/01/01 Swap
+    [Stock]  {item}
+    [Offset]
+""", r'reg --no-rounding --format %(account)=%(quantity(amount))-%(commodity(amount))\n Offset', item=item)
+
+
+# Diagnostic layouts differ, so check acceptance separately from exact output.
+for kind, other in product(('{$2}', '{=$2}'), ('', ' {$2}', ' {=$2}', ' {$3}')):
+    data = f"""2025/01/01 Sale
+    [Stock]  3 FOO @ 4 EUR {kind}
+    [Offset]  -12 EUR{other}
+"""
+    cmd = 'reg Offset'
+    ref, result = [invoke(exe, data, cmd) for exe in ('upstream/bin/ledger', sys.argv[1])]
+    if other == ' ' + kind:
+        if ref != result or ref[0] or not ref[1] or ref[2]:
+            raise ValueError(('matching virtual lot', kind, other, ref, result))
+    else:
+        for status, stdout, stderr in (ref, result):
+            if status != 1 or stdout or 'Transaction does not balance' not in stderr or '\0' in stderr:
+                raise ValueError(('unbalanced virtual lot', kind, other, ref, result))
+print('virtual lot acceptance and rejection checks', 8)
+
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))
 sys.exit(int(not all(r['match'] for r in rows)))

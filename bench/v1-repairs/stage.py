@@ -52,11 +52,11 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                   "cb723e1c0c24c43c40aa601b11656f84a7f403d1b5a7b1876d2a34fde7195bc0")
             if not before_reports:
                 apply(("ledger-reports",),
-                      "b8c8e90e798464580a9c16e4dcbc99f252178e6742fb2fa47f764dffc6507909")
+                      "e7667a4779d7cf7ba1363ba25710ed9890bb87d088ac6d0038a74f23f7aa90e7")
                 apply(("wc",),
-                      "ec827171c35011b51b747ee03f47847d7ba8d1d1a33fe38e1042b12b64ca3dde")
+                      "1876e68e352bd6c315a2e4e9c2ba68b95e14bf425e47bb47ef6c8c2cae4f29b0")
                 apply(("byte-streams",),
-                      "1bd0b5e39c32473cdbacaedff0474310c6671362ebcaeac4afcf4b005c662144")
+                      "30707c1eb49dc9de17f4e8d01ef124a199739f1459260e006063340943fcf9c1")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
