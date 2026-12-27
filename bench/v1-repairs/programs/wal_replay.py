@@ -23,6 +23,12 @@ def recovery(root, work, service, legacy):
         src = root/name
         src.mkdir()
         hashes = write_jobs(name, writer, src)
+        # A renamed current writer must not satisfy the v5 migration check.
+        version = 5 if name == "legacy" else 7
+        for file in hashes:
+            with (src/file).open("rb") as segment:
+                if segment.read(4) != version.to_bytes(4, "little"):
+                    raise ValueError(("wrong segment version", name, file))
         jobs = {}
         for reader, exe in readers.items():
             folder = root/(name+"-"+reader)
@@ -39,12 +45,13 @@ def recovery(root, work, service, legacy):
                 request(sock, stream, b"reserve-with-timeout 0", b"RESERVED 2 0\r\n")
         if jobs["koven"] != jobs["reference"]:
             raise ValueError((name, jobs))
-        results[name] = dict(segments=hashes, jobs=jobs, writer=sha256_file(writer))
+        results[name] = dict(version=version, segments=hashes, jobs=jobs, writer=sha256_file(writer))
     def semantics(writer):
         return [{k:v for k,v in row.items() if k != "file"}
                 for row in results[writer]["jobs"]["reference"]]
-    if semantics("koven") != semantics("reference"):
-        raise ValueError("writer mismatch")
+    for writer in writers:
+        if semantics(writer) != semantics("reference"):
+            raise ValueError(("writer mismatch", writer))
     return results
 
 

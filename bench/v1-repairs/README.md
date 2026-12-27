@@ -42,8 +42,8 @@ python3 bench/v1-repairs/program_costs.py "$CLI" "$WORK/upstream" "$WORK/program
 
 ## v0.103 定位写与同步
 
-默认 stage 先校验 SPEC-1424 原始修复版，再应用 WAL 和 Ledger 差异并校验第二组源码。
---base-only 保留前一组。OLD_CLI 可以是 v0.102 的编译器。只比较应用改动时，两者均用 CLI。
+默认 stage 逐组应用并校验 SPEC-1424、定位写与账本、汇率与估值三组源码。
+--base-only 保留第一组，--before-fx 保留前两组。OLD_CLI 可以是 v0.102 的编译器。只比较应用改动时，两者均用 CLI。
 以下命令的 WORK 取绝对路径，重跑请换空的结果目录。
 
 ```sh
@@ -68,12 +68,33 @@ python3 -B "$wal/replay.py" "$@" --scripts "$PWD/scripts" --work "$WORK" --legac
 总量另含整段预分配。计时只用无计数的可执行文件，交错执行，预热后每组十轮，保留噪声标记。
 该口径不能换算设备实际写入量或断电耐久性。
 
-## Ledger 补充对照
+## WAL 延迟分解
 
-上面的 ledger_cases.py 输出目录第一行给出本次产物位置。确认 comparison.json 完整后，将该绝对路径设为 SUITE。
-以下两组核对退出码、标准输出及标准错误，不加入上游 9,936 项的计数。
+使用同一个 CLI 运行上面的 probe.py 并保留 cost 目录下的源码和二进制。
 
 ```sh
-(cd "$WORK" && python3 -B "$p/rewrite_checks.py" "$SUITE/ledger" "$SUITE/rewrite.json")
-(cd "$WORK" && python3 -B "$p/valuation_checks.py" "$SUITE/ledger" "$SUITE/valuation.json")
+python3 -B "$wal/latency.py" "$WORK"/wal/cost-*/receipt.json --compiler "$CLI" --out "$WORK/wal-latency"
 ```
+
+整段写与定位写采用相同的同步顺序。每种段长测三批，每批预热后交替采集十对样本。
+clean 运行无插桩程序，报告两者墙钟差的配对中位数。launch 只运行探针程序空入口。
+profile 用单调时钟分开记录预分配、文件和目录同步、整写或定位写、发布字节与逐条同步。
+每个样本为一个进程内 128 次操作，另存日志摘要及 P95。墙钟减 CPU 包括启动、等待和调度。
+不能把分段测量当作无插桩程序的精确耗时分解，或从进程级 P95 推出单条请求的延迟。
+
+## Ledger 原版全量及补充对照
+
+在 WORK/upstream/ledger 使用 81c26c7b97cb511a5d274dd4017a289ef820877b 检出目录，
+WORK/upstream/bin/ledger 使用同版本编译的原版。复用开头生成的 replay 目录和变量 p。
+第二个目录保留上一版估值代码，二者使用相同编译器和测试驱动。
+
+```sh
+python3 -B bench/v1-repairs/stage.py "$WORK/before-fx" --before-fx
+python3 -B bench/v1-repairs/ledger_delta.py "$WORK" "$CLI" "$WORK/before-fx/bench/v1" "$p" "$WORK/ledger-delta"
+```
+
+分别验收原项目的 baseline、regress、manual 共 9,936 个命令块。只在跨主机清单摘要中还原
+上游展开的检出目录前缀。原命令、退出码、断言和逐项结果摘要不改。单独运行 ledger_cases.py 时
+已有非通过项仍使驱动退出 1。增量验收拒绝清单漂移、未完成回执、超时、信号退出、
+旧通过项变化、额外跳过和指定修复项未通过。未通过但行为发生变化的项目另列在 delta.json。
+颜色、批次、UUID、账户改写、估值、跨币种对照及 7 条 CSV 路径重试与原版 9,936 项分开计数。
