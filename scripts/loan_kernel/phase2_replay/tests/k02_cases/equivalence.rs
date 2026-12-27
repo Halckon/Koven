@@ -429,7 +429,14 @@ fn check_rejected_take(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result
 
 // 同轮前端的整张表按原顺序核销，不能在按函数分组时漏掉无主的诊断或多出的动作。
 fn compare_unit(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result<Vec<Evidence>, String> {
-    let owned = unit.observe()?;
+    compare_product(unit, rows, unit.observe()?)
+}
+
+fn compare_product(
+    unit: &call_graph::Unit<'_>,
+    rows: &[Expected],
+    owned: lang_frontend::ownership_checking::CompilationUnitOwnership,
+) -> Result<Vec<Evidence>, String> {
     if !owned.is_compatible_with(unit.validated) || !owned.deferred().is_empty() {
         return Err("incomplete ownership facts".into());
     }
@@ -855,3 +862,6 @@ fn repeated_rejections_keep_the_successful_move_of_the_new_value() -> Result<(),
         Ok(())
     })
 }
+
+#[path = "unit_review.rs"]
+mod unit_review;
