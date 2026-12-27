@@ -1,0 +1,11 @@
+package @PACKAGE@
+import @PEER@.take as send
+import @PEER@.Handle as Other
+class Handle(val id: Int) { deinit() {} }
+fun take(own h: Handle): Unit {}
+fun transfer(): Unit {
+    val x = Other(1)
+    val y = Other(2)
+    send(x)
+    send(y)
+}
