@@ -40,6 +40,9 @@ REPORT_REQUIRED.update({
     "regress/unrealized-footing-posting-date.test#65",
     "regress/unrealized-footing-posting-date.test#74",
     "regress/unrealized-footing-posting-date.test#83",
+    "regress/unrealized-excluded-reports.test#151",
+    "regress/unrealized-excluded-reports.test#163",
+    "regress/unrealized-excluded-reports.test#194",
 })
 REQUIRED = REPORT_REQUIRED | {
     f"regress/{name}.test#{line}"
@@ -47,7 +50,7 @@ REQUIRED = REPORT_REQUIRED | {
                         ("unrealized-unconvertible-proceeds", (42, 52)),
                         ("report-temp-accounts", (35, 45, 68)),
                         ("1738", (23, 27)), ("1660", (12,)), ("include-listing-cache-case", (12,)),
-                        ("3314_exchange", (47,)), ("3314_parens", (17,)),
+                        ("3327_9", (31,)), ("3314_exchange", (47,)), ("3314_parens", (17,)),
                         ("xact-price-inference-hours", (58,)))
     for line in lines
 }
