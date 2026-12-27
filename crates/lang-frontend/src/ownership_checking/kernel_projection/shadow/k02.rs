@@ -537,33 +537,63 @@ fn compare_cleanup(
     plan: &lang_frontend_kernel::cleanup::FlowFlagPlan,
     owned: &CompilationUnitOwnership,
 ) -> K02Outcome {
+    // 两侧都依赖这张映射。若同时跳过无符号的清理，缺证会被误报成一致。
+    // 只约束已接受的单块：借用代理没有所有权，匿名逃逸在诊断阶段已拒绝。
+    let invalid = || K02Outcome::KernelFailed {
+        reason: "cleanup: invalid single-block symbol mapping".into(),
+    };
+    let locals = &projection.input.locals;
+    let mut by_local = vec![None; locals.len()];
+    let mut by_symbol = HashMap::with_capacity(projection.symbols.len());
+    for &(symbol, local) in &projection.symbols {
+        let Some(slot) = by_local.get_mut(local) else {
+            return invalid();
+        };
+        if slot.replace(symbol).is_some() || by_symbol.insert(symbol, local).is_some() {
+            return invalid();
+        }
+    }
+    if locals
+        .iter()
+        .zip(&by_local)
+        .any(|(local, symbol)| local.root == Root::Owned && symbol.is_none())
+    {
+        return invalid();
+    }
+
     let entry = projection.input.entry;
-    let mut lexical_events: Vec<(usize, UnitSymbolId)> = plan
+    let mut lexical_events: Vec<_> = plan
         .overwrites
         .iter()
-        .chain(plan.storage_ends.iter())
+        .chain(&plan.storage_ends)
         .filter(|&(&(block, _), _)| block == entry)
-        .filter_map(|(&(_, stmt), slot)| symbol_of(projection, slot.owner).map(|sym| (stmt, sym)))
+        .map(|(&(_, stmt), slot)| (stmt, slot))
         .collect();
     lexical_events.sort_by_key(|&(stmt, _)| stmt);
-    let mut kernel_lexical: Vec<UnitSymbolId> =
-        lexical_events.into_iter().map(|(_, sym)| sym).collect();
-    kernel_lexical.extend(
-        plan.returns
-            .get(&entry)
-            .into_iter()
-            .flatten()
-            .filter_map(|slot| symbol_of(projection, slot.owner)),
-    );
-
-    let mut kernel_immediate: Vec<UnitSymbolId> = plan
+    let mut kernel_lexical = Vec::new();
+    for slot in lexical_events
+        .into_iter()
+        .map(|(_, slot)| slot)
+        .chain(plan.returns.get(&entry).into_iter().flatten())
+    {
+        let Some(&Some(symbol)) = by_local.get(slot.owner) else {
+            return invalid();
+        };
+        kernel_lexical.push(symbol);
+    }
+    let mut kernel_immediate = Vec::new();
+    for slot in plan
         .immediate
         .overwrites
         .values()
         .chain(plan.immediate.storage_ends.values())
         .chain(plan.immediate.returns.get(&entry).into_iter().flatten())
-        .filter_map(|slot| symbol_of(projection, slot.owner))
-        .collect();
+    {
+        let Some(&Some(symbol)) = by_local.get(slot.owner) else {
+            return invalid();
+        };
+        kernel_immediate.push(symbol);
+    }
     // 纯移动值可在最后使用后提前释放。单块按符号比较次数，同槽重建不能合并。
     kernel_immediate.sort_unstable();
 
@@ -573,7 +603,7 @@ fn compare_cleanup(
         let UnitDropTarget::Named(sym) = drop.target() else {
             continue;
         };
-        let Some(&(_, local)) = projection.symbols.iter().find(|&&(s, _)| s == sym) else {
+        let Some(&local) = by_symbol.get(&sym) else {
             continue;
         };
         if projection.input.locals[local].root != Root::Owned {

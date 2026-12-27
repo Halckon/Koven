@@ -100,3 +100,77 @@ fn missing_or_reassigned_overwrite_cannot_hide_behind_the_same_symbols() {
         mismatch(vec![p, p, q, q, q])
     );
 }
+
+#[test]
+fn missing_owner_mapping_cannot_erase_both_sides_of_a_cleanup() {
+    for body in ["var p = Pure(1); p = Pure(2)", "val p = Pure(1); take(p)"] {
+        let (mut projection, owned) = probe(body);
+        projection.symbols.clear();
+        let outcome = compare_projection(Ok(projection), &[], &owned);
+        assert!(
+            matches!(outcome, K02Outcome::KernelFailed { .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn ambiguous_or_invalid_slot_mapping_is_not_a_cleanup_verdict() {
+    let (mut projection, owned) = probe("val p = Pure(1); val q = Pure(2)");
+    let plan = dag_flags(projection.single().unwrap()).unwrap();
+    let [(p, left), (q, right)] = projection.symbols[..] else {
+        panic!("expected two tracked roots");
+    };
+    for bindings in [
+        vec![(p, left), (q, right), (p, left)],
+        vec![(p, left), (q, left)],
+        vec![(p, left), (p, right)],
+        vec![(p, left), (q, usize::MAX)],
+    ] {
+        projection.symbols = bindings;
+        let outcome = compare_cleanup(&projection, &plan, &owned);
+        assert!(
+            matches!(outcome, K02Outcome::KernelFailed { .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn unnamed_borrow_proxy_has_no_cleanup_obligation() {
+    let (mut projection, owned) = probe("val p = Pure(1)");
+    // 模拟 immutable_proxy 在入口插入一个不拥有值的匿名槽。
+    let input = &mut projection.input;
+    let mut proxy = input.locals[0].clone();
+    proxy.root = Root::Shared;
+    let mut init = input.blocks[input.entry].statements[0].clone();
+    init.op = lang_frontend_kernel::input::Op::Init(input.locals.len());
+    input.locals.push(proxy);
+    input.blocks[input.entry].statements.insert(0, init);
+    projection.tracked += 1;
+    let mut plan = checked_flow_flags(input).unwrap();
+    let entry = input.entry;
+    let mut extra = plan.immediate.returns[&entry][0].clone();
+    // 原释放仍完整。额外动作不能因引用匿名代理或越界槽而被静默略去。
+    for owner in [input.locals.len() - 1, usize::MAX] {
+        extra.owner = owner;
+        plan.immediate
+            .returns
+            .get_mut(&entry)
+            .unwrap()
+            .push(extra.clone());
+        let outcome = compare_cleanup(&projection, &plan, &owned);
+        assert!(
+            matches!(outcome, K02Outcome::KernelFailed { .. }),
+            "{outcome:?}"
+        );
+        plan.immediate.returns.get_mut(&entry).unwrap().pop();
+    }
+    assert_eq!(
+        compare_projection(Ok(projection), &[], &owned),
+        K02Outcome::AgreeAcceptedAndCleanup {
+            lexical_drops: 0,
+            immediate_releases: 1,
+        }
+    );
+}
