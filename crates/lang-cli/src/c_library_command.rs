@@ -99,7 +99,7 @@ pub(super) fn execute_library_build(
         }
     };
 
-    let header_guard = format!("KOVEN_{}_H", parsed.lib_name.to_ascii_uppercase());
+    let header_guard = sanitize_header_guard(&parsed.lib_name);
     let packaged = match package_c_library(
         LibraryPackageRequest {
             object: &object_path,
@@ -127,6 +127,20 @@ pub(super) fn execute_library_build(
         )
         .into_bytes(),
     )
+}
+
+fn sanitize_header_guard(lib_name: &str) -> String {
+    let sanitized: String = lib_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("KOVEN_{sanitized}_H")
 }
 
 fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, String> {
@@ -166,10 +180,18 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         "`--source-root` cannot be combined with `--project`\n{LIB_BUILD_USAGE}"
                     ));
                 }
+                if source_root.is_some() {
+                    return Err(format!(
+                        "duplicate option `--source-root`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
                 source_root = Some(PathBuf::from(next(index)?));
                 index += 2;
             }
             "--lib-kind" => {
+                if kind.is_some() {
+                    return Err(format!("duplicate option `--lib-kind`\n{LIB_BUILD_USAGE}"));
+                }
                 let raw = next(index)?.to_string_lossy();
                 kind = Some(match raw.as_ref() {
                     "static" => LibraryKind::StaticArchive,
@@ -183,14 +205,25 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                 index += 2;
             }
             "--lib-name" => {
+                if lib_name.is_some() {
+                    return Err(format!("duplicate option `--lib-name`\n{LIB_BUILD_USAGE}"));
+                }
                 lib_name = Some(next(index)?.to_string_lossy().into_owned());
                 index += 2;
             }
             "--header-name" => {
+                if header_name.is_some() {
+                    return Err(format!(
+                        "duplicate option `--header-name`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
                 header_name = Some(next(index)?.to_string_lossy().into_owned());
                 index += 2;
             }
             "--out-dir" | "-o" => {
+                if out_dir.is_some() {
+                    return Err(format!("duplicate option `--out-dir`\n{LIB_BUILD_USAGE}"));
+                }
                 out_dir = Some(PathBuf::from(next(index)?));
                 index += 2;
             }
@@ -317,5 +350,63 @@ fn render_unit_error(error: UnitBuildError, message_format: MessageFormat) -> Co
             }
         }
         other => CommandOutput::error(format!("error: {other}\n")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::{parse_library_build_args, sanitize_header_guard};
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn header_guard_sanitizes_hyphens_into_valid_c_macro_identifier() {
+        assert_eq!(sanitize_header_guard("my-math-2"), "KOVEN_MY_MATH_2_H");
+        assert_eq!(sanitize_header_guard("demo_lib"), "KOVEN_DEMO_LIB_H");
+    }
+
+    #[test]
+    fn duplicate_single_value_library_flags_are_rejected() {
+        let base = [
+            "a.ko",
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            "dist",
+        ];
+        for (extra, expected) in [
+            (
+                &["--lib-kind", "shared"][..],
+                "duplicate option `--lib-kind`",
+            ),
+            (
+                &["--lib-name", "other"][..],
+                "duplicate option `--lib-name`",
+            ),
+            (&["-o", "dist2"][..], "duplicate option `--out-dir`"),
+            (
+                &["--header-name", "a.h", "--header-name", "b.h"][..],
+                "duplicate option `--header-name`",
+            ),
+            (
+                &["--source-root", "r1", "--source-root", "r2"][..],
+                "duplicate option `--source-root`",
+            ),
+        ] {
+            let mut full = base.to_vec();
+            full.extend_from_slice(extra);
+            let err = parse_library_build_args(&os(&full))
+                .err()
+                .expect("duplicate flag must fail");
+            assert!(err.contains(expected), "got: {err}");
+        }
     }
 }

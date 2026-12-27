@@ -383,3 +383,124 @@ fn cli_enforces_v01_hard_rejections_and_json_frontend_diagnostics() {
         "expected JSON diagnostic on stderr, got:\n{stderr}"
     );
 }
+
+#[test]
+fn cli_sanitizes_hyphenated_library_name_in_header_guard_for_c11_and_cpp17() {
+    let dir = TempDir::create("hyphen-guard");
+    let source = dir.path().join("hyphen.ko");
+    let dist = dir.path().join("dist");
+    fs::write(&source, "fun doubleIt(x: Int): Int = x * 2\n").expect("write hyphen.ko");
+
+    let source_str = source.to_str().unwrap();
+    let dist_str = dist.to_str().unwrap();
+
+    for kind in ["static", "shared"] {
+        let built = run_kovenc(&[
+            "build",
+            source_str,
+            "--lib-kind",
+            kind,
+            "--lib-name",
+            "my-math",
+            "--export",
+            "doubleIt:my_math_double",
+            "--out-dir",
+            dist_str,
+        ]);
+        assert_eq!(
+            built.status.code(),
+            Some(0),
+            "hyphenated {kind} build failed:\n{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+    }
+
+    let header = fs::read_to_string(dist.join("my-math.h")).expect("read my-math.h");
+    assert!(
+        header.contains("#ifndef KOVEN_MY_MATH_H") && header.contains("#define KOVEN_MY_MATH_H"),
+        "expected sanitized include guard KOVEN_MY_MATH_H:\n{header}"
+    );
+
+    // Include twice to verify header guard idempotence under strict C11 & C++17.
+    let client_c = dir.path().join("client.c");
+    fs::write(
+        &client_c,
+        r#"#include "my-math.h"
+#include "my-math.h"
+#include <stdio.h>
+int main(void) {
+    int32_t v = my_math_double(21);
+    if (v != 42) return 1;
+    printf("c11:%d\n", v);
+    return 0;
+}
+"#,
+    )
+    .expect("write client.c");
+
+    let exe_c = dir.path().join("client_c");
+    let cc = Command::new("cc")
+        .args([
+            "-std=c11", "-O0", "-fno-lto", "-Wall", "-Wextra", "-Werror", "-I", dist_str,
+        ])
+        .arg(&client_c)
+        .arg(dist.join("libmy-math.a"))
+        .arg("-o")
+        .arg(&exe_c)
+        .output()
+        .expect("compile hyphenated C11 client");
+    assert!(
+        cc.status.success(),
+        "C11 hyphenated compile failed:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run_c = Command::new(&exe_c).output().expect("run C11 client");
+    assert_eq!(run_c.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run_c.stdout).trim(), "c11:42");
+
+    let client_cpp = dir.path().join("client.cpp");
+    fs::write(
+        &client_cpp,
+        r#"#include "my-math.h"
+#include "my-math.h"
+#include <iostream>
+int main() {
+    int32_t v = my_math_double(21);
+    if (v != 42) return 1;
+    std::cout << "cpp17:" << v << "\n";
+    return 0;
+}
+"#,
+    )
+    .expect("write client.cpp");
+
+    let exe_cpp = dir.path().join("client_cpp");
+    let cxx = Command::new("c++")
+        .args([
+            "-std=c++17",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist_str,
+        ])
+        .arg(&client_cpp)
+        .arg("-L")
+        .arg(dist_str)
+        .arg("-lmy-math")
+        .arg(format!("-Wl,-rpath,{dist_str}"))
+        .arg("-o")
+        .arg(&exe_cpp)
+        .output()
+        .expect("compile hyphenated C++17 client");
+    assert!(
+        cxx.status.success(),
+        "C++17 hyphenated compile failed:\n{}",
+        String::from_utf8_lossy(&cxx.stderr)
+    );
+    let run_cpp = Command::new(&exe_cpp).output().expect("run C++17 client");
+    assert_eq!(run_cpp.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&run_cpp.stdout).trim(), "cpp17:42");
+}
