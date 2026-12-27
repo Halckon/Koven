@@ -91,10 +91,6 @@ fn link_with_driver(
 }
 
 /// Output artifact kind for a C ABI library build.
-#[allow(
-    dead_code,
-    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
-)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LibraryKind {
     /// Static archive (`lib<name>.a` via `ar rcs`).
@@ -104,10 +100,6 @@ pub(crate) enum LibraryKind {
 }
 
 /// Caller-owned configuration for atomic C ABI library + header packaging.
-#[allow(
-    dead_code,
-    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
-)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LibraryPackageRequest<'a> {
     pub(crate) object: &'a Path,
@@ -120,10 +112,6 @@ pub(crate) struct LibraryPackageRequest<'a> {
 }
 
 /// Atomically committed C ABI library artifact + public header + link instructions.
-#[allow(
-    dead_code,
-    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
-)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PackagedLibrary {
     pub(crate) artifact_path: PathBuf,
@@ -135,10 +123,6 @@ pub(crate) struct PackagedLibrary {
 /// shared (`.dylib`/`.so`) library alongside its public `.h` header using an
 /// atomic staging directory. On any build/link failure, existing artifacts in
 /// `output_dir` remain untouched.
-#[allow(
-    dead_code,
-    reason = "Stage 2/3 C library packaging API pending CLI flag wiring"
-)]
 pub(crate) fn package_c_library(
     request: LibraryPackageRequest<'_>,
     control: Option<&RunControl>,

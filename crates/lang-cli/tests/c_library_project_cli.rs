@@ -407,3 +407,210 @@ fn cli_rejects_invalid_project_library_export_and_flag_combinations() {
         String::from_utf8_lossy(&missing_fn.stderr)
     );
 }
+
+#[test]
+fn cli_builds_workspace_member_with_dependency_as_c_library_and_checks_binary_metadata() {
+    let temp = TempDir::new("workspace");
+    let ws_manifest = temp.path().join("project.toml");
+    write_file(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"core\", \"facade\"]\n",
+    );
+    write_file(
+        &temp.path().join("core/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"core\"\nsource-roots = [\"src\"]\n",
+    );
+    write_file(
+        &temp.path().join("core/src/core/Math.ko"),
+        r#"package core
+
+public fun triple(x: Int): Int {
+    return x * 3
+}
+"#,
+    );
+    write_file(
+        &temp.path().join("facade/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"facade\"\nsource-roots = [\"src\"]\n\n[dependencies]\ncore = { path = \"../core\" }\n",
+    );
+    write_file(
+        &temp.path().join("facade/src/facade/Api.ko"),
+        r#"package facade
+
+import core.triple
+
+fun calc(a: Int, b: Int): Int {
+    return triple(a) + b
+}
+"#,
+    );
+
+    let out_dir = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        let built = kovenc()
+            .args([
+                "build",
+                "--workspace",
+                ws_manifest.to_str().unwrap(),
+                "--member",
+                "facade",
+                "--lib-kind",
+                kind,
+                "--lib-name",
+                "wsfacade",
+                "--export",
+                "facade.calc:ws_calc",
+                "--out-dir",
+                out_dir.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run kovenc --workspace --member --lib-kind");
+        assert!(
+            built.status.success(),
+            "workspace {kind} build failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&built.stdout),
+            String::from_utf8_lossy(&built.stderr)
+        );
+    }
+
+    let archive = out_dir.join("libwsfacade.a");
+    let shared = out_dir.join(if cfg!(target_os = "macos") {
+        "libwsfacade.dylib"
+    } else {
+        "libwsfacade.so"
+    });
+    assert!(archive.is_file());
+    assert!(shared.is_file());
+
+    // On macOS, verify Mach-O install_name (@rpath/libwsfacade.dylib) and DWARF without fake main.
+    if cfg!(target_os = "macos") {
+        let otool = Command::new("otool")
+            .args(["-D", shared.to_str().unwrap()])
+            .output()
+            .expect("run otool -D");
+        assert!(otool.status.success());
+        let otool_text = String::from_utf8_lossy(&otool.stdout);
+        assert!(
+            otool_text.contains("@rpath/libwsfacade.dylib"),
+            "unexpected install_name:\n{otool_text}"
+        );
+
+        let dwarf = Command::new("dwarfdump")
+            .arg(&archive)
+            .output()
+            .expect("run dwarfdump");
+        assert!(dwarf.status.success());
+        let dwarf_text = String::from_utf8_lossy(&dwarf.stdout);
+        assert!(
+            dwarf_text.contains("DW_TAG_compile_unit"),
+            "missing DWARF compile unit in workspace library"
+        );
+        assert!(
+            !dwarf_text.contains("DW_AT_name\t(\"main\")"),
+            "workspace library DWARF must not synthesize main"
+        );
+    }
+
+    // Verify symbol whitelist (only ws_calc, no core::triple or main).
+    let nm = Command::new("nm")
+        .args(["-gU", shared.to_str().unwrap()])
+        .output()
+        .expect("run nm -gU on shared lib");
+    assert!(nm.status.success());
+    let nm_text = String::from_utf8_lossy(&nm.stdout);
+    let exported = nm_text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let first = parts.next()?;
+            let second = parts.next()?;
+            let third = parts.next()?;
+            if second == "T" || first == "T" {
+                Some(third.trim_start_matches('_').to_owned())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        exported,
+        vec!["ws_calc".to_owned()],
+        "nm output:\n{nm_text}"
+    );
+
+    // Link and run C11 host against both static and shared workspace libraries.
+    let host_c = temp.path().join("ws_host.c");
+    write_file(
+        &host_c,
+        r#"#include <stdio.h>
+#include "wsfacade.h"
+
+int main(void) {
+    int32_t v = ws_calc(7, 5);
+    if (v != 26) {
+        fprintf(stderr, "unexpected: %d\n", v);
+        return 1;
+    }
+    printf("ws:%d\n", v);
+    return 0;
+}
+"#,
+    );
+    let exe_static = temp.path().join("ws_host_static");
+    let cc_static = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            out_dir.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            archive.to_str().unwrap(),
+            "-o",
+            exe_static.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link workspace static host");
+    assert!(
+        cc_static.status.success(),
+        "workspace static link failed:\n{}",
+        String::from_utf8_lossy(&cc_static.stderr)
+    );
+    let run_static = Command::new(&exe_static).output().expect("run static");
+    assert!(run_static.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_static.stdout), "ws:26\n");
+
+    let exe_shared = temp.path().join("ws_host_shared");
+    let rpath = format!("-Wl,-rpath,{}", out_dir.display());
+    let cc_shared = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            out_dir.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            "-L",
+            out_dir.to_str().unwrap(),
+            "-lwsfacade",
+            &rpath,
+            "-o",
+            exe_shared.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link workspace shared host");
+    assert!(
+        cc_shared.status.success(),
+        "workspace shared link failed:\n{}",
+        String::from_utf8_lossy(&cc_shared.stderr)
+    );
+    let run_shared = Command::new(&exe_shared).output().expect("run shared");
+    assert!(run_shared.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_shared.stdout), "ws:26\n");
+}
