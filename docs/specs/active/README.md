@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 38 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 39 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -42,3 +42,4 @@
 - [SPEC-1475：K02 直线整值移出诊断的实参与形参归属](1475-k02-move-parameter-label.md)。
 - [SPEC-1476：K02 独立回放凭据与原函数绑定](1476-k02-replay-identity.md)。
 - [SPEC-1477：K02 生成样本逐次移出与正式诊断核销](1477-k02-generated-move-oracle.md)。
+- [SPEC-1479：K02 接管评审的收益与独立回放联合核对](1479-k02-review-preflight.md)。

@@ -61,6 +61,8 @@
   [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
   [清单凭据](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/admission.rs)取自实际声明，
   同单元的行必须出自同轮完整比对，词法析构和立即释放分开计数。
+  [联合预检](../../scripts/v2_m1_k01_audit.py)的 `--k02-preflight` 结合历史工时与当前检出版本的清单回放，
+  将清理缺口和成本缺口分别报告。离线单测通过只说明预期结果得到验证。
   拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
   [只读入口](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02.rs)在对照前
   复用分析产物的身份校验。类型与名称、所有权与类型必须来自同一次对应分析。
