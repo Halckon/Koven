@@ -87,6 +87,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "7d1235ac610b2e234a562cd77b7b231fad136c9c56e15d0f89da0918630e8835")
                 apply(("ledger-records", "xsv-order-search"),
                       "48a61fa23959aa577ef2a3ac125c415724d631be1b0ecc4a4dba6f4e48fba924")
+                apply(("cat-direct", "ledger-zero", "jq-input"),
+                      "23f3fcfdeaa32e40c1423f62de1ed9ae6b3ee64725aff527f1f7ffdbacca9583")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

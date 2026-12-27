@@ -125,6 +125,81 @@ def rounding():
             yield source, ["reg", "Expenses", *extra]
 
 
+def zero_quotes():
+    template = "P 2024/01/15 ABC $0\n\n2024/01/01 Test1\n    Expenses    10 ABC\n    Equity\n"
+    for mode, n in product((["-V"], ["-X", "$"]), (10, -10)):
+        args = ["reg", "Expenses", *mode, "--now=2024/03/01"]
+        source = template.replace("10 ABC",  f"{n} ABC")
+        for flags in ([], ["--format", r"%(amount)|%(display_amount)|%(total)\n"],
+                      ["--format", r"%(amount)\n"], ["--format", r"%(display_total)|%(T)|%T|%(t)|%t\n"]):
+            yield source, [*args, *flags]
+        for expr in ("amount == 0", "display_amount == 0", "display_amount != 0", "amount != 0", "amount < 0",
+                     "amount > 0", "amount < 50", "amount >= 50", "abs(amount) > 0", "amount > -50", "amount * 2 != 0"):
+            yield source, [*args, "--display", expr]
+    # A newer zero must win over a stale nonzero price, even in reverse.
+    # Pin the unit format to isolate the price from its default spelling.
+    for rate, prior, reverse in product(("$0.00", "$2.00"), ("", "P 2023/12/01 ABC $4.00\n"), (False, True)):
+        data = "commodity ABC\n    format 1 ABC\n" + prior + template.replace("$0", rate).replace("2024/01/01", "2024/02/01")
+        if reverse:
+            data = data.replace("10 ABC", "$20")
+        for report, flags in (("reg", []), ("reg", ["--empty"]), ("bal", [])):
+            yield data, [report, "Expenses", "-X", "ABC" if reverse else "$", "--now=2024/03/01", *flags]
+    for mode, cost, quote in product((["-V"], ["-X", "$"]), ("", " {$0}", " {$2}", " {=$0}", " (@) $0"), ("", "$0", "$4")):
+        data = template.replace("10 ABC", "10 ABC"+cost)
+        if not quote:
+            data = data.split("\n\n", 1)[1]
+        else:
+            data = data.replace("ABC $0\n", "ABC "+quote+"\n")
+        yield data, ["reg", "Expenses", *mode, "--now=2024/01/15"]
+
+
+def first_quote_equality():
+    for mode, lot in ((['-V'], ' {$0}'), (['-V'], ''), (['-X', '$'], '')):
+        for quote, n in product(('$2', '$0'), (1, -1)):
+            data = f"P 2024/02/01 ABC {quote}\n\n2024/01/01 Buy\n    Stock    {n} ABC{lot}\n    Equity\n"
+            flags = ['--now=2024/03/01', 'reg', 'Stock', *mode]
+            for expr in ('display_amount == $0', '$0 == display_amount', 'display_amount != $0',
+                         'display_amount == 0', '0 == display_amount', 'display_amount != 0',
+                         'display_amount == 0 ABC'):
+                yield data, [*flags, '--display', expr]
+            yield data, [*flags, '--format', r'%(display_amount == $0)|%($0 == display_amount)|%(display_amount == 0)\n']
+
+
+def zero_recovery():
+    # Intermediate pricing dates come from the previous real posting's
+    # valued total. Once collected they survive a later fall to zero.
+    for mode in (["-X", "$"], ["-V"], ["-X", "$", "-S", "date"]):
+        args = ["reg", "Expenses", *mode, "--now=2024/05/01"]
+        for history in ("02", "023", "002", "203", "23", "-03", "020"):
+            prices = "".join(f"P 2024/0{i}/01 ABC ${p}\n"
+                             for i, p in enumerate(history, 1) if p != "-")
+            source = prices + "\n2024/01/10 Test1\n    Expenses  10 ABC\n    Equity\n"
+            yield source, args
+            yield source, [*args, "--empty"]
+            if history == "023":
+                yield "P 2025/01/01 DEF $0\n" + source + "\n2024/01/10 Cash\n    Expenses  1 DEF\n    Equity\n", args
+            if history in ("023", "203"):
+                for posting in ("Expenses  1 ABC", "Expenses  $5", "Other  $5"):
+                    yield source + f"\n2024/02/15 Test2\n    {posting}\n    Equity\n", args
+                for other in ("$5", "1 ABC {=$5}", "1 DEF"):
+                    yield source + f"\n2024/01/10 Cash\n    Expenses  {other}\n    Equity\n", args
+
+
+def offset_quotes():
+    for mode in (["-V"], ["-X", "$"], ["-X", "$", "-S", "date"]):
+        for other, reverse, later in product((False, True), repeat=3):
+            rows = ["10 ABC", "-$20"]
+            if reverse:
+                rows.reverse()
+            if other:
+                rows.append("1 XYZ")
+            source = ("P 2024/01/01 XYZ $0\nP 2024/01/01 ABC $2\nP 2024/02/01 ABC $3\n\n"
+                      "2024/01/10 Test\n" + "".join(f"    Expenses  {v}\n" for v in rows) + "    Equity\n")
+            if later:
+                source += "\n2024/03/10 Later\n    Expenses  $5\n    Equity\n"
+            yield source, ["reg", "Expenses", *mode, "--now=2024/05/01"]
+
+
 def run(app, data, args):
     p = subprocess.run([app, "--args-only", "--columns=80", "-f", "-", *args],
                        capture_output=True, input=data, timeout=5)
@@ -134,12 +209,13 @@ def run(app, data, args):
 def check(reference, candidate, output):
     results = []
     for group, size in ((sorts, 120), (durations, 90), (trades, 96), (rates, 42),
-                        (ordered_rates, 31), (rewind, 24), (first_quote, 108), (controls, 26), (rounding, 27)):
+                        (ordered_rates, 31), (rewind, 24), (first_quote, 108), (controls, 26), (rounding, 27),
+                        (zero_quotes, 114), (first_quote_equality, 96), (zero_recovery, 81), (offset_quotes, 24)):
         start = len(results)
         for source, args in group():
             data = source.encode()
             ref = run(reference, data, args)
-            if ref[0] or ref[2] or (not ref[1] and group != first_quote):
+            if ref[0] or ref[2] or (not ref[1] and group not in (first_quote, zero_quotes, first_quote_equality, zero_recovery)):
                 raise ValueError(("unexpected reference", args, source, ref))
             got = run(candidate, data, args)
             if ref != got:
