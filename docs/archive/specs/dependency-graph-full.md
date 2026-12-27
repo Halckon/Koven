@@ -1236,12 +1236,12 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1433["S1433<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
-  S1434["S1434<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
-  S1435["S1435<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
-  S1436["S1436<br/>Held 循环内两个独立 Shared print 的反序短借用"]
   S1437["S1437<br/>CF-01 外层普通 guard 的互补资源退出"]
   S1438["S1438<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
+  S1440["S1440<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
+  S1441["S1441<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
+  S1442["S1442<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
+  S1443["S1443<br/>Held 循环内两个独立 Shared print 的反序短借用"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2278,7 +2278,7 @@ S0288 --> S0294
 S0288 --> S0295
 S0288 --> S0296
 S0288 --> S0305
-S0288 --> S1433
+S0288 --> S1440
 S0289 --> S0292
 S0289 --> S0298
 S0290 --> S0294
@@ -2326,11 +2326,11 @@ S0331 --> S0341
 S0341 --> S0933
 S0341 --> S0934
 S0341 --> S0940
-S0341 --> S1433
-S0341 --> S1434
-S0341 --> S1435
-S0341 --> S1436
 S0341 --> S1438
+S0341 --> S1440
+S0341 --> S1441
+S0341 --> S1442
+S0341 --> S1443
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -4131,12 +4131,12 @@ S1420 --> S1423
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1433 | active | [1433-cb-retained-map-choice.md](../../specs/active/1433-cb-retained-map-choice.md) |
-| SPEC-1434 | active | [1434-lp01-two-invariant-outer-break.md](../../specs/active/1434-lp01-two-invariant-outer-break.md) |
-| SPEC-1435 | active | [1435-lp01-two-invariant-outer-common-borrow.md](../../specs/active/1435-lp01-two-invariant-outer-common-borrow.md) |
-| SPEC-1436 | active | [1436-held-loop-reversed-shared-prints.md](../../specs/active/1436-held-loop-reversed-shared-prints.md) |
 | SPEC-1437 | active | [1437-cf-guarded-complementary-resource.md](../../specs/active/1437-cf-guarded-complementary-resource.md) |
 | SPEC-1438 | active | [1438-lp01-two-invariant-outer-return.md](../../specs/active/1438-lp01-two-invariant-outer-return.md) |
+| SPEC-1440 | active | [1440-cb-retained-map-choice.md](../../specs/active/1440-cb-retained-map-choice.md) |
+| SPEC-1441 | active | [1441-lp01-two-invariant-outer-break.md](../../specs/active/1441-lp01-two-invariant-outer-break.md) |
+| SPEC-1442 | active | [1442-lp01-two-invariant-outer-common-borrow.md](../../specs/active/1442-lp01-two-invariant-outer-common-borrow.md) |
+| SPEC-1443 | active | [1443-held-loop-reversed-shared-prints.md](../../specs/active/1443-held-loop-reversed-shared-prints.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

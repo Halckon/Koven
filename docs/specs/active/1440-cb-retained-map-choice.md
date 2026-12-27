@@ -1,11 +1,11 @@
-# SPEC-1433：CB-01/CB-02 预绑定选择回调的重复 Map 同步调用
+# SPEC-1440：CB-01/CB-02 预绑定选择回调的重复 Map 同步调用
 
 > **性质**：实施合同 · **状态**：approved · **读取时机**：实施和验收本有界 E2/E3 切片时 · **唯一真源**：本实施范围与验收，语言语义以现行 Guide 为准
 
 | 字段 | 值 |
 |---|---|
 | 状态 | approved |
-| Goal ID | `KOV-P4-1433` |
+| Goal ID | `KOV-P4-1440` |
 | 所属 Phase | Phase 3、4（消费既有 Phase 2 typed facts） |
 | 语言规范 | 批准时 Guide v0.100；现行 [Guide v0.101](../../guide/README.md)、[Guide 10](../../guide/10-ownership-borrowing-drop.md)；本窄合同不随新增语言能力自动扩大 |
 | 批准依据 | 2026-12-26 用户明确批准该窄内部实施合同；经独立 FE/CG 审阅的精确草案 `6acf9de8d07c19ce049a8845337d756df2cec202`；不授权其他形态 |

@@ -83,10 +83,32 @@ fn ordinary_validated_retained_map_receipt_uses_actual_unit_rows() {
                 .unwrap()
                 .callable()
                 .unwrap();
-            let [_, _, _, flag] = sig.parameters() else {
+            let [table, left, right, flag] = sig.parameters() else {
                 panic!("actual visit formals");
             };
-            assert_eq!(selector.1, flag.symbol().unwrap());
+            // The same file contains example's local `table`. Authenticate
+            // each formal from the actual visit signature and its authored
+            // declaration, never from a globally unique name.
+            let resolution = f.names.names().source_units()[unit.index()].resolution();
+            let [table, left, right, flag] =
+                [table, left, right, flag].map(|formal| formal.symbol().unwrap());
+            for (symbol, expected) in [table, left, right, flag]
+                .into_iter()
+                .zip(["table", "left", "right", "flag"])
+            {
+                assert_eq!(symbol.source_unit(), unit);
+                let declared = &resolution.symbols()[symbol.symbol().index()];
+                assert_eq!(declared.kind(), SymbolKind::ValueParameter);
+                assert_eq!(f.sources.slice(declared.span()), Ok(expected));
+                let body = ast.statements().get(*block).unwrap().span();
+                let function = ast.items().get(declaration.root()).unwrap().span();
+                assert_eq!(declared.span().source_id(), function.source_id());
+                assert!(
+                    function.start() <= declared.span().start()
+                        && declared.span().end() < body.start()
+                );
+            }
+            assert_eq!(selector.1, flag);
             let selector_span = ast
                 .expressions()
                 .get(selector.0.expression())
@@ -115,7 +137,7 @@ fn ordinary_validated_retained_map_receipt_uses_actual_unit_rows() {
                 resolve(&format!("if (flag) {} else {}", arms[0], arms[1]))
             );
             assert_eq!(split.2, f.local(0, chosen));
-            assert_eq!(receipt.receiver(), f.symbol(0, "table"));
+            assert_eq!(receipt.receiver(), table);
             assert_eq!(elements.len(), 11);
             assert!(
                 receipt
@@ -136,7 +158,7 @@ fn ordinary_validated_retained_map_receipt_uses_actual_unit_rows() {
                 );
                 assert_eq!(slice(arm), arms[i]);
             }
-            let expected_roots = [f.symbol(0, "left"), f.symbol(0, "right")];
+            let expected_roots = [left, right];
             assert_eq!(
                 receipt.roots().each_ref().map(|root| root.identities().0),
                 expected_roots
@@ -196,6 +218,19 @@ fn ordinary_validated_retained_map_receipt_uses_actual_unit_rows() {
                     site.operands(),
                     [actual.receiver(), actual.key(), actual.action()]
                 );
+                // Resolve the actual source-qualified receiver operand
+                // independently of the retained receipt's formal symbol.
+                let receiver_span = ast
+                    .expressions()
+                    .get(actual.receiver().expression())
+                    .unwrap()
+                    .span();
+                assert_eq!(actual.receiver().source_unit(), unit);
+                let [reference] = f.names.names().references_at(unit, receiver_span) else {
+                    panic!("actual visit receiver operand");
+                };
+                assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(table));
+                assert_eq!(f.sources.slice(receiver_span), Ok("table"));
                 let (receiver_loan, receiver, key, action) = site.checked_rows();
                 assert_eq!(
                     [receiver_loan.argument(), key.argument(), action.argument()],
@@ -356,11 +391,37 @@ fn ordinary_retained_map_publication_rejects_ambiguous_and_missing_actual_rows()
     .split_once("fun main()")
     .unwrap()
     .0
-    .replace("continue", "break");
+    // Exact still-excluded third invariant root from the existing LP
+    // outer_pair neighbor control. Bare Break itself is now in scope.
+    .replace(
+        "    var i = 0",
+        "    val third = Guard(\"drop third\")\n    var i = 0",
+    )
+    .replace(
+        "    println(\"done\")",
+        "    show(third)\n    println(\"done\")",
+    );
     let f = Fixture::new(&[("a-main.ko", original), ("z-pending.ko", &pending)]);
     let owned = f.shared();
     assert!(owned.diagnostics().is_empty());
-    assert!(!owned.deferred().is_empty());
+    let pending_unit = f.source(1);
+    let split = UnitExpressionId::new(
+        pending_unit,
+        f.expression(1, r#"if (take) { sink(item) } else { println("retain") }"#),
+    );
+    assert!(
+        owned.deferred().iter().any(|row| row.expression() == split
+            && row.reason()
+                == crate::ownership_checking::OwnershipDeferredReason::ResourceLifetime),
+        "actual separate pending resource split: {:?}",
+        owned.deferred()
+    );
+    assert!(
+        owned
+            .deferred()
+            .iter()
+            .all(|row| row.expression().source_unit() == pending_unit)
+    );
     assert!(owned.retained_map_choice.is_none());
     assert!(owned.validate().is_err());
 }
