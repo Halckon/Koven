@@ -38,6 +38,9 @@ subgraph Gactive["现行 active"]
   S1464["S1464<br/>K02 逐文件核对缺报和未比较状态"]
   S1465["S1465<br/>K02 单文件排除与完整项目装配"]
   S1466["S1466<br/>K02 同进程核对影子报告的覆盖范围"]
+  S1467["S1467<br/>K02 原拒绝单元诊断复核与整体回退"]
+  S1468["S1468<br/>K02 跨文件项目与构建入口回退"]
+  S1469["S1469<br/>K02 工时评审窗口的历史连续性"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -87,6 +90,9 @@ ARCH --> S1456
 ARCH --> S1457
 ARCH --> S1461
 ARCH --> S1465
+ARCH --> S1467
+ARCH --> S1468
+ARCH --> S1469
 ```
 
 ## 节点链接
@@ -121,6 +127,9 @@ ARCH --> S1465
 | SPEC-1464 | active | [1464-k02-source-coverage.md](active/1464-k02-source-coverage.md) |
 | SPEC-1465 | active | [1465-k02-fixture-assembly.md](active/1465-k02-fixture-assembly.md) |
 | SPEC-1466 | active | [1466-k02-paired-reports.md](active/1466-k02-paired-reports.md) |
+| SPEC-1467 | active | [1467-k02-rejection-review.md](active/1467-k02-rejection-review.md) |
+| SPEC-1468 | active | [1468-k02-project-build-boundary.md](active/1468-k02-project-build-boundary.md) |
+| SPEC-1469 | active | [1469-k02-window-lineage.md](active/1469-k02-window-lineage.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

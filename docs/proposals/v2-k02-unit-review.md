@@ -44,7 +44,8 @@ python3 -B scripts/v2_m1_k01_audit.py --range ce6924add..6669b4dde \
 字段借用、接收者和析构。C3 的 `bbf5946f6` 仅在 SSA 生产层调整可空字段借用。
 [逐笔归因](../../scripts/loan_kernel/k02-window-6.json)均排除，配对数为零，净工时未知。
 
-下一窗口用两个完整提交号绑定 `range`，每个入池修复都要保留完整提交号、判断与依据。
+下一窗口用两个完整提交号绑定 `range`，起点必须是终点的严格祖先，允许经合并提交进入该窗口。
+每个入池修复都要保留完整提交号、判断与依据。
 只在同一问题有可比改动时填 `scope = matched`，并在 `reason` 中记录可核对的来源。
 `legacy_minutes` 与 `candidate_minutes` 分别记录两条路径修复和定向验证的实际人工投入（整数分钟）。
 `overhead_minutes` 为窗口内尚未分摊的投影维护、双入口回归与回退演练增量，只扣一次。

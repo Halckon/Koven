@@ -87,6 +87,9 @@
   缺报、未比较和零函数三类按[共用规则](../../scripts/check_ownership_shadow.py)核对路径与退出码。
   [重新装配](../../crates/lang-cli/tests/ownership_k02_shadow_cli/assembly.rs)使用原始样本的逻辑路径或补齐同包提供方，
   另验单文件无法进入普通检查的两份输入。不会把项目中的核对结果补入单文件统计。
+  同一组进程测试用缺失入口区分所有权失败与后续入口选择。任一文件拒绝或延后，其他文件也不计清理一致。
+  [离线评审](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)区分原拒绝单元中诊断已对齐但缺清理表、
+  对照行缺失和错误轮次。三者均保留整份前端结果。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
