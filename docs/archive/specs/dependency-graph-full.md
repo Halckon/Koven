@@ -1258,6 +1258,9 @@ subgraph Gactive["现行 active"]
   S1456["S1456<br/>K02 分开报告清理核对和未发布清理"]
   S1457["S1457<br/>K04 when 路径的投影与原生析构"]
   S1458["S1458<br/>K02 双入口和随机差分核对清理证据"]
+  S1460["S1460<br/>K02 跨文件声明变更与覆盖撤回"]
+  S1461["S1461<br/>K02 发散调用的词法清理边界"]
+  S1462["S1462<br/>K02 发散前的纯内存值释放"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2925,12 +2928,15 @@ S1417 --> S1452
 S1417 --> S1453
 S1417 --> S1454
 S1417 --> S1456
+S1417 --> S1461
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
 S1420 --> S1423
 S1421 --> S1438
 S1456 --> S1458
+S1458 --> S1460
+S1461 --> S1462
 ```
 
 ## 节点链接
@@ -4184,6 +4190,9 @@ S1456 --> S1458
 | SPEC-1456 | active | [1456-k02-cleanup-evidence.md](../../specs/active/1456-k02-cleanup-evidence.md) |
 | SPEC-1457 | active | [1457-k04-when-cleanup.md](../../specs/active/1457-k04-when-cleanup.md) |
 | SPEC-1458 | active | [1458-k02-evidence-consumers.md](../../specs/active/1458-k02-evidence-consumers.md) |
+| SPEC-1460 | active | [1460-k02-overlay-restore.md](../../specs/active/1460-k02-overlay-restore.md) |
+| SPEC-1461 | active | [1461-k02-diverging-lexical.md](../../specs/active/1461-k02-diverging-lexical.md) |
+| SPEC-1462 | active | [1462-k02-diverging-pure.md](../../specs/active/1462-k02-diverging-pure.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
