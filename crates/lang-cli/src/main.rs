@@ -46,6 +46,7 @@ commands:
   kovenc build --project <project.toml> --entry <qualified-name> -o <executable>
   kovenc build --project <project.toml> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
   kovenc build --workspace <project.toml> --member <name> --entry <qualified-name> -o <executable>
+  kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
   kovenc run <source.ko> [--source-root <dir>] [--entry <name>] [-- <program-arg>...]
   kovenc run --project <project.toml> --entry <qualified-name> [-- <program-arg>...]
   kovenc run --workspace <project.toml> --member <name> --entry <qualified-name> [-- <program-arg>...]

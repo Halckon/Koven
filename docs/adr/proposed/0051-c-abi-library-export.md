@@ -57,10 +57,13 @@ kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
 
 kovenc build --project <project.toml> --lib-kind <static|shared> \
   --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
+
+kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> \
+  --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
 ```
 
 补充约束：
-- `--lib-name` 仅允许 ASCII 字母、数字、`_`、`-`，`--header-name` 仅允许不含路径分隔符的普通文件名，默认回退为 `<lib_name>.h`；`-o` 可作为 `--out-dir` 别名。
+- `--lib-name` 仅允许 ASCII 字母、数字、`_`、`-`（生成头文件保护宏时非字母数字统一规范为 `_`），`--header-name` 仅允许不含路径分隔符的普通文件名，默认回退为 `<lib_name>.h`；`-o` 可作为 `--out-dir` 别名；单值参数禁止重复指定。
 - 多文件 `--project` 库构建下，`--export` 仅允许导出非 `private` 且带函数体的顶层函数；带包限定符（含 `.`）的导出必须显式提供 `:<c_name>`，不自动改名。
 - 同时支持基础单元与含 `const val` 的常量单元，并保持 `--message-format=json` 前端诊断退出码 `1` 与 JSON Lines 输出一致。
 
