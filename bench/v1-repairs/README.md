@@ -183,3 +183,29 @@ python3 -B bench/v1-repairs/iteration_probe.py "$CLI" "$WORK/iteration.json"
 
 回执按容器、写法、单文件或项目入口分列 check 与 build。已知的 UnsupportedNode 以失败记录，
 脚本允许这些样例将来成功构建并打印 3。脚本成功仅表示观测完整，须检查 failure 字段和构建退出码。
+
+## 二进制流与静态服务
+
+复用上文的 p 与 CLI，UP 指向上游工作目录，OUT 指向空目录，均用绝对路径。bbolt 固定
+eeed89ec，Go 1.27.3。KISS FFT 固定 de93ec32，使用 float 版本的 fftutil 和原版 testkiss.py，
+运行该脚本的 Python 需有 NumPy。Mongoose 固定 96cb3f81。网络请求限本机回环。
+
+```sh
+"$CLI" build --project "$p/storage/project.toml" --entry bolt.info -o "$OUT/bbolt"
+(cd "$UP/bbolt" && go build -mod=readonly -o "$OUT/create" "$p/fixtures/bbolt/create.go")
+python3 -B "$p/bolt_byte_checks.py" "$OUT/bbolt" "$UP/bin/bbolt" "$OUT/create"
+python3 -B "$p/bolt_upstream.py" "$UP/bbolt" "$OUT/bbolt" "$OUT/bolt-upstream.json"
+
+"$CLI" build "$p/fft.ko" -o "$OUT/fft"
+python3 -B "$p/fft_checks.py" "$OUT/fft" "$UP/bin/fftutil" "$OUT/fft.json"
+python3 -B "$p/fft_upstream.py" "$UP/kissfft/test/testkiss.py" "$UP/bin/fftutil" "$OUT/fft" "$OUT/testkiss.json"
+
+"$CLI" build --project "$p/network/project.toml" --entry server.run -o "$OUT/service"
+for check in http_schedule slow_http http_checks; do
+    python3 -B "$p/$check.py" "$OUT/service" "$UP/bin/mongoose" || exit 1
+done
+```
+
+bbolt 的 --bytes-to 和 FFT 文件输出均要求私有目录和新文件名。为避免大小写或 Unicode
+等价名命中悬空链接，直接父目录含其他符号链接时也会拒绝。V1 缺少原子排他创建，无法保证
+检查和写入之间没有外部替换。FFT 保留有限小端 binary32 和 64 MiB 输入、输出上限。
