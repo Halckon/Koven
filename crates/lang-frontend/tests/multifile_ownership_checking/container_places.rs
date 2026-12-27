@@ -723,11 +723,27 @@ fn box_unbox_rejects_borrowed_moved_and_actively_loaned_receivers() {
     assert!(owned.validate().is_err());
 }
 
-/// SPEC-0961: a field after an index has no named place. Borrow, Copy and
-/// Move deliveries of such a field are structured diagnostics, never an
-/// `InvalidUnitArgumentPlace` internal error, and publish no loan or delivery.
+/// SPEC-1380: a field after an index has no named place of its own. Borrow and Copy
+/// deliveries lend or copy through the whole element; a Move stays a structured
+/// diagnostic, never an `InvalidUnitArgumentPlace` internal error.
 #[test]
-fn element_field_call_arguments_report_structured_diagnostics() {
+fn element_field_call_arguments_borrow_the_element_and_reject_moves() {
+    let accepted = element_field_arguments("p.look(entries[0].name)\np.keep(entries[0].n)");
+    assert_eq!(diagnostic_codes(&accepted), [""; 0]);
+    // 字段借用登记整个元素的 place，可复制字段按值传递时复制。
+    assert!(
+        matches!(accepted.loans(), [loan] if loan.kind() == LoanKind::Shared
+        && matches!(loan.target(), UnitLoanTarget::Place(place)
+            if place.elements().len() == 1 && place.fields().is_empty()))
+    );
+    assert!(matches!(accepted.value_deliveries(), [delivery]
+        if delivery.kind() == UnitValueDeliveryKind::Copy));
+
+    let moved = element_field_arguments("p.take(entries[0].name)");
+    assert_eq!(diagnostic_codes(&moved), ["L0136"]);
+}
+
+fn element_field_arguments(body: &str) -> CompilationUnitOwnership {
     let mut sources = SourceMap::new();
     let (provider_source, provider) = parsed(
         &mut sources,
@@ -741,13 +757,7 @@ fn element_field_call_arguments_report_structured_diagnostics() {
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
-        "package q\n\
-         import p.Entry\n\
-         fun use(entries: List<Entry>): Unit {\n\
-             p.look(entries[0].name)\n\
-             p.keep(entries[0].n)\n\
-             p.take(entries[0].name)\n\
-         }",
+        &format!("package q\nimport p.Entry\nfun use(entries: List<Entry>): Unit {{\n{body}\n}}"),
     );
     let inputs = [
         SourceUnitInput::new("root", "p/provider.ko", provider_source, &provider),
@@ -756,18 +766,6 @@ fn element_field_call_arguments_report_structured_diagnostics() {
     let (name_environment, type_environment) = standard_environments();
     let names = validated_names(&sources, &inputs, &name_environment);
     let typed = validated_types(&sources, &inputs, &names, &type_environment);
-    let ownership =
-        check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
-            .expect("element field arguments must not be internal errors");
-
-    assert_eq!(
-        ownership
-            .diagnostics()
-            .iter()
-            .map(|diagnostic| diagnostic.code().to_string())
-            .collect::<Vec<_>>(),
-        ["L0164", "L0164", "L0136"]
-    );
-    assert!(ownership.loans().is_empty());
-    assert!(ownership.value_deliveries().is_empty());
+    check_compilation_unit_ownership(&sources, &inputs, &names, &type_environment, &typed)
+        .expect("element field arguments must not be internal errors")
 }

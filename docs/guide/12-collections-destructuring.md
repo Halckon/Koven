@@ -1,8 +1,8 @@
-# Koven v0.100：集合、索引与解构
+# Koven v0.101：集合、索引与解构
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审顺序容器、element place 与解构时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 顺序容器的表示与索引语义
 
@@ -154,6 +154,11 @@ receiver 以 Borrow 方式先求值，随后对 index 求值一次。index 在 `
 复制值，否则返回 `null`，既不 abort 也不形成元素 place。Phase 2 验证 `Int` 参数类型及元素的
 `Copyable` 能力。当元素类型为 `U?` 时，`getOrNull` 的返回类型仍为 `U?`。
 
+v0.101 起，三种顺序容器与 `View<T>` 另提供 `firstOrNull(): T?` 与 `lastOrNull(): T?`，同样仅当 `T` 满足
+`Copyable` 时可用：receiver 以 Borrow 求值一次，非空时返回首 / 尾元素的复制值，空容器或空视图返回
+`null`，不 abort 也不形成借用结果。元素类型为 `U?` 时返回类型仍为 `U?`，此时 `null` 不能区分空元素与
+空容器。`MoveOnly` 元素先判断 `isNotEmpty()` 再用 `first` / `last`。二者不接受谓词实参。
+
 普通值读取以及调用实参中借用 / 独占借用索引先按源码顺序对 receiver 和 index 各求值
 一次，紧接着做边界检查，再形成绑定到 receiver 有效期的元素 place。`container[i] = value`
 是唯一例外，它不在 RHS 之前建立元素 place 或做边界检查，而是唯一遵循下文的替换顺序：
@@ -199,6 +204,7 @@ MoveOnly 元素的非终止访问可显式检查 `index in 0..<container.size`�
 |---|---|---|
 | `Array<T>` / `List<T>` / `MutableList<T>` | `size: Int` | 只读属性，不能赋值或作为 `&` 目标 |
 | `Array<T>` / `List<T>` / `MutableList<T>` | `getOrNull(index: Int): T?` | 仅当 `T : Copyable` 时可用；越界返回 `null`，不 abort；支持 `index` 命名实参 |
+| `Array<T>` / `List<T>` / `MutableList<T>` / `View<T>` | `firstOrNull(): T?`、`lastOrNull(): T?` | 仅当 `T : Copyable` 时可用；空时返回 `null`，不 abort（v0.101） |
 | `Array<T>` / `MutableList<T>` | `swap(i: Int, j: Int): Unit` | 就地交换 `0 <= i, j < size` 处的两个元素（零复制、零析构，支持 `MoveOnly`）；两下标相等且在界内为空操作，任一下标越界按 Abort 合同终止；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `add(own element: T): Unit` | 末尾追加元素，取得所有权；**仅接受位置实参**（不接受实参标签） |
 | `MutableList<T>` | `insertAt(index: Int, own element: T): Unit` | 在 `0 <= index <= size` 位置插入元素，取得所有权；越界按 Abort 合同终止；**仅接受位置实参**（不接受 `index =` / `element =` 实参标签） |
@@ -230,7 +236,7 @@ v0.92 起，`element in c` 与 `element !in c` 对静态类型为 `Array<T>`、`
    沿用 IEEE 754，`NaN` 永不被包含。`View` 只检查视图范围内的元素。`!in` 反转 `in` 的结果。
 4. 与普通方法调用 `c.contains(element)`（先 receiver 后实参）的求值顺序不同；二者结果相同。
 
-本节只定义二元表达式形态；`when` 分支条件中的 `in` / `!in` 仍按 [`when` 条件](06-blocks-control-flow.md#when-条件覆盖域与重复)只在整数 Range / Map 合同内检查。
+本节定义二元表达式形态；subjectful `when` 分支条件中的顺序容器 `in` / `!in`（v0.101）沿用本节比较合同，其定型、求值顺序、借用与覆盖差异见 [`when` 分支中的顺序容器包含性](06-blocks-control-flow.md#when-分支中的顺序容器包含性)。
 
 ### `Map` / `MutableMap` 键值容器所有权规范
 
@@ -534,7 +540,7 @@ class、value class、函数或 package 获得身份。该身份由编译器类�
 ### 类型与使用位置
 
 允许 Borrow 形参、同步 Borrow 实参、表达式链、现行 `for` source、显式 `borrow val`
-绑定，以及下节带唯一 `from` 的结果。普通 `val`/`var`、字段、集合元素、泛型实参、own/
+绑定，以及下节带唯一 `from` 的结果；`borrow var` 不接受 `View<T>`。普通 `val`/`var`、字段、集合元素、泛型实参、own/
 inout 形参、escaping closure 捕获或跨线程传递均禁止；`View<T>?` 也禁止。
 View 不是 Copyable 或 Transferable，不获得 Shareable。函数类型不能擦除来源合同以
 运输 carrier 结果；不能将 carrier 经 Any 或默认可逃逸类型参数绕过这些限制。

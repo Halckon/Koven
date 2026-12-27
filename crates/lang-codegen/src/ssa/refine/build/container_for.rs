@@ -61,7 +61,7 @@ impl Builder<'_, '_> {
                 reassigned.push(symbol);
             }
         }
-        // A root Inout call kills the pre-loop proof just like direct reassignment.
+        // `&x` 与 `&x.f` 实参都会换掉循环前的非空视图，与直接改写相同。
         for loan in self.inputs.owned.loans() {
             let call = loan.end_span();
             if loan.call().source_unit() == self.inputs.source_unit
@@ -70,7 +70,6 @@ impl Builder<'_, '_> {
                 && call.end() <= loop_span.end()
                 && loan.kind() == FrontendLoanKind::Exclusive
                 && let UnitLoanTarget::Place(place) = loan.target()
-                && place.is_root()
                 && self.active_view(place.root()).is_some()
                 && !self.inside_lambda(call)
             {

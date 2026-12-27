@@ -64,7 +64,7 @@ impl Checker<'_, '_> {
         }
         let ok = fields
             .iter()
-            .all(|field| self.storage_type_seen(*field, active));
+            .all(|field| self.unit(*field) || self.storage_type_seen(*field, active));
         active.remove(&ty);
         ok
     }
@@ -92,7 +92,7 @@ impl Checker<'_, '_> {
         }
         let ok = fields
             .iter()
-            .all(|field| self.storage_type_seen(*field, active));
+            .all(|field| self.unit(*field) || self.storage_type_seen(*field, active));
         active.remove(&ty);
         ok
     }

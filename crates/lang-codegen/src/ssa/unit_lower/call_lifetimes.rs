@@ -393,6 +393,8 @@ pub(in crate::ssa) mod callable_abi {
         sources: BTreeMap<UnitFunctionInstanceKey, SourceToken>,
         /// ADR-0034 view targets of Borrow function parameters, by concrete function type.
         views: BTreeMap<UnitTypeId, SsaTypeId>,
+        /// SPEC-1383：`Result` 载荷中函数类型的具体布局。
+        stored: BTreeMap<UnitTypeId, SsaTypeId>,
     }
 
     impl CallableAbi {
@@ -515,6 +517,7 @@ pub(in crate::ssa) mod callable_abi {
                 named,
                 sources,
                 views: BTreeMap::new(),
+                stored: BTreeMap::new(),
             })
         }
 
@@ -524,6 +527,17 @@ pub(in crate::ssa) mod callable_abi {
             view: SsaTypeId,
         ) {
             self.views.insert(function, view);
+        }
+
+        pub(in crate::ssa::unit_lower) fn record_stored(
+            &mut self,
+            stored: BTreeMap<UnitTypeId, SsaTypeId>,
+        ) {
+            self.stored = stored;
+        }
+
+        pub(in crate::ssa::unit_lower) fn stored(&self) -> &BTreeMap<UnitTypeId, SsaTypeId> {
+            &self.stored
         }
 
         pub(in crate::ssa::unit_lower) fn views(&self) -> &BTreeMap<UnitTypeId, SsaTypeId> {

@@ -96,6 +96,40 @@ impl RefineInputs<'_> {
         }
     }
 
+    /// `T?` 查询键可原地借出的名字；`true` 表示名字本身声明为 `T?`，此处已判空，
+    /// `false` 表示它是与 `T?` 同布局的 `T`。
+    pub(in crate::ssa::refine) fn nullable_query_key(
+        &self,
+        key: ExpressionId,
+        key_type: UnitTypeId,
+    ) -> Option<(UnitSymbolId, bool)> {
+        let nodes = self.parsed.ast().expressions();
+        let mut root = key;
+        while let Expression::Group { expression } = nodes.get(root).ok()?.payload() {
+            root = *expression;
+        }
+        let node = nodes.get(root).ok()?;
+        let id = UnitExpressionId::new(self.source_unit, root);
+        if !matches!(node.payload(), Expression::Name)
+            || self.scoped_when_use(id).is_some()
+            || self
+                .constant_owned
+                .is_some_and(|owned| owned.materialization_at(id).is_some())
+        {
+            return None;
+        }
+        let span = node.span();
+        let symbol = *self.references.get(&(span.start(), span.end()))?;
+        if let Some(fact) = self.typed.non_null_use(id) {
+            return (fact.symbol() == symbol
+                && self.concrete(fact.declared_type()) == Some(key_type))
+            .then_some((symbol, true));
+        }
+        (self.typed.expression_category(id) == Some(ExpressionCategory::Place)
+            && self.niche_borrow_adaptation(id, key_type))
+        .then_some((symbol, false))
+    }
+
     /// The selected call lends either the named root or a borrow binding's proven origin.
     pub(in crate::ssa::refine) fn nullable_place_borrow(
         &self,

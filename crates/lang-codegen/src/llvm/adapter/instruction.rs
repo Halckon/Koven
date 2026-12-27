@@ -49,6 +49,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 | Operation::SharedHeapFieldLoan { .. }
                 | Operation::ExclusiveHeapFieldLoan { .. }
                 | Operation::SharedReborrow { .. }
+                | Operation::SharedLoanRebase { .. }
                 | Operation::ExclusiveRootReborrow { .. }
                 | Operation::CallableViewOf { .. }
                 | Operation::SharedReferenceFollow { .. }
@@ -226,6 +227,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::SharedHeapFieldLoan { .. }
             | Operation::ExclusiveHeapFieldLoan { .. }
             | Operation::SharedReborrow { .. }
+            | Operation::SharedLoanRebase { .. }
             | Operation::ExclusiveRootReborrow { .. }
             | Operation::NullableWrap { .. }
             | Operation::NullableNull { .. }

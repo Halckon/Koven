@@ -14,6 +14,7 @@ mod recipe_validation;
 mod runtime_layout;
 pub(crate) mod scoped_owned;
 mod static_calls;
+mod stored_callables;
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -599,7 +600,13 @@ pub(super) fn plan_unit_root_set_inner(
         let instance_recipe_facts =
             recipe_root_facts_for_instance(typed, &template.type_parameters, key.type_arguments())?;
 
-        let mut resource_lambdas = BTreeSet::new();
+        let mut resource_lambdas = stored_callables::result_lambdas(
+            typed,
+            owned,
+            names,
+            parsed_by_source[template.source_unit.index()],
+            template,
+        );
         for (call_index, span) in &calls_by_template[template_index] {
             let call = &typed.calls()[*call_index];
             // SPEC-0918：受信 `thread` 不实例化函数体。调用点直接执行的闭包
@@ -742,6 +749,14 @@ pub(super) fn plan_unit_root_set_inner(
         callables.freeze_display_calls(
             source_token,
             &display_reads[template_index],
+            &substitutions,
+            key.static_self(),
+            &mut pending,
+            &mut runtime_type_demands,
+        )?;
+        callables.freeze_when_memberships(
+            source_token,
+            (template.source_unit, template.span),
             &substitutions,
             key.static_self(),
             &mut pending,

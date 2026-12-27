@@ -469,7 +469,10 @@ pub(crate) fn validate_structure(input: &Input) -> Result<(), Failure> {
                         "borrowed field belongs to a different owner type",
                     ));
                 }
-                Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {}
+                Op::BorrowOpen { .. }
+                | Op::BorrowRebind { .. }
+                | Op::BorrowUse(_)
+                | Op::BorrowClose(_) => {}
                 Op::Write(place) => validate_write(input, place, statement.span)?,
                 Op::MoveComponent {
                     place,

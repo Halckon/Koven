@@ -14,30 +14,53 @@ impl DropPlanner<'_, '_> {
         if state.closures.contains_key(&symbol) {
             return state.closure_asap.get(&symbol) == Some(&true);
         }
-        if let Some(resource) = self.checker.typed.is_resource_type(ty) {
-            return !resource;
+        let (resource, stores_function) = self.checker.typed.resource_storage(ty);
+        match resource {
+            Some(true) => false,
+            Some(false) => {
+                self.pure_selections.contains(&symbol)
+                    || !stores_function
+                    || !self.lambda_owns_resource()
+            }
+            None => {
+                let mut environment = ty;
+                while let Some(
+                    UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. },
+                ) = self.checker.typed.types().get(environment)
+                {
+                    environment = *inner;
+                }
+                matches!(
+                    self.checker.typed.types().get(environment),
+                    Some(UnitTypeKind::Function { .. })
+                ) && !self.unit_declares_deinit()
+                    && !self.lambda_owns_resource()
+            }
         }
-        let mut environment = ty;
-        while let Some(
-            crate::type_checking::UnitTypeKind::Nullable(inner)
-            | crate::type_checking::UnitTypeKind::EnumCase { root: inner, .. },
-        ) = self.checker.typed.types().get(environment)
-        {
-            environment = *inner;
-        }
-        if !matches!(
-            self.checker.typed.types().get(environment),
-            Some(crate::type_checking::UnitTypeKind::Function { .. })
-        ) {
-            return false;
-        }
+    }
+
+    fn unit_declares_deinit(&self) -> bool {
         self.checker
             .typed
             .signatures()
             .declarations()
             .iter()
             .filter_map(|declaration| declaration.nominal())
-            .all(|nominal| !nominal.has_deinit())
+            .any(|nominal| nominal.has_deinit())
+    }
+
+    /// 单元内是否有 lambda 把资源移入自己的环境；没有时，任何函数值都只可能是纯内存。
+    /// 不能改问“是否存在资源类型”：标准库签名总会带入 `Thread` 与 `NetHandle`。
+    /// 捕获到的函数值不必追查，它的资源同样来自某个直接捕获资源的 lambda。
+    fn lambda_owns_resource(&self) -> bool {
+        self.checker.capture_index.captures().iter().any(|capture| {
+            capture.mode() == crate::ownership_checking::ClosureCaptureMode::Owned
+                && !matches!(
+                    self.checker.typed.types().get(capture.ty()),
+                    Some(UnitTypeKind::Function { .. })
+                )
+                && self.may_hold_resource(capture.ty())
+        })
     }
 
     /// 接收者模板的资源性。泛型字段与接口默认方法的 `Self` 本身无法分类，
@@ -91,7 +114,7 @@ impl DropPlanner<'_, '_> {
                 return instances.contains(&true);
             }
         }
-        nominals().any(|nominal| nominal.has_deinit())
+        self.unit_declares_deinit()
             || (0..typed.types().len()).any(|index| {
                 matches!(
                     typed.types().get(UnitTypeId::new(index)),
@@ -138,15 +161,80 @@ impl DropPlanner<'_, '_> {
                     {
                         return state.closure_asap.get(&symbol) == Some(&true);
                     }
-                    // An ordinary function type cannot prove its unknown environment pure.
-                    !matches!(
+                    // 未知来源的直接函数捕获仍不能仅凭签名证明环境纯净。
+                    if matches!(
                         self.checker.typed.types().get(capture.ty()),
-                        Some(crate::type_checking::UnitTypeKind::Function { .. })
-                    ) && self.checker.typed.is_resource_type(capture.ty()) == Some(false)
+                        Some(UnitTypeKind::Function { .. })
+                    ) {
+                        return false;
+                    }
+                    // 聚合捕获也可能通过字段或枚举载荷持有资源闭包。
+                    let (resource, stores_function) =
+                        self.checker.typed.resource_storage(capture.ty());
+                    resource == Some(false) && (!stores_function || !self.lambda_owns_resource())
                 });
                 Ok(Some(pure))
             }
             _ => Ok(None),
+        }
+    }
+
+    /// `if`/`when` 的每个分支是否都交付已知的纯内存闭包；来源仍是本函数的局部闭包，不是未知环境。
+    /// 只认 `val` 局部与 lambda：两者的环境不随后续执行改变。
+    pub(super) fn selects_pure_closure(
+        &self,
+        expression: ExpressionId,
+        state: &ValueState,
+    ) -> Result<bool, super::OwnershipCheckingError> {
+        use crate::parser::Expression;
+        let node = self.checker.parsed.ast().expressions().get(expression)?;
+        match node.payload() {
+            Expression::Group { expression } => self.selects_pure_closure(*expression, state),
+            Expression::Lambda { .. } => {
+                Ok(self.closure_value_asap(expression, state)? == Some(true))
+            }
+            Expression::Name => {
+                Ok(self
+                    .checker
+                    .reference_symbol(node.span())
+                    .is_some_and(|symbol| {
+                        self.checker.variable_kinds.get(&symbol)
+                            == Some(&crate::parser::VariableKind::Val)
+                            && (self.pure_selections.contains(&symbol)
+                                || state.closure_asap.get(&symbol) == Some(&true))
+                    }))
+            }
+            Expression::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } => Ok(self.body_selects_pure_closure(*then_branch, state)?
+                && self.body_selects_pure_closure(*else_branch, state)?),
+            Expression::When { entries, .. } => {
+                for entry in entries {
+                    if !self.body_selects_pure_closure(entry.body, state)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!entries.is_empty())
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn body_selects_pure_closure(
+        &self,
+        body: crate::ast::StatementId,
+        state: &ValueState,
+    ) -> Result<bool, super::OwnershipCheckingError> {
+        use crate::parser::Statement;
+        match self.checker.parsed.ast().statements().get(body)?.payload() {
+            Statement::Expression { expression } => self.selects_pure_closure(*expression, state),
+            Statement::ControlBody { elements } => match elements.as_slice() {
+                [only] => self.body_selects_pure_closure(*only, state),
+                _ => Ok(false),
+            },
+            _ => Ok(false),
         }
     }
 

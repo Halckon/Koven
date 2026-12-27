@@ -156,6 +156,7 @@ impl Builder<'_> {
             field,
             deep,
             closure: None,
+            cursor: None,
         });
         let origin = super::source::bytes(self.src.expression(chain)?.span());
         let source = Argument {

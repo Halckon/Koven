@@ -21,6 +21,7 @@ use crate::ssa::{
 };
 
 mod inout;
+mod query_key;
 
 impl Builder<'_, '_> {
     pub(super) fn map_operation(
@@ -283,6 +284,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
         let key = descriptor.key().expression();
+        let key_loans = self.pending_call_loans.len();
         let (map_operand, key_operand) = match descriptor.form() {
             UnitMapContainsForm::Method => {
                 let Some(map_operand) = self.map_contains_owner(receiver, span)? else {
@@ -305,6 +307,7 @@ impl Builder<'_, '_> {
         };
         let (owner, drop_receiver) = map_operand;
         let mut result = self.typed_value(ROp::MapContains { owner, key }, expression)?;
+        self.end_query_key_loans(key_loans, span)?;
         if let UnitMapContainsForm::Infix { negated: true } = descriptor.form() {
             result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
         }
@@ -336,12 +339,12 @@ impl Builder<'_, '_> {
     }
 
     fn map_query_key_loan(
-        &self,
+        &mut self,
         key: ExpressionId,
         key_ty: UnitTypeId,
     ) -> Result<Option<Slot>, LoweringError> {
         if self.expression_type(key)? != self.c(key_ty) {
-            return Ok(None);
+            return self.lent_nullable_key(key, key_ty);
         }
         if let Some(loan) = self.borrowed_string_loan(key)? {
             return Ok(Some(loan));
@@ -349,7 +352,7 @@ impl Builder<'_, '_> {
         let key_ty = self.c(key_ty);
         if matches!(
             self.inputs.typed.types().get(key_ty),
-            Some(UnitTypeKind::Nominal { .. })
+            Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Nullable(_))
         ) {
             return self.borrowed_move_only_loan(key, key_ty);
         }
@@ -364,7 +367,10 @@ impl Builder<'_, '_> {
         if let Some(loan) = self.map_query_key_loan(key, key_ty)? {
             return Ok(Some(loan));
         }
-        let Some(value) = self.required(key)? else {
+        if let Some(owner) = self.nullable_key_binding(key, key_ty)? {
+            return Ok(Some(owner));
+        }
+        let Some(value) = self.required_element(key)? else {
             return Ok(None);
         };
         self.adapt_borrowed(value, key, key_ty).map(Some)
@@ -454,6 +460,7 @@ impl Builder<'_, '_> {
             (slot, true)
         };
         let key_expr = descriptor.key().expression();
+        let key_loans = self.pending_call_loans.len();
         let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
             return Ok(Lowered::Diverged);
         };
@@ -463,6 +470,7 @@ impl Builder<'_, '_> {
             EntityType::Value(result_ty),
             span,
         )?;
+        self.end_query_key_loans(key_loans, span)?;
         if drop_receiver {
             self.drop_receiver_chain(receiver)?;
         }
@@ -486,6 +494,7 @@ impl Builder<'_, '_> {
             return self.map_remove_inout(expression, loan, span);
         }
         let key_expr = descriptor.key().expression();
+        let key_loans = self.pending_call_loans.len();
         let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
             return Ok(Lowered::Diverged);
         };
@@ -501,6 +510,7 @@ impl Builder<'_, '_> {
             vec![binding, removed],
             span,
         )?;
+        self.end_query_key_loans(key_loans, span)?;
         self.finish_mutation(owner, span)?;
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(removed))
@@ -555,9 +565,10 @@ impl Builder<'_, '_> {
         let key_expr = descriptor.key().expression();
         let key_span = self.span(key_expr);
         let key_ssa = self.ssa_type(self.c(descriptor.key_type()), key_span)?;
-        let (key_loan, created_key, key_read) =
+        let key_loans = self.pending_call_loans.len();
+        let (key_loan, key_read) =
             if let Some(loan) = self.map_query_key_loan(key_expr, descriptor.key_type())? {
-                (loan, None, Some(key_expr))
+                (loan, Some(key_expr))
             } else {
                 let Some(owner) = self.map_query_key(key_expr, descriptor.key_type())? else {
                     return Ok(Lowered::Diverged);
@@ -579,7 +590,7 @@ impl Builder<'_, '_> {
                     key_span,
                 )?;
                 self.pending_call_loans.push(loan);
-                (loan, Some(loan), None)
+                (loan, None)
             };
         let action_expr = descriptor.action().expression();
         let action_span = self.span(action_expr);
@@ -626,12 +637,13 @@ impl Builder<'_, '_> {
                 )?;
                 (result, created_action, action_read)
             };
-        for loan in created_action
-            .into_iter()
-            .rev()
-            .chain(created_key)
-            .chain(created_map)
-        {
+        for loan in created_action.into_iter().rev() {
+            self.pending_call_loans.retain(|&active| active != loan);
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        // 键的借用排在 Map 借用之后登记，须先归还；`key_loans` 之前的登记此时仍未变动。
+        self.end_query_key_loans(key_loans, span)?;
+        if let Some(loan) = created_map {
             self.pending_call_loans.retain(|&active| active != loan);
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }

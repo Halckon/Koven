@@ -298,6 +298,11 @@ pub(super) enum ROp {
     SharedReborrow {
         source: Slot,
     },
+    /// 把投影得到的共享 loan 改挂到外层根 loan（SPEC-1381）。
+    SharedLoanRebase {
+        root: Slot,
+        source: Slot,
+    },
     /// ADR-0034: the address of a lambda thunk without captures (a function pointer).
     FunctionAddress {
         target: crate::ssa::model::FunctionId,

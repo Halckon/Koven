@@ -62,6 +62,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | 循环内双臂分别闭合与后端收据 | [双臂 no-carry](loop-arm-no-carry.md) |
 | 单 wrapper 正常 live 出口覆盖 | [Forward 出口区域](unit-loan-forward-exit.md) |
 | wrapper真实live-source交付、Partial因果引用与旧事实投影 | [Wrapper来源交付](unit-loan-forward-source.md) |
+| 只读 `borrow var` 游标：换绑、结束点、影子与归根 lowering | [只读游标](readonly-borrow-cursors.md) |
 | receiver 预留、激活、this 身份与直接 SSA/native 消费 | [Receiver 两阶段借用](receiver-borrows.md) |
 | 同轮 Complete2 的有界生产身份核验与真实 on/off | [Receiver production receipts](receiver-production-receipts.md) |
 | 普通 Borrow 参数的精确 caller 路由与 Complete3 生产核验 | [Named loan production receipts](named-loan-production-receipts.md) |

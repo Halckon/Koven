@@ -259,7 +259,9 @@ impl<'a> Source<'a> {
         let stable = match field.kind {
             VariableKind::Val => true,
             VariableKind::Var => false,
-            VariableKind::BorrowVal(_) => return Err("unexpected field mode".into()),
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                return Err("unexpected field mode".into());
+            }
         };
         Ok((
             Field {

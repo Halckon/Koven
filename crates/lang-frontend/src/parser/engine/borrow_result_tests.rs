@@ -27,14 +27,11 @@ fn explicit_result_action_and_borrow_local_contract_cover_all_combinations() {
     );
 
     for is_borrow in [false, true] {
-        for immutable in [false, true] {
-            for conditional in [false, true] {
-                let valid = is_borrow && immutable && !conditional;
-                assert_eq!(
-                    borrow_local_contract_is_invalid(is_borrow, immutable, conditional),
-                    !valid
-                );
-            }
+        for conditional in [false, true] {
+            assert_eq!(
+                borrow_local_contract_is_invalid(is_borrow, conditional),
+                !is_borrow || conditional
+            );
         }
     }
 }

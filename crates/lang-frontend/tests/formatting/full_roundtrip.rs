@@ -107,6 +107,19 @@ enum class   Color : Named {
 }
 ",
         ),
+        (
+            "borrow-locals",
+            "\
+fun   walk(list: Chain): Int {
+    borrow   val first = list.head
+    borrow   var cur : Node?   =
+        list.head
+    while (cur != null) { borrow   var inner=cur;cur   =   cur.next }
+    val run = { borrow var   last = first; println(last) }
+    return   0
+}
+",
+        ),
     ];
 
     for (label, source) in cases {

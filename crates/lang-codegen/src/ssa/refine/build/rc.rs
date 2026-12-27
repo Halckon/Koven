@@ -172,6 +172,12 @@ impl Builder<'_, '_> {
         {
             return self.field_projection_loan(root, span);
         }
+        if self.inputs.typed.element_place(self.unit(root)).is_some() {
+            let element = self.expression_type(root)?;
+            return self
+                .borrowed_container_element_loan(receiver, element, span)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span));
+        }
         if self.inputs.typed.expression_category(self.unit(receiver))
             == Some(lang_frontend::type_checking::ExpressionCategory::Temporary)
             || self.inputs.typed.expression_category(self.unit(root))
