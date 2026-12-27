@@ -1,36 +1,60 @@
 use std::{collections::BTreeMap, path::Path};
 
+use crate::package::{self, git_cache};
 use toml::{Table, Value};
 
 use super::error::{ProjectLoadError, SourceRootError};
 
 #[derive(Debug)]
-pub(super) struct ManifestFile {
-    pub(super) project: Option<ProjectManifest>,
-    pub(super) members: Option<Vec<String>>,
+pub(crate) struct ManifestFile {
+    pub(crate) project: Option<ProjectManifest>,
+    pub(crate) members: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
-pub(super) struct ProjectManifest {
-    pub(super) name: String,
-    pub(super) source_roots: Vec<String>,
-    pub(super) dependencies: BTreeMap<String, String>,
-    pub(super) test_roots: Vec<String>,
+pub(crate) struct ProjectManifest {
+    pub(crate) name: String,
+    pub(crate) source_roots: Vec<String>,
+    pub(crate) dependencies: BTreeMap<String, Dependency>,
+    pub(crate) test_roots: Vec<String>,
     /// ADR-0044：manifest 是否显式写出 `project.language-version`（缺失时按 v1 处理）。
-    pub(super) language_version_declared: bool,
+    pub(crate) language_version_declared: bool,
+}
+
+/// Only explicit resolution may turn a Git ref into a pin.
+#[derive(Debug)]
+pub(crate) enum Dependency {
+    Path(String),
+    Git {
+        repository: String,
+        revision: String,
+        subdir: String,
+    },
+    Registry {
+        registry: String,
+        version: semver::VersionReq,
+    },
 }
 
 /// ADR-0044：本编译器支持的全部语言版本取值。
-pub(super) const SUPPORTED_LANGUAGE_VERSIONS: &[&str] = &["1"];
+pub(crate) const SUPPORTED_LANGUAGE_VERSIONS: &[&str] = &["1"];
 
 #[cfg(test)]
-pub(super) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest, ProjectLoadError> {
+pub(crate) fn parse_manifest(path: &Path, text: &str) -> Result<ProjectManifest, ProjectLoadError> {
     parse_file(path, text)?
         .project
         .ok_or(ProjectLoadError::MissingField { field: "project" })
 }
 
-pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, ProjectLoadError> {
+pub(crate) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, ProjectLoadError> {
+    parse_input(path, text, None)
+}
+
+pub(super) fn parse_input(
+    path: &Path,
+    text: &str,
+    release: Option<&semver::Version>,
+) -> Result<ManifestFile, ProjectLoadError> {
     let mut table = text
         .parse::<Table>()
         .map_err(|error| ProjectLoadError::InvalidToml {
@@ -104,6 +128,13 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
         });
     }
     let mut project = take_table(&mut table, "project", "project")?;
+    if let Some(version) = release
+        && take_string(&mut project, "version", "project.version")? != version.to_string()
+    {
+        return Err(ProjectLoadError::Graph(
+            "wrong registry release version".into(),
+        ));
+    }
     reject_unknown_fields(
         "project",
         &project,
@@ -149,21 +180,19 @@ pub(super) fn parse_file(path: &Path, text: &str) -> Result<ManifestFile, Projec
                     "dependency {key:?} must be a table with a path"
                 )));
             };
+            if dep.contains_key("git") || dep.contains_key("registry") {
+                dependencies.insert(key, remote(dep)?);
+                continue;
+            }
             reject_unknown_fields("dependency", &dep, &["path"])?;
             let path = take_string(&mut dep, "path", "dependency.path")?;
             // Dependency paths alone permit parent segments. Reuse the portable segment rules.
-            if path.split('/').any(|segment| {
-                segment != ".."
-                    && lang_cli_kernel::project_manifest::validate_source_root_bytes(
-                        segment.as_bytes(),
-                    )
-                    .is_err()
-            }) {
+            if !valid_dependency_path(&path) {
                 return Err(ProjectLoadError::Graph(format!(
                     "invalid path {path:?} for dependency {key:?}"
                 )));
             }
-            dependencies.insert(key, path);
+            dependencies.insert(key, Dependency::Path(path));
         }
     }
     Ok(ManifestFile {
@@ -321,4 +350,53 @@ fn validate_source_root(root: &str) -> Result<(), ProjectLoadError> {
             },
         },
     )
+}
+
+pub(crate) fn valid_dependency_path(path: &str) -> bool {
+    !path.split('/').any(|segment| {
+        segment != ".."
+            && lang_cli_kernel::project_manifest::validate_source_root_bytes(segment.as_bytes())
+                .is_err()
+    })
+}
+
+fn remote(mut dep: Table) -> Result<Dependency, ProjectLoadError> {
+    let invalid = || ProjectLoadError::Graph("invalid dependency source or selector".into());
+    if dep.contains_key("registry") {
+        reject_unknown_fields("dependency", &dep, &["registry", "version"])?;
+        let registry = take_string(&mut dep, "registry", "dependency.registry")?;
+        let version = take_string(&mut dep, "version", "dependency.version")?
+            .parse()
+            .map_err(|_| invalid())?;
+        if !package::valid_url(&registry) || registry.ends_with('/') {
+            return Err(invalid());
+        }
+        return Ok(Dependency::Registry { registry, version });
+    }
+    let repository = take_string(&mut dep, "git", "dependency.git")?;
+    let subdir = if dep.contains_key("subdir") {
+        take_string(&mut dep, "subdir", "dependency.subdir")?
+    } else {
+        String::new()
+    };
+    if !package::valid_url(&repository) || !package::valid_subdir(&subdir) || dep.len() != 1 {
+        return Err(invalid());
+    }
+    let revision = match dep.into_iter().next() {
+        Some((key, Value::String(value))) => match key.as_str() {
+            "commit" if package::valid_commit(&value) => value,
+            "branch" => format!("refs/heads/{value}"),
+            "tag" => format!("refs/tags/{value}"),
+            _ => return Err(invalid()),
+        },
+        _ => return Err(invalid()),
+    };
+    if !git_cache::valid_revision(&revision) {
+        return Err(invalid());
+    }
+    Ok(Dependency::Git {
+        repository,
+        revision,
+        subdir,
+    })
 }

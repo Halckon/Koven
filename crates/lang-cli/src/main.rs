@@ -13,7 +13,7 @@ mod linker;
 mod machine_diagnostic_renderer;
 mod native_command;
 mod ownership_shadow;
-mod project;
+use lang_cli::project;
 mod project_build;
 mod project_command;
 mod run_control;

@@ -1,9 +1,8 @@
-//! Offline koven.registry v1. No network, extraction, or filesystem access.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
-    path::Path,
-};
+//! Offline koven.registry v1 validation and explicit private source preparation.
+mod client;
+pub use client::{catalog, fetch};
+
+use std::{collections::BTreeMap, path::Path};
 
 use semver::Version;
 use sha2::{Digest, Sha256};
@@ -19,7 +18,7 @@ const INVALID_INDEX: &str = "invalid koven.registry v1 index";
 const INVALID_MANIFEST: &str = "invalid registry project.toml";
 const INVALID_TAR: &str = "invalid registry source tar";
 
-/// A single registry snapshot. Only verified artifacts can become resolver candidates.
+/// A single registry snapshot. Selected releases must be verified before use.
 pub struct Index {
     registry: String,
     releases: BTreeMap<(String, Version), Release>,
@@ -125,9 +124,6 @@ impl Index {
         if release.download != download {
             return Err("registry download URL mismatch".into());
         }
-        if finish_digest(Sha256::new_with_prefix(bytes)) != release.package.sha256 {
-            return Err("registry artifact SHA-256 mismatch".into());
-        }
         verify_tar(bytes, release, version)?;
         Ok(release.package.clone())
     }
@@ -152,25 +148,35 @@ fn dependencies(value: &Value) -> Result<Dependencies, String> {
     Ok(result)
 }
 
-fn verify_tar(bytes: &[u8], release: &Release, version: &Version) -> Result<(), String> {
+type Files<'a> = BTreeMap<String, &'a [u8]>;
+
+// Borrow only verified regular-file bodies. The cache never reinterprets paths or tar metadata.
+fn verify_tar<'a>(
+    bytes: &'a [u8],
+    release: &Release,
+    version: &Version,
+) -> Result<Files<'a>, String> {
+    if finish_digest(Sha256::new_with_prefix(bytes)) != release.package.sha256 {
+        return Err("registry artifact SHA-256 mismatch".into());
+    }
     let mut archive = tar::Archive::new(bytes);
-    let mut files = BTreeSet::new();
-    let mut manifest = String::new();
+    let mut files = Files::new();
     // Raw iteration exposes PAX and GNU extension records so they cannot rewrite file paths.
     for entry in archive.entries().map_err(|_| INVALID_TAR)?.raw(true) {
-        let mut entry = entry.map_err(|_| INVALID_TAR)?;
+        let entry = entry.map_err(|_| INVALID_TAR)?;
         let path = entry.path_bytes();
         let path = std::str::from_utf8(&path).map_err(|_| INVALID_TAR)?;
+        let start = usize::try_from(entry.raw_file_position()).map_err(|_| INVALID_TAR)?;
+        let size = usize::try_from(entry.size()).map_err(|_| INVALID_TAR)?;
+        let body = bytes
+            .get(start..)
+            .and_then(|b| b.get(..size))
+            .ok_or(INVALID_TAR)?;
         if !entry.header().entry_type().is_file()
             || !valid_archive_path(path)
-            || !files.insert(path.to_owned())
+            || files.insert(path.to_owned(), body).is_some()
         {
             return Err("unsafe or repeated registry archive member".into());
-        }
-        if path == "project.toml" {
-            entry
-                .read_to_string(&mut manifest)
-                .map_err(|_| INVALID_MANIFEST)?;
         }
     }
     // The iterator consumes the first zero block or accepts EOF. Require the second
@@ -179,26 +185,28 @@ fn verify_tar(bytes: &[u8], release: &Release, version: &Version) -> Result<(), 
     if tail.len() < 512 || !tail.len().is_multiple_of(512) || tail.iter().any(|&byte| byte != 0) {
         return Err(INVALID_TAR.into());
     }
-    for file in &files {
+    for file in files.keys() {
         if file
             .match_indices('/')
-            .any(|(i, _)| files.contains(&file[..i]))
+            .any(|(i, _)| files.contains_key(&file[..i]))
         {
             return Err("registry file also used as a directory".into());
         }
     }
-    let roots = verify_manifest(&manifest, release, version)?;
+    let manifest = std::str::from_utf8(files.get("project.toml").ok_or(INVALID_MANIFEST)?)
+        .map_err(|_| INVALID_MANIFEST)?;
+    let roots = verify_manifest(manifest, release, version)?;
     for root in &roots {
         let prefix = format!("{root}/");
         if !files
             .range(prefix.clone()..)
             .next()
-            .is_some_and(|s| s.starts_with(&prefix))
+            .is_some_and(|(s, _)| s.starts_with(&prefix))
         {
             return Err("missing registry source root".into());
         }
     }
-    if !files.iter().any(|file| {
+    if !files.keys().any(|file| {
         let path = Path::new(file);
         path.extension().is_some_and(|ext| ext == "ko")
             && path
@@ -207,7 +215,7 @@ fn verify_tar(bytes: &[u8], release: &Release, version: &Version) -> Result<(), 
     }) {
         return Err("no registry sources in declared roots".into());
     }
-    Ok(())
+    Ok(files)
 }
 
 fn verify_manifest(

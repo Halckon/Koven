@@ -4,16 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl Lock {
     /// Confirm a root's current direct edges against its pins without a catalog or writes.
-    /// A compatible constraint change is allowed, a new direct import is not.
+    /// Registry constraints may remain compatible. A new path or Git selector needs resolution.
     pub fn check_root(&self, root: &str, dependencies: &Dependencies) -> Result<(), String> {
         if root != self.root || self.dependencies.keys().ne(dependencies.keys()) {
             return Err("lock root or direct dependencies changed".into());
         }
         self.validate()?;
         for p in &self.packages {
-            if dependencies
-                .get(&p.name)
-                .is_some_and(|edge| !edge.matches(&p.source))
+            if let Some(edge) = dependencies.get(&p.name)
+                && (!edge.matches(&p.source)
+                    || (!matches!(edge, Requirement::Registry { .. })
+                        && self.dependencies.get(&p.name) != Some(edge)))
             {
                 return Err(format!("incompatible locked dependency: {}", p.name));
             }
@@ -82,11 +83,13 @@ fn read_edges(t: &Table, packages: &[Package]) -> Result<Dependencies, String> {
                 .filter(|p| &p.name == name)
                 .ok_or("lock edge does not identify its declared project")?;
             let req = match &p.source {
+                Source::Local => Requirement::Path(text(edge, "path")?.to_owned()),
                 Source::Git {
                     repository,
                     commit,
                     subdir,
                 } => Requirement::Git {
+                    reference: edge.get("ref").and_then(Value::as_str).map(str::to_owned),
                     repository: repository.clone(),
                     commit: commit.clone(),
                     subdir: subdir.clone(),
@@ -115,7 +118,9 @@ impl Lock {
             .ok_or("missing lock packages")?
         {
             let p = entry.as_table().ok_or("invalid package entry")?;
-            let source = if p.contains_key("git") {
+            let source = if p.get("local").and_then(Value::as_bool) == Some(true) {
+                Source::Local
+            } else if p.contains_key("git") {
                 Source::Git {
                     repository: text(p, "git")?.into(),
                     commit: text(p, "commit")?.into(),
@@ -132,7 +137,11 @@ impl Lock {
             packages.push(Package {
                 name: text(p, "name")?.into(),
                 source,
-                sha256: text(p, "sha256")?.into(),
+                sha256: p
+                    .get("sha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 dependencies: read_edges(p, &packages)?,
                 yanked: false,
             });
@@ -163,6 +172,16 @@ impl Lock {
                     .map(|(name, req)| {
                         let mut edge = Table::new();
                         edge.insert("id".into(), ids[name].into());
+                        if let Requirement::Path(path) = req {
+                            edge.insert("path".into(), path.clone().into());
+                        }
+                        if let Requirement::Git {
+                            reference: Some(name),
+                            ..
+                        } = req
+                        {
+                            edge.insert("ref".into(), name.clone().into());
+                        }
                         if let Requirement::Registry { version, .. } = req {
                             edge.insert("version".into(), version.to_string().into());
                         }
@@ -178,9 +197,14 @@ impl Lock {
                 let mut row = Table::new();
                 row.insert("id".into(), ids[&p.name].into());
                 row.insert("name".into(), p.name.clone().into());
-                row.insert("sha256".into(), p.sha256.clone().into());
+                if p.source != Source::Local {
+                    row.insert("sha256".into(), p.sha256.clone().into());
+                }
                 row.insert("dependencies".into(), edges(&p.dependencies));
                 match &p.source {
+                    Source::Local => {
+                        row.insert("local".into(), true.into());
+                    }
                     Source::Git {
                         repository,
                         commit,
@@ -221,6 +245,16 @@ impl Lock {
         catalog: &[Package],
         target: Option<&str>,
     ) -> Result<Self, String> {
+        Self::write_resolved(directory, |old| {
+            resolve::resolve(root, dependencies, catalog, old, target)
+        })
+    }
+
+    /// Keep selection, verification and publication in the same single-writer transaction.
+    pub(crate) fn write_resolved(
+        directory: &Path,
+        build: impl FnOnce(Option<&Lock>) -> Result<Lock, String>,
+    ) -> Result<Self, String> {
         let path = directory.join("koven.lock");
         let staging = directory.join("koven.lock.tmp");
         let mut out =
@@ -231,7 +265,7 @@ impl Lock {
                 Err(e) if e.kind() == ErrorKind::NotFound => None,
                 Err(_) => return Err("cannot read koven.lock".into()),
             };
-            let new = resolve::resolve(root, dependencies, catalog, old.as_ref(), target)?;
+            let new = build(old.as_ref())?;
             let encoded = new.to_toml()?;
             out.write_all(encoded.as_bytes())
                 .and_then(|_| out.sync_all())

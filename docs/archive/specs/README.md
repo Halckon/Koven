@@ -1,5 +1,9 @@
 # 完成 Specs
 
+- [SPEC-1423：私有 Registry 按锁获取与缓存复核](1423-private-registry-consumer.md)。
+- [SPEC-1422：按锁准备 Git 源码与只读项目图](1422-locked-project-driver.md)。
+- [SPEC-1421：K02 拒绝单元的清理义务与发布边界](1421-k02-rejected-unit-evidence.md)。
+
 - [SPEC-1420：源码包索引和发布身份离线核验](1420-offline-registry-source-index.md)。
 - [SPEC-1419：固定 Git 快照和可复用源码缓存](1419-pinned-git-snapshot.md)。
 - [SPEC-1418：按构建根解析依赖和原子更新锁文件](1418-offline-package-resolver.md)。

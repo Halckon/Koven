@@ -3,23 +3,25 @@
 mod discovery;
 mod error;
 mod graph;
-mod manifest;
+mod locked;
+pub use locked::{Preparation, prepare};
+pub(crate) mod manifest;
 mod model;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use graph::load_workspace_members;
+pub use graph::load_workspace_members;
 use std::{ffi::OsStr, fs, path::Path};
 
-pub(crate) use error::ProjectLoadError;
+pub use error::ProjectLoadError;
 use error::{IoOperation, Utf8Subject};
-pub(crate) use model::ProjectSourceSet;
+pub use model::ProjectSourceSet;
 
 /// ADR-0044：manifest 合法但未写 `project.language-version` 时返回一行 warning 文本。
 ///
 /// 读取或解析失败时返回 `None`，错误由实际命令按原路径报告；本函数只用于人类可读输出。
-pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<String> {
+pub fn missing_language_version_warning(manifest_path: &Path) -> Option<String> {
     let text = fs::read_to_string(manifest_path).ok()?;
     let manifest = manifest::parse_file(manifest_path, &text).ok()?.project?;
     (!manifest.language_version_declared).then(|| {
@@ -32,23 +34,25 @@ pub(crate) fn missing_language_version_warning(manifest_path: &Path) -> Option<S
 /// 从调用方显式提供的 `project.toml` 加载本地 base source-set。
 ///
 /// 此入口只执行 manifest 与文件系统 IO，不运行任何 Koven frontend 阶段。
-pub(crate) fn load_project_source_set(
-    manifest_path: &Path,
-) -> Result<ProjectSourceSet, ProjectLoadError> {
+pub fn load_project_source_set(manifest_path: &Path) -> Result<ProjectSourceSet, ProjectLoadError> {
     load_project_sources(manifest_path, ProjectMode::Production)
 }
 
+/// Select whether the root project's test sources participate.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProjectMode {
+pub enum ProjectMode {
+    /// Production sources only.
     Production,
+    /// Include test sources of the selected root.
     Test,
 }
 
-pub(crate) fn load_project_sources(
+/// Load a verified source closure without downloading or updating packages.
+pub fn load_project_sources(
     manifest_path: &Path,
     mode: ProjectMode,
 ) -> Result<ProjectSourceSet, ProjectLoadError> {
-    discovery::discover_graph(graph::load_graph(manifest_path)?, mode)
+    discovery::discover_graph(locked::load_graph(manifest_path)?, mode)
 }
 
 fn manifest_directory(path: &Path) -> &Path {
