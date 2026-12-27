@@ -29,6 +29,9 @@ subgraph Gactive["现行 active"]
   S1453["S1453<br/>K02 整根转移后的拒绝与回退"]
   S1454["S1454<br/>K02 只读对照核验历史移动标签角色"]
   S1455["S1455<br/>K03 连续独占调用与倒序具名实参"]
+  S1456["S1456<br/>K02 分开报告清理核对和未发布清理"]
+  S1457["S1457<br/>K04 when 路径的投影与原生析构"]
+  S1458["S1458<br/>K02 双入口和随机差分核对清理证据"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -42,6 +45,7 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S1456 --> S1458
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -69,6 +73,8 @@ ARCH --> S1452
 ARCH --> S1453
 ARCH --> S1454
 ARCH --> S1455
+ARCH --> S1456
+ARCH --> S1457
 ```
 
 ## 节点链接
@@ -94,6 +100,9 @@ ARCH --> S1455
 | SPEC-1453 | active | [1453-k02-relocation-rejection.md](active/1453-k02-relocation-rejection.md) |
 | SPEC-1454 | active | [1454-k02-prior-label-role.md](active/1454-k02-prior-label-role.md) |
 | SPEC-1455 | active | [1455-k03-named-inout.md](active/1455-k03-named-inout.md) |
+| SPEC-1456 | active | [1456-k02-cleanup-evidence.md](active/1456-k02-cleanup-evidence.md) |
+| SPEC-1457 | active | [1457-k04-when-cleanup.md](active/1457-k04-when-cleanup.md) |
+| SPEC-1458 | active | [1458-k02-evidence-consumers.md](active/1458-k02-evidence-consumers.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

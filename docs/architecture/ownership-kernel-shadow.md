@@ -75,7 +75,9 @@
   两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
   [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
   核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。跨文件命名实参即使同码、同主位置，也须逐条核对形参标签。
-  CLI 汇总中的 agree_cleanup 包括未发布清理的接受项。
+  [K02 专用报告](../../crates/lang-cli/src/ownership_shadow.rs)的 `agree_cleanup` 只统计已核对清理的函数，
+  包括核对后确无清理义务的情况。整单元有诊断或延后时，未核对完整清理的接受函数单列为 `without_unit_drops`。
+  [扫描器](../../scripts/check_ownership_k02_shadow.py)拒绝未区分两者的旧汇总。拒绝和延后不补发清理。
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
@@ -83,6 +85,8 @@
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
   旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。
+  [when 回放](../../scripts/loan_kernel/phase2_replay/tests/k04_cases/when.rs)直接读取通用投影，
+  用赋值与调用位置绑定分支方向，在相同的四组变体上核对八条路径及原生析构。
   一臂移出后未重建的条件清理保留延后状态。
 
 ## 实现与测试位置

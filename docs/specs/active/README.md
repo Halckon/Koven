@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 19 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 22 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -23,3 +23,6 @@
 - [SPEC-1453：K02 整根转移后的拒绝与回退](1453-k02-relocation-rejection.md)。
 - [SPEC-1454：K02 只读对照核验历史移动标签角色](1454-k02-prior-label-role.md)。
 - [SPEC-1455：K03 连续独占调用与倒序具名实参](1455-k03-named-inout.md)。
+- [SPEC-1456：K02 分开报告清理核对和未发布清理](1456-k02-cleanup-evidence.md)。
+- [SPEC-1457：K04 when 路径的投影与原生析构](1457-k04-when-cleanup.md)。
+- [SPEC-1458：K02 双入口和随机差分核对清理证据](1458-k02-evidence-consumers.md)。
