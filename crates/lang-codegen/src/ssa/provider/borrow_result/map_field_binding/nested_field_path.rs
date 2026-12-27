@@ -289,3 +289,169 @@ fn stable_nested_map_field_requires_its_exact_root_path_and_retires_each_loan() 
         crate::llvm::render_verified_program(&program).unwrap();
     }
 }
+
+#[test]
+fn nested_projected_child_keeps_full_field_path_and_direct_consumer_boundary() {
+    let mut source = CLI
+        .split_once("const NESTED_FIELD_CHILD: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0
+        .to_owned();
+    for (before, after) in [
+        (
+            "class Bucket(val values: MutableMap<String, String>)",
+            "value class Packet(val text: String)\nclass Bucket(val values: MutableMap<String, Packet>)",
+        ),
+        (
+            r#"mutableMapOf("key" to "left")"#,
+            r#"mutableMapOf("key" to Packet("left"))"#,
+        ),
+        (
+            "borrow val child = parent",
+            "borrow val child = parent.text",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replacen(before, after, 1);
+    }
+    let mut sources = SourceMap::new();
+    let (user_id, file) = parsed(&mut sources, "nested-projected-map.ko", &source);
+    let (pair_id, pair) = parsed(&mut sources, "koven-std/koven/core/pair.ko", PAIR);
+    let inputs = [
+        SourceUnitInput::new("single", "nested-projected-map.ko", user_id, &file),
+        SourceUnitInput::new("koven-std", "koven/core/pair.ko", pair_id, &pair),
+    ];
+    let (mut env, types) = standard_environments();
+    env.authorize_pair_source(&sources, pair_id).unwrap();
+    let (names, typed, owned) = analyze(&sources, &inputs, &env, &types);
+    let facts = owned.ownership();
+    let t = typed.types();
+    let bindings = facts.borrow_results().bindings();
+    let [parent] = bindings
+        .iter()
+        .filter(|binding| binding.source_loan().is_some())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual parent")
+    };
+    let [child] = bindings
+        .iter()
+        .filter(|binding| binding.parent() == Some(parent.binding()))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual projected child")
+    };
+    let source_loan = parent.source_loan().unwrap();
+    let UnitLoanTarget::Place(place) = parent.origin() else {
+        panic!("actual stable source");
+    };
+    let Some([first, second]) = place.as_field_path() else {
+        panic!("actual two-field origin");
+    };
+    assert_eq!(parent.origin(), child.origin());
+    let formed = facts.formed_owned_locals();
+    let path = |root, fields: &[UnitSymbolId]| {
+        stable_owned_field_path(
+            &file,
+            &names,
+            t,
+            formed,
+            source_loan.argument(),
+            root,
+            fields,
+        )
+    };
+    assert!(path(place.root(), &[*first, *second]));
+    assert!(!path(place.root(), &[*second, *first]));
+    assert!(!path(place.root(), &[*second]));
+    let wrong_root = formed
+        .iter()
+        .copied()
+        .find(|root| *root != place.root() && root.source_unit() == place.root().source_unit())
+        .unwrap();
+    assert!(!path(wrong_root, &[*first, *second]));
+
+    let [receiver_loan] = facts
+        .loans()
+        .iter()
+        .filter(|loan| {
+            loan.call() == source_loan.call() && loan.argument() == source_loan.argument()
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual Shared receiver");
+    };
+    let exact = |call, argument, target: &UnitLoanTarget| {
+        receiver_loan.call() == call
+            && receiver_loan.argument() == argument
+            && receiver_loan.kind() == LoanKind::Shared
+            && receiver_loan.target() == target
+    };
+    // The existing synchronous immediate-print helper must not inherit this
+    // new lexical path. Actual projected child admission requires its unique
+    // parent, unique loan and ordered lexical ends independently.
+    assert!(!projected_string_parent(
+        &file,
+        &names,
+        t,
+        formed,
+        parent,
+        child.initializer(),
+        exact,
+    ));
+    let indexes = ScopeIndexes::default();
+    assert!(admitted_child(
+        &file,
+        &names,
+        t,
+        (facts, &indexes),
+        child,
+        parent.binding(),
+        place,
+    ));
+    assert!(projected_string_parent_with_path(
+        &file,
+        &names,
+        t,
+        formed,
+        (parent, child.initializer()),
+        ProjectedMapPath::LexicalChild,
+        exact,
+    ));
+    // A real same-function unrelated operand (the lookup key) cannot be
+    // exchanged for the actual receiver lease.
+    let [key_loan] = facts
+        .loans()
+        .iter()
+        .filter(|loan| {
+            loan.call() == source_loan.call() && loan.argument() != source_loan.argument()
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual independent key loan");
+    };
+    assert!(!projected_string_parent_with_path(
+        &file,
+        &names,
+        t,
+        formed,
+        (parent, child.initializer()),
+        ProjectedMapPath::LexicalChild,
+        |call, argument, target| key_loan.call() == call
+            && key_loan.argument() == argument
+            && key_loan.kind() == LoanKind::Shared
+            && key_loan.target() == target,
+    ));
+    assert!(!projected_string_parent_with_path(
+        &file,
+        &names,
+        t,
+        formed,
+        (parent, source_loan.argument()),
+        ProjectedMapPath::LexicalChild,
+        exact,
+    ));
+}

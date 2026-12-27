@@ -212,6 +212,7 @@ pub(super) struct MixedLoopOuterPending {
     function_body: UnitStatementId,
     frame: usize,
     break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+    return_drop: Option<UnitDropFact>,
     common_borrow: Option<MixedLoopOuterBorrow>,
 }
 
@@ -233,8 +234,25 @@ impl MixedLoopOuterPending {
             function_body,
             frame,
             break_exit: None,
+            return_drop: None,
             common_borrow,
         }
+    }
+
+    // Only the actual checked Return callback can supply this ordinary row.
+    pub(super) fn bind_return_drop(&mut self, row: UnitDropFact) -> Option<()> {
+        if self.return_drop.is_some()
+            || self.break_exit.is_some()
+            || self.common_borrow.is_some()
+            || !matches!(row.point(), UnitDropPoint::ControlTransfer(jump) if jump.source_unit() == self.symbol.source_unit())
+            || row.target() != UnitDropTarget::Named(self.symbol)
+            || row.value_origin() != self.declaration
+            || row.is_conditional_temporary()
+        {
+            return None;
+        }
+        self.return_drop = Some(row);
+        Some(())
     }
 
     pub(super) fn seal(&self, drops: &[UnitDropFact]) -> Option<MixedLoopInvariantOuter> {
@@ -242,6 +260,11 @@ impl MixedLoopOuterPending {
             .iter()
             .copied()
             .filter(|row| row.target() == UnitDropTarget::Named(self.symbol));
+        if let Some(return_drop) = self.return_drop
+            && rows.next()? != return_drop
+        {
+            return None;
+        }
         let post_drop = rows.next()?;
         if rows.next().is_some()
             || post_drop.point() != UnitDropPoint::AfterStatement(self.function_body)
@@ -276,6 +299,7 @@ impl MixedLoopOuterPending {
             frame: self.frame,
             post_drop,
             break_exit: self.break_exit,
+            return_drop: self.return_drop,
             common_borrow: self.common_borrow.clone(),
         })
     }
@@ -293,6 +317,7 @@ pub struct MixedLoopInvariantOuter {
     frame: usize,
     post_drop: UnitDropFact,
     break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+    return_drop: Option<UnitDropFact>,
     common_borrow: Option<MixedLoopOuterBorrow>,
 }
 
@@ -330,9 +355,13 @@ impl MixedLoopInvariantOuter {
     pub fn common_borrow(&self) -> Option<&MixedLoopOuterBorrow> {
         self.common_borrow.as_ref()
     }
-    /// The actual single planner row, not a synthesized cleanup obligation.
+    /// The actual normal lexical row, not a synthesized cleanup obligation.
     pub fn post_drop(&self) -> UnitDropFact {
         self.post_drop
+    }
+    /// The separately observed, mutually exclusive bare Return retirement.
+    pub fn return_drop(&self) -> Option<UnitDropFact> {
+        self.return_drop
     }
 }
 
@@ -387,7 +416,7 @@ impl MixedLoopPlan {
     }
 
     /// Exact source declaration order of the sealed loop-invariant owners.
-    /// Two entries are admitted only for the narrow ordinary Continue pair.
+    /// Two entries are admitted only for the narrow ordinary Continue, bare Break or bare Return pair.
     pub fn invariant_outers(&self) -> &[MixedLoopInvariantOuter] {
         &self.invariant_outer
     }
@@ -399,16 +428,22 @@ impl MixedLoopPlan {
         statement: UnitStatementId,
         condition: UnitExpressionId,
     ) -> Option<()> {
-        let [pending] = self.outer_pending.as_mut_slice() else {
-            return None;
-        };
-        if self.transfer != MixedLoopTransfer::Break
+        if !matches!(self.outer_pending.as_slice(), [_] | [_, _])
+            || self.transfer != MixedLoopTransfer::Break
             || (statement, condition) != (self.loop_scope.0, self.loop_scope.1)
-            || pending.break_exit.is_some()
+            || self.outer_pending.iter().any(|pending| {
+                pending.break_exit.is_some()
+                    || pending.return_drop.is_some()
+                    || pending.common_borrow.is_some()
+            })
         {
             return None;
         }
-        pending.break_exit = Some((statement, condition, self.guard.3));
+        // The staged probe observed both original roots unchanged at the
+        // same real loop exit before and after ordinary cleanup.
+        for pending in &mut self.outer_pending {
+            pending.break_exit = Some((statement, condition, self.guard.3));
+        }
         Some(())
     }
 
@@ -420,32 +455,61 @@ impl MixedLoopPlan {
                 || self.same_round_peers.is_some()
                 || self.ordered_peer.is_some()
                 || self.retained_callback.is_some()
-                || self.actions.iter().any(|rows| !rows.is_empty())
+                || !match self.transfer {
+                    MixedLoopTransfer::Return => {
+                        pending.len() == 2
+                            && self.actions[0].is_empty()
+                            && pending
+                                .iter()
+                                .rev()
+                                .map(|outer| outer.return_drop)
+                                .eq(self.actions[1].iter().copied().map(Some))
+                    }
+                    _ => self.actions.iter().all(Vec::is_empty),
+                }
                 || pending.iter().any(|outer| {
                     outer.symbol == self.generation.0
                         || outer.formation == self.generation.1
                         || outer.resource != self.generation.3
                         || !match self.transfer {
-                            MixedLoopTransfer::Continue => outer.break_exit.is_none(),
-                            MixedLoopTransfer::Break => {
-                                outer.break_exit
-                                    == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
+                            MixedLoopTransfer::Continue => {
+                                outer.break_exit.is_none() && outer.return_drop.is_none()
                             }
-                            MixedLoopTransfer::Return => false,
+                            MixedLoopTransfer::Break => {
+                                outer.return_drop.is_none()
+                                    && outer.break_exit
+                                        == Some((
+                                            self.loop_scope.0,
+                                            self.loop_scope.1,
+                                            self.guard.3,
+                                        ))
+                            }
+                            MixedLoopTransfer::Return => {
+                                outer.break_exit.is_none()
+                                    && outer.common_borrow.is_none()
+                                    && outer.return_drop.is_some_and(|row| {
+                                        row.point() == UnitDropPoint::ControlTransfer(self.guard.3)
+                                    })
+                            }
                         }
                 })
             {
                 return None;
             }
             if let [older, younger] = pending.as_slice()
-                && (self.transfer != MixedLoopTransfer::Continue
-                    || older.symbol == younger.symbol
+                && (!matches!(
+                    self.transfer,
+                    MixedLoopTransfer::Continue
+                        | MixedLoopTransfer::Break
+                        | MixedLoopTransfer::Return
+                ) || older.symbol == younger.symbol
                     || older.formation == younger.formation
                     || older.declaration.source_id() != younger.declaration.source_id()
                     || older.declaration.start() >= younger.declaration.start()
                     || older.frame != younger.frame
                     || older.function_body != younger.function_body
-                    || older.common_borrow.is_some()
+                    || (older.common_borrow.is_some()
+                        && self.transfer != MixedLoopTransfer::Continue)
                     || younger.common_borrow.is_some())
             {
                 return None;
@@ -459,6 +523,17 @@ impl MixedLoopPlan {
                 let younger_index = drops.iter().position(|row| *row == younger.post_drop)?;
                 if younger_index >= older_index {
                     return None;
+                }
+                if self.transfer == MixedLoopTransfer::Return {
+                    let older_return = drops
+                        .iter()
+                        .position(|row| Some(*row) == older.return_drop)?;
+                    let younger_return = drops
+                        .iter()
+                        .position(|row| Some(*row) == younger.return_drop)?;
+                    if younger_return >= older_return || older_return >= younger_index {
+                        return None;
+                    }
                 }
             }
             self.invariant_outer = sealed;
@@ -521,12 +596,25 @@ impl MixedLoopCleanupProof {
                     .drops()
                     .iter()
                     .filter(|row| row.target() == UnitDropTarget::Named(outer.symbol()))
-                    .eq(std::iter::once(&outer.post_drop))
+                    .eq(outer
+                        .return_drop
+                        .iter()
+                        .chain(std::iter::once(&outer.post_drop)))
             })
         {
             return None;
         }
         if let [older, younger] = self.plan.invariant_outers() {
+            if self.plan.transfer == MixedLoopTransfer::Return {
+                let older_row = older.return_drop?;
+                let younger_row = younger.return_drop?;
+                if self.plan.actions[1] != [younger_row, older_row]
+                    || owned.drops().iter().position(|row| *row == younger_row)?
+                        >= owned.drops().iter().position(|row| *row == older_row)?
+                {
+                    return None;
+                }
+            }
             let older = owned
                 .drops()
                 .iter()

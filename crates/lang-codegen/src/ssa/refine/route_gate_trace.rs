@@ -12,6 +12,7 @@ struct Row {
     boundary: Vec<&'static str>,
     chosen: Vec<&'static str>,
     factory: Vec<(Span, &'static str, bool)>,
+    callbacks: Vec<&'static str>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -55,6 +56,55 @@ fn observe_mode<T>(expected: &[Key], require_refine: bool, lower: impl FnOnce() 
     );
     result
 }
+// A failed Unit cannot provide canonical final identity evidence. This
+// separate diagnostic prints only actual visited rows for its exact spans.
+pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() -> T) -> (T, bool) {
+    assert!(!spans.is_empty());
+    assert!(TRACE.with(|slot| {
+        slot.replace(Some(Observation {
+            expected: Vec::new(),
+            rows: HashMap::new(),
+            verified: false,
+            require_refine: false,
+        }))
+        .is_none()
+    }));
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TRACE.with(|slot| {
+                let _ = slot.take();
+            });
+        }
+    }
+    let _reset = Reset;
+    let result = lower();
+    let observed = TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().unwrap();
+        let mut relevant = false;
+        for (ordinal, span) in spans.iter().enumerate() {
+            let actual = trace.rows.get(span);
+            println!("partial-actual-route span={span:?} visited={actual:?}");
+            if let Some(row) = actual {
+                let stages = if ordinal == 0 {
+                    row.entry.len()
+                } else {
+                    row.callbacks.len()
+                };
+                assert!(stages <= 1, "ambiguous actual stage for {span:?}: {row:?}");
+                relevant |= stages == 1;
+            }
+        }
+        relevant
+    });
+    (result, observed)
+}
+
+pub(in crate::ssa) fn callback_gate(span: Span, stage: &'static str) {
+    record(span, |row| row.callbacks.push(stage));
+}
+
 fn record(span: Span, update: impl FnOnce(&mut Row)) {
     TRACE.with(|slot| {
         if let Some(trace) = slot.borrow_mut().as_mut() {

@@ -2,6 +2,9 @@
 use super::{TestProject, run};
 use std::ffi::OsStr;
 
+#[path = "mixed_loop_two_outer_break_diagnostic.rs"]
+mod two_outer_break_diagnostic;
+
 fn check_entries(body: &str, expected: &str) {
     check_entries_with(body, "fun main(): Unit { work() }\n", expected);
 }
@@ -266,6 +269,299 @@ fn mixed_loop_two_invariant_outer_owners_outlive_both_fresh_carrier_edges() {
     );
 }
 
+// Keep the authored two-outer/one-fresh probe verbatim apart from its
+// actual jump kind. Return leaves both the loop and the function; it must
+// retire the current retained generation before the enclosing lexical owners.
+fn two_invariant_outer_return_source() -> String {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_two_invariant_outer_fresh_carrier.ko"
+    );
+    let jump = r#"if (i == 3) { println("jump"); continue }"#;
+    assert_eq!(SOURCE.matches(jump).count(), 1);
+    SOURCE.replacen(jump, r#"if (i == 3) { println("jump"); return }"#, 1)
+}
+
+#[test]
+fn mixed_loop_two_invariant_outer_owners_retire_on_fresh_carrier_return() {
+    let source = two_invariant_outer_return_source();
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    // No loop iteration: both existing post-loop reads are reachable and
+    // the two enclosing resources retire in reverse declaration order.
+    check_entries_with(
+        &body.replace("i < 4", "i < 0"),
+        &entry,
+        "both outer owners still live\nread\ndrop older\nread\ndrop younger\ndone\ndrop younger\ndrop older\n",
+    );
+    // The moved generation was already retired by sink. Return exits both
+    // scopes, so neither later rounds nor post-loop reads may run.
+    check_entries_with(
+        &body.replace("i == 3", "i == 2"),
+        &entry,
+        "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\njump\ndrop younger\ndrop older\n",
+    );
+    // Retained generation 2 remains live until the real return edge. It
+    // retires exactly once, before the two enclosing owner destructions.
+    check_entries_with(
+        body,
+        &entry,
+        "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\nretain\njump\ndrop 2\ndrop younger\ndrop older\n",
+    );
+}
+
+// Do not alter the strict original oracle. This focused diagnosis observes
+// every actual variant/layout even when its first frontend gate rejects.
+#[test]
+#[ignore = "LP-01 actual zero/move/retain return-edge diagnostic across both ordinary public entries"]
+fn mixed_loop_two_invariant_outer_return_observes_each_actual_entry() {
+    let source = two_invariant_outer_return_source();
+    let (body, main) = source
+        .split_once("fun main(): Unit")
+        .expect("separate authored entry");
+    let entry = format!("fun main(): Unit{main}");
+    assert_eq!(body.matches("i < 4").count(), 1);
+    assert_eq!(body.matches("i == 3").count(), 1);
+    let mut failures = Vec::new();
+    // These are the exact original strict oracle's three source variations
+    // and stdout expectations, not an altered or reduced diagnostic program.
+    for (variant, body, expected) in [
+        (
+            "zero",
+            body.replace("i < 4", "i < 0"),
+            "both outer owners still live\nread\ndrop older\nread\ndrop younger\ndone\ndrop younger\ndrop older\n",
+        ),
+        (
+            "moved-return-i2",
+            body.replace("i == 3", "i == 2"),
+            "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\njump\ndrop younger\ndrop older\n",
+        ),
+        (
+            "retained-return-i3",
+            body.to_owned(),
+            "retain\nfallthrough\ndrop 0\ntransfer\ndrop 1\nfallthrough\nretain\njump\ndrop 2\ndrop younger\ndrop older\n",
+        ),
+    ] {
+        let project = TestProject::create("mixed-loop-two-invariant-return-observe");
+        let single = project.join("mixed.ko");
+        let single_source = format!("{body}{entry}");
+        project.write("mixed.ko", &single_source);
+        let manifest = project.manifest(&["src"]);
+        let work_source = format!("package app\n{body}");
+        let main_source = format!("package app\n{entry}");
+        project.write("src/app/Work.ko", &work_source);
+        project.write("src/app/Main.ko", &main_source);
+        // Print the exact authored bytes and logical source identities before
+        // any compiler invocation. Project has its actual separate sources.
+        println!("LP01-return variant={variant} single mixed.ko={single_source:?}");
+        println!(
+            "LP01-return variant={variant} project src/app/Work.ko={work_source:?} src/app/Main.ko={main_source:?}"
+        );
+        for (layout, input, is_project) in [
+            ("single", single.as_path(), false),
+            ("project", manifest.as_path(), true),
+        ] {
+            let executable = project.join(if is_project {
+                "return-project"
+            } else {
+                "return-single"
+            });
+            let mut successful = true;
+            for command in ["check", "build"] {
+                let mut args = vec![OsStr::new("--message-format=json"), OsStr::new(command)];
+                if is_project {
+                    args.push(OsStr::new("--project"));
+                }
+                args.push(input.as_os_str());
+                if command == "build" {
+                    if is_project {
+                        args.extend([OsStr::new("--entry"), OsStr::new("app.main")]);
+                    }
+                    args.extend([OsStr::new("-o"), executable.as_os_str()]);
+                }
+                println!("LP01-return variant={variant} layout={layout} phase={command} begin");
+                let output = run(args);
+                let artifact = executable.exists();
+                println!(
+                    "LP01-return variant={variant} layout={layout} phase={command} status={:?} artifact={artifact} stdout={} stderr={}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr),
+                );
+                // Observe, rather than relabel, actual check/build rejection.
+                // Still try the ordinary build after rejected check to confirm
+                // it does not publish an executable. Never execute on failure.
+                if !output.status.success() {
+                    successful = false;
+                    failures.push(format!(
+                        "{variant}/{layout}/{command} actual rejection: {:?}",
+                        output.status
+                    ));
+                }
+                if output.status.success()
+                    && (!output.stdout.is_empty() || !output.stderr.is_empty())
+                {
+                    successful = false;
+                    failures.push(format!(
+                        "{variant}/{layout}/{command} unexpected successful output or diagnostics"
+                    ));
+                }
+                let expected_artifact = command == "build" && output.status.success();
+                if artifact != expected_artifact {
+                    failures.push(format!("{variant}/{layout}/{command} artifact={artifact}, expected {expected_artifact}"));
+                    successful = false;
+                }
+                // Same direct-project sibling temporary condition as the
+                // existing strict helper, but aggregate any failing case.
+                match std::fs::read_dir(project.path()) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            match entry {
+                                Ok(entry)
+                                    if entry.file_name().to_string_lossy().contains(".kovenc-") =>
+                                {
+                                    failures.push(format!("{variant}/{layout}/{command} leftover sibling temporary {:?}", entry.file_name()));
+                                    successful = false;
+                                }
+                                Err(error) => {
+                                    failures.push(format!("{variant}/{layout}/{command} directory entry observation failed: {error}"));
+                                    successful = false;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        failures.push(format!(
+                            "{variant}/{layout}/{command} directory observation failed: {error}"
+                        ));
+                        successful = false;
+                    }
+                }
+            }
+            if !successful {
+                println!(
+                    "LP01-return variant={variant} layout={layout} phase=native not executed (actual check/build incomplete)"
+                );
+                continue;
+            }
+            println!(
+                "LP01-return variant={variant} layout={layout} phase=native begin (same emitted artifact)"
+            );
+            match std::process::Command::new(&executable).output() {
+                Ok(output) => {
+                    println!(
+                        "LP01-return variant={variant} layout={layout} phase=native status={:?} stdout={} stderr={}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr),
+                    );
+                    if output.status.code() != Some(0)
+                        || output.stdout != expected.as_bytes()
+                        || !output.stderr.is_empty()
+                    {
+                        failures.push(format!(
+                            "{variant}/{layout}/native exact oracle failed: {output:?}"
+                        ));
+                    }
+                }
+                Err(error) => {
+                    failures.push(format!("{variant}/{layout}/native launch failed: {error}"))
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "all six actual entries must satisfy the original strict LP-01 oracle; failures: {failures:?}"
+    );
+}
+
+#[test]
+fn mixed_loop_two_invariant_outer_return_cannot_reuse_either_moved_owner() {
+    let original = two_invariant_outer_return_source();
+    let jump = r#"if (i == 3) { println("jump"); return }"#;
+    assert_eq!(original.matches(jump).count(), 1);
+    for binding in ["older", "younger"] {
+        let source = original.replacen(
+            jump,
+            &format!(
+                r#"if (i == 3) {{ println("jump"); sink({binding}); show({binding}); return }}"#
+            ),
+            1,
+        );
+        let injected = format!("sink({binding}); show(");
+        assert_eq!(source.matches(&injected).count(), 1);
+        let moved_read = source.find(&injected).unwrap() + injected.len();
+        let project = TestProject::create("mixed-loop-two-invariant-return-moved");
+        let single = project.join("moved.ko");
+        project.write("moved.ko", &source);
+        let manifest = project.manifest(&["src"]);
+        let (body, main) = source
+            .split_once("fun main(): Unit")
+            .expect("separate authored entry");
+        project.write("src/app/Work.ko", &format!("package app\n{body}"));
+        project.write(
+            "src/app/Main.ko",
+            &format!("package app\nfun main(): Unit{main}"),
+        );
+        // The actual illegal read is *inside* the return arm, not a
+        // post-loop use that is unreachable on this path.
+        for (is_project, input, expected_name, source_prefix) in [
+            (false, single.as_path(), "moved.ko", 0),
+            (true, manifest.as_path(), "Work.ko", "package app\n".len()),
+        ] {
+            let executable = project.join(if is_project {
+                "must-not-build-project"
+            } else {
+                "must-not-build-single"
+            });
+            for command in ["check", "build"] {
+                let mut args = vec![OsStr::new("--message-format=json"), OsStr::new(command)];
+                if is_project {
+                    args.push(OsStr::new("--project"));
+                }
+                args.push(input.as_os_str());
+                if command == "build" {
+                    if is_project {
+                        args.extend([OsStr::new("--entry"), OsStr::new("app.main")]);
+                    }
+                    args.extend([OsStr::new("-o"), executable.as_os_str()]);
+                }
+                let result = run(args);
+                assert_eq!(result.status.code(), Some(1), "{result:?}");
+                assert!(result.stdout.is_empty(), "{result:?}");
+                assert!(
+                    !executable.exists(),
+                    "{expected_name}/{command}: unexpected artifact"
+                );
+                super::assert_no_build_temporaries(project.path());
+                let start = (source_prefix + moved_read) as u64;
+                let stderr = String::from_utf8(result.stderr).unwrap();
+                let first_error = stderr
+                    .lines()
+                    .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                    .find(|diagnostic| diagnostic["severity"] == "error")
+                    .unwrap_or_else(|| panic!("missing actual diagnostic: {stderr}"));
+                let primary = &first_error["primary"];
+                assert!(
+                    first_error["code"] == "L0131"
+                        && primary["source"].as_str().is_some_and(|source| {
+                            std::path::Path::new(source).file_name()
+                                == Some(OsStr::new(expected_name))
+                        })
+                        && primary["byte_start"].as_u64() == Some(start)
+                        && primary["byte_end"].as_u64() == Some(start + binding.len() as u64),
+                    "expected first error L0131 at {expected_name}/{command}:{start}, got {stderr}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn mixed_loop_continue_cannot_reuse_a_consumed_outer_owner() {
     let jump = r#"if (i == 3) { println("jump"); continue }"#;
@@ -482,3 +778,5 @@ fn mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup() {
         &format!("{moved_continue}{TAIL}"),
     );
 }
+
+mod two_outer_common;

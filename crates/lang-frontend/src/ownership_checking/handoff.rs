@@ -12,6 +12,7 @@ use crate::{
 };
 
 use super::{CompilationUnitOwnership, ValidatedCompilationUnitOwnership};
+mod guarded;
 
 /// 已核对完整来源身份链的普通 owned compilation unit 只读借用。
 ///
@@ -245,6 +246,12 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
     } else if let Some(row) = owned.checked_when_resource(typed) {
         (Default::default(), Some(row), None)
     } else if let Some(callers) = owned.checked_partial_resource_callers(typed) {
+        if callers.iter().any(|(&caller, proof)| {
+            proof.guarded_complementary().is_some()
+                && !guarded::source_matches(inputs, names, owned, caller, proof)
+        }) {
+            return Ok(None);
+        }
         (callers, None, None)
     } else {
         return Ok(None);

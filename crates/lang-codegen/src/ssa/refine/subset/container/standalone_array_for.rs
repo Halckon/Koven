@@ -92,7 +92,7 @@ impl Checker<'_, '_> {
                             self,
                             plan.descriptor().source().expression(),
                             "independent-held-string",
-                            self.independent_held_string(*held, *observer)
+                            self.independent_held_string(*held, *observer, statement, plan)
                         ) =>
                 {
                     (false, false, true)

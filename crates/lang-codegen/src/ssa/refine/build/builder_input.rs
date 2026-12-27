@@ -18,6 +18,17 @@ pub(super) fn build_inner<'a>(
     {
         return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
     }
+    if inputs
+        .partial_resource
+        .is_some_and(|proof| proof.guarded.is_some())
+        && (selected_list.is_some()
+            || !pending_owned_formals.is_empty()
+            || scoped_rhs.is_some()
+            || mixed_loop_cleanup.is_some()
+            || !crate::ssa::refine::guarded_complementary::authenticates(inputs))
+    {
+        return Err(error(LoweringErrorKind::InvalidModel, inputs.span));
+    }
     let mut builder = Builder {
         inputs,
         owner_plan: owner_consumer::OwnerPlan::new(inputs)?,
@@ -32,6 +43,7 @@ pub(super) fn build_inner<'a>(
         checked_edge_receipts: Vec::new(),
         types,
         nullable_lexical_phase: partial_resource::nullable_lexical::Phase::Idle,
+        guarded_partial_phase: partial_resource::guarded_complementary::Phase::Idle,
         partial_resource_carrier: None,
         partial_resource_reinit: None,
         partial_resource_consumed: false,
@@ -236,6 +248,7 @@ pub(super) fn build_inner<'a>(
     };
     if !valid_loop
         || !builder.nullable_lexical_complete()
+        || !builder.guarded_partial_complete()
         || builder.partial_resource_early.is_some()
         || builder.partial_resource_carrier.is_some()
         || builder.partial_resource_reinit.is_some()

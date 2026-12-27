@@ -396,16 +396,7 @@ fn nested_continue_targets_the_inner_while_header() {
     let (source, parsed) = parsed(
         &mut sources,
         "p/main.ko",
-        "package p\n\
-         fun nested(own outer: Boolean, own inner: Boolean): Unit {\n\
-             while (outer) {\n\
-                 while (inner) {\n\
-                     if (inner) { continue } else { break }\n\
-                 }\n\
-                 break\n\
-             }\n\
-         }\n\
-         fun entry(): Unit { val done = nested(false, false) }",
+        include_str!("test_fixtures/control_flow/nested_continue.ko"),
     );
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
     let (name_environment, type_environment) = standard_environments();
@@ -478,14 +469,7 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
     let (source, parsed) = parsed(
         &mut sources,
         "p/main.ko",
-        "package p\n\
-         fun nested(own outer: Boolean, own inner: Boolean): Unit {\n\
-             while (outer) {\n\
-                 while (inner) { break }\n\
-                 return\n\
-             }\n\
-         }\n\
-         fun entry(): Unit { val done = nested(false, false) }",
+        include_str!("test_fixtures/control_flow/nested_break.ko"),
     );
     let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &parsed)];
     let (name_environment, type_environment) = standard_environments();

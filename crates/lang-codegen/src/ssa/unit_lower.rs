@@ -10,6 +10,8 @@ pub(crate) use orchestrate::{
 
 mod aggregate;
 mod borrow;
+#[cfg(any(test, feature = "project-route-observation-test-support"))]
+mod generated_source_identity;
 pub(in crate::ssa) mod preflight;
 pub(in crate::ssa) use super::provider::borrow_result;
 mod call;

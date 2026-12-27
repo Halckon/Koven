@@ -551,6 +551,7 @@ impl Preparation {
         self.completed.insert(
             edge.control,
             super::super::super::super::PreparedPartialResource {
+                guarded: None,
                 callable: site.callable,
                 control: edge.control,
                 marker: UnitOwnershipDeferredFact::new(

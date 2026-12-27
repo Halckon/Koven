@@ -12,28 +12,6 @@ use lang_frontend::{
     type_checking::BuiltinType,
 };
 
-fn original_source() -> String {
-    // Decode only the Rust newline continuations of the original fixture.
-    // Neither package nor authored Koven statements are changed.
-    let tests = include_str!("../../unit_lower_loop_tests.rs");
-    let escaped = tests
-        .split_once("fn nested_break_merges_with_the_inner_false_exit_before_outer_return()")
-        .unwrap()
-        .1
-        .split_once("\"package p")
-        .unwrap()
-        .1
-        .split_once("\",")
-        .unwrap()
-        .0;
-    let escaped = format!("package p{escaped}");
-    escaped
-        .split("\\\n")
-        .map(str::trim_start)
-        .collect::<String>()
-        .replace("\\n", "\n")
-}
-
 fn conditional(
     function: &Function,
     span: Span,
@@ -71,18 +49,18 @@ fn conditional(
 
 #[test]
 fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
-    let text = original_source();
+    let text = include_str!("../../test_fixtures/control_flow/nested_break.ko");
     for rooted in [false, true] {
         let unit = if rooted {
-            UnitSource::analyze_rooted("p/main.ko", &text)
+            UnitSource::analyze_rooted("p/main.ko", text)
         } else {
-            UnitSource::analyze("p/main.ko", &text)
+            UnitSource::analyze("p/main.ko", text)
         }
         .expect("original nested-break fixture must admit");
         unit.assert_frontend_clean();
         assert_eq!(
             unit.sources().source_text(unit.parsed().source_id()),
-            Ok(text.as_str())
+            Ok(text)
         );
         let entry = unit.declaration("entry", SymbolKind::Function);
         let nested = unit.declaration("nested", SymbolKind::Function);
@@ -303,3 +281,5 @@ fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
         }
     }
 }
+
+mod nested_continue;

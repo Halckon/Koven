@@ -52,6 +52,20 @@ impl IterationFrame {
 }
 
 impl IterationFrame {
+    /// Active element of an actual owned temporary provider.
+    pub(super) fn retained_held_print_frame(
+        &self,
+        source: ExpressionId,
+        owner_depth: usize,
+    ) -> bool {
+        self.source_root.is_none()
+            && self.temporary.is_some_and(|(actual, _)| actual == source)
+            && self.element_active
+            && self.has_element
+            && self.borrowed
+            && self.loop_depth == 1
+            && owner_depth <= self.scope_depth
+    }
     pub(super) fn nullable_seed_active(&self, provider: UnitStatementId) -> bool {
         self.statement == provider && self.borrowed && self.element_active
     }

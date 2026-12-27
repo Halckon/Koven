@@ -562,6 +562,14 @@ impl Builder<'_, '_> {
             [when_true, when_false],
             span,
         )?;
+        self.split_guarded_partial(
+            control,
+            branch_condition,
+            entry,
+            [when_true, when_false],
+            else_branch.is_some(),
+            span,
+        )?;
         self.bind_mixed_loop_guard(
             control,
             branch_condition,
@@ -747,6 +755,7 @@ impl Builder<'_, '_> {
             .join(control, join, &branch_predecessors, span)?;
         self.coalesce_borrowed_proofs(&mut predecessors, span)?;
         self.check_nullable_lexical_predecessors(control, &predecessors, span)?;
+        self.check_guarded_partial_predecessors(control, &predecessors, span)?;
         let reached = self.join_views(predecessors, join, span)?;
         self.join_nullable_lexical(
             control,
@@ -762,7 +771,18 @@ impl Builder<'_, '_> {
             join,
             span,
         )?;
-        if let Some(proof) = self.inputs.partial_resource {
+        self.join_guarded_partial(
+            control,
+            [when_true, when_false],
+            &branch_predecessors,
+            join,
+            span,
+        )?;
+        if let Some(proof) = self
+            .inputs
+            .partial_resource
+            .filter(|proof| proof.guarded.is_none())
+        {
             if let Some(reinit) = proof.reinit.filter(|row| row.control == control) {
                 if !reached
                     || self.partial_resource_reinit.is_some()

@@ -286,3 +286,93 @@ fun main(): Unit {
         b"right\nfirst\nnext\nmiss\nleft\nthird\nleft\nright\n",
     );
 }
+
+// Compose the existing CB-01 preformed typed holders and CB-02 hit-only dispatch.
+// The same selected environment is lent at three synchronous sites; neither
+// a missing key nor another call may consume it. No owning callback escape.
+const PREBOUND_MAP_CHOICE: &str = r#"fun visit(table: Map<Int, String>, own left: String, own right: String, flag: Boolean): Unit {
+    val onLeft: (String) -> Unit = { item -> println(left); println(item) }
+    val onRight: (String) -> Unit = { item -> println(right); println(item) }
+    val selected = if (flag) onLeft else onRight
+    val hit = table.withValue(0, selected)
+    if (hit) { println("hit") }
+    val missed = table.withValue(1, selected)
+    if (!missed) { println("miss") }
+    val last = table.withValue(2, selected)
+    if (last) { println("last") }
+    println(left)
+    println(right)
+}
+fun example(flag: Boolean): Unit {
+    var table = mutableMapOf<Int, String>()
+    table.put(0, "first".clone())
+    table.put(2, "third".clone())
+    visit(table.consume(), "left".clone(), "right".clone(), flag)
+}
+fun main(): Unit { example(true); example(false) }
+"#;
+
+#[test]
+fn prebound_map_callback_choice_is_lent_on_hits_and_misses() {
+    assert_both_native_entries(
+        PREBOUND_MAP_CHOICE,
+        b"left\nfirst\nhit\nmiss\nleft\nthird\nlast\nleft\nright\nright\nfirst\nhit\nmiss\nright\nthird\nlast\nleft\nright\n",
+    );
+}
+
+#[test]
+fn prebound_map_callback_choice_keeps_capture_live_across_a_miss() {
+    let final_reads = "    println(left)\n    println(right)\n}";
+    let next = "    val last = table.withValue(2, selected)";
+    assert_eq!(PREBOUND_MAP_CHOICE.matches(final_reads).count(), 1);
+    assert_eq!(PREBOUND_MAP_CHOICE.matches(next).count(), 1);
+    for root in ["left", "right"] {
+        // No direct read of either owner after the move: only the future
+        // selected callback keeps the capture live through this missing key.
+        let changed = PREBOUND_MAP_CHOICE
+            .replace(final_reads, "}")
+            .replace(next, &format!("    take({root})\n{next}"));
+        assert_ne!(changed, PREBOUND_MAP_CHOICE);
+        let source_text = format!("fun take(own text: String): Unit {{}}\n{changed}");
+        let directory = TestDirectory::create();
+        fs::create_dir(directory.join("src")).unwrap();
+        let source = directory.join("src/main.ko");
+        let manifest = directory.join("project.toml");
+        fs::write(&source, source_text).unwrap();
+        fs::write(
+            &manifest,
+            "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"prebound-map-callback\"\nsource-roots = [\"src\"]\n",
+        )
+        .unwrap();
+        for entry in ["single", "project"] {
+            let executable = directory.join(entry);
+            let built = if entry == "single" {
+                run([
+                    OsStr::new("build"),
+                    source.as_os_str(),
+                    OsStr::new("-o"),
+                    executable.as_os_str(),
+                ])
+            } else {
+                run([
+                    OsStr::new("build"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                    OsStr::new("--entry"),
+                    OsStr::new("main"),
+                    OsStr::new("-o"),
+                    executable.as_os_str(),
+                ])
+            };
+            assert!(!built.status.success(), "{root}/{entry}: {built:?}");
+            assert!(built.stdout.is_empty(), "{root}/{entry}: {built:?}");
+            let stderr = String::from_utf8_lossy(&built.stderr);
+            let first_error = stderr.lines().find(|line| line.starts_with("error["));
+            assert!(
+                first_error.is_some_and(|line| line.starts_with("error[L0135]")),
+                "{root}/{entry}: expected capture-lifetime conflict, got:\n{stderr}"
+            );
+            assert!(!executable.exists(), "{root}/{entry}: no artifact");
+        }
+    }
+}

@@ -3,6 +3,12 @@ use super::*;
 
 /// Deterministic subset precheck; reads typed facts and AST construct kinds only.
 pub(in crate::ssa) fn accepts(inputs: &RefineInputs<'_>) -> bool {
+    if inputs
+        .partial_resource
+        .is_some_and(|proof| proof.guarded.is_some())
+    {
+        return super::guarded_complementary::authenticates(inputs) && subset::accepts(inputs);
+    }
     if inputs.nullable_lexical_resource.is_some() {
         return super::nullable_lexical::authenticates(inputs) && subset::accepts(inputs);
     }
@@ -22,6 +28,30 @@ pub(in crate::ssa) enum CallableRoute {
 /// Qualify the current callable before choosing a lowering path. The compatibility path
 /// supports mixed bodies whose validated facts do not fit the complete refine subset.
 pub(in crate::ssa) fn route(inputs: &RefineInputs<'_>) -> CallableRoute {
+    // SPEC-1437 has its own sealed ordinary-body authority. A specialized
+    // worker or fallback cannot substitute for the actual subset check.
+    if inputs
+        .partial_resource
+        .is_some_and(|proof| proof.guarded.is_some())
+    {
+        if !super::guarded_complementary::authenticates(inputs) {
+            #[cfg(test)]
+            super::route_gate_trace::boundary(inputs.span, "guarded-complementary-rejected");
+            return CallableRoute::Compatibility;
+        }
+        if !subset::accepts(inputs) {
+            #[cfg(test)]
+            super::route_gate_trace::boundary(inputs.span, "subset-and-fallback-rejected");
+            return CallableRoute::Compatibility;
+        }
+        #[cfg(test)]
+        if PER_FAMILY_OVERRIDE.with(std::cell::Cell::get) {
+            return CallableRoute::ForcedPerFamily;
+        }
+        #[cfg(test)]
+        super::route_gate_trace::boundary(inputs.span, "accepted");
+        return CallableRoute::Refine;
+    }
     // SPEC-1408 is a sealed ordinary-body route. Derived carrier/loop and
     // worker shortcuts cannot satisfy its source or ordinary subset proof.
     if inputs.nullable_lexical_resource.is_some() {
@@ -151,9 +181,16 @@ thread_local! {
     static PER_FAMILY_OVERRIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+pub(crate) fn per_family_override_active() -> bool {
+    PER_FAMILY_OVERRIDE.with(std::cell::Cell::get)
+}
+
 /// Test-only: pin the per-family path to observe or fault-inject its private guards.
 #[cfg(test)]
 pub(crate) fn with_per_family_lowering<T>(lower: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::forced_path();
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {

@@ -14,6 +14,7 @@ use crate::ssa::{
 use super::Builder;
 
 mod cleanup;
+pub(super) mod guarded_complementary;
 mod sequential_close;
 use optional_owner::OwnerPredecessors;
 
