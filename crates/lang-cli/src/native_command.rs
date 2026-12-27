@@ -47,6 +47,9 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
+    if arguments.iter().any(|argument| argument == "--lib-kind") {
+        return crate::c_library_command::execute_library_build(arguments, message_format);
+    }
     if lang_cli_kernel::build_plan_args::classify_native_build_args(
         arguments.len(),
         arguments
@@ -60,9 +63,6 @@ pub(super) fn execute_build(
     ) == lang_cli_kernel::build_plan_args::NativeBuildArgsKind::DelegateProject
     {
         return crate::project_command::execute_build(arguments, message_format);
-    }
-    if arguments.iter().any(|argument| argument == "--lib-kind") {
-        return crate::c_library_command::execute_library_build(arguments, message_format);
     }
     let (source, source_root, entry, executable) =
         match lang_cli_kernel::native_single_build_args::classify_native_single_build_shape(

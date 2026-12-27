@@ -1,4 +1,4 @@
-//! CLI orchestration for `kovenc build <source.ko> --lib-kind static|shared ...`.
+//! CLI orchestration for `kovenc build <source.ko>|--project <project.toml> --lib-kind static|shared ...`.
 
 use std::{ffi::OsString, path::PathBuf};
 
@@ -7,17 +7,29 @@ use crate::{
     bootstrap::{BootstrapError, prepare_single_source},
     format::CommandOutput,
     linker::{LibraryKind, LibraryPackageRequest, package_c_library},
-    project_command::TemporaryDirectory,
+    project_build::{ProjectBuildError, emit_project_c_library_object},
+    project_command::{TemporaryDirectory, parse_selector},
     unit_build::{UnitBuildError, emit_c_library_object},
 };
 
 const LIB_BUILD_USAGE: &str = "\
 usage: kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
---lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
+--lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
+       kovenc build --project <project.toml> --lib-kind <static|shared> \
+--lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
+
+enum LibraryInput {
+    SingleFile {
+        source: PathBuf,
+        source_root: Option<PathBuf>,
+    },
+    Project {
+        manifest: PathBuf,
+    },
+}
 
 struct LibraryBuildArgs {
-    source: PathBuf,
-    source_root: Option<PathBuf>,
+    input: LibraryInput,
     kind: LibraryKind,
     lib_name: String,
     header_name: String,
@@ -34,11 +46,6 @@ pub(super) fn execute_library_build(
         Err(message) => return usage_error(&message),
     };
 
-    let prepared = match prepare_single_source(&parsed.source, parsed.source_root.as_deref()) {
-        Ok(prepared) => prepared,
-        Err(error) => return render_bootstrap_error(error, message_format),
-    };
-
     let temp_dir = match TemporaryDirectory::create() {
         Ok(dir) => dir,
         Err(error) => {
@@ -49,15 +56,47 @@ pub(super) fn execute_library_build(
     };
     let object_path = temp_dir.path().join(format!("{}.o", parsed.lib_name));
 
-    let export_plan = match emit_c_library_object(
-        &prepared.snapshot,
-        &prepared.types,
-        prepared.source,
-        &parsed.exports,
-        &object_path,
-    ) {
-        Ok(plan) => plan,
-        Err(error) => return render_unit_error(error, message_format),
+    let export_plan = match &parsed.input {
+        LibraryInput::SingleFile {
+            source,
+            source_root,
+        } => {
+            let prepared = match prepare_single_source(source, source_root.as_deref()) {
+                Ok(prepared) => prepared,
+                Err(error) => return render_bootstrap_error(error, message_format),
+            };
+            match emit_c_library_object(
+                &prepared.snapshot,
+                &prepared.types,
+                prepared.source,
+                &parsed.exports,
+                &object_path,
+            ) {
+                Ok(plan) => plan,
+                Err(error) => return render_unit_error(error, message_format),
+            }
+        }
+        LibraryInput::Project { manifest } => {
+            let mut project_exports = Vec::with_capacity(parsed.exports.len());
+            for (raw_selector, c_name) in &parsed.exports {
+                let selector = match parse_selector(&OsString::from(raw_selector)) {
+                    Ok(selector) => selector,
+                    Err(message) => return usage_error(&format!("{message}\n{LIB_BUILD_USAGE}")),
+                };
+                project_exports.push((selector, c_name.clone()));
+            }
+            let header_output = parsed.out_dir.join(&parsed.header_name);
+            let protected = [object_path.as_path(), header_output.as_path()];
+            match emit_project_c_library_object(
+                manifest,
+                &project_exports,
+                &object_path,
+                &protected,
+            ) {
+                Ok(plan) => plan,
+                Err(error) => return render_project_error(error, message_format),
+            }
+        }
     };
 
     let header_guard = format!("KOVEN_{}_H", parsed.lib_name.to_ascii_uppercase());
@@ -94,10 +133,18 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let Some(first) = arguments.first() else {
         return Err(LIB_BUILD_USAGE.to_owned());
     };
-    if first.to_string_lossy().starts_with('-') {
+    let (is_project, manifest_or_source, mut index) = if first == "--project" {
+        let manifest = arguments
+            .get(1)
+            .filter(|arg| !arg.to_string_lossy().starts_with('-'))
+            .ok_or_else(|| format!("missing value for `--project`\n{LIB_BUILD_USAGE}"))?;
+        (true, PathBuf::from(manifest), 2)
+    } else if first.to_string_lossy().starts_with('-') {
         return Err(LIB_BUILD_USAGE.to_owned());
-    }
-    let source = PathBuf::from(first);
+    } else {
+        (false, PathBuf::from(first), 1)
+    };
+
     let mut source_root = None;
     let mut kind = None;
     let mut lib_name = None;
@@ -105,7 +152,6 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let mut out_dir = None;
     let mut exports = Vec::new();
 
-    let mut index = 1;
     while index < arguments.len() {
         let flag = arguments[index].to_string_lossy();
         let next = |i: usize| -> Result<&OsString, String> {
@@ -115,6 +161,11 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
         };
         match flag.as_ref() {
             "--source-root" => {
+                if is_project {
+                    return Err(format!(
+                        "`--source-root` cannot be combined with `--project`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
                 source_root = Some(PathBuf::from(next(index)?));
                 index += 2;
             }
@@ -152,7 +203,14 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                             "invalid --export `{raw}`; expected `<fn>` or `<fn>:<c_name>`\n{LIB_BUILD_USAGE}"
                         ));
                     }
-                    None if !raw.is_empty() => (raw.clone().into_owned(), raw.into_owned()),
+                    None if !raw.is_empty() => {
+                        if raw.contains('.') {
+                            return Err(format!(
+                                "qualified export `{raw}` requires an explicit C symbol name (`--export {raw}:<c_name>`)\n{LIB_BUILD_USAGE}"
+                            ));
+                        }
+                        (raw.clone().into_owned(), raw.into_owned())
+                    }
                     None => {
                         return Err(format!("empty --export value\n{LIB_BUILD_USAGE}"));
                     }
@@ -178,9 +236,19 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let header_name = header_name.unwrap_or_else(|| format!("{lib_name}.h"));
     validate_header_name(&header_name)?;
 
+    let input = if is_project {
+        LibraryInput::Project {
+            manifest: manifest_or_source,
+        }
+    } else {
+        LibraryInput::SingleFile {
+            source: manifest_or_source,
+            source_root,
+        }
+    };
+
     Ok(LibraryBuildArgs {
-        source,
-        source_root,
+        input,
         kind,
         lib_name,
         header_name,
@@ -225,6 +293,13 @@ fn render_bootstrap_error(error: BootstrapError, message_format: MessageFormat) 
     match error {
         BootstrapError::Unit(unit_error) => render_unit_error(unit_error, message_format),
         other => CommandOutput::error(format!("error: {other}\n")),
+    }
+}
+
+fn render_project_error(error: ProjectBuildError, message_format: MessageFormat) -> CommandOutput {
+    match error {
+        ProjectBuildError::Unit(unit_error) => render_unit_error(unit_error, message_format),
+        other => CommandOutput::error(format!("error: project library build failed: {other}\n")),
     }
 }
 

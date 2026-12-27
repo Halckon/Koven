@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use lang_cli::project_preflight::parse_selector;
+pub(crate) use lang_cli::project_preflight::parse_selector;
 
 use crate::{
     MessageFormat,
@@ -244,6 +244,7 @@ fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
         format!("error: cannot clean run temporary directory: {error}\n").as_bytes(),
     );
 }
+
 
 fn is_option(argument: &OsString) -> bool {
     argument.to_string_lossy().starts_with('-')
