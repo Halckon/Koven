@@ -28,6 +28,11 @@ REPORT_REQUIRED = {"baseline/opt-dc-inferred.test#23"} | {
                         ("unrealized-unconvertible-cost", (58,)), ("unrealized-unpriced-holding", (47,)))
     for line in lines
 }
+REPORT_REQUIRED.update({
+    "baseline/opt-revalued-only.test#57", "regress/1794.test#119",
+    "regress/cov2-revalued-opts.test#19", "regress/cov9-revalued-only.test#13",
+    "regress/cov9b-revalued-only.test#13", "regress/coverage-wave9-report-opts-b.test#79",
+})
 REQUIRED = REPORT_REQUIRED | {
     f"regress/{name}.test#{line}"
     for name, lines in (("unrealized-basis-exchange", (56, 65, 74)),
@@ -153,7 +158,7 @@ def main(work, compiler, before, after, output, reports=False):
     if not reports:
         subprocess.run([sys.executable, "-B", after/"include_checks.py", folder/"ledger", work/"upstream"],
                        cwd=work, check=True, timeout=120)
-    suites = (("fx", 576),)
+    suites = (("fx", 619), ("settlement", 69),)
     if not reports:
         suites += (("rewrite", 70), ("valuation", 90))
     for name, count in suites:

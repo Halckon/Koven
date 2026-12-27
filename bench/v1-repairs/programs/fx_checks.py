@@ -587,6 +587,51 @@ for kind, other in product(('{$2}', '{=$2}'), ('', ' {$2}', ' {=$2}', ' {$3}')):
                 raise ValueError(('unbalanced virtual lot', kind, other, ref, result))
 print('virtual lot acceptance and rejection checks', 8)
 
+# Hidden postings still contribute to the balance, display predicate and
+# transaction window. Neither a user account nor a payee identifies a quote.
+quotes = """P 2024/01/01 ABC $10.00
+P 2024/02/01 ABC $12.00
+P 2024/03/01 ABC $11.00
+
+2024/01/01 Commodities revalued
+    Assets:Broker  2 ABC @ $10.00
+    Cash
+"""
+for cmd, empty in (
+        ('reg -V --revalued-only', False),
+        ('reg --revalued-only -X $ Assets:Broker', False),
+        ('reg -V --revalued-only Assets:Broker --display total>22', False),
+        ('reg -V --revalued-only --display amount<0', False),
+        ('reg -V --revalued-only --display amount>10', True),
+        ('reg -V --revalued-only --head 1', True),
+        ('reg -V --revalued-only --head 2', False),
+        ('reg -V --revalued-only --tail 1', False),
+        ('reg -V --revalued-only --now 2024/01/10', True),
+        ('reg -V --revalued-only --no-revalued', False),
+        ('reg --no-revalued --revalued-only -V', False),
+        ('reg --revalued-only', False),
+        ('reg --revalued-only --revalued', True),
+        ('reg --revalued-only -B', True),
+        ('reg --revalued-only -H', True),
+        ('reg --revalued-only -I', False),
+        ('reg --revalued-only -G', False),
+        ('reg -V --revalued-only -O', False),
+        ('reg -O --revalued-only -V', False),
+        ('reg --revalued-only -X $ -O', False),
+        ('reg --revalued-only -B -O', False),
+        ('reg -V', False)):
+    check(quotes, cmd, empty=empty)
+check(quotes.replace('Assets:Broker', '<Revalued>'),
+      r'reg -V --revalued-only -F %(account)=%(amount)=%(total)\n Revalued')
+
+# Keep the synthetic rows, even when ordinary transaction rows would be grouped.
+for option in ('--collapse', '--subtotal', '--by-payee', '-M', '--dow', '--collapse-if-zero'):
+    for account in ('', ' Assets:Broker'):
+        check(quotes, 'reg -V --revalued-only ' + option + account)
+for group in ('account', 'payee'):
+    for flags in ('', ' --no-titles', ' Assets:Broker', ' --now 2024/01/10'):
+        check(quotes, 'reg -V --revalued-only --group-by '+group+flags, empty='--now' in flags)
+
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))
 sys.exit(int(not all(r['match'] for r in rows)))
