@@ -1,12 +1,12 @@
 //! A separate same-object Project receipt for SPEC-1109's original private
 //! initializer. This is not one of the frozen 13 acceptance programs and
 //! does not change their generated-instance counts or public behavior.
-use super::{Case, Route, observe_actual_case, physical};
+use super::{Case, Route, actual_rows, observe_actual_case, physical, reduce};
 use lang_codegen::project_route_observation::{
     FunctionReceipt, IncomingRole, ProjectRoute, ProjectSourceRole, SourceEvidence,
 };
 use lang_frontend::{
-    source::{SourceId, Span},
+    source::{SourceId, SourceMap, Span},
     type_checking::UnitCallableTarget,
 };
 use std::collections::BTreeSet;
@@ -233,6 +233,50 @@ fn original_mutating_view_map_observes_actual_generated_initializer() {
         "actual generated initializer control has unclassified final rows: {:?}",
         actual.counts
     );
+    // Mutate only the reducer input; no new code generation or native run.
+    // The actual caller lambda is not interchangeable with the whole call
+    // span, a foreign source identity, another caller, or an ordinary role.
+    let mut foreign = SourceMap::new();
+    let foreign_id = foreign.add_source("unregistered.ko", APP_LAMBDA).unwrap();
+    let foreign_origin = foreign.span(foreign_id, 0, APP_LAMBDA.len()).unwrap();
+    assert!(
+        !receipt
+            .codegen
+            .sources
+            .iter()
+            .any(|source| source.source_id == foreign_id)
+    );
+    for original in [worker, initializer] {
+        let mut wrong_source = original.clone();
+        wrong_source.origin = foreign_origin;
+        let mut wrong_span = original.clone();
+        wrong_span.origin = worker.incoming[0].origin;
+        let mut wrong_caller = original.clone();
+        wrong_caller.incoming[0].caller = thunk.id;
+        let mut wrong_role = original.clone();
+        wrong_role.source.as_mut().unwrap().role = ProjectSourceRole::Ordinary;
+        for (label, malformed) in [
+            ("foreign source", wrong_source),
+            ("wrong caller lambda span", wrong_span),
+            ("wrong actual caller", wrong_caller),
+            ("wrong source role", wrong_role),
+        ] {
+            let result = reduce(
+                &receipt.codegen,
+                actual_rows(&receipt.codegen).map(|(row, route, source)| {
+                    if row.id == original.id {
+                        (&malformed, route, malformed.source.as_ref())
+                    } else {
+                        (row, route, source)
+                    }
+                }),
+            );
+            assert!(
+                result.is_err(),
+                "{label}: actual cross-source signature must not authenticate"
+            );
+        }
+    }
     println!(
         "generated-initializer-control-authenticated worker={:?} initializer={:?} thunk={:?} source-unit={:?} lowering-lambda={:?} origins={:?} actual={:?}",
         physical(worker),

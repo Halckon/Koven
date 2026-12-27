@@ -175,6 +175,7 @@ fn reduce<'a>(
     >,
 ) -> Result<Inventory, String> {
     let mut inventory = Inventory::default();
+    let cross_origins = cross_origin::CrossOrigins::new(receipt);
     let mut registry = BTreeMap::new();
     let mut source_ids = HashMap::new();
     for source in &receipt.sources {
@@ -225,7 +226,9 @@ fn reduce<'a>(
                 || evidence.owner_root.source_unit() != evidence.source_unit
                 || !within_source(evidence.lowering_span)
                 || !within_source(evidence.owner_span)
-                || (!row.synthetic_origin && !within_source(row.origin))
+                || (!row.synthetic_origin
+                    && !within_source(row.origin)
+                    && !cross_origins.authenticates(row, evidence, &source_ids))
                 || evidence.lambda.as_ref().is_some_and(|(lambda, span)| {
                     lambda.source_unit() != evidence.source_unit || !within_source(*span)
                 })
@@ -970,3 +973,6 @@ mod generated_initializer;
 
 #[path = "frozen_project_routes/direct_factory.rs"]
 mod direct_factory;
+
+#[path = "frozen_project_routes/cross_origin.rs"]
+mod cross_origin;
