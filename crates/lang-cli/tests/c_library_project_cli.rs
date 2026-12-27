@@ -614,3 +614,266 @@ int main(void) {
     assert!(run_shared.status.success());
     assert_eq!(String::from_utf8_lossy(&run_shared.stdout), "ws:26\n");
 }
+
+#[test]
+fn cli_project_inplace_rebuild_replaces_artifacts_json_diagnostics_preserve_and_unknown_member_fails()
+ {
+    let temp = TempDir::new("rebuild-and-errors");
+    let manifest = create_sample_project(temp.path());
+    let out_dir = temp.path().join("dist");
+
+    let build_project = |kind: &str, global_args: &[&str]| {
+        let mut cmd = kovenc();
+        cmd.args(global_args);
+        cmd.args([
+            "build",
+            "--project",
+            manifest.to_str().unwrap(),
+            "--lib-kind",
+            kind,
+            "--lib-name",
+            "projmath",
+            "--export",
+            "api.compute:proj_compute",
+            "--export",
+            "math.addScaled:proj_add_scaled",
+            "--out-dir",
+            out_dir.to_str().unwrap(),
+        ]);
+        cmd.output().expect("run kovenc project library build")
+    };
+
+    let assert_no_stage_dirs = |dir: &Path| {
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .expect("read dist dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".koven-stage-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "leftover stage directories: {leftovers:?}"
+        );
+    };
+
+    // 1. Initial build with BASE = 100.
+    for kind in ["static", "shared"] {
+        let out = build_project(kind, &[]);
+        assert!(
+            out.status.success(),
+            "initial {kind} build failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_no_stage_dirs(&out_dir);
+
+    // 2. Update BASE = 200 and rebuild in place into the same --out-dir.
+    write_file(
+        &temp.path().join("src/math/Ops.ko"),
+        r#"package math
+
+const val BASE: Int = 200
+
+private fun secretStep(x: Int): Int {
+    return x + 1
+}
+
+fun addScaled(a: Int, b: Int): Int {
+    return secretStep(a) + b + BASE
+}
+"#,
+    );
+    for kind in ["static", "shared"] {
+        let out = build_project(kind, &[]);
+        assert!(
+            out.status.success(),
+            "in-place {kind} rebuild failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_no_stage_dirs(&out_dir);
+
+    let archive = out_dir.join("libprojmath.a");
+    let header = out_dir.join("projmath.h");
+    let host_c = temp.path().join("rebuild_host.c");
+    write_file(
+        &host_c,
+        r#"#include <stdint.h>
+#include <stdio.h>
+#include "projmath.h"
+
+int main(void) {
+    int32_t s = proj_add_scaled(10, 20);
+    int32_t c = proj_compute(10, 20);
+    if (s != 231 || c != 462) {
+        fprintf(stderr, "unexpected: s=%d c=%d\n", s, c);
+        return 1;
+    }
+    printf("rebuilt:%d:%d\n", s, c);
+    return 0;
+}
+"#,
+    );
+
+    let exe_static = temp.path().join("rebuilt-static");
+    let cc_static = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            out_dir.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            archive.to_str().unwrap(),
+            "-o",
+            exe_static.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link rebuilt static host");
+    assert!(
+        cc_static.status.success(),
+        "rebuilt static link failed:\n{}",
+        String::from_utf8_lossy(&cc_static.stderr)
+    );
+    let run_static = Command::new(&exe_static).output().expect("run static");
+    assert!(run_static.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run_static.stdout),
+        "rebuilt:231:462\n"
+    );
+
+    let exe_shared = temp.path().join("rebuilt-shared");
+    let rpath = format!("-Wl,-rpath,{}", out_dir.display());
+    let cc_shared = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            out_dir.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            "-L",
+            out_dir.to_str().unwrap(),
+            "-lprojmath",
+            &rpath,
+            "-o",
+            exe_shared.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link rebuilt shared host");
+    assert!(
+        cc_shared.status.success(),
+        "rebuilt shared link failed:\n{}",
+        String::from_utf8_lossy(&cc_shared.stderr)
+    );
+    let run_shared = Command::new(&exe_shared).output().expect("run shared");
+    assert!(run_shared.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run_shared.stdout),
+        "rebuilt:231:462\n"
+    );
+
+    // 3. Frontend type error with --message-format=json exits 1, emits JSON Lines, and preserves dist.
+    let archive_before = fs::read(&archive).expect("read archive before json error");
+    let header_before = fs::read(&header).expect("read header before json error");
+    write_file(
+        &temp.path().join("src/api/Entry.ko"),
+        r#"package api
+
+fun compute(a: Int, b: Int): Int {
+    return "not-an-int"
+}
+"#,
+    );
+    let json_fail = build_project("static", &["--message-format=json"]);
+    assert_eq!(
+        json_fail.status.code(),
+        Some(1),
+        "expected exit 1 on frontend error, got: {:?}\nstderr: {}",
+        json_fail.status.code(),
+        String::from_utf8_lossy(&json_fail.stderr)
+    );
+    let stderr_text = String::from_utf8_lossy(&json_fail.stderr);
+    let json_lines: Vec<&str> = stderr_text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        !json_lines.is_empty(),
+        "expected JSON Lines diagnostic on stderr"
+    );
+    for line in &json_lines {
+        assert!(
+            line.starts_with('{') && line.ends_with('}'),
+            "expected JSON object line, got: {line}"
+        );
+    }
+    assert!(
+        stderr_text.contains("\"message\""),
+        "expected diagnostic message field in JSON stderr:\n{stderr_text}"
+    );
+    assert_eq!(
+        fs::read(&archive).expect("read archive after json error"),
+        archive_before
+    );
+    assert_eq!(
+        fs::read(&header).expect("read header after json error"),
+        header_before
+    );
+    assert_no_stage_dirs(&out_dir);
+
+    // 4. Unknown --workspace --member exits 2 and does not create --out-dir.
+    let ws_root = temp.path().join("ws-unknown");
+    let ws_manifest = ws_root.join("project.toml");
+    write_file(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"core\"]\n",
+    );
+    write_file(
+        &ws_root.join("core/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"core\"\nsource-roots = [\"src\"]\n",
+    );
+    write_file(
+        &ws_root.join("core/src/core/Lib.ko"),
+        "package core\n\nfun id(x: Int): Int = x\n",
+    );
+    let fresh_out = temp.path().join("never-created-dist");
+    let unknown_member = kovenc()
+        .args([
+            "build",
+            "--workspace",
+            ws_manifest.to_str().unwrap(),
+            "--member",
+            "nonexistent",
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "badws",
+            "--export",
+            "core.id:ws_id",
+            "--out-dir",
+            fresh_out.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run kovenc with unknown workspace member");
+    assert_eq!(
+        unknown_member.status.code(),
+        Some(2),
+        "expected exit 2 on unknown workspace member, stderr:\n{}",
+        String::from_utf8_lossy(&unknown_member.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&unknown_member.stderr).contains("unknown workspace member"),
+        "unexpected stderr:\n{}",
+        String::from_utf8_lossy(&unknown_member.stderr)
+    );
+    assert!(
+        !fresh_out.exists(),
+        "unknown workspace member must not create output directory"
+    );
+}
