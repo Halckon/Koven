@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 13 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 14 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -17,3 +17,4 @@
 - [SPEC-1446：K02 同槽纯移动值的释放计数](1446-k02-immediate-releases.md)。
 - [SPEC-1447：K02 多错求值顺序与来源角色](1447-k02-diagnostic-order.md)。
 - [SPEC-1448：K02 随机差分的目标函数覆盖](1448-k02-fuzz-coverage.md)。
+- [SPEC-1450：K02 只读对照的产物来源核验](1450-k02-analysis-identity.md)。

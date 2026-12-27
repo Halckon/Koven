@@ -5,7 +5,10 @@
 use super::{FRONTEND_UNSUPPORTED, FrontendDiag, expected_frontend_code};
 use crate::{
     diagnostic::{Diagnostic, DiagnosticDetail, Severity},
-    name_resolution::{CompilationUnitNames, SourceUnitInput, SymbolKind, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, SourceUnit, SourceUnitInput, SourceUnitInputKey, SourceUnitKey,
+        SymbolKind, UnitSymbolId,
+    },
     ownership_checking::{CompilationUnitOwnership, UnitDropTarget},
     source::{SourceId, SourceMap},
     type_checking::CompilationUnitTypes,
@@ -20,6 +23,7 @@ use lang_frontend_kernel::{
 };
 
 use super::super::{Projection, project_function};
+use std::collections::HashMap;
 
 /// 单个顶层函数的 K02 多错与清理影子对照结论。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +124,7 @@ pub struct K02ShadowFunction {
     pub source: SourceId,
     /// 函数名。
     pub name: String,
-    /// 函数声明起点字节。
+    /// 函数声明起点字节。无法信任解析输入时定位到声明名。
     pub start: usize,
     /// 函数声明终点字节（不含）。
     pub end: usize,
@@ -129,6 +133,7 @@ pub struct K02ShadowFunction {
 }
 
 /// 对 `user` 中的全部顶层函数执行 K02 多错误与公开清理轨迹只读对照。
+/// 跨轮产物或请求文件的解析输入不唯一、不匹配时，报告内部失败，不执行投影。
 #[must_use]
 pub fn k02_shadow_compare(
     sources: &SourceMap,
@@ -138,6 +143,18 @@ pub fn k02_shadow_compare(
     user: &[SourceId],
     owned: &CompilationUnitOwnership,
 ) -> Vec<K02ShadowFunction> {
+    // 同一个索引可多次分析，声明位置和局部编号相同不代表产物兼容。
+    let compatible =
+        owned.matches_raw_types(typed) && typed.signatures().is_compatible_with_names(names);
+    let mut requested = HashMap::with_capacity(user.len());
+    for (order, &id) in user.iter().enumerate() {
+        requested.entry(id).or_insert_with(|| (order, Vec::new()));
+    }
+    for input in inputs {
+        if let Some((_, files)) = requested.get_mut(&input.source_id()) {
+            files.push(input);
+        }
+    }
     let index = names.index();
     let mut rows = Vec::new();
     for decl in index.declarations() {
@@ -148,29 +165,45 @@ pub fn k02_shadow_compare(
             continue;
         };
         let source = unit.source_id();
-        if !user.contains(&source) {
-            continue;
-        }
-        let Some(input) = inputs.iter().find(|input| input.source_id() == source) else {
+        let Some((_, files)) = requested.get(&source) else {
             continue;
         };
-        let parsed = input.parsed();
-        if !parsed.roots().contains(&decl.root()) {
-            continue;
-        }
-        let Ok(node) = parsed.ast().items().get(decl.root()) else {
-            continue;
+        let parsed = match files.as_slice() {
+            [input]
+                if input.key() == indexed_source_key(unit)
+                    && input.parsed().source_id() == source =>
+            {
+                Some(input.parsed())
+            }
+            _ => None,
         };
-        let (start, end) = (node.span().start(), node.span().end());
-        let inside = collect_frontend_diags(owned.diagnostics(), source, start, end);
-        let outcome = match sources.source_text(source) {
-            Ok(text) => compare_projection(
-                project_function(text, parsed.ast(), names, typed, decl),
-                &inside,
-                owned,
-            ),
-            Err(error) => K02Outcome::OutOfK02Scope {
-                reason: error.to_string(),
+        let parsed = parsed
+            .filter(|file| file.roots().contains(&decl.root()))
+            .and_then(|file| {
+                let ast = file.ast();
+                ast.items()
+                    .get(decl.root())
+                    .ok()
+                    .map(|node| (ast, node.span()))
+            });
+        let span = parsed.map_or(decl.name_span(), |(_, span)| span);
+        let (start, end) = (span.start(), span.end());
+        let outcome = match parsed {
+            None => K02Outcome::KernelFailed {
+                reason: "missing, duplicate or mismatched source input".into(),
+            },
+            Some(_) if !compatible => K02Outcome::KernelFailed {
+                reason: "incompatible name, type or ownership analysis".into(),
+            },
+            Some((ast, _)) => match sources.source_text(source) {
+                Ok(text) => compare_projection(
+                    project_function(text, ast, names, typed, decl),
+                    &collect_frontend_diags(owned.diagnostics(), source, start, end),
+                    owned,
+                ),
+                Err(error) => K02Outcome::KernelFailed {
+                    reason: error.to_string(),
+                },
             },
         };
         rows.push(K02ShadowFunction {
@@ -181,8 +214,20 @@ pub fn k02_shadow_compare(
             outcome,
         });
     }
-    rows.sort_by_key(|f| (user.iter().position(|id| *id == f.source), f.start));
+    rows.sort_by_key(|f| (requested[&f.source].0, f.start));
     rows
+}
+
+// 借用现有索引中的来源键，不重新索引或推断项目依赖。
+fn indexed_source_key(unit: &SourceUnit) -> SourceUnitInputKey<'_> {
+    match unit.key() {
+        SourceUnitKey::MemoryDocument => SourceUnitInputKey::MemoryDocument,
+        SourceUnitKey::Rooted { root, logical_path } => SourceUnitInputKey::Rooted {
+            project: unit.project_name(),
+            root_identity: root.as_str(),
+            logical_path: logical_path.as_str(),
+        },
+    }
 }
 
 fn collect_frontend_diags(
@@ -827,3 +872,6 @@ mod tests {
 
 #[cfg(test)]
 mod immediate_tests;
+
+#[cfg(test)]
+mod identity_tests;
