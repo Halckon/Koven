@@ -174,3 +174,12 @@ python3 -B "$p/http_checks.py" "$WORK/static-server" "$WORK/upstream/bin/mongoos
 
 32 个样本覆盖 GET、HEAD、范围解析、64 位边界、条件优先级和空白字符。
 V1 缺少文件修改时间接口，内容未变而修改时间变动时，原版会更新 ETag，复写仍保留旧值。
+
+## 容器遍历缺口
+
+```sh
+python3 -B bench/v1-repairs/iteration_probe.py "$CLI" "$WORK/iteration.json"
+```
+
+回执按容器、写法、单文件或项目入口分列 check 与 build。已知的 UnsupportedNode 以失败记录，
+脚本允许这些样例将来成功构建并打印 3。脚本成功仅表示观测完整，须检查 failure 字段和构建退出码。
