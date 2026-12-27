@@ -416,10 +416,7 @@ impl Watch {
         match self.phase {
             1 if control == self.inner && deferred == [marker(self.inner)] => (),
             3 if control == self.row.outer()
-                && deferred == [marker(self.inner), self.row.outer_marker] =>
-            {
-                ()
-            }
+                && deferred == [marker(self.inner), self.row.outer_marker] => {}
             _ => return None,
         }
         self.phase += 1;

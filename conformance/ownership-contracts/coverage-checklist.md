@@ -17,6 +17,28 @@ CF/LP/BR/FX/CB 有界核销见 [2026-12-24 本轮逐项核销与交付边界](..
 
 **2026-12-27 19:13 SGT 本地交付快照（非验收）：** [#996](https://github.com/Halckon/Koven/pull/996) 合入 main `ce6924addaf648742317fec07a35befab98172d7`；本地源码合流 `cfb09df416db86c5cfb3568f09e35778255f889b`（tree `b72e5e99659e9d23461f1c46c7f4f671c5b2f5e4`）已对账两侧改动，尚未推送。三项窄合同 SPEC-1434/1435/1436 的候选源码及各自回归已经独立静审并合流，尚未运行该树的串行构建、正负定向或 CI；原失败/诊断记录仍归下表的旧候选。SPEC-1433 的普通 Unit FE-only 窄凭据发布已实现源码并静审，实际门禁尚未运行，CG/Refine 消费仍待开发与独立验收；不意味着已支持三次 Map 原生调用。以下历史证据及其原分母保持不变，不把旧验证转记为当前树通过。D10 全局 Compatibility 退役仍未核销；最终编号和交付门禁仍需复核。 随后另一线的 1433–1436 已有不同实施合同，本批交付前暂重编号：原 CB SPEC-1433 → SPEC-1440、LP Break 1434 → 1441、LP older common-tail Borrow 1435 → 1442、Held 反序 1436 → 1443。CF/LP Return 仍用 SPEC-1437/1438；本段旧编号只指上述历史本地树，不改变任何合同、历史证据或实际验收，仍须交付前确认全局编号。
 
+#### 2026-12-27 晚 · 主批 macOS 本地定向实测（尚非 PR/CI）
+
+实际候选 `ad89acf31ef52e40634017d75f436c290e3332c6`（tree `a27e9d8c7bbb48e037c4c7375835829d69b2f9d6`），后继
+`7d5d30a093dc0a0744e8397389c3c0cb100f2c19`（tree `96e8b089c68ed6eb8488f75167cc95aed7a15127`）仅修正 CLI 测试子模块路径；FE 和文档输入未变。
+后者基于已合入 #996 的本地合批链。以下为同一 Mac 上串行实际选择测试，按各自输入分账，不以旧结果替代当前树。
+
+| 实际版本及验收范围 | 实际结果（每组选定测试，不是全量） |
+| --- | --- |
+| ad89 · 文档、FE | `python3 scripts/check_docs.py` **2768 Markdown PASS**（SHA-256 `ee3f2862542bcccca20f1d1728b50957d5bd75c093b03b6e7526a510496ab6f9`）；`lang_frontend` 实际编译完成，定向 **16/16**，CF、单/双 outer 退出、common-tail、Held、imported Boolean、factory 正负控及 CB 普通 Unit 两项密封凭据/歧义与缺失实际行均通过。CB 两项实际日志 SHA-256 `1ef7873349f4067cae40cb5d1c2344d8d7c4253e47dd30e9ce00929025cd20c7`、`86fec97ce8dff2fe85b31f90d7552591d406b966c3ee49a0fccdde92709e73d1`。 |
+| 7d5d · CG 严格物理/边界 | `lang_codegen` 定向 **9/9**，两 outer 裸 Break/older-only common Borrow、既有 Return/单 outer common 对照、Held 顺/反序、CF、imported selector、factory 与 BR nested Map child；实际 Refine、相关 SSA/LLVM、真实清理和拒绝对照按各测试确认。 |
+| 7d5d · 公开 CLI | `project_cli` **14/14** 实际执行，包括 CF/BR 和 LP 真正 Single/Project 正负例；普通选择先执行 13 项，另一次真实 `--ignored` Return 测试 1/1（SHA-256 `fd515bc7ebed0dc3914b9633ed34166eeed4f7c262b733b28ae7837598ed06fe`）。前一轮该 Return 为 ignored 的日志不计通过。 |
+| 7d5d · 同对象 Project | `kovenc` 私有实际 Project 定向 **4/4** 测试、5 个原生程序：Held 原顺序及反序各 2 Refine/20 B stdout，imported selector 4 Refine/48 B，factory 正常 3 与参数提前 Return 4 Refine（各 3 B）。共 **15 实际 emitted Refine、0 Compatibility、0 未分类**，对象与最终可执行身份/精确 stdout、退出 0 均核验。此为独立分母，不与冻结 13 项/164 函数或有限 ordinary 276/canonical 530 重复累计。 |
+
+日志组摘要 SHA-256（每个实际通过日志的 SHA-256、两个空格、basename、LF，按 basename 排序后 UTF-8 拼接；CLI 排除未执行的 ignored 日志）：
+FE `43533bfc258788f59f0f1778793008073e13c36e25d30019d05fc5d21b0a8121`；
+CG `3e91a130698a078ba2748e05509b1562943961c637465f569812fb1556779b12`；
+CLI `27de27640cf3e84cce89fd9fb40d64dc8eb53544b0073162cb89744acadfdc3c`；
+Project `910c8f7b84aafa358347c5e37e26de7da687a606f97c8004e0aebc5a8216e9a4`。
+原日志由本地串行验收证据归档保留，不在库内复制。
+
+7d5d 实际 diff/格式门禁通过（两空日志 SHA-256 均为 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`），Rust 行数门禁通过（4949 个手写 Rust 文件，3 个既有例外仍记录，SHA-256 `457c4bd5e1d1aa2b38c66e7425a2d2e2093411d2a71213232dfa9f4d33453a09`）；直接依赖门禁通过（8 members/7 allowed edges，非传递/lock freshness 验收，SHA-256 `9f312df7badc20486f2502f507f0e6e8f1c58edbfd514ce32fd3b0d5ced16701`）。workspace all-target check 实际通过（SHA-256 `57280b9e987b77aba8de07b239b58fcbe542ca55fa39bf80e8871dcbef22213f`）；严格 FE Clippy 实际失败 3 项（unneeded unit、collapsible_if、missing_docs，SHA-256 `74100c4f6aaa83bebabb11076248339f09d13f36cf9ced977d07e6708fdaa84d`），本轮因此停止，CG/CLI Clippy 与普通 CLI build 未执行。需修复并验证后继候选，不能称本树可交付；本账本文档门禁待后续同树执行，远端尚未提交/CI 尚未运行。SPEC-1440 CB 本次仅 FE 普通凭据发布实际通过，CG/原生三次 Map 调用尚待独立实现验收；SPEC-1439 游标属于后续独立批次，未纳入。D10 全局 Compatibility 退役、全量双宿主及正式交付仍未核销。
+
 | 顺序 / 条目 | 已知真实缺口与当前证据 | 下一条核销条件 |
 | --- | --- | --- |
 | P0 开发 1 · CB-01/02 [SPEC-1440](../../docs/specs/active/1440-cb-retained-map-choice.md) | `e9a5acb5` 实际两布局三处 Map 调用的 receiver/key/action 九条已登记及实际移除动作；独立分支 `30aa89af` 的 planner-owned 与实际源身份测试 **2/2**，原样/重命名/反序 × 两布局 6 正例，未支持条件 × 两布局 2 负例。捕获形成、实取 holder、互补退役、注册与移除一致、selected 实际唯一末次 Drop 与两个捕获根后续 Drop 均有真实观察；普通公开 retained/conditional/map-choice receipt 仍为空。此为测试专有证明，未进入交付线，不是普通功能支持。 | 仍需最小独立密封投影验证和普通生产凭据发布，再机械 Refine → 真实 SSA/LLVM 六调用点、十六路径、双入口输出/L0135 否定对照；仅三次同步非逃逸 Map hit/miss/hit，不从空 pending、end span 或合流语法制造事实。 |

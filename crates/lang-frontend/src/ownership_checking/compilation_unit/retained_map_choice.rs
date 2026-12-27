@@ -177,6 +177,7 @@ impl UnitRetainedMapChoiceReceipt {
     pub fn holders(&self) -> &[UnitRetainedMapHolder; 2] {
         &self.holders
     }
+    /// Original backing formals and their final print sites, in authored tail order.
     pub fn roots(&self) -> &[UnitRetainedMapRoot; 2] {
         &self.roots
     }

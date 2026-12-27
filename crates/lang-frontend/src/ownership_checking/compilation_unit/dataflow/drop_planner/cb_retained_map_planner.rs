@@ -548,14 +548,12 @@ impl DropPlanner<'_, '_> {
     pub(super) fn retained_map_arm_start(&mut self, split: ExpressionId, branch: usize) {
         if let Some(c) = self.alias_cleanup.retained_map.active.as_mut()
             && c.source().split.1.expression() == split
-        {
-            if branch >= 2
+            && (branch >= 2
                 || branch != c.completed_arms
                 || c.skipped[branch].is_none()
-                || c.arm.replace(branch).is_some()
-            {
-                c.invalid = true;
-            }
+                || c.arm.replace(branch).is_some())
+        {
+            c.invalid = true;
         }
     }
     pub(super) fn retained_map_arm_end(&mut self, split: ExpressionId, branch: usize) {
