@@ -1,10 +1,10 @@
-//! 仅验证 SPEC-1410 清单中的直线整根操作。先按 B04 核过的同轮事实推演，
+//! 仅验证 K02 样例中的直线整根操作。先按 B04 核过的同轮事实推演，
 //! 再分别对照内核和前端。B06 的构造器限于带打印析构的 String，故只复用其轨迹校验。
 use super::*;
 use call_graph::{Body, Kind, Step, with_source};
 use host::bytes;
 use lang_frontend::{
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},
     ownership_checking::{
         UnitDropPoint, UnitDropTarget, UnitValueDeliveryKind, kernel_projection::project_function,
     },
@@ -43,6 +43,69 @@ struct Slot {
     state: State,
 }
 
+// 右值不可用时写入不会生效，错误列表本身无法证明目标正确。
+fn transfer_matches(
+    step: &lang_frontend_kernel::input::Statement,
+    from: usize,
+    to: usize,
+    at: Site,
+    assignment: Option<(Site, Site)>,
+) -> bool {
+    match (&step.op, assignment) {
+        (Op::Transfer { from: src, to: dst }, None)
+            if *src == from && *dst == to && step.span == at =>
+        {
+            true
+        }
+        (Op::ReplaceFrom { source, to: dst }, Some((expr, target)))
+            if *dst == to
+                && step.span == expr
+                && source.name == Some(target)
+                && source.span == at
+                && source.local == from
+                && source.field.is_none()
+                && source.element.is_none()
+                && !source.receiver =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+// 构造序号跟随实例，移出位置留在原槽。自赋值不消费实例。
+fn transfer(
+    f: &output_host::Source<'_>,
+    slots: &mut [Slot],
+    value: lang_frontend::ast::ExpressionId,
+    to: usize,
+    step: &lang_frontend_kernel::input::Statement,
+    assignment: Option<(Span, Span)>,
+) -> Result<usize, String> {
+    let symbol = f.named_symbol(value)?;
+    let from = slots
+        .iter()
+        .position(|s| s.symbol == symbol)
+        .ok_or("unbound source")?;
+    let at = bytes(f.expression(value)?.span());
+    if !transfer_matches(
+        step,
+        from,
+        to,
+        at,
+        assignment.map(|(expr, target)| (bytes(expr), bytes(target))),
+    ) {
+        return Err("different transfer".into());
+    }
+    let State::Live(instance, _) = slots[from].state else {
+        return Err("expected an available resource".into());
+    };
+    if from != to {
+        slots[from].state = State::Moved(at);
+    }
+    Ok(instance)
+}
+
 fn event(owner: usize, init_index: usize, statement: usize, disposition: Disposition) -> Event {
     Event {
         step: 0,
@@ -71,7 +134,14 @@ fn obligation(owner: usize, init_index: usize) -> OwnerResources {
     }
 }
 
-// 只接受同轮选中的 take(own h) 和直接整根实参。相同签名不能代替声明身份。
+#[derive(Clone, Copy)]
+struct ExpectedCall<'a> {
+    site: Span,
+    declaration: &'a UnitDeclaration,
+    root: UnitSymbolId,
+}
+
+// 只接受同轮指定的一元消费声明和直接整根实参。中立参数表不携带声明身份。
 fn selected_call(
     f: &output_host::Source<'_>,
     site: &Step,
@@ -79,6 +149,7 @@ fn selected_call(
     slots: &[Slot],
     input: &Input,
     step: &lang_frontend_kernel::input::Statement,
+    expected: Option<&ExpectedCall<'_>>,
 ) -> Result<(usize, Delivery), String> {
     let Kind::Call(call) = &site.kind else {
         return Err("missing call".into());
@@ -95,7 +166,6 @@ fn selected_call(
     else {
         return Err("expected a direct unary call".into());
     };
-    let take = host::function(f.names, "take")?;
     let formal = f
         .typed
         .signatures()
@@ -108,6 +178,17 @@ fn selected_call(
         .iter()
         .position(|s| s.symbol == symbol)
         .ok_or("unbound argument")?;
+    let declaration = if let Some(want) = expected {
+        if want.site != site.span {
+            return Err("different call site".into());
+        }
+        if want.root != symbol {
+            return Err("different argument root".into());
+        }
+        want.declaration
+    } else {
+        host::function(f.names, "take")?
+    };
     let span = f.expression(arg.id.expression())?.span();
     let Some([parameter]) = input.callees.get(*callee).map(Vec::as_slice) else {
         return Err("expected one parameter".into());
@@ -116,9 +197,12 @@ fn selected_call(
         return Err("expected one operand".into());
     };
     if site.id != expression
-        || target != take.id()
+        || target != declaration.id()
+        || call.target_span != Some(declaration.name_span())
         || step.span != bytes(site.span)
         || formal.mode() != ParameterMode::Value
+        || arg.selected.parameter_index() != 0
+        || arg.selected.parameter_type() != formal.ty()
         || arg.selected.mode() != formal.mode()
         || f.typed.symbol_type(symbol) != Some(formal.ty())
         || actual.local != owner
@@ -185,6 +269,16 @@ fn check(
     body: &Body<'_>,
     projection: &Projected,
 ) -> Result<Expected, String> {
+    check_with_targets(unit, body, projection, None)
+}
+
+// 原清单仍只允许 take。显式清单按求值顺序逐条核销，不能按同签名函数名集合放行。
+fn check_with_targets(
+    unit: &call_graph::Unit<'_>,
+    body: &Body<'_>,
+    projection: &Projected,
+    targets: Option<&[ExpectedCall<'_>]>,
+) -> Result<Expected, String> {
     let f = body.facts();
     let input = &projection.input;
     let (text, declaration) = source_and_declaration(unit, body)?;
@@ -211,6 +305,7 @@ fn check(
         .steps
         .iter()
         .filter(|s| matches!(s.kind, Kind::Call(_)));
+    let mut targets = targets.map(|entries| entries.iter());
     let mut slots: Vec<Slot> = vec![];
     let mut expected = Expected::default();
     let mut errors = vec![];
@@ -218,6 +313,7 @@ fn check(
     let mut plan = FlowFlagPlan::default();
     let after = |id| UnitDropPoint::AfterStatement(UnitStatementId::new(f.unit, id));
     for (i, step) in block.statements.iter().enumerate() {
+        let mut instance = i;
         let (symbol, origin, span, mutable) = if let Some(param) = params.get(i) {
             let symbol = param.symbol().ok_or("unnamed parameter")?;
             let name = f.names.source_units()[f.unit.index()]
@@ -248,10 +344,12 @@ fn check(
                         return Err("missing local declaration".into());
                     };
                     let symbol = f.symbol_at(name, SymbolKind::Variable)?;
-                    if f.typed.construction(f.id(initializer)).is_none()
-                        || f.typed.expression_type(f.id(initializer)) != f.typed.symbol_type(symbol)
-                    {
-                        return Err("expected direct construction".into());
+                    if f.typed.expression_type(f.id(initializer)) != f.typed.symbol_type(symbol) {
+                        return Err("different initializer type".into());
+                    }
+                    if f.typed.construction(f.id(initializer)).is_none() {
+                        let to = slots.len();
+                        instance = transfer(f, &mut slots, initializer, to, step, None)?;
                     }
                     (symbol, name, stmt.span(), kind == VariableKind::Var)
                 }
@@ -264,15 +362,33 @@ fn check(
                             .iter()
                             .position(|s| s.symbol == symbol)
                             .ok_or("unbound target")?;
-                        let slot = &mut slots[owner];
-                        if !matches!(step.op, Op::ReplaceFresh(n) if n == owner)
-                            || step.span != bytes(f.expression(target)?.span())
-                            || f.typed.construction(f.id(value)).is_none()
-                            || f.typed.expression_type(f.id(value)) != f.typed.symbol_type(symbol)
-                            || matches!(slot.state, State::Released)
+                        let target = f.expression(target)?.span();
+                        if f.typed.expression_type(f.id(value)) != f.typed.symbol_type(symbol)
+                            || matches!(slots[owner].state, State::Released)
                         {
                             return Err("different replacement".into());
                         }
+                        if f.typed.construction(f.id(value)).is_none() {
+                            instance = transfer(
+                                f,
+                                &mut slots,
+                                value,
+                                owner,
+                                step,
+                                Some((f.expression(expression)?.span(), target)),
+                            )?;
+                            if matches!(slots[owner].state, State::Live(old, _) if old == instance)
+                            {
+                                // 自赋值仍是一次写入。只更新正式绑定的来源，不析构或重建实例。
+                                slots[owner].state = State::Live(instance, stmt.span());
+                                continue;
+                            }
+                        } else if !matches!(step.op, Op::ReplaceFresh(n) if n == owner)
+                            || step.span != bytes(target)
+                        {
+                            return Err("different replacement".into());
+                        }
+                        let slot = &mut slots[owner];
                         if let State::Live(init, origin) = slot.state {
                             trace.push(event(owner, init, i, Disposition::Overwrite));
                             plan.overwrites.insert((0, i), obligation(owner, init));
@@ -282,12 +398,16 @@ fn check(
                                 origin,
                             ));
                         }
-                        slot.state = State::Live(i, stmt.span());
+                        slot.state = State::Live(instance, stmt.span());
                         continue;
                     }
                     let site = calls.next().ok_or("missing B04 call")?;
+                    let target = targets
+                        .as_mut()
+                        .map(|entries| entries.next().ok_or("unlisted call"))
+                        .transpose()?;
                     let (owner, delivery) =
-                        selected_call(f, site, f.id(expression), &slots, input, step)?;
+                        selected_call(f, site, f.id(expression), &slots, input, step, target)?;
                     let (_, _, _, span, formal) = delivery;
                     let slot = &mut slots[owner];
                     match slot.state {
@@ -319,8 +439,8 @@ fn check(
         let owner = slots.len();
         let local = input.locals.get(owner).ok_or("missing slot")?;
         let class = host::type_class(f.typed, f.typed.symbol_type(symbol).ok_or("untyped root")?)?;
-        if !matches!(step.op, Op::Init(n) if n == owner)
-            || step.span != bytes(span)
+        if (instance == i
+            && (!matches!(step.op, Op::Init(n) if n == owner) || step.span != bytes(span)))
             || local.root != Root::Owned
             || local.scoped
             || local.mutable != mutable
@@ -329,7 +449,7 @@ fn check(
             return Err("different initialization".into());
         }
         let state = match class {
-            TypeClass::LexicalResource => State::Live(i, origin),
+            TypeClass::LexicalResource => State::Live(instance, origin),
             // 清单中唯一的 Pure 从未读取。前端在声明后释放，内核在返回表中单列。
             TypeClass::PureMoveOnly if i >= params.len() => {
                 plan.immediate
@@ -347,6 +467,7 @@ fn check(
         slots.push(Slot { symbol, state });
     }
     if calls.next().is_some()
+        || targets.is_some_and(|entries| entries.len() != 0)
         || slots.len() != input.locals.len()
         || linear_diagnostics(input).map_err(|e| format!("{e:?}"))? != errors
     {
@@ -865,3 +986,6 @@ fn repeated_rejections_keep_the_successful_move_of_the_new_value() -> Result<(),
 
 #[path = "unit_review.rs"]
 mod unit_review;
+
+#[path = "call_targets.rs"]
+mod call_targets;

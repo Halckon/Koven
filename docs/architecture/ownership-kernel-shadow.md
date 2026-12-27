@@ -45,6 +45,8 @@
 - [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
   另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+  内核给出历史移动点时，在标签排序去重前核对首个标签的角色、唯一性和同源位置。
+  角色由当前诊断文案识别，值和接收者分别匹配。形参位置不能代替历史移动点。
   [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
   已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
   投影直接读取当前源码快照，保留声明的 `SourceId` 与区间，回放时再核对完整源码长度和基本块区间。
@@ -65,6 +67,10 @@
   移出和新值赋值，生成 64 个函数体。离线按单元检查，原生合并可运行函数并观察构造实例的析构顺序。
   [随机差分](../../scripts/ownership_k02_shadow_fuzz.py)按种子检查目标函数是否完成对照。
   四个辅助函数的结果不能抵消漏检，只有空 main 可以排除。拒绝时还核对正式诊断的来源文件和目标行。
+  [交错调用](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/call_targets.rs)按原文位置、声明和实参根
+  核对相同签名的两处声明。拒绝时仍核对同轮调用和实参合同。
+  [整根转移](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/matrix.rs)分别追踪实例构造点、当前绑定和原槽移出位置。
+  新绑定、覆盖及自赋值共用七组原生预期。失败赋值同时核对投影两端与后续诊断。
   [多文件回放](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/multifile.rs)将同名、同字节区间的
   两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
   [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
@@ -73,6 +79,7 @@
 - [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
   核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
+  第二次调用也覆盖倒序具名实参，共享实参先求值，独占实参后求值，分别绑定第二和第一形参。
 - [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
   旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
   [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。

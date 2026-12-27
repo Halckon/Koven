@@ -2,9 +2,8 @@
 //!
 //! 严格维持 ADR-0048 只读边界：不修改任何前端诊断或 lowering facts，仅在单块直线 MoveOnly
 //! 切片上并行运行 `linear_diagnostics` 与 `cleanup::dag_flags`，并与前端公开产物逐项核对。
-use super::{FRONTEND_UNSUPPORTED, FrontendDiag, expected_frontend_code};
+use super::{FrontendDiag, collect_frontend_diags, expected_frontend_code};
 use crate::{
-    diagnostic::{Diagnostic, DiagnosticDetail, Severity},
     name_resolution::{
         CompilationUnitNames, SourceUnit, SourceUnitInput, SourceUnitInputKey, SourceUnitKey,
         SymbolKind, UnitSymbolId,
@@ -65,7 +64,7 @@ pub enum K02Outcome {
         /// 前端实际的 `(code, start, end)`。
         frontend: (String, usize, usize),
     },
-    /// 第 `index` 条拒绝的冲突来源或历史移动点次级标签未在前端诊断标签中出现。
+    /// 第 `index` 条拒绝的冲突来源或历史移动点标签不符合预期。
     DiagnosticLabelDiffers {
         /// 首个不匹配的诊断序号（0-based）。
         index: usize,
@@ -228,49 +227,6 @@ fn indexed_source_key(unit: &SourceUnit) -> SourceUnitInputKey<'_> {
             logical_path: logical_path.as_str(),
         },
     }
-}
-
-fn collect_frontend_diags(
-    diagnostics: &[Diagnostic],
-    source: SourceId,
-    start: usize,
-    end: usize,
-) -> Vec<FrontendDiag> {
-    let mut inside: Vec<FrontendDiag> = diagnostics
-        .iter()
-        .filter(|d| d.severity() == Severity::Error)
-        .filter(|d| {
-            let span = d.primary_span();
-            span.source_id() == source && start <= span.start() && span.start() < end
-        })
-        .map(|d| {
-            let span = d.primary_span();
-            let code = d.code().to_string();
-            let unsupported = FRONTEND_UNSUPPORTED.contains(&code.as_str());
-            let mut labels: Vec<(usize, usize)> = d
-                .details()
-                .iter()
-                .filter_map(|detail| match detail {
-                    DiagnosticDetail::Label(label) if label.span().source_id() == source => {
-                        Some((label.span().start(), label.span().end()))
-                    }
-                    _ => None,
-                })
-                .collect();
-            labels.sort_unstable();
-            labels.dedup();
-            FrontendDiag {
-                start: span.start(),
-                end: span.end(),
-                code,
-                unsupported,
-                labels,
-            }
-        })
-        .collect();
-    inside
-        .sort_by(|a, b| (a.start, a.end, a.code.as_str()).cmp(&(b.start, b.end, b.code.as_str())));
-    inside
 }
 
 fn compare_projection(
@@ -547,7 +503,12 @@ fn compare_multi_diagnostics(
         }
         for label in [k.conflict, k.prior_move].into_iter().flatten() {
             let expected = (label.start, label.end);
-            if !f.labels.contains(&expected) {
+            let matches = if k.prior_move == Some(label) {
+                f.prior_move == Some(expected)
+            } else {
+                f.labels.contains(&expected)
+            };
+            if !matches {
                 return K02Outcome::DiagnosticLabelDiffers {
                     index,
                     code: expected_code.to_owned(),
@@ -802,7 +763,61 @@ fn collect_tree_cleanup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diagnostic::{Diagnostic, Severity, codes};
     use lang_frontend_kernel::input::Span;
+
+    // 对照层必须核对历史移动的角色、顺序、唯一性与来源。
+    #[test]
+    fn prior_move_needs_its_own_first_label_before_deduplication() {
+        let mut files = SourceMap::new();
+        let text = "012345678901234567890123456789";
+        let file = files.add_source("main.ko", text).unwrap();
+        let other = files.add_source("peer.ko", text).unwrap();
+        let moved = files.span(file, 10, 11).unwrap();
+        let foreign = files.span(other, 10, 11).unwrap();
+        let primary = files.span(file, 20, 21).unwrap();
+        let catalog = codes::catalog().unwrap();
+        let code = catalog.resolve(codes::USE_AFTER_MOVE).unwrap();
+        let compare = |message: &str, labels: &[(crate::source::Span, &str)]| {
+            let mut diag =
+                Diagnostic::new(&files, Severity::Error, code, message, primary).unwrap();
+            for &(span, role) in labels {
+                diag.add_label(&files, span, role).unwrap();
+            }
+            let frontend = collect_frontend_diags(&[diag], file, 0, text.len());
+            let err = linear_err(1, "MOVE_UNAVAILABLE", 20, 21, Some((10, 11)));
+            compare_multi_diagnostics(&[err], &[&frontend[0]])
+        };
+        let value = "use of moved value";
+        let history = "value was moved here";
+        let receiver = "receiver was moved here";
+        let formal = "selected parameter declared here";
+        let agree = K02Outcome::AgreeDiagnostics { rejected_count: 1 };
+        assert_eq!(
+            compare(value, &[(moved, history), (foreign, formal)]),
+            agree
+        );
+        assert_eq!(
+            compare("use of moved this receiver", &[(moved, receiver)]),
+            agree
+        );
+        for labels in [
+            vec![(moved, formal)],
+            vec![(moved, receiver)],
+            vec![(foreign, history), (moved, formal)],
+            vec![(foreign, formal), (moved, history)],
+            vec![(moved, history), (moved, history)],
+            vec![(moved, history), (foreign, history)],
+        ] {
+            assert!(
+                matches!(
+                    compare(value, &labels),
+                    K02Outcome::DiagnosticLabelDiffers { index: 0, .. }
+                ),
+                "{labels:?}"
+            );
+        }
+    }
 
     fn linear_err(
         statement: usize,
@@ -827,6 +842,7 @@ mod tests {
             end,
             code: code.to_owned(),
             unsupported: false,
+            prior_move: labels.first().copied(),
             labels,
         }
     }

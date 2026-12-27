@@ -44,66 +44,12 @@ fn two_mutable_roots_keep_each_instance_and_original_move() -> Result<(), String
             "repeated operations in {}",
             case.name
         );
-        let source = format!("{}{}", sequence::PRELUDE, case.function);
-        with_source(&source, |unit| {
-            let names = ["take", case.name.as_str()];
-            let expected = references(unit, &names)?;
-            let owned = unit.observe()?;
-            let rows = shadow(unit, &owned);
-            let [take, caller] = rows.as_slice() else {
-                return Err("expected only take and its caller".into());
-            };
-            for (obs, name) in rows.iter().zip(names) {
-                let (_, span) = source_and_declaration(unit, &unit.function(name)?)?;
-                assert!(obs.analysis.is_same_analysis(&owned));
-                assert_eq!(obs.row.name, name);
-                assert_eq!(obs.row.source, span.source_id());
-                assert_eq!((obs.row.start, obs.row.end), (span.start(), span.end()));
-            }
-            let evidence = compare_product(unit, &expected, owned.clone())?;
-            let trial = &expected[1];
-            counts[trial.errors.len()] += 1;
-            assert_eq!(trial.errors.is_empty(), case.drops.is_some());
-            if let Some(order) = &case.drops {
-                let cleanup = |lexical_drops| AgreeAcceptedAndCleanup {
-                    lexical_drops,
-                    immediate_releases: 0,
-                };
-                assert_eq!(take.row.outcome, cleanup(1));
-                assert_eq!(caller.row.outcome, cleanup(trial.drops.len()));
-                assert_eq!(evidence, [Checked(1), Checked(trial.drops.len())]);
-                let input = projected(unit, &unit.function(&case.name)?)?.input;
-                let events = lang_frontend_kernel::cleanup::trace::replay(&input, &[0])
-                    .map_err(|e| format!("{e:?}"))?;
-                // 直线单块里声明和每步操作各占一个语句位置，构造标记从 1 开始。
-                let actual: Vec<_> = events
-                    .iter()
-                    .map(|e| u8::try_from(e.instance.site.init_index + 1).unwrap())
-                    .collect();
-                assert_eq!(&actual, order, "{}", case.function);
-                moves += trial.moves.len();
-                drops += trial.drops.len();
-            } else {
-                let rejected_count = trial.errors.len();
-                assert_eq!(take.row.outcome, AgreeAcceptedWithoutUnitDrops);
-                assert_eq!(caller.row.outcome, AgreeDiagnostics { rejected_count });
-                assert_eq!(evidence, [MissingUnitDrops, Rejected(rejected_count)]);
-                assert_unpublished(&owned);
-                for &(code, primary, prior, formal) in &trial.errors {
-                    assert_eq!(code, "L0131");
-                    assert!(prior.end <= primary.start);
-                    assert_eq!(
-                        &source[primary.start..primary.end],
-                        &source[prior.start..prior.end]
-                    );
-                    assert!(trial.moves.iter().any(
-                        |&(_, _, _, arg, param)| bytes(arg) == prior && bytes(param) == formal
-                    ));
-                }
-            }
-            Ok(())
-        })
-        .map_err(|e| format!("{}: {e}", case.function))?;
+        let (errors, handed_off, cleaned) = compare_case(&case)?;
+        counts[errors] += 1;
+        if errors == 0 {
+            moves += handed_off;
+            drops += cleaned;
+        }
     }
     assert_eq!(sequences.len(), 64);
     assert_eq!(counts, [46, 16, 2]);
@@ -188,4 +134,233 @@ fn pure_overwrites_keep_release_counts_per_root() -> Result<(), String> {
     assert_eq!(counts, [46, 16, 2]);
     assert_eq!(releases, 126);
     Ok(())
+}
+
+#[test]
+fn original_instances_survive_rebinding_and_self_assignment() -> Result<(), String> {
+    let mut count = 0;
+    for case in sequence::relocations() {
+        assert!(case.drops.is_some());
+        assert_eq!(compare_case(&case)?.0, 0);
+        count += 1;
+    }
+    assert_eq!(count, 7);
+    Ok(())
+}
+
+fn compare_case(case: &sequence::Case) -> Result<(usize, usize, usize), String> {
+    let source = format!("{}{}", sequence::PRELUDE, case.function);
+    with_source(&source, |unit| {
+        let names = ["take", case.name.as_str()];
+        let expected = references(unit, &names)?;
+        let owned = unit.observe()?;
+        let rows = shadow(unit, &owned);
+        let [take, caller] = rows.as_slice() else {
+            return Err("expected only take and its caller".into());
+        };
+        for (obs, name) in rows.iter().zip(names) {
+            let (_, span) = source_and_declaration(unit, &unit.function(name)?)?;
+            assert!(obs.analysis.is_same_analysis(&owned));
+            assert_eq!(obs.row.name, name);
+            assert_eq!(obs.row.source, span.source_id());
+            assert_eq!((obs.row.start, obs.row.end), (span.start(), span.end()));
+        }
+        let evidence = compare_product(unit, &expected, owned.clone())?;
+        let trial = &expected[1];
+
+        assert_eq!(trial.errors.is_empty(), case.drops.is_some());
+        if let Some(order) = &case.drops {
+            let cleanup = |lexical_drops| AgreeAcceptedAndCleanup {
+                lexical_drops,
+                immediate_releases: 0,
+            };
+            assert_eq!(take.row.outcome, cleanup(1));
+            assert_eq!(caller.row.outcome, cleanup(trial.drops.len()));
+            assert_eq!(evidence, [Checked(1), Checked(trial.drops.len())]);
+            let input = projected(unit, &unit.function(&case.name)?)?.input;
+            let events = lang_frontend_kernel::cleanup::trace::replay(&input, &[0])
+                .map_err(|e| format!("{e:?}"))?;
+            // 直线单块里声明和每步操作各占一个语句位置，构造标记从 1 开始。
+            let actual: Vec<_> = events
+                .iter()
+                .map(|e| u8::try_from(e.instance.site.init_index + 1).unwrap())
+                .collect();
+            assert_eq!(&actual, order, "{}", case.function);
+        } else {
+            let rejected_count = trial.errors.len();
+            assert_eq!(take.row.outcome, AgreeAcceptedWithoutUnitDrops);
+            assert_eq!(caller.row.outcome, AgreeDiagnostics { rejected_count });
+            assert_eq!(evidence, [MissingUnitDrops, Rejected(rejected_count)]);
+            assert_unpublished(&owned);
+            for &(code, primary, prior, formal) in &trial.errors {
+                assert_eq!(code, "L0131");
+                assert!(prior.end <= primary.start);
+                assert_eq!(
+                    &source[primary.start..primary.end],
+                    &source[prior.start..prior.end]
+                );
+                assert!(trial.moves.iter().any(
+                        |&(_, _, _, arg, param)| bytes(arg) == prior && bytes(param) == formal
+                    ));
+            }
+        }
+        Ok((trial.errors.len(), trial.moves.len(), trial.drops.len()))
+    })
+    .map_err(|e| format!("{}: {e}", case.function))
+}
+
+#[test]
+fn moved_slot_points_to_the_last_successful_transfer() -> Result<(), String> {
+    for steps in [
+        "val tmp = a\n    take(a)",
+        "b = a\n    take(a)",
+        "b = a\n    a = b\n    b = a\n    take(a)",
+        "b = a\n    a = Handle(\"4\")\n    val tmp = a\n    take(a)",
+    ] {
+        let source = format!(
+            "{}fun bad(): Unit {{\n    var a = Handle(\"1\")\n    var b = Handle(\"2\")\n    {steps}\n}}\n",
+            sequence::PRELUDE
+        );
+        with_source(&source, |unit| {
+            let mut expected = references(unit, &["take", "bad"])?;
+            let owned = unit.observe()?;
+            assert_unpublished(&owned);
+            let rows = shadow(unit, &owned);
+            assert_eq!(rows[0].row.outcome, AgreeAcceptedWithoutUnitDrops);
+            assert_eq!(rows[1].row.outcome, AgreeDiagnostics { rejected_count: 1 });
+            assert_eq!(
+                compare_product(unit, &expected, owned.clone())?,
+                [MissingUnitDrops, Rejected(1)]
+            );
+            let [("L0131", primary, prior, _)] = expected[1].errors.as_mut_slice() else {
+                return Err("missing original move".into());
+            };
+            assert_eq!(primary.start, source.rfind("take(a)").unwrap() + 5);
+            assert_eq!(prior.start, source.rfind("= a\n").unwrap() + 2);
+            let wrong = source.find("var a").unwrap() + 4;
+            *prior = Site {
+                start: wrong,
+                end: wrong + 1,
+            };
+            assert!(compare_product(unit, &expected, owned).is_err());
+            Ok(())
+        })
+        .map_err(|e| format!("{steps}: {e}"))?;
+    }
+    Ok(())
+}
+
+// 右值读取失败不提交写入。原目标仍可交付，或者仍指向它自己的首次移出。
+// 此处赋值错误没有形参标签，不能套用只含 take 拒绝的清单。
+#[test]
+fn failed_source_read_preserves_both_slot_histories() -> Result<(), String> {
+    for emptied in [false, true] {
+        let drain = if emptied { "    take(b)\n" } else { "" };
+        let source = format!(
+            "{}fun bad(): Unit {{\n    var a = Handle(\"1\")\n    var b = Handle(\"2\")\n    take(a)\n{drain}    b = a\n    take(b)\n    take(a)\n}}\n",
+            sequence::PRELUDE
+        );
+        with_source(&source, |unit| {
+            let input = projected(unit, &unit.function("bad")?)?.input;
+            let formal = bytes(unit.function("take")?.signature().parameters()[0].span());
+            let name = |start| Site {
+                start,
+                end: start + 1,
+            };
+            let a = name(source.find("take(a)").unwrap() + 5);
+            let rhs = name(source.find("b = a").unwrap() + 4);
+            let last = name(source.rfind("take(a)").unwrap() + 5);
+            let assignment = 3 + usize::from(emptied);
+            let reject = |statement, local, span, prior| LinearRejection {
+                statement,
+                local,
+                span,
+                code: "MOVE_UNAVAILABLE",
+                conflict: None,
+                prior_move: Some(prior),
+            };
+            let mut failures = vec![reject(assignment, 0, rhs, a)];
+            let mut labels = vec![("L0131", rhs, a, None)];
+            if emptied {
+                let b = name(source.find("take(b)").unwrap() + 5);
+                let retry = name(source.rfind("take(b)").unwrap() + 5);
+                failures.push(reject(assignment + 1, 1, retry, b));
+                labels.push(("L0131", retry, b, Some(formal)));
+            }
+            failures.push(reject(assignment + 2, 0, last, a));
+            labels.push(("L0131", last, a, Some(formal)));
+            let target = name(source.find("b = a").unwrap());
+            let expr = Site {
+                start: target.start,
+                end: rhs.end,
+            };
+            let matches = |candidate: &Input| {
+                transfer_matches(
+                    &candidate.blocks[0].statements[assignment],
+                    0,
+                    1,
+                    rhs,
+                    Some((expr, target)),
+                ) && linear_diagnostics(candidate).unwrap() == failures
+            };
+            assert!(matches(&input));
+            let mut wrong = input.clone();
+            let Op::ReplaceFrom { to, .. } = &mut wrong.blocks[0].statements[assignment].op else {
+                return Err("missing assignment".into());
+            };
+            *to = 0;
+            assert_eq!(linear_diagnostics(&wrong).unwrap(), failures);
+            assert!(
+                !matches(&wrong),
+                "assignment to the wrong slot must not pass"
+            );
+            let owned = unit.observe()?;
+            assert_unpublished(&owned);
+            let rows = shadow(unit, &owned);
+            assert_eq!(
+                rows[1].row.outcome,
+                AgreeDiagnostics {
+                    rejected_count: failures.len()
+                }
+            );
+            let user = unit.snapshot.parsed_files()[0].source_id();
+            assert_eq!(
+                compare::compare_observed(owned, user, labels.into_iter())?,
+                compare::Comparison::Match
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn transfer_must_identify_both_ends_even_if_types_match() -> Result<(), String> {
+    let case = sequence::relocations()
+        .find(|case| case.name == "swap")
+        .unwrap();
+    with_source(&format!("{}{}", sequence::PRELUDE, case.function), |unit| {
+        let body = unit.function(&case.name)?;
+        let mut projection = projected(unit, &body)?;
+        check(unit, &body, &projection)?;
+        let Op::ReplaceFrom { source, .. } = &mut projection.input.blocks[0].statements[3].op
+        else {
+            return Err("missing assignment".into());
+        };
+        source.name = Some(source.span);
+        assert_eq!(
+            check(unit, &body, &projection).err().as_deref(),
+            Some("different transfer")
+        );
+        let mut projection = projected(unit, &body)?;
+        let Op::Transfer { from, .. } = &mut projection.input.blocks[0].statements[2].op else {
+            return Err("missing binding".into());
+        };
+        *from = 1;
+        assert_eq!(
+            check(unit, &body, &projection).err().as_deref(),
+            Some("different transfer")
+        );
+        Ok(())
+    })
 }

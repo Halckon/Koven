@@ -1,9 +1,20 @@
-//! 同一份 transfer 经离线调用轨迹核对和原生执行。第二次调用只改变两个根的角色。
-pub(super) fn source(exchange: bool) -> String {
+//! 同一份 transfer 经离线调用轨迹核对和原生执行。第二次可交换根和倒序书写具名实参。
+
+#[derive(Clone, Copy)]
+pub(super) enum SecondCall {
+    Positional,
+    ReversedNamed,
+}
+
+pub(super) fn source(exchange: bool, style: SecondCall) -> String {
     let (write, read) = if exchange {
         ("right", "left")
     } else {
         ("left", "right")
+    };
+    let arguments = match style {
+        SecondCall::Positional => format!("&{write}, {read}"),
+        SecondCall::ReversedNamed => format!("other = {read}, target = &{write}"),
     };
     format!(
         r#"class Packet(val seq: Int)
@@ -16,7 +27,7 @@ fun transfer() {{
     var left = Packet(1)
     var right = Packet(2)
     inspect(&left, right)
-    inspect(&{write}, {read})
+    inspect({arguments})
     consume({write})
 }}
 fun main() {{ transfer() }}

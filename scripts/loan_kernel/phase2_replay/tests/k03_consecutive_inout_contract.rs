@@ -16,6 +16,7 @@ mod output_host;
 
 use call_graph::Kind;
 use call_loans::{Effect, Event, Evidence};
+use input::SecondCall::{self, Positional, ReversedNamed};
 use lang_frontend::ownership_checking::{
     LoanKind, UnitDropPoint, UnitIterationCleanupAction as Cleanup, UnitLoanAction as Action,
     kernel_projection::project_function,
@@ -23,16 +24,24 @@ use lang_frontend::ownership_checking::{
 
 #[test]
 fn borrow_same_root_twice_then_consume() -> Result<(), String> {
-    consecutive_calls(false)
+    consecutive_calls(false, Positional)
 }
 
 #[test]
 fn exchange_equal_typed_roots_then_consume_second_exclusive_root() -> Result<(), String> {
-    consecutive_calls(true)
+    consecutive_calls(true, Positional)
 }
 
-fn consecutive_calls(exchange: bool) -> Result<(), String> {
-    let source = input::source(exchange);
+#[test]
+fn reversed_named_arguments_follow_source_order_for_both_root_bindings() -> Result<(), String> {
+    for exchange in [false, true] {
+        consecutive_calls(exchange, ReversedNamed)?;
+    }
+    Ok(())
+}
+
+fn consecutive_calls(exchange: bool, style: SecondCall) -> Result<(), String> {
+    let source = input::source(exchange, style);
     call_graph::with_source(&source, |unit| {
         let body = unit.function("transfer")?;
         let graph = body.project()?;
@@ -55,12 +64,34 @@ fn consecutive_calls(exchange: bool) -> Result<(), String> {
             .collect();
         let [
             (first, [first_write, first_read]),
-            (second, [second_write, second_read]),
+            (second, [earlier, later]),
             (take, [value]),
         ] = calls[..]
         else {
             return Err("expected two paired loans followed by one move".into());
         };
+        // 第二次的求值次序由源码决定。具名实参改写形参映射，不按形参顺序重新排列。
+        let (second_write, second_read, effects, exclusive_end) = match style {
+            Positional => (earlier, later, [Effect::Inout, Effect::Shared], 7),
+            ReversedNamed => (later, earlier, [Effect::Shared, Effect::Inout], 6),
+        };
+        for (write, read) in [(first_write, first_read), (second_write, second_read)] {
+            assert_eq!(
+                (
+                    write.selected.parameter_index(),
+                    read.selected.parameter_index()
+                ),
+                (0, 1)
+            );
+        }
+        assert_eq!(
+            (
+                earlier.selected.argument_index(),
+                later.selected.argument_index()
+            ),
+            (0, 1)
+        );
+        assert!(earlier.span.end() <= later.span.start());
         assert_ne!(first, second);
         assert_ne!(first_write.id, second_write.id);
         let root = f.named_symbol(second_write.id.expression())?;
@@ -84,13 +115,27 @@ fn consecutive_calls(exchange: bool) -> Result<(), String> {
                 Event::Apply(Effect::Shared, first_read.id),
                 Event::End(first_read.id),
                 Event::End(first_write.id),
-                Event::Apply(Effect::Inout, second_write.id),
-                Event::Apply(Effect::Shared, second_read.id),
-                Event::End(second_read.id),
-                Event::End(second_write.id),
+                Event::Apply(effects[0], earlier.id),
+                Event::Apply(effects[1], later.id),
+                Event::End(later.id),
+                Event::End(earlier.id),
                 Event::Apply(Effect::Move, value.id),
             ]
         );
+        if matches!(style, ReversedNamed) {
+            // 沿用上次调用的第一个形参。源码实参下标和 Packet 类型仍一致。
+            let mut wrong = graph.clone();
+            let site = wrong.blocks[wrong.entry]
+                .steps
+                .iter_mut()
+                .find(|s| s.id == second)
+                .unwrap();
+            let Kind::Call(call) = &mut site.kind else {
+                return Err("missing second call".into());
+            };
+            call.arguments[0].selected = first_write.selected;
+            assert!(body.verify(&wrong).is_err());
+        }
         let owned = unit.observe()?;
         assert_eq!(
             trace.verify(unit, &owned)?,
@@ -123,26 +168,30 @@ fn consecutive_calls(exchange: bool) -> Result<(), String> {
         assert!(trace.verify_actions(&actions).is_err());
         actions.swap(i, j);
 
-        // 保留公开的共享实参 token，仅把第一次结束错挂到第二次调用。
-        let point = actions
-            .iter_mut()
-            .find_map(|action| match action {
-                Action::Cleanup {
-                    point,
-                    action: Cleanup::EndCallLoan(loan),
-                } if loan.argument() == first_read.id => Some(point),
-                _ => None,
-            })
-            .ok_or("missing first shared end")?;
-        assert_eq!(*point, UnitDropPoint::CallReturn(first));
-        *point = UnitDropPoint::CallReturn(second);
-        assert_eq!(
-            trace.verify_actions(&actions).unwrap_err(),
-            "B05: different E2 end point"
-        );
+        // 每个公开的共享结束都只能归还原调用的实参。
+        for (read, call, other) in [(first_read, first, second), (second_read, second, first)] {
+            let (i, point) = actions
+                .iter_mut()
+                .enumerate()
+                .find_map(|(i, action)| match action {
+                    Action::Cleanup {
+                        point,
+                        action: Cleanup::EndCallLoan(loan),
+                    } if loan.argument() == read.id => Some((i, point)),
+                    _ => None,
+                })
+                .ok_or("missing shared end")?;
+            assert_eq!(*point, UnitDropPoint::CallReturn(call));
+            *point = UnitDropPoint::CallReturn(other);
+            assert_eq!(
+                trace.verify_actions(&actions).unwrap_err(),
+                "B05: different E2 end point"
+            );
+            actions[i] = catalog.actions()[i].clone();
+        }
 
         // 未发布的结束只能在参考轨迹上注错。跨调用交换、提前消费和任一缺失都须被拒绝。
-        for (left, right) in [(3, 7), (7, 8)] {
+        for (left, right) in [(3, exclusive_end), (exclusive_end, 8)] {
             trace.events.swap(left, right);
             assert_eq!(
                 trace.verify(unit, &owned).unwrap_err(),
@@ -150,7 +199,7 @@ fn consecutive_calls(exchange: bool) -> Result<(), String> {
             );
             trace.events.swap(left, right);
         }
-        for index in [3, 7] {
+        for index in [3, exclusive_end] {
             let end = trace.events.remove(index);
             assert_eq!(
                 trace.verify(unit, &owned).unwrap_err(),
