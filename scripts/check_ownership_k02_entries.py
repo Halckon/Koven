@@ -113,7 +113,7 @@ def lsp_publication(lsp, path, source, env):
     return published
 
 
-def cli_check(cli, root, args, env, diag, cleanup):
+def cli_check(cli, root, args, env, diag, accepted):
     result = subprocess.run([cli, "--message-format=json", "check", *args],
                             cwd=root, env=env, capture_output=True, timeout=60)
     if result.returncode != int(bool(diag)) or result.stdout:
@@ -123,13 +123,14 @@ def cli_check(cli, root, args, env, diag, cleanup):
         header, sep, raw = raw.partition(b"\n")
         # CLI 影子统计覆盖面比拟接管清单更宽，excluded 也有报告。
         if not sep or shadow.parse(header.decode()) != shadow.K02Report(
-            functions=diag + cleanup, agree_diag=diag, agree_cleanup=cleanup
+            functions=diag + accepted, agree_diag=diag,
+            agree_cleanup=0 if diag else accepted, without_unit_drops=accepted if diag else 0,
         ):
             raise ValueError(f"{args}: unexpected K02 report: {header!r}")
     return raw
 
 
-def check(cli, lsp, path, diag, cleanup, marker=""):
+def check(cli, lsp, path, diag, accepted, marker=""):
     source = path.read_bytes().decode()
     expected = expected_errors(path, source, marker) if diag else []
     on = shadow.k02_environment(dict(os.environ))
@@ -137,7 +138,7 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
     del off[shadow.SWITCH]
     baseline = None
     for mode, env in (("off", off), ("on", on), ("off-again", off)):
-        raw = cli_check(cli, path.parent, ["./" + path.name], env, diag, cleanup)
+        raw = cli_check(cli, path.parent, ["./" + path.name], env, diag, accepted)
         if baseline is None:
             baseline = raw
         elif raw != baseline:

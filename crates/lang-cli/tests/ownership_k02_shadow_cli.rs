@@ -90,7 +90,7 @@ fun main(): Unit {
     let report = assert_only_k02_report_added(&off, &on);
     assert_eq!(
         report,
-        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=2 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=2 without_unit_drops=0 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 
     let rejected = r#"
@@ -109,7 +109,7 @@ fun twice(): Unit {
     let report = assert_only_k02_report_added(&off, &on);
     assert_eq!(
         report,
-        "ownership-shadow-k02: functions=2 agree_diag=1 agree_cleanup=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        "ownership-shadow-k02: functions=2 agree_diag=1 agree_cleanup=0 without_unit_drops=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 }
 

@@ -104,7 +104,8 @@ def judge(cli: Path, name: str, root: Path, env: dict[str, str]):
     main_line = PRELUDE.count("\n") + 2
     if (report.functions != 6 or report.frontend_unsupported
             or report.out_of_scope_functions != [(f"{name}:{main_line}:1", "main")]
-            or report.agree_diag != result.returncode):
+            or report.agree_diag != result.returncode
+            or report.without_unit_drops != (4 if result.returncode else 0)):
         return "failure", f"missing or inconsistent target comparison (exit {result.returncode}): {report}"
     # The summary counts rejected functions, not individual errors. Bind
     # every formal error to the generated one-line body, never a helper.
@@ -152,6 +153,7 @@ def fuzz(cli: Path, seeds, jobs: int, keep: Path | None):
                 stats["target_rejected" if value.agree_diag else "target_accepted"] += 1
                 stats["agree_diag"] += value.agree_diag
                 stats["agree_cleanup"] += value.agree_cleanup
+                stats["without_unit_drops"] += value.without_unit_drops
                 stats["out_of_scope"] += value.out_of_scope
                 stats["frontend_unsupported"] += value.frontend_unsupported
                 reasons.update(value.out_of_scope_reasons)
@@ -181,6 +183,7 @@ if __name__ == "__main__":
                 "target_rejected",
                 "agree_diag",
                 "agree_cleanup",
+                "without_unit_drops",
                 "out_of_scope",
                 "frontend_unsupported",
                 "not_compared",

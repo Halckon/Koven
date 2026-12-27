@@ -24,12 +24,12 @@ if os.environ.get("KOVEN_OWNERSHIP_SHADOW_K02") != "1":
 source = open(sys.argv[-1], encoding="utf-8").read()
 if "k02_s1.ko" in sys.argv[-1]:
     sys.stderr.write(
-        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=1 divergences=1 out_of_scope=0 frontend_unsupported=0\\n"
+        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=1 without_unit_drops=0 divergences=1 out_of_scope=0 frontend_unsupported=0\\n"
         "ownership-shadow-k02: k02_s1.ko:1:1 f diag-count-differs kernel=2 frontend=1\\n"
     )
 else:
     sys.stderr.write(
-        "ownership-shadow-k02: functions=6 agree_diag=1 agree_cleanup=4 divergences=0 out_of_scope=1 frontend_unsupported=0\\n"
+        "ownership-shadow-k02: functions=6 agree_diag=1 agree_cleanup=0 without_unit_drops=4 divergences=0 out_of_scope=1 frontend_unsupported=0\\n"
         f"ownership-shadow-k02: {sys.argv[-1]}:8:1 main out-of-scope k02: no tracked move-only locals\\n"
     )
     print(json.dumps({"schema": "koven.diagnostic", "version": 1, "severity": "error", "code": "L0131",
@@ -46,7 +46,7 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
         self.assertIn("fun f(own a: Handle, own b: Pure)", k02_fuzz.program(0))
 
     def test_other_functions_cannot_mask_an_uncompared_seed(self):
-        head = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 "
+        head = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 without_unit_drops=0 "
                 "divergences=0 out_of_scope=1 frontend_unsupported=0\n")
         detail = "ownership-shadow-k02: k02_s0.ko:8:1 main out-of-scope k02: no tracked move-only locals\n"
         good = head + detail
@@ -54,6 +54,8 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
         bad = [
             (0, ""), (1, skipped), (2, good), (1, good),
             (0, good.replace("k02_s0.ko", "foreign.ko")),
+            (0, good.replace("agree_cleanup=5 without_unit_drops=0",
+                             "agree_cleanup=0 without_unit_drops=5")),
             (0, good.replace("main out-of-scope", "f out-of-scope")),
             (0, good.replace("functions=6", "functions=5").replace("cleanup=5", "cleanup=4")),
             (0, head.replace("out_of_scope=1 frontend_unsupported=0",
@@ -75,7 +77,7 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
                 self.assertEqual((saved / f"k02_s{i}.ko").read_text(), k02_fuzz.program(i))
 
     def test_rejected_target_requires_diagnostics_in_this_seed_and_function(self):
-        head = ("ownership-shadow-k02: functions=6 agree_diag=1 agree_cleanup=4 "
+        head = ("ownership-shadow-k02: functions=6 agree_diag=1 agree_cleanup=0 without_unit_drops=4 "
                 "divergences=0 out_of_scope=1 frontend_unsupported=0\n"
                 "ownership-shadow-k02: x.ko:8:1 main out-of-scope k02: no tracked move-only locals\n")
         def error(name, line):
@@ -92,7 +94,7 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
                 self.assertEqual(k02_fuzz.judge(Path("cli"), "x.ko", Path("."), {})[0], "failure")
 
     def test_clean_exit_must_not_hide_invalid_protocol(self):
-        head = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 "
+        head = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 without_unit_drops=0 "
                 "divergences=0 out_of_scope=1 frontend_unsupported=0\n"
                 "ownership-shadow-k02: x.ko:8:1 main out-of-scope k02: no tracked move-only locals\n")
         for stdout, extra in (("unexpected", ""), ("", '{"severity": "bogus"}')):
@@ -101,7 +103,7 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
                 self.assertEqual(k02_fuzz.judge(Path("cli"), "x.ko", Path("."), {})[0], "failure")
 
     def test_transport_failure_preserves_siblings_and_the_failed_seed(self):
-        normal = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 "
+        normal = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 without_unit_drops=0 "
                   "divergences=0 out_of_scope=1 frontend_unsupported=0\n"
                   "ownership-shadow-k02: k02_s1.ko:8:1 main out-of-scope k02: no tracked move-only locals\n")
         outcomes = [
@@ -129,7 +131,8 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
             stats, _, failures = k02_fuzz.fuzz(cli, [0, 1, 2], jobs=2, keep=keep)
             self.assertEqual(stats["programs"], 3)
             self.assertEqual(stats["agree_diag"], 2)
-            self.assertEqual(stats["agree_cleanup"], 8)
+            self.assertEqual(stats["agree_cleanup"], 0)
+            self.assertEqual(stats["without_unit_drops"], 8)
             self.assertEqual(stats["target_rejected"], 2)
             self.assertEqual(len(failures), 1)
             self.assertTrue((keep / "k02_s1.ko").is_file())

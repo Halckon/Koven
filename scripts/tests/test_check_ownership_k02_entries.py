@@ -92,7 +92,7 @@ class K02EntriesTest(unittest.TestCase):
     def test_cli_duplicate_code_fails_even_if_last_value_matches(self):
         raw = b"".join(json.dumps(d).encode() + b"\n" for d in self.records)
         raw = raw.replace(b'"code":', b'"code":"L9999","code":', 1)
-        header = (b"ownership-shadow-k02: functions=3 agree_diag=2 agree_cleanup=1 "
+        header = (b"ownership-shadow-k02: functions=3 agree_diag=2 agree_cleanup=0 without_unit_drops=1 "
                   b"divergences=0 out_of_scope=0 frontend_unsupported=0\n")
         runs = [gate.subprocess.CompletedProcess([], 1, b"", err) for err in (raw, header + raw, raw)]
         with patch.object(gate.subprocess, "run", side_effect=runs), \

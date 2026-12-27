@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "ownership-shadow-k02: "
 SWITCH = "KOVEN_OWNERSHIP_SHADOW_K02"
 SUMMARY = re.compile(
-    r"functions=(\d+) agree_diag=(\d+) agree_cleanup=(\d+) divergences=(\d+) "
+    r"functions=(\d+) agree_diag=(\d+) agree_cleanup=(\d+) without_unit_drops=(\d+) divergences=(\d+) "
     r"out_of_scope=(\d+) frontend_unsupported=(\d+)"
 )
 NOT_COMPARED = "not compared (no ordinary ownership check ran)"
@@ -34,6 +34,7 @@ DIVERGENCE_KINDS = (
 STANDARD_SOURCES = "crates/lang-std/"
 OPERATIONAL_FAILURE = 2
 KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
+DEFERRED = "error: check failed: ownership analysis contains deferred codegen facts"
 
 
 @dataclass
@@ -42,6 +43,7 @@ class K02Report:
     functions: int = 0
     agree_diag: int = 0
     agree_cleanup: int = 0
+    without_unit_drops: int = 0
     out_of_scope: int = 0
     frontend_unsupported: int = 0
     divergences: list[str] = field(default_factory=list)
@@ -55,6 +57,7 @@ class K02Totals:
     functions: int = 0
     agree_diag: int = 0
     agree_cleanup: int = 0
+    without_unit_drops: int = 0
     out_of_scope: int = 0
     frontend_unsupported: int = 0
     not_compared: int = 0
@@ -75,13 +78,17 @@ def parse(stderr: str) -> K02Report | None:
     match = SUMMARY.fullmatch(head)
     if match is None:
         raise ValueError(f"unrecognised k02 shadow summary: {head!r}")
-    functions, agree_diag, agree_cleanup, divergences, out_of_scope, unsupported = map(
+    functions, agree_diag, agree_cleanup, without_unit_drops, divergences, out_of_scope, unsupported = map(
         int, match.groups()
     )
+    # 同一轮 Unit 的清理表整体发布。拒绝或延后时不能同时声称清理已核对。
+    if agree_cleanup and (agree_diag or unsupported or without_unit_drops):
+        raise ValueError(f"conflicting unit cleanup evidence: {head!r}")
     report = K02Report(
         functions=functions,
         agree_diag=agree_diag,
         agree_cleanup=agree_cleanup,
+        without_unit_drops=without_unit_drops,
         out_of_scope=out_of_scope,
         frontend_unsupported=unsupported,
     )
@@ -101,7 +108,7 @@ def parse(stderr: str) -> K02Report | None:
     counted = (
         len(report.divergences),
         scoped,
-        agree_diag + agree_cleanup + len(report.divergences) + scoped + unsupported,
+        agree_diag + agree_cleanup + without_unit_drops + len(report.divergences) + scoped + unsupported,
     )
     if counted != (divergences, out_of_scope, functions):
         raise ValueError(f"k02 shadow summary does not match its lines: {head!r}")
@@ -164,15 +171,23 @@ def check(cli: Path, files: list[str], root: Path, jobs: int = 1) -> tuple[K02To
             continue
         if result.returncode == OPERATIONAL_FAILURE:
             totals.exit_2_with_report.append(name)
+        # 未对照的函数也可能导致整单元拒绝。其他操作错误仍可能发生在清理核对之后。
+        deferred = result.returncode == OPERATIONAL_FAILURE and DEFERRED in result.stderr.splitlines()
+        if ((report.agree_cleanup and (result.returncode == 1 or deferred))
+                or ((report.agree_diag or report.frontend_unsupported)
+                    and (result.returncode == 0 or deferred))):
+            failures.append(f"{name}: K02 evidence conflicts with check result (exit {result.returncode})")
+            continue
         totals.functions += report.functions
         totals.agree_diag += report.agree_diag
         totals.agree_cleanup += report.agree_cleanup
+        totals.without_unit_drops += report.without_unit_drops
         totals.out_of_scope += report.out_of_scope
         totals.frontend_unsupported += report.frontend_unsupported
         totals.out_of_scope_reasons.update(report.out_of_scope_reasons)
         failures.extend(f"{name}: {line}" for line in report.divergences)
     if (totals.agree_diag + totals.agree_cleanup) == 0 and not failures:
-        failures.append("k02 shadow comparison agreed on zero functions; switch or report is broken")
+        failures.append("k02 shadow comparison: no verified diagnostics or cleanup")
     return totals, failures
 
 
@@ -206,6 +221,7 @@ if __name__ == "__main__":
     print(
         f"ownership shadow k02: files={totals.files} functions={totals.functions} "
         f"agree_diag={totals.agree_diag} agree_cleanup={totals.agree_cleanup} "
+        f"without_unit_drops={totals.without_unit_drops} "
         f"out_of_scope={totals.out_of_scope} frontend_unsupported={totals.frontend_unsupported} "
         f"not_compared={totals.not_compared} no_report={totals.no_report} "
         f"divergences_or_errors={len(failures)} exit_2_with_report={len(totals.exit_2_with_report)}"
