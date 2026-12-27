@@ -210,3 +210,47 @@ fn remaining_case_payload_ignores_unselected_body_writes() {
         }";
     assert_payload(text, "x.radius", false);
 }
+
+#[test]
+fn diverging_guard_keeps_the_only_remaining_case_of_a_stable_local() {
+    assert_payload(
+        "enum class Maybe<T> { Some(item: T), None }
+        fun stop(): Nothing = stop()
+        fun extract(value: Maybe<Int>): Int {
+            val x = value
+            if (x is Maybe.None<Int>) stop()
+            return x.item
+        }",
+        "x.item",
+        true,
+    );
+    for (cases, ty, binding, guard) in [
+        ("Circle(radius: Int), Point", "Shape", "val", "{}"),
+        (
+            "Circle(radius: Int), Point, Other",
+            "Shape",
+            "val",
+            "stop()",
+        ),
+        ("Circle(radius: Int), Point", "Shape?", "val", "stop()"),
+        (
+            "Circle(radius: Int), Point",
+            "Shape",
+            "var",
+            "stop(); x = Shape.Point",
+        ),
+    ] {
+        assert_payload_rejected(
+            &format!(
+                "enum class Shape {{ {cases} }}
+                fun stop(): Nothing = stop()
+                fun extract(value: {ty}): Int {{
+                    {binding} x = value
+                    if (x is Shape.Point) {guard}
+                    return x.radius
+                }}"
+            ),
+            0,
+        );
+    }
+}

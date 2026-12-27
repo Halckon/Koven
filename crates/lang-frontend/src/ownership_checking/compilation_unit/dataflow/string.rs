@@ -431,6 +431,13 @@ impl Checker<'_> {
                 return Ok(flows);
             }
             UnitLoanTarget::Place(place)
+        } else if self.is_element_field_projection(receiver.expression())? {
+            self.emit_borrow_binding_diagnostic(
+                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                "borrowing a field of a container element without a named owner is not yet supported",
+                span,
+            )?;
+            return Ok(flows);
         } else if let Some(owner) = self
             .temporary_projection_owner(receiver.expression())?
             .or(self.temporary_expression_origin(receiver.expression())?)

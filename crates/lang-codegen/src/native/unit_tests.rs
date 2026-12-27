@@ -509,5 +509,7 @@ pub(crate) use test_directory::owned_map_borrow_tests;
 
 #[path = "unit_map_operand_last_use_tests.rs"]
 pub(crate) mod map_operand_last_use_tests;
+#[path = "unit_projection_tests.rs"]
+mod projection_tests;
 #[allow(unused_imports)]
 pub(crate) use test_directory::owned_source_continue_tests;

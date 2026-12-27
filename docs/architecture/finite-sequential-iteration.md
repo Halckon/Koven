@@ -96,7 +96,12 @@ replacement/alias、Resource source及三种跨循环组合，均保留同轮真
 也不证明两个入口完整等价、任意动态owner/phi或native资源释放。
 
 活动标准 Result.Ok 的直接 Array、List 和 MutableList 成功字段，复用活动载荷的共享 loan 和顺序 provider。
-一般字段根与 Inout 来源继续沿原交付边界。见 [SPEC-0838](../archive/specs/0838-result-success-sequential-iteration.md)。
+上述原始范围见 [SPEC-0838](../archive/specs/0838-result-success-sequential-iteration.md)。
+[SPEC-1424](../specs/active/1424-v1-survey-repairs.md) 另支持具名所有者的直接容器字段。
+typed 投影、根与字段路径必须匹配。局部所有者的父借用晚于来源结束。
+提前返回和错误传播沿每条退出路径结束元素和来源，再按词法顺序结束关联绑定与所有者。
+临时枚举数组的正常遍历和临时字符串数组的字面量返回须验证相应出口。
+隐式成员、this 字段和 Inout 整表迭代仍在拒绝对照中。
 具名借用元素的直接 String 字段，可凭精确调用 loan 事实进入同步共享实参。
 [SPEC-0840](../archive/specs/0840-sequential-element-string-field-borrow.md) 覆盖非泛型 MoveOnly 值类。
 自然循环内 captured Borrow closure 的0/1/3元素在普通/常量两视图已通过正常object/link/run；
@@ -163,3 +168,18 @@ break/return 沿真实退出计划保留外层 loan；当前 Linux single/projec
 快照隔离、Int/Long 极值及 38 次资源析构顺序，双平台与私有负控已按 PR115 实现 CI 有界验收。
 provider 验证器只投影入口不可用历史，保留完整 lineage 与 inactive；预算及耗尽拒绝不变。
 验收与旧 p34 门槛演进责任见 [SPEC-0329](../archive/specs/0329-integer-range-iteration.md)。
+
+## V1 用户程序的借用和交付
+
+[SPEC-1424](../specs/active/1424-v1-survey-repairs.md) 的元素 String 字段读取以整个元素为共享借用目标，
+typed 字段投影选择具体成员。二元运算在两个操作数都完成后释放借用。Map 下标查询和成员检测复用源码顺序，
+求第二项期间不得移动或修改第一项的来源。Map 字段写入及转发核对独占字段来源与活动后代。
+
+顺序容器的可变字段或 Inout 元素替换先固定下标并交付右值，随后才取独占元素槽。
+MoveOnly 元素使用 InoutExchange 写入并交回旧值，单独 Drop，保持 Guide 12 的提交顺序。
+普通 Inout 整值仍按原规则处理。循环回边只在逐边核对容器所有者与共享借用独立后消除保守重叠。
+
+稳定局部量在发散守卫后唯一剩余的枚举分支仅用于补全明确的载荷字段读取，后续整体读取保留根类型。
+嵌套数组初始化器可在无捕获时使用自身参数。同步原地回调的私有入口可交付自有 String，
+保留标量捕获和无转发限制。线程程序动态 String 的 println 可将正文和 LF 一次交给 writev，
+短写仍失败，未增加并发输出排序或任意长度整行原子性保证。

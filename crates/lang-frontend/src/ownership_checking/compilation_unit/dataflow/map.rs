@@ -11,6 +11,20 @@ use crate::{
 };
 
 impl Checker<'_> {
+    /// Guide 12：Map 只读下标借用键，不能以普通值方式移出顺序容器的 MoveOnly 元素。
+    pub(super) fn map_borrows_element_key(
+        &self,
+        query: ExpressionId,
+        operand: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self
+            .typed
+            .map_get(self.unit_expression(query))
+            .is_some_and(|get| get.key() == self.unit_expression(operand))
+            && self.element_place_descriptor(operand)?.is_some()
+            && self.is_element_read(operand)?)
+    }
+
     pub(super) fn is_infix_map_membership(&self, id: ExpressionId) -> bool {
         self.typed
             .map_contains(self.unit_expression(id))
@@ -19,23 +33,24 @@ impl Checker<'_> {
             })
     }
 
-    pub(super) fn check_map_membership(
+    /// `map[key]` 与 `key in map` 均按源码顺序借用两侧。求值第二侧时，第一侧
+    /// 的共享借用仍然生效；查询完成或提前退出后，释放本次查询的保护。
+    pub(super) fn check_map_query(
         &mut self,
         id: ExpressionId,
-        key: ExpressionId,
-        map: ExpressionId,
+        first: ExpressionId,
+        second: ExpressionId,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let errors = self.diagnostics.len();
-        let mut flows = self.check_expression(key, state, ExpressionUse::Read)?;
+        let mut flows = self.check_expression(first, state, ExpressionUse::Read)?;
         let owner = ActiveLoanOwner::Call(self.unit_expression(id));
         if let Some(next) = flows.next.as_mut()
             && self.diagnostics.len() == errors
-            && let Some(place) = self.place(key)?
+            && let Some(place) = self.loan_place(first)?
         {
-            let span = self.parsed.ast().expressions().get(key)?.span();
+            let span = self.parsed.ast().expressions().get(first)?.span();
             if self.access_place(&place, AccessKind::SharedLoan, span, None, next)? {
-                // The lookup borrows the completed key across evaluation of the map.
                 next.loans.push(ActiveLoan {
                     owner,
                     target: ActiveLoanTarget::Place(self.canonical_borrow_place(&place, next)),
@@ -45,7 +60,21 @@ impl Checker<'_> {
                 });
             }
         }
-        let mut flows = self.chain_expression(flows, map, ExpressionUse::Read)?;
+        if let Some(next) = flows.next.take() {
+            let checked = if self.map_borrows_element_key(id, second)?
+                && (self.place(second)?.is_some()
+                    || self.temporary_element_owner(second)?.is_some())
+            {
+                self.check_shared_receiver_read(
+                    self.unit_expression(id),
+                    self.unit_expression(second),
+                    next,
+                )?
+            } else {
+                self.check_expression(second, next, ExpressionUse::Read)?
+            };
+            flows.merge(checked);
+        }
         for edge in flows.states_mut() {
             edge.loans.retain(|loan| loan.owner != owner);
         }

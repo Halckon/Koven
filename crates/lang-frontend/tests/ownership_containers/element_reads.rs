@@ -86,3 +86,82 @@ fn reads_outside_read_only_operators_still_move_and_are_rejected() {
         check_each(&text, &["L0136"], |_, _, _, _| {});
     }
 }
+
+#[test]
+fn indexed_string_field_clone_borrows_the_element_through_call_return() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget};
+    let text =
+        "class Row(val text: String)\nfun run(own rows: List<Row>): String = rows[0].text.clone()";
+    check_each(text, &[], |sources, _, _, owned| {
+        let [loan] = owned.loans() else {
+            panic!("{:?}", owned.loans())
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert_eq!(sources.slice(loan.begin_span()).unwrap(), "rows[0].text");
+        let UnitLoanTarget::Place(place) = loan.target() else {
+            panic!("{loan:?}")
+        };
+        assert!(place.element().is_some());
+        assert!(
+            owned
+                .drops()
+                .iter()
+                .any(|drop| drop.target() == UnitDropTarget::Named(place.root())
+                    && drop.point() == UnitDropPoint::CallReturn(loan.call()))
+        );
+    });
+}
+
+#[test]
+fn indexed_string_field_operands_borrow_both_elements_until_the_operator_finishes() {
+    use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget, UnitLoanTarget};
+    for operator in ["+", "<"] {
+        let text = format!(
+            "class Row(val text: String)\nfun run(own a: MutableList<Row>, own b: List<Row>, i: Int) {{ val r = a[i].text {operator} (b[i].text) }}"
+        );
+        check_each(&text, &[], |sources, _, _, owned| {
+            let [left, right] = owned.loans() else {
+                panic!("{:?}", owned.loans())
+            };
+            assert_eq!(left.call(), right.call());
+            for (loan, field) in [(left, "a[i].text"), (right, "(b[i].text)")] {
+                assert_eq!(loan.kind(), LoanKind::Shared);
+                assert_eq!(sources.slice(loan.begin_span()).unwrap(), field);
+                let UnitLoanTarget::Place(place) = loan.target() else {
+                    panic!("{loan:?}")
+                };
+                assert!(place.element().is_some());
+                assert!(
+                    owned
+                        .drops()
+                        .iter()
+                        .any(|drop| drop.target() == UnitDropTarget::Named(place.root())
+                            && drop.point() == UnitDropPoint::AfterBinaryOperands(loan.call()))
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn indexed_string_field_read_protects_the_container_from_reallocation() {
+    let text = "class Row(val text: String)\nfun poke(inout xs: MutableList<Row>): String { xs.add(Row(\"z\")); return \"z\" }\nfun run(inout xs: MutableList<Row>) { val r = xs[0].text + poke(&xs) }";
+    check_each(text, &["L0135"], |_, _, _, _| {});
+}
+
+#[test]
+fn indexed_string_field_with_an_unrepresented_owner_never_issues_a_loan() {
+    let text =
+        "class Row(val text: String)\nfun run(): String = listOf(Row(\"x\"))[0].text.clone()";
+    check_each(text, &["L0164"], |_, _, _, owned| {
+        assert!(owned.loans().is_empty())
+    });
+}
+
+#[test]
+fn indexed_string_field_never_lends_a_skipped_receiver() {
+    let text = "class Row(val text: String)\nfun run(own rows: List<Row>): String { return rows[return \"stop\"].text.clone() }";
+    check_each(text, &[], |_, _, _, owned| {
+        assert!(owned.loans().is_empty())
+    });
+}

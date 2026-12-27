@@ -148,6 +148,7 @@ pub(super) struct Builder<'i, 'a> {
     borrowed: BTreeMap<UnitSymbolId, Slot>,
     /// `borrow var` 游标及其别名所属的根 loan。
     cursors: borrow_cursor::CursorRoots,
+    borrowed_if_guards: BTreeMap<UnitExpressionId, super::borrowed_box::Case>,
     borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,

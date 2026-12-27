@@ -29,13 +29,20 @@ impl Checker<'_, '_> {
             } else {
                 matches!(
                     self.parameter_mode(field.owner),
-                    None | Some(ParameterMode::Value)
+                    None | Some(ParameterMode::Value | ParameterMode::Inout)
                 )
             };
             return self.known.contains(&field.owner)
                 && owner_ready
                 && self.class_field(field.owner_ty, field.field)
                 && self.storage_type(field.target);
+        }
+        if let Some(field) = self
+            .inputs
+            .receiver_field_projection(self.id(call), value, parameter)
+        {
+            return self.class_field(field.owner_type, field.field)
+                && self.storage_type(self.c(parameter));
         }
         let Some(symbol) = self.direct_place_symbol(value) else {
             return false;

@@ -270,9 +270,62 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
+        self.enum_case(*type_ref, root, symbol)
+    }
+
+    /// Every positive conjunct must have succeeded on entry to the then arm.
+    /// Do not infer a case through negation, disjunction or another control.
+    pub(super) fn borrowed_if_cases(
+        &self,
+        condition: ExpressionId,
+    ) -> Vec<(UnitExpressionId, Case)> {
+        let mut cases = Vec::new();
+        let mut work = vec![condition];
+        while let Some(id) = work.pop() {
+            let Ok(node) = self.parsed.ast().expressions().get(id) else {
+                continue;
+            };
+            match *node.payload() {
+                Expression::Group { expression } => work.push(expression),
+                Expression::Binary {
+                    left,
+                    operator: lang_frontend::parser::BinaryOperator::LogicalAnd,
+                    right,
+                    ..
+                } => {
+                    work.extend([right, left]);
+                }
+                Expression::TypeTest {
+                    expression,
+                    negated: false,
+                    type_ref,
+                    ..
+                } => {
+                    if let Some(root) = self
+                        .typed
+                        .expression_type(UnitExpressionId::new(self.source_unit, expression))
+                        .map(|ty| self.box_canonical(ty))
+                        && let Some(symbol) = self.borrowed_enum_subject(expression, root)
+                        && let Some(case) = self.enum_case(type_ref, root, symbol)
+                    {
+                        cases.push((UnitExpressionId::new(self.source_unit, id), case));
+                    }
+                }
+                _ => {}
+            }
+        }
+        cases
+    }
+
+    fn enum_case(
+        &self,
+        type_ref: lang_frontend::ast::TypeRefId,
+        root: UnitTypeId,
+        symbol: UnitSymbolId,
+    ) -> Option<Case> {
         let ty = self
             .typed
-            .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))?;
+            .type_ref_type(UnitTypeRefId::new(self.source_unit, type_ref))?;
         let UnitTypeKind::EnumCase { case, root: owner } = self.typed.types().get(ty)? else {
             return None;
         };

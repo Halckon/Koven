@@ -349,14 +349,25 @@ impl Builder<'_, '_> {
                 )
             }
         };
-        let result = self.value(
-            ROp::HeapFieldRead {
-                receiver: loan,
-                field,
-            },
-            EntityType::Value(result_type),
-            span,
-        )?;
+        // An earlier argument may already reborrow this Inout root. Read through
+        // a shared loan of just the field, keeping disjoint sibling access intact.
+        let result = if !self.pending_call_loans.is_empty()
+            && let EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                target,
+            } = self.body.slots[loan.0]
+        {
+            self.read_field_through(loan, target, field, result_type, span)?
+        } else {
+            self.value(
+                ROp::HeapFieldRead {
+                    receiver: loan,
+                    field,
+                },
+                EntityType::Value(result_type),
+                span,
+            )?
+        };
         for loan in created.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
