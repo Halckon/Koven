@@ -7,6 +7,35 @@ use lang_frontend::{
 
 const TEMPLATE: &str = include_str!("project/Transfer.ko.in");
 
+// SPEC-1480：沿逻辑文件和模板中的声明顺序投影。中立坐标没有文件身份，须在本轮原文件内还原。
+fn project_diagnostics(
+    snapshot: &UnitNameSnapshot,
+    typed: &CompilationUnitTypes,
+) -> Result<Vec<lang_frontend::diagnostic::Diagnostic>, String> {
+    let sources = snapshot.sources();
+    let names = snapshot.names();
+    let mut diagnostics = vec![];
+    for file in snapshot.parsed_files() {
+        let text = sources
+            .source_text(file.source_id())
+            .map_err(host::message)?;
+        for name in ["take", "transfer"] {
+            let decl = host::function_in_source(names, file.source_id(), name)?;
+            let f = output_host::Source {
+                ast: file.ast(),
+                names,
+                typed,
+                unit: decl.source_unit(),
+            };
+            let projection = project_function(text, f.ast, names, typed, decl)?;
+            let input = projection.single()?;
+            let (_, selected) = candidate::replay(sources, &f, input)?;
+            diagnostics.extend(selected);
+        }
+    }
+    Ok(diagnostics)
+}
+
 fn project(faults: [bool; 2], reverse: bool) -> Result<(), String> {
     let mut sources = SourceMap::new();
     let mut descriptors = vec![];
@@ -36,12 +65,24 @@ fn project(faults: [bool; 2], reverse: bool) -> Result<(), String> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = snapshot.validated_names().unwrap();
+    let mut diagnostics = project_diagnostics(&snapshot, typed.types())?;
     let analyze = || {
         check_compilation_unit_ownership(sources, &inputs, names, &types, &typed)
             .map_err(host::message)
     };
     let owned = analyze()?;
     assert!(owned.is_compatible_with(&typed));
+    assert_eq!(diagnostics.as_slice(), owned.diagnostics());
+    if diagnostics.len() == 2 {
+        // 两条诊断只有文件身份不同，交换后所有字节坐标仍然相同。
+        diagnostics.swap(0, 1);
+        assert_ne!(diagnostics.as_slice(), owned.diagnostics());
+        diagnostics.swap(0, 1);
+    }
+    if let Some(first) = diagnostics.first_mut() {
+        first.add_note("unexpected detail").map_err(host::message)?;
+        assert_ne!(diagnostics.as_slice(), owned.diagnostics());
+    }
     let observe = |owned| shadow_for(&snapshot, typed.types(), &users, owned);
     let mut rows = observe(&owned);
     let expected = expected_report(&users, faults);

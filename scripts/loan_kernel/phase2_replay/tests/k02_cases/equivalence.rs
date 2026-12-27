@@ -27,6 +27,8 @@ type NamedDrop = (UnitDropPoint, UnitSymbolId, Span);
 
 struct Expected {
     name_span: Span,
+    declaration: Span,
+    candidate: Vec<lang_frontend::diagnostic::Diagnostic>,
     errors: Vec<Diagnostic>,
     moves: Vec<Delivery>,
     drops: Vec<NamedDrop>,
@@ -299,6 +301,8 @@ fn check_with_targets(
     let mut slots: Vec<Slot> = vec![];
     let mut expected = Expected {
         name_span: body.declaration().name_span(),
+        declaration,
+        candidate: vec![],
         errors: vec![],
         moves: vec![],
         drops: vec![],
@@ -461,13 +465,15 @@ fn check_with_targets(
         };
         slots.push(Slot { symbol, state });
     }
+    let (rejections, candidate) = candidate::replay(unit.snapshot.sources(), f, input)?;
     if calls.next().is_some()
         || targets.is_some_and(|entries| entries.len() != 0)
         || slots.len() != input.locals.len()
-        || linear_diagnostics(input).map_err(|e| format!("{e:?}"))? != errors
+        || rejections != errors
     {
         return Err("different calls, roots or ordered rejections".into());
     }
+    expected.candidate = candidate;
     if errors.is_empty() {
         let returns = plan.returns.entry(0).or_default();
         for (owner, slot) in slots.iter().enumerate().rev() {
@@ -555,6 +561,26 @@ fn compare_product(
 ) -> Result<Vec<Evidence>, String> {
     if !owned.is_compatible_with(unit.validated) || !owned.deferred().is_empty() {
         return Err("incomplete ownership facts".into());
+    }
+    // 先逐项核对完整候选，保留后续独立参考轨迹对错误来源与顺序的校验。
+    for row in rows {
+        if row.candidate.len() != row.errors.len()
+            || row.candidate.iter().any(|diagnostic| {
+                let at = diagnostic.primary_span();
+                at.source_id() != row.declaration.source_id()
+                    || at.start() < row.declaration.start()
+                    || at.end() > row.declaration.end()
+            })
+        {
+            return Err("diagnostic belongs to a different function".into());
+        }
+    }
+    if !rows
+        .iter()
+        .flat_map(|r| &r.candidate)
+        .eq(owned.diagnostics())
+    {
+        return Err("different structured diagnostics".into());
     }
     let published = owned.diagnostics().is_empty();
     let typed = unit.validated.types();
@@ -939,3 +965,6 @@ mod call_targets;
 
 #[path = "admission.rs"]
 mod admission;
+
+#[path = "candidate.rs"]
+mod candidate;
