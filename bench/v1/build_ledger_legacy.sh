@@ -3,6 +3,8 @@
 set -euo pipefail
 : "${WORK:?}" "${EVIDENCE:?}"
 export LC_ALL=C TZ=UTC
+ledger_only=false
+if [[ "${1:-}" == "--ledger-only" ]]; then ledger_only=true; fi
 mkdir -p "$WORK/upstream/bin" "$WORK/extended/legacy-bin"
 cd "$WORK/upstream"
 ledger_rev=81c26c7b97cb511a5d274dd4017a289ef820877b
@@ -11,11 +13,16 @@ git init -q ledger
 git -C ledger fetch -q --depth=1 https://github.com/ledger/ledger.git "$ledger_rev"
 git -C ledger checkout -q --detach FETCH_HEAD
 test "$(git -C ledger rev-parse HEAD)" = "$ledger_rev"
-git init -q bean-legacy
-git -C bean-legacy fetch -q --depth=1 https://github.com/beanstalkd/beanstalkd.git tag v1.4.6
-git -C bean-legacy checkout -q --detach v1.4.6
-test "$(git -C bean-legacy rev-parse HEAD)" = "$legacy_rev"
-printf 'ledger/ledger\t%s\nbeanstalkd/beanstalkd@v1.4.6\t%s\n' "$ledger_rev" "$legacy_rev" >> "$EVIDENCE/upstream.tsv"
+extras=()
+printf 'ledger/ledger\t%s\n' "$ledger_rev" >> "$EVIDENCE/upstream.tsv"
+if ! "$ledger_only"; then
+    extras+=(libevent-dev)
+    git init -q bean-legacy
+    git -C bean-legacy fetch -q --depth=1 https://github.com/beanstalkd/beanstalkd.git tag v1.4.6
+    git -C bean-legacy checkout -q --detach v1.4.6
+    test "$(git -C bean-legacy rev-parse HEAD)" = "$legacy_rev"
+    printf 'beanstalkd/beanstalkd@v1.4.6\t%s\n' "$legacy_rev" >> "$EVIDENCE/upstream.tsv"
+fi
 
 # Use the signed release pocket only. Download and unpack into WORK without
 # installing packages or running the image's system-wide apt cache cleanup.
@@ -32,7 +39,7 @@ libs="$prefix/lib/x86_64-linux-gnu"
     "${apt[@]}" -o APT::Update::Error-Mode=any update
     "${apt[@]}" download cmake cmake-data libarchive13t64 libjsoncpp26 librhash1 libuv1t64 \
         libboost1.90-dev libboost-{date-time,iostreams,random,regex}1.90-dev \
-        libbz2-dev libzstd-dev libicu-dev libicu78 libgmp-dev libmpfr-dev libevent-dev
+        libbz2-dev libzstd-dev libicu-dev libicu78 libgmp-dev libmpfr-dev "${extras[@]}"
     sha256sum *.deb > "$EVIDENCE/ledger-legacy-debs.sha256"
     # GNU tar fails to create nested directories on the local amd64 emulator.
     for package in *.deb; do
@@ -41,21 +48,23 @@ libs="$prefix/lib/x86_64-linux-gnu"
     done
 )
 
-legacy="$WORK/extended/legacy-bin/real-1.4.6"
-(
-    cd bean-legacy
-    version=$(sh version.sh)
-    test "$version" = 1.4.6
-    # Linux configure.in feature results and Makefile.am sources. Libevent 2
-    # moved the callback inside ev_evcallback. Load stdio before the old
-    # dprintf macro to avoid conflicting with the glibc declaration.
-    printf '#define VERSION "%s"\n' "$version" > config.h
-    clang -O2 -std=gnu17 -include stdio.h -DHAVE_STDINT_H=1 -DHAVE_FDATASYNC=1 -DHAVE_POSIX_FALLOCATE=1 \
-        -Dev_callback=ev_evcallback.evcb_cb_union.evcb_callback -I"$prefix/include" \
-        beanstalkd.c binlog.c conn.c job.c ms.c net.c port.c pq.c primes.c prot.c tube.c util.c \
-        "$libs/libevent.a" -o "$legacy"
-)
-test "$("$legacy" -v)" = "beanstalkd 1.4.6"
+if ! "$ledger_only"; then
+    legacy="$WORK/extended/legacy-bin/real-1.4.6"
+    (
+        cd bean-legacy
+        version=$(sh version.sh)
+        test "$version" = 1.4.6
+        # Linux configure.in feature results and Makefile.am sources. Libevent 2
+        # moved the callback inside ev_evcallback. Load stdio before the old
+        # dprintf macro to avoid conflicting with the glibc declaration.
+        printf '#define VERSION "%s"\n' "$version" > config.h
+        clang -O2 -std=gnu17 -include stdio.h -DHAVE_STDINT_H=1 -DHAVE_FDATASYNC=1 -DHAVE_POSIX_FALLOCATE=1 \
+            -Dev_callback=ev_evcallback.evcb_cb_union.evcb_callback -I"$prefix/include" \
+            beanstalkd.c binlog.c conn.c job.c ms.c net.c port.c pq.c primes.c prot.c tube.c util.c \
+            "$libs/libevent.a" -o "$legacy"
+    )
+    test "$("$legacy" -v)" = "beanstalkd 1.4.6"
+fi
 
 # The harness strips LD_LIBRARY_PATH. Embed the search path for ICU including
 # indirect libicudata, and use the image's own GMP and MPFR runtime libraries.
@@ -71,6 +80,10 @@ test "$("$legacy" -v)" = "beanstalkd 1.4.6"
 )
 cp ledger-build/ledger bin/ledger
 bin/ledger --version | grep -F 'Ledger 3.4.1-20251025 (Release)'
+if "$ledger_only"; then
+    (cd "$WORK" && sha256sum upstream/bin/ledger) > "$EVIDENCE/ledger.sha256"
+    exit 0
+fi
 python3 -B ledger/test/RegressTests.py --ledger "$PWD/bin/ledger" --sourcepath "$PWD/ledger" \
     "$PWD/ledger/test/baseline/cmd-accounts.test"
 (cd "$WORK" && sha256sum upstream/bin/ledger extended/legacy-bin/real-1.4.6) > "$EVIDENCE/ledger-legacy.sha256"
