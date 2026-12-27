@@ -574,4 +574,126 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
             shared_before
         );
     }
+
+    #[test]
+    fn package_c_library_creates_nested_output_dir_cleans_stage_dirs_and_formats_link_instructions()
+    {
+        use super::{LibraryKind, LibraryPackageRequest, package_c_library};
+        use lang_codegen::c_abi::{
+            CArgExtension, CLibraryExportPlan, CResultPlan, CScalarType, CTarget,
+        };
+
+        let directory = TestDirectory::create();
+        let nested_out = directory.join("nested").join("a").join("b");
+        let src = directory.join("hygiene.c");
+        let obj = directory.join("hygiene.o");
+        fs::write(
+            &src,
+            "#include <stdint.h>\nint32_t hyg_inc(int32_t x) { return x + 1; }\n",
+        )
+        .expect("write C source");
+
+        let compile = Command::new(NATIVE_LINK_DRIVER)
+            .args(["-std=c11", "-O0", "-fno-lto", "-fPIC", "-c", "-x", "c"])
+            .arg(&src)
+            .args(["-o"])
+            .arg(&obj)
+            .output()
+            .expect("compile object");
+        assert!(compile.status.success());
+
+        let plan = CLibraryExportPlan::from_signatures(
+            CTarget::host().expect("supported host"),
+            &[(
+                "hyg_inc",
+                &[CScalarType::Int32],
+                CResultPlan::Direct {
+                    ty: CScalarType::Int32,
+                    extension: CArgExtension::None,
+                },
+            )],
+        )
+        .expect("export plan");
+
+        let assert_no_stage_dirs = |dir: &std::path::Path| {
+            let leftovers: Vec<_> = fs::read_dir(dir)
+                .expect("read output dir")
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".koven-stage-")
+                })
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "found leftover staging directories: {leftovers:?}"
+            );
+        };
+
+        let static_pkg = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "hygiene",
+                header_name: "hygiene.h",
+                header_guard: "KOVEN_HYGIENE_H",
+                output_dir: &nested_out,
+                kind: LibraryKind::StaticArchive,
+            },
+            None,
+        )
+        .expect("package static into nested dir");
+        assert_eq!(
+            static_pkg.link_instructions,
+            format!(
+                "cc -I{} client.c {} -o client",
+                nested_out.display(),
+                static_pkg.artifact_path.display()
+            )
+        );
+        assert_no_stage_dirs(&nested_out);
+
+        let shared_pkg = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "hygiene",
+                header_name: "hygiene.h",
+                header_guard: "KOVEN_HYGIENE_H",
+                output_dir: &nested_out,
+                kind: LibraryKind::SharedLibrary,
+            },
+            None,
+        )
+        .expect("package shared into nested dir");
+        assert_eq!(
+            shared_pkg.link_instructions,
+            format!(
+                "cc -I{} client.c -L{} -Wl,-rpath,{} -lhygiene -o client",
+                nested_out.display(),
+                nested_out.display(),
+                nested_out.display()
+            )
+        );
+        assert_no_stage_dirs(&nested_out);
+
+        let corrupt_obj = directory.join("corrupt.o");
+        fs::write(&corrupt_obj, b"corrupt").expect("write corrupt object");
+        let failed = package_c_library(
+            LibraryPackageRequest {
+                object: &corrupt_obj,
+                export_plan: &plan,
+                library_name: "hygiene",
+                header_name: "hygiene.h",
+                header_guard: "KOVEN_HYGIENE_H",
+                output_dir: &nested_out,
+                kind: LibraryKind::SharedLibrary,
+            },
+            None,
+        );
+        assert!(matches!(failed, Err(LinkerError::Failure { .. })));
+        assert_no_stage_dirs(&nested_out);
+    }
 }

@@ -302,3 +302,132 @@ fn synthetic_non_one_to_one_multi_slot_preserves_order_borrow_and_drop() {
         .collect();
     assert_eq!(drop_owners, vec![0]);
 }
+
+#[test]
+fn header_and_symbol_scripts_are_deterministic_and_cover_all_v01_scalars() {
+    let all_scalars = [
+        CScalarType::Int8,
+        CScalarType::Uint8,
+        CScalarType::Int16,
+        CScalarType::Uint16,
+        CScalarType::Int32,
+        CScalarType::Uint32,
+        CScalarType::Int64,
+        CScalarType::Uint64,
+    ];
+    let plan = CLibraryExportPlan::from_signatures(
+        CTarget::Aarch64AppleDarwin,
+        &[
+            (
+                "all_eight",
+                &all_scalars,
+                CResultPlan::Direct {
+                    ty: CScalarType::Uint64,
+                    extension: CArgExtension::None,
+                },
+            ),
+            ("void_sink", &[], CResultPlan::Void),
+        ],
+    )
+    .expect("plan");
+
+    let header_a = plan.render_c_header("9-my-lib.h");
+    let header_b = plan.render_c_header("9-my-lib.h");
+    assert_eq!(header_a, header_b);
+    assert!(header_a.contains("#ifndef KOVEN_9_MY_LIB_H\n#define KOVEN_9_MY_LIB_H"));
+    assert!(header_a.contains("#include <stdint.h>"));
+    assert!(header_a.contains("extern \"C\" {"));
+    assert!(header_a.contains(
+        "KOVEN_API uint64_t all_eight(int8_t arg0, uint8_t arg1, int16_t arg2, uint16_t arg3, int32_t arg4, uint32_t arg5, int64_t arg6, uint64_t arg7);"
+    ));
+    assert!(header_a.contains("KOVEN_API void void_sink(void);"));
+
+    let elf_a = plan.render_elf_version_script("KOVEN_ABI_0_1");
+    let elf_b = plan.render_elf_version_script("KOVEN_ABI_0_1");
+    assert_eq!(elf_a, elf_b);
+    assert_eq!(
+        elf_a,
+        "KOVEN_ABI_0_1 {\n    global:\n        all_eight;\n        void_sink;\n    local:\n        *;\n};\n"
+    );
+
+    let macho_a = plan.render_macho_exported_symbols_list();
+    let macho_b = plan.render_macho_exported_symbols_list();
+    assert_eq!(macho_a, macho_b);
+    assert_eq!(macho_a, "_all_eight\n_void_sink\n");
+}
+
+#[test]
+fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() {
+    let mut program = Program::default();
+    let module_id = program.add_module("c_abi_modes");
+    let module = program.module_mut(module_id).expect("module");
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+
+    let add_mode_fn = |module: &mut Module, name: &str, param_ty: EntityType| {
+        let id = module
+            .add_function(name, vec![i32_ty], dummy_origin())
+            .expect("add_function");
+        let function = module.function_mut(id).expect("function");
+        let entry = function
+            .add_block(vec![param_ty], dummy_origin())
+            .expect("entry");
+        function
+            .set_terminator(
+                entry,
+                TerminatorKind::Return { values: vec![] },
+                dummy_origin(),
+            )
+            .expect("terminator");
+        id
+    };
+
+    let shared_id = add_mode_fn(
+        module,
+        "shared_param",
+        EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: i32_ty,
+        },
+    );
+    let exclusive_id = add_mode_fn(
+        module,
+        "exclusive_param",
+        EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target: i32_ty,
+        },
+    );
+    let place_id = add_mode_fn(module, "place_param", EntityType::Place(i32_ty));
+
+    let shared_plan = classify_c_fn_abi(
+        CTarget::Aarch64AppleDarwin,
+        module,
+        module.function(shared_id).expect("shared"),
+        "shared_ok",
+    )
+    .expect("shared scalar loan must be accepted");
+    assert_eq!(shared_plan.parameters.len(), 1);
+    assert!(shared_plan.parameters[0].internal_shared_slot);
+
+    assert!(matches!(
+        classify_c_fn_abi(
+            CTarget::Aarch64AppleDarwin,
+            module,
+            module.function(exclusive_id).expect("exclusive"),
+            "exclusive_bad",
+        ),
+        Err(CAbiError::UnsupportedParameter { index: 0, .. })
+    ));
+    assert!(matches!(
+        classify_c_fn_abi(
+            CTarget::Aarch64AppleDarwin,
+            module,
+            module.function(place_id).expect("place"),
+            "place_bad",
+        ),
+        Err(CAbiError::UnsupportedParameter { index: 0, .. })
+    ));
+}
