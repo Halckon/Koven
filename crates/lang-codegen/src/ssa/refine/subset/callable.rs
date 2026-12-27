@@ -382,8 +382,19 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return true;
         }
-        let (field_ok, is_migrated_field) = if let Some(field) = self.inputs.borrowed_case_field(id)
-        {
+        let indexed_receiver = is_extension
+            && matches!(
+                projection.receiver(),
+                UnitAggregateProjectionReceiver::Expression(owner)
+                    if owner.source_unit() == self.inputs.source_unit
+                        && typed.element_place(self.id(self.ungrouped(owner.expression()))).is_some()
+            );
+        let (field_ok, is_migrated_field) = if indexed_receiver {
+            (
+                self.shared_field_read_type(root, None) == Some(parameter),
+                true,
+            )
+        } else if let Some(field) = self.inputs.borrowed_case_field(id) {
             let active = self.borrowed_cases.contains(&field.case);
             (active, active)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
@@ -400,11 +411,11 @@ impl Checker<'_, '_> {
                             .is_some()
             );
             let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
-            // Only the active Err class of a named local may add this extra
+            // Only the active Err class of a named owner may add this extra
             // hop. The ordinary projection checker still verifies its layout.
             let local_error = multi_hop
                 && !has_control_transfer
-                && self.string(parameter)
+                && (self.string(parameter) || self.inputs.is_nullable_string(parameter))
                 && self.has_shared_error_field_argument(call, value, projection);
             let class_field =
                 self.field_loan_receiver(root, !multi_hop || local_error) == Some(parameter);

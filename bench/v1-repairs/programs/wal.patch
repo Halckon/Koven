@@ -1,0 +1,95 @@
+diff --git a/network/src/server/recovery.ko b/network/src/server/recovery.ko
+--- a/network/src/server/recovery.ko
++++ b/network/src/server/recovery.ko
+@@ -136,7 +136,7 @@
+     val last = if (ids.size > 0) ids[ids.size-1] else 0
+     val faults = if (args.size == 7) args[6].toCharArray() else arrayOf<Char>()
+     val origin = epochMillis()-q.now()
+-    q.log = Journal(folder,size.toInt(),origin,faults,0,last+1,last,4,0,segmentBytes(size.toInt()))
++    q.log = Journal(folder,size.toInt(),origin,faults,0,last+1,last,4,0)
+     var order: MutableList<Long> = mutableListOf()
+     for (id in ids) {
+         val path = q.log.path(id)
+diff --git a/network/src/server/wal.ko b/network/src/server/wal.ko
+--- a/network/src/server/wal.ko
++++ b/network/src/server/wal.ko
+@@ -95,17 +95,11 @@
+ fun segmentBytes(capacity: Int): Array<UByte> =
+     Array<UByte>(capacity) { i -> if (i == 0) 7u else 0u }
+
+-fun persist(file: String, data: Array<UByte>): Boolean {
+-    val result = File.writeBytes(file,data)
+-    return result is Ok
+-}
+-
+-// V1 has only whole-file writes. Keep the current segment in memory and
+-// rewrite it before replying. A segment is never split across records.
+-// The test directory must have a single writer. No fsync or lock is implied.
++// Single writer. Reserve full v7 segments before use. A failed record
++// write or sync leaves an uncertain tail, so stop before sending a reply.
+ class Journal(val root: String, val capacity: Int, val origin: Long, val faults: Array<Char>,
+               var attempts: Int, var active: Int, var last: Int, var offset: Int,
+-              var live: Int, var image: Array<UByte>) {
++              var live: Int) {
+     borrow fun path(n: Int): String = this.root+"/binlog."+n.toString()
+     inout fun allocate(): Boolean {
+         if (this.faults.size > 0) {
+@@ -115,14 +109,21 @@
+         }
+         val number = this.last+1
+         val blank = segmentBytes(this.capacity)
+-        if (!persist(this.path(number),blank)) return false
++        val file = this.path(number)
++        val result = File.writeBytes(file,blank)
++        if (result is Err) return false
++        val synced = File.sync(file)
++        if (synced is Err) walFailure("allocation sync")
++        val linked = Directory.sync(this.root)
++        if (linked is Err) walFailure("directory sync")
+         this.last = number
+         return true
+     }
+
+     // Reserve one future short (delete) record for every live id. Round
+     // each segment separately because no record may straddle two files.
+-    inout fun append(data: Array<UByte>, change: Int): Boolean {
++    inout fun append(own record: Array<UByte>, change: Int): Boolean {
++        var data = record
+         if (data.size > this.capacity-4) return false
+         val full = data.size > this.capacity-this.offset
+         val start = if (full) 4 else this.offset
+@@ -134,20 +135,23 @@
+         while (this.last < segment+extra) {
+             if (!this.allocate()) return false
+         }
+-        if (full) {
+-            this.active = segment
+-            this.image = segmentBytes(this.capacity)
+-        }
+-        var i = 0
+-        while (i < data.size) {
+-            this.image[start+i] = data[i]
+-            i = i+1
+-        }
+-        if (!persist(this.path(segment),this.image)) walFailure("segment write")
++        val file = this.path(segment)
++        // With a zero-filled tail, a prefix can decode as a deletion of
++        // another job. Both readers reject an invalid length before lookup.
++        val length = data[0]
++        val flag = Array<UByte>(1) { i -> length }
++        data[0] = 255u
++        val result = File.writeBytesAt(file,start.toLong(),data)
++        if (result is Err) walFailure("segment write")
++        val published = File.writeBytesAt(file,start.toLong(),flag)
++        if (published is Err) walFailure("segment publish")
++        val synced = File.sync(file)
++        if (synced is Err) walFailure("segment sync")
++        this.active = segment
+         this.live = this.live+change
+         this.offset = start+data.size
+         return true
+     }
+ }
+
+-fun disabledLog(): Journal = Journal("",0,0L,arrayOf<Char>(),0,0,0,0,0,emptyBytes())
++fun disabledLog(): Journal = Journal("",0,0L,arrayOf<Char>(),0,0,0,0,0)

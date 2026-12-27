@@ -533,6 +533,7 @@ impl AliasRoots {
     }
 }
 
+pub(super) mod container_source;
 mod map_inout;
 pub(in crate::ssa) mod provider_lifetime;
 

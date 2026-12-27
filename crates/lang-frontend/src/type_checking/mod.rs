@@ -330,6 +330,9 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
                     | FileOperation::TimeMonotonicNanos
                     | FileOperation::TimeWallNanos
                     | FileOperation::TimeSleepNanos
+                    | FileOperation::WriteAt
+                    | FileOperation::Sync
+                    | FileOperation::DirectorySync
             )
         })
         .map(|operation| {
@@ -381,6 +384,22 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
         let symbol = names
             .declare_function(operation.primitive_name())
             .expect("time primitive names must remain unique");
+        file_primitives.push((
+            symbol,
+            IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
+        ));
+    }
+    // Append new hidden symbols without renumbering existing identities.
+    let (stdout_bytes, stderr_bytes) = names.register_stream_byte_writes();
+    // Preserve all previous symbol IDs, including the v0.102 byte writers.
+    for operation in [
+        FileOperation::WriteAt,
+        FileOperation::Sync,
+        FileOperation::DirectorySync,
+    ] {
+        let symbol = names
+            .declare_function(operation.primitive_name())
+            .expect("file primitive names must remain unique");
         file_primitives.push((
             symbol,
             IntrinsicCallable::Primitive(StandardPrimitiveKind::File(operation)),
@@ -456,18 +475,16 @@ pub fn standard_environments() -> (NameEnvironment, TypeEnvironment) {
     types
         .bind_capability(comparable, Capability::Comparable)
         .expect("the Comparable capability symbol must match its type environment");
-    types
-        .bind_intrinsic_callable(
-            stdout_write,
-            IntrinsicCallable::Primitive(StandardPrimitiveKind::StdoutWrite),
-        )
-        .expect("the stdout primitive symbol must match its type environment");
-    types
-        .bind_intrinsic_callable(
-            stderr_write,
-            IntrinsicCallable::Primitive(StandardPrimitiveKind::StderrWrite),
-        )
-        .expect("the stderr primitive symbol must match its type environment");
+    for (symbol, kind) in [
+        (stdout_write, StandardPrimitiveKind::StdoutWrite),
+        (stderr_write, StandardPrimitiveKind::StderrWrite),
+        (stdout_bytes, StandardPrimitiveKind::StdoutWriteBytes),
+        (stderr_bytes, StandardPrimitiveKind::StderrWriteBytes),
+    ] {
+        types
+            .bind_intrinsic_callable(symbol, IntrinsicCallable::Primitive(kind))
+            .expect("stream primitives must match their type environment");
+    }
     for (symbol, callable) in math_primitives {
         types
             .bind_intrinsic_callable(symbol, callable)
