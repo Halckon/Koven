@@ -4,6 +4,8 @@
 
 #[path = "ownership_shadow_cli/captures.rs"]
 mod captures;
+#[path = "ownership_shadow_cli/k02_matrix.rs"]
+mod k02_matrix;
 #[path = "ownership_shadow_cli/k03.rs"]
 mod k03;
 #[path = "ownership_shadow_cli/k04.rs"]

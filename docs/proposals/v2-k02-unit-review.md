@@ -26,6 +26,13 @@
 [进程核验](../../scripts/check_ownership_k02_entries.py)在相同输入上切换 CLI 影子开关，
 LSP 维持原检查器。两端与原文定位三方核对。未在生产入口切换或回滚，未从原门禁移除拒绝单元。
 
+## 额外反例的用途
+
+[三步矩阵](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/sequence.rs)检查同型实例交错时的证据。
+[双文件样本](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/project/Transfer.ko.in)则保留同名与相同的字节位置，
+只改变所属文件与选中声明。两类对照能发现多计、少计和归属错误，均不改变原七条准入分母。
+拒绝输入只检查诊断和未发布的事实。不得在移除错误后用重新生成的可执行程序证明原单元已发布清理。
+
 ## 窗口 6 的同题成本记录
 
 ```sh

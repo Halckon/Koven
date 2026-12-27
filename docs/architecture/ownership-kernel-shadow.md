@@ -55,6 +55,8 @@
   正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
   [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
   拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
+  [三步矩阵](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/sequence.rs)为两个同型根分别提供
+  移出和新值赋值，生成 64 个函数体。离线按单元检查，原生合并可运行函数并观察构造实例的析构顺序。
   [多文件回放](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/multifile.rs)将同名、同字节区间的
   两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
   [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，

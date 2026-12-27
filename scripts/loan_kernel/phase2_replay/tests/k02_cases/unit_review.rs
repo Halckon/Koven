@@ -1,6 +1,10 @@
 //! SPEC-1438：原单元的正式结果和只读回放证据必须分开。成功也不产生可执行能力。
+#[path = "matrix.rs"]
+mod matrix;
 #[path = "multifile.rs"]
 mod multifile;
+#[path = "sequence.rs"]
+mod sequence;
 
 use super::*;
 use lang_frontend::{

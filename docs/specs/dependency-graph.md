@@ -19,6 +19,7 @@ subgraph Gactive["现行 active"]
   S1441["S1441<br/>K04 分支替换与原生析构顺序"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
+  S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -49,6 +50,7 @@ ARCH --> S1440
 ARCH --> S1441
 ARCH --> S1442
 ARCH --> S1443
+ARCH --> S1445
 ```
 
 ## 节点链接
@@ -64,6 +66,7 @@ ARCH --> S1443
 | SPEC-1441 | active | [1441-k04-native-replay.md](active/1441-k04-native-replay.md) |
 | SPEC-1442 | active | [1442-k03-native-inout.md](active/1442-k03-native-inout.md) |
 | SPEC-1443 | active | [1443-k02-multifile.md](active/1443-k02-multifile.md) |
+| SPEC-1445 | active | [1445-k02-whole-move-matrix.md](active/1445-k02-whole-move-matrix.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
