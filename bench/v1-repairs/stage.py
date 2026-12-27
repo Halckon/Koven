@@ -79,6 +79,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "92e86b4c33d332f6c8eba964fb2ad1d4fe4a981bea7e7656abaffa3849144b37")
                 apply(("csv-bytes",),
                       "ed70a1ac0294446d1897d6c42213b691d1fa56411bb8075645ed4001b6aaf62e")
+                apply(("rg-bytes",),
+                      "abb6ade061dde0a331cdd819b84309da3a05edb6336abe14a00426c5b1010dab")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
