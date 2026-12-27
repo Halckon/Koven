@@ -32,6 +32,24 @@ def cases():
     yield 'rg-bytes', 'rg', ['--no-unicode', '-ob', r'\xa9', 'rows.txt'], text
 
 
+def report_cases():
+    for key, prefix in (("utf8", "é".encode()), ("binary", b"\xff")):
+        rows = b"id,name\n" + b"".join(
+            str(i).encode() + b"," + prefix + str((i * 73) % 1024).encode() + b"X\n"
+            for i in range(1024))
+        name = key + ".csv"
+        yield "sort-" + key, "xsv", ["sort", "-s", "name", name], rows
+        yield "search-" + key, "xsv", ["search", "-s", "name", "7X$", name], rows
+    args = ["--args-only", "--columns=80", "--now=2024/12/01", "reg", "Cash"]
+    from ledger_record_checks import sorted_journal
+    journal = sorted_journal()
+    yield "register", "ledger", [*args, "-f", "lots.dat"], journal.encode()
+    yield "exchange-sort", "ledger", [*args, "-X", "$", "-S", "amount", "-f", "lots.dat"], journal.encode()
+    fractional = "D $1,000.00\n\n" + "".join(
+        f"2024/01/01 {i}\n    Cash    $9.184\n    Equity\n\n" for i in range(96))
+    yield "declared-scale", "ledger", [*args, "--no-rounding", "-f", "scale.dat"], fractional.encode()
+
+
 def digest(data):
     return sha256(data).hexdigest()
 
@@ -50,9 +68,9 @@ def save(path, report):
     path.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
 
 
-def prepare(root, bins):
+def prepare(root, bins, workloads):
     commands, expected, checks = {}, {}, {}
-    for key, tool, args, data in cases():
+    for key, tool, args, data in workloads:
         path = root/args[-1]
         if path.exists():
             if path.read_bytes() != data:
@@ -109,13 +127,14 @@ def batch(root, commands, expected, checks, launcher):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root):
+def main(replay, upstream, previous, current, root, reports=False):
     sys.path.insert(0, str(replay))
+    tools = ("xsv", "ledger") if reports else ("jq", "rg", "leveldb")
     bins = {
-        'reference': {'rg': upstream/'bin/rg', 'jq': upstream/'bin/jq',
-                      'leveldb': upstream/'level-build/leveldbutil'},
-        'previous': {tool: previous/tool for tool in ('jq', 'rg', 'leveldb')},
-        'current': {tool: current/tool for tool in ('jq', 'rg', 'leveldb')},
+        "reference": {tool: upstream / ("level-build/leveldbutil" if tool == "leveldb" else "bin/" + tool)
+                      for tool in tools},
+        "previous": {tool: previous / tool for tool in tools},
+        "current": {tool: current / tool for tool in tools},
     }
     root.mkdir()
     os.environ.update(LC_ALL='C', TZ='UTC', TMPDIR=str(root))
@@ -123,7 +142,7 @@ def main(replay, upstream, previous, current, root):
         os.environ.pop(name, None)
     launcher = linux_launcher(root) if sys.platform == "linux" else None
     hashes = identities(bins)
-    commands, expected, checks = prepare(root, bins)
+    commands, expected, checks = prepare(root, bins, report_cases() if reports else cases())
     save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
                                    arch=platform.machine(), python=platform.python_version(), checks=checks))
     summary = []
@@ -140,6 +159,11 @@ def main(replay, upstream, previous, current, root):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 6:
-        sys.exit('usage: record_costs.py REPLAY_DIR UPSTREAM_DIR PREVIOUS_DIR CURRENT_DIR OUTPUT_DIR')
-    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("replay", "upstream", "previous", "current", "root"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
+    args = parser.parse_args()
+    main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
+         args.current.resolve(), args.root.resolve(), args.reports)

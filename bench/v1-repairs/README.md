@@ -223,6 +223,7 @@ tests 测试目标，测试可执行文件路径分别为 RG_TEST、XSV_TEST。�
 "$CLI" build --project "$p/text/project.toml" --entry csvtool.run -o "$OUT/xsv"
 python3 -B "$p/rg_byte_checks.py" "$OUT/rg" "$UP/bin/rg" "$OUT/rg-bytes.json"
 python3 -B "$p/rg_unicode_checks.py" "$OUT/rg" "$UP/bin/rg"
+python3 -B "$p/xsv_order_search.py" "$OUT/xsv" "$UP/bin/xsv"
 python3 -B "$p/xsv_byte_checks.py" "$OUT/xsv" "$UP/bin/xsv"
 python3 -B bench/v1-repairs/rust_text.py rg "$RG_TEST" "$UP/bin/rg" "$OUT/rg" "$OUT/rg-upstream.json"
 python3 -B bench/v1-repairs/rust_text.py xsv "$XSV_TEST" "$UP/bin/xsv" "$OUT/xsv" "$OUT/xsv-upstream.json"
@@ -231,7 +232,18 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
-Ledger 使用原有的 211 条固定报表与 138 条估值对照，保留每项退出状态和输出摘要。
+xsv 选择 count、select、slice、fmt、fixlengths、sort 和 search 七组上游测试。
+Ledger 在固定的 211 条报表外，再从原版读取 34 条不重叠的断言，同时核对上游和复写程序。
+另有 138 条分录日估值对照与排序、汇率、舍入和时间单位对照。驱动在报告中单列失败和未支持，
+并逐项校验旧版已通过的退出码、标准输出与标准错误摘要。
+
+性能对照用 PREVIOUS 指向相同编译器从 75a484d18 回放得到的 xsv 和 ledger。
+CURRENT 中的 xsv 来自上面的 OUT，ledger 使用 posting_reports.py 所打印的 ledger-suite 目录中的
+同名可执行文件。两组都按原程序名存放。只有输出一致的输入与实现组合才可计时。
+
+```sh
+python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$CURRENT" "$WORK/report-costs"
+```
 
 ## 字节匹配、原始记录和 LevelDB
 
