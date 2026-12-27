@@ -59,6 +59,8 @@
   核对同一形参在函数体出口的一次无条件析构。隔离源码不能替代原文件。
   正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
   [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
+  [清单凭据](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/admission.rs)取自实际声明，
+  同单元的行必须出自同轮完整比对，词法析构和立即释放分开计数。
   拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
   [只读入口](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02.rs)在对照前
   复用分析产物的身份校验。类型与名称、所有权与类型必须来自同一次对应分析。
@@ -77,7 +79,8 @@
   [三步矩阵](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/sequence.rs)为两个同型根分别提供
   移出和新值赋值，生成 64 个函数体。离线按单元检查，原生合并可运行函数并观察构造实例的析构顺序。
   [随机差分](../../scripts/ownership_k02_shadow_fuzz.py)按种子检查目标函数是否完成对照。
-  四个辅助函数的结果不能抵消漏检，只有空 main 可以排除。拒绝时还核对正式诊断的来源文件和目标行。
+  四个辅助函数的结果不能抵消漏检，只有空 main 可以排除。按生成时记录的根移出和重建顺序，
+  独立核对每条正式错误的完整位置、历史来源及适用的形参标签。局部转移不附形参标签。
   [交错调用](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/call_targets.rs)按原文位置、声明和实参根
   核对相同签名的两处声明。拒绝时仍核对同轮调用和实参合同。
   [整根转移](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/matrix.rs)分别追踪实例构造点、当前绑定和原槽移出位置。
