@@ -52,6 +52,23 @@ cases.append((pivot.replace(":: 4",":: [2026-04-05]").replace(":: 3",":: [2025-0
 cases.append((base,["bal","--flat","--account",'"Unused:"'],0))
 cases.append((base,["bal","--flat","--pivot","code"],0))
 cases.append((base.replace("2023/06/03 Coffee","2023/06/03 Coffee\n    ; :payee:"),["bal","--flat","--pivot","payee"],0))
+# One visible child still has a separate row under a posted parent.
+# A prefix that was only an ancestor may collapse. Grouping and filtering
+# must not forget the posting whose report name changed.
+for orig in ("Expenses:Food", "Expenses:Kitchen", "Expenses:Food:Baked"):
+    for rule in ("", "account-rewrite Phone  Expenses:Food:Fresh\n"):
+        journal = rule + f"""account-rewrite Food  Expenses:Groceries
+
+2024/01/01 Grocer
+    {orig}    $10.00
+    Assets:Cash
+
+2024/01/02 Carrier
+    Expenses:Phone    $30.00
+    Assets:Cash
+"""
+        for cmd in ("bal", "bal --group-by payee", "bal --flat", "bal Phone", "bal --depth 2"):
+            cases.append((journal, cmd.split(), 0))
 rows=[]
 for data,args,expected in cases:
     cmd=["--args-only","--columns=80","-f","-",*args]

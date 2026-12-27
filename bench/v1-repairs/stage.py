@@ -31,7 +31,7 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository, base_only=False):
+def stage(destination, repository, base_only=False, before_fx=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
@@ -47,6 +47,9 @@ def stage(destination, repository, base_only=False):
     if not base_only:
         apply(("wal", "ledger"),
               "053713ee3cc3b2488120be8732b88d1be7b229e8a1e2fb67cd676a81396cf5dd")
+        if not before_fx:
+            apply(("ledger-fx",),
+                  "e56c14a67a3c5ee3b63da5af68d15d2cd5bde155d43b4b09dd178c29dd84f8ad")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
@@ -57,7 +60,10 @@ if __name__ == "__main__":
     parser.add_argument("destination", type=Path)
     parser.add_argument("--repository", type=Path, default=HERE.parents[1],
                         help="Git checkout containing the pinned validation commit")
-    parser.add_argument("--base-only", action="store_true",
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--base-only", action="store_true",
                         help="export the pre-positioned-write SPEC-1424 programs")
+    variants.add_argument("--before-fx", action="store_true",
+                          help="export the a8939eb31 Ledger and positioned WAL sources")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository, args.base_only))
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx))

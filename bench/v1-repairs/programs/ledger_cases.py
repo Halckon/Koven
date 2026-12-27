@@ -104,6 +104,10 @@ def tree_digest(src):
     # Include secondary price files, CSV inputs and literal journal includes.
     digest = sha256()
     for path in sorted((src/"test").rglob("*")):
+        # Ledger's semantic runs leave timestamped reports next to the fixtures.
+        # They are ignored upstream and are never inputs to the .test harness.
+        if path.is_relative_to(src/"test/semantic/artifacts"):
+            continue
         if "__pycache__" in path.parts or not path.is_file():
             continue
         if not path.resolve().is_relative_to(src/"test"):
