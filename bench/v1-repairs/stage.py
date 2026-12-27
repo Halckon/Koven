@@ -75,6 +75,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "cce71a687d8720c956756ec632c66f53107c0321dda33eb7aafcf735fa6a869b")
                 apply(("fft-long",),
                       "92be800dc15d97a11526aadad6ed955ab3b8b532a03c1a70f292b5d0f367bffc")
+                apply(("http-schedule",),
+                      "92e86b4c33d332f6c8eba964fb2ad1d4fe4a981bea7e7656abaffa3849144b37")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
