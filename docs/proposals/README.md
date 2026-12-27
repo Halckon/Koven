@@ -12,6 +12,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [v0.46 v1 待决规则定稿](v0.46-language-decisions.md)：规则已由 Guide v0.46 启用，保留范围与验收要求
 - [unsafe 与 FFI 边界](unsafe-and-ffi-boundary.md)：v0.46 从 Guide 13 移出的 `extern`/`RawPtr`/`unsafe` 草图，v2 再议
 - [文本输入与 IO（M1B-b）](text-input-and-io.md)
+- [V1 真实程序的字节输出、持久化与空白分类](v1-survey-io.md)
 - [集合剩余 API 与迭代](collection-api-followups.md)
 - [检测扩展与定向外审（M4）](native-safety-validation.md)
 - [用户程序性能基线（M5a 修订案）](performance-baseline.md)

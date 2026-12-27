@@ -57,6 +57,7 @@ mod loan_receiver_region;
 mod loan_region;
 mod loop_invariant_capture;
 mod map;
+mod temporary_read;
 
 pub(super) mod mixed_owned_wrapper;
 mod mixed_range;
@@ -731,24 +732,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 }
                 Ok(true)
             }
-            Statement::Expression { expression } => {
-                let continues = self.expression(expression, DropExpressionUse::Read, state)?;
-                if continues && self.is_move_only_temporary(expression) {
-                    let span = self
-                        .checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(expression)?
-                        .span();
-                    self.push_fact(PlannerDropFact::new(
-                        PlannerDropPoint::AfterExpression(expression),
-                        PlannerDropTarget::Temporary(expression),
-                        span,
-                    ));
-                }
-                Ok(continues)
-            }
+            Statement::Expression { expression } => self.read_and_drop_temporary(expression, state),
             Statement::While {
                 condition, body, ..
             } => {

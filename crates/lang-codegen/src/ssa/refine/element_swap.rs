@@ -111,17 +111,19 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
-        let container_ok = matches!(constructor, IntrinsicTypeConstructor::Array)
-            || (allow_mutable_list && matches!(constructor, IntrinsicTypeConstructor::MutableList));
-        (container_ok
-            && arguments.as_slice() == [element]
-            && matches!(
-                self.typed.types().get(element)?,
-                UnitTypeKind::Builtin(b)
+        let element_kind = self.typed.types().get(element)?;
+        let supported = if allow_mutable_list {
+            matches!(
+                constructor,
+                IntrinsicTypeConstructor::Array | IntrinsicTypeConstructor::MutableList
+            )
+        } else {
+            matches!(constructor, IntrinsicTypeConstructor::Array)
+                && matches!(element_kind, UnitTypeKind::Builtin(b)
                     if crate::ssa::lowering_support::is_integer_builtin(*b)
-                        || crate::ssa::lowering_support::is_float_builtin(*b)
-            ))
-        .then_some(owner)
+                        || crate::ssa::lowering_support::is_float_builtin(*b))
+        };
+        (supported && arguments.as_slice() == [element]).then_some(owner)
     }
 
     pub(super) fn borrowed_replace(

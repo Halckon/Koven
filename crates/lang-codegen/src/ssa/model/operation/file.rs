@@ -7,27 +7,64 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FileCall<L, V> {
     /// `fileLoad(path, maxBytes)`：读满后返回正句柄，失败返回负分类码。
-    Load { path: L, limit: V },
+    Load {
+        path: L,
+        limit: V,
+    },
     /// `fileLoadedSize(handle)`：已读字节数。
-    LoadedSize { handle: V },
+    LoadedSize {
+        handle: V,
+    },
     /// `fileLoadedByte(handle, index)`：读取一个字节，越界 Abort。
-    LoadedByte { handle: V, index: V },
+    LoadedByte {
+        handle: V,
+        index: V,
+    },
     /// `fileRelease(handle)`：释放句柄，返回 0。
-    Release { handle: V },
+    Release {
+        handle: V,
+    },
     /// `fileWrite(path, bytes)`：创建或截断后写满，返回 0 或负分类码。
-    Write { path: L, bytes: L },
+    Write {
+        path: L,
+        bytes: L,
+    },
+    WriteAt {
+        path: L,
+        offset: V,
+        bytes: L,
+    },
+    Sync {
+        path: L,
+    },
+    DirectorySync {
+        path: L,
+    },
     /// SPEC-0942：`stdinReadLine(maxBytes)`：读一行到与 `Load` 相同的句柄，或返回负码。
-    ReadLine { limit: V },
+    ReadLine {
+        limit: V,
+    },
     /// SPEC-0965：`directoryLoad(path, maxEntries)`：枚举目录到与 `Load` 相同布局的句柄，或返回负码。
-    DirectoryLoad { path: L, limit: V },
+    DirectoryLoad {
+        path: L,
+        limit: V,
+    },
     /// SPEC-0969：`processExit(status)`：立即结束整个进程，不返回（名义结果为 Int）。
-    ProcessExit { status: V },
+    ProcessExit {
+        status: V,
+    },
     /// L6b：`timeMonotonicNanos(unused)`：单调时钟纳秒数（Long）。
-    TimeMonotonicNanos { unused: V },
+    TimeMonotonicNanos {
+        unused: V,
+    },
     /// L6b：`timeWallNanos(unused)`：墙钟自 Unix 纪元起的纳秒数（Long）。
-    TimeWallNanos { unused: V },
+    TimeWallNanos {
+        unused: V,
+    },
     /// L6b：`timeSleepNanos(nanos)`：按单调时钟睡足至少 `nanos` 纳秒（EINTR 重试），返回 0。
-    TimeSleepNanos { nanos: V },
+    TimeSleepNanos {
+        nanos: V,
+    },
 }
 
 impl<L: Copy, V: Copy> FileCall<L, V> {
@@ -56,6 +93,17 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
                 path: loan(path)?,
                 bytes: loan(bytes)?,
             },
+            Self::WriteAt {
+                path,
+                offset,
+                bytes,
+            } => FileCall::WriteAt {
+                path: loan(path)?,
+                offset: value(offset)?,
+                bytes: loan(bytes)?,
+            },
+            Self::Sync { path } => FileCall::Sync { path: loan(path)? },
+            Self::DirectorySync { path } => FileCall::DirectorySync { path: loan(path)? },
             Self::ReadLine { limit } => FileCall::ReadLine {
                 limit: value(limit)?,
             },
@@ -83,6 +131,9 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
         match self {
             Self::Load { path, .. }
             | Self::Write { path, .. }
+            | Self::WriteAt { path, .. }
+            | Self::Sync { path }
+            | Self::DirectorySync { path }
             | Self::DirectoryLoad { path, .. } => Some(path),
             _ => None,
         }
@@ -91,7 +142,7 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
     /// 被读取的 `Array<UByte>` 借用（若有）。
     pub(crate) const fn bytes(self) -> Option<L> {
         match self {
-            Self::Write { bytes, .. } => Some(bytes),
+            Self::Write { bytes, .. } | Self::WriteAt { bytes, .. } => Some(bytes),
             _ => None,
         }
     }
@@ -107,7 +158,28 @@ impl<L: Copy, V: Copy> FileCall<L, V> {
             Self::TimeMonotonicNanos { unused } | Self::TimeWallNanos { unused } => vec![unused],
             Self::TimeSleepNanos { nanos } => vec![nanos],
             Self::LoadedByte { handle, index } => vec![handle, index],
-            Self::Write { .. } => Vec::new(),
+            Self::WriteAt { offset, .. } => vec![offset],
+            Self::Write { .. } | Self::Sync { .. } | Self::DirectorySync { .. } => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn render_name(self) -> &'static str {
+        match self {
+            Self::Load { .. } => "file.load ",
+            Self::LoadedSize { .. } => "file.loaded_size ",
+            Self::LoadedByte { .. } => "file.loaded_byte ",
+            Self::Release { .. } => "file.release ",
+            Self::Write { .. } => "file.write ",
+            Self::ReadLine { .. } => "file.read_line ",
+            Self::DirectoryLoad { .. } => "file.directory_load ",
+            Self::ProcessExit { .. } => "file.process_exit ",
+            Self::TimeMonotonicNanos { .. } => "time.monotonic_nanos ",
+            Self::TimeWallNanos { .. } => "time.wall_nanos ",
+            Self::TimeSleepNanos { .. } => "time.sleep_nanos ",
+            Self::WriteAt { .. } => "file.write_at ",
+            Self::Sync { .. } => "file.sync ",
+            Self::DirectorySync { .. } => "file.directory_sync ",
         }
     }
 

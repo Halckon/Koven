@@ -160,7 +160,7 @@ impl<V: Copy + Eq> Snapshot<V> {
         copies
     }
 
-    /// Join versions, or intersect equal facts. Shared ranges need no traversal.
+    /// Join versions or intersect flow facts. Shared ranges need no traversal.
     pub(super) fn join(
         &self,
         other: &Self,

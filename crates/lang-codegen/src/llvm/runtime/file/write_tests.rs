@@ -26,12 +26,27 @@ fn file_write_classifies_write_errno_before_closing() {
     let helper = |stream| stdout_write::define(&context, &llvm, size, write, stream).unwrap();
     let files = FileRuntime::define(&context, &llvm, size, helper(StandardStream::Descriptor))
         .expect("file runtime");
+    llvm.get_function("fstat")
+        .unwrap()
+        .as_global_value()
+        .set_name("test_fstat");
+    llvm.get_function("fsync")
+        .unwrap()
+        .as_global_value()
+        .set_name("test_fsync");
+    llvm.get_function("lseek")
+        .unwrap()
+        .as_global_value()
+        .set_name("test_lseek");
     llvm.get_function("close")
         .unwrap()
         .as_global_value()
         .set_name("test_close");
     for (name, function) in [
         ("file_write", files.write),
+        ("write_at", files.write_at),
+        ("sync_file", files.sync),
+        ("sync_directory", files.directory_sync),
         ("stdout_write", helper(StandardStream::Stdout)),
         ("stderr_write", helper(StandardStream::Stderr)),
     ] {

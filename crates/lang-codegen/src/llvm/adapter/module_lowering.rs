@@ -1,3 +1,5 @@
+mod forwarding_phis;
+
 use std::path::Path;
 
 use inkwell::{
@@ -66,6 +68,7 @@ pub(crate) fn emit_verified_object(
         &triple,
         &target_machine,
     )?;
+    forwarding_phis::fold(&llvm_module)?;
     #[cfg(test)]
     let object_path = crate::llvm::emission_failure::object_path(path);
     #[cfg(test)]
