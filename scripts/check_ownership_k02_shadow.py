@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """ADR-0050 阶段 A（K02）：全仓用户 `.ko` 语料的 K02 多错误与公开清理事实只读影子扫描。
 
-对 git 跟踪的每个用户 `.ko`（标准库源码除外）在 `KOVEN_OWNERSHIP_SHADOW_K02=1` 下运行
-`kovenc check`，汇总 K02 影子报告。任何分歧（verdict/diag-count/diag-order-or-span/
+对 git 跟踪的每个用户 `.ko`（标准库源码除外）在一次 `kovenc check` 中
+核对常规影子与 K02 的报告状态和顶层函数总数。任何分歧（verdict/diag-count/diag-order-or-span/
 diag-label/cleanup/kernel-failed）、进程崩溃或报告格式错误时失败。
 """
 
@@ -15,14 +15,23 @@ from pathlib import Path
 import re
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
+if __package__:
+    from . import check_ownership_shadow as general
+else:
+    import check_ownership_shadow as general
+
+ROOT = general.ROOT
+STANDARD_SOURCES = general.STANDARD_SOURCES
+corpus = general.corpus
+tracked_sources = general.tracked_sources
+crashed = general.crashed
 PREFIX = "ownership-shadow-k02: "
 SWITCH = "KOVEN_OWNERSHIP_SHADOW_K02"
 SUMMARY = re.compile(
     r"functions=(\d+) agree_diag=(\d+) agree_cleanup=(\d+) without_unit_drops=(\d+) divergences=(\d+) "
     r"out_of_scope=(\d+) frontend_unsupported=(\d+)"
 )
-NOT_COMPARED = "not compared (no ordinary ownership check ran)"
+NOT_COMPARED = general.NOT_COMPARED
 DIVERGENCE_KINDS = (
     "verdict-differs",
     "diag-count-differs",
@@ -31,9 +40,8 @@ DIVERGENCE_KINDS = (
     "cleanup-differs",
     "kernel-failed",
 )
-STANDARD_SOURCES = "crates/lang-std/"
-OPERATIONAL_FAILURE = 2
-KNOWN_EXIT_CODES = (0, 1, OPERATIONAL_FAILURE)
+OPERATIONAL_FAILURE = general.OPERATIONAL_FAILURE
+KNOWN_EXIT_CODES = general.KNOWN_EXIT_CODES
 DEFERRED = "error: check failed: ownership analysis contains deferred codegen facts"
 
 
@@ -62,6 +70,8 @@ class K02Totals:
     frontend_unsupported: int = 0
     not_compared: int = 0
     no_report: int = 0
+    empty: int = 0
+    skipped: list[tuple[str, str, int]] = field(default_factory=list, repr=False)
     out_of_scope_reasons: Counter = field(default_factory=Counter)
     exit_2_with_report: list[str] = field(default_factory=list)
 
@@ -117,20 +127,17 @@ def parse(stderr: str) -> K02Report | None:
 
 def k02_environment(base: dict[str, str]) -> dict[str, str]:
     env = dict(base)
-    env.pop("KOVEN_OWNERSHIP_SHADOW", None)
+    env.pop(general.SWITCH, None)
     env[SWITCH] = "1"
     return env
 
 
-def crashed(result: subprocess.CompletedProcess[str]) -> bool:
-    return result.returncode < 0 or result.returncode == 101 or "panicked at" in result.stderr
-
-
 def run_one(cli: Path, name: str, root: Path, env: dict[str, str], *,
             json_diagnostics: bool = False) -> subprocess.CompletedProcess[str]:
-    flags = ["--message-format=json"] if json_diagnostics else []
+    if not json_diagnostics:
+        return general.run_one(cli, name, root, env)
     return subprocess.run(
-        [str(cli), *flags, "check", name],
+        [str(cli), "--message-format=json", "check", name],
         cwd=root,
         env=env,
         capture_output=True,
@@ -139,13 +146,43 @@ def run_one(cli: Path, name: str, root: Path, env: dict[str, str], *,
     )
 
 
+def paired_report(stderr: str) -> K02Report | None:
+    """同一轮两条路径共用顶层声明。跟踪范围不同，核对分母和前端状态。"""
+    original = general.parse(stderr)
+    candidate = parse(stderr)
+    if (original is None) != (candidate is None):
+        raise ValueError("one shadow report is missing")
+    if original is None:
+        return None
+    if original.divergences:
+        raise ValueError("; ".join(original.divergences))
+    if (original.not_compared != candidate.not_compared
+            or original.functions != candidate.functions
+            or original.frontend_unsupported != candidate.frontend_unsupported):
+        raise ValueError(f"shadow coverage mismatch: general={original!r}, K02={candidate!r}")
+    return candidate
+
+
 def check(cli: Path, files: list[str], root: Path, jobs: int = 1) -> tuple[K02Totals, list[str]]:
     totals, failures = K02Totals(), []
-    env = k02_environment(dict(os.environ))
+    env = general.shadow_environment(k02_environment(os.environ))
+
+    def run(name):
+        try:
+            return run_one(cli, name, root, env)
+        except (OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+            return error
+
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        results = list(pool.map(lambda name: run_one(cli, name, root, env), files))
+        results = list(pool.map(run, files))
     for name, result in zip(files, results):
         totals.files += 1
+        if isinstance(result, Exception):
+            failures.append(f"{name}: cannot complete K02 check: {result}")
+            continue
+        if result.stdout:
+            failures.append(f"{name}: unexpected kovenc check stdout")
+            continue
         if crashed(result):
             failures.append(f"{name}: kovenc crashed (exit {result.returncode})")
             continue
@@ -153,24 +190,33 @@ def check(cli: Path, files: list[str], root: Path, jobs: int = 1) -> tuple[K02To
             failures.append(f"{name}: unexpected kovenc check exit {result.returncode}")
             continue
         try:
-            report = parse(result.stderr)
+            report = paired_report(result.stderr)
         except ValueError as error:
             failures.append(f"{name}: {error}")
             continue
-        if result.returncode == OPERATIONAL_FAILURE and (report is None or report.not_compared):
+        if result.returncode == OPERATIONAL_FAILURE and report is not None and not report.not_compared:
+            totals.exit_2_with_report.append(name)
+        if result.returncode == OPERATIONAL_FAILURE and (
+                report is None or report.not_compared or not report.functions):
             failures.append(
                 f"{name}: kovenc check failed operationally before K02 comparison "
                 f"(exit {result.returncode}): {result.stderr.strip()[-200:]}"
             )
             continue
-        if report is None:
-            totals.no_report += 1
+        if report is None or report.not_compared or not report.functions:
+            if report is None:
+                status = "no_report"
+                totals.no_report += 1
+            elif report.not_compared:
+                status = "not_compared"
+                totals.not_compared += 1
+            else:
+                status = "empty"
+                totals.empty += 1
+            totals.skipped.append((name, status, result.returncode))
+            if not general.expected_skip(name, status, result.returncode, root):
+                failures.append(f"{name}: missing K02 comparison ({status}, exit {result.returncode})")
             continue
-        if report.not_compared:
-            totals.not_compared += 1
-            continue
-        if result.returncode == OPERATIONAL_FAILURE:
-            totals.exit_2_with_report.append(name)
         # 未对照的函数也可能导致整单元拒绝。其他操作错误仍可能发生在清理核对之后。
         deferred = result.returncode == OPERATIONAL_FAILURE and DEFERRED in result.stderr.splitlines()
         if ((report.agree_cleanup and (result.returncode == 1 or deferred))
@@ -191,21 +237,6 @@ def check(cli: Path, files: list[str], root: Path, jobs: int = 1) -> tuple[K02To
     return totals, failures
 
 
-def corpus(paths) -> list[str]:
-    return sorted(p for p in paths if p.endswith(".ko") and not p.startswith(STANDARD_SOURCES))
-
-
-def tracked_sources(root: Path) -> list[str]:
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "*.ko"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return corpus(path for path in listed.stdout.split("\0") if path)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/kovenc")
@@ -223,9 +254,11 @@ if __name__ == "__main__":
         f"agree_diag={totals.agree_diag} agree_cleanup={totals.agree_cleanup} "
         f"without_unit_drops={totals.without_unit_drops} "
         f"out_of_scope={totals.out_of_scope} frontend_unsupported={totals.frontend_unsupported} "
-        f"not_compared={totals.not_compared} no_report={totals.no_report} "
+        f"not_compared={totals.not_compared} no_report={totals.no_report} empty={totals.empty} "
         f"divergences_or_errors={len(failures)} exit_2_with_report={len(totals.exit_2_with_report)}"
     )
+    for name, status, code in totals.skipped:
+        print(f"SKIP {name}: {status}, exit {code}")
     if arguments.top_reasons > 0 and totals.out_of_scope_reasons:
         for reason, count in totals.out_of_scope_reasons.most_common(arguments.top_reasons):
             print(f"OUT_OF_SCOPE {count:4d} {reason}")
