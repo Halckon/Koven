@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1486：V1 输入消费、字节直出与零价重估回放](1486-v1-input-replay.md)。
 - [SPEC-1478：V1 流水排序、批次合计与 CSV 二进制字段](1478-v1-report-replay.md)。
 - [SPEC-1473：V1 字节匹配、原始记录和存储回放](1473-v1-record-replay.md)。
 - [SPEC-1463：V1 搜索、CSV 原始字节与分录日估值回放](1463-v1-text-replay.md)。
