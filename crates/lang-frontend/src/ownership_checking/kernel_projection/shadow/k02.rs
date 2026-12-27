@@ -2,6 +2,8 @@
 //!
 //! 严格维持 ADR-0048 只读边界：不修改任何前端诊断或 lowering facts，仅在单块直线 MoveOnly
 //! 切片上并行运行 `linear_diagnostics` 与 `cleanup::dag_flags`，并与前端公开产物逐项核对。
+mod divergence;
+
 use super::{FrontendDiag, collect_frontend_diags, expected_frontend_code};
 use crate::{
     name_resolution::{
@@ -699,34 +701,45 @@ fn collect_tree_cleanup(
                 },
             })?;
 
-        kernel_lexical.extend(
-            plan.overwrites
-                .values()
-                .chain(plan.storage_ends.values())
-                .chain(
-                    plan.returns
-                        .iter()
-                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
-                        .flat_map(|(_, slots)| slots),
-                )
-                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
-                .filter_map(|slot| symbol_of(projection, slot.owner)),
-        );
-        kernel_immediate.extend(
-            plan.immediate
-                .overwrites
-                .values()
-                .chain(plan.immediate.storage_ends.values())
-                .chain(
-                    plan.immediate
-                        .returns
-                        .iter()
-                        .filter(|&(block, _)| !projection.diverging_returns.contains(block))
-                        .flat_map(|(_, slots)| slots),
-                )
-                .filter(|slot| !projection.owned_captures.contains(&slot.owner))
-                .filter_map(|slot| symbol_of(projection, slot.owner)),
-        );
+        // 发散边只为闭合图而模拟返回。先前真实离域和覆盖仍生效；纯内存值
+        // 若不再被调用或活动借用持有，可在发散前提前释放。这里仍只核对符号集合。
+        let exits = divergence::Exits::new(projection);
+        for (immediate, overwrites, storage, returns, out) in [
+            (
+                false,
+                &plan.overwrites,
+                &plan.storage_ends,
+                &plan.returns,
+                &mut *kernel_lexical,
+            ),
+            (
+                true,
+                &plan.immediate.overwrites,
+                &plan.immediate.storage_ends,
+                &plan.immediate.returns,
+                &mut *kernel_immediate,
+            ),
+        ] {
+            let ends = storage.iter().filter_map(|(&(block, i), slot)| {
+                exits
+                    .includes(block, Some(i), immediate, slot.owner)
+                    .then_some(slot)
+            });
+            let returns = returns.iter().flat_map(|(&block, slots)| {
+                let exits = &exits;
+                slots
+                    .iter()
+                    .filter(move |slot| exits.includes(block, None, immediate, slot.owner))
+            });
+            out.extend(
+                overwrites
+                    .values()
+                    .chain(ends)
+                    .chain(returns)
+                    .filter(|slot| !projection.owned_captures.contains(&slot.owner))
+                    .filter_map(|slot| symbol_of(projection, slot.owner)),
+            );
+        }
 
         for drop in owned.drops() {
             let UnitDropTarget::Named(sym) = drop.target() else {

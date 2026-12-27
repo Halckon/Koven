@@ -9,7 +9,9 @@ use crate::{
     parser::{Expression, LiteralKind, WhenCondition, WhenEntry},
     type_checking::{ConstValue, Copyability},
 };
-use lang_frontend_kernel::input::{Argument, BlockId, BorrowId, Edge, Mode, Op, Parameter, Span};
+use lang_frontend_kernel::input::{
+    Argument, BlockId, BorrowId, Edge, LocalId, Mode, Op, Parameter, Span,
+};
 
 /// `&&`/`||` 右操作数的执行（前端 `UnitShortCircuitRhs`）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,6 +19,15 @@ pub(super) enum Rhs {
     Always,
     Never,
     Conditional,
+}
+
+/// 发散调用借用的值不会在返回时释放。记录为图闭合补入的尾部步数，
+/// 入口仍可能插入代理槽初始化，不能依赖构建中的绝对语句编号。
+pub(super) struct DivergingReturn {
+    pub(super) block: BlockId,
+    pub(super) synthetic_steps: usize,
+    pub(super) held: Vec<LocalId>,
+    pub(super) arm_entry: bool,
 }
 
 impl Builder<'_> {
@@ -124,15 +135,60 @@ impl Builder<'_> {
         self.looped(header, body, can_skip, None)
     }
 
+    // 发散点若就在进入分支的块中，不能假定这条臂有正常出口来结束外层根。
+    pub(super) fn branch_arm(&mut self, body: StatementId, result: bool) -> Result<(), String> {
+        let entry = self.current;
+        let first = self.diverging_returns.len();
+        self.result_arm(body, result)?;
+        // 不可达语句也可能含发散调用，不能用最后一次调用代替分支入口。
+        if let Some(exit) = self.diverging_returns[first..]
+            .iter_mut()
+            .find(|exit| exit.block == entry)
+        {
+            exit.arm_entry = true;
+        }
+        Ok(())
+    }
+
     /// 语句级表达式：控制流在此建立块，其余表达式按读取处理。
     pub(super) fn expression_statement(&mut self, expr: ExpressionId) -> Result<(), String> {
         let node = self.src.expression(expr)?;
         if self.diverges(expr)? {
             // 语句级的 Nothing 调用照常求值，此后与 `return` 相同地离开（其后的代码不可达）。
-            self.call(expr, bytes(node.span()))?;
-            // 值位置的 Nothing 调用离开时，外层调用已求值的操作数照常检查。
-            self.diverging_returns.push(self.current);
+            let span = bytes(node.span());
+            self.call(expr, span)?;
+            let block = self.current;
+            let statements = &self.blocks[block].statements;
+            let before = statements.len();
+            let mut held: Vec<_> = self
+                .loans
+                .iter()
+                .filter(|loan| loan.open)
+                .map(|loan| loan.root)
+                .collect();
             self.finish_return();
+            let steps = &self.blocks[block].statements;
+            // 当前调用和 abandon_pending 补入的外层部分调用都可能持有根。
+            // 只看当前调用自己的区间，不能让已完成的上一条调用延长借用。
+            let terminal = steps[..before].last().filter(|step| step.span == span);
+            for step in terminal.into_iter().chain(&steps[before..]) {
+                if let Op::CallUnit {
+                    callee, arguments, ..
+                } = &step.op
+                {
+                    for (arg, param) in arguments.iter().zip(&self.callees[*callee]) {
+                        if param.mode != Mode::Own {
+                            held.push(arg.local);
+                        }
+                    }
+                }
+            }
+            self.diverging_returns.push(DivergingReturn {
+                block,
+                synthetic_steps: steps.len() - before,
+                held,
+                arm_entry: false,
+            });
             self.current = self.block();
             return Ok(());
         }
@@ -153,11 +209,11 @@ impl Builder<'_> {
                 };
                 self.finish_condition(Some(condition), then_block, else_block);
                 self.current = then_block;
-                self.result_arm(then_branch, result)?;
+                self.branch_arm(then_branch, result)?;
                 self.finish(Edge::Goto(join));
                 if let Some(otherwise) = else_branch {
                     self.current = else_block;
-                    self.result_arm(otherwise, result)?;
+                    self.branch_arm(otherwise, result)?;
                     self.finish(Edge::Goto(join));
                 }
                 self.current = join;
@@ -356,7 +412,7 @@ impl Builder<'_> {
         let join = self.block();
         for (index, entry) in entries.iter().enumerate() {
             if entry.else_span.is_some() {
-                self.result_arm(entry.body, result)?;
+                self.branch_arm(entry.body, result)?;
                 break;
             }
             let body = self.block();
@@ -380,7 +436,7 @@ impl Builder<'_> {
             }
             let next = self.current;
             self.current = body;
-            self.result_arm(entry.body, result)?;
+            self.branch_arm(entry.body, result)?;
             if closed_after == Some(index + 1) {
                 break;
             }
