@@ -158,7 +158,7 @@ def main(work, compiler, before, after, output, reports=False):
     if not reports:
         subprocess.run([sys.executable, "-B", after/"include_checks.py", folder/"ledger", work/"upstream"],
                        cwd=work, check=True, timeout=120)
-    suites = (("fx", 619), ("settlement", 69),)
+    suites = (("fx", 765), ("settlement", 69),)
     if not reports:
         suites += (("rewrite", 70), ("valuation", 90))
     for name, count in suites:

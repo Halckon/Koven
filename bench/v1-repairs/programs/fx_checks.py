@@ -632,6 +632,188 @@ for group in ('account', 'payee'):
     for flags in ('', ' --no-titles', ' Assets:Broker', ' --now 2024/01/10'):
         check(quotes, 'reg -V --revalued-only --group-by '+group+flags, empty='--now' in flags)
 
+# A zero cost is still a priced lot. Keep an unannotated holding as a control.
+for lot in ('1 DEF {$0}', '1 DEF {$0.00}', '1 DEF (@) $0', '-1 DEF {$0}', '1 DEF'):
+    for flags in ('', ' --empty', ' -j', ' -J', ' --revalued-only'):
+        check(journal(lot) + 'P 2024/01/04 DEF $4\n',
+              'reg Stock -X $ --now 2024/01/04' + flags, lot=lot)
+check(journal('1 DEF {$0}'), 'reg Stock -X $', empty=True)
+for second in ('1 DEF {$0}', '1 DEF', '2 DEF {$3}'):
+    check(journal('1 DEF {$0}', second) + 'P 2024/01/04 DEF $4\n',
+          'reg Stock -X $ --now 2024/01/04', second=second)
+
+# Plotting includes the adjustment as one point. Mixed amounts have
+# no single quantity, even when the next total becomes a single unit.
+for second in ('1 DEF (@) $4', '-2 DEF (@) $4', '1 DEF'):
+    for plot in ('-j', '-J'):
+        for flags in ('', ' --tail 1', ' --head 1', ' --no-rounding'):
+            check(journal('2 DEF (@) $3', second), 'reg Stock -X $ ' + plot + flags, second=second)
+
+for first, second in (('1 DEF {$3}', '1 DEF {$0}'), ('1 DEF {$0}', '1 DEF {$2}'),
+                      ('1 DEF {$0}', '1 DEF {$0} [2024/01/01]')):
+    for flags in ('', ' --empty'):
+        check(journal(first, second) + 'P 2024/01/04 DEF $4\n',
+              'reg Stock -X $ --now 2024/01/04' + flags, first=first, second=second)
+
+zero_lot = journal('1 DEF {$0}') + 'P 2024/01/04 DEF $4\n'
+check(zero_lot, r'reg Stock -X $ --format %A=%t/%T\n')
+check(zero_lot, 'reg Stock -X $ --now 2024/01/03', empty=True)
+# The upstream CLI exposes only the short plot flags. The replay CLI
+# also accepts the long names and must produce the same numeric series.
+for short, alias in (('-j', '--plot-amount'), ('-J', '--plot-total')):
+    data = journal('2 DEF (@) $3', '1 DEF (@) $4')
+    ref = invoke('upstream/bin/ledger', data, 'reg Stock -X $ ' + short)
+    actual = invoke(sys.argv[1], data, 'reg Stock -X $ ' + alias)
+    if ref != actual or ref[0] or not ref[1] or ref[2]:
+        raise ValueError((alias, ref, actual))
+
+# A priced round trip can net to zero without being a zero-cost lot.
+for mode in ('', ' -j', ' -J'):
+    check(journal('1 DEF {$3}', '-1 DEF {$3}', '1 DEF {$5}'), 'reg Stock -X $' + mode)
+
+# A collapse with a single display match forwards the last component,
+# then applies the same filter again. An unfiltered pair retains both legs.
+def dc_stock(left, right):
+    return f"""2024/01/01 Cash
+    Assets:Stock    {left} USD
+    Assets:Stock    {right} USD
+    Assets:Other    {-left-right} USD
+"""
+
+
+for left, right in ((10, -3), (3, -10), (3, -3), (-3, 10), (10, 3), (-10, -3)):
+    for section in ('show', 'only'):
+        for predicate in ('amount>0', 'amount<0', 'amount'):
+            visible = (predicate == 'amount' or (predicate == 'amount>0' and left < 0 < right)
+                       or (predicate == 'amount<0' and right < 0 < left))
+            check(dc_stock(left, right), f'reg --dc --collapse Stock {section} expr {predicate}',
+                  empty=not visible, left=left, right=right)
+
+# The credit leg used in predicates cannot suppress the displayed debit
+# when the register takes its amount from the converted value.
+for flags in ('-V', '-X USD'):
+    for suffix in ('', ' show expr amount'):
+        check(dc_stock(10, -3), 'reg --dc --collapse Stock ' + flags + suffix)
+
+# Date identity is independent of the separator and padding. A different
+# acquisition date or an unannotated leg must not clear the settlement lot.
+for other in (' [2024/01/02]', ' [2024-01-02]', ' [2024.01.02]', ' [2024/1/2]',
+              ' [2024-01-03]', ''):
+    data = f"""2025/01/01 Sale
+    [Stock]  1 FOO @ 1 EUR {{$2}} [2024/01/02]
+    [Offset]  -1 EUR {{$2}}{other}
+"""
+    if other in (' [2024-01-03]', ''):
+        for app in ('upstream/bin/ledger', sys.argv[1]):
+            code, stdout, stderr = invoke(app, data, 'reg Offset')
+            if code != 1 or stdout or 'Transaction does not balance' not in stderr:
+                raise ValueError(('virtual lot date', other, code, stdout, stderr))
+    else:
+        check(data, 'reg Offset', lot_date=other)
+
+# A month/day uses the report date; a later month resolves to the prior year.
+for short, full in (('1/2', '2024-01-02'), ('12/20', '2023-12-20')):
+    check(f"""2025/01/01 Sale
+    [Stock]  1 FOO @ 1 EUR {{$2}} [{short}]
+    [Offset]  -1 EUR {{$2}} [{full}]
+""", 'reg --now 2024/02/01 Offset', lot_date=short)
+
+# Multiple matching legs still produce a pair. Non-strict ordering
+# is the complement of the opposite strict comparison.
+for expr in ('amount>=0', 'amount<=0', '0>=amount', '0<=amount'):
+    check(dc_stock(11, 2), 'reg --dc --collapse Stock show expr ' + expr)
+for expr in ('amount>0', 'amount<0', '0<amount', '0>amount'):
+    check(dc_stock(11, 2), 'reg --dc --collapse Stock show expr ' + expr, empty=True)
+
+# Pass the full expression as one argument without changing invoke's split
+# convention for existing commands (including literal format backslashes).
+for expr in ('amount > 0', 'amount < 0', 'amount >= 0', 'amount <= 0',
+             '0 > amount', '0 < amount', '0 >= amount', '0 <= amount', 'amount == 0', '0 != amount'):
+    data = dc_stock(10, -3)
+    flags = ['reg', '--dc', '--collapse', 'Stock', 'show', 'expr', expr]
+    results = []
+    for app in ('upstream/bin/ledger', sys.argv[1]):
+        p = subprocess.run([app, '--args-only', '--columns=80', '-f', '-', *flags],
+                           input=data.encode(), capture_output=True, timeout=5)
+        results.append([p.returncode, p.stdout.decode(), p.stderr.decode()])
+    ref, actual = results
+    if expr in ('amount == 0', '0 != amount'):
+        reason = ('Cannot compare a sequence to an amount' if expr == 'amount == 0'
+                  else 'Cannot compare an amount to a sequence')
+        for status, stdout, stderr in results:
+            if status != 1 or stdout or reason not in stderr:
+                raise ValueError(('debit/credit comparison', expr, status, stdout, stderr))
+    else:
+        if ref[0] or ref[2] or bool(ref[1]) != (expr in ('amount < 0', 'amount <= 0', '0 > amount', '0 >= amount')):
+            raise ValueError((flags, ref))
+        rows.append(dict(cmd=' '.join(flags), input=hashlib.sha256(data.encode()).hexdigest(),
+                         match=ref == actual, reference=ref, candidate=actual))
+
+for expr in ('amount>-5', 'amount>=2', 'amount<5', 'amount<=30'):
+    check(dc_stock(10, -3), 'reg --dc --collapse Stock show expr ' + expr,
+          empty=expr == 'amount>=2')
+# A USD component cannot equal a bare number. With no single match the
+# predicate sees the collapsed pair and Ledger rejects scalar equality.
+one_stock = """2024/01/01 Cash
+    Assets:Stock  10 USD
+    Assets:Other  -10 USD
+"""
+for expr in ('amount==10', 'amount!=10', '10==amount', '10!=amount'):
+    cmd = 'reg --dc --collapse Stock show expr ' + expr
+    check(dc_stock(10, -3).replace(' USD', ''), cmd, empty='==' in expr)
+    for data in (dc_stock(10, -3), one_stock):
+        if data == one_stock and '!=' in expr:
+            check(data, cmd)
+            continue
+        reason = ('Cannot compare a sequence to an amount' if expr.startswith('amount')
+                  else 'Cannot compare an amount to a sequence')
+        for exe in ('upstream/bin/ledger', sys.argv[1]):
+            code, out, err = invoke(exe, data, cmd)
+            if code != 1 or out or reason not in err:
+                raise ValueError(('unit comparison', data, expr, code, out, err))
+check(one_stock, 'reg --dc --collapse Stock show expr amount<=5')
+
+# Normalize lot dates before matching an explicit [] settlement. Month/day
+# dates look back from --now, including across a leap-year boundary.
+for trade_day, offset_day in (
+        ('2024/01/02', '2024-1-2'), ('2024/01/02', '2024.01.02'),
+        ('2024/01/02', '2024/01-02'), ('2024-01', '2024/01/01'),
+        ('2024/02/29', '2024-2-29'), ('2000/02/29', '2000.2.29'),
+        ('1/2', '2025-01-02'), ('12/20', '2024/12/20'), ('2/29', '2024/02/29')):
+    check(f"""2025/01/01 Sale
+    [Stock]  1 FOO @ 1 EUR {{$2}} [{trade_day}]
+    [Offset]  -1 EUR {{$2}} [{offset_day}]
+""", 'reg --now 2025/01/05 Offset', trade_day=trade_day, offset_day=offset_day)
+
+# A malformed date cannot offset a valid lot or even an identical typo.
+# Compare the final reason separately from the host's source excerpt.
+invalid_lots = []
+for trade_day, bad_day, reason in (
+        ('2024/01/02', '1/2/2024', 'Invalid date'),
+        ('2024/01/02', '01/02/2024', 'Invalid date'),
+        ('2024/01/02', '1.2.2024', 'Invalid date'),
+        ('2024/01/02', '2024/001/02', 'Invalid date'),
+        ('2024/01/01', '2024', 'Invalid date'),
+        ('2024', '2024/01/01', 'Invalid date'),
+        ('2024/13/02', '2024/13/02', 'Invalid date'),
+        ('2024/00/02', '2024/00/02', 'Invalid date'),
+        ('2024/01/00', '2024/01/00', 'Day of month value is out of range 1..31'),
+        ('1399/01/02', '1399/01/02', 'Year is out of valid range: 1400..9999'),
+        ('2024/02/30', '2024/02/30', 'Day of month is not valid for year'),
+        ('2023/02/29', '2023/02/29', 'Day of month is not valid for year'),
+        ('1900/02/29', '1900/02/29', 'Day of month is not valid for year'),
+        ('2024/04/31', '2024/04/31', 'Day of month is not valid for year')):
+    data = f"""2025/01/01 Sale
+    [Stock]  1 FOO @ 1 EUR {{$2}} [{trade_day}]
+    [Offset]  -1 EUR {{$2}} [{bad_day}]
+"""
+    for app in ('upstream/bin/ledger', sys.argv[1]):
+        code, stdout, stderr = invoke(app, data, 'reg --now 2025/01/05 Offset')
+        if code != 1 or stdout or 'Error: ' + reason not in stderr:
+            invalid_lots.append((trade_day, bad_day, code, stdout, stderr))
+if invalid_lots:
+    raise ValueError(('invalid virtual lot dates', invalid_lots))
+
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))
 sys.exit(int(not all(r['match'] for r in rows)))

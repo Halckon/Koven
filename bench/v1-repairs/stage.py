@@ -59,6 +59,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "30707c1eb49dc9de17f4e8d01ef124a199739f1459260e006063340943fcf9c1")
                 apply(("ledger-groups",),
                       "db210393ab783f4cd4ba6707c6465ce80d70419ebd85dc1c03290c8aef261d00")
+                apply(("ledger-register",),
+                      "458727adc5ef8a0bffc274e1d67f5fc7e5f380f34642e07ec501bb6f9f9028ac")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
