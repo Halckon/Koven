@@ -1246,6 +1246,11 @@ subgraph Gactive["现行 active"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
+  S1451["S1451<br/>K02 同签名调用的声明与实参归属"]
+  S1452["S1452<br/>K02 整根转移与实例归属"]
+  S1453["S1453<br/>K02 整根转移后的拒绝与回退"]
+  S1454["S1454<br/>K02 只读对照核验历史移动标签角色"]
+  S1455["S1455<br/>K03 连续独占调用与倒序具名实参"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2896,12 +2901,17 @@ S1376 --> S1408
 S1409 --> S1440
 S1410 --> S1417
 S1411 --> S1442
+S1411 --> S1455
 S1412 --> S1441
 S1413 --> S1418
 S1417 --> S1421
 S1417 --> S1439
 S1417 --> S1443
 S1417 --> S1445
+S1417 --> S1451
+S1417 --> S1452
+S1417 --> S1453
+S1417 --> S1454
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
@@ -4148,6 +4158,11 @@ S1421 --> S1438
 | SPEC-1442 | active | [1442-k03-native-inout.md](../../specs/active/1442-k03-native-inout.md) |
 | SPEC-1443 | active | [1443-k02-multifile.md](../../specs/active/1443-k02-multifile.md) |
 | SPEC-1445 | active | [1445-k02-whole-move-matrix.md](../../specs/active/1445-k02-whole-move-matrix.md) |
+| SPEC-1451 | active | [1451-k02-selected-targets.md](../../specs/active/1451-k02-selected-targets.md) |
+| SPEC-1452 | active | [1452-k02-resource-relocation.md](../../specs/active/1452-k02-resource-relocation.md) |
+| SPEC-1453 | active | [1453-k02-relocation-rejection.md](../../specs/active/1453-k02-relocation-rejection.md) |
+| SPEC-1454 | active | [1454-k02-prior-label-role.md](../../specs/active/1454-k02-prior-label-role.md) |
+| SPEC-1455 | active | [1455-k03-named-inout.md](../../specs/active/1455-k03-named-inout.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
