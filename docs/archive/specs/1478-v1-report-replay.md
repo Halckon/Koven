@@ -1,15 +1,15 @@
 # SPEC-1478：V1 流水排序、批次合计与 CSV 二进制字段
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：核对 Ledger 流水和 xsv 排序搜索时 · **唯一真源**：本批范围及验收
+> **性质**：实施合同 · **状态**：done · **读取时机**：核对 Ledger 流水和 xsv 排序搜索时 · **唯一真源**：本批范围及验收
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | KOV-P6-1478 |
 | 所属 Phase | 6，真实程序回放和运行成本 |
 | 语言规范 | [Guide v0.103](../../guide/README.md)，无语义变化 |
 | 批准依据 | 用户要求持续并行复写，定向验证并集中交付 |
-| 前置 Spec | [SPEC-1473](../../archive/specs/1473-v1-record-replay.md) |
+| 前置 Spec | [SPEC-1473](1473-v1-record-replay.md) |
 
 ## 范围
 
@@ -28,7 +28,13 @@
 - [x] 核对跨月流水、首个市场价、负数和零价、声明精度及时间单位。
 - [x] 在上游及复写 xsv 上执行同一份 Rust 测试清单，逐字节核对标准流和文件。
 - [x] 七种输入先核对每一侧的输出和退出码，再分两批交错计时。
-- [ ] 核对原生 Linux 结果、固定版本和逐文件摘要。
+- [x] [原生 Linux x86_64 验收](https://github.com/Halckon/Koven/actions/runs/52155145270)
+  由 6af81afc6 验证 b825ee55c，冻结输入 1acda016f，核对两个上游版本及 56 个源码文件。
+  xsv 两侧各 117 项 Rust 断言和 216、69、5、16 项字节与文件对照均通过。
+  Ledger 的 211 条报表索引、34 条原版断言、564 项差分、138 项估值回执与 macOS 逐字节相同。
+  固定报表仍有 26 项差异和 21 项未支持。性能数据仅来自 macOS。
+  [原始回执](https://github.com/Halckon/Koven/actions/runs/52155145270/artifacts/17993899393)
+  SHA-256 为 `af9752d14ce4d81501b74aa977a0dec95d94cc51ffcea0189a0ce7c409aa8c9d`。
 
 ## 差异与能力边界
 

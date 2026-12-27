@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1478：V1 流水排序、批次合计与 CSV 二进制字段](1478-v1-report-replay.md)。
 - [SPEC-1473：V1 字节匹配、原始记录和存储回放](1473-v1-record-replay.md)。
 - [SPEC-1463：V1 搜索、CSV 原始字节与分录日估值回放](1463-v1-text-replay.md)。
 - [SPEC-1459：V1 二进制管道与静态服务多连接回放](1459-v1-stream-replay.md)。

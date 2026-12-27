@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1231 份"))
+ARCH(("已完成<br/>archive 1232 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
@@ -20,7 +20,6 @@ subgraph Gactive["现行 active"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
-  S1478["S1478<br/>V1 流水排序、批次合计与 CSV 二进制字段"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -52,7 +51,6 @@ ARCH --> S1441
 ARCH --> S1442
 ARCH --> S1443
 ARCH --> S1445
-ARCH --> S1478
 ```
 
 ## 节点链接
@@ -69,7 +67,6 @@ ARCH --> S1478
 | SPEC-1442 | active | [1442-k03-native-inout.md](active/1442-k03-native-inout.md) |
 | SPEC-1443 | active | [1443-k02-multifile.md](active/1443-k02-multifile.md) |
 | SPEC-1445 | active | [1445-k02-whole-move-matrix.md](active/1445-k02-whole-move-matrix.md) |
-| SPEC-1478 | active | [1478-v1-report-replay.md](active/1478-v1-report-replay.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -78,4 +75,4 @@ ARCH --> S1478
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1231 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1232 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
