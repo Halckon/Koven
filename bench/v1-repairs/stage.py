@@ -71,6 +71,10 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "3885a747f3b3f1c3898ee8e8b242bcfc81287bb2ea0adf465324bedc3ed0873d")
                 apply(("bolt-bytes",),
                       "f18a11fe3b7a327b0b9cb43c63ae9f0b93980586035b898b532e0cd9bf4b9330")
+                apply(("fft-pipes",),
+                      "cce71a687d8720c956756ec632c66f53107c0321dda33eb7aafcf735fa6a869b")
+                apply(("fft-long",),
+                      "92be800dc15d97a11526aadad6ed955ab3b8b532a03c1a70f292b5d0f367bffc")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
