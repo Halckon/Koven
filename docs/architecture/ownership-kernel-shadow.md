@@ -47,6 +47,9 @@
   `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
   内核给出历史移动点时，在标签排序去重前核对首个标签的角色、唯一性和同源位置。
   角色由当前诊断文案识别，值和接收者分别匹配。形参位置不能代替历史移动点。
+  对单块无接收者直接调用的名称实参，L0131 还按 Phase 2 的实参映射逐条核对
+  [已选形参](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)。
+  按值、共享及独占传参均要求标签位于历史移动点之后，声明文件与区间一致。
   [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
   已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
   投影直接读取当前源码快照，保留声明的 `SourceId` 与区间，回放时再核对完整源码长度和基本块区间。
