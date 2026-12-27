@@ -352,22 +352,7 @@ fn observe_actual_case(case: Case<'_>, log_prefix: &str) -> (ProjectBuildReceipt
     receipt.verify_object_bytes(&receipt.object_bytes).unwrap();
     assert_actual_entry(&receipt, &source);
 
-    let actual = reduce(&receipt.codegen, actual_rows(&receipt.codegen)).unwrap_or_else(|error| {
-        // Preserve the actual failing observer input, without re-lowering
-        // the Project or changing any reduction/route decision.
-        for input in &receipt.codegen.sources {
-            eprintln!(
-                "failed-reducer-source unit={:?} id={:?} bytes={}",
-                input.source_unit,
-                input.source_id,
-                input.text.len()
-            );
-        }
-        for row in &receipt.codegen.functions {
-            eprintln!("failed-reducer-row {row:?}");
-        }
-        panic!("{error}");
-    });
+    let actual = reduce(&receipt.codegen, actual_rows(&receipt.codegen)).unwrap();
     for row in &receipt.codegen.functions {
         println!(
             "{log_prefix}-function {} id={:?} name={} origin={:?} synthetic={} observed={:?} classified={:?} source={:?} incoming={:?}",

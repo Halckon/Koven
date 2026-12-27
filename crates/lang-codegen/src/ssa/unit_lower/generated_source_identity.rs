@@ -96,7 +96,14 @@ pub(in crate::ssa::unit_lower) fn authenticate(
             && owner_span.start() <= span.start()
             && span.end() <= owner_span.end()
     };
-    if !within(inputs.span) {
+    // A planned named function uses the exact authored declaration root as
+    // its lowering span (including modifiers), while owner_span identifies
+    // the unwrapped function. Only that resolved root is allowed outside
+    // the owner item, and the actual body identity is still checked below.
+    // Lambda lowering spans remain confined to their unwrapped owner.
+    if !within(inputs.span)
+        && (inputs.function_item != Some(owner_item) || inputs.span != root_span)
+    {
         return None;
     }
     let lambda = match (&inputs.body, inputs.function_item) {

@@ -170,7 +170,15 @@ fn original_mutating_view_map_observes_actual_generated_initializer() {
         worker_source.type_arguments,
         initializer_source.type_arguments
     );
-    assert_eq!(worker_source.lowering_span, worker_source.owner_span);
+    // The authenticated worker lowers the planned Modified declaration,
+    // not just the unwrapped function body. Preserve both real locations.
+    exact_fragment(
+        worker_source.lowering_span,
+        ranges.source_id,
+        RANGES,
+        &format!("borrow {MAP_OWNER}"),
+    );
+    assert_ne!(worker_source.lowering_span, worker_source.owner_span);
     assert!(worker_source.lambda.is_none());
     let (lambda, lambda_span) = initializer_source
         .lambda
