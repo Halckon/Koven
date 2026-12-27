@@ -47,6 +47,38 @@ class K02EntriesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sequence"):
                 gate.lsp_batches("lang-lsp", {}, [], unit={})
 
+    def test_named_call_preserves_label_order_and_multiplicity_per_error(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sources = gate.project_sources(root, named=True)
+            for path, text in sources.items():
+                path.parent.mkdir(parents=True)
+                path.write_text(text, encoding="utf-8")
+            (_, _, _, previous), after, _ = gate.named_edits(root, sources)
+            caller, version, text, errors = after
+            caller.write_text(text, encoding="utf-8")
+
+            def published(records):
+                return {4: [gate.publication(caller, records, root=root, version=version)]}
+
+            # 同码、同主区间、同首次移动。旧版本的两个形参区间都还在，但归属互换。
+            self.assertEqual([d["primary"] for d in errors], [d["primary"] for d in previous])
+            self.assertEqual([d["details"][0] for d in errors], [d["details"][0] for d in previous])
+            self.assertEqual([d["details"][1] for d in errors], [d["details"][1] for d in reversed(previous)])
+            expected = published(errors)
+            with self.assertRaises(ValueError):
+                gate.check_batches(published(previous), expected)
+            for mutation in ("reverse", "duplicate"):
+                with self.subTest(mutation=mutation):
+                    bad = deepcopy(errors)
+                    labels = bad[0]["details"]
+                    if mutation == "reverse":
+                        labels.reverse()
+                    else:
+                        labels.insert(0, labels[0])
+                    with self.assertRaises(ValueError):
+                        gate.check_batches(published(bad), expected)
+
     def test_lsp_boolean_and_float_do_not_match_integer_fields(self):
         for field, key, value in (
             (self.published, "version", True),

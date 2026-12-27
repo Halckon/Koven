@@ -147,26 +147,70 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
     print(f"{path.name}: CLI shadow off/on/off, LSP control, diagnostics={len(expected)}")
 
 
-def transfer_error(root, caller, peer):
-    def anchor(file, line, prefix, spelling):
-        loc = location(file, file.read_text(encoding="utf-8"), line, prefix, spelling)
-        return {**loc, "source": file.relative_to(root).as_posix()}
-
-    return moved_value(anchor(caller, 10, "    send(", "x"), anchor(caller, 9, "    send(", "x"),
-                       anchor(peer, 5, "fun take(", "own h: Handle"))
+def project_location(root, file, text, line, prefix, spelling):
+    loc = location(file, text, line, prefix, spelling)
+    return {**loc, "source": file.relative_to(root).as_posix()}
 
 
-def check_project(cli, lsp, root):
-    """同一 source-set 中依次引入两处错误，再逐个修复。每次发布都与真实项目检查对照。"""
+def transfer_edits(root, originals):
+    errors = {}
+    for version, path in product((1, 2), originals):
+        text = originals[path]
+        if version == 1:
+            text = text.replace("send(y)", "send(x)")
+            peer, = originals.keys() - {path}
+            errors[path] = moved_value(
+                project_location(root, path, text, 10, "    send(", "x"),
+                project_location(root, path, text, 9, "    send(", "x"),
+                project_location(root, peer, originals[peer], 5, "fun take(", "own h: Handle"),
+            )
+        else:
+            del errors[path]
+        yield path, version, text, list(errors.values())
+
+
+def named_edits(root, originals):
+    """同一调用三次交付 x。仅互换等长参数名，主区间和首次移动不变，形参标签必须换位。"""
+    caller, peer = originals
+    prior_prefix = f"        six = {MARKER}"
+    for version, order in enumerate([("two", "one"), ("one", "two")], 1):
+        text = originals[caller].replace(f"two = {MARKER}y", f"{order[0]} = {MARKER}x")
+        text = text.replace(f"one = {MARKER}z", f"{order[1]} = {MARKER}x")
+        prior = project_location(root, caller, text, 11, prior_prefix, "x")
+        errors = []
+        for line, name in enumerate(order, 12):
+            use = project_location(root, caller, text, line, f"        {name} = {MARKER}", "x")
+            formal = project_location(root, peer, originals[peer], {"one": 6, "two": 7}[name],
+                                      f"    {MARKER}", f"own {name}: Handle")
+            errors.append(moved_value(use, prior, formal))
+        yield caller, version, text, errors
+    yield caller, 3, originals[caller], []
+
+
+def project_sources(root, *, named):
+    template = (CASES / "project/Transfer.ko.in").read_text(encoding="utf-8")
+    caller, peer = [root / f"src/{pkg}/Transfer.ko" for pkg in ("a", "b")]
+    sources = {p: template.replace("@PACKAGE@", p.parent.name).replace("@PEER@", other.parent.name)
+               for p, other in [(caller, peer), (peer, caller)]}
+    if named:
+        params = ",\n".join(f"    {MARKER}own {name}: Handle" for name in ("one", "two", "six"))
+        sources[peer] = sources[peer].replace("own h: Handle", f"\n{params}\n")
+        sources[caller] = sources[caller].replace(
+            "    send(x)\n    send(y)",
+            f"    val z = Other(3)\n    send(\n        six = {MARKER}x,\n"
+            f"        two = {MARKER}y,\n        one = {MARKER}z\n    )",
+        )
+    return sources
+
+
+def check_project(cli, lsp, root, *, named=False):
+    """每次真实项目检查的结果都与同一 LSP 会话的对应发布逐项对照。"""
     manifest = root / "project.toml"
     manifest.write_text(MANIFEST, encoding="utf-8")
-    template = (CASES / "project/Transfer.ko.in").read_text(encoding="utf-8")
-    files = [root / f"src/{pkg}/Transfer.ko" for pkg in ("a", "b")]
-    originals = {}
-    for path, peer in zip(files, reversed(files)):
-        path.parent.mkdir(parents=True)
-        text = template.replace("@PACKAGE@", path.parent.name).replace("@PEER@", peer.parent.name)
-        originals[path] = text
+    originals = project_sources(root, named=named)
+    files = list(originals)
+    for path, text in originals.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     unit, uris = source_set(cli, manifest)
     if (uris != {p.relative_to(root / "src").as_posix(): p.as_uri() for p in files}
@@ -179,19 +223,19 @@ def check_project(cli, lsp, root):
     events = [references({"uri": files[0].as_uri()}, 2)]
     versions = {p: None for p in files}
     wanted = {2: [publication(p, [], version=None) for p in files]}
-    for key, (version, path) in enumerate(product((1, 2), files), 3):
+    counts = []
+    edits = named_edits if named else transfer_edits
+    for key, (path, version, text, expected) in enumerate(edits(root, originals), 3):
         doc = {"uri": path.as_uri()}
-        text = originals[path]
-        if version == 1:
-            text = text.replace("send(y)", "send(x)")
         path.write_text(text, encoding="utf-8")
-        event = opened(doc, 1, text) if version == 1 else change(doc, 2, text)
+        event = opened(doc, 1, text) if version == 1 else change(doc, version, text)
         events.extend([event, references(doc, key)])
         versions[path] = version
-        expected = [transfer_error(root, p, peer) for p, peer in zip(files, reversed(files))
-                    if versions[p] == 1]
-        raw = cli_check(cli, root, ["--project", manifest.name], env, len(expected), 4 - len(expected))
+        # 两份样本各只有 transfer 会拒绝。影子摘要按函数计数，同函数多错仍算一次。
+        rejected = len({d["primary"]["source"] for d in expected})
+        raw = cli_check(cli, root, ["--project", manifest.name], env, rejected, 4 - rejected)
         records = [load_unique_json(line) for line in BytesIO(raw)]
+        counts.append(str(len(records)))
         if not matches_fields(records, expected):
             raise ValueError(f"project edit {key}: wrong cross-file diagnostics: {records!r}")
         wanted[key] = [
@@ -199,7 +243,8 @@ def check_project(cli, lsp, root):
                         root=root, version=versions[p]) for p in files
         ]
     check_batches(lsp_batches(lsp, env, events, unit=unit), wanted)
-    print("K02 project: CLI shadow on, LSP source-set control, diagnostics=1/2/1/0")
+    label = "named project" if named else "project"
+    print(f"K02 {label}: CLI shadow on, LSP source-set control, diagnostics={'/'.join(counts)}")
 
 
 if __name__ == "__main__":
@@ -217,3 +262,4 @@ if __name__ == "__main__":
         variant.write_text(source.replace("take(", "take(" + MARKER), encoding="utf-8")
         check(cli, lsp, variant, 2, 1, MARKER)
         check_project(cli, lsp, Path(tmp).resolve())
+        check_project(cli, lsp, Path(tmp).resolve(), named=True)
