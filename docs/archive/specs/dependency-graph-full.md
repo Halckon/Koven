@@ -1269,6 +1269,7 @@ subgraph Gactive["现行 active"]
   S1469["S1469<br/>K02 工时评审窗口的历史连续性"]
   S1470["S1470<br/>K03 第二次调用的同根冲突归属"]
   S1471["S1471<br/>K04 选择分支的静态清理归属"]
+  S1472["S1472<br/>K02 单块清理的槽位与符号完整性"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2942,6 +2943,7 @@ S1417 --> S1456
 S1417 --> S1461
 S1417 --> S1465
 S1417 --> S1468
+S1417 --> S1472
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
@@ -4217,6 +4219,7 @@ S1464 --> S1466
 | SPEC-1469 | active | [1469-k02-window-lineage.md](../../specs/active/1469-k02-window-lineage.md) |
 | SPEC-1470 | active | [1470-k03-second-call-conflict.md](../../specs/active/1470-k03-second-call-conflict.md) |
 | SPEC-1471 | active | [1471-k04-when-static-drops.md](../../specs/active/1471-k04-when-static-drops.md) |
+| SPEC-1472 | active | [1472-k02-cleanup-symbols.md](../../specs/active/1472-k02-cleanup-symbols.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
