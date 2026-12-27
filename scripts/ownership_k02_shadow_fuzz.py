@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import product
 import os
 from pathlib import Path
 import random
@@ -48,6 +49,7 @@ class Step:
     root: str = ""
     action: str = ""
     formal_line: int = 0
+    target: str = ""
 
 
 def k02_statement(rng: random.Random, depth: int) -> list[Step]:
@@ -82,13 +84,16 @@ def statements(rng, depth, count):
 
 
 def sample(seed: int, name: str):
-    """Only the six outer roots can be used again, including across block exits."""
     rng = random.Random(seed)
+    return render(name, statements(rng, 0, rng.randint(3, 8)))
+
+
+def render(name, steps):
     line = ("fun f(own a: Handle, own b: Pure): Unit { "
             "var hx = Handle(1); val hy = Handle(2); "
             "var px = Pure(3); val py = Pure(4); ")
     moved, errors = {}, []
-    for step in statements(rng, 0, rng.randint(3, 8)):
+    for step in steps:
         line += step.text
         if step.action == "reset":
             moved.pop(step.root, None)
@@ -100,6 +105,9 @@ def sample(seed: int, name: str):
                 errors.append((pos, moved[step.root], step.root, step.formal_line))
             elif step.action == "move":
                 moved[step.root] = pos
+                # 仅成功的整根写入重建已有目标。新名字初次出现时没有移出历史。
+                if step.target:
+                    moved.pop(step.target, None)
 
     text = f"{PRELUDE}{line} }}\nfun main(): Unit {{}}\n"
     body_line = PRELUDE.count("\n") + 1
@@ -117,6 +125,43 @@ def sample(seed: int, name: str):
                             at(body_line, line[:origin], root), parameter(formal))
                 for pos, origin, root, formal in errors]
     return text, expected
+
+
+def transfer_cases():
+    """Cross binding recovery with live and moved assignment destinations."""
+    types = (("Handle", "a", "hx", "hy", 4, 6), ("Pure", "b", "px", "py", 3, 5))
+    flags = (False, True)
+    for spec, nested, moved, state, retry in product(types, flags, flags, ("new", "live", "empty"), flags):
+        kind, src, slot, refill, eat_line, look_line = spec
+        target = "tmp" if state == "new" else slot
+
+        def eat(root):
+            return Step(f"eat{kind}({root})", root, "move", eat_line)
+
+        def look(root):
+            return Step(f"look{kind}({root})", root, "read", look_line)
+
+        ops = []
+        if moved:
+            ops.append(eat(src))
+        if state == "empty":
+            ops.append(eat(slot))
+        lhs = "var tmp" if state == "new" else slot
+        ops.extend([Step(f"{lhs} = {src}", src, "move", target=target), look(target), eat(target)])
+        if retry:
+            ops.extend([eat(target), look(src)])
+        ops.extend([Step(f"{target} = {refill}", refill, "move", target=target),
+                    look(target), eat(target)])
+
+        steps = [Step("block { ")] if nested else []
+        for i, op in enumerate(ops):
+            if i:
+                steps.append(Step("; "))
+            steps.append(op)
+        if nested:
+            steps.append(Step(" }"))
+        name = f"k02_{kind}_{state}_block{int(nested)}_moved{int(moved)}_retry{int(retry)}.ko"
+        yield name, *render(name, steps)
 
 
 def program(seed: int) -> str:
@@ -168,14 +213,21 @@ def judge(cli: Path, name: str, root: Path, env: dict[str, str], expected):
 
 
 def fuzz(cli: Path, seeds, jobs: int, keep: Path | None):
+    def random_cases():
+        for seed in seeds:
+            name = f"k02_s{seed}.ko"
+            yield name, *sample(seed, name)
+
+    return run_cases(cli, random_cases(), jobs, keep)
+
+
+def run_cases(cli: Path, programs, jobs: int, keep: Path | None):
     stats, reasons, failures = Counter(), Counter(), []
     env = gate.k02_environment(dict(os.environ))
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         cases = []
-        for seed in seeds:
-            name = f"k02_s{seed}.ko"
-            source, expected = sample(seed, name)
+        for name, source, expected in programs:
             (root / name).write_text(source, encoding="utf-8")
             cases.append((name, expected))
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
@@ -205,14 +257,22 @@ def fuzz(cli: Path, seeds, jobs: int, keep: Path | None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/kovenc")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--count", type=int, default=200)
+    parser.add_argument("--transfers", action="store_true", help="运行固定的整根转移与恢复矩阵")
+    parser.add_argument("--seed", type=int, help="首个随机种子，默认 0")
+    parser.add_argument("--count", type=int, help="随机程序数，默认 200")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--keep", type=Path)
     parser.add_argument("--reasons", type=int, default=10)
     args = parser.parse_args()
-    seeds = range(args.seed, args.seed + args.count)
-    stats, reasons, failures = fuzz(args.cli.resolve(strict=True), seeds, args.jobs, args.keep)
+    if args.transfers and (args.seed is not None or args.count is not None):
+        parser.error("--transfers 不能与 --seed 或 --count 同用")
+    cli = args.cli.resolve(strict=True)
+    if args.transfers:
+        stats, reasons, failures = run_cases(cli, transfer_cases(), args.jobs, args.keep)
+    else:
+        start = args.seed or 0
+        count = 200 if args.count is None else args.count
+        stats, reasons, failures = fuzz(cli, range(start, start + count), args.jobs, args.keep)
     print(
         "ownership shadow k02 fuzz: "
         + " ".join(

@@ -70,6 +70,54 @@ class OwnershipK02ShadowFuzzTest(unittest.TestCase):
         self.assertIn("class Handle", k02_fuzz.program(0))
         self.assertIn("fun f(own a: Handle, own b: Pure)", k02_fuzz.program(0))
 
+    def test_transfer_matrix_covers_each_recovery_path_once(self):
+        cases = list(k02_fuzz.transfer_cases())
+        self.assertEqual(len(cases), 48)
+        self.assertEqual(len({name for name, _, _ in cases}), 48)
+        self.assertEqual(len({text for _, text, _ in cases}), 48)
+        self.assertEqual(sum(not errors for _, _, errors in cases), 12)
+        paths = set()
+        for name, text, errors in cases:
+            with self.subTest(name=name):
+                self.assertRegex(name, r"^[^/\\]+\.ko$")
+                body = text.splitlines()[6]
+                kind, src, dest, spare = (("Handle", "a", "hx", "hy") if " = a;" in body
+                                          else ("Pure", "b", "px", "py"))
+                before, after = body.split(f" = {src}; ")
+                moved = f"eat{kind}({src})" in before
+                if before.endswith("var tmp"):
+                    target, state = "tmp", "new"
+                else:
+                    self.assertTrue(before.endswith(dest))
+                    target = dest
+                    state = "empty" if f"eat{kind}({dest})" in before else "live"
+                retry = f"look{kind}({src})" in after
+                uses = f"look{kind}({target}); eat{kind}({target})"
+                extra = f"eat{kind}({target}); look{kind}({src}); " if retry else ""
+                self.assertTrue(after.startswith(f"{uses}; {extra}{target} = {spare}; {uses}"))
+                paths.add((kind, "block {" in body, moved, state, retry))
+                # Only a failed write into an empty target adds two initial bad uses.
+                initial_errors = 0 if not moved else (3 if state == "empty" else 1)
+                self.assertEqual(len(errors), initial_errors + (2 if retry else 0))
+        self.assertEqual(len(paths), 48)
+
+    def test_failed_binding_and_failed_replacement_keep_distinct_move_histories(self):
+        def positions(fragment):
+            [errors] = [errors for _, text, errors in k02_fuzz.transfer_cases()
+                        if "block {" not in text and fragment in text]
+            return [(e["primary"]["byte_start"], [d["location"]["byte_start"] for d in e["details"]])
+                    for e in errors]
+
+        # A failed initializer still binds tmp. Only its second consumption fails.
+        self.assertEqual(positions("eatHandle(a); var tmp = a; lookHandle(tmp); "
+                                   "eatHandle(tmp); eatHandle(tmp); lookHandle(a)"),
+                         [(346, [332]), (392, [376, 114]), (409, [332, 184])])
+        # A failed replacement leaves hx empty. Neither bad call may refresh its origin.
+        self.assertEqual(positions("eatHandle(a); eatHandle(hx); hx = a; lookHandle(hx); "
+                                   "eatHandle(hx); eatHandle(hx); lookHandle(a)"),
+                         [(356, [332]), (370, [346, 184]), (385, [346, 114]),
+                          (400, [346, 114]), (416, [332, 184])])
+
     def test_other_functions_cannot_mask_an_uncompared_seed(self):
         head = ("ownership-shadow-k02: functions=6 agree_diag=0 agree_cleanup=5 without_unit_drops=0 "
                 "divergences=0 out_of_scope=1 frontend_unsupported=0\n")
