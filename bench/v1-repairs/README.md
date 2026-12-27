@@ -102,3 +102,26 @@ python3 -B bench/v1-repairs/ledger_delta.py "$WORK" "$CLI" "$WORK/before-fx/benc
 汇率对照也包含流水重估。固定批次、普通批次、反向交易和交易符号后的结算批次分别检查。
 include_checks.py 另在临时目录对照实际文件名与诊断，覆盖 8 项上游对照和 9 项路径限制。
 该实现要求目录与文件在读取期间稳定；不能把目录枚举当作防止并发替换文件的保证。
+
+## 定向复跑 Ledger 与 wc
+
+复用上述 WORK、CLI 和已固定版本的 Ledger 上游目录。日常报表改动只运行以下命令。
+默认 stage 生成更新程序，--before-reports 生成 #997 的程序。每次使用新的输出目录。
+
+```sh
+python3 -B bench/v1-repairs/stage.py "$WORK/previous" --before-reports
+python3 -B bench/v1-repairs/stage.py "$WORK/current"
+python3 -B bench/v1-repairs/ledger_delta.py --reports "$WORK" "$CLI" \
+    "$WORK/previous/bench/v1" "$WORK/current/bench/v1" "$WORK/reports"
+for version in previous current; do
+    "$CLI" build --project "$WORK/$version/bench/v1/text/project.toml" \
+        --entry wc.run -o "$WORK/$version-wc"
+done
+python3 -B bench/v1-repairs/programs/wc_checks.py "$WORK/current-wc" --previous "$WORK/previous-wc"
+```
+
+报表模式固定原版 211 条命令、#997 在两端一致的 116 条通过记录与本轮新增的 21 项。
+原始退出状态和输出仍逐条比较，另验颜色、批次、UUID 与 541 条汇率和报表对照。
+不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30 条 UTF-8
+定向样本，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
+en_US.UTF-8 时，可使用 wc_checks.py /path/to/wc --gnu 复核样本。
