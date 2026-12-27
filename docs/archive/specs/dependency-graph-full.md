@@ -1275,6 +1275,7 @@ subgraph Gactive["现行 active"]
   S1476["S1476<br/>K02 独立回放凭据与原函数绑定"]
   S1477["S1477<br/>K02 生成样本逐次移出与正式诊断核销"]
   S1479["S1479<br/>K02 接管评审的收益与独立回放联合核对"]
+  S1480["S1480<br/>K02 离线独立构造整单元移出诊断"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2954,6 +2955,7 @@ S1417 --> S1475
 S1417 --> S1476
 S1417 --> S1477
 S1417 --> S1479
+S1417 --> S1480
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
@@ -4235,6 +4237,7 @@ S1464 --> S1466
 | SPEC-1476 | active | [1476-k02-replay-identity.md](../../specs/active/1476-k02-replay-identity.md) |
 | SPEC-1477 | active | [1477-k02-generated-move-oracle.md](../../specs/active/1477-k02-generated-move-oracle.md) |
 | SPEC-1479 | active | [1479-k02-review-preflight.md](../../specs/active/1479-k02-review-preflight.md) |
+| SPEC-1480 | active | [1480-k02-offline-diagnostic-candidate.md](../../specs/active/1480-k02-offline-diagnostic-candidate.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

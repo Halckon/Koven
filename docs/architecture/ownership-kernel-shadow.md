@@ -52,6 +52,8 @@
   按值、共享及独占传参均要求标签位于历史移动点之后，声明文件与区间一致。
   [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
   已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
+  [离线诊断候选](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/candidate.rs)以完整内核拒绝序列和同轮定型结果
+  构造直线一元整根消费调用的 L0131，按函数及单元核对正式诊断对象。没有接入 CLI 或 LSP。
   投影直接读取当前源码快照，保留声明的 `SourceId` 与区间，回放时再核对完整源码长度和基本块区间。
   拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝可对照正式产物。
   对 `rejected.ko` 的 `take`，[历史单文件前端测试](../../crates/lang-frontend/src/ownership_checking/checker/k02_rejected.rs)
