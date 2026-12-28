@@ -9,18 +9,15 @@ from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
 # Lock the previous two-host inventory. New matches are separate.
-PREVIOUS = "1e9d550a764aaed4ce16ec77caecac424ce0394c4e7ed6297b44b77648900e40"
+PREVIOUS = "d486a791439e31e2adb994c3f9ce953c34251ea198e851618cfccbece4482562"
 ADDED = {
-    "baseline/opt-no-rounding.test#81",
-    "regress/14DB77E7.test#18",
-    "regress/9E0E606D.test#19",
-    "regress/A560FDAD.test#85",
-    "regress/BFD3FBE1.test#16",
-    "regress/cov4-directive-apply-fixed.test#15",
-    "regress/coverage-history-revalued.test#22",
-    "regress/unrealized-excluded-reports.test#72",
-    "regress/unrealized-excluded-reports.test#76",
-    "regress/unrealized-excluded-reports.test#214",
+    "baseline/opt-exchange.test#103",
+    "baseline/opt-exchange.test#136",
+    "regress/3FE26304.test#74",
+    "regress/cov9-history-map-prices.test#20",
+    "regress/coverage-wave7-history-edge.test#33",
+    "regress/unrealized-footing-two-lots.test#76",
+    "regress/unrealized-lot-price-fallback.test#39",
 }
 
 
@@ -45,7 +42,18 @@ def main(work, compiler, programs, output):
     print("Ledger reports", summary["results"])
     subprocess.run([sys.executable, "-B", programs/"ledger_records_upstream.py", work/"upstream/ledger",
                     work/"upstream/bin/ledger", folder/"ledger", output/"extra.json"], check=True, timeout=120)
-    for name in ("fixed", "price_precision"):
+    for name in ("revaluation", "exchange"):
+        subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), work/"upstream/ledger",
+                        work/"upstream/bin/ledger", folder/"ledger", output/(name+".json")], check=True, timeout=180)
+    for name in ("fx", "settlement"):
+        path = output/(name+".json")
+        subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), folder/"ledger", path],
+                       cwd=work, check=True, timeout=180)
+        rows = json.loads(path.read_bytes())
+        size = 849 if name == "fx" else 69
+        if len(rows) != size or not all(row["match"] for row in rows):
+            raise ValueError(("incomplete or divergent Ledger supplement", name))
+    for name in ("fixed", "price_precision", "round"):
         subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), work/"upstream/bin/ledger",
                         folder/"ledger", output/(name+".json")], check=True, timeout=120)
     subprocess.run([sys.executable, "-B", programs/"ledger_record_checks.py", work/"upstream/bin/ledger",

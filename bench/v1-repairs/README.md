@@ -248,7 +248,7 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 182 个已通过的退出码与双流摘要为基线，另要求 ADDED 中十项通过。
+posting_reports.py 以 192 个已通过的退出码与双流摘要为基线，另要求 ADDED 中七项通过。
 terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 101 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
@@ -622,6 +622,29 @@ python3 -B bench/v1-repairs/book_probes.py "$CLI" "$OUT/ledger-probes.json" --le
 ledger-probes 独立核对两种入口。nested 逐次下标读取遇到 L0164，改用只借用一条 Entry 的辅助函数。
 lines 在临时行序列的循环体内提前返回并传递 inout，构建报 UnsupportedNode，先绑定行序列即可运行。
 允许编译器将来直接通过并输出 ok。原 Rust Book 探针仍使用无 --ledger 的命令。
+
+### Ledger 重估、舍入与多目标汇兑
+
+在固定的 Ledger 81c26c7b 上运行 posting_reports.py，使用上面的 WORK、CLI 和新导出的 p。
+参考程序位于 WORK/upstream/bin/ledger。工作目录下会创建独立的 ledger-suite 目录。
+不要合计各组条数，部分命令和派生输入有重叠。
+
+```sh
+python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$WORK/revaluation"
+```
+
+- revaluation_checks.py 检查 316 条。覆盖先汇总再显示、恰好半分、首次报价、已清算子集、
+  期末重估、连续报价后卖出，以及排序后调整行与收款人。
+- round_checks.py 检查 103 条，其中 28 条与上一组输入及参数相同。
+  显式 --round 的普通流水按报告日给分录估值，不再重复叠加逐日行情。
+- exchange_checks.py 检查 50 条。其中 8 条复用 211 条内的上游命令。
+  检查多目标切换、计价币种抵消、强制换汇和按金额筛选。保留 --unround 的独立路径。
+- 同一可执行文件再跑 fx_checks.py 与 settlement_checks.py。结算失败案例中有 4 条只比较
+  退出码、标准输出及不平衡诊断类别，源码摘录和批次注解存在差异。
+
+book_probes.py --ledger 还验证 map_index。下标按值读取 MoveOnly 字符串违反 Guide 第 12 章，
+两种入口均应报 L0136。先判断键存在再用 requireValue 借用可输出 USD 和 BBB。
+同日报价直接保存已求得的 Amount 并借用，避免为币种名另建表或重复克隆。
 
 ## clox 会话与文件对照
 
