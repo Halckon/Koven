@@ -89,7 +89,8 @@ def main(cli, output, suite):
     root = ROOT.with_name(suite + "-probes")
     outputs = {
         "book": OUTPUTS,
-        "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n"},
+        "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
+                   "map_iteration": b"USD\n12\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
