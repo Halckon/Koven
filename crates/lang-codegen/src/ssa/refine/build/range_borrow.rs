@@ -568,7 +568,10 @@ impl Builder<'_, '_> {
     ) -> Result<Option<BorrowCallOperand>, LoweringError> {
         let root = self.ungrouped_expr(expression)?;
         let id = self.unit(root);
-        if copy_to.is_none() && self.inputs.typed.aggregate_projection(id).is_some() {
+        if copy_to.is_none()
+            && self.inputs.typed.aggregate_projection(id).is_some()
+            && self.inputs.result_read(expression).is_none()
+        {
             let mut created = Vec::new();
             let Some(loan) = self.clone_field_loan(root, &mut created, span)? else {
                 return Ok(None);

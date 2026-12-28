@@ -106,6 +106,9 @@ impl DropPlanner<'_, '_> {
                 .expression(expression, DropExpressionUse::Read, state)
                 .map(|continues| (continues, None));
         }
+        if self.checker.borrow_read_fact(expression)?.is_some() {
+            return self.result_read_operand(expression, state);
+        }
         if self.checker.is_binary_element_read(expression)? {
             return self.element_read_operand(expression, state);
         }

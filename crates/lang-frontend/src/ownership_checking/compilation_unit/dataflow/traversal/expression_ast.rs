@@ -1,5 +1,5 @@
 //! AST dispatch after typed operations and the direct short-circuit chain.
-use super::super::{ActiveLoanOwner, places::MemberPlaceRoute};
+use super::super::places::MemberPlaceRoute;
 use super::{
     AccessKind, Checker, Expression, ExpressionId, ExpressionUse, Flows, OwnershipCheckingError,
     State,
@@ -157,6 +157,7 @@ impl Checker<'_> {
                 } else if self.uses_string_binary_operands(left, operator, right)
                     || self.is_nominal_comparison(id, left)
                     || self.reads_element_operand(left, operator, right)?
+                    || self.compares_borrow_result(left, operator, right)?
                 {
                     self.check_binary_read(id, left, right, state)
                 } else {
@@ -257,6 +258,8 @@ impl Checker<'_> {
             if let StringPart::Interpolation { expression, .. } = part {
                 flows = if self.is_element_read(expression)? {
                     self.chain_element_read(flows, id, expression)?
+                } else if let Some(call) = self.borrow_result_read(expression)? {
+                    self.chain_borrow_result(flows, id, expression, call)?
                 } else {
                     self.chain_expression(flows, expression, ExpressionUse::Read)?
                 };
@@ -281,10 +284,7 @@ impl Checker<'_> {
             }
         }
         // 元素借用保持到整个字符串完成，正常出口与提前退出各自结束。
-        let owner = ActiveLoanOwner::BinaryRead(self.unit_expression(id));
-        for edge in flows.states_mut() {
-            edge.loans.retain(|loan| loan.owner != owner);
-        }
+        self.end_held_reads(id, &mut flows);
         Ok(flows)
     }
 
@@ -393,6 +393,11 @@ impl Checker<'_> {
         state: State,
         usage: ExpressionUse,
     ) -> Result<Flows, OwnershipCheckingError> {
+        if let Some(call) = self.copied_result_member(id)? {
+            let mut flows = self.chain_borrow_result(Flows::next(state), id, id, call)?;
+            self.end_held_reads(id, &mut flows);
+            return Ok(flows);
+        }
         if let Some(owner) = self.box_value_owner(id)? {
             let diagnostic_count = self.diagnostics.len();
             let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;

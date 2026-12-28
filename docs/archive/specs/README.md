@@ -1489,3 +1489,4 @@
 - [SPEC-1399](1399-v1-n03-elvis-call-left.md)：Elvis 左侧直接接调用与元素
 - [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression
 - [SPEC-1522](1522-v1-n03-excluded-case-payload.md)：排除一个 case 后读取另一个 case 的载荷
+- [SPEC-1521](1521-v1-s3-borrowed-result-reads.md)：借用结果直接用在只读位置

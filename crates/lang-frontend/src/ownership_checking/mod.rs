@@ -93,7 +93,7 @@ use crate::{
 
 pub use borrow_result::{
     BorrowBindingEndFact, BorrowBindingFact, BorrowBindingStorage, BorrowCallUseFact,
-    BorrowRebindFact, BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan,
+    BorrowReadFact, BorrowRebindFact, BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan,
     NamedRangeLoopTransfer, RangeReturnOriginFact, RangeUseFact, RangeUseSite,
 };
 pub use callable_provenance::{
