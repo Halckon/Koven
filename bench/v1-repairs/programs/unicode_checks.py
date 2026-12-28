@@ -5,8 +5,20 @@ import subprocess
 import tempfile
 
 
+# A POSIX name closes only its own brackets. In a range starting with
+# an escape, the second '-' can be the upper endpoint.
+CLASS_PATTERNS = (
+    # Unicode properties are whole members, never range endpoints.
+    rb'[\pL-\x20]', rb'[\p{Lu}-\x20]', rb'[\p{^L}-\x20]', rb'[\p{Greek}-\x25]',
+    b'[[:alnum:]{1001}]', b'[[:alpha:](?=]',
+    rb'[\n--\x20]', rb'[\x00--\x20]', rb'[\012--\x20]',
+)
+
+
 def cases():
     for mode in ([], ["-c"]):
+        for pattern in CLASS_PATTERNS:
+            yield [*mode, '{ print match("x",$0) }'], pattern+b'\n'
         # A bad byte is valid input, a replacement, or a single literal
         # separator. Only an actual regex pattern must be valid UTF-8.
         yield [*mode, r'BEGIN { x="A\xffB"; print split(x,a,"\xff"),a[1],a[2]; print match(x,"�"),RLENGTH }'], b''
@@ -75,6 +87,24 @@ def cases():
 
 def invalid_patterns():
     for mode in ([], ["-c"]):
+        # The wrapper supplies ')' at end of input, never at a bad byte.
+        for atom in (rb'\t', rb'\x20', rb'\051', b'!', b')', b'*', rb'\x2A', b'a'):
+            for suffix in (b'', b'\xff'):
+                yield [*mode, '{ print match("x",$0) }'], b'[' + atom + b'-' + suffix + b'\n'
+        # Only operators outside the class are syntax. Descending ranges
+        # and invalid names inside the class still precede a bad byte.
+        for pattern in (*CLASS_PATTERNS, b'[[:alnum:]]{1001}', b'[[:alpha:]](?=)',
+                        rb'[\x61-\x41]', rb'[\d--\x20]', b'[[:nope:]]'):
+            yield [*mode, '{ print match("x",$0) }'], pattern+b'\xff\n'
+        # A malformed byte inside a closed property is reported only up
+        # to '}'. Without '}', the diagnostic reaches the wrapper's ')'.
+        for pattern in (
+            rb'[\PL-\x20]' + b'\xff', rb'[\P{Lu}-\x20]' + b'\xff',
+            rb'[\pL--\x20]', rb'[\P{Lu}--\x20]', rb'[\pL-\xZZ]', rb'[x-\pL]',
+            rb'[\p', rb'[\P]', rb'[\p{Lu]', rb'[\P{^}]', rb'[\p{}]', rb'[\p0]',
+            b'[\\p\x80-L]', b'[\\P{Lu\x80tail}]\xff', b'[\\p{\xff}]', b'[\\p{L\x80tail]',
+        ):
+            yield [*mode, '{ print match("x",$0) }'], pattern+b'\n'
         # Compare whichever failure is reached first. The invalid UTF-8
         # span ends at the closing \E only inside a quoted literal.
         for pattern in (
@@ -87,6 +117,22 @@ def invalid_patterns():
             r'\\q', r'*',
         ):
             yield [*mode, 'BEGIN { r="'+pattern+'"; print match("*",r) }'], b''
+        # Pass raw patterns through stdin to avoid the AWK string lexer's
+        # own escapes. Check both error priority and the exact error span.
+        for pattern in (
+            b'{2}', b'{0,}?', b'a|{1,3}', b'a{3,2}?', b'a{1001}', b'a{0,1001}',
+            b'a{999999999999999999999}', b'a+?{2}?', b'a{2}{3}', b'a{2,}?*',
+            b'a{01}', b'a{2,03}', b'a{2,', b'a{1000}', b'[{2}]', rb'\{2}',
+            rb'\xG0', rb'\x0G', rb'\xG', rb'\x', rb'\x{}', rb'\x{110000}',
+            rb'\x{12z}', rb'\x{10ffff}', rb'\x{2', rb'\x20', rb'[\xGG]',
+            rb'\Q\xZZ\E', rb'\x{41}**', rb'\\xGG',
+            rb'[a-\x00]', rb'[a-\x{41}]', rb'[a-\x61]', rb'[a-\xG0]',
+            b'(?=', b'(?!', b'(?P', b'(?i-mZ', b'(?i--', b'(?-:', b'(?i-)',
+            b'(?i)*', b'a(?i)*', b'(?im-sU:*', b'(?P<n>*', b'(?<n>+',
+            b'(?P<bad-name>', b'(?<>', b'(?<_1>a)', b'(?<no-end',
+            b'(?<name\x80tail>', b'(?P<bad-\x80>', b'(?\x80=', b'\x80{1001}',
+        ):
+            yield [*mode, '{ print "before"; print match("x",$0) }'], pattern+b'\xff!\n'
         for program in (
             r'BEGIN { x="\xff"; y="\x80"; print match(x,y) }',
             r'BEGIN { print "before"; print "abc" ~ "a\xff"; print "after" }',
@@ -153,7 +199,7 @@ def check(candidate, reference):
             if expected != actual:
                 print(args, expected, actual)
                 failures += 1
-    if total != 324:
+    if total != 560:
         raise ValueError("incomplete Unicode probes")
     print(total-failures, "/", total)
     return int(bool(failures))
