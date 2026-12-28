@@ -142,6 +142,7 @@ struct SelectedEntry {
     source_unit: SourceUnitId,
     text: String,
     guarded_roots: Option<[SourceReceipt; 4]>,
+    cf_x04_roots: Option<[SourceReceipt; 3]>,
 }
 
 // Exact original Result callback test cases; neither accepts arbitrary user text.
@@ -176,6 +177,7 @@ enum ObservationScope {
     #[default]
     Frozen,
     GuardedQuad([String; 4]),
+    CfX04EarlyReturn,
     ResultCallback(ResultCallbackCase),
 }
 
@@ -183,7 +185,7 @@ impl ObservationScope {
     fn selector(&self) -> &[&str] {
         match self {
             Self::Frozen => &["app", "main"],
-            Self::GuardedQuad(_) | Self::ResultCallback(_) => &["main"],
+            Self::GuardedQuad(_) | Self::ResultCallback(_) | Self::CfX04EarlyReturn => &["main"],
         }
     }
 }
@@ -239,6 +241,19 @@ pub(crate) fn observe_guarded_quad_build(
         arguments,
         message_format,
         ObservationScope::GuardedQuad(authored.map(str::to_owned)),
+    )
+}
+
+// This scope accepts only the fixed original CF-X04 three-root fixture,
+// never arbitrary unqualified-main Project input.
+pub(crate) fn observe_cf_x04_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
+    observe_scoped_build(
+        arguments,
+        message_format,
+        ObservationScope::CfX04EarlyReturn,
     )
 }
 
@@ -362,6 +377,19 @@ pub(crate) fn emit_object(
                     }
                 }
             }
+            if let Some(roots) = &selected.cf_x04_roots {
+                for expected in roots {
+                    let mut rows = receipt
+                        .sources
+                        .iter()
+                        .filter(|row| row.source_id == expected.source_id);
+                    if rows.next() != Some(expected) || rows.next().is_some() {
+                        return Err(
+                            "CF-X04 exact host roots differ from actual emitter registry".into(),
+                        );
+                    }
+                }
+            }
             let actual = FileEvidence::read(object)?;
             if receipt.object_path != object
                 || receipt.object_bytes != actual.bytes
@@ -462,6 +490,7 @@ pub(crate) fn selected_entry(
                 }
                 None
             }
+            ObservationScope::CfX04EarlyReturn => None,
             ObservationScope::GuardedQuad(expected) => {
                 if admission != ProjectAdmission::PreparedResource
                     || index
@@ -483,6 +512,19 @@ pub(crate) fn selected_entry(
                 )?)
             }
         };
+        let cf_x04_roots = if matches!(&capture.scope, ObservationScope::CfX04EarlyReturn) {
+            if index
+                .packages()
+                .get(actual.package().index())
+                .and_then(|pkg| pkg.name())
+                .is_none_or(|package| !package.segments().is_empty())
+            {
+                return Err("CF-X04 observation requires exact unqualified main".into());
+            }
+            Some(cf_x04_root_registry(snapshot, names, root_sources, source)?)
+        } else {
+            None
+        };
         if capture.selected.is_some()
             || request.selector != selector
             || actual.id() != declaration
@@ -498,6 +540,7 @@ pub(crate) fn selected_entry(
         }
         capture.selected = Some(SelectedEntry {
             guarded_roots,
+            cf_x04_roots,
             admission,
             declaration,
             source,
@@ -510,6 +553,89 @@ pub(crate) fn selected_entry(
         });
         Ok(())
     });
+}
+
+fn cf_x04_root_registry(
+    snapshot: &UnitNameSnapshot,
+    names: &ValidatedCompilationUnitNames,
+    root_sources: &[SourceId],
+    entry: SourceId,
+) -> Result<[SourceReceipt; 3], String> {
+    let [a, b, c] = root_sources else {
+        return Err("CF-X04 requires exactly three actual Project roots".into());
+    };
+    let roots = [*a, *b, *c];
+    if roots
+        .iter()
+        .enumerate()
+        .any(|(i, id)| roots[..i].contains(id))
+    {
+        return Err("ambiguous CF-X04 Project roots".into());
+    }
+    let inputs = snapshot.inputs();
+    let index = names.names().index();
+    let mut result = Vec::with_capacity(3);
+    for (path, expected) in [
+        (
+            "Main.ko",
+            include_str!("frozen_project_routes/cf_x04/Main.ko.in"),
+        ),
+        (
+            "SinkFirst.ko",
+            include_str!("frozen_project_routes/cf_x04/SinkFirst.ko.in"),
+        ),
+        (
+            "SinkSecond.ko",
+            include_str!("frozen_project_routes/cf_x04/SinkSecond.ko.in"),
+        ),
+    ] {
+        let [input] = inputs
+            .iter()
+            .filter(|input| {
+                roots.contains(&input.source_id())
+                    && input.root_identity() == Some("src")
+                    && input.logical_path() == Some(path)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            return Err(format!("missing or ambiguous CF-X04 root {path}"));
+        };
+        let id = input.source_id();
+        let actual = snapshot
+            .sources()
+            .source_text(id)
+            .map_err(|e| format!("CF-X04 source: {e:?}"))?;
+        if input.parsed().source_id() != id
+            || actual != expected
+            || (path == "Main.ko") != (id == entry)
+        {
+            return Err(format!("incorrect CF-X04 source/entry identity {path}"));
+        }
+        let mut matching = index
+            .source_units()
+            .iter()
+            .filter(|row| row.source_id() == id);
+        let unit = matching.next().ok_or("missing CF-X04 source unit")?;
+        if matching.next().is_some()
+            || index.source_units().get(unit.id().index()) != Some(unit)
+            || unit.project_name().is_some()
+            || result
+                .iter()
+                .any(|row: &SourceReceipt| row.source_unit == unit.id() || row.source_id == id)
+        {
+            return Err("ambiguous CF-X04 source unit or dependency graph".into());
+        }
+        result.push(SourceReceipt {
+            source_id: id,
+            source_unit: unit.id(),
+            root_identity: Some("src".into()),
+            logical_path: Some(path.into()),
+            text: actual.into(),
+        });
+    }
+    result
+        .try_into()
+        .map_err(|_| "incorrect CF-X04 registry cardinality".into())
 }
 
 fn guarded_root_registry(

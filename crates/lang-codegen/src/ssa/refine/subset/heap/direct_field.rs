@@ -1,7 +1,8 @@
 //! Direct borrowed scalar reads through the imported owner.
 use super::*;
 use lang_frontend::{
-    name_resolution::{ScopeKind, SymbolKind},
+    ast::ItemId,
+    name_resolution::{DeclarationId, ScopeKind, SymbolKind, UnitSymbolId},
     parser::{FunctionBody, FunctionForm, Item, NameMarker, Statement},
     type_checking::{BuiltinType, CallableResultSource, UnitCallableTarget},
 };
@@ -107,6 +108,21 @@ impl Checker<'_, '_> {
         {
             return None;
         }
+        self.prove_direct_int_getter(method, owner, receiver.ty, item, expression)
+    }
+
+    /// The same source/typed getter proof is shared by the ordinary imported
+    /// entry-loan forwarder. It authenticates the target, not its caller.
+    pub(in crate::ssa::refine::subset) fn prove_direct_int_getter(
+        &self,
+        method: UnitSymbolId,
+        owner: DeclarationId,
+        receiver_ty: UnitTypeId,
+        item: ItemId,
+        expression: ExpressionId,
+    ) -> Option<()> {
+        let inputs = self.inputs;
+        let int = inputs.typed.types().builtin(BuiltinType::Int)?;
         let names = inputs.names.names();
         let record = names.index().declarations().get(owner.index())?;
         let source = names.source_units().get(inputs.source_unit.index())?;
@@ -132,7 +148,7 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let (nominal, arguments) = self.class_signature(receiver.ty)?;
+        let (nominal, arguments) = self.class_signature(receiver_ty)?;
         // The original one-field, one-member nominal is deliberately closed.
         // Selection needs neither a whole-Unit scan nor a per-member linear scan.
         let [field] = nominal.fields() else {
@@ -144,13 +160,13 @@ impl Checker<'_, '_> {
         let checked_receiver = signature.receiver()?;
         let field_symbol = resolution.symbols().get(field.symbol().symbol().index())?;
         if nominal.declaration() != owner
-            || nominal.ty() != receiver.ty
+            || nominal.ty() != receiver_ty
             || nominal.symbol().source_unit() != inputs.source_unit
             || names.declaration_symbol(owner) != Some(nominal.symbol())
             || !arguments.is_empty()
             || !nominal.type_parameters().is_empty()
-            || !self.closed_nonresource_class(receiver.ty)
-            || inputs.typed.copyability(receiver.ty) != Copyability::MoveOnly
+            || !self.closed_nonresource_class(receiver_ty)
+            || inputs.typed.copyability(receiver_ty) != Copyability::MoveOnly
             || inputs.typed.copyability(int) != Copyability::Copyable
             || field.ty() != int
             || field.symbol().source_unit() != inputs.source_unit
@@ -159,7 +175,7 @@ impl Checker<'_, '_> {
             || field_symbol.kind() != SymbolKind::Field
             || field_symbol.span().source_id() != registered.source_id()
             || inputs.sources.slice(field_symbol.span()).ok()? != field.name()
-            || signature.target() != key.target()
+            || signature.target() != UnitCallableTarget::Symbol(method)
             || signature.name_span() != symbol.span()
             || signature.return_type() != int
             || signature.result_source() != CallableResultSource::Owned
@@ -168,7 +184,7 @@ impl Checker<'_, '_> {
             || !signature.parameters().is_empty()
             || !signature.type_parameters().is_empty()
             || checked_receiver.mode() != ParameterMode::Borrow
-            || checked_receiver.ty() != receiver.ty
+            || checked_receiver.ty() != receiver_ty
         {
             return None;
         }
@@ -243,7 +259,7 @@ impl Checker<'_, '_> {
             && projection.field() == field.symbol()
             && projection.ty() == int
             && inputs.typed.expression_type(id) == Some(int)
-            && inputs.typed.expression_type(this_id) == Some(receiver.ty)
+            && inputs.typed.expression_type(this_id) == Some(receiver_ty)
             && inputs.typed.expression_falls_through(id) == Some(true)
             && inputs.typed.expression_falls_through(this_id) == Some(true)
             && !index.r05_typed_effect_present(inputs.typed, id)

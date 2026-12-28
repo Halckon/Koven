@@ -8,6 +8,7 @@ mod c1_asymmetric_nullable;
 mod canonical_std_graph;
 mod cb_prebound_map;
 mod cf_guarded_complementary;
+mod cf_x04_early_return;
 mod companion_factory;
 mod cross_file_value_if;
 mod dead_callable_returning_if;

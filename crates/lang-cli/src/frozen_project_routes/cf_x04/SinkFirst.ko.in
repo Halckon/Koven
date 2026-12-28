@@ -1,0 +1,1 @@
+fun sinkFirst(own item: Guard): Unit { println("take first") }

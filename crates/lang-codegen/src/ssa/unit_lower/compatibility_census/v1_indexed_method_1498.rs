@@ -30,6 +30,7 @@ use lang_frontend::{
 };
 
 mod adjacent;
+mod helper_forward;
 mod peer_member;
 mod strict_physical;
 
@@ -276,6 +277,7 @@ fn observe_cases(strict: bool) {
             assert_eq!(fact.kind(), UnitReceiverOwnershipKind::SharedLoan);
             assert!(!fact.is_receiver_reservation());
             assert!(fact.activation_point().is_none());
+            let mut helper_span = None;
             if case.label != "read-helper" {
                 assert_eq!(operand, index);
                 let UnitReceiverOwnershipTarget::Place(place) = fact.target() else {
@@ -291,6 +293,56 @@ fn observe_cases(strict: bool) {
                 assert_eq!(sources.slice(span(operand)), Ok("p"));
                 let helper = exact("numberOf(peers[0])");
                 let descriptor = typed.call(helper).expect("actual helper descriptor");
+                let UnitCallTarget::Declaration(declaration) = descriptor.target() else {
+                    panic!("actual ordinary helper declaration")
+                };
+                let declared = &names.index().declarations()[declaration.index()];
+                assert_eq!(declared.id(), declaration);
+                assert_eq!(declared.source_unit(), unit);
+                assert_eq!(declared.kind(), SymbolKind::Function);
+                assert_eq!(sources.slice(declared.name_span()), Ok("numberOf"));
+                let scope = ast.items().get(declared.root()).unwrap().span();
+                assert_eq!(scope.source_id(), source);
+                assert!(scope.start() <= span(member).start() && span(member).end() <= scope.end());
+                helper_span = Some(scope);
+                let [reference] = names.references_at(unit, span(operand)) else {
+                    panic!("one actual helper formal reference")
+                };
+                let UnitReferenceTarget::Symbol(formal) = reference.target() else {
+                    panic!("actual imported helper formal")
+                };
+                assert_eq!(sources.slice(symbol(*formal).span()), Ok("p"));
+                assert_eq!(typed.symbol_type(*formal), Some(receiver.ty()));
+                assert_eq!(
+                    owned.binding_kind(*formal),
+                    Some(lang_frontend::ownership_checking::OwnershipBindingKind::Shared)
+                );
+                assert!(
+                    matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place) if place.is_root() && place.root() == *formal)
+                );
+                assert_eq!(fact.begin_span(), span(operand));
+                assert_eq!(fact.end_span(), span(member));
+                assert_eq!(owned.call_may_dispatch(member), Some(true));
+                let [end] = owned
+                    .receiver_call_return_ends()
+                    .iter()
+                    .filter(|end| end.receiver().call() == member)
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual receiver CallReturn End receipt")
+                };
+                assert_eq!(end.receiver(), fact);
+                assert_eq!(
+                    end.point(),
+                    lang_frontend::ownership_checking::UnitDropPoint::CallReturn(member)
+                );
+                let [argument] = descriptor.arguments() else {
+                    panic!("one actual outer indexed helper argument")
+                };
+                assert_eq!(argument.argument_index(), 0);
+                assert_eq!(argument.parameter_index(), 0);
+                assert_eq!(argument.mode(), ParameterMode::Borrow);
+                assert_eq!(argument.parameter_type(), receiver.ty());
                 println!(
                     "helper typed mapping={:?} actual loans={:?}",
                     descriptor.arguments(),
@@ -323,9 +375,13 @@ fn observe_cases(strict: bool) {
                     .collect::<Vec<_>>()
             );
 
+            let scopes = [main_span, method_span]
+                .into_iter()
+                .chain(helper_span)
+                .collect::<Vec<_>>();
             let (((lowered, routes), visited), events) =
                 indexed_member_trace::observe((member, span(member)), || {
-                    route_gate_trace::observe_partial(&[main_span, method_span], || {
+                    route_gate_trace::observe_partial(&scopes, || {
                         observe(|| owned_unit_process_program(&view, main.id().into()))
                     })
                 });
@@ -354,7 +410,7 @@ fn observe_cases(strict: bool) {
                         .function(plan.function())
                         .unwrap();
                     assert_eq!(entry.origin, Origin::Source(main_span));
-                    if strict && case.label != "read-helper" {
+                    if strict {
                         assert!(visited);
                         let key = (entry.name.clone(), main_span.start(), main_span.end());
                         let actual = routes
@@ -366,6 +422,8 @@ fn observe_cases(strict: bool) {
                             ["refine"],
                             "original caller must retain actual Refine"
                         );
+                    }
+                    if strict && case.label != "read-helper" {
                         assert!(
                             events.iter().any(|(_, _, stage)| *stage
                                 == "indexed-mutable-member-exact-drop-passed")
@@ -417,6 +475,25 @@ fn observe_cases(strict: bool) {
                             })
                             .collect::<Vec<_>>();
                         assert_eq!(matching, ["refine"], "actual ordinary member must migrate");
+                        if let Some(helper_at) = helper_span {
+                            let helper_key = helper_forward::assert_exact_helper(
+                                &mut program,
+                                helper_at,
+                                method_span,
+                                span(member),
+                            );
+                            let matching = routes
+                                .iter()
+                                .filter_map(|(&route, rows)| {
+                                    rows.contains(&helper_key).then_some(route)
+                                })
+                                .collect::<Vec<_>>();
+                            assert_eq!(
+                                matching,
+                                ["refine"],
+                                "exact ordinary imported Shared helper must migrate"
+                            );
+                        }
                     }
                     for function in program
                         .modules

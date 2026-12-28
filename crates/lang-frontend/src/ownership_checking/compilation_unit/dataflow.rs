@@ -1,6 +1,6 @@
 //! Source-qualified body-local call ownership dataflow.
 mod assignment;
-mod borrow_binding;
+pub(super) mod borrow_binding;
 mod borrow_call_admission;
 mod borrow_call_use;
 mod borrow_cursor;

@@ -1,4 +1,5 @@
 //! An imported shared parameter can forward its entry loan without taking ownership.
+mod int_return;
 use super::{Checker, RefineBody};
 use lang_frontend::{
     ast::ExpressionId,
@@ -17,6 +18,9 @@ use lang_frontend::{
 impl Checker<'_, '_> {
     /// This is an entry-loan forwarding route, not eligible for the owned receiver receipt.
     pub(super) fn imported_receiver_route(&self) -> Option<()> {
+        if matches!(self.inputs.body, RefineBody::Expression(_)) {
+            return self.imported_receiver_int_return();
+        }
         let inputs = self.inputs;
         if inputs.receiver.is_some()
             || inputs.static_self.is_some()
