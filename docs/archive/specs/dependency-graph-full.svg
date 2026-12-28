@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1254 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1255 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1724,7 +1724,7 @@
   <path d="M 3084 2148 C 3084 2180, 3084 2216, 3084 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3084 2322 C 3084 2354, 2028 2372, 2028 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 2478 C 2028 2510, 1764 2528, 1764 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1884 2597 C 71500 2597, 71500 2744, 141116 2744" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 2634 C 1764 2666, 2028 2684, 2028 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7370,7 +7370,7 @@
   <text x="1764" y="2583" text-anchor="middle" font-size="13">SPEC-1501</text>
   <text x="1764" y="2601" text-anchor="middle" font-size="13">V1 clox 会话恢复与求</text>
   <text x="1764" y="2619" text-anchor="middle" font-size="13">值栈</text>
-  <rect x="141116" y="2716" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="2739" text-anchor="middle" font-size="13" font-weight="600">SPEC-1502</text>
-  <text x="141236" y="2757" text-anchor="middle" font-size="13">V1 xsv 连接与索引回读</text>
+  <rect x="1908" y="2716" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="2739" text-anchor="middle" font-size="13">SPEC-1502</text>
+  <text x="2028" y="2757" text-anchor="middle" font-size="13">V1 xsv 连接与索引回读</text>
 </svg>
