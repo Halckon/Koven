@@ -27,6 +27,8 @@ pub(crate) use refine::{
 mod refine_subset_tests;
 #[cfg(test)]
 mod refine_tests;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+pub(crate) use refine::per_family_override_active;
 #[cfg(test)]
 pub(crate) use refine::{observe_routing, with_per_family_lowering};
 mod lowering_support;

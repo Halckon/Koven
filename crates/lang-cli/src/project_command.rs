@@ -98,26 +98,49 @@ pub(super) fn execute_build(
         Ok(artifacts) => artifacts,
         Err(error) => return operational(format!("cannot reserve build temporaries: {error}")),
     };
-    if let Err(error) = emit_project_object(
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    let emitted = crate::project_route_observation::emit_object(
+        &manifest,
+        &selector,
+        artifacts.object(),
+        &executable,
+        || {
+            emit_project_object(
+                &manifest,
+                &selector,
+                artifacts.object(),
+                &[artifacts.object(), artifacts.executable(), &executable],
+            )
+        },
+    );
+    #[cfg(not(all(test, feature = "project-route-observation-test-support")))]
+    let emitted = emit_project_object(
         &manifest,
         &selector,
         artifacts.object(),
         &[artifacts.object(), artifacts.executable(), &executable],
-    ) {
+    );
+    if let Err(error) = emitted {
         return cleanup_build_output(render_project_error(error, message_format), &mut artifacts);
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::before_link(artifacts.object());
     if let Err(error) = link_native_object(artifacts.object(), artifacts.executable(), None) {
         return cleanup_build_output(
             operational(format!("linker failed: {error:?}")),
             &mut artifacts,
         );
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::after_link(artifacts.object(), artifacts.executable());
     if let Err(error) = artifacts.publish(&executable) {
         return cleanup_build_output(
             operational(format!("build artifact finalization failed: {error}")),
             &mut artifacts,
         );
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::published(&executable);
     CommandOutput::success(Vec::new())
 }
 

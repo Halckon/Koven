@@ -190,6 +190,12 @@ impl BuildArtifacts {
     ) -> io::Result<()> {
         #[cfg(target_os = "macos")]
         publish_directory(&self.debug_bundle, &debug_bundle_path(output))?;
+        #[cfg(all(test, feature = "project-route-observation-test-support"))]
+        crate::project_route_observation::before_publication(
+            &self.object,
+            &self.executable,
+            output,
+        );
         // hard_link 是最终单路径 no-clobber commit，不能由事先的 exists 检查替代。
         let publication = fs::hard_link(&self.executable, output);
         #[cfg(target_os = "macos")]

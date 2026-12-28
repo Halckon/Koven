@@ -1,7 +1,7 @@
 //! Test-only observations of the actual admitted N09 caller.
 use super::{CallableRoute, RefineInputs};
 use lang_frontend::{
-    ast::StatementId,
+    ast::{ExpressionId, StatementId},
     name_resolution::{SourceUnitId, UnitSymbolId},
     ownership_checking::{BorrowBindingFact, UnitDropPoint, UnitLoanTarget, UnitPreflightFacts},
     parser::ParsedFile,
@@ -18,6 +18,7 @@ pub(in crate::ssa) struct BindingCheck {
     pub(in crate::ssa) ends: Vec<UnitDropPoint>,
     pub(in crate::ssa) allowed: Option<Vec<usize>>,
     pub(in crate::ssa) scope: Option<StatementId>,
+    pub(in crate::ssa) rejected_expression: Option<(UnitExpressionId, Span)>,
 }
 
 type GateRow = ((bool, bool, bool), [Option<bool>; 4]);
@@ -32,8 +33,7 @@ struct Capture {
     span: Span,
     source_unit: SourceUnitId,
     source: &'static str,
-    binding: UnitSymbolId,
-    initializer: UnitExpressionId,
+    targets: Vec<(UnitSymbolId, UnitExpressionId)>,
     rows: Rows,
 }
 thread_local! {
@@ -66,8 +66,9 @@ pub(in crate::ssa) fn binding(
         let mut slot = slot.borrow_mut();
         if let Some(capture) = slot.as_mut()
             && file.source_id() == capture.span.source_id()
-            && fact.binding() == capture.binding
-            && fact.initializer() == capture.initializer
+            && capture
+                .targets
+                .contains(&(fact.binding(), fact.initializer()))
             && fact.marker_span().source_id() == capture.span.source_id()
             && capture.span.start() <= fact.marker_span().start()
             && fact.marker_span().end() <= capture.span.end()
@@ -83,7 +84,37 @@ pub(in crate::ssa) fn binding(
                     .collect(),
                 allowed: allowed.map(|ids| ids.iter().copied().collect()),
                 scope,
+                rejected_expression: None,
             });
+        }
+    });
+}
+
+// Record the exact expression at the actual whole-function rejection;
+// do not rerun the scan or infer the rejected expression from the error.
+pub(in crate::ssa) fn binding_frontier_rejected(
+    file: &ParsedFile,
+    marker: Span,
+    expression: ExpressionId,
+    span: Span,
+) {
+    ACTIVE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(capture) = slot.as_mut()
+            && file.source_id() == capture.span.source_id()
+            && marker.source_id() == capture.span.source_id()
+            && span.source_id() == capture.span.source_id()
+            && capture.span.start() <= span.start()
+            && span.end() <= capture.span.end()
+            && let Some(row) = capture.rows.bindings.last_mut()
+            && row.fact.marker_span() == marker
+            && capture
+                .targets
+                .contains(&(row.fact.binding(), row.fact.initializer()))
+        {
+            assert_eq!(row.rejected_expression, None);
+            row.rejected_expression =
+                Some((UnitExpressionId::new(capture.source_unit, expression), span));
         }
     });
 }
@@ -119,13 +150,26 @@ pub(in crate::ssa) fn observe<T>(
     initializer: UnitExpressionId,
     lower: impl FnOnce() -> T,
 ) -> (T, Rows) {
+    observe_bindings(span, source_unit, source, &[(binding, initializer)], lower)
+}
+
+/// Observe several authored binding frontiers in the *same* real lowering
+/// invocation. Existing single-target observers retain their exact behavior.
+pub(in crate::ssa) fn observe_bindings<T>(
+    span: Span,
+    source_unit: SourceUnitId,
+    source: &'static str,
+    targets: &[(UnitSymbolId, UnitExpressionId)],
+    lower: impl FnOnce() -> T,
+) -> (T, Rows) {
+    assert!(!targets.is_empty());
+    assert_eq!(targets.iter().collect::<BTreeSet<_>>().len(), targets.len());
     assert!(ACTIVE.with(|slot| {
         slot.replace(Some(Capture {
             span,
             source_unit,
             source,
-            binding,
-            initializer,
+            targets: targets.to_vec(),
             rows: Rows::default(),
         }))
         .is_none()

@@ -57,7 +57,7 @@ fn two_mutable_roots_keep_each_instance_and_original_move() -> Result<(), String
     Ok(())
 }
 
-// SPEC-1446：只去掉析构器。每个根的构造次数减成功移出次数，等于该根的释放次数。
+// SPEC-1484：只去掉析构器。每个根的构造次数减成功移出次数，等于该根的释放次数。
 // 纯移动值可提前释放，不将词法资源的清理时刻和顺序套用到这组对照。
 #[test]
 fn pure_overwrites_keep_release_counts_per_root() -> Result<(), String> {

@@ -102,3 +102,51 @@ python3 -B bench/v1-repairs/ledger_delta.py "$WORK" "$CLI" "$WORK/before-fx/benc
 汇率对照也包含流水重估。固定批次、普通批次、反向交易和交易符号后的结算批次分别检查。
 include_checks.py 另在临时目录对照实际文件名与诊断，覆盖 8 项上游对照和 9 项路径限制。
 该实现要求目录与文件在读取期间稳定；不能把目录枚举当作防止并发替换文件的保证。
+
+## 定向复跑 Ledger 与 wc
+
+复用上述 WORK、CLI 和已固定版本的 Ledger 上游目录。日常报表改动只运行以下命令。
+默认 stage 生成更新程序，--before-reports 生成 #997 的程序。每次使用新的输出目录。
+
+```sh
+python3 -B bench/v1-repairs/stage.py "$WORK/previous" --before-reports
+python3 -B bench/v1-repairs/stage.py "$WORK/current"
+python3 -B bench/v1-repairs/ledger_delta.py --reports "$WORK" "$CLI" \
+    "$WORK/previous/bench/v1" "$WORK/current/bench/v1" "$WORK/reports"
+for version in previous current; do
+    "$CLI" build --project "$WORK/$version/bench/v1/text/project.toml" \
+        --entry wc.run -o "$WORK/$version-wc"
+done
+python3 -B bench/v1-repairs/programs/wc_checks.py "$WORK/current-wc" --previous "$WORK/previous-wc"
+```
+
+报表模式固定原版 211 条命令、#997 在两端一致的 116 条通过记录与本轮新增的 28 项。
+原始退出状态和输出仍逐条比较，另验颜色、批次、UUID 与 765 次汇率和报表对照。
+零成本批次和未定价持仓分别验证，首次报价使用 --now 固定报告日。绘图对照以原版
+-j 和 -J 为准，另核对复写的长选项别名。借贷分列折叠的单币种金额条件按上游
+对借贷两栏的筛选顺序执行。日期分隔符不影响批次匹配，缺年样本使用显式 --now。
+另验 14 个无效日期的退出码、空标准输出与错误类别。
+另跑 69 项配平、赋值和诊断检查，其中 4 项只要求拒绝行为、标准输出及错误类别一致。
+重估行按组计算，隐藏普通分录时仍计入滚动余额。宽松赋值目前只覆盖同组同币种、
+没有省略金额、批次或交易价格的简单赋值。
+方括号虚拟分录按结算商品和批次配平。另验 8 项手写对手分录的接受和拒绝行为，
+拒绝时只核对退出码、空标准输出和错误类别，诊断布局和批次标注仍有差异。
+修复虚拟分录及 --revalued-only 后，固定集合有 144 项通过、45 项输出不同、22 项未支持。
+其中 opt-exchange.test 第 103、136 行的多目标换汇输出有变化，仍未对齐上游。
+不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30 条 UTF-8
+定向样本，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
+en_US.UTF-8 时，可使用 wc_checks.py /path/to/wc --gnu 复核样本。
+
+## 定向复跑标准流
+
+```sh
+python3 -B bench/v1-repairs/stage.py "$WORK/streams"
+python3 -B "$WORK/streams/bench/v1/byte_replay.py" "$CLI" "$WORK/byte-out"
+```
+
+只构建 sort、tsort、GoAWK、minigzip、pigz、unpigz 六个入口。运行后核对
+bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
+`--upstream "$WORK/upstream"`，额外执行 166 次 Unicode 对照与双向压缩管线，并核对内置样本。
+参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
+GoAWK 对照包括转义和拼接生成的多字节字符、非法字节、正则替换位置与单字节分隔。
+未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。

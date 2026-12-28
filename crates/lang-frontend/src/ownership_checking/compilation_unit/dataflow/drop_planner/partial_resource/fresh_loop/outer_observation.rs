@@ -22,6 +22,8 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     second_entry: Option<OwnedValue>,
     split: Option<PartialResourceEdges>,
     transfer_seen: bool,
+    return_before: bool,
+    return_rows: Option<[PlannerDropFact; 2]>,
     natural: bool,
     refused: bool,
     common: Option<common_borrow::Site>,
@@ -131,11 +133,10 @@ impl Probe {
                 .collect::<Option<Vec<_>>>()?;
             let common = common_borrow::Site::find(checker, outer, &tail);
             if let Some(second) = second
-                && (common.is_some()
-                    || checker
-                        .references_by_span
-                        .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
-                        .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == second.0))
+                && checker
+                    .references_by_span
+                    .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
+                    .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == second.0)
             {
                 return None;
             }
@@ -157,9 +158,27 @@ impl Probe {
                 carrier,
                 common.map(|site| site.call),
             )?;
-            if !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
-                || ((common.is_some() || second.is_some()) && guard.role != TransferExit::Continue)
-            {
+            let rejected = match guard.role {
+                TransferExit::Continue => false,
+                TransferExit::Break => common.is_some(),
+                TransferExit::Return => common.is_some() || second.is_none(),
+            };
+            #[cfg(test)]
+            super::super::super::lp01_return_observation::guard(
+                checker,
+                (outer, second_outer, carrier),
+                super::super::super::lp01_return_observation::GuardIdentity {
+                    loop_condition: checker.unit_expression(condition),
+                    split: control,
+                    transfer: guard.control,
+                    condition: guard.condition,
+                    arm: guard.arm,
+                    jump: guard.jump,
+                },
+                guard.role,
+                rejected,
+            );
+            if rejected {
                 return None;
             }
             Some(Self {
@@ -176,6 +195,8 @@ impl Probe {
                 second_entry: None,
                 split: None,
                 transfer_seen: false,
+                return_before: false,
+                return_rows: None,
                 natural: false,
                 refused: false,
                 common,
@@ -319,6 +340,46 @@ impl Probe {
         self.split = checked;
     }
 
+    // Actual pre-drop_all state; no replay or inferred generation from the
+    // now-empty Return successor. The carrier is already intersected away.
+    pub(super) fn before_return(
+        &mut self,
+        checker: &Checker<'_>,
+        scope: Option<UnitStatementId>,
+        jump: ExpressionId,
+        boundaries: &[usize],
+        state: &ValueState,
+    ) {
+        if self.guard.role != TransferExit::Return {
+            return;
+        }
+        if self.return_before
+            || self.transfer_seen
+            || self.refused
+            || self.second_entry.is_none()
+            || self.split.is_none()
+            || self.common.is_some()
+            || scope != Some(UnitStatementId::new(checker.source_unit, self.statement))
+            || self.guard.jump != checker.unit_expression(jump)
+            || self
+                .entry
+                .as_ref()
+                .is_none_or(|outer| boundaries != [outer.scope_depth])
+            || !self.outer_only(state)
+        {
+            self.refused = true;
+            return;
+        }
+        self.return_before = true;
+    }
+
+    pub(super) fn return_rows(&self) -> Option<[PlannerDropFact; 2]> {
+        if self.refused || self.guard.role != TransferExit::Return || !self.transfer_seen {
+            return None;
+        }
+        self.return_rows
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) fn transfer(
         &mut self,
         checker: &Checker<'_>,
@@ -329,6 +390,42 @@ impl Probe {
         raw: &[PlannerDropFact],
     ) {
         if scope != Some(UnitStatementId::new(checker.source_unit, self.statement)) {
+            return;
+        }
+        if role == TransferExit::Return && self.guard.role == TransferExit::Return {
+            let checked = (|| {
+                if self.transfer_seen
+                    || self.refused
+                    || !self.return_before
+                    || self.split.is_none()
+                    || self.return_rows.is_some()
+                    || self.guard.jump != checker.unit_expression(jump)
+                    || self
+                        .entry
+                        .as_ref()
+                        .is_none_or(|outer| boundaries != [outer.scope_depth])
+                    || !settled(state)
+                    || !state.values.is_empty()
+                {
+                    return None;
+                }
+                let older = self.entry.as_ref()?;
+                let younger = self.second_entry.as_ref()?;
+                super::mixed_cleanup::checked_peer_retirements(
+                    PlannerDropPoint::ControlTransfer(jump),
+                    raw,
+                    [
+                        (younger.symbol, younger.origin),
+                        (older.symbol, older.origin),
+                    ],
+                )
+            })();
+            if let Some(rows) = checked {
+                self.return_rows = Some(rows);
+                self.transfer_seen = true;
+            } else {
+                self.refused = true;
+            }
             return;
         }
         if self.transfer_seen
@@ -366,7 +463,13 @@ impl Probe {
             || !self.transfer_seen
             || !reached
             || !self.outer_only(state)
+            || (self.guard.role == TransferExit::Return && self.return_rows().is_none())
             || raw.iter().any(|row| {
+                // Only the already observed exact Return rows are permitted
+                // in this body-fact stream; do not accept another transfer.
+                if self.return_rows().is_some_and(|rows| rows.contains(row)) {
+                    return false;
+                }
                 row.target() == PlannerDropTarget::Named(self.outer.0)
                     || self
                         .second_outer
@@ -449,11 +552,24 @@ impl Probe {
         match (self.second_outer, self.second_entry.as_ref()) {
             (None, None) => {}
             (Some(birth), Some(entry))
-                if self.common_receipt.is_none() && self.guard.role == TransferExit::Continue =>
+                if (self.common_receipt.is_none() || self.guard.role == TransferExit::Continue)
+                    && matches!(
+                        self.guard.role,
+                        TransferExit::Continue | TransferExit::Break | TransferExit::Return
+                    ) =>
             {
                 rows.push(make(birth, entry, None));
             }
             _ => return None,
+        }
+        if self.guard.role == TransferExit::Return {
+            let [younger, older] = self.return_rows()?;
+            let [first, second] = rows.as_mut_slice() else {
+                return None;
+            };
+            let source = self.outer.0.source_unit();
+            first.bind_return_drop(older.into_unit(source))?;
+            second.bind_return_drop(younger.into_unit(source))?;
         }
         Some(rows)
     }

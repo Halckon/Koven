@@ -12,6 +12,7 @@ pub(in super::super) struct InvariantOuter {
     pub(in super::super) resource: lang_frontend::type_checking::UnitTypeId,
     pub(in super::super) post: UnitDropFact,
     pub(in super::super) ordinal: usize,
+    pub(in super::super) returned: Option<(UnitDropFact, usize)>,
     pub(in super::super) common_borrow: Option<CommonBorrow>,
 }
 
@@ -34,6 +35,7 @@ impl InvariantOuter {
         let marker = outer.declaration();
         let resource = outer.resource();
         let post = outer.post_drop();
+        let returned = outer.return_drop();
         let source = input.source_unit;
         let (carrier, carrier_birth, _, carrier_type) = plan.generation;
         if outer.function_body() != UnitStatementId::new(source, function_body)
@@ -44,16 +46,32 @@ impl InvariantOuter {
             || formed == carrier_birth
             || resource != carrier_type
             || !match plan.transfer {
-                MixedLoopTransfer::Continue => outer.break_exit().is_none(),
+                MixedLoopTransfer::Continue => outer.break_exit().is_none() && returned.is_none(),
                 MixedLoopTransfer::Break => {
-                    outer.break_exit() == Some((plan.loop_scope.0, plan.loop_scope.1, plan.guard.3))
+                    returned.is_none()
+                        && outer.break_exit()
+                            == Some((plan.loop_scope.0, plan.loop_scope.1, plan.guard.3))
                 }
-                MixedLoopTransfer::Return => false,
+                MixedLoopTransfer::Return => {
+                    outer.break_exit().is_none()
+                        && outer.common_borrow().is_none()
+                        && returned.is_some_and(|row| {
+                            row.point() == UnitDropPoint::ControlTransfer(plan.guard.3)
+                                && row.target() == UnitDropTarget::Named(root)
+                                && row.value_origin() == marker
+                                && !row.is_conditional_temporary()
+                        })
+                }
             }
             || plan.retained_callback.is_some()
             || plan.ordered_peer.is_some()
             || plan.same_round_peers().is_some()
-            || plan.actions.iter().any(|actions| !actions.is_empty())
+            || !match plan.transfer {
+                MixedLoopTransfer::Return => {
+                    plan.actions[0].is_empty() && plan.actions[1].len() == 2
+                }
+                _ => plan.actions.iter().all(Vec::is_empty),
+            }
             || post.point() != UnitDropPoint::AfterStatement(outer.function_body())
             || post.target() != UnitDropTarget::Named(root)
             || post.value_origin() != marker
@@ -141,6 +159,16 @@ impl InvariantOuter {
             .iter()
             .enumerate()
             .filter(|(_, row)| row.target() == post.target());
+        let returned = match returned {
+            Some(expected) => {
+                let (ordinal, row) = rows.next()?;
+                if *row != expected {
+                    return None;
+                }
+                Some((expected, ordinal))
+            }
+            None => None,
+        };
         let (ordinal, row) = rows.next()?;
         if row != &post || rows.next().is_some() {
             return None;
@@ -153,6 +181,7 @@ impl InvariantOuter {
             resource,
             post,
             ordinal,
+            returned,
             common_borrow,
         })
     }

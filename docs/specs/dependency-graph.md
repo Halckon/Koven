@@ -8,16 +8,17 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1236 份"))
+ARCH(("已完成<br/>archive 1238 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1446["S1446<br/>K02 同槽纯移动值的释放计数"]
-  S1447["S1447<br/>K02 多错求值顺序与来源角色"]
-  S1448["S1448<br/>K02 随机差分的目标函数覆盖"]
-  S1450["S1450<br/>K02 只读对照的产物来源核验"]
-  S1451["S1451<br/>K02 同签名调用的声明与实参归属"]
+  S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
+  S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
+  S1448["S1448<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
+  S1449["S1449<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
+  S1450["S1450<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
+  S1451["S1451<br/>Held 循环内两个独立 Shared print 的反序短借用"]
   S1452["S1452<br/>K02 整根转移与实例归属"]
   S1453["S1453<br/>K02 整根转移后的拒绝与回退"]
   S1454["S1454<br/>K02 只读对照核验历史移动标签角色"]
@@ -46,6 +47,11 @@ subgraph Gactive["现行 active"]
   S1481["S1481<br/>K02 双文件具名交付的离线诊断与双入口核对"]
   S1482["S1482<br/>K02 直线整根转移与失败写入诊断候选"]
   S1483["S1483<br/>K02 局部声明失败后的多诊断恢复"]
+  S1484["S1484<br/>K02 同槽纯移动值的释放计数"]
+  S1485["S1485<br/>K02 多错求值顺序与来源角色"]
+  S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
+  S1487["S1487<br/>K02 只读对照的产物来源核验"]
+  S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -59,6 +65,12 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S0341 --> S1447
+S0341 --> S1448
+S0341 --> S1449
+S0341 --> S1450
+S0341 --> S1451
+S1408 --> S1446
 S1456 --> S1458
 S1456 --> S1464
 S1458 --> S1460
@@ -78,8 +90,6 @@ ARCH --> S1408
 ARCH --> S1446
 ARCH --> S1447
 ARCH --> S1448
-ARCH --> S1450
-ARCH --> S1451
 ARCH --> S1452
 ARCH --> S1453
 ARCH --> S1454
@@ -103,6 +113,11 @@ ARCH --> S1480
 ARCH --> S1481
 ARCH --> S1482
 ARCH --> S1483
+ARCH --> S1484
+ARCH --> S1485
+ARCH --> S1486
+ARCH --> S1487
+ARCH --> S1488
 ```
 
 ## 节点链接
@@ -112,11 +127,12 @@ ARCH --> S1483
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1446 | active | [1446-k02-immediate-releases.md](active/1446-k02-immediate-releases.md) |
-| SPEC-1447 | active | [1447-k02-diagnostic-order.md](active/1447-k02-diagnostic-order.md) |
-| SPEC-1448 | active | [1448-k02-fuzz-coverage.md](active/1448-k02-fuzz-coverage.md) |
-| SPEC-1450 | active | [1450-k02-analysis-identity.md](active/1450-k02-analysis-identity.md) |
-| SPEC-1451 | active | [1451-k02-selected-targets.md](active/1451-k02-selected-targets.md) |
+| SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](active/1446-cf-guarded-complementary-resource.md) |
+| SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](active/1447-lp01-two-invariant-outer-return.md) |
+| SPEC-1448 | active | [1448-cb-retained-map-choice.md](active/1448-cb-retained-map-choice.md) |
+| SPEC-1449 | active | [1449-lp01-two-invariant-outer-break.md](active/1449-lp01-two-invariant-outer-break.md) |
+| SPEC-1450 | active | [1450-lp01-two-invariant-outer-common-borrow.md](active/1450-lp01-two-invariant-outer-common-borrow.md) |
+| SPEC-1451 | active | [1451-held-loop-reversed-shared-prints.md](active/1451-held-loop-reversed-shared-prints.md) |
 | SPEC-1452 | active | [1452-k02-resource-relocation.md](active/1452-k02-resource-relocation.md) |
 | SPEC-1453 | active | [1453-k02-relocation-rejection.md](active/1453-k02-relocation-rejection.md) |
 | SPEC-1454 | active | [1454-k02-prior-label-role.md](active/1454-k02-prior-label-role.md) |
@@ -145,6 +161,11 @@ ARCH --> S1483
 | SPEC-1481 | active | [1481-k02-named-diagnostic-replay.md](active/1481-k02-named-diagnostic-replay.md) |
 | SPEC-1482 | active | [1482-k02-whole-transfer-diagnostics.md](active/1482-k02-whole-transfer-diagnostics.md) |
 | SPEC-1483 | active | [1483-k02-binding-recovery.md](active/1483-k02-binding-recovery.md) |
+| SPEC-1484 | active | [1484-k02-immediate-releases.md](active/1484-k02-immediate-releases.md) |
+| SPEC-1485 | active | [1485-k02-diagnostic-order.md](active/1485-k02-diagnostic-order.md) |
+| SPEC-1486 | active | [1486-k02-fuzz-coverage.md](active/1486-k02-fuzz-coverage.md) |
+| SPEC-1487 | active | [1487-k02-analysis-identity.md](active/1487-k02-analysis-identity.md) |
+| SPEC-1488 | active | [1488-k02-selected-targets.md](active/1488-k02-selected-targets.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -153,4 +174,4 @@ ARCH --> S1483
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1236 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1238 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

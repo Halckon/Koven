@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1236 份）"]
+subgraph Garchive["已完成（archive，1238 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1238,23 +1238,26 @@ subgraph Garchive["已完成（archive，1236 份）"]
   S1434["S1434<br/>按锁交付源码与严格离线复现"]
   S1435["S1435<br/>双工具 Preview 发行与版本切换"]
   S1436["S1436<br/>私有源发布准备与归属协议验证"]
+  S1437["S1437<br/>Ledger 报表与 wc 分词"]
   S1438["S1438<br/>K02 拒绝单元整体回退离线验证"]
   S1439["S1439<br/>K02 双入口诊断与撤回基线"]
   S1440["S1440<br/>K02 维护成本与逐笔归因复核"]
   S1441["S1441<br/>K04 分支替换与原生析构顺序"]
   S1442["S1442<br/>K03 连续独占调用原生对照"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
+  S1444["S1444<br/>真实程序的原始字节输出"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
-  S1446["S1446<br/>K02 同槽纯移动值的释放计数"]
-  S1447["S1447<br/>K02 多错求值顺序与来源角色"]
-  S1448["S1448<br/>K02 随机差分的目标函数覆盖"]
-  S1450["S1450<br/>K02 只读对照的产物来源核验"]
-  S1451["S1451<br/>K02 同签名调用的声明与实参归属"]
+  S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
+  S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
+  S1448["S1448<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
+  S1449["S1449<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
+  S1450["S1450<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
+  S1451["S1451<br/>Held 循环内两个独立 Shared print 的反序短借用"]
   S1452["S1452<br/>K02 整根转移与实例归属"]
   S1453["S1453<br/>K02 整根转移后的拒绝与回退"]
   S1454["S1454<br/>K02 只读对照核验历史移动标签角色"]
@@ -1283,6 +1286,11 @@ subgraph Gactive["现行 active"]
   S1481["S1481<br/>K02 双文件具名交付的离线诊断与双入口核对"]
   S1482["S1482<br/>K02 直线整根转移与失败写入诊断候选"]
   S1483["S1483<br/>K02 局部声明失败后的多诊断恢复"]
+  S1484["S1484<br/>K02 同槽纯移动值的释放计数"]
+  S1485["S1485<br/>K02 多错求值顺序与来源角色"]
+  S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
+  S1487["S1487<br/>K02 只读对照的产物来源核验"]
+  S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2319,6 +2327,7 @@ S0288 --> S0294
 S0288 --> S0295
 S0288 --> S0296
 S0288 --> S0305
+S0288 --> S1448
 S0289 --> S0292
 S0289 --> S0298
 S0290 --> S0294
@@ -2366,6 +2375,11 @@ S0331 --> S0341
 S0341 --> S0933
 S0341 --> S0934
 S0341 --> S0940
+S0341 --> S1447
+S0341 --> S1448
+S0341 --> S1449
+S0341 --> S1450
+S0341 --> S1451
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -2767,6 +2781,8 @@ S0935 --> S0971
 S0940 --> S0961
 S0943 --> S0971
 S0943 --> S1408
+S0943 --> S1446
+S0943 --> S1447
 S0948 --> S0950
 S0949 --> S0950
 S0950 --> S0955
@@ -2930,10 +2946,11 @@ S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
+S1408 --> S1446
 S1409 --> S1440
 S1409 --> S1469
 S1410 --> S1417
-S1410 --> S1448
+S1410 --> S1486
 S1411 --> S1442
 S1411 --> S1455
 S1411 --> S1470
@@ -2946,10 +2963,6 @@ S1417 --> S1421
 S1417 --> S1439
 S1417 --> S1443
 S1417 --> S1445
-S1417 --> S1446
-S1417 --> S1447
-S1417 --> S1450
-S1417 --> S1451
 S1417 --> S1452
 S1417 --> S1453
 S1417 --> S1454
@@ -2967,6 +2980,10 @@ S1417 --> S1480
 S1417 --> S1481
 S1417 --> S1482
 S1417 --> S1483
+S1417 --> S1484
+S1417 --> S1485
+S1417 --> S1487
+S1417 --> S1488
 S1418 --> S1419
 S1418 --> S1420
 S1419 --> S1422
@@ -4216,21 +4233,24 @@ S1464 --> S1466
 | SPEC-1434 | archive | [1434-offline-source-delivery.md](1434-offline-source-delivery.md) |
 | SPEC-1435 | archive | [1435-dual-tool-preview.md](1435-dual-tool-preview.md) |
 | SPEC-1436 | archive | [1436-registry-publication.md](1436-registry-publication.md) |
+| SPEC-1437 | archive | [1437-ledger-reports-and-word-counts.md](1437-ledger-reports-and-word-counts.md) |
 | SPEC-1438 | archive | [1438-k02-unit-fallback.md](1438-k02-unit-fallback.md) |
 | SPEC-1439 | archive | [1439-k02-entry-parity.md](1439-k02-entry-parity.md) |
 | SPEC-1440 | archive | [1440-k02-cost-evidence.md](1440-k02-cost-evidence.md) |
 | SPEC-1441 | archive | [1441-k04-native-replay.md](1441-k04-native-replay.md) |
 | SPEC-1442 | archive | [1442-k03-native-inout.md](1442-k03-native-inout.md) |
 | SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
+| SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
 | SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
-| SPEC-1446 | active | [1446-k02-immediate-releases.md](../../specs/active/1446-k02-immediate-releases.md) |
-| SPEC-1447 | active | [1447-k02-diagnostic-order.md](../../specs/active/1447-k02-diagnostic-order.md) |
-| SPEC-1448 | active | [1448-k02-fuzz-coverage.md](../../specs/active/1448-k02-fuzz-coverage.md) |
-| SPEC-1450 | active | [1450-k02-analysis-identity.md](../../specs/active/1450-k02-analysis-identity.md) |
-| SPEC-1451 | active | [1451-k02-selected-targets.md](../../specs/active/1451-k02-selected-targets.md) |
+| SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](../../specs/active/1446-cf-guarded-complementary-resource.md) |
+| SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](../../specs/active/1447-lp01-two-invariant-outer-return.md) |
+| SPEC-1448 | active | [1448-cb-retained-map-choice.md](../../specs/active/1448-cb-retained-map-choice.md) |
+| SPEC-1449 | active | [1449-lp01-two-invariant-outer-break.md](../../specs/active/1449-lp01-two-invariant-outer-break.md) |
+| SPEC-1450 | active | [1450-lp01-two-invariant-outer-common-borrow.md](../../specs/active/1450-lp01-two-invariant-outer-common-borrow.md) |
+| SPEC-1451 | active | [1451-held-loop-reversed-shared-prints.md](../../specs/active/1451-held-loop-reversed-shared-prints.md) |
 | SPEC-1452 | active | [1452-k02-resource-relocation.md](../../specs/active/1452-k02-resource-relocation.md) |
 | SPEC-1453 | active | [1453-k02-relocation-rejection.md](../../specs/active/1453-k02-relocation-rejection.md) |
 | SPEC-1454 | active | [1454-k02-prior-label-role.md](../../specs/active/1454-k02-prior-label-role.md) |
@@ -4259,6 +4279,11 @@ S1464 --> S1466
 | SPEC-1481 | active | [1481-k02-named-diagnostic-replay.md](../../specs/active/1481-k02-named-diagnostic-replay.md) |
 | SPEC-1482 | active | [1482-k02-whole-transfer-diagnostics.md](../../specs/active/1482-k02-whole-transfer-diagnostics.md) |
 | SPEC-1483 | active | [1483-k02-binding-recovery.md](../../specs/active/1483-k02-binding-recovery.md) |
+| SPEC-1484 | active | [1484-k02-immediate-releases.md](../../specs/active/1484-k02-immediate-releases.md) |
+| SPEC-1485 | active | [1485-k02-diagnostic-order.md](../../specs/active/1485-k02-diagnostic-order.md) |
+| SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
+| SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
+| SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

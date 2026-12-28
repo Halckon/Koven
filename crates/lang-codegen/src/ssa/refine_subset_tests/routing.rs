@@ -914,18 +914,16 @@ fun main(): Unit {
     let held_run =
         crate::native_tests::emit_link_and_run("shadowed-array-held.ko", &held_source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(&held_run, b"loop\nouter\n34\n");
-    // Same outer shape, but a sibling read during the loop is not independent.
+    // The exact second print now has a checked child-loan end; the owner
+    // still retires only at the suffix. See the independent physical oracle.
     let shared_inside = held_source.replace(
         "println(label)",
         "println(label)\n            println(held)",
     );
     assert_ne!(shared_inside, held_source);
-    let (fallback, refined) = route(&shared_inside);
-    assert!(
-        !refined,
-        "a sibling borrowed inside the provider is not independent"
-    );
-    crate::ssa::verify::verify_program(&fallback.expect("Compatibility control lowers")).unwrap();
+    let (lowered, refined) = route(&shared_inside);
+    assert!(refined, "exact retained child loan selects ordinary Refine");
+    crate::ssa::verify::verify_program(&lowered.expect("held-owner child loan lowers")).unwrap();
     let run = crate::native_tests::emit_link_and_run("shadowed-array-loop.ko", source, "main");
     crate::native_tests::boxed_enum_tests::assert_success(&run, b"loop\n34\n");
 }

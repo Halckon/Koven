@@ -1,4 +1,4 @@
-//! SPEC-1450：源码、声明位置和判定相同，仍不能混用不同分析轮次的符号或所有权事实。
+//! SPEC-1487：源码、声明位置和判定相同，仍不能混用不同分析轮次的符号或所有权事实。
 use super::*;
 use crate::{
     analysis::{UnitSourceDescriptor, analyze_basic_unit_ownership, analyze_unit_names},

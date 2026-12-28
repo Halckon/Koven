@@ -131,6 +131,7 @@ pub(super) struct Builder<'i, 'a> {
     types: &'i RefineTypes<'i>,
     body: RefinedBody,
     nullable_lexical_phase: partial_resource::nullable_lexical::Phase,
+    guarded_partial_phase: partial_resource::guarded_complementary::Phase,
     partial_resource_carrier: Option<partial_resource::PartialResourceCarrier>,
     partial_resource_reinit: Option<partial_resource::PartialReinitCarrier>,
     partial_resource_consumed: bool,

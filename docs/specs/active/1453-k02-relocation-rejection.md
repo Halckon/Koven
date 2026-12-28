@@ -28,6 +28,6 @@
 赋值右值没有选中形参，不能复用调用诊断的标签列表。原单元验证失败且没有发布清理。
 
 独立复核发现将目标换为来源本身仍得到相同的两组诊断。负控已复现，补核两端符号对应的槽、
-目标名称、右值和完整赋值区间后可识别。与 SPEC-1451、SPEC-1452 共用离线
+目标名称、右值和完整赋值区间后可识别。与 SPEC-1488、SPEC-1452 共用离线
 `cargo test --locked --offline --manifest-path scripts/loan_kernel/phase2_replay/Cargo.toml --test k02_eligibility`，
 28 项通过，定向 Clippy 通过。未扩大固定清单。

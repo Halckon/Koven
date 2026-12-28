@@ -1,4 +1,4 @@
-//! SPEC-1451：同型、同签名的一元消费函数交错出现时，调用点与被调声明都必须吻合。
+//! SPEC-1488：同型、同签名的一元消费函数交错出现时，调用点与被调声明都必须吻合。
 use super::*;
 use lang_frontend::ownership_checking::UnitCallArgumentOwnershipKind;
 
