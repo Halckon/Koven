@@ -19,6 +19,7 @@ pub(in crate::ssa) mod field_exchange;
 pub(in crate::ssa) mod field_exchange_tests;
 mod inout;
 mod loan_rebase;
+pub(in crate::ssa) use loan_rebase::projection_returns;
 mod range;
 mod receiver_field_exchange;
 use range::borrow_result;
@@ -28,8 +29,8 @@ pub(in crate::ssa) mod root_exchange;
 
 use super::{
     model::{
-        BlockId, Definition, Edge, EntityId, EntityType, Function, LoanId, LoanKind, Module,
-        Operation, PlaceAccess, PlaceId, SsaTypeId, TerminatorKind, ValueId,
+        BlockId, Definition, Edge, EntityId, EntityType, Function, FunctionId, LoanId, LoanKind,
+        Module, Operation, PlaceAccess, PlaceId, SsaTypeId, TerminatorKind, ValueId,
     },
     verify::{VerifyError, VerifyErrorKind, VerifyLocation},
 };
@@ -51,6 +52,7 @@ struct ReborrowDependencies {
     has_exclusive_root_reborrow: bool,
     parent_by_child: BTreeMap<LoanId, LoanId>,
     must_end_children: BTreeSet<LoanId>,
+    projected_borrow_calls: BTreeSet<LoanId>,
     flows: LoanFlowAliases,
 }
 
@@ -63,6 +65,7 @@ pub(super) fn verify_ownership(
     function: &Function,
     capture_types: &super::verify::TypeCaptures,
     trusted_entry_fields: Option<&crate::ssa::verify::closure_content::EntryFields>,
+    projected_returns: &BTreeSet<FunctionId>,
     errors: &mut Vec<VerifyError>,
 ) {
     provider_lifetime::verify(function, errors);
@@ -75,7 +78,8 @@ pub(super) fn verify_ownership(
         &aliases,
         trusted_entry_fields,
     );
-    let reborrows = ReborrowDependencies::compute(module, function);
+    let mut reborrows = ReborrowDependencies::compute(module, function);
+    reborrows.projected_borrow_calls = loan_rebase::projection_calls(function, projected_returns);
     for block in &function.blocks {
         let mut state = entry_state(module, function, block.id, &closure_loans);
         for instruction_id in &block.instructions {

@@ -1,5 +1,6 @@
 //! Actual ordinary Unit routing of the two historical forced direct-Unit controls.
 mod borrow_controls;
+mod effectful_condition;
 mod empty_borrow_helper;
 use super::{UnitSource, observe};
 use crate::ssa::{
@@ -433,17 +434,25 @@ fn assert_closed_unit_literal_condition_routes() {
     let inverse = original.replace("if (true)", "if (false)");
     let arithmetic = original.replace("if (true) 0 else 1", "if (false) 1 + 2 else 4 - 3");
     let computed = original.replace("if (true)", "if (1 == 1)");
+    let unequal = original.replace("if (true)", "if (1 == 2)");
+    let nested = original.replace("if (true)", "if (1 + 0 == 1)");
     let effectful = "package test\nfun choose(): Boolean { println(\"choose\"); return true }\nfun entry(item: Unit): Int = if (choose()) 0 else 1";
+    let effectful_false = effectful.replace("return true", "return false");
+    let extra_output = effectful.replace("return true", "println(\"again\"); return true");
     for (text, route, selected, checked) in [
         (original, "refine", Some((true, 0)), false),
         (inverse.as_str(), "refine", Some((false, 1)), false),
         (arithmetic.as_str(), "refine", None, true),
-        (computed.as_str(), "compatibility", None, false),
-        (effectful, "compatibility", None, false),
+        (computed.as_str(), "refine", None, false),
+        (unequal.as_str(), "refine", None, false),
+        (nested.as_str(), "compatibility", None, false),
+        (effectful, "refine", None, false),
+        (effectful_false.as_str(), "refine", None, false),
+        (extra_output.as_str(), "compatibility", None, false),
     ] {
-        for unit in [
-            UnitSource::analyze_rooted(path, text),
-            UnitSource::analyze(path, text),
+        for (layout, unit) in [
+            ("rooted", UnitSource::analyze_rooted(path, text)),
+            ("memory", UnitSource::analyze(path, text)),
         ] {
             let unit = unit.unwrap_or_else(|error| panic!("{:?}", error.report));
             unit.assert_frontend_clean();
@@ -453,7 +462,87 @@ fn assert_closed_unit_literal_condition_routes() {
             );
             let declaration = unit.declaration("entry", SymbolKind::Function);
             let origin = Origin::Source(unit.declaration_span(declaration));
-            let (lowered, routes) = observe(|| unit.lower_entry(declaration));
+            // Observe the first admission boundary during the existing ordinary
+            // lowering of these two historical controls, not a second or forced
+            // lowering. Preserve the strict route/ABI assertions below.
+            let equality = if text == computed {
+                Some(1)
+            } else if text == unequal {
+                Some(2)
+            } else {
+                None
+            };
+            let effectful_value = if text == effectful {
+                Some(true)
+            } else if text == effectful_false {
+                Some(false)
+            } else {
+                None
+            };
+            let control =
+                route == "compatibility" || equality.is_some() || effectful_value.is_some();
+            let (lowered, routes) = if control {
+                let source = unit.names().names().index().source_units()[0].id();
+                let ast = unit.parsed().ast();
+                let scope = origin.span();
+                let [(if_id, condition)] = ast
+                    .expressions()
+                    .iter()
+                    .filter_map(|(id, node)| {
+                        let span = node.span();
+                        let Expression::If { condition, .. } = *node.payload() else {
+                            return None;
+                        };
+                        (span.source_id() == scope.source_id()
+                            && scope.start() <= span.start()
+                            && span.end() <= scope.end())
+                        .then_some((id, condition))
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one authored ordinary If in the exact entry");
+                };
+                let if_id = UnitExpressionId::new(source, if_id);
+                let condition_id = UnitExpressionId::new(source, condition);
+                let condition_node = ast.expressions().get(condition).unwrap();
+                let typed = unit.types();
+                let owned = unit.ownership();
+                assert_eq!(
+                    typed.expression_type(condition_id),
+                    typed.types().builtin(BuiltinType::Boolean)
+                );
+                assert_eq!(
+                    unit.sources().slice(condition_node.span()),
+                    Ok(if text == computed {
+                        "1 == 1"
+                    } else if text == unequal {
+                        "1 == 2"
+                    } else if text == nested {
+                        "1 + 0 == 1"
+                    } else {
+                        "choose()"
+                    })
+                );
+                println!(
+                    "unit-abi-condition-control layout={layout} source={scope:?} if={if_id:?} condition={condition_id:?} span={:?} ast={:?} typed={:?} call={:?} boolean-outcomes={:?} if-outcomes={:?} dispatch={:?} deferred={:?}",
+                    condition_node.span(),
+                    condition_node.payload(),
+                    typed.expression_type(condition_id),
+                    typed.call(condition_id),
+                    typed.ordinary_boolean_outcomes(condition_id),
+                    typed.syntactic_if_outcomes(if_id),
+                    owned.call_may_dispatch(condition_id),
+                    owned.deferred()
+                );
+                let (result, visited) =
+                    crate::ssa::refine::route_gate_trace::observe_partial(&[scope], || {
+                        observe(|| unit.lower_entry(declaration))
+                    });
+                assert!(visited, "actual ordinary entry gate must be observed");
+                result
+            } else {
+                observe(|| unit.lower_entry(declaration))
+            };
             let (program, entry) = lowered.expect("ordinary conditional must lower");
             let function = program
                 .module(entry.module())
@@ -489,7 +578,48 @@ fn assert_closed_unit_literal_condition_routes() {
             )));
             verify_program(&program).unwrap();
             crate::llvm::render_verified_program(&program).unwrap();
+            if control {
+                println!(
+                    "unit-abi-condition-control layout={layout} actual-SSA-LLVM-verified entry={entry:?} source={:?} route={completed:?}",
+                    function.origin
+                );
+                for (ordinal, inst) in function.instructions.iter().enumerate() {
+                    println!(
+                        "unit-abi-condition-control inst={ordinal} block={:?} origin={:?} operation={:?} results={:?}",
+                        inst.block, inst.origin, inst.operation, inst.results
+                    );
+                }
+                for (ordinal, block) in function.blocks.iter().enumerate() {
+                    println!(
+                        "unit-abi-condition-control block={ordinal} params={:?} terminator={:?}",
+                        block.parameters, block.terminator
+                    );
+                }
+            }
 
+            if let Some(right) = equality {
+                assert_computed_unit_equality(&unit, function, right);
+            }
+            if let Some(value) = effectful_value {
+                let callee = effectful_condition::assert_effectful_unit_condition(
+                    &unit, &program, function, value,
+                );
+                let callee = program
+                    .module(callee.module())
+                    .unwrap()
+                    .function(callee)
+                    .unwrap();
+                let callee_span = callee.origin.span();
+                let key = (callee.name.clone(), callee_span.start(), callee_span.end());
+                assert_eq!(
+                    routes
+                        .iter()
+                        .filter_map(|(&route, names)| names.contains(&key).then_some(route))
+                        .collect::<Vec<_>>(),
+                    ["refine"],
+                    "actual independent Boolean helper route"
+                );
+            }
             if let Some((condition, expected)) = selected {
                 let [literal] = function
                     .instructions
@@ -546,6 +676,167 @@ fn assert_closed_unit_literal_condition_routes() {
             }
         }
     }
+}
+
+/// Strict independent physical proof of authored equality and both actual
+/// CFG returns. Neither identical operand types nor a constant-selected
+/// assertion can accept reversed source arms or an unrelated predicate.
+fn assert_computed_unit_equality(unit: &UnitSource, function: &Function, right: i128) {
+    use crate::ssa::model::ComparisonOperator;
+    let ast = unit.parsed().ast();
+    let source = function.origin.span();
+    let [(if_node, condition, then_branch, else_branch)] = ast
+        .expressions()
+        .iter()
+        .filter_map(|(_, node)| match *node.payload() {
+            Expression::If {
+                condition,
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } if node.span().source_id() == source.source_id()
+                && source.start() <= node.span().start()
+                && node.span().end() <= source.end() =>
+            {
+                Some((node, condition, then_branch, else_branch))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one authored If")
+    };
+    let predicate_node = ast.expressions().get(condition).unwrap();
+    let Expression::Binary {
+        left,
+        right: right_node,
+        ..
+    } = *predicate_node.payload()
+    else {
+        panic!("authored equality");
+    };
+    let [compare] = function
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::Compare { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual comparison")
+    };
+    let Operation::Compare {
+        operator: ComparisonOperator::Equal,
+        left: actual_left,
+        right: actual_right,
+    } = compare.operation
+    else {
+        panic!("actual equality")
+    };
+    assert_eq!(compare.origin, Origin::Source(predicate_node.span()));
+    assert_ne!(actual_left, actual_right);
+    for (value, operand, integer) in [(actual_left, left, 1), (actual_right, right_node, right)] {
+        let [producer] = function
+            .instructions
+            .iter()
+            .filter(|inst| inst.results.contains(&EntityId::Value(value)))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual operand producer")
+        };
+        assert_eq!(
+            producer.operation,
+            Operation::Constant(ScalarConstant::Integer(integer))
+        );
+        assert_eq!(
+            producer.origin,
+            Origin::Source(ast.expressions().get(operand).unwrap().span())
+        );
+        assert_eq!(producer.block, compare.block);
+    }
+    let [EntityId::Value(predicate)] = compare.results.as_slice() else {
+        panic!("one Boolean result")
+    };
+    assert_eq!(Some(compare.block), function.entry_block());
+    assert_unit_condition_arms(
+        unit,
+        function,
+        (if_node.span(), then_branch, else_branch),
+        *predicate,
+        3,
+    );
+}
+
+fn assert_unit_condition_arms(
+    unit: &UnitSource,
+    function: &Function,
+    (scope, then_branch, else_branch): (
+        lang_frontend::source::Span,
+        lang_frontend::ast::StatementId,
+        lang_frontend::ast::StatementId,
+    ),
+    predicate: crate::ssa::model::ValueId,
+    header_len: usize,
+) {
+    let ast = unit.parsed().ast();
+    let block = function.block(function.entry_block().unwrap()).unwrap();
+    assert_eq!(block.instructions.len(), header_len);
+    let terminator = block.terminator.as_ref().unwrap();
+    let TerminatorKind::Conditional {
+        condition: actual,
+        when_true,
+        when_false,
+    } = &terminator.kind
+    else {
+        panic!("actual conditional")
+    };
+    assert_eq!(*actual, predicate);
+    assert_eq!(terminator.origin, Origin::Source(scope));
+    assert_ne!(when_true.target, when_false.target);
+    for (edge, statement, integer) in [(when_true, then_branch, 0), (when_false, else_branch, 1)] {
+        let arm = function.block(edge.target).unwrap();
+        let [instruction] = arm.instructions.as_slice() else {
+            panic!("one actual arm literal")
+        };
+        let row = function.instruction(*instruction).unwrap();
+        assert_eq!(
+            row.operation,
+            Operation::Constant(ScalarConstant::Integer(integer))
+        );
+        assert_eq!(
+            row.origin,
+            Origin::Source(ast.statements().get(statement).unwrap().span())
+        );
+        let [result @ EntityId::Value(value)] = row.results.as_slice() else {
+            panic!("actual arm result")
+        };
+        match &arm.terminator.as_ref().unwrap().kind {
+            TerminatorKind::Return { values } => assert_eq!(values.as_slice(), [*value]),
+            TerminatorKind::Branch(join) => {
+                let target = function.block(join.target).unwrap();
+                assert!(target.instructions.is_empty());
+                let [position] = join
+                    .arguments
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, arg)| (arg == result).then_some(i))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("actual literal flows once to the return join");
+                };
+                let EntityId::Value(returned) = target.parameters[position] else {
+                    panic!("actual returned join value");
+                };
+                assert!(
+                    matches!(&target.terminator.as_ref().unwrap().kind, TerminatorKind::Return {values} if values.as_slice() == [returned])
+                );
+            }
+            other => panic!("unexpected actual arm exit {other:?}"),
+        }
+    }
+    assert_eq!(
+        function.instructions.len(),
+        header_len + 2,
+        "no extra effects"
+    );
 }
 
 /// Follow only the actual Boolean-selected edge, forwarding emitted block

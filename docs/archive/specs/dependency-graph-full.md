@@ -1296,6 +1296,9 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
+  S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
+  S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
+  S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2333,6 +2336,7 @@ S0288 --> S0295
 S0288 --> S0296
 S0288 --> S0305
 S0288 --> S1448
+S0288 --> S1492
 S0289 --> S0292
 S0289 --> S0298
 S0290 --> S0294
@@ -2385,6 +2389,8 @@ S0341 --> S1448
 S0341 --> S1449
 S0341 --> S1450
 S0341 --> S1451
+S0341 --> S1491
+S0341 --> S1493
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -2951,6 +2957,8 @@ S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
+S1381 --> S1491
+S1381 --> S1493
 S1408 --> S1446
 S1409 --> S1440
 S1409 --> S1469
@@ -2998,6 +3006,7 @@ S1421 --> S1438
 S1421 --> S1467
 S1422 --> S1434
 S1423 --> S1436
+S1448 --> S1492
 S1456 --> S1458
 S1456 --> S1464
 S1458 --> S1460
@@ -4294,6 +4303,9 @@ S1464 --> S1466
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
+| SPEC-1491 | active | [1491-cursor-direct-borrow-call-rebind.md](../../specs/active/1491-cursor-direct-borrow-call-rebind.md) |
+| SPEC-1492 | active | [1492-cb-retained-map-refine.md](../../specs/active/1492-cb-retained-map-refine.md) |
+| SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](../../specs/active/1493-plain-lexical-borrow-before-cursor.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

@@ -1,0 +1,112 @@
+//! Real same-object Project link/execution for the two exact retained R06 neighbors.
+use super::{Case, Route, observe_actual_case, physical};
+use lang_codegen::project_route_observation::{ProjectRoute, ProjectSourceRole};
+
+const ROUTING: &str = include_str!("../../../lang-codegen/src/ssa/refine_subset_tests/routing.rs");
+const FACTORY: &str = include_str!(
+    "../../../lang-codegen/src/ssa/refine_subset_tests/temporary_sequential_for/factory_array_unit_return.rs"
+);
+
+fn raw(file: &str, selector: &str, marker: &str) -> String {
+    assert_eq!(file.matches(selector).count(), 1);
+    file.split_once(selector)
+        .unwrap()
+        .1
+        .split_once(marker)
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0
+        .to_owned()
+}
+
+fn observe(name: &'static str, original: &str, expected: &[u8], function: &str) {
+    let (receipt, actual) = observe_actual_case(
+        Case {
+            name,
+            original: original.as_bytes(),
+            expected,
+        },
+        "r06-projection-factory",
+    );
+    let text = &receipt.entry_source_text;
+    assert_eq!(&text[12..], original);
+    let [row] = receipt
+        .codegen
+        .functions
+        .iter()
+        .filter(|row| {
+            row.origin.source_id() == receipt.entry_source
+                && row.source.as_ref().is_some_and(|evidence| {
+                    evidence.source_unit == receipt.entry_source_unit
+                        && evidence.role == ProjectSourceRole::Ordinary
+                        && evidence.source_item.source_unit() == receipt.entry_source_unit
+                        && evidence.owner_root == evidence.source_item
+                        && evidence.owner_span == row.origin
+                        && evidence.lowering_span == row.origin
+                        && evidence.lambda.is_none()
+                })
+                && text
+                    .get(row.origin.start()..row.origin.end())
+                    .is_some_and(|source| source.starts_with(function))
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one exact real Project procedure {function}")
+    };
+    assert!(!row.synthetic_origin);
+    assert_eq!(
+        row.route,
+        ProjectRoute::Refine,
+        "actual original R06 function"
+    );
+    assert_eq!(actual.by_id[&physical(row)], Route::Refine);
+}
+
+#[test]
+#[ignore = "D10-R06 exact old prefix source plus minimal executable driver; actual same-object Project"]
+fn original_inert_prefix_projection_project() {
+    let source = raw(
+        ROUTING,
+        "fn array_for_nullable_text_projection_retires_children_before_dropping_the_root() {",
+        "let source = r#\"",
+    );
+    assert_eq!(source.matches("{ println(label) }").count(), 1);
+    assert_eq!(source.matches("fun f(): Unit {").count(), 1);
+    let original = source
+        .replace("{ println(label) }", "{ println(label) }; break")
+        .replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
+    assert_eq!(original.len(), 327);
+    // The old probe had no public main. Keep its exact source and append only
+    // a driver, rather than claiming the original was an executable project.
+    let driver = format!("{original}\nfun main(): Unit {{ f() }}");
+    observe(
+        "r06-inert-prefix",
+        &driver,
+        b"same\n",
+        "fun f(): Unit { while (false) {};",
+    );
+}
+
+#[test]
+#[ignore = "D10-R06 exact old one-hop factory source, actual same-object Project"]
+fn original_one_hop_factory_project() {
+    let source = raw(
+        FACTORY,
+        "fn factory_array_scalar_value_argument_preserves_only_its_real_shared_loan() {",
+        "const SOURCE: &str = r#\"",
+    );
+    assert_eq!(source.matches("make(7, 8)").count(), 1);
+    let original = format!(
+        "fun other(): Int = 8\nfun pick(): Int = other()\n{}",
+        source.replace("make(7, 8)", "make(7, pick())")
+    );
+    assert_eq!(original.len(), 435);
+    observe(
+        "r06-nested-scalar",
+        &original,
+        b"make\nbetween\nmake\neight\nnine\n",
+        "fun f(stop: Boolean): Unit {",
+    );
+}

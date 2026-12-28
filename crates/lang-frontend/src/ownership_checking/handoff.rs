@@ -13,6 +13,7 @@ use crate::{
 
 use super::{CompilationUnitOwnership, ValidatedCompilationUnitOwnership};
 mod guarded;
+pub(super) mod guarded_third;
 
 /// 已核对完整来源身份链的普通 owned compilation unit 只读借用。
 ///
@@ -63,6 +64,14 @@ impl<'view, 'parsed: 'view> OwnedCompilationUnitView<'view, 'parsed> {
         }
         self.final_types = Some(final_types);
         Ok(self)
+    }
+
+    /// Whether the ordinary handoff carries the final type receipt for this
+    /// same validated analysis; raw/prepared/constant paths cannot supply it.
+    #[must_use]
+    pub fn has_final_type_receipt(&self) -> bool {
+        self.final_types
+            .is_some_and(|receipt| receipt.is_same_analysis(self.types()))
     }
 
     /// Only a validated Unit can supply this bounded native lowering input.
@@ -248,7 +257,7 @@ pub fn prepared_resource_refine_view<'v, 'p: 'v>(
     } else if let Some(callers) = owned.checked_partial_resource_callers(typed) {
         if callers.iter().any(|(&caller, proof)| {
             proof.guarded_complementary().is_some()
-                && !guarded::source_matches(inputs, names, owned, caller, proof)
+                && !guarded::source_matches(inputs, names, typed.types(), owned, caller, proof)
         }) {
             return Ok(None);
         }

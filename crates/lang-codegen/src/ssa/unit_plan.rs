@@ -7,6 +7,7 @@ pub(in crate::ssa) use borrow_view_capture::is_borrow_view_capture;
 mod call_scope_index;
 mod callable_instances;
 mod concrete_types;
+pub(in crate::ssa) mod generic_owned_identity;
 pub(super) mod indexed_borrow_route;
 mod interpolation;
 use concrete_types::deinit;
@@ -54,6 +55,7 @@ pub(super) use call_routes::{
 use call_scope_index::{index_calls, index_explicit_function_addresses};
 use callable_instances::CallablePlanner;
 pub(crate) use callable_instances::UnitCallablePlan;
+pub(in crate::ssa) use callable_instances::ordinary_identity_candidate;
 pub(in crate::ssa) use callable_instances::{
     BorrowedCallbackCustody, ThinOwnedExit, ThinOwnedWorker, is_scalar_value_class,
 };
@@ -416,6 +418,7 @@ pub(super) fn plan_unit_root_set_from_facts(
         top_level_only,
         None,
         None,
+        None,
     )
 }
 
@@ -439,6 +442,7 @@ pub(super) fn plan_process_display_from_facts(
         false,
         Some(display),
         None,
+        None,
     )
 }
 
@@ -453,6 +457,7 @@ pub(super) fn plan_unit_root_set_inner(
     top_level_only: bool,
     process_display: Option<&ResolvedUnitCallInstance>,
     indexed_preparation: Option<&lang_frontend::ownership_checking::IndexedBorrowPreparation>,
+    identity: Option<ordinary_identity_candidate::WorklistRequest>,
 ) -> Result<UnitInstancePlan, LoweringError> {
     let templates = collect_templates(names, typed, parsed_by_source)?;
     let template_by_target = templates
@@ -530,6 +535,7 @@ pub(super) fn plan_unit_root_set_inner(
         &templates,
         &template_by_target,
     );
+    callables.install_identity_request(identity);
 
     while let Some(key) = pending.pop_first() {
         if planned.contains_key(&key) {

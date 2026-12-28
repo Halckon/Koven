@@ -28,6 +28,8 @@ mod enum_case_borrow;
 mod first_last_or_null;
 #[path = "native_cli/loop_binding_narrowing.rs"]
 mod loop_binding_narrowing;
+#[path = "native_cli/generic_own_callable.rs"]
+mod generic_own_callable;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]

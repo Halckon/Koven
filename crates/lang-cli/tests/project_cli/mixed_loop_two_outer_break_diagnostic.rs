@@ -226,3 +226,86 @@ fn mixed_loop_two_invariant_outer_break_cannot_reuse_either_moved_owner_after_lo
         "Break moved-owner negative failures: {failures:?}"
     );
 }
+
+// Two specifically approved common-tail neighbors; preserve exact original
+// source and real dual-entry native/cleanup evidence.
+fn residual_common_source(root: &str, jump: &str) -> String {
+    let anchor = "        take = !take\n";
+    assert_eq!(SOURCE.matches(anchor).count(), 1);
+    assert_eq!(SOURCE.matches("continue").count(), 1);
+    SOURCE
+        .replacen(anchor, &format!("        show({root})\n{anchor}"), 1)
+        .replacen("continue", jump, 1)
+}
+
+#[test]
+fn two_outer_common_residuals_observe_each_public_entry() {
+    let mut failures = Vec::new();
+    for (label, root, jump, prefix) in [
+        (
+            "older-break",
+            "older",
+            "break",
+            "retain\nread\ndrop older\nfallthrough\ndrop 0\ntransfer\ndrop 1\nread\ndrop older\nfallthrough\nretain\nread\ndrop older\njump\ndrop 2\n",
+        ),
+        (
+            "younger-continue",
+            "younger",
+            "continue",
+            "retain\nread\ndrop younger\nfallthrough\ndrop 0\ntransfer\ndrop 1\nread\ndrop younger\nfallthrough\nretain\nread\ndrop younger\njump\ndrop 2\ntransfer\ndrop 3\nread\ndrop younger\nfallthrough\n",
+        ),
+    ] {
+        let source = residual_common_source(root, jump);
+        let (project, single, manifest, work, main) = prepare(label, &source);
+        println!("{label} single={source:?} project work={work:?} main={main:?}");
+        for (layout, input, is_project) in [
+            ("single", single.as_path(), false),
+            ("project", manifest.as_path(), true),
+        ] {
+            let output = project.join(layout);
+            let mut admitted = true;
+            for stage in ["check", "build"] {
+                let result = invoke(stage, input, &output, is_project);
+                let artifact = match std::fs::symlink_metadata(&output) {
+                    Ok(_) => true,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(error) => panic!("cannot inspect actual artifact: {error}"),
+                };
+                let temporaries = temporary_entries(&project).unwrap();
+                println!(
+                    "{label}/{layout}/{stage}: {result:?}; artifact={artifact}, staging={temporaries:?}"
+                );
+                let expected_artifact = stage == "build" && result.status.success();
+                if result.status.code() != Some(0)
+                    || !result.stdout.is_empty()
+                    || !result.stderr.is_empty()
+                    || artifact != expected_artifact
+                    || (expected_artifact && !output.is_file())
+                    || !temporaries.is_empty()
+                {
+                    failures.push(format!(
+                        "{label}/{layout}/{stage}: {result:?}, artifact={artifact}"
+                    ));
+                    admitted = false;
+                }
+            }
+            if admitted {
+                let result = crate::bounded_iteration_run::run(&output);
+                assert_eq!(
+                    result.status.code(),
+                    Some(0),
+                    "{label}/{layout}: {result:?}"
+                );
+                assert_eq!(
+                    result.stdout,
+                    format!("{prefix}{TAIL}").as_bytes(),
+                    "{label}/{layout}"
+                );
+                assert!(result.stderr.is_empty(), "{label}/{layout}: {result:?}");
+            } else {
+                println!("{label}/{layout}: native not executed");
+            }
+        }
+    }
+    assert!(failures.is_empty(), "unclosed actual entries: {failures:?}");
+}

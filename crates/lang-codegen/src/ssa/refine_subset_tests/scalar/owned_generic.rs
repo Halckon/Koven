@@ -165,11 +165,11 @@ fn ordinary_concrete_owner_return_preserves_actual_input_after_an_independent_en
     let (result, routed) =
         route("class Node {}\nfun f(own a: Node, own b: Node, own value: Node): Node = value");
     assert!(
-        !routed,
-        "two independent entries are not a single-entry receipt"
+        routed,
+        "two exact independent entry facts retain the original returned owning formal"
     );
     crate::ssa::verify::verify_program(
-        &result.expect("ordinary Compatibility retains the two-entry case"),
+        &result.expect("ordinary Refine retains the two-entry case"),
     )
     .unwrap();
 }

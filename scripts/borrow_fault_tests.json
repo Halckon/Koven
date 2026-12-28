@@ -13,7 +13,15 @@
     "ownership_checking::research_borrow_zero_loop::body::tests::body_actual_identity_and_checkpoint_fail_closed",
     "ownership_checking::research_borrow_zero_loop::body::tests::body_missing_claim_or_close_cannot_poison_next_sibling",
     "ownership_checking::research_borrow_zero_loop::tests::zero_loop_requires_condition_and_exact_normal_edge",
-    "ownership_checking::research_borrow_zero_loop::tests::zero_loop_requires_real_header_parent_session_and_checkpoint"
+    "ownership_checking::research_borrow_zero_loop::tests::zero_loop_requires_real_header_parent_session_and_checkpoint",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::lp01_return_observation::nested_break::lp_x05_nested_break_and_outer_continue_observe_actual_owner_tape",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::cf_guarded_raw_join::residual_guarded_siblings_report_actual_source_and_owner_boundaries",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::lp01_outer_observation::lp01_two_outer_residual_common_tail_observes_actual_root_loans_and_ends",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::rcb_result_raw::rcb02_observes_active_payload_local_and_unrepresented_retained_subject",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::rcb_result_raw::rcb03_member_and_companion_do_not_nominate_file_scope_cleanup",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::rcb_result_raw::rcb03_negated_selector_keeps_unsealed_capture_choice_deferred",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::owner_transport::tests::rcb_result_raw::rcb03_settles_actual_same_layout_owned_capture_choice_roots",
+    "ownership_checking::compilation_unit::dataflow::drop_planner::partial_resource::fresh_loop::tests::same_round_alternate_exit::same_round_three_roots_report_actual_alternate_transfer_first_gate"
   ],
   "lang-codegen": [
     "ssa::refine::arm_loop_receipt::break_ci::break_actual_capture_loss_revokes_and_recovers",

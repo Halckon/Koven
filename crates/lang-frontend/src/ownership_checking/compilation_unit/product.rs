@@ -1,6 +1,7 @@
 //! Unit ownership fact publication, provenance, queries and validation.
 mod callable;
 mod mixed_loop_drop_rows;
+mod prepared_resources;
 mod validation;
 use super::*;
 
@@ -194,11 +195,7 @@ impl CompilationUnitOwnership {
             .flat_map(|row| row.markers())
             .collect::<Vec<_>>();
         let prepared_partial_resources = if successful {
-            dataflow
-                .prepared_partial_resources
-                .into_iter()
-                .filter(|(control, row)| row.validates(*control, typed))
-                .collect()
+            prepared_resources::validated(typed, dataflow.prepared_partial_resources)
         } else {
             Default::default()
         };

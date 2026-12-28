@@ -473,13 +473,19 @@ fun main() {
     );
 }
 
+// Keep the original source prelude exactly: the first former unsupported
+// rebind now has its own positive, while the other controls remain below.
+const PRE: &str = "class Node(val value: Int, var next: Node?)\nclass Chain(var head: Node?, var other: Node?)\nfun next(node: Node): borrow Node? from node = node.next\nfun make(): Chain = Chain(Node(1, Node(2, null)), null)\n";
+
+#[path = "borrow_cursor_cli/borrow_call_cursor.rs"]
+mod borrow_call_cursor;
+#[path = "support/numeric_iteration_run.rs"]
+mod bounded_iteration_run;
+
 /// 还不能归根的来源给出结构化诊断，不 panic，也不生成程序。
 #[test]
 fn sources_that_cannot_be_rebased_are_rejected_without_output() {
-    const PRE: &str = "class Node(val value: Int, var next: Node?)\nclass Chain(var head: Node?, var other: Node?)\nfun next(node: Node): borrow Node? from node = node.next\nfun make(): Chain = Chain(Node(1, Node(2, null)), null)\n";
     for body in [
-        // 借用调用作来源。
-        "val list = make(); borrow var cur = list.head; while (cur != null) { cur = next(cur) }",
         // 换绑时仍有由游标取得的调用结果存活。
         "val node = Node(1, Node(2, null)); borrow var cur = node; borrow val rest = next(cur); cur = node; if (rest != null) { println(\"${rest.value}\") }",
         // 自有根上的两个游标各有根 loan，不能互相换绑。
@@ -527,3 +533,6 @@ impl Drop for TempDir {
         let _ = fs::remove_dir_all(self.path());
     }
 }
+
+#[path = "borrow_cursor_cli/plain_alias_probe.rs"]
+mod plain_alias_probe;

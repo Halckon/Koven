@@ -85,10 +85,13 @@ impl<'a> Checker<'a> {
         }
         let source_loan_base = loans.len();
         let source_delivery_base = value_deliveries.len();
+        let source_construction_base = construction_plans.len();
         let source_receiver_base = receiver_facts.len();
         Ok(Self {
             source_loan_base,
             source_delivery_base,
+            source_construction_base,
+            lp_composite_constructions: Default::default(),
             unit_relay_roots: None,
             relay_roots: Default::default(),
             relay_deliveries: Default::default(),

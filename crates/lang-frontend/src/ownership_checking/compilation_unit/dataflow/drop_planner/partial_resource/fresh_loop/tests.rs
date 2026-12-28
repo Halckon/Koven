@@ -522,7 +522,7 @@ fn assert_three_same_round_roots(text: &str, guard_text: &str) {
     };
     assert_eq!(peers.frame(), *frame);
     assert_eq!(peers.natural_drops(), natural);
-    assert_eq!(peers.continue_drops(), explicit);
+    assert_eq!(peers.explicit_drops(), explicit);
     for (peer, (symbol, formation, _)) in peers.births().iter().zip([births[0], births[2]]) {
         assert_eq!(peer.symbol(), symbol);
         assert_eq!(peer.formation(), formation);
@@ -677,102 +677,11 @@ fn assert_three_same_round_roots(text: &str, guard_text: &str) {
     );
 }
 
+mod invariant_peer;
+
 #[test]
 fn an_outer_owner_is_not_a_third_same_round_resource() {
-    const PENDING: &str = include_str!(
-        "../../../../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
-    );
-    let inside = "        val older = Guard(\"older ${i}\")\n";
-    let header = "    while (i < 4) {\n";
-    let after = "    println(\"done\")\n";
-    for fragment in [inside, header, after, "i >= 3"] {
-        assert_eq!(PENDING.matches(fragment).count(), 1);
-    }
-    let source = PENDING
-        .replace(inside, "")
-        .replace(
-            header,
-            &format!("    val older = Guard(\"older ${{i}}\")\n{header}"),
-        )
-        .replace(after, &format!("    show(older)\n{after}"))
-        .replace("i >= 3", "i == 3");
-    let fixture = Fixture::standard_source("lp01-outer-owner.ko", &source, true);
-    let older = fixture.local(0, "older");
-    let formation = fixture.expression(0, r#"Guard("older ${i}")"#);
-    let unit_formation = UnitExpressionId::new(fixture.source(0), formation);
-    let typed = fixture.typed.types();
-    let resource = typed
-        .construction(unit_formation)
-        .expect("the authored outer initializer constructs a resource")
-        .result_type();
-    assert_eq!(typed.symbol_type(older), Some(resource));
-    assert_eq!(typed.is_resource_type(resource), Some(true));
-    let ast = fixture.parsed[0].ast();
-    let resolution = fixture.names.names().source_units()[older.source_unit().index()].resolution();
-    let marker = resolution.symbols()[older.symbol().index()].span();
-    let mut outer_blocks = ast.statements().iter().filter_map(|(_, block)| {
-        let Statement::Block { elements } = block.payload() else {
-            return None;
-        };
-        elements.windows(3).find_map(|triple| {
-            let [first, second, third] = <[_; 3]>::try_from(triple).ok()?;
-            let Statement::LocalVariable { declaration } =
-                ast.statements().get(first).ok()?.payload()
-            else {
-                return None;
-            };
-            let Item::Variable {
-                name: crate::parser::NameMarker::Present(name),
-                initializer,
-                ..
-            } = ast.items().get(*declaration).ok()?.payload()
-            else {
-                return None;
-            };
-            let Statement::Expression { expression } = ast.statements().get(third).ok()?.payload()
-            else {
-                return None;
-            };
-            (*name == marker
-                && *initializer == formation
-                && matches!(
-                    ast.statements().get(second).ok()?.payload(),
-                    Statement::While { .. }
-                )
-                && *expression == fixture.expression(0, "show(older)"))
-            .then_some(())
-        })
-    });
-    assert_eq!(outer_blocks.next(), Some(()));
-    assert!(outer_blocks.next().is_none());
-
-    let inputs = fixture.inputs();
-    let final_types = crate::type_checking::complete_compilation_unit_types(
-        &fixture.sources,
-        &inputs,
-        &fixture.names,
-        &fixture.environment,
-        typed,
-    )
-    .unwrap()
-    .to_owned_receipt();
-    THREE_ROOT_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
-    let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
-        &fixture.sources,
-        &inputs,
-        &fixture.names,
-        &fixture.environment,
-        &fixture.typed,
-        &final_types,
-    )
-    .unwrap();
-    let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
-    assert!(proof.is_none());
-    assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
-    assert!(
-        rows.is_empty(),
-        "outer owner must not join the paired receipt: {rows:?}"
-    );
+    invariant_peer::an_outer_owner_is_not_a_third_same_round_resource();
 }
 
 #[test]
@@ -962,3 +871,5 @@ mod outer_break;
 mod outer_common_borrow;
 
 mod outer_pair;
+
+mod same_round_alternate_exit;

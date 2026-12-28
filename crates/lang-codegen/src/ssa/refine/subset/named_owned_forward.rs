@@ -1,6 +1,7 @@
 //! Exact caller admission for forwarding independent concrete owners.
 use super::{Checker, RefineBody};
 use lang_frontend::{
+    name_resolution::UnitSymbolId,
     ownership_checking::{OwnershipBindingKind, UnitDropPoint, UnitValueDeliveryKind},
     parser::{Expression, Statement},
     type_checking::{
@@ -9,6 +10,48 @@ use lang_frontend::{
     },
 };
 use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+struct NamedPrefixOperand {
+    lexical: usize,
+    formal: usize,
+    root: UnitSymbolId,
+}
+
+// This proof only applies to the two/three authored prefix neighbors.
+// Row storage order is irrelevant; lexical and formal identities are not.
+fn exact_literal_prefix_arity(owners: usize, statements: usize) -> bool {
+    matches!(owners, 2 | 3) && statements == 2
+}
+
+fn exact_named_prefix_operands(roots: &[UnitSymbolId], rows: &[NamedPrefixOperand]) -> bool {
+    let expected: &[usize] = match roots.len() {
+        2 => &[1, 0],
+        3 => &[2, 0, 1],
+        _ => return false,
+    };
+    if rows.len() != expected.len()
+        || roots
+            .iter()
+            .enumerate()
+            .any(|(i, root)| roots[..i].contains(root))
+    {
+        return false;
+    }
+    let mut seen = [false; 3];
+    rows.iter().all(|row| {
+        let Some(slot) = seen.get_mut(row.lexical) else {
+            return false;
+        };
+        if std::mem::replace(slot, true) {
+            return false;
+        }
+        expected.get(row.lexical) == Some(&row.formal) && roots.get(row.formal) == Some(&row.root)
+    })
+}
+
+#[cfg(test)]
+mod prefix_tests;
 
 impl Checker<'_, '_> {
     /// Deliver independent concrete class owners to a synchronous direct
@@ -54,8 +97,16 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
             return None;
         };
-        let [statement] = elements.as_slice() else {
-            return None;
+        let (statement, literal_prefix) = match elements.as_slice() {
+            [statement] => (statement, false),
+            [prefix, statement]
+                if exact_literal_prefix_arity(count, elements.len())
+                    && self.ordinary_r05_caller()
+                    && self.closed_literal_output(*prefix).is_some() =>
+            {
+                (statement, true)
+            }
+            _ => return None,
         };
         let Statement::Expression { expression } = ast.statements().get(*statement).ok()?.payload()
         else {
@@ -102,6 +153,40 @@ impl Checker<'_, '_> {
             return None;
         }
         let index = inputs.drop_index?;
+        // Only the observed two/three explicit named-argument permutations
+        // are admitted with an output prefix. The existing no-prefix family
+        // retains its unchanged general bijection.
+        if literal_prefix {
+            self.actual_r05_target(call)?;
+            let rows = descriptor
+                .arguments()
+                .iter()
+                .map(|row| {
+                    let arg = arguments.get(row.argument_index())?;
+                    Some(NamedPrefixOperand {
+                        lexical: row.argument_index(),
+                        formal: row.parameter_index(),
+                        root: self.reference(arg.value)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if !exact_named_prefix_operands(&inputs.parameters, &rows)
+                || arguments.iter().any(|arg| arg.named_prefix.is_none())
+                || !self.quiet_r05_points(&[call], &[*statement, body], None)
+            {
+                return None;
+            }
+            let entry = UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item));
+            if index
+                .first_conditional_emission(entry, inputs.owned.conditional_receiver_drops())
+                .is_some()
+                || !index
+                    .binding_end_rows(entry, inputs.owned.borrow_results().ends())
+                    .is_empty()
+            {
+                return None;
+            }
+        }
         let deliveries = inputs.owned.value_deliveries();
         let delivery_rows = index.value_delivery_rows(call, deliveries);
         let contracts = inputs.owned.call_argument_contracts();
@@ -156,6 +241,7 @@ impl Checker<'_, '_> {
                 || !inputs.owned.call_argument_completed(id)
                 || inputs.typed.expression_falls_through(id) != Some(true)
                 || !clean(UnitDropPoint::AfterExpression(id))
+                || (literal_prefix && !self.quiet_r05_points(&[id], &[], None))
             {
                 return None;
             }

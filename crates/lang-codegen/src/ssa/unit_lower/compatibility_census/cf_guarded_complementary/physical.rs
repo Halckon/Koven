@@ -1,6 +1,7 @@
 //! Source-aware oracle for the two real nested complementary owner joins.
 //! The generic linear SSA verifier is deliberately not used as a substitute
 //! for source polarity or same-type owner identity checks.
+pub(super) mod third;
 use crate::ssa::{
     borrow_memory_test_support::borrowed_cleanup_carrier::{incoming, result},
     model::{
@@ -27,6 +28,15 @@ pub(super) struct Source {
     pub join_literal: Span,
     pub returned: Span,
     pub sentinel: Span,
+    pub false_local: Option<FalseLocal>,
+}
+
+pub(super) struct FalseLocal {
+    pub formation: Span,
+    pub label: Span,
+    pub marker: Span,
+    pub output: Span,
+    pub output_literal: Span,
 }
 
 type Check<T> = Result<T, &'static str>;
@@ -77,6 +87,14 @@ fn branch(f: &Function, block: BlockId) -> Check<&Edge> {
 }
 
 fn formation(f: &Function, at: Span, literal: Span, bytes: &[u8]) -> Check<EntityId> {
+    formation_chain(f, at, literal, bytes).map(|(owner, _)| owner)
+}
+fn formation_chain(
+    f: &Function,
+    at: Span,
+    literal: Span,
+    bytes: &[u8],
+) -> Check<(EntityId, [InstructionId; 3])> {
     let owner = one(
         f.instructions.iter().filter(|row| {
             row.origin == Origin::Source(at)
@@ -100,7 +118,7 @@ fn formation(f: &Function, at: Span, literal: Span, bytes: &[u8]) -> Check<Entit
             && matches!(&label.operation,Operation::StringLiteral{bytes:actual,..} if actual==bytes),
         "payload label",
     )?;
-    value(owner)
+    Ok((value(owner)?, [label.id, payload_inst.id, owner.id]))
 }
 
 fn guard<'a>(
@@ -253,7 +271,7 @@ fn literal_output(
     call_span: Span,
     literal: Span,
     bytes: &[u8],
-) -> Check<InstructionId> {
+) -> Check<[InstructionId; 6]> {
     let print = one(
         ordered(f, block).filter(|row| {
             row.origin == Origin::Source(call_span)
@@ -301,7 +319,7 @@ fn literal_output(
         .filter(|id| expected.contains(id))
         .collect::<Vec<_>>();
     require(actual == expected, "output order")?;
-    Ok(drop.id)
+    Ok(expected)
 }
 
 #[derive(Debug)]
@@ -453,7 +471,9 @@ fn check(module: &Module, f: &Function, sinks: [FunctionId; 2], source: &Source)
     // hidden retirement, no fabricated null. Outer true transfers *both*
     // authenticated inner columns to the real outer join.
     let disabled_block = f.block(disabled.target).ok_or("disabled block")?;
-    require(disabled_block.instructions.len() == 2, "disabled actions")?;
+    if source.false_local.is_none() {
+        require(disabled_block.instructions.len() == 2, "disabled actions")?;
+    }
     let disabled_values = [
         carrier(
             f,
@@ -476,6 +496,73 @@ fn check(module: &Module, f: &Function, sinks: [FunctionId; 2], source: &Source)
         result(f, disabled_values[0]).ok_or("disabled wrap")?.id,
         result(f, disabled_values[1]).ok_or("disabled wrap")?.id,
     ];
+    if let Some(local) = &source.false_local {
+        let (local_owner, [ctor_label, ctor_payload, ctor_allocate]) =
+            formation_chain(f, local.formation, local.label, b"branch")?;
+        require(
+            ![first, sentinel, second].contains(&local_owner)
+                && exact_type(f, local_owner, resource),
+            "distinct lexical false-arm owner",
+        )?;
+        require(
+            f.instruction(ctor_payload).ok_or("local aggregate")?.origin
+                == Origin::Source(local.formation),
+            "exact authored local payload",
+        )?;
+        let [
+            out_literal,
+            out_place,
+            out_begin,
+            out_print,
+            out_end,
+            out_drop,
+        ] = literal_output(
+            f,
+            disabled_block,
+            local.output,
+            local.output_literal,
+            b"disabled",
+        )?;
+        let drop = one(
+            f.instructions.iter().filter(|row| matches!(row.operation,
+                Operation::Drop { owner } if from_same_producer(f, EntityId::Value(owner), local_owner))),
+            "one lexical local retirement",
+        )?;
+        require(
+            drop.block == disabled_block.id && drop.origin == Origin::Source(local.marker),
+            "lexical local retirement edge",
+        )?;
+        // The exact RefinedBody lane has three formation operations, one
+        // non-emitting local Alias (statements.rs), the six output operations,
+        // one lexical Drop, and finally the two physical outer nullable wraps.
+        // Authenticate the entire emitted statement list, not just operation
+        // counts: even an extra operand-free PrintLiteral would alter semantics.
+        require(
+            disabled_block.instructions.as_slice()
+                == [
+                    ctor_label,
+                    ctor_payload,
+                    ctor_allocate,
+                    out_literal,
+                    out_place,
+                    out_begin,
+                    out_print,
+                    out_end,
+                    out_drop,
+                    drop.id,
+                    disabled_wraps[0],
+                    disabled_wraps[1],
+                ],
+            "exact ordered false-arm effects and outer owner transport",
+        )?;
+        require(
+            branch(f, disabled_block.id)?
+                .arguments
+                .iter()
+                .all(|arg| !from_same_producer(f, *arg, local_owner)),
+            "branch-local owner must not leave lexical arm",
+        )?;
+    }
     let enabled_edge = branch(f, inner_join)?;
     let disabled_edge = branch(f, disabled_block.id)?;
     require(
@@ -506,7 +593,8 @@ fn check(module: &Module, f: &Function, sinks: [FunctionId; 2], source: &Source)
     require(f0 != f1 && first_final != second_final, "final columns")?;
 
     let final_block = f.block(final_join).ok_or("final block")?;
-    let output_end = literal_output(f, final_block, source.output, source.join_literal, b"join")?;
+    let [_, _, _, _, _, output_end] =
+        literal_output(f, final_block, source.output, source.join_literal, b"join")?;
     let drops = ordered(f, final_block)
         .filter(|row| {
             matches!(row.operation,Operation::Drop{owner} if
@@ -645,7 +733,7 @@ pub(super) fn verify(
         else {
             panic!("exact authored sibling output");
         };
-        let after = literal_output(
+        let [_, _, _, _, _, after] = literal_output(
             sink,
             sink.block(print.block).unwrap(),
             source.sink_outputs[ordinal],
@@ -791,6 +879,71 @@ pub(super) fn verify(
         assert!(
             check(module, &changed, sink_ids, &source).is_err(),
             "source-aware mutation {fault} must not authenticate"
+        );
+    }
+    if let Some(local) = &source.false_local {
+        let drop = one(
+            f.instructions.iter().filter(|row| {
+                row.origin == Origin::Source(local.marker)
+                    && matches!(row.operation, Operation::Drop { .. })
+            }),
+            "actual local drop mutation",
+        )
+        .unwrap();
+        let literal = one(
+            f.instructions.iter().filter(|row| {
+                row.origin == Origin::Source(local.output_literal)
+                    && matches!(row.operation, Operation::StringLiteral { .. })
+            }),
+            "actual local output mutation",
+        )
+        .unwrap();
+        let mut changed = f.clone();
+        changed.instructions[drop.id.index()].origin = Origin::Source(source.sentinel);
+        assert!(
+            check(module, &changed, sink_ids, &source).is_err(),
+            "wrong lexical local origin"
+        );
+
+        let mut changed = f.clone();
+        let Operation::StringLiteral { bytes, .. } =
+            &mut changed.instructions[literal.id.index()].operation
+        else {
+            unreachable!()
+        };
+        bytes.clear();
+        assert!(
+            check(module, &changed, sink_ids, &source).is_err(),
+            "wrong disabled literal"
+        );
+
+        let mut changed = f.clone();
+        let ids = &mut changed.blocks[trace.disabled.index()].instructions;
+        let drop_index = ids.iter().position(|id| *id == drop.id).unwrap();
+        let print_index = ids.iter().position(|id| *id == literal.id).unwrap();
+        ids.swap(drop_index, print_index);
+        assert!(
+            check(module, &changed, sink_ids, &source).is_err(),
+            "early lexical drop"
+        );
+
+        let mut changed = f.clone();
+        let block = trace.disabled;
+        let terminator = changed.blocks[block.index()].terminator.take().unwrap();
+        changed
+            .append_instruction(
+                block,
+                Operation::PrintLiteral {
+                    bytes: b"unexpected\n".to_vec(),
+                },
+                Vec::new(),
+                Origin::Source(local.output),
+            )
+            .unwrap();
+        changed.blocks[block.index()].terminator = Some(terminator);
+        assert!(
+            check(module, &changed, sink_ids, &source).is_err(),
+            "unexpected false-arm effect"
         );
     }
 }

@@ -1,6 +1,6 @@
 //! Sealed ordinary Unit receipt for the bounded, non-escaping retained Map
 //! callback choice. A read-only frontend fact; no lowering or admission hook.
-use super::{ValidatedCompilationUnitOwnership, dataflow};
+use super::{CompilationUnitOwnership, ValidatedCompilationUnitOwnership, dataflow};
 use crate::{
     name_resolution::{DeclarationId, UnitSymbolId},
     ownership_checking::{
@@ -191,26 +191,42 @@ impl UnitRetainedMapChoiceReceipt {
     }
 }
 
+impl CompilationUnitOwnership {
+    // Ordinary sealed publication only. Keep the storage private to the
+    // defining module; sibling lowering providers receive read-only queries.
+    pub(in crate::ownership_checking) fn ordinary_retained_map_choice(
+        &self,
+        scope: UnitStatementId,
+    ) -> Option<&UnitRetainedMapChoiceReceipt> {
+        self.retained_map_choice
+            .as_deref()
+            .filter(|row| row.scope == scope)
+    }
+
+    pub(in crate::ownership_checking) fn ordinary_retained_map_choice_at(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<&UnitRetainedMapChoiceReceipt> {
+        self.retained_map_choice
+            .as_deref()
+            .filter(|row| row.sites.iter().any(|site| site.call == call))
+    }
+}
+
 impl ValidatedCompilationUnitOwnership {
     /// Bounded ordinary Unit evidence. No lookup on experimental providers.
     pub fn retained_map_choice(
         &self,
         scope: UnitStatementId,
     ) -> Option<&UnitRetainedMapChoiceReceipt> {
-        self.ownership()
-            .retained_map_choice
-            .as_deref()
-            .filter(|row| row.scope == scope)
+        self.ownership().ordinary_retained_map_choice(scope)
     }
     /// Lookup of the same sealed receipt at an original Map call; no lowering authority.
     pub fn retained_map_choice_at(
         &self,
         call: UnitExpressionId,
     ) -> Option<&UnitRetainedMapChoiceReceipt> {
-        self.ownership()
-            .retained_map_choice
-            .as_deref()
-            .filter(|row| row.sites.iter().any(|site| site.call == call))
+        self.ownership().ordinary_retained_map_choice_at(call)
     }
 }
 

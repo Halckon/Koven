@@ -313,10 +313,36 @@ fun main(): Unit { example(true); example(false) }
 "#;
 
 #[test]
-#[ignore = "SPEC-1453: retained Map callback Refine/native acceptance is not delivered yet"]
+#[ignore = "SPEC-1492: retained Map callback Refine/native acceptance is not delivered yet"]
 fn prebound_map_callback_choice_is_lent_on_hits_and_misses() {
     assert_both_native_entries(
         PREBOUND_MAP_CHOICE,
+        b"left\nfirst\nhit\nmiss\nleft\nthird\nlast\nleft\nright\nright\nfirst\nhit\nmiss\nright\nthird\nlast\nleft\nright\n",
+    );
+}
+
+#[test]
+fn reversed_prebound_map_callback_choice_preserves_original_root_tail() {
+    let reversed = PREBOUND_MAP_CHOICE.replace(
+        "if (flag) onLeft else onRight",
+        "if (flag) onRight else onLeft",
+    );
+    assert_ne!(reversed, PREBOUND_MAP_CHOICE);
+    assert_both_native_entries(
+        &reversed,
+        b"right\nfirst\nhit\nmiss\nright\nthird\nlast\nleft\nright\nleft\nfirst\nhit\nmiss\nleft\nthird\nlast\nleft\nright\n",
+    );
+}
+
+#[test]
+fn renamed_prebound_map_callback_choice_preserves_original_output() {
+    let renamed = PREBOUND_MAP_CHOICE
+        .replace("onLeft", "leftHandler")
+        .replace("onRight", "rightHandler")
+        .replace("selected", "chosen");
+    assert_ne!(renamed, PREBOUND_MAP_CHOICE);
+    assert_both_native_entries(
+        &renamed,
         b"left\nfirst\nhit\nmiss\nleft\nthird\nlast\nleft\nright\nright\nfirst\nhit\nmiss\nright\nthird\nlast\nleft\nright\n",
     );
 }

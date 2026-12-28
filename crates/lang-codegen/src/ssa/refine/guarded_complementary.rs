@@ -11,7 +11,7 @@ use lang_frontend::{
     },
     type_checking::{
         BuiltinType, CallableResultSource, ParameterMode, UnitCallTarget, UnitCallableTarget,
-        UnitExpressionId, UnitItemId,
+        UnitExpressionId, UnitItemId, UnitStatementId,
     },
 };
 
@@ -23,6 +23,7 @@ fn checked(inputs: &RefineInputs<'_>) -> Option<()> {
     let physical = inputs.partial_resource?;
     let (caller, proof) = physical.guarded?;
     let guarded = proof.guarded_complementary()?;
+    let third = guarded.third_sibling();
     let column = proof.additional_column()?;
     let (_, second) = physical.additional?;
     let item = inputs.function_item?;
@@ -167,8 +168,37 @@ fn checked(inputs: &RefineInputs<'_>) -> Option<()> {
     let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
         return None;
     };
-    let [a, b, c, outer, output, returned] = elements.as_slice() else {
-        return None;
+    let (a, b, c, outer, output, returned) = match (elements.as_slice(), third) {
+        ([a, b, c, outer, output, returned], None) => (a, b, c, outer, output, returned),
+        ([a, b, c, fourth, outer, output, returned], Some(third)) => {
+            let (root, formation, origin) = third.birth();
+            let Statement::LocalVariable { declaration } =
+                ast.statements().get(*fourth).ok()?.payload()
+            else {
+                return None;
+            };
+            let Item::Variable {
+                kind: VariableKind::Val,
+                name,
+                initializer,
+                ..
+            } = ast.items().get(*declaration).ok()?.payload()
+            else {
+                return None;
+            };
+            if *name != NameMarker::Present(origin)
+                || source_symbol(*name, SymbolKind::Variable)? != root
+                || UnitExpressionId::new(source, *initializer) != formation
+                || typed.symbol_type(root) != Some(proof.resource())
+                || guarded.roots().contains(&root)
+                || guarded.selectors().contains(&root)
+                || guarded.false_local().is_some()
+            {
+                return None;
+            }
+            (a, b, c, outer, output, returned)
+        }
+        _ => return None,
     };
     for (i, statement) in [*a, *b, *c].into_iter().enumerate() {
         let Statement::LocalVariable { declaration } =
@@ -208,7 +238,7 @@ fn checked(inputs: &RefineInputs<'_>) -> Option<()> {
     let Expression::If {
         condition,
         then_branch,
-        else_branch: None,
+        else_branch,
         ..
     } = expr(guarded.outer())?.payload()
     else {
@@ -216,7 +246,75 @@ fn checked(inputs: &RefineInputs<'_>) -> Option<()> {
     };
     if UnitExpressionId::new(source, *condition) != guarded.conditions()[0]
         || single_arm(*then_branch)? != proof.control()
+        || else_branch.map(|id| UnitStatementId::new(source, id)) != guarded.false_arm()
     {
+        return None;
+    }
+    if let Some(branch) = else_branch {
+        let Statement::ControlBody { elements } = ast.statements().get(*branch).ok()?.payload()
+        else {
+            return None;
+        };
+        match (elements.as_slice(), guarded.false_local(), third) {
+            ([], None, None) => {}
+            ([only], None, Some(third)) => {
+                let (arm, call, _, _, _) = third.delivery();
+                if arm != UnitStatementId::new(source, *branch) || statement_expr(*only)? != call {
+                    return None;
+                }
+            }
+            ([binding, printed], Some((root, formation, origin, output)), None) => {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(*binding).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    name,
+                    kind: VariableKind::Val,
+                    initializer,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                if *name != NameMarker::Present(origin)
+                    || source_symbol(*name, SymbolKind::Variable)? != root
+                    || UnitExpressionId::new(source, *initializer) != formation
+                    || statement_expr(*printed)? != output
+                    || guarded.roots().contains(&root)
+                    || guarded.selectors().contains(&root)
+                    || typed.symbol_type(root) != Some(proof.resource())
+                {
+                    return None;
+                }
+                let ctor = typed.construction(formation)?;
+                let [arg] = ctor.arguments() else {
+                    return None;
+                };
+                if ctor.expression() != formation
+                    || ctor.result_type() != proof.resource()
+                    || arg.parameter_index() != 0
+                    || arg.evaluation_index() != 0
+                    || arg.parameter_type() != typed.types().builtin(BuiltinType::String)?
+                    || !matches!(expr(arg.argument())?.payload(), Expression::String { parts } if parts.iter().all(|p| matches!(p, StringPart::Text(_))))
+                {
+                    return None;
+                }
+                let actual = inputs
+                    .drop_index?
+                    .unique_named_drop(root, inputs.owned.drops())?;
+                if actual.value_origin() != origin
+                    || actual.is_conditional_temporary()
+                    || actual.point()
+                        != UnitDropPoint::AfterStatement(UnitStatementId::new(source, *branch))
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    } else if guarded.false_local().is_some() || third.is_some() {
         return None;
     }
     let Expression::If {
@@ -309,49 +407,58 @@ fn checked(inputs: &RefineInputs<'_>) -> Option<()> {
             return None;
         }
     }
-    let Expression::Call { arguments, .. } = expr(guarded.output())?.payload() else {
-        return None;
-    };
-    let [argument] = arguments.as_slice() else {
-        return None;
-    };
-    let arg = UnitExpressionId::new(source, argument.value);
-    let Expression::String { parts } = expr(arg)?.payload() else {
-        return None;
-    };
-    let output = typed.call(guarded.output())?;
-    let [mapped] = output.arguments() else {
-        return None;
-    };
-    if !parts.iter().all(|part| matches!(part, StringPart::Text(_)))
-        || !matches!(output.target(), UnitCallTarget::External(_))
-        || !output.prints_line()
-        || output.receiver().is_some()
-        || output.aborts()
-        || output.return_type() != unit_ty
-        || mapped.mode() != ParameterMode::Borrow
-        || mapped.parameter_index() != 0
-        || mapped.argument_index() != 0
-        || mapped.crosses_thread()
-        || mapped.parameter_type() != typed.types().builtin(BuiltinType::String)?
-        || !inputs.owned.call_site_was_entered(guarded.output())
-        || inputs.owned.call_may_dispatch(guarded.output()) != Some(true)
-        || !inputs.owned.call_argument_completed(arg)
-        || [
-            guarded.outer(),
-            proof.control(),
-            proof.call(),
-            column.call(),
-            guarded.output(),
-        ]
-        .iter()
-        .any(|id| typed.expression_falls_through(*id) != Some(true))
+    for call in [
+        Some(guarded.output()),
+        guarded.false_local().map(|(_, _, _, output)| output),
+    ]
+    .into_iter()
+    .flatten()
     {
-        return None;
+        let Expression::Call { arguments, .. } = expr(call)?.payload() else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let arg = UnitExpressionId::new(source, argument.value);
+        let Expression::String { parts } = expr(arg)?.payload() else {
+            return None;
+        };
+        let output = typed.call(call)?;
+        let [mapped] = output.arguments() else {
+            return None;
+        };
+        if !parts.iter().all(|part| matches!(part, StringPart::Text(_)))
+            || !matches!(output.target(), UnitCallTarget::External(_))
+            || !output.prints_line()
+            || output.receiver().is_some()
+            || output.aborts()
+            || output.return_type() != unit_ty
+            || mapped.mode() != ParameterMode::Borrow
+            || mapped.parameter_index() != 0
+            || mapped.argument_index() != 0
+            || mapped.crosses_thread()
+            || mapped.parameter_type() != typed.types().builtin(BuiltinType::String)?
+            || !inputs.owned.call_site_was_entered(call)
+            || inputs.owned.call_may_dispatch(call) != Some(true)
+            || !inputs.owned.call_argument_completed(arg)
+            || typed.expression_falls_through(call) != Some(true)
+            || [
+                guarded.outer(),
+                proof.control(),
+                proof.call(),
+                column.call(),
+                guarded.output(),
+            ]
+            .iter()
+            .any(|id| typed.expression_falls_through(*id) != Some(true))
+        {
+            return None;
+        }
     }
     let sentinel = proof.ordinary()?;
     if !matches!(sentinel.target(),UnitDropTarget::Named(root) if root==guarded.roots()[1])
         || sentinel.value_origin()!=guarded.origins()[1] || sentinel.point()!=physical.edge.point
-        || inputs.owned.drops().iter().filter(|drop|matches!(drop.target(),UnitDropTarget::Named(root) if guarded.roots().contains(&root))).copied().ne([sentinel]) {return None;}
+        || inputs.owned.drops().iter().filter(|drop|matches!(drop.target(),UnitDropTarget::Named(root) if guarded.roots().contains(&root) || third.is_some_and(|col| col.birth().0==root))).copied().ne([sentinel]) {return None;}
     Some(())
 }

@@ -53,11 +53,7 @@ pub(in crate::ssa) fn check(receipt: bool) {
     verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
     let caller = program.modules[0].function(entry).unwrap();
-    assert_eq!(
-        routes.as_slice(),
-        std::slice::from_ref(&caller.name),
-        "only actual caller should migrate"
-    );
+    assert_inspect_routes(&program.modules[0], caller, &routes, source, SOURCE, 2, 1);
     if receipt {
         assert_eq!(
             receipts.len(),
@@ -65,6 +61,125 @@ pub(in crate::ssa) fn check(receipt: bool) {
             "complete pair needs one actual call receipt"
         );
     }
+}
+
+/// D10-R01 migrated exactly two unused incoming Shared String formals
+/// returning an authored Int literal. This is independent of the caller's
+/// production temporary-loan receipt. Keep the old caller-only route for
+/// other arities or Unit result, and authenticate the actual callee rather
+/// than accepting an additional name in the observed route set.
+pub(super) fn assert_inspect_routes(
+    module: &Module,
+    caller: &Function,
+    routes: &[String],
+    source: SourceId,
+    text: &str,
+    arity: usize,
+    result_count: usize,
+) {
+    let (definition, run) = text.split_once('\n').expect("two exact authored functions");
+    assert!(run.starts_with("fun run(): Unit { "));
+    let [call] = caller
+        .instructions
+        .iter()
+        .filter(|inst| matches!(inst.operation, Operation::DirectCall { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("one actual ordinary call in run")
+    };
+    let Operation::DirectCall {
+        callee,
+        receiver: None,
+        arguments,
+    } = &call.operation
+    else {
+        panic!("actual receiver-free inspect call")
+    };
+    let method = module.function(*callee).expect("real inspect target");
+    assert_ne!(method.id, caller.id);
+    assert!(matches!(caller.origin, Origin::Source(_)));
+    assert!(matches!(method.origin, Origin::Source(_)));
+    assert!(matches!(call.origin, Origin::Source(_)));
+    assert_span(
+        caller.origin.span(),
+        source,
+        (definition.len() + 1, text.len()),
+    );
+    assert_span(method.origin.span(), source, (0, definition.len()));
+    let call_start = definition.len() + 1 + "fun run(): Unit { ".len();
+    assert_span(
+        call.origin.span(),
+        source,
+        (call_start, text.len() - " }".len()),
+    );
+    assert_eq!(arguments.len(), arity);
+    assert_eq!(call.results.len(), result_count);
+
+    if arity != 2 || result_count != 1 {
+        assert_eq!(routes, std::slice::from_ref(&caller.name));
+        return;
+    }
+    assert_eq!(definition, "fun inspect(a: String, b: String): Int = 1");
+    assert_eq!(routes, &[method.name.clone(), caller.name.clone()]);
+    assert!(method.receiver.is_none() && method.borrow_return.is_none());
+    let [block] = method.blocks.as_slice() else {
+        panic!("actual R01 literal worker has one block")
+    };
+    let [a @ EntityId::Loan(_), b @ EntityId::Loan(_)] = block.parameters.as_slice() else {
+        panic!("two incoming Shared String formals")
+    };
+    assert_ne!(a, b);
+    assert_eq!(method.loans.len(), 2);
+    assert!(method.places.is_empty());
+    assert_ne!(arguments[0], arguments[1]);
+    for (parameter, argument) in [a, b].into_iter().zip(arguments) {
+        let EntityId::Loan(argument_loan) = argument else {
+            panic!("actual caller supplies one Shared loan per formal")
+        };
+        assert_ne!(parameter.function(), argument_loan.function());
+        let ty = method.entity(*parameter).unwrap().ty;
+        assert!(matches!(
+            ty,
+            EntityType::Loan { kind: LoanKind::Shared, target }
+                if module.types[target.index()] == SsaTypeKind::StringOwner
+        ));
+        assert_eq!(caller.entity(*argument).unwrap().ty, ty);
+    }
+    let [literal] = method.instructions.as_slice() else {
+        panic!("the exact callee emits only its scalar literal, no cleanup")
+    };
+    assert_eq!(block.instructions.as_slice(), [literal.id]);
+    assert!(matches!(literal.origin, Origin::Source(_)));
+    assert_span(
+        literal.origin.span(),
+        source,
+        (definition.len() - 1, definition.len()),
+    );
+    assert_eq!(
+        literal.operation,
+        Operation::Constant(ScalarConstant::Integer(1))
+    );
+    let [EntityId::Value(value)] = literal.results.as_slice() else {
+        panic!("one exact return value")
+    };
+    let EntityType::Value(int) = method.entity(EntityId::Value(*value)).unwrap().ty else {
+        panic!("actual Copyable Int result")
+    };
+    assert_eq!(
+        module.types[int.index()],
+        SsaTypeKind::Integer {
+            bits: 32,
+            signed: true
+        }
+    );
+    assert_eq!(method.return_types, [int]);
+    assert_eq!(method.values.len(), 1);
+    assert_eq!(
+        block.terminator.as_ref().unwrap().kind,
+        TerminatorKind::Return {
+            values: vec![*value]
+        }
+    );
 }
 
 #[cfg(feature = "loan-observation-test-support")]

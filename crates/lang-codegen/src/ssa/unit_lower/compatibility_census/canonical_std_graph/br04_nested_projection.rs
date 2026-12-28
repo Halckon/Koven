@@ -82,12 +82,41 @@ fn original() -> String {
 #[test]
 fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
     assert_eq!(original(), SOURCE);
+    verify_projected_child(SOURCE, false);
+}
+
+#[test]
+#[ignore = "BR-X01 exact three-field physical admission pending actual verification"]
+fn three_field_projected_child_records_actual_first_gate() {
+    let mut source = original();
+    for (before, after) in [
+        (
+            "fun consumeTable(own table: Table)",
+            "class Store(val table: Table)\nfun consumeTable(own table: Store)",
+        ),
+        (
+            r#"val table = Table(Bucket(mutableMapOf("key" to Packet("left"))))"#,
+            r#"val table = Store(Table(Bucket(mutableMapOf("key" to Packet("left")))))"#,
+        ),
+        (
+            "table.bucket.values.requireValue(key)",
+            "table.table.bucket.values.requireValue(key)",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replacen(before, after, 1);
+    }
+    assert_eq!(source.len(), 511);
+    verify_projected_child(&source, true);
+}
+
+fn verify_projected_child(source: &str, three: bool) {
     for (layout, root, path) in [
         ("Single-like graph", "single", "map.ko"),
         ("Project-like graph", "src", "Main.ko"),
     ] {
         let mut sources = SourceMap::new();
-        let user = sources.add_source(path, SOURCE).unwrap();
+        let user = sources.add_source(path, source).unwrap();
         let mut descriptors = vec![UnitSourceDescriptor::new(root, path, user)];
         let (mut names, mut types) = standard_environments();
         register_standard(&mut sources, &mut descriptors, &mut names, &mut types);
@@ -99,7 +128,7 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         );
         let names = snapshot.validated_names().unwrap();
         let sources = snapshot.sources();
-        assert_eq!(sources.source_text(user), Ok(SOURCE));
+        assert_eq!(sources.source_text(user), Ok(source));
         let inputs = snapshot.inputs();
         let [user_input] = inputs
             .iter()
@@ -143,10 +172,22 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
             };
             UnitExpressionId::new(source_unit, id)
         };
-        let parent_init = exact("table.bucket.values.requireValue(key)");
+        let parent_init = exact(if three {
+            "table.table.bucket.values.requireValue(key)"
+        } else {
+            "table.bucket.values.requireValue(key)"
+        });
         let child_init = exact("parent.text");
-        let map = exact("table.bucket.values");
-        let bucket = exact("table.bucket");
+        let map = exact(if three {
+            "table.table.bucket.values"
+        } else {
+            "table.bucket.values"
+        });
+        let bucket = exact(if three {
+            "table.table.bucket"
+        } else {
+            "table.bucket"
+        });
         let consume = exact("consumeTable(table)");
         let raw = check_compilation_unit_types(sources, &inputs, names, &types).unwrap();
         assert!(
@@ -175,6 +216,11 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         let map_constructor = exact(r#"mutableMapOf("key" to Packet("left"))"#);
         let bucket_constructor = exact(r#"Bucket(mutableMapOf("key" to Packet("left")))"#);
         let table_constructor = exact(r#"Table(Bucket(mutableMapOf("key" to Packet("left"))))"#);
+        let root_constructor = if three {
+            exact(r#"Store(Table(Bucket(mutableMapOf("key" to Packet("left")))))"#)
+        } else {
+            table_constructor
+        };
         let Expression::Binary {
             left,
             operator: BinaryOperator::To,
@@ -249,12 +295,16 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         // Each actual normal construction has its own source-qualified target
         // and ordered completed temporary deliveries. Check both the actual
         // descriptor and its already-produced ownership plan.
-        for (id, operands) in [
+        let mut constructors = vec![
             (pair, vec![key_literal, packet]),
             (packet, vec![exact("\"left\"")]),
             (bucket_constructor, vec![map_constructor]),
             (table_constructor, vec![bucket_constructor]),
-        ] {
+        ];
+        if three {
+            constructors.push((root_constructor, vec![table_constructor]));
+        }
+        for (id, operands) in constructors {
             let description = t.construction(id).expect("actual construction descriptor");
             assert_eq!(description.expression(), id);
             assert_eq!(t.expression_type(id), Some(description.result_type()));
@@ -369,8 +419,10 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         let UnitLoanTarget::Place(place) = parent.origin() else {
             panic!("actual stable nested field origin")
         };
-        let Some([bucket_field, map_field]) = place.as_field_path() else {
-            panic!("exact two-field origin")
+        let fields = place.as_field_path().expect("actual stable field path");
+        assert_eq!(fields.len(), if three { 3 } else { 2 });
+        let [bucket_field, map_field] = &fields[fields.len() - 2..] else {
+            unreachable!()
         };
         let projection = |expr, kind, field_name: &str| {
             let p = t
@@ -409,7 +461,14 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         let (mapped, mapped_base) = projection(map, NominalKind::Class, "values");
         assert_eq!(mapped_base, bucket);
         assert_eq!(mapped.field(), *map_field);
-        let (outer, root_expr) = projection(bucket, NominalKind::Class, "bucket");
+        let (outer, base_expr) = projection(bucket, NominalKind::Class, "bucket");
+        let root_expr = if three {
+            let (extra, root) = projection(base_expr, NominalKind::Class, "table");
+            assert_eq!(extra.field(), fields[0]);
+            root
+        } else {
+            base_expr
+        };
         assert_eq!(outer.field(), *bucket_field);
         let reference = |id: UnitExpressionId, text| {
             let node = ast.get(id.expression()).unwrap();
@@ -548,7 +607,7 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         let view =
             owned_compilation_unit_view(sources, &inputs, names, &types, &typed, &owned).unwrap();
         let ((lowered, completed), rows) =
-            n09_scalar_probe::observe_bindings(main_span, source_unit, SOURCE, &targets, || {
+            n09_scalar_probe::observe_bindings(main_span, source_unit, source, &targets, || {
                 observe(|| owned_unit_process_program(&view, entry.id().into()))
             });
         println!("br04-nested-projected {layout} actual visited={rows:?} completed={completed:?}");
@@ -628,10 +687,12 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         };
         let (map_at, bucket_loan) = field_base(map_loan);
         let (bucket_at, table_loan) = field_base(bucket_loan);
+        let extra = three.then(|| field_base(table_loan));
+        let root_loan = extra.map_or(table_loan, |(_, base)| base);
         let [(table_at, begin)] = instructions
             .iter()
             .enumerate()
-            .filter(|(_, inst)| inst.results.as_slice() == [EntityId::Loan(table_loan)])
+            .filter(|(_, inst)| inst.results.as_slice() == [EntityId::Loan(root_loan)])
             .collect::<Vec<_>>()[..]
         else {
             panic!("one actual Table root loan")
@@ -656,7 +717,7 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
         let [formation] = instructions
             .iter()
             .filter(|inst| {
-                inst.origin == Origin::Source(span(table_constructor))
+                inst.origin == Origin::Source(span(root_constructor))
                     && matches!(inst.operation, Operation::HeapAllocate { .. })
             })
             .collect::<Vec<_>>()[..]
@@ -730,8 +791,11 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
             actual_callee.origin,
             Origin::Source(file.ast().items().get(consumer.root()).unwrap().span())
         );
-        let ordered = [
-            table_at,
+        let mut ordered = vec![table_at];
+        if let Some((ordinal, _)) = extra {
+            ordered.push(ordinal);
+        }
+        ordered.extend([
             bucket_at,
             map_at,
             lookup_at,
@@ -743,15 +807,21 @@ fn original_nested_map_projected_child_uses_refine_and_retires_source_chain() {
             end(map_loan),
             end(bucket_loan),
             end(table_loan),
-            consume_at,
-        ];
+        ]);
+        if three {
+            ordered.push(end(root_loan));
+        }
+        ordered.push(consume_at);
         assert!(
             ordered.windows(2).all(|pair| pair[0] < pair[1]),
             "actual physical source chain: {ordered:?}"
         );
         // The original is a straight-line body. Authenticate actual execution
         // order in one real block, not just arena allocation order.
-        let event_ids = ordered.map(|ordinal| instructions[ordinal].id);
+        let event_ids = ordered
+            .iter()
+            .map(|&ordinal| instructions[ordinal].id)
+            .collect::<Vec<_>>();
         let [block] = f
             .blocks
             .iter()

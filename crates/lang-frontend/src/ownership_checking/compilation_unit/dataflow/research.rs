@@ -59,8 +59,8 @@ impl Checker<'_> {
                         && self
                             .names
                             .source_units()
-                            .iter()
-                            .find(|unit| unit.source_unit() == symbol.source_unit())
+                            .get(symbol.source_unit().index())
+                            .filter(|unit| unit.source_unit() == symbol.source_unit())
                             .and_then(|unit| {
                                 unit.resolution().symbols().get(symbol.symbol().index())
                             })

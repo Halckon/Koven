@@ -322,6 +322,7 @@ impl Body {
             source_token: self.token,
             references: &references,
             function_item: self.function_item,
+            function_owner: None,
             body: self.body,
             return_type: self.return_type,
             receiver: None,

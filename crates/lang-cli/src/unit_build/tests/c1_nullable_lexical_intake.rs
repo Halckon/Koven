@@ -162,6 +162,7 @@ fn original_c1_nullable_lexical_receipt_requires_exact_user_host() {
         let wrong = ProjectResourceSources {
             user_pair: pair,
             complementary_user_triple: triple,
+            guarded_user_quad: None,
             users,
             standard,
             production_loop_roots: project.production_loop_roots.clone(),

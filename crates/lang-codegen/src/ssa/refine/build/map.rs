@@ -492,6 +492,15 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        self.map_with_value_for_holder(expression, span, None)
+    }
+
+    pub(super) fn map_with_value_for_holder(
+        &mut self,
+        expression: ExpressionId,
+        span: Span,
+        retained: Option<super::retained_map_choice::RetainedMapAction>,
+    ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
         let descriptor = self
             .inputs
@@ -540,6 +549,16 @@ impl Builder<'_, '_> {
             self.pending_call_loans.push(loan);
             loan
         };
+        if retained.is_some()
+            && (field.is_some()
+                || view.is_some()
+                || self
+                    .borrowed
+                    .get(&self.named_container_symbol(receiver, span)?)
+                    != Some(&map_loan))
+        {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        }
         let key_expr = descriptor.key().expression();
         let key_span = self.span(key_expr);
         let key_ssa = self.ssa_type(self.c(descriptor.key_type()), key_span)?;
@@ -585,6 +604,9 @@ impl Builder<'_, '_> {
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let (result, created_action, action_read) =
             if let Some(receipt) = self.inputs.owned.map_callback_choice(id) {
+                if retained.is_some() {
+                    return Err(error(LoweringErrorKind::MissingFact, span));
+                }
                 (
                     self.selected_map_callback(
                         &descriptor,
@@ -598,9 +620,12 @@ impl Builder<'_, '_> {
                     None,
                 )
             } else {
-                let Some((action_loan, created_action, action_read)) =
+                let action = if let Some(retained) = retained {
+                    Some(self.retained_map_action_loan(retained, action_expr, action_span)?)
+                } else {
                     self.runtime_initializer_loan(action_expr, action_span)?
-                else {
+                };
+                let Some((action_loan, created_action, action_read)) = action else {
                     return Ok(Lowered::Diverged);
                 };
                 let result = self.value(
@@ -626,7 +651,11 @@ impl Builder<'_, '_> {
         if view.is_some() {
             self.drop_receiver_chain(receiver)?;
         }
-        self.drops(UnitDropPoint::CallReturn(id))?;
+        if let Some(retained) = retained {
+            self.finish_retained_map_call(retained, id, span)?;
+        } else {
+            self.drops(UnitDropPoint::CallReturn(id))?;
+        }
         if let Some(field) = field {
             self.finish_field_map(field, receiver)?;
         }

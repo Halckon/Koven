@@ -45,7 +45,7 @@ pub(super) fn typed_output_operand(
     .then_some(argument.value)
 }
 
-pub(super) fn completed_output_operand(
+pub(in super::super) fn completed_output_operand(
     checker: &Checker<'_>,
     expression: ExpressionId,
 ) -> Option<ExpressionId> {
