@@ -11,6 +11,7 @@ from window_cases import cases as window, QUOTE, SINGLE, DATED, VIRTUAL
 from mixed_cases import cases as mixed
 from basis_cases import cases as basis
 from quote_cases import cases as quotes
+from recovery_cases import cases as recovery
 from filter_cases import cases as predicates
 
 
@@ -51,6 +52,8 @@ def cases(test):
                                       ("-V", "-V --unround", "-X $", "")):
         yield "depth", data, ["reg", flag, "--depth", str(n), *mode.split(), "Expenses"]
 
+    yield from recovery()
+
 
 def check(up, app, output):
     rows = []
@@ -71,7 +74,7 @@ def check(up, app, output):
     output.write_text(json.dumps(rows, indent=2) + "\n")
     failures = [(r["group"], r["argv"]) for r in rows if not r["match"]]
     print("period reports", len(rows) - len(failures), "/", len(rows), failures[:8])
-    return int(len(rows) != 588 or bool(failures))
+    return int(len(rows) != 774 or bool(failures))
 
 
 if __name__ == "__main__":
