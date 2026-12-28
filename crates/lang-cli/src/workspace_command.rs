@@ -34,19 +34,47 @@ pub(super) fn select(
             "error: expected `check --workspace <project.toml> [--member <name>]` or `build|run --workspace <project.toml> --member <name> --entry ...`\n",
         ))
     };
-    let Some((manifest, tail)) = arguments.get(1..).and_then(|args| args.split_first()) else {
-        return Err(usage());
+    let (manifest, tail): (std::path::PathBuf, &[OsString]) = match arguments.first() {
+        Some(first) if first == "--workspace" => {
+            let Some((manifest, tail)) = arguments.get(1..).and_then(|args| args.split_first())
+            else {
+                return Err(usage());
+            };
+            if manifest.to_string_lossy().starts_with('-') {
+                return Err(usage());
+            }
+            (std::path::PathBuf::from(manifest), tail)
+        }
+        Some(first) => {
+            let lossy = first.to_string_lossy();
+            let Some(rest_val) = lossy
+                .strip_prefix("--workspace=")
+                .filter(|s| !s.is_empty() && !s.starts_with('-'))
+            else {
+                return Err(usage());
+            };
+            (
+                std::path::PathBuf::from(rest_val),
+                arguments.get(1..).unwrap_or(&[]),
+            )
+        }
+        None => return Err(usage()),
     };
-    if manifest.to_string_lossy().starts_with('-') {
-        return Err(usage());
-    }
-    let (selection, rest) = match tail {
+    let (selection, rest): (Option<String>, &[OsString]) = match tail {
         [flag, name, rest @ ..] if flag == "--member" => {
             let name = name
                 .to_str()
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
                 .ok_or_else(usage)?;
-            (Some(name), rest)
+            (Some(name.to_owned()), rest)
+        }
+        [first, rest @ ..] if first.to_string_lossy().starts_with("--member=") => {
+            let lossy = first.to_string_lossy();
+            let name = lossy
+                .strip_prefix("--member=")
+                .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                .ok_or_else(usage)?;
+            (Some(name.to_owned()), rest)
         }
         _ if matches!(route, SubcommandRoute::Check | SubcommandRoute::SourceSet) => (None, tail),
         _ => return Err(usage()),
@@ -56,9 +84,9 @@ pub(super) fn select(
     {
         return Err(usage());
     }
-    let members = project::load_workspace_members(Path::new(manifest))
+    let members = project::load_workspace_members(Path::new(&manifest))
         .map_err(|e| CommandOutput::error(format!("error: workspace: {e}\n")))?;
-    let selected = if let Some(name) = selection {
+    let selected = if let Some(name) = selection.as_deref() {
         let (_, path) = members
             .iter()
             .find(|(member, _)| member == name)
@@ -70,7 +98,7 @@ pub(super) fn select(
         // Mixed workspaces include their manifest. Pure members are sorted by project name.
         let (_, path) = members
             .iter()
-            .find(|(_, path)| path == Path::new(manifest))
+            .find(|(_, path)| path == manifest.as_path())
             .or_else(|| members.first())
             .ok_or_else(usage)?;
         Some(path)

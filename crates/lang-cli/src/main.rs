@@ -111,7 +111,9 @@ fn run(arguments: &[OsString], stdout: &mut dyn Write, stderr: &mut dyn Write) -
     };
     let selected;
     let rest = if matches!(route, Check | Build | Run | SourceSet | Test)
-        && rest.first().is_some_and(|s| s == "--workspace")
+        && rest
+            .first()
+            .is_some_and(|s| s == "--workspace" || s.to_string_lossy().starts_with("--workspace="))
     {
         match workspace_command::select(route, rest, message_format, stderr) {
             Ok(workspace_command::Selection::Project(args)) => {
