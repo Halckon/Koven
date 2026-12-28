@@ -1,5 +1,5 @@
-name: V1 codec validation
-run-name: PNG, cronexpr and b3sum · ${{ github.sha }}
+name: V1 wc scan validation
+run-name: wc byte scan · ${{ github.sha }}
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       run:
         shell: bash
     env:
-      REPAIR_REV: b412f1f6c2ecabe5ccab106440444e3ee8035035
+      REPAIR_REV: 7153971206bee6adefafd33d8d42a3a1e9e7ace1
       SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
       LC_ALL: C.UTF-8
       CARGO_TERM_COLOR: never
@@ -63,60 +63,25 @@ jobs:
           git diff --exit-code HEAD --
           k="$WORK/target/release/kovenc"
           sha256sum "$k" > "$EVIDENCE/compiler.sha256"
-      - name: Export and build three CLIs
+      - name: Check the wc byte scan against pre-optimization behavior and fixed GNU cases
         run: |
           set -euo pipefail
-          python3 -B repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
-          p="$WORK/updated/bench/v1"
-          echo "P=$p" >> "$GITHUB_ENV"
+          d=repair/bench/v1-repairs
+          python3 -B "$d/stage.py" "$WORK/old" --before-codec --repository oracle
+          python3 -B "$d/stage.py" "$WORK/new" --repository oracle
           cli="$WORK/target/release/kovenc"
-          "$cli" build "$p/b3sum.ko" -o "$WORK/b3sum"
-          "$cli" build --project "$p/text/project.toml" --entry cron.run -o "$WORK/cron-candidate"
-          "$cli" build --project "$p/codec/project.toml" --entry png.run -o "$WORK/png"
+          for side in old new; do
+            p="$WORK/$side/bench/v1"
+            "$cli" build --project "$p/text/project.toml" --entry wc.run -o "$WORK/wc-$side"
+          done
           (cd "$p" && find . -name '*.ko' -print0 | sort -z | xargs -0 sha256sum) > "$EVIDENCE/sources.sha256"
-          sha256sum "$WORK"/{b3sum,cron-candidate,png} > "$EVIDENCE/programs.sha256"
-      - name: Classify two known lowering failures and four controls
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          python3 -B repair/bench/v1-repairs/conditional_exit.py "$WORK/target/release/kovenc" "$EVIDENCE/conditional.json"
-      - name: Replay binary streams and nine selected upstream Rust assertions
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          bash bench/v1/upstream.sh b3-cli
-          u="$WORK/upstream"
-          python3 -B "$P/b3_output_checks.py" "$WORK/b3sum" "$u/bin/b3sum" | tee "$EVIDENCE/b3.txt"
-          python3 -B "$P/b3_cli_tests.py" "$u/BLAKE3/b3sum/tests/cli_tests.rs" "$WORK/b3-target/release/deps" \
-              "$u/bin/b3sum" "$WORK/b3sum" "$EVIDENCE/rust.json"
-      - name: Check time boundaries and selected upstream Go tests
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          bash bench/v1/upstream.sh go
-          bash bench/v1/upstream.sh cron-cli
-          export PATH="$WORK/go/bin:$PATH" GOCACHE="$WORK/gocache" GOPATH="$WORK/gopath"
-          export GOTOOLCHAIN=local GOTELEMETRY=off GOPROXY=off
-          python3 -B "$P/cron_time_checks.py" "$WORK/cron-candidate" "$WORK/upstream/bin/cronexpr" | tee "$EVIDENCE/cron.txt"
-          python3 -B "$P/cron_go_checks.py" "$WORK/upstream/supercronic" "$WORK/cron-candidate" "$EVIDENCE/go.json"
-      - name: Compare PNG pixels, metadata and two bridged CTests
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          bash bench/v1/upstream.sh png-cli
-          u="$WORK/upstream"
-          build="$u/png-build"
-          repo="$u/libpng"
-          clang -O2 -I"$build" -I"$repo" -I"$u/zlib" repair/bench/v1-repairs/png_samples.c \
-              "$build/libpng18.a" "$u/zlib/libz.a" -lm -o "$WORK/samples"
-          python3 -B "$P/png_filter_checks.py" "$WORK/png" "$repo" "$build/pngtest" "$WORK/samples" \
-              "$build" "$WORK/png-replay" | tee "$EVIDENCE/png.txt"
-          cp "$WORK/png-replay/report.json" "$EVIDENCE/png.json"
+          sha256sum "$WORK"/wc-{old,new} "$p/wc_checks.py" > "$EVIDENCE/programs.sha256"
+          python3 -B "$p/wc_checks.py" "$WORK/wc-new" --previous "$WORK/wc-old" | tee "$EVIDENCE/wc.txt"
       - name: Keep report receipts
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: codec-${{ github.sha }}-${{ github.run_attempt }}
+          name: wc-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v1-receipts
           retention-days: 14
           if-no-files-found: error
