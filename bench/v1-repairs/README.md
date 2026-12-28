@@ -234,7 +234,7 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
 xsv 选择 count、select、slice、fmt、fixlengths、sort 和 search 七组上游测试。
-Ledger 在固定的 211 条报表外，再从原版读取 34 条不重叠的断言，同时核对上游和复写程序。
+Ledger 在固定的 211 条报表外，再从原版读取 44 条不重叠的断言，同时核对上游和复写程序。
 另有 138 条分录日估值对照与排序、汇率、舍入和时间单位对照。驱动在报告中单列失败和未支持，
 并逐项校验旧版已通过的退出码、标准输出与标准错误摘要。
 
@@ -244,6 +244,23 @@ CURRENT 中的 xsv 来自上面的 OUT，ledger 使用 posting_reports.py 所打
 
 ```sh
 python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$CURRENT" "$WORK/report-costs"
+```
+
+### Ledger 终值、精度和预测截止
+
+posting_reports.py 以 164 个已通过的退出码与双流摘要为基线，另要求 15 项指定改进。
+terminal_checks.py 的 482 条对照包含从原版夹具派生的命令，不加入 211 或 44 的原版计数。
+另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
+目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
+
+使用同一 CLI 分别构建 eb0f8e828 与当前的 ledger，OLD 和 NEW 为两个可执行文件所在目录。
+UP 是含 bin/ledger 与 ledger 源码的上游目录。本组复用已有的跨币种排序与流水输入，
+新增 64 笔买入的终值与预测，以及 128 笔中按当日截止筛选 Broker 的流水。
+预检逐项比对状态和双流，旧版不等价时保留差异摘要并排除该项的旧版计时。
+每批剔除预热，按三方交错顺序各取 12 个有效样本，保留两批的墙钟、CPU、峰值常驻内存与噪声。
+
+```sh
+python3 -B bench/v1-repairs/record_costs.py --terminal "$p" "$UP" "$OLD" "$NEW" "$WORK/ledger-costs"
 ```
 
 ## 输入消费、字节直出与零报价

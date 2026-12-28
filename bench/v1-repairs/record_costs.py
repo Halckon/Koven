@@ -99,6 +99,22 @@ def report_cases():
     yield "declared-scale", "ledger", [*args, "--no-rounding", "-f", "scale.dat"], fractional.encode()
 
 
+def terminal_workloads():
+    from terminal_cases import BUY, SCHEDULE
+
+    # Keep two ordinary register controls, including the sorted cross-currency report.
+    for case in report_cases():
+        if case[0] in ("register", "exchange-sort"):
+            yield case
+    holdings = (SCHEDULE + BUY * 64 + "\nP 2024/02/01 ABC $12.00\n").encode()
+    args = ["--args-only", "--columns=80", "--now=2024/04/01", "bal", "-V", "--unrealized"]
+    for name, flags in (("average", "-A"), ("deviation", "--deviation"),
+                        ("forecast", "--forecast d<[2024/07/01]"), ("market", "")):
+        yield name, "ledger", [*args, *flags.split(), "-f", "holdings.dat"], holdings
+    dates = (BUY * 64 + BUY.replace("01/01", "05/01") * 64).encode()
+    yield "current", "ledger", [*args[:3], "reg", "Broker", "--current", "-f", "dates.dat"], dates
+
+
 def input_cases():
     yield "cat-text", "cat", ["text"], b"hello\r\n\0" * 32768
     yield "cat-binary", "cat", ["binary"], bytes(range(256)) * 1024
@@ -204,10 +220,12 @@ def batch(root, commands, expected, checks, launcher, *, posix=False):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None, streams=False):
+def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None, streams=False, terminal=False):
     sys.path.insert(0, str(replay))
-    balanced = bool(gnu_wc or streams)
-    if streams:
+    balanced = bool(gnu_wc or streams or terminal)
+    if terminal:
+        tools, workloads = ("ledger",), terminal_workloads()
+    elif streams:
         tools, workloads = ("tsort", "countwords"), stream_cases()
     elif gnu_wc:
         tools, workloads = ("cat", "sort", "wc"), posix_cases()
@@ -234,7 +252,7 @@ def main(replay, upstream, previous, current, root, reports=False, inputs=False,
     launcher = linux_launcher(root) if sys.platform == "linux" else None
     hashes = identities(bins)
     commands, expected, checks = prepare(root, bins, workloads)
-    if balanced and not all(c["valid"] == list(bins) for c in checks.values()):
+    if (gnu_wc or streams) and not all(c["valid"] == list(bins) for c in checks.values()):
         raise ValueError("these workloads require all three outputs to match")
     save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
                                    arch=platform.machine(), python=platform.python_version(), checks=checks))
@@ -263,6 +281,7 @@ if __name__ == '__main__':
     groups.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
     groups.add_argument("--posix", type=Path, metavar="GNU_WC", help="measure sbase cat, sort and GNU wc")
     groups.add_argument("--streams", action="store_true", help="redirect matched files to tsort and countwords")
+    groups.add_argument("--terminal", action="store_true", help="measure Ledger valuation and cutoff")
     args = parser.parse_args()
     main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
-         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix, args.streams)
+         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix, args.streams, args.terminal)
