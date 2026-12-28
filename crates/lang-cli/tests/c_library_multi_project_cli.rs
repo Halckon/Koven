@@ -546,3 +546,149 @@ fn cli_rejects_non_function_exports_cleanly_without_creating_artifacts() {
     assert!(!proj_dist.join("libnonfn.a").exists());
     assert!(!proj_dist.join("nonfn.h").exists());
 }
+
+#[test]
+fn cli_builds_library_with_source_root_custom_header_name_and_relative_out_dir() {
+    let temp = TempDir::new("source-root-custom-header");
+    let src_root = temp.path().join("src");
+    let entry = src_root.join("app/Entry.ko");
+    write_file(
+        &entry,
+        r#"package app
+
+fun scale(x: Int): Int = x * 7
+
+fun runScale(x: Int): Int = scale(x) + 3
+"#,
+    );
+
+    for kind in ["static", "shared"] {
+        let out = kovenc()
+            .current_dir(temp.path())
+            .args([
+                "build",
+                entry.to_str().unwrap(),
+                "--source-root",
+                src_root.to_str().unwrap(),
+                "--lib-kind",
+                kind,
+                "--lib-name",
+                "rooted",
+                "--header-name",
+                "public_api.h",
+                "--export",
+                "runScale:rooted_run_scale",
+                "--out-dir",
+                "rel_dist",
+            ])
+            .output()
+            .expect("run kovenc build with --source-root and --header-name");
+        assert!(
+            out.status.success(),
+            "--source-root {kind} build failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let dist = temp.path().join("rel_dist");
+    let custom_header = dist.join("public_api.h");
+    assert!(custom_header.is_file(), "expected custom public_api.h");
+    assert!(
+        !dist.join("rooted.h").exists(),
+        "default rooted.h must not be emitted when --header-name is set"
+    );
+    let header_text = fs::read_to_string(&custom_header).expect("read public_api.h");
+    assert!(header_text.contains("#ifndef KOVEN_ROOTED_H"));
+    assert!(header_text.contains("KOVEN_API int32_t rooted_run_scale(int32_t arg0);"));
+
+    let archive = dist.join("librooted.a");
+    let shared = dist.join(if cfg!(target_os = "macos") {
+        "librooted.dylib"
+    } else {
+        "librooted.so"
+    });
+    assert_eq!(
+        defined_global_text_symbols(&archive),
+        vec!["rooted_run_scale"]
+    );
+    assert_eq!(
+        defined_global_text_symbols(&shared),
+        vec!["rooted_run_scale"]
+    );
+
+    let host_c = temp.path().join("rooted_host.c");
+    write_file(
+        &host_c,
+        r#"#include <stdio.h>
+#include "public_api.h"
+
+int main(void) {
+    int32_t v = rooted_run_scale(6);
+    if (v != 45) {
+        fprintf(stderr, "unexpected: %d\n", v);
+        return 1;
+    }
+    printf("rooted:%d\n", v);
+    return 0;
+}
+"#,
+    );
+
+    let exe_static = temp.path().join("rooted_static");
+    let cc_static = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            archive.to_str().unwrap(),
+            "-o",
+            exe_static.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link rooted static host");
+    assert!(
+        cc_static.status.success(),
+        "rooted static link failed:\n{}",
+        String::from_utf8_lossy(&cc_static.stderr)
+    );
+    let run_static = Command::new(&exe_static).output().expect("run static");
+    assert!(run_static.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_static.stdout), "rooted:45\n");
+
+    let exe_shared = temp.path().join("rooted_shared");
+    let rpath = format!("-Wl,-rpath,{}", dist.display());
+    let cc_shared = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            "-L",
+            dist.to_str().unwrap(),
+            "-lrooted",
+            &rpath,
+            "-o",
+            exe_shared.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link rooted shared host");
+    assert!(
+        cc_shared.status.success(),
+        "rooted shared link failed:\n{}",
+        String::from_utf8_lossy(&cc_shared.stderr)
+    );
+    let run_shared = Command::new(&exe_shared).output().expect("run shared");
+    assert!(run_shared.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_shared.stdout), "rooted:45\n");
+}
