@@ -274,10 +274,11 @@ fn seal_original_pair(transfer: MixedLoopTransfer, jump: &str) {
         }
         // These legal neighbors retain their existing refusal. Exercise each
         // transfer's own distinct read and extra-root boundary only once.
+        // LP-X01 permits the pre-guard older Borrow for Break; a post-guard read remains excluded.
         let unsupported_read = if transfer == MixedLoopTransfer::Break {
             SOURCE.replace("continue", "break").replace(
-                "        take = !take\n",
-                "        show(older)\n        take = !take\n",
+                "println(\"fallthrough\")",
+                "show(older); println(\"fallthrough\")",
             )
         } else {
             SOURCE.replace(
