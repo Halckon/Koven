@@ -1,6 +1,7 @@
 //! Prove an adjacent conditional formation, optional alias move, and terminal call.
 mod nested_choice;
 mod retained;
+pub(super) mod retained_map_source;
 mod views;
 pub(in crate::ownership_checking::compilation_unit) use retained::RetainedSite;
 use views::FirstObservation;

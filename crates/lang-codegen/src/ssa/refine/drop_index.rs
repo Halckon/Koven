@@ -7,6 +7,7 @@ mod borrow_return_origins;
 mod construction_work;
 mod direct_call_ends;
 mod exact_call_loans;
+mod factory_callee;
 mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
@@ -75,6 +76,9 @@ pub(in crate::ssa) struct RefineDropIndex {
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
+    factory_temporary_drops: OnceCell<factory_callee::Rows>,
+    factory_capture_rows: OnceCell<factory_callee::Rows>,
+    factory_initializers: RefCell<factory_callee::Initializers>,
     borrow_return_origins: OnceCell<borrow_return_origins::Rows>,
     forwarded_sources: OnceCell<forwarded_sources::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,

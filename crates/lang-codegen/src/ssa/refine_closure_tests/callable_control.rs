@@ -27,8 +27,11 @@ fn temporary_factory_callee_without_cleanup_is_rejected() {
     let source = r#"class Data(val v: Int)
     fun make(own d: Data): (Int) -> Int = move { n -> n + d.v }
     fun main(): Unit { val result = make(Data(10))(4); if (result == 14) { println("ok") } }"#;
-    let Err(error) = try_lower(source) else {
-        panic!("direct factory callee needs frontend cleanup facts");
+    // Preserve the historical source fixture above. Its nested counterpart
+    // has no standalone initializer retirement and must still fail closed.
+    let nested = source.replace("make(Data(10))(4);", "make(Data(10))(4) + 1;");
+    let Err(error) = try_lower(&nested) else {
+        panic!("nested direct factory callee lacks exact retirement facts");
     };
     assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
 }

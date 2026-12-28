@@ -1,0 +1,8 @@
+package p
+fun nested(own outer: Boolean, own inner: Boolean): Unit {
+while (outer) {
+while (inner) { break }
+return
+}
+}
+fun entry(): Unit { val done = nested(false, false) }

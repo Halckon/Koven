@@ -6,9 +6,11 @@ mod arguments;
 mod capture;
 mod conditional_target;
 mod direct_unwind;
+mod factory_callee;
 mod joins;
 mod nullable_place;
 mod owned_string_print;
+mod owned_value_field;
 mod projected_map_print;
 mod shared_field_argument;
 mod stored_function;
@@ -95,6 +97,7 @@ impl Checker<'_, '_> {
                     else_branch: Some(_),
                     ..
                 }) => self.conditional_callable_target(id, callee, *condition, values),
+                Ok(Expression::Call { .. }) => self.direct_factory_callee(id, callee, values),
                 // Other temporary callees lack the frontend cleanup facts a call needs.
                 _ => false,
             };
@@ -498,6 +501,11 @@ impl Checker<'_, '_> {
             return true;
         }
         let sequential_element = self.sequential_elements.contains(&symbol);
+        if !sequential_element && self.parameter_mode(symbol) == Some(ParameterMode::Value) {
+            return !self.for_borrowed.contains(&symbol)
+                && self
+                    .owned_value_class_field_argument(call, value, parameter, symbol, projection);
+        }
         if !sequential_element
             && (self.for_borrowed.contains(&symbol)
                 || self.parameter_mode(symbol) != Some(ParameterMode::Borrow))

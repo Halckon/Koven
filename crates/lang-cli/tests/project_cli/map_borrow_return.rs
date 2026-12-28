@@ -649,3 +649,121 @@ fn nested_map_field_child_rejects_owner_consumption_while_live() {
         );
     }
 }
+
+// Compose the two independently tested stable receiver fields with the
+// independently tested value-class result projection. The only live child
+// read is parent.text; no second lookup or use of the parent follows it.
+fn nested_projected_map_field_child() -> String {
+    let mut source = NESTED_FIELD_CHILD.to_owned();
+    for (before, after) in [
+        (
+            "class Bucket(val values: MutableMap<String, String>)",
+            "value class Packet(val text: String)\nclass Bucket(val values: MutableMap<String, Packet>)",
+        ),
+        (
+            r#"mutableMapOf("key" to "left")"#,
+            r#"mutableMapOf("key" to Packet("left"))"#,
+        ),
+        (
+            "borrow val child = parent",
+            "borrow val child = parent.text",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replacen(before, after, 1);
+    }
+    source
+}
+
+#[test]
+fn nested_map_field_projected_child_ends_before_consuming_owner() {
+    let source = nested_projected_map_field_child();
+    run_nested_map_field_case(
+        "br04-nested-map-projected-child",
+        &source,
+        b"left\nconsumed\n",
+    );
+}
+
+#[test]
+fn nested_map_field_projected_child_rejects_owner_consumption_while_live() {
+    let positive = nested_projected_map_field_child();
+    let before = "        println(child)\n    }\n    consumeTable(table)";
+    assert_eq!(positive.matches(before).count(), 1);
+    let source = positive.replacen(
+        before,
+        "        consumeTable(table)\n        println(child)\n    }",
+        1,
+    );
+    // The primary of the move/loan conflict is the actual consumed Name
+    // operand, not the whole call. Both entries use the same source bytes.
+    let consumed = "consumeTable(table)";
+    assert_eq!(source.matches(consumed).count(), 1);
+    let start = source.find(consumed).unwrap() + "consumeTable(".len();
+    let end = start + "table".len();
+    assert_eq!(&source[start..end], "table");
+    for project in [false, true] {
+        let dir = TestProject::create("br04-nested-map-projected-child-live");
+        let input = if project {
+            dir.write("src/Main.ko", &source);
+            dir.manifest(&["src"])
+        } else {
+            dir.write("map.ko", &source);
+            dir.join("map.ko")
+        };
+        let source_name = if project {
+            "src/Main.ko"
+        } else {
+            input.to_str().unwrap()
+        };
+        for command in ["check", "build"] {
+            let executable = dir.join(&format!("must-not-exist-{command}"));
+            let mut args = vec![OsStr::new("--message-format=json"), OsStr::new(command)];
+            if project {
+                args.push(OsStr::new("--project"));
+            }
+            args.push(input.as_os_str());
+            if command == "build" {
+                if project {
+                    args.extend([OsStr::new("--entry"), OsStr::new("main")]);
+                }
+                args.extend([OsStr::new("-o"), executable.as_os_str()]);
+            }
+            let result = run(args);
+            assert_eq!(
+                result.status.code(),
+                Some(1),
+                "{project}/{command}: {result:?}"
+            );
+            assert!(result.stdout.is_empty(), "{project}/{command}: {result:?}");
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            let first_error = stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|row| row["severity"] == "error")
+                .unwrap_or_else(|| panic!("{project}/{command}: no structured error: {stderr}"));
+            assert_eq!(first_error["schema"], "koven.diagnostic");
+            assert_eq!(first_error["version"], 1);
+            assert_eq!(
+                first_error["code"], "L0135",
+                "{project}/{command}: {stderr}"
+            );
+            assert_eq!(
+                first_error["message"], "move conflicts with an active loan",
+                "{project}/{command}: {stderr}"
+            );
+            let primary = &first_error["primary"];
+            assert_eq!(
+                primary["source"], source_name,
+                "{project}/{command}: {stderr}"
+            );
+            assert_eq!(primary["byte_start"].as_u64(), Some(start as u64));
+            assert_eq!(primary["byte_end"].as_u64(), Some(end as u64));
+            assert!(
+                !executable.exists(),
+                "{project}/{command}: emitted executable"
+            );
+            assert_no_build_temporaries(dir.path());
+        }
+    }
+}
