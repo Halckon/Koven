@@ -193,3 +193,89 @@ fn only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters() {
         );
     }
 }
+
+/// `outer.0.0` 是被改写的 Map，另有一个共享借用取自 `outer` 或 `outer.0` 的 `field`。
+fn nested_example(from_inner: bool, field: usize) -> Program {
+    let origin = origin();
+    let mut program = Program::default();
+    let module_id = program.add_module("nested-field-loans");
+    let module = program.module_mut(module_id).unwrap();
+    let integer = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let map = module
+        .add_map_container_type(MapContainerKind::MutableMap, integer, integer)
+        .unwrap();
+    let mut heap = |name: &str, fields| {
+        let payload = module
+            .add_aggregate_type(format!("{name}.payload"), fields)
+            .unwrap();
+        let heap = module.declare_heap_owner(name).unwrap();
+        module.define_heap_owner(heap, payload).unwrap();
+        heap
+    };
+    let inner = heap("Inner", vec![map; 2]);
+    let outer = heap("Outer", vec![inner; 2]);
+    let lend = |kind, target| EntityType::Loan { kind, target };
+    let caller = module
+        .add_function("caller", Vec::new(), origin.clone())
+        .unwrap();
+    let function = module.function_mut(caller).unwrap();
+    let entry = function
+        .add_block(
+            vec![lend(LoanKind::Exclusive, outer), EntityType::Value(integer)],
+            origin.clone(),
+        )
+        .unwrap();
+    let parameters = function.block(entry).unwrap().parameters.clone();
+    let (base, number) = (loan(parameters[0]), value(parameters[1]));
+    let mut append = |operation, results| {
+        function
+            .append_instruction(entry, operation, results, origin.clone())
+            .unwrap()
+            .1
+    };
+    let exclusive = |base| Operation::ExclusiveHeapFieldLoan { base, field: 0 };
+    let parent = loan(append(exclusive(base), vec![lend(LoanKind::Exclusive, inner)])[0]);
+    let target = loan(append(exclusive(parent), vec![lend(LoanKind::Exclusive, map)])[0]);
+    let (base, ty) = if from_inner {
+        (parent, map)
+    } else {
+        (base, inner)
+    };
+    let other = loan(
+        append(
+            Operation::SharedHeapFieldLoan { base, field },
+            vec![lend(LoanKind::Shared, ty)],
+        )[0],
+    );
+    append(
+        Operation::MapPutInout {
+            loan: target,
+            key: number,
+            value: number,
+        },
+        Vec::new(),
+    );
+    for loan in [other, target, parent] {
+        append(Operation::BorrowEnd { loan }, Vec::new());
+    }
+    function
+        .set_terminator(entry, TerminatorKind::Return { values: Vec::new() }, origin)
+        .unwrap();
+    program
+}
+
+/// 多层独占借用期间，只有在某一层取了不同字段的共享借用才与它不相交；父对象与同一字段仍冲突。
+#[test]
+fn a_nested_map_loan_only_admits_loans_of_sibling_fields() {
+    for from_inner in [false, true] {
+        assert_eq!(verify_program(&nested_example(from_inner, 1)), Ok(()));
+        let errors = verify_program(&nested_example(from_inner, 0)).unwrap_err();
+        assert!(
+            format!("{errors:?}").contains("LoanDependencyActive"),
+            "{errors:?}"
+        );
+    }
+}

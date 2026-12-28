@@ -234,6 +234,53 @@ fun main(): Unit {
     );
 }
 
+/// 键与 Map 取自同一个对象：两个字段互不重叠，移除期间键只借用，旧值只析构一次。
+/// 多层字段按公共父对象分开借用，与所有者是局部、`this` 还是 `inout` 形参无关。
+#[test]
+fn a_map_field_is_changed_by_a_sibling_field_key() {
+    assert_both_native_entries(
+        r#"class Res(val id: Int) { deinit() { println("drop ${this.id}") } }
+value class Tag(val text: String, val n: Int)
+class Inner(var m: MutableMap<String, Res>, var s: String, val t: Tag) {}
+class Host(var m: MutableMap<String, Res>, val s: String, var i: Inner, var j: Inner) {
+    inout fun all(): Unit {
+        this.m.remove(this.s)
+        this.i.m.remove(this.s)
+        this.j.m.remove(this.i.s)
+        println("this ${this.m.size} ${this.i.m.size} ${this.j.m.size}")
+    }
+}
+fun through(inout h: Host): Unit {
+    h.m.remove(h.i.s)
+    h.i.m.remove(h.i.s)
+    h.j.m.remove(h.j.t.text)
+    println("inout ${h.m.size} ${h.i.m.size} ${h.j.m.size}")
+}
+fun host(n: Int): Host { return Host(mutableMapOf("k" to Res(n)), "k",
+    Inner(mutableMapOf("k" to Res(n + 1)), "k", Tag("k", 1)),
+    Inner(mutableMapOf("k" to Res(n + 2)), "k", Tag("k", 2))) }
+fun main(): Unit {
+    val h = host(1)
+    h.m.remove(h.s)
+    val taken = h.i.m.remove(h.i.s)
+    if (taken != null) { println("taken ${taken.id}") }
+    h.j.m.remove(h.i.t.text)
+    println("local ${h.m.size} ${h.i.m.size} ${h.j.m.size} ${h.s} ${h.i.s}")
+    h.m.put(h.i.s.clone(), Res(4))
+    h.m[h.s.clone()] = Res(5)
+    println("${h.s in h.m} ${h.m.contains(h.i.s)} ${h.i.t.text !in h.i.m}")
+    h.m.remove(h.s)
+    val a = host(10)
+    a.all()
+    var b = host(20)
+    through(&b)
+    println("end")
+}
+"#,
+        b"drop 1\ntaken 2\ndrop 3\nlocal 0 0 0 k k\ndrop 4\ntrue true true\ndrop 5\ndrop 10\ndrop 11\ndrop 12\nthis 0 0 0\ndrop 20\ndrop 21\ndrop 22\ninout 0 0 0\nend\ndrop 2\n",
+    );
+}
+
 /// 只读方法、借用形参与 `val` 字段没有独占权；同一字段不能在一次访问里既借出又读取。
 #[test]
 fn shared_receivers_and_overlapping_loans_stay_refused() {
