@@ -5,7 +5,10 @@ pub(in crate::ssa) mod direct_fields {
     use super::*;
     use crate::ssa::model::{CheckedArithmeticOperator, ScalarConstant};
 
+    mod forwarding;
     mod projection;
+
+    use forwarding::{forwarded_value, value_forwarding};
 
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Path {
@@ -74,7 +77,7 @@ pub(in crate::ssa) mod direct_fields {
                                     .copied()
                                     .filter(|_| roots[&owner].len() == 1)
                                     .unwrap_or_else(|| {
-                                        EntityId::Value(forwarded_owner(&forwards, *value))
+                                        EntityId::Value(forwarded_value(&forwards, *value))
                                     });
                                 [Path::Payload(
                                     root,
@@ -279,44 +282,6 @@ pub(in crate::ssa) mod direct_fields {
         }
     }
 
-    /// A CFG value parameter forwards an exact SSA value only if every
-    /// incoming edge carries that same value. Entry parameters have no proof.
-    fn value_forwarding(function: &Function) -> BTreeMap<ValueId, Option<ValueId>> {
-        let mut forwards = BTreeMap::new();
-        for block in &function.blocks {
-            for edge in edges(&block.terminator.as_ref().expect("verified terminator").kind) {
-                if edge.target.index() == 0 {
-                    continue;
-                }
-                let parameters = &function.block(edge.target).unwrap().parameters;
-                for (parameter, argument) in parameters.iter().zip(&edge.arguments) {
-                    if let (EntityId::Value(parameter), EntityId::Value(argument)) =
-                        (*parameter, *argument)
-                    {
-                        let forward = forwards.entry(parameter).or_insert(Some(argument));
-                        if *forward != Some(argument) {
-                            *forward = None;
-                        }
-                    }
-                }
-            }
-        }
-        forwards
-    }
-
-    fn forwarded_owner(forwards: &BTreeMap<ValueId, Option<ValueId>>, start: ValueId) -> ValueId {
-        let mut owner = start;
-        // Merge points with differing incoming values are identity boundaries.
-        // A cycle has no canonical predecessor.
-        for _ in 0..=forwards.len() {
-            let Some(Some(previous)) = forwards.get(&owner) else {
-                return owner;
-            };
-            owner = *previous;
-        }
-        start
-    }
-
     fn value_definition(function: &Function, value: ValueId) -> Option<(&Operation, usize)> {
         let Definition::InstructionResult { instruction, index } =
             function.entity(EntityId::Value(value))?.definition
@@ -328,17 +293,14 @@ pub(in crate::ssa) mod direct_fields {
 
     fn constant_index(
         function: &Function,
-        forwards: &BTreeMap<ValueId, Option<ValueId>>,
+        forwards: &BTreeMap<ValueId, ValueId>,
         mut index: ValueId,
     ) -> Option<i32> {
         let mut negate = false;
         let mut has_negation = false;
         let mut seen = BTreeSet::new();
         while seen.insert(index) {
-            if let Some(forward) = forwards.get(&index) {
-                index = (*forward)?;
-                continue;
-            }
+            index = forwarded_value(forwards, index);
             match value_definition(function, index)? {
                 (Operation::Constant(ScalarConstant::Integer(value)), 0) => {
                     let value = i32::try_from(*value).ok()?;

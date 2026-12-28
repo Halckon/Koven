@@ -944,7 +944,7 @@ fn map_provider_capability_is_checked_at_the_reached_for() {
             &sources, &inputs, &names, &type_env, &typed, &owned, entry,
         )
         .err()
-        .expect("reached field provider is unsupported");
+        .expect("reached temporary field provider is unsupported");
         assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
         assert!(
             sources
