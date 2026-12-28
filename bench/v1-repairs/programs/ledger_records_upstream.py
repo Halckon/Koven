@@ -1,4 +1,4 @@
-"""Run 34 additional original assertions outside the 211-report selection."""
+"""Run 44 additional original assertions outside the 211-report selection."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,8 +10,13 @@ from ledger_cases import direct, run_one
 
 
 # The parent verifies the checkout, fixture tree and original report inventory.
-# Each key is an upstream regress file and the line of its test terminator.
+# Each key is an upstream file and the line of its test terminator.
 EXTRA = {
+    "baseline/opt-current": (15,),
+    "coverage-times-period-current": (38,),
+    "731": (23, 30, 38),
+    "3196": (62, 70),
+    "3327_3": (42, 48, 58),
     "1054": (28, 37),
     "1197": (22, 28, 42),
     "2205_a": (15,),
@@ -59,17 +64,18 @@ def check(source, reference, candidate, output):
             harness = Commands(app, source, timeout=5)
             RegressTests.harness = harness
             for name, numbers in EXTRA.items():
-                with RegressTests.RegressFile(source / "test/regress" / (name + ".test")) as entry:
+                relative = (name if "/" in name else "regress/" + name) + ".test"
+                with RegressTests.RegressFile(source / "test" / relative) as entry:
                     while case := entry.read_test():
                         if entry.line_num not in numbers:
                             continue
-                        key = f"regress/{name}.test#{entry.line_num}"
+                        key = f"{relative}#{entry.line_num}"
                         row = rows.setdefault(key, {})
                         if side in row:
                             raise ValueError(("duplicate Ledger case", key))
                         row[side] = {}
                         run_one(entry, case, harness, row[side])
-    if len(rows) != 34 or any(r["reference"]["result"] != "passed" for r in rows.values()):
+    if len(rows) != 44 or any(r["reference"]["result"] != "passed" for r in rows.values()):
         raise ValueError("incomplete or failing Ledger reference")
     failures = [key for key, r in rows.items() if r["reference"] != r["candidate"]]
     output.write_text(json.dumps(rows, indent=2) + "\n")

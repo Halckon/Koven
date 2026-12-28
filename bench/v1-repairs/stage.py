@@ -96,6 +96,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "2335835ceb7fc6f142e6379accd935fb0a6f9821f70cd4d1934782120b56b486")
                     apply(("stream-inputs",),
                           "6434952c2160d513e481d8cd834e75678a92ae21f0ba9500e0795e45a4934a2e")
+                    apply(("ledger-terminal",),
+                          "5faa6cda3ea485d98fbec2fd1c2d7c32278428cc3da7c8ecd7d143160a46a226")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
