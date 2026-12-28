@@ -209,14 +209,23 @@ fn call_results_are_iterated_without_a_binding() {
     check(
         r#"import koven.algorithms.*
 fun make(): List<Int> { return listOf(3, 1, 2) }
+fun check(n: Int): Result<Int, String> { if (n == 1) { return Err("one") }; return Ok(n) }
+fun join(a: String, b: String): String { return a + b }
+fun nested(xs: List<Int>): Result<String, String> {
+    return Ok(join("${check(2)?}", if (xs.size > 0) {
+        for (r in xs.map { x -> Res(x) }) { println("${check(r.n)?}") }
+        "all"
+    } else "none"))
+}
 fun main(): Unit {
     val xs = make()
     for (s in xs.map { x -> "v${x}" }) { if (s == "v1") { continue }; println(s) }
     for (r in xs.map { x -> Res(x) }) { if (r.n == 1) { break }; println("${r.n}") }
     for (x in make()) { for (y in xs.map { z -> z * x }) { println("${y}") } }
+    println("${nested(xs) is Ok}")
 }
 "#,
-        b"v3\nv2\n3\n~2\n~1\n~3\n9\n3\n6\n3\n1\n2\n6\n2\n4\n",
+        b"v3\nv2\n3\n~2\n~1\n~3\n9\n3\n6\n3\n1\n2\n6\n2\n4\n3\n~2\n~1\n~3\nfalse\n",
     );
 }
 
