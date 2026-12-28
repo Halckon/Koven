@@ -622,3 +622,28 @@ python3 -B bench/v1-repairs/book_probes.py "$CLI" "$OUT/ledger-probes.json" --le
 ledger-probes 独立核对两种入口。nested 逐次下标读取遇到 L0164，改用只借用一条 Entry 的辅助函数。
 lines 在临时行序列的循环体内提前返回并传递 inout，构建报 UnsupportedNode，先绑定行序列即可运行。
 允许编译器将来直接通过并输出 ok。原 Rust Book 探针仍使用无 --ledger 的命令。
+
+## clox 会话与文件对照
+
+先用上面的 stage.py 生成 p。把 SRC 指向干净的 munificent/craftinginterpreters
+71981404a0e283ef6a9981fbc9c71c1e57c8f23b，所有路径取绝对路径。输出目录须为新目录。
+
+```sh
+K="$CLI" P="$p" SRC="$SRC" OUT="$WORK/clox-run" bash bench/v1-repairs/clox/run.sh
+```
+
+脚本重新编译原版 C 程序、Koven 的 lox.run 和 readLine 探针，使用同一份输入核对
+退出码、标准输出和标准错误。原版脚本还要满足上游预期注释。伪终端保持打开，
+收到提示符后才发下一条命令。只回放相关脚本，不运行 Dart、基准或整个语料。
+receipts/clox.json 分列原版和候选结果，match 为 false 的条目仍有差异。
+现有偏差只允许精确记录的输出，进程崩溃不计作已知差异。
+
+- 文件模式限 64 MiB，按首个 NUL 截断。非法 UTF-8 文件复用 wire 字节标记，
+  每个高位字节可占四个 UTF-8 字节，输出还原原始字节。交互模式仍用 stdin.readLine。
+  它丢失 LF、CRLF 和无换行 EOF 的区别，还会拒绝非法 UTF-8。
+  按物理行分出 1023 字节段时，长行的首段也可能等到换行才执行。
+- 表达式、复合语句用显式工作栈，函数调用仍有 63 层限制。保留会话中的语法树、
+  字符串及被闭包引用的环境。运行失败后不模拟原版对未关闭捕获槽的复用。
+  未验证任意解析深度、长会话内存上界或任意损坏输入。
+- book_probes.py --clox 单独核对分支借用与问号传播、inout 对象的列表字段迭代。
+  单文件和项目分别核对检查、构建、退出状态和替代写法的输出。
