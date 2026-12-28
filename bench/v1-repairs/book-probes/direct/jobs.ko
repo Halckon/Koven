@@ -1,0 +1,14 @@
+import koven.concurrent.*
+
+fun run(q: Receiver<move () -> Int>): Int {
+    val job = q.receive()
+    if (job == null) return -1
+    else return job()
+}
+
+fun main(): Unit {
+    val (sender,receiver) = channel<move () -> Int>()
+    val worker = thread(move { run(receiver) })
+    val ok = sender.send(move { 42 })
+    println("${ok} ${worker.join()}")
+}
