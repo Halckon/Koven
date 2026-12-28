@@ -377,3 +377,172 @@ int main() {
         "cpp17_colink:30:3015\n"
     );
 }
+
+#[test]
+fn cli_executable_build_and_run_remain_unaffected_alongside_library_builds() {
+    let temp = TempDir::new("exe-zero-regression");
+    let source = temp.path().join("app.ko");
+    write_file(
+        &source,
+        r#"fun add(a: Int, b: Int): Int = a + b
+
+fun main(): Unit {
+    val _sum = add(20, 22)
+}
+"#,
+    );
+
+    // 1. Standard single-file `kovenc build` and `kovenc run` continue to work.
+    let exe = temp.path().join("app_exe");
+    let built = kovenc()
+        .args([
+            "build",
+            source.to_str().unwrap(),
+            "-o",
+            exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run kovenc build executable");
+    assert!(
+        built.status.success(),
+        "single-file executable build failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran_exe = Command::new(&exe).output().expect("run built executable");
+    assert_eq!(ran_exe.status.code(), Some(0));
+
+    let ran_direct = kovenc()
+        .args(["run", source.to_str().unwrap()])
+        .output()
+        .expect("run kovenc run");
+    assert_eq!(
+        ran_direct.status.code(),
+        Some(0),
+        "kovenc run failed:\n{}",
+        String::from_utf8_lossy(&ran_direct.stderr)
+    );
+
+    // 2. The same source file can also be built as a C library exporting `add` without leaking `main`.
+    let lib_dist = temp.path().join("lib-dist");
+    let lib_built = kovenc()
+        .args([
+            "build",
+            source.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "coexist",
+            "--export",
+            "add:coexist_add",
+            "--out-dir",
+            lib_dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("build library from file that also defines main");
+    assert!(
+        lib_built.status.success(),
+        "coexist library build failed:\n{}",
+        String::from_utf8_lossy(&lib_built.stderr)
+    );
+    assert_eq!(
+        defined_global_text_symbols(&lib_dist.join("libcoexist.a")),
+        vec!["coexist_add"]
+    );
+
+    // 3. Project executable `kovenc build --project ... --entry ... -o ...` continues to work.
+    let proj_root = temp.path().join("proj-exe");
+    let manifest = proj_root.join("project.toml");
+    write_file(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"exeapp\"\nsource-roots = [\"src\"]\n",
+    );
+    write_file(
+        &proj_root.join("src/app/Main.ko"),
+        "package app\n\nfun main(): Unit {}\n",
+    );
+    let proj_exe = temp.path().join("proj_app_exe");
+    let proj_built = kovenc()
+        .args([
+            "build",
+            "--project",
+            manifest.to_str().unwrap(),
+            "--entry",
+            "app.main",
+            "-o",
+            proj_exe.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run kovenc build --project --entry");
+    assert!(
+        proj_built.status.success(),
+        "project executable build failed:\n{}",
+        String::from_utf8_lossy(&proj_built.stderr)
+    );
+    let ran_proj = Command::new(&proj_exe)
+        .output()
+        .expect("run project executable");
+    assert_eq!(ran_proj.status.code(), Some(0));
+}
+
+#[test]
+fn cli_rejects_non_function_exports_cleanly_without_creating_artifacts() {
+    let temp = TempDir::new("non-fn-export");
+
+    // 1. Single-file `const val` cannot be exported as a C function.
+    let source = temp.path().join("vals.ko");
+    write_file(
+        &source,
+        "const val ANSWER: Int = 42\nfun ok(x: Int): Int = x\n",
+    );
+    let single_dist = temp.path().join("single-dist");
+    let single_fail = kovenc()
+        .args([
+            "build",
+            source.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "nonfn",
+            "--export",
+            "ANSWER:c_answer",
+            "--out-dir",
+            single_dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run single-file const export attempt");
+    assert_ne!(single_fail.status.code(), Some(0));
+    assert!(!single_dist.join("libnonfn.a").exists());
+    assert!(!single_dist.join("nonfn.h").exists());
+
+    // 2. Project-mode `const val` cannot be exported as a C function.
+    let proj_root = temp.path().join("proj-vals");
+    let manifest = proj_root.join("project.toml");
+    write_file(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"valsproj\"\nsource-roots = [\"src\"]\n",
+    );
+    write_file(
+        &proj_root.join("src/vals/Defs.ko"),
+        "package vals\n\nconst val ANSWER: Int = 42\nfun ok(x: Int): Int = x\n",
+    );
+    let proj_dist = temp.path().join("proj-dist");
+    let proj_fail = kovenc()
+        .args([
+            "build",
+            "--project",
+            manifest.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "nonfn",
+            "--export",
+            "vals.ANSWER:c_answer",
+            "--out-dir",
+            proj_dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run project const export attempt");
+    assert_ne!(proj_fail.status.code(), Some(0));
+    assert!(!proj_dist.join("libnonfn.a").exists());
+    assert!(!proj_dist.join("nonfn.h").exists());
+}
