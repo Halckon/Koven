@@ -30,6 +30,18 @@ archive() {
     printf '%s  %s\n' "$3" "$2" | sha256sum --check -
 }
 case "$1" in
+terminal-codec)
+checkout kilo antirez/kilo 323d93b29bd89a2cb446de90c4ed4fea1764176e
+checkout plb2 attractivechaos/plb2 1181b3b83fea52ee85a66548845f8bf92e33fb67
+checkout pigz madler/pigz fe4894f57739e3039a2ffc2a2a360d35e19bacbe
+checkout zlib madler/zlib 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
+clang -O2 -D_DEFAULT_SOURCE kilo/kilo.c -o bin/kilo
+clang -O2 plb2/src/c/matmul.c -o bin/matmul
+clang -O2 -I plb2/src/c "$GITHUB_WORKSPACE/repair/bench/v1-repairs/matmul_samples.c" -o "$WORK/samples"
+(cd zlib && CC=clang CFLAGS="-O2 -fPIC" ./configure --static && make -j2 libz.a &&
+    clang -O2 -I. -DHAVE_UNISTD_H test/minigzip.c libz.a -o ../bin/minigzip)
+make -C pigz -j2 CC=clang CFLAGS="-O2 -I$WORK/upstream/zlib" LIBS="-lm -lpthread $WORK/upstream/zlib/libz.a" pigz
+;;
 rg-cli|xsv-cli)
 if [[ "$1" == rg-cli ]]; then
     checkout ripgrep BurntSushi/ripgrep 669cb4c755db20b26c3af3d923c042ae224c7496
