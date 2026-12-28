@@ -194,6 +194,8 @@ mod narrowed_inout_field;
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
 mod narrowed_owner_move;
+#[path = "native_cli/narrowed_value_class.rs"]
+mod narrowed_value_class;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_borrow_argument.rs"]

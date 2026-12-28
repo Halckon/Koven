@@ -484,8 +484,14 @@ impl Checker<'_, '_> {
             .typed
             .non_null_use(self.id(ungrouped))
             .is_some()
+            || self
+                .inputs
+                .owned
+                .formed_owned_locals()
+                .binary_search(&symbol)
+                .is_ok()
         {
-            // 判空后的值类沿视图借出字段，视图是否有效由 `owner_type` 核对。
+            // 自有值类就地借出字段；判空后沿视图借用，视图是否有效由 `owner_type` 核对。
             return self
                 .owner_type(Owner::Expression(ungrouped), ParameterMode::Borrow)
                 .filter(|owner| self.move_value_class(*owner))
