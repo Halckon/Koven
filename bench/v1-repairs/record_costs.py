@@ -115,6 +115,23 @@ def terminal_workloads():
     yield "current", "ledger", [*args[:3], "reg", "Broker", "--current", "-f", "dates.dat"], dates
 
 
+def period_workloads():
+    # Compare one pass over the same 96 transactions for the ordinary and
+    # collapsed reports. The mixed journal also has one balanced virtual pair.
+    from ledger_record_checks import sorted_journal
+
+    journal = sorted_journal().encode()
+    args = ["--args-only", "--columns=80", "--now=2024/12/01", "reg", "Cash"]
+    for name, flags in (("register", []), ("monthly", ["-Mn"]), ("basis", ["-B", "-X", "$", "-Mn"])):
+        yield name, "ledger", [*args, *flags, "-f", "month.dat"], journal
+    journal += b"\n2024/02/15 Plan\n    [Cash]    1 EUR\n    [Equity]    -1 EUR\n"
+    yield "virtual", "ledger", [*args, "-M", "-f", "mixed.dat"], journal
+    # Dynamic patterns are decoded and compiled by the target executable.
+    for name, pattern in (("range", b"[a-z]{2,4}"), ("class", b"[[:alpha:]]+")):
+        data = (b"123abc " + pattern + b"\n") * 256
+        yield "awk-" + name, "goawk", ['{ print match($1,$2), RLENGTH }', name + ".txt"], data
+
+
 def input_cases():
     yield "cat-text", "cat", ["text"], b"hello\r\n\0" * 32768
     yield "cat-binary", "cat", ["binary"], bytes(range(256)) * 1024
@@ -220,10 +237,12 @@ def batch(root, commands, expected, checks, launcher, *, posix=False):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None, streams=False, terminal=False):
+def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None, streams=False, terminal=False, period=False):
     sys.path.insert(0, str(replay))
-    balanced = bool(gnu_wc or streams or terminal)
-    if terminal:
+    balanced = bool(gnu_wc or streams or terminal or period)
+    if period:
+        tools, workloads = ("ledger", "goawk"), period_workloads()
+    elif terminal:
         tools, workloads = ("ledger",), terminal_workloads()
     elif streams:
         tools, workloads = ("tsort", "countwords"), stream_cases()
@@ -282,6 +301,7 @@ if __name__ == '__main__':
     groups.add_argument("--posix", type=Path, metavar="GNU_WC", help="measure sbase cat, sort and GNU wc")
     groups.add_argument("--streams", action="store_true", help="redirect matched files to tsort and countwords")
     groups.add_argument("--terminal", action="store_true", help="measure Ledger valuation and cutoff")
+    groups.add_argument("--period", action="store_true", help="measure Ledger periods and GoAWK patterns")
     args = parser.parse_args()
     main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
-         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix, args.streams, args.terminal)
+         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix, args.streams, args.terminal, args.period)

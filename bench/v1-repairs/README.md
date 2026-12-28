@@ -156,9 +156,9 @@ python3 -B "$WORK/streams/bench/v1/byte_replay.py" "$CLI" "$WORK/byte-out"
 
 只构建 sort、tsort、GoAWK、minigzip、pigz、unpigz 六个入口。运行后核对
 bytes.json 和 receipts.json。上游程序齐备时，给第二条命令追加
-`--upstream "$WORK/upstream"`，额外执行 324 次 Unicode 与正则对照与双向压缩管线，并核对内置样本。
+`--upstream "$WORK/upstream"`，额外执行 560 次 Unicode 与正则对照与双向压缩管线，并核对内置样本。
 参考可执行文件位于上游目录的 sbase/sort、sbase/tsort、bin/goawk、bin/minigzip 和 pigz/pigz。
-GoAWK 对照包括 214 次正常输出和文件转接，以及 110 次错误退出。动态正则在匹配前校验
+GoAWK 对照包括 250 次正常输出和文件转接，以及 310 次错误退出。动态正则在匹配前校验
 UTF-8，保留合法替换字符、单字节分隔和已输出的字节。原版使用 Go 1.27.3。
 在导出目录的 text 下运行 go run gen_printable.go 可重新生成 src/runes/printable.ko 对应的区间表。
 未指定上游时使用定向预期和 Python gzip 解压校验，回执中 upstream 为 false。
@@ -234,7 +234,7 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
 xsv 选择 count、select、slice、fmt、fixlengths、sort 和 search 七组上游测试。
-Ledger 在固定的 211 条报表外，再从原版读取 44 条不重叠的断言，同时核对上游和复写程序。
+Ledger 在固定的 211 条报表外，再从原版读取 49 条不重叠的断言，同时核对上游和复写程序。
 另有 138 条分录日估值对照与排序、汇率、舍入和时间单位对照。驱动在报告中单列失败和未支持，
 并逐项校验旧版已通过的退出码、标准输出与标准错误摘要。
 
@@ -248,8 +248,8 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 164 个已通过的退出码与双流摘要为基线，另要求 15 项指定改进。
-terminal_checks.py 的 482 条对照包含从原版夹具派生的命令，不加入 211 或 44 的原版计数。
+posting_reports.py 以 179 个已通过的退出码与双流摘要为基线，另要求 regress/792.test#40 通过。
+terminal_checks.py 的 506 条对照包含从原版夹具派生的命令，不加入 211 或 49 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
 
@@ -261,6 +261,27 @@ UP 是含 bin/ledger 与 ledger 源码的上游目录。本组复用已有的跨
 
 ```sh
 python3 -B bench/v1-repairs/record_costs.py --terminal "$p" "$UP" "$OLD" "$NEW" "$WORK/ledger-costs"
+```
+
+### 期间汇总与 GoAWK 诊断
+
+posting_reports.py 同时调用 period_checks.py。按原始账本和完整参数去重，覆盖短选项合写、
+期间截止与窗口、账户深度、虚实分录、折叠金额筛选、成本换汇与乱序登记。
+原版补充测试通过固定的 Ledger 测试读取器核对，账户名冲突的两条断言需使用原始输入文件和
+固定的 cat -v 输出过滤器，两侧另比对过滤前的字节摘要。
+
+以下命令使用 Go 1.27.3，UP 下应有 goawk 的 3ac14d1f 源码及 bin/goawk。
+在临时目录复制并编译上游未修改的 goawk_test.go，仅选择 20 条 CLI 子测试。
+上游 TestMain 会自行构建并覆盖传入的可执行文件。借其 -goexe 参数禁止这个重复构建，
+两侧分别传入待测程序。另用 39 条原始字节对照覆盖换行、制表符、UTF-8 错误位置和错误流。
+OLD 是用同一 CLI 从 c9b42f4e1 导出并构建的目录，NEW 放入当前 ledger、goawk。
+未通过输出预检的旧复写不参与该项计时。
+
+```sh
+"$CLI" build --project "$p/text/project.toml" --entry goawk.run -o "$NEW/goawk"
+python3 -B "$p/unicode_checks.py" "$NEW/goawk" "$UP/bin/goawk"
+python3 -B "$p/awk_cli_upstream.py" "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/awk-cli.json"
+python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$WORK/period-costs"
 ```
 
 ## 输入消费、字节直出与零报价

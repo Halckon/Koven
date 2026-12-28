@@ -1717,6 +1717,7 @@
   <path d="M 16020 294 C 16020 326, 12852 344, 12852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 1074 C 4140 1106, 4404 1124, 4404 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 1386 C 3612 1418, 2028 1436, 2028 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2148 1505 C 71632 1505, 71632 1661, 141116 1661" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7335,4 +7336,8 @@
   <text x="2028" y="1491" text-anchor="middle" font-size="13">SPEC-1494</text>
   <text x="2028" y="1509" text-anchor="middle" font-size="13">V1 Ledger 终值、估</text>
   <text x="2028" y="1527" text-anchor="middle" font-size="13">值精度与预测截止</text>
+  <rect x="141116" y="1624" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="1647" text-anchor="middle" font-size="13" font-weight="600">SPEC-1495</text>
+  <text x="141236" y="1665" text-anchor="middle" font-size="13">V1 Ledger 期间汇总</text>
+  <text x="141236" y="1683" text-anchor="middle" font-size="13">与 GoAWK 正则诊断</text>
 </svg>
