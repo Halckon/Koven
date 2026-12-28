@@ -163,7 +163,7 @@ fn only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters() {
     for usage in [Use::MapPut, Use::Call] {
         assert_eq!(verify_program(&example(Loan::Field, usage)), Ok(()));
     }
-    let local_map = "map inout mutation requires an Inout parameter loan or a mutable field loan";
+    let local_map = "map inout mutation requires an Inout parameter or exclusive heap field loan";
     let wrong_kind = "operand and result types do not match the operation contract";
     for (case, usage, expected) in [
         (Loan::SharedField, Use::MapPut, wrong_kind),
