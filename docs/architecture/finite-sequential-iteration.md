@@ -124,6 +124,8 @@ Legacy 两成功路径及 alias 在 keys 53..57 的完整 UnsupportedNode 拒绝
 source/element loan。具名与解构 binding 只借用元素；临时源及临时字段接收者保活到 EndSource。
 `source_access` 描述能力而非源形状：`this.field` 的 place root 是 Field symbol 且 projection
 列表可为空，消费者必须读取已验证的 symbol/projection 身份，不能把它误认作 named Borrow 参数。
+原生阶段由 `refine/build/container_for/source_loan.rs` 统一建立来源借用：Inout 作共享再借用，
+字段链与下标链逐层借用，父借用按 `EndSource` 逆序归还（SPEC-1520）。
 
 `iteration_cleanup_at(point)` 发布同点完整清理序列，嵌套 return 各 plan 引用等值动作，消费者
 执行一次且不再重复执行平面 drops。实际已求值 call 前缀先 EndCallLoan，局部 closure 先结束

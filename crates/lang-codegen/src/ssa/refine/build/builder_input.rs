@@ -114,6 +114,7 @@ pub(super) fn build_inner<'a>(
         dead_block: None,
         entry_dead: BTreeMap::new(),
         break_views: BTreeMap::new(),
+        iteration_parents: BTreeMap::new(),
         entry_this_dead: BTreeSet::new(),
         exit_this_dead: BTreeSet::new(),
         pending_call_loans: Vec::new(),

@@ -103,6 +103,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/iterate_places.rs"]
+mod iterate_places;
 #[path = "native_cli/joined_temporaries.rs"]
 mod joined_temporaries;
 #[path = "native_cli/lambda_result_inference.rs"]
