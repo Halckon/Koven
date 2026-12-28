@@ -222,11 +222,11 @@ impl ChainIndex {
             || argument.mode_marker.is_some()
             || typed.expression_type(child) != Some(formal.ty())
             || !owned.call_argument_completed(child)
-            || !facts
+            || facts
                 .closures
                 .get(&child)
                 .and_then(|row| *row)
-                .is_some_and(|closure| !closure.move_owned())
+                .is_none_or(|closure| closure.move_owned())
             || contract.call() != id
             || contract.argument() != child
             || contract.parameter_index() != 0
