@@ -11,7 +11,7 @@ Socket、V1 其他缺口或 E5 复审。D10-R 编号只用于这里的核销；�
 2026-12-28 更新：最新 official main 为 `5fb316e3d810f155a04054ea477a67159670fd36`
 （#999、#1001、#1002 均已合入）。本地候选沿用已复审的 R01/R02 窄迁移，
 没有混入 E2/E3 后续未合代码；§7 记录 R01/R02 5/5，§8 链接 R03/R04 12/12，并单列后继 R07 九例与三 main 路由诊断。
-R05/R06 后继固定 `fb58fc45` 的 12 布局实际邻控均已定位为 Compatibility（[诊断账本](unit-retirement-d10-r05-r06-evidence.md)）；以下历史分母不累加为当前全集。
+R05/R06 后继固定 `fb58fc45` 的 12 布局实际邻控均已定位为 Compatibility（[诊断账本](unit-retirement-d10-r05-r06-evidence.md)）；后继 [Direct Unit 条件邻控](unit-retirement-d10-evidence.md#2026-12-28普通-direct-unit-条件邻控的定向迁移) 固定 c9dc 严格1/1 PASS，两布局新增8实际Refine，保留4合法Compatibility宽邻控；以下历史分母不累加为当前全集。
 
 ## 1. 当前结论与分母
 

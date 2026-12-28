@@ -329,3 +329,153 @@ identity.json `db2cd5dda9b62601763c34957b1bb7a8dcc263b2e6d617dcc9fa608a3be63e72`
 - 218cd 原样 Single 与单用户源 Project 均实际 check=0/build=0，空 stderr、实际 artifact exists、无临时输出；各自执行同一生成 artifact exit0，精确 185 B stdout。Project 实际 `PreparedMixedLoop` admission，同一次实际 object/链接/发布/运行的 bytes 和物理身份验证，七个 emitted functions Refine、0 Compatibility、0 未分类（仅该 Project，不是全局）。实际 Unit17 / SourceId0：`work` (module0 function4) item11、source token1、Declaration340、ordinary 源 272..698；`main` function5 item13、token0、Declaration341、699..772；唯一 main→work DirectCall 指令5 block0 源757..770。保留边实际 generated `PlannedThunk` function6，源 owner item11/token1/Declaration340，lambda e41 源517..531；work→thunk ClosureThunk 指令37 block5 同跨度。实际 work→sink DirectCall 指令33 block4 492..502；work→once 指令41 block5 512..532；work→show(older) 指令24 block3 665..676；thunk→show(item) 指令2 block0 519..529。源范围、实际 emit route、入口与具体生成函数来源均由同对象 receipt 独立验证，而非由 stdout 或名字反推。日志未另打印 object/executable 字节大小，故不捏造。
 
 本证据仅当地窄定向验收；暂未合批发布或正式 CI，跨代 mutable carry、一般多根/回调或 CFG、其他入口/形式、D10 全局 Compatibility 退役及新 Guide/Spec 编号均独立，不在本页扩大或核销。
+
+
+### 2026-12-28 本地 RCB-02/03/04 窄后继实际证据
+
+以下均为官方 `5fb316e3` 基线后的独立固定候选真实定向证据，原 c49c/475a 的
+历史拒绝和测试失败保留。合流候选复用这些源与测试，不称最后 d2b 已再次全测。
+
+- RCB-02（原 510 B active Result lexical take）：`15b0ccd7fdc0eba1b6b46d07942fa37aec10e3f8`
+  实际严格 prepared Unit Refine/物理 SSA+LLVM 正例 1/1（双布局），原负控 PASS；
+  原正例 Single 通过但 Project build 仍以 deferred 拒绝。后继
+  `57d36cec53b7c21d3115daac34bcfb18fec7b8d9` 实际原样 Single/Project
+  check/build/run 两入口通过；原 Project host 窄 admission 测试也 PASS（单真实 user，
+  实际 builtin Result 注册与 source-qualified sealed receipt，拒绝错误来源）。
+  CG/host/native 是不同门禁，不声称同对象 emitted route 已另验。
+- RCB-03（原 448 B 同布局选择）：15b0 实际 FE 正例与 negated、member/companion 负控 3/3；
+  原样 native 两入口和 maybe-moved L0131 负控 PASS。`745aabb11168de83b225a0991341638755d7c27d`
+  实际两布局 Refine、SSA/LLVM 与同布局独立 formation/未选根 Drop 顺序严格物理测试 PASS。
+  不称真实 Project 同对象 emitted route 已另验，拒绝异 layout / 擦除 ABI 范围不变。
+- RCB-04：15b0 已实际到达 SSA lowering，但严格 oracle 错把 checked-add 后作为
+  closure 退休点，顺序测试失败；实际错同型借用与 moved-root/mutation 负控均 PASS。
+  57d 后继改严格 oracle 按 FE 真实第二次调用 CallReturn 交付点验证唯一 Drop，再到
+  checked-add，完整两布局 SSA+LLVM PASS；真实同对象 Project Basic 3 Refine /
+  0 Compatibility / 0 未分类，object 6376 B / executable 35000 B，stdout 精确 3 B、exit 0。
+
+| 实际候选 / selector | 结果 | stdout SHA-256 |
+| --- | --- | --- |
+| 15b0c / `original_lexical_result_callable_observes_actual_refine_and_retirement` | PASS | `4a3d5b0ccb28b7d2d738e6a491e4d9bc8f14109749ac22bff60ede3ab3d7a46d` |
+| 15b0c / `active_result_closure_take_keeps_moved_and_borrowed_subject_diagnostics` | PASS | `a2a432f955c3346b03b3196890f2fc501acb374687e9cb56911e65c601dca31b` |
+| 15b0c / `active_result_closure_payload_moves_to_a_lexical_local` | FAIL | `dce865f74ed00f692fdb9f34f70c8628fd74bdc8e3ad40a431d6fa98c2e4f75f` |
+| 57d36 / `active_result_closure_payload_moves_to_a_lexical_local` | PASS | `fadbef647799d034a0c65a3bc8acb9d5ddc0a22b031a45fd8e597ce2be085b5f` |
+| 57d36 / `original_rcb02_lexical_callable_take_requires_exact_project_host` | PASS | `be05de6b0cd0f0748ab9dc9d07bcc6a60bd19a9655fdd2544b7ae85f03b498c6` |
+| 15b0c / `rcb03_settles_actual_same_layout_owned_capture_choice_roots` | PASS | `0505de225e37fbfecddd9ec6c2156837b4c3b316530a1623eca5b3745e532186` |
+| 15b0c / `rcb03_negated_selector_keeps_unsealed_capture_choice_deferred` | PASS | `c4d09e181773f51df483d45afdcdfb0b10f579304a1db3f447aa389ab384d8a8` |
+| 15b0c / `rcb03_member_and_companion_do_not_nominate_file_scope_cleanup` | PASS | `c079b920b73bb3660576aa7944de9f24d4d60a81333f3349936fb401f1b2903d` |
+| 15b0c / `same_layout_result_closure_choice_retires_the_unchosen_root` | PASS | `b78ce57cef4961f8435be6dc806afc6e4aa571454a32ce153ea3c645234d2b78` |
+| 15b0c / `conditional_result_closure_choice_does_not_restore_either_maybe_moved_root` | PASS | `f09295ddf5be648efad77f268afe26ac096169aac044462ffc4af56d505e00fd` |
+| 745aa / `original_result_choice_joins_exact_capture_layout_and_drops_only_the_opposite_root` | PASS | `0acadb76e3e1453d8180faabda0560ec76fe8954730a9f4f28d07d30b1cb81a5` |
+| 15b0c / `a_same_typed_unrelated_borrow_is_not_the_owned_box_capture` | PASS | `bc859b78db9258d467b3c295d81d1e50df51fabcb7b0646294a34c4167eefdeb` |
+| 15b0c / `owned_box_capture_rejects_moved_root_and_mutation` | PASS | `3c0a301599f68cde81ca8b7c4be7e0496d5ddd3a1ba09a860413d7cf467a442c` |
+| 15b0c / `owned_box_capture_projection_actual_route_and_retirement` | FAIL | `432242793010cc175af26b96bc74f0aa16a634b353498475aec15a0bdc24d6de` |
+| 57d36 / `owned_box_capture_projection_actual_route_and_retirement` | PASS | `b3caba061c77bbd41b2769ef094277dbef1b528d6694420d4150bd483c5d0c56` |
+| 57d36 / `owned_box_capture_projection_actual_project_routes` | PASS | `54bfc8214a32b84f2dc7c7ac09d1de2db7c932399f2ca49e6d6550f52723813a` |
+
+以上 16 条日志的 stdout/stderr SHA 均按 evidence 实际字节复核。各候选目录分别为
+`e23-15b0ccd7fdc0-actual-20261228-102156`、
+`e23-57d36cec53b7-actual-20261228-110114`、
+`e23-745aabb11168-actual-20261228-111032`。合流树继承源与测试，包括 RCB-02 host
+负控构造因新增四源字段仅补 `guarded_user_quad: None`；不是对当前 d2b 重新运行旧证据。
+原 RCB-03 proposal 为早期实施边界记录，不代表当前全部门禁仍未运行。
+
+### 2026-12-28 E2/RCB05 本地合流定向与 strict Clippy 补验
+
+- `43ddc1638c04df59d009c6b33a697791402ec4e5` / tree
+  `d43d3bc2019733f8647397a40862fa3477bd1499`：evidence
+  `e23-43ddc1638c04-actual-20261228-134358`，实际 14/14 selectors；
+  CF 真实 FE / CG / host / native 相邻控制及 RCB05 CG、normal native 五项、同对象 Project
+  均通过，文档 2861 Markdown、行数 5046 handwritten Rust / 3 既有例外、fmt/diff、非测试
+  CLI compile、workspace all-target check、two-source-unit check 均通过。
+  两种 strict Clippy 实际失败于本线 `call.rs:587` 同一 `collapsible_if`，保留失败。
+- `d2b3b2d5a81f36f6540833b5644dbe1d1287650f` / tree
+  `108aaa28b99b3733347b5663ff70e220ff5efcba`，evidence
+  `e23-d2b3b2d5a81f-actual-20261228-135806`：仅等价 let-chain 修复上述 lint，
+  重跑受影响 RCB05 完整 CG 及三种公开正例（双入口）**4/4**；实际 CG/CLI 编译、列表、
+  feature 与 default strict Clippy、fmt/diff 均通过。前一候选未受影响 10 项证据保留，
+  不重复计数或宣称所有 14 项在 d2b 又运行。RCB05 实际 3 个 Basic 同对象 Project
+  各 4 Refine / 0 Compatibility / 0 未分类（总计 12/0/0，不归全局普查）。
+  详见 [RCB05 窄合同及分树实际证据](../../docs/proposals/rcb05-concrete-owned-identity.md)。
+- 证据完整性：43dd 的 identity.json / results.json SHA-256 分别
+  `4d69f0c25190bb6c1afbbede49ddc37d2c92b065191ccdc6eccd3c62731c4d57` /
+  `ecd66945c5e87eb2ec90c93b55e2f4279768a702f40b929e069ca85095aa94f4`；
+  d2b 对应 `2721db093d178a077c01dd98cabc5bf6379f3c6b2dd2fa09e81a0abd873f7324` /
+  `50759ae377e0e4fce6d3c52fdc9ab92d0b9f5929dd5044afc8d39914f3f71abb`。
+  前后两批 30 + 12 条结果的全部 84 个原始 stdout/stderr 日志及 10 个实际保留的
+  编译二进制均按字节与 results.json、artifacts.json SHA-256 核对一致。
+  这是本地 E2/RCB05 窄合流候选的分树验收，并非最终统一交付树、远端 CI 或 main 已合入；
+  其他合同及跨平台验收不据此核销。
+
+
+### 2026-12-28 RCB-06 三层直接同步 Borrow 窄切片实际证据
+
+本地已批准的范围仅同一普通、同源、非泛型 Borrow 目标的三个直接 inline lambda，
+每层一个 Borrow Int 形参及 Int 返回；内层只能通过立即父环境的同一 Shared capture
+重新借用实际最外层形参。复用原两层 SPEC-1360 环境与同步借用规则，不开放一般
+深层递归、命名/预绑定内层、move/escape、函数值存储、不同调用目标或新 ABI。
+
+原样 123 B（三层历史拒绝用例）SHA-256
+`6358340fb1ee1dbc85d9d33c2979fe8a101792f352e8689162c427d5f89387c0`。
+历史基线 `9ea470523e5cc2b595dc078d1114a92f47e39c65` 实际两布局前端已形成
+e16/e14/e10，最内层 95..109 仍 UnsupportedNode（未出现实际完成 route）；原诊断
+stdout SHA `242521b8be32bba5eaed8b344b7fc96b5ec2d7b45a0c60427982b050d35ca8a2`。
+此失败保留，不因历史语料或日志推定支持。
+
+本地窄源与严格 route 测试候选 `1e043c11ef34069951e5b522f1dd8c090cc47a49` /
+tree `44735439da9bc974bfb171389676ca3430eecf71`，evidence
+`e23-1e043c11ef34-actual-20261228-135440`：实际 CG/非测试 CLI 编译、列表通过，
+原 123 B Single 与 Project 双入口实际 build/run 精确 stdout 3 加换行、exit 0；
+normal native_cli 5/5（新原样双入口、七个拒绝对照、原三项两层回归）。
+新严格 CG 第一个布局实际已记录 5 个 Refine 完成，但源级捕获 End/Read oracle
+错误要求直接 LoanId 等同，未识别 checked arithmetic 后的实际 CFG 参数运输，
+严格物理断言 FAIL，第二布局及 mutation 未运行。原两个两层 CG selector 在该
+批列表名写错，未实际执行（结果文件为 FAIL 缺选择器，不是测试语义失败）。
+保留该实际失败 stdout/stderr SHA 分别
+`b6a041bb2b9fa0c276ec8d7ebcbaa99d3316727960e14a7262ed702254619d42` /
+`08e38876dd7081bdcbfce2309a99abefee074cada173d72fc416a58fdff3f597`。
+
+真实原语料 native 结果（同一 1e043 候选，五 selector，表中为 stdout SHA-256）：
+
+| selector | 结果 / SHA-256 |
+| --- | --- |
+| `third_direct_callback_reborrows_the_immediate_parent_capture` | PASS `e47d960235d8f379f82d863e719e8e375123946f7b127f5aabd05836006b5e18` |
+| `deeper_nesting_and_proof_carrying_captures_stay_rejected` | PASS `4b99cafe9e48ef2c01b18959d6766ed783518bb1177b5edf49a02ee848ad65c7` |
+| `child_callback_reborrows_the_parent_capture` | PASS `e1e67ed0c6daa44a9aa0f930421e81f49e744e91355503e56d8b0e0330646f0d` |
+| `child_callback_borrows_parameters_locals_and_outer_containers` | PASS `8fe98bfc3cb997b84f2b0fe54f476088b10e9aad4de0bbe0c669626fc24807b2` |
+| `child_callback_does_not_take_over_owner_cleanup` | PASS `0cdedb675673d39c7a1d34b4bef1d58be0894d959fdb73ae3bc637f01c078834` |
+
+直接后继 `78f0e47df2b20f43b39642fa240a0377c2fdccd0` / tree
+`4f18d5eaf784dbfa454fa93dae7fd38e7004ccea`，evidence
+`e23-78f0e47df2b2-actual-20261228-140408`，仅精确改一个 CG 测试文件的物理
+oracle：沿真实前驱列核对 same-producer 与 unique origin，保留禁止 incoming/captured
+loan 被显式 End 的全真实来源检查，不改生产与 native 测试。CG 实际 3/3：
+
+| selector（实际 list 匹配） | 结果 / stdout SHA-256 |
+| --- | --- |
+| `third_direct_borrow_lambda_reborrows_exact_immediate_capture_and_retires_children` | PASS `c64a190e41abfb8d7b22d022387f505154e83b08685828c309d6bb9dd22d82e3` |
+| `nested_callback_formal_is_reborrowed_from_this_invocation` | PASS `6515e07c8689757e7c3eb916f7e8de35ada4d9f99e86f778d255bf18f6716da5` |
+| `nested_callback_reborrows_an_enclosing_binding_from_the_parent_environment` | PASS `47f41962944578cf87db1403f99836b8d2440da4763f6b27cb6449b767d0c3e5` |
+
+严格原样两真实 Unit 布局（非同对象 Project census）均独立核对 SourceId0
+的 apply 0..38 / main 39..122 两普通函数和真实生成 PlannedThunk：
+外 e16 69..117 F4、中 e14 82..115 F3、内 e10 95..109 F2，均为实际 main
+Declaration1 / Item1 / SourceToken0 的 lambda。各布局恰 5 Refine，合计
+10 Refine / 0 Compatibility / 0 未分类（此两原样 Unit，不是全局）。
+独立物理 proof 确认外形参 x 实际 SharedReborrow、中环境字段 follow→实际 child
+reborrow→形成→调用→子 closure 唯一 Drop，随后父 capture/field End；
+子临时 view/base 结束与实际 owner 退休顺序正确、不得提前结束来参 loan。
+普通 SSA verifier 与 LLVM 真实通过；替换成同类型中层 y 的真实 mutation 普通
+verifier 仍通过、专用 oracle 明确拒绝。无效额外四层、错来源、不同目标、
+命名/预绑定内层、nullable narrowing、函数值形参拒绝仍由 1e043 native 负控覆盖。
+
+前后候选只改测试，生产及五 native tests 完全相同，故保留 1e043 的 5/5
+实际原生证据，78f0 不重复执行；不是单一 SHA 重新运行 8 项。两候选真正执行的
+30 个 stdout/stderr 文件与 5 个实际保留的编译二进制逐字节复核均同记录；
+1e043 的 identity.json / results.json SHA 分别
+`9e05c6ddb4758a8778d8252c7b56324e25d2a78484538ac79bc028f56ae7cc11` /
+`a6c62a3a6801f8b9131ed11ecae77f082360630867b75b954364d662203d4176`；78f0 对应
+`636ab308265f4c47431a962c9630a4abb68292d2cd5b6388d4c2a40672b316d8` /
+`0fea076b708e8480d7084ed8c789cecfb3984ea1bf3c9550446b3dacd25ce408`，实际 CG binary SHA
+`abdf6d9ea629dd2375cb85a635d9fa00be32ffb44d79c38f13e5e1e9bbb79aed`。
+该窄候选本地验收闭合，仍待统一合批及远端 CI；不启用新 Guide/Spec、不扩大
+任意回调或 ABI，也不声明全局 Refine 已核销。

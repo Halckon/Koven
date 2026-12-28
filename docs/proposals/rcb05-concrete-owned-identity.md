@@ -1,9 +1,9 @@
 # RCB-05：具体 owned 闭包的泛型恒等移交与返回（窄实施合同）
 
-> **性质**：非规范实施候选 · **状态**：未启用（非规范 proposal；本地窄生产接入已定向验收，待合批） · **读取时机**：RCB-05 窄合同开发与复审 · **唯一真源**：本 proposal 正文
+> **性质**：非规范实施候选 · **状态**：未启用（非规范 proposal；本地窄生产接入与 E2/RCB05 合流定向及构建门禁已验收，待最终合批） · **读取时机**：RCB-05 窄合同开发与复审 · **唯一真源**：本 proposal 正文
 
 > 范围经 Fei ck 2026-12-28 裁决批准。现有 Guide 不变；新 Spec 编号待统一登记。
-> 当前状态：仅本合同内的实际普通入口已通过 macOS 定向验证；尚未交付 main。合批门禁与 Clippy 待补，非全局 ABI 支持。
+> 当前状态：仅本合同内的实际普通入口已通过 macOS 定向验证；尚未交付 main。最终统一交付树门禁待补，非全局 ABI 支持。
 
 ## 1. 依据与现状
 
@@ -124,6 +124,45 @@ fmt/diff PASS。默认及 feature CLI Clippy **FAIL**，
 唯一既存其他线 `prepared_partial_resource/guarded.rs:98 collapsible_if`；
 stderr SHA 分别 `bd7f10a63322323e178450adc820c9c873db215ddc287f44cfeba9b2376d5220`、
 `cd1caacabe16e48ecb7ac4d58b0f408e604ee8f17821f9a57b12536bcde19793`。
-不在 RCB05 重复修改其他线 guard；最终合流须重新完成相关门禁，尚无全绿/交付结论。
+当时不在 RCB05 重复修改其他线 guard；其后已合流并补验，见下文。该失败保留为历史记录。
 日常 native 五 selectors 的 ignore 在仅测试子提交 `97d2f84714f42b94fa394ed3fafc85a8f094b285`
-移除，测试逻辑与上述实际运行字节不变；合流后门禁仍待执行。
+移除，测试逻辑与上述实际运行字节不变；以下为合流后的真实补验证据。
+
+### 2026-12-28 E2/RCB05 本地合流与等价 lint 补验
+
+官方基线为 `5fb316e3d810f155a04054ea477a67159670fd36`。合流 SHA
+`43ddc1638c04df59d009c6b33a697791402ec4e5` / tree
+`d43d3bc2019733f8647397a40862fa3477bd1499`，evidence
+`e23-43ddc1638c04-actual-20261228-134358`：实际 E2/RCB05 14/14 定向 selectors 通过；
+其中本线 CG 3/3、normal native_cli 五项（原裸 L0140、两个合法相邻拒绝、三种正例的
+双入口）及 feature 同对象 Project 1/1 均通过。Project 三写法各 4 Refine，
+合计 12 Refine / 0 Compatibility / 0 未分类；实际对象各 12304 / 12360 / 12320 B，
+executable 各 35160 / 35160 / 35176 B，精确 16 B stdout、exit 0。
+同对象观察日志 SHA-256 `c4f49ee0bcc5e1774222986a85f666c299766b98892dd83824d40e2c5ee7019b`。
+FE/CG/非测试 CLI 编译、列表、workspace all-target check、two-source-unit check、
+文档/行数/fmt/diff 均通过；实际 43dd 两种 strict Clippy 均失败于本线
+`ssa/refine/build/expression/call.rs:587` 的同一个 `collapsible_if`，不是此前 dfe
+其他线的 guard，也不是产品执行失败。feature/default stderr SHA 分别
+`b52a5770b53cfc46f48a6da942e079a4aa032f612e065fdfb2cace2a606f13db`、
+`db4ee0240ed3b0cb6c065aab6ccee75bb59c62422304288e0071354990e0b708`。
+
+直接后继 `d2b3b2d5a81f36f6540833b5644dbe1d1287650f` / tree
+`108aaa28b99b3733347b5663ff70e220ff5efcba`，evidence
+`e23-d2b3b2d5a81f-actual-20261228-135806`，仅将真实 physical slot 原嵌套 if
+改为同样短路的 let-chain，保持 Some(physical)、Value slot/前缀严格拒绝、错误及 span。
+实际 CG/非测试 CLI 编译、列表、四项受影响定向验收 **4/4**、feature 与 default
+strict Clippy、fmt/diff 均通过：
+
+| 受影响测试 | stdout SHA-256 |
+| --- | --- |
+| `generic_own_callable_private_full_driver_actual_native_controls` | `90b539f679227c8faa75572d8d3578654996f308027eb19f534500f667faa439` |
+| `generic_own_identity_explicit_move_callable_type_first_gate` | `10f0ff7ccfa7e4c8c2386a15a3ebc96229a6b8ec405268f7269fe1268990f3d9` |
+| `generic_own_identity_prebound_move_callable_first_gate` | `0d47369fe7c89dcca1ad66ef4571c4b9202869489de7158d317bd5a640855e48` |
+| `generic_own_identity_expression_body_move_callable_first_gate` | `5d72062a7723e9c037b5a5bf0daf18dbbdea99a9e5f576e704209caddfc5523e` |
+
+实际 strict Clippy stderr SHA：feature
+`9c6152a391f21bbdf97ebe3f19b83a3e34f7ea3156926403aa3af752bd13a6fc`、default
+`4be909272cbf71334a7f3a8854e3690056d4dc2c711c97b180f30da86598f36b`（均 rc0）。保留 43dd 未受影响的
+另外 10 项与 workspace/two-source/静态检查证据，不将 14+4 重复累计为 18 个独立能力，
+也不称此前 43dd Clippy 已通过。此处仅本地 E2/RCB05 窄组合验收闭合，最终统一
+交付树、远端 CI 与 main 合入仍未验收；不扩大一般泛型/回调或 ABI，也不启用新规范。
