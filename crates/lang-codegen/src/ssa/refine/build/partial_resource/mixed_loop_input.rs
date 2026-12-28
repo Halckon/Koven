@@ -23,7 +23,9 @@ use crate::ssa::{
 };
 
 mod invariant_outer;
+mod nested_break;
 pub(super) use invariant_outer::{CommonBorrow, InvariantOuter};
+pub(super) use nested_break::NestedBreak;
 
 pub(super) struct Retained {
     pub(super) arm: usize,
@@ -51,6 +53,7 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     ordinary: [&'proof [UnitDropFact]; 2],
     peers: OrderedPeers,
     pub(super) outers: Vec<InvariantOuter>,
+    pub(super) nested_break: Option<NestedBreak>,
 }
 
 pub(super) enum OrderedPeers {
@@ -613,8 +616,13 @@ impl<'proof> MixedLoopInput<'proof> {
             }
             _ => return None,
         };
+        let nested_break = match plan.nested_break() {
+            Some(site) => Some(NestedBreak::checked(input, plan, site)?),
+            None => None,
+        };
         Some(Self {
             outers,
+            nested_break,
             carrier: LoopResourceInput {
                 statement,
                 body,

@@ -146,6 +146,7 @@ fn lp01_two_outer_common_borrow_emits_approved_root_transfer_edges() {
 
 mod common_tail;
 mod invariant_peer;
+mod nested_break;
 mod round_state;
 mod same_round_transfer;
 

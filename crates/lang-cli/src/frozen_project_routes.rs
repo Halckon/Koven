@@ -982,6 +982,7 @@ mod box_capture;
 mod entry_owner_neighbor;
 mod generic_own_identity;
 mod lp_x04;
+mod lp_x05;
 mod non_scalar_signature;
 mod plain_lexical_cursor;
 mod prebound_map;

@@ -19,6 +19,8 @@ use super::{
 
 use super::{UnitDirectCallLoanEndFact, UnitDropPoint, UnitDropTarget, UnitLoanFact};
 mod composite_outer;
+mod nested_break;
+pub use nested_break::MixedLoopNestedBreak;
 mod private_list_iteration;
 mod same_round_transfer;
 mod scoped_facts;
@@ -397,6 +399,7 @@ pub struct MixedLoopPlan {
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
     pub(super) same_round_peers: Option<MixedLoopSameRoundPeers>,
     pub(super) outer_pending: Vec<MixedLoopOuterPending>,
+    pub(super) nested_break: Option<MixedLoopNestedBreak>,
     pub(super) invariant_outer: Vec<MixedLoopInvariantOuter>,
     /// Synchronous retained-edge observation, available only on a sealed pair.
     pub retained_callback: Option<MixedLoopRetainedCallback>,
@@ -562,6 +565,7 @@ impl MixedLoopPlan {
                 return None;
             }
         }
+        self.validate_nested_break()?;
         Some(())
     }
 }

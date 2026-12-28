@@ -10,6 +10,7 @@ use crate::ownership_checking::PreparedLoopResource;
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod break_staging;
 mod composite_outer;
 mod guard;
+mod nested_break;
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod outer_observation;
 mod retained_callback;
 use guard::GuardedTransfer;
@@ -332,11 +333,16 @@ impl Watch {
         if enclosing.next().is_some() {
             return None;
         }
-        let tail = tail
-            .iter()
-            .copied()
-            .map(expression)
-            .collect::<Option<Vec<_>>>()?;
+        let (tail, nested) = nested_break::checked_tail(
+            checker,
+            condition,
+            *selected,
+            tail,
+            checker.mixed_loop.is_some()
+                && entry.values.len() == 2
+                && peer.is_none()
+                && second_peer.is_none(),
+        )?;
         // Resolve the bounded invariant before choosing the guard; a single
         // authenticated common Borrow call is not an ordinary tail expression.
         let outer_candidate = match entry.values.as_slice() {
@@ -351,11 +357,12 @@ impl Watch {
             [older, younger]
                 if checker.mixed_loop.is_some() && peer.is_none() && second_peer.is_none() =>
             {
-                Some(outer_observation::Probe::checked(
+                Some(outer_observation::Probe::checked_with_nested(
                     checker,
                     older.symbol,
                     Some(younger.symbol),
                     root,
+                    nested,
                 )?)
             }
             _ => None,

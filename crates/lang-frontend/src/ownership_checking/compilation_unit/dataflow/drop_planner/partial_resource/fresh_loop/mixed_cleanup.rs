@@ -305,6 +305,10 @@ impl PendingCleanupPair {
                 ordered_peer,
                 same_round_peers: self.same_round_peers,
                 outer_pending,
+                nested_break: watch
+                    .outer
+                    .as_ref()
+                    .and_then(|outer| outer.nested_receipt()),
                 invariant_outer: Vec::new(),
                 retained_callback: if watch.callback_retained {
                     Some(watch.callback.as_ref()?.receipt.clone())

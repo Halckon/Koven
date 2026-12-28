@@ -7,6 +7,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod 
 
 #[cfg(test)]
 mod break_diagnostic;
+mod nested_observation;
 
 // Reuse the existing exact typed Borrow site validator for the adjacent
 // post-loop read in the separate composite lane; no common-tail receipt.
@@ -37,6 +38,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) stru
     natural: bool,
     refused: bool,
     common: Option<common_borrow::Site>,
+    nested: Option<nested_observation::Observation>,
     common_seen: bool,
     common_receipt: Option<MixedLoopOuterBorrow>,
     #[cfg(test)]
@@ -49,6 +51,16 @@ impl Probe {
         outer: UnitSymbolId,
         second_outer: Option<UnitSymbolId>,
         carrier: UnitSymbolId,
+    ) -> Option<Self> {
+        Self::checked_with_nested(checker, outer, second_outer, carrier, None)
+    }
+
+    pub(super) fn checked_with_nested(
+        checker: &Checker<'_>,
+        outer: UnitSymbolId,
+        second_outer: Option<UnitSymbolId>,
+        carrier: UnitSymbolId,
+        nested: Option<super::nested_break::Site>,
     ) -> Option<Self> {
         let ast = checker.parsed.ast();
         let mut candidates = checker.parsed.roots().iter().filter_map(|item| {
@@ -136,9 +148,13 @@ impl Probe {
                 Some(*expression)
             };
             let control = checker.unit_expression(expression(*split_statement)?);
+            if nested.is_some_and(|site| !rest.contains(&site.statement) || second.is_none()) {
+                return None;
+            }
             let tail = rest
                 .iter()
                 .copied()
+                .filter(|stmt| nested.is_none_or(|site| site.statement != *stmt))
                 .map(expression)
                 .collect::<Option<Vec<_>>>()?;
             let older_common = common_borrow::Site::find(checker, outer, &tail);
@@ -169,6 +185,9 @@ impl Probe {
                 carrier,
                 common.map(|site| site.call),
             )?;
+            if nested.is_some_and(|site| common.is_some() || !site.matches_guard(checker, guard)) {
+                return None;
+            }
             let rejected = match guard.role {
                 TransferExit::Continue => false,
                 TransferExit::Break => {
@@ -213,6 +232,7 @@ impl Probe {
                 natural: false,
                 refused: false,
                 common,
+                nested: nested.map(nested_observation::Observation::new),
                 common_seen: false,
                 common_receipt: None,
                 #[cfg(test)]
@@ -402,6 +422,9 @@ impl Probe {
         state: &ValueState,
         raw: &[PlannerDropFact],
     ) {
+        if self.observe_inner_transfer(checker, scope, (role, jump), boundaries, state, raw) {
+            return;
+        }
         if scope != Some(UnitStatementId::new(checker.source_unit, self.statement)) {
             return;
         }
@@ -442,6 +465,7 @@ impl Probe {
             return;
         }
         if self.transfer_seen
+            || !self.nested_ready()
             || !self.common_ready()
             || self.split.is_none()
             || role != self.guard.role
@@ -471,6 +495,7 @@ impl Probe {
             return;
         }
         if self.natural
+            || !self.nested_ready()
             || !self.common_ready()
             || self.split.is_none()
             || !self.transfer_seen
@@ -537,6 +562,7 @@ impl Probe {
 
     pub(super) fn pending(&self) -> Option<Vec<MixedLoopOuterPending>> {
         if self.refused
+            || !self.nested_ready()
             || !self.common_ready()
             || !self.natural
             || !self.transfer_seen

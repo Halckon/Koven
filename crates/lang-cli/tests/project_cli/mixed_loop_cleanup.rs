@@ -876,3 +876,6 @@ mod two_outer_common;
 
 #[path = "mixed_loop_cleanup/invariant_peer.rs"]
 mod invariant_peer;
+
+#[path = "mixed_loop_cleanup/nested_break.rs"]
+mod nested_break;
