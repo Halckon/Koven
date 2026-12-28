@@ -157,6 +157,16 @@ fn sanitize_header_guard(lib_name: &str) -> String {
     format!("KOVEN_{sanitized}_H")
 }
 
+fn split_flag_and_inline_value(arg: &OsString) -> (String, Option<OsString>) {
+    let lossy = arg.to_string_lossy();
+    if lossy.starts_with("--")
+        && let Some((flag, value)) = lossy.split_once('=')
+    {
+        return (flag.to_owned(), Some(OsString::from(value)));
+    }
+    (lossy.into_owned(), None)
+}
+
 fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, String> {
     let Some(first) = arguments.first() else {
         return Err(LIB_BUILD_USAGE.to_owned());
@@ -167,6 +177,11 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
             .filter(|arg| !arg.to_string_lossy().starts_with('-'))
             .ok_or_else(|| format!("missing value for `--project`\n{LIB_BUILD_USAGE}"))?;
         (true, PathBuf::from(manifest), 2)
+    } else if let Some(rest) = first.to_string_lossy().strip_prefix("--project=") {
+        if rest.is_empty() {
+            return Err(format!("missing value for `--project`\n{LIB_BUILD_USAGE}"));
+        }
+        (true, PathBuf::from(rest), 1)
     } else if first.to_string_lossy().starts_with('-') {
         return Err(LIB_BUILD_USAGE.to_owned());
     } else {
@@ -181,13 +196,25 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let mut exports = Vec::new();
 
     while index < arguments.len() {
-        let flag = arguments[index].to_string_lossy();
-        let next = |i: usize| -> Result<&OsString, String> {
-            arguments
-                .get(i + 1)
-                .ok_or_else(|| format!("missing value for `{flag}`\n{LIB_BUILD_USAGE}"))
+        let (flag, inline_value) = split_flag_and_inline_value(&arguments[index]);
+        let mut take_value = |flag_name: &str| -> Result<OsString, String> {
+            if let Some(value) = inline_value.as_ref() {
+                if value.is_empty() {
+                    return Err(format!(
+                        "missing value for `{flag_name}`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                index += 1;
+                Ok(value.clone())
+            } else {
+                let value = arguments
+                    .get(index + 1)
+                    .ok_or_else(|| format!("missing value for `{flag_name}`\n{LIB_BUILD_USAGE}"))?;
+                index += 2;
+                Ok(value.clone())
+            }
         };
-        match flag.as_ref() {
+        match flag.as_str() {
             "--source-root" => {
                 if is_project {
                     return Err(format!(
@@ -199,14 +226,14 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         "duplicate option `--source-root`\n{LIB_BUILD_USAGE}"
                     ));
                 }
-                source_root = Some(PathBuf::from(next(index)?));
-                index += 2;
+                source_root = Some(PathBuf::from(take_value("--source-root")?));
             }
             "--lib-kind" => {
                 if kind.is_some() {
                     return Err(format!("duplicate option `--lib-kind`\n{LIB_BUILD_USAGE}"));
                 }
-                let raw = next(index)?.to_string_lossy();
+                let value = take_value("--lib-kind")?;
+                let raw = value.to_string_lossy();
                 kind = Some(match raw.as_ref() {
                     "static" => LibraryKind::StaticArchive,
                     "shared" => LibraryKind::SharedLibrary,
@@ -216,14 +243,12 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         ));
                     }
                 });
-                index += 2;
             }
             "--lib-name" => {
                 if lib_name.is_some() {
                     return Err(format!("duplicate option `--lib-name`\n{LIB_BUILD_USAGE}"));
                 }
-                lib_name = Some(next(index)?.to_string_lossy().into_owned());
-                index += 2;
+                lib_name = Some(take_value("--lib-name")?.to_string_lossy().into_owned());
             }
             "--header-name" => {
                 if header_name.is_some() {
@@ -231,18 +256,17 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         "duplicate option `--header-name`\n{LIB_BUILD_USAGE}"
                     ));
                 }
-                header_name = Some(next(index)?.to_string_lossy().into_owned());
-                index += 2;
+                header_name = Some(take_value("--header-name")?.to_string_lossy().into_owned());
             }
             "--out-dir" | "-o" => {
                 if out_dir.is_some() {
                     return Err(format!("duplicate option `--out-dir`\n{LIB_BUILD_USAGE}"));
                 }
-                out_dir = Some(PathBuf::from(next(index)?));
-                index += 2;
+                out_dir = Some(PathBuf::from(take_value(&flag)?));
             }
             "--export" => {
-                let raw = next(index)?.to_string_lossy();
+                let value = take_value("--export")?;
+                let raw = value.to_string_lossy();
                 let (koven_fn, c_name) = match raw.split_once(':') {
                     Some((k, c)) if !k.is_empty() && !c.is_empty() => (k.to_owned(), c.to_owned()),
                     Some(_) => {
@@ -263,7 +287,6 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                     }
                 };
                 exports.push((koven_fn, c_name));
-                index += 2;
             }
             other => {
                 return Err(format!("unknown option `{other}`\n{LIB_BUILD_USAGE}"));
@@ -608,5 +631,95 @@ mod tests {
         .expect("valid hyphenated lib and dotted header names must parse");
         assert_eq!(ok.lib_name, "my-math_2");
         assert_eq!(ok.header_name, "api.v1-rc.h");
+    }
+
+    #[test]
+    fn equals_syntax_flags_parse_and_enforce_duplicates_and_non_empty_values() {
+        let single = parse_library_build_args(&os(&[
+            "src/a.ko",
+            "--source-root=src",
+            "--lib-kind=shared",
+            "--lib-name=eq_demo",
+            "--header-name=eq_api.h",
+            "--export=add:eq_add",
+            "--export=sub",
+            "--out-dir=rel_dist",
+        ]))
+        .expect("single-file --flag=value invocation must parse");
+        assert_eq!(single.lib_name, "eq_demo");
+        assert_eq!(single.header_name, "eq_api.h");
+        assert_eq!(
+            single.exports,
+            vec![
+                ("add".to_owned(), "eq_add".to_owned()),
+                ("sub".to_owned(), "sub".to_owned())
+            ]
+        );
+
+        let project = parse_library_build_args(&os(&[
+            "--project=project.toml",
+            "--lib-kind=static",
+            "--lib-name=proj_eq",
+            "--export=api.add:proj_add",
+            "--out-dir=dist",
+        ]))
+        .expect("--project=... invocation must parse");
+        assert_eq!(project.lib_name, "proj_eq");
+
+        // Mixed space and equals duplicate must still be rejected.
+        let dup_err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=static",
+            "--lib-name",
+            "a",
+            "--lib-name=b",
+            "--export=f",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("mixed duplicate --lib-name must fail");
+        assert!(
+            dup_err.contains("duplicate option `--lib-name`"),
+            "{dup_err}"
+        );
+
+        // Empty inline values must fail cleanly.
+        for (args, expected) in [
+            (
+                &[
+                    "--project=",
+                    "--lib-kind=static",
+                    "--lib-name=a",
+                    "--export=f",
+                    "--out-dir=d",
+                ][..],
+                "missing value for `--project`",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind=",
+                    "--lib-name=a",
+                    "--export=f",
+                    "--out-dir=d",
+                ][..],
+                "missing value for `--lib-kind`",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind=static",
+                    "--lib-name=a",
+                    "--export=",
+                    "--out-dir=d",
+                ][..],
+                "missing value for `--export`",
+            ),
+        ] {
+            let err = parse_library_build_args(&os(args))
+                .err()
+                .expect("empty inline flag value must fail");
+            assert!(err.contains(expected), "args={args:?}, got: {err}");
+        }
     }
 }

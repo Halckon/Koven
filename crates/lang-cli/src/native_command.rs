@@ -47,7 +47,9 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    if arguments.iter().any(|argument| argument == "--lib-kind") {
+    if arguments.iter().any(|argument| {
+        argument == "--lib-kind" || argument.to_string_lossy().starts_with("--lib-kind=")
+    }) {
         return crate::c_library_command::execute_library_build(arguments, message_format);
     }
     if lang_cli_kernel::build_plan_args::classify_native_build_args(
