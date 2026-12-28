@@ -237,17 +237,17 @@ pub(crate) fn package_c_library(
             kind: error.kind(),
         })?;
 
+        let out_dir_display = request.output_dir.display().to_string();
+        let include_flag = shell_quote_if_needed(&format!("-I{out_dir_display}"));
         let link_instructions = match request.kind {
             LibraryKind::StaticArchive => format!(
-                "cc -I{} client.c {} -o client",
-                request.output_dir.display(),
-                final_artifact.display()
+                "cc {include_flag} client.c {} -o client",
+                shell_quote_if_needed(&final_artifact.display().to_string())
             ),
             LibraryKind::SharedLibrary => format!(
-                "cc -I{} client.c -L{} -Wl,-rpath,{} -l{} -o client",
-                request.output_dir.display(),
-                request.output_dir.display(),
-                request.output_dir.display(),
+                "cc {include_flag} client.c {} {} -l{} -o client",
+                shell_quote_if_needed(&format!("-L{out_dir_display}")),
+                shell_quote_if_needed(&format!("-Wl,-rpath,{out_dir_display}")),
                 request.library_name
             ),
         };
@@ -261,6 +261,27 @@ pub(crate) fn package_c_library(
 
     let _ = fs::remove_dir_all(&stage_dir);
     result
+}
+
+fn shell_quote_if_needed(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_./-:@,+".contains(&byte))
+    {
+        return arg.to_owned();
+    }
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('\'');
+    for ch in arg.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn run_driver_command(
@@ -653,9 +674,9 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
         assert_eq!(
             static_pkg.link_instructions,
             format!(
-                "cc -I{} client.c {} -o client",
-                nested_out.display(),
-                static_pkg.artifact_path.display()
+                "cc {} client.c {} -o client",
+                super::shell_quote_if_needed(&format!("-I{}", nested_out.display())),
+                super::shell_quote_if_needed(&static_pkg.artifact_path.display().to_string())
             )
         );
         assert_no_stage_dirs(&nested_out);
@@ -676,10 +697,10 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
         assert_eq!(
             shared_pkg.link_instructions,
             format!(
-                "cc -I{} client.c -L{} -Wl,-rpath,{} -lhygiene -o client",
-                nested_out.display(),
-                nested_out.display(),
-                nested_out.display()
+                "cc {} client.c {} {} -lhygiene -o client",
+                super::shell_quote_if_needed(&format!("-I{}", nested_out.display())),
+                super::shell_quote_if_needed(&format!("-L{}", nested_out.display())),
+                super::shell_quote_if_needed(&format!("-Wl,-rpath,{}", nested_out.display()))
             )
         );
         assert_no_stage_dirs(&nested_out);
@@ -700,5 +721,25 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
         );
         assert!(matches!(failed, Err(LinkerError::Failure { .. })));
         assert_no_stage_dirs(&nested_out);
+    }
+
+    #[test]
+    fn shell_quote_if_needed_preserves_safe_args_and_quotes_spaces_and_apostrophes() {
+        use super::shell_quote_if_needed;
+
+        assert_eq!(shell_quote_if_needed("-I/tmp/dist"), "-I/tmp/dist");
+        assert_eq!(
+            shell_quote_if_needed("-Wl,-rpath,/tmp/out_v1.2+build"),
+            "-Wl,-rpath,/tmp/out_v1.2+build"
+        );
+        assert_eq!(
+            shell_quote_if_needed("-I/tmp/my build/dist"),
+            "'-I/tmp/my build/dist'"
+        );
+        assert_eq!(
+            shell_quote_if_needed("/tmp/it's dist/libmath.a"),
+            "'/tmp/it'\\''s dist/libmath.a'"
+        );
+        assert_eq!(shell_quote_if_needed(""), "''");
     }
 }
