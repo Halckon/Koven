@@ -305,25 +305,34 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
 }
 
 fn validate_library_name(name: &str) -> Result<(), String> {
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(format!(
+            "invalid --lib-name `{name}`; expected ASCII letters, digits, `_`, or `-` (must not start with `-`)\n{LIB_BUILD_USAGE}"
+        ));
+    };
+    if !(first.is_ascii_alphanumeric() || first == '_')
+        || !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
         return Err(format!(
-            "invalid --lib-name `{name}`; expected ASCII letters, digits, `_`, or `-`\n{LIB_BUILD_USAGE}"
+            "invalid --lib-name `{name}`; expected ASCII letters, digits, `_`, or `-` (must not start with `-`)\n{LIB_BUILD_USAGE}"
         ));
     }
     Ok(())
 }
 
 fn validate_header_name(name: &str) -> Result<(), String> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(format!(
+            "invalid --header-name `{name}`; expected a plain filename without path separators\n{LIB_BUILD_USAGE}"
+        ));
+    };
+    if !(first.is_ascii_alphanumeric() || first == '_')
         || name.contains('/')
         || name.contains('\\')
         || name.contains("..")
+        || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
     {
         return Err(format!(
             "invalid --header-name `{name}`; expected a plain filename without path separators\n{LIB_BUILD_USAGE}"
@@ -527,5 +536,77 @@ mod tests {
                 .expect("invalid invocation must fail");
             assert!(err.contains(expected), "args={args:?}, got: {err}");
         }
+    }
+
+    #[test]
+    fn rejects_leading_dash_or_dot_and_whitespace_in_lib_and_header_names() {
+        for bad_lib in ["-evil", "---", "bad name", ""] {
+            let args = [
+                "a.ko",
+                "--lib-kind",
+                "static",
+                "--lib-name",
+                bad_lib,
+                "--export",
+                "f",
+                "--out-dir",
+                "dist",
+            ];
+            let err = parse_library_build_args(&os(&args))
+                .err()
+                .expect("invalid --lib-name must fail");
+            assert!(
+                err.contains("invalid --lib-name"),
+                "lib={bad_lib:?}, got: {err}"
+            );
+        }
+
+        for bad_header in [
+            "-flag.h",
+            ".hidden.h",
+            "a..b.h",
+            "space name.h",
+            "sub/a.h",
+            "sub\\a.h",
+        ] {
+            let args = [
+                "a.ko",
+                "--lib-kind",
+                "static",
+                "--lib-name",
+                "demo",
+                "--header-name",
+                bad_header,
+                "--export",
+                "f",
+                "--out-dir",
+                "dist",
+            ];
+            let err = parse_library_build_args(&os(&args))
+                .err()
+                .expect("invalid --header-name must fail");
+            assert!(
+                err.contains("invalid --header-name"),
+                "header={bad_header:?}, got: {err}"
+            );
+        }
+
+        // Valid names with internal hyphens, underscores, digits, and dots remain accepted.
+        let ok = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "my-math_2",
+            "--header-name",
+            "api.v1-rc.h",
+            "--export",
+            "f",
+            "--out-dir",
+            "dist",
+        ]))
+        .expect("valid hyphenated lib and dotted header names must parse");
+        assert_eq!(ok.lib_name, "my-math_2");
+        assert_eq!(ok.header_name, "api.v1-rc.h");
     }
 }
