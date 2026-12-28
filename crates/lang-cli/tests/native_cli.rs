@@ -28,6 +28,8 @@ mod enum_case_borrow;
 mod first_last_or_null;
 #[path = "native_cli/loop_binding_narrowing.rs"]
 mod loop_binding_narrowing;
+#[path = "native_cli/generic_own_callable.rs"]
+mod generic_own_callable;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -184,6 +186,8 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_call_left.rs"]
+mod elvis_call_left;
 #[path = "native_cli/elvis_named_exit.rs"]
 mod elvis_named_exit;
 #[path = "native_cli/elvis_named_fallback.rs"]
@@ -204,6 +208,8 @@ mod narrowed_inout_field;
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
 mod narrowed_owner_move;
+#[path = "native_cli/narrowed_value_class.rs"]
+mod narrowed_value_class;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_borrow_argument.rs"]
@@ -238,6 +244,8 @@ mod char_code;
 mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
+#[path = "native_cli/container_equality.rs"]
+mod container_equality;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
 #[path = "native_cli/element_fields.rs"]

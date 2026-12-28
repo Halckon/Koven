@@ -1,5 +1,6 @@
 //! Consume a checked mixed loop once on the taken edge and once on its sibling.
 mod invariant_outer;
+mod nested_break;
 #[cfg(test)]
 mod outer_return_tests;
 use super::super::LoopFrame;
@@ -31,6 +32,7 @@ pub(in crate::ssa::refine::build) struct State<'proof> {
     peer_drops: [Option<RetainedDropSuffix>; 2],
     peer_owners: [Option<Slot>; 2],
     outers: Vec<OuterState>,
+    nested_region: Option<nested_break::Region>,
 }
 
 enum Exit {
@@ -210,6 +212,7 @@ impl<'proof> State<'proof> {
             peer_drops: [None, None],
             peer_owners: [None; 2],
             outers,
+            nested_region: None,
         }
     }
 
@@ -225,6 +228,8 @@ impl<'proof> State<'proof> {
             state.finish(expected, body, span)?;
         }
         if self.pending.is_some()
+            || self.plan.nested_break.is_some()
+                != self.nested_region.as_ref().is_some_and(|row| row.finished)
             || self.retained_seen != self.plan.retained.is_some()
             || self.explicit.is_none()
             || self.natural.is_none()
@@ -405,6 +410,11 @@ impl Builder<'_, '_> {
             return Ok(());
         }
         if state.guard.is_some()
+            || (state.plan.nested_break.is_some()
+                && state
+                    .nested_region
+                    .as_ref()
+                    .is_none_or(|region| !region.finished || region.exit != entry))
             || condition != expected_condition
             || arm.statement() != then_branch
             || else_branch.is_some()
@@ -622,6 +632,7 @@ impl Builder<'_, '_> {
         target: BlockRef,
         span: Span,
     ) -> Result<(), LoweringError> {
+        self.check_mixed_nested_jump(jump, frame, is_break, target, span)?;
         let Some(state) = self.mixed_loop_cleanup.as_ref() else {
             return Ok(());
         };

@@ -1,6 +1,7 @@
 //! SPEC-1446 source-qualified prepared Refine proof for the existing guarded
 //! three-user-source caller. No host emulation, native run, or forced route.
 mod physical;
+mod third_public;
 
 use super::{SymbolKind, observe};
 use lang_frontend::{
@@ -14,8 +15,8 @@ use lang_frontend::{
     source::SourceMap,
     type_checking::{
         BuiltinType, ParameterMode, UnitCallTarget, UnitCallableTarget, UnitExpressionId,
-        UnitItemId, UnitTypeKind, check_compilation_unit_types, complete_compilation_unit_types,
-        standard_environments,
+        UnitItemId, UnitStatementId, UnitTypeKind, check_compilation_unit_types,
+        complete_compilation_unit_types, standard_environments,
     },
 };
 
@@ -64,7 +65,36 @@ fn original() -> String {
 
 #[test]
 fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup() {
-    let caller = original();
+    assert_guarded_complementary("");
+}
+
+#[test]
+fn guarded_explicit_false_arms_use_actual_scoped_refine_and_lexical_cleanup() {
+    // Exact authored neighbors from the public Project regression, separately
+    // authenticated through the same prepared source and physical route.
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lang-cli/tests/project_cli/complementary_resource_project.rs"
+    ));
+    for variant in ["EMPTY_FALSE", "RESOURCE_FALSE"] {
+        let marker = format!("const {variant}: &str = \"");
+        let suffix = fixture
+            .split_once(marker.as_str())
+            .unwrap()
+            .1
+            .split_once("\";")
+            .unwrap()
+            .0
+            .replace("\\\"", "\"");
+        assert_guarded_complementary(&suffix);
+    }
+}
+
+fn assert_guarded_complementary(false_suffix: &str) {
+    let outer_text = format!("{OUTER}{false_suffix}");
+    let original = original();
+    assert_eq!(original.matches(OUTER).count(), 1);
+    let caller = original.replacen(OUTER, &outer_text, 1);
     // Distinct real source identities; reverse registration as well. Neither
     // graph is a single-document test or a claim about CLI host intake.
     for reverse in [false, true] {
@@ -132,7 +162,7 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
         assert!(![first.source_unit(), second.source_unit()].contains(&source_unit));
         let ast = work_file.ast();
         let worker_span = ast.items().get(work.root()).unwrap().span();
-        let exact = |text| {
+        let exact = |text: &str| {
             let [id] = ast
                 .expressions()
                 .iter()
@@ -193,7 +223,7 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
                 (ParameterMode::Borrow, boolean, Some(spelling))
             );
         }
-        let [outer, inner] = [exact(OUTER), exact(INNER)];
+        let [outer, inner] = [exact(&outer_text), exact(INNER)];
         let conditions = [exact("enabled"), exact("takeFirst")];
         assert_eq!(conditions.map(reference), selectors);
         for condition in conditions {
@@ -289,14 +319,77 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
         let Expression::If {
             condition,
             then_branch,
-            else_branch: None,
+            else_branch: false_arm,
             ..
         } = node(outer).payload()
         else {
-            panic!("actual outer guard without else");
+            panic!("actual outer guard");
         };
         assert_eq!(*condition, conditions[0].expression());
         assert_eq!(single(*then_branch), inner.expression());
+        assert_eq!(false_arm.is_some(), !false_suffix.is_empty());
+        let false_arm_id = false_arm.map(|id| UnitStatementId::new(source_unit, id));
+        let false_local = false_arm.and_then(|id| {
+            let Statement::ControlBody { elements } = ast.statements().get(id).unwrap().payload()
+            else {
+                panic!("actual outer false control body");
+            };
+            match elements.as_slice() {
+                [] => {
+                    assert_eq!(false_suffix, " else {}");
+                    None
+                }
+                [declaration, output] => {
+                    let Statement::LocalVariable { declaration } =
+                        ast.statements().get(*declaration).unwrap().payload()
+                    else {
+                        panic!("actual lexical local");
+                    };
+                    let Item::Variable {
+                        name: NameMarker::Present(marker),
+                        initializer,
+                        ..
+                    } = ast.items().get(*declaration).unwrap().payload()
+                    else {
+                        panic!("actual authored binding");
+                    };
+                    assert_eq!(sources.slice(*marker), Ok("branch"));
+                    let [symbol] = local
+                        .symbols()
+                        .iter()
+                        .filter(|row| row.span() == *marker)
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one qualified local");
+                    };
+                    let root =
+                        lang_frontend::name_resolution::UnitSymbolId::new(source_unit, symbol.id());
+                    assert!(![first_root, sentinel, second_root].contains(&root));
+                    assert!(owned.formed_owned_locals().contains(&root));
+                    assert_eq!(t.symbol_type(root), Some(resource));
+                    let formation = UnitExpressionId::new(source_unit, *initializer);
+                    assert_eq!(formation, exact(r#"Guard("branch")"#));
+                    let output = UnitExpressionId::new(source_unit, single(*output));
+                    assert_eq!(output, exact(r#"println("disabled")"#));
+                    let [drop] = owned
+                        .drops()
+                        .iter()
+                        .filter(|row| row.target() == UnitDropTarget::Named(root))
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one actual lexical retirement");
+                    };
+                    assert_eq!(
+                        drop.point(),
+                        UnitDropPoint::AfterStatement(false_arm_id.unwrap())
+                    );
+                    assert_eq!(drop.value_origin(), *marker);
+                    assert!(!drop.is_conditional_temporary());
+                    Some((root, formation, *marker, output))
+                }
+                _ => panic!("unexpected false-arm shape"),
+            }
+        });
         let Expression::If {
             condition,
             then_branch,
@@ -398,6 +491,8 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
             [bindings[0].1, bindings[1].1, bindings[2].1]
         );
         assert_eq!(guard.output(), output);
+        assert_eq!(guard.false_arm(), false_arm_id);
+        assert_eq!(guard.false_local(), false_local);
         assert_eq!(
             (
                 proof.root(),
@@ -490,6 +585,15 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
                 join_literal: span_of(exact("\"join\"")),
                 returned: span_of(returned),
                 sentinel: ordinary.value_origin(),
+                false_local: false_local.map(|(_, formation, marker, output)| {
+                    physical::FalseLocal {
+                        formation: span_of(formation),
+                        label: span_of(exact(r#""branch""#)),
+                        marker,
+                        output: span_of(output),
+                        output_literal: span_of(exact(r#""disabled""#)),
+                    }
+                }),
             },
         );
         // Prepared authority must not retroactively enable ordinary validation.
@@ -498,6 +602,8 @@ fn original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup(
             .validate()
             .expect_err("raw guarded ownership is not ordinary authority");
         assert_eq!(rejected.deferred(), markers);
-        println!("SPEC1437 reversed registration={reverse}; real prepared SSA/LLVM only");
+        println!(
+            "guarded pair false_suffix={false_suffix:?} reversed registration={reverse}; real prepared SSA/LLVM only"
+        );
     }
 }

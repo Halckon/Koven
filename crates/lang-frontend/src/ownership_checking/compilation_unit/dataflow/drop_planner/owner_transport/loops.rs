@@ -555,6 +555,14 @@ impl DropPlanner<'_, '_> {
         self.no_carry_transfer_after(id, is_continue, state);
         self.finish_owner_loop_jump(id, is_continue, state);
         #[cfg(test)]
+        super::super::lp01_return_observation::nested_break::observe_actual_jump(
+            self,
+            id,
+            is_continue,
+            state,
+            frontier,
+        );
+        #[cfg(test)]
         if let Some(probe) = self.partial_resource.outer_probe.as_mut() {
             let role = if is_continue {
                 TransferExit::Continue
@@ -758,7 +766,28 @@ impl DropPlanner<'_, '_> {
             };
             #[cfg(test)]
             super::super::lp01_return_observation::watch(self.checker, condition, watch.is_some());
-            let outer = std::mem::replace(&mut self.partial_resource.fresh_loop, watch);
+            // Only the separately authenticated inert inner Break keeps its
+            // existing outer Watch while traversing the exact nested body.
+            // Other nested controls keep the previous suspension behavior.
+            let keep_inner = watch.is_none()
+                && self
+                    .partial_resource
+                    .fresh_loop
+                    .as_mut()
+                    .is_some_and(|outer| {
+                        outer.begin_nested_break(
+                            id,
+                            condition,
+                            body,
+                            &self.loop_boundaries,
+                            &body_state,
+                        )
+                    });
+            let outer = if keep_inner {
+                None
+            } else {
+                std::mem::replace(&mut self.partial_resource.fresh_loop, watch)
+            };
             let frontier = self.facts.len();
             self.loop_boundaries.push(self.scope_depth);
             #[cfg(test)]
@@ -776,11 +805,22 @@ impl DropPlanner<'_, '_> {
                     &self.facts[frontier..],
                 );
             }
-            let watch = std::mem::replace(&mut self.partial_resource.fresh_loop, outer);
-            if matches!(continued, Ok(true))
-                && let Some(watch) = watch
-            {
-                pending_outer_break = self.stage_root_fresh_body(*watch, &body_state, frontier);
+            if keep_inner {
+                if let Some(watch) = self.partial_resource.fresh_loop.as_mut() {
+                    watch.finish_nested_break_body(
+                        id,
+                        matches!(continued, Ok(true)),
+                        &body_state,
+                        &self.facts[frontier..],
+                    );
+                }
+            } else {
+                let watch = std::mem::replace(&mut self.partial_resource.fresh_loop, outer);
+                if matches!(continued, Ok(true))
+                    && let Some(watch) = watch
+                {
+                    pending_outer_break = self.stage_root_fresh_body(*watch, &body_state, frontier);
+                }
             }
             #[cfg(test)]
             self.origin_while(
@@ -871,7 +911,16 @@ impl DropPlanner<'_, '_> {
         if self.checker.non_fallthrough_whiles.contains(&id.index()) {
             return Ok(false);
         }
+        let exit_frontier = self.facts.len();
         self.finish_root_loop_exit(id, condition, state, pending_outer_break);
+        if let Some(watch) = self.partial_resource.fresh_loop.as_mut() {
+            watch.finish_nested_break_exit(
+                id,
+                &self.loop_boundaries,
+                state,
+                &self.facts[exit_frontier..],
+            );
+        }
         self.no_carry_exit_cleaned(id, state);
         self.complete_loop_invariant_observation(loop_lineage, state);
         if collecting

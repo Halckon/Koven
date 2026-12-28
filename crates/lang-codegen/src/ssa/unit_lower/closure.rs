@@ -223,3 +223,26 @@ impl UnitExpressionLowerer<'_> {
 }
 
 pub(in crate::ssa) mod layout;
+
+impl CallablePlan {
+    pub(super) fn staged_identity_capture_matches(
+        &self,
+        source: crate::ssa::unit_plan::ordinary_identity_candidate::AuthoredIdentity,
+        unit_ty: UnitTypeId,
+        physical: SsaTypeId,
+    ) -> bool {
+        let [capture] = self.captures.as_slice() else {
+            return false;
+        };
+        capture.symbol == source.source.captured
+            && capture.unit_ty == unit_ty
+            && capture.ty == physical
+            && capture.storage == physical
+            && capture.callable_view.is_none()
+            && capture.concrete_view_source.is_none()
+            && capture.mode == ClosureCaptureMode::Owned
+            && capture.borrow_kind.is_none()
+            && capture.effect == ClosureCaptureEffect::Move
+            && capture.span == source.capture_reference_span
+    }
+}

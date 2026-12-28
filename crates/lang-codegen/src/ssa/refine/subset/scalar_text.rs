@@ -1,11 +1,14 @@
 //! Subset rules for integer intrinsics (`inv`, checked conversions), prefix `+`/`-`,
 //! `IntRange`/`LongRange` value operations, and `String.clone()` (SPEC-0371).
+mod entry_owner_return;
 mod guarded_string_return;
 mod receiver_routes;
 mod safe_clone;
 mod shared_string_loop;
 mod signature_routes;
 mod string_clone;
+mod unused_shared_block;
+mod unused_shared_condition;
 mod unused_shared_literal;
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
@@ -22,10 +25,18 @@ use lang_frontend::{
 use super::{Checker, RefineBody};
 use shared_string_loop::SharedLoop;
 
+#[derive(Clone, Copy)]
+enum ScalarBodyContext<'a> {
+    Ordinary,
+    SharedLoop(SharedLoop<'a>),
+    ClosedUnusedShared,
+}
+
 impl Checker<'_, '_> {
     /// SPEC-0454 only supplies a trigger; the enclosing signature/body/drop checks still apply.
     pub(super) fn linear_scalar_body(&self) -> bool {
         self.shared_string_scalar_loop()
+            || self.unused_shared_scalar_block()
             || self.inputs.function_item.is_some()
                 && self.inputs.receiver.is_none()
                 && self.inputs.static_self.is_none()
@@ -42,17 +53,22 @@ impl Checker<'_, '_> {
 
     /// Restrict shape, not semantics: typed facts and the normal Checker validate each node.
     pub(super) fn linear_scalar_expression(&self, expression: ExpressionId) -> bool {
-        self.linear_scalar_expression_with_string(expression, None)
+        self.linear_scalar_expression_with_string(expression, ScalarBodyContext::Ordinary)
     }
 
     fn linear_scalar_expression_with_string(
         &self,
         expression: ExpressionId,
-        shared: Option<SharedLoop<'_>>,
+        context: ScalarBodyContext<'_>,
     ) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
+        if matches!(context, ScalarBodyContext::ClosedUnusedShared)
+            && !self.unused_shared_scalar_expression_facts(expression)
+        {
+            return false;
+        }
         let ty = self.expression_type(expression);
         // The ordinary typed backend already handles these primitive
         // values locally. Keep callable parameter/return admission separate.
@@ -61,15 +77,15 @@ impl Checker<'_, '_> {
         match node.payload() {
             Expression::Literal(_) | Expression::Name => scalar,
             Expression::Group { expression } => {
-                self.linear_scalar_expression_with_string(*expression, shared)
+                self.linear_scalar_expression_with_string(*expression, context)
             }
             Expression::Prefix { operand, .. } => {
-                scalar && self.linear_scalar_expression_with_string(*operand, shared)
+                scalar && self.linear_scalar_expression_with_string(*operand, context)
             }
             Expression::Binary { left, right, .. } => {
                 scalar
-                    && self.linear_scalar_expression_with_string(*left, shared)
-                    && self.linear_scalar_expression_with_string(*right, shared)
+                    && self.linear_scalar_expression_with_string(*left, context)
+                    && self.linear_scalar_expression_with_string(*right, context)
             }
             Expression::If {
                 condition,
@@ -78,18 +94,22 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 value_or_exit
-                    && ((shared.is_none() && self.linear_scalar_returning_if(expression))
-                        || self.linear_scalar_expression_with_string(*condition, shared)
-                            && self.linear_scalar_statement_with_string(*then_branch, shared)
+                    && ((matches!(context, ScalarBodyContext::Ordinary)
+                        && self.linear_scalar_returning_if(expression))
+                        || self.linear_scalar_expression_with_string(*condition, context)
+                            && self.linear_scalar_statement_with_string(*then_branch, context)
                             && else_branch.is_none_or(|branch| {
-                                self.linear_scalar_statement_with_string(branch, shared)
+                                self.linear_scalar_statement_with_string(branch, context)
                             }))
             }
             Expression::Call { arguments, .. } => {
                 value_or_exit
-                    && match shared {
-                        Some(shared) => self.shared_string_scalar_loop_call(expression, shared),
-                        None => arguments
+                    && match context {
+                        ScalarBodyContext::SharedLoop(shared) => {
+                            self.shared_string_scalar_loop_call(expression, shared)
+                        }
+                        ScalarBodyContext::ClosedUnusedShared => false,
+                        ScalarBodyContext::Ordinary => arguments
                             .iter()
                             .all(|argument| self.linear_scalar_expression(argument.value)),
                     }
@@ -100,8 +120,8 @@ impl Checker<'_, '_> {
                 value,
                 ..
             } => {
-                self.linear_scalar_expression_with_string(*target, shared)
-                    && self.linear_scalar_expression_with_string(*value, shared)
+                self.linear_scalar_expression_with_string(*target, context)
+                    && self.linear_scalar_expression_with_string(*value, context)
             }
             Expression::Assignment {
                 target,
@@ -137,10 +157,10 @@ impl Checker<'_, '_> {
                                 && fact.operator() == *operator
                                 && self.c(fact.target_type()) == target_ty
                         })
-                    && self.linear_scalar_expression_with_string(*value, shared)
+                    && self.linear_scalar_expression_with_string(*value, context)
             }
             Expression::Return { value, .. } => {
-                value.is_none_or(|value| self.linear_scalar_expression_with_string(value, shared))
+                value.is_none_or(|value| self.linear_scalar_expression_with_string(value, context))
             }
             Expression::Break { .. } | Expression::Continue { .. } => true,
             _ => false,
@@ -211,13 +231,13 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn linear_scalar_statement(&self, statement: StatementId) -> bool {
-        self.linear_scalar_statement_with_string(statement, None)
+        self.linear_scalar_statement_with_string(statement, ScalarBodyContext::Ordinary)
     }
 
     fn linear_scalar_statement_with_string(
         &self,
         statement: StatementId,
-        shared: Option<SharedLoop<'_>>,
+        context: ScalarBodyContext<'_>,
     ) -> bool {
         let Ok(node) = self.inputs.parsed.ast().statements().get(statement) else {
             return false;
@@ -225,10 +245,10 @@ impl Checker<'_, '_> {
         match node.payload() {
             Statement::Block { elements } | Statement::ControlBody { elements } => {
                 for element in elements {
-                    if !self.linear_scalar_statement_with_string(*element, shared) {
+                    if !self.linear_scalar_statement_with_string(*element, context) {
                         return false;
                     }
-                    if shared.is_none()
+                    if matches!(context, ScalarBodyContext::Ordinary)
                         && !self.statement_may_continue(*element)
                         && self
                             .inputs
@@ -251,8 +271,8 @@ impl Checker<'_, '_> {
             Statement::While {
                 condition, body, ..
             } => {
-                self.linear_scalar_expression_with_string(*condition, shared)
-                    && self.linear_scalar_statement_with_string(*body, shared)
+                self.linear_scalar_expression_with_string(*condition, context)
+                    && self.linear_scalar_statement_with_string(*body, context)
             }
             Statement::Loop { body, .. } => {
                 self.inputs.typed.loop_falls_through(
@@ -261,11 +281,11 @@ impl Checker<'_, '_> {
                         statement,
                     ),
                 ) == Some(true)
-                    && self.linear_scalar_statement_with_string(*body, shared)
+                    && self.linear_scalar_statement_with_string(*body, context)
             }
             Statement::Expression { expression } => {
-                self.linear_scalar_expression_with_string(*expression, shared)
-                    || shared.is_none()
+                self.linear_scalar_expression_with_string(*expression, context)
+                    || matches!(context, ScalarBodyContext::Ordinary)
                         && (self.literal_string_abort(*expression)
                             || crate::ssa::refine::nullable_when::static_output(
                                 self.inputs,
@@ -283,7 +303,7 @@ impl Checker<'_, '_> {
                 .is_ok_and(|item| {
                     matches!(item.payload(),
                     Item::Variable { kind: VariableKind::Val | VariableKind::Var, initializer, .. }
-                        if self.linear_scalar_expression_with_string(*initializer, shared))
+                        if self.linear_scalar_expression_with_string(*initializer, context))
                 }),
             _ => false,
         }
@@ -497,52 +517,65 @@ impl Checker<'_, '_> {
             if let Some(ok) = self.string_proof_operand(expression) {
                 return ok;
             }
-            let root = self.id(self.ungrouped(expression));
-            if let Some(field) = self.inputs.borrowed_case_field(root) {
-                let admitted = self.active_borrowed_case(&field)
-                    && self
-                        .inputs
-                        .shared_field_operand_target(binary, expression)
-                        .is_some();
-                self.migrated |= admitted;
-                return admitted;
-            }
-            if self
-                .inputs
-                .has_shared_field_operand_loan(binary, expression)
-            {
-                let projection = self
-                    .inputs
-                    .typed
-                    .aggregate_projection(self.id(self.ungrouped(expression)));
-                let admitted = if let Some(ok) =
-                    projection.and_then(|projection| self.borrowed_enum_payload(projection))
-                {
-                    ok && self
-                        .expression_type(expression)
-                        .is_some_and(|ty| self.string(ty))
-                } else {
-                    self.shared_field_read_type(expression, None)
-                        .is_some_and(|ty| self.string(ty))
-                };
-                self.migrated |= admitted;
-                return admitted;
-            }
-            // `mk().name == other`：字段借自调用结果，父对象保留到运算完成后由前端清理。
-            if let Some(&lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)) =
-                self.inputs.shared_field_operand_target(binary, expression)
-            {
-                let admitted = self
-                    .shared_field_read_type(expression, Some(parent))
-                    .is_some_and(|ty| self.string(ty));
-                if admitted {
-                    self.temporary_field_parents.insert(parent);
-                }
-                self.migrated |= admitted;
-                return admitted;
+            if let Some(ok) = self.shared_field_operand(binary, expression, Self::string) {
+                return ok;
             }
         }
         self.expression(expression)
+    }
+
+    /// 二元运算就地借用的 `owner.field`；`None` 表示操作数没有登记字段借用。
+    pub(super) fn shared_field_operand(
+        &mut self,
+        binary: ExpressionId,
+        expression: ExpressionId,
+        accepts: impl Fn(&Self, UnitTypeId) -> bool,
+    ) -> Option<bool> {
+        let root = self.id(self.ungrouped(expression));
+        if let Some(field) = self.inputs.borrowed_case_field(root) {
+            let admitted = self.active_borrowed_case(&field)
+                && self
+                    .inputs
+                    .shared_field_operand_target(binary, expression)
+                    .is_some();
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        if self
+            .inputs
+            .has_shared_field_operand_loan(binary, expression)
+        {
+            let projection = self
+                .inputs
+                .typed
+                .aggregate_projection(self.id(self.ungrouped(expression)));
+            let admitted = if let Some(ok) =
+                projection.and_then(|projection| self.borrowed_enum_payload(projection))
+            {
+                ok && self
+                    .expression_type(expression)
+                    .is_some_and(|ty| accepts(self, ty))
+            } else {
+                self.shared_field_read_type(expression, None)
+                    .is_some_and(|ty| accepts(self, ty))
+            };
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        // `mk().name == other`：字段借自调用结果，父对象保留到运算完成后由前端清理。
+        if let Some(&lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)) =
+            self.inputs.shared_field_operand_target(binary, expression)
+        {
+            let admitted = self
+                .shared_field_read_type(expression, Some(parent))
+                .is_some_and(|ty| accepts(self, ty));
+            if admitted {
+                self.temporary_field_parents.insert(parent);
+            }
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        None
     }
 
     /// The caller has selected a String operation that reads through a shared proof.

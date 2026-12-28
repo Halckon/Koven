@@ -99,6 +99,16 @@ impl Checker<'_, '_> {
                 if let Some(admitted) = self.nullable_when_argument(call, value, mode, parameter) {
                     return admitted;
                 }
+                if let Some(physical) = self.inputs.staged_identity_ingress(
+                    self.id(call),
+                    self.id(value),
+                    parameter_index,
+                    mode,
+                    parameter,
+                ) {
+                    return self.callable_value_expr(value)
+                        && self.callable_ssa_type(value) == Some(physical);
+                }
                 if mode == ParameterMode::Value
                     && self
                         .inputs

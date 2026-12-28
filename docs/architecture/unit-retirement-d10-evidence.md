@@ -182,3 +182,19 @@ D10-02 的逗号 `when` 原 265 字节用例已迁移到 [普通 Unit SSA 测试
 三个继续路径从实际 `ClosureConstruct` 的共享 loan 追到相同入口 `xs`／`ys`／`xs`；
 逐臂验证真实 `g()` 调同一物理闭包，先清理闭包，再唯一释放其捕获根，未选根仅在早期清理。
 此前默认原生对照已核四动态输入与实际分配唯一释放；本次仅重验新的 SSA 身份断言并退役此一个旧见证。
+
+## 2026-12-28：普通 Direct Unit 条件邻控的定向迁移
+
+固定本地 `c9dc91f2c5f07c9002e32e82183b068612352bb2` tree `9bfdbbaa7b22db2014eb15c7251bad0ca37f3d53`（main5fb）；原 [direct_unit_abi](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/direct_unit_abi.rs) 严格 selector 1/1 PASS。rooted/memory 每个实际条件均正常 lower、SSA verifier 和 LLVM；未重跑 native 或全局普查。
+- SourceId0 computed `1 == 1` / `1 == 2` 各 13..62，effectful `choose()` true/false 分别 70..121 / 71..122，各两布局均真实 Refine（8）；保持实际两个 Int literal 比较、谓词真假分支结果、单次真实直接调用与静态输出、untouched incoming Shared Unit，无合成读取/结束/drop。
+- 更宽 `1 + 0 == 1`（13..66）和 `choose` 多一次输出（88..139）两布局实际 Compatibility（4），是有意保留的合法阻塞对照，不算迁移失败，也不能据此关闭 R10/R14 或 SPEC-0341。旧 entry/produce/ignore 实际8 Refine，旧 literal If/算术控制及强制路径保持。独立 R01/R05 等固定树原样结果不累加为同树全集。
+
+`cache/evidence/d10-c9dc91f2c5f0-actual-20261228-140930/`：逐项复核6个日志哈希及实际 test binary。
+
+| 项目 | 状态 | stdout SHA-256 | stderr SHA-256 |
+|---|---|---|---|
+| `01-cg-compile` | PASS | `4381fd46bf78b5c2b9b0ef3314ec96a4f31b232a16a32c1be981aa5755fba58f` | `0aad56b83d4e7ad041ecf6881f0db47b0f1bb54aa43ef3c89d5ae2f802049c42` |
+| `list-codegen` | PASS | `d8dbf7a197209fa0e2475556e78da716be778f7cba6eba8b755cc491ba72ca85` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `original_direct_unit_abi_reports_actual_route_and_argument_identity` | PASS | `783d77bdea16c7315320a68c52c917d3ef050c5871e9521254ad11a09d44c1bf` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+lang_codegen test binary SHA-256 `503c5ce7c323c19ffd45854ab4408c31bb428550f03d34670f335eff19f0bbde`。

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1244 份）"]
+subgraph Garchive["已完成（archive，1247 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1211,9 +1211,12 @@ subgraph Garchive["已完成（archive，1244 份）"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
   S1392["S1392<br/>class 字段里的容器作接收者"]
   S1393["S1393<br/>字段与载荷作判空操作数和 when 主体"]
+  S1394["S1394<br/>判空后的可空值类按非空值类使用"]
   S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
   S1396["S1396<br/>Unit 作值"]
+  S1397["S1397<br/>顺序容器与 Box 判等"]
   S1398["S1398<br/>firstOrNull 与 lastOrNull"]
+  S1399["S1399<br/>Elvis 左侧直接接调用与元素"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1297,6 +1300,9 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
+  S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
+  S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
+  S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2334,6 +2340,7 @@ S0288 --> S0295
 S0288 --> S0296
 S0288 --> S0305
 S0288 --> S1448
+S0288 --> S1492
 S0289 --> S0292
 S0289 --> S0298
 S0290 --> S0294
@@ -2386,6 +2393,8 @@ S0341 --> S1448
 S0341 --> S1449
 S0341 --> S1450
 S0341 --> S1451
+S0341 --> S1491
+S0341 --> S1493
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -2952,6 +2961,8 @@ S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
+S1381 --> S1491
+S1381 --> S1493
 S1408 --> S1446
 S1409 --> S1440
 S1409 --> S1469
@@ -2999,6 +3010,7 @@ S1421 --> S1438
 S1421 --> S1467
 S1422 --> S1434
 S1423 --> S1436
+S1448 --> S1492
 S1456 --> S1458
 S1456 --> S1464
 S1458 --> S1460
@@ -4212,9 +4224,12 @@ S1464 --> S1466
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
 | SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
 | SPEC-1393 | archive | [1393-v1-n03-tested-fields.md](1393-v1-n03-tested-fields.md) |
+| SPEC-1394 | archive | [1394-v1-n03-nullable-value-class.md](1394-v1-n03-nullable-value-class.md) |
 | SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
 | SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1397 | archive | [1397-v1-container-equality.md](1397-v1-container-equality.md) |
 | SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
+| SPEC-1399 | archive | [1399-v1-n03-elvis-call-left.md](1399-v1-n03-elvis-call-left.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4296,6 +4311,9 @@ S1464 --> S1466
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
+| SPEC-1491 | active | [1491-cursor-direct-borrow-call-rebind.md](../../specs/active/1491-cursor-direct-borrow-call-rebind.md) |
+| SPEC-1492 | active | [1492-cb-retained-map-refine.md](../../specs/active/1492-cb-retained-map-refine.md) |
+| SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](../../specs/active/1493-plain-lexical-borrow-before-cursor.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

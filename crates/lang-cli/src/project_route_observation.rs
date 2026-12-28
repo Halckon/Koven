@@ -11,7 +11,7 @@ use std::{
 
 use lang_codegen::{
     NativeUnitEntry,
-    project_route_observation::{ProjectObjectReceipt, observe_project_object},
+    project_route_observation::{ProjectObjectReceipt, SourceReceipt, observe_project_object},
 };
 use lang_frontend::{
     analysis::UnitNameSnapshot,
@@ -141,10 +141,30 @@ struct SelectedEntry {
     source: SourceId,
     source_unit: SourceUnitId,
     text: String,
+    guarded_roots: Option<[SourceReceipt; 4]>,
+}
+
+// Opt-in test-only mode for the exact four authored CF-X02 rooted files.
+// It does not replace or broaden the existing frozen sole-root observation.
+#[derive(Default)]
+enum ObservationScope {
+    #[default]
+    Frozen,
+    GuardedQuad([String; 4]),
+}
+
+impl ObservationScope {
+    fn selector(&self) -> &[&str] {
+        match self {
+            Self::Frozen => &["app", "main"],
+            Self::GuardedQuad(_) => &["main"],
+        }
+    }
 }
 
 #[derive(Default)]
 struct Capture {
+    scope: ObservationScope,
     request: Option<Request>,
     selected: Option<SelectedEntry>,
     codegen: Option<ProjectObjectReceipt>,
@@ -181,10 +201,33 @@ pub(crate) fn observe_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
+    observe_scoped_build(arguments, message_format, ObservationScope::Frozen)
+}
+
+pub(crate) fn observe_guarded_quad_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+    authored: [&str; 4],
+) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
+    observe_scoped_build(
+        arguments,
+        message_format,
+        ObservationScope::GuardedQuad(authored.map(str::to_owned)),
+    )
+}
+
+fn observe_scoped_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+    scope: ObservationScope,
+) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
     ACTIVE.with(|slot| {
         let mut slot = slot.borrow_mut();
         assert!(slot.is_none(), "nested Project build observation");
-        *slot = Some(Capture::default());
+        *slot = Some(Capture {
+            scope,
+            ..Capture::default()
+        });
     });
     struct Reset;
     impl Drop for Reset {
@@ -220,8 +263,8 @@ pub(crate) fn emit_object(
         return emit();
     }
     update(|capture| {
-        if capture.request.is_some() || selector != ["app", "main"] {
-            return Err("expected one frozen app.main Project build".into());
+        if capture.request.is_some() || selector != capture.scope.selector() {
+            return Err("expected one exact scoped Project build".into());
         }
         capture.request = Some(Request {
             manifest: manifest.to_owned(),
@@ -263,6 +306,17 @@ pub(crate) fn emit_object(
                     "selected host source identity/bytes differ from actual emitter registry"
                         .into(),
                 );
+            }
+            if let Some(roots) = &selected.guarded_roots {
+                for expected in roots {
+                    let mut rows = receipt
+                        .sources
+                        .iter()
+                        .filter(|row| row.source_id == expected.source_id);
+                    if rows.next() != Some(expected) || rows.next().is_some() {
+                        return Err("guarded host root identities/bytes differ from actual emitter registry".into());
+                    }
+                }
             }
             let actual = FileEvidence::read(object)?;
             if receipt.object_path != object
@@ -306,7 +360,7 @@ pub(crate) fn selected_entry(
             .as_ref()
             .ok_or("entry reached without a tracked Project request")?;
         let NativeUnitEntry::NoArguments(declaration) = entry else {
-            return Err("not frozen no-argument app.main".into());
+            return Err("not the scoped no-argument Project entry".into());
         };
         let index = names.names().index();
         let actual = index
@@ -319,18 +373,49 @@ pub(crate) fn selected_entry(
             .source_units()
             .get(source_unit.index())
             .ok_or("missing selected source unit")?;
+        let guarded_roots = match &capture.scope {
+            ObservationScope::Frozen => {
+                if index
+                    .packages()
+                    .get(actual.package().index())
+                    .and_then(|pkg| pkg.name())
+                    .is_none_or(|package| package.segments() != ["app"])
+                    || root_sources != [source]
+                {
+                    return Err(
+                        "selected entry does not belong to the sole actual Project root source"
+                            .into(),
+                    );
+                }
+                None
+            }
+            ObservationScope::GuardedQuad(expected) => {
+                if admission != ProjectAdmission::PreparedResource
+                    || index
+                        .packages()
+                        .get(actual.package().index())
+                        .and_then(|pkg| pkg.name())
+                        .is_none_or(|package| !package.segments().is_empty())
+                {
+                    return Err(
+                        "guarded observation requires actual prepared unqualified main".into(),
+                    );
+                }
+                Some(guarded_root_registry(
+                    snapshot,
+                    names,
+                    root_sources,
+                    source,
+                    expected,
+                )?)
+            }
+        };
         if capture.selected.is_some()
             || request.selector != selector
             || actual.id() != declaration
             || actual.name() != "main"
             || actual.kind() != SymbolKind::Function
-            || index
-                .packages()
-                .get(actual.package().index())
-                .and_then(|pkg| pkg.name())
-                .is_none_or(|package| package.segments() != ["app"])
             || source_row.package() != actual.package()
-            || root_sources != [source]
             || source_row.id() != source_unit
             || source_row.source_id() != source
         {
@@ -339,6 +424,7 @@ pub(crate) fn selected_entry(
             );
         }
         capture.selected = Some(SelectedEntry {
+            guarded_roots,
             admission,
             declaration,
             source,
@@ -351,6 +437,119 @@ pub(crate) fn selected_entry(
         });
         Ok(())
     });
+}
+
+fn guarded_root_registry(
+    snapshot: &UnitNameSnapshot,
+    names: &ValidatedCompilationUnitNames,
+    root_sources: &[SourceId],
+    entry: SourceId,
+    expected: &[String; 4],
+) -> Result<[SourceReceipt; 4], String> {
+    let [a, b, c, d] = root_sources else {
+        return Err("guarded observation requires exactly four Project roots".into());
+    };
+    let roots = [*a, *b, *c, *d];
+    if roots
+        .iter()
+        .enumerate()
+        .any(|(i, id)| roots[..i].contains(id))
+    {
+        return Err("ambiguous guarded Project roots".into());
+    }
+    let inputs = snapshot.inputs();
+    let index = names.names().index();
+    let mut result = Vec::with_capacity(4);
+    for (path, text) in ["Main.ko", "SinkFirst.ko", "SinkSecond.ko", "SinkThird.ko"]
+        .into_iter()
+        .zip(expected)
+    {
+        let matching = inputs
+            .iter()
+            .filter(|input| {
+                roots.contains(&input.source_id())
+                    && input.root_identity() == Some("src")
+                    && input.logical_path() == Some(path)
+            })
+            .collect::<Vec<_>>();
+        let [input] = matching.as_slice() else {
+            return Err(format!("missing or ambiguous guarded root {path}"));
+        };
+        let id = input.source_id();
+        if input.parsed().source_id() != id {
+            return Err("guarded input parsed source identity mismatch".into());
+        }
+        let actual = snapshot
+            .sources()
+            .source_text(id)
+            .map_err(|e| format!("guarded source: {e:?}"))?;
+        if actual != text || (path == "Main.ko") != (id == entry) {
+            return Err(format!(
+                "incorrect entry or source bytes for guarded root {path}"
+            ));
+        }
+        let mut units = index
+            .source_units()
+            .iter()
+            .filter(|unit| unit.source_id() == id);
+        let unit = units.next().ok_or("missing guarded source unit")?;
+        if units.next().is_some()
+            || index.source_units().get(unit.id().index()) != Some(unit)
+            || result
+                .iter()
+                .any(|row: &SourceReceipt| row.source_unit == unit.id() || row.source_id == id)
+        {
+            return Err("ambiguous guarded source unit".into());
+        }
+        result.push(SourceReceipt {
+            source_id: id,
+            source_unit: unit.id(),
+            root_identity: Some("src".into()),
+            logical_path: Some(path.into()),
+            text: actual.into(),
+        });
+    }
+    result
+        .try_into()
+        .map_err(|_| "wrong guarded registry cardinality".into())
+}
+
+// Reuse the actual checked host registry for refusal controls without
+// another build or any synthetic source authority. The sole-root policy
+// remains separately scoped: an ordinary observe_build cannot select main.
+pub(crate) fn assert_guarded_quad_registry_controls(
+    snapshot: &UnitNameSnapshot,
+    names: &ValidatedCompilationUnitNames,
+    roots: &[SourceId],
+    entry: SourceId,
+    real_standard: SourceId,
+    authored: [&str; 4],
+) {
+    let expected = authored.map(str::to_owned);
+    let actual =
+        guarded_root_registry(snapshot, names, roots, entry, &expected).expect("real four roots");
+    let [main, first, second, third] = actual.map(|row| row.source_id);
+    assert_eq!(main, entry);
+    assert_eq!(ObservationScope::Frozen.selector(), ["app", "main"]);
+    assert_eq!(
+        ObservationScope::GuardedQuad(expected.clone()).selector(),
+        ["main"]
+    );
+    for invalid in [
+        vec![main, first, second],
+        vec![main, first, first, third],
+        vec![main, first, second, real_standard],
+        vec![main, first, second, third, real_standard],
+    ] {
+        assert!(guarded_root_registry(snapshot, names, &invalid, entry, &expected).is_err());
+    }
+    assert!(guarded_root_registry(snapshot, names, roots, first, &expected).is_err());
+    let mut wrong = expected.clone();
+    wrong.swap(1, 2);
+    assert!(guarded_root_registry(snapshot, names, roots, entry, &wrong).is_err());
+    wrong = expected;
+    wrong[3].push(' ');
+    assert!(guarded_root_registry(snapshot, names, roots, entry, &wrong).is_err());
 }
 
 fn require_same_object(capture: &Capture, object: &Path) -> Result<(), String> {

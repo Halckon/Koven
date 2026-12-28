@@ -134,6 +134,7 @@ impl ROp {
             }
             | Self::StringConcat { left, right }
             | Self::StringEqual { left, right }
+            | Self::StructuralEqual { left, right }
             | Self::StringCompare { left, right, .. }
             | Self::LoanMutate {
                 loan: left,

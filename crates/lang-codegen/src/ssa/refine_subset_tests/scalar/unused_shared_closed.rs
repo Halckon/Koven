@@ -425,9 +425,49 @@ pub(super) fn assert_ordinary_routes() {
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
 
-    // Other existing signatures / body shapes still do not gain this route.
+    // Preserve the exact historical two-Shared legal exclusion as a strict
+    // positive after its R01 migration. Both incoming loans remain untouched.
+    let (result, routed) = route("fun f(s: String, t: String): Int = 1");
+    assert!(routed);
+    let program = result.expect("exact two Shared scalar literal route");
+    let f = program.modules[0]
+        .functions
+        .iter()
+        .find(|row| row.name.contains(".f.d"))
+        .unwrap();
+    let entry = f.block(f.entry_block().unwrap()).unwrap();
+    let [EntityId::Loan(a), EntityId::Loan(b)] = entry.parameters.as_slice() else {
+        panic!("both real Shared formals")
+    };
+    assert_ne!(a, b);
+    for loan in [a, b] {
+        assert!(matches!(
+            f.entity(EntityId::Loan(*loan)).unwrap().ty,
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                ..
+            }
+        ));
+    }
+    assert_eq!(f.instructions.len(), 1);
+    let only = &f.instructions[0];
+    assert_eq!(
+        only.operation,
+        Operation::Constant(ScalarConstant::Integer(1))
+    );
+    let [EntityId::Value(value)] = only.results.as_slice() else {
+        panic!("literal Int")
+    };
+    assert!(
+        matches!(&entry.terminator.as_ref().unwrap().kind,TerminatorKind::Return{values} if values.as_slice()==[*value])
+    );
+    crate::ssa::verify::verify_program(&program).unwrap();
+    crate::llvm::render_verified_program(&program).unwrap();
+
+    // Neighboring signatures/body shapes do not gain the narrow pair gate.
     for source in [
-        "fun f(s: String, t: String): Int = 1",
+        "fun f(s: String, t: String, u: String): Int = 1",
+        "fun f(s: String, t: String): Int = 1 + 0",
         "fun side(): Int { println(\"effect\"); return 1 }\nfun f(s: String): Int = side()",
     ] {
         let (result, routed) = route(source);

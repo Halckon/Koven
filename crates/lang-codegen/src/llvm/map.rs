@@ -119,6 +119,7 @@ mod drop {
     }
 }
 mod hash;
+pub(super) use hash::build_key_equal as value_equal;
 #[allow(unused_imports)]
 pub(crate) use mutation::iteration;
 mod lookup;

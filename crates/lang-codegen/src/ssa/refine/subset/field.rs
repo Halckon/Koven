@@ -204,7 +204,11 @@ impl Checker<'_, '_> {
     ) -> bool {
         if let Some(fact) = self.inputs.cursor_rebind(self.id(assignment)) {
             self.view_symbols.remove(&fact.binding());
-            return fact.source_loan().is_none() && self.cursor_place(value);
+            return if fact.source_loan().is_some() {
+                self.inputs.cursor_projection_call(fact).is_some()
+            } else {
+                self.cursor_place(value)
+            };
         }
         let Ok(target_node) = self.inputs.parsed.ast().expressions().get(target) else {
             return false;
@@ -960,10 +964,10 @@ impl Checker<'_, '_> {
                         if !self.known.contains(&symbol)
                             || self.callables.contains(&symbol)
                             || typed.non_null_use(self.id(inner)).is_some_and(|fact| {
-                                inline_nullable
-                                    || fact.symbol() != symbol
-                                    || self.copyability_of(self.c(fact.narrowed_type()))
-                                        != Copyability::Copyable
+                                fact.symbol() != symbol
+                                    || (self.copyability_of(self.c(fact.narrowed_type()))
+                                        == Copyability::Copyable
+                                        && inline_nullable)
                             })
                         {
                             return false;

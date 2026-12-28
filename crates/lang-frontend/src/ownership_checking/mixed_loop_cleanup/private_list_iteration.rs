@@ -19,6 +19,10 @@ pub(in crate::ownership_checking) struct CheckedPrivateListIteration {
 }
 
 impl CheckedPrivateListIteration {
+    pub(super) fn helper_declaration(&self) -> DeclarationId {
+        self.helper
+    }
+
     pub(in crate::ownership_checking) fn new(
         owner: UnitItemId,
         helper: DeclarationId,

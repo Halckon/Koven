@@ -2,7 +2,9 @@
 
 use lang_frontend::{
     name_resolution::UnitSymbolId,
-    type_checking::{BuiltinType, Copyability, NominalKind, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, UnitTypeId, UnitTypeKind,
+    },
 };
 
 use super::RefineInputs;
@@ -20,6 +22,10 @@ pub(super) enum ValueEquality {
     Scalar,
     Range,
     String,
+    /// `Box<T>` or a sequential container: one borrowed comparison of the whole owner.
+    Owner,
+    /// `T?` on one side and `T` on the other; `true` when the left side is nullable.
+    Mixed(bool, UnitTypeId, Box<ValueEquality>),
     Nullable(UnitTypeId, Box<ValueEquality>),
     Fields(Vec<(UnitTypeId, ValueEquality)>),
     Enum(UnitTypeId, Vec<EnumCaseEquality>),
@@ -31,13 +37,15 @@ pub(super) struct EnumCaseEquality {
 }
 
 impl ValueEquality {
-    /// `==` 两侧的判等计划：Copyable 类型按值比较，含 String 的类型按借用比较。
+    /// `==` 两侧的判等计划：Copyable 类型按值比较，MoveOnly 类型按借用比较。
     pub(super) fn comparison(
         inputs: &RefineInputs<'_>,
         left: UnitTypeId,
         right: UnitTypeId,
     ) -> Option<Self> {
-        Self::nominal(inputs, left, right).or_else(|| Self::move_value_class(inputs, left, right))
+        Self::nominal(inputs, left, right)
+            .or_else(|| Self::move_only(inputs, left, right))
+            .or_else(|| Self::move_only_mixed(inputs, left, right))
     }
 
     /// Copyable 名义类型、区间及其可空形式的判等计划。
@@ -118,29 +126,49 @@ impl ValueEquality {
         }
     }
 
-    /// Equality plan for a MoveOnly `value class` or `enum class` that owns `String` fields/payloads.
-    fn move_value_class(
-        inputs: &RefineInputs<'_>,
-        left: UnitTypeId,
-        right: UnitTypeId,
-    ) -> Option<Self> {
-        let types = inputs.typed.types();
+    /// Equality plan for a MoveOnly `value class`, `enum class`, `Box` or sequential container.
+    fn move_only(inputs: &RefineInputs<'_>, left: UnitTypeId, right: UnitTypeId) -> Option<Self> {
         let compared = Self::same_storage(inputs, left, right)?;
-        let target = match types.get(compared)? {
+        let target = match inputs.typed.types().get(compared)? {
             UnitTypeKind::Nullable(inner) => *inner,
             _ => compared,
         };
-        if !matches!(types.get(target), Some(UnitTypeKind::Nominal { .. }))
-            || inputs.typed.copyability(target) == Copyability::Copyable
-        {
+        if !Self::move_only_storage(inputs, target) {
             return None;
         }
         Self::for_type(inputs, compared, &mut { MAX_PLAN_NODES }).filter(Self::uses_loans)
     }
 
+    /// `T?` compared with `T` for the same MoveOnly storage; neither side is wrapped or moved.
+    fn move_only_mixed(
+        inputs: &RefineInputs<'_>,
+        left: UnitTypeId,
+        right: UnitTypeId,
+    ) -> Option<Self> {
+        let nullable = Self::mixed_nullable(inputs, left, right)?;
+        let UnitTypeKind::Nullable(inner) = *inputs.typed.types().get(nullable)? else {
+            return None;
+        };
+        if !Self::move_only_storage(inputs, inner) {
+            return None;
+        }
+        let plan = Self::for_type(inputs, inner, &mut { MAX_PLAN_NODES })?;
+        let on_left = Self::storage(inputs, left) == nullable;
+        plan.uses_loans()
+            .then(|| Self::Mixed(on_left, inner, Box::new(plan)))
+    }
+
+    /// 需要借用比较的存储；String 及其可空形式由文本比较直接处理。
+    fn move_only_storage(inputs: &RefineInputs<'_>, ty: UnitTypeId) -> bool {
+        matches!(
+            inputs.typed.types().get(ty),
+            Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Intrinsic { .. })
+        ) && inputs.typed.copyability(ty) != Copyability::Copyable
+    }
+
     pub(super) fn uses_loans(&self) -> bool {
         match self {
-            Self::String => true,
+            Self::String | Self::Owner | Self::Mixed(..) => true,
             Self::Fields(fields) => fields.iter().any(|(_, plan)| plan.uses_loans()),
             Self::Nullable(_, plan) => plan.uses_loans(),
             Self::Enum(_, cases) => cases
@@ -154,7 +182,7 @@ impl ValueEquality {
         match self {
             Self::Enum(..) => true,
             Self::Fields(fields) => fields.iter().any(|(_, plan)| plan.requires_discriminant()),
-            Self::Nullable(_, plan) => plan.requires_discriminant(),
+            Self::Nullable(_, plan) | Self::Mixed(_, _, plan) => plan.requires_discriminant(),
             _ => false,
         }
     }
@@ -217,6 +245,18 @@ impl ValueEquality {
                     _ => None,
                 }
             }
+            // 元素由后端按存储类型逐层比较，不在这里展开；递归布局因此只占一个节点。
+            UnitTypeKind::Intrinsic {
+                constructor:
+                    IntrinsicTypeConstructor::Box
+                    | IntrinsicTypeConstructor::Array
+                    | IntrinsicTypeConstructor::List
+                    | IntrinsicTypeConstructor::MutableList,
+                ..
+            } => typed
+                .signatures()
+                .satisfies_equatable_bound(ty)
+                .then_some(Self::Owner),
             _ => None,
         }
     }

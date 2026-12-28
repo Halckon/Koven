@@ -18,7 +18,11 @@ use super::{
 };
 
 use super::{UnitDirectCallLoanEndFact, UnitDropPoint, UnitDropTarget, UnitLoanFact};
+mod composite_outer;
+mod nested_break;
+pub use nested_break::MixedLoopNestedBreak;
 mod private_list_iteration;
+mod same_round_transfer;
 mod scoped_facts;
 pub(super) use private_list_iteration::CheckedPrivateListIteration;
 pub use scoped_facts::MixedLoopFacts;
@@ -124,8 +128,8 @@ impl MixedLoopSameRoundPeers {
     pub fn natural_drops(&self) -> &[UnitDropFact; 2] {
         &self.rows[0]
     }
-    /// Younger then older on the identified authored continue edge.
-    pub fn continue_drops(&self) -> &[UnitDropFact; 2] {
+    /// Younger then older on the identified authored explicit transfer edge.
+    pub fn explicit_drops(&self) -> &[UnitDropFact; 2] {
         &self.rows[1]
     }
 }
@@ -272,8 +276,7 @@ impl MixedLoopOuterPending {
             || self.symbol.source_unit() != self.formation.source_unit()
             || self.symbol.source_unit() != self.function_body.source_unit()
             || self.common_borrow.as_ref().is_some_and(|borrow| {
-                self.break_exit.is_some()
-                    || borrow.call.source_unit() != self.symbol.source_unit()
+                borrow.call.source_unit() != self.symbol.source_unit()
                     || borrow.argument.source_unit() != self.symbol.source_unit()
                     || borrow.loan.call() != borrow.call
                     || borrow.loan.argument() != borrow.argument
@@ -396,6 +399,7 @@ pub struct MixedLoopPlan {
     pub ordered_peer: Option<(UnitSymbolId, UnitExpressionId, [UnitDropFact; 2])>,
     pub(super) same_round_peers: Option<MixedLoopSameRoundPeers>,
     pub(super) outer_pending: Vec<MixedLoopOuterPending>,
+    pub(super) nested_break: Option<MixedLoopNestedBreak>,
     pub(super) invariant_outer: Vec<MixedLoopInvariantOuter>,
     /// Synchronous retained-edge observation, available only on a sealed pair.
     pub retained_callback: Option<MixedLoopRetainedCallback>,
@@ -431,11 +435,14 @@ impl MixedLoopPlan {
         if !matches!(self.outer_pending.as_slice(), [_] | [_, _])
             || self.transfer != MixedLoopTransfer::Break
             || (statement, condition) != (self.loop_scope.0, self.loop_scope.1)
-            || self.outer_pending.iter().any(|pending| {
-                pending.break_exit.is_some()
-                    || pending.return_drop.is_some()
-                    || pending.common_borrow.is_some()
-            })
+            || self
+                .outer_pending
+                .iter()
+                .any(|pending| pending.break_exit.is_some() || pending.return_drop.is_some())
+            || self
+                .outer_pending
+                .last()
+                .is_some_and(|pending| pending.common_borrow.is_some())
         {
             return None;
         }
@@ -452,21 +459,22 @@ impl MixedLoopPlan {
         if !pending.is_empty() {
             if !self.invariant_outer.is_empty()
                 || pending.len() > 2
-                || self.same_round_peers.is_some()
-                || self.ordered_peer.is_some()
-                || self.retained_callback.is_some()
-                || !match self.transfer {
-                    MixedLoopTransfer::Return => {
-                        pending.len() == 2
-                            && self.actions[0].is_empty()
-                            && pending
-                                .iter()
-                                .rev()
-                                .map(|outer| outer.return_drop)
-                                .eq(self.actions[1].iter().copied().map(Some))
-                    }
-                    _ => self.actions.iter().all(Vec::is_empty),
-                }
+                || (!self.composite_pending(&pending)
+                    && (self.same_round_peers.is_some()
+                        || self.ordered_peer.is_some()
+                        || self.retained_callback.is_some()
+                        || !match self.transfer {
+                            MixedLoopTransfer::Return => {
+                                pending.len() == 2
+                                    && self.actions[0].is_empty()
+                                    && pending.iter().rev().map(|outer| outer.return_drop).eq(self
+                                        .actions[1]
+                                        .iter()
+                                        .copied()
+                                        .map(Some))
+                            }
+                            _ => self.actions.iter().all(Vec::is_empty),
+                        }))
                 || pending.iter().any(|outer| {
                     outer.symbol == self.generation.0
                         || outer.formation == self.generation.1
@@ -496,6 +504,10 @@ impl MixedLoopPlan {
             {
                 return None;
             }
+            if matches!(pending.as_slice(), [only] if only.common_borrow.is_some() && self.transfer != MixedLoopTransfer::Continue)
+            {
+                return None;
+            }
             if let [older, younger] = pending.as_slice()
                 && (!matches!(
                     self.transfer,
@@ -508,9 +520,20 @@ impl MixedLoopPlan {
                     || older.declaration.start() >= younger.declaration.start()
                     || older.frame != younger.frame
                     || older.function_body != younger.function_body
-                    || (older.common_borrow.is_some()
-                        && self.transfer != MixedLoopTransfer::Continue)
-                    || younger.common_borrow.is_some())
+                    || !matches!(
+                        (
+                            older.common_borrow.is_some(),
+                            younger.common_borrow.is_some(),
+                            self.transfer
+                        ),
+                        (false, false, _)
+                            | (
+                                true,
+                                false,
+                                MixedLoopTransfer::Continue | MixedLoopTransfer::Break
+                            )
+                            | (false, true, MixedLoopTransfer::Continue)
+                    ))
             {
                 return None;
             }
@@ -536,8 +559,13 @@ impl MixedLoopPlan {
                     }
                 }
             }
+            let compound = self.composite_pending(&pending);
             self.invariant_outer = sealed;
+            if compound && !self.has_invariant_peer_compound() {
+                return None;
+            }
         }
+        self.validate_nested_break()?;
         Some(())
     }
 }
@@ -579,59 +607,6 @@ impl MixedLoopCleanupProof {
             return None;
         }
         self.validated_plan_with_invariant_outer(typed, final_types, owned)
-    }
-
-    /// Explicit intake for a consumer that also verifies the outer invariant's
-    /// actual lowering. The default intake does not admit these plans.
-    pub fn validated_plan_with_invariant_outer(
-        &self,
-        typed: &ValidatedCompilationUnitTypes,
-        final_types: &UnitFinalTypeReceipt,
-        owned: &CompilationUnitOwnership,
-    ) -> Option<&MixedLoopPlan> {
-        if !self.plan.outer_pending.is_empty()
-            || (self.plan.retained_callback.is_some() && self.ordinary.is_none())
-            || self.plan.invariant_outers().iter().any(|outer| {
-                !owned
-                    .drops()
-                    .iter()
-                    .filter(|row| row.target() == UnitDropTarget::Named(outer.symbol()))
-                    .eq(outer
-                        .return_drop
-                        .iter()
-                        .chain(std::iter::once(&outer.post_drop)))
-            })
-        {
-            return None;
-        }
-        if let [older, younger] = self.plan.invariant_outers() {
-            if self.plan.transfer == MixedLoopTransfer::Return {
-                let older_row = older.return_drop?;
-                let younger_row = younger.return_drop?;
-                if self.plan.actions[1] != [younger_row, older_row]
-                    || owned.drops().iter().position(|row| *row == younger_row)?
-                        >= owned.drops().iter().position(|row| *row == older_row)?
-                {
-                    return None;
-                }
-            }
-            let older = owned
-                .drops()
-                .iter()
-                .position(|row| *row == older.post_drop)?;
-            let younger = owned
-                .drops()
-                .iter()
-                .position(|row| *row == younger.post_drop)?;
-            if younger >= older {
-                return None;
-            }
-        }
-        (owned.is_compatible_with(typed)
-            && self.matches_ownership(owned)
-            && Arc::ptr_eq(&self.typed, typed.types().analysis_owner())
-            && final_types.is_same_analysis(typed.types()))
-        .then_some(&self.plan)
     }
 
     /// Expose only the exact caller, owner and authored transfer in the same analysis.
@@ -756,15 +731,13 @@ impl Capture {
         {
             return None;
         }
-        Some(
-            row.plan
-                .outer_pending
-                .first()?
-                .common_borrow
-                .as_ref()?
-                .loan
-                .clone(),
-        )
+        let mut borrows = row
+            .plan
+            .outer_pending
+            .iter()
+            .filter_map(|outer| outer.common_borrow.as_ref());
+        let borrow = borrows.next()?;
+        borrows.next().is_none().then(|| borrow.loan.clone())
     }
 
     // Only at the ordinary fail-closed boundary, after the completed source
@@ -782,12 +755,15 @@ impl Capture {
             && Arc::ptr_eq(&row.typed, typed.analysis_owner())
             && row.ordinary.is_none()
         {
-            if let Some(borrow) = row
+            let mut borrows = row
                 .plan
                 .outer_pending
-                .first_mut()
-                .and_then(|outer| outer.common_borrow.as_mut())
-            {
+                .iter_mut()
+                .filter_map(|outer| outer.common_borrow.as_mut());
+            if let Some(borrow) = borrows.next() {
+                if borrows.next().is_some() {
+                    return;
+                }
                 let Some(ends) = completed_outer_ends.as_deref() else {
                     return;
                 };
@@ -825,8 +801,7 @@ pub fn prepare_mixed_loop_cleanup(
     )
 }
 
-/// Stage optional local indexed-return facts in the same final-typed pass.
-/// This does not authorize lowering and the exact refusal remains published.
+/// Stage optional indexed-return facts; the exact refusal remains published.
 pub(crate) fn prepare_final_unit(
     sources: &SourceMap,
     inputs: &[SourceUnitInput<'_>],
@@ -887,7 +862,12 @@ pub(crate) fn prepare_final_unit(
             if let Some(callback) = &row.plan.retained_callback {
                 if callback.root != row.plan.generation.0
                     || callback.birth != row.plan.generation.1
-                    || !matches!(row.plan.transfer, MixedLoopTransfer::Continue)
+                    || !row.retained_callback_transfer_allowed(
+                        inputs,
+                        names,
+                        typed.types(),
+                        &private_list_iterations,
+                    )
                     || !drops
                         .iter()
                         .filter(|fact| fact.point() == UnitDropPoint::CallReturn(callback.call))
@@ -896,8 +876,7 @@ pub(crate) fn prepare_final_unit(
                     return None;
                 }
                 let source = row.marker.expression().source_unit();
-                // The original accepted siblings never have their raw rows
-                // replaced. Both indexes are built from this one final slice.
+                // Keep accepted siblings' original rows and index the final slice.
                 let pos = owned.observed_mixed_loop_position(source, &drops)?;
                 if row
                     .alias
@@ -919,7 +898,9 @@ pub(crate) fn prepare_final_unit(
                         return None;
                     }
                 }
-                if row.private_list_iteration.is_none()
+                if row.plan.transfer == MixedLoopTransfer::Continue
+                    && !row.plan.has_invariant_peer_compound()
+                    && row.private_list_iteration.is_none()
                     && private_list_iterations.len() == 1
                     && let Some(receipt) = private_list_iterations.pop()
                     && receipt.matches(typed.types(), source, owned.drops())

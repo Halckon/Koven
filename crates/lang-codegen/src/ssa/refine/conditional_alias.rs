@@ -1,11 +1,13 @@
 //! Recover only the binary selector and control bodies certified by the alias cleanup.
 use super::*;
 mod retained;
+mod retained_map;
 use lang_frontend::{
     ownership_checking::UnitConditionalAliasCleanup, parser::WhenCondition,
     type_checking::UnitStatementId,
 };
 pub(super) use retained::{RetainedCallShape, retained_shape};
+pub(super) use retained_map::retained_map_shape;
 
 pub(super) fn conditional_alias_split(
     receipt: &UnitConditionalAliasCleanup,

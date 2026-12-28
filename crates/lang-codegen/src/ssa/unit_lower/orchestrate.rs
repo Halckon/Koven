@@ -41,8 +41,12 @@ mod finite_owned_route;
 
 #[cfg(test)]
 mod local_nullable_intake;
+mod ordinary_identity;
 #[cfg(test)]
 mod pending_owned_intake;
+#[cfg(test)]
+pub(in crate::ssa) use ordinary_identity::lower_private_identity;
+pub(super) use ordinary_identity::try_lower_identity;
 mod root_set;
 pub(super) use root_set::lower_process_display;
 #[cfg(test)]
@@ -80,6 +84,7 @@ pub(crate) fn lower_prepared_resource_unit(
         None,
         None,
         #[cfg(test)]
+        None,
         None,
     )?;
     let id = roots.get(&entry).copied().ok_or(LoweringError {
@@ -230,6 +235,7 @@ fn lower_unit_roots_with_partial(
         indexed,
         #[cfg(test)]
         capture,
+        None,
     )?;
     Ok((program, entries))
 }
@@ -260,6 +266,7 @@ fn lower_unit_roots_with_display(
         &lang_frontend::ownership_checking::ValidatedCompilationUnitOwnership,
     )>,
     #[cfg(test)] capture: Option<&mut pr120_verifier_diagnostics::Capture>,
+    identity: Option<crate::ssa::unit_plan::ordinary_identity_candidate::WorklistRequest>,
 ) -> Result<LoweredRoots, LoweringError> {
     // The shared driver accepts a sealed query trait, which is implemented by
     // the raw ownership product as well as read-only adapters. Never route a
@@ -377,6 +384,19 @@ fn lower_unit_roots_with_display(
         )?)
     };
     let plan_ordinary = || {
+        if let Some(request) = identity {
+            return ordinary_identity::plan(
+                (&parsed_by_source, names, typed, owned),
+                (entries, top_level_only),
+                request,
+                partial_resource.is_some()
+                    || loop_resource.is_some()
+                    || constant_owned.is_some()
+                    || mixed_experiment
+                    || indexed.is_some()
+                    || display.is_some(),
+            );
+        }
         // Only the sealed resource-when process route may add a proof
         // consumer to ordinary instance planning; admission stays singleton.
         let resource_when_roots = entries.len() > 1
@@ -397,6 +417,7 @@ fn lower_unit_roots_with_display(
                 top_level_only,
                 display,
                 indexed_preparation,
+                None,
             );
         }
         let normal = if top_level_only {
@@ -743,7 +764,8 @@ fn lower_unit_roots_with_display(
     crate::ssa::refine::fresh_loop_receipt::before_final_verifier(&mut program);
     #[cfg(test)]
     crate::ssa::refine::arm_loop_receipt::before_final_verifier(&mut program);
-    let verification = verify_program(&program);
+    let verified = crate::ssa::verify::verify_program_for_lowering(&program);
+    let verification = verified.as_ref().map(|_| ()).map_err(Clone::clone);
     #[cfg(test)]
     pr120_verifier_diagnostics::record_final_probe(&program, &verification);
     #[cfg(test)]
@@ -761,6 +783,23 @@ fn lower_unit_roots_with_display(
         kind: LoweringErrorKind::InvalidModel,
         span: None,
     })?;
+    if let Some(request) = identity {
+        let _replay = ordinary_identity::verify_actual_identity(
+            verified.as_ref().map_err(|_| LoweringError {
+                kind: LoweringErrorKind::InvalidModel,
+                span: None,
+            })?,
+            &source_plan,
+            &function_ids,
+            &callable_plans,
+            request.authored(),
+        )?;
+        #[cfg(test)]
+        {
+            drop(verified);
+            _replay.exercise_mutations(&mut program);
+        }
+    }
     if let Some(ssa) = program.module(module_id)
         && ssa.scoped_owning_callable_type().is_some()
     {
@@ -856,6 +895,7 @@ pub(super) fn emit_thunk(
         source_token: plan.source_token,
         references: &references,
         function_item: None,
+        function_owner: None,
         body: crate::ssa::refine::RefineBody::Lambda(closure::refine_thunk(plan)),
         return_type: plan.return_type,
         receiver: closure::receiver_capture::thunk_receiver(context.names, context.typed, plan),

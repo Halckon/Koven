@@ -16,6 +16,7 @@ impl DropPlanner<'_, '_> {
         let mut ends = Vec::new();
         let mut temporary_unwinds = TemporaryArgumentUnwinds::default();
         let concat_prefix = self.concat_prefix_cleanup_ordinals();
+        let signed_driver = self.signed_driver_cleanup_ordinals();
         let mut actions = self
             .iteration_actions
             .iter_direct_call_ends()
@@ -66,6 +67,7 @@ impl DropPlanner<'_, '_> {
                         && (self.observes_call_loan(loan, LoanKind::Shared, key.0)
                             || propagated_constant
                             || concat_prefix.contains(&ordinal)
+                            || signed_driver.contains(&ordinal)
                             || (!key.0
                                 && projected_print
                                 && loan.call().source_unit() == self.checker.source_unit))

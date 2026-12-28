@@ -52,10 +52,14 @@ fn check(receipt: bool) {
     verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
     let caller = program.modules[0].function(entry).unwrap();
-    assert_eq!(
-        routes.as_slice(),
-        std::slice::from_ref(&caller.name),
-        "only actual caller should migrate"
+    super::multi_temporary::assert_inspect_routes(
+        &program.modules[0],
+        caller,
+        &routes,
+        source,
+        SOURCE,
+        2,
+        1,
     );
     if receipt {
         assert_eq!(

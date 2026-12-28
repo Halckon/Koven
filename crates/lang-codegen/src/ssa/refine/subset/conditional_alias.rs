@@ -383,3 +383,71 @@ impl Checker<'_, '_> {
         ok
     }
 }
+
+impl Checker<'_, '_> {
+    pub(super) fn retained_map_scope(
+        &mut self,
+        scope: UnitStatementId,
+        elements: &[StatementId],
+    ) -> bool {
+        let Some(plan) = self
+            .inputs
+            .source_plan
+            .retained_map_choice(self.inputs.source_token, scope)
+        else {
+            return false;
+        };
+        let receipt = plan.receipt();
+        let Some((condition, _)) = super::super::conditional_alias::retained_map_shape(
+            self.inputs,
+            scope,
+            elements,
+            receipt,
+            plan.tokens(),
+        ) else {
+            return false;
+        };
+        for statement in receipt.ordered_statements().take(2) {
+            if !self.statement(statement.statement()) {
+                return false;
+            }
+        }
+        for holder in receipt.holders() {
+            let (_, symbol, formation, root, _, _) = holder.identities();
+            if self.shared_capture_bindings.get(&symbol) != Some(&formation)
+                || !self.known.contains(&root)
+            {
+                return false;
+            }
+        }
+        if !self.expression(condition) || !self.known.contains(&receipt.receiver()) {
+            return false;
+        }
+        for site in receipt.sites() {
+            let (_, call) = site.call();
+            let [receiver, key, _] = site.operands();
+            let (result, (guard, _, _), _) = site.continuation();
+            let Some(descriptor) = self.inputs.typed.map_with_value(call) else {
+                return false;
+            };
+            let Some(map_ty) = self.expression_type_of(receiver) else {
+                return false;
+            };
+            if self.map_kv(map_ty) != Some((descriptor.key_type(), descriptor.value_type()))
+                || self.named_map_owner(receiver.expression(), map_ty, true)
+                    != Some(receipt.receiver())
+                || !self.map_query_key(key.expression(), descriptor.key_type())
+                || !self.known.insert(result)
+                || !self.statement(guard.statement())
+            {
+                return false;
+            }
+        }
+        let ok = receipt
+            .roots()
+            .iter()
+            .all(|root| self.statement(root.identities().1.statement()));
+        self.migrated |= ok;
+        ok
+    }
+}

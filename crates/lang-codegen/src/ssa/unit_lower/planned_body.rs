@@ -4,7 +4,6 @@ use super::*;
 use crate::ssa::refine::CallableRoute;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod guarded_route;
-
 pub(super) struct PlannedBodyContext<'a> {
     pub(super) indexed_route:
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
@@ -277,7 +276,14 @@ impl PlannedBodyContext<'_> {
                 plan.instance.span(),
             ));
         }
-        if (pending_owned_body || scoped_caller || scoped.is_some() || thin_owned_body)
+        let identity_body = self
+            .source_plan
+            .requires_identity_refine(plan.instance.source_token());
+        if (pending_owned_body
+            || scoped_caller
+            || scoped.is_some()
+            || thin_owned_body
+            || identity_body)
             && refine_entry.is_none()
         {
             return Err(lowering_error(
@@ -524,6 +530,7 @@ impl PlannedBodyContext<'_> {
                 source_token: plan.instance.source_token(),
                 references: &references,
                 function_item: Some(plan.function_item),
+                function_owner: plan.instance.owner(),
                 body: refine_body,
                 return_type: plan.return_type,
                 receiver: plan.receiver.as_ref().map(|receiver| {
@@ -628,7 +635,11 @@ impl PlannedBodyContext<'_> {
                     inputs.span,
                 ));
             }
-            if (pending_owned_body || scoped_caller || prepared_resource || thin_owned_body)
+            if (pending_owned_body
+                || scoped_caller
+                || prepared_resource
+                || thin_owned_body
+                || identity_body)
                 && !matches!(route, CallableRoute::Refine)
             {
                 return Err(lowering_error(
@@ -948,7 +959,6 @@ impl PlannedBodyContext<'_> {
         Ok(())
     }
 }
-
 #[cfg(any(test, feature = "project-route-observation-test-support"))]
 fn record_completed_legacy(explicit_compatibility: bool, function: &crate::ssa::model::Function) {
     #[cfg(feature = "project-route-observation-test-support")]

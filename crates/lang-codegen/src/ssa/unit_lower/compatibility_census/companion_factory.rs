@@ -9,7 +9,7 @@ const ORIGINAL: &str = include_str!(concat!(
 ));
 
 // Preserve the same returned nominal, but qualify the factory on an unrelated
-// classifier. A same-named member is not a factory of the result classifier.
+// classifier. Its actual owner, dispatch and result remain separate identities.
 const OTHER: &str = r#"class P(val x: Int)
 class Q { companion { fun origin(): P = P(0) } }
 fun main(): Unit { val p = Q.origin(); if (p.x == 0) { println("companion") } }
@@ -17,7 +17,7 @@ fun main(): Unit { val p = Q.origin(); if (p.x == 0) { println("companion") } }
 
 #[test]
 fn original_p28_companion_factory_refines_exact_nominal_dispatch_and_owned_result() {
-    for (text, expected_route) in [(ORIGINAL, "refine"), (OTHER, "compatibility")] {
+    for text in [ORIGINAL, OTHER] {
         for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
             let unit = analyze("p28_companion.ko", text).expect("valid original companion source");
             unit.assert_frontend_clean();
@@ -78,7 +78,7 @@ fn original_p28_companion_factory_refines_exact_nominal_dispatch_and_owned_resul
                     .iter()
                     .filter_map(|(&route, entries)| entries.contains(&key).then_some(route))
                     .collect::<Vec<_>>();
-                assert_eq!(completed, [expected_route], "{routes:?}");
+                assert_eq!(completed, ["refine"], "{routes:?}");
             }
             let [call] = caller
                 .instructions
@@ -110,11 +110,6 @@ fn original_p28_companion_factory_refines_exact_nominal_dispatch_and_owned_resul
             };
             assert_eq!(unit.sources().slice(call.origin.span()), Ok(call_text));
             let llvm = crate::llvm::render_verified_program_with_entry(&program, entry).unwrap();
-            if text == OTHER {
-                // The legal unrelated companion still lowers and verifies,
-                // but it is not admitted by this narrow factory nomination.
-                continue;
-            }
             let [allocation] = factory
                 .instructions
                 .iter()

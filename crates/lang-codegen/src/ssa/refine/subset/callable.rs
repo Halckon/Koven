@@ -484,9 +484,7 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(ungrouped) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name)
-            || self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
-        {
+        if !matches!(node.payload(), Expression::Name) {
             return false;
         }
         let Some(symbol) = self.reference(ungrouped) else {
@@ -494,6 +492,16 @@ impl Checker<'_, '_> {
         };
         if !self.known.contains(&symbol) {
             return false;
+        }
+        if self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
+            || self.inputs.holds_owned_local(symbol)
+        {
+            // 自有值类就地借出字段；判空后沿视图借用，视图是否有效由 `owner_type` 核对。
+            return self
+                .owner_type(Owner::Expression(ungrouped), ParameterMode::Borrow)
+                .filter(|owner| self.move_value_class(*owner))
+                .and_then(|owner| self.value_field_type(owner, projection.field()))
+                == Some(parameter);
         }
         if self.for_borrowed.contains(&symbol)
             && self.projected_map_print(call, value, parameter, symbol)
@@ -891,6 +899,21 @@ impl Checker<'_, '_> {
                                     })
                         }))
                         || scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
+                        // The later argument check must still validate the
+                        // actual callable operand and its concrete SSA layout.
+                        // This is only the same sealed ordinary identity ingress,
+                        // not a general Function storage or Value argument rule.
+                        || values.get(argument.argument_index()).is_some_and(|&value| {
+                            self.inputs
+                                .staged_identity_ingress(
+                                    id,
+                                    self.id(value),
+                                    argument.parameter_index(),
+                                    argument.mode(),
+                                    parameter,
+                                )
+                                .is_some()
+                        })
                         || self.storage_type(parameter)
                         || (argument.mode() == ParameterMode::Borrow
                             && self.view_function(parameter))

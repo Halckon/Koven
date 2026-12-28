@@ -131,15 +131,25 @@ impl CompilationUnitOwnership {
         for (&key, proof) in &self.prepared_partial_resources {
             if let Some(guarded) = proof.guarded_complementary() {
                 let roots = guarded.roots();
+                let carries = |root| {
+                    roots.contains(&root)
+                        || guarded
+                            .third_sibling()
+                            .is_some_and(|third| third.birth().0 == root)
+                };
                 let sentinel = proof.ordinary()?;
                 // The two conditional obligations are represented ONLY by
                 // the sealed carriers. All published Named rows, including
                 // wrong-point rows not in the normal-exit index, must agree.
-                let actual = self.drops.iter().filter(|row| {
-                    matches!(row.target(), UnitDropTarget::Named(root) if roots.contains(&root))
-                }).copied();
+                let actual = self
+                    .drops
+                    .iter()
+                    .filter(
+                        |row| matches!(row.target(), UnitDropTarget::Named(root) if carries(root)),
+                    )
+                    .copied();
                 let conflicting_loan = self.loans.iter().any(|loan| {
-                    matches!(loan.target(), UnitLoanTarget::Place(place) if roots.contains(&place.root()))
+                    matches!(loan.target(), UnitLoanTarget::Place(place) if carries(place.root()))
                 });
                 if !actual.eq([sentinel]) || conflicting_loan {
                     return None;
@@ -265,6 +275,7 @@ impl CompilationUnitOwnership {
             .collect::<std::collections::BTreeSet<_>>();
         let at_exit = self.drops.iter().filter(|drop| drop.point() == row.exit());
         (self.has_ordinary_ownership_core()
+            && row.matches_lexical_callable(typed.types(), &self.drops)
             && !self
                 .interpolation_evaluations()
                 .iter()

@@ -5,6 +5,9 @@ use crate::{ssa::model::FunctionId, test_support::diagnostics::assert_eq_diagnos
 #[path = "scalar/unused_shared_closed.rs"]
 mod unused_shared_closed;
 
+#[path = "scalar/unused_shared_block.rs"]
+mod unused_shared_block;
+
 #[test]
 fn unused_shared_non_scalar_literal_signatures_refine_without_a_broad_gate() {
     unused_shared_closed::assert_ordinary_routes();

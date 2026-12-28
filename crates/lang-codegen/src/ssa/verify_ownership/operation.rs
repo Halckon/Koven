@@ -37,6 +37,7 @@ pub(super) fn apply_operation(
         Operation::StringAppend { .. }
         | Operation::StringConcat { .. }
         | Operation::StringEqual { .. }
+        | Operation::StructuralEqual(_)
         | Operation::StringCompare { .. }
         | Operation::StringClone { .. }
         | Operation::StringByteLength { .. }
