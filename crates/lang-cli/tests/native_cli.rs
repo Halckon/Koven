@@ -242,6 +242,8 @@ mod text_bytes;
 
 #[path = "native_cli/accepted_source_lowering.rs"]
 mod accepted_source_lowering;
+#[path = "native_cli/recursive_storage.rs"]
+mod recursive_storage;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
 #[path = "native_cli/comparable_scalar_text.rs"]

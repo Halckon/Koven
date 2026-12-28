@@ -22,7 +22,7 @@ Unit 表达式本身不交付载荷。普通类与值类的 [Unit? 字段](../ar
 [函数值的按值实参](../archive/specs/1077-v1-unit-by-value-call.md)使用同一零大小布局。普通 `basic_type` 仍拒绝 Unit。
 非 Unit element 复用原 basic type，foreign/unknown/Opaque identity 没有空表示 fallback。
 
-三种 container header 保持原 shape、size、field offsets 与 target alignment。
+三种 container header 保持原 shape、size、field offsets 与 target alignment。它们的布局不依赖元素：枚举或值类[经容器回到自身](../archive/specs/1524-v1-recursive-container-storage.md)时先声明再定义，元素步长在全部布局就绪后核对。
 空与非空 Unit buffer 都指向非空、对齐、module-private readonly sentinel；没有 Unit element
 GEP/store、buffer malloc/free call，也没有 Copyable Unit element drop loop。
 普通 Unit producer/entry 仍为 SSA returns `[]`、LLVM `void`，factory 返回既有 header。
