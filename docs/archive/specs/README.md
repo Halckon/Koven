@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1499：V1 Ledger 持仓损益与历史计价](1499-v1-ledger-positions.md)。
 - [SPEC-1498：V1 原书搜索与线程池复写](1498-v1-rust-book.md)。
 - [SPEC-1497：V1 单位换算、正则属性与矩阵分块](1497-v1-exchange-patterns.md)。
 - [SPEC-1496：V1 终端交互、矩阵取值、解压与 Ledger 估值回放](1496-v1-terminal-replay.md)。
