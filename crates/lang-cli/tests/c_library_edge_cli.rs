@@ -661,3 +661,184 @@ int main() {
         "pedantic_cpp:42"
     );
 }
+
+#[test]
+fn cli_workspace_equals_syntax_numeric_lib_name_and_workspace_edge_rejections() {
+    let temp = TempDir::create("koven-c-edge-wseq");
+    let ws_root = temp.path().join("ws");
+    fs::create_dir_all(ws_root.join("geom/src/geom")).expect("create geom dir");
+    let ws_manifest = ws_root.join("project.toml");
+    fs::write(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"geom\"]\n",
+    )
+    .expect("write ws manifest");
+    fs::write(
+        ws_root.join("geom/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"geom\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write geom manifest");
+    fs::write(
+        ws_root.join("geom/src/geom/Vec2.ko"),
+        r#"package geom
+
+private fun hidden_sq(v: Int): Int {
+    return v * v
+}
+
+fun dot2(x1: Int, y1: Int, x2: Int, y2: Int): Int {
+    return x1 * x2 + y1 * y2
+}
+
+fun norm2_sq(x: Int, y: Int): Int {
+    return hidden_sq(x) + hidden_sq(y)
+}
+"#,
+    )
+    .expect("write Vec2.ko");
+
+    // 1. Build both static & shared using full `--workspace=<manifest> --member=<name>` equals syntax
+    //    and a numeric-leading `--lib-name=2d_math` (validates KOVEN_2D_MATH_H guard under -Wpedantic).
+    for (kind, out_subdir) in [("static", "dist_static"), ("shared", "dist_shared")] {
+        let out_dir = temp.path().join(out_subdir);
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    &format!("--workspace={}", ws_manifest.display()),
+                    "--member=geom",
+                    &format!("--lib-kind={kind}"),
+                    "--lib-name=2d_math",
+                    "--export=geom.dot2:vec2_dot",
+                    "--export=geom.norm2_sq:vec2_norm_sq",
+                    &format!("--out-dir={}", out_dir.display()),
+                ]);
+                cmd
+            },
+            &format!("--workspace= --member= --lib-kind={kind}"),
+        );
+
+        let header = fs::read_to_string(out_dir.join("2d_math.h")).expect("read 2d_math.h");
+        assert!(
+            header.contains("#ifndef KOVEN_2D_MATH_H"),
+            "numeric-leading lib name must sanitize to KOVEN_2D_MATH_H:\n{header}"
+        );
+
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = parse_stdout_field(&stdout, "link");
+        let client_dir = temp.path().join(format!("client_wseq_{kind}"));
+        fs::create_dir_all(&client_dir).expect("create client dir");
+        fs::write(
+            client_dir.join("client.c"),
+            r#"#include "2d_math.h"
+#include <stdio.h>
+
+int main(void) {
+    int32_t d = vec2_dot(3, 4, 5, -2);
+    int32_t n = vec2_norm_sq(3, 4);
+    if (d != 7 || n != 25) {
+        return 1;
+    }
+    printf("wseq:%d:%d\n", d, n);
+    return 0;
+}
+"#,
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&client_dir).args(["-c", &link_cmd]);
+                cmd
+            },
+            &format!("verbatim link for 2d_math {kind}"),
+        );
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(client_dir.join("client"));
+                cmd.current_dir(&client_dir);
+                cmd
+            },
+            &format!("run 2d_math client {kind}"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "wseq:7:25");
+    }
+
+    // 2. Workspace edge rejections: missing --member, empty --member=, empty --workspace=, private export.
+    let bad_dist = temp.path().join("dist_must_not_exist");
+    let bad_cases: Vec<(&str, Vec<String>, &str)> = vec![
+        (
+            "missing --member",
+            vec![
+                "build".into(),
+                format!("--workspace={}", ws_manifest.display()),
+                "--lib-kind=static".into(),
+                "--lib-name=fail1".into(),
+                "--export=geom.dot2:vec2_dot".into(),
+                format!("--out-dir={}", bad_dist.display()),
+            ],
+            "error:",
+        ),
+        (
+            "empty --member=",
+            vec![
+                "build".into(),
+                format!("--workspace={}", ws_manifest.display()),
+                "--member=".into(),
+                "--lib-kind=static".into(),
+                "--lib-name=fail2".into(),
+                "--export=geom.dot2:vec2_dot".into(),
+                format!("--out-dir={}", bad_dist.display()),
+            ],
+            "error:",
+        ),
+        (
+            "empty --workspace=",
+            vec![
+                "build".into(),
+                "--workspace=".into(),
+                "--member=geom".into(),
+                "--lib-kind=static".into(),
+                "--lib-name=fail3".into(),
+                "--export=geom.dot2:vec2_dot".into(),
+                format!("--out-dir={}", bad_dist.display()),
+            ],
+            "error:",
+        ),
+        (
+            "private workspace member export",
+            vec![
+                "build".into(),
+                format!("--workspace={}", ws_manifest.display()),
+                "--member=geom".into(),
+                "--lib-kind=static".into(),
+                "--lib-name=fail4".into(),
+                "--export=geom.hidden_sq:vec2_hidden".into(),
+                format!("--out-dir={}", bad_dist.display()),
+            ],
+            "private",
+        ),
+    ];
+
+    for (label, args, expected_stderr) in bad_cases {
+        let out = kovenc().args(&args).output().expect("spawn kovenc");
+        assert!(
+            !out.status.success(),
+            "case `{label}` must fail, got exit {:?}",
+            out.status.code()
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_stderr),
+            "case `{label}` stderr missing `{expected_stderr}`:\n{stderr}"
+        );
+    }
+
+    assert!(
+        !bad_dist.exists(),
+        "rejected workspace builds must not create `{}`",
+        bad_dist.display()
+    );
+}
