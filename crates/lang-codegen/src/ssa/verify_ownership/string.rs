@@ -107,6 +107,15 @@ pub(super) fn apply(
                 ));
             }
         }
+        Operation::StructuralEqual(loans) => {
+            for loan in loans.iter().filter(|loan| !state.loans.contains(loan)) {
+                errors.push(error(
+                    VerifyErrorKind::LoanInactive { loan: *loan },
+                    location.clone(),
+                    origin,
+                ));
+            }
+        }
         _ => unreachable!("dispatched only String ownership operations"),
     }
 }
