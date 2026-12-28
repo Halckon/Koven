@@ -386,6 +386,12 @@ fn write_operation(output: &mut String, operation: &Operation) -> fmt::Result {
             output.write_str(", ")?;
             write_entity_id(output, *right)
         }
+        Operation::StructuralEqual([left, right]) => {
+            output.write_str("value.equal ")?;
+            write_entity_id(output, EntityId::Loan(*left))?;
+            output.write_str(", ")?;
+            write_entity_id(output, EntityId::Loan(*right))
+        }
         Operation::StringCompare {
             operator,
             left,

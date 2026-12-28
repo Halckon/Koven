@@ -30,7 +30,7 @@ use nullable_heap::shared_nullable_heap_widening;
 use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
 use text::{
     string_binary_contract, string_from_scalar_contract, string_literal_contract,
-    string_order_contract,
+    string_order_contract, structural_equal_contract,
 };
 
 use super::borrow_result_support::verify_range as range;
@@ -123,6 +123,9 @@ pub(super) fn verify_operation(
         }
         Operation::StringEqual { left, right } => {
             string_binary_contract(module, function, *left, *right, &results, true)
+        }
+        Operation::StructuralEqual(loans) => {
+            structural_equal_contract(module, function, *loans, &results)
         }
         Operation::StringCompare {
             operator,

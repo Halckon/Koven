@@ -132,6 +132,10 @@ impl Emitter<'_> {
                 left: self.get(*left, span)?,
                 right: self.get(*right, span)?,
             },
+            ROp::StructuralEqual { left, right } => Operation::StructuralEqual([
+                loan(self.get(*left, span)?, span)?,
+                loan(self.get(*right, span)?, span)?,
+            ]),
             ROp::StringCompare {
                 operator,
                 left,
