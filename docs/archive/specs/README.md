@@ -1488,3 +1488,4 @@
 - [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`
 - [SPEC-1399](1399-v1-n03-elvis-call-left.md)：Elvis 左侧直接接调用与元素
 - [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression
+- [SPEC-1520](1520-v1-s3-iterate-places.md)：`for` 遍历字段、容器元素、`inout` 形参与函数调用结果
