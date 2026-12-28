@@ -43,3 +43,16 @@ Guide 03 的能力表已规定这些类型在元素满足时可判等。此前�
 - 共享：`List<Row>` 与 `List<Int>` 各只生成一个判等函数。
 - `lang-codegen --lib` 过滤 `equality map_key structural` 80 项、`render verify ownership` 208 项通过；`lang-frontend` 全部测试目标 4965 项通过、23 项忽略；三个 crate 的 clippy 无警告。
 - 只在 macOS arm64 实测；Linux 交给 PR 的 CI。
+
+## 后续更新（2026-12-29）
+
+独立复核发现 `Box<T>?` 直接判等报 `InvalidModel`，“可空值”一项当时没有覆盖到它。原因是 SSA 校验只允许可空的普通 class 与 `Rc` 借用做判空分流，漏了 `Box`；经容器元素的比较走另一条路径，因此正常。现已接通两侧可空、`Box<T>?` 与 `Box<T>` 混合、值类字段、递归枚举载荷 `Node(l: Box<T>?, n: Int)` 与 `Equatable` 上界。
+
+`Rc<T>?` 与普通可空 class 不是同类问题：Guide 03 能力表规定两者不可判等，继续报 L0085。
+
+仍不支持的相邻写法，均与比较本身无关：
+
+- `mk(1) ?: return`、`mk(1) ?: Box(…)`，左侧载荷为 `Box<T>`：Elvis 不接纳 `Box` 载荷，报 `UnsupportedNode`。
+- 普通 class 的 `Box<T>?` 字段，见 [SPEC-1394](1394-v1-n03-nullable-value-class.md) 的后续更新。
+
+验收：`nullable_boxes_compare_their_payload`（两个原生入口）与 `nullable_shared_and_class_owners_stay_incomparable`。
