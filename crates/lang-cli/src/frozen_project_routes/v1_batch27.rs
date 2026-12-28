@@ -322,3 +322,104 @@ fn closure_phantom_parameter_receiver_control() {
         &prefix,
     );
 }
+
+// Three independent SPEC-1382 positive Project cases; none is the prior
+// callback-payload, element-field, or closure-lifetime observation.
+const HANDLES: &str = include_str!("../../tests/native_cli/result_closed_payload.rs");
+
+#[test]
+#[ignore = "future #995 owned-handle actual Project route observation"]
+fn handles_box_success_and_error_propagation() {
+    observe(Original {
+        name: "v1-spec1382-box-success-error-propagation",
+        file: HANDLES,
+        test: "a_propagated_box_releases_its_content_once",
+        helper: None,
+        line_oracle: false,
+        source_sha: "d3bf45f3f8bef57ddd13ebee4ddf10e5cbcc5bb8b74ba6f72511a5b378938558",
+        project_sha: "e0820d7b5f9ffe9c86c721f513084c7678f45bd27d4a334f8241fe6a4c07131e",
+        output_sha: "54704ed0f280e01ff17d1eb4508fecf16a58a8cffb734bd3c76d465c33239fe4",
+        anchors: &[
+            "fun load(",
+            "fun relay(",
+            "fun success(",
+            "fun fail(",
+            "fun error(",
+        ],
+    });
+}
+
+#[test]
+#[ignore = "future #995 owned-handle actual Project route observation"]
+fn handles_error_rc_shared_and_sole_retirement() {
+    observe(Original {
+        name: "v1-spec1382-error-rc-shared-sole-retirement",
+        file: HANDLES,
+        test: "a_propagated_error_rc_keeps_one_count",
+        helper: None,
+        line_oracle: false,
+        source_sha: "5aacaf43492bbcba4ea74f6709d3ae76aefa61533949f03fa4bcef0cedd33598",
+        project_sha: "83b9f940ed1538df06e57359683e03b0d60bbad4ac9c6ec6c0a7361c1db67ad1",
+        output_sha: "e55c33d95b76c2f36df67139153f02dc21cdd7c0e79ea47acceaedd54e55ac91",
+        anchors: &["fun load(", "fun relay(", "fun only("],
+    });
+}
+
+#[test]
+#[ignore = "future #995 owned-handle actual Project route observation"]
+fn handles_box_borrow_through_nested_owners() {
+    observe(Original {
+        name: "v1-spec1382-box-borrow-nested-owners",
+        file: HANDLES,
+        test: "a_box_inside_another_owner_is_read_and_lent_in_place",
+        helper: None,
+        line_oracle: false,
+        source_sha: "cbb808689b1c2f2c420744c352f7d0afaabc54642a81560422ed5597b51c4a25",
+        project_sha: "b3df078d551cce130d370d9563ffd9cbf2ac891cb461feea956a9033ff80a780",
+        output_sha: "5e98acfa2fd38d19d18ef40aa3e4f87535ece621f08094e7133d44870e03126e",
+        anchors: &[
+            "fun show(",
+            "fun find(",
+            "fun load(",
+            "fun optional(",
+            "fun result(",
+        ],
+    });
+}
+
+// Additional existing native positives; this records their actual default
+// Project route without repeating the previously selected early/loop case
+// or the single-resource Result propagation source.
+#[test]
+#[ignore = "future #995 returned-closure unused-resource same-object Project observation"]
+fn closure_unused_returned_owner_stays_lexical() {
+    observe(Original {
+        name: "v1-spec1391-unused-returned-owner-lexical",
+        file: RETURNED,
+        test: "a_returned_closure_keeps_its_resource_until_the_scope_ends",
+        helper: Some("RESOURCE"),
+        line_oracle: false,
+        source_sha: "19d0604327702273b5e4e74da4534fdc264b58558d51d2583e6e111bee51a724",
+        project_sha: "14b879db81ee9a307850a28738962eafef0d05cb82e4bed4f8d34e9018221ce4",
+        output_sha: "f731c6aaf385ea4b4254897e6997076411f9ef399078c21b8fe5e130b7a06d36",
+        anchors: &["fun make(", "fun main("],
+    });
+}
+
+#[test]
+#[ignore = "future #995 multi-capture Result same-object Project observation"]
+fn stored_result_three_owned_captures_with_repeated_arguments() {
+    // The existing observe helper extracts the first exact native fixture:
+    // String + List + Rc<D>, two calls per live result and last-reference drop.
+    observe(Original {
+        name: "v1-spec1383-stored-result-three-owned-captures",
+        file: RESULT,
+        test: "stored_functions_take_parameters_and_captures",
+        helper: None,
+        line_oracle: false,
+        source_sha: "4af647f977a0dda4264e4ebde3ba15b4eba78e669fb2ed197791a29bfaaee9ae",
+        project_sha: "b1f0ed3f344b122885df0163604deb1e0d05e87ffc6e3f5dcf6ebff5a4c1e497",
+        output_sha: "436e49d354ec4a534e17aacb2130883493903badc2eebef6bea5c1fd6b558442",
+        anchors: &["fun make(", "fun use("],
+    });
+}

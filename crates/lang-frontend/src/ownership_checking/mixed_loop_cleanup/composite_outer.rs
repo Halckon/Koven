@@ -1,4 +1,4 @@
-//! Only the sealed one-outer/younger-peer synchronous Continue compound.
+//! Only the sealed one-outer/younger-peer synchronous Continue or bare Break compound.
 use super::*;
 
 impl MixedLoopPlan {
@@ -15,8 +15,10 @@ impl MixedLoopPlan {
         let Some(callback) = self.retained_callback.as_ref() else {
             return false;
         };
-        self.transfer == MixedLoopTransfer::Continue
-            && self.same_round_peers.is_none()
+        matches!(
+            self.transfer,
+            MixedLoopTransfer::Continue | MixedLoopTransfer::Break
+        ) && self.same_round_peers.is_none()
             && callback.root == self.generation.0
             && callback.birth == self.generation.1
             && callback.frame == frame + 1
@@ -47,12 +49,25 @@ impl MixedLoopPlan {
             && rows[0].value_origin() == rows[1].value_origin()
     }
 
+    fn compound_exit(
+        &self,
+        break_exit: Option<(UnitStatementId, UnitExpressionId, UnitExpressionId)>,
+    ) -> bool {
+        match self.transfer {
+            MixedLoopTransfer::Continue => break_exit.is_none(),
+            MixedLoopTransfer::Break => {
+                break_exit == Some((self.loop_scope.0, self.loop_scope.1, self.guard.3))
+            }
+            MixedLoopTransfer::Return => false,
+        }
+    }
+
     pub(super) fn composite_pending(&self, pending: &[MixedLoopOuterPending]) -> bool {
         let [outer] = pending else {
             return false;
         };
         outer.common_borrow.is_none()
-            && outer.break_exit.is_none()
+            && self.compound_exit(outer.break_exit)
             && outer.return_drop.is_none()
             && self.compound_identity(
                 outer.symbol,
@@ -71,7 +86,7 @@ impl MixedLoopPlan {
         };
         self.outer_pending.is_empty()
             && outer.common_borrow.is_none()
-            && outer.break_exit.is_none()
+            && self.compound_exit(outer.break_exit)
             && outer.return_drop.is_none()
             && !outer.post_drop.is_conditional_temporary()
             && self.compound_identity(

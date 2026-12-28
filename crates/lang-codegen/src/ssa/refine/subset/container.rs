@@ -859,6 +859,12 @@ impl Checker<'_, '_> {
                     source,
                     "transfer-exits",
                     self.record_temporary_iteration_exits(plan)
+                        || observed_array_gate!(
+                            self,
+                            source,
+                            "lines-explicit-return-anchor",
+                            self.record_lines_explicit_returns(statement, plan)
+                        )
                 )
                 && !observed_array_gate!(
                     self,

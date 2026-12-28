@@ -113,6 +113,8 @@ impl<'a> Checker<'a> {
             sources,
             parsed,
             parsed_sources: None,
+            #[cfg(test)]
+            cf_factory_constructions: None,
             mixed_loop: None,
             source_unit,
             names,

@@ -29,6 +29,7 @@ mod n09_scalar_condition;
 mod named_output_middle;
 mod nested_borrowed_depth;
 mod nested_while_break;
+mod non_last_borrowed_forward;
 mod operand_bypass;
 mod ordinary_catalog;
 mod ordinary_neighbor_routes;
@@ -42,6 +43,9 @@ mod receiver_prefix_exit;
 mod result_temporary_borrow;
 mod shadowed_debug;
 mod v1_delivery;
+mod v1_indexed_method_1498;
+mod v1_lines_1499;
+mod v1_map_boundary;
 
 type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
 

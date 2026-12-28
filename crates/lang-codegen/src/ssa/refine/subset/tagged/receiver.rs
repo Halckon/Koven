@@ -209,6 +209,26 @@ impl Checker<'_, '_> {
                 .element_place(self.id(self.ungrouped(operand.expression())))
                 .is_some()
         {
+            #[cfg(test)]
+            crate::ssa::refine::indexed_member_trace::record(
+                self.inputs,
+                id,
+                "indexed-member-subset-enter",
+            );
+            // This is a read of the actual settled subset owner set, not an
+            // assertion that the later membership gate has been evaluated.
+            #[cfg(test)]
+            if let UnitReceiverOwnershipTarget::Place(place) = fact.target() {
+                crate::ssa::refine::indexed_member_trace::record(
+                    self.inputs,
+                    id,
+                    if self.indexed_member_list_owners.contains(&place.root()) {
+                        "indexed-owner-set-observed-present"
+                    } else {
+                        "indexed-owner-set-observed-absent"
+                    },
+                );
+            }
             let Some((checked, owner, _)) = typed
                 .call(id)
                 .and_then(|descriptor| self.inputs.indexed_member_receiver(descriptor, fact))
@@ -222,6 +242,16 @@ impl Checker<'_, '_> {
             let ok = self.indexed_member_list_owners.contains(&owner)
                 && self.known.contains(&owner)
                 && self.expression(index);
+            #[cfg(test)]
+            crate::ssa::refine::indexed_member_trace::record(
+                self.inputs,
+                id,
+                if ok {
+                    "indexed-owner-subset-passed"
+                } else {
+                    "indexed-owner-subset-rejected"
+                },
+            );
             self.migrated |= ok;
             return ok;
         }

@@ -224,7 +224,10 @@ impl PendingCleanupPair {
             self.same_round_peers.is_some(),
         ) {
             (Some(pair), Some(peer), false)
-                if watch.callback_retained && guard.role == TransferExit::Continue =>
+                if watch.callback_retained
+                    && (guard.role == TransferExit::Continue
+                        || (guard.role == TransferExit::Break
+                            && watch.composite_outer.is_some())) =>
             {
                 let [key] = pair.keys;
                 let rows = pair.rows.map(|[row]| row);
@@ -270,7 +273,7 @@ impl PendingCleanupPair {
             if ordered_peer.is_none()
                 || self.same_round_peers.is_some()
                 || !watch.callback_retained
-                || guard.role != TransferExit::Continue
+                || !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
             {
                 return None;
             }

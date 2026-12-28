@@ -464,3 +464,119 @@ C1 历史原始实测为前端 deferred，现已据批准的 [SPEC-1408](../../d
 当前开工顺序、本地核销、待交付及 P1 独立诊断，统一见 [E2 当前剩余清单](../ownership-contracts/coverage-checklist.md#2026-12-26--当前剩余清单按真实缺口)。旧 `e2e2054` 的 CB raw（SHA-256 `36ba6cfe499eb772b8534ea0a965802ad4f254535bd11ef21e5b89e951e72cd3`）、imported selector raw（`181bdc746a5d133c7dc2fc8af20378e4221e30c63220b0884d9613429004ba69`，真实失败）、held-in-loop gate（`c61d1e12e4370dc274566acb90b08fc4592a967fc910009300eef440aa52feef`）及 direct factory gate（`5c3cc3288251f7d0354318361c101c91e059ed467e90d62a71983e29cb577438`）仅定位原实际缺口；诊断通过不等于迁移。历史 `e1d3e324` 未启动九项定向并随后实际编译失败；`e9a5acb5` 修正后前端实测 9/9。后续 `08913699` imported selector 严格 CG、factory 原样/提前 Return 物理与 nested 拒绝通过，公开 CF/LP 4/4、#994 受影响 Project graph 4/4；`352d04f1` held 物理与独立 routing 2/2，imported + factory 两项实际 Project test 2/2（独立三份 Project，共 11 Refine：4 + 3 + 4，含两个实际 generated PlannedThunk），零 fallback/未分类。两份 Project 日志 SHA-256 `bd4ac0f4345dc444ef4d0415a96cabc508cf548691cf604b609f4036b741fb4c`、`f4cba4e21db73b56a6b8a4921d5521ff0ebed824d823ed539820184674340e53`。
 
 截至 2026-12-27 02:22 SGT，`10a366a6` 原 held 真实 Project 2 Refine / 0 fallback，反序打印另一个合法 Project 1 Refine / 1 Compatibility；两者 0 未分类、各原生同对象输出 20 B，实际日志 SHA-256 `dd2f00e1fb2ff97f2f6610b27d2d02cb34ec78425c0ee5364d3febb2541080d0`、`c54d35ebccb6759910073f7b1a5a5c9947095d25acf514bd14501158df157e29`。这是原顺序本地迁移及**合法反序仍回退**的实证；各额外 Project 与冻结13 / 164、有限普通/标准库普查分别统计，不重复累加或据此退役 D10。独立 CB `30aa89af` test-only planner-owned 与来源身份 2/2（6 正 / 2 负），真实 raw 动作已闭合但普通公开 receipt 仍缺，未进入本地交付线。该分支实际两日志 SHA-256 `70ae3e66cfd1582da5f0be2916923e55eb824767fd03b0e71a508f77ee0b18a1`、`0729cc006995fb46c4bca2f2275cbfa74009b06c5d604b993a7bde13a4c38e8b`。仅补受影响的交界，不机械重复上述已验项；本地证据非 main/PR CI。
+
+### 2026-12-29 · V1-1498 原样索引调用与 Peer.number residual（本地、未交付）
+
+固定实测候选 `1a2da06cda53afc7d4930322d5a7aa9709672687` / tree `1f38a7b03c3c80a1b08bec29b562616b4127a39d`，
+直接基于 official main `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`（#1003）；只复用先前实际核销的
+`50af07bebf1fca46d6cda2c22083b007d92f8bb3` bounded MutableList 索引 Shared member，以及
+`6646125c60580908b0273706b589e4e9b2e76495` 同源普通 instance expression body、独立非资源类、一个 Int Copy 字段的 getter。
+相同源码先前 `50af` 中六个 `Peer.number` 实际 family admission 为 false，虽 main 已 Refine，method 仍 Compatibility；
+本节是新基线真实串行验收，不倒算旧树分母或将定向开发称为已合入。
+
+- [严格原样观察器](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_indexed_method_1498.rs)：
+  三原样 read-only/read-method/read-helper × Single/Project 布局，实际普通 Unit 通过 SSA/LLVM；main 六个、Peer.number 六个均 Refine，
+  method span 30..57（裸源）/ 42..69（package 源）；每例确切同一 incoming Shared receiver 被一次 HeapFieldRead 读取、同一个 Int 结果 Return，
+  无 incoming End/Drop，ordinary-verifier-valid 的同类型常量替换被源与物理 oracle 拒绝。原索引 caller 的元素 Shared loan 在 root Drop 前结束；
+  read-helper 中 `numberOf` 两个实际 Compatibility（span 60..99 / 72..111），仍是合法 residual。
+  该有限已验证原样分母 **12 Refine / 2 Compatibility / 0 未分类**。
+- 五种 indexed 邻接形态（动态 index、var、factory、inout、field）双布局不获取新窄 lane；
+  另两种 getter 的合法宽邻控（两个 Int 字段／额外成员）双布局实际 verified SSA/LLVM 且 getter 保持 **4 Compatibility**，单列分母。
+  不扩大任意形参、通用 receiver、泛型、可变/逃逸借用、ABI 或 Guide。
+- [公开 native 原样验收](../../crates/lang-cli/tests/native_cli/v1_indexed_shared_member_1498.rs)：
+  三原样 × 两入口实际 check/build/run，6/6 exit0、stdout 恰为 `7
+`、stderr 空；
+  index1 原样派生边界对照 × 双入口 check/build 完成，实际生成可执行物两次 SIGABRT，
+  stdout 空、stderr 以 `abort: index 1 out of bounds for size 1
+` 开头。
+  以上由实际默认 non-test 编译器及测试程序中的严格断言证实；临时 native 输出/可执行物随 fixture 正常清理，
+  不声称其单个内容散列或 Project 同一 object 路由。
+
+三个 CG 和两个默认 native CLI 精确选择器各执行一项且 PASS（5/5），workspace all-target check、受影响 default/feature strict Clippy 均 PASS。
+原始 evidence `cache/evidence/d10-1a2da06cda53-actual-20261229-063013/`，
+identity SHA-256 `0387136618c8eebb478d4e72be5e36b349ce9bb31effff6e94f3e410cceff9db`，
+results SHA-256 `ad5680ae9710b055874f4d02fad01bcc054e0e66fa24a27276b0a177a2b18229`；
+12 个记录的 24 个 stdout/stderr SHA-256、三件留存实际 Cargo artifact 身份及文件散列均已独立复核。
+
+| 选择器（精确模块中唯一登记） | stdout 日志 SHA-256 |
+|---|---|
+| `v1_1498_indexed_shared_member_strict_originals` | `0c8528d33ccf5b47180fb9fa7f2ccb91a576031604ded3584a9ac21f54007f23` |
+| `v1_1498_indexed_shared_member_adjacent_refusals` | `5a12037a9ca0177ce15ed13dcc91ebedf3da1caf1238f93bd6cfba4f16bc3cd8` |
+| `d10_peer_member_keeps_wider_scalar_getter_controls` | `b7d258fbb7aab5878c3bb212486f9ce081dcc4f4d9de6597bdbddba4ad4a6d0b` |
+| `v1_1498_original_indexed_shared_member_and_helper_native` | `0f8f4dcf6041fee7c8f35f2a002f785d61f4928fcfe732392477280ac5fb0771` |
+| `v1_1498_indexed_shared_member_bounds_abort_before_call` | `d789fa56707bd91448f1f6a3cb81c79363f3c0e0668042ecc157cd9b249bedc9` |
+
+五个 test runner stderr 均为空，SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`；
+实际 CG feature test binary `bee9387855cfcede0e754d97699e00b9d08dd09ca33d10333f95244ac957a719`，
+normal default kovenc（non-test）`91e06b4de3b99e95feaa0e05930f44fdc63a4b7065e81f91e192350d9aceed08`，
+default native_cli test binary `58099fe177fe795824a468db14c68afec2ea9cd8d2b25692e9e53ca63d9cedc8`。
+仅核销这组有限窄形状；保留 `numberOf`／宽邻控等真实 Compatibility、旧有效测试及原生故障 oracle。
+未运行最终完整语料、正式双宿主 CI；不关闭 SPEC-0341/D10 或声明所有合法/生成函数 Refine。
+
+### 2026-12-29 · V1 P1 Map key / Lines provider / constructor display 定向实际验收（本地、未交付）
+
+固定实测候选 `26efc1225d0766aa347234df1155bdd1b9c91841` / tree `13d7463a37ee8efe3eea0b84e03177fbb60afcc9`，
+parent `1f4f5eba902f656f3e9fe4eb4ea2a0b295b9877b` / tree `818e2e7536f58445531a8b0ea36c1aadc69f1e23`；
+合批基线 official main `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`（#1003）。
+当前树 **5/5** 精确选择器通过（CG 3、默认 native CLI 2），workspace all-target check、受影响 default/feature strict Clippy 均 PASS。
+parent 的三个未受影响 PASS 另列，未在本树重复执行，不计入当前 5/5。
+
+- [V1-1498 原样独立 Map key](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_map_boundary.rs)：
+  direct、已有借用绑定、later-use 三个原样 × 两布局，普通 Unit 实际 **6 authored Refine / 0 Compatibility / 0 未分类**，
+  每例实际 final verifier 恰 1 且 SSA/LLVM 通过。独立不可变局部 owner 的直接 String 字段 key（与 Map 根不同）、同调用两条真实 Shared loan、
+  child/parent End 与 Map result loan/根的清理顺序；later-use 的同一 key owner 仍活至实际 HeapPayloadPlace→FieldPlace→Shared BorrowBegin→
+  PrintString→BorrowEnd→Drop，严格来源与 producer 链通过。direct/later 两组四次新 gate 为 true，原借用绑定两次为 false 且仍走旧合法 Refine。
+  var owner、nullable owner、var field 三个邻控 × 两布局，新 gate false、实际 UnsupportedNode 六次、final verifier 0，不算已发射 route。
+  parent `1f4f5` 的 later-use 物理断言错误已按真实 verified SSA 表示修正；不扩大 receiver、nullable、任意字段、多个根或 cursor 能力。
+- [V1-1499 原样 Lines provider](../../crates/lang-codegen/src/ssa/unit_lower/compatibility_census/v1_lines_1499.rs)：
+  direct / named 原样 × 两布局，四次实际 ordinary SSA/LLVM 通过、final verifier 各 1；四个 authored actor（pick/main/initial/value）每布局均 Refine，
+  **16 authored Refine / 0 Compatibility / 0 未分类**，独立于 Map。真实 completed-route 集合每布局 16，四布局 **64 Refine route 记录**
+  包含上述 16 个 authored 及 48 个 std-only 记录；后者不是另新增用户函数或同对象 Project census，不将两个分母相加。
+  direct 两布局原有无花括号 Return 源形态得到实际 anchor=true、transfer-exits=true；真实 true Return、false-tail Return、exhaustion 各路径
+  唯一 provider End/Drop（两布局共六条适用物理路径），真实 raw Shared/env Exclusive、实际 CallReturn End 及两个 Named Drop，
+  原有返回值运输及标准源实际调用身份保持。四种邻控（suffix、nested、other-provider、other-owner）× 两布局新 anchor 全 false；
+  六个真实 UnsupportedNode、另两个可由既有路径合法 lowering，不强制其它合法家族回退。
+  [公开 native](../../crates/lang-cli/tests/native_cli/v1_lines_provider_1499.rs) 原样 direct/named × 双入口四次 `ok
+`，
+  只替换 input literal 的独立 false/exhaustion 对照八次（四次 `:x
+`、四次 `
+`），合计 12 次 check/build/run exit0、stderr 空。
+  不扩大任意 provider、loop/suffix、提前退出或外部借用的合同。
+
+本次实际 evidence `cache/evidence/e23-26efc1225d07-actual-20261229-063646/`，identity SHA-256
+`6f9082a700245c7fc5577e5ea19f57dd7d3609548fb7191774f8911f84fccc8b`，
+results SHA-256 `b9eace4bfd11a7a23583dcf993624b82641110014e804726e320baa92f0e3237`。
+12 个记录的 24 个 stdout/stderr SHA-256、16 个 Map/Lines raw 与 package 源 SHA-256、实际三件留存 Cargo artifact 及文件散列独立复核。
+
+| 当前精确选择器（实际各执行 1） | stdout 日志 SHA-256 |
+|---|---|
+| `v1_1498_direct_map_key_strict_verified_regression` | `804aa1c6d96221f45ff8d13e8527043c56eb00c28fe5002d77137c167e4d07af` |
+| `v1_1499_lines_provider_strict_originals` | `c646cf045ffd199d7110688460fccd98828eca21147439e057241005f0ad5147` |
+| `v1_1499_lines_provider_adjacent_shapes_do_not_acquire_anchor` | `2dd0bee8f29f7a45f6329ce98fdbe736e4054ae7e5c3b008211171f296f7e922` |
+| `v1_1499_original_lines_provider_native_both_entries` | `942bb96c5e7218508cf2a79220610a2269a11dc56c3c04e133556624a5dbe499` |
+| `v1_1499_lines_provider_false_and_exhaustion_native_companions` | `cf5942e66ada32d2fd0ba4f6a32a489d69bf55f5fe1a89c4361d85f36bec54f3` |
+
+五个 test runner stderr 均为空，SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`。
+当前 CG feature test binary SHA-256 `00aa9fe8049febfb6e7013e817c6375379c8d9dbda61aede512a6aa1067141b9`，
+默认 non-test kovenc `0716e8c7df3c15358e3e0823d79fd5c5895138072451a34405c7f44e15e6c517`，
+默认 native_cli test binary `15a24cbe5557de65b7334491eb26936de872c6e253b894833783a2dc013cbf89`。
+实际 native 每项输出、exit 和可执行物身份由上述 authenticated test binary 断言，临时 native artifacts 随 fixture 清理，
+不声称单项可执行物或 stream 内容散列、真实 Project 同一 object route。
+
+未重复运行的 **parent `1f4f5` 独立三项 PASS**（parent 曾有 Map later-use oracle／Lines anchor 等其它失败，不记全绿）：
+evidence `cache/evidence/e23-1f4f5eba902f-actual-20261229-062328/` identity SHA-256
+`de9bbc46605817c758c2d8fc8d262b91667ecff750fc4f534f17f9664a2fc349`，results SHA-256
+`3056dabb17085be41a4fccaade6a6357aa2a35371bc771a93f9d8f67292a3225`；三项各自日志与本次 provenance 引用逐一核对：
+
+| Parent 未变选择器 | 实际有界结论 | stdout 日志 SHA-256 |
+|---|---|---|
+| `v1_1498_constructor_chain_actual_failure_boundary` | 原非资源构造临时 Long Copy 字段与 value-class 正对照 × 两布局，真实 final verifier1、SSA/LLVM；六个 authored Refine；唯一真实 CallReturn Temporary Drop 及负控 | `a700b75fb07b72257b7af3fcd41b452480a7568c5c16e35ab4f3347f8c590f2b` |
+| `v1_1498_independent_map_key_checks_builds_and_runs_both_entries` | 三个 Map 原样 × 两入口实际 6 次 `3
+` 或 `3
+h
+`，exit0、stderr 空（本次仅重验受影响 CG） | `2fb203793250ce34c110ebc637277364c5c05a4ed3ce006a77354771b4962c6d` |
+| `temporary_long_field_display_originals_build_and_run_in_both_entries` | 两个原样 × 两入口实际 4 次 `3
+`、exit0、stderr 空；本次未改变其源码、oracle | `37830c165192e7255e735d485e84661477ecb7a548283b8cdc784d36411660af` |
+
+只核销这些固定窄组合，不把未验的 1500 receiver、其他 P1、E2 现有私有阶段、D10 全部合法/生成路径或 SPEC-0341
+标为完成；无正式完整语料、双平台 CI 或 main/PR 交付结论，不变更 Guide、Spec 编号或语言/ABI 合同。

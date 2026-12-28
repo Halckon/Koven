@@ -1,0 +1,8 @@
+class Value(var next: String)
+fun main(): Unit {
+    var table: MutableMap<String,Value> = mutableMapOf()
+    table["h"] = Value("3")
+    val a = Value("h")
+    borrow val row = table.requireValue(a.next)
+    println(row.next)
+}

@@ -9,6 +9,7 @@ mod cb01_two_sites;
 mod cb_retained_map_publication;
 mod cb_retained_map_raw;
 mod cb_retained_map_source;
+mod cf_factory_source;
 mod cf_guarded_raw_join;
 mod choice_admission;
 mod choice_alias_chain;
@@ -102,6 +103,24 @@ fn with_fixture_checker_impl<T>(
     include_source_registry: bool,
     use_checker: impl FnOnce(&mut Checker<'_>) -> T,
 ) -> T {
+    with_fixture_checker_options(
+        fixture,
+        parts,
+        constant_control,
+        include_source_registry,
+        false,
+        use_checker,
+    )
+}
+
+fn with_fixture_checker_options<T>(
+    fixture: &Fixture,
+    parts: &Parts,
+    constant_control: bool,
+    include_source_registry: bool,
+    include_factory_roster: bool,
+    use_checker: impl FnOnce(&mut Checker<'_>) -> T,
+) -> T {
     let inputs = fixture.inputs();
     let fields = traversal::collect_field_mutability(&inputs, fixture.names.names()).unwrap();
     let constructions = collect_construction_descriptors(
@@ -174,6 +193,7 @@ fn with_fixture_checker_impl<T>(
     let list_forms = Default::default();
     checker.list_forms = Some(&list_forms);
     checker.parsed_sources = parsed_sources.as_ref();
+    checker.cf_factory_constructions = include_factory_roster.then_some(&constructions);
     checker.constant_control = constant_control;
     use_checker(&mut checker)
 }

@@ -5,6 +5,7 @@ use lang_frontend::{
     type_checking::{ExpressionCategory, UnitDisplayTarget, UnitInterpolationPart},
 };
 
+mod constructor_long_display;
 mod interpolation;
 
 impl Checker<'_, '_> {
@@ -173,6 +174,11 @@ impl Checker<'_, '_> {
                 receiver.is_some_and(|receiver| {
                     self.string_clone_receiver(expression, operand, receiver)
                 })
+            } else if builtin == BuiltinType::Long {
+                match self.constructor_long_display(expression, operand) {
+                    Some(accepted) => accepted,
+                    None => self.expression(operand),
+                }
             } else {
                 self.expression(operand)
             };

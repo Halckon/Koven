@@ -1,5 +1,6 @@
 //! Scoped test-only evidence from the *actual* route decision, not another precheck.
 use super::CallableRoute;
+pub(in crate::ssa) mod map_boundary;
 use lang_frontend::source::Span;
 use std::{cell::RefCell, collections::HashMap};
 type Key = (&'static str, usize, usize);
@@ -128,6 +129,26 @@ pub(in crate::ssa) fn factory_gate(
     accepted: bool,
 ) {
     record(scope, |row| row.factory.push((provider, stage, accepted)));
+}
+/// Read observations only while the scoped test observer owns this actual trace.
+pub(in crate::ssa) fn observed_factory_stage(
+    scope: Span,
+    provider: Span,
+    stage: &'static str,
+) -> Vec<bool> {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("scoped actual trace");
+        trace
+            .rows
+            .get(&scope)
+            .into_iter()
+            .flat_map(|row| row.factory.iter())
+            .filter_map(|(at, name, accepted)| {
+                (*at == provider && *name == stage).then_some(*accepted)
+            })
+            .collect()
+    })
 }
 pub(in crate::ssa) fn verify_factory(scope: Span, provider: Span) {
     TRACE.with(|slot| {

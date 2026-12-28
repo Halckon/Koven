@@ -1,13 +1,15 @@
-//! A source-qualified static cursor rebind via a single borrowed field-return
+//! Source-qualified static cursor formation/rebind via a single borrowed field-return
 //! operand (SPEC-1491). The SSA verifier separately proves the actual callee.
 use super::RefineInputs;
 use lang_frontend::{
-    name_resolution::UnitSymbolId,
-    ownership_checking::{BorrowBindingStorage, BorrowRebindFact, BorrowSourceLoan, LoanKind},
+    name_resolution::{SymbolKind, UnitSymbolId},
+    ownership_checking::{
+        BorrowBindingStorage, BorrowRebindFact, BorrowSourceLoan, LoanKind, UnitLoanTarget,
+    },
     parser::Expression,
     type_checking::{
-        BorrowReturnOrigin, ExpressionCategory, ParameterMode, UnitCallTarget, UnitCallableTarget,
-        UnitExpressionId,
+        BorrowReturnOrigin, ExpressionCategory, NominalKind, ParameterMode, UnitCallTarget,
+        UnitCallableTarget, UnitExpressionId, UnitTypeKind,
     },
 };
 
@@ -48,6 +50,116 @@ impl RefineInputs<'_> {
         {
             return None;
         }
+        let bindings = self.owned.borrow_results().bindings();
+        let binding = &bindings[bindings
+            .binary_search_by_key(&cursor, |row| row.binding())
+            .ok()?];
+        if !binding.is_cursor() || binding.storage() != BorrowBindingStorage::BorrowedStorage {
+            return None;
+        }
+        self.exact_cursor_projection(binding, source, cursor, false)?;
+        Some(source)
+    }
+
+    /// A direct static field result initializes a fresh cursor over one already
+    /// formed, source-qualified local heap owner. No inherited or aliased root.
+    pub(super) fn cursor_projection_initializer(
+        &self,
+        binding: &super::drop_index::BindingFact,
+    ) -> Option<(UnitSymbolId, BorrowSourceLoan<UnitExpressionId>)> {
+        let source = binding.source_loan()?;
+        let cursor = binding.binding();
+        let UnitLoanTarget::Place(place) = binding.origin() else {
+            return None;
+        };
+        let root = place.root();
+        if !binding.is_cursor()
+            || binding.storage() != BorrowBindingStorage::BorrowedStorage
+            || binding.parent().is_some()
+            || binding.upstream_range_source().is_some()
+            || !place.is_root()
+            || cursor == root
+            || [
+                cursor.source_unit(),
+                root.source_unit(),
+                source.call().source_unit(),
+                source.argument().source_unit(),
+            ]
+            .iter()
+            .any(|unit| *unit != self.source_unit)
+            || binding.initializer() != source.call()
+            || !self.substitutions.is_empty()
+            || self.receiver.is_some()
+            || !self.parameters.is_empty()
+            || self.static_self.is_some()
+            || self.function_item.is_none()
+            || binding.marker_span().source_id() != self.parsed.source_id()
+            || self
+                .owned
+                .formed_owned_locals()
+                .binary_search(&root)
+                .is_err()
+        {
+            return None;
+        }
+        let declared = self
+            .names
+            .names()
+            .source_units()
+            .get(root.source_unit().index())?
+            .resolution()
+            .symbols()
+            .get(root.symbol().index())?;
+        if declared.id() != root.symbol()
+            || declared.is_synthetic()
+            || declared.kind() != SymbolKind::Variable
+        {
+            return None;
+        }
+        let root_ty = self.typed.symbol_type(root)?;
+        let UnitTypeKind::Nominal {
+            declaration,
+            arguments,
+        } = self.typed.types().get(root_ty)?
+        else {
+            return None;
+        };
+        if !arguments.is_empty()
+            || self
+                .typed
+                .signatures()
+                .declaration(*declaration)?
+                .nominal()?
+                .kind()
+                != NominalKind::Class
+            || self.typed.expression_type(source.argument()) != Some(root_ty)
+            || self
+                .drop_index?
+                .fresh_non_null_use(source.argument(), self.typed.non_null_uses())
+                .is_some()
+            || !matches!(self.typed.types().get(self.typed.symbol_type(cursor)?), Some(UnitTypeKind::Nullable(inner)) if *inner == root_ty)
+        {
+            return None;
+        }
+        let call = self.typed.call(source.call())?;
+        if !matches!(call.arguments(), [mapping] if mapping.parameter_type() == root_ty) {
+            return None;
+        }
+        self.exact_cursor_projection(binding, source, root, true)?;
+        Some((root, source))
+    }
+
+    fn exact_cursor_projection(
+        &self,
+        binding: &super::drop_index::BindingFact,
+        source: BorrowSourceLoan<UnitExpressionId>,
+        operand_symbol: UnitSymbolId,
+        initialization: bool,
+    ) -> Option<()> {
+        let cursor = binding.binding();
+        let call = source.call();
+        let arg = source.argument();
+        let ast = self.parsed.ast();
         let Expression::Call {
             arguments,
             type_arguments,
@@ -68,15 +180,8 @@ impl RefineInputs<'_> {
             || self
                 .references
                 .get(&(node.span().start(), node.span().end()))
-                != Some(&cursor)
+                != Some(&operand_symbol)
         {
-            return None;
-        }
-        let bindings = self.owned.borrow_results().bindings();
-        let binding = &bindings[bindings
-            .binary_search_by_key(&cursor, |row| row.binding())
-            .ok()?];
-        if !binding.is_cursor() || binding.storage() != BorrowBindingStorage::BorrowedStorage {
             return None;
         }
         let descriptor = self.typed.call(call)?;
@@ -131,6 +236,7 @@ impl RefineInputs<'_> {
             .get(declaration.index())?;
         if row.id() != declaration
             || row.source_unit() != formal_symbol.source_unit()
+            || (initialization && row.source_unit() != self.source_unit)
             || signature.target() != UnitCallableTarget::Declaration(declaration)
             || signature.receiver().is_some()
             || !signature.type_parameters().is_empty()
@@ -145,7 +251,12 @@ impl RefineInputs<'_> {
             return None;
         }
         let index = self.drop_index?;
-        if self.source_plan.cursor_projection_formal(declaration) != Some(formal_symbol) {
+        let planned = if initialization {
+            self.source_plan.cursor_initializer_formal(declaration)
+        } else {
+            self.source_plan.cursor_projection_formal(declaration)
+        };
+        if planned != Some(formal_symbol) {
             return None;
         }
         let loans = self.owned.loans();
@@ -156,6 +267,47 @@ impl RefineInputs<'_> {
         {
             return None;
         }
-        Some(source)
+        Some(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cursor_initializer_index_refuses_actual_narrowed_argument_membership() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    let original = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lang-cli/tests/borrow_cursor_cli/call_initializer.ko.in"
+    ));
+    let source = original.replace(r#"println("read")"#, r#"println("${cur.value}")"#);
+    let unit = UnitSource::analyze("cursor-init-membership.ko", &source).unwrap();
+    unit.assert_frontend_clean();
+    let [binding] = unit.ownership().borrow_results().bindings() else {
+        panic!("one actual cursor binding");
+    };
+    let argument = binding.source_loan().unwrap().argument();
+    let records = unit.types().non_null_uses();
+    let narrowed = records
+        .iter()
+        .find(|row| row.symbol() == binding.binding())
+        .expect("actual narrowed cursor read");
+    let index = super::drop_index::RefineDropIndex::default();
+    assert!(index.fresh_non_null_use(argument, records).is_none());
+    assert_eq!(
+        index.fresh_non_null_use(narrowed.expression(), records),
+        Some(narrowed)
+    );
+    // The initializer gate uses presence, not unique authorization: even
+    // duplicate matching uses must remain Some and therefore refuse.
+    let duplicates = [*narrowed, *narrowed];
+    let duplicate_index = super::drop_index::RefineDropIndex::default();
+    assert_eq!(
+        duplicate_index.fresh_non_null_use(narrowed.expression(), &duplicates),
+        Some(narrowed)
+    );
+    assert!(
+        duplicate_index
+            .fresh_non_null_use(argument, &duplicates)
+            .is_none()
+    );
 }

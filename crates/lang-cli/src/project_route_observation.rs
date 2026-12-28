@@ -144,6 +144,31 @@ struct SelectedEntry {
     guarded_roots: Option<[SourceReceipt; 4]>,
 }
 
+// Exact original Result callback test cases; neither accepts arbitrary user text.
+#[derive(Clone, Copy)]
+pub(crate) enum ResultCallbackCase {
+    Take,
+    Choice,
+}
+
+impl ResultCallbackCase {
+    pub(crate) fn source(self) -> &'static str {
+        let original = include_str!("../tests/native_cli/result_function_payload/residual.rs");
+        let marker = match self {
+            Self::Take => "const TAKE: &str = r#\"",
+            Self::Choice => "const CHOICE: &str = r#\"",
+        };
+        assert_eq!(original.matches(marker).count(), 1);
+        original
+            .split_once(marker)
+            .unwrap()
+            .1
+            .split_once("\"#;")
+            .unwrap()
+            .0
+    }
+}
+
 // Opt-in test-only mode for the exact four authored CF-X02 rooted files.
 // It does not replace or broaden the existing frozen sole-root observation.
 #[derive(Default)]
@@ -151,13 +176,14 @@ enum ObservationScope {
     #[default]
     Frozen,
     GuardedQuad([String; 4]),
+    ResultCallback(ResultCallbackCase),
 }
 
 impl ObservationScope {
     fn selector(&self) -> &[&str] {
         match self {
             Self::Frozen => &["app", "main"],
-            Self::GuardedQuad(_) => &["main"],
+            Self::GuardedQuad(_) | Self::ResultCallback(_) => &["main"],
         }
     }
 }
@@ -213,6 +239,18 @@ pub(crate) fn observe_guarded_quad_build(
         arguments,
         message_format,
         ObservationScope::GuardedQuad(authored.map(str::to_owned)),
+    )
+}
+
+pub(crate) fn observe_result_callback_build(
+    arguments: &[OsString],
+    message_format: MessageFormat,
+    case: ResultCallbackCase,
+) -> (CommandOutput, Result<ProjectBuildReceipt, String>) {
+    observe_scoped_build(
+        arguments,
+        message_format,
+        ObservationScope::ResultCallback(case),
     )
 }
 
@@ -307,6 +345,12 @@ pub(crate) fn emit_object(
                         .into(),
                 );
             }
+            if matches!(&capture.scope, ObservationScope::ResultCallback(_))
+                && (codegen_source.root_identity.as_deref() != Some("src")
+                    || codegen_source.logical_path.as_deref() != Some("main.ko"))
+            {
+                return Err("original Result callback emitter root identity differs".into());
+            }
             if let Some(roots) = &selected.guarded_roots {
                 for expected in roots {
                     let mut rows = receipt
@@ -386,6 +430,35 @@ pub(crate) fn selected_entry(
                         "selected entry does not belong to the sole actual Project root source"
                             .into(),
                     );
+                }
+                None
+            }
+            ObservationScope::ResultCallback(case) => {
+                if root_sources != [source]
+                    || index
+                        .packages()
+                        .get(actual.package().index())
+                        .and_then(|pkg| pkg.name())
+                        .is_none_or(|package| !package.segments().is_empty())
+                    || snapshot.sources().source_text(source).ok() != Some(case.source())
+                {
+                    return Err(
+                        "expected exact original Result callback singleton unqualified main".into(),
+                    );
+                }
+                let inputs = snapshot.inputs();
+                let [input] = inputs
+                    .iter()
+                    .filter(|input| input.source_id() == source)
+                    .collect::<Vec<_>>()[..]
+                else {
+                    return Err("missing or ambiguous original Result callback root".into());
+                };
+                if input.root_identity() != Some("src")
+                    || input.logical_path() != Some("main.ko")
+                    || input.parsed().source_id() != source
+                {
+                    return Err("original Result callback source registry identity differs".into());
                 }
                 None
             }

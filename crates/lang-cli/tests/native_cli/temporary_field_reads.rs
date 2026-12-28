@@ -109,3 +109,74 @@ fun main(): Unit {
         b"drop 1\ndrop 2\n3\ndrop 3\n3\ndrop 4\ndrop 5\n5 4\ndrop 6\n6\ndrop 1\ndrop 1\ndrop 8\n8 0 8 0\n",
     );
 }
+
+// Exact V1-1498 originals shared with the canonical SSA source observer.
+// The named value-class control remains independent of the ordinary class fix.
+#[test]
+fn temporary_long_field_display_originals_build_and_run_in_both_entries() {
+    use super::{TestDirectory, run};
+    use std::{ffi::OsStr, fs, process::Command};
+
+    for text in [
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lang-codegen/src/ssa/unit_lower/compatibility_census/canonical_std_graph/v1_constructor_chain/constructor-chain.ko.in"
+        )),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lang-codegen/src/ssa/unit_lower/compatibility_census/canonical_std_graph/v1_constructor_chain/value-chain.ko.in"
+        )),
+    ] {
+        let directory = TestDirectory::create();
+        let single = directory.join("main.ko");
+        fs::write(&single, text).unwrap();
+        let project_source = directory.join("src/app/Main.ko");
+        fs::create_dir_all(project_source.parent().unwrap()).unwrap();
+        fs::write(&project_source, format!("package app\n{text}")).unwrap();
+        let manifest = directory.join("project.toml");
+        fs::write(
+            &manifest,
+            r#"schema = "koven.project"
+version = 1
+[project]
+language-version = "1"
+name = "constructor-display"
+source-roots = ["src"]
+"#,
+        )
+        .unwrap();
+        let checked = run([OsStr::new("check"), single.as_os_str()]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        let checked = run([
+            OsStr::new("check"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+        ]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        let single_exe = directory.join("single-exe");
+        let built = run([
+            OsStr::new("build"),
+            single.as_os_str(),
+            OsStr::new("-o"),
+            single_exe.as_os_str(),
+        ]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let project_exe = directory.join("project-exe");
+        let built = run([
+            OsStr::new("build"),
+            OsStr::new("--project"),
+            manifest.as_os_str(),
+            OsStr::new("--entry"),
+            OsStr::new("app.main"),
+            OsStr::new("-o"),
+            project_exe.as_os_str(),
+        ]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        for exe in [single_exe, project_exe] {
+            let output = Command::new(exe).output().unwrap();
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert_eq!(output.stdout, b"3\n", "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+        }
+    }
+}
