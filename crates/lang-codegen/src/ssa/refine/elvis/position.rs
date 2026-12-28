@@ -599,6 +599,17 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 call.arguments().is_empty() || super::scalar_call_arguments(inputs, source)
             });
     }
+    // 只读取调用方存储的调用与下标，跳过它不会留下清理差异。
+    if let Some(wrapper) = inputs
+        .typed
+        .expression_type(id)
+        .and_then(|ty| inputs.concrete(ty))
+        && (super::completed_left::completed_call(inputs, source, wrapper)
+            || super::completed_left::copied_element(inputs, source, wrapper))
+        && super::read_only::read_only_fallback(inputs, source)
+    {
+        return true;
+    }
     match inputs.typed.integer_operation(id) {
         Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
         None => read(id),
@@ -702,7 +713,7 @@ pub(super) fn owned_diverging_call_elvis(
 ) -> Option<(ExpressionId, UnitTypeId, bool)> {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget},
-        type_checking::{BuiltinType, NominalKind, UnitTypeKind},
+        type_checking::UnitTypeKind,
     };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -731,42 +742,13 @@ pub(super) fn owned_diverging_call_elvis(
     {
         return None;
     }
-    let payload_ok = match inputs.typed.types().get(payload) {
-        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
-        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
-            constructor,
-            lang_frontend::type_checking::IntrinsicTypeConstructor::List
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
-        ),
-        Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|sig| sig.nominal())
-            .is_some_and(|nominal| {
-                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
-            }),
-        _ => false,
-    };
-    if !payload_ok {
+    if !super::owned_join_payload(inputs, payload) {
         return None;
     }
-    let call = inputs.typed.call(at(source))?;
-    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
-    let ordinary_call = matches!(
-        ast.expressions().get(source).ok()?.payload(),
-        Expression::Call { .. }
-    ) && matches!(
-        call.target(),
-        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-    ) && !call.aborts()
-        && call.result_source() == CallableResultSource::Owned
-        && inputs.concrete(call.return_type()) == Some(nullable)
-        && inputs.owned.call_may_dispatch(at(source)) == Some(true);
-    if !(safe_call || ordinary_call) {
+    if !(is_safe_call_temporary(inputs, source, left, nullable)
+        || super::completed_left::completed_call(inputs, source, nullable)
+        || super::completed_left::removed_entry(inputs, source, nullable))
+    {
         return None;
     }
     // 非空边由 Elvis 接管载荷，因此 `source` 不应再被安排普通的表达式后析构。

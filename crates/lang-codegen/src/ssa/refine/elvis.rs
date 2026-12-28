@@ -2,6 +2,7 @@
 mod call_args;
 #[cfg(test)]
 mod cleanup_work;
+mod completed_left;
 mod copyable_fallback;
 mod fallback;
 mod named_owner;
@@ -230,6 +231,8 @@ pub(super) fn copyable_value_join(
     let call_temporary = lookup_payload_supported()
         && (copyable_call_temporary(inputs, source, left, wrapper, true)
             || call_args::exclusive_place_call(inputs, source, wrapper)
+            || completed_left::completed_call(inputs, source, wrapper)
+            || completed_left::copied_element(inputs, source, wrapper)
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
             // SPEC-0931：`?.` 的结果同样是一次求值的自有 Copyable 可空值。
@@ -765,7 +768,12 @@ pub(super) fn owned_call_temporary_join(
         && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(at(source)) == Some(true)
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && (ordinary_call || exclusive_call || safe_call || safe_string_clone)
+        && (ordinary_call
+            || exclusive_call
+            || safe_call
+            || safe_string_clone
+            || completed_left::completed_call(inputs, source, nullable)
+            || completed_left::removed_entry(inputs, source, nullable))
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
         && !fallback_moves_place(inputs, right)
@@ -879,7 +887,10 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
             .declaration(*declaration)
             .and_then(|signature| signature.nominal())
             .is_some_and(|nominal| {
-                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
+                matches!(
+                    nominal.kind(),
+                    NominalKind::Class | NominalKind::ValueClass | NominalKind::EnumClass
+                )
             }),
         _ => false,
     }

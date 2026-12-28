@@ -109,16 +109,20 @@ impl Checker<'_, '_> {
         let Some(owner) = self.reference(current) else {
             return false;
         };
+        // 判空后的 owner 沿视图借用字段，视图是否有效由 `owner_type` 核对。
+        let narrowed = typed
+            .non_null_use(self.id(current))
+            .map(|fact| self.c(fact.narrowed_type()));
         // 单层普通类字段由既有准入负责，这里只补齐自有值类、`own` 形参与多层字段。
         let owned_parameter = self.inputs.owned_parameter(owner);
         let nested = fields.len() > 1
             || owned_parameter
-            || self
-                .symbol_type(owner)
+            || narrowed
+                .or_else(|| self.symbol_type(owner))
                 .is_some_and(|ty| self.move_value_class(ty));
         let admitted = nested
-            && typed.non_null_use(self.id(current)).is_none()
-            && (owned_parameter
+            && (narrowed.is_some()
+                || owned_parameter
                 || self
                     .inputs
                     .owned

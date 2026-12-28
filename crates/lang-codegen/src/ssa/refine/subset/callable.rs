@@ -470,9 +470,7 @@ impl Checker<'_, '_> {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(ungrouped) else {
             return false;
         };
-        if !matches!(node.payload(), Expression::Name)
-            || self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
-        {
+        if !matches!(node.payload(), Expression::Name) {
             return false;
         }
         let Some(symbol) = self.reference(ungrouped) else {
@@ -480,6 +478,19 @@ impl Checker<'_, '_> {
         };
         if !self.known.contains(&symbol) {
             return false;
+        }
+        if self
+            .inputs
+            .typed
+            .non_null_use(self.id(ungrouped))
+            .is_some()
+        {
+            // 判空后的值类沿视图借出字段，视图是否有效由 `owner_type` 核对。
+            return self
+                .owner_type(Owner::Expression(ungrouped), ParameterMode::Borrow)
+                .filter(|owner| self.move_value_class(*owner))
+                .and_then(|owner| self.value_field_type(owner, projection.field()))
+                == Some(parameter);
         }
         if self.for_borrowed.contains(&symbol)
             && self.projected_map_print(call, value, parameter, symbol)

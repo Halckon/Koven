@@ -450,7 +450,9 @@ pub(crate) struct LoweringError {
     pub(crate) span: Option<Span>,
 }
 
-pub(in crate::ssa) const fn error(kind: LoweringErrorKind, span: Span) -> LoweringError {
+#[track_caller]
+pub(in crate::ssa) fn error(kind: LoweringErrorKind, span: Span) -> LoweringError {
+    if std::env::var_os("KDBG").is_some() { eprintln!("KERR {kind:?} {}..{} {}", span.start(), span.end(), std::panic::Location::caller()); } // KDBG
     LoweringError {
         kind,
         span: Some(span),

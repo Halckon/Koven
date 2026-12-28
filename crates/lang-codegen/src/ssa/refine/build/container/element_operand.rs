@@ -78,7 +78,9 @@ impl Builder<'_, '_> {
         let root = self.ungrouped_expr(receiver)?;
         let parent = self.inputs.move_only_element(receiver);
         let (owner, mut created, reads) =
-            if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            if let Some(view) = self.narrowed_view(receiver)? {
+                (view, Vec::new(), Vec::new())
+            } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
                 let owner = self
                     .borrowed
                     .get(&symbol)
