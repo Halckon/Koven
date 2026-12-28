@@ -1,4 +1,4 @@
-"""Replay Rust Book, Ledger or LevelDB source gaps in both CLI modes. Compiler fixes must run the same oracle."""
+"""Replay Rust Book, Ledger, LevelDB or clox source gaps in both CLI modes. Compiler fixes must run the same oracle."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -87,6 +87,7 @@ def main(cli, output, suite):
     outputs = {
         "book": OUTPUTS,
         "ledger": {"nested": b"ok\n", "lines": b"ok\n"},
+        "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
@@ -117,7 +118,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb"):
+    for name in ("ledger", "leveldb", "clox"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")
