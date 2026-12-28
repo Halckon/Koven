@@ -1,4 +1,4 @@
-"""Replay Rust Book source gaps in both CLI modes. Compiler fixes must run the same oracle."""
+"""Replay Rust Book or Ledger source gaps in both CLI modes. Compiler fixes must run the same oracle."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -29,7 +29,7 @@ def execute(*args):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def probe(cli, path, project, work):
+def probe(cli, path, project, work, outputs):
     # Match recheck.py's package and entry without requiring a frozen survey checkout.
     original = path.read_bytes()
     source = original
@@ -56,9 +56,16 @@ def probe(cli, path, project, work):
             if (all(e["severity"] == "error" for e in errors)
                     and [(e["code"], e["message"]) for e in errors] == expected):
                 return dict(row, category=category, diagnostics=[e["code"] for e in errors])
+    elif name == "nested" and path.parent.name == "direct" and checked[0] == 1:
+        errors = [json.loads(line) for line in checked[2].splitlines()]
+        codes = [e["code"] for e in errors]
+        if (checked == built and not checked[1] and not exe.exists() and codes == ["L0164", "L0164"]
+                and all(e["severity"] == "error" and e["message"] ==
+                        "borrowing this container element is not yet supported" for e in errors)):
+            return dict(row, category="boundary", diagnostics=codes)
     elif checked == built == CLEAN and exe.is_file():
         run = execute(exe)
-        if run != (0, OUTPUTS[name], b""):
+        if run != (0, outputs[name], b""):
             raise ValueError((path, project, run))
         category = "repaired" if path.parent.name == "direct" else "alternative"
         return dict(row, category=category, output=run[1].decode())
@@ -70,24 +77,27 @@ def probe(cli, path, project, work):
             if (checked == (2, b"", b"error: check failed: " + DEFERRED)
                     and built == (code, b"", prefix + DEFERRED)):
                 return dict(row, category="internal", failure="deferred codegen facts")
-        elif checked == CLEAN and built == (code, b"", prefix + LOWERING):
+        elif name != "nested" and checked == CLEAN and built == (code, b"", prefix + LOWERING):
             return dict(row, category="lowering", failure="UnsupportedNode")
     raise ValueError((path, project, checked, built, exe.exists()))
 
 
-def main(cli, output):
-    expected = {ROOT / kind / (name + ".ko") for kind in ("direct", "alternative") for name in OUTPUTS}
-    expected.update(ROOT / "direct" / (name + ".ko") for name in REJECTIONS)
-    mismatch = expected.symmetric_difference(ROOT.rglob("*.ko"))
+def main(cli, output, ledger=False):
+    root = ROOT.with_name("ledger-probes") if ledger else ROOT
+    outputs = {"nested": b"ok\n", "lines": b"ok\n"} if ledger else OUTPUTS
+    expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if not ledger:
+        expected.update(root / "direct" / (name + ".ko") for name in REJECTIONS)
+    mismatch = expected.symmetric_difference(root.rglob("*.ko"))
     if mismatch:
         raise ValueError(("unexpected or missing probes", sorted(mismatch)))
     compiler = sha256(cli.read_bytes()).hexdigest()
     cases = {}
     for path in sorted(expected):
         for mode in ("single", "project"):
-            key = path.relative_to(ROOT).with_suffix("").as_posix() + "/" + mode
+            key = path.relative_to(root).with_suffix("").as_posix() + "/" + mode
             with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-                cases[key] = probe(cli, path, mode == "project", Path(tmp))
+                cases[key] = probe(cli, path, mode == "project", Path(tmp), outputs)
             print(key, cases[key]["category"], flush=True)
     if sha256(cli.read_bytes()).hexdigest() != compiler:
         raise ValueError("compiler changed")
@@ -102,5 +112,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--ledger", action="store_true", help="run the Ledger cases instead of Rust Book")
     args = parser.parse_args()
-    main(args.cli.resolve(), args.output.resolve())
+    main(args.cli.resolve(), args.output.resolve(), args.ledger)
