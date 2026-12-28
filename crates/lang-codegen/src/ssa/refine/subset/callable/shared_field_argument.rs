@@ -131,6 +131,23 @@ impl Checker<'_, '_> {
         admitted
     }
 
+    /// `this.f`，写不写出 `this` 都算。
+    pub(super) fn receiver_field(&self, projection: UnitAggregateProjectionDescriptor) -> bool {
+        match projection.receiver() {
+            UnitAggregateProjectionReceiver::This(_) => true,
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                receiver.source_unit() == self.inputs.source_unit
+                    && self
+                        .inputs
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(self.ungrouped(receiver.expression()))
+                        .is_ok_and(|node| matches!(node.payload(), Expression::This))
+            }
+        }
+    }
+
     /// 插值片段里的 `String` 字段：具名字段链就地借用，临时父对象则先求值再借用。
     pub(in crate::ssa::refine::subset) fn interpolated_string_field(
         &mut self,

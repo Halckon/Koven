@@ -46,3 +46,17 @@ macOS arm64，LLVM 21.1.8；只选相关用例，其余交给 PR 的 CI。
 |---|---|
 | `lang-cli --test native_cli`：`narrowed elvis nullable value_class field_containers safe_ or_null loop_binding` | 507 例中 506 过；失败的 1 例是新用例误用了上面 E2/E3 的写法，改写后两个入口的结果随后与 SPEC-1399 一起复跑确认 |
 | Elvis、取出元素、可空列表、循环、资源值类等 9 个程序的 `leaks --atExit` | 0 泄漏 |
+
+## 后续更新（2026-12-29）
+
+独立复核发现途经值类的多层字段不能作接收者：`w.v.name.length` 报 `UnsupportedNode`，其中 `w` 为 `W(val v: S, val k: Int)`。原因是准入只认途经普通 class 的字段链，降级端本来就沿任意字段链逐层借用。现已接通，`w` 可以是形参、判空后的 `W?`、局部、`own` 形参、容器元素或循环绑定；`len(w.v.name)` 作借用实参同样可用。
+
+同根的 `this.name.length` 也已接通：此前值类方法体内连单层 `String` 字段都不能作接收者或借用实参。
+
+仍不支持，先绑定局部或改传临时值即可：
+
+- lambda 体内的字段接收者：`{ w -> w.name.length }`。
+- 具名的 MoveOnly 值类传给可空借用形参：`f(s)`，`f` 的形参为 `S?`；传临时值可用。
+- 普通 class 的 `Box<T>?`、`List<T>?` 字段：`class H(val o: Box<S>?, val t: Int)` 建值即报 `UnsupportedNode`，与读取方式无关。
+
+验收：`nested_value_class_strings_lend_in_place`（两个原生入口）。两条断言旧拒绝的 SSA 测试改为正向：`direct_readonly_string_field_is_lent_from_the_receiver` 与 `borrow_value_field_nested_string_is_lent_in_place`，核对就地借用、逐层归还且不复制。
