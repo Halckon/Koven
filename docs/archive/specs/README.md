@@ -1491,3 +1491,5 @@
 - [SPEC-1520](1520-v1-s3-iterate-places.md)：`for` 遍历字段、容器元素、`inout` 形参与函数调用结果
 - [SPEC-1521](1521-v1-s3-borrowed-result-reads.md)：借用结果直接用在只读位置
 - [SPEC-1522](1522-v1-n03-excluded-case-payload.md)：排除一个 case 后读取另一个 case 的载荷
+- [SPEC-1523](1523-v1-accepted-source-lowering.md)：前端接受的写法不再以内部错误结束
+- [SPEC-1524](1524-v1-recursive-container-storage.md)：枚举、值类与普通 class 经容器递归
