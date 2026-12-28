@@ -70,14 +70,9 @@ macOS arm64，与 [SPEC-1392](1392-v1-field-containers.md)、[SPEC-1395](1395-v1
 |---|---|
 | `lang-cli --test native_cli`：`tested_fields field_containers loop_binding when nullable result_ narrowed enum_ element_fields` | 579 过，0 败 |
 | `lang-cli --test project_cli`：`when nullable field enum result` | 48 过，0 败 |
-| `lang-frontend` 全部目标 | 4965 过，1 败，23 忽略 |
-| `lang-codegen --lib`：`when nullable lower_frontend type_plan field_ refine_subset container_operation tagged enum_` | 1759 过，1 败，8 忽略 |
+| `lang-frontend` 全部目标 | 4966 过，0 败，23 忽略 |
+| `lang-codegen --lib`：`when nullable lower_frontend type_plan field_ refine_subset container_operation tagged enum_` | 1760 过，0 败，8 忽略 |
 | 判定、改写、提前退出与临时父对象程序的 `leaks --atExit` | 31 个程序，0 泄漏，析构次序相符 |
 | 三个 crate 的 clippy（`--all-targets -D warnings`） | 通过 |
-
-两处失败的测试和它们检查的实现都与本片无改动，来自所合入的批次：
-
-- `nullable_map_tuple_value_comparison_uses_the_exact_shared_component` 仍断言 List 的 `for` 绑定不进入稳定流，与 SPEC-1395 不符。
-- `only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters` 断言的校验文案与 `map_inout.rs` 不一致。
 
 未跑全量 native 测试与 Linux，留给 PR 的 CI。
