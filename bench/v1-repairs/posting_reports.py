@@ -8,9 +8,9 @@ import sys
 from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
-# SPEC-1494, pinned on both hosts, including every prior successful report.
-PREVIOUS = "2ff82fcb5e87b6112ca3a7af534f7d31b95b7b53cf2b6b0897ccfdce66aaeab1"
-ADDED = {"regress/792.test#40"}
+# SPEC-1496, pinned on both hosts, including every prior successful report.
+PREVIOUS = "8101e51417abb96181c76765206cde86836afa209e4cd06f1ffcd8d420616381"
+ADDED = {"regress/1066.test#24", "regress/1177.test#31"}
 
 
 def validate(rows):

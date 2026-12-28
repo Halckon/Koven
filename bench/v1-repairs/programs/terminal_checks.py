@@ -10,6 +10,7 @@ import sys
 
 from commodity_cases import cases as commodities, rejects
 from ledger_terminal_cases import cases
+from unit_cases import cases as units
 from precision_cases import cases as precision_cases
 
 
@@ -45,7 +46,7 @@ def check(reference, candidate, out):
     fixture_root = Path(reference).parent.parent / "ledger/test"
     values = ((f"value-{i}-{label}", data.encode(), shlex.split(flags))
               for i, (label, data, flags) in enumerate(commodities(fixture_root)))
-    for key, data, args in chain(cases(), boundaries(), precision_cases(), values):
+    for key, data, args in chain(cases(), boundaries(), precision_cases(), values, units()):
         identity = sha256(data).hexdigest(), tuple(args)
         if key in rows or identity in seen:
             raise ValueError(("duplicate Ledger case", key))
@@ -68,7 +69,7 @@ def check(reference, candidate, out):
     print("commodity rejection controls", rejected)
     out.write_text(json.dumps(rows, indent=2) + "\n")
     print("terminal balances", len(rows) - len(failures), "/", len(rows), failures)
-    return int(len(rows) != 506 or rejected != 9 or bool(failures))
+    return int(len(rows) != 800 or rejected != 9 or bool(failures))
 
 
 if __name__ == "__main__":

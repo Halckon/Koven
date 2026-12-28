@@ -74,7 +74,7 @@ def check(up, app, output):
     output.write_text(json.dumps(rows, indent=2) + "\n")
     failures = [(r["group"], r["argv"]) for r in rows if not r["match"]]
     print("period reports", len(rows) - len(failures), "/", len(rows), failures[:8])
-    return int(len(rows) != 774 or bool(failures))
+    return int(len(rows) != 928 or bool(failures))
 
 
 if __name__ == "__main__":
