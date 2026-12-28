@@ -116,6 +116,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "cd6cf3f6aa4ca67640bb29d8a7b1872be07033f28afc0d178dbde581d0f78e06")
                     apply(("level-wal",),
                           "a69f122550be16dbc7fa6ed33904c1af21a5042a7cebe68f02f7b225876d3e50")
+                    apply(("lox-repl",),
+                          "492f31644f57633cb7d9045de7d6c4ab5e50fa02332d124e90ba844b1ae2166b")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
