@@ -229,6 +229,138 @@ fun main(): Unit {
     );
 }
 
+/// 来源是 `borrow val` 别名或它的字段、元素、Map 时，`return` 与 `?` 先归还来源、再结束别名，
+/// 最后析构别名所借的对象；循环体的局部仍最先析构。
+#[test]
+fn aliased_sources_end_before_the_alias_on_every_exit() {
+    check(
+        r#"class Grid(val rows: List<List<Res>>, val m: Map<Int, Res>)
+fun ck(n: Int): Result<Int, String> { if (n == 2) { return Err("two") }; return Ok(n) }
+fun field(b: Box2): Int {
+    borrow val a = b
+    for (x in a.xs) { val l = Res(50 + x.n); if (x.n == 2) { return x.n } }
+    return 0
+}
+fun element(g: Grid): Int { borrow val a = g; for (x in a.rows[1]) { val l = Res(60); return x.n }; return 0 }
+fun pairs(g: Grid): Int { borrow val a = g; for ((k, v) in a.m) { val l = Res(70); return k + v.n }; return 0 }
+fun whole(g: Grid): Int { borrow val a = g.m; for ((k, v) in a) { return k }; return 0 }
+fun propagate(n: Int): Result<Int, String> {
+    val b = Box2(mutableListOf(Res(n)), mutableMapOf(), 0)
+    borrow val a = b
+    for (x in a.xs) { val l = Res(80); println("${ck(x.n)?}") }
+    return Ok(9)
+}
+fun nested(): Int {
+    for (y in listOf(1, 2)) {
+        val b = Box2(mutableListOf(Res(y)), mutableMapOf(), 0)
+        borrow val a = b
+        for (x in a.xs) { for (z in a.xs) { if (y == 2) { return x.n + z.n } } }
+    }
+    return 0
+}
+fun main(): Unit {
+    println("${field(Box2(mutableListOf(Res(1), Res(2)), mutableMapOf(), 0))}")
+    val g = Grid(listOf(listOf(Res(3)), listOf(Res(4))), mapOf(5 to Res(6)))
+    println("${element(g)} ${pairs(g)} ${whole(g)}")
+    val good = propagate(1)
+    println("${good is Ok}")
+    val bad = propagate(2)
+    println("${bad is Ok}")
+    println("${nested()}")
+}
+"#,
+        b"~51\n~52\n~box\n~2\n~1\n2\n~60\n~70\n4 11 5\n1\n~80\n~box\n~1\ntrue\n~80\n~box\n~2\nfalse\n~box\n~1\n~box\n~2\n4\n~6\n~4\n~3\n",
+    );
+}
+
+/// Map 循环与顺序循环互套时，内层的 `return` 逐层归还两种来源。
+#[test]
+fn map_and_sequential_loops_return_from_either_nesting() {
+    check(
+        r#"fun outer(m: Map<Int, Res>): Int {
+    for ((k, v) in m) { for (x in listOf(Res(3), Res(4))) { val l = Res(7); if (x.n == 4) { return k + x.n + v.n } } }
+    return 0
+}
+fun inner(m: Map<Int, Res>, xs: List<Res>): Int {
+    for (x in xs) { for ((k, v) in m) { val l = Res(8); return k + x.n + v.n } }
+    return 0
+}
+fun both(b: Box2): Int {
+    borrow val a = b
+    for ((k, v) in a.m) { for (x in a.xs) { return v + x.n } }
+    return 0
+}
+fun main(): Unit {
+    val m = mapOf(1 to Res(2))
+    println("${outer(m)}")
+    println("${inner(m, listOf(Res(5)))}")
+    println("${both(Box2(mutableListOf(Res(6)), mutableMapOf("a" to 1), 0))}")
+}
+"#,
+        b"~7\n~7\n~4\n~3\n7\n~8\n~5\n8\n~box\n~6\n7\n~2\n",
+    );
+}
+
+/// 根在循环前经分支合流或外层回边重绑后，仍是循环期间的同一个对象，兄弟字段可写。
+#[test]
+fn a_rebound_root_keeps_its_sibling_fields_writable() {
+    check(
+        r#"fun mk(n: Int): Box2 { return Box2(mutableListOf(Res(n), Res(n + 1)), mutableMapOf(), n) }
+fun merged(again: Boolean): Unit {
+    var c = mk(1)
+    if (again) { c = mk(10) }
+    for (x in c.xs) { c.n += x.n; c.m["k"] = c.n }
+    println("${c.n} ${c.m.size}")
+}
+fun main(): Unit {
+    merged(true)
+    merged(false)
+    var c = mk(20)
+    for (y in listOf(1, 2)) {
+        for (x in c.xs) { c.n += x.n }
+        println("${c.n}")
+        c = mk(30)
+    }
+}
+"#,
+        b"~box\n~2\n~1\n31 1\n~box\n~11\n~10\n4 1\n~box\n~2\n~1\n61\n~box\n~21\n~20\n91\n~box\n~31\n~30\n~box\n~31\n~30\n",
+    );
+}
+
+/// 遍历 `g[0]` 时替换 `g[1]` 合法，但验证器还证明不了元素内部与兄弟元素不相交：
+/// 须报明确的不支持，不得以内部模型错误失败。
+#[test]
+fn replacing_a_sibling_element_of_the_source_is_reported_as_unsupported() {
+    let directory = TestDirectory::create();
+    let source = directory.join("sibling.ko");
+    let executable = directory.join("sibling");
+    for body in [
+        "var g = mutableListOf(mutableListOf(1), mutableListOf(2)); for (x in g[0]) { g[1] = mutableListOf(x) }",
+        "var h = H(mutableListOf(mutableListOf(1), mutableListOf(2))); for (x in h.g[0]) { h.g[1] = mutableListOf(x) }",
+    ] {
+        fs::write(
+            &source,
+            format!(
+                "class H(var g: MutableList<MutableList<Int>>)\nfun main(): Unit {{ {body} }}\n"
+            ),
+        )
+        .unwrap();
+        let checked = run([OsStr::new("check"), source.as_os_str()]);
+        assert!(checked.status.success(), "{body}\n{checked:?}");
+        let output = run([
+            OsStr::new("build"),
+            source.as_os_str(),
+            OsStr::new("-o"),
+            executable.as_os_str(),
+        ]);
+        assert!(!output.status.success(), "{body}\n{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("UnsupportedNode"),
+            "{body}\n{output:?}"
+        );
+    }
+}
+
 /// 循环体内改写来源、来源的外层或整个根都与来源借用冲突。
 #[test]
 fn mutating_the_source_inside_the_loop_is_rejected() {

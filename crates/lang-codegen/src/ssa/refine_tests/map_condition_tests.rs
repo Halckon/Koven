@@ -917,8 +917,9 @@ fn refined_temporary_map_when_for_does_not_depend_on_an_uncalled_swap() {
 fn map_provider_capability_is_checked_at_the_reached_for() {
     let provider = r#"
         class Holder(val entries: Map<String, String>)
-        fun scan(holder: Holder): Unit {
-            for ((key, value) in holder.entries) {
+        fun make(): Holder { return Holder(mapOf<String, String>()) }
+        fun scan(): Unit {
+            for ((key, value) in make().entries) {
                 println(key)
                 println(value)
             }
@@ -931,9 +932,7 @@ fn map_provider_capability_is_checked_at_the_reached_for() {
         assert_eq!(code, Some(0));
         assert_eq!(stdout, "entry\n");
 
-        let text = format!(
-            "package p\n{provider}\nfun main(): Unit {{ val holder = Holder(mapOf<String, String>()); scan(holder) }}{suffix}"
-        );
+        let text = format!("package p\n{provider}\nfun main(): Unit {{ scan() }}{suffix}");
         let mut sources = SourceMap::new();
         let (source, file) = parsed(&mut sources, "p/main.ko", &text);
         let inputs = [SourceUnitInput::new("root", "p/main.ko", source, &file)];
@@ -944,13 +943,13 @@ fn map_provider_capability_is_checked_at_the_reached_for() {
             &sources, &inputs, &names, &type_env, &typed, &owned, entry,
         )
         .err()
-        .expect("reached field provider is unsupported");
+        .expect("reached temporary field provider is unsupported");
         assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
         assert!(
             sources
                 .slice(error.span.expect("Map for origin"))
                 .unwrap()
-                .starts_with("for ((key, value) in holder.entries)")
+                .starts_with("for ((key, value) in make().entries)")
         );
     }
 }

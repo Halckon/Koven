@@ -502,9 +502,7 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
         span: Span,
     ) -> Result<bool, LoweringError> {
-        use lang_frontend::ownership_checking::{
-            UnitIterationCleanupAction as Action, UnitLoanTarget,
-        };
+        use lang_frontend::ownership_checking::UnitIterationCleanupAction as Action;
         if self.loops.is_empty() || self.result_source_loans.is_empty() {
             return Ok(false);
         }
@@ -521,19 +519,14 @@ impl Builder<'_, '_> {
             let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
                 continue;
             };
-            let Some(seq) = frame.seq_for else { continue };
-            let Some(plan) = self.inputs.ordinary_iteration(*statement) else {
+            if frame.seq_for.is_some_and(|seq| seq.range_source.is_some()) {
                 continue;
-            };
-            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
-                continue;
-            };
-            if place.is_root()
-                && seq.source_view.is_none()
-                && seq.range_source.is_none()
-                && self.result_source_loans.contains_key(&place.root())
+            }
+            // 来源可以是别名本身，也可以是它的字段或元素；Map 循环同样先归还来源。
+            if let Some(alias) = self.iteration_source_symbol(*statement)?
+                && self.result_source_loans.contains_key(&alias)
             {
-                last_use.insert(place.root(), index + 1);
+                last_use.insert(alias, index + 1);
             }
         }
         let ends = self.inputs.owned.borrow_results().ends();

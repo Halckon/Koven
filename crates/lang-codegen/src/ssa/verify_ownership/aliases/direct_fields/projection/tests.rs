@@ -19,7 +19,7 @@ const KIDS: usize = 3;
 const COUNT: usize = 4;
 
 /// `class Node(child: Node, other: Node, maybe: Node?, kids: MutableList<Node>, count: Int)`，
-/// 函数形参依次为 `inout Node`、自有 `Node`、`Boolean` 与下标 `Int`。
+/// 函数形参依次为 `inout Node`、自有 `Node`、`Boolean`、下标 `Int` 与另一个自有 `Node`。
 struct Graph {
     program: Program,
     module: ModuleId,
@@ -89,6 +89,7 @@ impl Graph {
                     EntityType::Value(node),
                     EntityType::Value(flag),
                     EntityType::Value(count),
+                    EntityType::Value(node),
                 ],
                 origin.clone(),
             )
@@ -153,7 +154,10 @@ impl Graph {
 
     /// 自有局部对象字段的借用。
     fn owned_field(&mut self, field: usize, kind: LoanKind) -> LoanId {
-        let owner = as_value(self.parameter(1));
+        self.field_of(as_value(self.parameter(1)), field, kind)
+    }
+
+    fn field_of(&mut self, owner: ValueId, field: usize, kind: LoanKind) -> LoanId {
         let base = as_place(self.append(
             Operation::HeapPayloadPlace { owner },
             EntityType::Place(self.payload),
@@ -175,11 +179,20 @@ impl Graph {
 
     /// 本测试不经过分支转交自有对象，先行析构。
     fn drop_owner(&mut self) {
-        let owner = as_value(self.parameter(1));
+        for index in [1, 4] {
+            self.drop_value(as_value(self.parameter(index)));
+        }
+    }
+
+    fn drop_value(&mut self, owner: ValueId) {
         let (block, origin) = (self.block, self.origin.clone());
         self.function_mut()
             .append_instruction(block, Operation::Drop { owner }, vec![], origin)
             .unwrap();
+    }
+
+    fn slot(&self, block: BlockId, index: usize) -> EntityId {
+        self.function().block(block).unwrap().parameters[index]
     }
 
     fn terminate(&mut self, kind: TerminatorKind) {
@@ -409,5 +422,64 @@ fn element_fields_never_escape_their_container_field() {
         let (disjoint, errors) = g.finish(inner, direct);
         assert!(!disjoint, "field {second}");
         assert_ne!(errors, "", "field {second}");
+    }
+}
+
+/// 合流点的参数就是遍历期间的唯一对象：循环头与循环体的参数归一到它，兄弟字段可写。
+/// 回边若换来另一个对象，循环内的参数便不再是被借用的那个，不得给出不相交证明。
+#[test]
+fn a_merged_owner_keeps_one_identity_until_the_loop_rebinds_it() {
+    for (swapped, written, accepted) in [
+        (false, OTHER, true),
+        (false, CHILD, false),
+        (true, OTHER, false),
+        (true, CHILD, false),
+    ] {
+        let mut g = Graph::new();
+        let flag = as_value(g.parameter(2));
+        let owned = EntityType::Value(g.node);
+        let owners = [g.parameter(1), g.parameter(4)];
+        let shared = lend(LoanKind::Shared, g.node);
+        let join = g.add_block(vec![owned, owned]);
+        let header = g.add_block(vec![owned, owned, shared]);
+        let body = g.add_block(vec![owned, owned, shared]);
+        let exit = g.add_block(vec![owned, owned, shared]);
+        let edge = |target, arguments| Edge { target, arguments };
+        // 两条入边交换两个对象，`join` 的每个参数都有两个可能的来源。
+        g.terminate(TerminatorKind::Conditional {
+            condition: flag,
+            when_true: edge(join, owners.to_vec()),
+            when_false: edge(join, vec![owners[1], owners[0]]),
+        });
+        g.block = join;
+        let first = g.slot(join, 0);
+        let source = g.field_of(as_value(first), CHILD, LoanKind::Shared);
+        let entry = vec![first, g.slot(join, 1), EntityId::Loan(source)];
+        g.terminate(TerminatorKind::Branch(edge(header, entry)));
+        let carried = |g: &Graph, block| (0..3).map(|i| g.slot(block, i)).collect::<Vec<_>>();
+        g.block = header;
+        let current = carried(&g, header);
+        g.terminate(TerminatorKind::Conditional {
+            condition: flag,
+            when_true: edge(body, current.clone()),
+            when_false: edge(exit, current),
+        });
+        g.block = body;
+        let mut next = carried(&g, body);
+        let direct = g.field_of(as_value(next[0]), written, LoanKind::Exclusive);
+        g.end(direct);
+        let loan = as_loan(next[2]);
+        if swapped {
+            next.swap(0, 1);
+        }
+        g.terminate(TerminatorKind::Branch(edge(header, next)));
+        g.block = exit;
+        let (disjoint, errors) = g.finish(loan, direct);
+        assert_eq!(disjoint, accepted, "swapped={swapped} field {written}");
+        assert_eq!(
+            errors.is_empty(),
+            accepted,
+            "swapped={swapped} field {written}: {errors}"
+        );
     }
 }

@@ -109,16 +109,43 @@ impl Builder<'_, '_> {
 
     /// 字段链或下标链的根若已判空收窄，来源就借自它的视图。
     fn iteration_root_view(&mut self, source: ExpressionId) -> Result<Option<Slot>, LoweringError> {
+        match self.iteration_root(source)? {
+            Some(root) => self.narrowed_view(root),
+            None => Ok(None),
+        }
+    }
+
+    /// 来源表达式的字段链或下标链之根；根不是具名位置时没有。
+    fn iteration_root(&self, source: ExpressionId) -> Result<Option<ExpressionId>, LoweringError> {
         let mut root = self.ungrouped_expr(source)?;
         loop {
             root = match self.node(root)?.0 {
                 Expression::Member { receiver, .. } | Expression::Index { receiver, .. } => {
                     self.ungrouped_expr(receiver)?
                 }
-                Expression::Name | Expression::This => return self.narrowed_view(root),
+                Expression::Name | Expression::This => return Ok(Some(root)),
                 _ => return Ok(None),
             };
         }
+    }
+
+    /// 外围循环 `statement` 的来源写在哪个名字上。Map 计划里的位置已归一到别名所借的对象，
+    /// 这里按源码取别名自身。
+    pub(in crate::ssa::refine::build) fn iteration_source_symbol(
+        &self,
+        statement: UnitStatementId,
+    ) -> Result<Option<UnitSymbolId>, LoweringError> {
+        let source = match self.inputs.owned.map_iteration(statement) {
+            Some(plan) => plan.descriptor().source(),
+            None => match self.inputs.ordinary_iteration(statement) {
+                Some(plan) => plan.descriptor().source(),
+                None => return Ok(None),
+            },
+        };
+        let Some(root) = self.iteration_root(source.expression())? else {
+            return Ok(None);
+        };
+        Ok(self.reference(self.node(root)?.1).ok())
     }
 
     /// 外围各循环的来源位置。
@@ -152,7 +179,8 @@ impl Builder<'_, '_> {
             .is_ok_and(|symbol| self.iterates_field_of(symbol)))
     }
 
-    /// 外围是否有循环的来源位于字段链 `chain` 之内。`this` 的字段以自身为位置的根。
+    /// 外围是否有循环的来源位于字段链 `chain` 之内（更内层的字段，或其元素）。
+    /// `this` 的字段以自身为位置的根。
     pub(in crate::ssa::refine::build) fn iterates_inside(
         &self,
         chain: ExpressionId,
@@ -178,7 +206,8 @@ impl Builder<'_, '_> {
         path.reverse();
         Ok(self.iterated_places().any(|place| {
             let mut steps = std::iter::once(place.root()).chain(place.fields().iter().copied());
-            path.iter().all(|&step| steps.next() == Some(step)) && steps.next().is_some()
+            path.iter().all(|&step| steps.next() == Some(step))
+                && (steps.next().is_some() || place.as_field_path().is_none())
         }))
     }
 
