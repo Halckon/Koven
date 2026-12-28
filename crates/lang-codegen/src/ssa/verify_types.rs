@@ -807,6 +807,7 @@ pub(in crate::ssa) mod module {
             (errors.len() == module_before).then(|| closure_escape::TypeCaptures::compute(module));
 
         let trusted_entry_fields = closure_content::trusted_entry_fields(module);
+        let projected_returns = crate::ssa::verify_ownership::projection_returns(module);
 
         for (function_index, function) in module.functions.iter().enumerate() {
             if function.id.module() != module.id || function.id.index() != function_index {
@@ -831,6 +832,7 @@ pub(in crate::ssa) mod module {
                         function,
                         types,
                         trusted_entry_fields.get(&function.id),
+                        &projected_returns,
                         errors,
                     );
                     if errors.len() == before {

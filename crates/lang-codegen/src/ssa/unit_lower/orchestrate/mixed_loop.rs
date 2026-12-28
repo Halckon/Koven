@@ -180,5 +180,12 @@ pub(in crate::ssa::unit_lower) fn emit<'a>(
         selection.proof,
         selection.final_types,
         selection.site,
-    )
+    )?;
+    // This prepared path returns before the ordinary planned-body route
+    // observer. Record only the actual successful Refine emission; the
+    // existing observer binds this exact FunctionId to its planned source
+    // and verifies that identity on the final native object's Program.
+    #[cfg(feature = "project-route-observation-test-support")]
+    super::super::generated_source_identity::project::refined(function, None);
+    Ok(())
 }

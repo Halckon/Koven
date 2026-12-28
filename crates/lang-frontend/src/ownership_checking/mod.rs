@@ -31,9 +31,10 @@ mod compilation_unit;
 pub mod kernel_projection;
 
 pub use compilation_unit::{
-    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedLoopResource,
-    PreparedNullableLexicalResource, PreparedPartialResource, PreparedResourceColumn,
-    PreparedWhenResource, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling,
+    PreparedLoopResource, PreparedNullableLexicalResource, PreparedPartialResource,
+    PreparedResourceColumn, PreparedWhenResource, UnitBoxSharedArgumentFact,
+    UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;

@@ -3,6 +3,7 @@ mod argument_contracts;
 #[cfg(test)]
 mod array_iteration_work;
 mod borrow_return_origins;
+mod companion_members;
 #[cfg(test)]
 mod construction_work;
 mod direct_call_ends;
@@ -13,6 +14,8 @@ mod forwarded_sources;
 pub(super) mod guarded_capture_work;
 #[cfg(test)]
 mod nullable_when_work;
+mod r05_typed;
+mod r06_typed;
 #[cfg(test)]
 pub(super) mod range_use_work;
 pub(super) mod temporary_regions;
@@ -70,6 +73,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     ordinary: OnceCell<Option<Vec<ScopeRows>>>,
     conditional: OnceCell<Option<Vec<ScopeRows>>>,
     emission: OnceCell<HashMap<UnitDropPoint, Vec<usize>>>,
+    unique_named_drops: OnceCell<HashMap<UnitSymbolId, Option<usize>>>,
     direct_unwinds: OnceCell<UnwindIndex>,
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
@@ -80,6 +84,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     factory_capture_rows: OnceCell<factory_callee::Rows>,
     factory_initializers: RefCell<factory_callee::Initializers>,
     borrow_return_origins: OnceCell<borrow_return_origins::Rows>,
+    companion_members: OnceCell<companion_members::Rows>,
     forwarded_sources: OnceCell<forwarded_sources::Rows>,
     direct_call_ends: OnceCell<direct_call_ends::Rows>,
     temporary_regions: OnceCell<temporary_regions::Rows>,
@@ -92,6 +97,10 @@ pub(in crate::ssa) struct RefineDropIndex {
     nullable_when_descriptors: OnceCell<HashMap<UnitExpressionId, usize>>,
     nullable_when_uses: OnceCell<HashMap<UnitExpressionId, Vec<usize>>>,
     construction_roots: OnceCell<HashMap<UnitExpressionId, Option<usize>>>,
+    r05_typed_effects: OnceCell<HashSet<UnitExpressionId>>,
+    r05_constructions: OnceCell<r06_typed::Rows>,
+    r06_projections: OnceCell<r06_typed::Rows>,
+    r06_containers: OnceCell<r06_typed::Rows>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,
@@ -500,6 +509,31 @@ impl RefineDropIndex {
             index
         });
         facts.get(*index.get(&key)?)
+    }
+
+    /// Match the planner's unique named-row rule, retaining global ambiguity.
+    /// Built once for the original Unit rows; a second Named drop at any point
+    /// makes this owner ineligible for the guarded lexical proof.
+    pub(super) fn unique_named_drop<'a>(
+        &self,
+        symbol: UnitSymbolId,
+        facts: &'a [UnitDropFact],
+    ) -> Option<&'a UnitDropFact> {
+        let index = self.unique_named_drops.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (ordinal, drop) in facts.iter().enumerate() {
+                if let UnitDropTarget::Named(owner) = drop.target() {
+                    index
+                        .entry(owner)
+                        .and_modify(|prior| *prior = None)
+                        .or_insert(Some(ordinal));
+                }
+            }
+            index
+        });
+        facts
+            .get((*index.get(&symbol)?)?)
+            .filter(|row| row.target() == UnitDropTarget::Named(symbol))
     }
 
     /// Keep original ordinals in publication order. Consumption remains per builder.

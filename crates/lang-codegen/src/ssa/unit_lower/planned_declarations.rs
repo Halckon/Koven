@@ -323,7 +323,23 @@ pub(super) fn declare(
                 None
             };
             let thin = source_plan.thin_owned_worker(instance.key());
-            let ty = if let Some(thin) = thin {
+            let staged = super::ordinary_identity_abi::parameter(
+                module,
+                &mut types,
+                typed,
+                &source_plan,
+                &callable_abi,
+                &instance,
+                symbol,
+                concrete,
+                parameter.mode(),
+                parameter_types.len(),
+                scoped_ty.is_some() || thin.is_some(),
+                parameter.span(),
+            )?;
+            let ty = if let Some(staged) = staged {
+                staged
+            } else if let Some(thin) = thin {
                 let refuse = || lowering_error(LoweringErrorKind::MissingFact, parameter.span());
                 if scoped_ty.is_some()
                     || thin.delivery.destination().1 != symbol
@@ -590,7 +606,7 @@ pub(super) fn declare(
         }
     }
     callable_abi.record_stored(stored);
-    Ok(DeclaredUnit {
+    let declared = DeclaredUnit {
         types,
         function_ids,
         callable_returns,
@@ -605,5 +621,16 @@ pub(super) fn declare(
         rotating,
         direct_borrowed,
         callable_plans,
-    })
+    };
+    if let Some(authored) = declared.source_plan.staged_identity_authored()? {
+        super::ordinary_identity_abi::check_identity_declarations(
+            module,
+            parsed_by_source,
+            names,
+            typed,
+            &declared,
+            authored,
+        )?;
+    }
+    Ok(declared)
 }

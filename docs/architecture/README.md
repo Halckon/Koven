@@ -69,7 +69,13 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | 单/双临时 String caller 的精确路由与非空 Complete1 核验 | [Temporary loan production receipts](temporary-loan-production-receipts.md) |
 | unit planning、typed SSA、LLVM、runtime | [SSA、Codegen 与 Runtime](ssa-codegen-runtime.md)、[中立 lowering 支撑](lowering-support.md) |
 | 所有权细化层、子集分流与 inline nullable 表示 | [所有权细化层](ownership-refinement.md)、[E3 当前对账](ownership-refinement-status.md)、[终态差距快照](ownership-refinement-gaps.md)、[生命周期事实审计](ownership-lifetime-audit.md)、[索引后复制字段读取](indexed-copy-field-read.md) |
-| D10/E2/E3 退役阻塞和暂留证据 | [Unit 管线退役阻塞账本](unit-retirement-blockers.md)、[D10 闭包与旧入口证据](unit-retirement-d10-evidence.md)、[E2 借用交接证据](unit-retirement-e2-evidence.md) |
+| D10/E2/E3 退役阻塞和暂留证据 | [Unit 管线退役阻塞账本](unit-retirement-blockers.md)、[D10 剩余核销清单](unit-retirement-d10-checklist.md)、[D10 R03/R04 实测证据](unit-retirement-d10-r03-r04-evidence.md)、[D10 闭包与旧入口证据](unit-retirement-d10-evidence.md)、[E2 借用交接证据](unit-retirement-e2-evidence.md) |
+| D10 R01 同根转发剩余实际路由 | [R01 实测](unit-retirement-d10-r01-residual-evidence.md) |
+| D10 R07 原样 Project 与三 main 路由诊断 | [D10 R07 实测证据](unit-retirement-d10-r07-evidence.md) |
+| D10 三 main 定向部分迁移 | [D10 R03/R04 调用方实测](unit-retirement-d10-driver-evidence.md) |
+| D10 R03/R05/R06 与 R09 后继定向实际核销 | [D10 新批实测证据](unit-retirement-d10-r03-r09-evidence.md) |
+| D10 R05 全源实际首拒及旧结构迁移边界 | [D10 R05/R14 实测](unit-retirement-d10-r05-full-evidence.md) |
+| D10 R05/R06 原样邻控路由诊断 | [D10 R05/R06 实测证据](unit-retirement-d10-r05-r06-evidence.md) |
 | N1a 连续范围的类型、来源与阶段能力门 | [范围 carrier](range-carrier.md) |
 | `koven.algorithms` 只读集合算法的标准源、转发形状与 native 边界 | [只读集合算法](collection-algorithms.md) |
 | 普通借用结果的短期同步实参消费与source终止 | [同步Borrow实参](synchronous-borrow-result-arguments.md)、[Range 内联借用来源](inline-range-borrow-result-sources.md) |

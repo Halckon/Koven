@@ -687,7 +687,10 @@ fn nested_map_field_projected_child_ends_before_consuming_owner() {
 
 #[test]
 fn nested_map_field_projected_child_rejects_owner_consumption_while_live() {
-    let positive = nested_projected_map_field_child();
+    reject_projected_child_owner_consumption(&nested_projected_map_field_child());
+}
+
+fn reject_projected_child_owner_consumption(positive: &str) {
     let before = "        println(child)\n    }\n    consumeTable(table)";
     assert_eq!(positive.matches(before).count(), 1);
     let source = positive.replacen(
@@ -766,4 +769,44 @@ fn nested_map_field_projected_child_rejects_owner_consumption_while_live() {
             assert_no_build_temporaries(dir.path());
         }
     }
+}
+
+// BR-X01: one additional stable owner field; no change to the existing two-field fixture.
+fn three_field_projected_map_child() -> String {
+    let mut source = nested_projected_map_field_child();
+    for (before, after) in [
+        (
+            "fun consumeTable(own table: Table)",
+            "class Store(val table: Table)\nfun consumeTable(own table: Store)",
+        ),
+        (
+            r#"val table = Table(Bucket(mutableMapOf("key" to Packet("left"))))"#,
+            r#"val table = Store(Table(Bucket(mutableMapOf("key" to Packet("left")))))"#,
+        ),
+        (
+            "table.bucket.values.requireValue(key)",
+            "table.table.bucket.values.requireValue(key)",
+        ),
+    ] {
+        assert_eq!(source.matches(before).count(), 1);
+        source = source.replacen(before, after, 1);
+    }
+    source
+}
+
+#[test]
+#[ignore = "BR-X01 exact additional-field native admission probe; not yet measured"]
+fn three_field_projected_map_child_ordinary_entries() {
+    let source = three_field_projected_map_child();
+    run_nested_map_field_case(
+        "brx01-three-field-projected-child",
+        &source,
+        b"left\nconsumed\n",
+    );
+}
+
+#[test]
+#[ignore = "BR-X01 exact additional-field active-borrow negative probe; not yet measured"]
+fn three_field_projected_map_child_keeps_outer_root_frozen() {
+    reject_projected_child_owner_consumption(&three_field_projected_map_child());
 }

@@ -4,6 +4,8 @@
 
 早期对账基线：main `dd519fc3`（#917，Guide v0.96）。语义依据为 [Guide 10](../../docs/guide/10-ownership-borrowing-drop.md)。[E3 清单](../refine-extended/coverage-checklist.md) 复用同一份源码，另记 Refine 路由与原生行为。这里不替代 [v1 Roadmap](../../docs/roadmap/v1.json) 或 [退役登记](../../docs/architecture/unit-retirement-blockers.md)。
 
+后续独立 [E2/E3 剩余组合逐项核销清单](residual-composition-checklist.md) 统一登记 28 个候选组合、优先级和核销条件；不改变本页原历史证据。
+
 ## 交付状态与证据边界
 
 [#922](https://github.com/Halckon/Koven/pull/922) 已以 `3f11e1b03f74b67e717d1ed6c1d4cc8e879fa207` 合入 main。
@@ -62,7 +64,7 @@ ce22 相对 9867 的普通编译路径、FE/CG/CLI 其余定向测试及文档�
 
 #### 2026-12-27 晚 · 交付编号行政对账（不改变实施合同）
 
-#1000（`36b8207c`）已使用 1438–1443、1445；V1 独立分支 `6d829a01` / `f0814764` 已分别使用 1437 / 1444，#998 使用 1433–1436。为避免同号不同合同，#999 当前六项活动 Spec 改号：CF-01 1437 → 1446，LP bare Return 1438 → 1447，CB FE-only 1440 → 1448，LP bare Break 1441 → 1449，LP common-tail Borrow 1442 → 1450，held reverse 1443 → 1451。历史上文及表格证据仍标记当时所用的旧编号，所有实测 SHA 与分母不变；表格活动链接指向新号。后续独立批次 cursor / CB Refine / BR-X02 原 1439 / 1444 / 1445 暂拟 1452 / 1453 / 1454，交付前另行核号，未纳入本 PR。此次仅编号、引用、生成索引和既有测试注释/ignore reason 行政同步，不改变 Guide v0.103、语言合同、测试选择或忽略状态，也不是新的实现或验收。
+#1000（`36b8207c`）已使用 1438–1443、1445；V1 独立分支 `6d829a01` / `f0814764` 已分别使用 1437 / 1444，#998 使用 1433–1436。为避免同号不同合同，#999 当前六项活动 Spec 改号：CF-01 1437 → 1446，LP bare Return 1438 → 1447，CB FE-only 1440 → 1448，LP bare Break 1441 → 1449，LP common-tail Borrow 1442 → 1450，held reverse 1443 → 1451。历史上文及表格证据仍标记当时所用的旧编号，所有实测 SHA 与分母不变；表格活动链接指向新号。后续独立批次 cursor / CB Refine / BR-X02 原 1439 / 1444 / 1445 暂拟 1452 / 1453 / 1454（#1002 合入后已重新核号为 1491 / 1492 / 1493；已合入的 1446–1451 原样保留），交付前另行核号，未纳入本 PR。此次仅编号、引用、生成索引和既有测试注释/ignore reason 行政同步，不改变 Guide v0.103、语言合同、测试选择或忽略状态，也不是新的实现或验收。
 
 | 顺序 / 条目 | 已知真实缺口与当前证据 | 下一条核销条件 |
 | --- | --- | --- |
@@ -153,3 +155,177 @@ sink 析构；旧两根对照仍通过。旧 `i >= 3` 仍待核销，outer-live 
 跨轮或 Project 实际 lowering 路由。外层 owner + fresh carrier + break 组合在 `50d81a3a` 正例失败、消费后复用负控通过；`0c0dc1b2` 已实际定位 break/header/自然出口同一 owner 的四项事实，当时仍有 deferred 且未发布 plan。后继 `4c8710b6` 已实际发布生产 Break receipt、核对原始代际退役，并通过原 break 正例/错误消费对照双入口和旧 Continue 邻控；仅一 invariant outer + 一 fresh carrier 有界切片，本地核销待交付，不开放一般跨轮生成或 peer/return 组合。参阅 [2026-12-23 本地证据增量](../refine-extended/coverage-checklist.md#2026-12-23-本地证据增量尚非-main-交付)：同一张增量账本记录 CF-01、LP-01、CB-01 最新候选、实际验证与余项，不在两页重复累计证据。
 
 每项记录负责人、原样输入或选择器、候选 SHA、实际入口、正反断言和证据。区分待开发、本地已测、PR 未合、已合入、默认未启用；未运行、失败和跳过不算核销。
+
+### 2026-12-27 22:43 SGT · 独立后继批实际证据（未推送）
+
+基于 #999 已推送 head `5e92902e36835e58aa89c171416026805798b07a`、官方 main `6669b4dde0e37ebbe48917d18a278c57de62f101`。合批 `e99122d3` 文档门禁因四旧编号链接失败（SHA-256 `5ee71d2ce136d6420f1c5e15bbf4b687916f06f9ca58d7f1ea78163cd2a44405`）；仅修链接的 `d01f107c` 实际文档2811 PASS（`4c39774cc8c74625536e5eb83ecf4d0eafaa4416881fdfd8fe650540f1a2278c`）、行数 PASS（`dfbc7173b277e502936e2199e0ed08d699537ad9d246de8e183c5e37be48339d`），后在 all-target 检查报 BR-X01 测试 E0521（`ece20ecd48167d8b3e9c4548a83e7b66867aa1b2d73b69e834e9fc9888af88eb`），未执行测试。只修测试源捕获生命周期的 `c49c69a573254318eb104c44c17aaa6ceaa2b97c`（tree `c4a5a463e4d4a7736619f255620c7f31afd4c86b`）实际 all-target check PASS（`4521fc735b255b12f06ee228c7bc30f9d104caa60c310a85196515616606d150`）、fmt/diff PASS、编译 FE/CG/CLI（`a9672eeb8bf3333a7eee808ff6b690cf5aaa306e6071b4c23dcb818b5b98d17f`、`05e984934a4b9f3a0e9623b43a658cb3eb1cf0419073f74311cbd08f8c42b218`、`c30605cf4beff9f2de05fa3fd7356e0f53e01dbc76d0c7fb032957903c89b181`）。下表均归该候选，先 FE4/4、CG13/13，外部构建占用前停于首个 CLI，后续同一实际二进制续跑。
+
+| 定向分母 | 日志 SHA-256（按 selector） |
+| --- | --- |
+| FE · 游标2/2 | `cursor_rebind_call_retains_actual_source_and_all_return_field_origins` `787333baf20271459c4fcd18c451aed61ac1d33b3bb4c6e713520bdb42edd6c2`；`cursor_rebind_call_keeps_existing_root_and_noncontinuation_diagnostics` `5533b19bfce8d971e2709c5d361148998e8347bd0849c133e860505ba98aa43f` |
+| FE · retained Map普通凭据2/2 | `ordinary_validated_retained_map_receipt_uses_actual_unit_rows` `2ee485b0404bb65e0f549f984058676449de5b06143ed27bc694ba5772e9669d`；`ordinary_retained_map_publication_rejects_ambiguous_and_missing_actual_rows` `7374b6e40420b3a49720ccbef5be540edcb95f17b3d328ddb44120bb1169ef55` |
+| CG · 游标8/8 | `real_return_rows_refuse_missing_duplicate_or_wrong_operand` `104869e926714f66a487dfd8682bdf76ee0802c2e72be056fff198f7a7dfefe1`；`static_field_return_can_rebase_while_the_old_cursor_is_live` `f7ca723819c28cf44ef31d505cb48663a3bfc2cb54864b2092fac2801ebb017f`；`field_return_does_not_authorize_the_wrong_actual_source_or_root` `cabac2e5426321f059c250b2e8dddf73f9b335d3e6927a3dfaf90d7dfc27b4b0`；`every_callee_return_path_must_be_a_field_not_a_forwarded_call` `64511c6e3b95b0b73c2db49f383f5d32c9b0804008322d5cbb7a3c60fc31f145`；`a_nullable_return_path_cannot_be_silently_ignored` `861d08a27f890a146c69e5d1c529ca0311b4969e65797d813087a4748a9e4fd8`；`rebase_field_call_must_not_end_its_source_before_the_child` `7b851e919dc472b114a5a72559035f1b8f31b8a397085863ec9f6e145afd184b`；`source_cursor_rebind_reaches_real_ordinary_callee_and_rebase` `49726247acdfee41d88e2f12e1d89e67785a02b9bfa1bcb38c93436f2b899e1b`；`only_owned_storage_projections_may_be_rebased` `f315c35733458e725419a5fbc142608a9dc78f35e84bfeaf95cec93bc33a6569` |
+| CG · retained Map计划与物理3/3 | `retained_map_choice_freezes_exact_two_arms_without_a_single_runtime_origin` `18acba3ff361d3e2d17ce7321185dc438bfff975408c41963fb85ef236d3f324`；`retained_map_choice_does_not_reserve_tokens_for_unsealed_guard` `6a97d13ebd518191e6b74619cff9cc3e027ee4c5089808c5e36be0c0b18345f1`；`original_prebound_map_choice_authenticates_three_physical_calls_per_arm` `0a7d93798549ed330870bc7554d3d966a3ccd6dc3ae6f625353e2f20b308365a` |
+| CG · BR-X01/02物理2/2 | `three_field_projected_child_records_actual_first_gate` `07c6767be10047ec7d7b8704a9ea27da6c9d4f5e4d1f608904cec94bdced50cf`；`ordinary_plain_alias_chain_and_cursor_record_actual_gate` `aa6a070d9bf79699ba332565e1498591c49f7043edb93789a74f64cd65d8c5de` |
+| 公开入口 · 游标5/5 | `original_borrow_call_rebind_is_supported` `7ed9a718f039dd2bc76052a4dab1d55f958147a03730dda8926d812110ecf1b5`；`borrow_call_rebind_walks_owned_and_borrow_roots` `a5f2c29dba08c7a8f326921a2c421b0c71c80e0cc6a7e7401c28f0e85919f57e`；`borrow_call_rebind_does_not_admit_other_call_sources` `e9e13973cc70ace150d78d991a9edf45018e86e40f09f649c4ea2a46d6e80c3b`；`borrow_call_rebind_different_root_keeps_l0162` `cea9b7befe4d15d3f327ae6a2a28fe59c12ff126cea13d796576e3af4b5de7f4`；`sources_that_cannot_be_rebased_are_rejected_without_output` `edd75cf15fc9ca13e12a5205d3aec72a655167a225ec78db7525c2558009c369` |
+| 公开入口 · retained Map4/4 | `prebound_map_callback_choice_is_lent_on_hits_and_misses` `0a68912c097123e45aa3a4fc5f0e81e4d1531eb01993741033e0123fa0a6aab9`；`reversed_prebound_map_callback_choice_preserves_original_root_tail` `1b7a789d550729e3670ba98bd318613e04201d48bf6f9df223c01560abc3d0a5`；`renamed_prebound_map_callback_choice_preserves_original_output` `68541ffac2e472713e84422023181ac7749898ef07a6ec4c9ffa15a848cdbbe7`；`prebound_map_callback_choice_keeps_capture_live_across_a_miss` `d86b3e87d1c393d7ee7afb6c816399242e416369c10e74a2a36b1e77614345a7` |
+| 公开入口 · BR-X01/02正负4/4 | `three_field_projected_map_child_ordinary_entries` `3a8b748cfd9ed20fbf51170fbc7fef2dc5294bf98326281196ec87dc6fbcd771`；`three_field_projected_map_child_keeps_outer_root_frozen` `c4973f0ac21cd0f116cc151aca56c7f84dbafab00bb4abe45f42ce2191f0185b`；`plain_borrow_val_chain_coexists_with_direct_cursor` `b3aef5655ff941fcc60a7667a468b59b62bc64ca8e18116bbc1071466c9392c9`；`plain_borrow_val_child_keeps_root_frozen_before_cursor` `e95839227cd979085cf562301b640121528c1edbf7791ecb63551600c55df24d` |
+| 真实 Project2/2 | `borrow_call_cursor_walks_actual_source_qualified_callees` `9f0b4f6ddf94715e7a325b16c7e626b1175542f9647c747edee305b0be54ca48`；`prebound_map_choice_observes_actual_visit_and_thunks` `7d9e510391f79e8cc1ba2e6d9150a35f2f1d1750f6cfec5eee70bd68a1eece9b` |
+| 残余 raw 定向4/4（诊断非支持） | `rcb02_observes_active_payload_local_and_unrepresented_retained_subject` `659613e10142cdb49a4c52b24ee79437dcd5abfbe9fa67d61be63452f94bbf41`；`rcb03_observes_same_layout_owned_captures_and_unrepresented_other_root` `16423f25d953e9e3d32dbdde6d00f8cc70bbb6548569d0293cac0d6326582239`；`residual_guarded_siblings_report_actual_source_and_owner_boundaries` `47b53a810092076fdf01ad427059597dd181f9f5491334ef449b9cc1a819bd49`；`lp01_two_outer_residual_common_tail_observes_actual_root_loans_and_ends` `1346e408a0f76b796ae8e80578adcda5b7fcf49546d886b036fefa7c53d72c34` |
+| 残余 RCB02/03 负控2/2 | `active_result_closure_take_keeps_moved_and_borrowed_subject_diagnostics` `ea0bba8ab4790b837be2276b0d2db8100744bd3eb8e29dca261c0fbece15439b`；`conditional_result_closure_choice_does_not_restore_either_maybe_moved_root` `be4cf2e3a3d0ba1a9566fbf510aa0ef170ba47b8e85ad9350491b964003a3d65` |
+| 残余未通过3项，均真实执行 | `owned_box_capture_projection_actual_route_and_retirement` `7be9bafa9b1c9a512bac7884d00f56b1dc83fa153397227965187f9179a12e3a`；`owned_box_capture_rejects_moved_root_and_mutation` `159f5b3e451188094df37d0d0975cb0487583db4344d18c796af1cd541e7122c`；`generic_own_identity_returns_the_same_concrete_closure_once` `7239438ce3380248d7edb4d9f6cfa2d25e894f40a881ba0e18baa5216570f8e2` |
+
+公开入口13/13、真实 Project 2/2（4 次程序观察：游标6 emitted Refine，object21144B→executable35672B，stdout106B；Map 原样/rename/reverse 各5 emitted Refine，object25624B→executable35400B、stdout96B；皆真实同对象、exit0、精确输出），合计15/15，独立实体21 Refine/0 Compatibility/0 未分类，非全局 D10 普查。现编号 SPEC-1491/1492/1493 仍须交付前复查；BR-X01 仅三字段固定切片。RCB04 实际两布局 MissingFact（`b.value.x`），该负控夹具先报 L0084（非目标 L0131）；RCB05 原式双入口 L0140 是 Guide07 无法推断时的正确拒绝，显式类型与已确定具体泛型实例两个合法控制尚待实际核验，不登记生产缺陷。真实第一门禁及未运行项详见 [残余清单](residual-composition-checklist.md)，不将诊断成功算能力已支持。
+
+### 2026-12-28 SGT 本地 LP-X03、LP-X04 与 BR-X02 定向证据
+
+本段追加至既有账本，不替换历史分母。三次均以官方基线 `5fb316e3d810f155a04054ea477a67159670fd36` 为祖先；仅 Mac 串行定向运行，无远端交付、全量 workspace/Clippy 或双平台通过主张。原始日志保留在本地 evidence，不提交重复日志。以下 SHA-256 已逐一复核实际 stdout/stderr 与结果记录。
+
+**LP-X03 双入口正负与 hosted 邻控**：`6166dee661a5dcf431f326beb6e16e061a7c5364` / tree `00cae841e5cd85489c6eb892adaac3dedebe58b3`，证据目录名 `e23-6166dee661a5-actual-20261228-115828`。
+
+identity.json `599886b81fe528d0c6be31178d0ae4811d3ba0608048e918611c86b557d2ab63`；results.json `12d798838dfe50c0421cb20252363fd68d92e336d39267a23eb12e47f1fdcf8e`；编译产物记录 `a864a21adfd23f96e9895c8256190fbaf235f0dcfd2952664ea557e6ae9038ac`。
+
+产物记录中的 SHA-256：`project_cli`（test）`16ea86c1758b31e5d71273b80637fa99febe90d78cd3e2c3d8e239b561146cf3`；`kovenc`（binary）`da181986c818b5778ad135b2b605282323672e9456d284b938be4888267e1744`；`kovenc`（test）`b727c6dd7081c793613d85124101f654747bc0141cfdeb552fd5790513400511`。
+
+| 实际执行项 | 状态 | stdout SHA-256 | stderr SHA-256 |
+| --- | --- | --- | --- |
+| `03-cli-compile` | PASS | `b8419a9c76f646b4f194a25bf2effc5461fb8385c06531b6f5b24d0985ce36a4` | `7ba28eeed9a29f43f5a79a443761970dc05f8614a40e076f5736c7600288af1f` |
+| `list-kovenc` | PASS | `b677f16861e4a068db5c4f3d60566e8cdd593414d6f3e8d56e8549e31823bde8` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `hosted_three_same_round_alternate_receipt_does_not_import_private_list_hop` | PASS | `9e5e2a26c21c764fa286453cc2520e8c419f8cb44356c70febb47db8f640ef4a` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `hosted_alternate_same_caller_private_fold_is_not_newly_admitted` | FAIL | `d8b5246c693c2df31c483870c2fb53444c0364b214e95e603a50dda1d0fe6682` | `4a1fda84d0041d335b16e0375be4b1b5dafa6e6dbcca8360b886658e72c8bf6b` |
+| `list-project-cli` | PASS | `b5653348843968fb3bd496ef25cf54f24e789201d20816ce2bd83cefa3e97c98` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `mixed_loop_same_round_three_roots_break_return_cleanup_order` | PASS | `6b7117688ba168bf4a30e00fc22ef5ac2516f0bffde924473dfed9cc28d5c491` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `mixed_loop_same_round_three_roots_alternate_exit_rejects_moved_owner` | PASS | `cddf91c54d08b89a76bb7c8046f260ec798bdf02490b828e06e5b24ed141bff6` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+**LP-X03 hosted 修正、LP-X04 实际首门禁**：`37806e0cd73003c0c553bd2ebf94096e8de17b34` / tree `cb49db24ff81da56d6168661ee0cfd0ba1f4d501`，证据目录名 `e23-37806e0cd730-actual-20261228-120404`。
+
+identity.json `75c1260e691640119c78e388064b5d3e981eb84cd67d5d4715000a2c3efb1655`；results.json `8d78992b6776c6507a87ec8989e427dd88e655ec4e12c6a0fdd1b8c2b0ea0b29`；编译产物记录 `80bd972568de7b6ced236ec34d760d60ba6eb8ae901209480881d796774210bc`。
+
+产物记录中的 SHA-256：`kovenc`（test）`bf25e4da229efb2f6268c2ef6b439dfda8840cb37a1295b0070f2657dc48e9ce`。
+
+| 实际执行项 | 状态 | stdout SHA-256 | stderr SHA-256 |
+| --- | --- | --- | --- |
+| `03-cli-compile` | PASS | `fe89870394d5b15239dc57aee981c3a1ba985e901ed6f1ed55a747d4ce400fbe` | `3c72385067fa8154706d498a7f5d8479a9f53164cfe6e36979519a66a2052692` |
+| `list-kovenc` | PASS | `84db5071add611b6d85c5384a1c503f9d9d85f75cb0e181aaca178ed8e3703f8` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `hosted_alternate_same_caller_private_fold_is_not_newly_admitted` | PASS | `9006a6129f526a164522011d482ec304dc5e01f5e4d19abdac6732512479455e` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `frozen_project_routes::lp_x04::lp_x04_original_outer_and_two_fresh_continue_actual_entries` | OBSERVED | `171d993bbf758ef27f139f0ec58e82b27c2679d11011fefa55522213e2603b10` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+**BR-X02 真实 Project 同对象**：`2c209f02f4dec089f9c8460a3fcb8d683f678d80` / tree `eb78be77c11d6b1df6d54e9196dc3898444d5da9`，证据目录名 `e23-2c209f02f4de-actual-20261228-121232`。
+
+identity.json `db2cd5dda9b62601763c34957b1bb7a8dcc263b2e6d617dcc9fa608a3be63e72`；results.json `65e4a89abeabe270f11e47163ff039f680b87b4b2f5b94350e3041c9a53a59cf`；编译产物记录 `c0c5b2d853df063e19d56fb366d0401c8f91ddc88060cd5480c29b3263b9c315`。
+
+产物记录中的 SHA-256：`kovenc`（test）`f35f74423519a1bd5bb10d64963f8ec2f45b6d2dc59ec5c1252e90ed1c1f3932`。
+
+| 实际执行项 | 状态 | stdout SHA-256 | stderr SHA-256 |
+| --- | --- | --- | --- |
+| `03-cli-compile` | PASS | `63f5a8814cb10f403be7c3bef0550bbe205274cb7c8def1faa04597002befbbd` | `1cbd087c1c6a6518b6134dbc9c2e69a7661ade729f558fe3b922a5218ead5666` |
+| `list-kovenc` | PASS | `5b46532c05f3e1f2bd5399a811b0727fe08af24e8f590468032b7f7ef2d5bb43` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `frozen_project_routes::plain_lexical_cursor::plain_lexical_cursor_observes_actual_project_entry_and_owned_consumer` | PASS | `f138c765258d58331b59fbc08878e70f1536f339d7a9503f0a536860d711269b` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+**核销边界与实际结果**
+
+- LP-X03：6166 实际三个 selector 通过、一个失败（3/4），不是全绿。两类普通公开 selector 分别覆盖原样三同轮 owner 的 retained/moved 受控 Break/Return，Single/Project 逐条精确输出及已移动根 L0131/source span；旧 Continue 路径不重复记入。独立 hosted 私有 List hop 邻控通过，同 caller Fold 邻控原使用 `println(sum)` 在 validated typed product 前失败，未进入目标拒绝检查。37806 只修正该夹具为 `println("${sum}")`（保留同一真实 Fold 调用），两布局 Break/Return 的 hosted selector 通过；前一批 3/4 仍保留，不写作同一 SHA 的 4/4。仅此有界同轮三根与退出，不意味着一般跨代多根、任意 CFG 或私有 Fold admission 已闭合。
+- LP-X04：37806 原 `lp01_three_same_round_roots.ko` SHA-256 `ae0990dac15ce217f22673764aa233075a1bf6955101ce2edc8d0fee50dcb6c4`；将其中 older 移到 preheader、退出后才 show、保留 Continue，实际单文件 SHA-256 `67588d5f884987d4b773665fa09e19d197269ff5f5509ed9d25b3d80f7bf8360`，Project 源 `adf18743c59a82912a62a93ca8d8a8bac293619308f6e0ac9a7192c848f9a106`。两入口 check=2，Single build=2、Project build=1，均 deferred codegen facts、无产物；未执行原生、未取得路由。检测器状态 OBSERVED 而非能力 PASS。用户已批准该窄形态后续实现；当前未实际构建或认证其修复，不授权一般 carry replacement。
+- BR-X02：2c209 的同对象观察器 1/1（前一尝试 1d5b 观察器编译失败，未执行；不得把两次都算 PASS）。既有原始 521 B 源 `2bd9bd84721631153d8755295d791d779e09be2f001bddffd665023c5670936f`，Project 带 package 源 `3ba0d21c15732cddadde72c0bcc7deb071fc5b97cfeb0f582b3eb27aa321a5c7`，golden 15 B SHA-256 `5edd79e0271b871e24cfd411723996e64f1426187bd906f1cd9bd659760fb40a`。真实 Basic admission；Unit17 SourceId0、`consume` item3 span135..193、`main` item8 span194..532 两个均 Refine；实际 main→consume DirectCall instruction58、block3、span517..530，非从名称/输出猜测。实际同一 object 11752 B → executable 35432 B，exit0/精确 stdout15 B/空 stderr，2 Refine、0 Compatibility、0 未分类；此前普通两布局 CG 与公开双入口正负证据见残余清单，不重复计数。SPEC-1493 的历史 nullable 原形、其他游标来源仍未验收；保持 active，待合批正式门禁。
+- 本段不更新 CF/RCB 独立未核销项；其各自当前候选审核和实测仍在跟进，未以 LP/BR 证据核销。不将本地路线观察或 detector 成功计入全局 D10 路由分母，不宣称 SPEC-0341 已退役。
+
+
+### 2026-12-28 CF-X02 四源窄切片实际证据
+
+**本地定向候选，未推送／未合入。** 用户 2026-12-27 22:59 SGT 批准五组窄合同中的 CF-X02，沿 [SPEC-1446](../../docs/specs/active/1446-cf-guarded-complementary-resource.md) 的既有双列基础另做 exact 四生产用户源、四个同作用域原始根 A/P/B/C（first/sentinel/second/third）、三个 distinct sibling direct-own sink；不是任意多根或新语言语义。原外层 true 进入内层两真实分支，false 唯一新增直接移交 C；无其他提前退出、重绑、活借用、额外源或可变 ABI。
+
+#### 固定输入、构建与证据身份
+
+- 同一原 [Project fixture](../../crates/lang-cli/tests/project_cli/complementary_resource_project.rs)，由原 guarded caller 仅增加 third 绑定和 `else { sinkThird(third) }`、第三个独立 sibling 源。实际测试使用该源码（不是合成 SSA 输入）。重建核对 caller 508 B SHA-256 `033af1cd0263423d93d43f6977652cd0761b74b7a488d21c90431a06b7485339`；First 63 B `2b9aed0c5e8174c8365a25a2e79b9e3bb5c5365490f8e3a0a8f5f766bab69dfb`；Second 65 B `29230149c3260f3f0ae113ad5e00c0fcea645cbecbd8ddfc534361ebc778cb18`；Third 63 B `5cd5b477ab5db03693cc788f00d0fdc22d4f6206052d071c17558c54cfc59fab`。四组合原黄金 stdout 177 B（期望文本 SHA-256 `71590a8d0c859bb015655d8767c52229ca6096fadabfdbd24105b7cedf60b55b`；实际 native 正例断言逐字节相等）。
+- 首批 a5 `a5fb85fc0607484b6136b2c1f87b3bf18d597760` / tree `0dc7c55aae19ccf6d335638ff21d8a92fa2ccec1`，基线 `5fb316e3d810f155a04054ea477a67159670fd36`；实际 Mac FE/CG/CLI 编译及独立 selector 列表 PASS。evidence ID `e23-a5fb85fc0607-actual-20261228-122110`，identity.json SHA-256 `190b20e2be2bf6ad5bd61eb47bb1b5ceeebde31e067f72164cf2885b07b81bb3`，results.json `281003890f52cfcf91721a9b285a9959c637da00ecf6b63768bd6b2e85c4cf97`。实际 9 个不同 selector 中 8 PASS、1 FAIL；未把编译/list 或邻控冒充新能力正例。
+- 后继 7e `7e0591fa08871b74d4dfbd8693550406991b349d` / tree `a8f12b69a3c96c05e2b6e07b0de0714efbaf92e5`，直接父 a5；唯一差异一个 `cfg(test)` 物理 oracle，比对三个最终 nullable PHI 参数精确实体（之前错误递归追到 Wrap/Null 多 producer 后要求单一原参数），普通 sentinel 仍严格原 producer，保持 exact source/顺序/负控；没有生产变更。evidence ID `e23-7e0591fa0887-actual-20261228-122650`，identity.json SHA-256 `f5b8e49d48d9eac94068f8c66685b3de4ba21adb6ed5c2b098000a1e7c30586f`，results.json `cbdb7b70ee50d6ff4b5b346a126afb6c09c5ac277c99d84e8be868d69824daa8`。仅重新编译 CG、重跑受影响原 selector **1/1 PASS**，两源注册顺序均实际通过；不是另一次 9/9，也不重复计先前 8 次。
+- 证据归档时重新计算 a5 全部 16 个结果的 stdout/stderr SHA 与 7e 3 个结果的 stdout/stderr SHA，均同 results.json；a5 FE 测试二进制 `66612c365e6dc2f27995028da1738cc7ee272588f958e496e76e874608ff94a3`、CG `97d9595e4f295edbd55a52b80c09ae7550330c2a0271630b28fc0ac5def500a7`、CLI 测试 host/kovenc `f43aa9d2b36f8da02fa1f59819a353dcc68ac0d9bef3fe87af67e41240b741b8`、project_cli `2ff1407baebc416e013dc0f59c4c7c20e859978140595349df8419ad4c3d4431`、实际 kovenc `9f1f1bc7740140b4f18c5cb96dae6517780dcc68905d8624068c7d050b7fe966`，以及 7e CG `1388cbf0426ccbe7f94a09647cba66952b4f257d4e64a548f18a4d7450765ae9` 均与各自 artifacts.json 的 SHA-256 对账（不在文档中重构二进制路径）。
+
+| 实际 selector（每项唯一、实际执行） | 候选、状态、stdout SHA-256 |
+| --- | --- |
+| FE `third_guarded_sibling_joint_actual_planner_proof` | a5 PASS `ab4366cce9089a337ebe3e2568af074121ffb0818e6e12b4bba0e82f68fdd9fe` |
+| FE 邻控 `guarded_complementary_split_sinks_report_actual_raw_owner_joins` | a5 PASS `11c4a3e4aa2dcfae7cf2cec4494ce92fd4fd2fa4f571c813d67aafd63a9ba3f5` |
+| CG `guarded_third_birth_rejects_same_type_literal_and_payload_substitution` | a5 PASS `a927b29167c0f02298a098995fe11f2bbf636e2a0e4801ba3fa7c26a3262f51c` |
+| CG `third_move_and_checked_predecessors_reject_identity_polarity_and_retirement_errors` | a5 PASS `b055d3a1e27d4930f0644e7166af7f1eeea025ad9b1ec342cd05d89515a9f487` |
+| CG `third_guarded_complementary_requires_actual_refine_ssa_llvm_and_order` | a5 FAIL `d4c3bc8e22383fc491faeac4f571626958d10a7570b65d8683949f8f1f496341`，stderr `03cc2261d1e3694fb69e8528ef780eb378cee584909822e2d1f963defe302ca9`；7e PASS `bca92d0a6d147703b64572b8a9e0814a34b9e9c9d18daf7f89cdfcc72e19339f` |
+| CG 邻控 `original_guarded_complementary_split_uses_exact_two_level_refine_and_cleanup` | a5 PASS `93a6ffffa356615bb71e8968c7f948b9348e3b63b3a3dfa86915c4164c1408ed` |
+| CG 邻控 `guarded_explicit_false_arms_use_actual_scoped_refine_and_lexical_cleanup` | a5 PASS `3836ec7f8ea2fd5bf283d0019eba30b9c9e3ff70401b96796130a667b839e131` |
+| CLI host + opt-in 同一对象 `third_guarded_sibling_host_accepts_only_exact_four_production_sources` | a5 PASS `8dd585780f380d6ef25a4049d8ef761ae35dc3038ee776a5826e7405accdc080` |
+| CLI 原生正负 `cf_x02_three_distinct_sibling_sinks_and_sentinel_require_native_project` | a5 PASS `227171e2019b632ec58aa7c4f578e4296517d70cacbf29624475febcb7a850ad` |
+
+上述 PASS 项 stderr 均为空（SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。编译及列表另计，不作为功能测试分母。
+
+#### 实际联合凭据、物理与宿主结果
+
+- a5 同一次实际 Watch 认证 A/P/B/C，三条真实 Move（e20/e23/e27，三个不同 sibling source）、原两个实际 ResourceLifetime e24/e28 marker 及 `CallReturn(e31)` 的 temporary e30（378..384）先于真实 sentinel `ControlTransfer(e32)`（162..170）。最终 published receipt 仅确切第三列附加；原 marker 不手工清除，原 raw sentinel 不补造其他 named Drop。实际缺 parsed registry、重复 claimant、same sibling、wrong root 均无 joint receipt；缺 construction key 和同类型错 descriptor 负控、实际 marker/row/source/target/顺序突变等均严格拒绝，旧双列不扩大。
+- 7e 真正四原始根／两个嵌套 guard／七物理块原因果：inner 两个真实臂分别转移 A 或 B，两个条件列实际 Wrap/Null；C 在两 inner 边均存活，outer false 精确移交 C、该路径 C 为 Null，outer true Wrap 原 C，按真实双前驱运输三 final columns；literal output 六操作完成后四个 Drop 严格源和 rank，唯一个实际裸 return。SSA verifier 与 LLVM 均通过。两种源注册顺序（caller SourceId0/SourceId3）实际 final 日志均如下：
+
+| 词法逆序 | 实际函数1 instruction | 实际 Value index | 认证来源 |
+| --- | --- | --- | --- |
+| C | 31 | 21（exact final PHI） | return 390..396 |
+| B | 32 | 23（exact final PHI） | return 390..396 |
+| P | 33 | 20（原始 ordinary producer 29 的合法运输） | sentinel 声明 162..170 |
+| A | 34 | 22（exact final PHI） | return 390..396 |
+
+  两布局每行 `matches=true`；真实已发射 SSA 的同类型 wrong literal、wrong direct target、C/B final Drop 交换拒绝保留；纯物理独立 birth/retirement 变异另有 a5 PASS。这里的 SSA ID 是本次日志而非生产常量。
+
+- a5 特性观察打开：同批 `list-kovenc` 含 `frozen_project_routes` feature-only 测试（stdout SHA-256 `c9697e059dec64219cc511b3c3f4b53c2ffac65d6cb6a0b9a5dcc9c0a92c1372`），因此该 host selector 的 feature block 实际执行。真实普通 Project 四 distinct rooted production SourceId/SourceUnitId、四源码精确 bytes、同 emit_resolved/同实际 emitted object/link/发布 artifact 及运行前后文件身份与 bytes 核验通过；`work` 的真实 non-synthetic ordinary source 必须来自该入口源、exact authored span，4 个不同真实入口 DirectCall 指令与四个原调用跨度，以及 3 distinct sink 源/物理 ID 和对应唯一实际 arm call 均源限定；`work` 实际 Refine。不是 stdout 反推路由。原 solo app.main observer 仍只认证一个源；四源是独立 opt-in host 测试。重复／缺失／额外第五根、错误入口／源码 bytes／embedded standard 冒替拒绝。未从日志额外统计 object 大小或全模块路由分母（未打印这些数值）。
+- a5 mandatory 普通 Project check/build 均 exit0/空 stdout/stderr；同一实际 native artifact exit0、stderr 空、原四组合逐字节 177 B 输出，三个 maybe-moved 根逐个 L0131（check/build 精确 primary 源和字节范围、无产物或临时文件）。实际 false 两次 C 由 sink 释放、join 后 B→P→A；true/false B 由 sink 释放、join 后 C→P→A；true/true A 由 sink 释放、join 后 C→B→P。Single/Disabled、普通双源/三源能力不授此四源 lane；不把四文件组合写成单文件已支持。
+
+本条仅本地窄形态定向实际核销；其余跨源 factory／early return／Result ?／任意 CFG、一般资源数、D10 全局 route/Compatibility 退役、Guide、跨平台 CI 和正式合入证据均独立，尚未因本条完成。
+
+
+### 2026-12-28 LP-X04 批准的单 invariant 与双 fresh Continue 证据
+
+**仅本地窄定向候选，未推送／未合入。** 用户批准 LP-X04 的一个具体组合：在原 `lp01_three_same_round_roots.ko` 中将 `older` 移至 while preheader，保持原 `item` 条件 move/非逃逸 callback、`peer` 同轮 fresh、受控 Continue，将 `i >= 3` 换成原实际写法 `i == 3`，循环结束后词法 `show(older)`。共享 outside 参数仍是 Borrow，不是第三个同轮 owner。该组合仅认证一 invariant 原 generation + 当轮恰二根；不授权 mutable carry replacement、多代、此组合的 Break/Return、一般跨源 CFG、ABI 或 Guide 变化。
+
+此前 [2026-12-28 残余初测](residual-composition-checklist.md) 的 37806 原样 Single/Project check=2、build=2/1，deferred、无可执行物，属 OBSERVED 失败而非支持。原源 SHA-256 `ae0990dac15ce217f22673764aa233075a1bf6955101ce2edc8d0fee50dcb6c4`；上述四处精确变更的 Single 761 B SHA-256 `67588d5f884987d4b773665fa09e19d197269ff5f5509ed9d25b3d80f7bf8360`、Project 加原 package header 后 773 B SHA-256 `adf18743c59a82912a62a93ca8d8a8bac293619308f6e0ac9a7192c848f9a106`；原样黄金 stdout 185 B（期望文本 SHA-256 `25784d7c59d762eda02ebc1ad96dbb21f4ddc2c0809cceb23277729aa98c77b4`，实际原生输出逐字节断言相等）。
+
+#### 实际候选与证据摘要
+
+三次全部以官方基线 `5fb316e3d810f155a04054ea477a67159670fd36` 为祖先，Mac 串行执行；归档时全部实际日志、identity/results、各 artifact manifest 及现存 12 个独立二进制重新核对 SHA-256（全部一致）。
+
+- 80c `80c237052cd8b0730ba9a6610dda1bf63238059d` / tree `01984c905b9b004c2a349ccc050a1ccc2db79331`；evidence ID `e23-80c237052cd8-actual-20261228-123135`；identity.json SHA-256 `e5bbe68e7abd1ce6ab109bd34bdaa67333f01c1c590207197ad19628a5f8b50b`，results.json `2d8e7cc25f66074ddb457c4c299efdc363db55c47a6a58696d6fc3a60d68501b`（实际 17 个阶段/selector 结果的 stdout/stderr 全部复核匹配）。
+  - `01-fe-compile.artifacts.json` SHA-256 `413301e3ed7de99e8de598de6860625d911b12a0a7c89e0db9efb23287d21a53`：lang_frontend（test）`aab14be658f990c0d7c6768fcc73682671d88634652800d601c34e02366cc25f`。
+  - `02-cg-compile.artifacts.json` SHA-256 `f320a6e5de365d80898317e9de29bdbdfe09672be86fb4400151f082643b6f51`：lang_codegen（test）`4bcc8550b81103421705b6116b22ed7adb5d2db4ede61e0c39a245d63d46c6e3`。
+  - `03-cli-compile.artifacts.json` SHA-256 `36747dbab89a4ae3d35dd54d6bd63e974cd2f5aee119013b0537944b8cf1e068`：project_cli（test）`138dd65c7fb4a401bf3fd41af3f4450de16ed4300e678a7e1e59c00af41fa5dd`；kovenc（binary）`8faafcf161c7886034db0024376765723119fedd71bc96ab14eb834331dc2ae6`；kovenc（test）`37a80ae454c8071fd22a79f2124c50c550f2096653b0393b9dc484b293e0682e`。
+- 3f61 `3f61ed9d7dd138fa0cbaaa24d1a04c49424ad7d9` / tree `e0cb1e608f7bab5174c8a296d0b2ca226bae15ac`；evidence ID `e23-3f61ed9d7dd1-actual-20261228-124019`；identity.json SHA-256 `af6a6654f10d0f8aa4cfed2bce042796299af7a8b49d3178f911b8f60e168833`，results.json `22bc7253f4949d672596d2725af39e497bd16a8fc7d439365b7079cb31430ff8`（实际 13 个阶段/selector 结果的 stdout/stderr 全部复核匹配）。
+  - `01-fe-compile.artifacts.json` SHA-256 `7706a10a2da63ada15a1203e8039782bd69c7522cc8f1884d5a6683bd3a70a10`：lang_frontend（test）`dc1009eb6f18a0d0442ad5cb95126db40eead2a9bd9aa293ea7dcb9e3410ee15`。
+  - `02-cg-compile.artifacts.json` SHA-256 `bf65e312640658b728440cb0acf9c6263ef8d3f8998921adcd5909077d497e9b`：lang_codegen（test）`d0fe8c90cb61e1fd124371ce8c76f12b2f7ec48bacd482967bf3bac7a6128b7a`。
+  - `03-cli-compile.artifacts.json` SHA-256 `8895dc7495282749c3accfee4d4614f761595c62240c79b22644e4a2c0ede758`：kovenc（binary）`c1e8826d355cd1db4c4e9b38af731ad84ef0cc5d37be02167b27d3242463e4a6`；project_cli（test）`ffd24cbda2dcaa621f2ea7172042aa73cf04cdcbc85d939c87f818a99d2a8fff`；kovenc（test）`6b8e935803e5a18442e0de52e98ef7f690dea7dba71c891df406bfcbc2325355`。
+- 218cd `218cd5f893dbe14eb05660503de656c64c80fa1d` / tree `58d4397c70d0fa3254a4b2705b2edb7753cbb2c9`；evidence ID `e23-218cd5f893db-actual-20261228-124733`；identity.json SHA-256 `d70886790f3d52c5f3f430308d3cdd18bd79ffbdd221e9b9eff0d5ecee513935`，results.json `04247e752a1d752943d7a4f0e0a1b90a882f13d5d442436bdf604a6310d60518`（实际 6 个阶段/selector 结果的 stdout/stderr 全部复核匹配）。
+  - `01-fe-compile.artifacts.json` SHA-256 `a18a147ad30299f01b4c5a15be0c50066df1da82871bdddb27d96de84ca637a1`：lang_frontend（test）`c6902803d24a54f813e21ea86664bca78431518d1f1e9f9fa7e8ef20da266b74`。
+  - `02-cli-compile.artifacts.json` SHA-256 `9881e311c80746a636395ae9b0fd274ba23028c342ef4acfbbee6a40e1a9e80f`：kovenc（test）`c1c0d1955f7536ac1d7941a8a89574fd8bd2ee02eeffdbe271be115da7a51557`。
+
+| 候选 | 实际 selector/严格门禁 | 状态 | stdout SHA-256 | stderr SHA-256 |
+| --- | --- | --- | --- | --- |
+| 80c | `an_outer_owner_is_not_a_third_same_round_resource` | FAIL | `e68bb6919d622adc5ae4f0480ed4c83510e983809ff010b7ff8497ee4612097b` | `ba3052300317a19ef7af659ff65ca5fb150095b73c59c1ab940e32f3d9f739b2` |
+| 80c | `lp_x04_rejects_wider_outer_roles_and_preserves_moved_root_diagnostic` | PASS | `ca2a32d2f8ba6fdf437db5352d7cb17aab79dd44b6d4fbe1523e82c630864b04` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 80c | `mixed_loop_outer_local_and_borrowed_formal_keep_distinct_preheader_obligations` | PASS | `3fd006ff2d404991bf3d6ae527f2f382d39a62f6ed0d268dad88d6e46b260096` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 80c | `peer_pair_seals_and_publishes_the_same_two_physical_exits` | PASS | `9c4f327be0133e4c1b43a665f4276fa33355fd5d3bf92e09fbd23658ba88a1ff` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 80c | `original_three_same_round_threshold_seals_both_actual_exits` | PASS | `0b97c6936e6fa9b56dd95e54b7eddc2d11fbe6a8b2970cf6fcb19390e3fc6461` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 80c | `lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup` | FAIL | `db8af67d2b22dcae57f96dd9e8cbcb8e55c1ed96473cac5645444c7056a51191` | `7467847340bbe2c1e3e53e02cf93731252bd959e16ff577bb9b647d37d9991da` |
+| 80c | `lp_x03_three_same_round_roots_emit_actual_break_return_cleanup_edges` | PASS | `f3b7e5e3ae437f964d90605b7df3500da1ee805bc5328c35fb8b7f5b4ff1a1ca` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 80c | `lp_x04_original_outer_and_two_fresh_continue_actual_entries` | FAIL | `f94bc72a2b5c9d1ed69de55c2a7da14699cc27843904821dfa6d3d217baba40f` | `1ee90f88fabc19fb49d8efbd34936d3bc794cde10d22d1e9ee5ad0ee42fb9611` |
+| 80c | `lp_x04_invariant_peer_retirement_on_zero_one_two_and_moved_edge` | FAIL | `c9651aa5a0aa578e34e8366d077e3ecbb35cf836c693fa4a571e784e90bdc8b4` | `826c9a8284aa1db7c6a2a4b6b42c4d03f314b5bce81a5303db6335bbdcab73ea` |
+| 80c | `99-workspace-clippy` | FAIL | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `1c5c99c9f891d8d713f38c2616e978ba1ef285b2602c173d1dd5251e562d0452` |
+| 3f61 | `an_outer_owner_is_not_a_third_same_round_resource` | FAIL | `5250e21eee7e89ef8a6272d63a9d0c38147df3bc974dabe2c2aab6482565dd68` | `e99f8b32c7a7926efd4b964a0e47de03393143dc87be3086dad59e7fec57957c` |
+| 3f61 | `lp_x04_rejects_wider_outer_roles_and_preserves_moved_root_diagnostic` | PASS | `ca2a32d2f8ba6fdf437db5352d7cb17aab79dd44b6d4fbe1523e82c630864b04` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 3f61 | `lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup` | PASS | `cee75af7ebb7bc7cecc2e07f16a42b4dc5d5a317a89333cc4df359c1cef27244` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 3f61 | `lp_x04_original_outer_and_two_fresh_continue_actual_entries` | FAIL | `f8730b8336f9751f3b7972c12c855895e28a081e47f42616290a1f77cef5f40c` | `7ac73ea2c86ebfa42025bc34ecf55cfdd5f9b817737db303c67da59326b8b634` |
+| 3f61 | `lp_x04_invariant_peer_retirement_on_zero_one_two_and_moved_edge` | PASS | `f7d50bd247cfd9b47f7fcc5ffe3738f16a63b56c267c669560a3e9ec2417745a` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 3f61 | `99-workspace-clippy` | PASS | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | `5e3fbaa0f1ca1f87a7da43215fae041bc38071932c02ad5ed360984f86b35258` |
+| 218cd | `an_outer_owner_is_not_a_third_same_round_resource` | PASS | `4afb0cd24e24e26579add58c740eacbee87e7828d2b52515f04401561290a18f` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 218cd | `frozen_project_routes::lp_x04::lp_x04_original_outer_and_two_fresh_continue_actual_entries` | PASS | `6c1eddf0591b48c80bbcd6428b20bdc599dbca3439104b2b4956495444af3c82` | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+- 80c 实际编译 FE/CG/CLI 与列表通过，但 LP-X04 FE 正例、CG 缺 actual invariant-peer receipt、两入口原样（Single check/build=2/2）及 0/1/2/4 native selector 均真实失败；旧 FE 角色/邻控及 LP-X03 CG 仍 PASS。严格 workspace Clippy 实际失败于 `fresh_loop.rs` collapsible-if，保留失败。9 个定向 selector 5/9（旧邻控含在该分母），Clippy 另计。
+- 直接后继 3f61 对原构造表达式使用已完成的真实 ownership construction-plan（一次每源索引、actual target/formation/argument delivery/HeapOwner/无 terminating operand），不拿普通 call_dispatch 假代构造证据，并修实际 Clippy。FE/CG/CLI 编译、列表与 workspace strict Clippy PASS。LP-X04 5 个实际 selector 中 3/5：严格物理 CG、0/1/2/4 与 moved-edge 双入口、角色拒绝 PASS；FE 原正例在 name-only 测试 helper `item` 非唯一（两个同名 symbol）处失败；同对象原样在实际 Refine emission 尚未记录 route（Unclassified, Unclassified）处失败，当时 Single check/build/native 和 Project check/build 已成功但未过同对象验收。未把这两个失败算成功。
+- 218cd 直接父 3f61，改 FE test-only oracle 按确切 authored lexical scope/source 选择根及角色，保留原负控；另一改动仅在 `project-route-observation-test-support` feature 下记录既有已成功的 `emit_mixed_loop` 实际 Refine 完成，非变更 lowering 或公开语义。重新编译 FE 和 feature CLI、列表及两项受影响 selector **2/2 PASS**。因此 LP-X04 五个不同窄 selector 由 3f61 的三项实际 PASS + 218cd 两项补验支撑，不称同一 SHA 的 5/5，不重复计 80c 旧邻控或编译、列表、Clippy。最后同一集成树 workspace/双平台/CI 仍待门禁。
+
+#### 联合 proof、物理和公开入口
+
+- 218cd 原样 FE 真实 rooted/memory 两布局，在同一 source-qualified lexical scope 验证 `older` 原 preheader owner 保持至两个真实 backedge，new peer/carrier 实际各有该轮 formation、delivery、retirement points；明示非三根同轮 receipt，普通未授权 admission 不由 sealed lane 反向授予。原组合只准 Continue；Break/Return 角色仍不授该 compound receipt。3f61 实际负控 `var older`、额外循环内 outer borrow、重复循环外 outer borrow、已移交 item 的再次使用均不授该 compound，最后一项保留 L0131；非缺口形态不据此登记为语言非法。
+- 3f61 真实 CG 两布局完成普通 prepared mixed-loop Refine、SSA verifier、LLVM：原 A=older 的唯一 preheader allocation 经 header 两真实 backedge 仍为同 owner，B=peer、C=item 和 nullable carrier 不跨轮。真实两 split predecessor 中转移 C 一次至 sink，empty nullable；保留边实际 callback invoke 在 wrap 前。guard condition/polarity、原 var take 反转、实际 i/header 及真实 increment 与 Continue、自然落尾各真实边对齐。两边真实年轻 B Drop 严格早于 C carrier Drop；转移 C 仅由 sink 释放，空 carrier 不重复析构。loop false exit 上实际 Shared loan rooted 在 A，`show(older)` 结束后 BorrowEnd，A 只在真实 lexical exit drop；无中途 outer drop。原真实 0、1、2（ moved generation 取 Continue）、4 轮变体的普通 Single 与拆分 Work/Main Project（共 8 个实际 run，退出成功、逐字节预期 stdout、stderr 空）均在 3f61 通过。
+- 218cd 原样 Single 与单用户源 Project 均实际 check=0/build=0，空 stderr、实际 artifact exists、无临时输出；各自执行同一生成 artifact exit0，精确 185 B stdout。Project 实际 `PreparedMixedLoop` admission，同一次实际 object/链接/发布/运行的 bytes 和物理身份验证，七个 emitted functions Refine、0 Compatibility、0 未分类（仅该 Project，不是全局）。实际 Unit17 / SourceId0：`work` (module0 function4) item11、source token1、Declaration340、ordinary 源 272..698；`main` function5 item13、token0、Declaration341、699..772；唯一 main→work DirectCall 指令5 block0 源757..770。保留边实际 generated `PlannedThunk` function6，源 owner item11/token1/Declaration340，lambda e41 源517..531；work→thunk ClosureThunk 指令37 block5 同跨度。实际 work→sink DirectCall 指令33 block4 492..502；work→once 指令41 block5 512..532；work→show(older) 指令24 block3 665..676；thunk→show(item) 指令2 block0 519..529。源范围、实际 emit route、入口与具体生成函数来源均由同对象 receipt 独立验证，而非由 stdout 或名字反推。日志未另打印 object/executable 字节大小，故不捏造。
+
+本证据仅当地窄定向验收；暂未合批发布或正式 CI，跨代 mutable carry、一般多根/回调或 CFG、其他入口/形式、D10 全局 Compatibility 退役及新 Guide/Spec 编号均独立，不在本页扩大或核销。

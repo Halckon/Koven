@@ -1,5 +1,7 @@
 mod borrowed_tag;
 mod dominance;
+mod generic_owned_identity;
+pub(in crate::ssa) use generic_owned_identity::verify_actual_identity;
 pub(crate) mod scoped_effects;
 pub(crate) mod scoped_owning_callable;
 mod tagged_take;
@@ -146,6 +148,7 @@ impl fmt::Display for VerifyErrors {
 
 impl Error for VerifyErrors {}
 
+#[cfg(any(test, feature = "two-source-unit"))]
 pub(crate) fn verify_program(program: &Program) -> Result<(), VerifyErrors> {
     verify_program_for_lowering(program).map(|_| ())
 }

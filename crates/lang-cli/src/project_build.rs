@@ -89,11 +89,49 @@ pub(crate) struct PreparedProjectUnit {
     pub(crate) resource_sources: Option<ProjectResourceSources>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct GuardedUserQuad([SourceId; 4]);
+
+impl GuardedUserQuad {
+    pub(crate) fn from_user_registry(
+        mode: ProjectMode,
+        has_dependencies: bool,
+        user_count: usize,
+        root_sources: &[SourceId],
+    ) -> Option<Self> {
+        let [a, b, c, d] = root_sources else {
+            return None;
+        };
+        let roots = [*a, *b, *c, *d];
+        (mode == ProjectMode::Production
+            && !has_dependencies
+            && user_count == roots.len()
+            && roots
+                .iter()
+                .enumerate()
+                .all(|(i, id)| !roots[..i].contains(id)))
+        .then_some(Self(roots))
+    }
+
+    // The independent FE contract must authenticate which call targets and
+    // which owner each arm uses; this guard only authenticates their exact
+    // distinct physical source set against the host-issued production IDs.
+    pub(crate) fn contains_resolved_sources(self, caller: SourceId, sinks: [SourceId; 3]) -> bool {
+        let [a, b, c] = sinks;
+        let resolved = [caller, a, b, c];
+        resolved
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !resolved[..i].contains(id) && self.0.contains(id))
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct ProjectResourceSources {
     pub(crate) user_pair: Option<[SourceId; 2]>,
     // Only the complementary two-arm receipt may use this production triple.
     pub(crate) complementary_user_triple: Option<[SourceId; 3]>,
+    pub(crate) guarded_user_quad: Option<GuardedUserQuad>,
     pub(crate) users: Vec<SourceId>,
     pub(crate) standard: Vec<SourceId>,
     // Host-issued root source IDs for production only; test discovery never gets this capability.
@@ -184,6 +222,8 @@ fn prepare_unit(
         });
     }
     let user_count = descriptors.len();
+    let guarded_user_quad =
+        GuardedUserQuad::from_user_registry(mode, has_dependencies, user_count, &root_sources);
     // Classify only the IDs assigned to explicit user inputs, not root names
     // or path labels that the added embedded sources may also resemble.
     let user_pair =
@@ -225,7 +265,8 @@ fn prepare_unit(
     };
     let resource_sources = (admits_standard
         || user_pair.is_some()
-        || complementary_user_triple.is_some())
+        || complementary_user_triple.is_some()
+        || guarded_user_quad.is_some())
     .then(|| {
         let (users, standard) = descriptors.split_at(user_count);
         // The test-only production pair does not widen the standard-source gate.
@@ -243,10 +284,12 @@ fn prepare_unit(
         ProjectResourceSources {
             user_pair,
             complementary_user_triple,
+            guarded_user_quad,
             users,
             standard,
             production_loop_roots: (mode == ProjectMode::Production
-                && complementary_user_triple.is_none())
+                && complementary_user_triple.is_none()
+                && guarded_user_quad.is_none())
             .then(|| root_sources.clone()),
             builtin_result,
         }

@@ -585,7 +585,25 @@ impl DropPlanner<'_, '_> {
             }
         }
         self.settle_replaced_exits(id, &exit_branches, &mut exits);
+        #[cfg(test)]
+        let probe_outcomes = (exit_branches.contains(&0), exit_branches.contains(&1));
+        #[cfg(test)]
+        super::c1_raw_join_probe::branch(
+            self,
+            id,
+            super::c1_raw_join_probe::Phase::BeforeMerge,
+            probe_outcomes,
+            &exits,
+        );
         *state = self.merge_resource_states(id, exits);
+        #[cfg(test)]
+        super::c1_raw_join_probe::branch(
+            self,
+            id,
+            super::c1_raw_join_probe::Phase::AfterMerge,
+            probe_outcomes,
+            std::slice::from_ref(state),
+        );
         Ok(continues)
     }
 
@@ -620,9 +638,26 @@ impl DropPlanner<'_, '_> {
         if incoming.indexed_generation.is_some() {
             return None;
         }
-        typed
-            .is_resource_type(typed.symbol_type(symbol)?)?
-            .then_some(incoming)
+        let ty = typed.symbol_type(symbol)?;
+        if typed.is_resource_type(ty) == Some(true) {
+            return Some(incoming);
+        }
+        // Existing function-tail and Result-if proofs keep their old resource
+        // classifier. Only the independently authenticated non-tail lexical
+        // callable Result when may enter this distinct custody observer.
+        (self.function_tail != Some(id)
+            && matches!(
+                self.checker
+                    .parsed
+                    .ast()
+                    .expressions()
+                    .get(id)
+                    .ok()?
+                    .payload(),
+                crate::parser::Expression::When { .. }
+            )
+            && super::when_resource::lexical_callable_root(self.checker, ty).is_some())
+        .then_some(incoming)
     }
 
     fn enum_when_temporary(&self, subject: ExpressionId) -> bool {

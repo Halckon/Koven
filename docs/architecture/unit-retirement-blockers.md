@@ -193,7 +193,7 @@ Unit 直接 ABI 实际 Refine、Grouped／Map 同槽 replacement 的有界证据
 
 ## 分项证据
 
-- [D10 闭包与旧入口](unit-retirement-d10-evidence.md)：原样迁移、诊断边界、环境身份及实际清理。
+- [D10 闭包与旧入口](unit-retirement-d10-evidence.md)：原样迁移、诊断边界、环境身份及实际清理；[当前剩余核销清单](unit-retirement-d10-checklist.md) 列当前真实消费者与退役门。
 - [E2 借用交接](unit-retirement-e2-evidence.md)：Range、实参提前退出、嵌套返回和闭包逃逸。
 
 规格与例外以 [SPEC-0341](../specs/active/0341-shared-lowering-core.md)、 [同步 Borrow 实参](synchronous-borrow-result-arguments.md) 和 [E3 当前对账](ownership-refinement-status.md)

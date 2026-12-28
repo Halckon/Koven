@@ -374,3 +374,6 @@ fun main(): Unit { val x = a("abc")
         assert!(stderr.contains(expected), "{program}: {stderr}");
     }
 }
+
+#[path = "result_function_payload/residual.rs"]
+mod residual;

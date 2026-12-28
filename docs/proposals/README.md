@@ -14,6 +14,9 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [文本输入与 IO（M1B-b）](text-input-and-io.md)
 - [V1 真实程序的字节输出、持久化与空白分类](v1-survey-io.md)
 - [集合剩余 API 与迭代](collection-api-followups.md)
+- [LP-X01/X02 两外层 owner 共用尾部组合](lp-common-tail-root-transfer-increment.md)：窄实现范围获批准，真实验收待办
+- [RCB-03 同布局 owned capture 的 Result 返回](rcb03-result-owned-capture-choice.md)：窄实施范围获批准，真实验收待办
+- [RCB-05 具体 owned 闭包的泛型恒等移交与返回](rcb05-concrete-owned-identity.md)：窄生产接入获批准，本地实际公开入口及同对象路由已验，待合批门禁
 - [检测扩展与定向外审（M4）](native-safety-validation.md)
 - [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)
@@ -81,6 +84,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [Unit 函数根集合工程候选](unit-function-root-set.md)：D10 whole-file 身份见证退出路径，未启用
 - [D10 独立 loop 证明候选](d10-independent-loop-proof.md)：独立 catalog、结构边和 SSA replay 的架构约束，未启用
 - [D10 child 未修改根最窄候选](d10-child-pass-through-root.md)：两根、单根更新的隔离设计，未启用
+- [D10-R04 入口 owner 清理与直接返回](d10-entry-owner-r04-migration.md)：双独立 owner／unused String 的窄路线迁移，批准本地实现、待实际验收
 - [Parser 分阶段形式化验证计划](parser-formal-verification-plan.md)：Phase 1，待评审
 - [v2 内核形式化验证提案](v2-kernel-formal-verification-plan.md)：设计期 KB1–KB5 小演算机证、实现期原生双轨与生产边界映射审计清单（含 U0 别名/失败安全机检）
 - [Origin / IO 讨论审计与候选基线](origin-io-candidate-baseline.md)：安全不变量、六项验收矩阵与未决实施门槛，非完整定稿

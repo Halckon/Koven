@@ -1,4 +1,4 @@
-//! Finite ordinary forwarding of two distinct imported String loans to a
+//! Finite ordinary forwarding of two separately checked imported String uses to a
 //! direct scalar-returning callable. No name- or library-specific admission.
 use super::source_function_identity::source_function_item;
 use super::*;
@@ -258,6 +258,11 @@ impl Checker<'_, '_> {
         let [a, b] = arguments.as_slice() else {
             return None;
         };
+        // Two source operands must have two independent checked call-loan
+        // uses. Shared permissions may refer to the same imported root.
+        if self.id(a.value) == self.id(b.value) {
+            return None;
+        }
         let call = self.id(call_expr);
         #[cfg(test)]
         stage!("typed-call");
@@ -327,7 +332,6 @@ impl Checker<'_, '_> {
         }
         #[cfg(test)]
         stage!("argument-loans");
-        let mut used = Vec::with_capacity(2);
         for (slot, (argument, parameter)) in [(a, p), (b, q)].into_iter().enumerate() {
             let operand = self.id(argument.value);
             #[cfg(test)]
@@ -372,23 +376,20 @@ impl Checker<'_, '_> {
             {
                 return None;
             }
-            used.push(root);
         }
         #[cfg(test)]
-        stage!("final-loan-count roots={used:?}");
-        (used[0] != used[1]
-            && {
-                let count = index.call_loan_count(call, inputs.owned.loans());
-                #[cfg(test)]
-                stage!("final call-loan-count={count}");
-                count == 2
-            }
-            && {
-                let count = index.direct_call_end_count(call, ends);
-                #[cfg(test)]
-                stage!("final direct-call-end-count={count}");
-                count == 0
-            })
+        stage!("final-loan-count");
+        ({
+            let count = index.call_loan_count(call, inputs.owned.loans());
+            #[cfg(test)]
+            stage!("final call-loan-count={count}");
+            count == 2
+        } && {
+            let count = index.direct_call_end_count(call, ends);
+            #[cfg(test)]
+            stage!("final direct-call-end-count={count}");
+            count == 0
+        })
         .then_some(())
     }
 }

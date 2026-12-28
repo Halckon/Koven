@@ -296,3 +296,9 @@ fn original_mutating_view_map_observes_actual_generated_initializer() {
         actual.counts
     );
 }
+
+#[path = "generated_initializer/scoped_worker.rs"]
+mod scoped_worker;
+
+#[path = "generated_initializer/owned_nested.rs"]
+mod owned_nested;

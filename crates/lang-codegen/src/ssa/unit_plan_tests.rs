@@ -896,3 +896,5 @@ fn unit_callable_plan_ordinary_nullable_generic_argument_keeps_existing_frontier
         "ordinary planning remains readonly"
     );
 }
+
+mod retained_map_choice;

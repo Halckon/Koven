@@ -8,6 +8,16 @@ pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod 
 #[cfg(test)]
 mod break_diagnostic;
 
+// Reuse the existing exact typed Borrow site validator for the adjacent
+// post-loop read in the separate composite lane; no common-tail receipt.
+pub(super) fn checked_post_borrow(
+    checker: &Checker<'_>,
+    root: UnitSymbolId,
+    expression: ExpressionId,
+) -> Option<Span> {
+    Some(common_borrow::Site::find(checker, root, &[expression])?.argument_span)
+}
+
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct Probe {
     outer: ResourceBirth,
     second_outer: Option<ResourceBirth>,
@@ -131,26 +141,27 @@ impl Probe {
                 .copied()
                 .map(expression)
                 .collect::<Option<Vec<_>>>()?;
-            let common = common_borrow::Site::find(checker, outer, &tail);
-            if let Some(second) = second
-                && checker
+            let older_common = common_borrow::Site::find(checker, outer, &tail);
+            let younger_common =
+                second.and_then(|birth| common_borrow::Site::find(checker, birth.0, &tail));
+            let common = match (older_common, younger_common) {
+                (Some(_), Some(_)) => return None,
+                (older, younger) => older.or(younger),
+            };
+            for root in std::iter::once(outer).chain(second.map(|birth| birth.0)) {
+                let mut references = checker
                     .references_by_span
                     .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
-                    .any(|(&(_, end), symbol)| end <= row.span().end() && *symbol == second.0)
-            {
-                return None;
-            }
-            let mut references = checker
-                .references_by_span
-                .range((row.span().start(), 0)..=(row.span().end(), usize::MAX))
-                .filter_map(|(&(start, end), symbol)| {
-                    (end <= row.span().end() && *symbol == outer).then_some((start, end))
-                });
-            if common.is_some_and(|site| {
-                references.next() != Some((site.argument_span.start(), site.argument_span.end()))
-            }) || references.next().is_some()
-            {
-                return None;
+                    .filter_map(|(&(start, end), symbol)| {
+                        (end <= row.span().end() && *symbol == root).then_some((start, end))
+                    });
+                if common.filter(|site| site.root == root).is_some_and(|site| {
+                    references.next()
+                        != Some((site.argument_span.start(), site.argument_span.end()))
+                }) || references.next().is_some()
+                {
+                    return None;
+                }
             }
             let guard = guard::expected_with_common_borrow(
                 checker,
@@ -160,7 +171,9 @@ impl Probe {
             )?;
             let rejected = match guard.role {
                 TransferExit::Continue => false,
-                TransferExit::Break => common.is_some(),
+                TransferExit::Break => {
+                    common.is_some_and(|site| second.is_none() || site.root != outer)
+                }
                 TransferExit::Return => common.is_some() || second.is_none(),
             };
             #[cfg(test)]
@@ -547,18 +560,25 @@ impl Probe {
         let mut rows = vec![make(
             self.outer,
             self.entry.as_ref()?,
-            self.common_receipt.clone(),
+            self.common
+                .filter(|site| site.root == self.outer.0)
+                .and(self.common_receipt.clone()),
         )];
         match (self.second_outer, self.second_entry.as_ref()) {
             (None, None) => {}
             (Some(birth), Some(entry))
-                if (self.common_receipt.is_none() || self.guard.role == TransferExit::Continue)
-                    && matches!(
-                        self.guard.role,
-                        TransferExit::Continue | TransferExit::Break | TransferExit::Return
-                    ) =>
+                if matches!(
+                    self.guard.role,
+                    TransferExit::Continue | TransferExit::Break | TransferExit::Return
+                ) =>
             {
-                rows.push(make(birth, entry, None));
+                rows.push(make(
+                    birth,
+                    entry,
+                    self.common
+                        .filter(|site| site.root == birth.0)
+                        .and(self.common_receipt.clone()),
+                ));
             }
             _ => return None,
         }

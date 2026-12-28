@@ -330,12 +330,25 @@ fn seal_original_pair(transfer: MixedLoopTransfer, jump: &str) {
 // positive: no proof or missing actual completed loan end is a test failure.
 #[test]
 fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
+    assert_two_outer_common_tail("older", "continue");
+}
+
+#[test]
+fn two_invariant_outers_seal_approved_common_tail_root_transfer() {
+    assert_two_outer_common_tail("older", "break");
+    assert_two_outer_common_tail("younger", "continue");
+}
+
+fn assert_two_outer_common_tail(root: &str, transfer: &str) {
     use crate::ownership_checking::{LoanKind, UnitLoanTarget};
     const ANCHOR: &str = "        take = !take\n";
     assert_eq!(SOURCE.matches(ANCHOR).count(), 1);
-    let text = SOURCE.replacen(ANCHOR, "        show(older)\n        take = !take\n", 1);
-    let offset = text.find("show(older)").unwrap();
-    assert_eq!(text.matches("show(older)").count(), 2);
+    let call_text = format!("show({root})");
+    let text = SOURCE
+        .replacen(ANCHOR, &format!("        {call_text}\n{ANCHOR}"), 1)
+        .replacen("continue", transfer, 1);
+    let offset = text.find(&call_text).unwrap();
+    assert_eq!(text.matches(&call_text).count(), 2);
     for rooted in [false, true] {
         let fixture = Fixture::standard_source("lp01-two-outer-common.ko", &text, rooted);
         let inputs = fixture.inputs();
@@ -364,7 +377,7 @@ fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
             .iter()
             .filter_map(|(id, node)| {
                 (node.span().start() == offset
-                    && fixture.sources.slice(node.span()) == Ok("show(older)"))
+                    && fixture.sources.slice(node.span()) == Ok(call_text.as_str()))
                 .then_some(UnitExpressionId::new(fixture.source(0), id))
             })
             .collect::<Vec<_>>()[..]
@@ -397,8 +410,15 @@ fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
         assert_eq!(older.formation(), qualify(r#"Guard("drop older")"#));
         assert_eq!(younger.formation(), qualify(r#"Guard("drop younger")"#));
         assert_eq!(plan.generation.1, qualify(r#"Guard("drop ${i}")"#));
-        assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
-        assert_eq!(plan.guard.3, qualify("continue"));
+        assert_eq!(
+            plan.transfer,
+            if transfer == "break" {
+                MixedLoopTransfer::Break
+            } else {
+                MixedLoopTransfer::Continue
+            }
+        );
+        assert_eq!(plan.guard.3, qualify(transfer));
         assert_eq!(plan.split, (qualify(SPLIT), 1));
         assert!(plan.actions.iter().all(Vec::is_empty));
         assert!(
@@ -410,7 +430,14 @@ fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
         assert_eq!(older.frame(), younger.frame());
         assert_eq!(older.function_body(), younger.function_body());
         for outer in [older, younger] {
-            assert_eq!(outer.break_exit(), None);
+            assert_eq!(
+                outer.break_exit(),
+                (transfer == "break").then_some((
+                    plan.loop_scope.0,
+                    plan.loop_scope.1,
+                    plan.guard.3
+                ))
+            );
             assert_eq!(outer.return_drop(), None);
             assert_eq!(
                 outer.post_drop().point(),
@@ -422,20 +449,28 @@ fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
             );
             assert_eq!(outer.post_drop().value_origin(), outer.declaration());
         }
-        let borrow = older
+        let (selected, untouched) = if root == "older" {
+            (older, younger)
+        } else {
+            (younger, older)
+        };
+        let borrow = selected
             .common_borrow()
-            .expect("actual older only common-tail receipt");
-        assert!(younger.common_borrow().is_none());
+            .expect("one actual selected root common-tail receipt");
+        assert!(untouched.common_borrow().is_none());
         assert_eq!(borrow.call(), call);
         let loan = borrow.loan();
         assert_eq!(loan.call(), call);
         assert_eq!(loan.argument(), borrow.argument());
         assert_eq!(loan.begin_span().start(), offset + "show(".len());
-        assert_eq!(fixture.sources.slice(loan.begin_span()), Ok("older"));
-        assert_eq!(fixture.sources.slice(loan.end_span()), Ok("show(older)"));
+        assert_eq!(fixture.sources.slice(loan.begin_span()), Ok(root));
+        assert_eq!(
+            fixture.sources.slice(loan.end_span()),
+            Ok(call_text.as_str())
+        );
         assert_eq!(loan.kind(), LoanKind::Shared);
         assert!(matches!(loan.target(), UnitLoanTarget::Place(place)
-            if place.is_root() && place.root() == older.symbol()));
+            if place.is_root() && place.root() == selected.symbol()));
         let end = borrow
             .completed_end()
             .expect("actual completed action, not just an end span");
@@ -468,10 +503,15 @@ fn two_invariant_outers_common_tail_rejects_other_shapes_and_moved_roots() {
     const ANCHOR: &str = "        take = !take\n";
     let original = SOURCE.replacen(ANCHOR, "        show(older)\n        take = !take\n", 1);
     for rooted in [false, true] {
-        // A second read (including of the same root), a younger read, and
-        // either other transfer cannot acquire this narrow receipt.
+        // A second read, younger Break, and either common-tail Return
+        // remain excluded after the two approved increments.
         for text in [
-            SOURCE.replacen(ANCHOR, "        show(younger)\n        take = !take\n", 1),
+            SOURCE
+                .replacen(ANCHOR, "        show(younger)\n        take = !take\n", 1)
+                .replacen("continue", "break", 1),
+            SOURCE
+                .replacen(ANCHOR, "        show(younger)\n        take = !take\n", 1)
+                .replacen("continue", "return", 1),
             original.replacen(
                 "        show(older)\n",
                 "        show(older)\n        show(older)\n",
@@ -482,7 +522,6 @@ fn two_invariant_outers_common_tail_rejects_other_shapes_and_moved_roots() {
                 "        show(older)\n        show(younger)\n",
                 1,
             ),
-            original.replacen("continue", "break", 1),
             original.replacen("continue", "return", 1),
         ] {
             let fixture = Fixture::standard_source("lp01-two-outer-common-other.ko", &text, rooted);
@@ -507,45 +546,52 @@ fn two_invariant_outers_common_tail_rejects_other_shapes_and_moved_roots() {
             .unwrap();
             assert!(proof.is_none(), "unapproved common-tail shape: {text}");
         }
-        for root in ["older", "younger"] {
-            let insertion = format!("        sink({root})\n        show({root})\n");
-            let text = original.replacen(
-                "        show(older)\n",
-                &format!("{insertion}        show(older)\n"),
-                1,
-            );
-            let read = format!("sink({root})\n        show(");
-            let bad = text.find(&read).unwrap() + read.len();
-            let fixture = Fixture::standard_source("lp01-two-outer-common-moved.ko", &text, rooted);
-            let inputs = fixture.inputs();
-            let final_types = crate::type_checking::complete_compilation_unit_types(
-                &fixture.sources,
-                &inputs,
-                &fixture.names,
-                &fixture.environment,
-                fixture.typed.types(),
-            )
-            .unwrap()
-            .to_owned_receipt();
-            let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
-                &fixture.sources,
-                &inputs,
-                &fixture.names,
-                &fixture.environment,
-                &fixture.typed,
-                &final_types,
-            )
-            .unwrap();
-            assert!(proof.is_none());
-            assert!(
-                owned.diagnostics().iter().any(|diag| {
-                    diag.code().to_string() == "L0131"
-                        && diag.primary_span().start() == bad
-                        && fixture.sources.slice(diag.primary_span()) == Ok(root)
-                }),
-                "expected actual moved root L0131: {:?}",
-                owned.diagnostics()
-            );
+        for (common_root, jump) in [
+            ("older", "continue"),
+            ("older", "break"),
+            ("younger", "continue"),
+        ] {
+            let common = format!("        show({common_root})\n");
+            let base = SOURCE
+                .replacen(ANCHOR, &format!("{common}{ANCHOR}"), 1)
+                .replacen("continue", jump, 1);
+            for root in ["older", "younger"] {
+                let insertion = format!("        sink({root})\n        show({root})\n");
+                let text = base.replacen(&common, &format!("{insertion}{common}"), 1);
+                let read = format!("sink({root})\n        show(");
+                let bad = text.find(&read).unwrap() + read.len();
+                let fixture =
+                    Fixture::standard_source("lp01-two-outer-common-moved.ko", &text, rooted);
+                let inputs = fixture.inputs();
+                let final_types = crate::type_checking::complete_compilation_unit_types(
+                    &fixture.sources,
+                    &inputs,
+                    &fixture.names,
+                    &fixture.environment,
+                    fixture.typed.types(),
+                )
+                .unwrap()
+                .to_owned_receipt();
+                let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+                    &fixture.sources,
+                    &inputs,
+                    &fixture.names,
+                    &fixture.environment,
+                    &fixture.typed,
+                    &final_types,
+                )
+                .unwrap();
+                assert!(proof.is_none());
+                assert!(
+                    owned.diagnostics().iter().any(|diag| {
+                        diag.code().to_string() == "L0131"
+                            && diag.primary_span().start() == bad
+                            && fixture.sources.slice(diag.primary_span()) == Ok(root)
+                    }),
+                    "expected actual moved root L0131: {:?}",
+                    owned.diagnostics()
+                );
+            }
         }
     }
 }

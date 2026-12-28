@@ -121,6 +121,13 @@ impl AuthenticatedCleanupEdges {
             watch.peer.is_none()
                 && watch.second_peer.is_none()
                 && outer.matches_natural(backedge, unaffected)
+        } else if let Some(outer) = &watch.composite_outer {
+            let peer = watch.peer.as_ref()?.value.as_ref()?;
+            outer.matches_exit(backedge)
+                && outer.matches_unaffected(unaffected, peer)
+                && !body_facts
+                    .iter()
+                    .any(|row| row.target() == PlannerDropTarget::Named(outer.root()))
         } else {
             backedge.values.is_empty() && (watch.peer.is_some() || &backedge.values == unaffected)
         };
@@ -259,6 +266,15 @@ impl PendingCleanupPair {
                 return None;
             }
             outer.pending()?
+        } else if let Some(outer) = &watch.composite_outer {
+            if ordered_peer.is_none()
+                || self.same_round_peers.is_some()
+                || !watch.callback_retained
+                || guard.role != TransferExit::Continue
+            {
+                return None;
+            }
+            vec![outer.pending()]
         } else {
             Vec::new()
         };
@@ -324,12 +340,15 @@ impl PendingCleanupPair {
         let peer_retirements =
             if let Some(peer) = watch.peer.as_ref().filter(|_| same_round_peers.is_none()) {
                 let expected = peer.value.as_ref()?;
-                let [actual] = unaffected.as_slice() else {
-                    return None;
+                let edge_matches = if let Some(outer) = &watch.composite_outer {
+                    !transfer.post_edge_empty && outer.matches_unaffected(unaffected, expected)
+                } else {
+                    transfer.post_edge_empty
+                        && matches!(unaffected.as_slice(), [actual]
+                        if super::retained_callback::same_live_value(actual, expected))
                 };
                 if !watch.callback_retained
-                    || !transfer.post_edge_empty
-                    || !super::retained_callback::same_live_value(actual, expected)
+                    || !edge_matches
                     || expected.declaration.source_id() != split.retained.declaration.source_id()
                     || expected.declaration.start() == split.retained.declaration.start()
                     || (expected.declaration.start() < split.retained.declaration.start())

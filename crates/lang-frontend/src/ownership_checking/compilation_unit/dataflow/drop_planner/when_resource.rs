@@ -26,6 +26,7 @@ pub struct PreparedWhenResource {
     following_outputs: Box<[UnitExpressionId]>,
     exit: UnitDropPoint,
     prior: Box<[UnitDropFact]>,
+    lexical_callable: Option<lexical_callable::LexicalTake>,
 }
 
 impl PreparedWhenResource {
@@ -81,6 +82,23 @@ impl PreparedWhenResource {
     pub fn exit(&self) -> UnitDropPoint {
         self.exit
     }
+    /// Reauthenticate the lexical payload's actual calls, projection and
+    /// unique ordinary arm Drop. Existing resource rows have no such payload.
+    pub(in crate::ownership_checking::compilation_unit) fn matches_lexical_callable(
+        &self,
+        typed: &crate::type_checking::CompilationUnitTypes,
+        drops: &[UnitDropFact],
+    ) -> bool {
+        self.lexical_callable
+            .as_ref()
+            .is_none_or(|row| row.matches(typed, drops, self.root))
+    }
+    /// Identifies the sealed lexical owned-callable take subtype. This is
+    /// receipt identity only; host admission must still authenticate its
+    /// actual user and builtin Result sources, and validate the view first.
+    pub fn has_lexical_callable_take(&self) -> bool {
+        self.lexical_callable.is_some()
+    }
     /// Exact ordinary facts in emission order, before the conditional owner.
     pub fn ordered_preceding(&self) -> impl Iterator<Item = UnitDropFact> + '_ {
         self.prior.iter().copied()
@@ -97,6 +115,7 @@ pub(super) struct Candidate {
     root: UnitSymbolId,
     original: Span,
     later: Box<[(UnitSymbolId, Span)]>,
+    lexical_callable: Option<lexical_callable::LexicalTake>,
 }
 
 impl Candidate {
@@ -148,6 +167,25 @@ impl Candidate {
             ) != Copyability::MoveOnly
         {
             return None;
+        }
+        if lexical_callable::root_type(checker, checker.typed.symbol_type(root.symbol)?).is_some() {
+            if !later.is_empty() {
+                return None;
+            }
+            let lexical_callable =
+                lexical_callable::observe(checker, control, (consumed, retained, take), root)?;
+            return Some(Self {
+                control,
+                result_test: None,
+                bound_test: None,
+                consumed,
+                retained,
+                take,
+                root: root.symbol,
+                original: root.origin,
+                later: Box::new([]),
+                lexical_callable: Some(lexical_callable),
+            });
         }
         let ast = checker.parsed.ast();
         let (take_body, retained_body, result_test) =
@@ -336,6 +374,7 @@ impl Candidate {
             root: root.symbol,
             original: root.origin,
             later: later.iter().map(|v| (v.symbol, v.origin)).collect(),
+            lexical_callable: None,
         })
     }
 
@@ -353,6 +392,9 @@ impl Candidate {
             || marker.reason() != OwnershipDeferredReason::ResourceLifetime
         {
             return None;
+        }
+        if let Some(take) = &self.lexical_callable {
+            return lexical_callable::seal(take, self, checker, *marker, facts);
         }
         let ast = checker.parsed.ast();
         let statements = ast.statements();
@@ -516,12 +558,15 @@ impl Candidate {
             following_outputs,
             exit: UnitDropPoint::AfterStatement(UnitStatementId::new(checker.source_unit, body)),
             prior: ordered,
+            lexical_callable: None,
         })
     }
 }
 
 mod active_result;
 mod bound_result;
+mod lexical_callable;
+pub(super) use lexical_callable::root_type as lexical_callable_root;
 
 /// Multiple live locals must already be independently formed. No helper,
 /// borrowed input, control flow or owner transfer is added to the prefix.

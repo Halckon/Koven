@@ -188,6 +188,98 @@ fn mixed_loop_same_round_three_roots_keep_exact_cleanup_order() {
 }
 
 #[test]
+fn mixed_loop_same_round_three_roots_break_return_cleanup_order() {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
+    );
+    let (body, entry_body) = SOURCE.split_once("fun main(): Unit").unwrap();
+    let entry = format!("fun main(): Unit{entry_body}");
+    assert_eq!(body.matches("continue").count(), 1);
+    let retained = "callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\nolder 0\ntransfer\ndrop 1\nfallthrough\npeer 1\nolder 1\ncallback\ndrop 2\njump\npeer 2\ndrop 2\nolder 2\n";
+    let moved = "callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\nolder 0\ntransfer\ndrop 1\njump\npeer 1\nolder 1\n";
+    for (keyword, suffix) in [("break", "done\noutside\n"), ("return", "outside\n")] {
+        let adjacent = body.replacen("continue", keyword, 1);
+        assert_eq!(adjacent.replacen(keyword, "continue", 1), body);
+        check_entries_with(&adjacent, &entry, &format!("{retained}{suffix}"));
+        check_entries_with(
+            &adjacent.replace("i == 3", "i == 2"),
+            &entry,
+            &format!("{moved}{suffix}"),
+        );
+    }
+}
+
+#[test]
+fn mixed_loop_same_round_three_roots_alternate_exit_rejects_moved_owner() {
+    const SOURCE: &str = include_str!(
+        "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots_exact.ko"
+    );
+    const MOVE: &str = "sink(item)";
+    assert_eq!(SOURCE.matches(MOVE).count(), 1);
+    assert_eq!(SOURCE.matches("continue").count(), 1);
+    // Keep all three real births and the original borrowed callback. The
+    // additional actual use after the owning call must fail before preparation.
+    for keyword in ["break", "return"] {
+        let text =
+            SOURCE
+                .replacen("continue", keyword, 1)
+                .replacen(MOVE, "sink(item); show(item)", 1);
+        let project = TestProject::create("mixed-loop-three-root-moved");
+        let single = project.join("moved.ko");
+        project.write("moved.ko", &text);
+        let manifest = project.manifest(&["src"]);
+        let (body, main) = text.split_once("fun main(): Unit").unwrap();
+        project.write("src/app/Work.ko", &format!("package app\n{body}"));
+        project.write(
+            "src/app/Main.ko",
+            &format!("package app\nfun main(): Unit{main}"),
+        );
+        let moved_read = text.find("sink(item); show(item)").unwrap() + "sink(item); show(".len();
+        for (result, file, prefix) in [
+            (
+                run([
+                    OsStr::new("--message-format=json"),
+                    OsStr::new("check"),
+                    single.as_os_str(),
+                ]),
+                "moved.ko",
+                0,
+            ),
+            (
+                run([
+                    OsStr::new("--message-format=json"),
+                    OsStr::new("check"),
+                    OsStr::new("--project"),
+                    manifest.as_os_str(),
+                ]),
+                "Work.ko",
+                "package app\n".len(),
+            ),
+        ] {
+            assert!(!result.status.success(), "{keyword}: {result:?}");
+            let start = (prefix + moved_read) as u64;
+            let stderr = String::from_utf8(result.stderr).unwrap();
+            let first = stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|row| row["severity"] == "error")
+                .expect("actual moved-use diagnostic");
+            let primary = &first["primary"];
+            assert!(
+                first["code"] == "L0131"
+                    && primary["source"]
+                        .as_str()
+                        .is_some_and(|source| std::path::Path::new(source).file_name()
+                            == Some(OsStr::new(file)))
+                    && primary["byte_start"].as_u64() == Some(start)
+                    && primary["byte_end"].as_u64() == Some(start + "item".len() as u64),
+                "{keyword}: expected moved item at {file}:{start}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn mixed_loop_original_three_roots_threshold_preserves_both_continue_generations() {
     const SOURCE: &str = include_str!(
         "../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
@@ -781,3 +873,6 @@ fn mixed_loop_outer_common_tail_borrow_ends_before_each_fresh_cleanup() {
 
 #[path = "mixed_loop_cleanup/two_outer_common.rs"]
 mod two_outer_common;
+
+#[path = "mixed_loop_cleanup/invariant_peer.rs"]
+mod invariant_peer;

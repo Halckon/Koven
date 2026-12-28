@@ -2,6 +2,9 @@
 use super::*;
 
 impl UnitCallablePlan {
+    pub(in crate::ssa) fn requires_identity_refine(&self, source: SourceToken) -> bool {
+        self.identity_participant(source)
+    }
     pub(super) fn reserve_source(
         &mut self,
         key: &UnitFunctionInstanceKey,

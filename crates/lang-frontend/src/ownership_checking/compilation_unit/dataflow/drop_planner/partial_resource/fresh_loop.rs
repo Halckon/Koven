@@ -8,6 +8,7 @@ use crate::{
 
 use crate::ownership_checking::PreparedLoopResource;
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod break_staging;
+mod composite_outer;
 mod guard;
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod outer_observation;
 mod retained_callback;
@@ -153,6 +154,7 @@ pub(in crate::ownership_checking::compilation_unit::dataflow) struct Watch {
     frame: usize,
     peer: Option<PeerBirth>,
     outer: Option<Box<outer_observation::Probe>>,
+    composite_outer: Option<Box<composite_outer::Probe>>,
     second_peer: Option<PeerBirth>,
     second_peer_exit: Option<[PlannerDropFact; 2]>,
     tail: Vec<ExpressionId>,
@@ -363,8 +365,13 @@ impl Watch {
             .map(outer_observation::Probe::guard)
             .or_else(|| guard::expected(checker, &tail, root));
         let callback_site = if checker.mixed_loop.is_some()
-            && expected.is_some_and(|guard| guard.role == TransferExit::Continue)
-        {
+            && expected.is_some_and(|guard| {
+                guard.role == TransferExit::Continue
+                    || (peer.is_some()
+                        && second_peer.is_some()
+                        && paired_site.is_some()
+                        && entry.values.is_empty())
+            }) {
             paired_site.or_else(|| retained_callback::find_site(checker, arms, root))
         } else {
             None
@@ -374,7 +381,18 @@ impl Watch {
         }
         // Nonempty preheaders have no ordinary/peer admission. Only the
         // separately observed invariant's exact bounded shape may proceed.
+        let composite_outer = composite_outer::Probe::checked(
+            checker,
+            (callable, statement, expected),
+            (root, formed, resource),
+            peer.as_ref()
+                .filter(|_| second_peer.is_none() && callback_site.is_some()),
+            enclosing_depth,
+            entry,
+        )
+        .map(Box::new);
         let outer = match entry.values.as_slice() {
+            [_] if composite_outer.is_some() => None,
             [] => None,
             [_] | [_, _]
                 if checker.mixed_loop.is_some()
@@ -407,6 +425,7 @@ impl Watch {
             frame: enclosing_depth + 1,
             peer,
             outer,
+            composite_outer,
             second_peer,
             second_peer_exit: None,
             tail,
@@ -474,6 +493,9 @@ impl Watch {
     }
 
     fn callback_values<'a>(&self, state: &'a ValueState) -> Option<&'a OwnedValue> {
+        if let Some(outer) = &self.composite_outer {
+            return outer.callback_values(state, self.root, self.peer.as_ref()?);
+        }
         if let Some(younger) = &self.second_peer {
             let older = self.peer.as_ref()?;
             let [first, carrier, third] = state.values.as_slice() else {
@@ -548,6 +570,13 @@ impl Watch {
             self.root,
             None,
         );
+        if let Some(outer) = &self.composite_outer {
+            self.callback_retained = callback && outer.split_matches(self, states);
+            if !self.callback_retained {
+                self.edge = None;
+            }
+            return;
+        }
         if self.second_peer.is_some() {
             self.callback_retained = callback
                 && self.edge.as_ref().is_some_and(|candidate| {
@@ -604,6 +633,13 @@ impl Watch {
         }
     }
 
+    // The existing one-peer/ordinary callback contract remains Continue-only.
+    // The new explicit exit is confined to the authenticated same-round sandwich.
+    fn retained_callback_transfer_allowed(&self, role: TransferExit) -> bool {
+        role == TransferExit::Continue
+            || (self.peer.is_some() && self.second_peer.is_some() && self.outer.is_none())
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn observe_transfer(
         &mut self,
         checker: &Checker<'_>,
@@ -629,11 +665,18 @@ impl Watch {
             self.ambiguous_transfer = true;
             return;
         };
+        if let Some(outer) = &self.composite_outer
+            && (role != TransferExit::Continue
+                || !self.callback_retained
+                || !outer.matches_exit(state))
+        {
+            return;
+        }
         if self.second_peer.is_some() {
             if self.ambiguous_transfer
                 || !self.callback_retained
                 || self.edge.is_none()
-                || role != TransferExit::Continue
+                || !self.retained_callback_transfer_allowed(role)
                 || !settled(state)
                 || !state.values.is_empty()
             {
@@ -691,7 +734,7 @@ impl Watch {
         let split = &edges.split;
         let [natural_point, explicit_point] = edges.points;
         let [natural, explicit] = &edges.facts;
-        if transfer.guard.role != TransferExit::Continue
+        if !self.retained_callback_transfer_allowed(transfer.guard.role)
             || !transfer.post_edge_empty
             || self.callback_ambiguous
             || !self.callback_retained
@@ -783,7 +826,7 @@ impl Watch {
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<PreparedLoopResource> {
         // An outer invariant can never enter the legacy natural-only route.
-        if self.outer.is_some() {
+        if self.outer.is_some() || self.composite_outer.is_some() {
             return None;
         }
         let edge = self.edge.as_ref()?;

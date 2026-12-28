@@ -976,3 +976,17 @@ mod direct_factory;
 
 #[path = "frozen_project_routes/cross_origin.rs"]
 mod cross_origin;
+
+mod borrow_call_cursor;
+mod box_capture;
+mod entry_owner_neighbor;
+mod generic_own_identity;
+mod lp_x04;
+mod non_scalar_signature;
+mod plain_lexical_cursor;
+mod prebound_map;
+mod r05_named_migration;
+mod r06_projection_factory;
+mod same_root_string_forward;
+mod unrelated_companion_factory;
+mod v1_batch27;
