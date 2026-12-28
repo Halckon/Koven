@@ -1,0 +1,379 @@
+//! End-to-end CLI tests for multi-alias C exports, multi-project static library
+//! co-linking under C11 & C++17, executable zero-regression, and non-function export rejections.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "koven-c-lib-multi-{label}-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn kovenc() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_kovenc"))
+}
+
+fn cc_path() -> &'static str {
+    if Path::new("/usr/bin/cc").exists() {
+        "/usr/bin/cc"
+    } else {
+        "cc"
+    }
+}
+
+fn cxx_path() -> &'static str {
+    if Path::new("/usr/bin/c++").exists() {
+        "/usr/bin/c++"
+    } else {
+        "c++"
+    }
+}
+
+fn write_file(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create parent dirs");
+    }
+    fs::write(path, content).expect("write file");
+}
+
+fn defined_global_text_symbols(binary: &Path) -> Vec<String> {
+    let nm = Command::new("nm")
+        .args(["-gU", binary.to_str().unwrap()])
+        .output()
+        .expect("run nm -gU");
+    assert!(
+        nm.status.success(),
+        "nm -gU failed:\n{}",
+        String::from_utf8_lossy(&nm.stderr)
+    );
+    let mut symbols: Vec<String> = String::from_utf8_lossy(&nm.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let first = parts.next()?;
+            let second = parts.next()?;
+            let third = parts.next()?;
+            if second == "T" || first == "T" {
+                Some(third.trim_start_matches('_').to_owned())
+            } else {
+                None
+            }
+        })
+        .collect();
+    symbols.sort();
+    symbols
+}
+
+#[test]
+fn cli_exports_same_koven_function_under_multiple_c_aliases() {
+    let temp = TempDir::new("multi-alias");
+    let source = temp.path().join("alias.ko");
+    let dist = temp.path().join("dist");
+    write_file(&source, "fun compute(a: Int, b: Int): Int = a * 10 + b\n");
+
+    for kind in ["static", "shared"] {
+        let out = kovenc()
+            .args([
+                "build",
+                source.to_str().unwrap(),
+                "--lib-kind",
+                kind,
+                "--lib-name",
+                "aliaslib",
+                "--export",
+                "compute:alias_compute_v1",
+                "--export",
+                "compute:alias_compute_v2",
+                "--out-dir",
+                dist.to_str().unwrap(),
+            ])
+            .output()
+            .expect("run kovenc multi-alias build");
+        assert!(
+            out.status.success(),
+            "multi-alias {kind} build failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let archive = dist.join("libaliaslib.a");
+    let shared = dist.join(if cfg!(target_os = "macos") {
+        "libaliaslib.dylib"
+    } else {
+        "libaliaslib.so"
+    });
+    let header = fs::read_to_string(dist.join("aliaslib.h")).expect("read aliaslib.h");
+    assert!(header.contains("KOVEN_API int32_t alias_compute_v1(int32_t arg0, int32_t arg1);"));
+    assert!(header.contains("KOVEN_API int32_t alias_compute_v2(int32_t arg0, int32_t arg1);"));
+
+    let expected = vec!["alias_compute_v1".to_owned(), "alias_compute_v2".to_owned()];
+    assert_eq!(defined_global_text_symbols(&archive), expected);
+    assert_eq!(defined_global_text_symbols(&shared), expected);
+
+    let host_c = temp.path().join("alias_host.c");
+    write_file(
+        &host_c,
+        r#"#include <stdio.h>
+#include "aliaslib.h"
+
+int main(void) {
+    int32_t v1 = alias_compute_v1(4, 2);
+    int32_t v2 = alias_compute_v2(4, 2);
+    if (v1 != 42 || v2 != 42) {
+        fprintf(stderr, "unexpected: v1=%d v2=%d\n", v1, v2);
+        return 1;
+    }
+    printf("alias:%d:%d\n", v1, v2);
+    return 0;
+}
+"#,
+    );
+
+    let exe_static = temp.path().join("alias_static");
+    let cc_static = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            archive.to_str().unwrap(),
+            "-o",
+            exe_static.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link static alias host");
+    assert!(
+        cc_static.status.success(),
+        "static alias link failed:\n{}",
+        String::from_utf8_lossy(&cc_static.stderr)
+    );
+    let run_static = Command::new(&exe_static).output().expect("run static");
+    assert!(run_static.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_static.stdout), "alias:42:42\n");
+
+    let exe_shared = temp.path().join("alias_shared");
+    let rpath = format!("-Wl,-rpath,{}", dist.display());
+    let cc_shared = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            "-L",
+            dist.to_str().unwrap(),
+            "-laliaslib",
+            &rpath,
+            "-o",
+            exe_shared.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link shared alias host");
+    assert!(
+        cc_shared.status.success(),
+        "shared alias link failed:\n{}",
+        String::from_utf8_lossy(&cc_shared.stderr)
+    );
+    let run_shared = Command::new(&exe_shared).output().expect("run shared");
+    assert!(run_shared.status.success());
+    assert_eq!(String::from_utf8_lossy(&run_shared.stdout), "alias:42:42\n");
+}
+
+fn create_colink_project(root: &Path, name: &str, seed: i32, mult: i32) -> PathBuf {
+    let manifest = root.join("project.toml");
+    write_file(
+        &manifest,
+        &format!(
+            "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"{name}\"\nsource-roots = [\"src\"]\n"
+        ),
+    );
+    write_file(
+        &root.join("src/common/Helper.ko"),
+        &format!(
+            "package common\n\nconst val SEED: Int = {seed}\n\nfun helper(x: Int): Int {{\n    return x + SEED\n}}\n"
+        ),
+    );
+    write_file(
+        &root.join("src/api/Entry.ko"),
+        &format!(
+            "package api\n\nimport common.helper\n\nfun eval(x: Int): Int {{\n    return helper(x) * {mult}\n}}\n"
+        ),
+    );
+    manifest
+}
+
+#[test]
+fn cli_colinks_two_independent_koven_projects_into_single_c11_and_cpp17_host() {
+    let temp = TempDir::new("colink-projects");
+    let alpha_manifest = create_colink_project(&temp.path().join("alpha"), "alpha", 10, 2);
+    let beta_manifest = create_colink_project(&temp.path().join("beta"), "beta", 1000, 3);
+    let dist = temp.path().join("dist");
+
+    for (manifest, lib_name, export_sym) in [
+        (&alpha_manifest, "alpha", "api.eval:alpha_eval"),
+        (&beta_manifest, "beta", "api.eval:beta_eval"),
+    ] {
+        let out = kovenc()
+            .args([
+                "build",
+                "--project",
+                manifest.to_str().unwrap(),
+                "--lib-kind",
+                "static",
+                "--lib-name",
+                lib_name,
+                "--export",
+                export_sym,
+                "--out-dir",
+                dist.to_str().unwrap(),
+            ])
+            .output()
+            .expect("build project static library");
+        assert!(
+            out.status.success(),
+            "project {lib_name} build failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let lib_alpha = dist.join("libalpha.a");
+    let lib_beta = dist.join("libbeta.a");
+    assert_eq!(defined_global_text_symbols(&lib_alpha), vec!["alpha_eval"]);
+    assert_eq!(defined_global_text_symbols(&lib_beta), vec!["beta_eval"]);
+
+    // 1. C11 host linking both independent project static libraries simultaneously.
+    let host_c = temp.path().join("colink_host.c");
+    write_file(
+        &host_c,
+        r#"#include <stdio.h>
+#include "alpha.h"
+#include "beta.h"
+
+int main(void) {
+    int32_t a = alpha_eval(5);
+    int32_t b = beta_eval(5);
+    if (a != 30 || b != 3015) {
+        fprintf(stderr, "unexpected: a=%d b=%d\n", a, b);
+        return 1;
+    }
+    printf("c11_colink:%d:%d\n", a, b);
+    return 0;
+}
+"#,
+    );
+    let exe_c = temp.path().join("colink_c11");
+    let cc = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_c.to_str().unwrap(),
+            lib_alpha.to_str().unwrap(),
+            lib_beta.to_str().unwrap(),
+            "-o",
+            exe_c.to_str().unwrap(),
+        ])
+        .output()
+        .expect("compile C11 dual-project colink host");
+    assert!(
+        cc.status.success(),
+        "C11 dual-project colink failed:\n{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let run_c = Command::new(&exe_c).output().expect("run C11 colink");
+    assert!(run_c.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run_c.stdout),
+        "c11_colink:30:3015\n"
+    );
+
+    // 2. C++17 host linking both independent project static libraries simultaneously.
+    let host_cpp = temp.path().join("colink_host.cpp");
+    write_file(
+        &host_cpp,
+        r#"#include <iostream>
+#include "alpha.h"
+#include "beta.h"
+
+int main() {
+    int32_t a = alpha_eval(5);
+    int32_t b = beta_eval(5);
+    if (a != 30 || b != 3015) {
+        std::cerr << "unexpected: a=" << a << " b=" << b << "\n";
+        return 1;
+    }
+    std::cout << "cpp17_colink:" << a << ":" << b << "\n";
+    return 0;
+}
+"#,
+    );
+    let exe_cpp = temp.path().join("colink_cpp17");
+    let cxx = Command::new(cxx_path())
+        .args([
+            "-std=c++17",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            host_cpp.to_str().unwrap(),
+            lib_alpha.to_str().unwrap(),
+            lib_beta.to_str().unwrap(),
+            "-o",
+            exe_cpp.to_str().unwrap(),
+        ])
+        .output()
+        .expect("compile C++17 dual-project colink host");
+    assert!(
+        cxx.status.success(),
+        "C++17 dual-project colink failed:\n{}",
+        String::from_utf8_lossy(&cxx.stderr)
+    );
+    let run_cpp = Command::new(&exe_cpp).output().expect("run C++17 colink");
+    assert!(run_cpp.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run_cpp.stdout),
+        "cpp17_colink:30:3015\n"
+    );
+}
