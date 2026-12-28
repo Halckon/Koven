@@ -8,18 +8,9 @@ import sys
 from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
-# SPEC-1493, before changing the terminal valuation. Pin all 164 prior successes.
-PREVIOUS = "f88bfa69e695893392c29c9054392db1b027eb8e659584afe0fe5cfe9332dda9"
-ADDED = {
-    f"regress/{name}.test#{line}"
-    for name, lines in (
-        ("2321", (20, 25, 30)),
-        ("3196", (39, 45, 56)),
-        ("unrealized-excluded-reports", (89, 102, 111, 119, 127, 139, 201)),
-        ("value-unround-merged-precision", (74,)),
-    )
-    for line in lines
-} | {"baseline/dir-commodity-value.test#24"}
+# SPEC-1494, pinned on both hosts, including every prior successful report.
+PREVIOUS = "2ff82fcb5e87b6112ca3a7af534f7d31b95b7b53cf2b6b0897ccfdce66aaeab1"
+ADDED = {"regress/792.test#40"}
 
 
 def validate(rows):
@@ -47,6 +38,8 @@ def main(work, compiler, programs, output):
                     folder/"ledger", output/"records.json"], check=True, timeout=180)
     subprocess.run([sys.executable, "-B", programs/"terminal_checks.py", work/"upstream/bin/ledger",
                     folder/"ledger", output/"terminal.json"], check=True, timeout=180)
+    subprocess.run([sys.executable, "-B", programs/"period_checks.py", work/"upstream",
+                    folder/"ledger", output/"period.json"], check=True, timeout=180)
     subprocess.run([sys.executable, "-B", programs/"posting_checks.py", work/"upstream/bin/ledger",
                     folder/"ledger", output/"posting-checks.json"], check=True, timeout=180)
 

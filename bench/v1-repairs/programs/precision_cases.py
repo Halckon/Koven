@@ -77,3 +77,15 @@ P 2024/01/05 AAA $1.11
                                       ("cash", "\n2024/01/06 More\n    Bank  $1.00\n    Cash\n", [])):
                 yield (f"precision-tiny-{mode[:2]}-{qty}-{name}", (base + tail).encode(),
                        ["reg", *mode.split(), "--unround", "Bank", *extra])
+
+    # A quote changes the display currency without creating a cash holding.
+    for mode in ("-V", "-X $"):
+        for key, date in (("priced", "2023/12/31"), ("switch", "2024/01/02")):
+            for qty, more in (("0.25", "1"), ("-0.25", "-1"), ("0.25", "0.25"),
+                              ("0.26", "0.26"), ("0.26", "1"), ("0.25", "-0.25")):
+                quote = f"P {date} AAA $1.10\n\n"
+                first = f"2024/01/01 Buy\n    Bank  {qty} AAA\n    Cash\n\n"
+                again = f"2024/01/03 Again\n    Bank  {more} AAA\n    Cash\n"
+                data = (quote + first if key == "priced" else first + quote) + again
+                yield (f"precision-repeat-{mode[:2]}-{key}-{qty}-{more}", data.encode(),
+                       ["reg", *mode.split(), "--unround", "Bank"])

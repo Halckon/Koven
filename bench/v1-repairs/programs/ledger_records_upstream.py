@@ -1,4 +1,4 @@
-"""Run 44 additional original assertions outside the 211-report selection."""
+"""Run 49 additional original assertions outside the 211-report selection."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,6 +12,10 @@ from ledger_cases import direct, run_one
 # The parent verifies the checkout, fixture tree and original report inventory.
 # Each key is an upstream file and the line of its test terminator.
 EXTRA = {
+    "baseline/opt-wide": (9,),
+    "792": (34,),
+    "subtotal-virtual-kinds-apart": (46,),
+    "subtotal-virtual-key-collision": (15, 21),
     "baseline/opt-current": (15,),
     "coverage-times-period-current": (38,),
     "731": (23, 30, 38),
@@ -44,7 +48,10 @@ def check(source, reference, candidate, output):
             if now:
                 argv.append("--now=" + now)
             words, stream, chain = direct(command, self.sourcepath)
-            if stream or chain:
+            # Only the two original collision assertions pipe raw control
+            # bytes through cat -v. Hash the unfiltered bytes on both sides.
+            self.cat = chain == [["/bin/cat", "-v"]]
+            if stream or (chain and not self.cat):
                 raise ValueError(("expected direct command", command))
             self.process = subprocess.Popen([*argv, *words], cwd=folder, env=sanitized_env(),
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -56,11 +63,20 @@ def check(source, reference, candidate, output):
             if result is None:
                 raise TimeoutError("upstream Ledger assertion timed out")
             self.evidence.update(stdout=sha256(result[0]).hexdigest(), stderr=sha256(result[1]).hexdigest())
+            if self.cat:
+                display = subprocess.run(["/bin/cat", "-v"], env={"LC_ALL": "C"}, input=result[0],
+                                         capture_output=True, check=True, timeout=5)
+                if display.stderr:
+                    raise ValueError(display.stderr)
+                return display.stdout, result[1]
             return result
 
     rows = {}
     for side, app in (("reference", reference), ("candidate", candidate)):
         with tempfile.TemporaryDirectory() as folder:
+            fixture = Path("test/regress/subtotal-virtual-key-collision.dat")
+            (Path(folder) / fixture).parent.mkdir(parents=True)
+            (Path(folder) / fixture).write_bytes((source / fixture).read_bytes())
             harness = Commands(app, source, timeout=5)
             RegressTests.harness = harness
             for name, numbers in EXTRA.items():
@@ -75,7 +91,7 @@ def check(source, reference, candidate, output):
                             raise ValueError(("duplicate Ledger case", key))
                         row[side] = {}
                         run_one(entry, case, harness, row[side])
-    if len(rows) != 44 or any(r["reference"]["result"] != "passed" for r in rows.values()):
+    if len(rows) != 49 or any(r["reference"]["result"] != "passed" for r in rows.values()):
         raise ValueError("incomplete or failing Ledger reference")
     failures = [key for key, r in rows.items() if r["reference"] != r["candidate"]]
     output.write_text(json.dumps(rows, indent=2) + "\n")
