@@ -943,3 +943,4 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
 
 mod c1_nullable_lexical_intake;
 mod four_owner_cf;
+mod guarded_cf;

@@ -313,3 +313,105 @@ fn nullable_borrow_results_index_temporary_arguments_once_per_unit() {
         assert_eq!(counts.temporary_shared_call_loan_queries, 2 * n);
     }
 }
+
+// Real same-name, same-type field loans in two source units: the exact index
+// must keep both the source-qualified call/argument and full place identity.
+#[test]
+fn indexed_owned_value_field_loans_do_not_alias_sibling_paths_or_sources() {
+    use crate::ssa::unit_lower_test_support::{analyze, parsed};
+    use lang_frontend::{
+        name_resolution::{SourceUnitInput, UnitReferenceTarget},
+        source::SourceMap,
+        type_checking::{UnitAggregateProjectionReceiver, standard_environments},
+    };
+    const BODY: &str = "class Resource {}\nvalue class Holder(val first: Resource, val second: Resource)\nfun inspect(resource: Resource): Unit {}\nfun entry(own holder: Holder): Unit { inspect(holder.first); inspect(holder.second) }";
+    let mut sources = SourceMap::new();
+    let p = format!("package p\n{BODY}");
+    let q = format!("package q\n{BODY}");
+    let (p_source, p_file) = parsed(&mut sources, "p/main.ko", &p);
+    let (q_source, q_file) = parsed(&mut sources, "q/main.ko", &q);
+    let inputs = [
+        SourceUnitInput::new("root", "p/main.ko", p_source, &p_file),
+        SourceUnitInput::new("root", "q/main.ko", q_source, &q_file),
+    ];
+    let (names_env, type_env) = standard_environments();
+    let (names, typed, owned) = analyze(&sources, &inputs, &names_env, &type_env);
+    let names = names.names();
+    let typed = typed.types();
+    let facts = owned.ownership().loans();
+    assert_eq!(facts.len(), 4);
+    let index = RefineDropIndex::default();
+    let mut observed = Vec::new();
+    for (physical, file) in [(p_source, &p_file), (q_source, &q_file)] {
+        let source = names
+            .index()
+            .source_units()
+            .iter()
+            .find(|row| row.source_id() == physical)
+            .unwrap()
+            .id();
+        let expressions = file.ast().expressions();
+        let exact = |text| {
+            let [id] = expressions
+                .iter()
+                .filter_map(|(id, row)| (sources.slice(row.span()) == Ok(text)).then_some(id))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one exact source expression {text}")
+            };
+            UnitExpressionId::new(source, id)
+        };
+        for (call_text, arg_text) in [
+            ("inspect(holder.first)", "holder.first"),
+            ("inspect(holder.second)", "holder.second"),
+        ] {
+            let call = exact(call_text);
+            let argument = exact(arg_text);
+            let projection = typed.aggregate_projection(argument).unwrap();
+            let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+            else {
+                panic!("actual field receiver")
+            };
+            let span = expressions.get(receiver.expression()).unwrap().span();
+            let [reference] = names.references_at(source, span) else {
+                panic!("actual owner symbol")
+            };
+            let UnitReferenceTarget::Symbol(root) = reference.target() else {
+                panic!("actual owner")
+            };
+            let loan = index
+                .exact_call_loan(call, argument, facts)
+                .expect("exact actual indexed operand");
+            let UnitLoanTarget::Place(place) = loan.target() else {
+                panic!("actual field path")
+            };
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(place.root(), *root);
+            assert_eq!(place.as_field_path(), Some(&[projection.field()][..]));
+            observed.push((call, argument, *root, projection.field(), loan));
+        }
+    }
+    let [p_first, p_second, q_first, q_second] = observed.as_slice() else {
+        panic!("four actual source operands")
+    };
+    assert_eq!(p_first.2, p_second.2);
+    assert_eq!(q_first.2, q_second.2);
+    assert_ne!(p_first.2, q_first.2);
+    assert_ne!(p_first.3, p_second.3);
+    assert_ne!(q_first.3, q_second.3);
+    assert_eq!(p_first.0.expression(), q_first.0.expression());
+    assert_eq!(p_first.1.expression(), q_first.1.expression());
+    for (row, other) in [
+        (p_first, p_second),
+        (p_first, q_first),
+        (q_second, p_second),
+    ] {
+        assert!(index.exact_call_loan(row.0, other.1, facts).is_none());
+        assert!(index.exact_call_loan(other.0, row.1, facts).is_none());
+        let UnitLoanTarget::Place(place) = row.4.target() else {
+            unreachable!()
+        };
+        assert!(!(place.root() == other.2 && place.as_field_path() == Some(&[other.3][..])));
+        assert_ne!(row.4, other.4);
+    }
+}

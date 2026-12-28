@@ -109,11 +109,42 @@ impl CompilationUnitOwnership {
         {
             return None;
         }
+        if self
+            .prepared_partial_resources
+            .values()
+            .any(|proof| proof.guarded_complementary().is_some())
+            && (self.prepared_partial_resources.len() != 1
+                || self.when_observation.is_some()
+                || self.nullable_lexical_resource.is_some()
+                || self.held_rotation.is_some()
+                || self.named_direct.is_some()
+                || self.scoped_nested.is_some()
+                || self.conditional_break.is_some()
+                || !self.selected_owned_loops.is_empty())
+        {
+            return None;
+        }
         let mut controls = std::collections::BTreeMap::new();
         let mut callers = std::collections::BTreeMap::new();
         let mut ordered = std::collections::HashMap::new();
         let mut empty_exits = std::collections::HashSet::new();
         for (&key, proof) in &self.prepared_partial_resources {
+            if let Some(guarded) = proof.guarded_complementary() {
+                let roots = guarded.roots();
+                let sentinel = proof.ordinary()?;
+                // The two conditional obligations are represented ONLY by
+                // the sealed carriers. All published Named rows, including
+                // wrong-point rows not in the normal-exit index, must agree.
+                let actual = self.drops.iter().filter(|row| {
+                    matches!(row.target(), UnitDropTarget::Named(root) if roots.contains(&root))
+                }).copied();
+                let conflicting_loan = self.loans.iter().any(|loan| {
+                    matches!(loan.target(), UnitLoanTarget::Place(place) if roots.contains(&place.root()))
+                });
+                if !actual.eq([sentinel]) || conflicting_loan {
+                    return None;
+                }
+            }
             if let Some((first, _)) = proof.acquisitions
                 && !empty_exits.insert(UnitDropPoint::ControlTransfer(first))
             {

@@ -226,6 +226,38 @@ pub(in crate::ssa) fn projected_string_parent(
     member: UnitExpressionId,
     exact_source: impl FnOnce(UnitExpressionId, UnitExpressionId, &UnitLoanTarget) -> bool,
 ) -> bool {
+    projected_string_parent_with_path(
+        file,
+        names,
+        typed,
+        formed_owned_locals,
+        (parent, member),
+        ProjectedMapPath::Direct,
+        exact_source,
+    )
+}
+
+// The immediate consumer retains its existing one-field contract. Only
+// the independently proved lexical child may use the exact two-field path.
+#[derive(Clone, Copy)]
+enum ProjectedMapPath {
+    Direct,
+    LexicalChild,
+}
+
+fn projected_string_parent_with_path(
+    file: &ParsedFile,
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    formed_owned_locals: &[UnitSymbolId],
+    payload: (
+        &BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>,
+        UnitExpressionId,
+    ),
+    path: ProjectedMapPath,
+    exact_source: impl FnOnce(UnitExpressionId, UnitExpressionId, &UnitLoanTarget) -> bool,
+) -> bool {
+    let (parent, member) = payload;
     let unit = parent.binding().source_unit();
     let Some(source) = parent.source_loan() else {
         return false;
@@ -316,49 +348,56 @@ pub(in crate::ssa) fn projected_string_parent(
     {
         return false;
     }
-    let [map_field] = place.fields() else {
-        return false;
-    };
-    let Some(map_projection) = typed.aggregate_projection(source.argument()) else {
-        return false;
-    };
-    let UnitAggregateProjectionReceiver::Expression(base) = map_projection.receiver() else {
-        return false;
-    };
-    let Ok(base_node) = file.ast().expressions().get(base.expression()) else {
-        return false;
-    };
-    if base.source_unit() != unit
-        || !matches!(names.names().references_at(unit, base_node.span()), [reference] if reference.target() == &UnitReferenceTarget::Symbol(place.root()))
-    {
-        return false;
+    match place.as_field_path() {
+        Some([map_field]) => {
+            let Some(map_projection) = typed.aggregate_projection(source.argument()) else {
+                return false;
+            };
+            let UnitAggregateProjectionReceiver::Expression(base) = map_projection.receiver()
+            else {
+                return false;
+            };
+            let Ok(base_node) = file.ast().expressions().get(base.expression()) else {
+                return false;
+            };
+            if base.source_unit() != unit
+                || !matches!(names.names().references_at(unit, base_node.span()), [reference] if reference.target() == &UnitReferenceTarget::Symbol(place.root()))
+            {
+                return false;
+            }
+            let Some(owner_ty) = typed.symbol_type(place.root()) else {
+                return false;
+            };
+            let Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) = typed.types().get(owner_ty)
+            else {
+                return false;
+            };
+            if !arguments.is_empty()
+                || !typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|row| row.nominal())
+                    .is_some_and(|nominal| {
+                        nominal.kind() == NominalKind::Class
+                            && nominal.type_parameters().is_empty()
+                            && nominal
+                                .fields()
+                                .iter()
+                                .any(|row| row.symbol() == *map_field && row.ty() == map_ty)
+                    })
+            {
+                return false;
+            }
+        }
+        Some([_, _]) if matches!(path, ProjectedMapPath::LexicalChild) => {}
+        _ => return false,
     }
-    let Some(owner_ty) = typed.symbol_type(place.root()) else {
-        return false;
-    };
-    let Some(UnitTypeKind::Nominal {
-        declaration,
-        arguments,
-    }) = typed.types().get(owner_ty)
-    else {
-        return false;
-    };
-    if !arguments.is_empty()
-        || !typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|row| row.nominal())
-            .is_some_and(|nominal| {
-                nominal.kind() == NominalKind::Class
-                    && nominal.type_parameters().is_empty()
-                    && nominal
-                        .fields()
-                        .iter()
-                        .any(|row| row.symbol() == *map_field && row.ty() == map_ty)
-            })
-    {
-        return false;
-    }
+    // This existing proof authenticates every actual class-field projection
+    // in source order, then its formed local root and unique Shared origin.
+    // For the two-field lexical child no weaker prefix is sufficient.
     exact_owned_field_with(
         file,
         names,
@@ -369,7 +408,7 @@ pub(in crate::ssa) fn projected_string_parent(
     )
 }
 
-/// Admit only a stable local String reborrow of an already admitted direct
+/// Admit only a stable local String reborrow of an already admitted
 /// Map field slot, with the ordinary unique nested lexical cleanup. Whole
 /// Map aliases, multiple exits and unrelated field-result paths still use
 /// their original gates.
@@ -481,13 +520,13 @@ pub(super) fn admitted_child(
     let loans = indexes
         .map_field_loans
         .get_or_init(|| LoanIndex::build(owned));
-    crate::ssa::provider::borrow_result::projected_string_parent(
+    projected_string_parent_with_path(
         file,
         names,
         typed,
         owned.formed_owned_locals(),
-        parent,
-        initializer_id,
+        (parent, initializer_id),
+        ProjectedMapPath::LexicalChild,
         |call, argument, target| {
             loans
                 .0

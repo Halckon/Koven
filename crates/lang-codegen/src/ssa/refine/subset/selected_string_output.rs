@@ -77,9 +77,38 @@ impl Checker<'_, '_> {
         lang_frontend::name_resolution::UnitSymbolId,
         lang_frontend::type_checking::UnitExpressionId,
     )> {
+        use lang_frontend::ownership_checking::{UnitDropPoint, UnitDropTarget};
+        let (symbol, argument, call) = self.authenticated_string_print_loan(observer, name, ty)?;
+        let inputs = self.inputs;
+        let index = inputs.drop_index?;
+        let point = UnitDropPoint::CallReturn(call);
+        let drops = inputs.owned.drops();
+        let [drop] = index.emission_rows(point, drops) else {
+            return None;
+        };
+        let drop = drops.get(*drop)?;
+        (drop.point() == point
+            && drop.target() == UnitDropTarget::Named(symbol)
+            && drop.value_origin() == name
+            && !drop.is_conditional_temporary())
+        .then_some((symbol, argument))
+    }
+
+    /// Authenticate the Shared print and its exact loan end. This alone
+    /// does not prove owner retirement or permission to keep the owner live.
+    pub(in crate::ssa::refine::subset) fn authenticated_string_print_loan(
+        &self,
+        observer: lang_frontend::ast::StatementId,
+        name: lang_frontend::source::Span,
+        ty: lang_frontend::type_checking::UnitTypeId,
+    ) -> Option<(
+        lang_frontend::name_resolution::UnitSymbolId,
+        lang_frontend::type_checking::UnitExpressionId,
+        lang_frontend::type_checking::UnitExpressionId,
+    )> {
         use lang_frontend::{
             name_resolution::SymbolKind,
-            ownership_checking::{LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget},
+            ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget},
             type_checking::{CallableResultSource, ExpressionCategory, UnitCallTarget},
         };
         let inputs = self.inputs;
@@ -170,17 +199,9 @@ impl Checker<'_, '_> {
             return None;
         }
 
-        let drops = inputs.owned.drops();
-        let [drop] = index.emission_rows(point, drops) else {
-            return None;
-        };
-        let drop = drops.get(*drop)?;
-        (drop.point() == point
-            && drop.target() == UnitDropTarget::Named(symbol)
-            && drop.value_origin() == name
-            && !drop.is_conditional_temporary())
-        .then_some((symbol, argument))
+        Some((symbol, argument, call))
     }
+
     fn static_string_selection(
         &self,
         expression: lang_frontend::ast::ExpressionId,

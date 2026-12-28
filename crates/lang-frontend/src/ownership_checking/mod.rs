@@ -31,9 +31,9 @@ mod compilation_unit;
 pub mod kernel_projection;
 
 pub use compilation_unit::{
-    IndexedBorrowPreparation, PreparedLoopResource, PreparedNullableLexicalResource,
-    PreparedPartialResource, PreparedResourceColumn, PreparedWhenResource,
-    UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedLoopResource,
+    PreparedNullableLexicalResource, PreparedPartialResource, PreparedResourceColumn,
+    PreparedWhenResource, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;
@@ -185,7 +185,8 @@ pub use compilation_unit::{
     UnitMapCallbackChoice, UnitNamedCallableArm, UnitNamedCallableCleanup,
     UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup,
     UnitPreviousPickCleanup, UnitReplacementChoiceCleanup, UnitRetainedAliasFirstCall,
-    UnitRetainedConditionalAliasCleanup,
+    UnitRetainedConditionalAliasCleanup, UnitRetainedMapChoiceReceipt, UnitRetainedMapHolder,
+    UnitRetainedMapRoot, UnitRetainedMapSite,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

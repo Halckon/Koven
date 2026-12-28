@@ -13,6 +13,12 @@ subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
+  S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
+  S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
+  S1448["S1448<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
+  S1449["S1449<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
+  S1450["S1450<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
+  S1451["S1451<br/>Held 循环内两个独立 Shared print 的反序短借用"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -26,6 +32,12 @@ subgraph Gdrafts_v044["v0.44（draft）"]
   S0339["S0339<br/>Unit 值实参与待决调用求值"]
   S0340["S0340<br/>名义类型 nullable retest view 的普通读取"]
 end
+S0341 --> S1447
+S0341 --> S1448
+S0341 --> S1449
+S0341 --> S1450
+S0341 --> S1451
+S1408 --> S1446
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -37,6 +49,9 @@ ARCH --> S0340
 ARCH --> S0341
 ARCH --> S1043
 ARCH --> S1408
+ARCH --> S1446
+ARCH --> S1447
+ARCH --> S1448
 ```
 
 ## 节点链接
@@ -46,6 +61,12 @@ ARCH --> S1408
 | SPEC-0341 | active | [0341-shared-lowering-core.md](active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](active/1408-c1-nullable-lexical-resource.md) |
+| SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](active/1446-cf-guarded-complementary-resource.md) |
+| SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](active/1447-lp01-two-invariant-outer-return.md) |
+| SPEC-1448 | active | [1448-cb-retained-map-choice.md](active/1448-cb-retained-map-choice.md) |
+| SPEC-1449 | active | [1449-lp01-two-invariant-outer-break.md](active/1449-lp01-two-invariant-outer-break.md) |
+| SPEC-1450 | active | [1450-lp01-two-invariant-outer-common-borrow.md](active/1450-lp01-two-invariant-outer-common-borrow.md) |
+| SPEC-1451 | active | [1451-held-loop-reversed-shared-prints.md](active/1451-held-loop-reversed-shared-prints.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |

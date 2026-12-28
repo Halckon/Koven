@@ -49,6 +49,8 @@ pub(in crate::ownership_checking::compilation_unit) struct Analysis {
         Vec<super::drop_planner::conditional_alias_cleanup::Receipt>,
     pub(in crate::ownership_checking::compilation_unit) retained_aliases:
         Vec<super::drop_planner::conditional_alias_cleanup::RetainedReceipt>,
+    pub(in crate::ownership_checking::compilation_unit) retained_map_choices:
+        Vec<Option<crate::ownership_checking::UnitRetainedMapChoiceReceipt>>,
     pub(in crate::ownership_checking::compilation_unit) map_callback_choices:
         BTreeMap<UnitExpressionId, crate::ownership_checking::UnitMapCallbackChoice>,
     pub(in crate::ownership_checking::compilation_unit) callback_prefixes:
@@ -189,6 +191,7 @@ impl Analysis {
             nested_callable_choices: Default::default(),
             conditional_aliases: Default::default(),
             retained_aliases: Default::default(),
+            retained_map_choices: Default::default(),
             map_callback_choices: Default::default(),
             callback_prefixes: Default::default(),
             named_callable_prefixes: Default::default(),
@@ -251,4 +254,37 @@ impl Analysis {
             deferred: Default::default(),
         }
     }
+}
+
+// Keep independent ordinary Map proof aggregates together, without changing
+// the existing inline-choice semantics or the source-wide rejection boundary.
+#[derive(Default)]
+pub(super) struct MapChoices {
+    pub(super) retained: Vec<Option<crate::ownership_checking::UnitRetainedMapChoiceReceipt>>,
+    pub(super) inline: BTreeMap<UnitExpressionId, crate::ownership_checking::UnitMapCallbackChoice>,
+}
+impl MapChoices {
+    pub(super) fn append(
+        &mut self,
+        retained: Vec<Option<crate::ownership_checking::UnitRetainedMapChoiceReceipt>>,
+        inline: Vec<crate::ownership_checking::UnitMapCallbackChoice>,
+    ) {
+        self.retained.extend(retained);
+        self.inline
+            .extend(inline.into_iter().map(|row| (row.points().0, row)));
+    }
+    pub(super) fn clear(&mut self) {
+        self.retained.clear();
+        self.inline.clear();
+    }
+}
+
+// Canonicalize completed borrow rows at the original publication boundary.
+pub(super) fn sort_borrow_results(
+    results: &mut crate::ownership_checking::borrow_result::UnitBorrowResults,
+) {
+    results.bindings.sort_by_key(|fact| fact.binding);
+    results.rebinds.sort_by_key(|fact| fact.assignment);
+    results.rebinds.dedup();
+    results.range_uses.sort_by_key(|fact| fact.expression());
 }

@@ -197,15 +197,21 @@ pub fn emit_native_prepared_resource_unit_object(
     entry: impl Into<ResourceEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
-    let (program, plan) = prepared_resource_unit_program(
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::attempt();
+    let entry = entry.into();
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::begin(
         sources,
         inputs,
         names,
-        environment,
-        typed,
-        owned,
-        entry.into(),
-    )?;
+        match &entry {
+            ResourceEntry::Process(entry) => entry.declaration(),
+            ResourceEntry::Test(id) => *id,
+        },
+    );
+    let (program, plan) =
+        prepared_resource_unit_program(sources, inputs, names, environment, typed, owned, entry)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -289,6 +295,8 @@ pub fn emit_native_prepared_loop_resource_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::attempt();
     lang_frontend::type_checking::complete_compilation_unit_types(
         sources,
         inputs,
@@ -318,6 +326,8 @@ pub fn emit_native_prepared_loop_resource_unit_object(
     })?;
     let entry = entry.into();
     validate_unit_entry(view.names(), view.types(), entry)?;
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::begin(sources, inputs, names, entry.declaration());
     let (program, function) =
         crate::ssa::unit_lower::lower_prepared_loop_resource_unit(&view, entry.declaration())
             .map_err(map_lowering_error)?;
@@ -344,6 +354,8 @@ pub fn emit_native_prepared_mixed_loop_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::attempt();
     if !typed
         .types()
         .is_compatible_with(sources, inputs, names, environment)
@@ -355,6 +367,8 @@ pub fn emit_native_prepared_mixed_loop_unit_object(
     }
     let entry = entry.into();
     validate_unit_entry(names, typed.types(), entry)?;
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::begin(sources, inputs, names, entry.declaration());
     let (program, function) = crate::ssa::unit_lower::lower_prepared_mixed_loop_unit(
         (sources, inputs),
         names,
@@ -381,8 +395,18 @@ pub fn emit_native_owned_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::attempt();
     let sources = unit.sources();
-    let (program, plan) = owned_unit_process_program(unit, entry.into())?;
+    let entry = entry.into();
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::begin(
+        sources,
+        unit.inputs(),
+        unit.names(),
+        entry.declaration(),
+    );
+    let (program, plan) = owned_unit_process_program(unit, entry)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -519,8 +543,18 @@ pub fn emit_native_const_owned_unit_object(
     entry: impl Into<NativeUnitEntry>,
     output: &Path,
 ) -> Result<(), NativeObjectError> {
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::attempt();
     let sources = unit.sources();
-    let (program, plan) = const_owned_unit_process_program(unit, entry.into())?;
+    let entry = entry.into();
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::begin(
+        sources,
+        unit.inputs(),
+        unit.names(),
+        entry.declaration(),
+    );
+    let (program, plan) = const_owned_unit_process_program(unit, entry)?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -823,6 +857,8 @@ impl SiblingObject {
     fn commit(mut self, output: &Path) -> Result<(), NativeObjectError> {
         fs::rename(self.path(), output)
             .map_err(|error| backend_io_error("commit sibling object", error))?;
+        #[cfg(feature = "project-route-observation-test-support")]
+        crate::project_route_observation::published(self.path(), output);
         self.path = None;
         Ok(())
     }
