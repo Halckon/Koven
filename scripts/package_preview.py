@@ -127,26 +127,38 @@ def source_state(root, evidence, suffix):
     return {'source_commit': head, 'source_tree': tree, 'lock_sha256': digest((root / 'Cargo.lock').read_bytes())}
 
 
-def parse_build(text):
+def parse_build(text, root, target):
     rows = [json.loads(line) for line in text.splitlines() if line.strip()]
     finished = [row for row in rows if row.get('reason') == 'build-finished']
     if len(finished) != 1 or finished[0].get('success') is not True:
         raise ValueError('missing or unsuccessful Cargo build-finished record')
     artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']
-    binaries = [row for row in artifacts if row.get('target', {}).get('name') == 'kovenc'
-                and row.get('target', {}).get('kind') == ['bin'] and row.get('executable')]
-    if len(binaries) != 1:
-        raise ValueError('missing or ambiguous real kovenc executable artifact')
-    binary = binaries[0]
-    manifest = tomllib.loads(Path(binary['manifest_path']).read_text(encoding='utf-8'))
-    if manifest.get('package', {}).get('name') != 'lang-cli':
-        raise ValueError('kovenc binary artifact does not belong to lang-cli')
-    if binary.get('profile', {}).get('opt_level') != '3' or binary['profile'].get('test') is not False:
-        raise ValueError('kovenc artifact is not a release non-test build')
-    path = Path(binary['executable']).resolve(strict=True)
-    if not path.is_file() or path.name != 'kovenc' or path not in {Path(name).resolve() for name in binary.get('filenames', [])}:
-        raise ValueError('Cargo executable is not a declared regular kovenc artifact')
-    return artifacts, path
+    binaries = {}
+    package_id = None
+    for name in ('kovenc', 'koven'):
+        matches = [row for row in artifacts if row.get('target', {}).get('name') == name
+                   and row.get('target', {}).get('kind') == ['bin']]
+        if len(matches) != 1 or not matches[0].get('executable'):
+            raise ValueError(f'missing or ambiguous real {name} executable artifact')
+        binary = matches[0]
+        manifest = Path(binary['manifest_path']).resolve(strict=True)
+        if (manifest != root / 'crates/lang-cli/Cargo.toml'
+                or tomllib.loads(manifest.read_text(encoding='utf-8'))['package']['name'] != 'lang-cli'
+                or (package_id is not None and binary['package_id'] != package_id)):
+            raise ValueError(f'{name} binary artifact does not belong to the same lang-cli package')
+        package_id = binary['package_id']
+        if binary.get('profile', {}).get('opt_level') != '3' or binary['profile'].get('test') is not False:
+            raise ValueError(f'{name} artifact is not a release non-test build')
+        path = Path(binary['executable'])
+        if (path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK)
+                or path.parts[-3:] != (target, 'release', name)
+                or str(path) not in binary.get('filenames', [])):
+            raise ValueError(f'Cargo executable is not a declared regular {name} artifact')
+        binaries[name] = path.resolve(strict=True)
+    if (binaries['koven'].parent != binaries['kovenc'].parent
+            or digest(binaries['koven'].read_bytes()) == digest(binaries['kovenc'].read_bytes())):
+        raise ValueError('expected distinct sibling Cargo executables')
+    return artifacts, binaries
 
 
 def parse_normal_tree(text):
@@ -337,10 +349,11 @@ def platform_materials(sysroot, host, components, package):
                               'input attribution does not claim all generated machine code is retained.'}}
 
 
-def assemble(package, binary, root, identity, target, rustc, cargo, build_args, host, components, sysroot, remaps, consumer):
+def assemble(package, binaries, root, identity, target, rustc, cargo, build_args, host, driver_host,
+             components, sysroot, remaps, consumer):
     (package / 'bin').mkdir(parents=True)
-    shutil.copyfile(binary, package / 'bin/kovenc')
-    (package / 'bin/kovenc').chmod(0o755)
+    for name, binary in binaries.items():
+        shutil.copyfile(binary, package / 'bin' / name)
     (package / 'tools').mkdir()
     for filename in TOOLS:
         destination = package / 'tools' / filename
@@ -379,7 +392,9 @@ def assemble(package, binary, root, identity, target, rustc, cargo, build_args, 
         'packages via the included installer, plus /usr/bin/cc. curl, gnupg (gpg), sudo,\n'
         'apt-get and awk must already be available; sudo/network access is required.\n'
         'No LLVM/system dynamic libraries, Cargo cache, or development checkout are bundled.\n\n'
-        'Use the absolute installation path to bin/kovenc. In examples/parameter-report run:\n'
+        'Keep bin/koven beside bin/kovenc. In examples/parameter-report run:\n'
+        '`/absolute/install/bin/koven build --offline --project project.toml --entry app.main -o driver-program`\n'
+        'or use the compiler directly:\n'
         '`/absolute/install/bin/kovenc build --project project.toml --entry app.main -o program`\n'
         'then `./program alpha "你好" tail` or\n'
         '`/absolute/install/bin/kovenc run --project project.toml --entry app.main -- alpha "你好" tail`.\n'
@@ -387,11 +402,14 @@ def assemble(package, binary, root, identity, target, rustc, cargo, build_args, 
         'Independent normal-install acceptance starts with the external same-artifact bootstrap:\n'
         '`python3 check_preview_install.py --archive CANDIDATE.tar.gz --sha256 CANDIDATE.tar.gz.sha256 '
         '--evidence EVIDENCE --prepare-dependencies`. It validates every package file before tools\n'
-        'run, checks the actual loading closure, executes all 12 commands in independent Chinese/space\n'
+        'run, checks the actual loading closure, executes all 15 commands in independent Chinese/space\n'
         'paths, and preserves results.json on success/failure. Cleanup targets only owned directories.\n'
         'Dependency versions/closure must match this candidate; unknown or missing inputs fail.\n', encoding='utf-8')
     provenance = {**identity, 'target': target, 'profile': 'release', 'rustc': rustc,
-                  'cargo': cargo, 'build_argv': build_args, 'binary_sha256': digest(binary.read_bytes()),
+                  'cargo': cargo, 'build_argv': build_args,
+                  'binaries': {f'bin/{name}': {'source_commit': identity['source_commit'], 'target': target,
+                                             'sha256': digest(binary.read_bytes())}
+                               for name, binary in binaries.items()},
                   'compiler_origin': 'rustup-selected absolute rustc, verified release 1.96.0',
                   'path_remaps': [{key: value for key, value in row.items() if key != 'source_prefix'}
                                   for row in remaps]}
@@ -400,11 +418,12 @@ def assemble(package, binary, root, identity, target, rustc, cargo, build_args, 
     files = {}
     for path in sorted(package.rglob('*')):
         if path.is_file():
-            mode = 0o755 if path.relative_to(package).as_posix() == 'bin/kovenc' or path.suffix == '.sh' else 0o644
+            mode = 0o755 if path.parent == package / 'bin' or path.suffix == '.sh' else 0o644
             path.chmod(mode)
             data = path.read_bytes()
             files[path.relative_to(package).as_posix()] = {'sha256': digest(data), 'size': len(data), 'mode': mode}
-    manifest = {'schema': 'koven.preview.v1', **provenance, 'host': host, 'components': composition, 'files': files}
+    manifest = {'schema': consumer.V2, **provenance, 'host': host, 'driver_host': driver_host,
+                'components': composition, 'files': files}
     write_json(package / 'manifest.json', manifest)
     return manifest
 
@@ -448,29 +467,34 @@ def package(output, root=ROOT):
             raise ValueError('unsupported or missing actual rustc host')
         target = hosts[0]
         cargo = command(['cargo', '--version'], root, evidence, 'cargo').strip()
-        build_args = ['cargo', 'build', '--locked', '--release', '-p', 'lang-cli', '--bin',
-                      'kovenc', '--target', target, '--message-format=json']
+        consumer = import_tool('preview_package_consumer', root / 'scripts/check_preview_install.py')
+        build_args = consumer.dual_build_args(target)
         text = command(build_args, root, evidence, 'build', timeout=1800, environment=effective)
         if source_state(root, evidence, 'after-build') != identity:
             raise ValueError('source commit/tree/lock changed during the build')
-        artifacts, binary = parse_build(text)
-        check_private_binary(binary, private, evidence, 'after-build')
+        artifacts, binaries = parse_build(text, root, target)
+        for name, binary in binaries.items():
+            check_private_binary(binary, private, evidence, f'{name}-after-build')
         tree_args = ['cargo', 'tree', '--locked', '-p', 'lang-cli', '--target', target, '--edges',
                      'normal,no-proc-macro', '--prefix', 'none', '--format', '{p}', '--no-dedupe']
         normal = parse_normal_tree(command(tree_args, root, evidence, 'normal-tree', environment=effective))
         components = artifact_components(artifacts, normal, root)
-        host_evidence = {'commands': [], 'partial': {}}
-        try:
-            host = HOST.inspect_host(binary, evidence=host_evidence)
-        finally:
-            write_json(evidence / 'host-inspection.json', host_evidence)
-        consumer = import_tool('preview_package_consumer', root / 'scripts/check_preview_install.py')
+        hosts = {}
+        for name, binary in binaries.items():
+            host_evidence = {'commands': [], 'partial': {}}
+            try:
+                hosts[name] = HOST.inspect_host(binary, evidence=host_evidence)
+            finally:
+                filename = 'host-inspection.json' if name == 'kovenc' else 'driver-host-inspection.json'
+                write_json(evidence / filename, host_evidence)
         with tempfile.TemporaryDirectory(prefix='assemble-', dir=output) as temporary:
             assembled = Path(temporary) / 'koven-preview'
-            manifest = assemble(assembled, binary, root, identity, target, rustc, cargo, build_args, host, components, sysroot, remaps, consumer)
-            check_private_binary(assembled / 'bin/kovenc', private, evidence, 'after-assembly')
-            if digest(binary.read_bytes()) != manifest['files']['bin/kovenc']['sha256']:
-                raise ValueError('actual Cargo binary changed during package assembly')
+            manifest = assemble(assembled, binaries, root, identity, target, rustc, cargo, build_args,
+                                hosts['kovenc'], hosts['koven'], components, sysroot, remaps, consumer)
+            for name, binary in binaries.items():
+                check_private_binary(assembled / 'bin' / name, private, evidence, f'{name}-after-assembly')
+                if digest(binary.read_bytes()) != manifest['files'][f'bin/{name}']['sha256']:
+                    raise ValueError(f'actual Cargo {name} changed during package assembly')
             if source_state(root, evidence, 'after-assembly') != identity:
                 raise ValueError('source identity changed during package assembly')
             basename = f"koven-preview-{identity['source_commit'][:12]}-{target}"

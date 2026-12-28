@@ -42,6 +42,10 @@ pub(super) fn file_call_contract(
         FileCall::LoadedSize { handle } | FileCall::Release { handle } => value_is(handle, true),
         FileCall::LoadedByte { handle, index } => value_is(handle, true) && value_is(index, false),
         FileCall::Write { bytes, .. } => integer::shared_byte_array(module, function, bytes),
+        FileCall::WriteAt { offset, bytes, .. } => {
+            value_is(offset, true) && integer::shared_byte_array(module, function, bytes)
+        }
+        FileCall::Sync { .. } | FileCall::DirectorySync { .. } => true,
     };
     let path = call
         .path()

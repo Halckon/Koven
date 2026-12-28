@@ -667,13 +667,14 @@ impl<'a> BodyChecker<'a> {
                     self.note_closure_binding(symbol, initializer_id);
                 }
                 self.set_immutable_binding_pending(symbol, pending);
-            } else if kind == VariableKind::Var {
+            } else if matches!(kind, VariableKind::Var | VariableKind::BorrowVar(_)) {
                 self.flow_versions.declare_mutable(symbol, pending);
                 if pending {
                     let value = (!self.contains_unresolved_call_type(ty)).then_some(initializer_id);
                     self.note_pending_mutable_origin(FlowKey::Symbol(symbol), value);
                 }
-            } else if matches!(kind, VariableKind::BorrowVal(_)) {
+            }
+            if kind.borrow_marker().is_some() {
                 self.lexical_borrow_bindings.insert(symbol);
             }
         }
@@ -681,6 +682,30 @@ impl<'a> BodyChecker<'a> {
             ty: self.builtin(BuiltinType::Unit),
             falls_through: initializer.falls_through,
         })
+    }
+
+    /// Guide 03「`Unit` 值」：名称解析已确认没有同名值，且该裸名指向内建 `Unit`。
+    fn is_unit_value_name(&self, source: SourceUnitId, span: Span) -> bool {
+        matches!(
+            self.reference(source, span, Namespace::Type),
+            Some(UnitReferenceTarget::External(external))
+                if matches!(
+                    self.environment.binding(*external),
+                    Some(ExternalTypeBinding::Builtin(BuiltinType::Unit))
+                )
+        )
+    }
+
+    /// 表达式（可带括号）是否就是裸名 `Unit` 所指的值。
+    pub(super) fn is_unit_value(&self, source: SourceUnitId, mut id: ExpressionId) -> bool {
+        while let Ok(node) = self.file(source).ast().expressions().get(id) {
+            match node.payload() {
+                Expression::Group { expression } => id = *expression,
+                Expression::Name => return self.is_unit_value_name(source, node.span()),
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn name_type(
@@ -701,6 +726,7 @@ impl<'a> BodyChecker<'a> {
             return Ok(ty);
         }
         match target {
+            None if self.is_unit_value_name(source, span) => Ok(self.builtin(BuiltinType::Unit)),
             Some(UnitReferenceTarget::Declaration(declaration)) => {
                 let signature = self
                     .signatures

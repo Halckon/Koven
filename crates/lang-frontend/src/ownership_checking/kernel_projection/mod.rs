@@ -4,6 +4,7 @@
 //! 调用实参按 Phase 2 选中的形参模式投影成 `CallUnit` 操作数。语句级 `if`、`when`、
 //! 循环和跳转建立控制流，嵌套作用域内的跟踪局部带显式存储寿命。凡是触及跟踪槽、
 //! 但本切片尚不能投影的构造，一律以 `Err` 报告为范围外，不静默丢弃所有权效果。
+mod borrow_cursor;
 mod borrow_for;
 mod borrow_local;
 mod borrow_return;
@@ -69,7 +70,7 @@ pub struct Projection {
     /// 本函数跟踪槽与 Phase 2 符号的对应表，供只读 K02 清理对照使用。
     symbols: Vec<(UnitSymbolId, LocalId)>,
     /// 因 Nothing 发散调用（如 `error(...)`）以 `Edge::Return` 结束的块，不产生正常返回析构。
-    diverging_returns: Vec<BlockId>,
+    diverging_returns: Vec<control::DivergingReturn>,
     /// lambda 体内通过 `move` 捕获持有的槽：由闭包对象本身而非单次调用返回析构。
     owned_captures: Vec<LocalId>,
     /// 被跟踪的槽数；为 0 时投影不含任何所有权效果。
@@ -189,7 +190,7 @@ struct Builder<'a> {
     /// 正在求值实参的调用（由外向内）；跳转时已求值的操作数仍交内核检查（见 `abandon_pending`）。
     pending: Vec<PendingCall>,
     /// 因 Nothing 发散调用以 `Edge::Return` 结束的块。
-    diverging_returns: Vec<BlockId>,
+    diverging_returns: Vec<control::DivergingReturn>,
 }
 
 /// 正在求值实参的调用：创建时的循环层数、调用区间，以及已求值的跟踪操作数（同 `CallUnit`）。
@@ -695,7 +696,7 @@ impl Builder<'_> {
     }
 
     fn arm(&mut self, id: StatementId) -> Result<(), String> {
-        self.result_arm(id, false)
+        self.branch_arm(id, false)
     }
 
     /// `if`/`when` 的臂。前端 `control_result_usage`：控制表达式的类型移动专属时，各臂的尾值被
@@ -917,10 +918,10 @@ impl Builder<'_> {
         };
         let symbol = self.src.symbol_at(*name, SymbolKind::Variable)?;
         // 移动专属元素的下标作初值时，前端按普通 `val` 处理（尝试移出元素，L0136）（SPEC-1008）。
-        if let crate::parser::VariableKind::BorrowVal(borrow_span) = kind
+        if let Some(borrow_span) = kind.borrow_marker()
             && !self.borrows_a_move_only_element(symbol, *initializer)?
         {
-            return self.declare_borrow(symbol, *initializer, bytes(*borrow_span), span);
+            return self.declare_borrow(symbol, *initializer, *kind, bytes(borrow_span), span);
         }
         let mutable = matches!(kind, crate::parser::VariableKind::Var);
         if self.declare_closure(symbol, mutable, *initializer, span)? {
@@ -940,7 +941,7 @@ impl Builder<'_> {
         };
         let mut value = if (matches!(kind, crate::parser::VariableKind::Val)
             && self.project_case_initializer(*initializer, class.0)?)
-            || if matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+            || if kind.borrow_marker().is_some() {
                 self.reject_borrow_element_move(*initializer)?
             } else {
                 self.reject_component_move(*initializer)?
@@ -969,7 +970,7 @@ impl Builder<'_> {
             Val::Other => {
                 self.push(Op::Init(local), span);
                 // 借用局部的元素移出等拒绝路径也可能建槽，不作为自有来源。
-                if !matches!(kind, crate::parser::VariableKind::BorrowVal(_)) {
+                if kind.borrow_marker().is_none() {
                     self.record_owned_local(local, class.0, *initializer)?;
                 }
             }

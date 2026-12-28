@@ -2,6 +2,7 @@
 //! The sibling routing test keeps an owned-live-prefix Compatibility negative.
 use super::{SymbolKind, UnitSource, observe};
 use crate::ssa::{model::Origin, verify::verify_program};
+mod held_inside_gate;
 mod scalar_producers;
 
 fn original_shadowed_loop() -> String {

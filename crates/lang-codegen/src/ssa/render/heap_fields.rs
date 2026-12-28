@@ -42,6 +42,12 @@ pub(super) fn write(output: &mut String, operation: &Operation) -> fmt::Result {
             write_entity_id(output, EntityId::Loan(*base))?;
             write!(output, ", {field}")
         }
+        Operation::SharedLoanRebase { root, source } => {
+            output.write_str("shared_loan_rebase ")?;
+            write_entity_id(output, EntityId::Loan(*root))?;
+            output.write_str(", ")?;
+            write_entity_id(output, EntityId::Loan(*source))
+        }
         Operation::ExclusiveHeapFieldLoan { base, field } => {
             output.write_str("exclusive_heap_field_loan ")?;
             write_entity_id(output, EntityId::Loan(*base))?;

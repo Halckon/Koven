@@ -287,6 +287,39 @@ fun main(): Unit {
     );
 }
 
+/// 判定过的分支里照常使用同一对象的其他字段：写 Map、借出容器、遍历绑定的字段与临时枚举。
+#[test]
+fn tested_branches_use_sibling_fields_and_loop_bindings() {
+    assert_both_native_entries(
+        r#"
+class R(val n: Int) { deinit() { println("~${this.n}") } }
+enum class Ex { Text(s: String), Own(r: R), Add }
+class H(var m: MutableMap<String, Int>, var xs: MutableList<Int>, var e: Ex, var r: R?, val s: String) {
+    inout fun go(): Int {
+        when (this.e) { is Ex.Text -> { this.m["a"] = 4; this.e = Ex.Add }; else -> println("bad") }
+        if (this.r != null) { this.m["b"] = 5; this.xs.add(1); this.r = null; push(&this.xs, 2) }
+        when (this.s) { "k" -> { this.m["c"] = 6 }; else -> println("bad") }
+        return this.m[this.s] ?: 0
+    }
+}
+fun push(inout xs: MutableList<Int>, n: Int): Unit { xs.add(n) }
+fun ex(n: Int): Ex = Ex.Own(R(n))
+fun main(): Unit {
+    val h = H(mutableMapOf("k" to 1), mutableListOf(1), Ex.Text("q"), R(1), "k")
+    println("${h.go()} ${h.m["a"] ?: 0} ${h.m["b"] ?: 0} ${h.m["c"] ?: 0} ${h.xs.size} ${h.e is Ex.Add} ${h.r == null}")
+    for (x in listOf(H(mutableMapOf("z" to 1), mutableListOf(1), ex(2), null, "x"))) {
+        println("${x.r == null} ${x.e is Ex.Own}")
+        when (x.e) { is Ex.Own -> println("own"); else -> println("bad") }
+        when (x.s) { "x" -> println("x"); else -> println("bad") }
+    }
+    println("${ex(3) is Ex.Own}")
+    println("end")
+}
+"#,
+        b"~1\n1 4 5 6 3 true true\ntrue true\nown\nx\n~2\n~3\ntrue\nend\n",
+    );
+}
+
 /// 字段不是稳定身份：判定不收窄它。条件求值期间主体仍被借用，不能移动或改写所有者。
 #[test]
 fn tested_fields_do_not_narrow_and_stay_borrowed_in_conditions() {

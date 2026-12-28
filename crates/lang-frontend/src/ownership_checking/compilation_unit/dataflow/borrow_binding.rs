@@ -376,6 +376,7 @@ impl Checker<'_> {
                 origin: marker,
             });
         }
+        self.inherit_cursor_receiver(binding, place.root(), next);
         next.borrow_bindings.insert(binding, origin.clone());
         next.non_owning.insert(binding, marker);
         #[cfg(any(test, feature = "loan-observation-test-support"))]
@@ -401,6 +402,7 @@ impl Checker<'_> {
             source_loan,
             upstream_range_source: inline.map(|loan| loan.source),
             marker,
+            cursor: false,
         };
         if !self
             .borrow_results
@@ -678,11 +680,7 @@ impl Checker<'_> {
         elements: &[StatementId],
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let parents = state
-            .borrow_bindings
-            .keys()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
+        let parents = Self::borrow_scope_parents(&state);
         let locals = self.scope_locals(elements)?;
         #[cfg(any(test, feature = "loan-observation-test-support"))]
         let frame = if crate::ownership_checking::research_borrow_frame::is_capturing() {
@@ -782,16 +780,31 @@ impl Checker<'_> {
         self.release_unborrowed_closures(flows);
     }
 
+    /// 作用域打开时已有的借用局部，含只剩 loan 的绑定（它在某条已合流的路径上先结束）。
+    pub(super) fn borrow_scope_parents(
+        state: &State,
+    ) -> std::collections::BTreeSet<crate::name_resolution::UnitSymbolId> {
+        Self::held_borrow_bindings(state).collect()
+    }
+
+    fn held_borrow_bindings(
+        state: &State,
+    ) -> impl Iterator<Item = crate::name_resolution::UnitSymbolId> {
+        let loans = state.loans.iter().filter_map(|loan| match loan.owner {
+            ActiveLoanOwner::BorrowBinding(symbol) => Some(symbol),
+            _ => None,
+        });
+        state.borrow_bindings.keys().copied().chain(loans)
+    }
+
     /// Remove lexical borrow bindings not present when this scope opened.
-    /// This projection only mutates the passed state and publishes no facts.
+    /// Jump states merge before the scope closes, so a binding declared between two `break`s may
+    /// survive only as a loan. This projection only mutates the passed state and publishes no facts.
     pub(super) fn project_borrow_scope_state(
         parents: &std::collections::BTreeSet<crate::name_resolution::UnitSymbolId>,
         state: &mut State,
     ) {
-        let ended = state
-            .borrow_bindings
-            .keys()
-            .copied()
+        let ended = Self::held_borrow_bindings(state)
             .filter(|symbol| !parents.contains(symbol))
             .collect::<Vec<_>>();
         for symbol in ended {

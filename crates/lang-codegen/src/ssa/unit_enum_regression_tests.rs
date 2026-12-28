@@ -727,3 +727,66 @@ fn original_enum_sources_unit_pipeline_exact() {
 fn original_enum_sources_unit_native_exact() {
     collect_all(true);
 }
+
+#[test]
+fn borrowed_enum_guards_keep_each_payload_only_on_proven_and_edges() {
+    let run = crate::native_tests::emit_link_and_run(
+        "enum_operands.ko",
+        r#"enum class Value { Num(n: Int), Text(s: String) }
+fun plus(a: Value, b: Value): Value {
+    if (a is Value.Num && b is Value.Num) return Value.Num(a.n + b.n)
+    if (a is Value.Text && b is Value.Text) return Value.Text(a.s + b.s)
+    return Value.Num(0)
+}
+fun main(): Unit {
+    val n = Value.Num(1)
+    val t = Value.Text("x")
+    val sum = plus(n, Value.Num(2))
+    if (sum is Value.Num) println("${sum.n}")
+    val mixed = plus(n, t)
+    if (mixed is Value.Num) println("${mixed.n}")
+    val text = plus(t, Value.Text("y"))
+    if (text is Value.Text) println(text.s)
+}
+"#,
+        "main",
+    );
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"3\n0\nxy\n");
+}
+
+#[test]
+fn surviving_payload_does_not_change_the_runtime_type_of_the_guarded_local() {
+    let run = crate::native_tests::emit_link_and_run(
+        "surviving_payload.ko",
+        r#"enum class E { A(a: Int), B(b: Int) }
+fun retest(input: E): Int {
+    val x = input
+    if (x is E.A) return x.a
+    if (x is E.B) return x.b
+    return 0
+}
+fun matchAgain(input: E): Int {
+    val x = input
+    if (x is E.A) return x.a
+    return when (x) {
+        is E.A -> 1
+        is E.B -> x.b
+    }
+}
+fun forward(input: E): Int {
+    val x = input
+    if (x is E.A) return x.a
+    return retest(x)
+}
+fun main(): Unit {
+    println("${retest(E.A(3))} ${retest(E.B(4))}")
+    println("${matchAgain(E.A(3))} ${matchAgain(E.B(4))}")
+    println("${forward(E.A(3))} ${forward(E.B(4))}")
+}
+"#,
+        "main",
+    );
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"3 4\n3 4\n3 4\n");
+}

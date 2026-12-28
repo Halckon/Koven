@@ -232,6 +232,7 @@ pub struct BorrowBindingFact<E, S, T> {
     pub(crate) source_loan: Option<BorrowSourceLoan<E>>,
     pub(crate) upstream_range_source: Option<BorrowSourceLoan<E>>,
     pub(crate) marker: Span,
+    pub(crate) cursor: bool,
 }
 impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
     /// 结果 loan 的唯一绑定 identity。
@@ -262,9 +263,40 @@ impl<E: Copy, S: Copy, T> BorrowBindingFact<E, S, T> {
     pub const fn upstream_range_source(&self) -> Option<BorrowSourceLoan<E>> {
         self.upstream_range_source
     }
-    /// 显式 borrow val 的建立位置。
+    /// 显式 `borrow val`/`borrow var` 的建立位置。
     pub const fn marker_span(&self) -> Span {
         self.marker
+    }
+    /// 是否以 `borrow var` 声明；它的 origin 是整个根。
+    pub const fn is_cursor(&self) -> bool {
+        self.cursor
+    }
+}
+
+/// `borrow var` 的一次换绑（SPEC-1381）。新来源与声明时的来源同根，游标的持有不间断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BorrowRebindFact<E, S> {
+    pub(crate) binding: S,
+    pub(crate) assignment: E,
+    pub(crate) value: E,
+    pub(crate) source_loan: Option<BorrowSourceLoan<E>>,
+}
+impl<E: Copy, S: Copy> BorrowRebindFact<E, S> {
+    /// 被换绑的游标。
+    pub const fn binding(&self) -> S {
+        self.binding
+    }
+    /// 换绑所在的赋值表达式。
+    pub const fn assignment(&self) -> E {
+        self.assignment
+    }
+    /// 提供新来源的右侧表达式。
+    pub const fn value(&self) -> E {
+        self.value
+    }
+    /// 右侧经借用调用取得来源时的调用 loan；调用返回后由游标的整根 loan 覆盖。
+    pub const fn source_loan(&self) -> Option<BorrowSourceLoan<E>> {
+        self.source_loan
     }
 }
 
@@ -501,6 +533,7 @@ pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) indexed_return_traces: Vec<IndexedBorrowReturnTrace>,
     pub(crate) indexed_binding_traces: Vec<IndexedBorrowBindingTrace<E, S, T>>,
     pub(crate) indexed_continuities: Vec<IndexedBorrowContinuity<E, S, P>>,
+    pub(crate) rebinds: Vec<BorrowRebindFact<E, S>>,
     pub(crate) ends: Vec<BorrowBindingEndFact<S, P>>,
     pub(crate) alias_range_replacements: Vec<AliasRangeReplacement<E, S, P>>,
     pub(crate) lexical_alias_replacements: Vec<LexicalAliasReplacement<E, S>>,
@@ -519,6 +552,7 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             indexed_return_traces: Vec::new(),
             indexed_binding_traces: Vec::new(),
             indexed_continuities: Vec::new(),
+            rebinds: Vec::new(),
             ends: Vec::new(),
             alias_range_replacements: Vec::new(),
             lexical_alias_replacements: Vec::new(),
@@ -540,6 +574,7 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
         self.range_uses.extend(source.range_uses);
         self.call_uses.extend(source.call_uses);
         self.bindings.extend(source.bindings);
+        self.rebinds.extend(source.rebinds);
         self.indexed_return_traces
             .extend(source.indexed_return_traces);
         self.indexed_binding_traces
@@ -560,6 +595,10 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
     /// 源码顺序的 shared 结果绑定。
     pub fn bindings(&self) -> &[BorrowBindingFact<E, S, T>] {
         &self.bindings
+    }
+    /// `borrow var` 的已证明换绑。
+    pub fn rebinds(&self) -> &[BorrowRebindFact<E, S>] {
+        &self.rebinds
     }
     /// 实际终止边，保留子结果先于父结果的顺序。
     pub fn ends(&self) -> &[BorrowBindingEndFact<S, P>] {

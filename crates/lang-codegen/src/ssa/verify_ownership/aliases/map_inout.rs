@@ -67,10 +67,12 @@ fn check_map_inout_loan(
     origin: &Origin,
     errors: &mut Vec<VerifyError>,
 ) {
-    if !inout::is_parameter_loan(function, reborrows, loan) {
+    if !inout::is_parameter_loan(function, reborrows, loan)
+        && !element_swap::is_exclusive_field_loan(function, reborrows, loan)
+    {
         errors.push(error(
             VerifyErrorKind::OperationContract {
-                reason: "map inout mutation requires an Inout parameter loan",
+                reason: "map inout mutation requires an Inout parameter or exclusive heap field loan",
             },
             location.clone(),
             origin,

@@ -617,8 +617,8 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
     }
 
     #[test]
-    fn field_backed_elements_and_temporary_compound_remain_atomic_boundaries() {
-        for (path, source) in [
+    fn field_elements_borrow_in_place_but_temporary_compound_is_still_rejected() {
+        for (path, source, borrows_field) in [
             (
                 "test/field.ko",
                 "package test\n\
@@ -626,6 +626,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
              class Holder(val items: List<Resource>)\n\
              fun inspect(item: Resource): Int = 1\n\
              fun entry(own holder: Holder): Int = inspect(holder.items[0])",
+                true,
             ),
             (
                 "test/temporary-compound.ko",
@@ -633,6 +634,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
              fun entry(): Unit {\n\
                  val result = (mutableListOf(1)[0] += 2)\n\
              }",
+                false,
             ),
         ] {
             let mut sources = SourceMap::new();
@@ -641,7 +643,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
             let (name_environment, type_environment) = standard_environments();
             let (names, typed, owned) =
                 analyze(&sources, &inputs, &name_environment, &type_environment);
-            let error = match lower_scalar_unit_with_entry(
+            let lowered = lower_scalar_unit_with_entry(
                 &sources,
                 &inputs,
                 &names,
@@ -649,11 +651,24 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
                 &typed,
                 &owned,
                 declaration(&names, "test", "entry"),
-            ) {
-                Ok(_) => panic!("{path} remains outside the root container element core"),
-                Err(error) => error,
-            };
-            assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{path}");
+            );
+            if borrows_field {
+                let (program, _) = lowered.expect("field-backed list lends its element");
+                let entry = function(&program.modules[0], "test.entry");
+                assert_eq!(operation_count(entry, is_element_place), 1);
+                assert!(entry.instructions.iter().any(|instruction| matches!(
+                    instruction.operation,
+                    Operation::ContainerElementPlace {
+                        owner: EntityId::Loan(_),
+                        ..
+                    }
+                )));
+            } else {
+                let Err(error) = lowered else {
+                    panic!("temporary compound assignment requires mutable storage");
+                };
+                assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode, "{path}");
+            }
         }
     }
 

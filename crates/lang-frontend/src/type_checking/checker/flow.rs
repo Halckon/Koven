@@ -260,7 +260,7 @@ impl Checker<'_> {
             .iter()
             .filter_map(|(_, node)| match node.payload() {
                 Item::Variable {
-                    kind: VariableKind::Var,
+                    kind: VariableKind::Var | VariableKind::BorrowVar(_),
                     name: NameMarker::Present(span),
                     ..
                 } => Some(*span),
@@ -599,7 +599,10 @@ impl Checker<'_> {
                 };
                 let kind = self.symbol_kinds.get(symbol.index())?;
                 let eligible = match kind {
-                    SymbolKind::ValueParameter | SymbolKind::LambdaParameter => true,
+                    SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding => true,
                     SymbolKind::Variable => {
                         self.scope_kinds[self.symbol_scopes[symbol.index()].index()]
                             != ScopeKind::File

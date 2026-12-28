@@ -307,14 +307,16 @@ pub(super) fn copyable_value_join(
             // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
             // general expression positions (initializers, arguments, arithmetic),
             // not only as the tail of a direct return expression.
-            if !inputs
-                .parameters
-                .iter()
-                .zip(&inputs.modes)
-                .any(|(parameter, mode)| {
-                    parameter == symbol
-                        && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                })
+            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）。
+            if !inputs.loop_lent_binding(*symbol)
+                && !inputs
+                    .parameters
+                    .iter()
+                    .zip(&inputs.modes)
+                    .any(|(parameter, mode)| {
+                        parameter == symbol
+                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
+                    })
             {
                 return None;
             }
@@ -499,8 +501,10 @@ fn copyable_local_nullable_slot(
         .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
         .is_some_and(|symbol| {
             let declaration = symbol.span();
-            symbol.kind() == SymbolKind::Variable
-                && declaration.source_id() == inputs.span.source_id()
+            matches!(
+                symbol.kind(),
+                SymbolKind::Variable | SymbolKind::DestructuringBinding
+            ) && declaration.source_id() == inputs.span.source_id()
                 && declaration.start() >= inputs.span.start()
                 && declaration.end() <= span.start()
         })

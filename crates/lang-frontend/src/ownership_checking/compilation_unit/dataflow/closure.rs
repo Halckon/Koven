@@ -44,6 +44,10 @@ impl CaptureIndex<'_> {
         self.captures.is_empty()
     }
 
+    pub(super) fn captures(&self) -> &[UnitClosureCaptureDescriptor] {
+        self.captures
+    }
+
     pub(super) fn captures_symbol(&self, symbol: UnitSymbolId) -> bool {
         self.captures
             .iter()

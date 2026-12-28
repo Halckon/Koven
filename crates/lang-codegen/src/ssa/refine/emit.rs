@@ -251,6 +251,10 @@ impl Emitter<'_> {
             ROp::StderrWrite { source } => Operation::StderrWrite {
                 source: loan(self.get(*source, span)?, span)?,
             },
+            ROp::StreamWriteBytes { source, stderr } => Operation::StreamWriteBytes {
+                source: loan(self.get(*source, span)?, span)?,
+                stderr: *stderr,
+            },
             ROp::StringByteAt { source, index } => Operation::StringByteAt {
                 source: loan(self.get(*source, span)?, span)?,
                 index: self.value(*index, span)?,
@@ -390,6 +394,10 @@ impl Emitter<'_> {
                 }
             }
             ROp::SharedReborrow { source } => Operation::SharedReborrow {
+                source: loan(self.get(*source, span)?, span)?,
+            },
+            ROp::SharedLoanRebase { root, source } => Operation::SharedLoanRebase {
+                root: loan(self.get(*root, span)?, span)?,
                 source: loan(self.get(*source, span)?, span)?,
             },
             ROp::FunctionAddress { target } => Operation::FunctionAddress { target: *target },

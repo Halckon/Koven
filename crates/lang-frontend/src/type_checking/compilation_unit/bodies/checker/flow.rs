@@ -31,12 +31,33 @@ pub(super) enum FlowKey {
     This,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlowFact {
+    Narrowed(UnitTypeId),
+    // A guard proves payload access without retyping a later is, when or call.
+    GuardPayload(UnitTypeId),
+}
+
+impl FlowFact {
+    // A guard proves field access, not that the whole value has a case type.
+    // Joining it with a stronger proof of the same case retains only access.
+    fn common(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Narrowed(a), Self::GuardPayload(b))
+            | (Self::GuardPayload(a), Self::Narrowed(b)) => {
+                (a == b).then_some(Self::GuardPayload(a))
+            }
+            _ => (self == other).then_some(self),
+        }
+    }
+}
+
 /// Narrowings in the current body state. Snapshots share an unchanged map.
 #[derive(Clone, Default)]
-pub(super) struct FlowFacts(Snapshot<UnitTypeId>);
+pub(super) struct FlowFacts(Snapshot<FlowFact>);
 
 impl FlowFacts {
-    fn set(&mut self, key: FlowKey, ty: Option<UnitTypeId>) -> usize {
+    fn set(&mut self, key: FlowKey, ty: Option<FlowFact>) -> usize {
         let copies = self.0.set(key, ty);
         #[cfg(test)]
         crate::type_checking::short_circuit_cost_tests::record_flow_fact_copies(copies);
@@ -44,11 +65,21 @@ impl FlowFacts {
     }
 
     pub(super) fn get(&self, key: &FlowKey) -> Option<&UnitTypeId> {
-        self.0.get(*key)
+        match self.0.get(*key)? {
+            FlowFact::Narrowed(ty) => Some(ty),
+            FlowFact::GuardPayload(_) => None,
+        }
+    }
+
+    pub(super) fn guarded_payload(&self, key: FlowKey) -> Option<UnitTypeId> {
+        match self.0.get(key)? {
+            FlowFact::GuardPayload(ty) => Some(*ty),
+            FlowFact::Narrowed(_) => None,
+        }
     }
 
     pub(super) fn insert(&mut self, key: FlowKey, ty: UnitTypeId) {
-        self.set(key, Some(ty));
+        self.set(key, Some(FlowFact::Narrowed(ty)));
     }
 
     pub(super) fn insert_if_absent(&mut self, key: FlowKey, ty: UnitTypeId) {
@@ -98,7 +129,7 @@ impl FlowFacts {
     }
 
     pub(super) fn intersect(&self, other: &Self) -> Self {
-        let (joined, _visits) = self.0.join(&other.0, false, |a, b| (a == b).then_some(a));
+        let (joined, _visits) = self.0.join(&other.0, false, FlowFact::common);
         #[cfg(test)]
         crate::type_checking::short_circuit_cost_tests::record_flow_merge_visits(0, _visits);
         Self(joined)
@@ -276,7 +307,7 @@ pub(super) fn collect_stable_flow_symbols(checker: &BodyChecker<'_>) -> BTreeSet
             .iter()
             .filter_map(|(_, node)| match node.payload() {
                 Item::Variable {
-                    kind: VariableKind::Var,
+                    kind: VariableKind::Var | VariableKind::BorrowVar(_),
                     name: NameMarker::Present(span),
                     ..
                 } => checker
@@ -308,7 +339,12 @@ pub(super) fn collect_stable_flow_symbols(checker: &BodyChecker<'_>) -> BTreeSet
         }
         stable.extend(resolution.symbols().iter().filter_map(|symbol| {
             let eligible = match symbol.kind() {
-                SymbolKind::ValueParameter | SymbolKind::LambdaParameter => true,
+                // `for` 与局部解构只引入不可改写的绑定，等同 local `val`；每轮重新绑定，
+                // 事实由循环作用域恢复，不会跨轮。
+                SymbolKind::ValueParameter
+                | SymbolKind::LambdaParameter
+                | SymbolKind::ForBinding
+                | SymbolKind::DestructuringBinding => true,
                 SymbolKind::Variable => {
                     resolution.scopes()[symbol.scope().index()].kind() != ScopeKind::File
                 }
@@ -555,6 +591,61 @@ impl BodyChecker<'_> {
             }
             _ => Ok((BTreeMap::new(), BTreeMap::new())),
         }
+    }
+
+    /// Only the false edge of a positive, diverging guard survives. Reuse
+    /// the closed enum domain, without constructing a disjunctive flow fact.
+    pub(super) fn retain_guard_complement(
+        &mut self,
+        source: SourceUnitId,
+        mut condition: ExpressionId,
+        positive: &BTreeMap<FlowKey, UnitTypeId>,
+    ) -> Result<(), CompilationUnitTypeError> {
+        use super::when::CoverageAtom;
+        let operand = loop {
+            let node = self
+                .file(source)
+                .ast()
+                .expressions()
+                .get(condition)
+                .map_err(TypeCheckingError::from)?;
+            match *node.payload() {
+                Expression::Group { expression } => condition = expression,
+                Expression::TypeTest {
+                    expression,
+                    negated: false,
+                    ..
+                } => break expression,
+                _ => return Ok(()),
+            }
+        };
+        let Some(key @ FlowKey::Symbol(symbol)) = self.stable_flow_key(source, operand) else {
+            return Ok(());
+        };
+        let symbols = self.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols();
+        if symbols[symbol.symbol().index()].kind() == SymbolKind::Variable
+            && !self.flow_versions.tracks_mutable(key)
+            && self.flow_facts.get(&key).is_none()
+            && let Some(&target) = positive.get(&key)
+            && let Some(&UnitTypeKind::EnumCase { root, case }) =
+                self.signatures.types().get(target)
+            && self
+                .parts
+                .expression_types
+                .get(&super::UnitExpressionId::new(source, operand))
+                == Some(&root)
+            && let Some(mut domain) = self.closed_domain(root)
+            && domain.len() == 2
+        {
+            domain.retain(|atom| *atom != CoverageAtom::Case(case));
+            let facts = self.facts_for_single_case(Some(root), Some(key), &domain)?;
+            if let Some(&ty) = facts.get(&key) {
+                self.flow_facts.set(key, Some(FlowFact::GuardPayload(ty)));
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn stable_flow_key(

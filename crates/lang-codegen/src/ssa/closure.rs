@@ -894,9 +894,9 @@ pub(in crate::ssa) mod closure_content {
                 Operation::SharedRetain { owner } => Some(content(*owner)),
                 Operation::RootPlace { owner } => Some(value(*owner)),
                 Operation::BorrowBegin { place, .. } => Some(content(EntityId::Place(*place))),
-                Operation::SharedReborrow { source } | Operation::CallableViewOf { source } => {
-                    Some(content(EntityId::Loan(*source)))
-                }
+                Operation::SharedReborrow { source }
+                | Operation::SharedLoanRebase { source, .. }
+                | Operation::CallableViewOf { source } => Some(content(EntityId::Loan(*source))),
                 // Following an address cannot recover captured LoanIds from a capture-free slot.
                 // Capturing targets keep the unknown default; capture-free targets keep exact emptiness.
                 Operation::SharedReferenceFollow { source }

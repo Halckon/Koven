@@ -22,10 +22,11 @@ fn any_mode_marker() -> Option<ParameterModeMarker> {
 
 fn any_variable_kind() -> VariableKind {
     let span = Span::synthetic_for_verification();
-    match kani::any::<u8>() % 3 {
+    match kani::any::<u8>() % 4 {
         0 => VariableKind::Val,
         1 => VariableKind::Var,
-        _ => VariableKind::BorrowVal(span),
+        2 => VariableKind::BorrowVal(span),
+        _ => VariableKind::BorrowVar(span),
     }
 }
 
@@ -68,7 +69,10 @@ fn verify_range_local_and_constant_gates_short_circuit_exhaustive() {
         },
     );
 
-    let non_borrow_val = !matches!(kind, VariableKind::BorrowVal(_));
+    let non_borrow_val = !matches!(
+        kind,
+        VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_)
+    );
     assert_eq!(local_ty_called, non_borrow_val);
     assert_eq!(local_init_called, non_borrow_val && !ty_has);
     assert_eq!(local_res, non_borrow_val && (ty_has || init_has));

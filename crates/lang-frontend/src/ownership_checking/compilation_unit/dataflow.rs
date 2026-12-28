@@ -3,6 +3,7 @@ mod assignment;
 mod borrow_binding;
 mod borrow_call_admission;
 mod borrow_call_use;
+mod borrow_cursor;
 mod borrow_result;
 mod call_contract;
 mod callable_provenance;
@@ -210,7 +211,7 @@ pub(super) fn analyze(
     let mut nested_callable_choices = Vec::new();
     let mut conditional_aliases = Vec::new();
     let mut retained_aliases = Vec::new();
-    let mut map_callback_choices = BTreeMap::new();
+    let mut map_choices = result::MapChoices::default();
     let mut callback_prefixes = Vec::new();
     let mut named_callable_prefixes = Vec::new();
     let mut computed_callee_retirements = Vec::new();
@@ -468,11 +469,9 @@ pub(super) fn analyze(
         nested_callable_choices.extend(drop_analysis.nested_callable_choices);
         conditional_aliases.extend(drop_analysis.conditional_aliases);
         retained_aliases.extend(drop_analysis.retained_aliases);
-        map_callback_choices.extend(
-            drop_analysis
-                .map_callback_choices
-                .into_iter()
-                .map(|row| (row.points().0, row)),
+        map_choices.append(
+            drop_analysis.retained_map_choices,
+            drop_analysis.map_callback_choices,
         );
         callback_prefixes.extend(drop_analysis.callback_prefixes);
         named_callable_prefixes.extend(drop_analysis.named_callable_prefixes);
@@ -755,7 +754,7 @@ pub(super) fn analyze(
         }
         conditional_aliases.clear();
         retained_aliases.clear();
-        map_callback_choices.clear();
+        map_choices.clear();
         callback_prefixes.clear();
     }
     drop_planner::retain_direct_only_relays(
@@ -774,10 +773,7 @@ pub(super) fn analyze(
     );
     nullable_whens.sort_by_key(|plan| plan.descriptor().expression());
     borrow_return_origins.sort_by_key(|fact| fact.expression());
-    borrow_results.bindings.sort_by_key(|fact| fact.binding);
-    borrow_results
-        .range_uses
-        .sort_by_key(|fact| fact.expression());
+    result::sort_borrow_results(&mut borrow_results);
     Ok(Analysis {
         indexed_copy_reads,
         when_observation,
@@ -802,7 +798,8 @@ pub(super) fn analyze(
         nested_callable_choices,
         conditional_aliases,
         retained_aliases,
-        map_callback_choices,
+        retained_map_choices: map_choices.retained,
+        map_callback_choices: map_choices.inline,
         callback_prefixes,
         named_callable_prefixes,
         computed_callee_retirements,

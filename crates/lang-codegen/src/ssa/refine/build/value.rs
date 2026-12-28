@@ -738,6 +738,9 @@ impl Builder<'_, '_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(rebound) = self.cursor_rebind(assignment, span)? {
+            return Ok(rebound);
+        }
         let symbol = self.reference(self.span(target))?;
         let declared = self
             .symbol_type(symbol)

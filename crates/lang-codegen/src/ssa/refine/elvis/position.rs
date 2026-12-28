@@ -521,12 +521,16 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
     };
     let id = UnitExpressionId::new(inputs.source_unit, source);
     if let Some(lookup) = inputs.typed.container_get_or_null(id) {
+        if inputs.get_or_null_field_receiver(source, lookup.receiver().expression()) {
+            return inputs.stable_field_place(lookup.receiver().expression())
+                && lookup.position().index().is_none_or(read);
+        }
         // The lookup already checks its shared loan. On a conditional edge,
         // borrow only an existing root and apply the same read rules to the index.
         return inputs.owned.receiver_fact(id).is_some_and(|fact| {
             matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
-        }) && read(lookup.receiver()) && read(lookup.index());
+        }) && read(lookup.receiver()) && lookup.position().index().is_none_or(read);
     }
     if let Some((receiver, key)) = inputs
         .typed
@@ -545,7 +549,11 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                     .get(r)
                     .is_ok_and(|n| matches!(n.payload(), Expression::Name))
             });
-        return is_named_receiver && read(receiver) && read(key);
+        // 字段接收者求值没有副作用，借用只在查询时存在（SPEC-1392）。
+        return ((is_named_receiver && read(receiver))
+            || (receiver.source_unit() == inputs.source_unit
+                && inputs.stable_field_place(receiver.expression())))
+            && read(key);
     }
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());

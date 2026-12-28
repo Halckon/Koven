@@ -12,6 +12,8 @@ mod builtin_members;
 mod callable_join_argument;
 #[path = "native_cli/callable_when_subject.rs"]
 mod callable_when_subject;
+#[path = "native_cli/callback_compound_assignment.rs"]
+mod callback_compound_assignment;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
@@ -22,6 +24,10 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/first_last_or_null.rs"]
+mod first_last_or_null;
+#[path = "native_cli/loop_binding_narrowing.rs"]
+mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -64,6 +70,8 @@ mod result_closed_payload;
 mod result_function_payload;
 #[path = "native_cli/result_generic_propagation.rs"]
 mod result_generic_propagation;
+#[path = "native_cli/returned_closure_drop.rs"]
+mod returned_closure_drop;
 #[path = "native_cli/run_exit_status.rs"]
 mod run_exit_status;
 #[path = "native_cli/safe_member.rs"]
@@ -74,6 +82,8 @@ mod shared_handle_places;
 mod tested_fields;
 #[path = "native_cli/unit_element_writes.rs"]
 mod unit_element_writes;
+#[path = "native_cli/unit_value.rs"]
+mod unit_value;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -236,6 +246,8 @@ mod element_fields;
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
+#[path = "native_cli/field_containers.rs"]
+mod field_containers;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]

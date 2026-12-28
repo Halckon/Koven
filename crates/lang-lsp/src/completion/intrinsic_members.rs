@@ -95,6 +95,12 @@ pub(crate) fn intrinsic_members_for_type(
     Vec::new()
 }
 
+/// Guide 12：顺序容器与 View 的首尾查询，仅元素 `Copyable` 时可用。
+fn first_last_or_null(element: &str) -> [IntrinsicMemberSpec; 2] {
+    ["firstOrNull", "lastOrNull"]
+        .map(|name| IntrinsicMemberSpec::method(name, Vec::new(), format_nullable(element)))
+}
+
 fn members_for_intrinsic(
     constructor: IntrinsicTypeConstructor,
     arguments: &[UnitTypeId],
@@ -132,6 +138,7 @@ fn members_for_intrinsic(
                     vec!["index: Int".to_owned()],
                     format_nullable(&elem),
                 ));
+                members.extend(first_last_or_null(&elem));
             }
             members
         }
@@ -144,6 +151,7 @@ fn members_for_intrinsic(
                     vec!["index: Int".to_owned()],
                     format_nullable(&elem),
                 ));
+                members.extend(first_last_or_null(&elem));
             }
             members.extend([
                 IntrinsicMemberSpec::method("add", vec![format!("element: {elem}")], "Unit"),
@@ -163,7 +171,13 @@ fn members_for_intrinsic(
             ]);
             members
         }
-        IntrinsicTypeConstructor::View => vec![IntrinsicMemberSpec::field("size", "Int")],
+        IntrinsicTypeConstructor::View => {
+            let mut members = vec![IntrinsicMemberSpec::field("size", "Int")];
+            if elem_is_copyable {
+                members.extend(first_last_or_null(&arg0()));
+            }
+            members
+        }
         IntrinsicTypeConstructor::Map | IntrinsicTypeConstructor::MutableMap => {
             let key = arg0();
             let val = arg1();

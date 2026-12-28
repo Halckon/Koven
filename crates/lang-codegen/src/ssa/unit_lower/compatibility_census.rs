@@ -5,14 +5,19 @@ use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
 mod c1_asymmetric_nullable;
 mod canonical_std_graph;
+mod cb_prebound_map;
+mod cf_guarded_complementary;
 mod companion_factory;
+mod cross_file_value_if;
 mod dead_callable_returning_if;
+mod direct_factory_callee;
 mod direct_unit_abi;
 mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;
 pub(in crate::ssa::unit_lower) mod generated_routes;
 mod generic_inout_list;
+mod generic_nullable_container;
 mod grouped_prefix_while_return;
 mod instance_links;
 mod loop_replay;
@@ -22,8 +27,12 @@ mod n08_inout_propagation;
 mod n09_scalar_condition;
 mod named_output_middle;
 mod nested_while_break;
+mod operand_bypass;
+mod ordinary_catalog;
 mod ordinary_neighbor_routes;
+mod pending_copyable_snapshot;
 mod read_then_clear_nested;
+mod receiver_prefix_exit;
 mod result_temporary_borrow;
 mod shadowed_debug;
 mod v1_delivery;
@@ -70,6 +79,7 @@ fn census_conformance_ordinary_unit() {
     cases.sort();
     assert!(!cases.is_empty());
     let mut totals = BTreeMap::<(_, _), usize>::new();
+    let mut ledger = ordinary_catalog::Ledger::new();
     for file in cases {
         let relative = file.strip_prefix(&corpus).unwrap().to_str().unwrap();
         let family = if relative.starts_with("probes/") {
@@ -92,6 +102,7 @@ fn census_conformance_ordinary_unit() {
                     .map(|(stage, diagnostic)| format!("{stage}:{}", diagnostic.code()))
                     .unwrap_or_else(|| "no diagnostic".into());
                 println!("case\t{relative}\tfrontend-rejected\t{first}");
+                ledger.frontend(relative, &source, &error);
                 continue;
             }
         };
@@ -111,6 +122,7 @@ fn census_conformance_ordinary_unit() {
         let [entry] = entries.as_slice() else {
             *totals.entry((family, "no-unique-main")).or_default() += 1;
             println!("case\t{relative}\tno-unique-main");
+            ledger.record(relative, "no-unique-main");
             continue;
         };
         let ((lowered, completed), generated) =
@@ -120,15 +132,18 @@ fn census_conformance_ordinary_unit() {
             Err(error) => {
                 *totals.entry((family, "ssa-rejected")).or_default() += 1;
                 println!("case\t{relative}\tssa-rejected\t{:?}", error.kind);
+                ledger.record(relative, "ssa-rejected");
                 continue;
             }
         };
         if let Err(error) = crate::ssa::verify::verify_program(&program) {
             *totals.entry((family, "ssa-invalid")).or_default() += 1;
             println!("case\t{relative}\tssa-invalid\t{error:?}");
+            ledger.record(relative, "ssa-invalid");
             continue;
         }
         *totals.entry((family, "ssa-verified")).or_default() += 1;
+        ledger.record(relative, "ssa-verified");
         let module = program.module(entry.module()).unwrap();
         let count = completed.values().map(BTreeSet::len).sum::<usize>();
         let observed = completed.values().flatten().collect::<BTreeSet<_>>();
@@ -235,15 +250,8 @@ fn census_conformance_ordinary_unit() {
                 .or_default() += 1;
         }
     }
-    assert!(
-        totals
-            .get(&("probes", "ssa-verified"))
-            .copied()
-            .unwrap_or(0)
-            > 0,
-        "the corpus must include successfully lowered probes"
-    );
     for ((family, name), total) in totals {
         println!("total\t{family}\t{name}\t{total}");
     }
+    ledger.finish();
 }

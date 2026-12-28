@@ -391,11 +391,59 @@ impl RefineInputs<'_> {
             })
     }
 
-    // Only a checked shared formal's existing nullable class slot can
-    // contribute this view. Owned, Inout and lexical-loan roots stay separate.
+    /// 共享借用形参，或直接借自既有存储的借用局部（`borrow val` 与 SPEC-1381 游标）。
+    pub(super) fn lends_shared_storage(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::ownership_checking::{BorrowBindingStorage, OwnershipBindingKind};
+        let bindings = self.owned.borrow_results().bindings();
+        bindings
+            .binary_search_by_key(&symbol, |fact| fact.binding())
+            .is_ok_and(|row| bindings[row].storage() == BorrowBindingStorage::BorrowedStorage)
+            || self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+                && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+            || self.loop_lent_binding(symbol)
+    }
+
+    /// 顺序容器或 Map 循环引入的绑定：元素、分量在循环体内以共享借用交付，与借用形参等价。
+    pub(super) fn loop_lent_binding(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::{
+            name_resolution::SymbolKind, ownership_checking::OwnershipBindingKind,
+        };
+        self.binding_symbol_kind(symbol) == Some(SymbolKind::ForBinding)
+            && self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
+    }
+
+    /// 已形成的自有局部。解构绑定不在 `formed_owned_locals` 里（那里只收 `val`/`var`），
+    /// 但解构语句会把每个分量放进独立的自有存储。
+    pub(super) fn holds_owned_local(&self, symbol: UnitSymbolId) -> bool {
+        self.owned
+            .formed_owned_locals()
+            .binary_search(&symbol)
+            .is_ok()
+            || self.binding_symbol_kind(symbol)
+                == Some(lang_frontend::name_resolution::SymbolKind::DestructuringBinding)
+    }
+
+    pub(super) fn binding_symbol_kind(
+        &self,
+        symbol: UnitSymbolId,
+    ) -> Option<lang_frontend::name_resolution::SymbolKind> {
+        self.names
+            .names()
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|unit| unit.resolution().symbols().get(symbol.symbol().index()))
+            .map(|symbol| symbol.kind())
+    }
+
+    // Only existing nullable class storage behind a shared loan can contribute
+    // this view. Owned and Inout roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
         use lang_frontend::type_checking::NominalKind;
-        if !self.shared_loan_name(symbol) {
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;
@@ -419,7 +467,7 @@ impl RefineInputs<'_> {
         symbol: UnitSymbolId,
     ) -> Option<UnitTypeId> {
         use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
-        if !self.shared_loan_name(symbol) {
+        if !self.lends_shared_storage(symbol) {
             return None;
         }
         let nullable = self.concrete(self.typed.symbol_type(symbol)?)?;

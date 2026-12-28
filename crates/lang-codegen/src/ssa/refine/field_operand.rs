@@ -228,12 +228,7 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == self.concrete(*root)
-            && (self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok()
-                || self.owned_parameter(symbol)))
+            && (self.holds_owned_local(symbol) || self.owned_parameter(symbol)))
         .then_some(())
     }
 
@@ -243,7 +238,7 @@ impl RefineInputs<'_> {
         matches!(
             owned.binding_kind(symbol),
             Some(OwnershipBindingKind::Shared | OwnershipBindingKind::Exclusive)
-        ) || owned.formed_owned_locals().binary_search(&symbol).is_ok()
+        ) || self.holds_owned_local(symbol)
             || self.owned_parameter(symbol)
     }
 
@@ -334,11 +329,7 @@ impl RefineInputs<'_> {
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         (matches!(node.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
-            && self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_ok())
+            && self.holds_owned_local(symbol))
         .then_some(projection)
     }
 
@@ -480,7 +471,8 @@ impl RefineInputs<'_> {
                     && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
                     && fact.receiver_type() == descriptor.container_type()
                     && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
-                        if (place.fields().last() == Some(&field.field())
+                        // `this.xs` 以字段符号自身为根，没有后续路径（SPEC-1392）。
+                        if (*place.fields().last().unwrap_or(&place.root()) == field.field()
                             && place.elements().is_empty())
                             // `xs[i].items.getOrNull(j)` 只登记整个元素（SPEC-1380）。
                             || (!place.elements().is_empty()

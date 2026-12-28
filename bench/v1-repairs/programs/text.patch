@@ -1,0 +1,763 @@
+diff --git a/text/src/ledger/accounts.ko b/text/src/ledger/accounts.ko
+index 512a928..dde1ec3 100644
+--- a/text/src/ledger/accounts.ko
++++ b/text/src/ledger/accounts.ko
+@@ -156,7 +156,9 @@ fun computedTotal(name: String, width: Int, data: Accounts, styles: MutableMap<S
+         } else {
+             val style = styles[s] ?: unitStyle()
+             val value = if (count == 0L) 0L else rounded(n/count,style.precision)
+-            result = result+right(display(styles,s,value),width)
++            val text = display(styles,s,value)
++            if (value < 0L && o.has("--force-color")) result = result+alignStyled(namedStyle(text,"red",o),width,false)
++            else result = result+right(text,width)
+         }
+     }
+     return if (result == "") right("0",width) else result
+@@ -164,11 +166,11 @@ fun computedTotal(name: String, width: Int, data: Accounts, styles: MutableMap<S
+
+ fun accountText(name: String, width: Int, data: Accounts, styles: MutableMap<String,Style>, o: Options): String {
+     if (o.has("--average") || o.has("--percent")) return computedTotal(name,width,data,styles,o)
+-    val whole = totals(data.sums,data.units,styles,name,width,o)
+-    if (!o.has("--dc")) return whole
++    val color = o.has("--force-color")
++    if (!o.has("--dc")) return renderTotals(data.sums,data.units,styles,name,width,o,color)
+     val debit = totals(data.sums,data.units,styles,"\0\0debit"+name,14,o)
+     val credit = totals(data.sums,data.units,styles,"\0\0credit"+name,14,o)
+-    return debit+" "+credit+" "+totals(data.sums,data.units,styles,name,14,o)
++    return debit+" "+credit+" "+renderTotals(data.sums,data.units,styles,name,14,o,color)
+ }
+
+ fun decorated(name: String, ancestor: String, indent: Int, children: Int, data: Accounts, styles: MutableMap<String,Style>,
+@@ -183,11 +185,18 @@ fun decorated(name: String, ancestor: String, indent: Int, children: Int, data:
+         val fmt = if (name == "" && parts.size > 1) parts[1].clone() else parts[0].clone()
+         printText(lead+template(fmt,&env)+tail)
+     } else {
+-        var amount = accountText(name,20,data,styles,o)
+-        if (o.has("--total")) amount = right(stringOf(evalExpression(o.opt("--total"),&env,0)),20)
+-        val label = if (o.has("--flat")) name.clone() else spaces(indent)+labelFor(name,ancestor)
+-        if (name == "") println(lead+amount+tail)
+-        else println(lead+amount+"  "+label+tail)
++        val amount = if (o.has("--total")) {
++            val custom = evalExpression(o.opt("--total"),&env,0)
++            val shown = stringOf(custom)
++            if (custom.kind == 1 && custom.n < 0L && o.has("--force-color")) alignStyled(namedStyle(shown,"red",o),20,false)
++            else right(shown,20)
++        } else accountText(name,20,data,styles,o)
++        val bold = o.has("--bold-if") && truth(evalExpression("should_bold",&env,0))
++        val label = if (o.has("--flat")) name.clone() else labelFor(name,ancestor)
++        val account = if (o.has("--force-color")) namedStyle(label,"blue",o) else label.clone()
++        val value = boldField(amount,bold,o)
++        if (name == "") println(lead+value+tail)
++        else println(lead+value+"  "+spaces(indent)+boldField(account,bold,o)+tail)
+     }
+     return true
+ }
+@@ -195,7 +204,7 @@ fun decorated(name: String, ancestor: String, indent: Int, children: Int, data:
+ fun renderAccounts(names: MutableList<String>, show: MutableMap<String,Int>, children: MutableMap<String,Int>,
+                    latest: MutableMap<String,String>, data: Accounts, styles: MutableMap<String,Style>,
+                    metadata: MutableMap<String,String>, o: Options): Unit {
+-    val custom = o.has("--format") || o.has("--total") || o.has("--display") || o.has("--prepend-format") || o.has("--append-format")
++    val custom = o.has("--force-color") || o.has("--bold-if") || o.has("--format") || o.has("--total") || o.has("--display") || o.has("--prepend-format") || o.has("--append-format")
+     val flat = o.has("--flat") || o.has("legacy")
+     var level: MutableMap<String,Int> = mutableMapOf()
+     val order = orderedNames(names,data,o)
+diff --git a/text/src/ledger/balance.ko b/text/src/ledger/balance.ko
+index 71666ff..4f29431 100644
+--- a/text/src/ledger/balance.ko
++++ b/text/src/ledger/balance.ko
+@@ -26,12 +26,35 @@ fun parent(s: String): String {
+
+ fun code(name: String, unit: String): String = name+"\0"+unit
+
++// Adding another amount clears the inferred cost's extra display precision.
++// This key marks the affected components without changing their raw totals.
++fun settlementKey(account: String, symbol: String): String = code("\0\0subcent"+account,symbol)
++
++fun reportAmount(account: String, symbol: String, sums: MutableMap<String,Long>, o: Options): Long {
++    val n = sums[code(account,symbol)] ?: 0L
++    if (n == 0L || !sums.contains(settlementKey(account,symbol))) return n
++    val digits = priceStyle(o.lotStyles,symbol).precision
++    return rounded(n,digits)
++}
++
+ fun totals(sums: MutableMap<String,Long>, units: MutableList<String>, styles: MutableMap<String,Style>,
+            account: String, width: Int, o: Options): String {
++    return renderTotals(sums,units,styles,account,width,o,false)
++}
++
++// Expressions always receive unstyled totals. Apply SGR only in terminal columns.
++fun renderTotals(sums: MutableMap<String,Long>, units: MutableList<String>, styles: MutableMap<String,Style>,
++                 account: String, width: Int, o: Options, color: Boolean): String {
++    return totalLines(sums,units,styles,account,width,o,color,"",0L)
++}
++
++// Only the synthetic adjustment row needs a pre-posting display component.
++fun totalLines(sums: MutableMap<String,Long>, units: MutableList<String>, styles: MutableMap<String,Style>,
++               account: String, width: Int, o: Options, color: Boolean, adjusted: String, prior: Long): String {
+     var result = ""
+     var longest = width
+     for (symbol in units) {
+-        val n = sums[code(account,symbol)] ?: 0L
++        val n = if (adjusted != "" && symbol == adjusted) prior else reportAmount(account,symbol,sums,o)
+         if (n != 0L) {
+             if (result != "") result = result+"\n"
+             val style = styles[symbol] ?: unitStyle()
+@@ -39,16 +62,18 @@ fun totals(sums: MutableMap<String,Long>, units: MutableList<String>, styles: Mu
+             // Ledger rounds the aggregate to the commodity display scale.
+             val single = styles.contains("\0settle"+symbol) && (sums[settledCount(account,symbol)] ?: 0L) <= 1L
+             val shown = if (symbol != "" && !o.has("--unround") && styles.contains(symbol) && !single) rounded(n,style.precision) else n
+-            val line = display(styles,symbol,shown)
++            val inferred = sums.contains(settlementKey(account,symbol))
++            val line = if (inferred) stringOf(Value(1,symbol.clone(),n,priceStyle(o.lotStyles,symbol))) else display(styles,symbol,shown)
+             if (width > 0 && line.toCharArray().size > longest) longest = line.toCharArray().size
+-            result = result+right(line,width)
++            if (color && shown < 0L) result = result+alignStyled(namedStyle(line,"red",o),width,false)
++            else result = result+right(line,width)
+         }
+     }
+     if (longest > width && result.contains("\n")) {
+         var aligned = ""
+         for (line in result.lines()) {
+             if (aligned != "") aligned = aligned+"\n"
+-            aligned = aligned+right(line,longest)
++            aligned = aligned+alignStyled(line,longest,false)
+         }
+         return aligned
+     }
+@@ -80,6 +105,11 @@ fun accumulate(t: Transaction, posts: MutableList<Posting>, o: Options, depth: I
+             budgetAmount(&sums,account,symbol,n,t.header == "budget")
+             budgetAmount(&sums,"",symbol,n,t.header == "budget")
+         }
++        val residual = hiddenSettlement(posts,p,o)
++        if (residual) {
++            sums[settlementKey(account,symbol)] = 1L
++            sums[settlementKey("",symbol)] = 1L
++        }
+         addFamily(&sums,account,symbol,n,o)
+         addFamily(&sums,"",symbol,n,o)
+         val day = postDate(t,p,o)
+@@ -98,6 +128,7 @@ fun accumulate(t: Transaction, posts: MutableList<Posting>, o: Options, depth: I
+             while (name != "") {
+                 if (!o.has("--flat") && !seen.contains(name)) seen[name.clone()] = 0
+                 if (o.command == "budget") budgetAmount(&sums,name,symbol,n,t.header == "budget")
++                if (residual) sums[settlementKey(name,symbol)] = 1L
+                 addFamily(&sums,name,symbol,n,o)
+                 if (p.marker == "*") add(&sums,code("!"+name,symbol),n)
+                 name = parent(name)
+@@ -106,6 +137,13 @@ fun accumulate(t: Transaction, posts: MutableList<Posting>, o: Options, depth: I
+     }
+ }
+
++fun visibleBalance(name: String, sums: MutableMap<String,Long>, symbols: MutableList<String>, o: Options): Boolean {
++    for (s in symbols) {
++        if (reportAmount(name,s,sums,o) != 0L) return true
++    }
++    return false
++}
++
+ fun visible(name: String, sums: MutableMap<String,Long>, symbols: MutableList<String>): Boolean {
+     for (s in symbols) {
+         val n = sums[code(name,s)] ?: 0L
+@@ -142,7 +180,7 @@ fun balance(entries: MutableList<Entry>, styles: MutableMap<String,Style>, metad
+         val name = names[i].clone()
+         val count = children[name] ?: 0
+         val direct = seen[name] ?: 0
+-        val keep = o.has("--empty") || o.has("legacy") || visible(name,sums,symbols)
++        val keep = o.has("--empty") || o.has("legacy") || visibleBalance(name,sums,symbols,o)
+         if (keep || count > 0 || (o.command == "budget" && budgetVisible(name,sums,symbols))) {
+             if (flat || count > 1 || direct == 1) show[name.clone()] = 1
+             val key = parent(name)
+diff --git b/text/src/ledger/colors.ko b/text/src/ledger/colors.ko
+new file mode 100644
+index 0000000..f22b43c
+--- /dev/null
++++ b/text/src/ledger/colors.ko
+@@ -0,0 +1,163 @@
++package ledger
++import koven.io.*
++import koven.system.exitProcess
++import koven.text.*
++import pattern.segment
++
++// Keep named colors as strings until a report actually requests an escape.
++fun standardColor(name: String): String {
++    if (name == "black") return "30"
++    if (name == "red") return "31"
++    if (name == "green") return "32"
++    if (name == "yellow") return "33"
++    if (name == "blue") return "34"
++    if (name == "magenta") return "35"
++    if (name == "cyan") return "36"
++    if (name == "white") return "37"
++    if (name == "bold") return "1"
++    if (name == "underline") return "4"
++    if (name == "blink") return "5"
++    return ""
++}
++
++fun colorError(option: String, reason: String): Nothing {
++    if (option != "") {
++        val status = stderr.write("While parsing option '"+option+"'\n")
++        if (status is Err) exitProcess(2)
++    }
++    die(reason)
++}
++
++fun colorDigit(c: Char): Int {
++    if (digit(c)) return c.code-48
++    if (c >= 'a' && c <= 'f') return c.code-87
++    if (c >= 'A' && c <= 'F') return c.code-55
++    return -1
++}
++
++fun colorWord(word: String, option: String): String {
++    val named = standardColor(word)
++    if (named != "") return named
++    val chars = word.toCharArray()
++    if (chars.size <= 3) {
++        var numeric = true
++        for (c in chars) { if (!digit(c)) numeric = false }
++        if (numeric && integer(word) <= 255) return "38;5;${integer(word)}"
++    }
++    if (chars.size == 7 && chars[0] == '#') {
++        var i = 1
++        var rgb = "38;2"
++        while (i < 7) {
++            val hi = colorDigit(chars[i])
++            val lo = colorDigit(chars[i+1])
++            if (hi < 0 || lo < 0) break
++            rgb = rgb+";${hi*16+lo}"
++            i = i+2
++        }
++        if (i == 7) return rgb
++    }
++    colorError(option,"Invalid color '"+word+"'; expected a color name, a number from 0 to 255, or #RRGGBB")
++}
++
++fun colorCodes(value: String, option: String, env: MutableMap<String,Value>): String {
++    var codes = ""
++    for (word in split(replaceText(value,"\t"," ")," ")) {
++        if (word == "") continue
++        val key = "\0color:"+word
++        val code = if (env.contains(key)) stringOf(resolve(env,key)) else colorWord(word,option)
++        if (code == "") continue
++        if (codes != "") codes = codes+";"
++        codes = codes+code
++    }
++    return codes
++}
++
++// The right-hand sides always refer to standard colors, even for a swap.
++fun assignColors(option: String, raw: String, inout flags: MutableMap<String,String>): Unit {
++    val defaults: MutableMap<String,Value> = mutableMapOf()
++    for (entry in split(raw,",")) {
++        val assignment = entry.trim()
++        if (assignment == "") continue
++        if (!assignment.contains("=")) colorError(option,"Invalid color assignment '"+assignment+"'; expected NAME=COLOR")
++        val name = before(assignment,"=").trim()
++        if (standardColor(name) == "") colorError(option,"Invalid color name '"+name+"'; expected black, red, green, yellow, blue, magenta, cyan, white, bold, underline or blink")
++        flags["\0color:"+name] = colorCodes(after(assignment,"="),option,defaults)
++    }
++    flags["--colors"] = "true"
++}
++
++fun ansi(s: String, codes: String): String {
++    if (codes == "") return s.clone()
++    val esc = Char(27).toString()+"["
++    return esc+codes+"m"+s+esc+"0m"
++}
++
++// Resolve only the selected style. A false condition with no alternative
++// returns null, preserving the value and type of the first argument.
++fun colorArgument(arg: String, inout env: MutableMap<String,Value>, depth: Int): Value {
++    val a = arg.toCharArray()
++    val test = locate(a," if ").at
++    if (test < 0) return evalExpression(arg,&env,depth)
++    val tail = segment(a,test+4,a.size).toCharArray()
++    val alt = locate(tail," else ").at
++    val condition = segment(tail,0,if (alt < 0) tail.size else alt)
++    if (truth(evalExpression(condition,&env,depth))) return evalExpression(segment(a,0,test),&env,depth)
++    if (alt < 0) return nothing()
++    return evalExpression(segment(tail,alt+6,tail.size),&env,depth)
++}
++
++fun ansify(x: Value, y: Value, env: MutableMap<String,Value>): Value {
++    if (y.kind == 0 || y.kind == 4) return dup(x)
++    val codes = colorCodes(stringOf(y),"",env)
++    if (codes == "") return dup(x)
++    val value = if (x.kind == 4) "${x.n}" else stringOf(x)
++    return text(ansi(value,codes))
++}
++
++// ANSI parameters consume no display columns. Ignore only complete SGRs.
++fun visibleWidth(s: String): Int {
++    val chars = s.toCharArray()
++    var size = 0
++    var i = 0
++    while (i < chars.size) {
++        if (chars[i].code == 27 && i+1 < chars.size && chars[i+1] == '[') {
++            var end = i+2
++            while (end < chars.size && (digit(chars[end]) || chars[end] == ';')) { end = end+1 }
++            if (end < chars.size && chars[end] == 'm') {
++                i = end+1
++                continue
++            }
++        }
++        size = size+1
++        i = i+1
++    }
++    return size
++}
++
++fun justifyValue(x: Value, y: Value, align: Boolean, color: Boolean, env: MutableMap<String,Value>): Value {
++    if (y.kind != 1 || abs(y.n) > 10000000000000L) unsupported("field width")
++    val s = stringOf(x)
++    val padding = spaces((y.n/1000000000L).toInt()-visibleWidth(s))
++    val shown = if (color && x.kind == 1 && x.n < 0L) ansi(s,colorCodes("red","",env)) else s.clone()
++    return text(if (align) padding+shown else shown+padding)
++}
++
++fun bindPalette(flags: MutableMap<String,String>, inout env: MutableMap<String,Value>): Unit {
++    for ((key,value) in flags) {
++        if (key.startsWith("\0color:")) env[key.clone()] = text(value)
++    }
++}
++
++fun namedStyle(value: String, name: String, o: Options): String {
++    val key = "\0color:"+name
++    val codes = if (o.flags.contains(key)) o.opt(key) else standardColor(name)
++    return ansi(value,codes)
++}
++
++fun boldField(value: String, bold: Boolean, o: Options): String =
++    if (bold) namedStyle(value,"bold",o) else value.clone()
++
++fun alignStyled(value: String, width: Int, alignLeft: Boolean): String {
++    val padding = spaces(width-visibleWidth(value))
++    return if (alignLeft) value+padding else padding+value
++}
+diff --git a/text/src/ledger/columns.ko b/text/src/ledger/columns.ko
+index 4ffe1d8..b91bedd 100644
+--- a/text/src/ledger/columns.ko
++++ b/text/src/ledger/columns.ko
+@@ -81,15 +81,24 @@ fun registerWidths(o: Options): Columns {
+     return widths(o.flags,none)
+ }
+
+-fun registerLine(t: Transaction, p: Posting, o: Options, money: String, sum: String, first: Boolean): Unit {
+-    val date = shortDate(postDate(t,p,o),o.opt("--date-format"))
++fun registerLine(t: Transaction, p: Posting, o: Options, money: String, sum: String, styledSum: String,
++                 first: Boolean, negative: Boolean, bold: Boolean): Unit {
++    val dateText = shortDate(postDate(t,p,o),o.opt("--date-format"))
+     val w = registerWidths(o)
+     val extra = if (o.has("--dc")) w.amount+1 else 0
+     val width = w.date+4+w.payee+w.account+w.amount+w.total+extra
+-    val label = if (first) left(date,w.date)+" "+left(abbr(t.payee,w.payee,false),w.payee) else spaces(w.date+w.payee+1)
++    val color = o.has("--force-color")
++    var day = if (first) left(dateText,w.date) else spaces(w.date)
++    var payee = if (first) left(abbr(t.payee,w.payee,false),w.payee) else spaces(w.payee)
++    if (first && color) {
++        if (o.has("--now") && postDate(t,p,o) > date(o.opt("--now"),"2030")) day = namedStyle(day,"green",o)
++        if (p.marker != "*" && !p.generated && t.header != "forecast" && t.header != "budget") payee = namedStyle(payee,"bold",o)
++    }
++    val label = boldField(day,bold && first,o)+" "+boldField(payee,bold,o)
+     val virtual = if (p.virtual && p.original.startsWith("[")) "["+p.account+"]" else if (p.virtual) "("+p.account+")" else p.account.clone()
+-    val name = left(abbr(virtual,w.account,true),w.account)
+-    val parts = split(sum,"\n")
++    var name = left(abbr(virtual,w.account,true),w.account)
++    if (color) name = namedStyle(name,"blue",o)
++    val parts = split(styledSum,"\n")
+     val column = optionWidth(o.flags,"--prepend-width",0)
+     var prefix = right(formatted(o.opt("--prepend-format"),t,p,o,money,sum),column)
+     if (o.has("--meta")) {
+@@ -99,17 +108,19 @@ fun registerLine(t: Transaction, p: Posting, o: Options, money: String, sum: Str
+         prefix = left(abbr(value,width,false),width)+prefix
+     }
+     val suffix = formatted(o.opt("--append-format"),t,p,o,money,sum)
+-    var price = right(money,w.amount)
++    val styled = if (color && negative) namedStyle(money,"red",o) else money.clone()
++    var price = alignStyled(styled,w.amount,false)
+     if (o.has("--dc")) {
+         val negative = unit(p,o).n < 0L
+         val debit = if (negative) "0" else money.clone()
+         val credit = if (negative) replaceText(money,"-","") else "0"
+         price = right(debit,w.amount)+" "+right(credit,w.amount)
+     }
+-    printText(prefix+label+" "+name+" "+price+" "+right(parts[0],w.total))
++    val total = alignStyled(parts[0],w.total,false)
++    printText(prefix+label+" "+boldField(name,bold,o)+" "+boldField(price,bold,o)+" "+boldField(total,bold,o))
+     var i = 1
+     while (i < parts.size) {
+-        printText("\n"+right(parts[i],width+column))
++        printText("\n"+alignStyled(parts[i],width+column,false))
+         i = i+1
+     }
+     println(suffix)
+diff --git a/text/src/ledger/expression.ko b/text/src/ledger/expression.ko
+index 2d97aeb..7b9871b 100644
+--- a/text/src/ledger/expression.ko
++++ b/text/src/ledger/expression.ko
+@@ -85,6 +85,8 @@ fun locate(a: Array<Char>, target: String): Split {
+             if (c != ' ' && c != '\t') prefix = c == ',' || c == '=' || c == '~' || c == '!' || c == '?' || c == ':'
+         } else if (depth == 0) {
+             if (target != "" && c.toString() == target) return Split(i,target.clone())
++            if (c == ' ' && target.startsWith(" ") && i+target.byteLength() <= a.size &&
++                segment(a,i,i+target.byteLength()) == target) return Split(i,target.clone())
+             var op = c.toString()
+             if (i+1 < a.size && (c == '=' || c == '!' || c == '>' || c == '<' || c == '&' || c == '|')) {
+                 val pair = segment(a,i,i+2)
+@@ -188,6 +190,12 @@ fun evalExpression(input: String, inout env: MutableMap<String,Value>, depth: In
+     val a = s.toCharArray()
+     if (a.size == 0) return nothing()
+     if (env.contains(s)) return resolve(env,s)
++    if (s == "should_bold") {
++        if (!env.contains("\0bold-if")) return flagValue(false)
++        val condition = resolve(env,"\0bold-if")
++        return evalExpression(condition.text,&env,depth+1)
++    }
++    if (standardColor(s) != "") return text(s)
+     val splitAt = locate(a,"")
+     val i = splitAt.at
+     if (i > 0) {
+@@ -236,12 +244,14 @@ fun evalExpression(input: String, inout env: MutableMap<String,Value>, depth: In
+     if (s.contains("(") && s.endsWith(")")) {
+         val name = before(s,"(").trim()
+         var tail = drop(after(s,"("),1)
++        if (name == "should_bold" && tail.trim() == "") return evalExpression(name,&env,depth+1)
+         var args: MutableList<Value> = mutableListOf()
+         while (tail != "") {
+             val chars = tail.toCharArray()
+             val comma = locate(chars,",")
+             val arg = if (comma.at < 0) tail.clone() else segment(chars,0,comma.at)
+-            args.add(evalExpression(arg,&env,depth+1))
++            if (name == "ansify_if" && args.size == 1) args.add(colorArgument(arg,&env,depth+1))
++            else args.add(evalExpression(arg,&env,depth+1))
+             if (comma.at < 0) break
+             tail = segment(chars,comma.at+1,chars.size)
+         }
+@@ -252,7 +262,13 @@ fun evalExpression(input: String, inout env: MutableMap<String,Value>, depth: In
+ }
+
+ fun function(name: String, args: MutableList<Value>, env: MutableMap<String,Value>): Value {
++    if (args.size == 0 && standardColor(name) != "") return text(name)
+     if (args.size == 0) return resolve(env,name)
++    if (name == "justify" && args.size >= 2) {
++        val align = args.size > 3 && truth(args[3])
++        val color = args.size > 4 && truth(args[4])
++        return justifyValue(args[0],args[1],align,color,env)
++    }
+     return builtin(name,args[0],if (args.size > 1) dup(args[1]) else nothing(),env)
+ }
+
+@@ -264,10 +280,7 @@ fun builtin(name: String, x: Value, y: Value, env: MutableMap<String,Value>): Va
+         return if (x.text == current.text) resolve(env,name) else nothing()
+     }
+     if ((name == "averaged_lots" || name == "fifo_lots" || name == "lifo_lots") && x.kind == 1) return dup(x)
+-    if (name == "justify") {
+-        if (y.kind != 1 || abs(y.n) > 10000000000000L) unsupported("field width")
+-        return text(right(s,(y.n/1000000000L).toInt()))
+-    }
++    if (name == "ansify_if") return ansify(x,y,env)
+     if (name == "format_datetime") return text(formatClock(s,y.text))
+     if (name == "total" && env.contains("total")) return resolve(env,"total")
+     if (name == "account_skip_prefix") {
+@@ -335,6 +348,13 @@ fun tagValue(note: String, key: Value, value: Value, lookup: Boolean): Value {
+
+ fun initial(o: Options): MutableMap<String,Value> {
+     var env: MutableMap<String,Value> = mutableMapOf()
++    // Reports run with redirected stdout. Only --force-color overrides it.
++    val color = if (o.command == "eval") o.has("--color") else o.has("--force-color")
++    env["color"] = flagValue(color)
++    env["options.color"] = flagValue(color)
++    env["prepend_width"] = num(optionWidth(o.flags,"--prepend-width",0).toLong()*1000000000L)
++    if (o.has("--bold-if")) env["\0bold-if"] = text(o.opt("--bold-if"))
++    if (o.has("--colors")) bindPalette(o.flags,&env)
+     if (o.has("--now")) {
+         val today = date(o.opt("--now"),"2030")
+         env["today"] = calendar(today)
+diff --git a/text/src/ledger/format.ko b/text/src/ledger/format.ko
+index b9a1d54..f96aae4 100644
+--- a/text/src/ledger/format.ko
++++ b/text/src/ledger/format.ko
+@@ -48,6 +48,10 @@ fun spec(a: Array<Char>, start: Int): Field {
+ }
+
+ fun pad(field: Field, value: String, projection: Boolean): String {
++    if (value.contains(Char(27).toString()+"[")) {
++        val width = if (field.width == 0) field.maximum else field.width
++        return alignStyled(value,width,field.alignLeft)
++    }
+     val s = if (field.maximum > 0) abbr(value,field.maximum,projection && field.key == "account") else value.clone()
+     return if (field.alignLeft) left(s,field.width) else right(s,field.width)
+ }
+diff --git a/text/src/ledger/ledger.ko b/text/src/ledger/ledger.ko
+index 4585ecc..cfe58b7 100644
+--- a/text/src/ledger/ledger.ko
++++ b/text/src/ledger/ledger.ko
+@@ -140,7 +140,7 @@ fun flag(s: String): String {
+ }
+
+ fun valued(k: String): Boolean {
+-    return k == "--plot-total-format" || k == "--plot-amount-format" || k == "--forecast" || k == "--forecast-while" || k == "--csv-separator" || k == "--time-round" || k == "--period-shift" || k == "--start-of-week" || k == "--decimal-places" || k == "--seed" || k == "--abbrev-len" || k == "--forecast-years" || k == "--input-date-format" || k == "--account" || k == "--payee" || k == "--date" || k == "--payee-rewrite" || k == "--account-rewrite" ||
++    return k == "--colors" || k == "--bold-if" || k == "--plot-total-format" || k == "--plot-amount-format" || k == "--forecast" || k == "--forecast-while" || k == "--csv-separator" || k == "--time-round" || k == "--period-shift" || k == "--start-of-week" || k == "--decimal-places" || k == "--seed" || k == "--abbrev-len" || k == "--forecast-years" || k == "--input-date-format" || k == "--account" || k == "--payee" || k == "--date" || k == "--payee-rewrite" || k == "--account-rewrite" ||
+         k == "--group-by" || k == "--group-title-format" || k == "--pivot" || k == "--pivot-only" || k == "--meta" || k == "--date-width" || k == "--meta-width" || k == "--prepend-width" || k == "--account-width" || k == "--amount-width" || k == "--total-width" || k == "--payee-width" ||
+         k == "--prepend-format" || k == "--append-format" || k == "--unrealized-gains" || k == "--unrealized-losses" || k == "--value-expr" ||
+         k == "--account-value-expr" || k == "--commodity-value-expr" || k == "--datetime-format" || k == "--price-db" || k == "--now" || k == "--columns" || k == "--file" || k == "--depth" ||
+@@ -158,7 +158,7 @@ fun toggle(k: String): Boolean {
+         k == "--lots" || k == "--lot-prices" || k == "--lot-dates" || k == "--lot-tags" || k == "--lot-notes" || k == "--args-only" || k == "--empty" || k == "--no-total" || k == "--flat" ||
+         k == "--no-subtotal" || k == "--cleared" || k == "--uncleared" || k == "--pending" ||
+         k == "--effective" || k == "--real" || k == "--actual" || k == "--count" ||
+-        k == "--values" || k == "--no-color" || k == "--no-pager" || k == "--basis" ||
++        k == "--values" || k == "--color" || k == "--force-color" || k == "--no-pager" || k == "--basis" ||
+         k == "--reverse" || k == "--decimal-comma" || k == "--no-rounding" || k == "--explicit"
+ }
+
+@@ -204,6 +204,7 @@ fun parse(args: Array<String>): Options {
+         } else if (arg.startsWith("-")) {
+             val key = flag(before(arg,"="))
+             if (key == "--no-group-by") flags["--group-by"] = ""
++            else if (key == "--no-color") flags["--color"] = ""
+             else if (valued(key)) {
+                 var value = after(arg,"=")
+                 if (!arg.contains("=")) {
+@@ -222,7 +223,8 @@ fun parse(args: Array<String>): Options {
+                 }
+                 checkNumber(arg,key,value)
+                 if (key == "--abbrev-len" || key == "--seed" || key == "--decimal-places") unsupported("option "+key)
+-                if (key == "--file") {
++                if (key == "--colors") assignColors(arg,value,&flags)
++                else if (key == "--file") {
+                     if (path == "") path = value
+                     else {
+                         val previous = get(flags,"extra-files")
+diff --git a/text/src/ledger/lots.ko b/text/src/ledger/lots.ko
+index 6d7e3b1..59a5f82 100644
+--- a/text/src/ledger/lots.ko
++++ b/text/src/ledger/lots.ko
+@@ -165,3 +165,22 @@ fun bindLot(t: Transaction, p: Posting, o: Options, inout env: MutableMap<String
+     env["cost"] = if (hasCost) valOf(quoteAmount(settlementCost(p,o),o)) else dup(units)
+     env["price"] = if (hasCost) valOf(quoteAmount(p.weight,o)) else dup(units)
+ }
++
++// Ledger displays an implied counterposting at the commodity precision.
++// An inline unit quote can supply extra digits only when they represent
++// the complete cost. Keep the journal and all explicit amounts unchanged.
++fun hiddenSettlement(posts: MutableList<Posting>, p: Posting, o: Options): Boolean {
++    if (o.command != "reg" && o.command != "bal") return false
++    if (o.has("--unround")) return false
++    if (!p.implied || p.units.symbol == "" || posts.size != 2 || p.units.n == 0L || o.has("--empty") || o.has("--amount")) return false
++    if (o.has("--exchange") || o.has("--basis") || o.has("--round")) return false
++    for (source in posts) {
++        if (source.implied || !source.raw.contains(" @ ") || source.raw.contains(" {")) continue
++        if (source.weight.symbol != p.units.symbol || source.weight.n != -p.units.n) continue
++        val priceDigits = source.weight.style.precision
++        val displayDigits = priceStyle(o.lotStyles,p.units.symbol).precision
++        if (priceDigits <= displayDigits || rounded(p.units.n,priceDigits) == p.units.n) return false
++        return rounded(p.units.n,displayDigits) == 0L
++    }
++    return false
++}
+diff --git a/text/src/ledger/order.ko b/text/src/ledger/order.ko
+index af5bb13..66a056c 100644
+--- a/text/src/ledger/order.ko
++++ b/text/src/ledger/order.ko
+@@ -67,8 +67,28 @@ fun advance(inout sums: MutableMap<String,Long>, inout units: MutableList<String
+     add(&sums,key,n)
+ }
+
++// Count transactions only after display filtering. The unfiltered posting
++// history used for rounding is independent of this output window.
++class RegisterWindow(val head: Int, val tail: Int, val size: Int, var prior: Int, var count: Int, var started: Boolean) {
++    inout fun includes(id: Int): Boolean {
++        if (this.prior != id) {
++            this.prior = id
++            this.count = this.count+1
++        }
++        if (this.size < 0) return false
++        return shown(this.count-1,this.size,this.head,this.tail)
++    }
++}
++
++// Grouped reports already provide their own row selection.
+ fun renderRow(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: Options, show: Boolean,
+               inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
++    var window = RegisterWindow(0,0,if (show) 0 else -1,-1,0,false)
++    renderPosting(t,p,styles,o,&window,&sums,&symbols,&last)
++}
++
++fun renderPosting(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: Options, inout window: RegisterWindow,
++                  inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+     var a = unit(p,o)
+     val totalAmount = o.opt("--amount") == "total"
+     if (totalAmount) {
+@@ -102,46 +122,126 @@ fun renderRow(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: O
+             divisor = sums["avg-count"] ?: 1L
+         }
+     }
+-    if (t.header == "forecast-hidden" || !show || !matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2)) return
++    if (t.header == "forecast-hidden" || !matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2)) return
+     var sum = totals(sums,symbols,styles,"",0,o)
+     val fmt = styles[symbol] ?: a.style
+     val shown = if (styles.contains("\0settle"+symbol) || o.has("--unround") || symbol == "" || symbol == "s") a.n else rounded(a.n,fmt.precision)
+     var running = sums[code("",symbol)] ?: 0L
+-    if (o.has("--average") || o.has("--deviation") || o.has("--percent")) {
++    var negativeTotal = false
++    val computed = o.has("--average") || o.has("--deviation") || o.has("--percent")
++    if (computed) {
+         if (o.has("--average") && periodic) running = sums["avg:"+code(p.account,symbol)] ?: 0L
+         if (divisor > 1L) running = running/divisor
+         if (o.has("--deviation")) running = checkedAdd(a.n,-running)
+         if (o.has("--percent")) running = 0L
+         val value = if (symbol != "") rounded(running,fmt.precision) else running
+         sum = display(styles,symbol,value)
++        negativeTotal = value < 0L
+     }
+     val money = if (totalAmount) sum.clone() else display(styles,symbol,shown)
+-    if (o.has("--display") || o.has("--total")) {
++    val checkBold = o.has("--bold-if") && !o.has("--format") && !o.has("--plot-total") && !o.has("--plot-amount")
++    var bold = false
++    if (o.has("--display") || o.has("--total") || checkBold) {
+         var env = bindings(t,p,o)
+         val n = sums[code("",symbol)] ?: 0L
+         env["total"] = Value(1,symbol.clone(),n,a.style)
+         if (o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return
+-        if (o.has("--total")) sum = stringOf(evalExpression(o.opt("--total"),&env,0))
+-    }
++        if (!window.includes(t.id)) return
++        // Evaluate against the numeric running total before any display transformation.
++        if (checkBold) bold = truth(evalExpression("should_bold",&env,0))
++        if (o.has("--total")) {
++            val custom = evalExpression(o.opt("--total"),&env,0)
++            sum = stringOf(custom)
++            negativeTotal = custom.kind == 1 && custom.n < 0L
++        }
++    } else if (!window.includes(t.id)) return
+     val day = postDate(t,p,o)
+     if (o.has("--format")) printText(formatted(o.opt("--format"),t,p,o,money,sum))
+     else if (o.has("--plot-total") || o.has("--plot-amount")) {
+         val number = if (o.has("--plot-total")) running else a.n
+         println(shortDate(day,"%Y-%m-%d")+" "+decimal(number,0,false,false))
+     }
+-    else registerLine(t,p,o,money,sum,last.transaction != t.id || last.day != day)
++    else {
++        // Keep --prepend-format and --append-format independent of default styling.
++        var styled = sum.clone()
++        if (o.has("--force-color")) {
++            if (!computed && !o.has("--total")) styled = renderTotals(sums,symbols,styles,"",0,o,true)
++            else if (negativeTotal) styled = namedStyle(sum,"red",o)
++        }
++        registerLine(t,p,o,money,sum,styled,last.transaction != t.id || last.day != day,
++                     !totalAmount && shown < 0L,bold)
++    }
+     last.transaction = t.id
+     last.day = day
+ }
+
+-fun renderEntry(t: Transaction, posts: MutableList<Posting>, i: Int, styles: MutableMap<String,Style>, o: Options, show: Boolean,
+-                inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+-    renderRow(t,posts[i],styles,o,show,&sums,&symbols,&last)
++// The marker stores the raw component at the previous visible row. Ledger
++// compares that component with rounded(new total) - rounded(current amount).
++// An adjustment is a display row only; it never feeds back into the balance.
++fun adjustSettlements(t: Transaction, p: Posting, styles: MutableMap<String,Style>, o: Options,
++                      inout window: RegisterWindow, inout sums: MutableMap<String,Long>, symbols: MutableList<String>, inout last: LastRow): Unit {
++    for (symbol in symbols) {
++        val key = settlementKey("",symbol)
++        if (!sums.contains(key)) continue
++        val previous = sums[key] ?: 0L
++        val raw = sums[code("",symbol)] ?: 0L
++        val delta = if (p.units.symbol != symbol) 0L else p.units.n
++        val current = checkedAdd(raw,delta)
++        sums[key] = current
++        if (!window.started) continue
++        val style = priceStyle(o.lotStyles,symbol)
++        val expected = checkedAdd(rounded(current,style.precision),-rounded(delta,style.precision))
++        val difference = checkedAdd(expected,-previous)
++        val amount = rounded(difference,style.precision)
++        if (amount == 0L || difference == amount/2L) continue
++        val value = Amount(symbol.clone(),difference,style)
++        val adj = Posting("<Adjustment>",copyAmount(value),value,"","","",false,false,"",p.line,true,false)
++        if (!matchFilters(o.filters,t,adj,o,1) || !matchFilters(o.filters,t,adj,o,2)) continue
++        if (o.has("--display")) {
++            var env = bindings(t,adj,o)
++            env["total"] = Value(1,symbol.clone(),expected,style)
++            if (!truth(evalExpression(o.opt("--display"),&env,0))) continue
++        }
++        if (!window.includes(t.id)) continue
++        val sum = totalLines(sums,symbols,styles,"",0,o,false,symbol,expected)
++        val money = stringOf(Value(1,symbol.clone(),amount,style))
++        val day = postDate(t,p,o)
++        if (o.has("--format")) printText(formatted(o.opt("--format"),t,adj,o,money,sum))
++        else {
++            val colored = if (o.has("--force-color")) totalLines(sums,symbols,styles,"",0,o,true,symbol,expected) else sum.clone()
++            registerLine(t,adj,o,money,sum,colored,last.transaction != t.id || last.day != day,amount < 0L,false)
++        }
++        last.transaction = t.id
++        last.day = day
++    }
+ }
+
+-fun passEntry(e: Entry, i: Int, styles: MutableMap<String,Style>, o: Options, show: Boolean,
++fun renderEntry(t: Transaction, posts: MutableList<Posting>, i: Int, styles: MutableMap<String,Style>, o: Options,
++                inout window: RegisterWindow, inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
++    if (hiddenSettlement(posts,posts[i],o)) {
++        // Keep the unrounded component in the running balance, even if this
++        // posting itself is too small to produce a register row.
++        val a = unit(posts[i],o)
++        val symbol = a.symbol.clone()
++        val key = settlementKey("",symbol)
++        val previous = sums[code("",symbol)] ?: 0L
++        if (!sums.contains(key)) sums[key] = previous
++        advance(&sums,&symbols,symbol,if (o.has("--invert")) -a.n else a.n)
++        return
++    }
++    // Advance the previous display total even for transactions outside --head/--tail.
++    // --invert replaces the default amount and total expressions.
++    if (!o.has("--invert") && !o.has("--no-rounding") && !o.has("--average") && !o.has("--deviation") &&
++        !o.has("--percent") && !o.has("--total") && !o.has("--plot-total") && !o.has("--plot-amount")) {
++        adjustSettlements(t,posts[i],styles,o,&window,&sums,symbols,&last)
++    }
++    window.started = true
++    renderPosting(t,posts[i],styles,o,&window,&sums,&symbols,&last)
++}
++
++fun passEntry(e: Entry, i: Int, styles: MutableMap<String,Style>, o: Options, inout window: RegisterWindow,
+               inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>, inout last: LastRow): Unit {
+-    renderEntry(e.transaction,e.posts,i,styles,o,show,&sums,&symbols,&last)
++    renderEntry(e.transaction,e.posts,i,styles,o,&window,&sums,&symbols,&last)
+ }
+
+ fun shown(k: Int, size: Int, head: Int, tail: Int): Boolean {
+@@ -163,22 +263,22 @@ fun register(entries: MutableList<Entry>, styles: MutableMap<String,Style>, o: O
+     if (o.has("--sort")) { order.sortWith { x, y -> ordering(x,y) } }
+     val head = if (o.has("--head")) integer(o.opt("--head")) else 0
+     val tail = if (o.has("--tail")) integer(o.opt("--tail")) else 0
++    // Only a tail window needs the final number of displayed transactions.
+     var groups = 0
+-    var prior = -1
+-    for (row in order) {
+-        if (prior != row.id) groups = groups+1
+-        prior = row.id
+-    }
++    if (tail != 0) groups = registerPass(entries,order,styles,o,head,tail,-1)
++    val displayed = registerPass(entries,order,styles,o,head,tail,groups)
++}
++
++fun registerPass(entries: MutableList<Entry>, order: MutableList<Order>, styles: MutableMap<String,Style>,
++                 o: Options, head: Int, tail: Int, size: Int): Int {
+     var sums: MutableMap<String,Long> = mutableMapOf()
+     var symbols: MutableList<String> = mutableListOf()
+     var last = LastRow(-1,"")
+-    var k = -1
+-    prior = -1
++    var window = RegisterWindow(head,tail,size,-1,0,false)
+     for (row in order) {
+         val id = row.id
+         val index = row.index
+-        if (prior != id) k = k+1
+-        prior = id
+-        passEntry(entries[id],index,styles,o,shown(k,groups,head,tail),&sums,&symbols,&last)
++        passEntry(entries[id],index,styles,o,&window,&sums,&symbols,&last)
+     }
++    return window.count
+ }

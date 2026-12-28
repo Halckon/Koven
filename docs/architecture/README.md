@@ -62,6 +62,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | 循环内双臂分别闭合与后端收据 | [双臂 no-carry](loop-arm-no-carry.md) |
 | 单 wrapper 正常 live 出口覆盖 | [Forward 出口区域](unit-loan-forward-exit.md) |
 | wrapper真实live-source交付、Partial因果引用与旧事实投影 | [Wrapper来源交付](unit-loan-forward-source.md) |
+| 只读 `borrow var` 游标：换绑、结束点、影子与归根 lowering | [只读游标](readonly-borrow-cursors.md) |
 | receiver 预留、激活、this 身份与直接 SSA/native 消费 | [Receiver 两阶段借用](receiver-borrows.md) |
 | 同轮 Complete2 的有界生产身份核验与真实 on/off | [Receiver production receipts](receiver-production-receipts.md) |
 | 普通 Borrow 参数的精确 caller 路由与 Complete3 生产核验 | [Named loan production receipts](named-loan-production-receipts.md) |
@@ -91,7 +92,7 @@ PR #13 的 head `c5507a5` 双宿主 CI 通过并合入 main `efc52b6`；精确�
 | String clone 的 intrinsic / loan / 独立 owner 全链路 | [String clone](string-clone.md) |
 | Guide 示例当前覆盖与 PR #6 审计更正 | [Guide 验证与更正](guide-conformance.md) |
 | Diagnostic、fixture、矩阵与压力测试 | [诊断与测试](diagnostics-and-tests.md) |
-| CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md) |
+| CLI、project、LSP、formatter、编辑器 grammar | [工具链](tooling.md)、[项目工具与编译器交付](project-driver.md) |
 
 `preview_manager.py` 将带原文件名的快照放入独立暂存目录，供 checksum 及解包对账，见 [SPEC-0766](../archive/specs/0766-preview-archive-snapshot-path.md)。
 `preview_manager.py` 在管理锁内先移出卸载版本，再清理残余文件。清理失败的成功回执保留残留路径，见 [SPEC-0722](../archive/specs/0722-preview-uninstall-consistency.md)。

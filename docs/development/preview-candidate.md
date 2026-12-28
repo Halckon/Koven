@@ -19,7 +19,7 @@ python3 scripts/package_preview.py --output /tmp/koven-preview-output
 lockfile、目标、工具链和命令，并检查实际加载依赖。原始命令证据保存在输出的 `evidence/`；
 包内保留可追溯的版本和材料清单，不复制开发 checkout、编译缓存或私人构建路径。
 
-包包含 `bin/kovenc`、教程唯一真源中的三文件参数报告、四组参数合同、安装验收工具、
+v2 包包含同次构建的 `bin/koven` 和 `bin/kovenc`、教程唯一真源中的三文件参数报告、四组参数合同、安装验收工具、
 依赖说明和实际许可材料。包中保留外部 LLVM 策略；不重定位或捆绑动态 LLVM。
 标准库完整版权材料不意味着所有跨平台组件都进入了当前产物，构建输入也不等于全部机器码保留。
 
@@ -39,7 +39,7 @@ python3 check_preview_install.py \
 Ubuntu preview 的两个 CI job 都在准备 LLVM 时将 `libc6:amd64` 更新到各自 apt 索引的候选版本，
 包括分阶段发布的更新，以减少 runner 镜像滚动期间的差异。本地默认不执行此额外更新；
 `libc`、`libm` 和动态加载器的哈希仍须一致。
-bootstrap 必须与包内消费脚本同源；归档、完整 manifest、目标/宿主及示例合同通过预检后才执行包内工具。
+v2 bootstrap 必须与包内消费脚本同源。消费 v1 还接受固定的 `ce6924add` 安装脚本摘要。归档、完整 manifest、目标/宿主及示例合同通过预检后才执行包内工具。
 
 工具创建自己拥有的中文与空格安装/项目目录，对四组 argv 各执行 build、直接运行产物、run，
 逐项比较退出码、stdout/stderr 字节。依赖核验使用实际解析路径、版本和哈希；
@@ -63,7 +63,7 @@ libz 缺失、重复、路径/名称变化或无有效哈希证据不获此例�
 libz 与 libxml2 同时变化时，libxml2 原有包/文件/ELF 策略仍必须通过；不扩大其版本集合。
 加载器环境/路径检查、候选包完整性及全部真实命令与清理仍必需；预检通过不等于运行验收。
 
-`results.json` 包含命令、输出字节、宿主检查、清理与失败信息。12 条正常命令有缺项时不能通过。
+`results.json` 包含命令、输出字节、宿主检查、清理与失败信息。v1 要求完整 12 条命令。v2 另用 koven 离线构建、直接运行产物并用 koven run 核对中文参数，共 15 条。
 
 ## 3. 验证与剩余范围
 
@@ -94,7 +94,7 @@ python3 preview_manager.py --root "$HOME/.local/share/koven-preview" uninstall S
 初始化；不接管现有普通目录。首次初始化失败时，管理器回滚身份可核对的新增条目。清理移除根目录后可用同一路径重试。
 具体约定见 [SPEC-0733](../archive/specs/0733-preview-manager-initialization.md)。
 install 保留归档名称，与 checksum 中的文件名及摘要对账。
-归档、checksum 和解包分别暂存；十二条示例命令完整通过后才发布，由用户激活。
+归档、checksum 和解包分别暂存；对应版本的示例命令全部通过后才发布，由用户激活。
 同 ID 拒绝覆盖；use 重新检查文件与宿主后原子切换 current，失败保持旧指向。
 卸载当前版本前必须停用或切换。卸载先把版本原子移出已安装目录，再清理文件。
 若移出失败，版本保留。若随后清理失败，已卸载版本退出列表，`cleanup_warning` 提供残留路径。
@@ -105,7 +105,9 @@ install 保留归档名称，与 checksum 中的文件名及摘要对账。
 `evidence-*`，失败材料保留供排查；不是自动更新、签名／公证或对同用户恶意写入的隔离。
 此片实现与双宿主验收见 [SPEC-0345](../archive/specs/0345-preview-version-manager.md)，
 不代表 M1-S8 三个示范程序的最终联合验收已完成。
-两端消费者把激活后及卸载后的原始 `list` JSON 随安装证据上传。见 [SPEC-0745](../archive/specs/0745-preview-management-lifecycle-evidence.md)。
+两端消费者通过[生命周期脚本](../../scripts/check_preview_lifecycle.py)使用同一候选模拟 v1 单工具安装目录。
+分别验证旧版激活、损坏输入和驱动被拒、双工具激活、混合 PATH、回退和卸载，并保留用户文件。
+旧版目录复用候选编译器，使用全零提交标识，只验证布局和切换。两端上传激活、回退及卸载后的原始 `list` JSON 以及程序输出。见 [SPEC-0745](../archive/specs/0745-preview-management-lifecycle-evidence.md)。
 
 ## 5. 双宿主归档离线验收
 
@@ -140,7 +142,7 @@ python3 scripts/check_release_actions.py \
 ```
 
 四项开关同时启用并通过后，`koven.release.actions-evidence.v1` 回执必须带有 `preview_management_sha256`，
-记录两个宿主各两份版本列表的摘要。证据或身份无效退出 1，覆盖不足退出 3。
+记录每个宿主的版本列表摘要，v1 两份，v2 三份。证据或身份无效退出 1，覆盖不足退出 3。
 
 macOS 和 Linux 的正式验收命令可加 `--stage-dir "$stage_dir"`。输出目录需由本次命令新建，父目录须存在。
 验收通过后，`macos/`、`linux/` 分别保存该次核验的原始 tar.gz、同名 SHA-256 文件、

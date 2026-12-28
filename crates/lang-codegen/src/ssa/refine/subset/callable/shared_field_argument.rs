@@ -15,7 +15,7 @@ use lang_frontend::{
 use super::{Checker, Owner, RefineBody};
 
 impl Checker<'_, '_> {
-    /// Borrow a direct String field from an active Result.Err payload for
+    /// Borrow a direct String or String? field from an active Result.Err payload for
     /// one synchronous call. Do not extend its lifetime through a return.
     pub(super) fn has_shared_error_field_argument(
         &self,
@@ -118,13 +118,7 @@ impl Checker<'_, '_> {
                 .is_some_and(|ty| self.move_value_class(ty));
         let admitted = nested
             && typed.non_null_use(self.id(current)).is_none()
-            && (owned_parameter
-                || self
-                    .inputs
-                    .owned
-                    .formed_owned_locals()
-                    .binary_search(&owner)
-                    .is_ok())
+            && (owned_parameter || self.inputs.holds_owned_local(owner))
             && [argument, leaf].into_iter().any(|operand| {
                 self.inputs
                     .has_shared_call_place(self.id(call), self.id(operand), owner, &fields)
@@ -295,7 +289,7 @@ impl Checker<'_, '_> {
         let owned = self.inputs.owned;
         if self.parameter_mode(symbol).is_some()
             || (owned.binding_kind(symbol) != Some(OwnershipBindingKind::Owned)
-                && owned.formed_owned_locals().binary_search(&symbol).is_err())
+                && !self.inputs.holds_owned_local(symbol))
         {
             return false;
         }

@@ -1,5 +1,38 @@
 # 完成 Specs
 
+- [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
+- [SPEC-1444：真实程序的原始字节输出](1444-survey-byte-streams.md)。
+- [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。
+- [SPEC-1442：K03 连续独占调用原生对照](1442-k03-native-inout.md)。
+- [SPEC-1441：K04 分支替换与原生析构顺序](1441-k04-native-replay.md)。
+- [SPEC-1440：K02 维护成本与逐笔归因复核](1440-k02-cost-evidence.md)。
+- [SPEC-1439：K02 双入口诊断与撤回基线](1439-k02-entry-parity.md)。
+- [SPEC-1438：K02 拒绝单元整体回退离线验证](1438-k02-unit-fallback.md)。
+- [SPEC-1437：Ledger 报表与 wc 分词](1437-ledger-reports-and-word-counts.md)。
+- [SPEC-1436：私有源发布准备与归属协议验证](1436-registry-publication.md)。
+- [SPEC-1435：双工具 Preview 发行与版本切换](1435-dual-tool-preview.md)。
+- [SPEC-1434：按锁交付源码与严格离线复现](1434-offline-source-delivery.md)。
+- [SPEC-1433：K02 生产接管评审](1433-k02-takeover-review.md)。
+- [SPEC-1432：普通文件定位写与文件、目录同步](1432-positioned-file-write-and-sync.md)。
+- [SPEC-1431：标准流字节写入与字符空白判定](1431-stream-bytes-char-whitespace.md)。
+- [SPEC-1424：冻结 V1 复写缺口分阶段修复](1424-v1-survey-repairs.md)。
+
+- [SPEC-1423：私有 Registry 按锁获取与缓存复核](1423-private-registry-consumer.md)。
+- [SPEC-1422：按锁准备 Git 源码与只读项目图](1422-locked-project-driver.md)。
+- [SPEC-1421：K02 拒绝单元的清理义务与发布边界](1421-k02-rejected-unit-evidence.md)。
+
+- [SPEC-1420：源码包索引和发布身份离线核验](1420-offline-registry-source-index.md)。
+- [SPEC-1419：固定 Git 快照和可复用源码缓存](1419-pinned-git-snapshot.md)。
+- [SPEC-1418：按构建根解析依赖和原子更新锁文件](1418-offline-package-resolver.md)。
+- [SPEC-1417：K02 直线操作独立等价验证](1417-k02-independent-equivalence.md)。
+- [SPEC-1415：双工具候选归档离线校验](1415-dual-tool-preview-contract.md)。
+- [SPEC-1414：独立项目工具复用同套编译器](1414-koven-project-driver.md)。
+- [SPEC-1413：源码包身份与独立锁定合同](1413-package-resolution-contract.md)。
+- [SPEC-1412：K04 分支重初始化与逐路径清理](1412-k04-branch-reinit.md)。
+- [SPEC-1411：K03 连续独占调用的结束身份](1411-k03-consecutive-inout.md)。
+- [SPEC-1410：K02 直线样本与范围反例清单](1410-k02-eligibility.md)。
+- [SPEC-1409：M1 第四窗口与 K02 收益复核](1409-m1-k02-window-four.md)。
+
 - [SPEC-1147](1147-field-compound-assignment.md)：普通类与值类字段的数值复合赋值（含 `this`/隐式字段、`inout` 形参与多层成员路径）。
 - [SPEC-1146](1146-container-float-and-inout-array-compound-assignment.md)：顺序容器浮点元素与 `inout Array<T>` 形参的复合赋值。
 - [SPEC-1145](1145-inout-scalar-compound-assignment.md)：`inout` 标量形参的整数与浮点复合赋值。
@@ -301,7 +334,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1206 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1224 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1422,6 +1455,7 @@
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
 - [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的日常读写
+- [SPEC-1381](1381-readonly-borrow-var-cursor.md)：只读 `borrow var` 游标
 - [SPEC-1382](1382-v1-n08-result-owned-handles.md)：`Result` 传播 `Box` 与 `Rc`，并就地读取别处持有的 `Box`
 - [SPEC-1383](1383-v1-n08-result-function-payload.md)：`Result` 的函数值载荷
 - [SPEC-1384](1384-v1-n03-named-elvis-exit.md)：具名可空值配合离开的 Elvis 右侧
@@ -1431,6 +1465,7 @@
 - [SPEC-1388](1388-v1-hashable-map-keys.md)：Map 键按 Guide 03 的 Hashable 准入
 - [SPEC-1389](1389-when-map-range-membership.md)：`when` 分支条件中的 Map 键与 Range 值
 - [SPEC-1390](1390-v1-enum-equality-layouts.md)：枚举判等覆盖嵌套布局与收窄后的操作数
+- [SPEC-1392](1392-v1-field-containers.md)：class 字段里的容器作接收者
 - [SPEC-1393](1393-v1-n03-tested-fields.md)：字段与载荷作判空操作数和 `when` 主体
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
@@ -1445,3 +1480,8 @@
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
+- [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
+- [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄
+- [SPEC-1396](1396-v1-n08-unit-value.md)：`Unit` 作值
+- [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`
+- [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression

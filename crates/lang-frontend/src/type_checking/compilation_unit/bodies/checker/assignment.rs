@@ -7,9 +7,9 @@ use crate::{
     parser::{AssignmentOperator, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, DeferredReason, ExpressionCategory, ExpressionUse,
+        BuiltinType, CompilationUnitTypeError, DeferredReason, ExpressionCategory,
         TypeCheckingError, UnitAggregateProjectionKind, UnitAssignmentDescriptor, UnitExpressionId,
-        UnitTypeId,
+        UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -153,13 +153,12 @@ impl BodyChecker<'_> {
         let target_exits = self.has_pending_expression_exit(source, target, target_result)?;
         let target_contract = self.assignment_target_contract(source, target)?;
         let target_type = target_contract.map(|(ty, _)| ty);
-        // Context comes from the AST owner, not expected type or source spelling.
-        let compound_statement = operator != AssignmentOperator::Assign
-            && self.expression_use(source, expression) == ExpressionUse::Statement
+        // 数值复合赋值与普通赋值一样得到 `Unit`，不区分语句位与值位（如 lambda 尾部）。
+        let compound_storage = operator != AssignmentOperator::Assign
             && ((self.root_assignment_binding(source, target)?.is_some()
                 && target_type.is_some_and(|ty| ty == target_result.ty && self.is_numeric(ty)))
                 || self.field_compound_target(source, target, target_type, target_result.ty));
-        let checks_storage = operator == AssignmentOperator::Assign || compound_statement;
+        let checks_storage = operator == AssignmentOperator::Assign || compound_storage;
         let deferred = self.deferred_facts.len();
         let narrowed = self.narrowed_target_root(source, target);
         let value_result =
@@ -198,6 +197,49 @@ impl BodyChecker<'_> {
                 falls_through,
             });
         };
+        // 只有可换绑的词法借用是游标。字段写入与 &cur 的可写性仍由所有权阶段检查。
+        if let Some(FlowKey::Symbol(symbol)) = self.pending_flow_key(source, target)
+            && self.lexical_borrow_bindings.contains(&symbol)
+        {
+            if operator != AssignmentOperator::Assign {
+                self.emit_maybe_label(
+                    codes::IMMUTABLE_INOUT_PLACE,
+                    "borrow cursor does not support compound assignment",
+                    self.expression_span(source, target)?,
+                    Some(self.unit_symbol_span(symbol)?),
+                    "borrow cursor declared here",
+                )?;
+                return Ok(ExpressionCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                });
+            }
+            // 发散的右侧不交付新值；窄化只改变读取类型，原有可空槽仍然可借用。
+            if value_result.falls_through
+                && matches!(
+                    self.signatures.types().get(target_type),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+                && !self.is_deferred(value_result.ty)
+                && !matches!(
+                    self.signatures.types().get(value_result.ty),
+                    Some(UnitTypeKind::Nullable(_))
+                )
+                && self
+                    .assignment_target_contract(source, value)?
+                    .is_none_or(|(ty, _)| ty != target_type)
+            {
+                self.emit(
+                    codes::INVALID_BORROW_CONTRACT,
+                    "borrow binding requires existing nullable storage",
+                    self.expression_span(source, value)?,
+                )?;
+                return Ok(ExpressionCheck {
+                    ty: self.error_type(),
+                    falls_through,
+                });
+            }
+        }
         let target_id = UnitExpressionId::new(source, target);
         let mut target_pending = self.storage_value_is_pending(target_id);
         if target_pending
@@ -236,7 +278,7 @@ impl BodyChecker<'_> {
                 self.note_pending_mutable_origin(key, origin);
             }
         }
-        if (operator != AssignmentOperator::Assign && !compound_statement)
+        if (operator != AssignmentOperator::Assign && !compound_storage)
             || self.is_deferred(target_result.ty)
             || self.is_deferred(value_result.ty)
         {

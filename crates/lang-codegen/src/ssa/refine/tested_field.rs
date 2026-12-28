@@ -2,11 +2,8 @@
 //! 判定只读取字段的空标记与 case 标签，字段仍归原所有者。
 use lang_frontend::{
     ast::ExpressionId,
-    name_resolution::UnitSymbolId,
-    ownership_checking::{BorrowBindingStorage, OwnershipBindingKind},
     type_checking::{
-        BuiltinType, Copyability, NominalKind, ParameterMode, UnitExpressionId, UnitTypeId,
-        UnitTypeKind,
+        BuiltinType, Copyability, NominalKind, UnitExpressionId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -93,24 +90,5 @@ impl RefineInputs<'_> {
             || self.typed.types().get(field.ty)
                 == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
         .then_some(field.ty)
-    }
-
-    /// `borrow val e = h.e`：名字直接持有既有存储的共享借用。
-    pub(super) fn lexical_borrow(&self, symbol: UnitSymbolId) -> bool {
-        let bindings = self.owned.borrow_results().bindings();
-        bindings
-            .binary_search_by_key(&symbol, |binding| binding.binding())
-            .is_ok_and(|index| bindings[index].storage() == BorrowBindingStorage::BorrowedStorage)
-    }
-
-    /// 共享借用形参与 `borrow val` 都以借用槽表示，判空和收窄规则相同。
-    pub(super) fn shared_loan_name(&self, symbol: UnitSymbolId) -> bool {
-        self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Shared)
-            && self
-                .parameters
-                .iter()
-                .zip(&self.modes)
-                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
-            || self.lexical_borrow(symbol)
     }
 }

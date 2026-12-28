@@ -152,6 +152,7 @@ impl Builder<'_, '_> {
         let mut writebacks = Vec::new();
         let mut narrowed_receiver = None;
         let mut narrowed_owners = Vec::new();
+        let mut field_owners = Vec::new();
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -260,13 +261,12 @@ impl Builder<'_, '_> {
                     self.pending_call_loans.push(loan);
                     continue;
                 }
-                let field = self
-                    .inputs
-                    .inout_field(call, value_expression, parameter_type);
-                if field.is_some() || self.move_only(self.c(parameter_type)) {
+                if self.inputs.is_field_projection(value_expression)
+                    || self.move_only(self.c(parameter_type))
+                {
                     // Frontend facts already prove exclusive access during the remaining
                     // arguments. Materialize storage only in the actual call block.
-                    reserved_inout.push((param_slot, value_expression, field));
+                    reserved_inout.push((param_slot, value_expression, parameter_type));
                     continue;
                 }
                 let (loan, writeback) = self.inout_argument(value_expression)?;
@@ -658,11 +658,20 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        for (param_slot, expression, field) in reserved_inout {
-            if let Some(field) = field {
+        for (param_slot, expression, parameter_type) in reserved_inout {
+            if let Some(field) = self
+                .inputs
+                .owned_inout_field(call, expression, parameter_type)
+            {
                 let loan = self.borrow_inout_field(field, &mut narrowed_owners)?;
                 lowered_slots[param_slot] = Some(loan);
                 loans.push(loan);
+                continue;
+            }
+            if self.inputs.is_field_projection(expression) {
+                let path = self.nested_owner_loans(expression, self.span(expression))?;
+                lowered_slots[param_slot] = path.last().map(|leaf| leaf.loan);
+                field_owners.extend(path);
                 continue;
             }
             let (loan, writeback) = self.inout_argument(expression)?;
@@ -850,6 +859,9 @@ impl Builder<'_, '_> {
         for loan in loans.into_iter().rev() {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
+        }
+        for owner in field_owners.into_iter().rev() {
+            self.end_owner_loan(owner, span)?;
         }
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;

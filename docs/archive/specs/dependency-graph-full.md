@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1207 份）"]
+subgraph Garchive["已完成（archive，1244 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1198,6 +1198,7 @@ subgraph Garchive["已完成（archive，1207 份）"]
   S1378["S1378<br/>闭包读取外层已判空的绑定"]
   S1379["S1379<br/>选出的临时值直接作读取来源"]
   S1380["S1380<br/>容器元素字段的日常读写"]
+  S1381["S1381<br/>只读 borrow var 游标"]
   S1382["S1382<br/>Result 传播 Box 与 Rc，并就地读取别处持有的 Box"]
   S1383["S1383<br/>Result 的函数值载荷"]
   S1384["S1384<br/>具名可空值配合离开的 Elvis 右侧"]
@@ -1207,7 +1208,12 @@ subgraph Garchive["已完成（archive，1207 份）"]
   S1388["S1388<br/>Map 键按 Guide 03 的 Hashable 准入"]
   S1389["S1389<br/>when 分支条件中的 Map 键与 Range 值"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
+  S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
+  S1392["S1392<br/>class 字段里的容器作接收者"]
   S1393["S1393<br/>字段与载荷作判空操作数和 when 主体"]
+  S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
+  S1396["S1396<br/>Unit 作值"]
+  S1398["S1398<br/>firstOrNull 与 lastOrNull"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1216,11 +1222,81 @@ subgraph Garchive["已完成（archive，1207 份）"]
   S1405["S1405<br/>顺序容器与 Map 的安全成员访问 ?.size"]
   S1406["S1406<br/>顺序容器与 Map 的可空 Borrow 形参安全成员访问 ?.size"]
   S1407["S1407<br/>可空与非空 String 的 ?.length、?.isEmpty() 与 IntRange/LongRange 的 ?.size"]
+  S1409["S1409<br/>M1 第四窗口与 K02 收益复核"]
+  S1410["S1410<br/>K02 直线样本与范围反例清单"]
+  S1411["S1411<br/>K03 连续独占调用的结束身份"]
+  S1412["S1412<br/>K04 分支重初始化与逐路径清理"]
+  S1413["S1413<br/>源码包身份与独立锁定合同"]
+  S1414["S1414<br/>独立项目工具复用同套编译器"]
+  S1415["S1415<br/>双工具候选归档离线校验"]
+  S1417["S1417<br/>K02 直线操作独立等价验证"]
+  S1418["S1418<br/>按构建根解析依赖和原子更新锁文件"]
+  S1419["S1419<br/>固定 Git 快照和可复用源码缓存"]
+  S1420["S1420<br/>源码包索引和发布身份离线核验"]
+  S1421["S1421<br/>K02 拒绝单元的清理义务与发布边界"]
+  S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
+  S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
+  S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
+  S1430["S1430<br/>复合赋值作 lambda 的尾 expression"]
+  S1431["S1431<br/>标准流字节写入与字符空白判定"]
+  S1432["S1432<br/>普通文件定位写与文件、目录同步"]
+  S1433["S1433<br/>K02 生产接管评审"]
+  S1434["S1434<br/>按锁交付源码与严格离线复现"]
+  S1435["S1435<br/>双工具 Preview 发行与版本切换"]
+  S1436["S1436<br/>私有源发布准备与归属协议验证"]
+  S1437["S1437<br/>Ledger 报表与 wc 分词"]
+  S1438["S1438<br/>K02 拒绝单元整体回退离线验证"]
+  S1439["S1439<br/>K02 双入口诊断与撤回基线"]
+  S1440["S1440<br/>K02 维护成本与逐笔归因复核"]
+  S1441["S1441<br/>K04 分支替换与原生析构顺序"]
+  S1442["S1442<br/>K03 连续独占调用原生对照"]
+  S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
+  S1444["S1444<br/>真实程序的原始字节输出"]
+  S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
   S1408["S1408<br/>C1 可空资源局部条件消费至词法清理"]
+  S1446["S1446<br/>CF-01 外层普通 guard 的互补资源退出"]
+  S1447["S1447<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Return"]
+  S1448["S1448<br/>CB-01/CB-02 预绑定选择回调的重复 Map 同步调用"]
+  S1449["S1449<br/>LP-01 两个不变外层 owner 与 fresh carrier 的裸 Break"]
+  S1450["S1450<br/>LP-01 两个不变外层 owner 的 common-tail Borrow 与 guarded Continue"]
+  S1451["S1451<br/>Held 循环内两个独立 Shared print 的反序短借用"]
+  S1452["S1452<br/>K02 整根转移与实例归属"]
+  S1453["S1453<br/>K02 整根转移后的拒绝与回退"]
+  S1454["S1454<br/>K02 只读对照核验历史移动标签角色"]
+  S1455["S1455<br/>K03 连续独占调用与倒序具名实参"]
+  S1456["S1456<br/>K02 分开报告清理核对和未发布清理"]
+  S1457["S1457<br/>K04 when 路径的投影与原生析构"]
+  S1458["S1458<br/>K02 双入口和随机差分核对清理证据"]
+  S1460["S1460<br/>K02 跨文件声明变更与覆盖撤回"]
+  S1461["S1461<br/>K02 发散调用的词法清理边界"]
+  S1462["S1462<br/>K02 发散前的纯内存值释放"]
+  S1464["S1464<br/>K02 逐文件核对缺报和未比较状态"]
+  S1465["S1465<br/>K02 单文件排除与完整项目装配"]
+  S1466["S1466<br/>K02 同进程核对影子报告的覆盖范围"]
+  S1467["S1467<br/>K02 原拒绝单元诊断复核与整体回退"]
+  S1468["S1468<br/>K02 跨文件项目与构建入口回退"]
+  S1469["S1469<br/>K02 工时评审窗口的历史连续性"]
+  S1470["S1470<br/>K03 第二次调用的同根冲突归属"]
+  S1471["S1471<br/>K04 选择分支的静态清理归属"]
+  S1472["S1472<br/>K02 单块清理的槽位与符号完整性"]
+  S1474["S1474<br/>K02 单块清理与同轮声明归属"]
+  S1475["S1475<br/>K02 直线整值移出诊断的实参与形参归属"]
+  S1476["S1476<br/>K02 独立回放凭据与原函数绑定"]
+  S1477["S1477<br/>K02 生成样本逐次移出与正式诊断核销"]
+  S1479["S1479<br/>K02 接管评审的收益与独立回放联合核对"]
+  S1480["S1480<br/>K02 离线独立构造整单元移出诊断"]
+  S1481["S1481<br/>K02 双文件具名交付的离线诊断与双入口核对"]
+  S1482["S1482<br/>K02 直线整根转移与失败写入诊断候选"]
+  S1483["S1483<br/>K02 局部声明失败后的多诊断恢复"]
+  S1484["S1484<br/>K02 同槽纯移动值的释放计数"]
+  S1485["S1485<br/>K02 多错求值顺序与来源角色"]
+  S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
+  S1487["S1487<br/>K02 只读对照的产物来源核验"]
+  S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -2220,6 +2296,7 @@ S0272 --> S0345
 S0272 --> S0805
 S0272 --> S0853
 S0272 --> S0856
+S0272 --> S1415
 S0274 --> S0275
 S0274 --> S0295
 S0275 --> S0276
@@ -2256,6 +2333,7 @@ S0288 --> S0294
 S0288 --> S0295
 S0288 --> S0296
 S0288 --> S0305
+S0288 --> S1448
 S0289 --> S0292
 S0289 --> S0298
 S0290 --> S0294
@@ -2303,6 +2381,11 @@ S0331 --> S0341
 S0341 --> S0933
 S0341 --> S0934
 S0341 --> S0940
+S0341 --> S1447
+S0341 --> S1448
+S0341 --> S1449
+S0341 --> S1450
+S0341 --> S1451
 S0342 --> S0343
 S0343 --> S0354
 S0343 --> S0355
@@ -2586,6 +2669,7 @@ S0840 --> S0855
 S0841 --> S0843
 S0841 --> S0845
 S0842 --> S0878
+S0842 --> S1431
 S0843 --> S0845
 S0844 --> S0847
 S0844 --> S0848
@@ -2639,6 +2723,7 @@ S0874 --> S0778
 S0874 --> S0841
 S0875 --> S0884
 S0877 --> S0884
+S0878 --> S1431
 S0883 --> S0884
 S0886 --> S0906
 S0889 --> S0895
@@ -2656,6 +2741,7 @@ S0905 --> S0742
 S0905 --> S0781
 S0905 --> S0797
 S0906 --> S0907
+S0906 --> S1431
 S0908 --> S0909
 S0909 --> S0910
 S0909 --> S0947
@@ -2679,6 +2765,7 @@ S0922 --> S0964
 S0925 --> S0953
 S0926 --> S0947
 S0926 --> S0959
+S0926 --> S1432
 S0927 --> S0971
 S0927 --> S0992
 S0927 --> S1031
@@ -2700,6 +2787,8 @@ S0935 --> S0971
 S0940 --> S0961
 S0943 --> S0971
 S0943 --> S1408
+S0943 --> S1446
+S0943 --> S1447
 S0948 --> S0950
 S0949 --> S0950
 S0950 --> S0955
@@ -2707,10 +2796,13 @@ S0955 --> S0970
 S0956 --> S0958
 S0957 --> S0928
 S0957 --> S0979
+S0957 --> S1413
+S0957 --> S1414
 S0958 --> S0979
 S0960 --> S0975
 S0960 --> S0977
 S0960 --> S1123
+S0965 --> S1432
 S0970 --> S0991
 S0971 --> S0992
 S0971 --> S1031
@@ -2836,6 +2928,10 @@ S1080 --> S1105
 S1083 --> S1046
 S1083 --> S1049
 S1083 --> S1054
+S1083 --> S1409
+S1083 --> S1410
+S1083 --> S1411
+S1083 --> S1412
 S1086 --> S1094
 S1086 --> S1103
 S1088 --> S1093
@@ -2856,6 +2952,58 @@ S1330 --> S1332
 S1330 --> S1333
 S1330 --> S1334
 S1376 --> S1408
+S1408 --> S1446
+S1409 --> S1440
+S1409 --> S1469
+S1410 --> S1417
+S1410 --> S1486
+S1411 --> S1442
+S1411 --> S1455
+S1411 --> S1470
+S1412 --> S1441
+S1412 --> S1457
+S1412 --> S1471
+S1413 --> S1418
+S1415 --> S1435
+S1417 --> S1421
+S1417 --> S1439
+S1417 --> S1443
+S1417 --> S1445
+S1417 --> S1452
+S1417 --> S1453
+S1417 --> S1454
+S1417 --> S1456
+S1417 --> S1461
+S1417 --> S1465
+S1417 --> S1468
+S1417 --> S1472
+S1417 --> S1474
+S1417 --> S1475
+S1417 --> S1476
+S1417 --> S1477
+S1417 --> S1479
+S1417 --> S1480
+S1417 --> S1481
+S1417 --> S1482
+S1417 --> S1483
+S1417 --> S1484
+S1417 --> S1485
+S1417 --> S1487
+S1417 --> S1488
+S1418 --> S1419
+S1418 --> S1420
+S1419 --> S1422
+S1420 --> S1423
+S1421 --> S1433
+S1421 --> S1438
+S1421 --> S1467
+S1422 --> S1434
+S1423 --> S1436
+S1456 --> S1458
+S1456 --> S1464
+S1458 --> S1460
+S1461 --> S1462
+S1464 --> S1466
 ```
 
 ## 节点链接
@@ -4051,6 +4199,7 @@ S1376 --> S1408
 | SPEC-1378 | archive | [1378-v1-n03-narrowed-captures.md](1378-v1-n03-narrowed-captures.md) |
 | SPEC-1379 | archive | [1379-v1-n03-joined-temporaries.md](1379-v1-n03-joined-temporaries.md) |
 | SPEC-1380 | archive | [1380-v1-element-field-access.md](1380-v1-element-field-access.md) |
+| SPEC-1381 | archive | [1381-readonly-borrow-var-cursor.md](1381-readonly-borrow-var-cursor.md) |
 | SPEC-1382 | archive | [1382-v1-n08-result-owned-handles.md](1382-v1-n08-result-owned-handles.md) |
 | SPEC-1383 | archive | [1383-v1-n08-result-function-payload.md](1383-v1-n08-result-function-payload.md) |
 | SPEC-1384 | archive | [1384-v1-n03-named-elvis-exit.md](1384-v1-n03-named-elvis-exit.md) |
@@ -4060,7 +4209,12 @@ S1376 --> S1408
 | SPEC-1388 | archive | [1388-v1-hashable-map-keys.md](1388-v1-hashable-map-keys.md) |
 | SPEC-1389 | archive | [1389-when-map-range-membership.md](1389-when-map-range-membership.md) |
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
+| SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
+| SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
 | SPEC-1393 | archive | [1393-v1-n03-tested-fields.md](1393-v1-n03-tested-fields.md) |
+| SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
+| SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4069,9 +4223,79 @@ S1376 --> S1408
 | SPEC-1405 | archive | [1405-v1-n03-nullable-container-map-safe-size.md](1405-v1-n03-nullable-container-map-safe-size.md) |
 | SPEC-1406 | archive | [1406-v1-n03-nullable-borrowed-container-map-safe-size.md](1406-v1-n03-nullable-borrowed-container-map-safe-size.md) |
 | SPEC-1407 | archive | [1407-v1-n03-nullable-string-range-safe-members.md](1407-v1-n03-nullable-string-range-safe-members.md) |
+| SPEC-1409 | archive | [1409-m1-k02-window-four.md](1409-m1-k02-window-four.md) |
+| SPEC-1410 | archive | [1410-k02-eligibility.md](1410-k02-eligibility.md) |
+| SPEC-1411 | archive | [1411-k03-consecutive-inout.md](1411-k03-consecutive-inout.md) |
+| SPEC-1412 | archive | [1412-k04-branch-reinit.md](1412-k04-branch-reinit.md) |
+| SPEC-1413 | archive | [1413-package-resolution-contract.md](1413-package-resolution-contract.md) |
+| SPEC-1414 | archive | [1414-koven-project-driver.md](1414-koven-project-driver.md) |
+| SPEC-1415 | archive | [1415-dual-tool-preview-contract.md](1415-dual-tool-preview-contract.md) |
+| SPEC-1417 | archive | [1417-k02-independent-equivalence.md](1417-k02-independent-equivalence.md) |
+| SPEC-1418 | archive | [1418-offline-package-resolver.md](1418-offline-package-resolver.md) |
+| SPEC-1419 | archive | [1419-pinned-git-snapshot.md](1419-pinned-git-snapshot.md) |
+| SPEC-1420 | archive | [1420-offline-registry-source-index.md](1420-offline-registry-source-index.md) |
+| SPEC-1421 | archive | [1421-k02-rejected-unit-evidence.md](1421-k02-rejected-unit-evidence.md) |
+| SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
+| SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
+| SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
+| SPEC-1430 | archive | [1430-v1-callback-compound-assignment-unit.md](1430-v1-callback-compound-assignment-unit.md) |
+| SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
+| SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
+| SPEC-1433 | archive | [1433-k02-takeover-review.md](1433-k02-takeover-review.md) |
+| SPEC-1434 | archive | [1434-offline-source-delivery.md](1434-offline-source-delivery.md) |
+| SPEC-1435 | archive | [1435-dual-tool-preview.md](1435-dual-tool-preview.md) |
+| SPEC-1436 | archive | [1436-registry-publication.md](1436-registry-publication.md) |
+| SPEC-1437 | archive | [1437-ledger-reports-and-word-counts.md](1437-ledger-reports-and-word-counts.md) |
+| SPEC-1438 | archive | [1438-k02-unit-fallback.md](1438-k02-unit-fallback.md) |
+| SPEC-1439 | archive | [1439-k02-entry-parity.md](1439-k02-entry-parity.md) |
+| SPEC-1440 | archive | [1440-k02-cost-evidence.md](1440-k02-cost-evidence.md) |
+| SPEC-1441 | archive | [1441-k04-native-replay.md](1441-k04-native-replay.md) |
+| SPEC-1442 | archive | [1442-k03-native-inout.md](1442-k03-native-inout.md) |
+| SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
+| SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
+| SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
+| SPEC-1446 | active | [1446-cf-guarded-complementary-resource.md](../../specs/active/1446-cf-guarded-complementary-resource.md) |
+| SPEC-1447 | active | [1447-lp01-two-invariant-outer-return.md](../../specs/active/1447-lp01-two-invariant-outer-return.md) |
+| SPEC-1448 | active | [1448-cb-retained-map-choice.md](../../specs/active/1448-cb-retained-map-choice.md) |
+| SPEC-1449 | active | [1449-lp01-two-invariant-outer-break.md](../../specs/active/1449-lp01-two-invariant-outer-break.md) |
+| SPEC-1450 | active | [1450-lp01-two-invariant-outer-common-borrow.md](../../specs/active/1450-lp01-two-invariant-outer-common-borrow.md) |
+| SPEC-1451 | active | [1451-held-loop-reversed-shared-prints.md](../../specs/active/1451-held-loop-reversed-shared-prints.md) |
+| SPEC-1452 | active | [1452-k02-resource-relocation.md](../../specs/active/1452-k02-resource-relocation.md) |
+| SPEC-1453 | active | [1453-k02-relocation-rejection.md](../../specs/active/1453-k02-relocation-rejection.md) |
+| SPEC-1454 | active | [1454-k02-prior-label-role.md](../../specs/active/1454-k02-prior-label-role.md) |
+| SPEC-1455 | active | [1455-k03-named-inout.md](../../specs/active/1455-k03-named-inout.md) |
+| SPEC-1456 | active | [1456-k02-cleanup-evidence.md](../../specs/active/1456-k02-cleanup-evidence.md) |
+| SPEC-1457 | active | [1457-k04-when-cleanup.md](../../specs/active/1457-k04-when-cleanup.md) |
+| SPEC-1458 | active | [1458-k02-evidence-consumers.md](../../specs/active/1458-k02-evidence-consumers.md) |
+| SPEC-1460 | active | [1460-k02-overlay-restore.md](../../specs/active/1460-k02-overlay-restore.md) |
+| SPEC-1461 | active | [1461-k02-diverging-lexical.md](../../specs/active/1461-k02-diverging-lexical.md) |
+| SPEC-1462 | active | [1462-k02-diverging-pure.md](../../specs/active/1462-k02-diverging-pure.md) |
+| SPEC-1464 | active | [1464-k02-source-coverage.md](../../specs/active/1464-k02-source-coverage.md) |
+| SPEC-1465 | active | [1465-k02-fixture-assembly.md](../../specs/active/1465-k02-fixture-assembly.md) |
+| SPEC-1466 | active | [1466-k02-paired-reports.md](../../specs/active/1466-k02-paired-reports.md) |
+| SPEC-1467 | active | [1467-k02-rejection-review.md](../../specs/active/1467-k02-rejection-review.md) |
+| SPEC-1468 | active | [1468-k02-project-build-boundary.md](../../specs/active/1468-k02-project-build-boundary.md) |
+| SPEC-1469 | active | [1469-k02-window-lineage.md](../../specs/active/1469-k02-window-lineage.md) |
+| SPEC-1470 | active | [1470-k03-second-call-conflict.md](../../specs/active/1470-k03-second-call-conflict.md) |
+| SPEC-1471 | active | [1471-k04-when-static-drops.md](../../specs/active/1471-k04-when-static-drops.md) |
+| SPEC-1472 | active | [1472-k02-cleanup-symbols.md](../../specs/active/1472-k02-cleanup-symbols.md) |
+| SPEC-1474 | active | [1474-k02-cleanup-declarations.md](../../specs/active/1474-k02-cleanup-declarations.md) |
+| SPEC-1475 | active | [1475-k02-move-parameter-label.md](../../specs/active/1475-k02-move-parameter-label.md) |
+| SPEC-1476 | active | [1476-k02-replay-identity.md](../../specs/active/1476-k02-replay-identity.md) |
+| SPEC-1477 | active | [1477-k02-generated-move-oracle.md](../../specs/active/1477-k02-generated-move-oracle.md) |
+| SPEC-1479 | active | [1479-k02-review-preflight.md](../../specs/active/1479-k02-review-preflight.md) |
+| SPEC-1480 | active | [1480-k02-offline-diagnostic-candidate.md](../../specs/active/1480-k02-offline-diagnostic-candidate.md) |
+| SPEC-1481 | active | [1481-k02-named-diagnostic-replay.md](../../specs/active/1481-k02-named-diagnostic-replay.md) |
+| SPEC-1482 | active | [1482-k02-whole-transfer-diagnostics.md](../../specs/active/1482-k02-whole-transfer-diagnostics.md) |
+| SPEC-1483 | active | [1483-k02-binding-recovery.md](../../specs/active/1483-k02-binding-recovery.md) |
+| SPEC-1484 | active | [1484-k02-immediate-releases.md](../../specs/active/1484-k02-immediate-releases.md) |
+| SPEC-1485 | active | [1485-k02-diagnostic-order.md](../../specs/active/1485-k02-diagnostic-order.md) |
+| SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
+| SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
+| SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

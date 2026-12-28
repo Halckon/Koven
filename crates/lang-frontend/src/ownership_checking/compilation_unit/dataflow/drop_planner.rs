@@ -17,11 +17,16 @@ mod branch_forward_scope;
 mod c1_raw_join_probe;
 mod call_loan_end;
 pub(in crate::ownership_checking::compilation_unit) mod callback_prefix_cleanup;
+mod cb_retained_map_planner;
+#[cfg(test)]
+mod cb_retained_map_raw;
 pub(in crate::ownership_checking::compilation_unit) mod computed_callee_cleanup;
 pub(in crate::ownership_checking::compilation_unit) mod conditional_alias_cleanup;
 mod control;
 #[cfg(test)]
 mod lp01_observation;
+#[cfg(test)]
+mod lp01_return_observation;
 mod nested_borrow_return;
 pub(in crate::ownership_checking::compilation_unit) mod nullable_lexical_resource;
 pub(in crate::ownership_checking::compilation_unit) mod when_resource;
@@ -30,6 +35,7 @@ mod completed_break;
 mod completed_continue;
 pub(in crate::ownership_checking::compilation_unit) mod direct_replacement;
 mod expression;
+mod factory_callee;
 mod field_read;
 pub(in crate::ownership_checking::compilation_unit) mod finite_selected_loop_plan;
 pub(super) mod guarded_teardown;
@@ -51,6 +57,7 @@ mod loan_receiver_region;
 mod loan_region;
 mod loop_invariant_capture;
 mod map;
+mod temporary_read;
 
 pub(super) mod mixed_owned_wrapper;
 mod mixed_range;
@@ -139,6 +146,10 @@ pub(super) struct Analysis {
     pub(super) nested_callable_choices: Vec<conditional_alias_cleanup::NestedReceipt>,
     pub(super) conditional_aliases: Vec<conditional_alias_cleanup::Receipt>,
     pub(super) retained_aliases: Vec<conditional_alias_cleanup::RetainedReceipt>,
+    pub(super) retained_map_choices:
+        Vec<Option<crate::ownership_checking::UnitRetainedMapChoiceReceipt>>,
+    #[cfg(test)]
+    pub(super) retained_map_proofs: Vec<cb_retained_map_planner::Proof>,
     pub(super) map_callback_choices: Vec<crate::ownership_checking::UnitMapCallbackChoice>,
     pub(super) callback_prefixes: Vec<callback_prefix_cleanup::Receipt>,
     pub(super) named_callable_prefixes: Vec<named_callable_cleanup::Receipt>,
@@ -345,6 +356,9 @@ struct DropPlanner<'a, 'checker> {
         >,
     >,
     loan_provenance: PlannerIndex<std::cell::OnceCell<loan_provenance::LoanProvenance>>,
+    imported_boolean_sites: PlannerIndex<std::cell::OnceCell<call_loan_end::ImportedBooleanSites>>,
+    held_literal_locals: PlannerIndex<std::cell::OnceCell<call_loan_end::HeldLiteralLocals>>,
+    factory_callee_deliveries: PlannerIndex<std::cell::OnceCell<factory_callee::Deliveries>>,
     loan_region_index: PlannerIndex<std::cell::OnceCell<loan_region::AdmissionIndex>>,
     borrow_forward_index: PlannerIndex<std::cell::OnceCell<loan_provenance::BorrowForwardIndex>>,
     liveness: PlannerLiveness,
@@ -355,6 +369,8 @@ struct DropPlanner<'a, 'checker> {
     loop_spans: Vec<crate::source::Span>,
     scope_depth: usize,
     binding_depths: BTreeMap<UnitSymbolId, usize>,
+    /// 由 `if`/`when` 从纯内存闭包中选出的 `val` 函数值。
+    pure_selections: BTreeSet<UnitSymbolId>,
 }
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
@@ -514,6 +530,12 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 receiver_loan_end::activation_index(&checker.receiver_activations,)
             ),
             loan_provenance: index!(loan_provenance, std::cell::OnceCell::new()),
+            imported_boolean_sites: index!(imported_boolean_sites, std::cell::OnceCell::new()),
+            held_literal_locals: index!(held_literal_locals, std::cell::OnceCell::new()),
+            factory_callee_deliveries: index!(
+                factory_callee_deliveries,
+                std::cell::OnceCell::new()
+            ),
             loan_region_index: index!(loan_region_index, std::cell::OnceCell::new()),
             borrow_forward_index: index!(borrow_forward_index, std::cell::OnceCell::new()),
             liveness,
@@ -523,6 +545,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             loop_spans: Vec::new(),
             scope_depth: 0,
             binding_depths: BTreeMap::new(),
+            pure_selections: BTreeSet::new(),
         }
     }
 
@@ -709,24 +732,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 }
                 Ok(true)
             }
-            Statement::Expression { expression } => {
-                let continues = self.expression(expression, DropExpressionUse::Read, state)?;
-                if continues && self.is_move_only_temporary(expression) {
-                    let span = self
-                        .checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(expression)?
-                        .span();
-                    self.push_fact(PlannerDropFact::new(
-                        PlannerDropPoint::AfterExpression(expression),
-                        PlannerDropTarget::Temporary(expression),
-                        span,
-                    ));
-                }
-                Ok(continues)
-            }
+            Statement::Expression { expression } => self.read_and_drop_temporary(expression, state),
             Statement::While {
                 condition, body, ..
             } => {

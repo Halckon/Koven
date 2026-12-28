@@ -40,6 +40,91 @@
 `Projection::check` 按闭包嵌套层级合并判定。捕获形成失败时不选该闭包体内的拒绝，
 闭包体失败时优先于交付错误。交付拒绝保留实参区间和透明分组。
 
+## 接管前的离线验证
+
+- [K02](../../scripts/loan_kernel/phase2_replay/tests/k02_eligibility.rs) 固定三份输入中七条必测记录，
+  另列字段、借用、分支、循环和闭包五条范围反例。同名函数按单元区分。
+  `AgreeAcceptedWithoutUnitDrops` 只确认接受结论，不能计作已核验清理。
+  内核给出历史移动点时，在标签排序去重前核对首个标签的角色、唯一性和同源位置。
+  角色由当前诊断文案识别，值和接收者分别匹配。形参位置不能代替历史移动点。
+  对单块无接收者直接调用的名称实参，L0131 还按 Phase 2 的实参映射逐条核对
+  [已选形参](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)。
+  按值、共享及独占传参均要求标签位于历史移动点之后，声明文件与区间一致。
+  [独立等价验证](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/equivalence.rs)从同轮声明、类型、
+  已选调用和求值顺序建立预期，分别与内核和正式前端核对。每次初始化单独追踪交付、覆盖和析构。
+  [离线诊断候选](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/candidate.rs)以完整内核拒绝序列和同轮定型结果
+  构造直线整根消费调用的 L0131，按函数及单元核对正式诊断对象。一次调用可报告多条错误，
+  按源码中实参次序排列，具名参数按当前映射取回跨文件形参。整根赋值或局部绑定读取失败时，
+  候选另核对转移两端，保留原移出位置，不附加形参。CLI 和 LSP 仅共享测试源码。
+  [单块多诊断](../../crates/lang-frontend-kernel/src/ownership/linear.rs)另有新局部绑定恢复入口。
+  在本投影中，`Transfer` 仅由局部声明生成。移动失败仍报告来源错误，后续读取新名字时按已绑定继续检查。
+  该恢复仅用于影子多诊断和离线候选。原通用空槽规则、`ReplaceFrom`、首错与清理保持不变。
+  含闭包或返回来源错误的复合投影和多块仍走原路径。
+  投影直接读取当前源码快照，保留声明的 `SourceId` 与区间，回放时再核对完整源码长度和基本块区间。
+  拒绝侧按原序核对主区间、形参标签和首次移出位置。四条接受和两条拒绝可对照正式产物。
+  对 `rejected.ko` 的 `take`，[历史单文件前端测试](../../crates/lang-frontend/src/ownership_checking/checker/k02_rejected.rs)
+  保留完整文件的三条 L0131，另行只读运行历史规划器。它与内核回放按[原文指纹和区间](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/rejected_witness.rs)
+  核对同一形参在函数体出口的一次无条件析构。隔离源码不能替代原文件。
+  正式 Unit 仍拒绝验证，交付与清理表为空。补充证据只证明离线清理义务，清单仍不满足生产接管条件。
+  [整单元核验](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)逐行绑定同轮分析。
+  [清单凭据](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/admission.rs)取自实际声明，
+  同单元的行必须出自同轮完整比对，词法析构和立即释放分开计数。
+  [联合预检](../../scripts/v2_m1_k01_audit.py)的 `--k02-preflight` 结合历史工时与当前检出版本的清单回放，
+  将清理缺口和成本缺口分别报告。离线单测通过只说明预期结果得到验证。
+  拒绝、范围混合、证据不完整或失败时保留完整旧产物。它仅验证固定离线输入。
+  [只读入口](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02.rs)在对照前
+  复用分析产物的身份校验。类型与名称、所有权与类型必须来自同一次对应分析。
+  请求源缺失、重复或解析文件来源不匹配时，在索引的声明名位置报告内部失败，不拼接不同轮次的证据。
+  请求文件的顺序决定报告顺序，同一文件内按声明位置排序。
+  单块清理先核对自有槽的符号映射。槽位越界、重复绑定、缺少自有槽映射或清理动作找不到符号时报告内部故障。
+  非自有代理槽无需符号，不能承担自有值的释放。
+  [声明索引](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/declarations.rs)
+  按本轮文件建立。单块中的形参与局部初始化定位声明，整根转移定位初始化右值。
+  同一条解构语句按 Phase 2 的构造器字段顺序核对槽位，消费式拆分只给移动专属分量建槽。
+  单块投影对纯移动值按符号逐次核对释放。覆盖同一个槽三次不再折成一个符号。
+  前端可以在最后使用后提前释放，不比较纯移动值的具体释放时刻。多块和闭包仍仅对照集合。
+  当语句级 `Nothing` 调用不返回，[对照层](../../crates/lang-frontend/src/ownership_checking/kernel_projection/shadow/k02/divergence.rs)
+  区分图闭合时补入的离域和先前已发生的覆盖或真实离域。发散调用与外层部分调用仍借用的纯内存根
+  不记为提前释放。分支内只按符号核对更早的释放证据，不给内核图或正式检查器增加清理动作。
+  [三步矩阵](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/sequence.rs)为两个同型根分别提供
+  移出和新值赋值，生成 64 个函数体。离线按单元检查，原生合并可运行函数并观察构造实例的析构顺序。
+  [随机差分](../../scripts/ownership_k02_shadow_fuzz.py)按种子检查目标函数是否完成对照。
+  四个辅助函数的结果不能抵消漏检，只有空 main 可以排除。按生成时记录的根移出和重建顺序，
+  独立核对每条正式错误的完整位置、历史来源及适用的形参标签。局部转移不附形参标签。
+  [交错调用](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/call_targets.rs)按原文位置、声明和实参根
+  核对相同签名的两处声明。拒绝时仍核对同轮调用和实参合同。
+  [整根转移](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/matrix.rs)分别追踪实例构造点、当前绑定和原槽移出位置。
+  新绑定、覆盖及自赋值共用七组原生预期。失败赋值同时核对投影两端与后续诊断。
+  [多文件回放](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/multifile.rs)将同名、同字节区间的
+  两处调用按来源、选定声明和分析轮次分别核对。任一文件拒绝时，整个单元都不获得执行能力。
+  [双入口核验](../../scripts/check_ownership_k02_entries.py)复用集成流程的两个工具，
+  核对 CLI 开关前后与 LSP 对照组的主次位置和顺序。跨文件命名实参即使同码、同主位置，也须逐条核对形参标签。
+  声明单独移动时核对未改调用方的两条标签，关闭编辑覆盖后从初始化时的 source-set 恢复。
+  验证时磁盘上的两份文件均与初始源码不同。
+  [K02 专用报告](../../crates/lang-cli/src/ownership_shadow.rs)的 `agree_cleanup` 只统计已核对清理的函数，
+  包括核对后确无清理义务的情况。整单元有诊断或延后时，未核对完整清理的接受函数单列为 `without_unit_drops`。
+  [扫描器](../../scripts/check_ownership_k02_shadow.py)拒绝未区分两者的旧汇总。拒绝和延后不补发清理。
+  固定语料扫描对每个文件只启动一次 check，同时采集常规和 K02 报告，核对比较状态、顶层函数数和前端不支持数。
+  缺报、未比较和零函数三类按[共用规则](../../scripts/check_ownership_shadow.py)核对路径与退出码。
+  [重新装配](../../crates/lang-cli/tests/ownership_k02_shadow_cli/assembly.rs)使用原始样本的逻辑路径或补齐同包提供方，
+  另验单文件无法进入普通检查的两份输入。不会把项目中的核对结果补入单文件统计。
+  同一组进程测试用缺失入口区分所有权失败与后续入口选择。任一文件拒绝或延后，其他文件也不计清理一致。
+  [离线评审](../../scripts/loan_kernel/phase2_replay/tests/k02_cases/unit_review.rs)区分原拒绝单元中诊断已对齐但缺清理表、
+  对照行缺失和错误轮次。三者均保留整份前端结果。
+- [K03](../../scripts/loan_kernel/phase2_replay/tests/k03_consecutive_inout_contract.rs) 按调用及实参
+  核对独占开始和共享归还。显式 `inout` 的结束由参考轨迹核对，公开表仍缺两处结束。
+  [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k03.rs)与离线轨迹使用相同的更新和消费操作，区分同根与交换根。
+  第二次调用也覆盖倒序具名实参，共享实参先求值，独占实参后求值，分别绑定第二和第一形参。
+  第二次调用若共享与独占指向同一根，核对本次冲突的主位置、较早实参和所选形参，保留前端拒绝。
+- [K04](../../scripts/loan_kernel/phase2_replay/tests/k04_branch_reinit_cleanup.rs) 核对双臂 `if` 中
+  旧值覆盖、交付再赋值、汇合与提前返回。前端只核对静态动作。
+  [原生对照](../../crates/lang-cli/tests/ownership_shadow_cli/k04.rs)核对四组八条路径的输出和实例析构顺序。
+  [when 静态核对](../../scripts/loan_kernel/phase2_replay/tests/k04_cases/static_drops.rs)按同轮声明与语法树
+  逐行检查具名根和临时量的清理点与来源。合流位置记录可达的最早来源，路径回放另核对实际选中的实例。
+  [when 回放](../../scripts/loan_kernel/phase2_replay/tests/k04_cases/when.rs)直接读取通用投影，
+  用赋值与调用位置绑定分支方向，在相同的四组变体上核对八条路径及原生析构。
+  一臂移出后未重建的条件清理保留延后状态。
+
 ## 实现与测试位置
 
 | 位置 | 内容 |

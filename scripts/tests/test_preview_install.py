@@ -52,7 +52,7 @@ class PreviewInstallProtocol(unittest.TestCase):
             'tools/check_tutorial.py': ((ROOT / 'scripts/check_tutorial.py').read_bytes(), 0o644),
             'tools/check_preview_install.py': (Path(self.consumer.__file__).read_bytes(), 0o644),
             'tools/preview_host.py': (b'def inspect_host(binary, evidence=None):\n return {"mock": True}\n'
-                                      b'def compare_hosts(producer, consumer):\n return []\n', 0o644),
+                                      b'def compare_hosts(producer, consumer, **kwargs):\n return []\n', 0o644),
             'tools/install_preview_dependencies.sh': (b'#!/bin/sh\nexit 0\n', 0o755),
             'tools/install_ci_llvm.sh': (b'#!/bin/sh\nexit 0\n', 0o755),
             'examples/parameter-report/contract.json': (json.dumps(self.row).encode(), 0o644),
@@ -87,6 +87,33 @@ class PreviewInstallProtocol(unittest.TestCase):
         checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n')
         return archive, checksum
 
+    def dual_tool_package(self, mutate=None, *, driver=b'mock project driver',
+                          prepare=None, name='candidate.tar.gz'):
+        def dual(files, manifest):
+            if prepare:
+                prepare(files, manifest)
+            manifest['driver_host'] = manifest['host']
+            path, data = 'bin/koven', driver
+            files[path] = data, 0o755
+            manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                       'size': len(data), 'mode': 0o755}
+            manifest['schema'] = 'koven.preview.v2'
+            del manifest['binary_sha256']
+            manifest['build_argv'][6:6] = ['--bin', 'koven']
+            manifest['binaries'] = {
+                name: {'source_commit': manifest['source_commit'], 'target': manifest['target'],
+                       'sha256': manifest['files'][name]['sha256']}
+                for name in ('bin/koven', 'bin/kovenc')
+            }
+            build = {key: value for key, value in manifest.items() if key not in ('schema', 'files', 'host', 'driver_host')}
+            path, data = 'provenance/build.json', json.dumps(build).encode()
+            files[path] = data, 0o644
+            manifest['files'][path] = {'sha256': hashlib.sha256(data).hexdigest(),
+                                       'size': len(data), 'mode': 0o644}
+            if mutate:
+                mutate(files, manifest)
+        return self.package(dual, name=name)
+
     def install(self, archive, checksum, **kwargs):
         return self.consumer.check(archive, checksum, self.evidence,
                                    work_parent=self.work, **kwargs)
@@ -108,7 +135,7 @@ class PreviewInstallProtocol(unittest.TestCase):
                                            expected['stdout'].encode(), expected['stderr'].encode())
 
     def release_inputs(self, lane, source_commit='a' * 40, manifest_changes=None,
-                       edit_example=False, edit_tool=False, *, prepare_dependencies=False):
+                       edit_example=False, edit_tool=False, *, prepare_dependencies=False, dual=False):
         target, system, arch, os_version = {
             'macos': ('aarch64-apple-darwin', 'Darwin', 'arm64', '14.8.9'),
             'linux': ('x86_64-unknown-linux-gnu', 'Linux', 'x86_64', '24.04'),
@@ -133,7 +160,7 @@ class PreviewInstallProtocol(unittest.TestCase):
             stub = (b'import json\n'
                     b'def inspect_host(binary, evidence=None):\n'
                     b' return json.loads((binary.parent.parent / "manifest.json").read_bytes())["host"]\n'
-                    b'def compare_hosts(producer, consumer):\n return []\n')
+                    b'def compare_hosts(producer, consumer, **kwargs):\n return []\n')
             files[key] = stub, 0o644
             manifest['files'][key].update(sha256=hashlib.sha256(stub).hexdigest(), size=len(stub))
             manifest.update(source_commit=source_commit, host=host, target=target,
@@ -154,7 +181,9 @@ class PreviewInstallProtocol(unittest.TestCase):
                 files[key] = edited, mode
                 manifest['files'][key].update(sha256=hashlib.sha256(edited).hexdigest(), size=len(edited))
 
-        archive, checksum = self.package(change, name=f'{lane}-{source_commit[0]}.tar.gz')
+        name = f'{lane}-{source_commit[0]}.tar.gz'
+        archive, checksum = (self.dual_tool_package(prepare=change, name=name) if dual
+                             else self.package(change, name=name))
         self.evidence = self.root / f'{lane}-{source_commit[0]}-evidence'
         # 安装器把宿主环境写进回执；CI 的 setup-python 会注入 LD_LIBRARY_PATH，
         # 这里按发布合同只保留无加载器重定向的环境，避免测试依赖 runner。
@@ -177,6 +206,13 @@ class PreviewInstallProtocol(unittest.TestCase):
             'argv': argv, 'env': env, 'exit': 0, 'timed_out': False,
             'stdout_base64': base64.b64encode(stdout).decode(), 'stderr_base64': base64.b64encode(stderr).decode(),
         })
+        if dual:
+            record = copy.deepcopy(result['host_inspection']['commands'][0])
+            driver = str(Path(result['install_path']) / 'bin/koven')
+            record['argv'] = [driver, '--help'] if lane == 'macos' else ['/usr/bin/ldd', driver]
+            if lane == 'macos':
+                record['stdout_base64'] = base64.b64encode(b'usage: koven resolve\n').decode()
+            result['driver_host_inspection']['commands'].append(record)
         receipt_path.write_text(json.dumps(result), encoding='utf-8')
         return archive, checksum, receipt_path
 
@@ -210,6 +246,33 @@ class PreviewInstallProtocol(unittest.TestCase):
                 for name in self.consumer.REQUIRED if name.startswith(f'{self.consumer.EXAMPLE}/')
             })
         self.assertEqual(self.release_receipt(macos, linux).stdout, result.stdout)
+
+    def test_dual_release_binds_both_loaders_and_replays_the_driver_commands(self):
+        macos, linux = (self.release_inputs(lane, dual=True) for lane in ('macos', 'linux'))
+        result = self.release_receipt(macos, linux)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt['schema'], 'koven.preview.release-receipt.v1')
+        for lane, inputs in [('macos', macos), ('linux', linux)]:
+            candidate = receipt['candidates'][lane]
+            original = json.loads(inputs[2].read_bytes())
+            self.assertEqual(candidate['commands_passed'], 15)
+            self.assertEqual(candidate['binaries'], original['manifest']['binaries'])
+            self.assertEqual(candidate['binary_sha256'], candidate['binaries']['bin/kovenc']['sha256'])
+            for mutate in (lambda r: r.update(schema='koven.preview.install.v1'),
+                           lambda r: r.pop('driver_host_inspection'),
+                           lambda r: r['driver_host']['libraries'].clear(),
+                           lambda r: r['commands'].pop(),
+                           lambda r: r['commands'][12]['argv'].remove('--offline'),
+                           lambda r: r['commands'][-1].update(stdout_base64='')):
+                with self.subTest(lane=lane, mutate=mutate):
+                    changed = copy.deepcopy(original)
+                    mutate(changed)
+                    inputs[2].write_text(json.dumps(changed))
+                    self.assertEqual(self.release_receipt(macos, linux).returncode, 1)
+            inputs[2].write_text(json.dumps(original))
+        legacy = self.release_inputs('linux')
+        self.assertEqual(self.release_receipt(macos, legacy).returncode, 1)
 
     def test_release_receipt_reports_unreadable_archive_by_lane(self):
         macos, linux = self.release_inputs('macos'), self.release_inputs('linux')
@@ -529,6 +592,125 @@ class PreviewInstallProtocol(unittest.TestCase):
         self.assertFalse(Path(results['owned_root']).exists())
         self.assertEqual(self.sibling.read_bytes(), b'user data untouched')
         self.assertEqual(list(self.work.iterdir()), [self.sibling])
+
+    def test_dual_tool_candidate_runs_both_binaries_after_offline_validation(self):
+        archive, checksum = self.dual_tool_package()
+        with mock.patch.object(self.consumer, 'extract_verified') as extract, \
+                mock.patch.object(self.consumer.subprocess, 'run') as execute:
+            manifest = self.consumer.verify_dual_tool_candidate(archive, checksum)
+            self.assertEqual(set(manifest['binaries']), {'bin/koven', 'bin/kovenc'})
+            extract.assert_not_called()
+            execute.assert_not_called()
+        with mock.patch.object(self.consumer.subprocess, 'run', side_effect=self.mock_execute):
+            self.assertEqual(self.install(archive, checksum, prepare_dependencies=True), 0)
+        result = self.results()
+        self.assertEqual(result['schema'], 'koven.preview.install.v2')
+        self.assertTrue(result['cleanup']['removed'])
+        self.assertEqual(len(result['commands']), 15)
+        driver = str(Path(result['install_path']) / 'bin/koven')
+        build, artifact, run = result['commands'][-3:]
+        self.assertEqual(build['argv'][:3], [driver, 'build', '--offline'])
+        self.assertEqual(build['argv'][-1], 'driver-program')
+        self.assertEqual(artifact['argv'][0], str(Path(build['cwd']) / 'driver-program'))
+        self.assertEqual(run['argv'][:2], [driver, 'run'])
+        self.assertEqual(run['argv'][-3:], ['alpha', '你好', 'tail'])
+
+    def test_dual_tool_driver_must_succeed_even_after_compiler_passes(self):
+        def broken_driver(command, **kwargs):
+            if Path(command[0]).name == 'koven':
+                return subprocess.CompletedProcess(command, 2, b'', b'failed')
+            return self.mock_execute(command, **kwargs)
+
+        with mock.patch.object(self.consumer.subprocess, 'run', side_effect=broken_driver):
+            self.assertEqual(self.install(*self.dual_tool_package()), 1)
+        self.assertEqual(len(self.results()['commands']), 13)
+        self.assertFalse(self.results()['commands'][-1]['success'])
+
+    def test_dual_tool_corruption_and_foreign_bootstrap_fail_before_extraction(self):
+        def mismatch(files, manifest):
+            path, data = 'tools/check_preview_install.py', b'# mismatched bootstrap'
+            files[path] = data, 0o644
+            manifest['files'][path].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+        for mutate in (mismatch, lambda f, m: m.pop('driver_host'),
+                       lambda f, m: f.update({'bin/koven': (b'corrupt', 0o755)})):
+            with self.subTest(mutate=mutate), mock.patch.object(self.consumer, 'extract_verified') as extract:
+                self.assertEqual(self.install(*self.dual_tool_package(mutate)), 1)
+                extract.assert_not_called()
+
+    def test_legacy_preview_remains_readable_but_cannot_claim_two_tools(self):
+        def old_consumer(files, manifest):
+            path, data = 'tools/check_preview_install.py', b'# older v1 bootstrap\n'
+            files[path] = data, 0o644
+            manifest['files'][path].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+        legacy = self.package(old_consumer)
+        manifest, _ = self.consumer.verify_archive(*legacy, bind_local_consumer=False)
+        self.assertNotIn('bin/koven', manifest['files'])
+        with self.assertRaisesRegex(ValueError, 'bootstrap differs'):
+            self.consumer.verify_archive(*legacy)
+        with self.assertRaisesRegex(ValueError, 'manifest identity'):
+            self.consumer.verify_dual_tool_candidate(*legacy)
+        known = manifest['files']['tools/check_preview_install.py']['sha256']
+        with mock.patch.object(self.consumer, 'LEGACY_BOOTSTRAP', known):
+            self.consumer.verify_archive(*legacy)
+            with self.assertRaisesRegex(ValueError, 'bootstrap differs'):
+                self.consumer.verify_archive(*self.dual_tool_package(old_consumer))
+        forged = self.package(lambda files, manifest: manifest.update(binaries={'bin/koven': {}}))
+        with self.assertRaisesRegex(ValueError, 'binary identity'):
+            self.consumer.verify_archive(*forged)
+
+    def test_dual_tool_candidate_rejects_duplicate_binary_even_with_matching_provenance(self):
+        # Both digests and build.json match, but a driver installed twice would invoke itself.
+        archive = self.dual_tool_package(driver=b'mock binary')
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            self.consumer.verify_dual_tool_candidate(*archive)
+
+    def test_dual_tool_candidate_binds_each_executable_to_build_and_file(self):
+        for path in ('bin/koven', 'bin/kovenc'):
+            def lose_permission(files, manifest):
+                files[path] = files[path][0], 0o644
+                manifest['files'][path]['mode'] = 0o644
+
+            def corrupt_bytes(files, manifest):
+                data, mode = files[path]
+                files[path] = b'!' + data[1:], mode
+
+            for diagnostic, mutate in (
+                    ('file list', lambda files, m: files.pop(path)),
+                    ('missing required', lambda files, m: m['files'].pop(path)),
+                    ('not executable', lose_permission),
+                    ('checksum, size or mode', corrupt_bytes),
+                    ('binary identity', lambda files, m: m['binaries'].pop(path)),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(source_commit='d' * 40)),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(target='x86_64-unknown-linux-gnu')),
+                    ('binary identity', lambda files, m: m['binaries'][path].update(sha256='e' * 64))):
+                with self.subTest(path=path, mutation=mutate):
+                    with self.assertRaisesRegex(ValueError, diagnostic):
+                        self.consumer.verify_dual_tool_candidate(*self.dual_tool_package(mutate))
+
+    def test_dual_tool_candidate_requires_matching_provenance_and_build_command(self):
+        def stale_provenance(files, manifest):
+            path = 'provenance/build.json'
+            build = json.loads(files[path][0])
+            build['binaries']['bin/koven']['sha256'] = 'f' * 64
+            data = json.dumps(build).encode()
+            files[path] = data, 0o644
+            manifest['files'][path].update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+
+        for diagnostic, mutate in (
+                ('missing required', lambda files, m: m['files'].pop('provenance/build.json')),
+                ('build provenance binaries', stale_provenance),
+                ('build provenance', lambda files, m: m.update(source_tree='e' * 40)),
+                ('build command', lambda files, m: m['build_argv'].remove('koven')),
+                ('binary identity', lambda files, m: m.update(binary_sha256='e' * 64))):
+            with self.subTest(mutation=mutate):
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    self.consumer.verify_dual_tool_candidate(*self.dual_tool_package(mutate))
+        archive, checksum = self.dual_tool_package()
+        checksum.write_text('0' * 64 + '  ' + archive.name + '\n')
+        with self.assertRaisesRegex(ValueError, 'archive SHA256'):
+            self.consumer.verify_dual_tool_candidate(archive, checksum)
 
     def test_corrupt_checksum_fails_without_running_package_tools(self):
         archive, checksum = self.package()

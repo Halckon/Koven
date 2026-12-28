@@ -273,6 +273,8 @@ pub(crate) fn check_project_unit_frontend<'a>(
 
 mod process_display;
 mod resource_intake;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+mod route_observation;
 use resource_intake::ResourceIntake;
 pub(crate) use resource_intake::check_single_unit_frontend;
 mod test_discovery;
@@ -645,6 +647,8 @@ pub(crate) fn emit_unit_object(
     let (replacement, entry) =
         process_display::complete_selected(snapshot, type_environment, selection, &checked)?;
     let checked = replacement.unwrap_or(checked);
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    route_observation::selected_entry(snapshot, &checked, selection, entry);
     emit_resolved(
         snapshot,
         type_environment,

@@ -220,7 +220,7 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let before = self.diagnostics.len();
-        let left_element = self.is_element_read(left)?;
+        let left_element = self.is_binary_element_read(left)?;
         let mut flows = if left_element {
             self.chain_element_read(Flows::next(state), binary, left)?
         } else {
@@ -284,7 +284,7 @@ impl Checker<'_> {
                 });
             }
         }
-        let mut flows = if self.is_element_read(right)? {
+        let mut flows = if self.is_binary_element_read(right)? {
             self.chain_element_read(flows, binary, right)?
         } else {
             self.chain_expression(flows, right, ExpressionUse::Read)?
@@ -436,6 +436,13 @@ impl Checker<'_> {
                 return Ok(flows);
             }
             UnitLoanTarget::Place(place)
+        } else if self.is_element_field_projection(receiver.expression())? {
+            self.emit_borrow_binding_diagnostic(
+                crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                "borrowing a field of a container element without a named owner is not yet supported",
+                span,
+            )?;
+            return Ok(flows);
         } else if let Some(owner) = self
             .temporary_projection_owner(receiver.expression())?
             .or(self.temporary_expression_origin(receiver.expression())?)

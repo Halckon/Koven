@@ -62,3 +62,5 @@ Shared 借用只建一次 Unit 索引；准入与发射各查询一次，保留�
 验证布尔绑定的透明括号，以及观察元素前的有条件裸 `return`。两布局中，正常路径仍先观察再结束
 元素借用，提前路径跳过观察并依凭据结束绑定、元素、迭代及上游借用，再唯一释放 backing List；
 带计算的条件、有 `else` 或带值的前置跳转不由这两片放行。定向 SSA 和 Mac 原生通过，未运行远端 CI。
+
+本地 `73c69dad` 的 BR-04 实测边界新增两层稳定具名 Map receiver 与 `Packet.text` 词法 child；实际同根 Shared 链结束后才消费 Table，存活时消费仍为 L0135。细项及实际正负证据见 [BR-04 增量账本](../../conformance/refine-extended/coverage-checklist.md#br-04-两层具名-map-字段与-packet-投影-child本地-73c69dad)，不代表一般字段投影、真实 Project 路由或 main 交付。

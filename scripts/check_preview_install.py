@@ -17,6 +17,10 @@ import tempfile
 import time
 
 PREFIX = 'koven-preview'
+V1 = 'koven.preview.v1'
+V2 = 'koven.preview.v2'
+# Last single-tool bootstrap (ce6924add). Always run this consumer's checks.
+LEGACY_BOOTSTRAP = '4613c5a9de7a23c28e00fcc83beb7241e5f7b8b358f07ad7cee8edac9ca020e7'
 EXAMPLE = 'examples/parameter-report'
 DEPENDENCY_PREPARATION_TIMEOUT_SECONDS = 1200
 TOOLS = ('preview_manager.py', 'check_tutorial.py', 'check_preview_install.py', 'preview_host.py',
@@ -24,7 +28,7 @@ TOOLS = ('preview_manager.py', 'check_tutorial.py', 'check_preview_install.py', 
 TARGET_HOSTS = {'aarch64-apple-darwin': ('Darwin', 'arm64'),
                 'x86_64-unknown-linux-gnu': ('Linux', 'x86_64')}
 BUILD_IDENTITY_FIELDS = ('source_commit', 'source_tree', 'lock_sha256', 'target', 'profile',
-                         'rustc', 'cargo', 'build_argv', 'binary_sha256', 'compiler_origin', 'path_remaps')
+                         'rustc', 'cargo', 'build_argv', 'binary_sha256', 'binaries', 'compiler_origin', 'path_remaps')
 REQUIRED = {'bin/kovenc', 'README.md', 'licenses/NOTICE',
             f'{EXAMPLE}/project.toml', f'{EXAMPLE}/contract.json',
             *(f'tools/{name}' for name in TOOLS),
@@ -77,8 +81,87 @@ def verify_archive_checksum(archive, checksum):
     raise ValueError('archive SHA256 or checksum filename mismatch')
 
 
+def dual_build_args(target):
+    return ['cargo', 'build', '--locked', '--release', '-p', 'lang-cli', '--bin', 'koven',
+            '--bin', 'kovenc', '--target', target, '--message-format=json']
+
+
+def validate_manifest(manifest):
+    """Apply the same identity, layout and binary checks at install and activation."""
+    if (not isinstance(manifest, dict) or manifest.get('schema') not in (V1, V2)
+            or not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_commit', ''))
+            or not isinstance(manifest.get('target'), str) or not manifest['target']
+            or manifest.get('profile') != 'release' or not isinstance(manifest.get('host'), dict)
+            or not isinstance(manifest.get('files'), dict)):
+        raise ValueError('invalid preview manifest identity or files')
+    dual_tool = manifest['schema'] == V2
+    required = REQUIRED | {'bin/koven', 'provenance/build.json'} if dual_tool else REQUIRED
+    declared = manifest['files']
+    if (manifest['target'] not in TARGET_HOSTS or
+            (manifest['host'].get('system'), manifest['host'].get('arch')) != TARGET_HOSTS[manifest['target']]):
+        raise ValueError('preview target and declared host must agree')
+    if (not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_tree', ''))
+            or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('lock_sha256', ''))
+            or not isinstance(manifest.get('rustc'), str)
+            or f"host: {manifest['target']}" not in manifest['rustc'].splitlines()
+            or 'release: 1.96.0' not in manifest['rustc'].splitlines()
+            or not isinstance(manifest.get('cargo'), str) or not manifest['cargo'].startswith('cargo 1.96.0')
+            or not isinstance(manifest.get('build_argv'), list) or not manifest['build_argv']
+            or any(not isinstance(arg, str) for arg in manifest['build_argv'])
+            or '--locked' not in manifest['build_argv'] or '--release' not in manifest['build_argv']):
+        raise ValueError('missing or invalid source/build identity')
+    if not required <= set(declared):
+        raise ValueError('missing required package files')
+    for name, metadata in declared.items():
+        safe_path(name)
+        if name not in required and not name.startswith(('licenses/', 'provenance/')):
+            raise ValueError(f'undeclared package layout: {name}')
+        if (not isinstance(metadata, dict) or set(metadata) != {'sha256', 'size', 'mode'}
+                or not isinstance(metadata['sha256'], str)
+                or not re.fullmatch(r'[a-f0-9]{64}', metadata['sha256'])
+                or type(metadata['size']) is not int or metadata['size'] < 0
+                or type(metadata['mode']) is not int or metadata['mode'] not in (0o644, 0o755)):
+            raise ValueError(f'invalid file metadata: {name}')
+    if dual_tool:
+        driver = manifest.get('driver_host')
+        if (not isinstance(driver, dict)
+                or (driver.get('system'), driver.get('arch')) != TARGET_HOSTS[manifest['target']]):
+            raise ValueError('project driver host must agree with target')
+        expected = {name: {'source_commit': manifest['source_commit'], 'target': manifest['target'],
+                           'sha256': declared[name]['sha256']} for name in ('bin/koven', 'bin/kovenc')}
+        if 'binary_sha256' in manifest or manifest.get('binaries') != expected:
+            raise ValueError('dual-tool binary identity differs from manifest or files')
+        if declared['bin/koven']['sha256'] == declared['bin/kovenc']['sha256']:
+            raise ValueError('koven and kovenc must be distinct binaries')
+        if manifest['build_argv'] != dual_build_args(manifest['target']):
+            raise ValueError('dual-tool build command differs from candidate contract')
+        if declared['bin/koven']['mode'] != 0o755:
+            raise ValueError('packaged koven is not executable')
+    elif ('binaries' in manifest or 'driver_host' in manifest
+          or manifest.get('binary_sha256') != declared['bin/kovenc']['sha256']):
+        raise ValueError('binary identity differs from the declared CLI file')
+    if not declared['bin/kovenc']['mode'] & 0o111:
+        raise ValueError('packaged CLI is not executable')
+
+
+def validate_provenance(data, manifest):
+    build = load_json(data)
+    if not isinstance(build, dict):
+        raise ValueError('preview build provenance must be a JSON object')
+    for field in BUILD_IDENTITY_FIELDS:
+        if build.get(field) != manifest.get(field):
+            raise ValueError(f'preview build provenance {field} differs from manifest')
+
+
+def verify_dual_tool_candidate(archive, checksum):
+    """Inspect v2 offline without extracting or running package tools."""
+    manifest, _ = verify_archive(archive, checksum, bind_local_consumer=False)
+    if manifest['schema'] != V2:
+        raise ValueError('invalid dual-tool preview manifest identity')
+    return manifest
+
+
 def verify_archive(archive, checksum, *, bind_local_consumer=True):
-    """Preflight the complete archive and manifest; never execute unchecked tools."""
     verify_archive_checksum(archive, checksum)
     with tarfile.open(archive, 'r:*') as tar:
         entries = {}
@@ -95,41 +178,8 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
         if manifest_member is None or not manifest_member.isfile():
             raise ValueError('missing package manifest')
         manifest = load_json(tar.extractfile(manifest_member).read())
-        if (not isinstance(manifest, dict) or manifest.get('schema') != 'koven.preview.v1'
-                or not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_commit', ''))
-                or not isinstance(manifest.get('target'), str) or not manifest['target']
-                or manifest.get('profile') != 'release' or not isinstance(manifest.get('host'), dict)
-                or not isinstance(manifest.get('files'), dict)):
-            raise ValueError('invalid preview manifest identity or files')
+        validate_manifest(manifest)
         declared = manifest['files']
-        if (manifest['target'] not in TARGET_HOSTS or
-                (manifest['host'].get('system'), manifest['host'].get('arch')) != TARGET_HOSTS[manifest['target']]):
-            raise ValueError('preview target and declared host must agree')
-        if (not re.fullmatch(r'[a-f0-9]{40}', manifest.get('source_tree', ''))
-                or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('lock_sha256', ''))
-                or not isinstance(manifest.get('rustc'), str)
-                or f"host: {manifest['target']}" not in manifest['rustc'].splitlines()
-                or 'release: 1.96.0' not in manifest['rustc'].splitlines()
-                or not isinstance(manifest.get('cargo'), str) or not manifest['cargo'].startswith('cargo 1.96.0')
-                or not isinstance(manifest.get('build_argv'), list) or not manifest['build_argv']
-                or any(not isinstance(arg, str) for arg in manifest['build_argv'])
-                or '--locked' not in manifest['build_argv'] or '--release' not in manifest['build_argv']
-                or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('binary_sha256', ''))):
-            raise ValueError('missing or invalid source/build identity')
-        if not REQUIRED <= set(declared):
-            raise ValueError('missing required package files')
-        for name, metadata in declared.items():
-            safe_path(name)
-            if name not in REQUIRED and not name.startswith(('licenses/', 'provenance/')):
-                raise ValueError(f'undeclared package layout: {name}')
-            if (not isinstance(metadata, dict) or set(metadata) != {'sha256', 'size', 'mode'}
-                    or not isinstance(metadata['sha256'], str)
-                    or not re.fullmatch(r'[a-f0-9]{64}', metadata['sha256'])
-                    or type(metadata['size']) is not int or metadata['size'] < 0
-                    or type(metadata['mode']) is not int or metadata['mode'] not in (0o644, 0o755)):
-                raise ValueError(f'invalid file metadata: {name}')
-        if manifest['binary_sha256'] != declared['bin/kovenc']['sha256']:
-            raise ValueError('binary identity differs from the declared CLI file')
         expected_files = {f'{PREFIX}/{name}' for name in declared} | {f'{PREFIX}/manifest.json'}
         actual_files = {name for name, member in entries.items() if member.isfile()}
         if actual_files != expected_files:
@@ -150,17 +200,12 @@ def verify_archive(archive, checksum, *, bind_local_consumer=True):
                     or hashlib.sha256(data).hexdigest() != metadata['sha256']):
                 raise ValueError(f'package file checksum, size or mode mismatch: {name}')
             if name == 'provenance/build.json':
-                build = load_json(data)
-                if not isinstance(build, dict):
-                    raise ValueError('preview build provenance must be a JSON object')
-                for field in BUILD_IDENTITY_FIELDS:
-                    if build.get(field) != manifest.get(field):
-                        raise ValueError(f'preview build provenance {field} differs from manifest')
-        if not declared['bin/kovenc']['mode'] & 0o111:
-            raise ValueError('packaged CLI is not executable')
-        if (bind_local_consumer
-                and sha256(Path(__file__).resolve()) != declared['tools/check_preview_install.py']['sha256']):
-            raise ValueError('consumer bootstrap differs from packaged consumer')
+                validate_provenance(data, manifest)
+        if bind_local_consumer:
+            bootstrap = declared['tools/check_preview_install.py']['sha256']
+            if (bootstrap != sha256(Path(__file__).resolve())
+                    and not (manifest['schema'] == V1 and bootstrap == LEGACY_BOOTSTRAP)):
+                raise ValueError('consumer bootstrap differs from packaged consumer')
         row = load_json(tar.extractfile(entries[f'{PREFIX}/{EXAMPLE}/contract.json']).read())
         validate_contract(row)
     return manifest, row
@@ -250,6 +295,31 @@ def execute(command, expected, directory, records, timeout=120):
         raise AssertionError(f'{command}: {failure}')
 
 
+def inspect_hosts(host, package, manifest, result):
+    """Recheck each executable's own load closure before running or activating it."""
+    tools = [('kovenc', 'host')]
+    if manifest['schema'] == V2:
+        tools.append(('koven', 'driver_host'))
+    for name, key in tools:
+        inspection = result[key + '_inspection'] = {'commands': [], 'partial': {}}
+        actual = result[key] = host.inspect_host(package / 'bin' / name, evidence=inspection)
+        # Archived v1 host modules predate the driver option.
+        options = {'driver': True} if name == 'koven' else {}
+        errors = host.compare_hosts(manifest[key], actual, **options)
+        if errors:
+            raise ValueError(f'consumer host does not satisfy manifest: {name}: {errors}')
+
+
+def run_driver_case(package, row, projects, execute):
+    """Exercise driver-only argument handling and delegation to its sibling compiler."""
+    driver = str(package / 'bin/koven')
+    case, directory = row['cases'][2], projects[2]
+    inputs = ['--project', 'project.toml', '--entry', row['entry']]
+    execute([driver, 'build', '--offline', *inputs, '-o', 'driver-program'], row['build'], directory)
+    execute([str(directory / 'driver-program'), *case['args']], case['artifact'], directory)
+    execute([driver, 'run', *inputs, '--', *case['args']], case['run'], directory)
+
+
 def check(archive, checksum, evidence, prepare_dependencies=False, work_parent=None):
     """Run the independent install contract, leaving JSON evidence on every outcome."""
     archive, checksum, evidence = Path(archive).resolve(), Path(checksum).resolve(), Path(evidence).resolve()
@@ -280,6 +350,9 @@ def check(archive, checksum, evidence, prepare_dependencies=False, work_parent=N
         manifest, row = verify_archive(snapshot, checksum)
         result['archive_sha256'] = sha256(snapshot)
         result['manifest'] = manifest
+        dual = manifest['schema'] == V2
+        if dual:
+            result['schema'] = 'koven.preview.install.v2'
         install_directory = owned_root / '安装 中文 空格'
         install_directory.mkdir()
         package = extract_verified(snapshot, install_directory)
@@ -289,12 +362,11 @@ def check(archive, checksum, evidence, prepare_dependencies=False, work_parent=N
                     None, package,
                     result['preparation'], timeout=DEPENDENCY_PREPARATION_TIMEOUT_SECONDS)
         host = import_tool('preview_consumer_host', package / 'tools/preview_host.py')
-        result['host_inspection'] = {'commands': [], 'partial': {}}
-        consumer_host = host.inspect_host(package / 'bin/kovenc', evidence=result['host_inspection'])
-        result['host'] = consumer_host
-        errors = host.compare_hosts(manifest['host'], consumer_host)
-        if errors:
-            raise ValueError(f'consumer host does not satisfy manifest: {errors}')
+        inspect_hosts(host, package, manifest, result)
+
+        def record(command, expected, cwd):
+            execute(command, expected, cwd, result['commands'])
+
         tutorial = import_tool('preview_consumer_tutorial', package / 'tools/check_tutorial.py')
         projects = []
         for index, case in enumerate(row['cases']):
@@ -306,11 +378,11 @@ def check(archive, checksum, evidence, prepare_dependencies=False, work_parent=N
                 destination = directory / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(package / EXAMPLE / path, destination)
-            tutorial.run_case(package / 'bin/kovenc', row, case, directory,
-                              execute=lambda command, expected, cwd:
-                              execute(command, expected, cwd, result['commands']))
-        if len(result['commands']) != 12 or not all(record['success'] for record in result['commands']):
-            raise ValueError('normal installation did not execute all twelve commands')
+            tutorial.run_case(package / 'bin/kovenc', row, case, directory, execute=record)
+        if dual:
+            run_driver_case(package, row, projects, record)
+        if len(result['commands']) != (15 if dual else 12) or not all(item['success'] for item in result['commands']):
+            raise ValueError('normal installation did not execute all required commands')
         for directory in [install_directory, input_directory, *projects]:
             shutil.rmtree(directory)
         result['sentinel']['unchanged'] = (sentinel.is_file() and not sentinel.is_symlink()

@@ -31,9 +31,9 @@ mod compilation_unit;
 pub mod kernel_projection;
 
 pub use compilation_unit::{
-    IndexedBorrowPreparation, PreparedLoopResource, PreparedNullableLexicalResource,
-    PreparedPartialResource, PreparedResourceColumn, PreparedWhenResource,
-    UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedLoopResource,
+    PreparedNullableLexicalResource, PreparedPartialResource, PreparedResourceColumn,
+    PreparedWhenResource, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;
@@ -92,8 +92,8 @@ use crate::{
 
 pub use borrow_result::{
     BorrowBindingEndFact, BorrowBindingFact, BorrowBindingStorage, BorrowCallUseFact,
-    BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan, NamedRangeLoopTransfer,
-    RangeReturnOriginFact, RangeUseFact, RangeUseSite,
+    BorrowRebindFact, BorrowResultFacts, BorrowReturnOriginFact, BorrowSourceLoan,
+    NamedRangeLoopTransfer, RangeReturnOriginFact, RangeUseFact, RangeUseSite,
 };
 pub use callable_provenance::{
     CallableOrigin, CallableOriginFact, PointerCallableReturnOrigin, PointerCallableReturnSummary,
@@ -185,7 +185,8 @@ pub use compilation_unit::{
     UnitMapCallbackChoice, UnitNamedCallableArm, UnitNamedCallableCleanup,
     UnitNestedCallableCleanup, UnitOwnedConditionalAliasCleanup, UnitPreviousChoiceCleanup,
     UnitPreviousPickCleanup, UnitReplacementChoiceCleanup, UnitRetainedAliasFirstCall,
-    UnitRetainedConditionalAliasCleanup,
+    UnitRetainedConditionalAliasCleanup, UnitRetainedMapChoiceReceipt, UnitRetainedMapHolder,
+    UnitRetainedMapRoot, UnitRetainedMapSite,
 };
 pub use const_handoff::{ConstOwnedCompilationUnitView, const_owned_compilation_unit_view};
 pub use constant::{

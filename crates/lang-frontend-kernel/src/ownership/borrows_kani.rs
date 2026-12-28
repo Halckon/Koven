@@ -45,6 +45,14 @@ fn borrows_check_sequence_exact_transitions() {
         check_sequence(&open, &held).is_ok(),
         avail == Availability::Empty
     );
+    let rebind = Op::BorrowRebind {
+        borrow: 0,
+        source: dummy_arg,
+    };
+    assert_eq!(
+        check_sequence(&rebind, &held).is_ok(),
+        avail == Availability::Present
+    );
     assert_eq!(
         check_sequence(&Op::BorrowUse(0), &held).is_ok(),
         avail == Availability::Present
@@ -197,7 +205,7 @@ fn borrows_transfer_open_close_precedence_and_slot_update() {
     }]);
     let mut emitted: Option<&'static str> = None;
 
-    transfer(&input, &op, &values, &mut held, &mut |event| {
+    transfer(&input, &op, &values, &[], &mut held, &mut |event| {
         if let FlowEvent::Rejected((_, _, code, _)) = event {
             emitted = Some(code);
         }
@@ -484,4 +492,61 @@ fn borrows_check_sequence_non_borrow_ops_always_ok_for_any_held_state() {
         _ => Op::ReplaceFresh(0),
     };
     assert!(check_sequence(&op, &held).is_ok());
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn borrows_rebind_keeps_the_hold_and_requires_the_same_available_root() {
+    use super::transfer;
+    use crate::input::Input;
+    use crate::ownership::FlowEvent;
+
+    let input = Input {
+        source_len: 10,
+        types: vec![],
+        locals: vec![],
+        callees: vec![],
+        entry: 0,
+        blocks: vec![],
+    };
+    let from = usize::from(kani::any::<bool>());
+    let root = usize::from(kani::any::<bool>());
+    let avail = any_availability();
+    let open = Span { start: 1, end: 2 };
+    let roots = [Hold {
+        local: root,
+        field: None,
+        tail: Box::new([]),
+        open,
+        kind: BorrowKind::Shared,
+    }];
+    let op = Op::BorrowRebind {
+        borrow: 0,
+        source: Argument {
+            local: from,
+            span: Span { start: 4, end: 5 },
+            field: None,
+            element: None,
+            receiver: false,
+            name: None,
+        },
+    };
+    let values = Rc::new(vec![avail; 2]);
+    let mut held = Rc::new(vec![Availability::Present]);
+    let mut rejected = None;
+    transfer(&input, &op, &values, &roots, &mut held, &mut |event| {
+        if let FlowEvent::Rejected((_, local, code, label)) = event {
+            rejected = Some((local, code.len(), label));
+        }
+    });
+    // 换绑不论是否被拒绝都不改变持有。
+    assert_eq!(held[0], Availability::Present);
+    let expected = if avail != Availability::Present {
+        Some((from, "LOAN_UNAVAILABLE".len(), None))
+    } else if from != root {
+        Some((from, "BORROW_ROOT".len(), Some(open)))
+    } else {
+        None
+    };
+    assert_eq!(rejected, expected);
 }

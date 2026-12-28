@@ -15,7 +15,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
-        let parent = self.borrowed_case_loan(field.case, span)?;
+        let (parent, proof) = self.borrowed_case_loan(field, span)?;
         let owner = self.ssa_type(box_type, span)?;
         let target = self.ssa_type(parameter, span)?;
         if self.types.heap_payloads.get(&owner) != Some(&target) {
@@ -45,9 +45,35 @@ impl Builder<'_, '_> {
         // remains live until its lexical scope exits.
         Ok(Some((
             payload,
-            vec![handle, payload],
+            proof.into_iter().chain([handle, payload]).collect(),
             vec![receiver.expression()],
         )))
+    }
+
+    /// A binary read of an Inout String lends a shared child only until both
+    /// operands have been consumed. The enclosing exclusive loan stays live.
+    pub(in crate::ssa::refine::build) fn binary_string_loan(
+        &mut self,
+        binary: ExpressionId,
+        operand: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(operand)? else {
+            return Ok(None);
+        };
+        if matches!(
+            self.body.slots[loan.0],
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            }
+        ) {
+            let child = self
+                .reborrow_call_argument(binary, operand, self.expression_type(operand)?)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.span(operand)))?;
+            self.pending_call_loans.push(child);
+            return Ok(Some(child));
+        }
+        Ok(Some(loan))
     }
 
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.
@@ -292,7 +318,7 @@ impl Builder<'_, '_> {
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let base = self.borrowed_case_loan(field.case, span)?;
+            let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
@@ -313,7 +339,7 @@ impl Builder<'_, '_> {
                     Vec::new()
                 }
             };
-            return Ok((loan, vec![loan], reads));
+            return Ok((loan, proof.into_iter().chain([loan]).collect(), reads));
         }
         let field_type = self.c(projection.ty());
         if self.inputs.owned_case_payload(projection)
