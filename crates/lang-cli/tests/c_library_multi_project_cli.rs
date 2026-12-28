@@ -692,3 +692,182 @@ int main(void) {
     assert!(run_shared.status.success());
     assert_eq!(String::from_utf8_lossy(&run_shared.stdout), "rooted:45\n");
 }
+
+#[test]
+fn cli_builds_transitive_workspace_dependency_chain_and_loads_via_dlopen() {
+    let temp = TempDir::new("ws-transitive-chain");
+    let ws_manifest = temp.path().join("project.toml");
+    write_file(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"leaf\", \"mid\", \"app\"]\n",
+    );
+    write_file(
+        &temp.path().join("leaf/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"leaf\"\nsource-roots = [\"src\"]\n",
+    );
+    write_file(
+        &temp.path().join("leaf/src/leaf/Core.ko"),
+        "package leaf\n\nconst val FACTOR: Int = 5\n\npublic fun mulLeaf(x: Int): Int {\n    return x * FACTOR\n}\n",
+    );
+    write_file(
+        &temp.path().join("mid/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"mid\"\nsource-roots = [\"src\"]\n\n[dependencies]\nleaf = { path = \"../leaf\" }\n",
+    );
+    write_file(
+        &temp.path().join("mid/src/mid/Layer.ko"),
+        "package mid\n\nimport leaf.mulLeaf\n\npublic fun wrapMid(x: Int): Int {\n    return mulLeaf(x) + 10\n}\n",
+    );
+    write_file(
+        &temp.path().join("app/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"app\"\nsource-roots = [\"src\"]\n\n[dependencies]\nmid = { path = \"../mid\" }\n",
+    );
+    write_file(
+        &temp.path().join("app/src/app/Facade.ko"),
+        "package app\n\nimport mid.wrapMid\n\nfun computeApp(x: Int): Int {\n    return wrapMid(x) * 2\n}\n",
+    );
+
+    let dist = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        let out = kovenc()
+            .args([
+                "build",
+                "--workspace",
+                ws_manifest.to_str().unwrap(),
+                "--member",
+                "app",
+                "--lib-kind",
+                kind,
+                "--lib-name",
+                "chainapp",
+                "--export",
+                "app.computeApp:chain_compute",
+                "--out-dir",
+                dist.to_str().unwrap(),
+            ])
+            .output()
+            .expect("build transitive workspace member library");
+        assert!(
+            out.status.success(),
+            "transitive workspace {kind} build failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let archive = dist.join("libchainapp.a");
+    let shared = dist.join(if cfg!(target_os = "macos") {
+        "libchainapp.dylib"
+    } else {
+        "libchainapp.so"
+    });
+    assert_eq!(defined_global_text_symbols(&archive), vec!["chain_compute"]);
+    assert_eq!(defined_global_text_symbols(&shared), vec!["chain_compute"]);
+
+    // 1. Static link C11 host.
+    let static_c = temp.path().join("chain_static.c");
+    write_file(
+        &static_c,
+        r#"#include <stdio.h>
+#include "chainapp.h"
+int main(void) {
+    int32_t v = chain_compute(4);
+    if (v != 60) { fprintf(stderr, "unexpected: %d\n", v); return 1; }
+    printf("chain_static:%d\n", v);
+    return 0;
+}
+"#,
+    );
+    let exe_static = temp.path().join("chain_static");
+    let cc_static = Command::new(cc_path())
+        .args([
+            "-std=c11",
+            "-O0",
+            "-fno-lto",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I",
+            dist.to_str().unwrap(),
+            static_c.to_str().unwrap(),
+            archive.to_str().unwrap(),
+            "-o",
+            exe_static.to_str().unwrap(),
+        ])
+        .output()
+        .expect("link chain static host");
+    assert!(
+        cc_static.status.success(),
+        "chain static link failed:\n{}",
+        String::from_utf8_lossy(&cc_static.stderr)
+    );
+    let run_static = Command::new(&exe_static).output().expect("run static");
+    assert!(run_static.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run_static.stdout),
+        "chain_static:60\n"
+    );
+
+    // 2. Dynamic dlopen/dlsym C11 host verifying transitive dependency symbols do not leak.
+    let dlopen_c = temp.path().join("chain_dlopen.c");
+    write_file(
+        &dlopen_c,
+        r#"#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef int32_t (*compute_fn)(int32_t);
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
+    void *raw = dlsym(h, "chain_compute");
+    if (!raw) { fprintf(stderr, "missing chain_compute\n"); dlclose(h); return 1; }
+    if (dlsym(h, "mulLeaf") != NULL || dlsym(h, "wrapMid") != NULL || dlsym(h, "main") != NULL) {
+        fprintf(stderr, "unexpected leaked symbol\n");
+        dlclose(h);
+        return 1;
+    }
+    compute_fn fn = NULL;
+    memcpy(&fn, &raw, sizeof(fn));
+    int32_t v = fn(4);
+    dlclose(h);
+    if (v != 60) { fprintf(stderr, "unexpected: %d\n", v); return 1; }
+    printf("chain_dlopen:%d\n", v);
+    return 0;
+}
+"#,
+    );
+    let exe_dlopen = temp.path().join("chain_dlopen");
+    let mut cc_dl = Command::new(cc_path());
+    cc_dl.args([
+        "-std=c11",
+        "-O0",
+        "-fno-lto",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        dlopen_c.to_str().unwrap(),
+        "-o",
+        exe_dlopen.to_str().unwrap(),
+    ]);
+    if cfg!(target_os = "linux") {
+        cc_dl.arg("-ldl");
+    }
+    let cc_dl_out = cc_dl.output().expect("compile chain dlopen host");
+    assert!(
+        cc_dl_out.status.success(),
+        "chain dlopen compile failed:\n{}",
+        String::from_utf8_lossy(&cc_dl_out.stderr)
+    );
+    let run_dl = Command::new(&exe_dlopen)
+        .arg(&shared)
+        .output()
+        .expect("run chain dlopen");
+    assert!(
+        run_dl.status.success(),
+        "chain dlopen run failed:\n{}",
+        String::from_utf8_lossy(&run_dl.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run_dl.stdout), "chain_dlopen:60\n");
+}
