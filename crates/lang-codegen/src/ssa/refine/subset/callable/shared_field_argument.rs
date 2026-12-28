@@ -121,9 +121,7 @@ impl Checker<'_, '_> {
                 .or_else(|| self.symbol_type(owner))
                 .is_some_and(|ty| self.move_value_class(ty));
         let admitted = nested
-            && (narrowed.is_some()
-                || owned_parameter
-                || self.inputs.holds_owned_local(owner))
+            && (narrowed.is_some() || owned_parameter || self.inputs.holds_owned_local(owner))
             && [argument, leaf].into_iter().any(|operand| {
                 self.inputs
                     .has_shared_call_place(self.id(call), self.id(operand), owner, &fields)

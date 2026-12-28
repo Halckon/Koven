@@ -80,12 +80,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    pub(super) fn expression(&mut self, expression: ExpressionId) -> bool { // KDBG
-        let ok = self.expression_kdbg(expression); // KDBG
-        if !ok && std::env::var_os("KDBG").is_some() && let Ok(n) = self.inputs.parsed.ast().expressions().get(expression) { eprintln!("KREJ expr {}..{} {:?}", n.span().start(), n.span().end(), self.inputs.sources.slice(n.span()).unwrap_or("")); } // KDBG
-        ok // KDBG
-    } // KDBG
-    fn expression_kdbg(&mut self, expression: ExpressionId) -> bool { // KDBG
+    pub(super) fn expression(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };

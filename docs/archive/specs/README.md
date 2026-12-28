@@ -1480,6 +1480,7 @@
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
 - [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
+- [SPEC-1394](1394-v1-n03-nullable-value-class.md)：判空后的可空值类按非空值类使用
 - [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄
 - [SPEC-1396](1396-v1-n08-unit-value.md)：`Unit` 作值
 - [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`

@@ -77,40 +77,39 @@ impl Builder<'_, '_> {
         let receiver = element.receiver.expression();
         let root = self.ungrouped_expr(receiver)?;
         let parent = self.inputs.move_only_element(receiver);
-        let (owner, mut created, reads) =
-            if let Some(view) = self.narrowed_view(receiver)? {
-                (view, Vec::new(), Vec::new())
-            } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
-                let owner = self
-                    .borrowed
-                    .get(&symbol)
-                    .or_else(|| self.bindings.get(&symbol))
-                    .copied()
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                (owner, Vec::new(), Vec::new())
-            } else if let Some(parent) = parent {
-                let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
-                    return Ok(None);
-                };
-                loan
-            } else if self
-                .inputs
-                .typed
-                .aggregate_projection(self.unit(root))
-                .is_some()
-            {
-                let container_ty = self.expression_type(receiver)?;
-                let (loan, created, mut reads) = self
-                    .borrowed_string_field_loan(receiver, container_ty, span)?
-                    .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                reads.push(receiver);
-                (loan, created, reads)
-            } else {
-                let Some(owner) = self.required(receiver)? else {
-                    return Ok(None);
-                };
-                (owner, Vec::new(), Vec::new())
+        let (owner, mut created, reads) = if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
+        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+            let owner = self
+                .borrowed
+                .get(&symbol)
+                .or_else(|| self.bindings.get(&symbol))
+                .copied()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            (owner, Vec::new(), Vec::new())
+        } else if let Some(parent) = parent {
+            let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
+                return Ok(None);
             };
+            loan
+        } else if self
+            .inputs
+            .typed
+            .aggregate_projection(self.unit(root))
+            .is_some()
+        {
+            let container_ty = self.expression_type(receiver)?;
+            let (loan, created, mut reads) = self
+                .borrowed_string_field_loan(receiver, container_ty, span)?
+                .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+            reads.push(receiver);
+            (loan, created, reads)
+        } else {
+            let Some(owner) = self.required(receiver)? else {
+                return Ok(None);
+            };
+            (owner, Vec::new(), Vec::new())
+        };
         let Some(index) = self.lower_index_with_receiver(
             element.index.expression(),
             &created,

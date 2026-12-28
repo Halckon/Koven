@@ -493,11 +493,7 @@ impl Checker<'_, '_> {
         if !self.known.contains(&symbol) {
             return false;
         }
-        if self
-            .inputs
-            .typed
-            .non_null_use(self.id(ungrouped))
-            .is_some()
+        if self.inputs.typed.non_null_use(self.id(ungrouped)).is_some()
             || self.inputs.holds_owned_local(symbol)
         {
             // 自有值类就地借出字段；判空后沿视图借用，视图是否有效由 `owner_type` 核对。

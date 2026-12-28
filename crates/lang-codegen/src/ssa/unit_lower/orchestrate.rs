@@ -757,7 +757,6 @@ fn lower_unit_roots_with_display(
             &source_plan,
         );
     }
-    if let Err(e) = &verification { if std::env::var_os("KDBG").is_some() { eprintln!("KVER {e:?}"); } } // KDBG
     verification.map_err(|_| LoweringError {
         kind: LoweringErrorKind::InvalidModel,
         span: None,

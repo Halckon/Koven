@@ -122,10 +122,10 @@ fun main(): Unit {
     println("${a.name} ${b.name}")
     taken(find(2))
     taken(null)
-    var c = find(3)
-    if (c != null) { val d = c
+    val whole = find(3)
+    if (whole != null) { val d = whole
         println(d.name) }
-    c = find(4)
+    var c = find(4)
     if (c != null) { println(c.name) }
     c = null
     println("end")
