@@ -1,0 +1,14 @@
+fun display(targets: MutableMap<String,String>, source: String): Unit {
+    if (!targets.contains(source)) {
+        println(source)
+        return
+    }
+    borrow val symbol = targets.requireValue(source)
+    println(symbol)
+}
+
+fun main(): Unit {
+    val targets: MutableMap<String,String> = mutableMapOf("AAA" to "USD")
+    display(targets,"AAA")
+    display(targets,"BBB")
+}

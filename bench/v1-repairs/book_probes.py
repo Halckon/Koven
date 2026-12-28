@@ -49,8 +49,11 @@ def probe(cli, path, project, work, outputs):
     row = dict(original=sha256(original).hexdigest(), source=sha256(source).hexdigest(),
                check=checked[0], build=built[0])
     name = path.stem
-    if name in REJECTIONS:
-        category, expected = REJECTIONS[name]
+    rejection = REJECTIONS.get(name)
+    if name == "map_index" and path.parent.name == "direct":
+        rejection = ("expected", [("L0136", "cannot move MoveOnly map value by index; use requireValue or withValue")])
+    if rejection:
+        category, expected = rejection
         if checked == built and checked[:2] == (1, b"") and not exe.exists():
             errors = [json.loads(line) for line in checked[2].splitlines()]
             if (all(e["severity"] == "error" for e in errors)
@@ -86,7 +89,7 @@ def main(cli, output, suite):
     root = ROOT.with_name(suite + "-probes")
     outputs = {
         "book": OUTPUTS,
-        "ledger": {"nested": b"ok\n", "lines": b"ok\n"},
+        "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
