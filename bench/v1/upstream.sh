@@ -30,6 +30,10 @@ archive() {
     printf '%s  %s\n' "$3" "$2" | sha256sum --check -
 }
 case "$1" in
+matrix-cli)
+checkout plb2 attractivechaos/plb2 1181b3b83fea52ee85a66548845f8bf92e33fb67
+clang -O2 plb2/src/c/matmul.c -o bin/matmul
+;;
 terminal-codec)
 checkout kilo antirez/kilo 323d93b29bd89a2cb446de90c4ed4fea1764176e
 checkout plb2 attractivechaos/plb2 1181b3b83fea52ee85a66548845f8bf92e33fb67
