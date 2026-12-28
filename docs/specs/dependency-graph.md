@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1249 份"))
+ARCH(("已完成<br/>archive 1251 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
@@ -52,8 +52,6 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
-  S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
-  S1498["S1498<br/>V1 原书搜索与线程池复写"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -78,7 +76,6 @@ S1456 --> S1464
 S1458 --> S1460
 S1461 --> S1462
 S1464 --> S1466
-S1497 --> S1498
 ARCH --> S0292
 ARCH --> S0334
 ARCH --> S0335
@@ -121,7 +118,6 @@ ARCH --> S1485
 ARCH --> S1486
 ARCH --> S1487
 ARCH --> S1488
-ARCH --> S1497
 ```
 
 ## 节点链接
@@ -170,8 +166,6 @@ ARCH --> S1497
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](active/1488-k02-selected-targets.md) |
-| SPEC-1497 | active | [1497-v1-exchange-patterns.md](active/1497-v1-exchange-patterns.md) |
-| SPEC-1498 | active | [1498-v1-rust-book.md](active/1498-v1-rust-book.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -180,4 +174,4 @@ ARCH --> S1497
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1249 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1251 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |

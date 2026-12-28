@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1249 份）"]
+subgraph Garchive["已完成（archive，1251 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1258,6 +1258,8 @@ subgraph Garchive["已完成（archive，1249 份）"]
   S1494["S1494<br/>V1 Ledger 终值、估值精度与预测截止"]
   S1495["S1495<br/>V1 Ledger 期间汇总与 GoAWK 正则诊断"]
   S1496["S1496<br/>V1 终端交互、矩阵取值、解压与 Ledger 估值回放"]
+  S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
+  S1498["S1498<br/>V1 原书搜索与线程池复写"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1302,8 +1304,6 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
-  S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
-  S1498["S1498<br/>V1 原书搜索与线程池复写"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4280,6 +4280,8 @@ S1497 --> S1498
 | SPEC-1494 | archive | [1494-v1-ledger-terminal.md](1494-v1-ledger-terminal.md) |
 | SPEC-1495 | archive | [1495-v1-period-replay.md](1495-v1-period-replay.md) |
 | SPEC-1496 | archive | [1496-v1-terminal-replay.md](1496-v1-terminal-replay.md) |
+| SPEC-1497 | archive | [1497-v1-exchange-patterns.md](1497-v1-exchange-patterns.md) |
+| SPEC-1498 | archive | [1498-v1-rust-book.md](1498-v1-rust-book.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4322,8 +4324,6 @@ S1497 --> S1498
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
-| SPEC-1497 | active | [1497-v1-exchange-patterns.md](../../specs/active/1497-v1-exchange-patterns.md) |
-| SPEC-1498 | active | [1498-v1-rust-book.md](../../specs/active/1498-v1-rust-book.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

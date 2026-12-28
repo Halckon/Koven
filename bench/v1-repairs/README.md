@@ -308,7 +308,7 @@ python3 -B bench/v1-repairs/map_key_probe.py "$CLI" "$WORK/map-keys"
 
 map_key_probe.py 默认只做单文件和项目的 check、build 与运行，保留源码及 checks.json。
 Ledger 中 table.requireValue(a.next) 先用 borrow val key = a.next 绑定即可避免显式复制。
-另一组 make().n 可先绑定返回值。探针允许未来编译器接受直接写法，并要求运行结果仍为 3。
+另一组 make().n.toString() 可先绑定返回值。探针允许未来编译器接受直接写法，并要求运行结果仍为 3。
 仅在需要对比借用与 clone 两种可运行替代写法时加 --measure。直接写法无法构建时没有耗时基线。
 
 ## 输入消费、字节直出与零报价

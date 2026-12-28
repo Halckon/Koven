@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1249 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1251 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1719,8 +1719,8 @@
   <path d="M 3612 1386 C 3612 1418, 2028 1436, 2028 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 1542 C 2028 1574, 1764 1592, 1764 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 1698 C 1764 1730, 1500 1748, 1500 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 1817 C 71368 1817, 71368 1973, 141116 1973" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 141236 2010 C 141236 2042, 141236 2060, 141236 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 1854 C 1500 1886, 2556 1904, 2556 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2556 2010 C 2556 2042, 3084 2060, 3084 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7347,11 +7347,11 @@
   <text x="1500" y="1803" text-anchor="middle" font-size="13">SPEC-1496</text>
   <text x="1500" y="1821" text-anchor="middle" font-size="13">V1 终端交互、矩阵取值、解</text>
   <text x="1500" y="1839" text-anchor="middle" font-size="13">压与 Ledger 估值回放</text>
-  <rect x="141116" y="1936" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="1959" text-anchor="middle" font-size="13" font-weight="600">SPEC-1497</text>
-  <text x="141236" y="1977" text-anchor="middle" font-size="13">V1 单位换算、正则属性与矩</text>
-  <text x="141236" y="1995" text-anchor="middle" font-size="13">阵分块</text>
-  <rect x="141116" y="2092" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="2115" text-anchor="middle" font-size="13" font-weight="600">SPEC-1498</text>
-  <text x="141236" y="2133" text-anchor="middle" font-size="13">V1 原书搜索与线程池复写</text>
+  <rect x="2436" y="1936" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2556" y="1959" text-anchor="middle" font-size="13">SPEC-1497</text>
+  <text x="2556" y="1977" text-anchor="middle" font-size="13">V1 单位换算、正则属性与矩</text>
+  <text x="2556" y="1995" text-anchor="middle" font-size="13">阵分块</text>
+  <rect x="2964" y="2092" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3084" y="2115" text-anchor="middle" font-size="13">SPEC-1498</text>
+  <text x="3084" y="2133" text-anchor="middle" font-size="13">V1 原书搜索与线程池复写</text>
 </svg>
