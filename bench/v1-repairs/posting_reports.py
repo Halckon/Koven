@@ -8,9 +8,20 @@ import sys
 from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
-# SPEC-1496, pinned on both hosts, including every prior successful report.
-PREVIOUS = "8101e51417abb96181c76765206cde86836afa209e4cd06f1ffcd8d420616381"
-ADDED = {"regress/1066.test#24", "regress/1177.test#31"}
+# Lock the previous two-host inventory. New matches are separate.
+PREVIOUS = "1e9d550a764aaed4ce16ec77caecac424ce0394c4e7ed6297b44b77648900e40"
+ADDED = {
+    "baseline/opt-no-rounding.test#81",
+    "regress/14DB77E7.test#18",
+    "regress/9E0E606D.test#19",
+    "regress/A560FDAD.test#85",
+    "regress/BFD3FBE1.test#16",
+    "regress/cov4-directive-apply-fixed.test#15",
+    "regress/coverage-history-revalued.test#22",
+    "regress/unrealized-excluded-reports.test#72",
+    "regress/unrealized-excluded-reports.test#76",
+    "regress/unrealized-excluded-reports.test#214",
+}
 
 
 def validate(rows):
@@ -34,6 +45,9 @@ def main(work, compiler, programs, output):
     print("Ledger reports", summary["results"])
     subprocess.run([sys.executable, "-B", programs/"ledger_records_upstream.py", work/"upstream/ledger",
                     work/"upstream/bin/ledger", folder/"ledger", output/"extra.json"], check=True, timeout=120)
+    for name in ("fixed", "price_precision"):
+        subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), work/"upstream/bin/ledger",
+                        folder/"ledger", output/(name+".json")], check=True, timeout=120)
     subprocess.run([sys.executable, "-B", programs/"ledger_record_checks.py", work/"upstream/bin/ledger",
                     folder/"ledger", output/"records.json"], check=True, timeout=180)
     subprocess.run([sys.executable, "-B", programs/"terminal_checks.py", work/"upstream/bin/ledger",

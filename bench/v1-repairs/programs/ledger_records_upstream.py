@@ -1,4 +1,4 @@
-"""Run 49 additional original assertions outside the 211-report selection."""
+"""Run 101 additional original assertions outside the 211-report selection."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -32,6 +32,28 @@ EXTRA = {
     "lookup-function-names": (163,),
     "register-base-rounding": (24, 31, 43, 49),
     "register-rounding-hidden-postings": (35, 46, 56, 74, 82),
+    "1612": (37, 47),
+    "1876": (25, 31),
+    "96A8E4A1": (10,),
+    "baseline/opt-historical": (42, 50, 58, 66, 82, 98, 106, 114, 162, 170, 178, 186, 194, 202, 210, 218),
+    "baseline/opt-inject": (9,),
+    "baseline/opt-plopen": (14, 18),
+    "cov2-more-opts3": (21,),
+    "cov4-inject-tag": (12,),
+    "cov9-historical-prices": (14, 18),
+    "coverage-filter-inject": (21,),
+    "coverage-report-historical-opt": (12,),
+    "coverage-report-nail-down-amount": (12,),
+    "coverage-report-nail-down-balance": (15,),
+    "coverage-wave10-inject": (24,),
+    "coverage-wave11-report-price-hist": (18, 23),
+    "gain-plopen-display-exprs": (22, 26, 30, 35, 39),
+    "given-cost-copy": (112, 118, 130),
+    "historical-gain-sequence": (29, 37, 44, 49),
+    "inject-posting-tag-per-posting": (45,),
+    "listing-commands-filters": (71,),
+    "print-inject-lot-total": (33,),
+    "sort-exchange-report-date": (41, 49),
 }
 
 
@@ -91,7 +113,7 @@ def check(source, reference, candidate, output):
                             raise ValueError(("duplicate Ledger case", key))
                         row[side] = {}
                         run_one(entry, case, harness, row[side])
-    if len(rows) != 49 or any(r["reference"]["result"] != "passed" for r in rows.values()):
+    if len(rows) != 101 or any(r["reference"]["result"] != "passed" for r in rows.values()):
         raise ValueError("incomplete or failing Ledger reference")
     failures = [key for key, r in rows.items() if r["reference"] != r["candidate"]]
     output.write_text(json.dumps(rows, indent=2) + "\n")

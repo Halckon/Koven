@@ -234,7 +234,7 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
 xsv 选择 count、select、slice、fmt、fixlengths、sort 和 search 七组上游测试。
-Ledger 在固定的 211 条报表外，再从原版读取 49 条不重叠的断言，同时核对上游和复写程序。
+Ledger 在固定的 211 条报表外，再从原版读取 101 条不重叠的断言，同时核对上游和复写程序。
 另有 138 条分录日估值对照与排序、汇率、舍入和时间单位对照。驱动在报告中单列失败和未支持，
 并逐项校验旧版已通过的退出码、标准输出与标准错误摘要。
 
@@ -248,8 +248,8 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 180 个已通过的退出码与双流摘要为基线，另要求 regress/1066.test#24 和 regress/1177.test#31 通过。
-terminal_checks.py 的 800 条对照包含从原版夹具派生的命令，不加入 211 或 49 的原版计数。
+posting_reports.py 以 182 个已通过的退出码与双流摘要为基线，另要求 ADDED 中十项通过。
+terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 101 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
 
@@ -581,3 +581,18 @@ K="$CLI" P="$p" WORK="$WORK" EVIDENCE="$WORK/book-results" BOOK="$BOOK" bash ben
   第六组仅对复写发送九个请求，以原版顺序响应为准，核对每个工作线程都至少执行两次。
 - book_probes.py 在单文件和项目中核对直接与替代写法。lowering、internal 记录编译异常，
   expected、boundary、library 单列。直接写法修复后核对实际输出，禁止替代写法退化。
+
+### Ledger 持仓损益、固定报价与标签
+
+上面的 posting_reports.py 还运行 fixed_checks.py 和 price_precision_checks.py。
+固定报价 159 条含 11 条原例和 3 条无效输入，其中一条原例与 211 条报表重复。高精度历史汇兑
+比较 20 个双向输入，另验 10 条范围拒绝。拒绝只说明未静默截断，不计入与原程序相同的数量。
+终值驱动中的 position_cases.py 覆盖 --plopen、固定与浮动批次、报价切换、--inject、分数和舍入。
+
+```sh
+python3 -B bench/v1-repairs/book_probes.py "$CLI" "$OUT/ledger-probes.json" --ledger
+```
+
+ledger-probes 独立核对两种入口。nested 逐次下标读取遇到 L0164，改用只借用一条 Entry 的辅助函数。
+lines 在临时行序列的循环体内提前返回并传递 inout，构建报 UnsupportedNode，先绑定行序列即可运行。
+允许编译器将来直接通过并输出 ok。原 Rust Book 探针仍使用无 --ledger 的命令。
