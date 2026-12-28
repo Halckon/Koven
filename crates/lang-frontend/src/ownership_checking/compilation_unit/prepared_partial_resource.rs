@@ -89,6 +89,7 @@ pub(super) struct LatePeerClose {
 /// Receipt for a conditionally retained owner at a verified normal exit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPartialResource {
+    pub(super) guarded: Option<PreparedGuardedComplementaryResource>,
     pub(super) callable: UnitItemId,
     pub(super) control: UnitExpressionId,
     pub(super) marker: UnitOwnershipDeferredFact,
@@ -114,7 +115,14 @@ pub struct PreparedPartialResource {
     pub(super) ordinary: Vec<UnitDropFact>,
 }
 
+mod guarded;
+pub use guarded::PreparedGuardedComplementaryResource;
+
 impl PreparedPartialResource {
+    /// Exact additional outer ordinary guard, only for the closed complementary pair.
+    pub fn guarded_complementary(&self) -> Option<&PreparedGuardedComplementaryResource> {
+        self.guarded.as_ref()
+    }
     /// Branch control where the owner paths join.
     pub fn control(&self) -> UnitExpressionId {
         self.control
@@ -231,6 +239,7 @@ impl PreparedPartialResource {
 
     pub(super) fn markers(&self) -> impl Iterator<Item = UnitOwnershipDeferredFact> + '_ {
         std::iter::once(self.marker)
+            .chain(self.guarded.iter().map(|row| row.outer_marker))
             .chain(self.reinit.iter().map(|inner| inner.marker))
             .chain(
                 self.additional
@@ -323,6 +332,13 @@ impl PreparedPartialResource {
     }
 
     pub(super) fn validates(&self, key: UnitExpressionId, typed: &CompilationUnitTypes) -> bool {
+        if self
+            .guarded
+            .as_ref()
+            .is_some_and(|row| !row.validates(self, typed))
+        {
+            return false;
+        }
         let source = key.source_unit();
         let three = self.third_acquisition.is_some();
         let paired = self

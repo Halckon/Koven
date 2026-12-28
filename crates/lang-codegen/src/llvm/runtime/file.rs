@@ -17,6 +17,7 @@ use super::stdout_write::{ERRNO_ACCESSOR, declare};
 use super::*;
 
 mod directory;
+mod persistence;
 mod process_exit;
 mod read_line;
 mod time;
@@ -42,6 +43,9 @@ pub(in crate::llvm) struct FileRuntime<'ctx> {
     pub(in crate::llvm) byte: FunctionValue<'ctx>,
     pub(in crate::llvm) release: FunctionValue<'ctx>,
     pub(in crate::llvm) write: FunctionValue<'ctx>,
+    pub(in crate::llvm) write_at: FunctionValue<'ctx>,
+    pub(in crate::llvm) sync: FunctionValue<'ctx>,
+    pub(in crate::llvm) directory_sync: FunctionValue<'ctx>,
     /// SPEC-0942：`stdin.readLine` 读一行到同布局句柄。
     pub(in crate::llvm) read_line: FunctionValue<'ctx>,
     /// SPEC-0965：`Directory.list` 枚举目录到同布局句柄（打包记录 + 偏移表）。
@@ -126,6 +130,10 @@ impl<'ctx> FileRuntime<'ctx> {
             byte: natives.define_byte(llvm)?,
             release: natives.define_release(llvm)?,
             write: natives.define_write(llvm, descriptor_write)?,
+            write_at: natives
+                .define_existing(llvm, persistence::Action::WriteAt(descriptor_write))?,
+            sync: natives.define_existing(llvm, persistence::Action::FileSync)?,
+            directory_sync: natives.define_existing(llvm, persistence::Action::DirectorySync)?,
             read_line: natives.define_read_line(llvm)?,
             directory: natives.define_directory(llvm)?,
             process_exit: natives.define_process_exit(llvm)?,
@@ -679,6 +687,21 @@ impl<'ctx> Natives<'ctx> {
             libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
             &ret,
         )?;
+        let status = self.write_all_status(b, descriptor_write, descriptor, bytes, length)?;
+        self.close_with_status(b, function, descriptor, status)?;
+        b.position_at_end(out_of_memory);
+        ret(b, self.constant(ALLOCATION_FAILED))?;
+        Ok(function)
+    }
+
+    fn write_all_status(
+        &self,
+        b: &Builder<'ctx>,
+        descriptor_write: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        bytes: PointerValue<'ctx>,
+        length: IntValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
         let write_errno = self
             .call(
                 b,
@@ -689,14 +712,26 @@ impl<'ctx> Natives<'ctx> {
             .into_int_value();
         let succeeded =
             b.build_int_compare(IntPredicate::EQ, write_errno, self.constant(0), "write_ok")?;
-        let status = b
-            .build_select(
-                succeeded,
-                self.constant(0),
-                self.classify(b, write_errno)?,
-                "write_status",
-            )?
-            .into_int_value();
+        Ok(b.build_select(
+            succeeded,
+            self.constant(0),
+            self.classify(b, write_errno)?,
+            "write_status",
+        )?
+        .into_int_value())
+    }
+
+    /// Close exactly once, preserving any earlier error over a close failure.
+    fn close_with_status(
+        &self,
+        b: &Builder<'ctx>,
+        function: FunctionValue<'ctx>,
+        descriptor: IntValue<'ctx>,
+        status: IntValue<'ctx>,
+    ) -> Result<(), LlvmAdapterError> {
+        let block = |name| self.context.append_basic_block(function, name);
+        let succeeded =
+            b.build_int_compare(IntPredicate::EQ, status, self.constant(0), "operation_ok")?;
         let closed = self
             .call(b, self.close, &[descriptor.into()], "closed")?
             .into_int_value();
@@ -709,11 +744,9 @@ impl<'ctx> Natives<'ctx> {
         b.build_conditional_branch(report_close, close_failed, done)?;
         b.position_at_end(close_failed);
         let close_status = self.classify(b, self.errno_value(b)?)?;
-        ret(b, close_status)?;
+        b.build_return(Some(&close_status))?;
         b.position_at_end(done);
-        ret(b, status)?;
-        b.position_at_end(out_of_memory);
-        ret(b, self.constant(ALLOCATION_FAILED))?;
-        Ok(function)
+        b.build_return(Some(&status))?;
+        Ok(())
     }
 }

@@ -187,10 +187,10 @@ impl ResourceIntake<'_> {
         }
         let Self::Project(project) = self else {
             return matches!(self, Self::Single(_))
-                && !view
-                    .callers()
-                    .values()
-                    .any(|proof| proof.complementary_peer_drops().is_some());
+                && !view.callers().values().any(|proof| {
+                    proof.complementary_peer_drops().is_some()
+                        || proof.guarded_complementary().is_some()
+                });
         };
         // The dedicated three-source capability is not an ordinary resource,
         // Result, display, or loop admission. A validated view with any other
@@ -293,6 +293,13 @@ impl ResourceIntake<'_> {
         ) else {
             return false;
         };
+        if proof.guarded_complementary().is_some()
+            && !proof
+                .additional_column()
+                .is_some_and(|column| column.consumes_on_opposite_arm())
+        {
+            return false;
+        }
         if let Some(column) = proof.additional_column() {
             if column.consumes_on_opposite_arm() {
                 use lang_frontend::{
@@ -364,7 +371,60 @@ impl ResourceIntake<'_> {
                                 && roots.contains(&callee)
                         }
                     });
+                let guarded_sources = if let Some(guarded) = proof.guarded_complementary() {
+                    let [first, sentinel, last] = guarded.roots();
+                    let [outer_condition, inner_condition] = guarded.conditions();
+                    let [outer_selector, inner_selector] = guarded.selectors();
+                    split_siblings
+                        && project.users.is_empty()
+                        && project.user_pair.is_none()
+                        && project.production_loop_roots.is_none()
+                        && project.complementary_user_triple.is_some_and(|sources| {
+                            sources
+                                .iter()
+                                .all(|source| !project.standard.contains(source))
+                        })
+                        && [first, last] == [proof.root(), column.root()]
+                        && sentinel != first
+                        && sentinel != last
+                        && proof
+                            .ordinary()
+                            .is_some_and(|row| row.target() == UnitDropTarget::Named(sentinel))
+                        && proof.complementary_peer_drops().is_none()
+                        && proof.absent_arm() == 0
+                        && guarded.outer() != proof.control()
+                        && outer_condition != inner_condition
+                        && outer_selector != inner_selector
+                        && [first, sentinel, last, outer_selector, inner_selector]
+                            .iter()
+                            .all(|symbol| symbol.source_unit() == unit)
+                        && [
+                            guarded.outer(),
+                            outer_condition,
+                            inner_condition,
+                            guarded.output(),
+                        ]
+                        .into_iter()
+                        .chain(guarded.formations())
+                        .all(|id| id.source_unit() == unit)
+                        && markers.len() == 2
+                        && [guarded.outer(), proof.control()].iter().all(|control| {
+                            markers
+                                .iter()
+                                .filter(|marker| {
+                                    marker.expression() == *control
+                                        && marker.reason()
+                                            == OwnershipDeferredReason::ResourceLifetime
+                                })
+                                .count()
+                                == 1
+                        })
+                } else {
+                    matches!(markers, [marker] if marker.expression() == proof.control()
+                        && marker.reason() == OwnershipDeferredReason::ResourceLifetime)
+                };
                 return admitted_sources
+                    && guarded_sources
                     && owner == body
                     && column.resource() == proof.resource()
                     && column.separate_split().is_none()
@@ -412,10 +472,7 @@ impl ResourceIntake<'_> {
                                             })
                                     })
                             }))
-                    }
-                    && matches!(markers, [marker]
-                        if marker.expression() == proof.control()
-                            && marker.reason() == OwnershipDeferredReason::ResourceLifetime);
+                    };
             }
             // Distinct from SPEC-0612's single-column route; never pass a
             // two-column receipt to its kernel as if it had one column.

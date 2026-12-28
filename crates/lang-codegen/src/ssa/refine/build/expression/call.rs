@@ -261,16 +261,12 @@ impl Builder<'_, '_> {
                     self.pending_call_loans.push(loan);
                     continue;
                 }
-                let field = self
-                    .inputs
-                    .owned_inout_field(call, value_expression, parameter_type);
-                if field.is_some()
-                    || self.inputs.is_field_projection(value_expression)
+                if self.inputs.is_field_projection(value_expression)
                     || self.move_only(self.c(parameter_type))
                 {
                     // Frontend facts already prove exclusive access during the remaining
                     // arguments. Materialize storage only in the actual call block.
-                    reserved_inout.push((param_slot, value_expression, field));
+                    reserved_inout.push((param_slot, value_expression, parameter_type));
                     continue;
                 }
                 let (loan, writeback) = self.inout_argument(value_expression)?;
@@ -662,8 +658,11 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        for (param_slot, expression, field) in reserved_inout {
-            if let Some(field) = field {
+        for (param_slot, expression, parameter_type) in reserved_inout {
+            if let Some(field) = self
+                .inputs
+                .owned_inout_field(call, expression, parameter_type)
+            {
                 let loan = self.borrow_inout_field(field, &mut narrowed_owners)?;
                 lowered_slots[param_slot] = Some(loan);
                 loans.push(loan);

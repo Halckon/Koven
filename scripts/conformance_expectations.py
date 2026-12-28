@@ -588,6 +588,10 @@ def load_expectations(
             verify_static_catalog_invariants(
                 data, require_diagnostic_ranges=corpus_root.resolve() == current_corpus
             )
+            if corpus_root.resolve() == current_corpus:
+                from conformance_ordinary_census import check_ordinary_census_catalog
+
+                check_ordinary_census_catalog(corpus_root, data)
     return data
 
 

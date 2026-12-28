@@ -39,6 +39,40 @@ fn a_result_holding_a_closure_keeps_its_resource_until_the_scope_ends() {
     );
 }
 
+#[test]
+fn a_lambda_owning_a_result_keeps_the_inner_closure_resource() {
+    check(
+        r#"fun read(m: Result<() -> Int, Int>): Int =
+    when (m) { is Ok -> m.success(); is Err -> 0 }
+fun main(): Unit {
+    val m = load(Res(1))
+    val outer = move { read(m) }
+    println("${outer()}")
+    println("end")
+}
+"#,
+        b"1\nend\ndrop 1\n",
+    );
+}
+
+/// 即使同一单元内有持有资源的闭包，未用作存储的类型参数也不能延长接收端寿命。
+#[test]
+fn a_phantom_callback_parameter_does_not_keep_a_receiver_open() {
+    assert_both_native_entries(
+        &format!(
+            "import koven.concurrent.*\n{RESOURCE}{}",
+            r#"class Inbox<T>(val endpoint: Receiver<Int>)
+fun main(): Unit {
+    val (sender, receiver) = channel<Int>()
+    val unused = Inbox<() -> Int>(receiver)
+    println("${sender.send(1)}")
+}
+"#
+        ),
+        b"false\n",
+    );
+}
+
 /// 提前返回、每轮循环与替换旧值各自只析构一次。
 #[test]
 fn exits_loops_and_replacement_release_the_resource_once() {

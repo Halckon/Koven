@@ -253,9 +253,14 @@ def verify_preview_tool_sources(receipt, source_commit, evidence):
             if recorded[name] != digest:
                 raise ValueError(f"preview {lane} {name} differs from the candidate Git blob")
         # The independent consumer executes these copies from the outer ZIP.
-        for name in PREVIEW_BOOTSTRAPS:
+        bootstraps = {name: expected[f"tools/{name}"] for name in PREVIEW_BOOTSTRAPS}
+        if "binaries" in receipt["candidates"][lane]:
+            # The CI-only lifecycle probe is outside the installable archive.
+            name = "check_preview_lifecycle.py"
+            bootstraps[name] = sha256_bytes(git("cat-file", "blob", f"{source_commit}:scripts/{name}"))
+        for name, digest in bootstraps.items():
             bootstrap = evidence / f"{lane}_preview_package" / name
-            if not bootstrap.is_file() or sha256(bootstrap) != expected[f"tools/{name}"]:
+            if not bootstrap.is_file() or sha256(bootstrap) != digest:
                 raise ValueError(f"preview {lane} bootstrap {name} is missing or differs from the candidate Git blob")
     return expected
 
@@ -276,10 +281,14 @@ def verify_preview_example_evidence(receipt, source_commit, evidence):
     # The managed CI step invokes the built program directly with this argv.
     managed = next(case["artifact"] for case in row["cases"] if case["args"] == ["alpha", "你好", "tail"])
     for lane in ("macos", "linux"):
-        for stream in ("stdout", "stderr"):
-            path = evidence / f"{lane}_preview_install" / f"managed.{stream}"
-            if not path.is_file() or path.read_bytes() != managed[stream].encode("utf-8"):
-                raise ValueError(f"preview {lane} {path.name} is missing or differs from the candidate oracle")
+        labels = ["managed"]
+        if "binaries" in receipt["candidates"][lane]:
+            labels.extend(["managed.driver", "managed.rollback"])
+        for label in labels:
+            for stream in ("stdout", "stderr"):
+                path = evidence / f"{lane}_preview_install" / f"{label}.{stream}"
+                if not path.is_file() or path.read_bytes() != managed[stream].encode("utf-8"):
+                    raise ValueError(f"preview {lane} {path.name} is missing or differs from the candidate oracle")
     return expected
 
 
@@ -303,7 +312,12 @@ def verify_preview_management_evidence(receipt, source_commit, evidence):
         before = {"current": version, "versions": [{"id": version, "source_commit": source_commit, "target": target}]}
         after = {"current": None, "versions": []}
         digests[lane] = {}
-        for name, expected in zip(PREVIEW_LIFECYCLE_FILES, (before, after), strict=True):
+        states = dict(zip(PREVIEW_LIFECYCLE_FILES, (before, after), strict=True))
+        if "binaries" in receipt["candidates"][lane]:
+            legacy = f"{'0' * 40}-{target}"
+            states["managed.list.rollback.json"] = {
+                "current": legacy, "versions": [{"id": legacy, "source_commit": "0" * 40, "target": target}]}
+        for name, expected in states.items():
             path = evidence / f"{lane}_preview_install" / name
             if not path.is_file():
                 raise ValueError(f"preview {lane} {name} is missing")
@@ -437,6 +451,9 @@ def verify_actions(args, directory):
     preview_tools = verify_preview_tool_sources(preview_receipt, args.source_commit, directory)
     preview_example = verify_preview_example_evidence(preview_receipt, args.source_commit, directory)
     management = {}
+    if manager_step != MANAGE_LIFECYCLE_STEP and any(
+            "binaries" in candidate for candidate in preview_receipt["candidates"].values()):
+        raise ValueError("dual-tool Preview requires management lifecycle")
     if manager_step == MANAGE_LIFECYCLE_STEP:
         management = {"preview_management_sha256": verify_preview_management_evidence(
             preview_receipt, args.source_commit, directory,

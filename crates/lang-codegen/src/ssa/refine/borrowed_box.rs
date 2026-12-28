@@ -24,6 +24,8 @@ pub(super) struct Case {
 pub(super) struct CaseField {
     pub(super) case: Case,
     pub(super) index: usize,
+    /// 接收者的静态类型已收窄到该 case；隐式 `this` 的裸载荷名没有这一证据。
+    pub(super) typed_case: bool,
 }
 
 impl RefineInputs<'_> {
@@ -87,11 +89,12 @@ impl RefineInputs<'_> {
             return Some(symbol);
         }
         (self.typed.copyability(root) == Copyability::MoveOnly
-            && self
-                .parameters
-                .iter()
-                .zip(&self.modes)
-                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow)
+            && (self.loop_lent_binding(symbol)
+                || self
+                    .parameters
+                    .iter()
+                    .zip(&self.modes)
+                    .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
             && self
                 .typed
                 .symbol_type(symbol)
@@ -114,11 +117,7 @@ impl RefineInputs<'_> {
         let span = node.span();
         let symbol = *self.references.get(&(span.start(), span.end()))?;
         if symbol.source_unit() != self.source_unit
-            || self
-                .owned
-                .formed_owned_locals()
-                .binary_search(&symbol)
-                .is_err()
+            || !self.holds_owned_local(symbol)
             || self.parameters.contains(&symbol)
         {
             return None;
@@ -270,9 +269,62 @@ impl RefineInputs<'_> {
         else {
             return None;
         };
+        self.enum_case(*type_ref, root, symbol)
+    }
+
+    /// Every positive conjunct must have succeeded on entry to the then arm.
+    /// Do not infer a case through negation, disjunction or another control.
+    pub(super) fn borrowed_if_cases(
+        &self,
+        condition: ExpressionId,
+    ) -> Vec<(UnitExpressionId, Case)> {
+        let mut cases = Vec::new();
+        let mut work = vec![condition];
+        while let Some(id) = work.pop() {
+            let Ok(node) = self.parsed.ast().expressions().get(id) else {
+                continue;
+            };
+            match *node.payload() {
+                Expression::Group { expression } => work.push(expression),
+                Expression::Binary {
+                    left,
+                    operator: lang_frontend::parser::BinaryOperator::LogicalAnd,
+                    right,
+                    ..
+                } => {
+                    work.extend([right, left]);
+                }
+                Expression::TypeTest {
+                    expression,
+                    negated: false,
+                    type_ref,
+                    ..
+                } => {
+                    if let Some(root) = self
+                        .typed
+                        .expression_type(UnitExpressionId::new(self.source_unit, expression))
+                        .map(|ty| self.box_canonical(ty))
+                        && let Some(symbol) = self.borrowed_enum_subject(expression, root)
+                        && let Some(case) = self.enum_case(type_ref, root, symbol)
+                    {
+                        cases.push((UnitExpressionId::new(self.source_unit, id), case));
+                    }
+                }
+                _ => {}
+            }
+        }
+        cases
+    }
+
+    fn enum_case(
+        &self,
+        type_ref: lang_frontend::ast::TypeRefId,
+        root: UnitTypeId,
+        symbol: UnitSymbolId,
+    ) -> Option<Case> {
         let ty = self
             .typed
-            .type_ref_type(UnitTypeRefId::new(self.source_unit, *type_ref))?;
+            .type_ref_type(UnitTypeRefId::new(self.source_unit, type_ref))?;
         let UnitTypeKind::EnumCase { case, root: owner } = self.typed.types().get(ty)? else {
             return None;
         };
@@ -345,6 +397,7 @@ impl RefineInputs<'_> {
         Some(CaseField {
             case: Case { symbol, root, case },
             index,
+            typed_case: known_case.is_some(),
         })
     }
 

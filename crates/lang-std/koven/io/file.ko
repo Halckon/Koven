@@ -7,6 +7,7 @@ package koven.io
 // 因此与 File 同处本源；-7 表示 EOF 前没有任何字节。
 // SPEC-0965：Directory.list 同样复用句柄原语（directoryLoad 交出同布局的打包句柄）；
 // -4 表示条目数超过 maxEntries，-8 负的宿主文件大小，-9 打包结果超过 Int 上限。
+// SPEC-1432：-10 表示定位写越过文件末尾，对外映射到 InvalidInput。
 
 private fun completeFileOperation(): Unit {}
 
@@ -64,7 +65,30 @@ private fun fileWriteAll(path: String, bytes: Array<UByte>, own operation: Strin
     return Err(fileStatusError(status, operation, path))
 }
 
+private fun fileMutationResult(status: Int, own operation: String, path: String): Result<Unit, IoError> {
+    if (status == 0) { return Ok(completeFileOperation()) }
+    if (status == -10) {
+        return Err(IoError(IoErrorKind.InvalidInput, operation, path.clone(), "write outside file bounds"))
+    }
+    return Err(fileStatusError(status, operation, path))
+}
+
 public object File {
+    public fun writeBytesAt(path: String, offset: Long, bytes: Array<UByte>): Result<Unit, IoError> {
+        if (fileHasNul(path) || offset < 0L || offset > 9223372036854775807L - bytes.size.toLong()) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.writeBytesAt", path.clone(), "invalid path or byte range"))
+        }
+        val status = fileWriteAt(path, offset, bytes)
+        return fileMutationResult(status, "File.writeBytesAt", path)
+    }
+
+    public fun sync(path: String): Result<Unit, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "File.sync", path.clone(), "path contains NUL"))
+        }
+        return fileMutationResult(fileSync(path), "File.sync", path)
+    }
+
     public fun readBytes(path: String, maxBytes: Int): Result<Array<UByte>, IoError> =
         fileReadAll(path, maxBytes, "File.readBytes")
 
@@ -260,6 +284,21 @@ private fun directoryEntries(path: String, maxEntries: Int): Result<Array<Direct
 }
 
 public object Directory {
+    public fun sync(path: String): Result<Unit, IoError> {
+        if (fileHasNul(path)) {
+            return Err(IoError(IoErrorKind.InvalidInput, "Directory.sync", path.clone(), "path contains NUL"))
+        }
+        // Strip redundant separators so O_NOFOLLOW still checks the final directory.
+        val length = textByteLength(path)
+        var end = length
+        while (end > 1 && textByteAt(path, end - 1).toInt() == 47) { end = end - 1 }
+        if (end != length) {
+            val dir = textCopySlice(path, 0, end)
+            return fileMutationResult(directorySync(dir), "Directory.sync", path)
+        }
+        return fileMutationResult(directorySync(path), "Directory.sync", path)
+    }
+
     // Guide 13：非递归，排除 . 与 ..，结果无顺序保证；读取元信息不跟随链接。
     public fun list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError> =
         directoryEntries(path, maxEntries)

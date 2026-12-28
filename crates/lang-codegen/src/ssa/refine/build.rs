@@ -131,6 +131,7 @@ pub(super) struct Builder<'i, 'a> {
     types: &'i RefineTypes<'i>,
     body: RefinedBody,
     nullable_lexical_phase: partial_resource::nullable_lexical::Phase,
+    guarded_partial_phase: partial_resource::guarded_complementary::Phase,
     partial_resource_carrier: Option<partial_resource::PartialResourceCarrier>,
     partial_resource_reinit: Option<partial_resource::PartialReinitCarrier>,
     partial_resource_consumed: bool,
@@ -148,6 +149,7 @@ pub(super) struct Builder<'i, 'a> {
     borrowed: BTreeMap<UnitSymbolId, Slot>,
     /// `borrow var` 游标及其别名所属的根 loan。
     cursors: borrow_cursor::CursorRoots,
+    borrowed_if_guards: BTreeMap<UnitExpressionId, super::borrowed_box::Case>,
     borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,

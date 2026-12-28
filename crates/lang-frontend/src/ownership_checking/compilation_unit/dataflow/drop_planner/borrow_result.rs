@@ -132,6 +132,8 @@ impl DropPlanner<'_, '_> {
         borrowed_roots: &mut Vec<UnitSymbolId>,
         state: &mut ValueState,
     ) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::call(self, id, state, false);
         state.pending_capture_borrows.retain(|borrow| {
             if borrow.call != id {
                 return true;

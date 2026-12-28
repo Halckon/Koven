@@ -138,6 +138,7 @@ jobs:
               - 'scripts/preview_host.py'
               - 'scripts/preview_manager.py'
               - 'scripts/check_preview_install.py'
+              - 'scripts/check_preview_lifecycle.py'
               - 'scripts/install_preview_dependencies.sh'
               - 'scripts/install_ci_llvm.sh'
               - 'scripts/tests/test_preview_*.py'
@@ -985,7 +986,9 @@ jobs:
       - name: Install matching standard library copyright materials
         run: rustup component add rust-docs
       - name: Build source-traceable release candidate
-        run: python3 scripts/package_preview.py --output "$RUNNER_TEMP/preview-producer"
+        run: |
+          python3 scripts/package_preview.py --output "$RUNNER_TEMP/preview-producer"
+          cp scripts/check_preview_lifecycle.py "$RUNNER_TEMP/preview-producer/"
       - name: Upload this run's candidate and bootstrap
         id: candidate
         uses: actions/upload-artifact@v7
@@ -996,6 +999,7 @@ jobs:
             ${{ runner.temp }}/preview-producer/*.sha256
             ${{ runner.temp }}/preview-producer/check_preview_install.py
             ${{ runner.temp }}/preview-producer/preview_manager.py
+            ${{ runner.temp }}/preview-producer/check_preview_lifecycle.py
           if-no-files-found: error
       - name: Preserve producer evidence
         if: always()
@@ -1039,45 +1043,10 @@ jobs:
         env:
           KOVEN_PREVIEW_LIBXML2_EVIDENCE: '1'
         run: |
-          manager="$RUNNER_TEMP/preview-download/preview_manager.py"
-          evidence="$RUNNER_TEMP/preview-consumer-evidence"
-          root="$evidence/managed 中文"
-          python3 "$manager" --root "$root" install \
+          python3 "$RUNNER_TEMP/preview-download/check_preview_lifecycle.py" \
             --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
-            --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 > "$RUNNER_TEMP/managed.json"
-          version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/managed.json")
-          python3 "$manager" --root "$root" use "$version"
-          python3 "$manager" --root "$root" list > "$evidence/managed.list.before.json"
-          test -x "$root/current/bin/kovenc"
-          before=$(readlink "$root/current")
-          printf 'corrupt\n' > "$RUNNER_TEMP/invalid.sha256"
-          if python3 "$manager" --root "$root" install \
-            --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
-            --sha256 "$RUNNER_TEMP/invalid.sha256"; then
-            echo 'corrupt package unexpectedly installed' >&2
-            exit 1
-          fi
-          test "$(readlink "$root/current")" = "$before"
-          (
-            cd "$root/current/examples/parameter-report"
-            "$root/current/bin/kovenc" build --project project.toml --entry app.main -o "$RUNNER_TEMP/managed-program"
-          )
-          "$RUNNER_TEMP/managed-program" alpha 你好 tail > "$RUNNER_TEMP/preview-consumer-evidence/managed.stdout" \
-            2> "$RUNNER_TEMP/preview-consumer-evidence/managed.stderr"
-          python3 - "$root/current/examples/parameter-report/contract.json" "$RUNNER_TEMP/preview-consumer-evidence" <<'PYCODE'
-          import json, pathlib, sys
-          row = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          expected = next(case['artifact'] for case in row['cases'] if case['args'] == ['alpha', '你好', 'tail'])
-          evidence = pathlib.Path(sys.argv[2])
-          assert expected['exit'] == 0
-          for stream in ('stdout', 'stderr'):
-              assert (evidence / ('managed.' + stream)).read_bytes() == expected[stream].encode('utf-8')
-          PYCODE
-          python3 "$manager" --root "$root" deactivate
-          python3 "$manager" --root "$root" uninstall "$version"
-          [[ ! -e "$root/current" && ! -L "$root/current" ]]
-          [[ ! -e "$root/versions/$version" && ! -L "$root/versions/$version" ]]
-          python3 "$manager" --root "$root" list > "$evidence/managed.list.after.json"
+            --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 \
+            --evidence "$RUNNER_TEMP/preview-consumer-evidence"
       - name: Preserve installation and command evidence
         if: always()
         uses: actions/upload-artifact@v7
@@ -1114,7 +1083,9 @@ jobs:
       - name: Install matching standard library copyright materials
         run: rustup component add rust-docs
       - name: Build source-traceable release candidate
-        run: /usr/bin/python3 scripts/package_preview.py --output "$RUNNER_TEMP/preview-producer"
+        run: |
+          /usr/bin/python3 scripts/package_preview.py --output "$RUNNER_TEMP/preview-producer"
+          cp scripts/check_preview_lifecycle.py "$RUNNER_TEMP/preview-producer/"
         env:
           KOVEN_PREVIEW_LIBXML2_EVIDENCE: '1'
       - name: Upload this run's candidate and bootstrap
@@ -1127,6 +1098,7 @@ jobs:
             ${{ runner.temp }}/preview-producer/*.sha256
             ${{ runner.temp }}/preview-producer/check_preview_install.py
             ${{ runner.temp }}/preview-producer/preview_manager.py
+            ${{ runner.temp }}/preview-producer/check_preview_lifecycle.py
           if-no-files-found: error
       - name: Preserve producer evidence
         if: always()
@@ -1174,45 +1146,10 @@ jobs:
         env:
           KOVEN_PREVIEW_LIBXML2_EVIDENCE: '1'
         run: |
-          manager="$RUNNER_TEMP/preview-download/preview_manager.py"
-          evidence="$RUNNER_TEMP/preview-consumer-evidence"
-          root="$evidence/managed 中文"
-          /usr/bin/python3 "$manager" --root "$root" install \
+          /usr/bin/python3 "$RUNNER_TEMP/preview-download/check_preview_lifecycle.py" \
             --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
-            --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 > "$RUNNER_TEMP/managed.json"
-          version=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/managed.json")
-          /usr/bin/python3 "$manager" --root "$root" use "$version"
-          /usr/bin/python3 "$manager" --root "$root" list > "$evidence/managed.list.before.json"
-          test -x "$root/current/bin/kovenc"
-          before=$(readlink "$root/current")
-          printf 'corrupt\n' > "$RUNNER_TEMP/invalid.sha256"
-          if /usr/bin/python3 "$manager" --root "$root" install \
-            --archive "$RUNNER_TEMP/preview-download/"*.tar.gz \
-            --sha256 "$RUNNER_TEMP/invalid.sha256"; then
-            echo 'corrupt package unexpectedly installed' >&2
-            exit 1
-          fi
-          test "$(readlink "$root/current")" = "$before"
-          (
-            cd "$root/current/examples/parameter-report"
-            "$root/current/bin/kovenc" build --project project.toml --entry app.main -o "$RUNNER_TEMP/managed-program"
-          )
-          "$RUNNER_TEMP/managed-program" alpha 你好 tail > "$RUNNER_TEMP/preview-consumer-evidence/managed.stdout" \
-            2> "$RUNNER_TEMP/preview-consumer-evidence/managed.stderr"
-          /usr/bin/python3 - "$root/current/examples/parameter-report/contract.json" "$RUNNER_TEMP/preview-consumer-evidence" <<'PYCODE'
-          import json, pathlib, sys
-          row = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          expected = next(case['artifact'] for case in row['cases'] if case['args'] == ['alpha', '你好', 'tail'])
-          evidence = pathlib.Path(sys.argv[2])
-          assert expected['exit'] == 0
-          for stream in ('stdout', 'stderr'):
-              assert (evidence / ('managed.' + stream)).read_bytes() == expected[stream].encode('utf-8')
-          PYCODE
-          /usr/bin/python3 "$manager" --root "$root" deactivate
-          /usr/bin/python3 "$manager" --root "$root" uninstall "$version"
-          [[ ! -e "$root/current" && ! -L "$root/current" ]]
-          [[ ! -e "$root/versions/$version" && ! -L "$root/versions/$version" ]]
-          /usr/bin/python3 "$manager" --root "$root" list > "$evidence/managed.list.after.json"
+            --sha256 "$RUNNER_TEMP/preview-download/"*.sha256 \
+            --evidence "$RUNNER_TEMP/preview-consumer-evidence"
       - name: Preserve installation and command evidence
         if: always()
         uses: actions/upload-artifact@v7

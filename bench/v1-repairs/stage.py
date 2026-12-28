@@ -1,0 +1,84 @@
+"""Build a fresh program checkout. Preserve SPEC-1416 as a separate input."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+
+SURVEY = "1acda016f2784af1ed9c27faf22a32bf3b045143"
+HERE = Path(__file__).resolve().parent
+
+
+def export_survey(destination, repository):
+    destination.mkdir()
+    with subprocess.Popen(["git", "archive", SURVEY, "bench/v1", "scripts"],
+                          cwd=repository, stdout=subprocess.PIPE) as process:
+        with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+            archive.extractall(destination, filter="data")
+        if process.wait():
+            raise ValueError(f"missing survey commit {SURVEY}")
+    return destination / "bench/v1"
+
+
+def source_digest(target):
+    """Detect even a successful git apply that skipped paths under a parent worktree."""
+    digest = hashlib.sha256()
+    for file in sorted(target.rglob("*.ko")):
+        digest.update(file.relative_to(target).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def stage(destination, repository, base_only=False, before_fx=False, before_reports=False):
+    target = export_survey(destination, repository)
+    programs = HERE / "programs"
+    # The patches are relative to the pinned export, never to the caller's Git index.
+    def apply(names, expected):
+        subprocess.run(["git", "apply", "--no-index", "--whitespace=error",
+                        *(programs / f"{name}.patch" for name in names)], cwd=target, check=True,
+                       env={**os.environ, "GIT_CEILING_DIRECTORIES": str(target.resolve().parent)})
+        if source_digest(target) != expected:
+            raise ValueError(f"staged Koven programs differ after {names}")
+
+    apply(("matmul", "network", "text"),
+          "61c3343be34daa605cc4f925b5c9eccab267612c219ac8de91bdd73818646444")
+    if not base_only:
+        apply(("wal", "ledger"),
+              "053713ee3cc3b2488120be8732b88d1be7b229e8a1e2fb67cd676a81396cf5dd")
+        if not before_fx:
+            apply(("ledger-fx",),
+                  "cb723e1c0c24c43c40aa601b11656f84a7f403d1b5a7b1876d2a34fde7195bc0")
+            if not before_reports:
+                apply(("ledger-reports",),
+                      "e7667a4779d7cf7ba1363ba25710ed9890bb87d088ac6d0038a74f23f7aa90e7")
+                apply(("wc",),
+                      "1876e68e352bd6c315a2e4e9c2ba68b95e14bf425e47bb47ef6c8c2cae4f29b0")
+                apply(("byte-streams",),
+                      "30707c1eb49dc9de17f4e8d01ef124a199739f1459260e006063340943fcf9c1")
+                apply(("ledger-groups",),
+                      "db210393ab783f4cd4ba6707c6465ce80d70419ebd85dc1c03290c8aef261d00")
+                apply(("ledger-register",),
+                      "458727adc5ef8a0bffc274e1d67f5fc7e5f380f34642e07ec501bb6f9f9028ac")
+                apply(("goawk-utf8",),
+                      "b3167b2eec275c9184b561dd9aad649669d34064fa5d1f34715fcccbeae1ec70")
+    for path in programs.glob("*.py"):
+        shutil.copyfile(path, target / path.name)
+    return target
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("--repository", type=Path, default=HERE.parents[1],
+                        help="Git checkout containing the pinned validation commit")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument("--base-only", action="store_true",
+                        help="export the pre-positioned-write SPEC-1424 programs")
+    variants.add_argument("--before-fx", action="store_true",
+                          help="export the a8939eb31 Ledger and positioned WAL sources")
+    variants.add_argument("--before-reports", action="store_true",
+                          help="export the Ledger report sources merged in PR #997")
+    args = parser.parse_args()
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx, args.before_reports))

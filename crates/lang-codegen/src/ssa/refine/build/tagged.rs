@@ -1,5 +1,6 @@
 //! Copyable enums in the refined CFG (SPEC-0356 step 3): case construction, case tests on
 //! the discriminant and smart-cast payload reads through the case's payload place.
+mod borrowed_case;
 mod when_subject;
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
@@ -24,21 +25,6 @@ use crate::ssa::{
 };
 
 impl Builder<'_, '_> {
-    pub(super) fn borrowed_case_loan(
-        &self,
-        case: crate::ssa::refine::borrowed_box::Case,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        self.borrowed_cases
-            .iter()
-            .rev()
-            .find_map(|(active, loan)| {
-                (*active == case && self.active_views.iter().any(|view| view.slot == *loan))
-                    .then_some(*loan)
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-    }
-
     pub(super) fn enum_signature(
         &self,
         root: UnitTypeId,
@@ -341,19 +327,25 @@ impl Builder<'_, '_> {
             operands.push(inner);
         }
         let inner_span = self.span(inner);
-        let owner = match self.node(inner)?.0 {
-            Expression::This => self.this_value_of(root, inner_span)?,
-            Expression::Name => self.name(inner, inner_span)?,
-            _ => match self.expression_inner(inner)? {
-                Lowered::Value(slot) => slot,
-                Lowered::Diverged => return Ok(Lowered::Diverged),
-                Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, inner_span)),
+        let owner = match self.inputs.borrowed_enum_subject(inner, root) {
+            Some(symbol) => self.borrowed_enum_loan(root, symbol, inner_span)?,
+            None => match self.node(inner)?.0 {
+                Expression::This => self.this_value_of(root, inner_span)?,
+                Expression::Name => self.name(inner, inner_span)?,
+                _ => match self.expression_inner(inner)? {
+                    Lowered::Value(slot) => slot,
+                    Lowered::Diverged => return Ok(Lowered::Diverged),
+                    Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, inner_span)),
+                },
             },
         };
         let result = self.type_test(owner, root, type_ref, negated, span)?;
         for op in operands.into_iter().rev() {
             self.register_temporary(op, owner)?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
+        }
+        if inner != operand && self.move_only(root) {
+            self.clear_temporary_group_aliases(operand, self.unit(operand), owner)?;
         }
         Ok(Lowered::Value(result))
     }
@@ -397,7 +389,7 @@ impl Builder<'_, '_> {
             if self.move_only(self.c(projection.ty())) {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
-            let base = self.borrowed_case_loan(field.case, span)?;
+            let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
@@ -411,7 +403,9 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            for loan in std::iter::once(loan).chain(proof) {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
             if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {
                 self.drops(UnitDropPoint::AfterExpression(receiver))?;
             }

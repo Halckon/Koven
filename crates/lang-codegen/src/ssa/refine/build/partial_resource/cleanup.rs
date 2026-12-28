@@ -10,6 +10,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         let invalid = || error(LoweringErrorKind::InvalidModel, span);
         let proof = self.inputs.partial_resource;
+        if proof.is_some_and(|proof| proof.guarded.is_some()) {
+            return self.finish_guarded_partial(carrier, point, span);
+        }
         if let Some(rows) = proof.and_then(|proof| proof.three_owner_normal_drops) {
             if carrier.point != point
                 || carrier.ordinary.is_some()

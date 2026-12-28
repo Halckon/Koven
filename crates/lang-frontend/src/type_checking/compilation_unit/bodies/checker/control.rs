@@ -95,6 +95,14 @@ impl BodyChecker<'_> {
             });
         }
         let normal_return = match value {
+            // Guide 03：`return Unit` 与裸 `return` 等价；其他带值形式仍报 L0087。
+            Some(value)
+                if self.is_builtin(return_type, BuiltinType::Unit)
+                    && self.is_unit_value(source, value) =>
+            {
+                self.check_expression(source, value, None, None, return_type)?;
+                true
+            }
             Some(value) if self.is_builtin(return_type, BuiltinType::Unit) => {
                 self.check_expression(source, value, None, None, return_type)?;
                 let primary = self
@@ -206,6 +214,7 @@ impl BodyChecker<'_> {
         unit_lambda_tail: bool,
     ) -> Result<ExpressionCheck, CompilationUnitTypeError> {
         let source = expression.source_unit();
+        let diagnostics = self.diagnostics.len();
         let boolean = self.builtin(BuiltinType::Boolean);
         use crate::type_checking::flow_effects::result_edges::{
             bypassed_result_writes, splits_boolean_writes,
@@ -303,6 +312,14 @@ impl BodyChecker<'_> {
                         self.flow_facts = baseline;
                         self.flow_facts
                             .apply_conditions(self.signatures.types(), &false_facts);
+                    }
+                    if then_reachable
+                        && else_reachable
+                        && !then_falls
+                        && self.is_builtin(then_result.ty, BuiltinType::Nothing)
+                        && self.diagnostics.len() == diagnostics
+                    {
+                        self.retain_guard_complement(source, condition, &true_facts)?;
                     }
                 }
                 (false, false) => self.flow_facts = baseline,

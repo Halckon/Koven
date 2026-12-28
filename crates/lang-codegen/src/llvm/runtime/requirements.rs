@@ -198,10 +198,10 @@ impl RuntimeRequirements {
                         requirements.needs_allocation = true;
                         requirements.needs_abort = true;
                     }
-                    Operation::StdoutWrite { .. } => {
+                    Operation::StdoutWrite { .. } | Operation::StreamWriteBytes { stderr: false, .. } => {
                         requirements.needs_stdout_write = true;
                     }
-                    Operation::StderrWrite { .. } => {
+                    Operation::StderrWrite { .. } | Operation::StreamWriteBytes { stderr: true, .. } => {
                         requirements.needs_stderr_write = true;
                     }
                     // 逐字节读取在越界时 Abort。

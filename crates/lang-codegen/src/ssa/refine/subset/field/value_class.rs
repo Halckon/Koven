@@ -153,9 +153,14 @@ impl Checker<'_, '_> {
         typed.expression_category(id) == Some(ExpressionCategory::Temporary)
             && (typed.construction(id).is_some()
                 || typed.call(id).is_some_and(|call| {
-                    matches!(call.target(), UnitCallTarget::Declaration(_))
-                        && call.receiver().is_none()
-                        && call.result_source() == CallableResultSource::Owned
+                    call.result_source() == CallableResultSource::Owned
+                        && match (call.target(), call.receiver()) {
+                            (UnitCallTarget::Declaration(_), None) => true,
+                            (UnitCallTarget::Symbol(_), Some(receiver)) => {
+                                receiver.mode() == ParameterMode::Borrow
+                            }
+                            _ => false,
+                        }
                 }))
     }
 
@@ -212,7 +217,7 @@ impl Checker<'_, '_> {
         };
         let owned = self.inputs.owned;
         match self.parameter_mode(symbol) {
-            None => owned.formed_owned_locals().binary_search(&symbol).is_ok(),
+            None => self.inputs.holds_owned_local(symbol),
             Some(ParameterMode::Value) => {
                 owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
             }

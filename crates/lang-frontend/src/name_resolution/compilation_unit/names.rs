@@ -706,7 +706,8 @@ impl<'a> UnitResolver<'a> {
                                         .then(|| self.builtin_target(Namespace::Type, name))
                                         .flatten()
                                         .map(|target| (Namespace::Type, target))
-                                    });
+                                    })
+                                    .or_else(|| self.unit_value_target(source, &reference, name));
                                 if let Some((namespace, target)) = builtin {
                                     self.suppressed_unresolved[source_index]
                                         .insert(span_key(reference.span()));

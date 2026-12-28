@@ -476,6 +476,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.shared_string_scalar_forward().is_some()
                 || checker.direct_owned_parameter_identity()
                 || checker.empty_owned_class_sink()
+                || checker.empty_shared_class_body()
                 || checker.guarded_literal_string_return()
                 || checker.closed_string_binary_return()
                 || checker.qualified_super_string_concat().is_some()

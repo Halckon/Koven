@@ -30,6 +30,8 @@ fn diag(start: usize, end: usize, code: &str, unsupported: bool) -> FrontendDiag
         end,
         code: code.to_owned(),
         unsupported,
+        prior_move: None,
+        selected_parameter: None,
         labels: Vec::new(),
     }
 }
@@ -45,6 +47,8 @@ fn diag_with_labels(
         end,
         code: code.to_owned(),
         unsupported: false,
+        prior_move: None,
+        selected_parameter: None,
         labels,
     }
 }

@@ -455,7 +455,15 @@ impl Checker<'_, '_> {
                 }
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
+                let case_mark = self.borrowed_cases.len();
+                self.borrowed_cases.extend(
+                    self.inputs
+                        .borrowed_if_cases(condition)
+                        .into_iter()
+                        .map(|(_, case)| case),
+                );
                 let then_ok = !reaches_then || self.statement(then_branch);
+                self.borrowed_cases.truncate(case_mark);
                 let then_views = self.view_symbols.clone();
                 self.view_symbols = saved.clone();
                 self.note_else_view(condition);
@@ -722,6 +730,10 @@ impl Checker<'_, '_> {
 
     pub(super) fn name(&mut self, expression: ExpressionId) -> bool {
         if self.object_name(expression) || self.known_function(expression) {
+            self.migrated = true;
+            return true;
+        }
+        if self.inputs.is_unit_value(expression) {
             self.migrated = true;
             return true;
         }

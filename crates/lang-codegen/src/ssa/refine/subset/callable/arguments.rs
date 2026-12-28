@@ -183,7 +183,7 @@ impl Checker<'_, '_> {
                             .borrowed_box_operand(self.id(call), self.id(value), parameter)
                 {
                     self.migrated = true;
-                    return self.borrowed_cases.contains(&field.case);
+                    return self.active_borrowed_case(&field);
                 }
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)

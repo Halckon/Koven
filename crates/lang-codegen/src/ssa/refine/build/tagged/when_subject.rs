@@ -1,7 +1,54 @@
-//! Reuse the exact declared enum storage for a surviving active-case name.
+//! Project active enum cases from the exact declared owner or shared loan.
 use super::*;
 
 impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn borrowed_enum_loan(
+        &self,
+        root_ty: UnitTypeId,
+        symbol: UnitSymbolId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let loan = if self
+            .inputs
+            .borrowed_enum_this(root_ty)
+            .is_some_and(|(_, receiver)| receiver == symbol)
+        {
+            self.receiver
+        } else {
+            self.borrowed.get(&symbol).copied()
+        }
+        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        if self.body.slots[loan.0]
+            != (EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: self.ssa_type(root_ty, span)?,
+            })
+        {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(loan)
+    }
+
+    pub(in crate::ssa::refine::build) fn select_borrowed_case(
+        &mut self,
+        case: crate::ssa::refine::borrowed_box::Case,
+        loan: Slot,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let (_, variant, payload) = self.variant(case.root, case.case, span)?;
+        self.value(
+            ROp::TaggedPayloadPlace {
+                owner: loan,
+                variant,
+            },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target: payload,
+            },
+            span,
+        )
+    }
+
     pub(in crate::ssa::refine::build) fn when_enum_root(
         &self,
         subject: ExpressionId,

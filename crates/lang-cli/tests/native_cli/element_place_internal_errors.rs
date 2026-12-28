@@ -8,8 +8,12 @@ use super::*;
 
 #[path = "element_place_internal_errors/field_index_branch.rs"]
 mod field_index_branch;
+#[path = "element_place_internal_errors/field_receiver.rs"]
+mod field_receiver;
 #[path = "element_place_internal_errors/indexed_compound_rhs.rs"]
 mod indexed_compound_rhs;
+#[path = "element_place_internal_errors/survey.rs"]
+mod survey;
 
 /// 写出同一程序的单文件与 `package app` project 两种入口，返回两次 `kovenc <command>` 的输出。
 fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {

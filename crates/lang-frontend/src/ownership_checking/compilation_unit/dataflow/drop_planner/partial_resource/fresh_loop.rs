@@ -383,6 +383,7 @@ impl Watch {
                     && callback_site.is_none()
                     && expected.is_some_and(|guard| {
                         matches!(guard.role, TransferExit::Continue | TransferExit::Break)
+                            || (guard.role == TransferExit::Return && entry.values.len() == 2)
                     }) =>
             {
                 let mut probe = outer_candidate?;
@@ -590,6 +591,19 @@ impl Watch {
 
     // Observe after existing loan cleanup and lexical drops. This record only
     // describes the physical edge; it never discharges the deferred marker.
+    pub(in crate::ownership_checking::compilation_unit::dataflow) fn before_outer_return(
+        &mut self,
+        checker: &Checker<'_>,
+        scope: Option<UnitStatementId>,
+        jump: ExpressionId,
+        boundaries: &[usize],
+        state: &ValueState,
+    ) {
+        if let Some(outer) = self.outer.as_mut() {
+            outer.before_return(checker, scope, jump, boundaries, state);
+        }
+    }
+
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn observe_transfer(
         &mut self,
         checker: &Checker<'_>,

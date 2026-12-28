@@ -285,6 +285,11 @@ impl<'a> CallablePlanner<'a> {
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
             if let Some(choice) = self.owned.map_callback_choice(call) {
+                #[cfg(test)]
+                crate::ssa::refine::route_gate_trace::callback_gate(
+                    node.span(),
+                    "freeze-inline-choice-visited-before-proof",
+                );
                 let arms = choice.arms();
                 if choice.points() != (call, action, action)
                     || choice.loan().call() != call
@@ -309,7 +314,17 @@ impl<'a> CallablePlanner<'a> {
                 )?;
                 continue;
             }
-            if let Some(token) = self.origin(caller, substitutions, action, pending, action_span)? {
+            let origin = self.origin(caller, substitutions, action, pending, action_span);
+            #[cfg(test)]
+            crate::ssa::refine::route_gate_trace::callback_gate(
+                node.span(),
+                match &origin {
+                    Ok(Some(_)) => "freeze-origin-returned-concrete",
+                    Ok(None) => "freeze-origin-returned-incoming-view",
+                    Err(_) => "freeze-origin-rejected",
+                },
+            );
+            if let Some(token) = origin? {
                 self.plan
                     .runtime_callbacks
                     .entry(caller)

@@ -35,6 +35,8 @@ fn text_primitive_signatures_never_return_raw_bytes() {
         StandardPrimitiveKind::CopySlice,
         StandardPrimitiveKind::StdoutWrite,
         StandardPrimitiveKind::StderrWrite,
+        StandardPrimitiveKind::StdoutWriteBytes,
+        StandardPrimitiveKind::StderrWriteBytes,
     ]
     .into_iter()
     .chain(super::FileOperation::ALL.map(StandardPrimitiveKind::File))
@@ -66,7 +68,7 @@ fn math_primitive_signatures_keep_their_float_width() {
     }
 }
 
-/// SPEC-0926：文件原语只交换标量句柄与借用的 String/字节数组；只有 `fileWrite` 读取字节数组，
+/// SPEC-0926：文件原语只交换标量句柄与借用的 String/字节数组；`fileWrite` 与 `fileWriteAt` 读取字节数组，
 /// 只有 `fileLoadedByte` 产出 UByte，`fileLoad`、`stdinReadLine` 与 `directoryLoad` 产出 Long 句柄，
 /// 其余结果都是 Int。
 #[test]
@@ -76,7 +78,10 @@ fn file_primitive_signatures_exchange_only_scalars_and_borrowed_inputs() {
     for operation in FileOperation::ALL {
         let (params, result) = StandardPrimitiveKind::File(operation).signature();
         let reads_bytes = params.iter().any(|param| matches!(param, Bytes));
-        assert_eq!(reads_bytes, operation == FileOperation::Write);
+        assert_eq!(
+            reads_bytes,
+            matches!(operation, FileOperation::Write | FileOperation::WriteAt)
+        );
         let expected = match operation {
             FileOperation::LoadedByte => BuiltinType::UByte,
             FileOperation::Load

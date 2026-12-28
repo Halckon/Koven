@@ -203,6 +203,137 @@ fun sinkSecond(own item: Guard): Unit { println("take second") }
     }
 }
 
+// A strictly test-only neighbor of the existing three-source complementary
+// case. The original inner control and both actual sibling declarations stay
+// unchanged. The additional outer disabled path retains *both* owners, so it
+// cannot be assumed to have the existing two-edge complementary receipt.
+fn guarded_split_sink_caller() -> String {
+    let caller = split_sink_caller();
+    let signature = "fun work(takeFirst: Boolean): Unit";
+    let inner = "if (takeFirst) { sinkFirst(first) } else { sinkSecond(second) }";
+    let calls = "work(false)\n    work(true)";
+    for exact in [signature, inner, calls] {
+        assert_eq!(caller.matches(exact).count(), 1);
+    }
+    caller
+        .replacen(signature, "fun work(enabled: Boolean, takeFirst: Boolean): Unit", 1)
+        .replacen(inner, &format!("if (enabled) {{ {inner} }}"), 1)
+        .replacen(calls, "work(false, false)\n    work(false, true)\n    work(true, false)\n    work(true, true)", 1)
+}
+
+#[test]
+fn guarded_complementary_split_siblings_keep_both_or_retire_one() {
+    let project = TestProject::create("cf01-project-guarded-split-siblings");
+    let manifest = project.manifest(&["src"]);
+    write_split_sink_sources(&project, &guarded_split_sink_caller());
+    let executable = project.join("guarded");
+    // First observe the actual public check and emit paths with no alternate
+    // admission. Capture real diagnostics, or, only if both succeed, execute
+    // the exact emitted artifact. A rejection must remain a failed positive
+    // probe rather than being relabeled as a behavioral success.
+    let checked = run([
+        OsStr::new("--message-format=json"),
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    let built = project_build(&manifest, "main", &executable, Some("json"));
+    println!(
+        "guarded CF-01 actual check status={:?} stdout={} stderr={}",
+        checked.status,
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr),
+    );
+    println!(
+        "guarded CF-01 actual build status={:?} stdout={} stderr={}",
+        built.status,
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr),
+    );
+    assert_no_build_temporaries(project.path());
+    if !checked.status.success() || !built.status.success() {
+        assert!(
+            !built.status.success(),
+            "unexpected build after failed check"
+        );
+        assert!(
+            !executable.exists(),
+            "failed Project admission left an artifact"
+        );
+        panic!(
+            "guarded CF-01 rejected by actual ordinary Project check/build; not a contract pass"
+        );
+    }
+    assert!(executable.is_file());
+    assert!(checked.stderr.is_empty(), "{checked:?}");
+    assert!(built.stderr.is_empty(), "{built:?}");
+    let actual = Command::new(&executable)
+        .output()
+        .expect("actual Project artifact runs");
+    assert_eq!(actual.status.code(), Some(0), "{actual:?}");
+    assert!(actual.stderr.is_empty(), "{actual:?}");
+    // Both disabled combinations keep both owners. Enabled combinations each
+    // consume precisely one root at its real sink before the join, with
+    // the remaining lexical owners retiring in reverse declaration order.
+    assert_eq!(
+        actual.stdout,
+        b"join\nsecond\nsentinel\nfirst\njoin\nsecond\nsentinel\nfirst\ntake second\nsecond\njoin\nsentinel\nfirst\ntake first\nfirst\njoin\nsecond\nsentinel\n",
+    );
+}
+
+#[test]
+fn guarded_complementary_split_siblings_do_not_restore_maybe_moved_roots() {
+    let caller = guarded_split_sink_caller();
+    assert_eq!(caller.matches("println(\"join\")").count(), 1);
+    for (reuse, root) in [
+        ("sinkFirst(first)", "first"),
+        ("sinkSecond(second)", "second"),
+    ] {
+        let source = caller.replacen("println(\"join\")", reuse, 1);
+        let injected_start = caller.find("println(\"join\")").unwrap();
+        let start = (injected_start + reuse.find('(').unwrap() + 1) as u64;
+        let project = TestProject::create("cf01-project-guarded-split-maybe-moved");
+        let manifest = project.manifest(&["src"]);
+        write_split_sink_sources(&project, &source);
+        let executable = project.join("must-not-build");
+        for output in [
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            project_build(&manifest, "main", &executable, Some("json")),
+        ] {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(
+                !executable.exists(),
+                "rejected guarded source emitted an artifact"
+            );
+            assert_no_build_temporaries(project.path());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let first_error = stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|diagnostic| diagnostic["severity"] == "error")
+                .unwrap_or_else(|| panic!("missing actual diagnostic: {stderr}"));
+            let primary = &first_error["primary"];
+            assert!(
+                first_error["code"] == "L0131"
+                    && primary["source"].as_str().is_some_and(|source| {
+                        std::path::Path::new(source).file_name() == Some(OsStr::new("Main.ko"))
+                    })
+                    && primary["byte_start"].as_u64() == Some(start)
+                    && primary["byte_end"].as_u64() == Some(start + root.len() as u64),
+                "expected first error L0131 on actual post-join {root} at Main.ko:{start}, got {stderr}",
+            );
+        }
+        assert!(!executable.exists());
+        assert_no_build_temporaries(project.path());
+    }
+}
+
 fn mirrored_split_sink_caller() -> String {
     let source = split_sink_caller();
     let mirrored = source.replace(

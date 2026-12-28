@@ -500,7 +500,24 @@ impl DropPlanner<'_, '_> {
             &branch_states,
             JoinStage::BeforeMerge,
         );
+        self.partial_resource.observe_guarded_before(
+            self.checker,
+            id,
+            (reaches_then, reaches_else),
+            (state, &branch_states),
+            (&self.facts[branch_fact_start..], &self.resource_deferred),
+        );
+        #[cfg(test)]
+        super::super::cb_retained_map_raw::branch(self, id, &branch_states, false);
         *state = self.merge_resource_states(id, branch_states);
+        #[cfg(test)]
+        super::super::cb_retained_map_raw::branch(self, id, std::slice::from_ref(state), true);
+        self.partial_resource.observe_guarded_after(
+            self.checker,
+            id,
+            state,
+            &self.resource_deferred,
+        );
         self.observe_nullable_lexical_join(
             id,
             (reaches_then, reaches_else),
@@ -581,7 +598,29 @@ impl DropPlanner<'_, '_> {
             .partial_resource
             .take_return(self.checker, id, state, &self.facts)
             .map(|candidate| (candidate, self.facts.len()));
+        let guarded = self.partial_resource.take_guarded_return(
+            self.checker,
+            id,
+            state,
+            &self.facts,
+            &self.resource_deferred,
+        );
+        if value.is_none()
+            && let Some(watch) = self.partial_resource.fresh_loop.as_mut()
+        {
+            watch.before_outer_return(
+                self.checker,
+                self.owner_controls.current(),
+                id,
+                &self.loop_boundaries,
+                state,
+            );
+        }
         self.drop_all(PlannerDropPoint::ControlTransfer(id), state);
+        if let Some(watch) = guarded {
+            self.partial_resource
+                .seal_guarded_return(self.checker, watch, state, &self.facts);
+        }
         if let Some((candidate, start)) = partial {
             self.partial_resource
                 .seal_return(self.checker, id, candidate, &self.facts[start..]);

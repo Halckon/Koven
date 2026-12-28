@@ -1,5 +1,7 @@
 //! Consume a checked mixed loop once on the taken edge and once on its sibling.
 mod invariant_outer;
+#[cfg(test)]
+mod outer_return_tests;
 use super::super::LoopFrame;
 use super::{
     Builder, LoopResourcePhase,
@@ -95,6 +97,9 @@ impl PeerDrop {
 enum RetainedDropSuffix {
     Single { peer: PeerDrop, carrier_first: bool },
     Sandwich { younger: PeerDrop, older: PeerDrop },
+    // Actual enclosing owners on the terminating Return edge only, not
+    // same-round peers. The carrier precedes both recorded bare drops.
+    OuterReturn { younger: PeerDrop, older: PeerDrop },
 }
 
 /// The peer rows already appear in reverse declaration order. Insert the
@@ -115,6 +120,10 @@ fn order_carrier_drop(
         RetainedDropSuffix::Sandwich { younger, older } => {
             sandwich = [*younger, *older];
             (&sandwich, 1)
+        }
+        RetainedDropSuffix::OuterReturn { younger, older } => {
+            sandwich = [*younger, *older];
+            (&sandwich, 0)
         }
     };
     let start = peers[0].start;
@@ -476,6 +485,13 @@ impl Builder<'_, '_> {
             })
         };
         let peer = match state.plan.peers() {
+            OrderedPeers::None
+                if edge == PhysicalEdge::Explicit
+                    && state.plan.transfer().1 == MixedLoopTransfer::Return
+                    && !state.plan.outers.is_empty() =>
+            {
+                Some(self.checked_outer_return_suffix(point, selected, block, start)?)
+            }
             OrderedPeers::None => None,
             OrderedPeers::Single(peer) if observed.len() == 1 => Some(RetainedDropSuffix::Single {
                 peer: anchor(0, peer)?,
@@ -539,9 +555,11 @@ impl Builder<'_, '_> {
             let rows = &self.body.blocks[block.0].statements[start..];
             let exact = match (&peer, rows) {
                 (RetainedDropSuffix::Single { peer, .. }, [row]) => peer.matches(row),
-                (RetainedDropSuffix::Sandwich { younger, older }, [yr, or]) => {
-                    younger.matches(yr) && older.matches(or)
-                }
+                (
+                    RetainedDropSuffix::Sandwich { younger, older }
+                    | RetainedDropSuffix::OuterReturn { younger, older },
+                    [yr, or],
+                ) => younger.matches(yr) && older.matches(or),
                 _ => false,
             };
             if !exact || state.peer_drops[edge.index()].replace(peer).is_some() {
@@ -569,6 +587,18 @@ impl Builder<'_, '_> {
         let anchor = state.peer_drops[edge.index()].take();
         let valid = match (state.plan.peers(), anchor) {
             (OrderedPeers::None, None) => true,
+            (OrderedPeers::None, Some(anchor @ RetainedDropSuffix::OuterReturn { .. }))
+                if edge == PhysicalEdge::Explicit
+                    && state.plan.transfer().1 == MixedLoopTransfer::Return =>
+            {
+                order_carrier_drop(
+                    anchor,
+                    point,
+                    block,
+                    carrier,
+                    &mut self.body.blocks[block.0].statements,
+                ) && state.mark_outer_return(block)
+            }
             (OrderedPeers::Single(_), Some(anchor @ RetainedDropSuffix::Single { .. }))
             | (OrderedPeers::Sandwich(_), Some(anchor @ RetainedDropSuffix::Sandwich { .. })) => {
                 order_carrier_drop(

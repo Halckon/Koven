@@ -153,6 +153,15 @@ impl Checker<'_, '_> {
                 .non_null_assertion(id)
                 .is_some_and(|d| self.map_kv(self.c(d.inner_type())).is_some())
             || typed.rc_operation(id).is_some()
+            // 借用枚举的 case 测试与载荷、循环绑定的非空读取只有 Refine 能降级（SPEC-1395）。
+            || self.inputs.borrowed_case_field(id).is_some()
+            || matches!(payload, Expression::TypeTest { expression, .. }
+                if self.expression_type(*expression).is_some_and(|root| {
+                    self.inputs.borrowed_enum_subject(*expression, root).is_some()
+                }))
+            || typed
+                .non_null_use(id)
+                .is_some_and(|fact| self.inputs.loop_lent_binding(fact.symbol()))
             // `RangeView.size` (SPEC-0393) and `String.clone()` (SPEC-0394) lower only here.
             || typed.range_size(id).is_some()
             || typed.string_operation(id).is_some()
@@ -566,7 +575,12 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let root = self.ungrouped(descriptor.receiver().expression());
+        self.range_view_receiver(descriptor.receiver().expression())
+    }
+
+    /// 已知的 View 绑定、形参，或 `View<T>` 接收者函数中的 `this`。
+    pub(super) fn range_view_receiver(&mut self, receiver: ExpressionId) -> bool {
+        let root = self.ungrouped(receiver);
         // `this.size` in a `View<T>` receiver function reads the receiver loan.
         if self.reference(root).is_none()
             && matches!(

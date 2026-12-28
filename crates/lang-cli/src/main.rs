@@ -3,6 +3,8 @@
 mod bootstrap;
 #[cfg(test)]
 mod bootstrap_tests;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+mod frozen_project_routes;
 
 mod build_artifacts;
 mod check_command;
@@ -13,9 +15,11 @@ mod linker;
 mod machine_diagnostic_renderer;
 mod native_command;
 mod ownership_shadow;
-mod project;
+use lang_cli::project;
 mod project_build;
 mod project_command;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+mod project_route_observation;
 mod run_control;
 mod source_set;
 mod standard_sources;

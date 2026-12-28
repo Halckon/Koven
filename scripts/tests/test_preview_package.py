@@ -41,15 +41,21 @@ class PreviewPackageProtocol(unittest.TestCase):
         (self.root / 'Cargo.toml').write_text('[workspace.package]\nversion="0.1.0"\nlicense="MIT OR Apache-2.0"\n')
         for name in ('LICENSE', 'LICENSE-MIT', 'LICENSE-APACHE'):
             (self.root / name).write_text(name + ' mock project text\n')
-        self.binary = self.root / 'target/mock-target/release/kovenc'
+        self.binary = self.root / 'target/aarch64-apple-darwin/release/kovenc'
         self.binary.parent.mkdir(parents=True)
         self.binary.write_bytes(b'mock native executable')
+        self.binary.chmod(0o755)
+        self.driver = self.binary.with_name('koven')
+        self.driver.write_bytes(b'mock project driver')
+        self.driver.chmod(0o755)
         self.artifacts = []
         self.packages = []
         self.add_package('lang-cli', '0.1.0', local=True, kind='bin', executable=str(self.binary))
         self.add_package('target-lib', '1.0.0')
         self.add_package('build-tool', '2.0.0', kind='proc-macro', opt='0')
         llvm_sys = self.add_package('llvm-sys', '211.0.1')
+        self.artifacts.append({**self.artifacts[0], 'target': {'kind': ['bin'], 'name': 'koven'},
+                               'executable': str(self.driver), 'filenames': [str(self.driver)]})
         (llvm_sys / 'wrappers').mkdir()
         (llvm_sys / 'wrappers/target.c').write_text('mock LLVM wrapper source')
         self.normal = ('lang-cli v0.1.0 (' + str(self.root / 'crates/lang-cli') + ')\n'
@@ -141,13 +147,23 @@ class PreviewPackageProtocol(unittest.TestCase):
     def test_real_artifact_protocol_builds_target_and_distinguishes_build_materials(self):
         self.assertEqual(self.package(), 0)
         manifest = self.manifest()
-        self.assertEqual(manifest['schema'], 'koven.preview.v1')
+        self.assertEqual(manifest['schema'], 'koven.preview.v2')
+        self.assertNotIn('binary_sha256', manifest)
+        for path in (self.driver, self.binary):
+            name = 'bin/' + path.name
+            self.assertEqual(manifest['binaries'][name], {
+                'source_commit': self.commit, 'target': 'aarch64-apple-darwin',
+                'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            })
+            self.assertEqual(manifest['files'][name]['mode'], 0o755)
+        self.assertIn('driver_host', manifest)
         self.assertEqual(manifest['source_commit'], self.commit)
         self.assertEqual(manifest['source_tree'], 'b' * 40)
         self.assertEqual(manifest['target'], 'aarch64-apple-darwin')
         command = next(command for command in self.calls if command[:2] == ['cargo', 'build'])
         self.assertEqual(command, ['cargo', 'build', '--locked', '--release', '-p', 'lang-cli', '--bin',
-                                   'kovenc', '--target', 'aarch64-apple-darwin', '--message-format=json'])
+                                   'koven', '--bin', 'kovenc', '--target', 'aarch64-apple-darwin',
+                                   '--message-format=json'])
         tree = next(command for command in self.calls if command[:2] == ['cargo', 'tree'])
         self.assertIn('normal,no-proc-macro', tree)
         self.assertIn('--no-dedupe', tree)
@@ -188,10 +204,19 @@ class PreviewPackageProtocol(unittest.TestCase):
                     self.package()
 
     def test_failed_missing_and_wrong_profile_artifacts_never_publish_tar(self):
+        other = self.root / 'target/other-target/release/koven'
+        other.parent.mkdir(parents=True)
+        shutil.copy(self.driver, other)
         mutations = (lambda: setattr(self, 'build_finished', False),
                      lambda: self.artifacts[0].update(executable=None),
                      lambda: self.artifacts[0]['profile'].update(opt_level='0'),
                      lambda: self.artifacts[0]['profile'].update(test=True),
+                     lambda: self.artifacts.pop(),
+                     lambda: self.artifacts.append(self.artifacts[-1]),
+                     lambda: self.artifacts[-1].update(package_id='path+file:///other#0.1.0'),
+                     lambda: self.artifacts[-1].update(executable=str(other), filenames=[str(other)]),
+                     lambda: self.artifacts[-1]['profile'].update(test=True),
+                     lambda: self.artifacts[-1].update(filenames=[]),
                      lambda: self.artifacts.pop(1))
         original = json.loads(json.dumps(self.artifacts))
         for index, mutate in enumerate(mutations):
@@ -203,6 +228,14 @@ class PreviewPackageProtocol(unittest.TestCase):
                 self.assertEqual(self.package(), 1)
                 self.assertFalse(list(self.output.glob('*.tar.gz')))
                 self.assertFalse(json.loads((self.output / 'producer-results.json').read_text())['success'])
+
+    def test_project_driver_is_checked_before_packaging(self):
+        for index, contents in enumerate((self.binary.read_bytes(), str(self.root.resolve()).encode())):
+            with self.subTest(contents=contents):
+                self.output = self.base / f'bad-driver-{index}'
+                self.driver.write_bytes(contents)
+                self.assertEqual(self.package(), 1)
+                self.assertFalse(list(self.output.glob('*.tar.gz')))
 
     def test_missing_license_and_standard_library_material_fail(self):
         (self.base / 'registry/target-lib-1.0.0/LICENSE-MIT').unlink()

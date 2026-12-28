@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 default = []
 test-timings = []
+project-route-observation-test-support = ["lang-codegen/project-route-observation-test-support"]
 
 [dependencies]
 libc.workspace = true

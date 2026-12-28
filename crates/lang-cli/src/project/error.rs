@@ -2,79 +2,155 @@ use std::{error::Error, fmt, io, path::PathBuf};
 
 /// project manifest 或 filesystem provider 的失败。
 #[derive(Debug)]
-pub(crate) enum ProjectLoadError {
+pub enum ProjectLoadError {
     /// A local dependency or workspace membership violates the graph contract.
     Graph(String),
     /// 调用方没有显式提供文件名为 `project.toml` 的 manifest。
-    InvalidManifestFileName { path: PathBuf },
+    InvalidManifestFileName {
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// manifest 或 source 内容不是 UTF-8。
-    InvalidUtf8 { subject: Utf8Subject, path: PathBuf },
+    InvalidUtf8 {
+        /// 正在解码的输入类别。
+        subject: Utf8Subject,
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// TOML 文本不合法。
-    InvalidToml { path: PathBuf, detail: String },
+    InvalidToml {
+        /// 涉及的文件或目录。
+        path: PathBuf,
+        /// 原始解析错误。
+        detail: String,
+    },
     /// 严格 schema 中缺少字段。
-    MissingField { field: &'static str },
+    MissingField {
+        /// 清单字段名。
+        field: &'static str,
+    },
     /// 严格 schema 中出现未知字段。
     UnknownField {
+        /// 所属的清单表。
         section: &'static str,
+        /// 清单字段名。
         field: String,
     },
     /// 字段类型不符合 version 1 schema。
     InvalidFieldType {
+        /// 清单字段名。
         field: &'static str,
+        /// 预期字段类型。
         expected: &'static str,
     },
     /// schema identity 不是 `koven.project`。
-    UnsupportedSchema { found: String },
+    UnsupportedSchema {
+        /// 实际收到的值。
+        found: String,
+    },
     /// manifest version 不是整数 `1`。
-    UnsupportedVersion { found: i64 },
+    UnsupportedVersion {
+        /// 实际收到的值。
+        found: i64,
+    },
     /// ADR-0044：`project.language-version` 不是本编译器支持的取值。
-    UnsupportedLanguageVersion { found: String },
+    UnsupportedLanguageVersion {
+        /// 实际收到的值。
+        found: String,
+    },
     /// `project.name` 不满足 ASCII identity 约束。
-    InvalidProjectName { name: String },
+    InvalidProjectName {
+        /// 清单声明的项目名。
+        name: String,
+    },
     /// `project.source-roots` 为空。
     EmptySourceRoots,
     /// source root 字符串不满足可移植相对路径约束。
     InvalidSourceRoot {
+        /// 声明的源根。
         root: String,
+        /// 路径拒绝原因。
         reason: SourceRootError,
     },
     /// source root identity 在 manifest 中重复。
-    DuplicateSourceRoot { root: String },
+    DuplicateSourceRoot {
+        /// 声明的源根。
+        root: String,
+    },
     /// 两个逻辑或物理 root 相同或互相嵌套。
-    OverlappingSourceRoots { first: String, second: String },
+    OverlappingSourceRoots {
+        /// 首次发现的输入。
+        first: String,
+        /// 与之冲突的输入。
+        second: String,
+    },
     /// root 的任一物理路径段是 symlink。
-    SymlinkSourceRoot { root: String, path: PathBuf },
+    SymlinkSourceRoot {
+        /// 声明的源根。
+        root: String,
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// root 不存在。
-    MissingSourceRoot { root: String, path: PathBuf },
+    MissingSourceRoot {
+        /// 声明的源根。
+        root: String,
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// root 的最终路径不是目录。
-    SourceRootNotDirectory { root: String, path: PathBuf },
+    SourceRootNotDirectory {
+        /// 声明的源根。
+        root: String,
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// root 经物理解析后逃出 manifest 目录。
-    SourceRootEscapesProject { root: String, path: PathBuf },
+    SourceRootEscapesProject {
+        /// 声明的源根。
+        root: String,
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// 纳入遍历的目录段或 `.ko` 文件名不是 UTF-8。
-    InvalidSourcePathEncoding { path: PathBuf },
+    InvalidSourcePathEncoding {
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// 同一个物理 `.ko` 文件通过两个 source key 被发现。
-    DuplicatePhysicalSource { first: PathBuf, second: PathBuf },
+    DuplicatePhysicalSource {
+        /// 首次发现的输入。
+        first: PathBuf,
+        /// 与之冲突的输入。
+        second: PathBuf,
+    },
     /// 宿主文件系统没有提供可靠的普通文件物理 identity。
     #[cfg_attr(unix, allow(dead_code))]
-    PhysicalSourceIdentityUnavailable { path: PathBuf },
+    PhysicalSourceIdentityUnavailable {
+        /// 涉及的文件或目录。
+        path: PathBuf,
+    },
     /// 具体文件系统操作失败。
     Io {
+        /// 失败的文件操作。
         operation: IoOperation,
+        /// 涉及的文件或目录。
         path: PathBuf,
+        /// 底层操作系统错误。
         source: io::Error,
     },
 }
 
 /// UTF-8 错误所属的数据类别。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Utf8Subject {
+pub enum Utf8Subject {
     Manifest,
     Source,
 }
 
 /// source root 字符串的稳定拒绝原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SourceRootError {
+pub enum SourceRootError {
     Empty,
     Absolute,
     EmptySegment,
@@ -87,7 +163,7 @@ pub(crate) enum SourceRootError {
 
 /// project provider 可能失败的文件系统操作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum IoOperation {
+pub enum IoOperation {
     ReadManifest,
     InspectRoot,
     CanonicalizeProject,

@@ -72,7 +72,7 @@ fn check_map_inout_loan(
     {
         errors.push(error(
             VerifyErrorKind::OperationContract {
-                reason: "map inout mutation requires an Inout parameter loan or a mutable field loan",
+                reason: "map inout mutation requires an Inout parameter or exclusive heap field loan",
             },
             location.clone(),
             origin,
