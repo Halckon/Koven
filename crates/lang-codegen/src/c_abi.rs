@@ -469,10 +469,12 @@ impl CLibraryExportPlan {
         out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
         out.push_str("#include <stdint.h>\n\n");
         out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
-        out.push_str("#if defined(__GNUC__) || defined(__clang__)\n");
-        out.push_str("  #define KOVEN_API __attribute__((visibility(\"default\")))\n");
-        out.push_str("#else\n");
-        out.push_str("  #define KOVEN_API\n");
+        out.push_str("#ifndef KOVEN_API\n");
+        out.push_str("  #if defined(__GNUC__) || defined(__clang__)\n");
+        out.push_str("    #define KOVEN_API __attribute__((visibility(\"default\")))\n");
+        out.push_str("  #else\n");
+        out.push_str("    #define KOVEN_API\n");
+        out.push_str("  #endif\n");
         out.push_str("#endif\n\n");
         for export in &self.exports {
             out.push_str(&export.render_c_prototype());

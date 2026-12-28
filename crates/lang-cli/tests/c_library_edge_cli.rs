@@ -441,3 +441,223 @@ int main(void) {{
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
     }
 }
+
+#[test]
+fn cli_headers_pass_pedantic_c11_and_cpp17_double_and_multi_include_with_workspace_equals_flags() {
+    let temp = TempDir::create("koven-c-edge-pedantic");
+
+    // Library A: built via `--workspace <manifest> --member <name>` using `--flag=value` syntax.
+    let ws_root = temp.path().join("ws");
+    fs::create_dir_all(ws_root.join("alpha/src/alpha")).expect("create alpha dir");
+    let ws_manifest = ws_root.join("project.toml");
+    fs::write(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"alpha\"]\n",
+    )
+    .expect("write ws manifest");
+    fs::write(
+        ws_root.join("alpha/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"alpha\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write alpha manifest");
+    fs::write(
+        ws_root.join("alpha/src/alpha/Api.ko"),
+        "package alpha\n\nfun inc(x: Int): Int { return x + 1 }\nfun ping(): Unit {}\n",
+    )
+    .expect("write alpha Api.ko");
+
+    // Library B: single-file library included alongside Library A in the same C11/C++17 TU.
+    let beta_src = temp.path().join("beta.ko");
+    fs::write(&beta_src, "fun twice(x: Int): Int { return x * 2 }\n").expect("write beta.ko");
+
+    let dist_a = temp.path().join("dist_alpha");
+    let dist_b = temp.path().join("dist_beta");
+
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                "--workspace",
+                ws_manifest.to_str().unwrap(),
+                "--member",
+                "alpha",
+                "--lib-kind=static",
+                "--lib-name=alpha_ws",
+                "--export=alpha.inc:alpha_inc",
+                "--export=alpha.ping:alpha_ping",
+                &format!("--out-dir={}", dist_a.display()),
+            ]);
+            cmd
+        },
+        "workspace --member with --flag=value build",
+    );
+
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                beta_src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=beta_single",
+                "--export=twice:beta_twice",
+                &format!("--out-dir={}", dist_b.display()),
+            ]);
+            cmd
+        },
+        "single-file beta build",
+    );
+
+    let header_a = fs::read_to_string(dist_a.join("alpha_ws.h")).expect("read alpha_ws.h");
+    assert!(
+        header_a.contains("#ifndef KOVEN_API"),
+        "expected #ifndef KOVEN_API guard in header:\n{header_a}"
+    );
+
+    let host_c = temp.path().join("pedantic_host.c");
+    fs::write(
+        &host_c,
+        r#"#include "alpha_ws.h"
+#include "alpha_ws.h"
+#include "beta_single.h"
+#include "beta_single.h"
+#include <stdio.h>
+
+int main(void) {
+    alpha_ping();
+    int32_t v = beta_twice(alpha_inc(20));
+    if (v != 42) {
+        return 1;
+    }
+    printf("pedantic:%d\n", v);
+    return 0;
+}
+"#,
+    )
+    .expect("write pedantic_host.c");
+
+    // 1. Strict C11 (-Wpedantic -Wstrict-prototypes -Werror)
+    let exe_c11 = temp.path().join("pedantic_c11");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist_a.to_str().unwrap(),
+                "-I",
+                dist_b.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist_a.join("libalpha_ws.a").to_str().unwrap(),
+                dist_b.join("libbeta_single.a").to_str().unwrap(),
+                "-o",
+                exe_c11.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile strict C11 pedantic multi-header host",
+    );
+    let out_c11 = run_ok(Command::new(&exe_c11), "run strict C11 host");
+    assert_eq!(
+        String::from_utf8_lossy(&out_c11.stdout).trim(),
+        "pedantic:42"
+    );
+
+    // 2. Strict C11 with caller-supplied -DKOVEN_API= override
+    let exe_override = temp.path().join("pedantic_override");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-DKOVEN_API=",
+                "-I",
+                dist_a.to_str().unwrap(),
+                "-I",
+                dist_b.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist_a.join("libalpha_ws.a").to_str().unwrap(),
+                dist_b.join("libbeta_single.a").to_str().unwrap(),
+                "-o",
+                exe_override.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile strict C11 with -DKOVEN_API= override",
+    );
+    let out_override = run_ok(Command::new(&exe_override), "run override host");
+    assert_eq!(
+        String::from_utf8_lossy(&out_override.stdout).trim(),
+        "pedantic:42"
+    );
+
+    // 3. Strict C++17 (-Wpedantic -Werror)
+    let host_cpp = temp.path().join("pedantic_host.cpp");
+    fs::write(
+        &host_cpp,
+        r#"#include "alpha_ws.h"
+#include "alpha_ws.h"
+#include "beta_single.h"
+#include "beta_single.h"
+#include <cstdio>
+
+int main() {
+    alpha_ping();
+    int32_t v = beta_twice(alpha_inc(20));
+    if (v != 42) {
+        return 1;
+    }
+    std::printf("pedantic_cpp:%d\n", v);
+    return 0;
+}
+"#,
+    )
+    .expect("write pedantic_host.cpp");
+
+    let exe_cpp17 = temp.path().join("pedantic_cpp17");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                "-std=c++17",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Werror",
+                "-I",
+                dist_a.to_str().unwrap(),
+                "-I",
+                dist_b.to_str().unwrap(),
+                host_cpp.to_str().unwrap(),
+                dist_a.join("libalpha_ws.a").to_str().unwrap(),
+                dist_b.join("libbeta_single.a").to_str().unwrap(),
+                "-o",
+                exe_cpp17.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile strict C++17 pedantic multi-header host",
+    );
+    let out_cpp17 = run_ok(Command::new(&exe_cpp17), "run strict C++17 host");
+    assert_eq!(
+        String::from_utf8_lossy(&out_cpp17.stdout).trim(),
+        "pedantic_cpp:42"
+    );
+}
