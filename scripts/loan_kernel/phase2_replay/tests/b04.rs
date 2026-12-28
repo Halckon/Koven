@@ -52,6 +52,14 @@ fn generic_forwarders_reach_the_same_method() -> Result<(), String> {
         };
         let target = UnitCallTarget::Symbol(symbol);
         let alternate = unit.method("Holder", "getBlock")?;
+        // 同签名表达式体没有可承载词法析构的块，不能借用另一声明的出口。
+        assert!(get.block_id().is_err());
+        let block = alternate.block_id()?;
+        assert_eq!(block.source_unit(), alternate.facts().unit);
+        assert_eq!(
+            alternate.facts().statement(block.statement())?.span(),
+            alternate.span()
+        );
         let UnitCallableTarget::Symbol(other) = alternate.signature().target() else {
             panic!()
         };

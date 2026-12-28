@@ -2,6 +2,9 @@
 //! `KOVEN_OWNERSHIP_SHADOW_K02=1` 只向 stderr 追加 `ownership-shadow-k02:` 报告，
 //! 不改变诊断、stdout、退出码，也不污染既有 `KOVEN_OWNERSHIP_SHADOW=1` 输出。
 
+#[path = "ownership_k02_shadow_cli/assembly.rs"]
+mod assembly;
+
 use std::{
     fs,
     path::PathBuf,
@@ -38,10 +41,19 @@ fn run_check_pair(text: &str) -> (Output, Output) {
     let dir = TempDir::create();
     let file = dir.0.join("main.ko");
     fs::write(&file, text).expect("source must be writable");
+    check_in(&dir, &["main.ko"])
+}
+
+fn check_in(dir: &TempDir, args: &[&str]) -> (Output, Output) {
+    run_in(dir, "check", args)
+}
+
+fn run_in(dir: &TempDir, command: &str, args: &[&str]) -> (Output, Output) {
     let run = |k02: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kovenc"));
-        cmd.arg("check")
-            .arg(&file)
+        cmd.current_dir(&dir.0)
+            .arg(command)
+            .args(args)
             .env_remove(SHADOW)
             .env_remove(SHADOW_K02);
         if k02 {
@@ -90,7 +102,7 @@ fun main(): Unit {
     let report = assert_only_k02_report_added(&off, &on);
     assert_eq!(
         report,
-        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=2 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        "ownership-shadow-k02: functions=2 agree_diag=0 agree_cleanup=2 without_unit_drops=0 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 
     let rejected = r#"
@@ -109,7 +121,7 @@ fun twice(): Unit {
     let report = assert_only_k02_report_added(&off, &on);
     assert_eq!(
         report,
-        "ownership-shadow-k02: functions=2 agree_diag=1 agree_cleanup=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
+        "ownership-shadow-k02: functions=2 agree_diag=1 agree_cleanup=0 without_unit_drops=1 divergences=0 out_of_scope=0 frontend_unsupported=0\n"
     );
 }
 

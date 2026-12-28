@@ -1,6 +1,8 @@
 """The broad M1 screen must not substitute for observed K02 repair costs."""
+import json
+import subprocess
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -49,7 +51,7 @@ class K02CostTests(unittest.TestCase):
             path.write_bytes(b'{"overhead_minutes":60,"overhead_minutes":0}')
             err = StringIO()
             with patch.object(audit, "run_git_numstat", return_value=SAMPLE_NUMSTAT), \
-                    patch.object(audit.subprocess, "check_output", return_value="a"*40), \
+                    patch.object(audit.subprocess, "check_output", side_effect=["a"*40, "b"*40, ""]), \
                     redirect_stderr(err), self.assertRaises(SystemExit) as exc:
                 audit.main(["--range", "base..head", "--k02-review", str(path)])
             self.assertEqual(exc.exception.code, 2)
@@ -71,3 +73,38 @@ class K02CostTests(unittest.TestCase):
             self.data["fixes"] = rows
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 self.review()
+
+    def test_cost_window_must_move_forward_even_when_both_branches_have_no_fixes(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+                    cwd=root, text=True,
+                ).strip()
+
+            git("init", "-q")
+            tree = git("write-tree")
+            base = git("commit-tree", tree, "-m", "base")
+            left = git("commit-tree", tree, "-p", base, "-m", "left")
+            right = git("commit-tree", tree, "-p", base, "-m", "right")
+            joined = git("commit-tree", tree, "-p", left, "-p", right, "-m", "merged")
+            ledger = root / "review.json"
+            with patch.object(audit, "REPO_ROOT", root):
+                for start, end in [(left, right), (right, base), (left, left), (right, joined)]:
+                    window = f"{start}..{end}"
+                    ledger.write_text(json.dumps({"range": window, "fixes": [], "overhead_minutes": None}))
+                    args = ["--range", window, "--k02-review", str(ledger), "--json"]
+                    out, err = StringIO(), StringIO()
+                    with self.subTest(window=window), redirect_stdout(out), redirect_stderr(err):
+                        if end == joined:
+                            self.assertEqual(audit.main(args), 0)
+                            result = json.loads(out.getvalue())["k02_review"]
+                            self.assertEqual(result["status"], "NO_MATCHED_REPAIRS")
+                        else:
+                            with self.assertRaises(SystemExit) as exc:
+                                audit.main(args)
+                            self.assertEqual(exc.exception.code, 2)
+                            self.assertIn("ancestor", err.getvalue())
+                            self.assertEqual(out.getvalue(), "")

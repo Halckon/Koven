@@ -44,3 +44,24 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         }
     })
 }
+
+// SPEC-1452：手写预期只引用构造标签。转移不会创建新的资源实例。
+pub(super) fn relocations() -> impl Iterator<Item = Case> {
+    [
+        ("overwrite", "a = b\n    take(a)", vec![1, 2]),
+        ("refill", "take(a)\n    a = b", vec![1, 2]),
+        ("selfMove", "a = a\n    b = b", vec![2, 1]),
+        ("bind", "val tmp = a", vec![1, 2]),
+        ("swap", "val tmp = a\n    a = b\n    b = tmp", vec![1, 2]),
+        ("roundTrip", "b = a\n    a = b\n    a = a", vec![2, 1]),
+        ("rebuild", "b = a\n    a = Handle(\"4\")\n    b = a", vec![2, 1, 4]),
+    ]
+    .into_iter()
+    .map(|(name, steps, drops)| Case {
+        name: name.into(),
+        function: format!(
+            "fun {name}(): Unit {{\n    var a = Handle(\"1\")\n    var b = Handle(\"2\")\n    {steps}\n}}\n"
+        ),
+        drops: Some(drops),
+    })
+}

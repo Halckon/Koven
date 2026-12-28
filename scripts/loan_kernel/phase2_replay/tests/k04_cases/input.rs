@@ -14,3 +14,13 @@ pub(super) fn branch(early: Option<&str>) -> String {
 pub(super) fn deliver_at_join() -> String {
     SOURCE.replace(r#"println("join")"#, "consume(current)")
 }
+
+// 保留原两臂和后续语句，让离线投影与原生执行只改变分支语法。
+pub(super) fn as_when(source: &str) -> String {
+    let (head, rest) = source.split_once("    if (flag) {").unwrap();
+    let (arms, tail) = rest.split_once("\n    }\n").unwrap();
+    let arms = arms
+        .replace("    } else {", "    }\n    else -> {")
+        .replace('\n', "\n    ");
+    format!("{head}    when (flag) {{\n        true -> {{{arms}\n        }}\n    }}\n{tail}")
+}

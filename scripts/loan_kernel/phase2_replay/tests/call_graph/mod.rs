@@ -14,8 +14,8 @@ use lang_frontend::{
         BorrowReturnOrigin, BuiltinType, CompilationUnitTypes, ParameterMode, TypeEnvironment,
         UnitCallArgumentDescriptor, UnitCallReceiverDescriptor, UnitCallTarget,
         UnitCallableSignature, UnitCallableTarget, UnitConstructionTarget,
-        UnitElementPlaceDescriptor, UnitExpressionId, UnitTypeId, ValidatedCompilationUnitTypes,
-        standard_environments,
+        UnitElementPlaceDescriptor, UnitExpressionId, UnitStatementId, UnitTypeId,
+        ValidatedCompilationUnitTypes, standard_environments,
     },
 };
 use lang_frontend_kernel::input::{BlockId, Edge};
@@ -212,6 +212,13 @@ impl<'a> Body<'a> {
         self.signature
     }
 
+    pub(crate) fn block_id(&self) -> Result<UnitStatementId, String> {
+        let FunctionBody::Block(id) = self.body else {
+            return Err("missing block".into());
+        };
+        Ok(UnitStatementId::new(self.facts.unit, id))
+    }
+
     pub(crate) fn project(&self) -> Result<Graph<'a>, String> {
         project::build(self)
     }
@@ -311,7 +318,7 @@ impl<'a> Body<'a> {
 }
 
 impl Source<'_> {
-    fn ungroup(&self, mut id: ExpressionId) -> Result<ExpressionId, String> {
+    pub(super) fn ungroup(&self, mut id: ExpressionId) -> Result<ExpressionId, String> {
         while let Expression::Group { expression } = *self.expression(id)?.payload() {
             id = expression;
         }
