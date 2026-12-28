@@ -385,7 +385,7 @@ impl Checker<'_, '_> {
         type_ref: TypeRefId,
     ) -> bool {
         self.migrated = true;
-        if let Some(field) = self.inputs.tested_field(operand) {
+        if let Some(field) = self.inputs.tested_case_operand(operand) {
             return field
                 .root
                 .is_some_and(|root| self.type_test_target(type_ref, root))

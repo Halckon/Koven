@@ -82,7 +82,7 @@ impl Builder<'_, '_> {
         operand: ExpressionId,
         field: TestedField,
         span: Span,
-    ) -> Result<FieldTest, LoweringError> {
+    ) -> Result<Option<FieldTest>, LoweringError> {
         let integer = self
             .inputs
             .typed
@@ -93,6 +93,15 @@ impl Builder<'_, '_> {
             .map(EntityType::Value)?;
         let boolean = EntityType::Value(self.boolean_type(span)?);
         let root = field.root;
+        if !self.move_only(field.ty) {
+            // Copyable 字段按值读出，临时父对象随这次读取析构；标记取自复制出的值。
+            let Some(owner) = self.required(operand)? else {
+                return Ok(None);
+            };
+            return self
+                .copied_field_test(owner, field, (integer, boolean), span)
+                .map(Some);
+        }
         self.with_field_loan(operand, span, |builder, source| {
             if !field.nullable {
                 let tag =
@@ -113,6 +122,45 @@ impl Builder<'_, '_> {
                 is_null: Some(is_null),
                 tag,
             })
+        })
+        .map(Some)
+    }
+
+    /// 从复制出的可空值读出空标记与 case 标签；空值的标签同样是 `-1`。
+    fn copied_field_test(
+        &mut self,
+        owner: Slot,
+        field: TestedField,
+        (integer, boolean): (EntityType, EntityType),
+        span: Span,
+    ) -> Result<FieldTest, LoweringError> {
+        let inner = self.ssa_type(field.value, span)?;
+        let is_null = self.body.slot(boolean);
+        let tag = field.root.map(|_| self.body.slot(integer));
+        let [absent, join] = [self.body.block(), self.body.block()];
+        let payload = self.unwrap_copyable_nullable(owner, inner, absent, span)?;
+        for null in [false, true] {
+            if null {
+                self.block = Some(absent);
+            }
+            let known = self.value(ROp::Constant(ScalarConstant::Boolean(null)), boolean, span)?;
+            self.push(ROp::Alias { source: known }, vec![is_null], span)?;
+            if let Some(tag) = tag {
+                let case = if null {
+                    ROp::Constant(ScalarConstant::Integer(-1))
+                } else {
+                    ROp::TaggedDiscriminant { owner: payload }
+                };
+                let case = self.value(case, integer, span)?;
+                self.push(ROp::Alias { source: case }, vec![tag], span)?;
+            }
+            self.goto(join, span)?;
+        }
+        self.block = Some(join);
+        Ok(FieldTest {
+            root: field.root,
+            is_null: Some(is_null),
+            tag,
         })
     }
 
@@ -201,10 +249,12 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Option<Lowered>, LoweringError> {
-        let Some(field) = self.inputs.tested_field(operand) else {
+        let Some(field) = self.inputs.tested_case_operand(operand) else {
             return Ok(None);
         };
-        let test = self.field_test(operand, field, span)?;
+        let Some(test) = self.field_test(operand, field, span)? else {
+            return Ok(Some(Lowered::Diverged));
+        };
         let (Some(root), Some(tag)) = (test.root, test.tag) else {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };

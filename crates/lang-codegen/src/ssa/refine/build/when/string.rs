@@ -7,7 +7,11 @@ use super::{
     super::{Builder, Slot, field::OwnerRef},
     WhenSubject,
 };
-use crate::ssa::{lowering_support::LoweringError, model::LoanKind, refine::body::ROp};
+use crate::ssa::{
+    lowering_support::{LoweringError, LoweringErrorKind, error},
+    model::LoanKind,
+    refine::body::ROp,
+};
 
 /// 源码顺序的最后一个条件；它落空后主体不再被读取。
 pub(super) fn last_selector(entries: &[WhenEntry]) -> Option<(usize, usize)> {
@@ -41,7 +45,10 @@ impl Builder<'_, '_> {
     ) -> Result<Option<(WhenSubject, Vec<Slot>)>, LoweringError> {
         let span = self.span(subject);
         if let Some(field) = self.inputs.tested_when_subject(control, subject) {
-            let test = self.field_test(subject, field, span)?;
+            // 不能正常完成的主体在进入 `when` 时已经处理。
+            let test = self
+                .field_test(subject, field, span)?
+                .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
             return Ok(Some((WhenSubject::Field(test), Vec::new())));
         }
         if self.inputs.string_field_subject(subject).is_none() {

@@ -187,10 +187,110 @@ fun main(): Unit {
     );
 }
 
+/// Copyable 可空字段：只有 `null` / `else` 的主体与 `is` 操作数只读标记，不比较载荷；
+/// 覆盖标量、值类、枚举与泛型字段。
+#[test]
+fn copyable_nullable_fields_are_tested() {
+    assert_both_native_entries(
+        r#"
+class R(val n: Int) { deinit() { println("~${this.n}") } }
+enum class K { X, Y(n: Int), Z }
+value class P(val a: Int)
+class C(var n: Int?, var b: Boolean?, var d: Double?, var p: P?, var k: K?, val r: R) {
+    fun seen(): Int = when (this.n) { null -> 0; else -> 1 }
+    fun case(): Boolean = k is K.Y
+}
+class Cell<T>(var item: T?) { fun full(): Int = when (this.item) { null -> 0; else -> 1 } }
+fun <T> full(borrow c: Cell<T>): Int = when (c.item) { null -> 0; else -> 1 }
+fun mk(k: K?): C = C(null, true, 1.5, P(1), k, R(7))
+fun main(): Unit {
+    val c = mk(K.Y(2))
+    println("${c.seen()} ${c.case()} ${c.k is K.X} ${c.k !is K.X}")
+    when (c.b) { null -> println("null"); else -> println("b") }
+    when (c.d) { null -> println("null"); else -> println("d") }
+    when (c.p) { null -> println("null"); else -> { c.p = null; println("${c.p == null}") } }
+    when (c.k) { null -> println("null"); else -> { c.k = null; println("${c.k is K.Y} ${c.k !is K.Y}") } }
+    when (mk(null).n) { null -> println("null"); else -> println("n") }
+    println("${mk(K.Z).k is K.Z}")
+    println("${full(Cell<Int>(1))} ${full(Cell<K>(null))} ${Cell<Int>(null).full()} ${Cell<String>("s").full()}")
+    println("end")
+}
+"#,
+        b"0 true false true\nb\nd\ntrue\nfalse true\n~7\nnull\n~7\ntrue\n1 0 0 1\nend\n~7\n",
+    );
+}
+
+/// 判定不留下事实：分支里经方法、`inout` 实参、字段赋值或重绑所有者改写后，再判重新读取字段。
+#[test]
+fn rewritten_fields_are_read_again() {
+    assert_both_native_entries(
+        r#"
+class R(val n: Int) { deinit() { println("~${this.n}") } }
+enum class Ex { Num(s: String), Own(r: R), Add }
+class H(var r: R?, var s: String?, var n: Int?, var e: Ex) {
+    inout fun clear(): Boolean { this.r = null; this.s = null; this.n = null; return true }
+    inout fun set(own e: Ex): Unit { this.e = e }
+    inout fun step(): Int { if (this.r != null) { this.clear(); if (r == null) { return 1 }; return 2 }; return 3 }
+}
+fun mk(n: Int): H = H(R(n), "s${n}", n, Ex.Own(R(n + 10)))
+fun wipeOwner(inout h: H): Unit { h.r = null }
+fun wipeField(inout r: R?): Unit { r = null }
+fun wipeText(inout s: String?): Unit { s = null }
+fun main(): Unit {
+    var h = mk(1)
+    if (h.r != null && h.clear() && h.r == null) { println("${h.s == null} ${h.n ?: -1}") }
+    h.r = R(2); if (h.r != null) { wipeField(&h.r); println("${h.r == null}") }
+    h.r = R(3); if (h.r != null) { wipeOwner(&h); println("${h.r == null}") }
+    h.r = R(4); println("${h.step()} ${h.step()}")
+    h.s = "t${1}"; when (h.s) { null -> println("bad"); "t1" -> { wipeText(&h.s); println("${h.s == null}") }; else -> println("bad") }
+    when (h.e) {
+        is Ex.Own -> { h.set(Ex.Own(R(5))); when (h.e) { is Ex.Own -> { h.set(Ex.Add); println("${h.e is Ex.Add}") }; else -> println("bad") } }
+        else -> println("bad")
+    }
+    h.r = R(6)
+    if (h.r != null) { h = mk(20); println("${h.r == null}") }
+    println("end")
+}
+"#,
+        b"~1\ntrue -1\n~2\ntrue\n~3\ntrue\n~4\n1 3\ntrue\n~11\n~5\ntrue\n~6\nfalse\nend\n~30\n~20\n",
+    );
+}
+
+/// 分支里的 `?`、`continue`、`break` 与提前返回：临时父对象已在进入分支前析构，局部恰好析构一次。
+#[test]
+fn early_exits_from_tested_branches_drop_once() {
+    assert_both_native_entries(
+        r#"
+class R(val n: Int) { deinit() { println("~${this.n}") } }
+enum class Ex { Own(r: R), Text(s: String) }
+class H(var e: Ex, var r: R?, val s: String)
+fun mk(n: Int): H = H(Ex.Own(R(n)), R(n + 1), "s")
+fun g(n: Int): Result<Int, String> { if (n > 0) { return Err("e${n}") }; return Ok(n) }
+fun go(n: Int): Result<Int, String> {
+    val h = mk(10)
+    when (mk(1).e) { is Ex.Own -> { val x = g(n)?; println("x${x}") }; else -> println("bad") }
+    if (mk(3).r != null) { println("r") }
+    when (h.s) { "s" -> { val z = g(n)?; println("z${z}") }; else -> println("bad") }
+    return Ok(1)
+}
+fun main(): Unit {
+    for (i in 0..1) { val r = go(i); when (r) { is Ok -> println("ok"); is Err -> println(r.error) } }
+    for (i in 0..2) {
+        val h = mk(i * 10 + 20)
+        when (h.e) { is Ex.Own -> { if (i == 0) { continue }; if (i == 1) { h.r = null; break } }; else -> println("bad") }
+        println("bad")
+    }
+    println("end")
+}
+"#,
+        b"~2\n~1\nx0\n~4\n~3\nr\nz0\n~11\n~10\nok\n~2\n~1\n~11\n~10\ne1\n~21\n~20\n~31\n~30\nend\n",
+    );
+}
+
 /// 字段不是稳定身份：判定不收窄它。条件求值期间主体仍被借用，不能移动或改写所有者。
 #[test]
 fn tested_fields_do_not_narrow_and_stay_borrowed_in_conditions() {
-    let prelude = "enum class Ex { Num(s: String), Add }\nclass T(var e: Ex, var name: String, val n: T?)\n\
+    let prelude = "enum class Ex { Num(s: String), Add }\nclass T(var e: Ex, var name: String, val n: T?) { inout fun reset(): String { this.name = \"c\"; this.e = Ex.Add; return \"a\" } }\n\
                    fun eat(own t: T): String = \"x\"\nfun main(): Unit { val t = T(Ex.Num(\"a\"), \"b\", null); ";
     for (label, body, code) in [
         (
@@ -216,6 +316,16 @@ fn tested_fields_do_not_narrow_and_stay_borrowed_in_conditions() {
         (
             "rewrite",
             "when (t.name) { replace(&t.name, \"c\") -> {}; else -> {} }",
+            "L0135",
+        ),
+        (
+            "rewrite-by-method",
+            "when (t.name) { t.reset() -> {}; else -> {} }",
+            "L0135",
+        ),
+        (
+            "rewrite-borrowed",
+            "borrow val e = t.e; when (e) { is Ex.Num -> { t.reset(); println(e.s) }; else -> {} }",
             "L0135",
         ),
     ] {

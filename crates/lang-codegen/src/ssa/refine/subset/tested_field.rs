@@ -1,12 +1,22 @@
 //! SPEC-1393：准入只读取标记的字段判定；来源不受支持时返回 `false`，由入口报不支持。
-use lang_frontend::{ast::ExpressionId, parser::WhenCondition, type_checking::UnitTypeId};
+use lang_frontend::{
+    ast::ExpressionId,
+    parser::WhenCondition,
+    type_checking::{Copyability, UnitTypeId},
+};
 
 use super::Checker;
 use crate::ssa::{lowering_support::is_null_literal, refine::tested_field::TestedField};
 
 impl Checker<'_, '_> {
-    /// 字段可以在判定期间就地借用。
+    /// MoveOnly 字段可以在判定期间就地借用。
     pub(super) fn tested_field_read(&mut self, operand: ExpressionId, ty: UnitTypeId) -> bool {
+        // Copyable 字段按值读出，父对象由普通读取路径处理。
+        if self.copyability_of(ty) == Copyability::Copyable {
+            self.note_nullable(ty);
+            self.migrated = true;
+            return self.expression(operand);
+        }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);
         if ok {
