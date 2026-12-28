@@ -637,3 +637,4 @@ impl Checker<'_, '_> {
 }
 
 pub(in crate::ssa::refine::subset) mod receiver;
+mod tested_field;
