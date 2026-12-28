@@ -464,7 +464,7 @@ impl CLibraryExportPlan {
     /// Renders a C11/C++ compatible public header matching the validated export table.
     #[must_use]
     pub fn render_c_header(&self, header_guard: &str) -> String {
-        let guard = sanitize_header_guard(header_guard);
+        let guard = symbols::sanitize_header_guard(header_guard);
         let mut out = String::new();
         out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
         out.push_str("#include <stdint.h>\n\n");
@@ -586,19 +586,10 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
-/// Validates a public C export symbol name against identifier, entry, runtime, and libc rules.
-pub fn validate_c_export_symbol_name(name: &str) -> Result<(), CAbiError> {
-    if !is_valid_c_identifier(name) {
-        return Err(CAbiError::InvalidCIdentifier(name.to_owned()));
-    }
-    if name == "main" {
-        return Err(CAbiError::ReservedEntrySymbol(name.to_owned()));
-    }
-    if is_reserved_runtime_or_libc_symbol(name) {
-        return Err(CAbiError::RuntimeOrExternalSymbolConflict(name.to_owned()));
-    }
-    Ok(())
-}
+#[path = "c_abi_symbols.rs"]
+mod symbols;
+
+pub use symbols::validate_c_export_symbol_name;
 
 /// Classifies a single SSA function under the v0.1 C ABI contract.
 pub(crate) fn classify_c_fn_abi(
@@ -783,117 +774,6 @@ pub(crate) fn plan_c_library_exports(
     }
 
     Ok(CLibraryExportPlan { target, exports })
-}
-
-fn is_valid_c_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_') {
-        return false;
-    }
-    if !chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
-        return false;
-    }
-    !matches!(
-        name,
-        "auto"
-            | "break"
-            | "case"
-            | "char"
-            | "const"
-            | "continue"
-            | "default"
-            | "do"
-            | "double"
-            | "else"
-            | "enum"
-            | "extern"
-            | "float"
-            | "for"
-            | "goto"
-            | "if"
-            | "inline"
-            | "int"
-            | "long"
-            | "register"
-            | "restrict"
-            | "return"
-            | "short"
-            | "signed"
-            | "sizeof"
-            | "static"
-            | "struct"
-            | "switch"
-            | "typedef"
-            | "union"
-            | "unsigned"
-            | "void"
-            | "volatile"
-            | "while"
-            | "_Alignas"
-            | "_Alignof"
-            | "_Atomic"
-            | "_Bool"
-            | "_Complex"
-            | "_Generic"
-            | "_Imaginary"
-            | "_Noreturn"
-            | "_Static_assert"
-            | "_Thread_local"
-    )
-}
-
-fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
-    name.starts_with("koven_")
-        || name.starts_with("__koven_")
-        || matches!(
-            name,
-            "abort"
-                | "atexit"
-                | "calloc"
-                | "close"
-                | "exit"
-                | "_exit"
-                | "fflush"
-                | "fprintf"
-                | "free"
-                | "fwrite"
-                | "malloc"
-                | "memcmp"
-                | "memcpy"
-                | "memmove"
-                | "memset"
-                | "open"
-                | "printf"
-                | "pthread_create"
-                | "pthread_join"
-                | "puts"
-                | "read"
-                | "realloc"
-                | "snprintf"
-                | "strcmp"
-                | "strlen"
-                | "write"
-        )
-}
-
-fn sanitize_header_guard(raw: &str) -> String {
-    let mut guard: String = raw
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if guard.is_empty() || guard.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        guard.insert_str(0, "KOVEN_");
-    }
-    guard
 }
 
 #[cfg(test)]
