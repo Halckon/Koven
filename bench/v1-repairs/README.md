@@ -647,3 +647,36 @@ receipts/clox.json 分列原版和候选结果，match 为 false 的条目仍有
   未验证任意解析深度、长会话内存上界或任意损坏输入。
 - book_probes.py --clox 单独核对分支借用与问号传播、inout 对象的列表字段迭代。
   单文件和项目分别核对检查、构建、退出状态和替代写法的输出。
+
+## xsv 连接、展开和频数
+
+基于上面的 p，使用绝对路径。XSV 是独立的干净 BurntSushi/xsv 检出目录，
+固定 2b4cbaa0eecf7b507a612632fe00289b1b358c15。输出使用新的临时目录。
+
+```sh
+(cd "$XSV" && CARGO_TARGET_DIR="$WORK/xsv-target" cargo test --locked --no-run --test tests \
+  --message-format=json > "$WORK/xsv-build.jsonl")
+K="$CLI" P="$p" UP="$XSV" CARGO_LOG="$WORK/xsv-build.jsonl" OUT="$WORK/xsv-run" \
+  bash bench/v1-repairs/xsv/run.sh
+```
+
+驱动从同一次 Cargo 构建定位 xsv 和集成测试程序，核对源码、锁文件与测试输入。
+rust_text.py 的 xsv-join 组只选 join、select、flatten、frequency、table 和 headers。
+另跑 partition 和 split，分别记录原版、Koven 直接执行、既有 host_io.py 创建目录后执行。
+若直接执行仍缺建目录能力，须同时匹配两个失败名、缺失路径、文件摘要与错误原因。
+receipts/partition.json 保留实际结果。门禁通过仍可能有明确登记的原生失败。
+
+- join 比较退出码、两条输出流、输入文件不变以及新旧目标的名称与内容。
+  测试仅使用私有临时文件，避免输出指向真实数据。上游会在部分错误返回前截断目标。
+  非等宽记录在索引构建、流式读取和交叉连接时的出错顺序不同。
+  仅在发生非连续索引读取并遇到 BOM 时重新解析，允许字段跨越多行。
+- flatten 无输出路径选项，拒绝 -o 和 --output。读取错误时只返回已刷出的制表块。
+  frequency 按计数排序，原版对并列项不保证顺序，单独检查合法排名和重复次数。
+  候选并列时按首次出现排序，限额截断并列组时可能选中不同的值。
+  频数命令在选列语法检查后打开输出，列名错误、短索引和非等宽数据可能留下空文件。
+  仅在私有目录使用 -o，不要与输入或索引重名。验证过期索引时独立构建
+  csvtool.timedFrequency，宿主传入纳秒时间，程序按上游整秒精度比较。
+  直接执行无法获得文件时间，和注入时间的结果分列在 receipts/index.json。
+- 原始字节复用 wire。输入各限 64 MiB，仍保留表和输出，含 BOM 的连接可能保留额外字符数组。
+  未实现原版频数索引并行加速。输出与输入别名、缺失路径的错误文案、所有命令的全部
+  非法参数未验证等价。xsv/probes 记录通过前端但构建报 InvalidModel 的写法与独立函数替代。

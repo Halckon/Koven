@@ -19,6 +19,8 @@ from bench_run import sha256_file
 SUITES = {
     "xsv": (["test_" + name + "::" for name in ("count", "select", "fmt", "slice", "fixlengths", "sort", "search")],
             "e2756645d02b72639d78969ca97139f40476088275c5fff665d0b724fb5c103f"),
+    "xsv-join": (["test_join::", "test_select::", "test_flatten::", "test_table::", "test_headers::", "test_frequency::"],
+                 "069aea8f2a03ba2f591f43f4127346c982e598656c2819fab536f6835dcd5fe5"),
     "rg": (["max_columns", "encoding", "byte_offset", "utf16", "crlf", "notutf8"],
            "17b5bfe7ec8e869949652dfedc9640a66743ead7d6ca1bbeff7c641638793b80"),
 }
@@ -33,7 +35,7 @@ def run(name, driver, app):
         # the runtime Cargo variable. Each side gets fresh fixture directories.
         test = root/"test"
         shutil.copy(driver, test)
-        (root/name).symlink_to(app)
+        (root/name.split("-")[0]).symlink_to(app)
         env = dict(os.environ, TMPDIR=tmp)
         env.pop("CROSS_RUNNER", None)
         if name == "rg":
