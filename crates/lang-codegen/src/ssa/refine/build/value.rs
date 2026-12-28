@@ -649,6 +649,15 @@ impl Builder<'_, '_> {
                 {
                     return self.read_projected_field(expression, span);
                 }
+                // 判空后的 MoveOnly 值类同样只借用视图读字段，不整体移走。
+                if self
+                    .inputs
+                    .typed
+                    .non_null_use(self.unit(receiver))
+                    .is_some_and(|fact| self.move_only(self.c(fact.narrowed_type())))
+                {
+                    return self.read_projected_field(expression, span);
+                }
                 // `h.m.c`、`make().c`：MoveOnly 值类字段或临时值不能整体取值，只沿字段链借用
                 // 并读取叶子。
                 if (self

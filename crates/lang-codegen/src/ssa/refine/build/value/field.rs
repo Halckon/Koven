@@ -69,6 +69,17 @@ impl Builder<'_, '_> {
                                 ..self.lend(narrowed.slot, kind, span)?
                             });
                         }
+                        // 可复制载荷判空后按值保存，借用这份副本而不是可空包装。
+                        if kind == LoanKind::Shared
+                            && self
+                                .inputs
+                                .typed
+                                .non_null_use(self.unit(expression))
+                                .is_some()
+                        {
+                            let value = self.name(expression, expression_span)?;
+                            return self.lend(value, kind, span);
+                        }
                         if let Ok(symbol) = self.reference(expression_span) {
                             match self.borrowed.get(&symbol).copied() {
                                 Some(loan) => Some(loan),

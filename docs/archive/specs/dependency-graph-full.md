@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1245 份）"]
+subgraph Garchive["已完成（archive，1247 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1211,10 +1211,12 @@ subgraph Garchive["已完成（archive，1245 份）"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
   S1392["S1392<br/>class 字段里的容器作接收者"]
   S1393["S1393<br/>字段与载荷作判空操作数和 when 主体"]
+  S1394["S1394<br/>判空后的可空值类按非空值类使用"]
   S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
   S1396["S1396<br/>Unit 作值"]
   S1397["S1397<br/>顺序容器与 Box 判等"]
   S1398["S1398<br/>firstOrNull 与 lastOrNull"]
+  S1399["S1399<br/>Elvis 左侧直接接调用与元素"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -4222,10 +4224,12 @@ S1464 --> S1466
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
 | SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
 | SPEC-1393 | archive | [1393-v1-n03-tested-fields.md](1393-v1-n03-tested-fields.md) |
+| SPEC-1394 | archive | [1394-v1-n03-nullable-value-class.md](1394-v1-n03-nullable-value-class.md) |
 | SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
 | SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
 | SPEC-1397 | archive | [1397-v1-container-equality.md](1397-v1-container-equality.md) |
 | SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
+| SPEC-1399 | archive | [1399-v1-n03-elvis-call-left.md](1399-v1-n03-elvis-call-left.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |

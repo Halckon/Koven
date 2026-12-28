@@ -43,6 +43,21 @@ impl Checker<'_, '_> {
         resolve_nominal_runtime_field_types(self.inputs.typed, ty, nominal, &arguments).ok()
     }
 
+    /// 值类 `owner` 里 `field` 的具体类型。
+    pub(in crate::ssa::refine::subset) fn value_field_type(
+        &self,
+        owner: UnitTypeId,
+        field: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        let index = self
+            .value_signature(owner)?
+            .0
+            .fields()
+            .iter()
+            .position(|candidate| candidate.symbol() == field)?;
+        self.value_fields(owner)?.get(index).copied()
+    }
+
     /// A concrete Copyable value class whose fields are supported storage types.
     pub(in crate::ssa::refine::subset) fn value_class(&self, ty: UnitTypeId) -> bool {
         self.value_class_seen(ty, &mut BTreeSet::new())

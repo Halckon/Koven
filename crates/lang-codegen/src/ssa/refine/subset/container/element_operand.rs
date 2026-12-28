@@ -115,6 +115,7 @@ impl Checker<'_, '_> {
         } else if self
             .named_container_binding(receiver, container_ty)
             .is_some()
+            || self.narrowed_container(receiver, container_ty)
         {
             true
         } else if let Some(parent) = self.inputs.move_only_element(receiver) {
