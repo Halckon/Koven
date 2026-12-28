@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1501：V1 clox 会话恢复与求值栈](1501-v1-clox-repl.md)。
 - [SPEC-1500：V1 LevelDB 批次日志写入与恢复](1500-v1-leveldb-log.md)。
 - [SPEC-1499：V1 Ledger 持仓损益与历史计价](1499-v1-ledger-positions.md)。
 - [SPEC-1498：V1 原书搜索与线程池复写](1498-v1-rust-book.md)。

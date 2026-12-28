@@ -1,15 +1,15 @@
 # SPEC-1501：V1 clox 会话恢复与求值栈
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：核对 clox 行为时 · **唯一真源**：本批范围和验收
+> **性质**：实施合同 · **状态**：done · **读取时机**：核对 clox 行为时 · **唯一真源**：本批范围和验收
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | KOV-P6-1501 |
 | 所属 Phase | 6，真实程序回放 |
 | 语言规范 | [Guide v0.103](../../guide/README.md)，无合同变化 |
 | 批准依据 | 用户要求持续复写，优先验证行为并定位绕路与能力缺口 |
-| 前置 Spec | [SPEC-1500](../../archive/specs/1500-v1-leveldb-log.md) |
+| 前置 Spec | [SPEC-1500](1500-v1-leveldb-log.md) |
 
 ## 范围
 
@@ -23,7 +23,7 @@
 - [x] 对照原版 clox 的退出码和双流，复用相关上游文件及其预期注释。
 - [x] 定向验证深层表达式、语句展开和实时伪终端恢复。
 - [x] 用单文件、项目核对借用与问号组合，记录标准输入的边界。
-- [ ] 核对原生 Linux 定向回执。
+- [x] 核对原生 Linux 定向回执。
 
 ## macOS ARM64 定向验收
 
@@ -51,7 +51,17 @@
   result_propagation.rs 的 propagation_closes_place_bindings 找到同一符号的
   唯一结束事实，但结束位置与当前传播点不符。与 LevelDB 的字段 Map 接收者不同，
   后者在 ssa/refine/subset/range_borrow.rs 准入时就未匹配到非根字段路径。
-- inout 字段直接迭代与 [SPEC-1491](../../archive/specs/1491-v1-program-replay.md)
+- inout 字段直接迭代与 [SPEC-1491](1491-v1-program-replay.md)
   的整根容器共用 ssa/refine/subset/container.rs 对独占访问的准入限制。
   回退至 ssa/unit_lower/planned_body.rs 时又因 inout 形参被拒。
   保留签名，先给字段建立借用别名再迭代也成功。作为原缺口的补充形态登记。
+
+## 原生 Linux x86_64
+
+[Actions 52312137536](https://github.com/Halckon/Koven/actions/runs/52312137536) 用 4c6b0ed54 验证 8a109e249。
+已核对三份提交身份和 [回执 18056642724](https://github.com/Halckon/Koven/actions/runs/52312137536/artifacts/18056642724) 的 SHA-256
+`bd0270a6d5a9a5e3c9b5fae219815c855138e3e51e419fa411d42c0afa557637`。
+
+已核对 287 份 Koven 源码、93 份回放驱动、编译器与上游提交、可执行文件清单。
+262 项输入及三项输出摘要、伪终端交互、三个行终止条件、八个探针的结果均与 macOS
+逐项一致。两端各 255 项一致、七项保留差异。Linux 工作流只执行 clox 的定向验证。
