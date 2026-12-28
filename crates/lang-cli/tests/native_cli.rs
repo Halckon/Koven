@@ -228,6 +228,8 @@ mod char_code;
 mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
+#[path = "native_cli/container_equality.rs"]
+mod container_equality;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
 #[path = "native_cli/element_fields.rs"]
