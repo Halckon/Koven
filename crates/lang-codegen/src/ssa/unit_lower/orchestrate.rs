@@ -784,7 +784,7 @@ fn lower_unit_roots_with_display(
         span: None,
     })?;
     if let Some(request) = identity {
-        let _replay = crate::ssa::verify::verify_actual_identity(
+        let _replay = ordinary_identity::verify_actual_identity(
             verified.as_ref().map_err(|_| LoweringError {
                 kind: LoweringErrorKind::InvalidModel,
                 span: None,

@@ -2,6 +2,8 @@
 //! exercise the replay independently from source nomination; they are not
 //! native acceptance or evidence that current Refine emits the approved route.
 use super::*;
+type IdentitySignature = super::IdentitySignature<CallableToken>;
+type EmittedIdentity = super::EmittedIdentity<CallableToken>;
 mod p2;
 use crate::ssa::model::{ClosureCaptureType, LoanKind, ScalarConstant};
 use lang_frontend::source::SourceMap;

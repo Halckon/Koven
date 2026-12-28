@@ -218,13 +218,29 @@ impl Checker<'_, '_> {
         {
             return None;
         }
+        // Refuse a non-transfer tail before touching the shared loan index.
+        // An ordinary two/three-borrow sequence is not this move family.
+        let Statement::Expression { expression } = inputs
+            .parsed
+            .ast()
+            .statements()
+            .get(transfer)
+            .ok()?
+            .payload()
+        else {
+            return None;
+        };
+        let transfer_call = self.id(*expression);
+        self.strict_r05_move_tail(transfer, transfer_call, root, ty)?;
         let (first_call, first_target) = self.strict_r05_short_borrow(first, root, ty)?;
         let (second_call, second_target) = self.strict_r05_short_borrow(second, root, ty)?;
         if !exact_repeated_r05_calls((first_call, first_target), (second_call, second_target)) {
             return None;
         }
         let call = self.named_class_borrow_then_move(second, transfer, root, ty)?;
-        self.strict_r05_move_tail(transfer, call, root, ty)?;
+        if call != transfer_call {
+            return None;
+        }
         let index = inputs.drop_index?;
         let scope = inputs
             .parsed

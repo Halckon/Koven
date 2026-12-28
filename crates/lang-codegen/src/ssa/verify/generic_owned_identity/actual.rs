@@ -2,23 +2,15 @@
 //! genuine checked Unit worklist receipt; all instruction identities are
 //! recovered from the immutable emitted module, never from an emitter hint.
 use super::*;
-use crate::ssa::{
-    LoweringError, LoweringErrorKind,
-    unit_lower::closure::{CallablePlan, CallablePlanKey},
-    unit_plan::{
-        UnitCallablePlan, UnitFunctionInstanceKey, ordinary_identity_candidate::AuthoredIdentity,
-    },
-};
-use lang_frontend::type_checking::UnitCallableTarget;
 
 impl PhysicalIndex<'_> {
     /// Actual Refine interpolation creates an empty accumulator and appends
     /// each of the independently authored three parts. Recover each producer
     /// by entity identity rather than instruction ordinal or output spelling.
-    pub(super) fn exact_actual_output(
+    pub(super) fn exact_actual_output<T: Copy + Eq>(
         &self,
         function: &Function,
-        receipt: EmittedIdentity,
+        receipt: EmittedIdentity<T>,
         outputs: [EntityId; 2],
         source: SourceSpans,
     ) -> Option<Vec<InstructionId>> {
@@ -232,84 +224,23 @@ fn unique(
     rows.next().is_none().then_some(first)
 }
 
-pub(in crate::ssa) fn verify_actual_identity(
+/// Replay only immutable emitted model identities. The caller authenticates
+/// source-plan identities first; the token stays opaque here and is compared
+/// by exact equality, without importing any lowering/planning types.
+pub(in crate::ssa) fn verify_actual_identity<T: Copy + Eq>(
     verified: &VerifiedProgram<'_>,
-    plan: &UnitCallablePlan,
-    functions: &BTreeMap<UnitFunctionInstanceKey, FunctionId>,
-    callables: &BTreeMap<CallablePlanKey, CallablePlan>,
-    authored: AuthoredIdentity,
-) -> Result<VerifiedActualIdentity, LoweringError> {
-    // Reaching the route means the actual immutable ordinary whole-program
-    // verifier passed. Only tests observe the data or execute mutations.
-    #[cfg(test)]
-    eprintln!("RCB05 actual immutable ordinary verifier passed: authored={authored:?}");
-    let fail = |_stage: &'static str| {
-        #[cfg(test)]
-        eprintln!("RCB05 actual immutable identity refused at {_stage}");
-        crate::ssa::lowering_support::error(LoweringErrorKind::MissingFact, authored.ingress_span)
-    };
-    let caller_key = UnitFunctionInstanceKey::for_entry(authored.caller);
-    let caller = *functions
-        .get(&caller_key)
-        .ok_or_else(|| fail("caller-function"))?;
-    let mut workers = functions.iter().filter(|(key, _)| {
-        key.target() == UnitCallableTarget::Declaration(authored.source.declaration)
-    });
-    let (worker_key, &worker) = workers.next().ok_or_else(|| fail("worker-function"))?;
-    if workers.next().is_some() {
-        return Err(fail("worker-unique"));
-    }
-    let (actual, token) = plan
-        .staged_identity_abi(worker_key, authored.worker_item_span)?
-        .ok_or_else(|| fail("worker-abi"))?;
-    if actual != authored {
-        return Err(fail("worker-authored"));
-    }
-    let thunk = callables
-        .get(&(caller, authored.source.formation))
-        .ok_or_else(|| fail("thunk-plan"))?;
-    let Some(CallableKey::Lambda { owner, expression }) = plan.callable(token) else {
-        return Err(fail("lambda-token"));
-    };
-    if *expression != authored.source.formation
-        || plan.source(*owner) != Some(&caller_key)
-        || thunk.source_token != *owner
-        || thunk.expression != *expression
-        || thunk.scope != caller
-        || thunk.span != authored.formation_span
-    {
-        return Err(fail("thunk-source"));
-    }
-    let source = SourceSpans {
-        caller: authored.caller_item_span,
-        worker: authored.worker_item_span,
-        formal: authored.worker_item_span,
-        returned: if authored.source.return_site == authored.source.returned_formal {
-            authored.worker_item_span
-        } else {
-            authored.return_site_span
-        },
-        captured: authored.constructor_span,
-        capture_scalar: authored.literal_span,
-        capture_value: authored.literal_value,
-        formation: authored.formation_span,
-        capture_reference: authored.capture_reference_span,
-        member_read: authored.member_read_span,
-        thunk_return: authored.formation_span,
-        ingress: authored.ingress_span,
-        reads: authored.read_spans,
-        print: authored.print_span,
-        actual_interpolation: Some([authored.print_argument_span, authored.print_space_span]),
-        drop_origin: authored.drop_value_origin,
-        lexical_exit: authored.lexical_scope_span,
-        tail: authored.tail_span,
-    };
+    caller: FunctionId,
+    worker: FunctionId,
+    concrete: ConcreteCallable,
+    token: T,
+    source: SourceSpans,
+) -> Result<VerifiedActualIdentity<T>, &'static str> {
     // Emit only the independently selected actual three functions, never a
     // whole-Unit registry/model dump. Preserve exact origins, operations,
     // entry/terminator and value identity for the next first-gate diagnosis.
     #[cfg(test)]
     if let Some(module) = verified.program().module(caller.module()) {
-        for id in [caller, worker, thunk.thunk] {
+        for id in [caller, worker, concrete.thunk] {
             if let Some(function) = module.function(id) {
                 eprintln!(
                     "RCB05 actual physical {id:?} blocks={:?} instructions={:?}",
@@ -318,32 +249,19 @@ pub(in crate::ssa) fn verify_actual_identity(
             }
         }
     }
-    let index = PhysicalIndex::from_verified(verified, caller.module())
-        .ok_or_else(|| fail("module-index"))?;
-    let signature = IdentitySignature::freeze_physical(
-        index.module,
-        caller,
-        worker,
-        ConcreteCallable {
-            layout: thunk.callable,
-            thunk: thunk.thunk,
-        },
-        token,
-        source,
-    )
-    .ok_or_else(|| fail("freeze-physical-signature"))?;
-    let caller = index
-        .module
-        .function(caller)
-        .ok_or_else(|| fail("actual-caller"))?;
+    let index = PhysicalIndex::from_verified(verified, caller.module()).ok_or("module-index")?;
+    let signature =
+        IdentitySignature::freeze_physical(index.module, caller, worker, concrete, token, source)
+            .ok_or("freeze-physical-signature")?;
+    let caller = index.module.function(caller).ok_or("actual-caller")?;
     // Independently select the captured allocation from the authored ctor,
     // not from ClosureConstruct's untrusted capture operand.
     let allocation = unique(caller, source.captured, |op| {
         matches!(op, Operation::HeapAllocate { .. })
     })
-    .ok_or_else(|| fail("actual-allocation"))?;
+    .ok_or("actual-allocation")?;
     let [EntityId::Value(capture)] = allocation.results.as_slice() else {
-        return Err(fail("allocation-result"));
+        return Err("allocation-result");
     };
     let receipt = EmittedIdentity {
         token,
@@ -351,64 +269,68 @@ pub(in crate::ssa) fn verify_actual_identity(
         formation: unique(caller, source.formation, |op| {
             matches!(op, Operation::ClosureConstruct { .. })
         })
-        .ok_or_else(|| fail("formation"))?
+        .ok_or("formation")?
         .id,
         ingress: unique(caller, source.ingress, |op| {
             matches!(op, Operation::DirectCall { .. })
         })
-        .ok_or_else(|| fail("ingress"))?
+        .ok_or("ingress")?
         .id,
         reads: [
             unique(caller, source.reads[0], |op| {
                 matches!(op, Operation::CallableInvoke { .. })
             })
-            .ok_or_else(|| fail("first-read"))?
+            .ok_or("first-read")?
             .id,
             unique(caller, source.reads[1], |op| {
                 matches!(op, Operation::CallableInvoke { .. })
             })
-            .ok_or_else(|| fail("second-read"))?
+            .ok_or("second-read")?
             .id,
         ],
         print: unique(caller, source.print, |op| {
             matches!(op, Operation::PrintString { .. })
         })
-        .ok_or_else(|| fail("print"))?
+        .ok_or("print")?
         .id,
         drop: unique(caller, source.drop_origin, |op| {
             matches!(op, Operation::Drop { .. })
         })
-        .ok_or_else(|| fail("holder-drop"))?
+        .ok_or("holder-drop")?
         .id,
         tail: unique(caller, source.tail, |op| {
             matches!(op, Operation::PrintString { .. })
         })
-        .ok_or_else(|| fail("tail"))?
+        .ok_or("tail")?
         .id,
     };
     index
         .authenticate_all(&[(signature, receipt)])
-        .ok_or_else(|| fail("independent-replay"))?;
+        .ok_or("independent-replay")?;
     Ok(VerifiedActualIdentity {
         #[cfg(test)]
         signature,
         #[cfg(test)]
         receipt,
+        #[cfg(not(test))]
+        _marker: std::marker::PhantomData,
     })
 }
 
 /// Test-only mutation transaction over the actual emitted source program.
 /// The sole original verification is already immutable; each mutation has
 /// its own independent ordinary verification, and the exact function is restored.
-pub(in crate::ssa) struct VerifiedActualIdentity {
+pub(in crate::ssa) struct VerifiedActualIdentity<T> {
     #[cfg(test)]
-    signature: IdentitySignature,
+    signature: IdentitySignature<T>,
     #[cfg(test)]
-    receipt: EmittedIdentity,
+    receipt: EmittedIdentity<T>,
+    #[cfg(not(test))]
+    _marker: std::marker::PhantomData<T>,
 }
 
 #[cfg(test)]
-impl VerifiedActualIdentity {
+impl<T: Copy + Eq> VerifiedActualIdentity<T> {
     pub(in crate::ssa) fn exercise_mutations(self, program: &mut Program) {
         use crate::ssa::model::ScalarConstant;
         let signature = self.signature;

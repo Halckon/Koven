@@ -201,3 +201,107 @@ pub(super) fn plan(
         Some(request),
     )
 }
+
+/// Join the immutable Unit source receipt to actual declared callable IDs.
+/// The directional verifier receives only physical IDs, authored spans and
+/// the opaque exact token; it never calls back into planning or lowering.
+pub(super) fn verify_actual_identity(
+    verified: &crate::ssa::verify::VerifiedProgram<'_>,
+    plan: &crate::ssa::unit_plan::UnitCallablePlan,
+    functions: &BTreeMap<crate::ssa::unit_plan::UnitFunctionInstanceKey, FunctionId>,
+    callables: &BTreeMap<
+        crate::ssa::unit_lower::closure::CallablePlanKey,
+        crate::ssa::unit_lower::closure::CallablePlan,
+    >,
+    authored: crate::ssa::unit_plan::ordinary_identity_candidate::AuthoredIdentity,
+) -> Result<
+    crate::ssa::verify::VerifiedActualIdentity<
+        crate::ssa::lowering_support::callable_instances::CallableToken,
+    >,
+    LoweringError,
+> {
+    use crate::ssa::{
+        lowering_support::callable_instances::CallableKey,
+        unit_plan::UnitFunctionInstanceKey,
+        verify::{ConcreteCallable, SourceSpans},
+    };
+    use lang_frontend::type_checking::UnitCallableTarget;
+    // Reaching the route means the actual immutable ordinary whole-program
+    // verifier passed. Only tests observe the data or execute mutations.
+    #[cfg(test)]
+    eprintln!("RCB05 actual immutable ordinary verifier passed: authored={authored:?}");
+    let fail = |_stage: &'static str| {
+        #[cfg(test)]
+        eprintln!("RCB05 actual immutable identity refused at {_stage}");
+        crate::ssa::lowering_support::error(LoweringErrorKind::MissingFact, authored.ingress_span)
+    };
+    let caller_key = UnitFunctionInstanceKey::for_entry(authored.caller);
+    let caller = *functions
+        .get(&caller_key)
+        .ok_or_else(|| fail("caller-function"))?;
+    let mut workers = functions.iter().filter(|(key, _)| {
+        key.target() == UnitCallableTarget::Declaration(authored.source.declaration)
+    });
+    let (worker_key, &worker) = workers.next().ok_or_else(|| fail("worker-function"))?;
+    if workers.next().is_some() {
+        return Err(fail("worker-unique"));
+    }
+    let (actual, token) = plan
+        .staged_identity_abi(worker_key, authored.worker_item_span)?
+        .ok_or_else(|| fail("worker-abi"))?;
+    if actual != authored {
+        return Err(fail("worker-authored"));
+    }
+    let thunk = callables
+        .get(&(caller, authored.source.formation))
+        .ok_or_else(|| fail("thunk-plan"))?;
+    let Some(CallableKey::Lambda { owner, expression }) = plan.callable(token) else {
+        return Err(fail("lambda-token"));
+    };
+    if *expression != authored.source.formation
+        || plan.source(*owner) != Some(&caller_key)
+        || thunk.source_token != *owner
+        || thunk.expression != *expression
+        || thunk.scope != caller
+        || thunk.span != authored.formation_span
+    {
+        return Err(fail("thunk-source"));
+    }
+    let source = SourceSpans {
+        caller: authored.caller_item_span,
+        worker: authored.worker_item_span,
+        formal: authored.worker_item_span,
+        returned: if authored.source.return_site == authored.source.returned_formal {
+            authored.worker_item_span
+        } else {
+            authored.return_site_span
+        },
+        captured: authored.constructor_span,
+        capture_scalar: authored.literal_span,
+        capture_value: authored.literal_value,
+        formation: authored.formation_span,
+        capture_reference: authored.capture_reference_span,
+        member_read: authored.member_read_span,
+        thunk_return: authored.formation_span,
+        ingress: authored.ingress_span,
+        reads: authored.read_spans,
+        print: authored.print_span,
+        actual_interpolation: Some([authored.print_argument_span, authored.print_space_span]),
+        drop_origin: authored.drop_value_origin,
+        lexical_exit: authored.lexical_scope_span,
+        tail: authored.tail_span,
+    };
+
+    crate::ssa::verify::verify_actual_identity(
+        verified,
+        caller,
+        worker,
+        ConcreteCallable {
+            layout: thunk.callable,
+            thunk: thunk.thunk,
+        },
+        token,
+        source,
+    )
+    .map_err(fail)
+}

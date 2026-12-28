@@ -1,7 +1,9 @@
 mod borrowed_tag;
 mod dominance;
 mod generic_owned_identity;
-pub(in crate::ssa) use generic_owned_identity::verify_actual_identity;
+pub(in crate::ssa) use generic_owned_identity::{
+    ConcreteCallable, SourceSpans, VerifiedActualIdentity, verify_actual_identity,
+};
 pub(crate) mod scoped_effects;
 pub(crate) mod scoped_owning_callable;
 mod tagged_take;

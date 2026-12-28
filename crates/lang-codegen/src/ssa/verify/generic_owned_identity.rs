@@ -5,52 +5,53 @@
 use super::*;
 #[cfg(test)]
 use crate::ssa::lowering_support::callable_instances::{
-    CallableArena, SourceIdentity, SourceToken,
+    CallableArena, CallableKey, CallableToken, SourceIdentity, SourceToken,
 };
-use crate::ssa::{
-    lowering_support::callable_instances::{CallableKey, CallableToken},
-    model::{ClosureCaptureMode, ClosureCaptureOperand, LoanKind, Operation, Ownership, ValueId},
+use crate::ssa::model::{
+    ClosureCaptureMode, ClosureCaptureOperand, LoanKind, Operation, Ownership, ValueId,
 };
 use lang_frontend::source::Span;
-use std::collections::{BTreeMap, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SourceSpans {
-    caller: Span,
-    worker: Span,
-    formal: Span,
-    returned: Span,
-    captured: Span,
+pub(in crate::ssa) struct SourceSpans {
+    pub(in crate::ssa) caller: Span,
+    pub(in crate::ssa) worker: Span,
+    pub(in crate::ssa) formal: Span,
+    pub(in crate::ssa) returned: Span,
+    pub(in crate::ssa) captured: Span,
     /// Independently authored concrete constructor argument, not a same-type
     /// payload inferred from the actual allocation.
-    capture_scalar: Span,
-    capture_value: i128,
-    formation: Span,
-    capture_reference: Span,
-    member_read: Span,
-    thunk_return: Span,
-    ingress: Span,
-    reads: [Span; 2],
-    print: Span,
+    pub(in crate::ssa) capture_scalar: Span,
+    pub(in crate::ssa) capture_value: i128,
+    pub(in crate::ssa) formation: Span,
+    pub(in crate::ssa) capture_reference: Span,
+    pub(in crate::ssa) member_read: Span,
+    pub(in crate::ssa) thunk_return: Span,
+    pub(in crate::ssa) ingress: Span,
+    pub(in crate::ssa) reads: [Span; 2],
+    pub(in crate::ssa) print: Span,
     /// Genuine source layout for interpolation; the old model fixture has
     /// no real interpolation AST and uses its separate two-append oracle.
-    actual_interpolation: Option<[Span; 2]>,
-    drop_origin: Span,
-    lexical_exit: Span,
-    tail: Span,
+    pub(in crate::ssa) actual_interpolation: Option<[Span; 2]>,
+    pub(in crate::ssa) drop_origin: Span,
+    pub(in crate::ssa) lexical_exit: Span,
+    pub(in crate::ssa) tail: Span,
 }
 
 /// Existing concrete representation selected for one exact source token.
 /// No layout equality can substitute for token or source identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ConcreteCallable {
-    layout: SsaTypeId,
-    thunk: FunctionId,
+pub(in crate::ssa) struct ConcreteCallable {
+    pub(in crate::ssa) layout: SsaTypeId,
+    pub(in crate::ssa) thunk: FunctionId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct IdentitySignature {
-    token: CallableToken,
+struct IdentitySignature<T> {
+    token: T,
     caller: FunctionId,
     worker: FunctionId,
     concrete: ConcreteCallable,
@@ -61,7 +62,8 @@ struct IdentitySignature {
     source: SourceSpans,
 }
 
-impl IdentitySignature {
+#[cfg(test)]
+impl IdentitySignature<CallableToken> {
     /// Bind the independently selected ingress and return tokens to the same
     /// actual arena lambda, exact worker slot, and existing concrete layout.
     /// This function does not intern a new layout or mutate any generic guard.
@@ -94,13 +96,15 @@ impl IdentitySignature {
         let concrete = *layouts.get(&parameter_token)?;
         Self::freeze_physical(module, caller, worker, concrete, parameter_token, source)
     }
+}
 
+impl<T: Copy + Eq> IdentitySignature<T> {
     fn freeze_physical(
         module: &Module,
         caller: FunctionId,
         worker: FunctionId,
         concrete: ConcreteCallable,
-        parameter_token: CallableToken,
+        parameter_token: T,
         source: SourceSpans,
     ) -> Option<Self> {
         if caller == worker
@@ -243,8 +247,8 @@ impl IdentitySignature {
 /// Model identities emitted for the already-selected source receipt. Each must
 /// be independently recovered from the actual SSA below; none is trusted alone.
 #[derive(Clone, Copy, Debug)]
-struct EmittedIdentity {
-    token: CallableToken,
+struct EmittedIdentity<T> {
+    token: T,
     capture: ValueId,
     formation: InstructionId,
     ingress: InstructionId,
@@ -328,7 +332,7 @@ impl<'a> PhysicalIndex<'a> {
                 .all(|entry| actual.iter().filter(|row| *row == entry).count() == 1)
     }
 
-    fn exact_worker(&self, signature: IdentitySignature) -> Option<ValueId> {
+    fn exact_worker<T: Copy + Eq>(&self, signature: IdentitySignature<T>) -> Option<ValueId> {
         let worker = self.module.function(signature.worker)?;
         let [block] = worker.blocks.as_slice() else {
             return None;
@@ -369,7 +373,7 @@ impl<'a> PhysicalIndex<'a> {
     /// Exact thunk replay: one borrowed environment, one exact owned capture
     /// field loan, one actual heap-field read, close that loan, return THAT
     /// Int. A normal-valid same-typed constant is not this source operation.
-    fn exact_thunk(&self, signature: IdentitySignature) -> Option<()> {
+    fn exact_thunk<T: Copy + Eq>(&self, signature: IdentitySignature<T>) -> Option<()> {
         let function = self.module.function(signature.concrete.thunk)?;
         let [block] = function.blocks.as_slice() else {
             return None;
@@ -585,10 +589,10 @@ impl<'a> PhysicalIndex<'a> {
 
     /// Independently recover the concrete linear transfer/return and the
     /// resulting holder's two read-only invocations, followed by lexical drop.
-    fn authenticate(
+    fn authenticate<T: Copy + Eq>(
         &self,
-        signature: IdentitySignature,
-        receipt: EmittedIdentity,
+        signature: IdentitySignature<T>,
+        receipt: EmittedIdentity<T>,
     ) -> Option<Vec<InstructionId>> {
         self.exact_worker(signature)?;
         self.exact_thunk(signature)?;
@@ -832,7 +836,10 @@ impl<'a> PhysicalIndex<'a> {
     /// effects. All actual caller instructions must be covered exactly once,
     /// regardless of their origin, including interleaved twin test routes.
     /// O(Unit) total: constant-size replay per route plus one caller scan.
-    fn authenticate_all(&self, routes: &[(IdentitySignature, EmittedIdentity)]) -> Option<()> {
+    fn authenticate_all<T: Copy + Eq>(
+        &self,
+        routes: &[(IdentitySignature<T>, EmittedIdentity<T>)],
+    ) -> Option<()> {
         let mut covered = HashMap::<FunctionId, HashSet<InstructionId>>::new();
         for &(signature, receipt) in routes {
             let actual = self.authenticate(signature, receipt)?;
@@ -863,6 +870,6 @@ impl<'a> PhysicalIndex<'a> {
 }
 
 mod actual;
-pub(in crate::ssa) use actual::verify_actual_identity;
+pub(in crate::ssa) use actual::{VerifiedActualIdentity, verify_actual_identity};
 #[cfg(test)]
 mod tests;
