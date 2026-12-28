@@ -580,3 +580,68 @@ h
 
 只核销这些固定窄组合，不把未验的 1500 receiver、其他 P1、E2 现有私有阶段、D10 全部合法/生成路径或 SPEC-0341
 标为完成；无正式完整语料、双平台 CI 或 main/PR 交付结论，不变更 Guide、Spec 编号或语言/ABI 合同。
+
+### 2026-12-29 · 合流当前 E2/E3 / V1 P1 / D10 定向实测（本地、未交付）
+
+固定候选 `73bef8a120ae0c8992fb8fa6c464ff28738f453f` / tree `8abfd863468b9ce5fb9ac95cf645d459e285103b`，
+直接基于 official main `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`（#1003）。
+精确本地合流先前 E2/E3 候选 `7299c405e7759e9fdb7134b83a4399997a2afb05` 及上面独立实测的
+V1 P1 `26efc1225`、D10 indexed/Peer `1a2da06c` 和两份组件证据；保留上述历史分母。
+全新当前候选 target 实际 **14/14 精确选择器通过**（CG 8、正常默认 native CLI 6），workspace all-target check、
+受影响 default / feature strict Clippy 终态均 PASS；本次十四项全为该固定树重新执行，不采用先前组件的 receipt 冒充当前实测。
+
+| 本树实际 CG 有限分母 | 已验证实际结果与边界 |
+|---|---|
+| BR-X03a exact 原样 BorrowCall initializer · 320 B，SHA-256 `878b030c1feb81b6b024f3c6de838c3a3d0c5bb15ff71760ef32a2e282f7774d` | rooted/memory 两布局的实际 main（204..319）/next（91..147）均 Refine，共 4R/0C/0U；真正同源 `node.next` 为来自 incoming Shared 的 field1，BorrowReturn 同 child，无 incoming End 或 Drop；实际 caller 原根 call→rebase、child/root End 与 lexical owner Drop，精确 null 极性/输出及错根反证。错根属独立结构/生命周期拒绝；ordinary-verifier-valid 的完整边交换／额外输出均被严格 oracle 拒绝且恢复原 verified Function，通过原实际 SSA/LLVM。非任意游标，未在本轮另跑该原样 native。 |
+| V1-1498 Map direct/bound/later-use × 双布局 | 6 authored R/0C/0U，final verifier 每例1。同一独立 key owner、精确 Shared/Map result loan 与真实 cleanup；later-use 的 HeapPayloadPlace→FieldPlace→BorrowBegin→PrintString→BorrowEnd→Drop 严格身份成立；direct/later 四次新 gate true，bound 两次旧合法路径。var owner/nullable owner/var field × 双布局六次 gate false、实际 UnsupportedNode/final0，非新发射路径。 |
+| V1-1499 Lines direct/named × 双布局 | 16 authored R/0C/0U，独立 completed-route 分母 64 R（含这16和48 std-only 记录，不相加）；实际 final verifier 每例1，direct 两布局真实 anchor/transfer-exits true，三个退出 provider End/Drop 恰一次（六条适用物理路径），真实尾调用 owner/loan 清理、返回值来源保持。八个邻控新 anchor false（六 UnsupportedNode、两旧合法路径）。 |
+| V1-1498 constructor display 原/值类对照 × 双布局 | 6 authored R/0C/0U，四次真实 final1、SSA/LLVM，原普通临时 Long Copy 字段及唯一实际 CallReturn Temporary Drop 的身份、顺序及缺失/重复/错误凭据反证通过。 |
+| V1-1498 indexed/Peer 三个原样 × 双布局 | 实际 main6R、Peer.number6R、helper numberOf2C，即 12R/2C/0U，method span30..57/42..69，精确 imported Shared、sole HeapFieldRead→同 Int Return，无 incoming End/Drop，普通 verifier 允许的常量替换独立拒绝。索引实际 zero index/element Shared 与 End 后 root Drop。5 种索引邻控 × 2 不取得新 lane；两个 wider getter × 2 实际 verified SSA/LLVM 且仍4C，分开于原样分母。 |
+
+当前正常默认 non-test CLI 实际重新 check/build/run：Map 三原样 × 两入口六次（`3
+` 或 `3
+h
+`）、Lines 原样／false／exhaustion
+两源 × 两入口共十二次（四次各 `ok
+`、`:x
+`、`
+`）、constructor 两原样 × 两入口四次（`3
+`）、
+indexed 三原样 × 两入口六次（`7
+`），合计 **28 次正常 native**，exit0、stderr 空。
+另 index1 边界对照 × 两入口 check/build 后 **2 次真实 SIGABRT**，stdout 空、stderr 以
+`abort: index 1 out of bounds for size 1
+` 开头；是预期失败边界，非正常 run。
+实际构建产物及每项输出由通过的精确 test binary 断言，临时 native executables/streams 随 fixture 清理，不声称其独立内容散列或同一公开 Project object 路由。
+
+当前完整原始证据 `cache/evidence/e23-73bef8a120ae-actual-20261229-064913/`，
+identity SHA-256 `2d056adc9e97e8229ef7a12032a8de6f963205e9f111c259db5203223315097d`，
+results SHA-256 `82c4976a643f93c8ac868077294d8e7bb7ae872fefc1ef18a07b1733e139c1a5`；
+21 个实际记录的 42 个 stdout/stderr SHA-256、26 个 Map/Lines/constructor/indexed raw/package 源 SHA-256、BR-X03a 原样与三件留存实际 Cargo artifact 散列均独立复核。
+
+| 当前完整精确选择器（各实际1次） | stdout 日志 SHA-256 |
+|---|---|
+| `ssa::unit_lower::compatibility_census::v1_map_boundary::v1_1498_direct_map_key_strict_verified_regression` | `ae5134c17e72074a2970c533628be6a1dcf7d18ed10f90283728d4b1b336ea18` |
+| `ssa::unit_lower::compatibility_census::v1_lines_1499::v1_1499_lines_provider_strict_originals` | `651ff00370ede23ccd31907c64af1f572a938e337690175a8097402fd3210620` |
+| `ssa::unit_lower::compatibility_census::v1_lines_1499::adjacent::v1_1499_lines_provider_adjacent_shapes_do_not_acquire_anchor` | `c471bccd73eccca3533209c5607b976c21216f290546738e666542001b6e2336` |
+| `ssa::unit_lower::compatibility_census::canonical_std_graph::v1_constructor_chain::v1_1498_constructor_chain_actual_failure_boundary` | `caff267923ccd74781ff69eda0dea24a7223b66c65617fdb2e207380d6dbcca6` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::v1_1498_indexed_shared_member_strict_originals` | `5faa65233f147609489814f4135487d28fbc9593ba10436623639927bb19af0f` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::adjacent::v1_1498_indexed_shared_member_adjacent_refusals` | `e7f51a81fc12367ee36f20cf1db95a51e041b1789dfb680bdf500741d0b5ca26` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::peer_member::d10_peer_member_keeps_wider_scalar_getter_controls` | `a811b92ec75e1839c48dde2cc48e5d14a82dc253d4ca7e2df86cf2ae4c8ed121` |
+| `ssa::unit_lower::compatibility_census::canonical_std_graph::brx03a_initializer::brx03a_cursor_call_initializer_actual_root_callee_and_lexical_cleanup` | `669af92f3aac4ab3bbbb21150605b3baae6315e9458e97b7ae456795cc9e0400` |
+| `v1_map_direct_key_1498::v1_1498_independent_map_key_checks_builds_and_runs_both_entries` | `21e27d8443c2ba88e0cd0d04f0ccfbbc689f11b1ce0fe0b1ec72f7d94dfb0eef` |
+| `v1_lines_provider_1499::v1_1499_original_lines_provider_native_both_entries` | `26cceb2188e837869900d74d582b23b1320b04458f970fa6e3edb0753283843a` |
+| `v1_lines_provider_1499::v1_1499_lines_provider_false_and_exhaustion_native_companions` | `4c51b40adcc424d63b49ce37b125654c0db7b7a0e0824df125695cc091f90584` |
+| `temporary_field_reads::temporary_long_field_display_originals_build_and_run_in_both_entries` | `88617ddc3ad892d79df687218d683e9d17140ddae0b10289fe1c4041b9cc963e` |
+| `v1_indexed_shared_member_1498::v1_1498_original_indexed_shared_member_and_helper_native` | `c09d266d4f17039cd709a3c9c9464cd6dd60b7482ae66819603f502e956862df` |
+| `v1_indexed_shared_member_1498::v1_1498_indexed_shared_member_bounds_abort_before_call` | `54c8816f1c7a2ac7c09250d5a74b35fd38eadd3aa74507824642a402c3a4fd34` |
+
+十四个 test runner stderr 均为空（SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。
+当前实际 CG feature test binary `f90c5b5ee2f748525d930a8c9b1d40a9843d93715c74b46cee3eb1b9a41e8de7`，
+normal default kovenc（non-test）`8c72fba14f9753ef7805cdca208ce04b243517de802e726470344e19b468aa1f`，
+default native_cli test binary `dada475b9166c72b431ae995df47170fac2c5d869239107c4e754f270ba63236`，
+均由对应 Cargo JSON 的唯一 executable/source/profile/features 记录认证，实际文件散列独立复核。
+
+本节只签收合流固定树的上述实际窄验收，不把其他私有阶段、未验合法/生成路径、1500 receiver 或 `numberOf`／wider getter residual
+标为完成。保留真实 Compatibility 消费者与旧有效测试，未运行最终完整 corpus、正式双宿主 CI，不关闭 SPEC-0341/D10、不改变 Guide/Spec 编号/语言或 ABI，
+不能视为已提交 PR 或已合入 main。
