@@ -92,6 +92,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                 if not before_codec:
                     apply(("png-filter", "cron-time", "b3-output"),
                           "4bc812ff9a137a18170a2ab2829b74d447f8a27acb4c2553284a04efcd9213bf")
+                    apply(("wc-scan",),
+                          "2335835ceb7fc6f142e6379accd935fb0a6f9821f70cd4d1934782120b56b486")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target

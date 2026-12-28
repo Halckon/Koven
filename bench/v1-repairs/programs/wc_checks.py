@@ -55,6 +55,22 @@ def unchanged(exe, previous):
     print("unchanged", len(samples))
 
 
+def scan_boundaries(exe):
+    # Check the byte-only loop against fixed expectations and the width-aware path.
+    rows = [(b"", 0, 0, 0), (b"a\t\n\r\v\f b", 1, 2, 8), (b"x\x00y\xffz", 0, 1, 3),
+            (b"x\x1cy\x85z\r\n", 1, 1, 3), (b" a "*8192, 0, 8192, 24576)]
+    env = dict(os.environ, LC_ALL="C")
+    env.pop("POSIXLY_CORRECT", None)
+    for data, lines, words, width in rows:
+        for flags, expected in (("-l", [lines]), ("-w", [words]), ("-lwc", [lines, words, len(data)]),
+                                ("-lwmL", [lines, words, len(data), width])):
+            result = subprocess.run([exe, flags], input=data, env=env, capture_output=True, timeout=5)
+            fields = list(map(int, result.stdout.split()))
+            if result.returncode or result.stderr or fields != expected:
+                raise ValueError((flags, len(data), result))
+    print("byte scan", len(rows)*4)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executable', type=Path)
@@ -63,6 +79,7 @@ if __name__ == '__main__':
     mode.add_argument('--gnu', action='store_true', help='verify samples with the reference executable')
     args = parser.parse_args()
     exe = args.executable.resolve()
+    scan_boundaries(exe)
     if args.previous:
         unchanged(exe, args.previous.resolve())
     raise SystemExit(int(bool(check(exe, args.gnu))))
