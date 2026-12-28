@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1494：V1 Ledger 终值、估值精度与预测截止](1494-v1-ledger-terminal.md)。
 - [SPEC-1493：V1 标准输入程序对照与矩阵目标代码成本](1493-v1-stream-costs.md)。
 - [SPEC-1492：V1 输入消费、字节直出与零价重估回放](1492-v1-input-replay.md)。
 - [SPEC-1491：V1 报表、字符和文件请求的增量对照](1491-v1-program-replay.md)。

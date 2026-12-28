@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1246 份）"]
+subgraph Garchive["已完成（archive，1247 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1255,6 +1255,7 @@ subgraph Garchive["已完成（archive，1246 份）"]
   S1491["S1491<br/>V1 报表、字符和文件请求的增量对照"]
   S1492["S1492<br/>V1 输入消费、字节直出与零价重估回放"]
   S1493["S1493<br/>V1 标准输入程序对照与矩阵目标代码成本"]
+  S1494["S1494<br/>V1 Ledger 终值、估值精度与预测截止"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1299,7 +1300,6 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
-  S1494["S1494<br/>V1 Ledger 终值、估值精度与预测截止"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4269,6 +4269,7 @@ S1493 --> S1494
 | SPEC-1491 | archive | [1491-v1-program-replay.md](1491-v1-program-replay.md) |
 | SPEC-1492 | archive | [1492-v1-input-replay.md](1492-v1-input-replay.md) |
 | SPEC-1493 | archive | [1493-v1-stream-costs.md](1493-v1-stream-costs.md) |
+| SPEC-1494 | archive | [1494-v1-ledger-terminal.md](1494-v1-ledger-terminal.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4311,7 +4312,6 @@ S1493 --> S1494
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
-| SPEC-1494 | active | [1494-v1-ledger-terminal.md](../../specs/active/1494-v1-ledger-terminal.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
