@@ -1,4 +1,5 @@
 """Run two serial CLI batches in a fresh child folder, checking every invocation."""
+from contextlib import nullcontext
 from pathlib import Path
 from hashlib import sha256
 import json
@@ -34,6 +35,20 @@ def run_metrics(rows):
         result = statistics([r[metric] for r in measured])
         metrics[metric] = dict(**result, noise=noise_rules("run_"+metric, result))
     return metrics
+
+
+def stream_cases():
+    from tsort_graph_checks import graphs
+
+    inputs = dict(graphs())
+    for name in ("dag", "repeat"):
+        yield "tsort-"+name, "tsort", [], inputs[name]
+    yield "tsort-self", "tsort", [], b"node node\n"*49152
+    # Use four distinct counts so Go's unspecified tie order cannot affect timing.
+    for name, words in (("ascii", [b"Graph", b"ITEM", b"slow", b"green"]),
+                        ("mixed", ["小山".encode(), "ÉTÉ".encode(), b"\xff", b"fox"])):
+        block = b" ".join(w for n, w in enumerate(words, 1) for _ in range(n)) + b"\n"
+        yield "count-"+name, "countwords", [], block*4096
 
 
 def posix_cases():
@@ -120,7 +135,8 @@ def save(path, report):
 def prepare(root, bins, workloads):
     commands, expected, checks = {}, {}, {}
     for key, tool, args, data in workloads:
-        path = root/args[-1]
+        # An empty argument list means file redirection, never a filename argument.
+        path = root/(args[-1] if args else key)
         if path.exists():
             if path.read_bytes() != data:
                 raise ValueError(('reused file mismatch', key))
@@ -129,8 +145,11 @@ def prepare(root, bins, workloads):
         commands[key] = {side: [str(programs[tool]), *args] for side, programs in bins.items()}
         case = checks[key] = dict(tool=tool, argv=args, input=digest(data), size=len(data),
                                   observed={}, valid=[])
+        if not args:
+            case["stdin"] = key
         for side, cmd in commands[key].items():
-            proc = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            with (nullcontext(subprocess.DEVNULL) if args else path.open("rb")) as source:
+                proc = subprocess.run(cmd, cwd=root, stdin=source, capture_output=True, timeout=10)
             result = proc.returncode, proc.stdout, proc.stderr
             case['observed'][side] = observed(result)
             if side == 'reference':
@@ -157,14 +176,17 @@ def batch(root, commands, expected, checks, launcher, *, posix=False):
         if side not in checks[key]['valid']:
             continue
         _, stdout, stderr = expected[key]
-        row = invoke(commands[key][side], root, 15, stdout, stderr, launcher)
+        redirected = checks[key].get("stdin")
+        row = invoke(commands[key][side], root, 15, stdout, stderr, launcher,
+                     stdin_path=root/redirected if redirected else None)
         if not row['ok']:
             raise ValueError((key, side, turn, row))
         for stream in ('stdout', 'stderr'):
             del row[stream+'_b64']
         samples.append(dict(case=key, side=side, turn=turn, **row))
     for key, check in checks.items():
-        if sha256_file(root/check['argv'][-1]) != check['input']:
+        path = root/(check.get("stdin") or check["argv"][-1])
+        if sha256_file(path) != check['input']:
             raise ValueError(('input changed', key))
         stats[key] = {}
         for side in check['valid']:
@@ -182,9 +204,12 @@ def batch(root, commands, expected, checks, launcher, *, posix=False):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None):
+def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None, streams=False):
     sys.path.insert(0, str(replay))
-    if gnu_wc:
+    balanced = bool(gnu_wc or streams)
+    if streams:
+        tools, workloads = ("tsort", "countwords"), stream_cases()
+    elif gnu_wc:
         tools, workloads = ("cat", "sort", "wc"), posix_cases()
         os.environ.pop("POSIXLY_CORRECT", None)
     elif inputs:
@@ -193,7 +218,7 @@ def main(replay, upstream, previous, current, root, reports=False, inputs=False,
         tools, workloads = ("xsv", "ledger"), report_cases()
     else:
         tools, workloads = ("jq", "rg", "leveldb"), cases()
-    paths = {"cat": "sbase/cat", "leveldb": "level-build/leveldbutil"}
+    paths = {"cat": "sbase/cat", "tsort": "sbase/tsort", "leveldb": "level-build/leveldbutil"}
     if gnu_wc:
         paths.update(sort="sbase/sort", wc=gnu_wc.resolve())
     bins = {
@@ -209,20 +234,20 @@ def main(replay, upstream, previous, current, root, reports=False, inputs=False,
     launcher = linux_launcher(root) if sys.platform == "linux" else None
     hashes = identities(bins)
     commands, expected, checks = prepare(root, bins, workloads)
-    if gnu_wc and not all(c["valid"] == list(bins) for c in checks.values()):
-        raise ValueError("POSIX workloads require all three outputs to match")
+    if balanced and not all(c["valid"] == list(bins) for c in checks.values()):
+        raise ValueError("these workloads require all three outputs to match")
     save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
                                    arch=platform.machine(), python=platform.python_version(), checks=checks))
     summary = []
     for label in ('a', 'b'):
-        report = batch(root, commands, expected, checks, launcher, posix=bool(gnu_wc))
+        report = batch(root, commands, expected, checks, launcher, posix=balanced)
         if identities(bins) != hashes:
             raise ValueError('program changed during timing')
         save(root/f'batch-{label}.json', report)
         for key, sides in report['stats'].items():
             for side, data in sides.items():
-                wall = data["wall_ms"] if gnu_wc else data["wall"]
-                noise = wall["noise"] if gnu_wc else data["noise"]
+                wall = data["wall_ms"] if balanced else data["wall"]
+                noise = wall["noise"] if balanced else data["noise"]
                 summary.append(f"{label} {key} {side} {wall['median']:.3f} {'+'.join(noise) or '-'}")
     (root/'medians.txt').write_text('batch case side median_wall_ms noise\n'+'\n'.join(summary)+'\n')
     print('\n'.join(summary))
@@ -237,6 +262,7 @@ if __name__ == '__main__':
     groups.add_argument("--inputs", action="store_true", help="measure cat, jq and Ledger")
     groups.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
     groups.add_argument("--posix", type=Path, metavar="GNU_WC", help="measure sbase cat, sort and GNU wc")
+    groups.add_argument("--streams", action="store_true", help="redirect matched files to tsort and countwords")
     args = parser.parse_args()
     main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
-         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix)
+         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix, args.streams)
