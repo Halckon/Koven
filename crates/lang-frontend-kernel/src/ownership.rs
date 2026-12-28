@@ -16,8 +16,8 @@ mod linear;
 mod loop_order;
 mod prior_move;
 pub use linear::{
-    LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet, linear_diagnostics,
-    linear_flow_diagnostics,
+    LinearRejection, flow_diagnostics, flow_diagnostics_with_quiet, linear_binding_diagnostics,
+    linear_diagnostics, linear_flow_binding_diagnostics, linear_flow_diagnostics,
 };
 pub use prior_move::{common_prior_move, unique_prior_move};
 
@@ -89,6 +89,7 @@ impl FlowState {
             Op::CallUnit { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::CallSharedFieldOwn { arguments, .. } => arguments.iter().all(|arg| open(arg.local)),
             Op::BorrowOpen { source, .. }
+            | Op::BorrowRebind { source, .. }
             | Op::Write(source)
             | Op::MoveComponent { place: source, .. }
             | Op::Escape(source) => open(source.local),
@@ -180,6 +181,7 @@ enum FlowPass {
     Propagate,
     Check,
     Linear,
+    LinearBindings,
 }
 
 // None 仅用于计算状态。返回是否遇到需要联合路径见证的赋值，只在入口状态收敛后采纳。
@@ -333,7 +335,7 @@ fn visit_block(
                 arguments,
                 reserved_receiver,
                 state,
-                pass == FlowPass::Linear,
+                matches!(pass, FlowPass::Linear | FlowPass::LinearBindings),
                 &mut emit,
             );
         };
@@ -395,7 +397,11 @@ fn visit_block(
             }
             Op::Transfer { from, to } | Op::BindOwn { from, to } => {
                 // 正常进入或返回都以交付成功为前提。失败归因到源操作数，避免在另一侧派生空槽错误。
-                let value = if matches!(stmt.op, Op::BindOwn { .. }) {
+                // 局部声明的多错恢复允许后文继续使用新名字。仅诊断走这条路径，
+                // 原转移失败仍保留在报告中，既有目标的 ReplaceFrom 不适用。
+                let value = if matches!(stmt.op, Op::BindOwn { .. })
+                    || (pass == FlowPass::LinearBindings && !copyable(input, *from))
+                {
                     Availability::Present
                 } else {
                     slots[*from]
@@ -428,8 +434,18 @@ fn visit_block(
                     )));
                 }
             }
-            Op::BorrowOpen { .. } | Op::BorrowUse(_) | Op::BorrowClose(_) => {
-                borrows::transfer(input, &stmt.op, slots, &mut state.held, &mut emit);
+            Op::BorrowOpen { .. }
+            | Op::BorrowRebind { .. }
+            | Op::BorrowUse(_)
+            | Op::BorrowClose(_) => {
+                borrows::transfer(
+                    input,
+                    &stmt.op,
+                    slots,
+                    &state.roots,
+                    &mut state.held,
+                    &mut emit,
+                );
             }
         }
     }

@@ -1,0 +1,319 @@
+diff --git a/text/src/ledger/assignments.ko b/text/src/ledger/assignments.ko
+--- a/text/src/ledger/assignments.ko
++++ b/text/src/ledger/assignments.ko
+@@ -72,6 +72,39 @@
+         p.note.clone(),"= "+text,p.marker.clone(),p.virtual,false,p.original.clone(),p.line,p.generated,p.separateNote)
+ }
+
++// A missing amount takes precedence over --permissive. For a simple
++// single-commodity imbalance, adjust the first assignment in this group.
++fun assignmentIndex(posts: MutableList<Posting>, virtual: Boolean,
++                    styles: MutableMap<String,Style>, inout amount: Long): Int {
++    var target = -1
++    var i = 0
++    for (p in posts) {
++        i = i+1
++        if (p.virtual != virtual || p.original.startsWith("(")) continue
++        if (p.implied || hasTrade(p.raw) || hasDetails(p.raw)) return -1
++        if (target == -1 && p.raw.startsWith("=")) target = i-1
++    }
++    if (target == -1) return -1
++    val p = copyPost(posts[target])
++    val symbol = p.units.symbol.clone()
++    var total = 0L
++    for (other in posts) {
++        if (other.virtual != virtual || other.original.startsWith("(")) continue
++        if (other.units.symbol != symbol) return -1
++        total = checkedAdd(total,other.units.n)
++    }
++    val style = styles[symbol] ?: unitStyle()
++    if (total == 0L || (symbol != "" && rounded(total,style.precision) == 0L)) return -1
++    amount = checkedAdd(p.units.n,-total)
++    return target
++}
++
++fun correctedAssignment(p: Posting, n: Long): Posting {
++    val amount = Amount(p.units.symbol.clone(),n,p.units.style)
++    return Posting(p.account.clone(),copyAmount(amount),amount,p.note.clone(),p.raw.clone(),p.marker.clone(),
++        p.virtual,false,p.original.clone(),p.line,p.generated,p.separateNote)
++}
++
+ fun copyPost(p: Posting): Posting =
+     Posting(p.account.clone(),copyAmount(p.units),copyAmount(p.weight),p.note.clone(),p.raw.clone(),
+             p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+@@ -126,16 +159,12 @@
+                   t: Transaction, o: Options): MutableList<Posting> {
+     var totals: MutableMap<String,Long> = mutableMapOf()
+     var costs: MutableMap<String,Long> = mutableMapOf()
+-    var implied = false
+     for (p in posts) {
+-        if (!p.original.startsWith("[")) continue
+-        if (p.implied) {
+-            if (implied) die("Only one posting with null amount allowed per transaction")
+-            implied = true
+-        } else {
+-            virtualTerms(p,o,&totals,&costs)
+-        }
++        if (!p.original.startsWith("[") || p.implied) continue
++        virtualTerms(p,o,&totals,&costs)
+     }
++    // Preserve the zero posting when the other group supplies the amounts.
++    if (totals.size == 0) totals[""] = 0L
+     var result: MutableList<Posting> = mutableListOf()
+     for (p in posts) {
+         if (!p.implied || !p.original.startsWith("[")) result.add(copyPost(p))
+diff --git a/text/src/ledger/grouping.ko b/text/src/ledger/grouping.ko
+--- a/text/src/ledger/grouping.ko
++++ b/text/src/ledger/grouping.ko
+@@ -113,7 +113,15 @@
+     names.sort()
+     var first = true
+     for (name in names) {
+-        val selected = groupRows(rows,name,o)
++        var selected = groupRows(rows,name,o)
++        if (onlyRevaluations(o)) {
++            selected = valuedEntries(selected,book,o)
++            var changed = false
++            for (e in selected) {
++                if (e.transaction.header == "revaluation") changed = true
++            }
++            if (!changed) continue
++        }
+         if (!o.has("--no-titles") && o.has("--group-by")) {
+             if (!first) println("")
+             if (o.has("--group-title-format")) {
+diff --git a/text/src/ledger/journal.ko b/text/src/ledger/journal.ko
+--- a/text/src/ledger/journal.ko
++++ b/text/src/ledger/journal.ko
+@@ -139,11 +139,14 @@
+
+ fun transaction(t: Transaction, lines: MutableList<String>, defaultUnit: String, comma: Boolean,
+                 no: Int, names: MutableMap<String,String>, o: Options, inout history: MutableList<Prior>,
+-                inout styles: MutableMap<String,Style>): MutableList<Posting> {
++                inout styles: MutableMap<String,Style>, inout issue: String): MutableList<Posting> {
+     var posts: MutableList<Posting> = mutableListOf()
+     var balances: MutableMap<String,Long> = mutableMapOf()
+     var missing = -1
+     var pairVirtual = false
++    var hasAmount = false
++    var hasBalance = false
++    var missingMemo = false
+     var at = no
+     for (raw in lines) {
+         at = at+1
+@@ -176,17 +179,39 @@
+             p = checkBalance(p,t,o,at,raw,history,names,defaultUnit,comma,&styles)
+         }
+         record(t,p,o,&history)
+-        if (p.implied && key.startsWith("[")) pairVirtual = true
+-        if (p.implied && !p.virtual) {
+-            if (missing != -1) die("Only one posting with null amount allowed per transaction")
++        // An explicit zero can balance its group. A parenthesized posting cannot.
++        if (!p.implied) {
++            hasAmount = true
++            if (!p.virtual || key.startsWith("[")) hasBalance = true
++        } else if (key.startsWith("[")) {
++            if (pairVirtual) {
++                issue = "Only one balanced virtual posting with null amount allowed per transaction"
++                return mutableListOf()
++            }
++            pairVirtual = true
++        } else if (p.virtual) missingMemo = true
++        else {
++            if (missing != -1) {
++                issue = "Only one posting with null amount allowed per transaction"
++                return mutableListOf()
++            }
+             missing = posts.size
+-        } else if (!p.virtual) {
++        }
++        if (!p.implied && !p.virtual) {
+             if (p.raw.contains(" {") && hasTrade(p.raw)) {
+                 val paid = settlementCost(p,o)
+                 add(&balances,paid.symbol,paid.n)
+             } else add(&balances,p.weight.symbol,p.weight.n)
+         }
+         posts.add(p)
++    }
++    // Keep the original accounts for strict and pedantic checks.
++    if (t.header != "periodic") {
++        if (!hasAmount) return posts
++        // A group imbalance must report its remainder before a missing memo.
++        if (missingMemo || (!hasBalance && (missing != -1 || pairVirtual))) {
++            issue = "There cannot be null amounts after balancing a transaction"
++        }
+     }
+     if (pairVirtual) posts = pairedVirtual(posts,styles,&history,t,o)
+     val bucket = get(names,"default-account")
+@@ -240,6 +265,14 @@
+         }
+     }
+     return full
++}
++
++// An explicit zero is an amount. Only wholly omitted transactions are ignored.
++fun allAmountsMissing(posts: MutableList<Posting>): Boolean {
++    for (p in posts) {
++        if (!p.implied) return false
++    }
++    return true
+ }
+
+ fun journal(text: String, o: Options): Book {
+@@ -412,13 +445,34 @@
+         val uuid = tagValue(t.note,"UUID")
+         val span = Location(no,i)
+         val begin = history.size
+-        var posts = transaction(t,content,defaultUnit,comma,no,names,o,&history,&styles)
++        var issue = ""
++        var posts = transaction(t,content,defaultUnit,comma,no,names,o,&history,&styles,&issue)
++        if (o.has("--permissive")) {
++            var amount = 0L
++            val real = assignmentIndex(posts,false,styles,&amount)
++            if (real >= 0) {
++                val changed = correctedAssignment(posts[real],amount)
++                posts[real] = changed
++            }
++            val virtual = assignmentIndex(posts,true,styles,&amount)
++            if (virtual >= 0) {
++                val changed = correctedAssignment(posts[virtual],amount)
++                posts[virtual] = changed
++            }
++            if (real >= 0 || virtual >= 0) {
++                // Later balance assignments must see the corrected amounts.
++                revertHistory(&history,begin)
++                for (p in posts) { record(t,p,o,&history) }
++            }
++        }
+         if (!validGroups(posts,0,posts,styles,o,lines,span,Location(0,0)) ||
+-            (checking && !checkedEntry(t,posts,names,styles,o,no,i,lines))) {
++            (checking && !checkedEntry(t,posts,names,styles,o,no,i,lines)) ||
++            (issue != "" && !rejected(o,span,"",issue))) {
+             errors = errors+1
+             revertHistory(&history,begin)
+             continue
+         }
++        if (allAmountsMissing(posts)) continue
+         if (rules.size > 0 && posts.size > 0) {
+             posts = automated(t,posts,rules,state,o,&styles,&history,lines,span)
+             if (posts.size == 0) {
+diff --git a/text/src/ledger/ledger.ko b/text/src/ledger/ledger.ko
+--- a/text/src/ledger/ledger.ko
++++ b/text/src/ledger/ledger.ko
+@@ -160,7 +160,7 @@
+ fun toggle(k: String): Boolean {
+     return k == "--ignore-diacritics" || k == "--average" || k == "--deviation" || k == "--percent" || k == "--by-payee" ||
+         k == "--subtotal" || k == "--collapse" || k == "--collapse-if-zero" || k == "--dow" ||
+-        k == "--plot-total" || k == "--plot-amount" || k == "--add-budget" || k == "--budget" || k == "--unbudgeted" || k == "--strict-commodity" || k == "--pedantic" || k == "--pedantic-commodity" || k == "--check-payees" || k == "--auto-match" || k == "--rich-data" || k == "--detail" || k == "--invert" || k == "--strict" || k == "--time-report" || k == "--time-colon" || k == "--day-break" || k == "--base" || k == "--related" || k == "--related-all" || k == "--generated" || k == "--group-by-cumulative" || k == "--no-titles" || k == "--dc" || k == "--no-revalued" || k == "--revalued" || k == "--gain" || k == "--unrealized" || k == "--unround" || k == "--round" || k == "--market" || k == "--historical" || k == "--immediate" || k == "--quantity" ||
++        k == "--plot-total" || k == "--plot-amount" || k == "--add-budget" || k == "--budget" || k == "--unbudgeted" || k == "--strict-commodity" || k == "--pedantic" || k == "--pedantic-commodity" || k == "--check-payees" || k == "--auto-match" || k == "--rich-data" || k == "--detail" || k == "--invert" || k == "--strict" || k == "--time-report" || k == "--time-colon" || k == "--day-break" || k == "--base" || k == "--related" || k == "--related-all" || k == "--generated" || k == "--group-by-cumulative" || k == "--no-titles" || k == "--dc" || k == "--no-revalued" || k == "--revalued-only" || k == "--revalued" || k == "--gain" || k == "--unrealized" || k == "--unround" || k == "--round" || k == "--market" || k == "--historical" || k == "--immediate" || k == "--quantity" ||
+         k == "--both-directions" || k == "--latest" || k == "--check-in-file-order" || k == "--verify" || k == "--permissive" || k == "--ignore-assertions" || k == "--no-aliases" || k == "--recursive-aliases" || k == "--primary-date" ||
+         k == "--daily" || k == "--monthly" || k == "--yearly" || k == "--weekly" || k == "--quarterly" ||
+         k == "--lots" || k == "--lot-prices" || k == "--lot-dates" || k == "--lot-tags" || k == "--lot-notes" || k == "--args-only" || k == "--empty" || k == "--no-total" || k == "--flat" ||
+@@ -210,6 +210,7 @@
+     var terms: MutableList<String> = mutableListOf()
+     var overrideBasis = false
+     var overrideAmount = false
++    var revaluing = false
+     while (i < args.size) {
+         val arg = args[i].clone()
+         i = i+1
+@@ -222,6 +223,9 @@
+             flags["expr"] = if (prev == "") arg.clone() else prev+" "+arg
+         } else if (arg.startsWith("-")) {
+             val key = flag(before(arg,"="))
++            if (key == "--quantity") revaluing = false
++            else if (key == "--market" || key == "--exchange" || key == "--historical" ||
++                     key == "--basis" || key == "--gain" || key == "--revalued") revaluing = true
+             if (key == "--no-group-by") flags["--group-by"] = ""
+             else if (key == "--no-color") flags["--color"] = ""
+             else if (valued(key)) {
+@@ -265,6 +269,12 @@
+         } else if (cmd == "") cmd = op(arg)
+         else terms.add(arg.clone())
+     }
++    // --revalued-only does not enable revaluation. A later -O restores
++    // quantities and turns it off, while --no-revalued wins in either order.
++    if (cmd == "reg" && flags.contains("--revalued-only") && !revaluing) {
++        flags["--no-revalued"] = "true"
++        flags["--basis"] = ""
++    }
+     // --dc and --basis both replace the balance amount expression.
+     if (cmd == "bal" && overrideBasis) flags["--basis"] = ""
+     if (cmd == "bal" && overrideAmount) flags["--amount"] = ""
+@@ -295,7 +305,7 @@
+         return stdout.flush()
+     }
+     if (o.has("--reverse")) die("Illegal option --reverse")
+-    val pending = arrayOf("--display","--head","--tail","--sort","--amount","--total")
++    val pending = arrayOf("--revalued-only","--display","--head","--tail","--sort","--amount","--total")
+     for (key in pending) {
+         if (!o.has(key) || o.command == "reg") continue
+         if (o.command == "bal" && (key == "--display" || key == "--sort" || key == "--total" || key == "--amount")) continue
+@@ -329,7 +339,11 @@
+         return stdout.flush()
+     }
+     if (o.command == "prices" || o.command == "pricedb") prices(book.rates,book.styles,o)
+-    else if (wantPrices(o) || o.has("--basis") || o.has("--immediate")) {
++    else if (onlyRevaluations(o) && projects(o,book.rewrites)) {
++        // A group owns its opening balance. Valuing first would put
++        // synthetic rows in a separate group named after the adjustment.
++        render(book.entries,book,o)
++    } else if (wantPrices(o) || o.has("--basis") || o.has("--immediate")) {
+         val valued = valuedEntries(book.entries,book,o)
+         render(valued,book,o)
+     } else render(book.entries,book,o)
+diff --git a/text/src/ledger/order.ko b/text/src/ledger/order.ko
+--- a/text/src/ledger/order.ko
++++ b/text/src/ledger/order.ko
+@@ -155,6 +155,9 @@
+             negativeTotal = custom.kind == 1 && custom.n < 0L
+         }
+     } else if (!window.includes(t.id)) return
++    // Ordinary postings affect the balance and the window even when hidden.
++    // Match the synthetic transaction, never the account or payee text.
++    if (onlyRevaluations(o) && t.header != "revaluation") return
+     val day = postDate(t,p,o)
+     if (o.has("--format")) printText(formatted(o.opt("--format"),t,p,o,money,sum))
+     else if (o.has("--plot-total") || o.has("--plot-amount")) {
+@@ -363,8 +366,14 @@
+     return false
+ }
+
++fun onlyRevaluations(o: Options): Boolean = o.has("--revalued-only") && !o.has("--no-revalued")
++
+ fun register(entries: MutableList<Entry>, book: Book, o: Options): Unit {
+-    if (o.has("interval") || o.has("--by-payee") || o.has("--dow") || o.has("--subtotal") || o.has("--collapse") || o.has("--collapse-if-zero")) {
++    // Grouping rewrites the transaction header. Revaluation rows keep their
++    // quote dates and their identity even when the report groups ordinary rows.
++    val rollup = o.has("interval") || o.has("--by-payee") || o.has("--dow") ||
++        o.has("--subtotal") || o.has("--collapse") || o.has("--collapse-if-zero")
++    if (rollup && !onlyRevaluations(o)) {
+         grouped(entries,book.styles,o)
+         return
+     }
+diff --git a/text/src/ledger/recurring.ko b/text/src/ledger/recurring.ko
+--- a/text/src/ledger/recurring.ko
++++ b/text/src/ledger/recurring.ko
+@@ -27,7 +27,9 @@
+     val clock = if (o.has("--now")) o.opt("--now") else "2030/06/15"
+     val t = Transaction(0,clock.clone(),clock.clone(),"","","","","periodic")
+     var history: MutableList<Prior> = mutableListOf()
+-    val posts = transaction(t,body,defaultUnit,o.has("--decimal-comma"),no,names,o,&history,&styles)
++    var issue = ""
++    val posts = transaction(t,body,defaultUnit,o.has("--decimal-comma"),no,names,o,&history,&styles,&issue)
++    if (issue != "") die(issue)
+     return Schedule(kind,step,get(range,"--begin"),get(range,"--end"),posts)
+ }
+
+diff --git a/text/src/ledger/register.ko b/text/src/ledger/register.ko
+--- a/text/src/ledger/register.ko
++++ b/text/src/ledger/register.ko
+@@ -142,7 +142,7 @@
+
+ fun simpleAmount(p: Posting): Boolean {
+     return !p.implied && p.raw != "" && !hasTrade(p.raw) && !p.raw.contains(" =") && !p.raw.contains(" [") && !p.raw.contains(" {") &&
+-        !p.raw.startsWith("(") && !p.original.startsWith("(")
++        !p.raw.startsWith("=") && !p.raw.startsWith("(") && !p.original.startsWith("(")
+ }
+
+ fun canElide(a: Posting, b: Posting): Boolean {

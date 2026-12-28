@@ -26,7 +26,7 @@ pub struct LinearRejection {
 /// 结构或存储错误使整次查询失败。旧的首错查询仍按源码区间选取。
 pub fn linear_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
     validate_move_only_flow(input, true)?;
-    collect_linear_diagnostics(input)
+    collect_linear_diagnostics(input, FlowPass::Linear)
 }
 
 /// 放宽单块多错误检查到 `check_flow` 的局部与操作集合（含 Copyable、Inout/Borrow 形参根、
@@ -34,7 +34,21 @@ pub fn linear_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure
 /// 保留原有 `linear_diagnostics` 的窄切片契约不变。
 pub fn linear_flow_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
     super::validate_locals(input, true)?;
-    collect_linear_diagnostics(input)
+    collect_linear_diagnostics(input, FlowPass::Linear)
+}
+
+/// 仅供每条 Transfer 都初始化新局部的单块宿主。与 [`linear_diagnostics`] 同范围，
+/// 移动失败仍报告来源错误，后续按新绑定已建立继续诊断，不授予清理资格。
+pub fn linear_binding_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
+    validate_move_only_flow(input, true)?;
+    collect_linear_diagnostics(input, FlowPass::LinearBindings)
+}
+
+/// [`linear_flow_diagnostics`] 的新局部恢复入口。宿主须满足 [`linear_binding_diagnostics`]
+/// 的 Transfer 前提，覆盖已有局部必须用 ReplaceFrom。
+pub fn linear_flow_binding_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
+    super::validate_locals(input, true)?;
+    collect_linear_diagnostics(input, FlowPass::LinearBindings)
 }
 
 /// 宽切片多块多错误检查：在 `check_flow` 支持的完整控制流图（含分支、提前返回与循环回边）上
@@ -58,7 +72,7 @@ pub fn flow_diagnostics_with_quiet(
             ..
         }]
     ) {
-        return collect_linear_diagnostics(input);
+        return collect_linear_diagnostics(input, FlowPass::Linear);
     }
 
     let all_back = crate::graph::back_edges(input);
@@ -515,6 +529,7 @@ fn collect_prior_moves_for_local(
                     callee, arguments, ..
                 } => call(*callee, arguments),
                 Op::BorrowOpen { source, .. }
+                | Op::BorrowRebind { source, .. }
                 | Op::Write(source)
                 | Op::MoveComponent { place: source, .. }
                 | Op::Escape(source) => {
@@ -598,14 +613,17 @@ impl LinearCollector {
     }
 }
 
-fn collect_linear_diagnostics(input: &Input) -> Result<Vec<LinearRejection>, Failure> {
+fn collect_linear_diagnostics(
+    input: &Input,
+    pass: FlowPass,
+) -> Result<Vec<LinearRejection>, Failure> {
     let block = single_returning_block(input)?;
     let mut collector = LinearCollector::new(input.locals.len());
     visit_block(
         input,
         block,
         &mut FlowState::entry(input),
-        FlowPass::Linear,
+        pass,
         |statement, event| collector.observe(block, statement, event),
     )?;
     Ok(collector.errors)

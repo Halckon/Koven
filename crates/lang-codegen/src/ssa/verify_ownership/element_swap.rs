@@ -30,7 +30,8 @@ pub(super) fn check_provider(
         loan_kind(function, loan) == LoanKind::Exclusive,
         inout::is_parameter_loan(function, reborrows, loan)
             || receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
-            || is_exclusive_field_loan(function, reborrows, loan),
+            || is_exclusive_field_loan(function, reborrows, loan)
+            || is_inside_element(function, loan),
     ) {
         lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {
             VerifyErrorKind::LoanInactive { loan }
@@ -236,6 +237,7 @@ fn apply_exchange(
             !origins.is_empty()
                 && origins.iter().all(|origin| {
                     is_root_reborrow(function, *origin)
+                        || is_mutable_element(module, function, *origin)
                         || receiver_field_exchange::exclusive_field_base(function, *origin)
                             .is_some_and(|parent| {
                                 inout::is_parameter_loan(function, dependencies, parent)
@@ -244,7 +246,7 @@ fn apply_exchange(
         })
     {
         errors.push(error(VerifyErrorKind::OperationContract {
-            reason: "Inout exchange requires a temporary root or field reborrow of an Inout parameter",
+            reason: "Inout exchange requires a mutable element or a temporary root or field reborrow of an Inout parameter",
         }, location, origin));
         return;
     }
@@ -458,7 +460,7 @@ pub(super) fn loan_parameter_requirement(
     }
 }
 
-fn is_exclusive_field_loan(
+pub(super) fn is_exclusive_field_loan(
     function: &Function,
     reborrows: &ReborrowDependencies,
     loan: LoanId,
@@ -491,6 +493,16 @@ pub(super) fn is_mutable_element(module: &Module, function: &Function, loan: Loa
             matches!(operation, Operation::ContainerElementPlace { owner, .. }
             if is_mutable_owner(module, function, *owner))
         })
+}
+
+/// 容器元素的独占借用，或在它之上逐层取得的独占字段借用（SPEC-1380）。元素类型可以递归包含
+/// 自身，按「类型 + 字段/下标」比较的路径会把父子位置误判为不相交，派生位置须按未知路径处理。
+pub(super) fn is_inside_element(function: &Function, loan: LoanId) -> bool {
+    receiver_field_exchange::exclusive_field_base(function, loan)
+        .is_some_and(|base| is_inside_element(function, base))
+        || exclusive_borrow_place(function, loan)
+            .and_then(|place| operation_of(function, EntityId::Place(place)))
+            .is_some_and(|operation| matches!(operation, Operation::ContainerElementPlace { .. }))
 }
 
 pub(super) fn is_mutable_owner(module: &Module, function: &Function, owner: EntityId) -> bool {

@@ -202,6 +202,10 @@ impl Checker<'_, '_> {
         target: ExpressionId,
         value: ExpressionId,
     ) -> bool {
+        if let Some(fact) = self.inputs.cursor_rebind(self.id(assignment)) {
+            self.view_symbols.remove(&fact.binding());
+            return fact.source_loan().is_none() && self.cursor_place(value);
+        }
         let Ok(target_node) = self.inputs.parsed.ast().expressions().get(target) else {
             return false;
         };
@@ -322,6 +326,10 @@ impl Checker<'_, '_> {
         target: ExpressionId,
         value: ExpressionId,
     ) -> bool {
+        if let Some(path) = self.inputs.element_field_path(target) {
+            let operator = AssignmentOperator::Assign;
+            return self.element_field_assignment(assignment, target, operator, value, &path);
+        }
         self.migrated = true;
         let typed = self.inputs.typed;
         let (assignment_id, target_id) = (self.id(assignment), self.id(target));

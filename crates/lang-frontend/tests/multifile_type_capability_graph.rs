@@ -704,22 +704,24 @@ fun certain(x: Known): Boolean = x == x
 }
 
 #[test]
-fn nullable_hashable_bound_admits_only_int_root_in_both_units() {
+fn nullable_hashable_bound_follows_the_inner_type_in_both_units() {
     let (sources, entries) = value_capability_entries(
         r#"
         value class Key<T : Hashable>(val key: T)
         value class Nested(val key: Int?)
         fun wrap(value: Int?): Key<Int?> = Key(value)
         fun explicit(): Key<Int?> = Key<Int?>(null)
-        fun invalid(a: Key<Float?>, b: Map<Nested, Int>): Unit {}
-        fun <T : Hashable> unproven(x: Key<T?>): Unit {}
+        fun nested(a: Map<Nested, Int>): Unit {}
+        fun <T : Hashable> bounded(x: Key<T?>): Unit {}
+        fun invalid(a: Key<Float?>): Unit {}
+        fun <U> unproven(x: Key<U?>): Unit {}
         "#,
     );
     for typed in entries {
-        assert_eq!(codes(typed.diagnostics()), ["L0161"; 3]);
+        assert_eq!(codes(typed.diagnostics()), ["L0161"; 2]);
         assert_eq!(
             primary_texts(&sources, typed.diagnostics()),
-            ["Float?", "Nested", "T?"]
+            ["Float?", "U?"]
         );
         assert_eq!(typed.constructions().len(), 2);
     }

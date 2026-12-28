@@ -872,6 +872,7 @@ pub(super) fn emit_thunk(
         alternative_owned: None,
         rotating: None,
         views: context.callable_abi.views(),
+        stored_callables: context.callable_abi.stored(),
         borrow_return: None,
         carrier_return: None,
     };
@@ -904,6 +905,15 @@ pub(super) fn emit_thunk(
     if result.is_ok() {
         super::compatibility_census::generated_routes::completed(
             super::compatibility_census::generated_routes::Kind::PlannedThunk,
+            plan.thunk,
+            function,
+            &inputs,
+        );
+    }
+    #[cfg(feature = "project-route-observation-test-support")]
+    if result.is_ok() {
+        super::generated_source_identity::project::generated(
+            crate::project_route_observation::ProjectSourceRole::PlannedThunk,
             plan.thunk,
             function,
             &inputs,

@@ -65,6 +65,7 @@ impl ROp {
             | Self::StringByteLength { source: slot }
             | Self::StdoutWrite { source: slot }
             | Self::StderrWrite { source: slot }
+            | Self::StreamWriteBytes { source: slot, .. }
             | Self::NullableWrap { owner: slot, .. }
             | Self::NullableIsNull { owner: slot }
             | Self::NullableLoanIsNull { source: slot }
@@ -106,6 +107,10 @@ impl ROp {
             | Self::RangeLength { view: slot }
             | Self::IntegerRangeSize { range: slot } => vec![*slot],
             Self::Compare { left, right, .. }
+            | Self::SharedLoanRebase {
+                root: left,
+                source: right,
+            }
             | Self::Binary { left, right, .. }
             | Self::IntegerBitwise { left, right, .. }
             | Self::CheckedArithmetic { left, right, .. }

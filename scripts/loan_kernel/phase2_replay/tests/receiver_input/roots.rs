@@ -30,7 +30,9 @@ impl Facts<'_> {
         let mutable = match kind {
             VariableKind::Val => false,
             VariableKind::Var => true,
-            VariableKind::BorrowVal(_) => return Err("requires an owning root declaration".into()),
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                return Err("requires an owning root declaration".into());
+            }
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
         let ty = self.constructor(*initializer)?;

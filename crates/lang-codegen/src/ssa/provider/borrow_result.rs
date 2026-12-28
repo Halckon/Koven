@@ -790,21 +790,11 @@ fn validate_binding<'facts>(
     view_element_read::validate_origin(fact)
 }
 
+mod binding_sources;
+mod cursor;
 mod legacy_binding;
 mod view_element_read;
-
-fn binding_parsed_sources<'a>(
-    parsed: &[&'a ParsedFile],
-) -> std::collections::HashMap<lang_frontend::source::SourceId, &'a ParsedFile> {
-    let mut by_source = std::collections::HashMap::with_capacity(parsed.len());
-    for &file in parsed {
-        #[cfg(test)]
-        parsed_source_work::visit(1);
-        // Preserve the previous first-match walk, including duplicate IDs.
-        by_source.entry(file.source_id()).or_insert(file);
-    }
-    by_source
-}
+use binding_sources::binding_parsed_sources;
 
 #[cfg(test)]
 pub(crate) fn validate_bindings(
@@ -883,6 +873,9 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
     for (fact, file, policy) in bindings {
         let file =
             file.ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, fact.marker_span()))?;
+        if cursor::walks(owned, fact) {
+            continue;
+        }
         match policy {
             Some(ordinary_local::Policy::Scoped)
                 if r_loop::is_proven_r_loop_binding(file, typed, owned, fact, &scope_indexes) => {}

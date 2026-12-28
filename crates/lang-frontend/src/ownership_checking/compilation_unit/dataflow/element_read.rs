@@ -14,7 +14,9 @@ use crate::{
         UnitLoanTarget, UnitOwnershipPlace,
     },
     parser::{BinaryOperator, Expression},
-    type_checking::{Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, Copyability, IntrinsicTypeConstructor, UnitExpressionId, UnitTypeKind,
+    },
 };
 
 impl Checker<'_> {
@@ -34,7 +36,29 @@ impl Checker<'_> {
                     .range_element_place(id)
                     .map(|place| place.element_type())
             });
-        Ok(element.is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly))
+        let ty = match element {
+            Some(ty) => Some(ty),
+            // SPEC-1380：具名容器元素的 MoveOnly 字段（`xs[0].name`）借用同一个元素。
+            None if self.element_field_place(root)?.is_some() => self.typed.expression_type(id),
+            None => None,
+        };
+        Ok(ty.is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly))
+    }
+
+    /// 临时容器的 String 字段也要按地址求值，借出时再诊断缺少具名来源。
+    pub(super) fn is_binary_element_read(
+        &self,
+        operand: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.is_element_read(operand)?
+            || (self
+                .typed
+                .types()
+                .builtin(BuiltinType::String)
+                .is_some_and(|string| {
+                    self.typed.expression_type(self.unit_expression(operand)) == Some(string)
+                })
+                && self.is_element_field_projection(operand)?))
     }
 
     /// 比较或 `+` 的任一侧读取 MoveOnly 元素时，整个运算须走两侧只读的路径。
@@ -97,7 +121,9 @@ impl Checker<'_> {
                 origin: span,
             });
             UnitLoanTarget::Place(place)
-        } else if let Some(owner) = self.element_read_temporary(operand)? {
+        } else if !self.is_element_field_projection(operand)?
+            && let Some(owner) = self.element_read_temporary(operand)?
+        {
             UnitLoanTarget::Temporary(owner)
         } else {
             // 元素之后再投影字段（`xs[0].names[1]`）没有可表示的来源，与 Borrow 实参同样拒绝。
@@ -115,7 +141,7 @@ impl Checker<'_> {
             span,
             self.parsed.ast().expressions().get(consumer)?.span(),
             None,
-        ));
+        ))?;
         Ok(())
     }
 

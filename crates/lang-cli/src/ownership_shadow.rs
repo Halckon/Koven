@@ -143,16 +143,11 @@ pub(crate) fn render_k02(sources: &SourceMap, slot: &Option<Vec<K02ShadowFunctio
         |pred: fn(&K02Outcome) -> bool| functions.iter().filter(|f| pred(&f.outcome)).count();
     let _ = writeln!(
         out,
-        "ownership-shadow-k02: functions={} agree_diag={} agree_cleanup={} divergences={} out_of_scope={} frontend_unsupported={}",
+        "ownership-shadow-k02: functions={} agree_diag={} agree_cleanup={} without_unit_drops={} divergences={} out_of_scope={} frontend_unsupported={}",
         functions.len(),
         count(|o| matches!(o, K02Outcome::AgreeDiagnostics { .. })),
-        count(|o| {
-            matches!(
-                o,
-                K02Outcome::AgreeAcceptedAndCleanup { .. }
-                    | K02Outcome::AgreeAcceptedWithoutUnitDrops
-            )
-        }),
+        count(|o| matches!(o, K02Outcome::AgreeAcceptedAndCleanup { .. })),
+        count(|o| matches!(o, K02Outcome::AgreeAcceptedWithoutUnitDrops)),
         count(K02Outcome::is_divergence),
         count(|o| matches!(o, K02Outcome::OutOfK02Scope { .. })),
         count(|o| matches!(o, K02Outcome::FrontendUnsupported)),

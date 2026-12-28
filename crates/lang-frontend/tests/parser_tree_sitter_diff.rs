@@ -133,6 +133,7 @@ fn top_level_item_header(
                 VariableKind::Val => "val",
                 VariableKind::Var => "var",
                 VariableKind::BorrowVal(_) => "borrow_val",
+                VariableKind::BorrowVar(_) => "borrow_var",
             };
             (label, marker_name(sources, *name))
         }

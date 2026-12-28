@@ -5,6 +5,7 @@ mod entry_narrowing;
 mod invoke;
 mod loans;
 mod result_auxiliary;
+mod stored_function;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -49,6 +50,12 @@ pub(super) enum PreparedCallee {
     DirectCaptureWorker,
     View(Slot),
     OpenedCapture(Slot),
+    /// `Result` 载荷中的函数值，只在本次调用期间借出（SPEC-1383）。
+    Lent {
+        view: Slot,
+        loans: Vec<Slot>,
+        reads: Vec<ExpressionId>,
+    },
     Value {
         callable: Slot,
         consumed_callee: Option<ExpressionId>,
@@ -442,6 +449,9 @@ impl Builder<'_, '_> {
         while let Ok((Expression::Group { expression: inner }, _)) = self.node(root) {
             root = inner;
         }
+        if let Some(stored) = self.stored_function_read(root) {
+            return Some(stored);
+        }
         let (payload, span) = self.node(root).ok()?;
         match payload {
             Expression::Lambda { .. } => self
@@ -568,6 +578,10 @@ impl Builder<'_, '_> {
             target: view,
         };
         let (payload, root_span) = self.node(root)?;
+        if let Some((lent, loans, reads)) = self.lend_stored_function(root, span)? {
+            // 载荷投影只经过一个具名 owner。
+            return Ok((lent, loans, reads.first().copied()));
+        }
         if let Expression::Name = payload {
             if let Some((owner, callable)) = self.form_known_function(root, root_span)? {
                 let place = self.value(

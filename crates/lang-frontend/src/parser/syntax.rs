@@ -28,6 +28,19 @@ pub enum VariableKind {
     Var,
     /// 显式只读、非 owning 的局部 `borrow val`；保留真实 marker。
     BorrowVal(Span),
+    /// 只读游标 `borrow var`：非 owning 的局部，普通赋值换绑而不写入存储；保留真实 marker。
+    BorrowVar(Span),
+}
+
+impl VariableKind {
+    /// 借用局部的声明 marker；owned 绑定返回 `None`。
+    #[must_use]
+    pub const fn borrow_marker(self) -> Option<Span> {
+        match self {
+            Self::BorrowVal(marker) | Self::BorrowVar(marker) => Some(marker),
+            Self::Val | Self::Var => None,
+        }
+    }
 }
 
 /// class-family 与声明 wrapper 保存的显式可见性。

@@ -52,6 +52,14 @@ def _sources(groups):
 
 # 按目录列单文件入口的确切文件名（省略 .ko），不豁免同目录的新文件。
 # 包路径不符时在装配阶段停止。其余早期诊断及常量单元能进入前端，但不运行普通所有权检查。
+CLEAN_UNCOMPARED = _sources({
+    "conformance/probes": "q12_companion_const z15_const_double",
+    "conformance/programs/text_log_summary": "main",
+    "crates/lang-cli/tests/fixtures/single_file_analysis": "success",
+    "crates/lang-frontend/tests/fixtures/phase1/parser-declaration-pass": "constant",
+    "crates/lang-frontend/tests/ownership_constants/fixtures":
+        "aborting-binary-left owned-constant-return owned-literal-return",
+})
 KNOWN_SKIPS = {
     "no_report": _sources({
         "crates/lang-cli/tests/fixtures/concrete-generic-value": "copyable move_only",
@@ -67,15 +75,14 @@ KNOWN_SKIPS = {
         "editors/tree-sitter/test/fixtures": "recovery representative",
         "scripts/loan_kernel/differential_cases/wrapper-origin-project": "Caller",
     }),
-    "not_compared": _sources({
+    "not_compared": CLEAN_UNCOMPARED | _sources({
         "conformance/probes":
-            "p01_int_print p23_global_var p43_if_join_any q12_companion_const r01_bogus_member "
+            "p01_int_print p23_global_var p43_if_join_any r01_bogus_member "
             "r02_bogus_member_str s04_question_on_nullable v02_assign_chain v04_stmt_if_mixed "
             "y02_take_no_import z01_neg_invalid_int_suffix z03_neg_box_ordinary_class "
-            "z04_neg_destructure_discard z05_neg_redeclare_result z15_const_double z19_neg_char_to_int "
+            "z04_neg_destructure_discard z05_neg_redeclare_result z19_neg_char_to_int "
             "z20_neg_discard_result z21_neg_missing_return z30_neg_equatable_ordinary_class "
             "z35_neg_destructure_non_value",
-        "conformance/programs/text_log_summary": "main",
         "crates/lang-cli/tests/fixtures/control-join-0326": "mixed_if mixed_when",
         "crates/lang-cli/tests/fixtures/final-type-admission-deferred": "any_value_representation",
         "crates/lang-cli/tests/fixtures/kovenc-test/tests/audit": "count_test",
@@ -84,7 +91,7 @@ KNOWN_SKIPS = {
         "crates/lang-cli/tests/fixtures/log-stats/src/logs": "main",
         "crates/lang-cli/tests/fixtures/log-stats/tests/logs": "aggregate_test",
         "crates/lang-cli/tests/fixtures/single_file_analysis":
-            "const_move const_typed lexer names parser success typed unicode",
+            "const_move const_typed lexer names parser typed unicode",
         "crates/lang-codegen/tests/fixtures/c5_unused_result_local": "caller",
         # 单文件缺少两个 import；ownership_shadow_cli 另外核对项目中的三个函数。
         "crates/lang-codegen/tests/fixtures/abi01_same_basename_generics/app-src/app": "Entry",
@@ -97,15 +104,13 @@ KNOWN_SKIPS = {
         "crates/lang-frontend/tests/fixtures/phase1/lexer-pass": "basic",
         "crates/lang-frontend/tests/fixtures/phase1/parser-block-pass": "destructuring sequence",
         "crates/lang-frontend/tests/fixtures/phase1/parser-declaration-pass":
-            "callable-parameters constant function-block",
+            "callable-parameters function-block",
         "crates/lang-frontend/tests/fixtures/phase1/parser-expression-pass": "call-arguments precedence",
         "crates/lang-frontend/tests/fixtures/phase1/parser-file-pass":
             "class-family control-flow error-propagation",
         "crates/lang-frontend/tests/fixtures/phase1/parser-lambda-pass": "basic destructuring",
         "crates/lang-frontend/tests/fixtures/phase2/name-pass": "forward-and-generic",
         "crates/lang-frontend/tests/multifile_type_checking/package_dispatch_controls/q": "consumer",
-        "crates/lang-frontend/tests/ownership_constants/fixtures":
-            "aborting-binary-left owned-constant-return owned-literal-return",
         "editors/textmate/tests": "reserved",
         "editors/textmate/tests/corpus":
             "character-recovery declarations interpolation-recovery interpolation mode-expressions "
@@ -114,9 +119,6 @@ KNOWN_SKIPS = {
         "editors/tree-sitter/test/fixtures": "reserved",
         "scripts/loan_kernel/differential_cases/wrapper-origin-project": "Observe",
         "scripts/loan_kernel/differential_cases/wrapper-origin-project/src/app": "Wrap",
-        "scripts/tests/fixtures/t1_acceptance":
-            "borrowed_capture closed_receiver drain_cloned_senders explicit_join implicit_join join_twice "
-            "last_sender rc_capture worker_abort",
     }),
     "empty": _sources({
         "crates/lang-frontend/tests/fixtures/phase1/parser-declaration-fail": "empty",
@@ -153,6 +155,16 @@ class Totals:
     exit_2_with_report: list[str] = field(default_factory=list)
 
 
+def expected_skip(path, status, code, root):
+    """两种影子共用单文件装配及早期负例边界，不按目录整体豁免。"""
+    if path in KNOWN_SKIPS[status]:
+        return code == (0 if status == "empty" or path in CLEAN_UNCOMPARED else 1)
+    # 前端 Phase 1/2 负例已有同名诊断黄金。Phase 3 负例仍需参与所有权对照。
+    return (code == 1 and status != "empty" and path not in KNOWN_SKIPS["empty"]
+            and re.fullmatch(r"crates/lang-frontend/tests/fixtures/phase[12]/[^/]+-fail/[^/]+\.ko", path) is not None
+            and (root / path).with_suffix(".diag").is_file())
+
+
 def coverage_failures(totals, root=ROOT):
     """仅对固定的全仓输入核对覆盖，单个程序的对照不套用语料规模。"""
     failures = []
@@ -164,14 +176,8 @@ def coverage_failures(totals, root=ROOT):
             f"(baseline={KNOWN_FRONTEND_UNSUPPORTED})"
         )
     for path, status, code in totals.skipped:
-        if path in KNOWN_SKIPS[status]:
-            continue
-        # 前端 Phase 1/2 负例已有同名诊断黄金。Phase 3 负例仍需参与所有权对照。
-        if (code == 1 and status != "empty" and path not in KNOWN_SKIPS["empty"]
-                and re.fullmatch(r"crates/lang-frontend/tests/fixtures/phase[12]/[^/]+-fail/[^/]+\.ko", path)
-                and (root / path).with_suffix(".diag").is_file()):
-            continue
-        failures.append(f"{path}: missing shadow comparison ({status}, exit {code})")
+        if not expected_skip(path, status, code, root):
+            failures.append(f"{path}: missing shadow comparison ({status}, exit {code})")
     extra = Counter(totals.exclusions) - Counter(KNOWN_EXCLUSIONS)
     for path, name, reason in sorted(extra.elements()):
         failures.append(f"{path}: {name} newly out of scope: {reason}")

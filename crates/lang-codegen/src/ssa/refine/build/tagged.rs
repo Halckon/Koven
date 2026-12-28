@@ -17,7 +17,10 @@ use super::{Builder, Lowered};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, ScalarConstant, SsaTypeId},
-    refine::body::{ROp, Slot},
+    refine::{
+        body::{ROp, Slot},
+        value_equality::ValueEquality,
+    },
 };
 
 impl Builder<'_, '_> {
@@ -86,7 +89,7 @@ impl Builder<'_, '_> {
         if self.inputs.receiver.is_none() {
             return self.owner_name(expression, span);
         }
-        let ty = self.expression_type(expression)?;
+        let ty = ValueEquality::storage(self.inputs, self.expression_type(expression)?);
         self.this_value_of(ty, span)
     }
 
@@ -311,19 +314,25 @@ impl Builder<'_, '_> {
             operands.push(inner);
         }
         let inner_span = self.span(inner);
-        let owner = match self.node(inner)?.0 {
-            Expression::This => self.this_value_of(root, inner_span)?,
-            Expression::Name => self.name(inner, inner_span)?,
-            _ => match self.expression_inner(inner)? {
-                Lowered::Value(slot) => slot,
-                Lowered::Diverged => return Ok(Lowered::Diverged),
-                Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, inner_span)),
+        let owner = match self.inputs.borrowed_enum_subject(inner, root) {
+            Some(symbol) => self.borrowed_enum_loan(root, symbol, inner_span)?,
+            None => match self.node(inner)?.0 {
+                Expression::This => self.this_value_of(root, inner_span)?,
+                Expression::Name => self.name(inner, inner_span)?,
+                _ => match self.expression_inner(inner)? {
+                    Lowered::Value(slot) => slot,
+                    Lowered::Diverged => return Ok(Lowered::Diverged),
+                    Lowered::Unit => return Err(error(LoweringErrorKind::MissingFact, inner_span)),
+                },
             },
         };
         let result = self.type_test(owner, root, type_ref, negated, span)?;
         for op in operands.into_iter().rev() {
             self.register_temporary(op, owner)?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
+        }
+        if inner != operand && self.move_only(root) {
+            self.clear_temporary_group_aliases(operand, self.unit(operand), owner)?;
         }
         Ok(Lowered::Value(result))
     }

@@ -11,6 +11,8 @@ enum StringWhenCandidate {
     Literal(ExpressionId),
     Borrowed(ExpressionId),
     Null(ExpressionId),
+    /// `in c` / `!in c` 的右侧容器：只被借用，自身的清理由成员判定登记。
+    Membership(ExpressionId),
     Diverging(ExpressionId),
 }
 
@@ -32,6 +34,7 @@ impl DropPlanner<'_, '_> {
 
     fn string_when_candidates(
         &self,
+        control: UnitExpressionId,
         subject: ExpressionId,
         entries: &[WhenEntry],
         nullable: bool,
@@ -66,8 +69,28 @@ impl DropPlanner<'_, '_> {
         let mut candidates = Vec::new();
         for (entry_index, entry) in entries.iter().enumerate() {
             for (alternative, condition) in entry.conditions.iter().enumerate() {
-                let WhenCondition::Expression(expression) = condition else {
-                    return Ok(None);
+                let expression = match condition {
+                    WhenCondition::Expression(expression) => expression,
+                    WhenCondition::Contains { expression, .. } => {
+                        let receiver = self.checker.unit_expression(*expression);
+                        let candidate = if self.checker.typed.when_membership_receiver(
+                            control,
+                            entry_index,
+                            alternative,
+                        ) == Some(receiver)
+                        {
+                            StringWhenCandidate::Membership(*expression)
+                        } else if self.checker.typed.expression_falls_through(receiver)
+                            == Some(false)
+                        {
+                            StringWhenCandidate::Diverging(*expression)
+                        } else {
+                            return Ok(None);
+                        };
+                        candidates.push((entry_index, alternative, candidate));
+                        continue;
+                    }
+                    WhenCondition::TypeTest { .. } => return Ok(None),
                 };
                 let candidate = self.ungroup_string_when(*expression)?;
                 let node = self.checker.parsed.ast().expressions().get(candidate)?;
@@ -138,7 +161,13 @@ impl DropPlanner<'_, '_> {
     ) -> Result<Option<bool>, OwnershipCheckingError> {
         let nullable = self.is_nullable_string_expression(subject);
         let subject = self.ungroup_string_when(subject)?;
-        let Some(candidates) = self.string_when_candidates(subject, entries, nullable)? else {
+        let Some(candidates) = self.string_when_candidates(
+            self.checker.unit_expression(id),
+            subject,
+            entries,
+            nullable,
+        )?
+        else {
             // Keep the ordinary nullable path for unsupported selectors. This
             // decision precedes any changes to the pending owner or drop facts.
             if nullable {
@@ -232,6 +261,17 @@ impl DropPlanner<'_, '_> {
                             break;
                         }
                     }
+                    StringWhenCandidate::Membership(receiver) => {
+                        if !self.when_membership_query(
+                            id,
+                            entry_index,
+                            alternative,
+                            receiver,
+                            &mut input,
+                        )? {
+                            break;
+                        }
+                    }
                     StringWhenCandidate::Diverging(candidate) => {
                         let _ = self.expression(candidate, DropExpressionUse::Read, &mut input)?;
                         break;
@@ -301,8 +341,19 @@ impl DropPlanner<'_, '_> {
             .iter()
             .copied()
             .filter(|fact| match fact.point() {
-                PlannerDropPoint::WhenComparisonCompleted { control, .. }
-                | PlannerDropPoint::WhenAlternativeMatch { control, .. }
+                PlannerDropPoint::WhenComparisonCompleted {
+                    control,
+                    entry,
+                    alternative,
+                } => {
+                    // 成员判定只清理自己的容器，不属于主体与 String 候选的清单。
+                    control == id
+                        && !candidates.iter().any(|&(row, column, candidate)| {
+                            (row, column) == (entry, alternative)
+                                && matches!(candidate, StringWhenCandidate::Membership(_))
+                        })
+                }
+                PlannerDropPoint::WhenAlternativeMatch { control, .. }
                 | PlannerDropPoint::WhenAlternativeNoMatch { control, .. } => control == id,
                 PlannerDropPoint::AfterExpression(expression) => {
                     candidates.is_empty()

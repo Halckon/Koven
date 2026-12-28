@@ -158,6 +158,11 @@ pub(super) enum ROp {
     StderrWrite {
         source: Slot,
     },
+    /// Write a shared byte array to the selected standard stream.
+    StreamWriteBytes {
+        source: Slot,
+        stderr: bool,
+    },
     StringByteAt {
         source: Slot,
         index: Slot,
@@ -296,6 +301,11 @@ pub(super) enum ROp {
         source: Slot,
     },
     SharedReborrow {
+        source: Slot,
+    },
+    /// 把投影得到的共享 loan 改挂到外层根 loan（SPEC-1381）。
+    SharedLoanRebase {
+        root: Slot,
         source: Slot,
     },
     /// ADR-0034: the address of a lambda thunk without captures (a function pointer).

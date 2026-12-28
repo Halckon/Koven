@@ -338,6 +338,7 @@ impl Body {
             alternative_owned: None,
             rotating: None,
             views: context.callable_abi.views(),
+            stored_callables: context.callable_abi.stored(),
             borrow_return: None,
             carrier_return: None,
         };
@@ -363,13 +364,14 @@ impl Body {
             .get_mut(self.id.index())
             .filter(|f| f.id() == self.id)
             .ok_or_else(missing)?;
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "project-route-observation-test-support")))]
         {
             refine::lower(&inputs, function, entry, &entities, &refine_types)
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "project-route-observation-test-support"))]
         {
             let result = refine::lower(&inputs, function, entry, &entities, &refine_types);
+            #[cfg(test)]
             if result.is_ok() {
                 use crate::ssa::unit_lower::compatibility_census::generated_routes::{self, Kind};
                 let kind = if inputs.function_item.is_some() {
@@ -380,6 +382,20 @@ impl Body {
                     Kind::DirectBorrowedThunk
                 };
                 generated_routes::completed(kind, self.id, function, &inputs);
+            }
+            #[cfg(feature = "project-route-observation-test-support")]
+            if result.is_ok() {
+                use crate::project_route_observation::ProjectSourceRole;
+                let role = if inputs.function_item.is_some() {
+                    ProjectSourceRole::DirectBorrowedWorker
+                } else if inputs.direct_capture_worker.is_some() {
+                    ProjectSourceRole::DirectBorrowedInitializer
+                } else {
+                    ProjectSourceRole::DirectBorrowedThunk
+                };
+                crate::ssa::unit_lower::generated_source_identity::project::generated(
+                    role, self.id, function, &inputs,
+                );
             }
             result
         }

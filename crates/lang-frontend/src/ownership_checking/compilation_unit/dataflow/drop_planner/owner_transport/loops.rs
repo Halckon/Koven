@@ -756,6 +756,8 @@ impl DropPlanner<'_, '_> {
             } else {
                 None
             };
+            #[cfg(test)]
+            super::super::lp01_return_observation::watch(self.checker, condition, watch.is_some());
             let outer = std::mem::replace(&mut self.partial_resource.fresh_loop, watch);
             let frontier = self.facts.len();
             self.loop_boundaries.push(self.scope_depth);

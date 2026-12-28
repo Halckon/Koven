@@ -4,6 +4,7 @@ mod aggregate_value;
 mod alternative_owned_caller;
 mod binding_consumer;
 mod borrow_binding;
+mod borrow_cursor;
 mod box_value;
 mod builder_input;
 mod callable;
@@ -27,6 +28,7 @@ mod copyable_narrowing;
 mod counter_tail_receipt;
 mod drop_check;
 mod drop_emission;
+mod element_field;
 mod element_swap;
 mod expression;
 mod field_assignment;
@@ -129,6 +131,7 @@ pub(super) struct Builder<'i, 'a> {
     types: &'i RefineTypes<'i>,
     body: RefinedBody,
     nullable_lexical_phase: partial_resource::nullable_lexical::Phase,
+    guarded_partial_phase: partial_resource::guarded_complementary::Phase,
     partial_resource_carrier: Option<partial_resource::PartialResourceCarrier>,
     partial_resource_reinit: Option<partial_resource::PartialReinitCarrier>,
     partial_resource_consumed: bool,
@@ -144,6 +147,9 @@ pub(super) struct Builder<'i, 'a> {
     storage_free_nulls: BTreeSet<UnitSymbolId>,
     /// Borrow and Inout parameters: the shared or exclusive loan the caller passed.
     borrowed: BTreeMap<UnitSymbolId, Slot>,
+    /// `borrow var` 游标及其别名所属的根 loan。
+    cursors: borrow_cursor::CursorRoots,
+    borrowed_if_guards: BTreeMap<UnitExpressionId, super::borrowed_box::Case>,
     borrowed_cases: Vec<(super::borrowed_box::Case, Slot)>,
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
@@ -276,10 +282,7 @@ impl Builder<'_, '_> {
 
     /// Typed facts carry template types; a generic instance reads them concretely.
     pub(super) fn expression_type_of(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
-        self.inputs
-            .typed
-            .expression_type(id)
-            .and_then(|ty| self.inputs.concrete(ty))
+        self.inputs.concrete_expression_type(id)
     }
 
     pub(super) fn symbol_type(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {

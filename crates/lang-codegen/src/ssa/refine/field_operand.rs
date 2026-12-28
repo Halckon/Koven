@@ -109,6 +109,8 @@ impl RefineInputs<'_> {
                             return None;
                         }
                     }
+                    // 容器元素在读取字段期间就地借用，容器来源由准入检查器确认（SPEC-1380）。
+                    _ if self.typed.element_place(root_id).is_some() => {}
                     // 临时父对象只求值一次，由前端登记的清理点在片段追加后退役。
                     _ if self.is_retired_parent(root)
                         && self.typed.expression_category(root_id)
@@ -478,7 +480,11 @@ impl RefineInputs<'_> {
                     && fact.kind() == UnitReceiverOwnershipKind::SharedLoan
                     && fact.receiver_type() == descriptor.container_type()
                     && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
-                        if place.fields().last() == Some(&field.field()) && place.elements().is_empty())
+                        if (place.fields().last() == Some(&field.field())
+                            && place.elements().is_empty())
+                            // `xs[i].items.getOrNull(j)` 只登记整个元素（SPEC-1380）。
+                            || (!place.elements().is_empty()
+                                && self.element_field_path(operand).is_some()))
             })
     }
 }

@@ -229,7 +229,7 @@ impl BodyChecker<'_> {
     ) -> Result<Span, CompilationUnitTypeError> {
         let length = match kind {
             VariableKind::Val | VariableKind::Var => 3,
-            VariableKind::BorrowVal(marker) => {
+            VariableKind::BorrowVal(marker) | VariableKind::BorrowVar(marker) => {
                 return Ok(marker);
             }
         };

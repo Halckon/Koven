@@ -157,7 +157,7 @@ impl Probe {
 
 pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) struct BeforeReturn {
     site: Site,
-    outer: OwnedValue,
+    outers: Vec<OwnedValue>,
     loan: UnitLoanFact,
     at: ActionHandle,
 }
@@ -202,10 +202,9 @@ impl DropPlanner<'_, '_> {
             {
                 return None;
             }
-            let [actual] = state.values.as_slice() else {
-                return None;
-            };
-            if !outer.same_outer(actual) {
+            // The carrier was intersected out at the split. Observe only
+            // the original one/two invariant roots, in their actual order.
+            if !outer.same_outers(&state.values) {
                 return None;
             }
             let [pending] = state.pending_loans.as_slice() else {
@@ -232,7 +231,7 @@ impl DropPlanner<'_, '_> {
             }
             Some(BeforeReturn {
                 site,
-                outer: actual.clone(),
+                outers: state.values.clone(),
                 loan: loan.clone(),
                 at,
             })
@@ -269,7 +268,12 @@ impl DropPlanner<'_, '_> {
             })
             && self.loop_boundaries == [watch.frame - 1]
             && outer.outer_only(state)
-            && matches!(state.values.as_slice(), [actual] if retained_callback::same_live_value(actual, &observation.outer))
+            && state.values.len() == observation.outers.len()
+            && state
+                .values
+                .iter()
+                .zip(&observation.outers)
+                .all(|(actual, before)| retained_callback::same_live_value(actual, before))
             && state.borrow_call_transports.is_empty()
             && state.borrow_binding_transports.is_empty()
             && state.borrow_forward_transports.is_empty()

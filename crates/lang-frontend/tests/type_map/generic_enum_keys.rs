@@ -67,7 +67,7 @@ fn enum_equatable_bounds_check_concrete_nested_payloads_by_type_identity() {
 }
 
 #[test]
-fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
+fn enum_equatable_bounds_admit_floats_that_hashable_rejects() {
     let source = r#"
         value class Measure(val weight: Double)
         enum class Reading { Measured(item: Measure), Empty }
@@ -75,54 +75,38 @@ fn enum_equatable_bounds_preserve_hashable_and_native_layout_limits() {
         enum class Cause { Invalid(offset: Int), Other }
         enum class Repeated { First(x: Cause), Second(y: Cause), Sample(item: Measure) }
         enum class Nested { Wrapped(cause: Cause), Other }
-        enum class TooDeep { Failed(n: Nested), Sample(item: Measure) }
+        enum class Deep { Failed(n: Nested), Sample(item: Measure) }
         enum class Floating { Sample(f: Float), Other }
-        enum class Labelled { Sample(x: Double), Label(text: String) }
-        enum class Duplicate { First(x: Cause), Second(y: Cause), Sample(x: Float) }
         enum class Response<T, E> { Hit(value: T), Miss(error: E) }
-        enum class Twice<T> { First(x: T), Second(y: T) }
+        enum class Boxed { Held(item: Box<Cause>), Empty }
         class Holder<T: Equatable>(val item: T)
         fun <T: Equatable> same(item: T): Boolean = item == item
         fun <K: Hashable> hash(key: K): Unit {}
         fun badMap(a: Map<Reading, Int>, b: MutableMap<Response<Long, Cause>, Int>) {}
         fun badKeys(a: Map<Floating, Int>) { val other = mutableMapOf<Floating, Int>() }
         fun repeated(x: Holder<Response<Cause, Cause>>) {}
-        fun bad(a: Reading, b: Response<Long, Cause>, owned: Owned, mixed: Repeated, deep: TooDeep,
-                dup: Response<Cause, Cause>, twice: Twice<Cause>, unsupported: Response<Long, Floating>,
-                labelled: Labelled, duplicate: Duplicate, generic: Response<Long, Double>) {
-            hash(a)
-            hash(b)
+        fun accepted(owned: Owned, mixed: Repeated, deep: Deep, dup: Response<Cause, Cause>,
+                     floating: Response<Long, Floating>) {
             same(owned)
             same(mixed)
             same(deep)
             same(dup)
-            same(twice)
-            same(unsupported)
-            same(labelled)
-            same(duplicate)
+            same(floating)
+            hash(dup)
+        }
+        fun rejected(a: Reading, owned: Owned, deep: Deep, generic: Response<Long, Double>, boxed: Boxed) {
+            hash(a)
+            hash(owned)
+            hash(deep)
             hash(generic)
+            hash(boxed)
         }
     "#;
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
         let expected = [
-            "Reading",
-            "Response<Long, Cause>",
-            "Floating",
-            "Floating",
-            "Response<Cause, Cause>",
-            "a",
-            "b",
-            "owned",
-            "mixed",
-            "deep",
-            "dup",
-            "twice",
-            "unsupported",
-            "labelled",
-            "duplicate",
-            "generic",
+            "Reading", "Floating", "Floating", "a", "owned", "deep", "generic", "boxed",
         ];
         assert_eq!(diagnostics.len(), expected.len(), "{diagnostics:?}");
         for (diagnostic, primary) in diagnostics.iter().zip(expected) {
@@ -153,10 +137,10 @@ fn concrete_generic_enum_keys_reject_unsupported_payloads() {
         ("enum class Key<T> { Code(value: T), Empty }", "Key<Float>"),
         (
             "value class Inner<T>(val value: T)\nenum class Key<T> { Code(value: Inner<T>), Empty }",
-            "Key<Int>",
+            "Key<Double>",
         ),
         (
-            "enum class Inner { Code(value: Int), Empty }\nenum class Key<T> { Code(value: Inner), Empty }",
+            "enum class Inner { Code(value: Float), Empty }\nenum class Key<T> { Code(value: Inner), Empty }",
             "Key<Int>",
         ),
         (
@@ -182,20 +166,21 @@ fn concrete_generic_enum_keys_reject_unsupported_payloads() {
 }
 
 #[test]
-fn generic_enum_keys_reject_open_instantiations_even_with_hashable_bound() {
+fn open_generic_enum_keys_require_a_hashable_bound_on_stored_parameters() {
     let source = r#"
         enum class Key<T> { Code(value: T), Empty }
-        fun <T: Hashable> bad(table: Map<Key<T>, Int>): Unit {}
+        fun <T: Hashable> good(table: Map<Key<T>, Int>, nullable: Map<Key<T?>, Int>): Unit {}
+        fun <T> unbound(table: Map<Key<T>, Int>): Unit {}
+        fun <T: Equatable> weaker(table: Map<Key<T>, Int>): Unit {}
     "#;
     let (sources, entries) = checked_entries(source);
     for typed in entries {
         let diagnostics = typed.diagnostics();
-        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].code().to_string(), "L0161");
-        assert_eq!(
-            sources.slice(diagnostics[0].primary_span()).unwrap(),
-            "Key<T>"
-        );
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+        for diagnostic in diagnostics {
+            assert_eq!(diagnostic.code().to_string(), "L0161");
+            assert_eq!(sources.slice(diagnostic.primary_span()).unwrap(), "Key<T>");
+        }
     }
 }
 

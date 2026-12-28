@@ -17,6 +17,8 @@ mod elvis;
 #[cfg(test)]
 mod formed_tests;
 mod iteration;
+#[cfg(test)]
+mod k02_rejected;
 mod loan;
 mod map;
 mod map_iteration;

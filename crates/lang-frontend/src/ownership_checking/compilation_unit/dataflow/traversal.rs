@@ -54,7 +54,7 @@ impl Checker<'_> {
                 initializer,
                 ..
             } => {
-                if let super::VariableKind::BorrowVal(marker) = kind {
+                if let Some(marker) = kind.borrow_marker() {
                     self.emit_borrow_binding_diagnostic(
                         crate::diagnostic::codes::BORROW_RESULT_ESCAPE,
                         "borrow binding must remain in a local scope",

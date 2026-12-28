@@ -91,8 +91,9 @@ pub(in crate::ssa) fn declare(
             let mut thin_parent = None;
             let enclosing = if let Some(&(lambda, parent_span)) = parents.next() {
                 let parent = UnitExpressionId::new(instance.source_unit(), lambda);
+                let independent = nested::array_initializer(owned, typed, parsed, id);
                 let list = nested::admit(owned, typed, id, parent);
-                if !list {
+                if !list && !independent {
                     thin_parent =
                         nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
                             .map(|shape| (parent_span, shape));
@@ -100,6 +101,7 @@ pub(in crate::ssa) fn declare(
                 if parents.next().is_some()
                     || (thin_parent.is_none()
                         && !list
+                        && !independent
                         && !callback_arguments
                             .get_or_insert_with(|| {
                                 nested_formal::Arguments::index(parsed_by_source, typed, owned)
@@ -778,15 +780,37 @@ pub(in crate::ssa) fn declare(
                 returns: callable_returns.clone(),
                 never_returns,
             };
-            let (callable, environment, thunk_parameters) = declaration::lambda_abi(
+            let stored = stored::lambda_type(
+                types,
                 module,
-                &identity,
-                signature,
-                callable_parameter_types,
-                environment_fields,
-                capture_types,
+                (typed, owned),
+                instance,
+                id,
+                &capture_types,
                 span,
             )?;
+            let (callable, environment, thunk_parameters) =
+                if let Some((callable, environment)) = stored {
+                    let mut parameters = callable_parameter_types;
+                    parameters.insert(
+                        0,
+                        EntityType::Loan {
+                            kind: LoanKind::Shared,
+                            target: environment,
+                        },
+                    );
+                    (callable, Some(environment), parameters)
+                } else {
+                    declaration::lambda_abi(
+                        module,
+                        &identity,
+                        signature,
+                        callable_parameter_types,
+                        environment_fields,
+                        capture_types,
+                        span,
+                    )?
+                };
             if closures
                 .insert(
                     (instance.source_token(), id),

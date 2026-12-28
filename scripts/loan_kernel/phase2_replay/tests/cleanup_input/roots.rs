@@ -155,7 +155,9 @@ impl Source<'_> {
         let mutable = match kind {
             VariableKind::Var => true,
             VariableKind::Val => false,
-            VariableKind::BorrowVal(_) => return Err("requires an owning local variable".into()),
+            VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => {
+                return Err("requires an owning local variable".into());
+            }
         };
         let symbol = self.symbol_at(*name, SymbolKind::Variable)?;
         let init = self.expression(*initializer)?;

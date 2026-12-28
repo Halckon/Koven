@@ -50,6 +50,32 @@ impl Builder<'_, '_> {
         )))
     }
 
+    /// A binary read of an Inout String lends a shared child only until both
+    /// operands have been consumed. The enclosing exclusive loan stays live.
+    pub(in crate::ssa::refine::build) fn binary_string_loan(
+        &mut self,
+        binary: ExpressionId,
+        operand: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(operand)? else {
+            return Ok(None);
+        };
+        if matches!(
+            self.body.slots[loan.0],
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            }
+        ) {
+            let child = self
+                .reborrow_call_argument(binary, operand, self.expression_type(operand)?)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.span(operand)))?;
+            self.pending_call_loans.push(child);
+            return Ok(Some(child));
+        }
+        Ok(Some(loan))
+    }
+
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.
     pub(in crate::ssa::refine::build) fn borrowed_string_loan(
         &self,
@@ -248,7 +274,7 @@ impl Builder<'_, '_> {
             .get(&(root_ty, projection.field()))
             .copied()
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let target = self.ssa_type(parameter, span)?;
+        let target = self.payload_ssa_type(parameter, span)?;
         let base = self.value(
             ROp::TaggedPayloadPlace { owner, variant },
             EntityType::Place(payload_agg),
@@ -293,7 +319,7 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if let Some(field) = self.inputs.borrowed_case_field(id) {
             let base = self.borrowed_case_loan(field.case, span)?;
-            let target = self.ssa_type(self.c(projection.ty()), span)?;
+            let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
                     base,
@@ -355,14 +381,19 @@ impl Builder<'_, '_> {
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     (loan, created, reads, element)
                 } else if let Some(access) = self.inputs.box_value_access(ungrouped)
-                    && access.named_owner().is_some()
+                    && !matches!(
+                        access.owner,
+                        crate::ssa::refine::box_value::BoxValueOwner::Temporary
+                    )
                 {
                     let owner_type = access.payload;
-                    let (parent, owner) = self.box_value_call_loan(access, span)?;
+                    let (parent, created, owners) = self.box_value_call_loan(access, span)?;
                     // The final use can belong to the name inside a group. Replay the
                     // skipped expressions from the handle up to the grouped payload.
                     let mut reads = Vec::new();
-                    for mut read in [receiver.expression(), owner] {
+                    for mut read in
+                        std::iter::once(receiver.expression()).chain(owners.into_iter().rev())
+                    {
                         reads.push(read);
                         while let (Expression::Group { expression }, _) = self.node(read)? {
                             read = expression;
@@ -370,7 +401,7 @@ impl Builder<'_, '_> {
                         }
                     }
                     reads.reverse();
-                    (parent, vec![parent], reads, owner_type)
+                    (parent, created, reads, owner_type)
                 } else if self
                     .inputs
                     .typed

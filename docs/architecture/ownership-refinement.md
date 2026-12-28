@@ -11,7 +11,7 @@ body、drop 支持及循环条件，再要求 nullable/已迁家族、有界 rec
 不再是试点时的统一排除条件。接受后由 `ssa::refine` lowering，失败即报错，不回退；
 其余实例仍进入实际的 `unit_lower` Compatibility 函数体路径。带 `Inout` 参数或 receiver
 的函数若未进入细化层，仍以 UnsupportedNode 拒绝，不在兼容路径伪造 exclusive-loan lowering。
-精确准入以当前 `refine/subset` 代码与测试为准，历史试点清单不是今日完整准入表；
+[复写程序的借用和交付](finite-sequential-iteration.md#v1-用户程序的借用和交付)及其他精确准入以当前 `refine/subset` 代码与测试为准，历史试点清单不是今日完整准入表；
 当前代表性残余、延后项与测试负控见[终态差距快照](ownership-refinement-gaps.md)。
 
 [SPEC-0454](../archive/specs/0454-refine-untriggered-linear-scalars.md) 的直线标量触发只纳入
@@ -95,7 +95,7 @@ exclusive loan 在调用点激活。payload 为标量或普通 class 的 `Rc<T>`
 `CallableInvokeView` 调用；lambda 字面量形成 `FunctionAddress` 或 `ClosureConstruct`（shared capture
 建立源借用，owned Move 捕获消费来源绑定），可直接借出为 view、作为函数返回值或绑定到局部 callable
 变量（经 `CallableInvoke` 调用或借出为 view）；lambda 体（thunk）同样由 `ssa::refine` 构建，入口按序
-投影环境字段借用（`SharedFieldLoan` 与 `SharedReferenceFollow`）并在 `Return` 前逆序 `BorrowEnd`。
+投影环境字段借用（`SharedFieldLoan` 与 `SharedReferenceFollow`）并在 `Return` 前逆序 `BorrowEnd`。`Result` 的函数载荷（[SPEC-1383](../archive/specs/1383-v1-n08-result-function-payload.md)）直接内联具体闭包：`closure::stored` 预扫描 `Ok`/`Err` 构造，为每个函数类型登记唯一捕获布局，冲突时拒绝；调用时把载荷字段借成 view。
 整数内建、整数区间与文本原语（SPEC-0371）：支持 `inv()`、八整数受检转换（`CheckedIntegerConvert`）、
 整数前缀 `+`/`-` 与位运算、`IntRange`/`LongRange` 值构造与 `in`/`!in`/`==`/`!=`、`String.clone()`
 及可信标准文本原语（`CopyBytes`/`CopySlice`/`Utf8ErrorOffset`/`ByteLength`/`ByteAt`）。

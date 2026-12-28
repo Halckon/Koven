@@ -42,6 +42,7 @@ pub(crate) mod bounded_receipt;
 pub(crate) mod branch_receipt;
 pub(crate) mod child_receipt;
 mod display;
+mod element_field_path;
 mod element_operand;
 mod element_swap;
 mod elvis;
@@ -197,6 +198,10 @@ pub(in crate::ssa) struct WhileScopes(
 /// receipt at an explicit Refine-only intake, never reconstructed from the AST.
 #[derive(Clone, Copy)]
 pub(in crate::ssa) struct PartialResourceInput<'a> {
+    pub(in crate::ssa) guarded: Option<(
+        lang_frontend::type_checking::UnitItemId,
+        &'a lang_frontend::ownership_checking::PreparedPartialResource,
+    )>,
     pub(in crate::ssa) second_close_error_drop:
         Option<lang_frontend::ownership_checking::UnitDropFact>,
     pub(in crate::ssa) suffix_errors: Option<[lang_frontend::ownership_checking::UnitDropPoint; 2]>,
@@ -312,6 +317,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     >,
     /// Callable view targets of Borrow function types, by concrete function type.
     pub(in crate::ssa) views: &'a BTreeMap<UnitTypeId, SsaTypeId>,
+    /// `Result` 载荷中函数类型的具体布局（SPEC-1383）。
+    pub(in crate::ssa) stored_callables: &'a BTreeMap<UnitTypeId, SsaTypeId>,
     /// Concrete callable return types of planned functions that return a callable.
     pub(in crate::ssa) callable_returns: &'a BTreeMap<FunctionId, SsaTypeId>,
     /// Sealed known-function targets mapped to their `(FunctionId, FunctionPointer SsaTypeId)`.
@@ -323,11 +330,14 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) carrier_return: Option<usize>,
 }
 
+mod guarded_complementary;
 pub(in crate::ssa) mod nullable_lexical;
 mod route;
 #[cfg(test)]
 pub(in crate::ssa) mod route_gate_trace;
 pub(in crate::ssa) use build::first_borrowed_rebind::owned_nested_loop::OwnedNestedSite;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+pub(crate) use route::per_family_override_active;
 #[cfg(test)]
 pub(crate) use route::with_per_family_lowering;
 pub(in crate::ssa) use route::{CallableRoute, route};

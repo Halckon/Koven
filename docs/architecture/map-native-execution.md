@@ -4,7 +4,7 @@
 
 Map 的实现按具体 K/V 实例建立布局，不以 `Map<String, Int>` 特例承载其他类型。
 单文件与编译单元都消费 typed Map 描述符。签名及表达式入口均检查键的 Hashable 能力和
-值的结构化存储约束。查询结果对可空 V 保持归一化。[八种整数](../archive/specs/0863-integer-map-keys.md)与[已支持的结构值类](../archive/specs/0865-structural-map-keys.md)到达同一查找和写入路径。 [非泛型外层的闭合泛型字段键](../archive/specs/0847-composed-generic-value-map-key.md)沿同一字段布局及哈希路径。
+值的结构化存储约束。查询结果对可空 V 保持归一化。[八种整数](../archive/specs/0863-integer-map-keys.md)与[已支持的结构值类](../archive/specs/0865-structural-map-keys.md)到达同一查找和写入路径。 [非泛型外层的闭合泛型字段键](../archive/specs/0847-composed-generic-value-map-key.md)沿同一字段布局及哈希路径。 可空键先哈希存在位，只在非空边读取载荷；String 与顺序容器用空数据指针表示 null，其余类型用独立标志字段。`Unit` 键哈希为常数且恒等，槽位按零大小存储。结构键逐字段、逐活动载荷递归，同样适用于嵌套的可空字段（[SPEC-1388](../archive/specs/1388-v1-hashable-map-keys.md)）。
 
 ## 所有权与 SSA
 `contains`、`get`、`requireValue`、`withValue`、`remove` 按 Borrow 使用键；`put` 和下标赋值按 Value 交付键和值。

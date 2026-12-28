@@ -11,7 +11,7 @@ use lang_frontend::{
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
-        BuiltinType, Copyability, IntrinsicTypeConstructor, ParameterMode,
+        BuiltinType, Copyability, ExpressionCategory, IntrinsicTypeConstructor, ParameterMode,
         UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId,
         UnitMapContainsForm, UnitTypeId, UnitTypeKind,
     },
@@ -256,6 +256,28 @@ impl Checker<'_, '_> {
             .is_some_and(|ty| matches!(self.kind(ty), Some(UnitTypeKind::EnumCase { .. })))
     }
 
+    fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        if self.inputs.is_field_projection(receiver) {
+            return !self.map_payload_receiver(receiver)
+                && self.shared_field_read_type(receiver, None) == Some(map_ty);
+        }
+        self.named_map_owner(receiver, map_ty, true).is_some() || self.expression(receiver)
+    }
+
+    fn map_lookup_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        if self.expression_type(key) == Some(key_ty) {
+            if let Some(ok) = self.element_operand(key) {
+                return ok;
+            }
+            if self.copyability_of(key_ty) == Copyability::MoveOnly
+                && self.inputs.is_field_projection(key)
+            {
+                return self.shared_field_read_type(key, None) == Some(key_ty);
+            }
+        }
+        self.map_query_key(key, key_ty)
+    }
+
     fn map_contains(&mut self, expression: ExpressionId) -> bool {
         let id = self.id(expression);
         let Some(descriptor) = self.inputs.typed.map_contains(id) else {
@@ -275,12 +297,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let owner = |checker: &mut Self| {
-            checker.named_map_owner(recv_expr, map_ty, true).is_some()
-                || (!checker.map_payload_receiver(recv_expr) && checker.expression(recv_expr))
-        };
+        let owner = |checker: &mut Self| checker.map_lookup_owner(recv_expr, map_ty);
         let key = descriptor.key().expression();
-        let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
+        let key_is_supported = |checker: &mut Self| checker.map_lookup_key(key, key_ty);
         let ok = match descriptor.form() {
             UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
             UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
@@ -313,15 +332,16 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
+            || !(self.mutable_container_binding(descriptor.receiver().expression(), map_ty)
+                || self.mutable_field_projection(descriptor.receiver().expression(), map_ty))
         {
             return false;
         }
         let key = descriptor.key().expression();
         let value = descriptor.value().expression();
         let key_diverges = self.expression_type(key).is_some_and(|ty| self.nothing(ty));
-        let ok = self.key_or_nothing(key, key_ty)
-            && self.expression(key)
+        let ok = (self.key_or_nothing(key, key_ty) || self.adaptable_element(key, key_ty))
+            && self.delivered(key)
             && (key_diverges
                 || ((self.adaptable_element(value, value_ty)
                     || self
@@ -340,14 +360,48 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn map_query_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        if self.move_only_key_as_nullable(key, key_ty) {
+            return self.lent_nullable_key(key, key_ty) || self.temporary_key(key);
+        }
         self.key_or_nothing(key, key_ty)
             && (self.borrowed_string_name(key)
-                || (matches!(self.kind(key_ty), Some(UnitTypeKind::Nominal { .. }))
-                    && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
-                        self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
-                    })
-                    && self.borrowed_move_only_name(key, key_ty))
+                || (matches!(
+                    self.kind(key_ty),
+                    Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Nullable(_))
+                ) && self.reference(self.ungrouped(key)).is_some_and(|symbol| {
+                    self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                }) && self.borrowed_move_only_name(key, key_ty))
                 || self.expression(key))
+    }
+
+    /// MoveOnly 的 `T` 用于 `T?` 键。
+    fn move_only_key_as_nullable(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.copyability_of(key_ty) != Copyability::Copyable
+            && self.expression_type(key) != Some(key_ty)
+            && self.adaptable_element(key, key_ty)
+    }
+
+    /// 临时值可装入可空层，由本次查询之后的析构一并释放；具名所有者不能这样移走。
+    fn temporary_key(&mut self, key: ExpressionId) -> bool {
+        let id = self.id(key);
+        (self.inputs.typed.expression_category(id) == Some(ExpressionCategory::Temporary)
+            || self
+                .inputs
+                .constant_owned
+                .is_some_and(|owned| owned.materialization_at(id).is_some()))
+            && self.expression(key)
+    }
+
+    /// 具名键原地借出：已判空的名字借出它声明的 `T?`，同布局的 `T` 改用可空视图。
+    fn lent_nullable_key(&self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        self.inputs
+            .nullable_query_key(key, key_ty)
+            .is_some_and(|(symbol, _)| {
+                self.known.contains(&symbol)
+                    && !self.callables.contains(&symbol)
+                    && !self.is_map_remove_symbol(symbol)
+                    && self.parameter_mode(symbol) != Some(ParameterMode::Inout)
+            })
     }
 
     fn map_consume(&mut self, expression: ExpressionId) -> bool {
@@ -458,17 +512,13 @@ impl Checker<'_, '_> {
                 self.kind(res_ty),
                 Some(UnitTypeKind::Nullable(inner)) if *inner == value_ty
             )
-            || !(self
-                .named_map_owner(receiver.expression(), map_ty, true)
-                .is_some()
-                || (!self.map_payload_receiver(receiver.expression())
-                    && self.expression(receiver.expression())))
+            || !self.map_lookup_owner(receiver.expression(), map_ty)
         {
             return false;
         }
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
-        let ok = self.map_query_key(key, key_ty);
+        let ok = self.map_lookup_key(key, key_ty);
         self.migrated |= ok;
         ok
     }

@@ -223,6 +223,9 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
+            ValueEquality::Nullable(_, plan) if matches!(**plan, ValueEquality::Always) => {
+                return self.branch_presence_equality(left, right, (equal, unequal), span);
+            }
             ValueEquality::Nullable(inner, plan) => {
                 let ty = self.ssa_type(*inner, span)?;
                 let left_null = self.body.block();
@@ -285,6 +288,50 @@ impl Builder<'_, '_> {
             },
             span,
         )
+    }
+
+    /// 载荷只有一个值时，两侧同为空或同为非空即相等，不读取载荷。
+    fn branch_presence_equality(
+        &mut self,
+        left: Slot,
+        right: Slot,
+        (equal, unequal): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let boolean = self.boolean_type(span)?;
+        let is_null = |this: &mut Self, owner| {
+            this.value(
+                ROp::NullableIsNull { owner },
+                EntityType::Value(boolean),
+                span,
+            )
+        };
+        let left_null = self.body.block();
+        let left_present = self.body.block();
+        let condition = is_null(self, left)?;
+        self.terminate(
+            RTerm::Branch {
+                condition,
+                when_true: left_null,
+                when_false: left_present,
+            },
+            span,
+        )?;
+        for (block, when_true, when_false) in
+            [(left_null, equal, unequal), (left_present, unequal, equal)]
+        {
+            self.block = Some(block);
+            let condition = is_null(self, right)?;
+            self.terminate(
+                RTerm::Branch {
+                    condition,
+                    when_true,
+                    when_false,
+                },
+                span,
+            )?;
+        }
+        Ok(())
     }
 
     fn branch_enum_equality(
@@ -691,6 +738,9 @@ impl Builder<'_, '_> {
         value: ExpressionId,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(rebound) = self.cursor_rebind(assignment, span)? {
+            return Ok(rebound);
+        }
         let symbol = self.reference(self.span(target))?;
         let declared = self
             .symbol_type(symbol)

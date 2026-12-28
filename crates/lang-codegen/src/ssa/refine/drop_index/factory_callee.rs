@@ -1,0 +1,83 @@
+//! Source-qualified indices for immediate factory proof, built once per Unit.
+use super::{HashMap, HashSet, RefineDropIndex, SourceId, SourceUnitId, UnitExpressionId};
+use lang_frontend::ownership_checking::{
+    UnitClosureCaptureDescriptor, UnitDropFact, UnitDropTarget,
+};
+
+pub(super) type Rows = HashMap<UnitExpressionId, Vec<usize>>;
+pub(super) type Initializers = HashMap<(SourceUnitId, SourceId), HashSet<UnitExpressionId>>;
+
+impl RefineDropIndex {
+    // Once per physical/source-qualified file. A nested invocation never
+    // inherits the surrounding immutable local's initializer identity.
+    pub(in crate::ssa::refine) fn is_factory_initializer(
+        &self,
+        expression: UnitExpressionId,
+        parsed: &lang_frontend::parser::ParsedFile,
+    ) -> bool {
+        use lang_frontend::parser::{Item, Statement, VariableKind};
+        self.factory_initializers
+            .borrow_mut()
+            .entry((expression.source_unit(), parsed.source_id()))
+            .or_insert_with(|| {
+                let ast = parsed.ast();
+                ast.statements()
+                    .iter()
+                    .filter_map(|(_, row)| {
+                        let Statement::LocalVariable { declaration } = row.payload() else {
+                            return None;
+                        };
+                        let Item::Variable {
+                            kind: VariableKind::Val,
+                            initializer,
+                            ..
+                        } = ast.items().get(*declaration).ok()?.payload()
+                        else {
+                            return None;
+                        };
+                        Some(UnitExpressionId::new(
+                            expression.source_unit(),
+                            *initializer,
+                        ))
+                    })
+                    .collect()
+            })
+            .contains(&expression)
+    }
+
+    pub(in crate::ssa::refine) fn factory_temporary_rows(
+        &self,
+        owner: UnitExpressionId,
+        facts: &[UnitDropFact],
+    ) -> &[usize] {
+        self.factory_temporary_drops
+            .get_or_init(|| {
+                let mut rows = Rows::new();
+                for (ordinal, fact) in facts.iter().enumerate() {
+                    if let UnitDropTarget::Temporary(owner) = fact.target() {
+                        rows.entry(owner).or_default().push(ordinal);
+                    }
+                }
+                rows
+            })
+            .get(&owner)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(in crate::ssa::refine) fn factory_capture_rows(
+        &self,
+        lambda: UnitExpressionId,
+        facts: &[UnitClosureCaptureDescriptor],
+    ) -> &[usize] {
+        self.factory_capture_rows
+            .get_or_init(|| {
+                let mut rows = Rows::new();
+                for (ordinal, capture) in facts.iter().enumerate() {
+                    rows.entry(capture.lambda()).or_default().push(ordinal);
+                }
+                rows
+            })
+            .get(&lambda)
+            .map_or(&[], Vec::as_slice)
+    }
+}

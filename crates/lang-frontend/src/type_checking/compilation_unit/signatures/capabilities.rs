@@ -7,8 +7,8 @@ use crate::{
     parser::{Item, TypeRef},
     source::Span,
     type_checking::{
-        BuiltinType, Capability, Copyability, DeferredReason, ExternalTypeBinding,
-        IntrinsicTypeConstructor, NominalKind, TypeCheckingError, UnitTypeRefId,
+        BuiltinType, Capability, DeferredReason, ExternalTypeBinding, IntrinsicTypeConstructor,
+        NominalKind, TypeCheckingError, UnitTypeRefId,
     },
 };
 
@@ -474,9 +474,7 @@ impl SignatureCollector<'_> {
                         UnitTypeParameterBound::Capability(Capability::Hashable) => {
                             if self.has_unbound_external_head(argument) {
                                 CapabilityState::Unknown
-                            } else if self
-                                .is_hashable_type_with_inline_errors(argument, invalid_inline)
-                            {
+                            } else if self.is_hashable_type(argument) {
                                 CapabilityState::Yes
                             } else {
                                 CapabilityState::No
@@ -485,9 +483,7 @@ impl SignatureCollector<'_> {
                         UnitTypeParameterBound::Capability(Capability::Equatable) => {
                             if self.has_unbound_external_head(argument) {
                                 CapabilityState::Unknown
-                            } else if self
-                                .is_equatable_type_with_inline_errors(argument, invalid_inline)
-                            {
+                            } else if self.is_equatable_type(argument) {
                                 CapabilityState::Yes
                             } else {
                                 CapabilityState::No
@@ -769,14 +765,6 @@ impl SignatureCollector<'_> {
     }
 
     pub(super) fn is_hashable_type(&self, ty: UnitTypeId) -> bool {
-        self.is_hashable_type_with_inline_errors(ty, &self.invalid_inline_nominals)
-    }
-
-    fn is_hashable_type_with_inline_errors(
-        &self,
-        ty: UnitTypeId,
-        invalid_inline: &BTreeSet<DeclarationId>,
-    ) -> bool {
         crate::type_checking::compilation_unit::hashability::is_hashable_type(
             &self.types,
             ty,
@@ -786,21 +774,11 @@ impl SignatureCollector<'_> {
                     parameter.bound() == UnitTypeParameterBound::Capability(Capability::Hashable)
                 })
             },
-            |ty| match self.copyability(ty, None, invalid_inline) {
-                CapabilityState::Yes => Copyability::Copyable,
-                CapabilityState::No => Copyability::MoveOnly,
-                CapabilityState::Unknown => Copyability::Unknown,
-                CapabilityState::Error => Copyability::Error,
-            },
         )
     }
 
-    /// SPEC-0896：签名阶段的 Equatable 判定，与函数体阶段共用同一保守子集。
-    fn is_equatable_type_with_inline_errors(
-        &self,
-        ty: UnitTypeId,
-        invalid_inline: &BTreeSet<DeclarationId>,
-    ) -> bool {
+    /// SPEC-0896：签名阶段的 Equatable 判定，与函数体阶段共用同一规则。
+    fn is_equatable_type(&self, ty: UnitTypeId) -> bool {
         crate::type_checking::compilation_unit::hashability::is_equatable_type(
             &self.types,
             ty,
@@ -809,12 +787,6 @@ impl SignatureCollector<'_> {
                 self.type_parameters
                     .get(&symbol)
                     .map(|parameter| parameter.bound())
-            },
-            |ty| match self.copyability(ty, None, invalid_inline) {
-                CapabilityState::Yes => Copyability::Copyable,
-                CapabilityState::No => Copyability::MoveOnly,
-                CapabilityState::Unknown => Copyability::Unknown,
-                CapabilityState::Error => Copyability::Error,
             },
         )
     }

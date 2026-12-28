@@ -5,14 +5,17 @@ use lang_frontend::{
     ownership_checking::ConstructionRootKind,
     parser::Expression,
     type_checking::{
-        Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitConstructionTarget,
-        UnitEnumCaseSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitEnumCaseSignature,
+        UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
 use super::Checker;
-use crate::ssa::unit_plan::resolve_enum_runtime_payload_types;
+use crate::ssa::{
+    refine::value_equality::ValueEquality, unit_plan::resolve_enum_runtime_payload_types,
+};
 
 impl Checker<'_, '_> {
     /// A concrete Copyable enum whose payloads have supported inline layouts.
@@ -96,10 +99,8 @@ impl Checker<'_, '_> {
                             Some(UnitTypeKind::Nullable(inner))
                                 if self.nullable_scalar_inner(*inner)
                                     || self.range_type(*inner)
-                                    || self.copyable_enum_value_payload(
-                                        *inner,
-                                        &mut BTreeSet::new(),
-                                    )
+                                    || self.copyable_enum_type_seen(*inner, active, completed)
+                                    || self.copyable_enum_value_payload(*inner, active, completed)
                         )
                         || (case.name() == "Ok" && nullable_result_success == Some(payload))
                         || (case.name() == "Err" && nullable_result_error == Some(payload))
@@ -110,7 +111,7 @@ impl Checker<'_, '_> {
                             && result_value_error == Some(payload)
                             && self.value_class_seen(payload, active))
                         || self.copyable_enum_type_seen(payload, active, completed)
-                        || self.copyable_enum_value_payload(payload, &mut BTreeSet::new())
+                        || self.copyable_enum_value_payload(payload, active, completed)
                 })
             });
         active.remove(&ty);
@@ -118,11 +119,12 @@ impl Checker<'_, '_> {
         supported
     }
 
-    /// A concrete Copyable value-class payload with Copyable leaf or nested value-class storage.
+    /// A concrete Copyable value-class payload with Copyable leaf, value-class or enum storage.
     fn copyable_enum_value_payload(
         &self,
         ty: UnitTypeId,
         active: &mut BTreeSet<UnitTypeId>,
+        completed: &mut BTreeMap<UnitTypeId, bool>,
     ) -> bool {
         let Some((nominal, arguments)) = self.value_signature(ty) else {
             return false;
@@ -142,10 +144,12 @@ impl Checker<'_, '_> {
                         Some(UnitTypeKind::Nullable(inner))
                             if self.nullable_scalar_inner(*inner)
                                 || self.range_type(*inner)
-                                || self.copyable_enum_value_payload(*inner, active)
+                                || self.copyable_enum_type_seen(*inner, active, completed)
+                                || self.copyable_enum_value_payload(*inner, active, completed)
                     )
                     || self.range_type(field)
-                    || self.copyable_enum_value_payload(field, active)
+                    || self.copyable_enum_type_seen(field, active, completed)
+                    || self.copyable_enum_value_payload(field, active, completed)
             })
         });
         active.remove(&ty);
@@ -172,10 +176,11 @@ impl Checker<'_, '_> {
         if !active.insert(ty) {
             return true;
         }
-        let ok = cases
-            .iter()
-            .flatten()
-            .all(|&payload| self.unit(payload) || self.storage_type_seen(payload, active));
+        let ok = cases.iter().flatten().all(|&payload| {
+            self.unit(payload)
+                || self.storage_type_seen(payload, active)
+                || self.stored_function_payload(ty, payload)
+        });
         active.remove(&ty);
         ok
     }
@@ -232,7 +237,10 @@ impl Checker<'_, '_> {
             // 与具名 Borrow 形参同样只在 Copyable 时按值读取。
             return self.name(expression);
         };
-        let ok = self.expression_type(expression) == Some(receiver.ty)
+        let ok = self
+            .expression_type(expression)
+            .map(|ty| ValueEquality::storage(self.inputs, ty))
+            == Some(receiver.ty)
             && self.storage_type(receiver.ty)
             && (receiver.mode == lang_frontend::type_checking::ParameterMode::Value
                 || self.copyability_of(receiver.ty) == Copyability::Copyable);
@@ -335,8 +343,12 @@ impl Checker<'_, '_> {
                     && delivery.argument() == value
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
-                    && self.adaptable(value.expression(), parameter)
-                    && self.delivered(value.expression())
+                    && if self.stored_function_payload(result, parameter) {
+                        self.stored_function_argument(value.expression(), parameter)
+                    } else {
+                        self.adaptable(value.expression(), parameter)
+                            && self.delivered(value.expression())
+                    }
             })
     }
 
@@ -367,7 +379,15 @@ impl Checker<'_, '_> {
             .is_some_and(|target| self.case_of_type(subject, target).is_some())
     }
 
-    /// `operand is C` as a Boolean value: a stable enum place (`this` or a known name).
+    /// Let the ordinary expression checker validate the producer. The consumer
+    /// reads the tag before applying the planned temporary cleanup.
+    pub(super) fn temporary_enum_operand(&mut self, operand: ExpressionId) -> bool {
+        self.inputs.typed.expression_category(self.id(operand))
+            == Some(ExpressionCategory::Temporary)
+            && self.expression(operand)
+    }
+
+    /// `operand is C` reads the tag of a stable place or temporary enum.
     pub(super) fn type_test_expression(
         &mut self,
         operand: ExpressionId,
@@ -379,19 +399,22 @@ impl Checker<'_, '_> {
         };
         (self.enum_type(operand_type) || self.box_enum_type(operand_type))
             && self.type_test_target(type_ref, operand_type)
-            && self.enum_place(operand)
+            && (self
+                .inputs
+                .borrowed_enum_subject(operand, operand_type)
+                .is_some()
+                || self.enum_operand(operand))
     }
 
-    /// `this` or a known local/parameter name, read without a drop of its own.
-    fn enum_place(&mut self, expression: ExpressionId) -> bool {
+    fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
         match node.payload() {
             Expression::This => self.this_expression(expression),
             Expression::Name => self.expression(expression),
-            Expression::Group { expression: inner } => self.enum_place(*inner),
-            _ => false,
+            Expression::Group { expression: inner } => self.enum_operand(*inner),
+            _ => self.temporary_enum_operand(expression),
         }
     }
 
@@ -408,7 +431,9 @@ impl Checker<'_, '_> {
         let take = self.copyability_of(field_ty) == Copyability::MoveOnly;
         if projection.kind() != UnitAggregateProjectionKind::Field
             || self.expression_type_of(id) != Some(field_ty)
-            || !(self.unit(field_ty) || self.storage_type(field_ty))
+            || !(self.unit(field_ty)
+                || self.storage_type(field_ty)
+                || self.stored_function_read(expression).is_some())
             || !(take || self.copyability_of(field_ty) == Copyability::Copyable)
         {
             return false;

@@ -6,11 +6,14 @@ mod arguments;
 mod capture;
 mod conditional_target;
 mod direct_unwind;
+mod factory_callee;
 mod joins;
 mod nullable_place;
 mod owned_string_print;
+mod owned_value_field;
 mod projected_map_print;
 mod shared_field_argument;
+mod stored_function;
 
 use lang_frontend::{
     ast::ExpressionId,
@@ -67,34 +70,37 @@ impl Checker<'_, '_> {
             return false;
         };
         let callee = self.ungrouped(*callee);
-        let callee_ok = match self
-            .inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(callee)
-            .map(|node| node.payload())
-        {
-            Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
-                self.known.contains(&symbol)
-                    && (self.view_parameter(symbol)
-                        || self.callables.contains(&symbol)
-                        || values.is_empty()
-                            && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+        let callee_ok = self.lent_stored_function(callee)
+            || match self
+                .inputs
+                .parsed
+                .ast()
+                .expressions()
+                .get(callee)
+                .map(|node| node.payload())
+            {
+                Ok(Expression::Name) => self.reference(callee).is_some_and(|symbol| {
+                    self.known.contains(&symbol)
+                        && (self.view_parameter(symbol)
+                            || self.callables.contains(&symbol)
+                            || values.is_empty()
+                                && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
-            }),
-            Ok(
-                Expression::Lambda { .. } | Expression::CallableReference { receiver: None, .. },
-            ) => self.callable_value_expr(callee),
-            Ok(Expression::If {
-                condition,
-                else_branch: Some(_),
-                ..
-            }) => self.conditional_callable_target(id, callee, *condition, values),
-            // Other temporary callees lack the frontend cleanup facts a call needs.
-            _ => false,
-        };
+                }),
+                Ok(
+                    Expression::Lambda { .. }
+                    | Expression::CallableReference { receiver: None, .. },
+                ) => self.callable_value_expr(callee),
+                Ok(Expression::If {
+                    condition,
+                    else_branch: Some(_),
+                    ..
+                }) => self.conditional_callable_target(id, callee, *condition, values),
+                Ok(Expression::Call { .. }) => self.direct_factory_callee(id, callee, values),
+                // Other temporary callees lack the frontend cleanup facts a call needs.
+                _ => false,
+            };
         let supported = descriptor.target() == UnitCallTarget::FunctionValue
             && descriptor.receiver().is_none()
             // A loop jump out of an argument stays on the per-family path unless the scope
@@ -125,6 +131,9 @@ impl Checker<'_, '_> {
     /// callable binding lent as a view, or a lambda literal formed and lent at the call.
     pub(super) fn callable_argument(&mut self, value: ExpressionId) -> bool {
         let root = self.ungrouped(value);
+        if self.lent_stored_function(root) {
+            return true;
+        }
         let Ok(node) = self.inputs.parsed.ast().expressions().get(root) else {
             return false;
         };
@@ -376,8 +385,19 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return true;
         }
-        let (field_ok, is_migrated_field) = if let Some(field) = self.inputs.borrowed_case_field(id)
-        {
+        let indexed_receiver = is_extension
+            && matches!(
+                projection.receiver(),
+                UnitAggregateProjectionReceiver::Expression(owner)
+                    if owner.source_unit() == self.inputs.source_unit
+                        && typed.element_place(self.id(self.ungrouped(owner.expression()))).is_some()
+            );
+        let (field_ok, is_migrated_field) = if indexed_receiver {
+            (
+                self.shared_field_read_type(root, None) == Some(parameter),
+                true,
+            )
+        } else if let Some(field) = self.inputs.borrowed_case_field(id) {
             let active = self.borrowed_cases.contains(&field.case);
             (active, active)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
@@ -394,11 +414,11 @@ impl Checker<'_, '_> {
                             .is_some()
             );
             let value_field = !multi_hop && self.borrowed_value_class_field(call, value, parameter);
-            // Only the active Err class of a named local may add this extra
+            // Only the active Err class of a named owner may add this extra
             // hop. The ordinary projection checker still verifies its layout.
             let local_error = multi_hop
                 && !has_control_transfer
-                && self.string(parameter)
+                && (self.string(parameter) || self.inputs.is_nullable_string(parameter))
                 && self.has_shared_error_field_argument(call, value, projection);
             let class_field =
                 self.field_loan_receiver(root, !multi_hop || local_error) == Some(parameter);
@@ -481,6 +501,11 @@ impl Checker<'_, '_> {
             return true;
         }
         let sequential_element = self.sequential_elements.contains(&symbol);
+        if !sequential_element && self.parameter_mode(symbol) == Some(ParameterMode::Value) {
+            return !self.for_borrowed.contains(&symbol)
+                && self
+                    .owned_value_class_field_argument(call, value, parameter, symbol, projection);
+        }
         if !sequential_element
             && (self.for_borrowed.contains(&symbol)
                 || self.parameter_mode(symbol) != Some(ParameterMode::Borrow))

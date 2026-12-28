@@ -45,6 +45,7 @@ pub(super) fn apply_operation(
         | Operation::PrintString { .. }
         | Operation::StdoutWrite { .. }
         | Operation::StderrWrite { .. }
+        | Operation::StreamWriteBytes { .. }
         | Operation::Utf8ErrorOffset { .. }
         | Operation::StringCopyBytes { .. }
         | Operation::File(_) => {
@@ -733,13 +734,9 @@ pub(super) fn apply_operation(
                 ));
             }
         }
-        Operation::SharedReborrow { .. } => receiver_field_exchange::shared_reborrow(
-            function,
-            instruction,
-            reborrows,
-            state,
-            errors,
-        ),
+        Operation::SharedReborrow { .. } | Operation::SharedLoanRebase { .. } => {
+            loan_rebase::apply(function, instruction, reborrows, state, errors);
+        }
         Operation::SharedReferenceFollow { source }
         | Operation::SharedHeapPayloadLoan { source }
         | Operation::SharedPayloadLoan { source }

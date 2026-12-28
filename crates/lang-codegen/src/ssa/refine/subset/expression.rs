@@ -239,7 +239,7 @@ impl Checker<'_, '_> {
         {
             let accepted = self.copyability_of(access.payload) == Copyability::Copyable
                 && self.storage_type(access.payload)
-                && (access.borrowed() || self.expression(access.receiver));
+                && self.box_owner(&access);
             self.migrated |= accepted;
             return accepted;
         }
@@ -450,7 +450,15 @@ impl Checker<'_, '_> {
                 }
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
+                let case_mark = self.borrowed_cases.len();
+                self.borrowed_cases.extend(
+                    self.inputs
+                        .borrowed_if_cases(condition)
+                        .into_iter()
+                        .map(|(_, case)| case),
+                );
                 let then_ok = !reaches_then || self.statement(then_branch);
+                self.borrowed_cases.truncate(case_mark);
                 let then_views = self.view_symbols.clone();
                 self.view_symbols = saved.clone();
                 self.note_else_view(condition);
@@ -792,14 +800,15 @@ impl Checker<'_, '_> {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
-            if super::super::elvis::named_owned_parameter_join(self.inputs, expression, left, right)
-                .is_some()
+            if super::super::elvis::named_owned_join(self.inputs, expression, left, right).is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
                 .is_some()
+                || super::super::elvis::named_owner_exit(self.inputs, expression, left, right)
+                    .is_some()
             {
                 self.migrated = true;
                 return self.expression(left) && self.expression(right);
@@ -839,14 +848,7 @@ impl Checker<'_, '_> {
         }
         if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
             && let Some(plan) = self.expression_type(right).and_then(|right| {
-                super::super::value_equality::ValueEquality::nominal(self.inputs, operand, right)
-                    .or_else(|| {
-                        super::super::value_equality::ValueEquality::move_value_class(
-                            self.inputs,
-                            operand,
-                            right,
-                        )
-                    })
+                super::super::value_equality::ValueEquality::comparison(self.inputs, operand, right)
             })
         {
             self.migrated = true;

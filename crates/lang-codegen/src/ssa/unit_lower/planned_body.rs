@@ -3,6 +3,7 @@
 use super::*;
 use crate::ssa::refine::CallableRoute;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
+mod guarded_route;
 
 pub(super) struct PlannedBodyContext<'a> {
     pub(super) indexed_route:
@@ -51,6 +52,8 @@ impl PlannedBodyContext<'_> {
         plan: FunctionPlan,
         fold_companion: Option<&closure::direct_borrowed::FoldCompanion<'_>>,
     ) -> Result<(), LoweringError> {
+        #[cfg(feature = "project-route-observation-test-support")]
+        super::generated_source_identity::project::planned(self, &plan);
         let scoped = self.source_plan.scoped_worker(plan.instance.key());
         let scoped_owner_type = module.scoped_owning_callable_type();
         let item = UnitItemId::new(plan.instance.source_unit(), plan.function_item);
@@ -75,56 +78,31 @@ impl PlannedBodyContext<'_> {
         let nullable_lexical_resource = self
             .nullable_lexical_resource
             .filter(|row| row.callable() == item);
-        let prepared_resource = nullable_lexical_resource.is_some()
-            || when_resource.is_some()
-            || partial_resource.is_some()
-            || loop_resource.is_some()
-            || prepared_mixed;
-        if nullable_lexical_resource.is_some()
-            && (when_resource.is_some()
-                || partial_resource.is_some()
-                || loop_resource.is_some()
-                || prepared_mixed
-                || indexed.is_some()
-                || scoped.is_some()
-                || plan.instance.key().is_specialized())
-        {
-            return Err(lowering_error(
-                LoweringErrorKind::InvalidModel,
-                plan.instance.span(),
-            ));
-        }
-        let fold_iteration = fold_companion
-            .map(|companion| {
-                if prepared_resource || indexed.is_some() || scoped.is_some() {
-                    return Err(lowering_error(
-                        LoweringErrorKind::InvalidModel,
-                        plan.instance.span(),
-                    ));
-                }
-                companion.for_plan(&plan).ok_or_else(|| {
-                    lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span())
-                })
-            })
-            .transpose()?;
-        if prepared_resource
-            && (scoped.is_some()
-                || self.owned.nullable_owned_loop(self.typed, item).is_some()
-                || self.owned.scoped_nested_callable(item).is_some()
-                || self.owned.conditional_break(self.typed, item).is_some()
-                || closure::rotating_outer::checked_shared::selected(
-                    self.owned,
-                    self.typed,
-                    &plan.instance,
-                )
-                .is_some()
-                || self.owned.requires_named_owned_body(item))
-        {
-            return Err(lowering_error(
-                LoweringErrorKind::InvalidModel,
-                plan.instance.span(),
-            ));
-        }
+        let (guarded_partial, prepared_resource) = guarded_route::prepared_exclusivity(
+            self,
+            &plan,
+            partial_resource,
+            [
+                nullable_lexical_resource.is_some(),
+                when_resource.is_some(),
+                loop_resource.is_some(),
+                prepared_mixed,
+                indexed.is_some(),
+                scoped.is_some(),
+            ],
+        )?;
+        let fold_iteration = guarded_route::fold_exclusivity(
+            fold_companion,
+            &plan,
+            prepared_resource || indexed.is_some() || scoped.is_some(),
+        )?;
+        guarded_route::prepared_worker_exclusivity(
+            self,
+            &plan,
+            item,
+            prepared_resource,
+            scoped.is_some(),
+        )?;
         if let Some(receipt) = self.owned.nullable_owned_loop(self.typed, item) {
             return closure::local_nullable::lower(self, module, types, &plan, receipt);
         }
@@ -273,6 +251,19 @@ impl PlannedBodyContext<'_> {
         let pending_owned_body = pending_owned_callee
             || source_plan.has_pending_owned_calls(plan.instance.source_token());
         let thin_owned_body = source_plan.requires_thin_owned(plan.instance.source_token());
+        guarded_route::guarded_caller_exclusivity(
+            guarded_partial,
+            plan.instance.span(),
+            [
+                scoped_caller,
+                pending_owned_body,
+                thin_owned_body,
+                guarded_captures.is_some(),
+                finite.is_some(),
+                !refine_callables.is_empty(),
+                same_backing,
+            ],
+        )?;
         if thin_owned_body
             && (pending_owned_body
                 || scoped_caller
@@ -468,6 +459,7 @@ impl PlannedBodyContext<'_> {
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
+                        guarded: proof.guarded_complementary().map(|_|(item,proof)),
                         late_peer_errors: proof.late_peer_errors(),
                         three_owner_normal_drops: proof.three_owner_normal_drops(),
                         complementary_peer_drops: proof.complementary_peer_drops(),
@@ -554,6 +546,7 @@ impl PlannedBodyContext<'_> {
                 alternative_owned: self.alternative_owned.get(&plan.instance.source_token()),
                 rotating: self.rotating.get(&plan.instance.source_token()),
                 views: callable_abi.views(),
+                stored_callables: callable_abi.stored(),
                 borrow_return,
                 carrier_return,
             };
@@ -583,6 +576,13 @@ impl PlannedBodyContext<'_> {
                 #[cfg(test)]
                 if result.is_ok() {
                     super::compatibility_census::completed("scoped-worker", function);
+                }
+                #[cfg(feature = "project-route-observation-test-support")]
+                if result.is_ok() {
+                    super::generated_source_identity::project::refined(
+                        function,
+                        Some(crate::project_route_observation::ProjectSourceRole::ScopedWorker),
+                    );
                 }
                 return result;
             }
@@ -712,7 +712,7 @@ impl PlannedBodyContext<'_> {
                         &refine_types,
                     );
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "project-route-observation-test-support"))]
                 let owned_nested = selected.is_some();
                 crate::ssa::refine::lower_routed(
                     &inputs,
@@ -730,6 +730,13 @@ impl PlannedBodyContext<'_> {
                         "refine"
                     },
                     function,
+                );
+                #[cfg(feature = "project-route-observation-test-support")]
+                super::generated_source_identity::project::refined(
+                    function,
+                    owned_nested.then_some(
+                        crate::project_route_observation::ProjectSourceRole::OwnedNested,
+                    ),
                 );
                 return Ok(());
             }
@@ -904,7 +911,7 @@ impl PlannedBodyContext<'_> {
             FunctionPlanBody::Block(statement) => (lowerer.lower_statement(statement)?, None),
         };
         if result == LoweredValue::Diverged {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "project-route-observation-test-support"))]
             record_completed_legacy(compatibility, lowerer.function);
             return Ok(());
         }
@@ -936,14 +943,17 @@ impl PlannedBodyContext<'_> {
             )
             .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, plan.instance.span()))?;
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "project-route-observation-test-support"))]
         record_completed_legacy(compatibility, lowerer.function);
         Ok(())
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "project-route-observation-test-support"))]
 fn record_completed_legacy(explicit_compatibility: bool, function: &crate::ssa::model::Function) {
+    #[cfg(feature = "project-route-observation-test-support")]
+    super::generated_source_identity::project::legacy(function, explicit_compatibility);
+    #[cfg(test)]
     super::compatibility_census::completed(
         if explicit_compatibility {
             "compatibility"

@@ -27,6 +27,8 @@ pub(crate) use refine::{
 mod refine_subset_tests;
 #[cfg(test)]
 mod refine_tests;
+#[cfg(all(test, feature = "project-route-observation-test-support"))]
+pub(crate) use refine::per_family_override_active;
 #[cfg(test)]
 pub(crate) use refine::{observe_routing, with_per_family_lowering};
 mod lowering_support;
@@ -453,6 +455,12 @@ mod e2_main429_combination_tests;
 #[cfg(feature = "two-source-unit")]
 pub(crate) mod two_source_unit;
 
+#[cfg(test)]
+mod loan_rebase_native_tests;
+#[cfg(test)]
+mod loan_rebase_test_support;
+#[cfg(test)]
+mod loan_rebase_tests;
 #[cfg(test)]
 mod native_bounded;
 

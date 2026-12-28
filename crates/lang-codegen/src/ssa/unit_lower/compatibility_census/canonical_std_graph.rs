@@ -860,3 +860,7 @@ fn assert_text_forwarders(
         }
     }
 }
+
+mod discard_result;
+
+mod br04_nested_projection;

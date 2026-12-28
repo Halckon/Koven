@@ -344,3 +344,197 @@ fun main(): Unit {
     assert_eq!(executed.stdout, b"done\n");
     assert!(executed.stderr.is_empty(), "{executed:?}");
 }
+
+/// SPEC-1432：两次启动都先重置内容，再读取整段并原样输出，核对区间外字节和文件长度。
+#[test]
+fn file_persistence_writes_at_byte_offsets_and_syncs_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = program(
+        &directory,
+        r#"
+fun main(): Result<Unit, IoError> {
+    val path = ROOT + "/segment"
+    File.writeText(path, "abcdef")?
+    var bytes = Array<UByte>(2, { i -> if (i == 0) 255u else 0u })
+    File.writeBytesAt(path, 1L, bytes)?
+    bytes[0] = 128u
+    File.writeBytesAt(path, 4L, bytes)?
+    File.writeBytesAt(path, 6L, Array<UByte>(0) { i -> 0u })?
+    File.sync(path)?
+    Directory.sync(ROOT)?
+    val data = File.readBytes(path, 6)?
+    return stdout.writeBytes(data)
+}
+"#,
+    );
+    let source = format!("import koven.io.Directory\nimport koven.io.stdout\n{source}");
+    assert_both_native_streams(&source, b"a\xff\0d\x80\0", b"");
+}
+
+fn persistence_errors(directory: &TestDirectory, body: &str) -> String {
+    let source = program(directory, body);
+    format!(
+        r#"import koven.io.Directory
+{source}
+fun report(own result: Result<Unit, IoError>, path: String): Unit {{
+    when (result) {{
+        is Ok -> println("unexpected success")
+        is Err -> println(describe(result.error, path))
+    }}
+}}
+"#
+    )
+}
+
+/// 无效输入不得先触碰宿主。空写也要验证目标和位置，越界不能先写入可容纳的前缀。
+#[test]
+fn file_persistence_rejects_bad_ranges_and_paths_in_both_entries() {
+    let directory = TestDirectory::create();
+    let source = persistence_errors(
+        &directory,
+        r#"
+fun main(): Unit {
+    val path = ROOT + "/segment"
+    val missing = ROOT + "/missing"
+    val nul = path + "\0tail"
+    val bytes = Array<UByte>(2) { i -> 255u }
+    val empty = Array<UByte>(0) { i -> 0u }
+    report(File.writeBytesAt(missing, -1L, bytes), missing)
+    report(File.writeBytesAt(missing, 9223372036854775807L, bytes), missing)
+    report(File.writeBytesAt(path, 3L, bytes), path)
+    report(File.writeBytesAt(path, 5L, empty), path)
+    report(File.writeBytesAt(nul, 0L, bytes), nul)
+    report(File.sync(nul), nul)
+    report(Directory.sync(nul), nul)
+    report(File.writeBytesAt(missing, 0L, empty), missing)
+    report(File.sync(missing), missing)
+    report(Directory.sync(missing), missing)
+    println(readText(path, 4))
+}
+"#,
+    );
+    std::fs::write(directory.join("data/segment"), b"keep").unwrap();
+    assert_both_native_streams(
+        &source,
+        concat!(
+            "InvalidInput File.writeBytesAt path=true\n",
+            "InvalidInput File.writeBytesAt path=true\n",
+            "InvalidInput File.writeBytesAt path=true\n",
+            "InvalidInput File.writeBytesAt path=true\n",
+            "InvalidInput File.writeBytesAt path=true\n",
+            "InvalidInput File.sync path=true\n",
+            "InvalidInput Directory.sync path=true\n",
+            "NotFound File.writeBytesAt path=true\n",
+            "NotFound File.sync path=true\n",
+            "NotFound Directory.sync path=true\n",
+            "ok[keep]\n",
+        )
+        .as_bytes(),
+        b"",
+    );
+    assert!(!directory.join("data/missing").try_exists().unwrap());
+}
+
+/// 指向合法目标的末段链接也要拒绝。尾随分隔符不能绕过目录链接检查。
+#[cfg(unix)]
+#[test]
+fn file_persistence_rejects_wrong_types_and_final_symlinks_in_both_entries() {
+    use std::os::unix::fs::symlink;
+
+    let directory = TestDirectory::create();
+    let source = persistence_errors(
+        &directory,
+        r#"
+fun main(): Unit {
+    val path = ROOT + "/segment"
+    val fileLink = ROOT + "/file-link"
+    val dirLink = ROOT + "/dir-link"
+    val trailing = dirLink + "/"
+    val bytes = Array<UByte>(1) { i -> 255u }
+    report(File.writeBytesAt(ROOT, 0L, bytes), ROOT)
+    report(File.sync(ROOT), ROOT)
+    report(Directory.sync(path), path)
+    report(File.writeBytesAt(fileLink, 0L, bytes), fileLink)
+    report(File.sync(fileLink), fileLink)
+    report(Directory.sync(dirLink), dirLink)
+    report(Directory.sync(trailing), trailing)
+    println(readText(path, 4))
+}
+"#,
+    );
+    std::fs::write(directory.join("data/segment"), b"keep").unwrap();
+    symlink("segment", directory.join("data/file-link")).unwrap();
+    symlink(".", directory.join("data/dir-link")).unwrap();
+    assert_both_native_streams(
+        &source,
+        concat!(
+            "Other File.writeBytesAt path=true\n",
+            "Other File.sync path=true\n",
+            "Other Directory.sync path=true\n",
+            "Other File.writeBytesAt path=true\n",
+            "Other File.sync path=true\n",
+            "Other Directory.sync path=true\n",
+            "Other Directory.sync path=true\n",
+            "ok[keep]\n",
+        )
+        .as_bytes(),
+        b"",
+    );
+}
+
+/// 隐藏原语不能从用户源直接调用，公开成员仍须核对偏移、数组与路径类型。
+#[test]
+fn file_persistence_checks_public_signatures_and_primitive_access_in_both_entries() {
+    use std::{ffi::OsStr, fs};
+
+    let directory = TestDirectory::create();
+    fs::create_dir(directory.join("src")).unwrap();
+    let source = directory.join("src/main.ko");
+    let manifest = directory.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n[project]\nlanguage-version = \"1\"\nname = \"file-check\"\nsource-roots = [\"src\"]\n",
+    )
+    .unwrap();
+    for (body, code, expected) in [
+        (
+            r#"
+    val a = fileWriteAt("x", 0L, bytes)
+    val b = fileSync("x")
+    val c = directorySync("x")"#,
+            "L0164",
+            3,
+        ),
+        (
+            r#"
+    val a = File.writeBytesAt("x", "0", bytes)
+    val b = File.writeBytesAt("x", 0L, "text")
+    val c = File.sync(42)
+    val d = Directory.sync(42)"#,
+            "L0084",
+            4,
+        ),
+    ] {
+        fs::write(
+            &source,
+            format!("import koven.io.*\nfun main(): Unit {{\n    val bytes = Array<UByte>(1) {{ i -> 0u }}\n{body}\n}}\n"),
+        )
+        .unwrap();
+        for checked in [
+            run([OsStr::new("check"), source.as_os_str()]),
+            run([
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+        ] {
+            assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+            let stderr = String::from_utf8(checked.stderr).unwrap();
+            assert_eq!(
+                stderr.matches(&format!("error[{code}]")).count(),
+                expected,
+                "{stderr}"
+            );
+        }
+    }
+}

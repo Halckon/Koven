@@ -936,3 +936,24 @@ fun main(): Unit {
         );
     }
 }
+
+#[test]
+fn later_argument_reads_inout_field_under_shared_parent_reborrow() {
+    let run = crate::native_tests::emit_link_and_run(
+        "parent_projection.ko",
+        r#"class Cursor(var pos: Int)
+fun getName(c: Cursor, key: String): String = key.clone()
+fun label(i: Int): String = "${i}"
+fun run(inout c: Cursor): String {
+    return getName(c,label(c.pos))
+}
+fun main(): Unit {
+    var c = Cursor(1)
+    println(run(&c))
+}
+"#,
+        "main",
+    );
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"1\n");
+}

@@ -139,11 +139,6 @@ pub(crate) mod iteration_boundaries {
                 "for (x in xs) {}",
             ),
             (
-                "package p\nclass Holder(val xs: MutableList<Int>)\nfun visit(holder: Holder): Unit { for (x in holder.xs) {} }",
-                "package q\nimport p.Holder\nfun entry(): Unit { p.visit(Holder(mutableListOf(1))) }",
-                "for (x in holder.xs) {}",
-            ),
-            (
                 "package p\nfun visit(inout xs: Array<Int>): Unit { for (x in xs) {} }",
                 "package q\nfun entry(): Unit { var xs = arrayOf(1); p.visit(&xs) }",
                 "inout xs: Array<Int>",
@@ -222,6 +217,20 @@ pub(crate) mod iteration_boundaries {
                     assert_eq!(super::super::for_atomic::bytes(&directory.0), before);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn unit_for_borrows_the_named_parameter_field_in_both_native_views() {
+        let provider = "package p\nclass Holder(val xs: MutableList<Int>)\nfun visit(holder: Holder): Unit { for (x in holder.xs) { println(\"${x}\") } }";
+        let consumer =
+            "package q\nimport p.Holder\nfun entry(): Unit { p.visit(Holder(mutableListOf(1,2))) }";
+        for constants in [false, true] {
+            let (output, _) =
+                super::super::resource_exchange_tests::run_unit(provider, consumer, constants);
+            assert_diagnostic!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, b"1\n2\n");
+            assert_diagnostic!(output.stderr.is_empty(), "{output:?}");
         }
     }
 

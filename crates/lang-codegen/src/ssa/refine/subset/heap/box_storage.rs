@@ -11,6 +11,7 @@ use lang_frontend::{
 };
 
 use super::Checker;
+use crate::ssa::refine::box_value::{BoxValueAccess, BoxValueOwner};
 
 impl Checker<'_, '_> {
     /// A concrete `Box<T>` whose payload is a supported `value class` or `enum class`.
@@ -46,7 +47,47 @@ impl Checker<'_, '_> {
         ok.then_some(*payload)
     }
 
-    /// A direct field of a named Box payload. The caller chooses a copy or a safe-member loan.
+    /// 读取 `Box` 载荷前，句柄所在位置可以取得：借用来的句柄须能沿字段链或判空视图借出。
+    pub(in crate::ssa::refine::subset) fn box_owner(&mut self, access: &BoxValueAccess) -> bool {
+        match access.owner {
+            BoxValueOwner::SharedParameter(_) => true,
+            BoxValueOwner::Owned(_) | BoxValueOwner::Temporary => self.expression(access.receiver),
+            BoxValueOwner::Lent => {
+                let root = self.ungrouped(access.receiver);
+                if self
+                    .inputs
+                    .typed
+                    .aggregate_projection(self.id(root))
+                    .is_some()
+                {
+                    return self.lent_handle_type(root) == Some(access.box_type);
+                }
+                self.reference(root).is_some_and(|symbol| {
+                    self.known.contains(&symbol) && self.view_symbols.contains(&symbol)
+                }) && self
+                    .inputs
+                    .typed
+                    .non_null_use(self.id(root))
+                    .is_some_and(|fact| self.c(fact.narrowed_type()) == access.box_type)
+            }
+        }
+    }
+
+    /// 其他 owner 里的 `Rc`/`Box` 句柄：对象、value class 与载荷字段，或容器元素。
+    /// 构造端只共享借用句柄槽位，不移出句柄（SPEC-1382）。
+    pub(in crate::ssa::refine::subset) fn lent_handle_type(
+        &mut self,
+        handle: ExpressionId,
+    ) -> Option<UnitTypeId> {
+        let id = self.id(handle);
+        if self.inputs.typed.element_place(id).is_some() {
+            return self.element_field_parent(handle);
+        }
+        self.field_loan_receiver(handle, true)
+            .or_else(|| self.shared_field_read_type(handle, None))
+    }
+
+    /// A direct field of a Box payload. The caller chooses a copy or a safe-member loan.
     pub(in crate::ssa::refine::subset) fn box_field_read_type(
         &mut self,
         expression: ExpressionId,
@@ -62,10 +103,14 @@ impl Checker<'_, '_> {
             return None;
         }
         let access = self.inputs.box_value_access(receiver.expression())?;
-        let root = access.named_owner()?;
+        let owner_known = match access.named_owner() {
+            Some(root) => {
+                self.known.contains(&root) && self.symbol_type(root) == Some(access.box_type)
+            }
+            None => matches!(access.owner, BoxValueOwner::Lent) && self.box_owner(&access),
+        };
         let ty = self.c(field.ty());
-        if !self.known.contains(&root)
-            || self.symbol_type(root) != Some(access.box_type)
+        if !owner_known
             || self.expression_type_of(receiver) != Some(access.payload)
             || self.box_payload(access.box_type) != Some(access.payload)
             || field.kind() != UnitAggregateProjectionKind::Field

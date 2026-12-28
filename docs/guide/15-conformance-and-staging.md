@@ -1,8 +1,8 @@
-# Koven v0.100：一致性、Phase 与实施边界
+# Koven v0.103：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.100） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.103） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.100 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.103 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -625,3 +625,30 @@ wildcard 歧义（Phase 2）；顺序容器与 `View` 的 MoveOnly 元素可作�
 `View` 的 Copyable 元素下标与 `List` 一致（2026-12-25 用户裁定，[SPEC-1336](../specs/active/1336-view-copyable-index.md)）。
 同日用户另裁定三项：`println` 一次写出、并发 abort 各自完整报告（[SPEC-1337](../specs/active/1337-concurrent-output.md)）；不同文件的顶层
 `private` 声明可以同名，泛型 enum 的 `when` 值条件从 subject 取得类型实参（[SPEC-1338](../specs/active/1338-file-private-names-enum-when.md)）。
+
+## v0.101 启用边界
+
+v0.101 继承 v0.100，在块与 lambda 体内新增[只读游标](10-ownership-borrowing-drop.md#只读游标) `borrow var`，不新增关键字、
+诊断码与 ABI。Phase 1 只扩展 `local_borrow` 的 block element 产生式；Phase 2 按声明类型检查换绑来源，不接受复合赋值与非空到
+可空的包装，窄化事实按 `var` 处理；Phase 3 要求初始化与换绑同根，并在游标存活期间冻结整个根；Phase 4/5 传递共享借用指针，
+不复制节点也不改变析构次数。可写游标、`inout var`、多来源游标、游标存活期间改写不相交字段、`for` binding / `View<T>` / 函数值
+作来源，以及闭包捕获不在本版。
+
+本版另含五项小范围补充：`when` 分支条件支持[顺序容器包含性](06-blocks-control-flow.md#when-分支中的顺序容器包含性)；
+`for` 循环绑定与解构绑定进入[稳定 place](06-blocks-control-flow.md#类型测试与流事实)清单；裸名 `Unit` 可作
+[`Unit` 值](03-types-generics.md#unit-值)；新增 `firstOrNull` / `lastOrNull`；[错误模型](09-nullability-errors.md#错误模型)允许
+以可预先判定的前置条件代替不 abort 的变体。均不新增关键字、诊断码与语法产生式。
+
+## v0.102 启用边界
+
+v0.102 继承 v0.101，仅新增 [`Char.isWhitespace()`](13-program-runtime-standard-library.md#文本字节与严格解析)
+与[标准流字节写入](13-program-runtime-standard-library.md#无库缓冲的-stdout)。Phase 2 按既有可信标准源、
+显式导入和成员查找规则定型。Phase 3 在写入调用期间共享借用字节数组。Phase 4/5 按原始字节写入对应
+标准句柄并返回结果。语法、关键字、诊断码、用户扩展声明限制与 `trim` 空白集合不变。
+本版不启用显式可关闭流、文件追加、定位写或持久化同步。
+
+## v0.103 启用边界
+
+v0.103 继承 v0.102，启用已有普通文件内的[定位写与文件、目录同步](13-program-runtime-standard-library.md#定位写与同步)。
+Phase 2 按可信标准源与成员签名定型，Phase 3 核对调用期共享借用，Phase 4/5 按已验证的目标和参数
+生成定位写及同步操作，返回既有 IO 结果。文件追加、显式流生命周期、文件锁与原子替换仍未启用。

@@ -53,7 +53,11 @@ impl Checker<'_, '_> {
                     .then(|| self.reference(self.ungrouped(receiver)))
                     .flatten()
             });
-        let projected = self.borrowed_container_enum_field(receiver);
+        let projected = self.borrowed_container_field(receiver, container_ty);
+        // A direct current-receiver field is itself the ownership root, with
+        // no additional field step before the terminal element.
+        let current = self.current_container_field(receiver, container_ty);
+        let symbol = symbol.or(current);
         // `f(xss[i][j])`：外层元素只借用，地址事实须从同一具名根逐层到达该元素。
         let nested = if symbol.is_none() && projected.is_none() {
             self.nested_element_root(receiver)
@@ -64,7 +68,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let index = descriptor.index.expression();
-        if projected.is_some() {
+        if projected.is_some() || current.is_some() {
             let Ok(node) = self.inputs.parsed.ast().expressions().get(index) else {
                 return false;
             };
@@ -79,7 +83,15 @@ impl Checker<'_, '_> {
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
             let Some((fields, elements)) = place.as_terminal_element_path() else {
-                return false;
+                // Borrow bindings carry the origin of the whole container. The
+                // element index is supplied by the checked descriptor above.
+                return symbol.is_some_and(|binding| {
+                    self.for_borrowed.contains(&binding)
+                        && self.inputs.owned.borrow_results().bindings().iter().any(|fact| {
+                            fact.binding() == binding
+                                && matches!(fact.origin(), UnitLoanTarget::Place(origin) if origin == place)
+                        })
+                });
             };
             if let Some((root, depth)) = nested {
                 return place.root() == root && fields.is_empty() && elements.len() == depth + 1;
@@ -138,6 +150,14 @@ impl Checker<'_, '_> {
         let receiver = descriptor.receiver().expression();
         let known = if self.inputs.is_field_projection(receiver) {
             self.stable_index_field_type(receiver) == Some(container_ty)
+        } else if self
+            .inputs
+            .typed
+            .element_place(self.id(self.ungrouped(receiver)))
+            .is_some()
+        {
+            // `xs[i][j].id`：外层元素同样只在读取期间借用。
+            self.element_field_parent(receiver) == Some(container_ty)
         } else {
             self.named_container_binding(receiver, container_ty)
                 .is_some()
@@ -195,16 +215,47 @@ impl Checker<'_, '_> {
         .then_some(fact.target())
     }
 
-    fn borrowed_container_enum_field(
-        &self,
+    fn current_container_field(
+        &mut self,
         receiver: ExpressionId,
+        ty: UnitTypeId,
+    ) -> Option<UnitSymbolId> {
+        use lang_frontend::type_checking::UnitAggregateProjectionReceiver;
+        let current = self.inputs.receiver?;
+        let projection = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(receiver)))?;
+        match projection.receiver() {
+            UnitAggregateProjectionReceiver::This(owner) if owner == current.owner => {}
+            UnitAggregateProjectionReceiver::Expression(owner) => {
+                let root = self.ungrouped(owner.expression());
+                let node = self.inputs.parsed.ast().expressions().get(root).ok()?;
+                if owner.source_unit() != self.inputs.source_unit
+                    || !matches!(node.payload(), Expression::This)
+                    || self.reference(root).is_some()
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        (self.stable_index_field_type(receiver) == Some(ty)).then_some(projection.field())
+    }
+
+    pub(super) fn borrowed_container_field(
+        &mut self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
     ) -> Option<(UnitSymbolId, UnitSymbolId)> {
         use lang_frontend::type_checking::UnitAggregateProjectionReceiver;
         let projection = self
             .inputs
             .typed
             .aggregate_projection(self.id(self.ungrouped(receiver)))?;
-        if self.borrowed_enum_payload(projection) != Some(true) {
+        if self.borrowed_enum_payload(projection) != Some(true)
+            && self.stable_index_field_type(receiver) != Some(container_ty)
+        {
             return None;
         }
         let UnitAggregateProjectionReceiver::Expression(owner) = projection.receiver() else {

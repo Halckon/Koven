@@ -430,6 +430,14 @@ impl DropPlanner<'_, '_> {
                     _ => false,
                 })
         {
+            #[cfg(test)]
+            super::cb_retained_map_raw::drain(
+                self,
+                call,
+                super::cb_retained_map_raw::DrainPath::General,
+                &action,
+            );
+            self.retained_map_drain(call, &action);
             if let Action::EndReceiverLoan(receiver) = &action {
                 on_removed_receiver(receiver);
                 let _ = self.partial_resource.record_member_return(

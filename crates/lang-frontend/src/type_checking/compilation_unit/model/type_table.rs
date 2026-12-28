@@ -171,6 +171,11 @@ impl UnitTypeTable {
         self.canonical.find(kind)
     }
 
+    /// 按 identity 顺序遍历全部规范结构。
+    pub fn kinds(&self) -> impl Iterator<Item = &UnitTypeKind> {
+        self.canonical.kinds()
+    }
+
     /// 返回类型数量。
     #[must_use]
     pub fn len(&self) -> usize {

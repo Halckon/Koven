@@ -20,6 +20,7 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 use super::*;
 mod display;
+mod when_membership;
 use crate::ssa::lowering_support::callable_instances::{CallableArena, CallableKey};
 use lang_frontend::{
     ownership_checking::{UnitCallableOrigin, UnitPointerCallableReturnOrigin},
@@ -77,6 +78,7 @@ pub(crate) struct UnitCallablePlan {
     scoped_workers: BTreeMap<UnitFunctionInstanceKey, super::scoped_owned::Worker>,
     scoped_sites: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, ScopedCallSite>>,
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
+    when_membership_sites: BTreeMap<(SourceToken, UnitExpressionId), UnitFunctionInstanceKey>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
@@ -283,6 +285,11 @@ impl<'a> CallablePlanner<'a> {
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
             if let Some(choice) = self.owned.map_callback_choice(call) {
+                #[cfg(test)]
+                crate::ssa::refine::route_gate_trace::callback_gate(
+                    node.span(),
+                    "freeze-inline-choice-visited-before-proof",
+                );
                 let arms = choice.arms();
                 if choice.points() != (call, action, action)
                     || choice.loan().call() != call
@@ -307,7 +314,17 @@ impl<'a> CallablePlanner<'a> {
                 )?;
                 continue;
             }
-            if let Some(token) = self.origin(caller, substitutions, action, pending, action_span)? {
+            let origin = self.origin(caller, substitutions, action, pending, action_span);
+            #[cfg(test)]
+            crate::ssa::refine::route_gate_trace::callback_gate(
+                node.span(),
+                match &origin {
+                    Ok(Some(_)) => "freeze-origin-returned-concrete",
+                    Ok(None) => "freeze-origin-returned-incoming-view",
+                    Err(_) => "freeze-origin-rejected",
+                },
+            );
+            if let Some(token) = origin? {
                 self.plan
                     .runtime_callbacks
                     .entry(caller)
@@ -596,7 +613,8 @@ impl<'a> CallablePlanner<'a> {
             }
             // ADR-0034: the callee receives a view; the concrete callable is the caller's.
             if self.owned.callable_origin(expression).is_none()
-                && self.is_planned_callable_join(parsed, expression, operand_span)?
+                && (self.is_active_payload(expression)
+                    || self.is_planned_callable_join(parsed, expression, operand_span)?)
             {
                 continue;
             }

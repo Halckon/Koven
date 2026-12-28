@@ -9,18 +9,21 @@ use crate::type_checking::{
 
 impl DropPlanner<'_, '_> {
     /// `xs[i].id`：容器所有者存活到字段复制完成，最后一次使用的清理落在成员表达式之后，
-    /// 不落在下标表达式之后。
+    /// 不落在下标表达式之后。作借用操作数时由消费者在运算或调用完成后清理。
     #[inline(never)]
     pub(super) fn element_copy_field(
         &mut self,
         field: ExpressionId,
         read: super::super::element_field_read::ElementFieldRead,
+        usage: DropExpressionUse,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         if !self.expression(read.element, DropExpressionUse::Place, state)? {
             return Ok(false);
         }
-        if !self.liveness.expression_after[field.index()].contains(&read.root) {
+        if usage != DropExpressionUse::Place
+            && !self.liveness.expression_after[field.index()].contains(&read.root)
+        {
             self.drop_named_asap(PlannerDropPoint::AfterExpression(field), read.root, state);
         }
         Ok(true)

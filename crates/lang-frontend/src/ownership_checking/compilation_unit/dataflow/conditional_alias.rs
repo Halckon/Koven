@@ -1,6 +1,7 @@
 //! Prove an adjacent conditional formation, optional alias move, and terminal call.
 mod nested_choice;
 mod retained;
+pub(super) mod retained_map_source;
 mod views;
 pub(in crate::ownership_checking::compilation_unit) use retained::RetainedSite;
 use views::FirstObservation;
@@ -687,7 +688,7 @@ impl Checker<'_> {
             let capture = match first_kind {
                 VariableKind::Val => CapturePolicy::Shared,
                 VariableKind::Var => CapturePolicy::Owned,
-                VariableKind::BorrowVal(_) => return None,
+                VariableKind::BorrowVal(_) | VariableKind::BorrowVar(_) => return None,
             };
             (capture, chosen, Some((alias, alias_use)))
         } else if prefix_statement.is_none() {

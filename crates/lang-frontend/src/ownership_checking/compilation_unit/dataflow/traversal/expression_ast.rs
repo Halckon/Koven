@@ -151,7 +151,7 @@ impl Checker<'_> {
                 ..
             } => {
                 if self.is_infix_map_membership(id) {
-                    self.check_map_membership(id, left, right, state)
+                    self.check_map_query(id, left, right, state)
                 } else if let Some(arguments) = self.sequential_membership_arguments(id) {
                     self.check_call(id, None, &arguments, state)
                 } else if self.uses_string_binary_operands(left, operator, right)
@@ -209,6 +209,9 @@ impl Checker<'_> {
             Expression::Index { receiver, index } => {
                 if self.element_place_descriptor(id)?.is_some() {
                     return self.check_element_expression(id, state, usage);
+                }
+                if self.typed.map_get(self.unit_expression(id)).is_some() {
+                    return self.check_map_query(id, receiver, index, state);
                 }
                 let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;
                 self.chain_expression(flows, index, ExpressionUse::Read)
@@ -433,12 +436,10 @@ impl Checker<'_> {
         {
             return self.check_indexed_copy_field(id, name_span, descriptor, element, state);
         }
-        if !matches!(usage, ExpressionUse::Place { .. })
-            && let Some(element) = self.element_copy_field(id)?
-        {
-            return self.check_element_copy_field(id, element, name_span, state);
-        }
-        let mut state = state;
+        let mut state = match self.check_element_field(id, name_span, state, usage)? {
+            Ok(flows) => return Ok(flows),
+            Err(state) => state,
+        };
         match self.member_place_route(id, receiver)? {
             MemberPlaceRoute::Named(place) => {
                 match usage {

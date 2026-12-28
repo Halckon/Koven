@@ -135,8 +135,10 @@ pub struct NameEnvironment {
     path_text_primitives: Vec<ExternalSymbolId>,
     stdout_source: Option<SourceId>,
     stdout_write_primitive: Option<ExternalSymbolId>,
+    stdout_bytes_primitive: Option<ExternalSymbolId>,
     stderr_source: Option<SourceId>,
     stderr_write_primitive: Option<ExternalSymbolId>,
+    stderr_bytes_primitive: Option<ExternalSymbolId>,
     concurrent_source: Option<SourceId>,
     concurrent_exports: Vec<ExternalSymbolId>,
     concurrent_spawn_primitive: Option<ExternalSymbolId>,
@@ -302,6 +304,15 @@ impl NameEnvironment {
         id
     }
 
+    /// Keep byte writes private to each trusted stream source.
+    pub(crate) fn register_stream_byte_writes(&mut self) -> (ExternalSymbolId, ExternalSymbolId) {
+        let stdout = self.register_hidden_function("stdOutputWriteBytes");
+        let stderr = self.register_hidden_function("stdErrorWriteBytes");
+        self.stdout_bytes_primitive = Some(stdout);
+        self.stderr_bytes_primitive = Some(stderr);
+        (stdout, stderr)
+    }
+
     fn register_hidden_function(&mut self, name: &str) -> ExternalSymbolId {
         self.register_hidden(name, ExternalSymbolKind::Function)
     }
@@ -402,7 +413,9 @@ impl NameEnvironment {
     ) -> Option<ExternalSymbolId> {
         [
             (self.stdout_source, self.stdout_write_primitive),
+            (self.stdout_source, self.stdout_bytes_primitive),
             (self.stderr_source, self.stderr_write_primitive),
+            (self.stderr_source, self.stderr_bytes_primitive),
             (self.concurrent_source, self.concurrent_spawn_primitive),
             (self.concurrent_source, self.concurrent_channel_primitive),
         ]

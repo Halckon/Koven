@@ -1,5 +1,26 @@
 # 完成 Specs
 
+- [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
+- [SPEC-1444：真实程序的原始字节输出](1444-survey-byte-streams.md)。
+- [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。
+- [SPEC-1442：K03 连续独占调用原生对照](1442-k03-native-inout.md)。
+- [SPEC-1441：K04 分支替换与原生析构顺序](1441-k04-native-replay.md)。
+- [SPEC-1440：K02 维护成本与逐笔归因复核](1440-k02-cost-evidence.md)。
+- [SPEC-1439：K02 双入口诊断与撤回基线](1439-k02-entry-parity.md)。
+- [SPEC-1438：K02 拒绝单元整体回退离线验证](1438-k02-unit-fallback.md)。
+- [SPEC-1437：Ledger 报表与 wc 分词](1437-ledger-reports-and-word-counts.md)。
+- [SPEC-1436：私有源发布准备与归属协议验证](1436-registry-publication.md)。
+- [SPEC-1435：双工具 Preview 发行与版本切换](1435-dual-tool-preview.md)。
+- [SPEC-1434：按锁交付源码与严格离线复现](1434-offline-source-delivery.md)。
+- [SPEC-1433：K02 生产接管评审](1433-k02-takeover-review.md)。
+- [SPEC-1432：普通文件定位写与文件、目录同步](1432-positioned-file-write-and-sync.md)。
+- [SPEC-1431：标准流字节写入与字符空白判定](1431-stream-bytes-char-whitespace.md)。
+- [SPEC-1424：冻结 V1 复写缺口分阶段修复](1424-v1-survey-repairs.md)。
+
+- [SPEC-1423：私有 Registry 按锁获取与缓存复核](1423-private-registry-consumer.md)。
+- [SPEC-1422：按锁准备 Git 源码与只读项目图](1422-locked-project-driver.md)。
+- [SPEC-1421：K02 拒绝单元的清理义务与发布边界](1421-k02-rejected-unit-evidence.md)。
+
 - [SPEC-1420：源码包索引和发布身份离线核验](1420-offline-registry-source-index.md)。
 - [SPEC-1419：固定 Git 快照和可复用源码缓存](1419-pinned-git-snapshot.md)。
 - [SPEC-1418：按构建根解析依赖和原子更新锁文件](1418-offline-package-resolver.md)。
@@ -313,7 +334,7 @@
 
 > **性质**：历史验收索引 · **状态**：frozen · **读取时机**：按 SPEC ID 追溯已完成 Goal 时 · **唯一真源**：各 Spec 正文
 
-本目录共 1195 份 `done`/`superseded` Spec。它们不是当前工作队列。
+本目录共 1219 份 `done`/`superseded` Spec。它们不是当前工作队列。
 
 全量依赖拓扑（含 active/draft 与本目录全部 Spec）见生成物
 [dependency-graph-full.md](dependency-graph-full.md) / [dependency-graph-full.svg](dependency-graph-full.svg)，
@@ -1115,6 +1136,7 @@
 - [SPEC-0973](0973-sequential-container-membership.md)：顺序容器包含性 `in` / `!in`（F7）
 - [SPEC-0974](0974-math-pow-extensions.md)：koven.math 的 pow 可信扩展（E8 部分）
 - [SPEC-0980](0980-collection-algorithms-batch-a.md)：owned 集合算法 S3 批次 A（map / fold / contains / indexOf）
+- [SPEC-0981](0981-when-sequential-container-in.md)：`when` 分支条件中的顺序容器 `in` / `!in`
 - [SPEC-0992](0992-net2-udp-datagram.md)：NET2 同步未连接 UDP
 - [SPEC-0390](0390-prebuilt-ci-toolchain.md)：预置 Linux CI 工具链镜像
 - [SPEC-0391](0391-codegen-test-diagnostics.md)：Codegen 测试诊断落盘与有界失败摘要
@@ -1432,6 +1454,17 @@
 - [SPEC-1377](1377-v1-n03-narrowed-object-mutation.md)：判空后原地改写对象
 - [SPEC-1378](1378-v1-n03-narrowed-captures.md)：闭包读取外层已判空的绑定
 - [SPEC-1379](1379-v1-n03-joined-temporaries.md)：选出的临时值直接作读取来源
+- [SPEC-1380](1380-v1-element-field-access.md)：容器元素字段的日常读写
+- [SPEC-1381](1381-readonly-borrow-var-cursor.md)：只读 `borrow var` 游标
+- [SPEC-1382](1382-v1-n08-result-owned-handles.md)：`Result` 传播 `Box` 与 `Rc`，并就地读取别处持有的 `Box`
+- [SPEC-1383](1383-v1-n08-result-function-payload.md)：`Result` 的函数值载荷
+- [SPEC-1384](1384-v1-n03-named-elvis-exit.md)：具名可空值配合离开的 Elvis 右侧
+- [SPEC-1385](1385-v1-n08-generic-result-propagation.md)：泛型函数内的 `Result` 传播与构造推断
+- [SPEC-1386](1386-v1-n03-named-elvis-value.md)：具名资源与多段 Elvis 产生值
+- [SPEC-1387](1387-v1-n03-narrowed-inout-fields.md)：判空后把字段作 `&` 实参
+- [SPEC-1388](1388-v1-hashable-map-keys.md)：Map 键按 Guide 03 的 Hashable 准入
+- [SPEC-1389](1389-when-map-range-membership.md)：`when` 分支条件中的 Map 键与 Range 值
+- [SPEC-1390](1390-v1-enum-equality-layouts.md)：枚举判等覆盖嵌套布局与收窄后的操作数
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
@@ -1445,3 +1478,4 @@
 - [SPEC-1332](1332-extension-lookup-by-receiver.md)：扩展查找按 receiver 筛选
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
+- [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾

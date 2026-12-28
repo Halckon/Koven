@@ -27,7 +27,7 @@ const DOT: u64 = b'.' as u64;
 const D_NAME_OFFSET: u64 = std::mem::offset_of!(libc::dirent, d_name) as u64;
 const ST_MODE_OFFSET: u64 = std::mem::offset_of!(libc::stat, st_mode) as u64;
 const ST_SIZE_OFFSET: u64 = std::mem::offset_of!(libc::stat, st_size) as u64;
-const STAT_SIZE: usize = std::mem::size_of::<libc::stat>();
+pub(super) const STAT_SIZE: usize = std::mem::size_of::<libc::stat>();
 const MODE_BITS: u32 = (std::mem::size_of::<libc::mode_t>() * 8) as u32;
 const _: () = assert!(std::mem::size_of::<libc::off_t>() == 8);
 
@@ -44,6 +44,59 @@ struct DirectoryNatives<'ctx> {
 }
 
 impl<'ctx> Natives<'ctx> {
+    pub(super) fn stat_format(
+        &self,
+        b: &Builder<'ctx>,
+        stat_buffer: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let (i8, size) = (self.context.i8_type(), self.size);
+        // mode_t 在 Darwin 为 16 位、在 Linux 为 32 位。
+        let mode_type = if MODE_BITS == 16 {
+            self.context.i16_type()
+        } else {
+            self.context.i32_type()
+        };
+        // SAFETY: stat_buffer holds a full libc::stat; st_mode lies at its libc-defined offset.
+        let mode_address = unsafe {
+            b.build_in_bounds_gep(
+                i8,
+                stat_buffer,
+                &[size.const_int(ST_MODE_OFFSET, false)],
+                "mode_address",
+            )?
+        };
+        let mode = b
+            .build_load(mode_type, mode_address, "mode")?
+            .into_int_value();
+        let format = b.build_and(
+            mode,
+            mode_type.const_int(libc::S_IFMT as u64, false),
+            "format",
+        )?;
+        Ok(format)
+    }
+
+    pub(super) fn stat_file_size(
+        &self,
+        b: &Builder<'ctx>,
+        stat_buffer: PointerValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, LlvmAdapterError> {
+        let (i8, size, long) = (self.context.i8_type(), self.size, self.long);
+        // SAFETY: stat_buffer holds a full libc::stat; st_size lies at its libc-defined offset.
+        let size_address = unsafe {
+            b.build_in_bounds_gep(
+                i8,
+                stat_buffer,
+                &[size.const_int(ST_SIZE_OFFSET, false)],
+                "size_address",
+            )?
+        };
+        let file_size = b
+            .build_load(long, size_address, "file_size")?
+            .into_int_value();
+        Ok(file_size)
+    }
+
     /// `i64 koven.directory.load(ptr path, i64 path_length, i32 limit)`；调用方保证 `limit >= 0`。
     pub(super) fn define_directory(
         &self,
@@ -291,29 +344,8 @@ impl<'ctx> Natives<'ctx> {
 
         // S_IFMT 定 kind：0 File、1 Directory、2 Symlink、3 Other。
         b.position_at_end(examined);
-        // mode_t 在 Darwin 为 16 位、在 Linux 为 32 位。
-        let mode_type = if MODE_BITS == 16 {
-            self.context.i16_type()
-        } else {
-            self.context.i32_type()
-        };
-        // SAFETY: stat_buffer holds a full libc::stat; st_mode lies at its libc-defined offset.
-        let mode_address = unsafe {
-            b.build_in_bounds_gep(
-                i8,
-                stat_buffer,
-                &[size.const_int(ST_MODE_OFFSET, false)],
-                "mode_address",
-            )?
-        };
-        let mode = b
-            .build_load(mode_type, mode_address, "mode")?
-            .into_int_value();
-        let format = b.build_and(
-            mode,
-            mode_type.const_int(libc::S_IFMT as u64, false),
-            "format",
-        )?;
+        let format = self.stat_format(b, stat_buffer)?;
+        let mode_type = format.get_type();
         let is_format = |bits: libc::mode_t, label: &str| {
             b.build_int_compare(
                 IntPredicate::EQ,
@@ -358,18 +390,7 @@ impl<'ctx> Natives<'ctx> {
 
         // 只有普通文件写 size；负值无法作为大小发布。
         b.position_at_end(sized);
-        // SAFETY: stat_buffer holds a full libc::stat; st_size lies at its libc-defined offset.
-        let size_address = unsafe {
-            b.build_in_bounds_gep(
-                i8,
-                stat_buffer,
-                &[size.const_int(ST_SIZE_OFFSET, false)],
-                "size_address",
-            )?
-        };
-        let file_size = b
-            .build_load(long, size_address, "file_size")?
-            .into_int_value();
+        let file_size = self.stat_file_size(b, stat_buffer)?;
         let negative =
             b.build_int_compare(IntPredicate::SLT, file_size, long.const_zero(), "negative")?;
         let negative_block = block("negative_size");

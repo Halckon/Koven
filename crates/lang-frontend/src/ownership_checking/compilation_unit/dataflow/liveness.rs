@@ -711,7 +711,12 @@ impl Builder<'_, '_> {
                         live,
                     );
                 }
-                if let Some(descriptor) = self.checker.element_place_descriptor(target)? {
+                // `xs[i].f = v` 与 `xs[i] = v` 相同：先求下标，元素所在容器存活到写入完成。
+                let element = self
+                    .checker
+                    .proven_element_field(target)
+                    .map_or(target, |field| field.element);
+                if let Some(descriptor) = self.checker.element_place_descriptor(element)? {
                     if descriptor.index().source_unit() != self.checker.source_unit
                         || descriptor.receiver().source_unit() != self.checker.source_unit
                     {
@@ -732,7 +737,7 @@ impl Builder<'_, '_> {
                     } else {
                         // The write needs the receiver after the RHS. Diverging paths clear this set.
                         let mut value_after = live_after;
-                        if let Some(place) = self.checker.place(target)? {
+                        if let Some(place) = self.checker.place(element)? {
                             value_after.insert(place.root());
                         }
                         self.expression(
@@ -810,6 +815,12 @@ impl Builder<'_, '_> {
                         Ok(live)
                     }
                     MemberPlaceRoute::IndexedFieldNeedsProof(member) => {
+                        // 下标求值已转移控制时，元素字段没有读取、借用或清理义务。
+                        if self.diverges(self.checker.unit_expression(receiver))
+                            && self.checker.is_element_field_projection(id)?
+                        {
+                            return self.expression(receiver, ExpressionUse::Read, live_after);
+                        }
                         if !self.checker.indexed_copy_reads.contains_key(&member)
                             && !self.deferred.contains(&member)
                         {

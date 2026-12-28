@@ -1,29 +1,8 @@
 //! Source-qualified unit expression drop planning in evaluation order.
 use super::*;
-use crate::{
-    ownership_checking::UnitOwnershipPlace, source::Span, type_checking::UnitInterpolationPart,
-};
+use crate::{ownership_checking::UnitOwnershipPlace, type_checking::UnitInterpolationPart};
 
 impl<'a, 'checker> DropPlanner<'a, 'checker> {
-    fn explicit_function_callee(
-        &self,
-        mut callee: ExpressionId,
-    ) -> Result<Option<(ExpressionId, Span)>, OwnershipCheckingError> {
-        loop {
-            let node = self.checker.parsed.ast().expressions().get(callee)?;
-            match node.payload() {
-                Expression::Group { expression } => callee = *expression,
-                Expression::CallableReference { receiver: None, .. } => {
-                    return Ok(self
-                        .checker
-                        .named_callable(callee)
-                        .map(|_| (callee, node.span())));
-                }
-                _ => return Ok(None),
-            }
-        }
-    }
-
     /// Keep the temporary handle through a field chain or its consuming shared call.
     fn read_temporary_rc_projection(
         &mut self,
@@ -306,11 +285,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             | Expression::Cast {
                 expression: operand,
                 ..
-            }
-            | Expression::TypeTest {
-                expression: operand,
-                ..
             } => self.expression(operand, DropExpressionUse::Read, state),
+            Expression::TypeTest { expression, .. } => {
+                self.read_and_drop_temporary(expression, state)
+            }
             Expression::Propagate { value, .. } => {
                 let propagates = self
                     .checker
@@ -462,7 +440,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .element_field_reads
                     .get(&self.checker.unit_expression(id)) =>
             {
-                self.element_copy_field(id, read, state)
+                self.element_copy_field(id, read, usage, state)
             }
             Expression::Member { receiver, .. } => {
                 if let Some(&root) = self
@@ -602,7 +580,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                     let place = if box_payload {
                                         self.checker.loan_place(receiver)?
                                     } else {
-                                        self.checker.place(receiver)?
+                                        self.checker.borrowed_operand_place(receiver)?
                                     };
                                     if let Some(place) = place {
                                         if !self.expression(
@@ -710,7 +688,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                         self.hold_literal_capture_borrows(id, callee, lambda, state);
                         self.register_pending_temporary(id, lambda, origin, false, state)?;
                     } else if function_value
-                        && let Some((formation, origin)) = self.explicit_function_callee(callee)?
+                        && let Some((formation, origin)) =
+                            self.explicit_function_callee(id, callee)?
                     {
                         self.register_pending_temporary(id, formation, origin, false, state)?;
                     } else if self.capture_sources_at_call(id, callee).is_some() {
@@ -784,7 +763,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                                 borrowed_roots.push(place.root());
                                 state.pending_borrows.push((id, place.root()));
                             }
-                            if let Some(place) = self.checker.place(argument.value)? {
+                            let place = self.checker.borrowed_operand_place(argument.value)?;
+                            if let Some(place) = place {
                                 let root = place.root();
                                 if !self.expression(
                                     argument.value,
@@ -862,6 +842,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 let lp01_cut = self.lp01_before_call_return(id, state);
                 let retained_callback = self.before_retained_callback_return(id, state);
                 let common_outer_borrow = self.before_common_outer_borrow_return(id, state);
+                self.retained_map_before_return(id, state);
                 self.finish_call_borrows(id, &mut borrowed_roots, state);
                 self.finish_direct_call_loans(id, state);
                 self.observe_borrow_call_handoff(id, state);
@@ -907,6 +888,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.after_common_outer_borrow_return(common_outer_borrow, state);
                 #[cfg(test)]
                 self.lp01_after_call_return(lp01_cut, state);
+                #[cfg(test)]
+                super::cb_retained_map_raw::call(self, id, state, true);
+                self.retained_map_after_return(id, state);
                 Ok(true)
             }
             Expression::Index { receiver, index } => {

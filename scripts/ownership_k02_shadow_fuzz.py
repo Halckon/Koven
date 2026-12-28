@@ -10,16 +10,21 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_ownership_k02_shadow as gate  # noqa: E402
+from check_ownership_k02_entries import moved_value  # noqa: E402
+from check_agent_pilot import location, matches_fields  # noqa: E402
+from loan_kernel.kernel_differential import load_unique_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,7 +42,15 @@ PURE_ALL = ("b", "px", "py")
 PURE_VARS = ("px",)
 
 
-def k02_statement(rng: random.Random, depth: int) -> str:
+@dataclass(frozen=True)
+class Step:
+    text: str
+    root: str = ""
+    action: str = ""
+    formal_line: int = 0
+
+
+def k02_statement(rng: random.Random, depth: int) -> list[Step]:
     k = rng.randint(1, 99)
     tag = rng.randrange(10**6)
     h = rng.choice(HANDLE_ALL)
@@ -45,49 +58,112 @@ def k02_statement(rng: random.Random, depth: int) -> str:
     hv = rng.choice(HANDLE_VARS)
     pv = rng.choice(PURE_VARS)
     simple = [
-        f"eatHandle({h})",
-        f"lookHandle({h})",
-        f"eatPure({p})",
-        f"lookPure({p})",
-        f"{hv} = Handle({k})",
-        f"{pv} = Pure({k})",
-        f"val th{tag} = {h}",
-        f"val tp{tag} = {p}",
-        f"val nh{tag} = Handle({k})",
-        f"val np{tag} = Pure({k})",
+        Step(f"eatHandle({h})", h, "move", 4),
+        Step(f"lookHandle({h})", h, "read", 6),
+        Step(f"eatPure({p})", p, "move", 3),
+        Step(f"lookPure({p})", p, "read", 5),
+        Step(f"{hv} = Handle({k})", hv, "reset"),
+        Step(f"{pv} = Pure({k})", pv, "reset"),
+        Step(f"val th{tag} = {h}", h, "move"),
+        Step(f"val tp{tag} = {p}", p, "move"),
+        Step(f"val nh{tag} = Handle({k})"),
+        Step(f"val np{tag} = Pure({k})"),
     ]
     if depth == 0 and rng.random() < 0.22:
-        inner_stmts = [k02_statement(rng, 1) for _ in range(rng.randint(1, 3))]
-        return "block { " + "; ".join(inner_stmts) + " }"
-    return rng.choice(simple)
+        return [Step("block { "), *statements(rng, 1, rng.randint(1, 3)), Step(" }")]
+    return [rng.choice(simple)]
+
+
+def statements(rng, depth, count):
+    for i in range(count):
+        if i:
+            yield Step("; ")
+        yield from k02_statement(rng, depth)
+
+
+def sample(seed: int, name: str):
+    """Only the six outer roots can be used again, including across block exits."""
+    rng = random.Random(seed)
+    line = ("fun f(own a: Handle, own b: Pure): Unit { "
+            "var hx = Handle(1); val hy = Handle(2); "
+            "var px = Pure(3); val py = Pure(4); ")
+    moved, errors = {}, []
+    for step in statements(rng, 0, rng.randint(3, 8)):
+        line += step.text
+        if step.action == "reset":
+            moved.pop(step.root, None)
+        elif step.root:
+            # Uses are the last identifier of the generated operation. Earlier
+            # errors do not consume a second value or replace the original move.
+            pos = line.rindex(step.root)
+            if step.root in moved:
+                errors.append((pos, moved[step.root], step.root, step.formal_line))
+            elif step.action == "move":
+                moved[step.root] = pos
+
+    text = f"{PRELUDE}{line} }}\nfun main(): Unit {{}}\n"
+    body_line = PRELUDE.count("\n") + 1
+
+    def at(number, prefix, spelling):
+        return {**location(Path(name), text, number, prefix, spelling), "source": name}
+
+    def parameter(number):
+        if not number:
+            return None
+        prefix, tail = PRELUDE.splitlines()[number - 1].split("(", 1)
+        return at(number, prefix + "(", tail.split(")", 1)[0])
+
+    expected = [moved_value(at(body_line, line[:pos], root),
+                            at(body_line, line[:origin], root), parameter(formal))
+                for pos, origin, root, formal in errors]
+    return text, expected
 
 
 def program(seed: int) -> str:
-    rng = random.Random(seed)
-    body = "; ".join(k02_statement(rng, 0) for _ in range(rng.randint(3, 8)))
-    function = (
-        "fun f(own a: Handle, own b: Pure): Unit { "
-        "var hx = Handle(1); val hy = Handle(2); "
-        "var px = Pure(3); val py = Pure(4); "
-        f"{body} }}"
-    )
-    return f"{PRELUDE}{function}\nfun main(): Unit {{}}\n"
+    return sample(seed, f"k02_s{seed}.ko")[0]
 
 
-def judge(cli: Path, name: str, root: Path, env: dict[str, str]):
-    result = gate.run_one(cli, name, root, env)
+def judge(cli: Path, name: str, root: Path, env: dict[str, str], expected):
+    try:
+        result = gate.run_one(cli, name, root, env, json_diagnostics=True)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as error:
+        # One broken process must not discard the rest of the batch or its reproducers.
+        return "failure", f"cannot complete K02 check: {error}"
     if gate.crashed(result):
         return "failure", f"kovenc crashed (exit {result.returncode})"
+    if result.stdout:
+        return "failure", "unexpected kovenc check stdout"
     if result.returncode not in gate.KNOWN_EXIT_CODES:
         return "failure", f"unexpected kovenc check exit {result.returncode}"
     try:
         report = gate.parse(result.stderr)
     except ValueError as error:
         return "failure", str(error)
-    if result.returncode == gate.OPERATIONAL_FAILURE and (report is None or report.not_compared):
-        return "failure", f"operational failure before K02 comparison: {result.stderr.strip()[-200:]}"
-    if report is not None and report.divergences:
+    if result.returncode == gate.OPERATIONAL_FAILURE:
+        return "failure", f"operational failure during K02 check: {result.stderr.strip()[-200:]}"
+    if report is None or report.not_compared:
+        return "failure", "no_report" if report is None else "not_compared"
+    if report.divergences:
         return "failure", "; ".join(report.divergences)
+    # Only f varies. The four fixed helpers agree, and only the empty main
+    # lacks tracked locals. Counts alone cannot distinguish an excluded f.
+    main_line = PRELUDE.count("\n") + 2
+    if (report.functions != 6 or report.frontend_unsupported
+            or report.out_of_scope_functions != [(f"{name}:{main_line}:1", "main")]
+            or report.agree_diag != result.returncode
+            or report.without_unit_drops != (4 if result.returncode else 0)):
+        return "failure", f"missing or inconsistent target comparison (exit {result.returncode}): {report}"
+    try:
+        errors = [load_unique_json(line.encode()) for line in result.stderr.splitlines()
+                  if not line.startswith(gate.PREFIX)]
+    except ValueError as error:
+        return "failure", f"invalid CLI diagnostic: {error}"
+    if bool(expected) != bool(report.agree_diag) or len(errors) != len(expected):
+        return "failure", (f"expected {len(expected)} diagnostics, got {len(errors)} "
+                           f"with {report.agree_diag} rejected functions")
+    for index, (actual, wanted) in enumerate(zip(errors, expected)):
+        if not matches_fields(actual, wanted):
+            return "failure", f"diagnostic {index} differs at expected byte {wanted['primary']['byte_start']}"
     return "report", report
 
 
@@ -96,31 +172,32 @@ def fuzz(cli: Path, seeds, jobs: int, keep: Path | None):
     env = gate.k02_environment(dict(os.environ))
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        names = []
+        cases = []
         for seed in seeds:
             name = f"k02_s{seed}.ko"
-            (root / name).write_text(program(seed), encoding="utf-8")
-            names.append(name)
+            source, expected = sample(seed, name)
+            (root / name).write_text(source, encoding="utf-8")
+            cases.append((name, expected))
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            outcomes = list(pool.map(lambda name: judge(cli, name, root, env), names))
-        for name, (kind, value) in zip(names, outcomes):
+            outcomes = list(pool.map(lambda case: judge(cli, case[0], root, env, case[1]), cases))
+        for (name, _), (kind, value) in zip(cases, outcomes):
             stats["programs"] += 1
             if kind == "failure":
+                if value in ("no_report", "not_compared"):
+                    stats[value] += 1
                 failures.append(f"{name}: {value}")
                 if keep is not None:
                     keep.mkdir(parents=True, exist_ok=True)
                     shutil.copy(root / name, keep / name)
-            elif value is None:
-                stats["no_report"] += 1
-            elif value.not_compared:
-                stats["not_compared"] += 1
             else:
+                stats["target_rejected" if value.agree_diag else "target_accepted"] += 1
                 stats["agree_diag"] += value.agree_diag
                 stats["agree_cleanup"] += value.agree_cleanup
+                stats["without_unit_drops"] += value.without_unit_drops
                 stats["out_of_scope"] += value.out_of_scope
                 stats["frontend_unsupported"] += value.frontend_unsupported
                 reasons.update(value.out_of_scope_reasons)
-    if (stats["agree_diag"] + stats["agree_cleanup"]) == 0 and not failures:
+    if not stats["programs"]:
         failures.append("k02 fuzz agreed on zero functions; generator or switch is broken")
     return stats, reasons, failures
 
@@ -142,8 +219,11 @@ if __name__ == "__main__":
             f"{k}={stats[k]}"
             for k in (
                 "programs",
+                "target_accepted",
+                "target_rejected",
                 "agree_diag",
                 "agree_cleanup",
+                "without_unit_drops",
                 "out_of_scope",
                 "frontend_unsupported",
                 "not_compared",

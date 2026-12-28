@@ -409,6 +409,26 @@ impl Builder<'_, '_> {
             self.body.blocks[condition_block.0].folded_condition = true;
             return self.goto(if value { when_true } else { when_false }, origin);
         }
+        if let Some(case) = self.borrowed_if_guards.remove(&condition_id) {
+            // Materialize the payload loan only on the verifier's exact true
+            // edge. Existing short-circuit views end it on an unsuccessful RHS.
+            let selected = self.body.block();
+            self.terminate(
+                RTerm::Branch {
+                    condition,
+                    when_true: selected,
+                    when_false,
+                },
+                origin,
+            )?;
+            self.block = Some(selected);
+            let source = self.borrowed_enum_loan(case.root, case.symbol, span)?;
+            let slot = self.select_borrowed_case(case, source, span)?;
+            self.borrowed_cases.push((case, slot));
+            self.pending_views
+                .push(self.guard_view(case.symbol, slot, when_true, None));
+            return self.goto(when_true, span);
+        }
         self.terminate(
             RTerm::Branch {
                 condition,
@@ -554,12 +574,23 @@ impl Builder<'_, '_> {
         )?;
         // A nested if cannot enter a sibling arm still pending in its enclosing control.
         let outer_pending_views = std::mem::take(&mut self.pending_views);
+        let case_mark = self.borrowed_cases.len();
+        self.borrowed_if_guards
+            .extend(self.inputs.borrowed_if_cases(condition));
         self.condition_for_control(condition, when_true, when_false, span)?;
         self.split_nullable_lexical(
             control,
             branch_condition,
             entry,
             [when_true, when_false],
+            span,
+        )?;
+        self.split_guarded_partial(
+            control,
+            branch_condition,
+            entry,
+            [when_true, when_false],
+            else_branch.is_some(),
             span,
         )?;
         self.bind_mixed_loop_guard(
@@ -747,6 +778,7 @@ impl Builder<'_, '_> {
             .join(control, join, &branch_predecessors, span)?;
         self.coalesce_borrowed_proofs(&mut predecessors, span)?;
         self.check_nullable_lexical_predecessors(control, &predecessors, span)?;
+        self.check_guarded_partial_predecessors(control, &predecessors, span)?;
         let reached = self.join_views(predecessors, join, span)?;
         self.join_nullable_lexical(
             control,
@@ -762,7 +794,18 @@ impl Builder<'_, '_> {
             join,
             span,
         )?;
-        if let Some(proof) = self.inputs.partial_resource {
+        self.join_guarded_partial(
+            control,
+            [when_true, when_false],
+            &branch_predecessors,
+            join,
+            span,
+        )?;
+        if let Some(proof) = self
+            .inputs
+            .partial_resource
+            .filter(|proof| proof.guarded.is_none())
+        {
             if let Some(reinit) = proof.reinit.filter(|row| row.control == control) {
                 if !reached
                     || self.partial_resource_reinit.is_some()
@@ -881,6 +924,7 @@ impl Builder<'_, '_> {
         if !arm_views.is_empty() || !self.pending_views.is_empty() {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
+        self.borrowed_cases.truncate(case_mark);
         self.pending_views = outer_pending_views;
         if !reached {
             return Ok(Lowered::Diverged);

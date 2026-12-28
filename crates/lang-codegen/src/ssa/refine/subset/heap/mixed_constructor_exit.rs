@@ -1,15 +1,18 @@
 //! Classify the two exact conditional-loop shapes for a scalar constructor operand.
+use super::super::source_function_identity::source_function_item;
 use super::*;
+use crate::ssa::refine::RefineBody;
 use lang_frontend::{
     ast::StatementId,
+    name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        ConstructionDeliveryKind, LoanKind, UnitConstructionOwnershipPlan, UnitDropPoint,
-        UnitLoanTarget,
+        ConstructionDeliveryKind, LoanKind, OwnershipBindingKind, UnitConstructionOwnershipPlan,
+        UnitDropPoint, UnitLoanTarget,
     },
     parser::{LiteralKind, Statement},
     type_checking::{
-        BuiltinType, CallableResultSource, UnitCallTarget, UnitCallableTarget, UnitExpressionId,
-        UnitStatementId,
+        BuiltinType, CallableResultSource, ExpressionCategory, UnitCallTarget, UnitCallableTarget,
+        UnitExpressionId, UnitStatementId,
     },
 };
 
@@ -150,6 +153,7 @@ impl Checker<'_, '_> {
         };
         let source = argument.value;
         let symbol = self.reference(source)?;
+        let source_mode = self.parameter_mode(symbol)?;
         if !type_arguments.is_empty()
             || !matches!(
                 ast.expressions().get(*callee).ok()?.payload(),
@@ -161,7 +165,7 @@ impl Checker<'_, '_> {
             )
             || argument.named_prefix.is_some()
             || argument.mode_marker.is_some()
-            || self.parameter_mode(symbol) != Some(ParameterMode::Value)
+            || !matches!(source_mode, ParameterMode::Value | ParameterMode::Borrow)
             || self.expression_type(source) != Some(boolean)
             || !inputs.owned.call_argument_completed(id(source))
             || inputs.owned.call_may_dispatch(id(expression)) != Some(true)
@@ -196,9 +200,24 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let index = inputs.drop_index?;
         let call = id(expression);
         let source = id(source);
+        // Preserve the old owned/value route. The imported route requires
+        // exactly one authenticated incoming shared Boolean formal and the
+        // selected ordinary Borrow formal, never a local or captured alias.
+        let imported_formal = if source_mode == ParameterMode::Borrow {
+            if mapped.mode() != ParameterMode::Borrow
+                || mapped.category() != ExpressionCategory::Place
+                || inputs.typed.expression_category(source) != Some(ExpressionCategory::Place)
+                || !inputs.owned.call_site_was_entered(call)
+            {
+                return None;
+            }
+            Some(self.imported_constructor_selector_formal(symbol, boolean, declaration)?)
+        } else {
+            None
+        };
+        let index = inputs.drop_index?;
         let return_point = UnitDropPoint::CallReturn(call);
         let ends = inputs.owned.direct_call_loan_ends();
         let loans = inputs.owned.loans();
@@ -230,10 +249,108 @@ impl Checker<'_, '_> {
             || end.loan() != loan
             || end.point() != return_point
             || end.preceding_drops() != 0
+            || imported_formal.is_some_and(|formal| {
+                loan.parameter_span() != Some(formal)
+                    || ast
+                        .expressions()
+                        .get(source.expression())
+                        .ok()
+                        .map(|node| node.span())
+                        != Some(loan.begin_span())
+                    || end.preceding_call_loan_ends() != 0
+            })
         {
             return None;
         }
         Some(())
+    }
+
+    // Authenticate the actual caller and selected target, using existing
+    // source/dispatch indices (not a compilation-unit scan).
+    fn imported_constructor_selector_formal(
+        &self,
+        symbol: UnitSymbolId,
+        boolean: UnitTypeId,
+        selected: lang_frontend::name_resolution::DeclarationId,
+    ) -> Option<lang_frontend::source::Span> {
+        let inputs = self.inputs;
+        let key = inputs.source_plan.source(inputs.source_token)?;
+        let UnitCallableTarget::Declaration(caller) = key.target() else {
+            return None;
+        };
+        let records = inputs.names.names().index().declarations();
+        let record = records.get(caller.index())?;
+        let selected_record = records.get(selected.index())?;
+        if record.id() != caller
+            || record.kind() != SymbolKind::Function
+            || record.source_unit() != inputs.source_unit
+            || record.name_span().source_id() != inputs.parsed.source_id()
+            || selected_record.id() != selected
+            || selected_record.kind() != SymbolKind::Function
+            || selected_record.source_unit() != inputs.source_unit
+            || selected_record.name_span().source_id() != inputs.parsed.source_id()
+            || key.is_specialized()
+            || key.static_self().is_some()
+            || key.deinit_owner().is_some()
+            || !inputs.substitutions.is_empty()
+            || inputs.static_self.is_some()
+            || inputs.receiver.is_some()
+            || inputs.parameters.as_slice() != [symbol]
+            || inputs.modes.as_slice() != [ParameterMode::Borrow]
+            || inputs.owned.binding_kind(symbol) != Some(OwnershipBindingKind::Shared)
+            || inputs.typed.symbol_type(symbol) != Some(boolean)
+            || !matches!(inputs.body, RefineBody::Block(_))
+            || source_function_item(
+                inputs.parsed,
+                record.root(),
+                record.name_span(),
+                inputs.function_item?,
+                &inputs.body,
+            )?
+        {
+            return None;
+        }
+        let signature = inputs.typed.signatures().declaration(caller)?.callable()?;
+        let [incoming] = signature.parameters() else {
+            return None;
+        };
+        if !signature.has_body()
+            || signature.target() != key.target()
+            || signature.name_span() != record.name_span()
+            || signature.receiver().is_some()
+            || signature.extension_receiver_symbol().is_some()
+            || !signature.type_parameters().is_empty()
+            || signature.return_type() != inputs.return_type
+            || signature.result_source() != CallableResultSource::Owned
+            || incoming.symbol() != Some(symbol)
+            || incoming.mode() != ParameterMode::Borrow
+            || incoming.ty() != boolean
+        {
+            return None;
+        }
+        let target = inputs
+            .typed
+            .signatures()
+            .declaration(selected)?
+            .callable()?;
+        let [formal] = target.parameters() else {
+            return None;
+        };
+        if !target.has_body()
+            || target.target() != UnitCallableTarget::Declaration(selected)
+            || target.name_span() != selected_record.name_span()
+            || target.receiver().is_some()
+            || target.extension_receiver_symbol().is_some()
+            || !target.type_parameters().is_empty()
+            || target.return_type() != boolean
+            || target.result_source() != CallableResultSource::Owned
+            || formal.mode() != ParameterMode::Borrow
+            || formal.ty() != boolean
+            || formal.symbol().is_none()
+        {
+            return None;
+        }
+        Some(formal.span())
     }
 
     // Match the exact loop form only after checking the frontend's source-local
