@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from commodity_cases import cases as commodities, rejects
-from terminal_cases import cases
+from ledger_terminal_cases import cases
 from precision_cases import cases as precision_cases
 
 

@@ -100,8 +100,13 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "5faa6cda3ea485d98fbec2fd1c2d7c32278428cc3da7c8ecd7d143160a46a226")
                     apply(("ledger-period", "goawk-priority"),
                           "1b5d97b944fe75755ba9ad704364de6e5bb8cea7f39509940a7c17d50d59044e")
-    for path in programs.glob("*.py"):
-        shutil.copyfile(path, target / path.name)
+    # The frozen scripts include terminal_cases.py for PTY and timer tests.
+    # Keep every original driver available alongside the repair probes.
+    for path in sorted(programs.glob("*.py")):
+        output = target / path.name
+        if output.exists():
+            raise ValueError(f"repair driver would overwrite frozen file: {path.name}")
+        shutil.copyfile(path, output)
     return target
 
 

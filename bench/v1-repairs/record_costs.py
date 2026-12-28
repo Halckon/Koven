@@ -100,7 +100,7 @@ def report_cases():
 
 
 def terminal_workloads():
-    from terminal_cases import BUY, SCHEDULE
+    from ledger_terminal_cases import BUY, SCHEDULE
 
     # Keep two ordinary register controls, including the sorted cross-currency report.
     for case in report_cases():
