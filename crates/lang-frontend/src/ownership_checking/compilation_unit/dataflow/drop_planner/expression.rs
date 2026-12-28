@@ -943,14 +943,10 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                             .span(),
                     ));
                 } else if usage != DropExpressionUse::Place
-                    && let Some(place) = self.checker.place(id)?
-                    && !self.liveness.expression_after[id.index()].contains(&place.root())
+                    && let Some(root) = self.checker.index_read_root(id)?
+                    && !self.liveness.expression_after[id.index()].contains(&root)
                 {
-                    self.drop_named_asap(
-                        PlannerDropPoint::AfterExpression(id),
-                        place.root(),
-                        state,
-                    );
+                    self.drop_named_asap(PlannerDropPoint::AfterExpression(id), root, state);
                 }
                 Ok(true)
             }

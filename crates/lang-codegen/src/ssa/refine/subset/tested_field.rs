@@ -9,13 +9,21 @@ use super::Checker;
 use crate::ssa::{lowering_support::is_null_literal, refine::tested_field::TestedField};
 
 impl Checker<'_, '_> {
-    /// MoveOnly 字段可以在判定期间就地借用。
+    /// MoveOnly 字段或容器元素可以在判定期间就地借用。
     pub(super) fn tested_field_read(&mut self, operand: ExpressionId, ty: UnitTypeId) -> bool {
         // Copyable 字段按值读出，父对象由普通读取路径处理。
         if self.copyability_of(ty) == Copyability::Copyable {
             self.note_nullable(ty);
             self.migrated = true;
             return self.expression(operand);
+        }
+        if let Some(element) = self.inputs.move_only_element(operand) {
+            let ok = self.element_operand_place(&element, None);
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
         }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);

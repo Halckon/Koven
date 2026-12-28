@@ -16,7 +16,7 @@ mod indexed_compound_rhs;
 mod survey;
 
 /// 写出同一程序的单文件与 `package app` project 两种入口，返回两次 `kovenc <command>` 的输出。
-fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {
+pub(super) fn run_single_and_project(command: &str, program: &str) -> [Output; 2] {
     let directory = TestDirectory::create();
     let single = directory.join("single.ko");
     fs::write(&single, program).expect("single source write");
@@ -103,7 +103,7 @@ fn assert_runs(program: &str, stdout: &[u8]) {
 }
 
 /// 两入口 `check` 均以 1 退出并给出指定诊断码与措辞，且不出现内部错误文本。
-fn assert_check_rejects(program: &str, code: &str, message: &str) {
+pub(super) fn assert_check_rejects(program: &str, code: &str, message: &str) {
     for output in run_single_and_project("check", program) {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{output:?}");

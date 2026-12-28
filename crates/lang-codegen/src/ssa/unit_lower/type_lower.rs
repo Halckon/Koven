@@ -884,7 +884,7 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
                 | IntrinsicTypeConstructor::MutableList,
             arguments,
         }) => {
-            matches!(arguments.as_slice(), [element] if is_supported_storage_type(typed, *element))
+            matches!(arguments.as_slice(), [element] if is_nullable_container_element(typed, *element))
         }
         Some(UnitTypeKind::Nominal {
             declaration,
@@ -912,6 +912,17 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
             }),
         _ => false,
     }
+}
+
+/// SPEC-1523：`List<E>?` 的元素。容器是间接 handle，元素自己的布局（含内联可空）不影响
+/// 外层 `?` 的布局，故内联可空元素与再嵌一层的顺序容器都接受。
+fn is_nullable_container_element(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    is_supported_storage_type(typed, ty)
+        || is_inline_nullable_inner(typed, ty)
+        || matches!(
+            typed.types().get(ty),
+            Some(UnitTypeKind::Nullable(inner)) if is_inline_nullable_inner(typed, *inner)
+        )
 }
 
 /// The broad storage recipe stays pointer-like; inline nullable layout is requested

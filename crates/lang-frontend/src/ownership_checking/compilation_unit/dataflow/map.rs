@@ -7,7 +7,7 @@ use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
     ownership_checking::LoanKind,
-    type_checking::{UnitMapContainsForm, UnitMapPutDescriptor},
+    type_checking::{Copyability, UnitMapContainsForm, UnitMapPutDescriptor},
 };
 
 impl Checker<'_> {
@@ -43,7 +43,7 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let errors = self.diagnostics.len();
-        let mut flows = self.check_expression(first, state, ExpressionUse::Read)?;
+        let mut flows = self.check_map_operand(first, state)?;
         let owner = ActiveLoanOwner::Call(self.unit_expression(id));
         if let Some(next) = flows.next.as_mut()
             && self.diagnostics.len() == errors
@@ -71,12 +71,44 @@ impl Checker<'_> {
                     next,
                 )?
             } else {
-                self.check_expression(second, next, ExpressionUse::Read)?
+                self.check_map_operand(second, next)?
             };
             flows.merge(checked);
         }
         for edge in flows.states_mut() {
             edge.loans.retain(|loan| loan.owner != owner);
+        }
+        Ok(flows)
+    }
+
+    /// SPEC-1523：`hs[0].m["a"]` 的操作数是具名容器元素的 MoveOnly 字段时，元素地址只求值一次，
+    /// 字段就地借用到查询完成；登记后不再按 `IndexPlace` 暂缓。其余操作数照常读取。
+    fn check_map_operand(
+        &mut self,
+        operand: ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let Some(place) = self.element_field_place(operand)?.filter(|_| {
+            self.typed
+                .expression_type(self.unit_expression(operand))
+                .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+        }) else {
+            return self.check_expression(operand, state, ExpressionUse::Read);
+        };
+        let errors = self.diagnostics.len();
+        let mut flows = self.check_expression(
+            operand,
+            state,
+            ExpressionUse::Place {
+                parameter_span: None,
+            },
+        )?;
+        let span = self.parsed.ast().expressions().get(operand)?.span();
+        if let Some(next) = flows.next.as_mut()
+            && self.diagnostics.len() == errors
+            && self.access_place(&place, AccessKind::Read, span, None, next)?
+        {
+            self.prove_element_field(operand)?;
         }
         Ok(flows)
     }

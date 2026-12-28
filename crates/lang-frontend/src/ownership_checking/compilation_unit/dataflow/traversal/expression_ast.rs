@@ -455,13 +455,23 @@ impl Checker<'_> {
                 }
                 Ok(Flows::next(state))
             }
-            MemberPlaceRoute::IndexedFieldNeedsProof(_) => self.check_expression(
-                receiver,
-                state,
-                ExpressionUse::Place {
-                    parameter_span: None,
-                },
-            ),
+            MemberPlaceRoute::IndexedFieldNeedsProof(_) => {
+                let diagnostic_count = self.diagnostics.len();
+                let flows = self.check_expression(
+                    receiver,
+                    state,
+                    ExpressionUse::Place {
+                        parameter_span: None,
+                    },
+                )?;
+                if flows.next.is_some()
+                    && self.diagnostics.len() == diagnostic_count
+                    && self.element_field_place(id)?.is_none()
+                {
+                    self.reject_unnamed_element_field(name_span)?;
+                }
+                Ok(flows)
+            }
             MemberPlaceRoute::Unrooted => {
                 let diagnostic_count = self.diagnostics.len();
                 let flows = self.check_expression(receiver, state, ExpressionUse::Read)?;

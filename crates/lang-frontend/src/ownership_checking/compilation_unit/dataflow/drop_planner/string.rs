@@ -112,7 +112,15 @@ impl DropPlanner<'_, '_> {
         if let Some(target) = self.checker.string_binary_field_target(expression)? {
             // The field remains borrowed through the operation, so its parent
             // follows the binary's last-use and control-transfer cleanup.
+            // SPEC-1523：`rc.value.name` 求值时会经过 `rc.value`；句柄须留到整个运算完成或提前
+            // 退出，不能在该处清理。
+            if let crate::ownership_checking::UnitLoanTarget::Place(place) = &target {
+                state.pending_borrows.push((expression, place.root()));
+            }
             let continues = self.expression(expression, DropExpressionUse::Place, state)?;
+            state
+                .pending_borrows
+                .retain(|(control, _)| *control != expression);
             let drop = match target {
                 crate::ownership_checking::UnitLoanTarget::Place(place) => {
                     let root = place.root();

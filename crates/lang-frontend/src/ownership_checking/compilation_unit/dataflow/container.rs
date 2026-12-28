@@ -88,6 +88,18 @@ impl Checker<'_> {
             }
         }
         if !move_only {
+            // SPEC-1523：`hs[0].xs[1]` 复制内层元素，读取期间只需外层元素可读。
+            let receiver = descriptor.receiver().expression();
+            if !self.is_element_field_projection(receiver)? {
+                return Ok(flows);
+            }
+            let Some(place) = self.element_field_place(receiver)? else {
+                self.reject_unnamed_element_field(primary)?;
+                return Ok(flows);
+            };
+            if self.access_place(&place, AccessKind::Read, primary, parameter_span, state)? {
+                self.prove_element_field(receiver)?;
+            }
             return Ok(flows);
         }
 

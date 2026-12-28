@@ -116,7 +116,11 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let Some(value) = self.required_element(argument.value)? else {
+                    // SPEC-1523：`null` 元素取元素自己的 `?`，不取外层 `List<E>?` 的。
+                    let element = self.with_expected_nullable(element_ty, span, |this| {
+                        this.required_element(argument.value)
+                    })?;
+                    let Some(value) = element else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -531,6 +535,8 @@ impl Builder<'_, '_> {
                 )?;
                 (loan, vec![loan], Vec::new())
             }
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            return self.element_loan(&element, receiver_span);
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
@@ -575,6 +581,11 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&element, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(Lowered::Diverged);

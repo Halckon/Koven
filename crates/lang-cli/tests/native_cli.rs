@@ -26,10 +26,10 @@ mod elvis_value_delivery;
 mod enum_case_borrow;
 #[path = "native_cli/first_last_or_null.rs"]
 mod first_last_or_null;
-#[path = "native_cli/loop_binding_narrowing.rs"]
-mod loop_binding_narrowing;
 #[path = "native_cli/generic_own_callable.rs"]
 mod generic_own_callable;
+#[path = "native_cli/loop_binding_narrowing.rs"]
+mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -238,6 +238,8 @@ mod value_class_equality;
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/accepted_source_lowering.rs"]
+mod accepted_source_lowering;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
 #[path = "native_cli/comparable_scalar_text.rs"]
