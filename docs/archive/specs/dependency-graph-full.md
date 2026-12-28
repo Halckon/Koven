@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1245 份）"]
+subgraph Garchive["已完成（archive，1246 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1254,6 +1254,7 @@ subgraph Garchive["已完成（archive，1245 份）"]
   S1490["S1490<br/>V1 PNG 行滤波、定时起点与二进制标准输出回放"]
   S1491["S1491<br/>V1 报表、字符和文件请求的增量对照"]
   S1492["S1492<br/>V1 输入消费、字节直出与零价重估回放"]
+  S1493["S1493<br/>V1 标准输入程序对照与矩阵目标代码成本"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3011,6 +3012,7 @@ S1463 --> S1473
 S1464 --> S1466
 S1473 --> S1478
 S1478 --> S1492
+S1490 --> S1493
 S1491 --> S1459
 S1492 --> S1490
 ```
@@ -4264,6 +4266,7 @@ S1492 --> S1490
 | SPEC-1490 | archive | [1490-v1-codec-cli-replay.md](1490-v1-codec-cli-replay.md) |
 | SPEC-1491 | archive | [1491-v1-program-replay.md](1491-v1-program-replay.md) |
 | SPEC-1492 | archive | [1492-v1-input-replay.md](1492-v1-input-replay.md) |
+| SPEC-1493 | archive | [1493-v1-stream-costs.md](1493-v1-stream-costs.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

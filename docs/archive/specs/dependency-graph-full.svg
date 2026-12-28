@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1245 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1246 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1713,6 +1713,7 @@
   <path d="M 141764 762 C 141764 794, 141500 812, 141500 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 6516 762 C 6516 794, 5460 812, 5460 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5460 918 C 5460 950, 4140 968, 4140 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4404 1230 C 4404 1262, 3612 1280, 3612 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 16020 294 C 16020 326, 12852 344, 12852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 1074 C 4140 1106, 4404 1124, 4404 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
@@ -7325,4 +7326,8 @@
   <text x="4140" y="1023" text-anchor="middle" font-size="13">SPEC-1492</text>
   <text x="4140" y="1041" text-anchor="middle" font-size="13">V1 输入消费、字节直出与零</text>
   <text x="4140" y="1059" text-anchor="middle" font-size="13">价重估回放</text>
+  <rect x="3492" y="1312" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="1335" text-anchor="middle" font-size="13">SPEC-1493</text>
+  <text x="3612" y="1353" text-anchor="middle" font-size="13">V1 标准输入程序对照与矩阵</text>
+  <text x="3612" y="1371" text-anchor="middle" font-size="13">目标代码成本</text>
 </svg>

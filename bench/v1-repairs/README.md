@@ -142,8 +142,9 @@ python3 -B "$p/ledger_cases.py" "$WORK" "$CLI" \
 ```
 
 其中 opt-exchange.test 第 103、136 行的多目标换汇输出有变化，仍未对齐上游。
-不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30 条 UTF-8
-定向样本和 20 条字节扫描边界，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
+不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30+3 条 UTF-8
+定向样本、36 条字节扫描边界及 1 条多文件用例。与 #997 另核对 39 条字节和解码边界，
+37 条保持原样，两个原始字节流中的 0xA0 使单词数由 1 变为 2。有相同版本的 GNU wc 和
 en_US.UTF-8 时，可使用 wc_checks.py /path/to/wc --gnu 复核样本。
 
 ## 定向复跑标准流
@@ -395,8 +396,8 @@ for label in ("a", "b"):
 PYTHON
 ```
 
-GNU 默认字节模式在未设置 POSIXLY_CORRECT 时将 0xA0 视为
-分词边界，复写仍沿用旧字节规则。性能输入中不含 0xA0。
+复写按 GNU 9.12 未设置 POSIXLY_CORRECT 的默认行为，在字节模式将 0xA0 视为
+分词边界。未实现按宿主环境变量切换语义。性能输入中不含 0xA0。
 
 ### PNG、cronexpr 与 b3sum
 
@@ -434,3 +435,41 @@ PNG 单参数只读，两个原版 CTest 通过独立目录转接，计时用显
 小数秒输入仅比较上游与新版。b3sum 对 64 KiB 输入比较二进制和十六进制输出，旧版二进制经
 host_io.py 调用 --raw-to。conditional_exit.py 区分构建被拒和实际运行，不能把脚本成功解释为
 所有用例已能构建。
+
+## 标准输入、词频和拓扑排序
+
+沿用生成独立程序目录一节的 CLI、WORK、p，均用绝对路径。上游固定 sbase 52f075d1 的
+tsort 和 benhoyt/countwords d8c5cf3a 的 simple.go。上游目录分别为 UP/sbase、UP/countwords，
+前者以 clang -O2 构建，后者用 Go 1.27.3 编译至 UP/bin/countwords。需要完整的上游 Git 检出。
+复用已导出的目录时不重复执行 mkdir 或 stage。
+
+```sh
+D=bench/v1-repairs
+UP="$WORK/upstream"
+mkdir "$WORK/prior"
+git archive 2e46649414b88124dc40aff045eae80ffb07b5d7 bench/v1-repairs | tar -x -C "$WORK/prior"
+python3 -B "$WORK/prior/$D/stage.py" "$WORK/before-streams" --repository "$PWD"
+for side in before-streams replay; do
+    dir="$WORK/$side/bench/v1"
+    bin="$WORK/$side/streams-bin"
+    mkdir "$bin"
+    "$CLI" build "$dir/tsort.ko" -o "$bin/tsort"
+    "$CLI" build --project "$dir/text/project.toml" --entry countwords.run -o "$bin/countwords"
+done
+bin="$WORK/replay/streams-bin"
+python3 -B "$p/tsort_checks.py" "$UP/sbase/tsort" --sbase
+python3 -B "$p/tsort_checks.py" "$bin/tsort"
+python3 -B "$p/tsort_graph_checks.py" "$bin/tsort" "$UP/sbase/tsort"
+python3 -B "$p/countwords_checks.py" "$bin/countwords" "$UP" --corpus
+python3 -B "$D/record_costs.py" "$p" "$UP" "$WORK/before-streams/streams-bin" "$bin" \
+    "$WORK/stream-costs" --streams
+```
+
+正确性回放使用管道。原版十倍语料额外调用上游 normalize.py 并核对 output.txt。追加样本
+仅允许连续同频组内部换序，按字节处理，保留 Go 视为单词组成部分的 U+001C 至 U+001F。
+另用 --limits 替换 --corpus 检查未关闭管道的超长词和大于 64 MiB 的输入，任一差异返回 1。
+这两项仍有差异，不纳入通过数。
+
+计时用同一文件重定向到标准输入。每次启动前重新打开文件，打开动作不计时，输入读取和输出
+写入计时。基准中的词频各不相同，不做排序归一化。三方程序每轮均核对退出码和完整双流。
+图包含稠密有向无环图、重复边和纯自环。保留预热记录，两批各 12 轮有效样本，噪声分开标记。
