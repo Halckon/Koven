@@ -170,7 +170,9 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let (loan, created, drops) =
-            if let Some(parent) = self.inputs.field_chain_temporary(expression) {
+            if let Some(captured) = self.captured_box_field_loan(expression, span)? {
+                captured
+            } else if let Some(parent) = self.inputs.field_chain_temporary(expression) {
                 // 标量叶子的清理以去括号后的父对象标识，与 frontend 的 `field_read` 一致。
                 let parent = self.ungrouped_expr(parent.expression())?;
                 match self.temporary_field_loan(expression, parent)? {

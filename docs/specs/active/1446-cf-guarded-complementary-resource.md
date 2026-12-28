@@ -92,3 +92,10 @@ sealed 数据应仅包含：caller/canonical type/三根真实 formation、sourc
 ## 6. 批准后的边界
 
 按 FE proof → CG materialization → CLI actual Project tests 的依赖执行。独立 sealed subtype 为首选；等价扩展现有 closed variant 必须保持 validator/exclusivity 和原字段含义不变。本次只批准原确切 3 用户源/3 根/2 层 guard；其余形态另有实际证据后再审，不新增语言限制。
+
+
+### 后续 CF-X02 窄切片证据（独立批准，不改变原 CF-01 范围）
+
+2026-12-27 22:59 SGT 用户另行批准五组窄合同之一 CF-X02。复用本页两级 guard、source-qualified sink/owner、同次 actual planner 与 SSA 义务的基础；仅新增同一 caller 最后一个原始 owning local C（four roots A/P/B/C）、另一 distinct sibling direct-own sink 且 outer false 唯一移交 C，四个生产用户源、两个普通独立 Bool selector，原 sentinel 和 literal output/bare return 保留。内层两条实际路径 C 均保留，外层两真实前驱认证 C 的 Wrap/Null 与原两列，最终逆序 C/B/P/A；普通 named sentinel 从真实 planner row 兑现。既有二列和其他 host/ABI 不扩大。实际用户批准的是这一个窄组合，不是修订 Guide 或任意 CFG 语义。
+
+本地 a5 定向 8/9（真实失败保留）；仅更正严格物理测试的最终 PHI 身份 oracle 的后继 7e，原选择器重跑 1/1（两源注册顺序的真实 SSA/LLVM 与物理 C/B/P/A、变异负控）。同生产源码已有真实四源 Project 同对象 Refine 与原生正负测试证据。见[核销条目](../../../conformance/ownership-contracts/residual-composition-checklist.md)及[完整实际证据账本](../../../conformance/ownership-contracts/coverage-checklist.md#2026-12-28-cf-x02-四源窄切片实际证据)。未推送／未合入；此处仅附实际证据，原 CF-01 §2/§6 的批准范围及其他未批准形态不因此扩张。

@@ -130,22 +130,46 @@ impl Builder<'_, '_> {
         let missing = || error(LoweringErrorKind::MissingFact, span);
         let old = *self.borrowed.get(&cursor).ok_or_else(missing)?;
         let root = *self.cursors.roots.get(&cursor).ok_or_else(missing)?;
-        if fact.source_loan().is_some()
-            || !self.pending_call_loans.is_empty()
-            || self.cursor_has_dependents(cursor, span)?
-        {
+        if !self.pending_call_loans.is_empty() || self.cursor_has_dependents(cursor, span)? {
             return Err(unsupported());
         }
-        let (origin, _) = self.cursor_origin(value)?.ok_or_else(unsupported)?;
-        let reaches = match self.shared_root(origin) {
-            Some(source) => source.loan.0 == root.loan.0,
-            None => origin == root.origin,
+        let source = if fact.source_loan().is_some() {
+            let actual = self
+                .inputs
+                .cursor_projection_call(fact)
+                .ok_or_else(unsupported)?;
+            // The cursor and its narrowed view stay active throughout the
+            // actual BorrowCall. Only this checked operand skips the ordinary
+            // binding-wide restriction, not arbitrary borrowed-result calls.
+            let result = self
+                .lower_result_call(
+                    value,
+                    actual,
+                    span,
+                    Some(crate::ssa::borrow_result_support::ordinary_local::Policy::Scoped),
+                    None,
+                    None,
+                )?
+                .ok_or_else(missing)?;
+            if self.borrowed.get(&cursor) != Some(&old)
+                || !self.pending_call_loans.is_empty()
+                || self.body.slots[result.0.0] != self.body.slots[old.0]
+            {
+                return Err(error(LoweringErrorKind::InvalidModel, span));
+            }
+            result
+        } else {
+            let (origin, _) = self.cursor_origin(value)?.ok_or_else(unsupported)?;
+            let reaches = match self.shared_root(origin) {
+                Some(source) => source.loan.0 == root.loan.0,
+                None => origin == root.origin,
+            };
+            if !reaches {
+                return Err(unsupported());
+            }
+            let declared = self.inputs.typed.symbol_type(cursor);
+            self.rooted_source(value, origin, root, declared, span)?
         };
-        if !reaches {
-            return Err(unsupported());
-        }
-        let declared = self.inputs.typed.symbol_type(cursor);
-        let source = self.rooted_source(value, origin, root, declared, span)?;
         let ty = self.body.slots[old.0];
         let rebase = |source| ROp::SharedLoanRebase {
             root: root.loan,

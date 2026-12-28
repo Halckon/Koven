@@ -418,7 +418,9 @@ impl Builder<'_, '_> {
         let Some(state) = self.mixed_loop_cleanup.as_mut() else {
             return Ok(());
         };
-        if state.plan.outers.len() == 2 {
+        let compound =
+            state.plan.outers.len() == 1 && matches!(state.plan.peers(), OrderedPeers::Single(_));
+        if state.plan.outers.len() == 2 || compound {
             let LoopResourcePhase::Joined {
                 original, carrier, ..
             } = self.loop_resource
@@ -427,24 +429,28 @@ impl Builder<'_, '_> {
             };
             if state.outers.iter().any(|outer| {
                 outer.binding.is_none_or(|(allocation, bound)| {
-                    [allocation, bound]
-                        .iter()
-                        .any(|slot| [original, carrier].contains(slot))
+                    [allocation, bound].iter().any(|slot| {
+                        [original, carrier].contains(slot)
+                            || (compound && state.peer_owners.contains(&Some(*slot)))
+                    })
                 })
             }) {
                 return Err(invalid(span));
             }
         }
-        let expected = match state.plan.outers.as_slice() {
-            [only] => only,
-            [older, younger] if younger.common_borrow.is_none() => older,
-            [_, _] => return Err(invalid(span)),
-            _ => return Ok(()),
-        };
-        if expected.common_borrow.is_none() {
+        let mut selected = state
+            .plan
+            .outers
+            .iter()
+            .enumerate()
+            .filter(|(_, outer)| outer.common_borrow.is_some());
+        let Some((ordinal, _)) = selected.next() else {
             return Ok(());
+        };
+        if selected.next().is_some() {
+            return Err(invalid(span));
         }
-        let region = state.outers[0]
+        let region = state.outers[ordinal]
             .region
             .as_mut()
             .ok_or_else(|| invalid(span))?;
@@ -539,7 +545,10 @@ impl Builder<'_, '_> {
         if outer.return_seen != returned.map(|(block, _)| block) {
             return Err(invalid(span));
         }
-        if state.plan.outers.len() == 2 {
+        if state.plan.outers.len() == 2
+            || (state.plan.outers.len() == 1
+                && matches!(state.plan.peers(), OrderedPeers::Single(_)))
+        {
             let explicit = state.explicit.ok_or_else(|| invalid(span))?;
             let natural = state.natural.ok_or_else(|| invalid(span))?;
             let transfer = state.plan.transfer().1;
@@ -590,7 +599,7 @@ impl Builder<'_, '_> {
                 &self.body,
                 &actual,
                 region,
-                [explicit, natural],
+                ([explicit, natural], state.plan.transfer().1),
                 slots,
                 expected,
                 span,
@@ -651,7 +660,7 @@ impl Builder<'_, '_> {
         body: &RefinedBody,
         actual: &BTreeSet<BlockRef>,
         region: &Region,
-        [explicit, natural]: [BlockRef; 2],
+        ([explicit, natural], transfer): ([BlockRef; 2], MixedLoopTransfer),
         slots: [Slot; 2],
         expected: &CommonBorrow,
         span: Span,
@@ -685,6 +694,11 @@ impl Builder<'_, '_> {
         let chain = chain.ok_or_else(|| invalid(span))?;
         let reaches =
             |from, to, avoided| reachable(blocks, actual, region.header, from, to, avoided);
+        let explicit_target = match transfer {
+            MixedLoopTransfer::Continue => region.header,
+            MixedLoopTransfer::Break => region.exit,
+            MixedLoopTransfer::Return => return Err(invalid(span)),
+        };
         if !chain.isolated(body)
             || explicit == natural
             || !reaches(region.body, join, None)
@@ -693,15 +707,17 @@ impl Builder<'_, '_> {
             || [explicit, natural].into_iter().any(|cleanup| {
                 !reaches(chain.block, cleanup, None)
                     || reaches(region.body, cleanup, Some(chain.block))
-                    || !matches!(blocks[cleanup.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+                    || !matches!(blocks[cleanup.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == if cleanup == explicit { explicit_target } else { region.header })
             })
-            // There are precisely the two original cleanup backedges; a
-            // third backedge or direct loop exit would bypass this proof.
+            // Only the two authenticated cleanup edges may target the header/exit.
+            // A third backedge or direct loop exit would bypass this proof.
             || actual.iter().any(|block| {
                 blocks[block.0].terminator.as_ref().is_some_and(|(term, _)| {
                     term.successors().iter().any(|target| {
-                        (*target == region.header && ![explicit, natural].contains(block))
-                            || (*target == region.exit && *block != region.finished)
+                        (*target == region.header && *block != natural
+                            && (*block != explicit || transfer != MixedLoopTransfer::Continue))
+                            || (*target == region.exit && *block != region.finished
+                                && (*block != explicit || transfer != MixedLoopTransfer::Break))
                     })
                 })
             })

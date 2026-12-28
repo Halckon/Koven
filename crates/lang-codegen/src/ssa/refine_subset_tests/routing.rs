@@ -420,12 +420,15 @@ fun f(): Unit {
     let fallback_source =
         break_source.replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
     let (fallback, refined) = route(&fallback_source);
-    assert!(
-        !refined,
-        "preserve a live Compatibility projection oracle outside the standalone loop"
-    );
-    let fallback = fallback.expect("Compatibility lowers the same projection and Break");
-    for (program, expected_projections) in [(original, 3), (breaking, 3), (fallback, 2)] {
+    assert!(refined, "exact inert prefix reuses provider route");
+    let fallback = fallback.expect("Refine lowers the exact inert prefix and Break");
+    let effectful_prefix = fallback_source.replace("{}", r#"{ println("x") }"#);
+    let (effectful, refined) = route(&effectful_prefix);
+    assert!(!refined, "nonempty prefix remains outside this admission");
+    let effectful = effectful.expect("existing Compatibility handles the nonempty prefix");
+    for (program, expected_projections) in
+        [(original, 3), (breaking, 3), (fallback, 3), (effectful, 2)]
+    {
         crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
         let function = program.modules[0]
             .functions

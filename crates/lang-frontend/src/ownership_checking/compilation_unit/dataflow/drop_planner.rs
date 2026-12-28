@@ -242,6 +242,8 @@ type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
     function_tail: Option<ExpressionId>,
+    // Actual block item paired with function_tail; no whole-unit source scan.
+    function_block_item: Option<ItemId>,
     indexed_formal: Option<indexed_formal::Site>,
     lexical_replacement: action_source::lexical_owned_sibling::Tracker,
     thin_owned_deliveries: BTreeMap<UnitExpressionId, Option<UnitThinOwnedDelivery>>,
@@ -458,6 +460,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
             function_tail: None,
+            function_block_item: None,
             indexed_formal: None,
             conditional_ranges: conditional_custody::Capture::new(
                 checker.expected_conditional_sites(),

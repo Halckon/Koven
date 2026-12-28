@@ -220,6 +220,17 @@ impl UnitLoweringFacts for CompilationUnitOwnership {
         self.pending_owned_aborts.get(&call)
     }
 
+    fn retained_map_choice(&self, scope: UnitStatementId) -> Option<&UnitRetainedMapChoiceReceipt> {
+        self.ordinary_retained_map_choice(scope)
+    }
+
+    fn retained_map_choice_at(
+        &self,
+        call: UnitExpressionId,
+    ) -> Option<&UnitRetainedMapChoiceReceipt> {
+        self.ordinary_retained_map_choice_at(call)
+    }
+
     fn map_callback_choice(&self, call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
         self.map_callback_choices.get(&call)
     }

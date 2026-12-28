@@ -38,9 +38,12 @@ mod null_assertion;
 mod nullable_lexical;
 mod nullable_text;
 mod nullable_when;
+mod ordinary_identity_abi;
 mod ownership;
 mod planned_body;
 mod planned_declarations;
+#[cfg(test)]
+pub(in crate::ssa) use ordinary_identity_abi::observe_ordinary_identity_declarations;
 mod receiver;
 use control::scalar;
 pub(in crate::ssa) mod type_lower;
@@ -52,9 +55,25 @@ pub(crate) use constant::lower_owned_unit_with_entry;
 #[cfg(test)]
 pub(crate) use constant::lower_scalar_unit_with_entry;
 
-use nullable_proof::NullableProofs;
-use std::collections::BTreeMap;
-
+#[cfg(test)]
+pub(in crate::ssa) use super::verify::verify_program;
+pub(in crate::ssa) use super::{
+    LoweringError, LoweringErrorKind,
+    expression_core::{LoweredValue, parse_float_literal},
+    lowering_support::{
+        error as lowering_error, parse_char_literal, parse_integer_literal_text, present_name,
+        span_key, string_literal,
+    },
+    model::{
+        BlockId, EntityId, EntityType, Function, FunctionId, LoanId, LoanKind, Operation, Origin,
+        Program, ScalarConstant, SsaTypeId, TerminatorKind, ValueId,
+    },
+    unit_plan::{
+        MAX_UNIT_GENERIC_INSTANCES, UnitFunctionInstanceKey, UnitPlannedInstance,
+        UnitRuntimeTypeDemand, plan_unit_instances_from_facts, resolve_concrete_type,
+        unit_callable_signature,
+    },
+};
 pub(in crate::ssa) use lang_frontend::{
     ast::{ExpressionId, ItemId, StatementId},
     name_resolution::{
@@ -73,27 +92,8 @@ pub(in crate::ssa) use lang_frontend::{
         UnitTypeKind,
     },
 };
-
-pub(in crate::ssa) use super::{
-    LoweringError, LoweringErrorKind,
-    expression_core::parse_float_literal,
-    lowering_support::{
-        error as lowering_error, parse_char_literal, parse_integer_literal_text, present_name,
-        span_key, string_literal,
-    },
-    model::{
-        BlockId, EntityId, EntityType, Function, FunctionId, LoanId, LoanKind, Operation, Origin,
-        Program, ScalarConstant, SsaTypeId, TerminatorKind, ValueId,
-    },
-    unit_plan::{
-        MAX_UNIT_GENERIC_INSTANCES, UnitFunctionInstanceKey, UnitPlannedInstance,
-        UnitRuntimeTypeDemand, plan_unit_instances_from_facts, resolve_concrete_type,
-        unit_callable_signature,
-    },
-    verify::verify_program,
-};
-
-pub(in crate::ssa) use super::expression_core::LoweredValue;
+use nullable_proof::NullableProofs;
+use std::collections::BTreeMap;
 
 /// Same-source span containment formerly hosted by the retired map-iteration module.
 pub(in crate::ssa) fn span_contains(outer: Span, inner: Span) -> bool {

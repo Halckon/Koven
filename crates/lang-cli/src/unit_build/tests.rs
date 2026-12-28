@@ -912,6 +912,7 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
         let wrong = crate::project_build::ProjectResourceSources {
             user_pair: project.user_pair,
             complementary_user_triple: project.complementary_user_triple,
+            guarded_user_quad: None,
             users,
             standard: project.standard.clone(),
             production_loop_roots: project.production_loop_roots.clone(),
@@ -944,3 +945,6 @@ fn original_joined_active_err_reports_actual_project_resource_intake() {
 mod c1_nullable_lexical_intake;
 mod four_owner_cf;
 mod guarded_cf;
+mod rcb02_lexical_intake;
+
+mod same_round_hosted;

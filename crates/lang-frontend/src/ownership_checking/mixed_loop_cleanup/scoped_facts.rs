@@ -24,9 +24,12 @@ impl MixedLoopCleanupProof {
         final_types: &UnitFinalTypeReceipt,
         raw: &'a CompilationUnitOwnership,
     ) -> Option<MixedLoopFacts<'a>> {
-        self.validated_plan(typed, final_types, raw)?
-            .retained_callback
-            .as_ref()?;
+        let plan = if self.plan.has_invariant_peer_compound() {
+            self.validated_plan_with_invariant_outer(typed, final_types, raw)?
+        } else {
+            self.validated_plan(typed, final_types, raw)?
+        };
+        plan.retained_callback.as_ref()?;
         Some(MixedLoopFacts {
             raw,
             proof: self,

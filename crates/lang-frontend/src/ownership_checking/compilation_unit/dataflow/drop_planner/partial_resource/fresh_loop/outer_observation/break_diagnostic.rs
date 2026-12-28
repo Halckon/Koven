@@ -113,6 +113,7 @@ impl Probe {
                 natural: false,
                 refused: false,
                 common: None,
+                nested: None,
                 common_seen: false,
                 common_receipt: None,
                 return_before: false,

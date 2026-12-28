@@ -2,7 +2,7 @@
 use super::super::super::{
     Checker, DropPlanner, OwnedValue, PlannerDropPoint, ValueState, action_source::ActionHandle,
 };
-use super::{TransferExit, Watch, arm_expression};
+use super::{Watch, arm_expression};
 use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, UnitSymbolId},
@@ -206,7 +206,7 @@ impl DropPlanner<'_, '_> {
         if watch.callback_ambiguous
             || watch
                 .expected
-                .is_none_or(|expected| expected.role != TransferExit::Continue)
+                .is_none_or(|expected| !watch.retained_callback_transfer_allowed(expected.role))
             || self.loop_boundaries != [watch.frame - 1]
             || !self.checker.entered_calls.contains(&call)
             || self.checker.call_dispatch.get(&call) != Some(&true)

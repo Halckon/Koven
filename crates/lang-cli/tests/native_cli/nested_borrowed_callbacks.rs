@@ -86,7 +86,19 @@ fn assert_build_unsupported(source_text: &str) {
     assert!(!output.exists(), "{built:?}");
 }
 
-/// 拒绝对照：三层回调、内层借用外层的函数值形参、内层借用已收窄的可空值，都仍结构化拒绝。
+/// Narrow direct three-layer Borrow extension: each nested invocation lends
+/// the actual outer formal through its immediate parent's shared environment.
+#[test]
+fn third_direct_callback_reborrows_the_immediate_parent_capture() {
+    assert_both_native_entries(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
+fun main() { println("${apply { x -> apply { y -> apply { z -> x + z } + y } }}") }
+"#,
+        b"3\n",
+    );
+}
+
+/// 拒绝对照：四层回调、不同捕获身份、内层借用外层的函数值形参、内层借用已收窄的可空值。
 #[test]
 fn deeper_nesting_and_proof_carrying_captures_stay_rejected() {
     assert_build_unsupported(
@@ -100,7 +112,28 @@ fun main() { println("${shift(3)}") }
     );
     assert_build_unsupported(
         r#"fun apply(f: (Int) -> Int): Int = f(1)
-fun main() { println("${apply { x -> apply { y -> apply { z -> x + z } + y } }}") }
+fun main() { println("${apply { w -> apply { x -> apply { y -> apply { z -> w + z } + y } + x } }}") }
+"#,
+    );
+    assert_build_unsupported(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
+fun main() { println("${apply { x -> apply { y -> apply { z -> y + z } + x } }}") }
+"#,
+    );
+    assert_build_unsupported(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
+fun other(f: (Int) -> Int): Int = f(1)
+fun main() { println("${apply { x -> apply { y -> other { z -> x + z } + y } }}") }
+"#,
+    );
+    assert_build_unsupported(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
+fun main() { println("${apply { x -> apply { y -> apply(f = { z -> x + z }) + y } }}") }
+"#,
+    );
+    assert_build_unsupported(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
+fun main() { println("${apply { x -> apply { y -> val f: (Int) -> Int = { z -> x + z }; apply(f) + y } }}") }
 "#,
     );
     assert_build_unsupported(

@@ -41,6 +41,13 @@ impl Builder<'_, '_> {
         let body_block = self.body.block();
         let finished = self.body.block();
         let exit = self.body.block();
+        self.begin_mixed_nested_break(
+            statement,
+            self.unit(condition),
+            UnitStatementId::new(self.inputs.source_unit, loop_body),
+            [header, body_block, finished, exit],
+            span,
+        )?;
         self.begin_invariant_outer_loop(statement, [header, body_block, finished, exit], span)?;
         self.arm_loop_begin(
             statement,
@@ -233,6 +240,7 @@ impl Builder<'_, '_> {
         } else {
             self.active_views = self.break_views.remove(&exit).unwrap_or_default();
         }
+        self.finish_mixed_nested_break(statement, span)?;
         self.finish_invariant_outer_loop(statement, span)?;
         if !self.body.blocks[exit.0].has_predecessor {
             self.unreachable_drop_points.push(exit_point);

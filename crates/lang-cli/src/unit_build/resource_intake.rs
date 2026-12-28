@@ -134,7 +134,9 @@ impl ResourceIntake<'_> {
         match self {
             Self::Disabled => false,
             Self::Single(_) => true,
-            Self::Project(project) => project.complementary_user_triple.is_none(),
+            Self::Project(project) => {
+                project.complementary_user_triple.is_none() && project.guarded_user_quad.is_none()
+            }
         }
     }
 
@@ -182,6 +184,20 @@ impl ResourceIntake<'_> {
         self,
         view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
     ) -> bool {
+        // A quad is not a general Project resource permit; no old host
+        // permit may carry the new guarded third column.
+        if let Self::Project(project) = self
+            && let Some(quad) = project.guarded_user_quad
+        {
+            return guarded_quad_allows(project, quad, view);
+        }
+        if view.callers().values().any(|proof| {
+            proof
+                .guarded_complementary()
+                .is_some_and(|row| row.third_sibling().is_some())
+        }) {
+            return false;
+        }
         if let Some(row) = view.nullable_lexical_resource() {
             return self.allows_nullable_lexical_resource(view, row);
         }
@@ -250,6 +266,16 @@ impl ResourceIntake<'_> {
                     })
                 && (row.result_test().is_some()
                     || row.bound_test().is_some()
+                    || (row.has_lexical_callable_take()
+                        && project.user_pair.is_none()
+                        && !project.standard.contains(&user)
+                        && project.builtin_result.is_some_and(|source| {
+                            source != user && project.standard.contains(&source)
+                        })
+                        && row.root().source_unit() == caller
+                        && row.control().source_unit() == caller
+                        && row.payload().source_unit() == caller
+                        && row.continuation().source_unit() == caller)
                     || joined_active_err(view, row, caller, user));
         }
         let mut callers = view.callers().iter();
@@ -748,4 +774,88 @@ fn joined_active_err(
         root_reference(receiver.expression())
     };
     checked().is_some()
+}
+
+fn guarded_quad_allows(
+    project: &crate::project_build::ProjectResourceSources,
+    quad: crate::project_build::GuardedUserQuad,
+    view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+) -> bool {
+    use lang_frontend::{
+        name_resolution::SymbolKind,
+        type_checking::{UnitCallableTarget, UnitTypeKind},
+    };
+    if project.user_pair.is_some()
+        || project.complementary_user_triple.is_some()
+        || !project.users.is_empty()
+        || !project.standard.is_empty()
+        || project.production_loop_roots.is_some()
+        || project.builtin_result.is_some()
+        || view.when_resource().is_some()
+        || view.nullable_lexical_resource().is_some()
+        || view.callers().len() != 1
+    {
+        return false;
+    }
+    // The checked FE handoff authenticates exact source CFG and typed call
+    // delivery. Host authority only binds it to the four rooted user
+    // sources assigned before standard injection.
+    let Some((caller, proof)) = view.callers().first_key_value() else {
+        return false;
+    };
+    let Some(guarded) = proof.guarded_complementary() else {
+        return false;
+    };
+    let Some(third) = guarded.third_sibling() else {
+        return false;
+    };
+    let Some(second) = proof.additional_column() else {
+        return false;
+    };
+    let index = view.names().names().index();
+    let source = |unit: lang_frontend::name_resolution::SourceUnitId| {
+        index
+            .source_units()
+            .get(unit.index())
+            .filter(|row| row.id() == unit)
+            .map(|row| row.source_id())
+    };
+    let declaration = |target, kind| {
+        let UnitCallableTarget::Declaration(id) = target else {
+            return None;
+        };
+        let decl = index.declarations().get(id.index())?;
+        (decl.id() == id
+            && decl.kind() == kind
+            && decl.name_span().source_id() == source(decl.source_unit())?)
+        .then_some((decl.source_unit(), decl.name_span().source_id()))
+    };
+    let Some(body) = source(caller.source_unit()) else {
+        return false;
+    };
+    let Some(UnitTypeKind::Nominal {
+        declaration: owner,
+        arguments,
+    }) = view.types().types().get(proof.resource())
+    else {
+        return false;
+    };
+    let (_, _, _, target, sibling) = third.delivery();
+    let Some((_, first)) = declaration(proof.callee(), SymbolKind::Function) else {
+        return false;
+    };
+    let Some((_, second)) = declaration(second.callee(), SymbolKind::Function) else {
+        return false;
+    };
+    let Some((third_unit, third_source)) = declaration(target, SymbolKind::Function) else {
+        return false;
+    };
+    arguments.is_empty()
+        && declaration(
+            UnitCallableTarget::Declaration(*owner),
+            SymbolKind::Classifier,
+        ) == Some((caller.source_unit(), body))
+        && third_unit == sibling
+        && third.birth().2.source_id() == body
+        && quad.contains_resolved_sources(body, [first, second, third_source])
 }

@@ -718,6 +718,7 @@ impl Checker<'_, '_> {
             .is_some();
         let needs_local_destructuring = !narrowed_source
             && self.scope_has_potentially_repeating_while()
+            && !self.inert_prefix_projection_array(statement, plan)
             && if is_temporary {
                 !self.scope_requires_refine_without_when()
             } else {

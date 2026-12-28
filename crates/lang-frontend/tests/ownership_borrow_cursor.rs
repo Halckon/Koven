@@ -441,3 +441,352 @@ fn moved_sources_moves_out_returns_and_captures_match_borrow_val() {
         "cur",
     );
 }
+
+// SPEC-1491: the existing front-end facts, not a declaration-only inferred
+// origin, are the source of the narrow cursor RHS call receipt.
+#[test]
+fn cursor_rebind_call_retains_actual_source_and_all_return_field_origins() {
+    use lang_frontend::{
+        name_resolution::UnitReferenceTarget,
+        ownership_checking::{LoanKind, UnitDropPoint, UnitLoanTarget},
+        parser::Expression,
+        type_checking::{
+            BorrowReturnOrigin, CallableResultSource, ParameterMode,
+            UnitAggregateProjectionReceiver, UnitCallTarget, UnitCallableTarget,
+        },
+    };
+    for (body, expected_returns) in [
+        ("= node.next", &["node.next"][..]),
+        (
+            "{ if (node.value > 0) { return node.next }; return node.other }",
+            &["node.next", "node.other"][..],
+        ),
+    ] {
+        let text = format!(
+            "class Node(val value: Int, var next: Node?, var other: Node?)\n             class Chain(var head: Node?)\n             fun next(node: Node): borrow Node? from node {body}\n             fun peek(node: Node?): Unit {{}}\n             fun walk(list: Chain): Unit {{ borrow var cur = list.head; while (cur != null) {{ cur = next(cur) }}; peek(cur) }}\n"
+        );
+        let mut sources = SourceMap::new();
+        let source = sources.add_source("cursor-call.ko", text).unwrap();
+        let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+        assert!(parsed.diagnostics().is_empty());
+        let (environment, types) = standard_environments();
+        for rooted in [false, true] {
+            let inputs = [if rooted {
+                SourceUnitInput::new("root", "cursor-call.ko", source, &parsed)
+            } else {
+                SourceUnitInput::memory_document(source, &parsed)
+            }];
+            let index = index_compilation_unit(&sources, &inputs).unwrap();
+            let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let typed = check_compilation_unit_types(&sources, &inputs, &names, &types)
+                .unwrap()
+                .validate()
+                .unwrap();
+            let owned = check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed)
+                .unwrap();
+            assert!(
+                owned.diagnostics().is_empty(),
+                "{body}: {:?}",
+                owned.diagnostics()
+            );
+            assert!(
+                owned.deferred().is_empty(),
+                "{body}: {:?}",
+                owned.deferred()
+            );
+            assert!(owned.clone().validate().is_ok());
+            let [cursor] = owned.borrow_results().bindings() else {
+                panic!("one cursor")
+            };
+            assert!(cursor.is_cursor());
+            let [rebind] = owned.borrow_results().rebinds() else {
+                panic!("one real rebind")
+            };
+            assert_eq!(rebind.binding(), cursor.binding());
+            let source_loan = rebind.source_loan().expect("actual RHS borrowing call");
+            assert_eq!(rebind.value(), source_loan.call());
+            let unit = cursor.binding().source_unit();
+            let ast = parsed.ast();
+            let span = |id: lang_frontend::type_checking::UnitExpressionId| {
+                assert_eq!(id.source_unit(), unit);
+                ast.expressions().get(id.expression()).unwrap().span()
+            };
+            assert_eq!(sources.slice(span(cursor.initializer())), Ok("list.head"));
+            assert_eq!(
+                sources.slice(span(rebind.assignment())),
+                Ok("cur = next(cur)")
+            );
+            assert_eq!(sources.slice(span(source_loan.call())), Ok("next(cur)"));
+            let argument_span = span(source_loan.argument());
+            assert_eq!(sources.slice(argument_span), Ok("cur"));
+            let [caller_reference] = names.names().references_at(unit, argument_span) else {
+                panic!("one authored cursor operand reference")
+            };
+            assert_eq!(
+                caller_reference.target(),
+                &UnitReferenceTarget::Symbol(cursor.binding())
+            );
+            let call = typed
+                .types()
+                .call(source_loan.call())
+                .expect("actual call descriptor");
+            let UnitCallTarget::Declaration(declaration) = call.target() else {
+                panic!("static call only")
+            };
+            let CallableResultSource::Borrow(contract) = call.result_source() else {
+                panic!("actual borrow result, never owned delivery")
+            };
+            assert_eq!(contract.origin(), BorrowReturnOrigin::Parameter(0));
+            assert!(call.receiver().is_none());
+            let [mapping] = call.arguments() else {
+                panic!("sole actual argument")
+            };
+            assert_eq!(
+                (
+                    mapping.argument_index(),
+                    mapping.parameter_index(),
+                    mapping.mode()
+                ),
+                (0, 0, ParameterMode::Borrow)
+            );
+            assert!(!mapping.crosses_thread());
+            assert!(owned.call_site_was_entered(source_loan.call()));
+            assert!(owned.call_argument_completed(source_loan.argument()));
+            assert_eq!(owned.call_may_dispatch(source_loan.call()), Some(true));
+            let [loan] = owned
+                .loans()
+                .iter()
+                .filter(|row| row.call() == source_loan.call())
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual source loan")
+            };
+            assert_eq!(loan.argument(), source_loan.argument());
+            assert_eq!(loan.kind(), LoanKind::Shared);
+            assert_eq!(loan.target(), cursor.origin());
+            let UnitLoanTarget::Place(root) = cursor.origin() else {
+                panic!("actual cursor root place");
+            };
+            assert!(root.is_root());
+            // Authenticate the canonical root independently of the two facts:
+            // it is the actual declared walk(list) formal reached by list.head.
+            let projection = typed
+                .types()
+                .aggregate_projection(cursor.initializer())
+                .unwrap();
+            assert_eq!(projection.expression(), cursor.initializer());
+            let UnitAggregateProjectionReceiver::Expression(list) = projection.receiver() else {
+                panic!("explicit initial root receiver");
+            };
+            assert_eq!(sources.slice(span(list)), Ok("list"));
+            let [list_reference] = names.names().references_at(unit, span(list)) else {
+                panic!("one actual initial list reference");
+            };
+            let UnitReferenceTarget::Symbol(list_symbol) = list_reference.target() else {
+                panic!("actual initial root symbol");
+            };
+            assert_eq!(root.root(), *list_symbol);
+            let [walk] = names
+                .names()
+                .index()
+                .declarations()
+                .iter()
+                .filter(|row| {
+                    row.source_unit() == unit && sources.slice(row.name_span()) == Ok("walk")
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual walk declaration")
+            };
+            let walk_symbol = names.names().declaration_symbol(walk.id()).unwrap();
+            assert_eq!(walk_symbol.source_unit(), unit);
+            let declaration_symbol = names.names().source_units()[unit.index()]
+                .resolution()
+                .symbols()
+                .get(walk_symbol.symbol().index())
+                .unwrap();
+            assert_eq!(declaration_symbol.span(), walk.name_span());
+            let walk_signature = typed
+                .types()
+                .signatures()
+                .declaration(walk.id())
+                .unwrap()
+                .callable()
+                .unwrap();
+            assert_eq!(
+                walk_signature.target(),
+                UnitCallableTarget::Declaration(walk.id())
+            );
+            let [list_formal] = walk_signature.parameters() else {
+                panic!("sole walk formal")
+            };
+            assert_eq!(list_formal.symbol(), Some(*list_symbol));
+            assert_eq!(list_formal.mode(), ParameterMode::Borrow);
+            let walk_span = ast.items().get(walk.root()).unwrap().span();
+            for expression in [
+                cursor.initializer(),
+                rebind.assignment(),
+                source_loan.call(),
+            ] {
+                let expression = span(expression);
+                assert_eq!(expression.source_id(), walk_span.source_id());
+                assert!(
+                    walk_span.start() <= expression.start() && expression.end() <= walk_span.end()
+                );
+            }
+
+            let signature = typed
+                .types()
+                .signatures()
+                .declaration(declaration)
+                .unwrap()
+                .callable()
+                .unwrap();
+            let [formal] = signature.parameters() else {
+                panic!("sole declared formal")
+            };
+            assert_eq!(formal.mode(), ParameterMode::Borrow);
+            assert_eq!(mapping.parameter_type(), formal.ty());
+            assert!(signature.receiver().is_none() && signature.type_parameters().is_empty());
+            let formal_symbol = formal.symbol().unwrap();
+            assert_eq!(formal_symbol.source_unit(), unit);
+            let declared = signature.borrow_return().unwrap();
+            assert_eq!(declared.origin(), BorrowReturnOrigin::Parameter(0));
+            assert_eq!(declared.marker_span(), contract.marker_span());
+            let returns = owned.borrow_return_origins();
+            assert_eq!(returns.len(), expected_returns.len());
+            let mut actual = Vec::new();
+            for row in returns {
+                assert_eq!(row.declaration_span(), declared.marker_span());
+                let expression_span = span(row.expression());
+                let projection = typed
+                    .types()
+                    .aggregate_projection(row.expression())
+                    .expect("actual field projection");
+                let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver()
+                else {
+                    panic!("explicit formal receiver")
+                };
+                assert_eq!(projection.expression(), row.expression());
+                assert!(matches!(
+                    ast.expressions()
+                        .get(receiver.expression())
+                        .unwrap()
+                        .payload(),
+                    Expression::Name
+                ));
+                let [reference] = names.names().references_at(unit, span(receiver)) else {
+                    panic!("one actual formal receiver reference")
+                };
+                assert_eq!(
+                    reference.target(),
+                    &UnitReferenceTarget::Symbol(formal_symbol)
+                );
+                let UnitLoanTarget::Place(place) = row.origin() else {
+                    panic!("stable returned field")
+                };
+                assert_eq!(place.root(), formal_symbol);
+                assert_eq!(place.as_field_path(), Some(&[projection.field()][..]));
+                actual.push(sources.slice(expression_span).unwrap());
+            }
+            actual.sort_unstable();
+            let mut expected = expected_returns.to_vec();
+            expected.sort_unstable();
+            assert_eq!(actual, expected);
+            // The post-loop use must still borrow the same actual cursor/root.
+            // Its last-use statement is the sole cursor-binding end; neither
+            // the RHS call nor a loop edge may retire that binding early.
+            let [(peek_id, peek)] = ast
+                .expressions()
+                .iter()
+                .filter(|(_, node)| {
+                    matches!(node.payload(), Expression::Call { .. })
+                        && sources.slice(node.span()) == Ok("peek(cur)")
+                })
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("actual post-loop call")
+            };
+            let Expression::Call { arguments, .. } = peek.payload() else {
+                unreachable!()
+            };
+            let [arg] = arguments.as_slice() else {
+                panic!("sole post-loop operand")
+            };
+            let peek_call = lang_frontend::type_checking::UnitExpressionId::new(unit, peek_id);
+            let peek_arg = lang_frontend::type_checking::UnitExpressionId::new(unit, arg.value);
+            assert_eq!(sources.slice(span(peek_arg)), Ok("cur"));
+            let [peek_ref] = names.names().references_at(unit, span(peek_arg)) else {
+                panic!("actual post-loop cursor reference")
+            };
+            assert_eq!(
+                peek_ref.target(),
+                &UnitReferenceTarget::Symbol(cursor.binding())
+            );
+            assert!(span(source_loan.call()).end() < peek.span().start());
+            assert!(peek.span().end() <= walk_span.end());
+            assert!(
+                owned.call_site_was_entered(peek_call) && owned.call_argument_completed(peek_arg)
+            );
+            assert_eq!(owned.call_may_dispatch(peek_call), Some(true));
+            let [peek_loan] = owned
+                .loans()
+                .iter()
+                .filter(|row| row.call() == peek_call)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual post-loop loan")
+            };
+            assert_eq!(peek_loan.argument(), peek_arg);
+            assert_eq!(peek_loan.kind(), LoanKind::Shared);
+            assert_eq!(peek_loan.target(), cursor.origin());
+            let [end] = owned
+                .borrow_results()
+                .ends()
+                .iter()
+                .filter(|end| end.binding() == cursor.binding())
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("sole cursor-binding end")
+            };
+            let UnitDropPoint::AfterStatement(statement) = end.point() else {
+                panic!("actual post-loop last-use statement endpoint")
+            };
+            assert_eq!(statement.source_unit(), unit);
+            let statement = ast.statements().get(statement.statement()).unwrap();
+            assert_eq!(sources.slice(statement.span()), Ok("peek(cur)"));
+            assert!(
+                matches!(statement.payload(), lang_frontend::parser::Statement::Expression { expression } if *expression == peek_id)
+            );
+            // Physical old/child retirement remains independently verified downstream.
+        }
+    }
+}
+
+#[test]
+fn cursor_rebind_call_keeps_existing_root_and_noncontinuation_diagnostics() {
+    // The exact approved one-parameter call still cannot import another root.
+    assert_eq!(
+        rejects(
+            "fun f(list: List1, other: Node): Unit { borrow var cur = list.head; cur = next(other); peek(cur) }",
+            "L0162",
+            "next(other)"
+        ),
+        ["list.head", "borrow"]
+    );
+    // The whole original root remains frozen after the RHS and before last use.
+    rejects(
+        "fun f(inout list: List1): Unit { borrow var cur = list.head; while (cur != null) { cur = next(cur); list.count = 1; peek(cur) } }",
+        "L0135",
+        "list.count",
+    );
+    // An unrelated ordinary call is not a cursor continuation and must fail closed.
+    rejects(
+        "fun f(node: Node): Unit { next(node) }",
+        "L0164",
+        "next(node)",
+    );
+}

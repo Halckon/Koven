@@ -116,7 +116,7 @@ pub struct PreparedPartialResource {
 }
 
 mod guarded;
-pub use guarded::PreparedGuardedComplementaryResource;
+pub use guarded::{PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling};
 
 impl PreparedPartialResource {
     /// Exact additional outer ordinary guard, only for the closed complementary pair.
@@ -198,6 +198,9 @@ impl PreparedPartialResource {
         self.additional.as_ref()?.error_drop.as_ref()
     }
 
+    pub(in crate::ownership_checking) fn guarded_arguments(&self) -> Option<[UnitExpressionId; 2]> {
+        Some([self.argument, self.additional?.argument])
+    }
     /// Second independently authenticated resource, when present.
     pub fn additional_column(&self) -> Option<PreparedResourceColumn> {
         self.additional
@@ -332,10 +335,25 @@ impl PreparedPartialResource {
     }
 
     pub(super) fn validates(&self, key: UnitExpressionId, typed: &CompilationUnitTypes) -> bool {
+        self.validates_with_constructions(key, typed, |id| typed.construction(id))
+    }
+
+    // The exact same descriptor predicates, but the jointly guarded third
+    // Watch already has the checked per-source Unit construction roster.
+    // A missing/mismatched descriptor is still a refusal, never a type-only
+    // substitute for a construction fact.
+    pub(super) fn validates_with_constructions<'a>(
+        &self,
+        key: UnitExpressionId,
+        typed: &CompilationUnitTypes,
+        construction: impl Fn(
+            UnitExpressionId,
+        ) -> Option<&'a crate::type_checking::UnitConstructionDescriptor>,
+    ) -> bool {
         if self
             .guarded
             .as_ref()
-            .is_some_and(|row| !row.validates(self, typed))
+            .is_some_and(|row| !row.validates(self, typed, construction))
         {
             return false;
         }
@@ -589,7 +607,9 @@ impl PreparedPartialResource {
                             .and_then(|row| row.nominal()),
                         _ => None,
                     };
-                    self.preceding == complementary_peers.map_or(2, |rows| 1 + rows.len())
+                    self.preceding == complementary_peers.map_or(
+                            if self.guarded.as_ref().is_some_and(|row| row.third_sibling().is_some()) {3} else {2},
+                            |rows| 1 + rows.len())
                         && column.rank == 0 && self.early.is_none() && self.reinit.is_none()
                         && Some(UnitDropTarget::Named(column.root)) != other && column.root != self.root && column.root.source_unit() == source
                         && (!column.opposite || (column.split.is_none()

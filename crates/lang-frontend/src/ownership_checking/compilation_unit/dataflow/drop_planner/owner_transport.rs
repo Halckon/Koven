@@ -15,6 +15,7 @@ pub(super) mod producer_catalog;
 pub(super) mod replace_call_consumer;
 pub(super) mod replace_consumer;
 pub(super) mod replace_return_consumer;
+mod result_capture_choice;
 #[cfg(test)]
 mod tests;
 

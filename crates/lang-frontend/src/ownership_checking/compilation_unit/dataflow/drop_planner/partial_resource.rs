@@ -10,6 +10,8 @@ mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
 pub(super) mod fresh_loop;
 mod guarded;
+#[cfg(test)]
+pub(super) use guarded::triple_probe;
 mod multi;
 mod observation;
 mod peer_exit;
@@ -47,6 +49,15 @@ pub(super) fn observe_normal_resource_move(
     checker: &Checker<'_>,
     call: UnitExpressionId,
     root: UnitSymbolId,
+) -> Option<NormalResourceMove> {
+    observe_normal_resource_move_with_rows(checker, call, root, checker.value_deliveries.as_slice())
+}
+
+fn observe_normal_resource_move_with_rows(
+    checker: &Checker<'_>,
+    call: UnitExpressionId,
+    root: UnitSymbolId,
+    rows: &[crate::ownership_checking::UnitValueDeliveryFact],
 ) -> Option<NormalResourceMove> {
     if !checker.diagnostics.is_empty()
         || call.source_unit() != checker.source_unit
@@ -87,8 +98,7 @@ pub(super) fn observe_normal_resource_move(
     {
         return None;
     }
-    let mut deliveries = checker
-        .value_deliveries
+    let mut deliveries = rows
         .iter()
         .filter(|row| row.call() == call && row.argument() == argument);
     let delivery = deliveries.next()?;
@@ -240,7 +250,7 @@ fn partial_edges_with_implicit(
 }
 
 mod output;
-pub(super) use output::static_output;
+pub(super) use output::{completed_output_operand, static_output};
 
 fn sole_common_exit(
     checker: &Checker<'_>,
@@ -389,6 +399,8 @@ pub(super) struct Preparation {
     guarded_watch: Option<Box<guarded::Watch>>,
     guarded_pending: Option<Box<guarded::Watch>>,
     guarded_indexed: bool,
+    guarded_third_pending: Option<Box<guarded::triple_probe::Watch>>,
+    guarded_third_watch: Option<Box<guarded::triple_probe::Watch>>,
     late_peer_rows: [Option<peer_exit::PeerExit>; 2],
     suffix_binding: Option<ValueState>,
     suffix_finished: Option<observation::suffix_receipt::ObservedSuffix>,

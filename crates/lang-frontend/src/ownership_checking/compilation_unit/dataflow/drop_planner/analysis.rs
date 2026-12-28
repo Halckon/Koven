@@ -193,7 +193,17 @@ pub(super) fn finish_analyzed_planner(
     let matched = (!guarded
         || (prepared_partial_resources.len() == 1 && prepared_loop_resources.is_empty()))
         && prepared_partial_resources.iter().all(|(control, proof)| {
-            proof.validates(*control, checker.typed)
+            let valid = if proof
+                .guarded_complementary()
+                .is_some_and(|row| row.third_sibling().is_some())
+            {
+                proof.validates_with_constructions(*control, checker.typed, |id| {
+                    checker.construction_descriptors.get(&id)
+                })
+            } else {
+                proof.validates(*control, checker.typed)
+            };
+            valid
                 && proof.markers().all(|marker| {
                     marker.expression().source_unit() == checker.source_unit
                         && exact_markers.insert(marker.expression(), marker).is_none()

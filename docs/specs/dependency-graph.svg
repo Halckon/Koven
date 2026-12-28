@@ -1,13 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="10920" height="658" viewBox="0 0 10920 658" font-family="PingFang SC, Microsoft YaHei, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="10920" height="676" viewBox="0 0 10920 676" font-family="PingFang SC, Microsoft YaHei, sans-serif">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
     </marker>
   </defs>
-  <rect width="10920" height="658" fill="#ffffff"/>
+  <rect width="10920" height="676" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1238 份）</text>
-  <rect x="384" y="150" width="8200" height="436" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="384" y="150" width="8200" height="454" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="4484" y="170" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="8648" y="150" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="8788" y="170" text-anchor="middle" font-size="13" fill="#64748b">v0.43（draft）</text>
@@ -18,7 +18,10 @@
   <path d="M 524 276 C 524 308, 1316 308, 1316 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 276 C 524 308, 1580 308, 1580 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 524 276 C 524 308, 1844 308, 1844 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 276 C 524 308, 2900 308, 2900 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 524 276 C 524 308, 3164 308, 3164 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1052 258 C 1052 290, 524 308, 524 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1052 432 C 1052 464, 1052 464, 1052 496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 258 C 2372 290, 2108 308, 2108 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2372 258 C 2372 290, 2636 308, 2636 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2108 414 C 2108 446, 524 464, 524 496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -66,6 +69,9 @@
   <path d="M 300 92 C 4048 92, 4048 221, 7796 221" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4180 92, 4180 221, 8060 221" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4312 92, 4312 221, 8324 221" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 1540 92, 1540 377, 2780 377" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 616 92, 616 542, 932 542" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 300 92 C 1672 92, 1672 377, 3044 377" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="8668" y="184" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="8788" y="207" text-anchor="middle" font-size="13" font-weight="600">SPEC-0292</text>
   <text x="8788" y="225" text-anchor="middle" font-size="13">链内立即消费序列与 owne</text>
@@ -273,6 +279,19 @@
   <text x="8444" y="207" text-anchor="middle" font-size="13" font-weight="600">SPEC-1488</text>
   <text x="8444" y="225" text-anchor="middle" font-size="13">K02 同签名调用的声明与实</text>
   <text x="8444" y="243" text-anchor="middle" font-size="13">参归属</text>
+  <rect x="2780" y="340" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="2900" y="363" text-anchor="middle" font-size="13" font-weight="600">SPEC-1491</text>
+  <text x="2900" y="381" text-anchor="middle" font-size="13">只读游标的有界直接借用调用换</text>
+  <text x="2900" y="399" text-anchor="middle" font-size="13">绑</text>
+  <rect x="932" y="496" width="240" height="92" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="1052" y="519" text-anchor="middle" font-size="13" font-weight="600">SPEC-1492</text>
+  <text x="1052" y="537" text-anchor="middle" font-size="13">CB-01/CB-02 预绑</text>
+  <text x="1052" y="555" text-anchor="middle" font-size="13">定 Map 回调的有界 Re</text>
+  <text x="1052" y="573" text-anchor="middle" font-size="13">fine 消费</text>
+  <rect x="3044" y="340" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="3164" y="363" text-anchor="middle" font-size="13" font-weight="600">SPEC-1493</text>
+  <text x="3164" y="381" text-anchor="middle" font-size="13">BR-X02 同根普通词法派</text>
+  <text x="3164" y="399" text-anchor="middle" font-size="13">生借用后接只读游标</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">archive，1238 份</text>
