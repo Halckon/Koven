@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1503：V1 Ledger 多批次重估与显示精度](1503-v1-ledger-revaluation.md)。
 - [SPEC-1502：V1 xsv 连接与索引回读](1502-v1-xsv-join.md)。
 - [SPEC-1501：V1 clox 会话恢复与求值栈](1501-v1-clox-repl.md)。
 - [SPEC-1500：V1 LevelDB 批次日志写入与恢复](1500-v1-leveldb-log.md)。
