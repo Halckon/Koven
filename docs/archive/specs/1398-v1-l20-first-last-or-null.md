@@ -19,7 +19,7 @@
 
 ### 显式边界
 
-- 类方法内的 `this.xs.firstOrNull()`，以及泛型函数 `fun <T : Copyable> f(xs: List<T>): T?` 中的调用，原生构建报 `UnsupportedNode`；`getOrNull` 同样如此。
+- 类方法内直接返回 `return this.xs.firstOrNull()`，以及泛型函数 `fun <T : Copyable> f(xs: List<T>): T?` 中的调用，原生构建报 `UnsupportedNode`；`getOrNull` 同样如此。方法内的 `?:`、`!!`、判空与先绑定局部可用（[SPEC-1392](1392-v1-field-containers.md)）。
 - 带谓词的重载不在条文内，不提供。
 - 同一函数内 `borrow val v = xs.drop(1)` 之后写 `v.firstOrNull() ?: x`，原生构建仍报 `UnsupportedNode`：借用局部存活期间不接受 `?:` 的分支。`View<T>` 形参可用。
 
