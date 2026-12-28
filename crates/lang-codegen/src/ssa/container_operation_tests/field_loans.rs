@@ -16,6 +16,12 @@ enum Loan {
     Overlapping,
     /// 从共享对象借用派生的“独占”字段借用。
     SharedBase,
+    /// 自有局部对象直接字段的独占借用。
+    OwnedField,
+    /// 自有局部对象的同一字段使用时仍有共享再借用。
+    OwnedReborrowed,
+    /// 自有局部对象的字段借用只读。
+    OwnedShared,
     /// 局部容器自身的独占借用，不指向堆对象内的存储。
     Local,
 }
@@ -73,8 +79,14 @@ fn example(case: Loan, usage: Use) -> Program {
         LoanKind::Exclusive
     };
     let mut parameters = vec![lend(base_kind, heap), EntityType::Value(integer)];
+    let owned = matches!(
+        case,
+        Loan::OwnedField | Loan::OwnedReborrowed | Loan::OwnedShared
+    );
     if matches!(case, Loan::Local) {
         parameters.push(EntityType::Value(map));
+    } else if owned {
+        parameters.push(EntityType::Value(heap));
     }
     let entry = function.add_block(parameters, origin.clone()).unwrap();
     let parameters = function.block(entry).unwrap().parameters.clone();
@@ -109,13 +121,36 @@ fn example(case: Loan, usage: Use) -> Program {
                 )[0],
             )
         }
+        Loan::OwnedField | Loan::OwnedReborrowed | Loan::OwnedShared => {
+            let owner = value(parameters[2]);
+            let mut place = |operation, ty| {
+                let EntityId::Place(place) = append(operation, vec![EntityType::Place(ty)])[0]
+                else {
+                    panic!("field place");
+                };
+                place
+            };
+            let base = place(Operation::HeapPayloadPlace { owner }, payload);
+            let place = place(Operation::FieldPlace { base, field: 0 }, map);
+            let kind = if matches!(case, Loan::OwnedShared) {
+                LoanKind::Shared
+            } else {
+                LoanKind::Exclusive
+            };
+            loan(
+                append(
+                    Operation::BorrowBegin { place, kind },
+                    vec![lend(kind, map)],
+                )[0],
+            )
+        }
         _ => loan(append(field.clone(), vec![lend(LoanKind::Exclusive, map)])[0]),
     };
     match case {
         Loan::Ended => {
             append(Operation::BorrowEnd { loan: target }, Vec::new());
         }
-        Loan::Reborrowed => open.push(loan(
+        Loan::Reborrowed | Loan::OwnedReborrowed => open.push(loan(
             append(
                 Operation::SharedReborrow { source: target },
                 vec![lend(LoanKind::Shared, map)],
@@ -148,7 +183,7 @@ fn example(case: Loan, usage: Use) -> Program {
     for loan in open {
         append(Operation::BorrowEnd { loan }, Vec::new());
     }
-    if matches!(case, Loan::Local) {
+    if owned || matches!(case, Loan::Local) {
         let owner = value(parameters[2]);
         append(Operation::Drop { owner }, Vec::new());
     }
@@ -161,7 +196,9 @@ fn example(case: Loan, usage: Use) -> Program {
 #[test]
 fn only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters() {
     for usage in [Use::MapPut, Use::Call] {
-        assert_eq!(verify_program(&example(Loan::Field, usage)), Ok(()));
+        for case in [Loan::Field, Loan::OwnedField] {
+            assert_eq!(verify_program(&example(case, usage)), Ok(()), "{case:?}");
+        }
     }
     let local_map = "map inout mutation requires an Inout parameter or exclusive heap field loan";
     let wrong_kind = "operand and result types do not match the operation contract";
@@ -174,6 +211,14 @@ fn only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters() {
         (Loan::Reborrowed, Use::Call, "LoanDependencyActive"),
         (Loan::Overlapping, Use::MapPut, "LoanDependencyActive"),
         (Loan::Overlapping, Use::Call, "LoanDependencyActive"),
+        (Loan::OwnedShared, Use::MapPut, wrong_kind),
+        (Loan::OwnedReborrowed, Use::MapPut, "LoanDependencyActive"),
+        (Loan::OwnedReborrowed, Use::Call, "LoanDependencyActive"),
+        (
+            Loan::OwnedField,
+            Use::CallTwice,
+            "Inout arguments must be disjoint from other loans",
+        ),
         (Loan::SharedBase, Use::MapPut, "OperationContract"),
         (Loan::SharedBase, Use::Call, "OperationContract"),
         (Loan::Local, Use::MapPut, local_map),

@@ -157,6 +157,7 @@ fn is_exclusive_field_chain_base(
 ) -> bool {
     is_inout_base(function, dependencies, loan)
         || is_exclusive_local_root_loan(function, loan)
+        || element_swap::is_owned_field_origin(function, loan)
         || element_swap::is_mutable_element(module, function, loan)
         || exclusive_field_base(function, loan)
             .is_some_and(|base| is_exclusive_field_chain_base(module, function, dependencies, base))

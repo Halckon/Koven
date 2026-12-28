@@ -5,6 +5,8 @@ pub(in crate::ssa) mod direct_fields {
     use super::*;
     use crate::ssa::model::{CheckedArithmeticOperator, ScalarConstant};
 
+    mod projection;
+
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Path {
         Unknown,
@@ -80,18 +82,22 @@ pub(in crate::ssa) mod direct_fields {
                                 )]
                                 .into()
                             }
-                            // SPEC-0952：嵌套独占字段借用的按类型路径会把父子字段误判为不相交，
-                            // 因此保守记为 Unknown。元素里的字段（SPEC-1380）同理。
-                            Operation::ExclusiveHeapFieldLoan { base, .. }
+                            // SPEC-0952：嵌套字段借用的按类型路径会把父子字段误判为不相交，
+                            // 因此只沿用外层字段的路径。元素里的字段（SPEC-1380）同理。
+                            operation @ (Operation::ExclusiveHeapFieldLoan { base, .. }
+                            | Operation::SharedHeapFieldLoan { base, .. })
                                 if super::super::receiver_field_exchange::exclusive_field_base(
                                     function, *base,
                                 )
                                 .is_some()
+                                    || super::super::element_swap::is_owned_field_origin(
+                                        function, *base,
+                                    )
                                     || super::super::element_swap::is_inside_element(
                                         function, *base,
                                     ) =>
                             {
-                                [Path::Unknown].into()
+                                projection::projected_paths(operation, &paths)
                             }
                             Operation::ExclusiveHeapFieldLoan { base, field }
                             | Operation::SharedHeapFieldLoan { base, field }
@@ -129,21 +135,7 @@ pub(in crate::ssa) mod direct_fields {
                                     .map_or(Path::Unknown, |index| Path::Element(ty, index));
                                 [path].into()
                             }
-                            Operation::BorrowBegin { place, .. } => paths[&EntityId::Place(*place)]
-                                .iter()
-                                .map(|path| match path {
-                                    Path::Field(..) | Path::Element(..) => *path,
-                                    _ => Path::Unknown,
-                                })
-                                .collect(),
-                            Operation::SharedReborrow { source } => paths[&EntityId::Loan(*source)]
-                                .iter()
-                                .map(|path| match path {
-                                    Path::Field(..) | Path::Element(..) => *path,
-                                    _ => Path::Unknown,
-                                })
-                                .collect(),
-                            _ => [Path::Unknown].into(),
+                            operation => projection::projected_paths(operation, &paths),
                         };
                         let target = paths.get_mut(result).unwrap();
                         let before = target.len();
@@ -152,6 +144,12 @@ pub(in crate::ssa) mod direct_fields {
                     }
                 }
                 for block in &function.blocks {
+                    if let Some((view, incoming)) = projection::view_paths(block, &paths) {
+                        let target = paths.get_mut(&view).unwrap();
+                        let before = target.len();
+                        target.extend(incoming);
+                        changed |= target.len() != before;
+                    }
                     for edge in edges(&block.terminator.as_ref().expect("verified terminator").kind)
                     {
                         let target = function.block(edge.target).unwrap();

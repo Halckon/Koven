@@ -192,3 +192,34 @@ fun main(): Unit {
         b"3 false 1 2\n2 4 40\ndrop 3\n0 4\nend\ndrop 4\ndrop 1\n",
     );
 }
+
+/// 途经值类的多层 `String` 字段作接收者或借用实参：形参、判空后、局部、`this`、元素与循环绑定。
+#[test]
+fn nested_value_class_strings_lend_in_place() {
+    assert_record_program(
+        r#"value class Wrap(val v: Inner, val k: Int) {
+    fun len(): Int = this.v.tag.length + size(this.v.tag)
+    fun room(): Int { if (this.v.tag.isEmpty()) { return -1 }
+        return this.k - this.v.tag.length }
+}
+value class Name(val s: String) { fun len(): Int = this.s.length }
+class Host(val w: Wrap)
+fun lent(w: Wrap): Int = w.v.tag.length + size(w.v.tag)
+fun taken(own w: Wrap): Int = w.v.tag.length
+fun maybe(w: Wrap?): Int { if (w == null || w.v.tag.isEmpty()) { return 0 }
+    return w.v.tag.length }
+fun host(h: Host): Int = h.w.v.tag.length + h.w.len()
+fun main(): Unit {
+    val w = Wrap(Inner("abc", 1), 9)
+    println("${w.v.tag.length} ${lent(w)} ${w.len()} ${w.room()} ${maybe(Wrap(Inner("xyz", 1), 1))} ${maybe(null)} ${maybe(Wrap(Inner("", 1), 1))}")
+    println("${host(Host(Wrap(Inner("ab", 1), 1)))} ${Name("four").len()}")
+    val xs = listOf(Wrap(Inner("x", 1), 1), Wrap(Inner("yy", 1), 1))
+    println("${xs[1].v.tag.length}")
+    for (x in xs) { println("${x.v.tag.length}") }
+    println(w.v.tag)
+    println("${taken(w)}")
+}
+"#,
+        b"3 6 6 6 3 0 0\n6 4\n2\n1\n2\nabc\n3\n",
+    );
+}

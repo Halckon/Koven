@@ -278,3 +278,37 @@ fun main(): Unit {
         b"r1\nr2\nb1\n3c\nagain 3\n~3\nskip\nmoved\nmark\nx=in\nerr no\n5 -1\nd9\n~2\n~1\n",
     );
 }
+
+/// 局部解构得到的可空绑定可作 Elvis 左侧：载荷移出一次，另一个分量仍按逆序析构。
+#[test]
+fn destructured_bindings_fall_back_through_elvis() {
+    check(
+        r#"value class Pair(val a: Res?, val b: Res?)
+fun res(k: Int): Res? = if (k == 0) null else Res(k, "s")
+fun show(own p: Pt): Unit { val (x, s) = p
+    println(s ?: "z")
+    println("${x ?: 7}") }
+fun pick(k: Int): Int { val (a, b) = Pair(res(k), res(2))
+    val c = a ?: return -1
+    println("${c.n} ${b == null}")
+    return c.n }
+fun join(k: Int): Unit { val (a, b) = Pair(res(4), res(k))
+    val c = b ?: Res(9, "d")
+    println("got ${c.n}") }
+fun main(): Unit {
+    show(Pt(1, "x"))
+    show(Pt(null, null))
+    println("${pick(0)}")
+    println("${pick(1)}")
+    join(0)
+    join(5)
+    for (i in 0..2) {
+        val (a, b) = Pair(res(i), res(8))
+        val d = a ?: continue
+        println("turn ${d.n}")
+    }
+}
+"#,
+        b"x\n1\nz\n7\n~2\n-1\n1 false\n~1\n~2\n1\ngot 9\n~9\n~4\ngot 5\n~5\n~4\n~8\nturn 1\n~1\n~8\nturn 2\n~2\n~8\n",
+    );
+}
