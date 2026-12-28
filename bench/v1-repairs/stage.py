@@ -94,6 +94,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "4bc812ff9a137a18170a2ab2829b74d447f8a27acb4c2553284a04efcd9213bf")
                     apply(("wc-scan",),
                           "2335835ceb7fc6f142e6379accd935fb0a6f9821f70cd4d1934782120b56b486")
+                    apply(("stream-inputs",),
+                          "6434952c2160d513e481d8cd834e75678a92ae21f0ba9500e0795e45a4934a2e")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
