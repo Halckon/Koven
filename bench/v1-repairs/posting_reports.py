@@ -9,16 +9,8 @@ from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
 # Lock the previous two-host inventory. New matches are separate.
-PREVIOUS = "d486a791439e31e2adb994c3f9ce953c34251ea198e851618cfccbece4482562"
-ADDED = {
-    "baseline/opt-exchange.test#103",
-    "baseline/opt-exchange.test#136",
-    "regress/3FE26304.test#74",
-    "regress/cov9-history-map-prices.test#20",
-    "regress/coverage-wave7-history-edge.test#33",
-    "regress/unrealized-footing-two-lots.test#76",
-    "regress/unrealized-lot-price-fallback.test#39",
-}
+PREVIOUS = "b540658a028c2fd119c30b97c6b3d436d14205c00eaef92e2c077dae5795f1b4"
+ADDED = {"baseline/opt-historical.test#126", "baseline/opt-historical.test#138"}
 
 
 def validate(rows):
@@ -42,7 +34,7 @@ def main(work, compiler, programs, output):
     print("Ledger reports", summary["results"])
     subprocess.run([sys.executable, "-B", programs/"ledger_records_upstream.py", work/"upstream/ledger",
                     work/"upstream/bin/ledger", folder/"ledger", output/"extra.json"], check=True, timeout=120)
-    for name in ("revaluation", "exchange"):
+    for name in ("revaluation", "exchange", "ledger_history"):
         subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), work/"upstream/ledger",
                         work/"upstream/bin/ledger", folder/"ledger", output/(name+".json")], check=True, timeout=180)
     for name in ("fx", "settlement"):

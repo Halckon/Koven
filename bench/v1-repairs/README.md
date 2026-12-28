@@ -248,7 +248,7 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 192 个已通过的退出码与双流摘要为基线，另要求 ADDED 中七项通过。
+posting_reports.py 以 199 个已通过的退出码与双流摘要为基线，另要求 ADDED 中两项通过。
 terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 101 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
@@ -645,6 +645,35 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$WORK/revalu
 book_probes.py --ledger 还验证 map_index。下标按值读取 MoveOnly 字符串违反 Guide 第 12 章，
 两种入口均应报 L0136。先判断键存在再用 requireValue 借用可输出 USD 和 BBB。
 同日报价直接保存已求得的 Amount 并借用，避免为币种名另建表或重复克隆。
+
+### Ledger 中间报价、转账和零分量
+
+posting_reports.py 还会运行 ledger_history_checks.py。复用上游 opt-historical.test 全部 24 个命令和期望输出，
+另验 65 个跨报价日的场景、56 个带批次标注的转账、104 个多币种余额与零值。上游原例中有两条
+已在 211 条主表中。变动发生在两个报价日之间时还要核对调整出现在哪笔流水和收款人是否重复。
+多币种余额隐藏小于显示精度的分量，所有分量都隐藏时仍要输出零。
+
+book_probes.py --ledger 加入 map_iteration。分组报表复制期初余额时，直接解构遍历 inout
+MutableMap 的代码能通过检查，构建时出现 UnsupportedNode。只读遍历交给借用参数函数后输出 USD 和 12。
+与此前列表迭代归在同一组候选限制下，尚未验证两者内部拒绝位置是否相同。
+
+### jq 命名文件与参数顺序
+
+JQ_SRC 为 jq 1.7.1 的 71c2ab50 检出目录，JQ_REF 为同版上游二进制，p 为上方同一次导出。
+所有路径使用绝对路径，OUT 使用新目录。
+
+```sh
+K="$CLI" P="$p" JQ_SRC="$JQ_SRC" JQ_REF="$JQ_REF" OUT="$WORK/jq-files" bash bench/v1-repairs/jq_files.sh
+```
+
+- 重复命名参数仍消耗两个操作数，已绑定的名称跳过文件打开和 JSON 解析。
+  --rawfile、--slurpfile 与过滤器文件按字面路径打开短横线，位置参数的短横线仍从标准输入读。
+  所有命名文件读取完才加载过滤器，-f 也可以放在文件名后。
+- 文件和字节 75 项、连续 JSON 值 24 项、文件错误 15 项、转义顺序 169 项、过滤器顺序 37 项。
+  合法输入核对退出码和双流。错误输入核对退出码、空标准输出和非空诊断，部分再核对诊断关键词。
+  exact 字段单独记录两侧诊断文本是否也相同。另跑原版 shtest 的 29 组直接选段和既有输入、原始输出与正则回归。
+- 保留文件大小上限 64 MiB。--slurpfile 复用 wire 的可逆字节标记，在 JSON 字符串解转义后
+  再恢复并校验字节，避免把合法私用区字符误当标记。含标记的字符串需要额外的字节缓冲。
 
 ## clox 会话与文件对照
 
