@@ -5,12 +5,16 @@ use lang_frontend::{
     type_checking::{Copyability, UnitTypeId},
 };
 
-use super::Checker;
+use crate::ssa::refine::subset::Checker;
 use crate::ssa::{lowering_support::is_null_literal, refine::tested_field::TestedField};
 
 impl Checker<'_, '_> {
     /// MoveOnly 字段或容器元素可以在判定期间就地借用。
-    pub(super) fn tested_field_read(&mut self, operand: ExpressionId, ty: UnitTypeId) -> bool {
+    pub(in crate::ssa::refine::subset) fn tested_field_read(
+        &mut self,
+        operand: ExpressionId,
+        ty: UnitTypeId,
+    ) -> bool {
         // Copyable 字段按值读出，父对象由普通读取路径处理。
         if self.copyability_of(ty) == Copyability::Copyable {
             self.note_nullable(ty);
@@ -37,7 +41,7 @@ impl Checker<'_, '_> {
     }
 
     /// 字段主体的条件只有 `null` 与 `is` / `!is`，都不求值新的操作数。
-    pub(super) fn tested_field_condition(
+    pub(in crate::ssa::refine::subset) fn tested_field_condition(
         &self,
         field: TestedField,
         condition: &WhenCondition,

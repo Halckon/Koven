@@ -46,7 +46,6 @@ pub(super) use control::accepts;
 use scalar_text::control;
 mod channel;
 mod tagged;
-mod tested_field;
 mod thread;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
