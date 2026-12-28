@@ -121,22 +121,28 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// 外围各循环的来源位置。
+    /// 外围各循环的来源位置，以及仍存活的 `borrow val` 借着的位置。两者都要求写入只独占
+    /// 兄弟字段（Guide 10：同一 root 下首个不同字段不重叠）。
     fn iterated_places(&self) -> impl Iterator<Item = &UnitOwnershipPlace> {
         let owned = self.inputs.owned;
-        self.loops.iter().filter_map(move |frame| {
-            let source = match owned.map_iteration(frame.statement) {
-                Some(plan) => plan.source(),
-                None => self.inputs.ordinary_iteration(frame.statement)?.source(),
-            };
-            match source {
-                Some(UnitLoanTarget::Place(place)) => Some(place),
-                _ => None,
-            }
+        let loops =
+            self.loops
+                .iter()
+                .filter_map(move |frame| match owned.map_iteration(frame.statement) {
+                    Some(plan) => plan.source(),
+                    None => self.inputs.ordinary_iteration(frame.statement)?.source(),
+                });
+        let bindings = owned.borrow_results().bindings().iter();
+        let lent = bindings
+            .filter(|fact| self.borrowed.contains_key(&fact.binding()))
+            .map(|fact| fact.origin());
+        loops.chain(lent).filter_map(|source| match source {
+            UnitLoanTarget::Place(place) => Some(place),
+            _ => None,
         })
     }
 
-    /// 外围是否有循环正以 `symbol` 的某个字段为来源。
+    /// 是否有外围循环或 `borrow val` 正借着 `symbol` 的某个字段。
     pub(in crate::ssa::refine::build) fn iterates_field_of(&self, symbol: UnitSymbolId) -> bool {
         self.iterated_places()
             .any(|place| place.root() == symbol && !place.fields().is_empty())
@@ -152,7 +158,7 @@ impl Builder<'_, '_> {
             .is_ok_and(|symbol| self.iterates_field_of(symbol)))
     }
 
-    /// 外围是否有循环的来源位于字段链 `chain` 之内。`this` 的字段以自身为位置的根。
+    /// 是否有外围循环或 `borrow val` 的来源位于字段链 `chain` 之内。`this` 的字段以自身为位置的根。
     pub(in crate::ssa::refine::build) fn iterates_inside(
         &self,
         chain: ExpressionId,

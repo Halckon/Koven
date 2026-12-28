@@ -1,4 +1,6 @@
 //! Local borrow binding initialization, statement loan-tag dispatch, and receipt retirement.
+mod owned_field;
+
 use super::*;
 use crate::ssa::{
     borrow_result_support::ordinary_local,
@@ -369,7 +371,11 @@ impl Builder<'_, '_> {
                 return Ok(declared);
             }
             self.child_initializer(symbol, initializer, fact.parent(), span)?;
-            let Some(lowered) = self.lower_result_place(initializer, span)? else {
+            let lowered = match self.owned_field_place(initializer, span)? {
+                Some(lowered) => Some(lowered),
+                None => self.lower_result_place(initializer, span)?,
+            };
+            let Some(lowered) = lowered else {
                 return Ok(Lowered::Diverged);
             };
             let (loan, created) = self.rebase_cursor_alias(symbol, initializer, lowered, span)?;

@@ -1,0 +1,67 @@
+# SPEC-1523：前端接受的写法不再以内部错误结束
+
+> **性质**：交付合同与验收账本 · **状态**：done · **读取时机**：核对元素作 `when` 主体、元素字段与嵌套容器读取、临时父对象字段，或函数值存储诊断时 · **唯一真源**：本片范围与实测结果
+
+| 字段 | 值 |
+|---|---|
+| 状态 | done |
+| 基点 | [SPEC-1393](1393-v1-n03-tested-fields.md)、[SPEC-1380](1380-v1-element-field-access.md) |
+| 所属 Phase | 3–5 |
+| 路线图 | [N03](../../roadmap/by-stage.md) |
+| 规范 | [Guide 10](../../guide/10-ownership-borrowing-drop.md)、[Guide 12](../../guide/12-collections-destructuring.md)；不改语言语义 |
+
+v1 普查 c 类缺口：`kovenc check` 通过，原生生成却报 `InvalidModel`、`MissingFact`，或 `check` 只说 deferred codegen facts 而没有位置。
+
+## 目标与边界
+
+| 写法 | 原因 | 现在 |
+|---|---|---|
+| `error("${a} ${b} ${c}")` | 拼接消费前一段文本，中止路径却仍传递它 | 支持 |
+| `(g()?).n`、`Ok((g()?).n)` | `?` 的结果没有当作临时父对象，读完字段后不析构 | 支持；读完即析构一次 |
+| `println(User("a", 1).name)`、`println(find(1)!!.name)` | 临时父对象字段只允许普通 class | 含 String 的值类同样支持 |
+| `when (xs[1]) { null -> …; else -> … }` | 元素不能作主体 | Copyable 元素支持 `null`、`is`、等值条件与 `else`；MoveOnly 可空元素支持 `null` 与 `else` |
+| `val a: List<Int?>? = listOf<Int?>(1, null)` | 可空容器不接受内联可空元素；`null` 元素取了外层容器的类型 | 支持，元素可为 `Box<P>?`、`String?` 与嵌套列表 |
+| `hs[0].m["a"]`、`"a" in hs[0].m`、`hs[0].xs[1]` | 元素字段没有登记就地借用 | 支持，含多级字段；键与下标各求值一次 |
+| `g[1].getOrNull(0)`、`g[1][0]`、`g[1].size` | 内层容器被当作要移出的元素 | 支持任意层数，内层只借用 |
+| `{ x.value.n }`（非 `move`，`x` 为 Box） | 捕获只有借用，却按所有权绑定读取 | 支持载荷字段、整个 Copyable 载荷与 `when (x.value)` |
+| `rc.value.name + (if (b) { return … } else { … })` | 句柄在运算完成前就被清理，提前返回的出口漏掉它 | 句柄保留到运算完成；每个出口各释放一次 |
+| 含 String 的值类的 `Int?`、`Unit?`、Copyable 值类 `?` 字段 | 只允许 Copyable 值类 | 支持读到局部、返回与 `this.f` |
+| `borrow val q = b.xs` 后写 `b.n`、`b.p`，或 `b.ys.add(…)` | 借用覆盖整个对象，与兄弟字段的独占借用冲突 | 只借所需字段；来源可为多级字段，写被借字段自身仍报 L0135 |
+
+- 判定元素只在读标记期间借用它，读完即归还，之后才进入分支；元素留在容器里。
+- 临时容器的元素作主体时，容器在标记读出后、进入分支前析构。
+
+### 改为结构化诊断
+
+- 函数值存入 List、Map、class、值类或枚举载荷属 [ADR-0034](../../adr/accepted/0034-refine-closures-and-callable-views.md) 延后项：
+  在存入处报 L0145，不再显示内部错误；
+  同一函数类型在 `Result` 中混用两种闭包布局时同样处理。不新增能力，也不新增诊断码。
+- 临时容器的元素字段（`mk()[0].n`、`mk()[0].m["a"]`）与元素字段里的 MoveOnly 内层元素（`hs[0].names[0]`、`.length`）
+  报带位置的 L0164。
+
+### 仍不支持的形状
+
+以下仍报 `UnsupportedNode` 或所列诊断：
+
+- 临时父对象字段的 `.clone()`、`.size`、下标、`for`、`in`，以及借给 `String?` 形参（`len(C("a").name)`、`1 in make().xs`）。
+- Elvis 结果的字段参与 `+`、比较或再接 Elvis：`(find(1) ?: d).name + "x"`。
+- 元素是 Map：`ms[0].size`、`ms[0].contains(k)`；`ms[0][k]` 仍报 L0136。
+- 普通 class 的可空容器字段 `val xs: List<Int>?`。
+- 借着 `b.i.a` 时写 `b.i.k`（同一内层对象的兄弟字段）；方法内 `borrow val q = this.xs`。
+- `Box` 载荷里的 MoveOnly 字段：`box.value.name`。
+- 闭包调用结果直接取字段：`f().n`。
+- 写入元素字段里的元素 `hs[0].xs[0] = 1`，以及 `for (x in mk()[0].xs)`：`check` 仍只报 deferred codegen facts。
+- `mk()[0].getOrNull(0)`（临时外层容器）报 L0164。
+
+## 验收
+
+- `native_cli accepted_source_lowering`（14 例）：正例均跑单文件与项目两个入口，用 `deinit` 输出核对析构次序；
+  负例核对 L0164、L0145、L0135。
+- 相关 `native_cli` 过滤 948 项：首轮 939 通过、6 忽略、3 失败；失败为两个新用例的样例错误和一个断言旧诊断文本的用例，
+  修正后复跑 `recursive_storage accepted_source result_function_payload` 26 项通过、4 忽略。
+- `lang-frontend` 全部测试目标：首轮五个目标中有六个用例断言旧的暂缓边界，改用仍暂缓的写法或 L0164 后，这五个目标全部通过；
+  其余目标首轮即通过。
+- `lang-codegen --lib` 相关过滤：首轮 3268 通过、35 忽略、6 失败；六例都断言已放开的旧限制，改为断言新行为后定向复跑通过。
+- `project_cli` 相关过滤 71 项通过、2 忽略；三个 crate 的 clippy 无警告。
+- `leaks --atExit` 抽样 21 个程序（与 SPEC-1524 合计）均 0 泄漏。
+- 只在 macOS arm64 实测；Linux 交给 PR 的 CI。

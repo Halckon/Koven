@@ -1,4 +1,4 @@
-//! 函数值存入容器或字段（ADR-0034 延后）时，把降级失败说明为带位置的结构化诊断。
+//! 函数值存入容器、字段或混用布局的 `Result`（ADR-0034 延后）时，把降级失败说明为带位置的结构化诊断。
 //!
 //! 每个闭包有自己的布局，目标上还没有统一的存储表示。此处只解释已经发生的失败，
 //! 不参与准入，也不改变错误种类。
@@ -128,12 +128,12 @@ fn unsupported_storage(sources: &SourceMap, primary: Span) -> Option<Diagnostic>
         sources,
         Severity::Error,
         code,
-        "当前编译目标还不能把函数值存入容器或字段",
+        "当前编译目标还不能在此处存储函数值",
         primary,
     )
     .ok()?;
     diagnostic
-        .add_note("每个闭包有自己的布局；请直接传递或调用该函数值")
+        .add_note("每个闭包有自己的布局；容器、字段以及混用不同闭包的 `Result` 暂不支持，请直接传递或调用该函数值")
         .ok()?;
     Some(diagnostic)
 }

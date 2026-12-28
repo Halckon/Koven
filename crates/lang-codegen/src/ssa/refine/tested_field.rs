@@ -36,9 +36,9 @@ impl RefineInputs<'_> {
 
     fn tested_place(&self, operand: ExpressionId) -> Option<TestedField> {
         let ty = self.concrete_expression_type(UnitExpressionId::new(self.source_unit, operand))?;
-        if !self.is_field_projection(operand)
-            && !(self.typed.copyability(ty) == Copyability::Copyable && self.is_element(operand))
-        {
+        let copied_element =
+            self.typed.copyability(ty) == Copyability::Copyable && self.is_element(operand);
+        if !self.is_field_projection(operand) && !copied_element {
             return None;
         }
         self.tested_type(ty)

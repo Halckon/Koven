@@ -342,3 +342,36 @@ fn storing_a_function_value_is_reported_at_the_construction() {
         }
     }
 }
+
+/// Guide 10：`b.xs` 被 `borrow val` 借着时，兄弟字段仍可写入、整体替换与就地变异。
+#[test]
+fn siblings_of_a_borrowed_field_stay_writable() {
+    assert_both_native_entries(
+        r#"class P(val n: Int) { deinit() { println("~${this.n}") } }
+class Inner(val a: List<Int>, var k: Int)
+class B(val xs: List<P>, val m: Map<String, Int>, var n: Int, var p: P, val i: Inner, var ys: MutableList<Int>)
+fun main() {
+    val b = B(listOf(P(1)), mapOf("a" to 7), 3, P(2), Inner(listOf(8), 9), mutableListOf(1))
+    borrow val q = b.xs
+    borrow val m = b.m
+    borrow val r = b.i.a
+    b.n = 4
+    b.n += 2
+    b.p = P(5)
+    b.ys.add(6)
+    println("${q[0].n} ${m.size} ${r[0]} ${b.n} ${b.p.n} ${b.ys.size}")
+}
+"#,
+        b"~2\n1 1 8 6 5 2\n~5\n~1\n",
+    );
+}
+
+/// 被借用的字段自身仍不可替换。
+#[test]
+fn a_borrowed_field_itself_is_not_writable() {
+    assert_check_rejects(
+        "class B(var xs: List<Int>)\nfun main() {\n    val b = B(listOf(1))\n    borrow val q = b.xs\n    b.xs = listOf(2)\n    println(\"${q[0]}\")\n}\n",
+        "L0135",
+        "mutation conflicts with an active loan",
+    );
+}
