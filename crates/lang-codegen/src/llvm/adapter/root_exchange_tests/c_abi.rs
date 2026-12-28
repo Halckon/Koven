@@ -597,3 +597,131 @@ int main(void) {
         "two-library colink runtime failed"
     );
 }
+
+#[test]
+fn c_export_wrappers_emit_narrow_return_extensions_shared_loan_alloca_and_multi_alias_ir() {
+    use crate::ssa::model::{EntityId, LoanKind, PlaceAccess};
+
+    let mut sources = SourceMap::default();
+    let source_id = sources
+        .add_source("narrow_shared.ko", "fun ret_i8(x: Byte): Byte = x\n")
+        .expect("add source");
+    let origin = Origin::Source(sources.span(source_id, 0, 12).expect("span"));
+
+    let mut program = Program::default();
+    let module_id = program.add_module("narrow_shared_lib");
+    let module = program.module_mut(module_id).expect("module");
+
+    let i8_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: true,
+    });
+    let u8_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 8,
+        signed: false,
+    });
+    let i16_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 16,
+        signed: true,
+    });
+    let u16_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 16,
+        signed: false,
+    });
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+
+    for (name, ty) in [
+        ("ret_i8", i8_ty),
+        ("ret_u8", u8_ty),
+        ("ret_i16", i16_ty),
+        ("ret_u16", u16_ty),
+    ] {
+        let id = module
+            .add_function(name, vec![ty], origin.clone())
+            .expect(name);
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(ty)], origin.clone())
+            .expect("entry");
+        let arg = value(f.block(entry).expect("b").parameters[0]);
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![arg] },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    // Shared-loan scalar parameter: wrapper must bridge by-value C int32_t via entry alloca + store.
+    let shared_id = module
+        .add_function("read_shared", vec![i32_ty], origin.clone())
+        .expect("read_shared");
+    {
+        let f = module.function_mut(shared_id).expect("f");
+        let entry = f
+            .add_block(
+                vec![EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target: i32_ty,
+                }],
+                origin.clone(),
+            )
+            .expect("entry");
+        let loan_id = match f.block(entry).expect("b").parameters[0] {
+            EntityId::Loan(loan) => loan,
+            other => panic!("expected loan parameter, got {other:?}"),
+        };
+        let loaded = append(
+            f,
+            entry,
+            Operation::Read {
+                source: PlaceAccess::Loan(loan_id),
+            },
+            vec![EntityType::Value(i32_ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(loaded[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let specs = vec![
+        CExportSpec::renamed("ret_i8", "c_ret_i8"),
+        CExportSpec::renamed("ret_u8", "c_ret_u8"),
+        CExportSpec::renamed("ret_i16", "c_ret_i16"),
+        CExportSpec::renamed("ret_u16", "c_ret_u16"),
+        CExportSpec::renamed("read_shared", "c_shared_v1"),
+        CExportSpec::renamed("read_shared", "c_shared_v2"),
+    ];
+    let target = CTarget::host().expect("supported host target");
+    let export_plan = plan_c_library_exports(target, module, &specs).expect("export plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &export_plan)
+        .expect("verified library IR with debug");
+
+    for needle in [
+        "define signext i8 @c_ret_i8(i8 signext %arg0)",
+        "define zeroext i8 @c_ret_u8(i8 zeroext %arg0)",
+        "define signext i16 @c_ret_i16(i16 signext %arg0)",
+        "define zeroext i16 @c_ret_u16(i16 zeroext %arg0)",
+        "define i32 @c_shared_v1(i32 %arg0)",
+        "define i32 @c_shared_v2(i32 %arg0)",
+        "define internal i32 @f4.read_shared(ptr ",
+        "alloca i32",
+        "store i32 %arg0, ptr",
+        "!DICompileUnit(",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(
+        !ir.contains("define i32 @main(") && !ir.contains("define void @main("),
+        "library IR must not synthesize main:\n{ir}"
+    );
+}
