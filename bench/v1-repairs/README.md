@@ -143,7 +143,7 @@ python3 -B "$p/ledger_cases.py" "$WORK" "$CLI" \
 
 其中 opt-exchange.test 第 103、136 行的多目标换汇输出有变化，仍未对齐上游。
 不传 --reports 会进入 9,936 条的完整模式。wc 使用 GNU coreutils 9.12 的 30 条 UTF-8
-定向样本，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
+定向样本和 20 条字节扫描边界，另以旧可执行文件核对 39 条字节和解码边界。有相同版本的 GNU wc 和
 en_US.UTF-8 时，可使用 wc_checks.py /path/to/wc --gnu 复核样本。
 
 ## 定向复跑标准流
@@ -297,3 +297,140 @@ LevelDB 的只读输出对照要求候选报告写失败，上游可能忽略此
 ```sh
 python3 -B bench/v1-repairs/record_costs.py "$p" "$UP" "$PREVIOUS" "$OUT" "$WORK/record-costs"
 ```
+
+## 同批三方性能对照
+
+WORK、CLI 和 PNG_BUILD 均使用绝对路径。以下三组沿用 bench_run 的独立进程和 bench_compare 的统计规则。每组两批，每个组合每批预热
+一次，正式十二轮，轮换全部六种执行顺序。记录输入、输出和程序摘要，墙钟、CPU 与峰值 RSS
+分别汇总。样本统计保留中位数、MAD、极值与噪声，预热不入统计。原始字节按十进制 MB/s
+报告，包含进程启动、读写和退出。不要在另一个构建或基准占用机器时采样。
+
+分别回答三个问题。上游和当前版对照衡量实际 CLI 成本。同布局和同分块对照减少算法差异。
+同一编译器构建的新旧复写对照衡量实现变化。转接只计整条路径，单列解释器、临时文件和
+额外复制。未满足该项等价判据的版本不参加计时。单轮、跨主机、跨批次的耗时只作历史线索。
+建议复查两批均超过上游五倍的负载，先检查输出、工作量与启动成本，再检查热点和机器码。
+这条筛选规则不决定 CI 成败，也不用于评价整个语言。
+
+### PLB2 矩阵乘法定向对照
+
+先按“生成独立程序目录”设置 CLI、WORK 和 p。需要完整的 upstream/plb2 工作副本、
+upstream/bin/matmul 和 clang。独占采样期间请暂停其他构建及计时。
+
+```sh
+python3 -B bench/v1-repairs/matrix_costs.py "$CLI" "$p" "$WORK/upstream" "$WORK/matrix"
+```
+
+- upstream 为固定提交 1181b3b8 的原版 matmul.c，循环顺序 i/k/j，直接重编并与已有 bin/matmul
+  核对中心值。tile-c 是另写的 C 对照，采用与 tile-ko 相同的连续布局、4×4 分块、按 k 顺序累加及标量余边。
+  两份 C 沿用上游 Makefile 的 clang -O3 -fwrapv -flto。tile-ko 由指定 CLI 的默认 build 构建。
+  该对照没有统一编译器的浮点收缩策略、运行时和数组检查。
+- 对 1、7、128、255、512、768 阶的完整结果按行与上游 C 函数逐项比较，沿用
+  math.isclose 的相对和绝对容差 1e-12。只在校验副本上把完整导出限制从 256 提高到 768。
+  checks.json 保留源码、编译器和程序身份、输出摘要及最大绝对误差。
+- 对 1、128、512、768 阶分别执行两批，每批预热一轮，正式采样 12 轮，轮换尺寸及三程序的全部六种顺序。
+  每个进程都核对退出码、中心值标准输出和空标准错误。batch-a.json 和 batch-b.json 保留预热与正式样本，
+  汇总仅计正式轮，分别对 wall_ms、cpu_ms、peak_rss_kib 报告中位数、MAD、极值及现有噪声标记。
+- 每个输出元素从零开始，做 n 次乘法和 n 次加法。按 2n³ / (中位墙钟毫秒 × 10⁶) 计算有效 GFLOP/s。
+  分母覆盖启动、分配、初始化、乘法、中心值格式化、输出与退出。1 阶仅供估计启动等固定成本的量级，
+  不从其他尺寸中扣除。小尺寸易受启动影响，标噪声的结果仅作描述，不据此认定稳定倍数或单一瓶颈。
+
+Release 指构建 kovenc 的 Cargo 配置。V1 生成目标文件时仍采用 LLVM 的
+OptimizationLevel::None，不能将默认 build 解释为与上游 C 相同的 -O3。定位差距时先检查
+各二进制的实际机器码，再对同一份 C 控制程序分别关闭浮点收缩及向量化，单列记录。
+
+### cat、sort 与 wc
+
+上游为 sbase 52f075d1 的 cat、sort 及 GNU coreutils 9.12 的 wc。GNU_WC 指向对应可执行文件。
+旧版取 #997 合入时的复写。使用同一 CLI、LC_ALL=C 和相同参数，三方退出码、双流逐字节
+一致后计时。两份 4 MiB 输入均为有效 UTF-8，排序为 8,192 行唯一键，wc 为 1 MiB，分别
+统计行词字节和单个末尾换行。仅测这些输入，未测非法字节、等键次序或 UTF-8 分词。
+
+```sh
+D=bench/v1-repairs
+UP="$WORK/upstream"
+python3 -B "$D/stage.py" "$WORK/pre-reports" --before-reports
+# 主表第三方固定在发现回退时的版本，默认导出已经包含后续 wc 优化。
+mkdir "$WORK/b412"
+git archive b412f1f6c2ecabe5ccab106440444e3ee8035035 bench/v1-repairs | tar -x -C "$WORK/b412"
+python3 -B "$WORK/b412/$D/stage.py" "$WORK/pre-scan" --repository "$PWD"
+for side in pre-reports pre-scan; do
+    dir="$WORK/$side/bench/v1"
+    bin="$WORK/$side/commands"
+    mkdir "$bin"
+    "$CLI" build "$dir/cat.ko" -o "$bin/cat"
+    "$CLI" build --project "$dir/text/project.toml" --entry linesort.run -o "$bin/sort"
+    "$CLI" build --project "$dir/text/project.toml" --entry wc.run -o "$bin/wc"
+done
+python3 -B "$D/record_costs.py" "$p" "$UP" "$WORK/pre-reports/commands" "$WORK/pre-scan/commands" \
+    "$WORK/posix-costs" --posix "$GNU_WC"
+```
+
+要隔离 wc 扫描改动，比较 pre-scan 和默认导出。沿用上面的命令和目录，只运行两条 wc 负载。
+
+```sh
+"$CLI" build --project "$p/text/project.toml" --entry wc.run -o "$WORK/wc-scan"
+PYTHONPATH="$D" python3 -B - "$WORK" "$GNU_WC" <<'PYTHON'
+import os, sys
+from pathlib import Path
+import record_costs as rc
+work, gnu = map(Path, sys.argv[1:])
+root = work.resolve() / "scan-costs"
+root.mkdir()
+os.environ.update(LC_ALL="C", TZ="UTC", TMPDIR=str(root))
+os.environ.pop("POSIXLY_CORRECT", None)
+bins = {k: {"wc": v.resolve()} for k, v in [
+    ("reference", gnu), ("previous", work/"pre-scan/commands/wc"), ("current", work/"wc-scan")]}
+cases = [row for row in rc.posix_cases() if row[1] == "wc"]
+launcher = rc.linux_launcher(root) if sys.platform == "linux" else None
+hashes = rc.identities(bins)
+commands, expected, checks = rc.prepare(root, bins, cases)
+if len(cases) != 2 or any(c["valid"] != list(bins) for c in checks.values()):
+    raise ValueError("wc outputs differ")
+rc.save(root/"checks.json", dict(hashes=hashes, checks=checks))
+for label in ("a", "b"):
+    report = rc.batch(root, commands, expected, checks, launcher, posix=True)
+    if rc.identities(bins) != hashes:
+        raise ValueError("wc executable changed")
+    rc.save(root/f"batch-{label}.json", report)
+PYTHON
+```
+
+GNU 默认字节模式在未设置 POSIXLY_CORRECT 时将 0xA0 视为
+分词边界，复写仍沿用旧字节规则。性能输入中不含 0xA0。
+
+### PNG、cronexpr 与 b3sum
+
+旧版取本批之前的程序。上游固定 libpng cd08bc1a、Supercronic f3c366a4 与 BLAKE3 5598db50。
+UP/bin 需要已构建的 cronexpr、b3sum。PNG_BUILD 是 libpng 单配置 Release 构建目录，
+启用 PNG_TESTS、PNG_STATIC 和 PNG_SHARED，构建 pngtest 和 png_static。示例使用系统 zlib。
+在上游 b3sum 目录运行 cargo test --locked --release --test cli_tests --no-run 后，
+将 DEPS 设为对应的 target/release/deps。上游测试源码及依赖保持原样，原生断言和转接分开报告。
+
+```sh
+D=bench/v1-repairs
+UP="$WORK/upstream"
+python3 -B "$D/stage.py" "$WORK/pre-codec" --before-codec
+for side in pre-codec replay; do
+    dir="$WORK/$side/bench/v1"
+    bin="$WORK/$side/codecs"
+    mkdir "$bin"
+    "$CLI" build "$dir/b3sum.ko" -o "$bin/b3sum"
+    "$CLI" build --project "$dir/text/project.toml" --entry cron.run -o "$bin/cron"
+    "$CLI" build --project "$dir/codec/project.toml" --entry png.run -o "$bin/png"
+done
+cc -O2 -I"$PNG_BUILD" -I"$UP/libpng" "$D/png_samples.c" "$PNG_BUILD/libpng18.a" -lz -lm -o "$WORK/samples"
+bin="$WORK/replay/codecs"
+python3 -B "$p/b3_output_checks.py" "$bin/b3sum" "$UP/bin/b3sum"
+python3 -B "$p/b3_cli_tests.py" "$UP/BLAKE3/b3sum/tests/cli_tests.rs" "$DEPS" "$UP/bin/b3sum" "$bin/b3sum" "$WORK/rust.json"
+python3 -B "$p/cron_time_checks.py" "$bin/cron" "$UP/bin/cronexpr"
+python3 -B "$p/cron_go_checks.py" "$UP/supercronic" "$bin/cron" "$WORK/go.json"
+python3 -B "$p/png_filter_checks.py" "$bin/png" "$UP/libpng" "$PNG_BUILD/pngtest" "$WORK/samples" "$PNG_BUILD" "$WORK/png-check"
+python3 -B "$D/conditional_exit.py" "$CLI" "$WORK/conditional.json"
+python3 -B "$D/codec_costs.py" "$p" "$UP" "$WORK/pre-codec/codecs" "$bin" "$PNG_BUILD/pngtest" "$WORK/samples" "$WORK/codec-costs"
+```
+
+PNG 单参数只读，两个原版 CTest 通过独立目录转接，计时用显式输出。核对解码样本与元数据，
+另要求两版 Koven 的输出文件相同。cronexpr 只计同一固定起点的 64 次调度，旧版不接受的
+小数秒输入仅比较上游与新版。b3sum 对 64 KiB 输入比较二进制和十六进制输出，旧版二进制经
+host_io.py 调用 --raw-to。conditional_exit.py 区分构建被拒和实际运行，不能把脚本成功解释为
+所有用例已能构建。

@@ -13,6 +13,40 @@ from bench_run import invoke, linux_launcher, schedule, sha256_file
 from bench_compare import statistics, noise_rules, MIN_ROUNDS
 
 
+# Each block of six rounds runs every permutation, including a rotating middle slot.
+THREE_ROUNDS = ((MIN_ROUNDS + 5) // 6) * 6
+
+
+def three_way(cases, sides):
+    if len(sides) != 3:
+        raise ValueError("three variants required")
+    for turn, key, index in schedule(list(cases), list(range(3)), THREE_ROUNDS):
+        yield turn, key, sides[(index + max(0, (turn-1)//2)) % 3]
+
+
+def run_metrics(rows):
+    """Keep CPU, wall and resident memory distinct. Reject missing or repeated rounds."""
+    measured = [r for r in rows if r["turn"]]
+    if [r["turn"] for r in measured] != list(range(1, THREE_ROUNDS+1)):
+        raise ValueError("round inventory")
+    metrics = {}
+    for metric in ("wall_ms", "cpu_ms", "peak_rss_kib"):
+        result = statistics([r[metric] for r in measured])
+        metrics[metric] = dict(**result, noise=noise_rules("run_"+metric, result))
+    return metrics
+
+
+def posix_cases():
+    yield 'cat-text', 'cat', ['text'], b'hello\r\n\0' * 524288
+    yield 'cat-utf8', 'cat', ['utf8'], '汉字!\n'.encode() * 524288
+    rows = b''.join(b'sku-%04d Item-%04d\n' % ((i * 4051) % 8192, i) for i in range(8192))
+    yield 'sort-text', 'sort', ['rows.txt'], rows
+    numeric = b''.join(b'%d item-%04d\n' % ((i * 4051) % 8192 - 4096, i) for i in range(8192))
+    yield 'sort-number', 'sort', ['-n', 'numbers.txt'], numeric
+    yield 'wc-text', 'wc', ['-lwc', 'words.txt'], b'one two\t3 foo\r\n!' * 65536
+    yield 'wc-lines', 'wc', ['-l', 'lines.txt'], b'a' * (1024*1024 - 1) + b'\n'
+
+
 def cases():
     from level_checks import comparator, physical_record
     rows = b''.join(b'{"id":"sku-%04d","count":%d}\n' % (i, i % 9) for i in range(512))
@@ -115,10 +149,11 @@ def prepare(root, bins, workloads):
     return commands, expected, checks
 
 
-def batch(root, commands, expected, checks, launcher):
+def batch(root, commands, expected, checks, launcher, *, posix=False):
     samples, stats = [], {}
     sides = list(next(iter(commands.values())))
-    for turn, key, side in schedule(list(commands), sides, MIN_ROUNDS):
+    order = three_way(commands, sides) if posix else schedule(list(commands), sides, MIN_ROUNDS)
+    for turn, key, side in order:
         if side not in checks[key]['valid']:
             continue
         _, stdout, stderr = expected[key]
@@ -134,6 +169,11 @@ def batch(root, commands, expected, checks, launcher):
         stats[key] = {}
         for side in check['valid']:
             rows = [s for s in samples if s['case'] == key and s['side'] == side]
+            if posix:
+                metrics = run_metrics(rows)
+                metrics["input_MB_s"] = check["size"] / (1000 * metrics["wall_ms"]["median"])
+                stats[key][side] = metrics
+                continue
             if [s['turn'] for s in rows] != list(range(MIN_ROUNDS + 1)):
                 raise ValueError(('round inventory', key, side))
             wall = statistics([s['wall_ms'] for s in rows[1:]])
@@ -142,15 +182,20 @@ def batch(root, commands, expected, checks, launcher):
     return dict(stats=stats, samples=samples)
 
 
-def main(replay, upstream, previous, current, root, reports=False, inputs=False):
+def main(replay, upstream, previous, current, root, reports=False, inputs=False, gnu_wc=None):
     sys.path.insert(0, str(replay))
-    if inputs:
+    if gnu_wc:
+        tools, workloads = ("cat", "sort", "wc"), posix_cases()
+        os.environ.pop("POSIXLY_CORRECT", None)
+    elif inputs:
         tools, workloads = ("cat", "jq", "ledger"), input_cases()
     elif reports:
         tools, workloads = ("xsv", "ledger"), report_cases()
     else:
         tools, workloads = ("jq", "rg", "leveldb"), cases()
     paths = {"cat": "sbase/cat", "leveldb": "level-build/leveldbutil"}
+    if gnu_wc:
+        paths.update(sort="sbase/sort", wc=gnu_wc.resolve())
     bins = {
         "reference": {tool: upstream / paths.get(tool, "bin/" + tool)
                       for tool in tools},
@@ -164,17 +209,21 @@ def main(replay, upstream, previous, current, root, reports=False, inputs=False)
     launcher = linux_launcher(root) if sys.platform == "linux" else None
     hashes = identities(bins)
     commands, expected, checks = prepare(root, bins, workloads)
+    if gnu_wc and not all(c["valid"] == list(bins) for c in checks.values()):
+        raise ValueError("POSIX workloads require all three outputs to match")
     save(root/'checks.json', dict(hashes=hashes, os=platform.system(), release=platform.release(),
                                    arch=platform.machine(), python=platform.python_version(), checks=checks))
     summary = []
     for label in ('a', 'b'):
-        report = batch(root, commands, expected, checks, launcher)
+        report = batch(root, commands, expected, checks, launcher, posix=bool(gnu_wc))
         if identities(bins) != hashes:
             raise ValueError('program changed during timing')
         save(root/f'batch-{label}.json', report)
         for key, sides in report['stats'].items():
             for side, data in sides.items():
-                summary.append(f"{label} {key} {side} {data['wall']['median']:.3f} {'+'.join(data['noise']) or '-'}")
+                wall = data["wall_ms"] if gnu_wc else data["wall"]
+                noise = wall["noise"] if gnu_wc else data["noise"]
+                summary.append(f"{label} {key} {side} {wall['median']:.3f} {'+'.join(noise) or '-'}")
     (root/'medians.txt').write_text('batch case side median_wall_ms noise\n'+'\n'.join(summary)+'\n')
     print('\n'.join(summary))
 
@@ -187,6 +236,7 @@ if __name__ == '__main__':
     groups = parser.add_mutually_exclusive_group()
     groups.add_argument("--inputs", action="store_true", help="measure cat, jq and Ledger")
     groups.add_argument("--reports", action="store_true", help="measure xsv and Ledger")
+    groups.add_argument("--posix", type=Path, metavar="GNU_WC", help="measure sbase cat, sort and GNU wc")
     args = parser.parse_args()
     main(args.replay.resolve(), args.upstream.resolve(), args.previous.resolve(),
-         args.current.resolve(), args.root.resolve(), args.reports, args.inputs)
+         args.current.resolve(), args.root.resolve(), args.reports, args.inputs, args.posix)
