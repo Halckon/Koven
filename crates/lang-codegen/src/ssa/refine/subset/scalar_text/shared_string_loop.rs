@@ -1,6 +1,6 @@
 //! Authenticated direct borrowed String forwarding in an ordinary scalar while body.
 use super::super::source_function_identity::source_function_item;
-use super::{Checker, RefineBody};
+use super::{Checker, RefineBody, ScalarBodyContext};
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::UnitSymbolId,
@@ -33,8 +33,10 @@ impl Checker<'_, '_> {
                     "body-entry",
                     "root={root:?} body={body:?} loop={loop_span:?}"
                 );
-                let body_ok =
-                    self.linear_scalar_statement_with_string(body, Some((root, &seen, loop_span)));
+                let body_ok = self.linear_scalar_statement_with_string(
+                    body,
+                    ScalarBodyContext::SharedLoop((root, &seen, loop_span)),
+                );
                 let accepted = body_ok && seen.get();
                 #[cfg(test)]
                 stage!(

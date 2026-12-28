@@ -158,6 +158,7 @@ fn same_offset_cleanup_facts_obey_the_real_scoped_refine_predicate() {
             source_token,
             references: &Default::default(),
             function_item: Some(function.root()),
+            function_owner: None,
             body: RefineBody::Block(*block),
             return_type: signature.return_type(),
             receiver: None,

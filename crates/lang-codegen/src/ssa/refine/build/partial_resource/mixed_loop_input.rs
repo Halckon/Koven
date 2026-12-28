@@ -23,7 +23,9 @@ use crate::ssa::{
 };
 
 mod invariant_outer;
+mod nested_break;
 pub(super) use invariant_outer::{CommonBorrow, InvariantOuter};
+pub(super) use nested_break::NestedBreak;
 
 pub(super) struct Retained {
     pub(super) arm: usize,
@@ -51,6 +53,7 @@ pub(in crate::ssa) struct MixedLoopInput<'proof> {
     ordinary: [&'proof [UnitDropFact]; 2],
     peers: OrderedPeers,
     pub(super) outers: Vec<InvariantOuter>,
+    pub(super) nested_break: Option<NestedBreak>,
 }
 
 pub(super) enum OrderedPeers {
@@ -327,7 +330,10 @@ impl<'proof> MixedLoopInput<'proof> {
                 || callback.formation.source_unit() != source
                 || !contains(retained, call)
                 || !contains(call, origin)
-                || plan.transfer != MixedLoopTransfer::Continue
+                || (plan.transfer != MixedLoopTransfer::Continue
+                    && (plan.same_round_peers().is_none()
+                        || plan.ordered_peer.is_some()
+                        || !plan.invariant_outers().is_empty()))
                 || input.source_plan.callable(callable_key)
                     != Some(&CallableKey::Lambda {
                         owner: input.source_token,
@@ -427,7 +433,9 @@ impl<'proof> MixedLoopInput<'proof> {
                     }
                     Some((*marker, UnitExpressionId::new(source, *initializer)))
                 };
-                if retained.is_none() || !matches!(plan.transfer, MixedLoopTransfer::Continue) {
+                if retained.is_none()
+                    || (plan.transfer != MixedLoopTransfer::Continue && sandwich.is_none())
+                {
                     return None;
                 }
                 if let Some(peers) = sandwich {
@@ -466,7 +474,7 @@ impl<'proof> MixedLoopInput<'proof> {
                             rows,
                         })
                     };
-                    let [natural, continued] = [peers.natural_drops(), peers.continue_drops()];
+                    let [natural, continued] = [peers.natural_drops(), peers.explicit_drops()];
                     if plan.retained_callback.as_ref()?.frame != peers.frame()
                         || ordinary != [natural.as_slice(), continued.as_slice()]
                         || carrier_marker != original
@@ -556,7 +564,13 @@ impl<'proof> MixedLoopInput<'proof> {
             |outer| InvariantOuter::checked(input, plan, outer, *function_body, caller);
         let outers = match plan.invariant_outers() {
             [] => Vec::new(),
-            [outer] if plan.transfer != MixedLoopTransfer::Return => vec![check_outer(outer)?],
+            [outer]
+                if plan.transfer != MixedLoopTransfer::Return
+                    && (outer.common_borrow().is_none()
+                        || plan.transfer == MixedLoopTransfer::Continue) =>
+            {
+                vec![check_outer(outer)?]
+            }
             [older, younger] => {
                 let older = check_outer(older)?;
                 let younger = check_outer(younger)?;
@@ -571,9 +585,20 @@ impl<'proof> MixedLoopInput<'proof> {
                     || older.marker.start() >= younger.marker.start()
                     || older.post.point() != younger.post.point()
                     || younger.ordinal >= older.ordinal
-                    || (older.common_borrow.is_some()
-                        && plan.transfer != MixedLoopTransfer::Continue)
-                    || younger.common_borrow.is_some()
+                    || !matches!(
+                        (
+                            older.common_borrow.is_some(),
+                            younger.common_borrow.is_some(),
+                            plan.transfer
+                        ),
+                        (false, false, _)
+                            | (
+                                true,
+                                false,
+                                MixedLoopTransfer::Continue | MixedLoopTransfer::Break
+                            )
+                            | (false, true, MixedLoopTransfer::Continue)
+                    )
                 {
                     return None;
                 }
@@ -591,8 +616,13 @@ impl<'proof> MixedLoopInput<'proof> {
             }
             _ => return None,
         };
+        let nested_break = match plan.nested_break() {
+            Some(site) => Some(NestedBreak::checked(input, plan, site)?),
+            None => None,
+        };
         Some(Self {
             outers,
+            nested_break,
             carrier: LoopResourceInput {
                 statement,
                 body,

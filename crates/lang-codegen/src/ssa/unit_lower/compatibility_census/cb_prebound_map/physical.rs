@@ -1,11 +1,11 @@
-//! Strict, opt-in SPEC-1448 acceptance of the exact original source. The
+//! Strict, opt-in SPEC-1492 acceptance of the exact original source. The
 //! independent runtime CLI oracle checks actual hit/miss behavior; this test
 //! authenticates both physical arms for every possible Map result.
 use super::{SymbolKind, UnitSource, observe, original_source};
 use crate::ssa::{
     model::{
         BlockId, ClosureCaptureOperand, EntityId, EntityType, Function, InstructionId, LoanKind,
-        Operation, PlaceAccess, ScalarConstant, TerminatorKind,
+        Operation, Origin, PlaceAccess, Program, ScalarConstant, TerminatorKind,
     },
     verify::verify_program,
 };
@@ -33,6 +33,7 @@ enum Proof {
 #[derive(Clone)]
 struct Source {
     lambda: [Span; 2],
+    arm_holder: [usize; 2],
     key: [Span; 3],
     call: [Span; 3],
     text: [Span; 3],
@@ -61,6 +62,8 @@ struct Path {
 
 struct Acceptance {
     flag: BlockId,
+    formations: [InstructionId; 2],
+    first_result: BlockId,
     first_action_end: InstructionId,
     first_capture: crate::ssa::model::LoanId,
     first_key: InstructionId,
@@ -80,7 +83,11 @@ fn shared(function: &Function, entity: EntityId) -> bool {
     })
 }
 
-fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str> {
+fn oracle(
+    program: &Program,
+    function: &Function,
+    src: &Source,
+) -> Result<Acceptance, &'static str> {
     let entry = function.entry_block().ok_or("entry")?;
     let [
         table @ EntityId::Loan(_),
@@ -109,6 +116,7 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
     };
     let mut work = vec![(entry, initial)];
     let mut flags = BTreeSet::new();
+    let mut first_results = BTreeSet::new();
     let mut maps = [BTreeSet::new(), BTreeSet::new(), BTreeSet::new()];
     let mut placements = BTreeMap::<(usize, usize), BTreeSet<InstructionId>>::new();
     let mut closures = [BTreeSet::new(), BTreeSet::new()];
@@ -147,6 +155,13 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
                     let Some(index) = src.lambda.iter().position(|s| *s == span) else {
                         return Err("unknown formation");
                     };
+                    if program
+                        .module(thunk.module())
+                        .and_then(|module| module.function(*thunk))
+                        .is_none_or(|f| f.origin != Origin::Source(span))
+                    {
+                        return Err("wrong source-qualified closure thunk");
+                    }
                     let [ClosureCaptureOperand::Shared(loan)] = captures.as_slice() else {
                         return Err("actual shared capture");
                     };
@@ -428,8 +443,8 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
             } => match path.values.get(&EntityId::Value(*condition)) {
                 Some(Proof::Flag) if path.formed == [true, true] && path.sites == 0 => {
                     flags.insert(id);
-                    push(when_true, Some(0), None)?;
-                    push(when_false, Some(1), None)?;
+                    push(when_true, Some(src.arm_holder[0]), None)?;
+                    push(when_false, Some(src.arm_holder[1]), None)?;
                 }
                 Some(&Proof::Result(site, inverted))
                     if path.sites == site + 1
@@ -437,6 +452,9 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
                         && path.key_live.is_empty()
                         && path.action_live.is_empty() =>
                 {
+                    if site == 0 {
+                        first_results.insert((path.arm.ok_or("result before selector")?, id));
+                    }
                     push(when_true, None, Some((site, !inverted)))?;
                     push(when_false, None, Some((site, inverted)))?;
                 }
@@ -512,8 +530,17 @@ fn oracle(function: &Function, src: &Source) -> Result<Acceptance, &'static str>
     else {
         return Err("actual next Map operation");
     };
+    let [first_result] = first_results
+        .into_iter()
+        .filter_map(|(arm, id)| (arm == 0).then_some(id))
+        .collect::<Vec<_>>()[..]
+    else {
+        return Err("one first result split on root0 arm");
+    };
     Ok(Acceptance {
         flag,
+        formations: [left.0, right.0],
+        first_result,
         first_map,
         next_action,
         first_action_end: {
@@ -558,10 +585,23 @@ fn record_print(path: &mut Path, index: usize) -> Result<(), &'static str> {
 }
 
 #[test]
-#[ignore = "SPEC-1448 strict physical acceptance; pending actual ownership receipt and Refine implementation"]
+#[ignore = "SPEC-1492 strict physical acceptance; opt-in exact Refine consumer acceptance"]
 fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
-    let source = original_source();
-    for rooted in [false, true] {
+    let original = original_source();
+    let renamed = original
+        .replace("onLeft", "leftHandler")
+        .replace("onRight", "rightHandler")
+        .replace("selected", "chosen");
+    let reversed = original.replace(
+        "if (flag) onLeft else onRight",
+        "if (flag) onRight else onLeft",
+    );
+    assert_ne!(original, renamed);
+    assert_ne!(original, reversed);
+    for (source, rooted) in [original, renamed.as_str(), reversed.as_str()]
+        .into_iter()
+        .flat_map(|source| [false, true].map(|rooted| (source, rooted)))
+    {
         let unit = if rooted {
             UnitSource::analyze_rooted("cb-prebound-map.ko", source)
         } else {
@@ -741,6 +781,7 @@ fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
             reference(UnitExpressionId::new(source_unit, *condition)),
             flag
         );
+        let mut arm_holder = [usize::MAX; 2];
         for (index, branch) in [*then_branch, *other].into_iter().enumerate() {
             let Statement::Expression { expression } =
                 syntax.statements().get(branch).unwrap().payload()
@@ -767,9 +808,21 @@ fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
             else {
                 panic!("actual immutable holder")
             };
-            assert_eq!(ast.get(formation).unwrap().span(), lambda[index]);
+            let formation_span = ast.get(formation).unwrap().span();
+            arm_holder[index] = lambda
+                .iter()
+                .position(|&actual| actual == formation_span)
+                .expect("actual arm source formation");
         }
 
+        assert_eq!(
+            arm_holder,
+            if source == reversed.as_str() {
+                [1, 0]
+            } else {
+                [0, 1]
+            }
+        );
         let after_first = |text: &str, after: usize| {
             let [actual] = ast
                 .iter()
@@ -801,6 +854,7 @@ fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
         .map(|s| after_first(s, call[0].end()));
         let src = Source {
             lambda,
+            arm_holder,
             key,
             call,
             text,
@@ -825,64 +879,9 @@ fn original_prebound_map_choice_authenticates_three_physical_calls_per_arm() {
             .filter_map(|(route, rows)| rows.contains(&key).then_some(*route))
             .collect::<Vec<_>>();
         assert_eq!(routes, ["refine"]);
-        let accepted = oracle(function, &src).expect("exact retained Map physical proof");
-        // Mutations test this oracle only; they need not be legal SSA.
-        let mut wrong_flag = function.clone();
-        let term = wrong_flag.blocks[accepted.flag.index()]
-            .terminator
-            .as_mut()
-            .unwrap();
-        let TerminatorKind::Conditional {
-            when_true,
-            when_false,
-            ..
-        } = &mut term.kind
-        else {
-            unreachable!()
-        };
-        std::mem::swap(when_true, when_false);
-        assert!(oracle(&wrong_flag, &src).is_err());
-
-        let mut no_end = function.clone();
-        let end = function.instruction(accepted.first_action_end).unwrap();
-        let instructions = &mut no_end.blocks[end.block.index()].instructions;
-        let index = instructions.iter().position(|id| *id == end.id).unwrap();
-        instructions.remove(index);
-        assert!(oracle(&no_end, &src).is_err());
-
-        // The selected capture is carried by its closure-owned environment.
-        // Mutate a first-site End to target that actual capture before the
-        // selected holder is retired; do not claim that generic SSA accepts
-        // this mutation or require an explicit capture end on closure Drop.
-        let mut premature_capture_end = function.clone();
-        premature_capture_end.instructions[accepted.first_action_end.index()].operation =
-            Operation::BorrowEnd {
-                loan: accepted.first_capture,
-            };
-        assert!(matches!(
-            oracle(&premature_capture_end, &src),
-            Err("capture loan ended while holder live")
-        ));
-
-        let mut wrong_action = function.clone();
-        let Operation::MapWithValue { action, .. } =
-            &mut wrong_action.instructions[accepted.first_map.index()].operation
-        else {
-            unreachable!()
-        };
-        assert_ne!(*action, accepted.next_action);
-        *action = accepted.next_action;
-        assert!(matches!(
-            oracle(&wrong_action, &src),
-            Err("wrong Map source, key, holder or cleanup boundary")
-        ));
-
-        let mut wrong_key = function.clone();
-        wrong_key.instructions[accepted.first_key.index()].operation =
-            Operation::Constant(ScalarConstant::Integer(99));
-        assert!(matches!(
-            oracle(&wrong_key, &src),
-            Err("wrong authored key")
-        ));
+        let accepted = oracle(&program, function, &src).expect("exact retained Map physical proof");
+        mutations::check(&program, function, &src, accepted);
     }
 }
+
+mod mutations;

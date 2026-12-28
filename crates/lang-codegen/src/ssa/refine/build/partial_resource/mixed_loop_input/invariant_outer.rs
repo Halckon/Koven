@@ -63,15 +63,16 @@ impl InvariantOuter {
                         })
                 }
             }
-            || plan.retained_callback.is_some()
-            || plan.ordered_peer.is_some()
-            || plan.same_round_peers().is_some()
-            || !match plan.transfer {
-                MixedLoopTransfer::Return => {
-                    plan.actions[0].is_empty() && plan.actions[1].len() == 2
-                }
-                _ => plan.actions.iter().all(Vec::is_empty),
-            }
+            || (!plan.has_invariant_peer_compound()
+                && (plan.retained_callback.is_some()
+                    || plan.ordered_peer.is_some()
+                    || plan.same_round_peers().is_some()
+                    || !match plan.transfer {
+                        MixedLoopTransfer::Return => {
+                            plan.actions[0].is_empty() && plan.actions[1].len() == 2
+                        }
+                        _ => plan.actions.iter().all(Vec::is_empty),
+                    }))
             || post.point() != UnitDropPoint::AfterStatement(outer.function_body())
             || post.target() != UnitDropTarget::Named(root)
             || post.value_origin() != marker
@@ -202,8 +203,10 @@ impl CommonBorrow {
         let loan = receipt.loan();
         let source = input.source_unit;
         let ast = input.parsed.ast();
-        if plan.transfer != MixedLoopTransfer::Continue
-            || call.source_unit() != source
+        if !matches!(
+            plan.transfer,
+            MixedLoopTransfer::Continue | MixedLoopTransfer::Break
+        ) || call.source_unit() != source
             || argument.source_unit() != source
             || loan.call() != call
             || loan.argument() != argument

@@ -308,6 +308,8 @@ fn only_owned_storage_projections_may_be_rebased() {
     assert_eq!(kinds, [underived()]);
 }
 
+mod projected_call;
+
 #[test]
 fn the_root_must_be_live_and_outlive_the_cursor() {
     // 根已结束。

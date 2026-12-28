@@ -1,10 +1,14 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
+mod cursor_returns;
 mod freeze_return;
 mod guarded_borrowed;
 mod join_argument;
+pub(in crate::ssa) mod ordinary_identity_candidate;
 mod pending_owned;
+mod retained_map_choice;
 mod route_plan;
 use pending_owned::PendingOwnedArm;
+use retained_map_choice::RetainedMapChoicePlan;
 mod runtime_callback_scope;
 mod scoped_borrowed;
 mod scoped_calls;
@@ -80,7 +84,10 @@ pub(crate) struct UnitCallablePlan {
     display_sites: BTreeMap<(SourceToken, UnitExpressionId), PlannedUnitCallSite>,
     when_membership_sites: BTreeMap<(SourceToken, UnitExpressionId), UnitFunctionInstanceKey>,
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
+    ordinary_identity: Option<ordinary_identity_candidate::WorklistReceipt>,
+    cursor_projection_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
+    retained_map_choices: BTreeMap<SourceToken, RetainedMapChoicePlan>,
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument
     /// expression. The callee receives a view, so the callable never specializes the callee.
     borrowed_arguments: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
@@ -149,6 +156,7 @@ pub(super) struct CallablePlanner<'a> {
     by_target: &'a BTreeMap<UnitCallableTarget, usize>,
     scoped_evidence: super::scoped_owned::Evidence,
     scoped_borrowed_evidence: scoped_borrowed::Evidence,
+    identity_request: Option<ordinary_identity_candidate::WorklistRequest>,
 }
 
 impl<'a> CallablePlanner<'a> {
@@ -173,6 +181,7 @@ impl<'a> CallablePlanner<'a> {
             by_target,
             scoped_evidence: Default::default(),
             scoped_borrowed_evidence: Default::default(),
+            identity_request: None,
         }
     }
 
@@ -284,6 +293,17 @@ impl<'a> CallablePlanner<'a> {
                 .get(action.expression())
                 .map_err(|_| lowering_error(LoweringErrorKind::MissingFact, node.span()))?
                 .span();
+            if let Some(receipt) = self.owned.retained_map_choice_at(call) {
+                self.freeze_retained_map_choice(
+                    caller,
+                    substitutions,
+                    receipt,
+                    call,
+                    pending,
+                    action_span,
+                )?;
+                continue;
+            }
             if let Some(choice) = self.owned.map_callback_choice(call) {
                 #[cfg(test)]
                 crate::ssa::refine::route_gate_trace::callback_gate(
@@ -440,6 +460,9 @@ impl<'a> CallablePlanner<'a> {
         }
         let callable = unit_callable_signature(self.typed, key.target())
             .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        if self.staged_identity_worker(key, substitutions, span)? {
+            return Ok(());
+        }
         let pending =
             self.plan.is_pending_owned_instance(key) || self.plan.thin_owned_worker(key).is_some();
         let specialized = if pending {
@@ -487,6 +510,9 @@ impl<'a> CallablePlanner<'a> {
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<bool, LoweringError> {
+        if self.stage_identity_ingress(caller, substitutions, call, resolved, pending, span)? {
+            return Ok(true);
+        }
         if self
             .plan_pending_owned(caller, substitutions, call, resolved, pending, span)?
             .is_some()
@@ -902,7 +928,7 @@ impl<'a> CallablePlanner<'a> {
     }
 
     pub(super) fn finish(
-        self,
+        mut self,
         instances: &[UnitPlannedInstance],
     ) -> Result<UnitCallablePlan, LoweringError> {
         for instance in instances {
@@ -926,6 +952,7 @@ impl<'a> CallablePlanner<'a> {
                 });
             }
         }
+        self.freeze_cursor_projection_returns();
         Ok(self.plan)
     }
 }

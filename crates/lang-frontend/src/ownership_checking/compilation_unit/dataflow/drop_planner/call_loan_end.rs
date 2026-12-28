@@ -27,6 +27,7 @@ pub(super) use imported_boolean::ImportedBooleanSites;
 #[cfg(test)]
 pub(super) mod imported_selector_observation;
 mod projected_map_print;
+mod signed_driver;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnedResultTemporaryKind {
@@ -625,6 +626,7 @@ impl DropPlanner<'_, '_> {
     /// 提前退出仍由既有 depth-aware unwind 发布同一种 EndCallLoan action。
     pub(super) fn finish_direct_call_loans(&mut self, call: ExpressionId, state: &mut ValueState) {
         let concat_prefix = self.concat_prefix_normal_ends(call, state);
+        let signed_driver = self.signed_driver_normal_end(call, state);
         for index in (0..state.pending_loans.len()).rev() {
             let Action::EndCallLoan(loan) = &state.pending_loans[index].0 else {
                 continue;
@@ -634,6 +636,7 @@ impl DropPlanner<'_, '_> {
             }
             // Legacy admission and its publication keep their original path.
             let ordinary = self.observes_call_loan(loan, LoanKind::Shared, false)
+                || signed_driver.as_ref() == Some(loan)
                 || concat_prefix
                     .as_ref()
                     .is_some_and(|loans| loans.contains(loan));

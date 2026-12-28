@@ -2,6 +2,8 @@
 //! This mirrors the non-colliding CLI source graph, not a public driver entry or a
 //! new Project bridge. No native execution, forced route or new observer.
 mod net_guard_gate;
+mod r01_same_root_residual;
+mod rcb_generic_own;
 use super::{Counts, generated_routes, observe};
 use crate::{
     llvm::{entry::NativeEntryPlan, render_verified_program_with_entry_plan},
@@ -32,6 +34,10 @@ use lang_frontend::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+mod r03_driver_physical;
+mod r03_r04_drivers;
+mod r04_driver_physical;
+mod rcb_result_choice;
 mod text_forward_gate;
 mod trim_gate;
 
@@ -697,8 +703,8 @@ fn canonical_text_forwarders_reborrow_exact_incoming_loans_and_refine() {
         }
     }
 
-    // Two distinct incoming formals are required; reusing one twice is not
-    // covered by this nomination even though normal lowering still accepts it.
+    // Each source use has its own checked Shared call-loan fact; both may
+    // forward the same incoming Shared loan without starting or ending it.
     let other = r#"fun worker(a: String, b: String): Int = 1
 fun forward(a: String, b: String): Int = worker(a, a)
 fun main(): Unit { if (forward("a", "b") == 1) { println("other") } }
@@ -730,8 +736,82 @@ fun main(): Unit { if (forward("a", "b") == 1) { println("other") } }
             .iter()
             .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
             .collect();
-        assert_eq!(actual, ["compatibility"]);
+        assert_eq!(actual, ["refine"]);
+        let worker_span = unit.declaration_span(unit.declaration("worker", SymbolKind::Function));
+        let [worker] = module
+            .functions
+            .iter()
+            .filter(|f| f.origin == crate::ssa::model::Origin::Source(worker_span))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one exact ordinary worker");
+        };
+        assert_same_root_forwarding(module, function, worker, other);
     }
+}
+
+fn assert_same_root_forwarding(
+    module: &crate::ssa::model::Module,
+    f: &Function,
+    worker: &Function,
+    source: &str,
+) {
+    use crate::ssa::model::{EntityId, EntityType, LoanKind, SsaTypeKind, TerminatorKind};
+    let [block] = f.blocks.as_slice() else {
+        panic!("ordinary forwarding is straight-line");
+    };
+    let [EntityId::Loan(a), EntityId::Loan(b)] = block.parameters.as_slice() else {
+        panic!("two actual Shared formals");
+    };
+    assert_ne!(a, b);
+    for formal in &block.parameters {
+        assert!(matches!(f.entity(*formal).unwrap().ty,
+            EntityType::Loan { kind: LoanKind::Shared, target }
+                if module.type_kind(target) == Some(&SsaTypeKind::StringOwner)));
+    }
+    let [call] = f
+        .instructions
+        .iter()
+        .filter(|row| matches!(row.operation, Operation::DirectCall { .. }))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("exact single actual direct call");
+    };
+    let Operation::DirectCall {
+        callee,
+        receiver: None,
+        arguments,
+        ..
+    } = &call.operation
+    else {
+        panic!("no receiver");
+    };
+    assert_eq!(*callee, worker.id());
+    assert_eq!(
+        arguments.as_slice(),
+        [EntityId::Loan(*a), EntityId::Loan(*a)]
+    );
+    let call_span = call.origin.span();
+    assert_eq!(call_span.source_id(), f.origin.span().source_id());
+    assert_eq!(
+        source.get(call_span.start()..call_span.end()),
+        Some("worker(a, a)")
+    );
+    let [EntityId::Value(result)] = call.results.as_slice() else {
+        panic!("actual scalar result");
+    };
+    assert!(!f.instructions.iter().any(|row| matches!(
+        row.operation,
+        Operation::BorrowBegin { .. }
+            | Operation::SharedReborrow { .. }
+            | Operation::BorrowEnd { .. }
+            | Operation::Drop { .. }
+            | Operation::StringClone { .. }
+    )));
+    let TerminatorKind::Return { values } = &block.terminator.as_ref().unwrap().kind else {
+        panic!("actual return");
+    };
+    assert_eq!(values.as_slice(), [*result]);
 }
 
 fn assert_text_forwarders(
@@ -864,3 +944,5 @@ fn assert_text_forwarders(
 mod discard_result;
 
 mod br04_nested_projection;
+
+mod brx02_plain_alias;

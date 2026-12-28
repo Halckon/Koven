@@ -378,10 +378,18 @@ fun main(): Unit { f(true); println("between"); f(false) }"#;
     assert_ne!(opaque, computed);
     let (lowered, refined) = super::route(&opaque);
     assert!(
-        !refined,
-        "a nested unknown producer is outside the closed scalar proof"
+        refined,
+        "one exact direct ordinary relay to a literal now reuses the provider"
     );
-    crate::ssa::verify::verify_program(&lowered.expect("valid Compatibility control")).unwrap();
+    crate::ssa::verify::verify_program(&lowered.expect("valid one-hop Refine control")).unwrap();
+    let unproved = opaque.replace(
+        "fun other(): Int = 8",
+        "fun deepest(): Int = 8\nfun other(): Int = deepest()",
+    );
+    let (lowered, refined) = super::route(&unproved);
+    assert!(!refined, "more than one relay hop is not certified");
+    crate::ssa::verify::verify_program(&lowered.expect("retained deeper producer control"))
+        .unwrap();
 }
 
 fn assert_factory_array_return(source_text: &str, mixed: bool, argument_count: usize) {

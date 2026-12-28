@@ -625,6 +625,7 @@ fn guarded_split_siblings_report_actual_host_ownership_and_prepared_gate() {
             users,
             user_pair: pair,
             complementary_user_triple: wrong_triple,
+            guarded_user_quad: None,
             standard,
             production_loop_roots: production_roots,
             builtin_result: None,
@@ -635,3 +636,5 @@ fn guarded_split_siblings_report_actual_host_ownership_and_prepared_gate() {
         );
     }
 }
+
+mod third_sibling;

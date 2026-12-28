@@ -5,6 +5,7 @@ impl DropPlanner<'_, '_> {
     /// lexical exit. Nested blocks, implicit returns and lambda tails cannot.
     fn function_block(
         &mut self,
+        item: ItemId,
         body: StatementId,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
@@ -17,7 +18,9 @@ impl DropPlanner<'_, '_> {
         } else {
             None
         };
+        self.function_block_item = Some(item);
         let result = self.statement(body, state);
+        self.function_block_item = None;
         self.function_tail = None;
         result
     }
@@ -116,7 +119,7 @@ impl DropPlanner<'_, '_> {
                 match form {
                     FunctionForm::ImplicitUnitAbsent => {}
                     FunctionForm::ImplicitUnitBlock(body) => {
-                        if self.function_block(body, &mut state)? {
+                        if self.function_block(id, body, &mut state)? {
                             self.drop_all(PlannerDropPoint::AfterStatement(body), &mut state);
                         }
                     }
@@ -160,7 +163,7 @@ impl DropPlanner<'_, '_> {
                             let nested_coverage = self.begin_nested_coverage(&mut state);
                             self.begin_nullable_lexical(id, body, &state);
                             self.partial_resource.begin_guarded(self.checker, id, body);
-                            let continues = self.function_block(body, &mut state)?;
+                            let continues = self.function_block(id, body, &mut state)?;
                             self.observe_private_list_iteration(id, body);
                             if continues {
                                 self.before_nullable_lexical_finish(body, &state);

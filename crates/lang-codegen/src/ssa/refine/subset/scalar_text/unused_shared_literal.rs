@@ -246,6 +246,7 @@ impl Checker<'_, '_> {
             && self.closed_int_body(
                 *expression,
                 owned_scalar.is_none() && (unused_unit || unused_string),
+                owned_scalar.is_none() && unused_unit,
                 owned_scalar,
             )
     }
@@ -253,12 +254,15 @@ impl Checker<'_, '_> {
     /// The ordinary scalar builder still checks and emits every arithmetic
     /// operation (including its process-fatal failure edge). Only an untouched
     /// Shared Unit or String formal may admit a top-level literal If with
-    /// two closed Int tails. The checked-Add pair reads only its own scalar;
-    /// no Shared reads, calls or new custody are authorized.
+    /// two closed Int tails. Only unused Shared Unit also admits the exact
+    /// pure Int-literal equality or one authenticated effectful Boolean call
+    /// and two Int-literal tails. The checked-Add pair reads only its own scalar;
+    /// no Shared reads or new custody are authorized.
     fn closed_int_body(
         &self,
         root: ExpressionId,
         allow_literal_if: bool,
+        allow_unit_computed_if: bool,
         owned_scalar: Option<UnitSymbolId>,
     ) -> bool {
         let inputs = self.inputs;
@@ -281,7 +285,7 @@ impl Checker<'_, '_> {
                     .direct_call_end_rows(point, inputs.owned.direct_call_loan_ends())
                     .is_empty()
         };
-        let closed_expression = |expression, expected| {
+        let closed_expression = |expression, expected, permit_call| {
             let Ok(node) = ast.expressions().get(expression) else {
                 return false;
             };
@@ -292,7 +296,7 @@ impl Checker<'_, '_> {
                 && span.end() <= scope.end()
                 && inputs.typed.expression_type(id) == Some(expected)
                 && inputs.typed.expression_falls_through(id) == Some(true)
-                && inputs.typed.call(id).is_none()
+                && (permit_call || inputs.typed.call(id).is_none())
                 && inputs.typed.ownership_primitive(id).is_none()
                 && inputs.typed.construction(id).is_none()
                 && inputs.typed.aggregate_projection(id).is_none()
@@ -307,7 +311,7 @@ impl Checker<'_, '_> {
             };
             let id = self.id(expression);
             if !seen.insert(expression.index())
-                || !closed_expression(expression, inputs.return_type)
+                || !closed_expression(expression, inputs.return_type, false)
             {
                 return false;
             }
@@ -336,22 +340,71 @@ impl Checker<'_, '_> {
                     let Ok(condition_node) = ast.expressions().get(condition) else {
                         return false;
                     };
-                    let Expression::Literal(LiteralKind::Boolean(value)) =
-                        *condition_node.payload()
-                    else {
-                        return false;
-                    };
                     let Some(boolean) = inputs.typed.types().builtin(BuiltinType::Boolean) else {
                         return false;
                     };
                     if !seen.insert(condition.index())
-                        || !closed_expression(condition, boolean)
-                        || inputs.typed.syntactic_if_outcomes(id) != (value, !value)
+                        || !closed_expression(
+                            condition,
+                            boolean,
+                            allow_unit_computed_if
+                                && matches!(condition_node.payload(), Expression::Call { .. }),
+                        )
                         || inputs.typed.ordinary_boolean_outcomes(self.id(condition))
                             != (true, true)
                     {
                         return false;
                     }
+                    let computed = match *condition_node.payload() {
+                        Expression::Literal(LiteralKind::Boolean(value))
+                            if inputs.typed.syntactic_if_outcomes(id) == (value, !value) =>
+                        {
+                            false
+                        }
+                        Expression::Binary {
+                            left,
+                            operator: BinaryOperator::Equal,
+                            right,
+                            ..
+                        } if allow_unit_computed_if
+                            && inputs.typed.syntactic_if_outcomes(id) == (true, true)
+                            && points_empty(UnitDropPoint::AfterBinaryOperands(
+                                self.id(condition),
+                            )) =>
+                        {
+                            let condition_span = condition_node.span();
+                            for operand in [left, right] {
+                                let Ok(operand_node) = ast.expressions().get(operand) else {
+                                    return false;
+                                };
+                                let operand_span = operand_node.span();
+                                if !seen.insert(operand.index())
+                                    || !matches!(
+                                        operand_node.payload(),
+                                        Expression::Literal(LiteralKind::Integer(
+                                            IntegerLiteralKind::Unsuffixed
+                                        ))
+                                    )
+                                    || !closed_expression(operand, inputs.return_type, false)
+                                    || operand_span.start() < condition_span.start()
+                                    || operand_span.end() > condition_span.end()
+                                {
+                                    return false;
+                                }
+                            }
+                            true
+                        }
+                        Expression::Call { .. }
+                            if allow_unit_computed_if
+                                && inputs.typed.syntactic_if_outcomes(id) == (true, true)
+                                && self
+                                    .closed_unused_unit_static_output_condition(condition)
+                                    .is_some() =>
+                        {
+                            true
+                        }
+                        _ => return false,
+                    };
                     // Keep the normal If builder and its structural edges.
                     // Both actual expression tails must independently satisfy
                     // the same closed checked-Int proof, even the unselected one.
@@ -367,6 +420,13 @@ impl Checker<'_, '_> {
                             return false;
                         };
                         if statement_node.span() != tail_node.span()
+                            || (computed
+                                && !matches!(
+                                    tail_node.payload(),
+                                    Expression::Literal(LiteralKind::Integer(
+                                        IntegerLiteralKind::Unsuffixed
+                                    ))
+                                ))
                             || inputs.statement_falls_through(statement) != Some(true)
                             || !points_empty(UnitDropPoint::AfterStatement(UnitStatementId::new(
                                 inputs.source_unit,

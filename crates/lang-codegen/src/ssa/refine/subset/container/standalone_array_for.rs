@@ -1,5 +1,7 @@
 //! Admission for a standalone temporary Array provider.
+mod inert_prefix;
 mod literal;
+mod scalar_producer;
 mod scalar_surrounding;
 use super::Checker;
 use crate::ssa::refine::RefineBody;
@@ -47,6 +49,9 @@ impl Checker<'_, '_> {
         plan: &UnitIterationOwnershipPlan,
         element: UnitTypeId,
     ) -> bool {
+        if self.inert_prefix_projection_array(statement, plan) {
+            return true;
+        }
         let RefineBody::Block(block) = self.inputs.body else {
             return false;
         };
@@ -793,113 +798,6 @@ impl Checker<'_, '_> {
             && (!saw_value
                 || (index.call_loan_count(source, inputs.owned.loans()) == call_loan_count
                     && index.emission_rows(point, drops).is_empty()))
-    }
-
-    /// A computed Value operand can use ordinary dispatch only when it is a
-    /// closed scalar producer: return a literal, optionally after one
-    /// independently checked static output. No general call-effect inference.
-    fn closed_array_scalar_producer(&self, id: UnitExpressionId, ty: UnitTypeId) -> Option<()> {
-        let inputs = self.inputs;
-        let ast = inputs.parsed.ast();
-        let Expression::Call {
-            callee,
-            arguments,
-            type_arguments,
-            ..
-        } = ast.expressions().get(id.expression()).ok()?.payload()
-        else {
-            return None;
-        };
-        if !arguments.is_empty()
-            || !type_arguments.is_empty()
-            || !matches!(
-                ast.expressions().get(*callee).ok()?.payload(),
-                Expression::Name
-            )
-            || !self.standalone_array_owned_call(id, ty, 0)
-            || self.copyability_of(ty) != Copyability::Copyable
-        {
-            return None;
-        }
-        let UnitCallTarget::Declaration(target) = inputs.typed.call(id)?.target() else {
-            return None;
-        };
-        let declared = inputs
-            .names
-            .names()
-            .index()
-            .declarations()
-            .get(target.index())?;
-        if declared.id() != target || declared.source_unit() != id.source_unit() {
-            return None;
-        }
-        let Item::Function {
-            extension_receiver: None,
-            parameters,
-            type_parameters,
-            form: FunctionForm::Explicit { body, .. },
-            ..
-        } = ast.items().get(declared.root()).ok()?.payload()
-        else {
-            return None;
-        };
-        if !parameters.is_empty() || !type_parameters.is_empty() {
-            return None;
-        }
-        let literal = match body {
-            FunctionBody::Absent => return None,
-            FunctionBody::Expression { expression, .. } => *expression,
-            FunctionBody::Block(block) => {
-                let Statement::Block { elements } = ast.statements().get(*block).ok()?.payload()
-                else {
-                    return None;
-                };
-                let terminal = match elements.as_slice() {
-                    [terminal] => terminal,
-                    [effect, terminal] => {
-                        let Statement::Expression { expression } =
-                            ast.statements().get(*effect).ok()?.payload()
-                        else {
-                            return None;
-                        };
-                        crate::ssa::refine::nullable_when::static_output(
-                            inputs,
-                            *expression,
-                            Some(UnitStatementId::new(inputs.source_unit, *effect)),
-                        )?;
-                        terminal
-                    }
-                    _ => return None,
-                };
-                let Statement::Expression { expression } =
-                    ast.statements().get(*terminal).ok()?.payload()
-                else {
-                    return None;
-                };
-                let Expression::Return {
-                    value: Some(value), ..
-                } = ast.expressions().get(*expression).ok()?.payload()
-                else {
-                    return None;
-                };
-                *value
-            }
-        };
-        if !matches!(
-            ast.expressions().get(literal).ok()?.payload(),
-            Expression::Literal(LiteralKind::Integer(_) | LiteralKind::Boolean(_))
-        ) || self.expression_type_of(self.id(literal)) != Some(ty)
-        {
-            return None;
-        }
-        let index = inputs.drop_index?;
-        let ends = inputs.owned.direct_call_loan_ends();
-        (index.call_loan_count(id, inputs.owned.loans()) == 0
-            && index.direct_call_end_count(id, ends) == 0
-            && index
-                .emission_rows(UnitDropPoint::CallReturn(id), inputs.owned.drops())
-                .is_empty())
-        .then_some(())
     }
 
     fn array_scalar_value_delivery(

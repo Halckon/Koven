@@ -8,6 +8,9 @@
 //! 结果的别名根仍取自 `source`，供只看别名、不看 `root` 是否活跃的分析使用（例如闭包逃逸）。
 use super::*;
 use crate::ssa::model::Instruction;
+mod call_projection;
+pub(super) use call_projection::projection_calls;
+pub(in crate::ssa) use call_projection::projection_returns;
 
 /// 共享再借用类操作的统一入口：归根，以及原有的 `SharedReborrow`。
 pub(super) fn apply(
@@ -67,7 +70,9 @@ impl ReborrowDependencies {
                 let Some(parent) = self.parent_by_child.get(origin) else {
                     return false;
                 };
-                if !is_owned_projection(function, *origin) {
+                if !is_owned_projection(function, *origin)
+                    && !self.projected_borrow_calls.contains(origin)
+                {
                     return false;
                 }
                 pending.push(*parent);
@@ -77,7 +82,7 @@ impl ReborrowDependencies {
     }
 }
 
-/// 结果与父 loan 处于同一棵独占存储内的投影。`Rc` payload、容器元素、捕获引用与借用调用不在首批范围。
+/// 结果与父 loan 处于同一棵独占存储内的投影。调用例外单独由真实 callee 的全部返回边证明。
 fn is_owned_projection(function: &Function, loan: LoanId) -> bool {
     match function
         .entity(EntityId::Loan(loan))
