@@ -107,7 +107,11 @@ mod common_backing_cleanup;
 mod computed_callee_cleanup;
 mod conditional_alias_cleanup;
 mod retained_alias_cleanup;
+mod retained_map_choice;
 pub use retained_alias_cleanup::{UnitRetainedAliasFirstCall, UnitRetainedConditionalAliasCleanup};
+pub use retained_map_choice::{
+    UnitRetainedMapChoiceReceipt, UnitRetainedMapHolder, UnitRetainedMapRoot, UnitRetainedMapSite,
+};
 mod previous_pick_cleanup;
 pub use previous_pick_cleanup::{UnitPreviousChoiceCleanup, UnitPreviousPickCleanup};
 mod constant;
@@ -153,7 +157,9 @@ pub use prepared_loop_resource::PreparedLoopResource;
 mod prepared_partial_resource;
 use prepared_partial_resource::PreparedResourceReinit;
 #[doc(hidden)]
-pub use prepared_partial_resource::{PreparedPartialResource, PreparedResourceColumn};
+pub use prepared_partial_resource::{
+    PreparedGuardedComplementaryResource, PreparedPartialResource, PreparedResourceColumn,
+};
 mod finite_route;
 pub use dataflow::AlternativeOwnedTerminalPlan;
 pub use dataflow::drop_planner::finite_selected_loop_plan::{
@@ -531,6 +537,7 @@ pub struct CompilationUnitOwnership {
         std::collections::BTreeMap<UnitStatementId, super::UnitMixedOwnedWrapper>,
     pub(super) comma_when: std::collections::BTreeMap<UnitStatementId, super::UnitCommaWhenCleanup>,
     pub(super) retained_aliases: retained_alias_cleanup::RetainedAliases,
+    retained_map_choice: Option<Box<UnitRetainedMapChoiceReceipt>>,
     pub(super) conditional_alias_views:
         std::collections::BTreeMap<UnitExpressionId, UnitStatementId>,
     pub(super) previous_choice_wrappers:

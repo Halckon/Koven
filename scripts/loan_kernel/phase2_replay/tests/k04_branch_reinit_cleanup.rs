@@ -235,3 +235,6 @@ fn moving_without_reinitialization_leaves_drops_unpublished() -> Result<(), Stri
         Ok(())
     })
 }
+
+#[path = "k04_cases/when.rs"]
+mod when;

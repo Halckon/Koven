@@ -57,6 +57,19 @@ pub(in crate::ssa) mod callable_instances {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
     pub(in crate::ssa) struct CallableToken(usize);
 
+    #[cfg(feature = "project-route-observation-test-support")]
+    impl SourceToken {
+        pub(in crate::ssa) const fn observation_index(self) -> usize {
+            self.0
+        }
+    }
+    #[cfg(feature = "project-route-observation-test-support")]
+    impl CallableToken {
+        pub(in crate::ssa) const fn observation_index(self) -> usize {
+            self.0
+        }
+    }
+
     /// The existing source key keeps its own target/types/receiver plus ordered callback slots.
     pub(in crate::ssa) trait SourceIdentity: Clone + Ord {
         fn callable_arguments(&self) -> &[(usize, CallableToken)];

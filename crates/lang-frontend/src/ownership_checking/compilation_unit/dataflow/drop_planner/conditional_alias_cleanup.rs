@@ -30,6 +30,7 @@ pub(super) struct Plans<'a> {
     pub(super) previous_pick: previous_pick::Plans<'a>,
     pub(super) complete: BTreeMap<UnitExpressionId, Option<Receipt>>,
     pub(super) retained_complete: BTreeMap<UnitExpressionId, Option<RetainedReceipt>>,
+    pub(super) retained_map: super::cb_retained_map_planner::Plans,
 }
 
 struct Current<'a> {
@@ -122,6 +123,7 @@ impl<'a> Plans<'a> {
             previous_pick: self.previous_pick.fork_empty(),
             complete: BTreeMap::new(),
             retained_complete: BTreeMap::new(),
+            retained_map: Default::default(),
         }
     }
 
@@ -141,6 +143,7 @@ impl<'a> Plans<'a> {
             previous_pick: previous_pick::Plans::new(checker),
             complete: BTreeMap::new(),
             retained_complete: BTreeMap::new(),
+            retained_map: super::cb_retained_map_planner::Plans::new(checker),
         }
     }
 }
@@ -190,6 +193,9 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn begin_alias_binding(&mut self, statement: StatementId, state: &ValueState) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::before_split(self, statement, state);
+        self.retained_map_before_split(statement, state);
         if !self.loop_boundaries.is_empty() {
             return;
         }
@@ -245,6 +251,9 @@ impl DropPlanner<'_, '_> {
     }
 
     pub(super) fn start_alias_arm(&mut self, split: ExpressionId, index: usize) -> Option<usize> {
+        #[cfg(test)]
+        super::cb_retained_map_raw::arm_start(self, split, index);
+        self.retained_map_arm_start(split, index);
         let id = self.checker.unit_expression(split);
         self.replacement_choice
             .start_arm(id, index, self.facts.len());
@@ -304,6 +313,9 @@ impl DropPlanner<'_, '_> {
         branch: usize,
         first_fact: usize,
     ) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::branch_entry(self, control, branch, first_fact);
+        self.retained_map_branch_entry(control, branch, first_fact);
         let split = self.checker.unit_expression(control);
         let Some(current) = self
             .alias_cleanup
@@ -348,6 +360,9 @@ impl DropPlanner<'_, '_> {
         index: usize,
         base: Option<usize>,
     ) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::arm_end(self, split, index);
+        self.retained_map_arm_end(split, index);
         self.alias_cleanup.nested.arm_finish(
             self.checker.unit_expression(split),
             index,
@@ -435,6 +450,9 @@ impl DropPlanner<'_, '_> {
         symbol: UnitSymbolId,
         state: &ValueState,
     ) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::selected_inserted(self, statement, symbol, state);
+        self.retained_map_insert(statement, symbol, state);
         self.replacement_choice.insert(statement, symbol, state);
         self.alias_cleanup.nested.insert(statement, symbol, state);
         self.alias_cleanup.owning.insert(statement, symbol, state);
@@ -466,6 +484,9 @@ impl DropPlanner<'_, '_> {
         expression: ExpressionId,
         value: Option<&OwnedValue>,
     ) {
+        #[cfg(test)]
+        super::cb_retained_map_raw::take(self, expression, value);
+        self.retained_map_take(expression, value);
         if self.alias_cleanup.owning.active() {
             let span = self
                 .checker

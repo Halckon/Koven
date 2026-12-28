@@ -42,6 +42,7 @@ impl CompilationUnitOwnership {
         mut dataflow: dataflow::Analysis,
     ) -> Self {
         let successful = dataflow.diagnostics.is_empty() && typed.has_valid_type_facts();
+        let retained_map_choice = retained_map_choice::take_sealed(successful, &mut dataflow);
         // Like the call receipt, cover exactly its own marker during ordinary
         // publication, never a second deferred reason. Restore the actual
         // marker below even if the specialized intake is later vetoed.
@@ -283,6 +284,7 @@ impl CompilationUnitOwnership {
             owned_conditional_alias_cleanups,
             nested_callable_cleanups,
             retained_aliases,
+            retained_map_choice,
             conditional_alias_views,
             conditional_alias_cleanups,
             map_callback_choices: if successful && dataflow.deferred.is_empty() {

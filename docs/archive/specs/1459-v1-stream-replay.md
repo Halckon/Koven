@@ -9,7 +9,7 @@
 | 所属 Phase | 6，真实程序回放和运行成本 |
 | 语言规范 | [Guide v0.103](../../guide/README.md)，无语义变化 |
 | 批准依据 | 用户要求持续并行复写，集中交付，定向比较原版与性能 |
-| 前置 Spec | [SPEC-1449](1449-v1-program-replay.md) |
+| 前置 Spec | [SPEC-1491](1491-v1-program-replay.md) |
 
 ## 范围
 

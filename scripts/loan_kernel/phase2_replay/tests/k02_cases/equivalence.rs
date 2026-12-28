@@ -1,10 +1,10 @@
-//! 仅验证 SPEC-1410 清单中的直线整根操作。先按 B04 核过的同轮事实推演，
+//! 仅验证 K02 样例中的直线整根操作。先按 B04 核过的同轮事实推演，
 //! 再分别对照内核和前端。B06 的构造器限于带打印析构的 String，故只复用其轨迹校验。
 use super::*;
 use call_graph::{Body, Kind, Step, with_source};
 use host::bytes;
 use lang_frontend::{
-    name_resolution::{SymbolKind, UnitSymbolId},
+    name_resolution::{SymbolKind, UnitDeclaration, UnitSymbolId},
     ownership_checking::{
         UnitDropPoint, UnitDropTarget, UnitValueDeliveryKind, kernel_projection::project_function,
     },
@@ -25,8 +25,10 @@ type Diagnostic = (&'static str, Site, Site, Site);
 type Delivery = (UnitExpressionId, UnitExpressionId, UnitSymbolId, Span, Span);
 type NamedDrop = (UnitDropPoint, UnitSymbolId, Span);
 
-#[derive(Default)]
 struct Expected {
+    name_span: Span,
+    declaration: Span,
+    candidate: Vec<lang_frontend::diagnostic::Diagnostic>,
     errors: Vec<Diagnostic>,
     moves: Vec<Delivery>,
     drops: Vec<NamedDrop>,
@@ -41,6 +43,69 @@ enum State {
 struct Slot {
     symbol: UnitSymbolId,
     state: State,
+}
+
+// 右值不可用时写入不会生效，错误列表本身无法证明目标正确。
+fn transfer_matches(
+    step: &lang_frontend_kernel::input::Statement,
+    from: usize,
+    to: usize,
+    at: Site,
+    assignment: Option<(Site, Site)>,
+) -> bool {
+    match (&step.op, assignment) {
+        (Op::Transfer { from: src, to: dst }, None)
+            if *src == from && *dst == to && step.span == at =>
+        {
+            true
+        }
+        (Op::ReplaceFrom { source, to: dst }, Some((expr, target)))
+            if *dst == to
+                && step.span == expr
+                && source.name == Some(target)
+                && source.span == at
+                && source.local == from
+                && source.field.is_none()
+                && source.element.is_none()
+                && !source.receiver =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+// 构造序号跟随实例，移出位置留在原槽。自赋值不消费实例。
+fn transfer(
+    f: &output_host::Source<'_>,
+    slots: &mut [Slot],
+    value: lang_frontend::ast::ExpressionId,
+    to: usize,
+    step: &lang_frontend_kernel::input::Statement,
+    assignment: Option<(Span, Span)>,
+) -> Result<usize, String> {
+    let symbol = f.named_symbol(value)?;
+    let from = slots
+        .iter()
+        .position(|s| s.symbol == symbol)
+        .ok_or("unbound source")?;
+    let at = bytes(f.expression(value)?.span());
+    if !transfer_matches(
+        step,
+        from,
+        to,
+        at,
+        assignment.map(|(expr, target)| (bytes(expr), bytes(target))),
+    ) {
+        return Err("different transfer".into());
+    }
+    let State::Live(instance, _) = slots[from].state else {
+        return Err("expected an available resource".into());
+    };
+    if from != to {
+        slots[from].state = State::Moved(at);
+    }
+    Ok(instance)
 }
 
 fn event(owner: usize, init_index: usize, statement: usize, disposition: Disposition) -> Event {
@@ -71,7 +136,14 @@ fn obligation(owner: usize, init_index: usize) -> OwnerResources {
     }
 }
 
-// 只接受同轮选中的 take(own h) 和直接整根实参。相同签名不能代替声明身份。
+#[derive(Clone, Copy)]
+struct ExpectedCall<'a> {
+    site: Span,
+    declaration: &'a UnitDeclaration,
+    root: UnitSymbolId,
+}
+
+// 只接受同轮指定的一元消费声明和直接整根实参。中立参数表不携带声明身份。
 fn selected_call(
     f: &output_host::Source<'_>,
     site: &Step,
@@ -79,6 +151,7 @@ fn selected_call(
     slots: &[Slot],
     input: &Input,
     step: &lang_frontend_kernel::input::Statement,
+    expected: Option<&ExpectedCall<'_>>,
 ) -> Result<(usize, Delivery), String> {
     let Kind::Call(call) = &site.kind else {
         return Err("missing call".into());
@@ -95,7 +168,6 @@ fn selected_call(
     else {
         return Err("expected a direct unary call".into());
     };
-    let take = host::function(f.names, "take")?;
     let formal = f
         .typed
         .signatures()
@@ -108,6 +180,17 @@ fn selected_call(
         .iter()
         .position(|s| s.symbol == symbol)
         .ok_or("unbound argument")?;
+    let declaration = if let Some(want) = expected {
+        if want.site != site.span {
+            return Err("different call site".into());
+        }
+        if want.root != symbol {
+            return Err("different argument root".into());
+        }
+        want.declaration
+    } else {
+        host::function(f.names, "take")?
+    };
     let span = f.expression(arg.id.expression())?.span();
     let Some([parameter]) = input.callees.get(*callee).map(Vec::as_slice) else {
         return Err("expected one parameter".into());
@@ -116,9 +199,12 @@ fn selected_call(
         return Err("expected one operand".into());
     };
     if site.id != expression
-        || target != take.id()
+        || target != declaration.id()
+        || call.target_span != Some(declaration.name_span())
         || step.span != bytes(site.span)
         || formal.mode() != ParameterMode::Value
+        || arg.selected.parameter_index() != 0
+        || arg.selected.parameter_type() != formal.ty()
         || arg.selected.mode() != formal.mode()
         || f.typed.symbol_type(symbol) != Some(formal.ty())
         || actual.local != owner
@@ -133,16 +219,6 @@ fn selected_call(
         return Err("different call, formal or owner".into());
     }
     Ok((owner, (site.id, arg.id, symbol, span, formal.span())))
-}
-
-fn function_block(body: &Body<'_>) -> Result<UnitStatementId, String> {
-    let f = body.facts();
-    f.ast
-        .statements()
-        .iter()
-        .find(|(_, s)| s.span() == body.span() && matches!(s.payload(), Statement::Block { .. }))
-        .map(|(id, _)| UnitStatementId::new(f.unit, id))
-        .ok_or_else(|| "missing block".into())
 }
 
 // 内核的字节坐标不含 SourceId。投影时一并保留实际声明，禁止从待比较的 Body 补造来源。
@@ -185,6 +261,16 @@ fn check(
     body: &Body<'_>,
     projection: &Projected,
 ) -> Result<Expected, String> {
+    check_with_targets(unit, body, projection, None)
+}
+
+// 原清单仍只允许 take。显式清单按求值顺序逐条核销，不能按同签名函数名集合放行。
+fn check_with_targets(
+    unit: &call_graph::Unit<'_>,
+    body: &Body<'_>,
+    projection: &Projected,
+    targets: Option<&[ExpectedCall<'_>]>,
+) -> Result<Expected, String> {
     let f = body.facts();
     let input = &projection.input;
     let (text, declaration) = source_and_declaration(unit, body)?;
@@ -199,7 +285,7 @@ fn check(
     {
         return Err("projection source or declaration differs".into());
     }
-    let root = function_block(body)?.statement();
+    let root = body.block_id()?.statement();
     let statements = f.block(root)?;
     let params = body.signature().parameters();
     if !matches!(source.edge, Edge::Return)
@@ -211,13 +297,22 @@ fn check(
         .steps
         .iter()
         .filter(|s| matches!(s.kind, Kind::Call(_)));
+    let mut targets = targets.map(|entries| entries.iter());
     let mut slots: Vec<Slot> = vec![];
-    let mut expected = Expected::default();
+    let mut expected = Expected {
+        name_span: body.declaration().name_span(),
+        declaration,
+        candidate: vec![],
+        errors: vec![],
+        moves: vec![],
+        drops: vec![],
+    };
     let mut errors = vec![];
     let mut trace = vec![];
     let mut plan = FlowFlagPlan::default();
     let after = |id| UnitDropPoint::AfterStatement(UnitStatementId::new(f.unit, id));
     for (i, step) in block.statements.iter().enumerate() {
+        let mut instance = i;
         let (symbol, origin, span, mutable) = if let Some(param) = params.get(i) {
             let symbol = param.symbol().ok_or("unnamed parameter")?;
             let name = f.names.source_units()[f.unit.index()]
@@ -248,10 +343,12 @@ fn check(
                         return Err("missing local declaration".into());
                     };
                     let symbol = f.symbol_at(name, SymbolKind::Variable)?;
-                    if f.typed.construction(f.id(initializer)).is_none()
-                        || f.typed.expression_type(f.id(initializer)) != f.typed.symbol_type(symbol)
-                    {
-                        return Err("expected direct construction".into());
+                    if f.typed.expression_type(f.id(initializer)) != f.typed.symbol_type(symbol) {
+                        return Err("different initializer type".into());
+                    }
+                    if f.typed.construction(f.id(initializer)).is_none() {
+                        let to = slots.len();
+                        instance = transfer(f, &mut slots, initializer, to, step, None)?;
                     }
                     (symbol, name, stmt.span(), kind == VariableKind::Var)
                 }
@@ -264,15 +361,33 @@ fn check(
                             .iter()
                             .position(|s| s.symbol == symbol)
                             .ok_or("unbound target")?;
-                        let slot = &mut slots[owner];
-                        if !matches!(step.op, Op::ReplaceFresh(n) if n == owner)
-                            || step.span != bytes(f.expression(target)?.span())
-                            || f.typed.construction(f.id(value)).is_none()
-                            || f.typed.expression_type(f.id(value)) != f.typed.symbol_type(symbol)
-                            || matches!(slot.state, State::Released)
+                        let target = f.expression(target)?.span();
+                        if f.typed.expression_type(f.id(value)) != f.typed.symbol_type(symbol)
+                            || matches!(slots[owner].state, State::Released)
                         {
                             return Err("different replacement".into());
                         }
+                        if f.typed.construction(f.id(value)).is_none() {
+                            instance = transfer(
+                                f,
+                                &mut slots,
+                                value,
+                                owner,
+                                step,
+                                Some((f.expression(expression)?.span(), target)),
+                            )?;
+                            if matches!(slots[owner].state, State::Live(old, _) if old == instance)
+                            {
+                                // 自赋值仍是一次写入。只更新正式绑定的来源，不析构或重建实例。
+                                slots[owner].state = State::Live(instance, stmt.span());
+                                continue;
+                            }
+                        } else if !matches!(step.op, Op::ReplaceFresh(n) if n == owner)
+                            || step.span != bytes(target)
+                        {
+                            return Err("different replacement".into());
+                        }
+                        let slot = &mut slots[owner];
                         if let State::Live(init, origin) = slot.state {
                             trace.push(event(owner, init, i, Disposition::Overwrite));
                             plan.overwrites.insert((0, i), obligation(owner, init));
@@ -282,12 +397,16 @@ fn check(
                                 origin,
                             ));
                         }
-                        slot.state = State::Live(i, stmt.span());
+                        slot.state = State::Live(instance, stmt.span());
                         continue;
                     }
                     let site = calls.next().ok_or("missing B04 call")?;
+                    let target = targets
+                        .as_mut()
+                        .map(|entries| entries.next().ok_or("unlisted call"))
+                        .transpose()?;
                     let (owner, delivery) =
-                        selected_call(f, site, f.id(expression), &slots, input, step)?;
+                        selected_call(f, site, f.id(expression), &slots, input, step, target)?;
                     let (_, _, _, span, formal) = delivery;
                     let slot = &mut slots[owner];
                     match slot.state {
@@ -319,8 +438,8 @@ fn check(
         let owner = slots.len();
         let local = input.locals.get(owner).ok_or("missing slot")?;
         let class = host::type_class(f.typed, f.typed.symbol_type(symbol).ok_or("untyped root")?)?;
-        if !matches!(step.op, Op::Init(n) if n == owner)
-            || step.span != bytes(span)
+        if (instance == i
+            && (!matches!(step.op, Op::Init(n) if n == owner) || step.span != bytes(span)))
             || local.root != Root::Owned
             || local.scoped
             || local.mutable != mutable
@@ -329,7 +448,7 @@ fn check(
             return Err("different initialization".into());
         }
         let state = match class {
-            TypeClass::LexicalResource => State::Live(i, origin),
+            TypeClass::LexicalResource => State::Live(instance, origin),
             // 清单中唯一的 Pure 从未读取。前端在声明后释放，内核在返回表中单列。
             TypeClass::PureMoveOnly if i >= params.len() => {
                 plan.immediate
@@ -346,12 +465,15 @@ fn check(
         };
         slots.push(Slot { symbol, state });
     }
+    let (rejections, candidate) = candidate::replay(unit.snapshot.sources(), f, input)?;
     if calls.next().is_some()
+        || targets.is_some_and(|entries| entries.len() != 0)
         || slots.len() != input.locals.len()
-        || linear_diagnostics(input).map_err(|e| format!("{e:?}"))? != errors
+        || rejections != errors
     {
         return Err("different calls, roots or ordered rejections".into());
     }
+    expected.candidate = candidate;
     if errors.is_empty() {
         let returns = plan.returns.entry(0).or_default();
         for (owner, slot) in slots.iter().enumerate().rev() {
@@ -379,7 +501,7 @@ fn check(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Evidence {
     NoDropDue(usize),
-    Checked(usize),
+    Checked(usize, usize),
     MissingUnitDrops,
     Rejected(usize),
 }
@@ -403,7 +525,7 @@ fn check_rejected_take(unit: &call_graph::Unit<'_>, rows: &[Expected]) -> Result
     if !take.errors.is_empty()
         || !take.moves.is_empty()
         || parameter.symbol() != Some(*owner)
-        || *exit != function_block(&body)?
+        || *exit != body.block_id()?
         || !rejected_witness::matches_take(
             source,
             body.declaration().name(),
@@ -440,7 +562,28 @@ fn compare_product(
     if !owned.is_compatible_with(unit.validated) || !owned.deferred().is_empty() {
         return Err("incomplete ownership facts".into());
     }
+    // 先逐项核对完整候选，保留后续独立参考轨迹对错误来源与顺序的校验。
+    for row in rows {
+        if row.candidate.len() != row.errors.len()
+            || row.candidate.iter().any(|diagnostic| {
+                let at = diagnostic.primary_span();
+                at.source_id() != row.declaration.source_id()
+                    || at.start() < row.declaration.start()
+                    || at.end() > row.declaration.end()
+            })
+        {
+            return Err("diagnostic belongs to a different function".into());
+        }
+    }
+    if !rows
+        .iter()
+        .flat_map(|r| &r.candidate)
+        .eq(owned.diagnostics())
+    {
+        return Err("different structured diagnostics".into());
+    }
     let published = owned.diagnostics().is_empty();
+    let typed = unit.validated.types();
     let mut deliveries = owned.value_deliveries().iter();
     let mut drops = owned.drops().iter();
     let mut diagnostics = Vec::new();
@@ -467,6 +610,8 @@ fn compare_product(
                 return Err("missing or different handoff".into());
             }
         }
+        let mut lexical = 0;
+        let mut immediate = 0;
         for &(point, root, origin) in &row.drops {
             if !drops.next().is_some_and(|d| {
                 d.point() == point
@@ -476,11 +621,17 @@ fn compare_product(
             }) {
                 return Err("missing or different cleanup".into());
             }
+            // 覆盖和离开作用域都可能析构词法资源，不能仅按清理点的形态分类。
+            match host::type_class(typed, typed.symbol_type(root).ok_or("untyped cleanup")?)? {
+                TypeClass::LexicalResource => lexical += 1,
+                TypeClass::PureMoveOnly => immediate += 1,
+                _ => return Err("unexpected cleanup class".into()),
+            }
         }
         evidence.push(if row.drops.is_empty() {
             NoDropDue(row.moves.len())
         } else {
-            Checked(row.drops.len())
+            Checked(lexical, immediate)
         });
     }
     if deliveries.next().is_some() || drops.next().is_some() {
@@ -522,66 +673,7 @@ fn references(unit: &call_graph::Unit<'_>, names: &[&str]) -> Result<Vec<Expecte
     Ok(rows)
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Verified {
-    input: u64,
-    outcome: Evidence,
-}
-
-fn verify(source: &str, names: &[&str]) -> Result<Vec<Verified>, String> {
-    with_source(source, |unit| {
-        // 取实际参与本轮分析的完整源码。调用方附上的清单路径不能替代输入身份。
-        let user = unit.snapshot.parsed_files()[0].source_id();
-        let text = unit
-            .snapshot
-            .sources()
-            .source_text(user)
-            .map_err(host::message)?;
-        let input = fingerprint(text);
-        let outcomes = compare_unit(unit, &references(unit, names)?)?;
-        Ok(outcomes
-            .into_iter()
-            .map(|outcome| Verified { input, outcome })
-            .collect())
-    })
-}
-
-// 只有原路径、原函数都有完整证据才允许准入。拆出的 take 不能替代原单元。
-fn admitted(cases: &[Unit], rows: &[(&str, &str, Verified)]) -> bool {
-    let mut actual = rows.iter();
-    for unit in cases {
-        for (name, scope, outcome) in &unit.rows {
-            if *scope != Required {
-                continue;
-            }
-            let Some(&(path, function, ref evidence)) = actual.next() else {
-                return false;
-            };
-            if path != unit.path || function != name || evidence.input != unit.input {
-                return false;
-            }
-            match (outcome, &evidence.outcome) {
-                (AgreeDiagnostics { rejected_count }, Rejected(n)) if rejected_count == n => {}
-                (
-                    AgreeAcceptedAndCleanup {
-                        lexical_drops: 0,
-                        immediate_releases: 0,
-                    },
-                    NoDropDue(_),
-                ) => {}
-                (
-                    AgreeAcceptedAndCleanup {
-                        lexical_drops,
-                        immediate_releases,
-                    },
-                    Checked(n),
-                ) if lexical_drops + immediate_releases == *n => {}
-                _ => return false,
-            }
-        }
-    }
-    actual.next().is_none()
-}
+use admission::{admitted, verify, verify_product};
 
 fn isolated_source() -> &'static str {
     REJECTED
@@ -619,13 +711,13 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     let rejected = "k02_cases/rejected.ko";
     assert_eq!(
         rows.iter()
-            .map(|&(path, name, verified)| (path, name, verified.outcome))
+            .map(|&(path, name, ref verified)| (path, name, verified.outcome()))
             .collect::<Vec<_>>(),
         [
-            (accepted, "take", Checked(1)),
+            (accepted, "take", Checked(1, 0)),
             (accepted, "consumeWhole", NoDropDue(1)),
             (accepted, "reinitialize", NoDropDue(2)),
-            (accepted, "multipleLocals", Checked(3)),
+            (accepted, "multipleLocals", Checked(2, 1)),
             (rejected, "take", MissingUnitDrops),
             (rejected, "repeatedMove", Rejected(1)),
             (rejected, "interleavedErrors", Rejected(2)),
@@ -635,14 +727,17 @@ fn all_required_rows_keep_the_original_unit_gap_visible() -> Result<(), String> 
     assert!(!admitted(&cases, &rows));
     assert!(!admitted(&cases, &rows[..4]));
     let [isolated_take] = verify(isolated_source(), &["take"])?.try_into().unwrap();
-    assert_eq!(isolated_take.outcome, Checked(1));
-    assert_ne!(isolated_take.input, rows[4].2.input);
-    let mut replaced = rows.clone();
-    replaced[4].2 = isolated_take;
+    assert_eq!(isolated_take.outcome(), Checked(1, 0));
+    assert_ne!(isolated_take.input(), rows[4].2.input());
+    // 先保留原单元的核销结果，替换反例也通过后再输出。
+    let receipt = admission::receipt(&cases, &rows);
+    let mut replaced = rows;
+    replaced[4].2 = isolated_take.clone();
     assert!(!admitted(&cases, &replaced));
-    // 即使目标行本来就是 Checked(1)，同名同结论也不能替换整份输入。
+    // 即使目标行本来就是 Checked(1, 0)，同名同结论也不能替换整份输入。
     replaced[0].2 = isolated_take;
     assert!(!admitted(&cases[..1], &replaced[..4]));
+    println!("{receipt}");
     Ok(())
 }
 
@@ -710,8 +805,7 @@ fn unpublished_take_still_requires_its_own_lexical_drop() -> Result<(), String> 
         );
         let (point, parameter, origin) = rows[0].drops[0];
         let (call, _, other, moved, _) = rows[1].moves[0];
-        let wrong_exit =
-            UnitDropPoint::AfterStatement(function_block(&unit.function("repeatedMove")?)?);
+        let wrong_exit = UnitDropPoint::AfterStatement(unit.function("repeatedMove")?.block_id()?);
         // 截出的 take 仍在原位置。数值相同的字节区间不能抵消另一份 SourceMap 的身份。
         let [foreign] = with_source(isolated_source(), |other| references(other, &["take"]))?
             .try_into()
@@ -865,3 +959,12 @@ fn repeated_rejections_keep_the_successful_move_of_the_new_value() -> Result<(),
 
 #[path = "unit_review.rs"]
 mod unit_review;
+
+#[path = "call_targets.rs"]
+mod call_targets;
+
+#[path = "admission.rs"]
+mod admission;
+
+#[path = "candidate.rs"]
+mod candidate;

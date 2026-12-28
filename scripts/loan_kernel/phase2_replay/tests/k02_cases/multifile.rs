@@ -7,21 +7,57 @@ use lang_frontend::{
 
 const TEMPLATE: &str = include_str!("project/Transfer.ko.in");
 
-fn project(faults: [bool; 2], reverse: bool) -> Result<(), String> {
+// SPEC-1480：沿逻辑文件和模板中的声明顺序投影。中立坐标没有文件身份，须在本轮原文件内还原。
+fn project_diagnostics(
+    snapshot: &UnitNameSnapshot,
+    typed: &CompilationUnitTypes,
+) -> Result<Vec<lang_frontend::diagnostic::Diagnostic>, String> {
+    let sources = snapshot.sources();
+    let names = snapshot.names();
+    let mut diagnostics = vec![];
+    for file in snapshot.parsed_files() {
+        let text = sources
+            .source_text(file.source_id())
+            .map_err(host::message)?;
+        for name in ["take", "transfer"] {
+            let decl = host::function_in_source(names, file.source_id(), name)?;
+            let f = output_host::Source {
+                ast: file.ast(),
+                names,
+                typed,
+                unit: decl.source_unit(),
+            };
+            let projection = project_function(text, f.ast, names, typed, decl)?;
+            let input = projection.single()?;
+            let (_, selected) = candidate::replay(sources, &f, input)?;
+            diagnostics.extend(selected);
+        }
+    }
+    Ok(diagnostics)
+}
+
+fn project_sources() -> [String; 2] {
+    [("a", "b"), ("b", "a")].map(|(package, peer)| {
+        TEMPLATE
+            .replace("@PACKAGE@", package)
+            .replace("@PEER@", peer)
+    })
+}
+
+enum Calls {
+    Unary([bool; 2]),
+    Named { order: [usize; 3], rejected: bool },
+}
+
+fn project(texts: [&str; 2], reverse: bool, calls: Calls) -> Result<(), String> {
     let mut sources = SourceMap::new();
     let mut descriptors = vec![];
     let mut users = vec![];
     for i in if reverse { [1, 0] } else { [0, 1] } {
-        let (package, peer) = [("a", "b"), ("b", "a")][i];
+        let package = ["a", "b"][i];
         let path = format!("{package}/Transfer.ko");
-        let mut text = TEMPLATE
-            .replace("@PACKAGE@", package)
-            .replace("@PEER@", peer);
-        if faults[i] {
-            text = text.replace("send(y)", "send(x)");
-        }
         let id = sources
-            .add_source(format!("src/{path}"), text)
+            .add_source(format!("src/{path}"), texts[i])
             .map_err(host::message)?;
         descriptors.push(UnitSourceDescriptor::new("src", path, id));
         users.push(id);
@@ -36,12 +72,30 @@ fn project(faults: [bool; 2], reverse: bool) -> Result<(), String> {
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = snapshot.validated_names().unwrap();
+    let mut diagnostics = project_diagnostics(&snapshot, typed.types())?;
     let analyze = || {
         check_compilation_unit_ownership(sources, &inputs, names, &types, &typed)
             .map_err(host::message)
     };
     let owned = analyze()?;
     assert!(owned.is_compatible_with(&typed));
+    assert_eq!(diagnostics.as_slice(), owned.diagnostics());
+    let faults = match calls {
+        Calls::Unary(faults) => faults,
+        Calls::Named { order, rejected } => {
+            return check_named(sources, &users, texts, &owned, order, rejected);
+        }
+    };
+    if diagnostics.len() == 2 {
+        // 两条诊断只有文件身份不同，交换后所有字节坐标仍然相同。
+        diagnostics.swap(0, 1);
+        assert_ne!(diagnostics.as_slice(), owned.diagnostics());
+        diagnostics.swap(0, 1);
+    }
+    if let Some(first) = diagnostics.first_mut() {
+        first.add_note("unexpected detail").map_err(host::message)?;
+        assert_ne!(diagnostics.as_slice(), owned.diagnostics());
+    }
     let observe = |owned| shadow_for(&snapshot, typed.types(), &users, owned);
     let mut rows = observe(&owned);
     let expected = expected_report(&users, faults);
@@ -299,8 +353,103 @@ fn matches_errors(owned: &CompilationUnitOwnership, errors: &[[Span; 3]]) -> boo
 fn same_coordinates_do_not_authorize_a_different_file_or_analysis() -> Result<(), String> {
     for reverse in [false, true] {
         for faults in [[false, false], [true, false], [false, true], [true, true]] {
-            project(faults, reverse)?;
+            let mut texts = project_sources();
+            for (text, bad) in texts.iter_mut().zip(faults) {
+                if bad {
+                    *text = text.replace("send(y)", "send(x)");
+                }
+            }
+            project(
+                texts.each_ref().map(String::as_str),
+                reverse,
+                Calls::Unary(faults),
+            )?;
         }
+    }
+    Ok(())
+}
+
+// SPEC-1481：期望由源码中的拼写和本轮实参顺序给出，不从正式诊断或调用合同反推。
+fn check_named(
+    sources: &SourceMap,
+    users: &[SourceId],
+    [caller, peer]: [&str; 2],
+    owned: &CompilationUnitOwnership,
+    order: [usize; 3],
+    rejected: bool,
+) -> Result<(), String> {
+    let formals = ["one", "two", "six"].map(|name| {
+        let parameter = format!("own {name}: Handle");
+        let start = peer.find(&parameter).unwrap();
+        sources
+            .span(users[1], start, start + parameter.len())
+            .unwrap()
+    });
+    let args = owned.call_argument_contracts();
+    assert_eq!(args.len(), 5);
+    let mut errors = vec![];
+    let mut positions = caller.match_indices(" = /*中😀*/ ");
+    let operands = order.map(|_| {
+        let (start, prefix) = positions.next().unwrap();
+        let at = start + prefix.len();
+        sources.span(users[0], at, at + 1).unwrap()
+    });
+    for (i, index) in order.into_iter().enumerate() {
+        let arg = args[i];
+        assert_eq!(arg.call(), args[0].call());
+        assert_eq!(arg.argument_span(), operands[i]);
+        assert_eq!(arg.parameter_index(), index);
+        assert_eq!(arg.parameter_span(), Some(formals[index]));
+        if rejected && i != 0 {
+            errors.push([operands[i], operands[0], formals[index]]);
+        }
+    }
+    assert!(matches_errors(owned, &errors));
+    if rejected {
+        assert_unpublished(owned);
+        errors.swap(0, 1);
+        assert!(!matches_errors(owned, &errors), "reordered operands");
+        errors.swap(0, 1);
+        errors[0][2] = errors[1][2];
+        assert!(!matches_errors(owned, &errors), "wrong selected parameter");
+    } else {
+        assert!(owned.clone().validate().is_ok());
+    }
+    Ok(())
+}
+
+#[test]
+fn named_edits_preserve_argument_order_and_current_formals() -> Result<(), String> {
+    let [caller, peer] = project_sources();
+    let caller = caller.replace(
+        "    send(x)\n    send(y)\n",
+        include_str!("project/NamedCall.ko.in"),
+    );
+    let peer = peer.replace(
+        "own h: Handle",
+        concat!("\n", include_str!("project/NamedParameters.ko.in")),
+    );
+    let broken = |a: &str, b: &str| {
+        caller
+            .replace("two = /*中😀*/ y", &format!("{a} = /*中😀*/ x"))
+            .replace("one = /*中😀*/ z", &format!("{b} = /*中😀*/ x"))
+    };
+    let first = broken("two", "one");
+    let swapped = broken("one", "two");
+    let shifted = peer.replace("fun take(\n", "fun take(\n\n").replacen(
+        "    /*中😀*/ own",
+        "    /*中😀*/ /*中😀*/ own",
+        2,
+    );
+    // 对应 named_edits。打开未修改的声明、关闭已修正的调用方不改变离线源码。
+    for (call, declaration, order, rejected) in [
+        (&first, &peer, [2, 1, 0], true),
+        (&swapped, &peer, [2, 0, 1], true),
+        (&swapped, &shifted, [2, 0, 1], true),
+        (&swapped, &peer, [2, 0, 1], true),
+        (&caller, &peer, [2, 1, 0], false),
+    ] {
+        project([call, declaration], false, Calls::Named { order, rejected })?;
     }
     Ok(())
 }

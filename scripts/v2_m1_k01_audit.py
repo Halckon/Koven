@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -342,6 +343,69 @@ def review_k02(report: AuditReport, ledger: dict) -> dict:
     return {"matched": matched, "measured": measured, "net_minutes": net, "status": status}
 
 
+# The replay test passes when it detects the known missing cleanup. Its exit
+# status alone says nothing about readiness.
+K02_TEST = "equivalence::all_required_rows_keep_the_original_unit_gap_visible"
+
+
+def replay_k02() -> dict:
+    output = subprocess.check_output([
+        "cargo", "test", "--offline", "--locked", "--manifest-path",
+        "scripts/loan_kernel/phase2_replay/Cargo.toml", "--test", "k02_eligibility",
+        K02_TEST, "--", "--exact", "--show-output",
+    ], cwd=REPO_ROOT, text=True)
+    lines = [line for line in output.splitlines() if line.startswith("K02_REPLAY")]
+    if len(lines) != 1:
+        raise ValueError("expected exactly one K02 replay receipt")
+    match = re.fullmatch(
+        r"K02_REPLAY required=([0-9]+) excluded=([0-9]+) cleanup=([0-9]+) rejected=([0-9]+) "
+        r"missing=([^ ]+) admitted=(true|false)", lines[0])
+    if not match:
+        raise ValueError("invalid K02 replay format")
+
+    required, excluded, cleanup, rejected = map(int, match.groups()[:4])
+    missing = [] if match[5] == "-" else match[5].split(",")
+    admitted = match[6] == "true"
+    # SPEC-1410 fixes the denominator even if a row lacks published facts.
+    if ((required, excluded, rejected) != (7, 5, 2)
+            or cleanup + rejected + len(missing) != required
+            # Only take is accepted inside the fixed rejected unit. An excluded
+            # or rejected function cannot stand in for that cleanup obligation.
+            or missing not in ([], ["k02_cases/rejected.ko#take"])
+            or (admitted and missing)):
+        raise ValueError("inconsistent K02 replay evidence")
+    return {"required": required, "excluded": excluded, "cleanup": cleanup, "rejected": rejected,
+            "missing": missing, "admitted": admitted}
+
+
+def preflight_k02(report: AuditReport, review: dict) -> dict:
+    replay = replay_k02()
+    reasons = []
+    if report.m1_gate_status != "PROCEED_K01_REVIEW":
+        reasons.append(report.m1_gate_status)
+    if review["status"] != "POSITIVE_DELTA":
+        reasons.append(review["status"])
+    if not replay["admitted"]:
+        reasons.append("MISSING_UNIT_DROPS" if replay["missing"] else "REPLAY_NOT_ADMITTED")
+    return {"status": "HOLD" if reasons else "MANUAL_REVIEW", "production_authorized": False,
+            "reasons": reasons, "replay": replay}
+
+
+def preflight_markdown(check: dict) -> str:
+    rows = check["replay"]
+    summary = [
+        f"### K02 preflight — {check['status']}",
+        "This result does not authorize production takeover or change ADR-0048.",
+        f"Current checkout replay — {rows['required']} required, {rows['excluded']} excluded, "
+        f"{rows['cleanup']} cleanup checks, {rows['rejected']} rejected functions verified.",
+    ]
+    if check["reasons"]:
+        summary.append("Blocking evidence — " + ", ".join(check["reasons"]))
+    if rows["missing"]:
+        summary.append("Missing UnitDrops — " + ", ".join(f"`{item}`" for item in rows["missing"]))
+    return "\n\n".join(summary)
+
+
 def format_markdown(report: AuditReport) -> str:
     dp = report.dual_path_cost
     lines = [
@@ -453,7 +517,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--k02-review", type=Path,
         help="Reconcile this window with an explicit, per-fix K02 cost review.",
     )
+    parser.add_argument(
+        "--k02-preflight", action="store_true",
+        help="With --k02-review, run only the offline K02 manifest replay. Exit 1 on hold, 2 on invalid evidence.",
+    )
     args = parser.parse_args(argv)
+    if args.k02_preflight:
+        if not args.k02_review:
+            parser.error("--k02-preflight requires --k02-review")
+        if not 0 <= args.threshold <= 1:
+            parser.error("--threshold must be between 0 and 1")
 
     if args.k02_review:
         # Two ranges can have the same fixes but different rollout costs.
@@ -461,20 +534,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if len(endpoints) != 2 or not all(endpoints) or "..." in args.rev_range:
             parser.error("expected base..head for a K02 review")
         try:
-            args.rev_range = "..".join(
+            base, head = (
                 subprocess.check_output(
                     ["git", "rev-parse", "--verify", "--end-of-options", rev + "^{commit}"],
                     cwd=REPO_ROOT, text=True,
                 ).strip()
                 for rev in endpoints
             )
-        except subprocess.CalledProcessError:
+        except (OSError, subprocess.CalledProcessError):
             parser.error("cannot resolve the K02 window")
-    raw = run_git_numstat(args.rev_range)
+        # A..B also accepts unrelated histories and backwards ranges. Neither
+        # measures the effort between two successive states of the project.
+        try:
+            subprocess.check_output(["git", "merge-base", "--is-ancestor", base, head], cwd=REPO_ROOT)
+        except OSError as exc:
+            parser.error(f"cannot verify the K02 window history: {exc}")
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                parser.error("cannot verify the K02 window history")
+            parser.error("K02 base must be a strict ancestor of head")
+        if base == head:
+            parser.error("K02 base must be a strict ancestor of head")
+        args.rev_range = f"{base}..{head}"
+    try:
+        raw = run_git_numstat(args.rev_range, REPO_ROOT)
+    except (OSError, UnicodeError, subprocess.CalledProcessError) as exc:
+        parser.error(f"cannot read audit window history: {exc}")
     commits = parse_git_numstat_text(raw)
     report = audit_commits(commits, rev_range=args.rev_range, threshold=args.threshold)
 
-    review = None
+    review = preflight = None
     if args.k02_review:
         try:
             ledger = load_unique_json(args.k02_review.read_bytes())
@@ -482,8 +571,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
 
+        if args.k02_preflight:
+            try:
+                preflight = preflight_k02(report, review)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                parser.error(f"K02 replay failed: {exc}")
+
     if args.json:
         result = asdict(report)
+        if preflight:
+            result["k02_preflight"] = preflight
         if review:
             result["k02_review"] = review
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -496,7 +593,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                   f"measured pairs {review['measured']}, "
                   f"net minutes {net if net is not None else 'unknown'} "
                   f"(`{review['status']}`).")
-    return 0
+        if preflight:
+            print()
+            print(preflight_markdown(preflight))
+    return 1 if preflight and preflight["status"] == "HOLD" else 0
 
 
 if __name__ == "__main__":

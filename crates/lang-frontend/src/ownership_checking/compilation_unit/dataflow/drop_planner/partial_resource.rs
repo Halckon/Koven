@@ -9,6 +9,7 @@ mod early_exit;
 mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
 pub(super) mod fresh_loop;
+mod guarded;
 mod multi;
 mod observation;
 mod peer_exit;
@@ -385,6 +386,9 @@ pub(super) struct Preparation {
     pub(super) loop_receipts:
         BTreeMap<UnitExpressionId, crate::ownership_checking::PreparedLoopResource>,
     pending: Option<ReturnCandidate>,
+    guarded_watch: Option<Box<guarded::Watch>>,
+    guarded_pending: Option<Box<guarded::Watch>>,
+    guarded_indexed: bool,
     late_peer_rows: [Option<peer_exit::PeerExit>; 2],
     suffix_binding: Option<ValueState>,
     suffix_finished: Option<observation::suffix_receipt::ObservedSuffix>,

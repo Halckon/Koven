@@ -114,14 +114,16 @@ impl Checker<'_, '_> {
         checked().is_some()
     }
 
-    /// An independently formed literal String crosses the ordinary provider
-    /// without being touched until one authenticated synchronous Shared print
-    /// retires it. This proof only supplements the scalar surrounding shape;
-    /// the exact provider edges and all ordinary subset gates remain mandatory.
+    /// An independently formed literal String crosses the ordinary provider.
+    /// The old single suffix print is unchanged. The one bounded in-loop
+    /// print must independently end its child loan without retiring the owner.
+    /// Exact provider edges and all ordinary subset gates remain mandatory.
     pub(super) fn independent_held_string(
         &self,
         local: StatementId,
         observer: StatementId,
+        statement: StatementId,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
     ) -> bool {
         use lang_frontend::{
             name_resolution::UnitReferenceTarget, ownership_checking::UnitDropTarget,
@@ -193,13 +195,27 @@ impl Checker<'_, '_> {
             let mut uses = refs[start..start + end]
                 .iter()
                 .filter(|reference| reference.target() == &UnitReferenceTarget::Symbol(symbol));
-            let only = uses.next()?;
-            if uses.next().is_some()
-                || only.source_unit() != inputs.source_unit
-                || only.span() != expected
-                || expected.source_id() != scope.source_id()
-            {
-                return None;
+            let first = uses.next()?;
+            let matches = |source_unit, actual, span: lang_frontend::source::Span| {
+                source_unit == inputs.source_unit
+                    && actual == span
+                    && span.source_id() == scope.source_id()
+            };
+            match uses.next() {
+                None if matches(first.source_unit(), first.span(), expected) => (),
+                Some(last)
+                    if uses.next().is_none()
+                        && matches(last.source_unit(), last.span(), expected) =>
+                {
+                    let inner = self.held_child_print(statement, plan, *name, ty, symbol)?;
+                    let inner_span = ast.expressions().get(inner.expression()).ok()?.span();
+                    if !matches(first.source_unit(), first.span(), inner_span)
+                        || inner_span.end() >= expected.start()
+                    {
+                        return None;
+                    }
+                }
+                _ => return None,
             }
             // The shared print receipt checks its own exact CallReturn row.
             // Reject any competing owner drop somewhere else in this scope.
@@ -220,6 +236,142 @@ impl Checker<'_, '_> {
                 .then_some(())
         };
         checked().is_some()
+    }
+
+    /// Authenticate exactly one actual held print in the two-print literal Array
+    /// loop, independently of its position; the other prints the provider binding.
+    fn held_child_print(
+        &self,
+        statement: StatementId,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+        name: lang_frontend::source::Span,
+        ty: lang_frontend::type_checking::UnitTypeId,
+        held: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Option<lang_frontend::type_checking::UnitExpressionId> {
+        use lang_frontend::{
+            ownership_checking::{UnitDropPoint, UnitIterationSourceAccess, UnitLoanTarget},
+            parser::StringPart,
+            type_checking::{
+                BuiltinType, ContainerConstructionKind, IterationProvider, ParameterMode,
+                SequentialContainerKind, UnitSequentialIterationBinding, UnitStatementId,
+            },
+        };
+        let inputs = self.inputs;
+        let ast = inputs.parsed.ast();
+        let Statement::For { source, body, .. } = ast.statements().get(statement).ok()?.payload()
+        else {
+            return None;
+        };
+        let desc = plan.descriptor();
+        let UnitSequentialIterationBinding::Name(element) = desc.binding() else {
+            return None;
+        };
+        if desc.statement() != UnitStatementId::new(inputs.source_unit, statement)
+            || desc.source() != self.id(*source)
+            || desc.provider() != IterationProvider::Sequential(SequentialContainerKind::Array)
+            || self.c(desc.element_type()) != ty
+            || plan.source_access() != UnitIterationSourceAccess::Temporary
+            || plan.source() != Some(&UnitLoanTarget::Temporary(desc.source()))
+            || *element == held
+        {
+            return None;
+        }
+        let Expression::Call { arguments, .. } = ast.expressions().get(*source).ok()?.payload()
+        else {
+            return None;
+        };
+        let [literal] = arguments.as_slice() else {
+            return None;
+        };
+        let constructor = inputs.typed.container_construction(desc.source())?;
+        if constructor.kind() != ContainerConstructionKind::ListForm
+            || constructor.container() != SequentialContainerKind::Array
+            || constructor.parameter_modes() != [ParameterMode::Value]
+            || !matches!(ast.expressions().get(literal.value).ok()?.payload(),
+                Expression::String { parts } if parts.iter().all(|part| matches!(part, StringPart::Text(_))))
+        {
+            return None;
+        }
+        let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
+            return None;
+        };
+        let [prefix, guard] = elements.as_slice() else {
+            return None;
+        };
+        if !matches!(
+            ast.statements().get(*prefix).ok()?.payload(),
+            Statement::LocalVariable { .. }
+        ) {
+            return None;
+        }
+        let stmt_expr = |stmt| match ast.statements().get(stmt).ok()?.payload() {
+            Statement::Expression { expression } => Some(*expression),
+            _ => None,
+        };
+        let Expression::If {
+            condition,
+            then_branch,
+            else_branch: None,
+            ..
+        } = ast.expressions().get(stmt_expr(*guard)?).ok()?.payload()
+        else {
+            return None;
+        };
+        if !matches!(
+            self.expression_type(*condition)
+                .and_then(|ty| self.kind(ty)),
+            Some(lang_frontend::type_checking::UnitTypeKind::Builtin(
+                BuiltinType::Boolean
+            ))
+        ) {
+            return None;
+        }
+        let Statement::ControlBody { elements } =
+            ast.statements().get(*then_branch).ok()?.payload()
+        else {
+            return None;
+        };
+        let [first, second] = elements.as_slice() else {
+            return None;
+        };
+        let (provider_print, held_print, receipt) = match (
+            self.authenticated_string_print_loan(*first, name, ty),
+            self.authenticated_string_print_loan(*second, name, ty),
+        ) {
+            (Some(receipt), None) => (*second, *first, receipt),
+            (None, Some(receipt)) => (*first, *second, receipt),
+            _ => return None,
+        };
+        let provider = stmt_expr(provider_print)?;
+        let Expression::Call { arguments, .. } = ast.expressions().get(provider).ok()?.payload()
+        else {
+            return None;
+        };
+        let [arg] = arguments.as_slice() else {
+            return None;
+        };
+        if !matches!(
+            ast.expressions().get(arg.value).ok()?.payload(),
+            Expression::Name
+        ) || self.reference(arg.value) != Some(*element)
+            || !inputs
+                .typed
+                .call(self.id(provider))
+                .is_some_and(|call| call.prints_line() && !call.aborts())
+        {
+            return None;
+        }
+        let (symbol, argument, call) = receipt;
+        let index = inputs.drop_index?;
+        if symbol != held
+            || call != self.id(stmt_expr(held_print)?)
+            || !index
+                .emission_rows(UnitDropPoint::CallReturn(call), inputs.owned.drops())
+                .is_empty()
+        {
+            return None;
+        }
+        Some(argument)
     }
 
     /// Shape only: exclude calls, owners and nested control flow from the

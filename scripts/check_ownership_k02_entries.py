@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K02 正式诊断基线。单文件用新进程关闭、开启、再关闭 CLI 影子。
-项目启用 CLI 影子，同一 LSP 会话连续编辑。LSP 均作旧路径对照，不验证生产回退。
+项目启用 CLI 影子，关闭覆盖时另核对关闭影子的结果，同一 LSP 会话连续编辑。LSP 均作旧路径对照，不验证生产回退。
 """
 
 import argparse
@@ -24,13 +24,13 @@ MARKER = "/*中😀*/ "
 
 
 def moved_value(use, move, parameter):
+    details = [{"kind": "label", "location": move, "message": "value was moved here"}]
+    if parameter is not None:
+        details.append({"kind": "label", "location": parameter, "message": "selected parameter declared here"})
     return {
         "schema": "koven.diagnostic", "version": 1, "severity": "error",
         "code": "L0131", "message": "use of moved value", "primary": use,
-        "details": [
-            {"kind": "label", "location": move, "message": "value was moved here"},
-            {"kind": "label", "location": parameter, "message": "selected parameter declared here"},
-        ],
+        "details": details,
     }
 
 
@@ -113,7 +113,7 @@ def lsp_publication(lsp, path, source, env):
     return published
 
 
-def cli_check(cli, root, args, env, diag, cleanup):
+def cli_check(cli, root, args, env, diag, accepted):
     result = subprocess.run([cli, "--message-format=json", "check", *args],
                             cwd=root, env=env, capture_output=True, timeout=60)
     if result.returncode != int(bool(diag)) or result.stdout:
@@ -123,13 +123,16 @@ def cli_check(cli, root, args, env, diag, cleanup):
         header, sep, raw = raw.partition(b"\n")
         # CLI 影子统计覆盖面比拟接管清单更宽，excluded 也有报告。
         if not sep or shadow.parse(header.decode()) != shadow.K02Report(
-            functions=diag + cleanup, agree_diag=diag, agree_cleanup=cleanup
+            functions=diag + accepted, agree_diag=diag,
+            agree_cleanup=0 if diag else accepted, without_unit_drops=accepted if diag else 0,
         ):
             raise ValueError(f"{args}: unexpected K02 report: {header!r}")
+    elif any(line.startswith(b"ownership-shadow") for line in raw.splitlines()):
+        raise ValueError(f"{args}: shadow report while disabled")
     return raw
 
 
-def check(cli, lsp, path, diag, cleanup, marker=""):
+def check(cli, lsp, path, diag, accepted, marker=""):
     source = path.read_bytes().decode()
     expected = expected_errors(path, source, marker) if diag else []
     on = shadow.k02_environment(dict(os.environ))
@@ -137,7 +140,7 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
     del off[shadow.SWITCH]
     baseline = None
     for mode, env in (("off", off), ("on", on), ("off-again", off)):
-        raw = cli_check(cli, path.parent, ["./" + path.name], env, diag, cleanup)
+        raw = cli_check(cli, path.parent, ["./" + path.name], env, diag, accepted)
         if baseline is None:
             baseline = raw
         elif raw != baseline:
@@ -147,26 +150,87 @@ def check(cli, lsp, path, diag, cleanup, marker=""):
     print(f"{path.name}: CLI shadow off/on/off, LSP control, diagnostics={len(expected)}")
 
 
-def transfer_error(root, caller, peer):
-    def anchor(file, line, prefix, spelling):
-        loc = location(file, file.read_text(encoding="utf-8"), line, prefix, spelling)
-        return {**loc, "source": file.relative_to(root).as_posix()}
-
-    return moved_value(anchor(caller, 10, "    send(", "x"), anchor(caller, 9, "    send(", "x"),
-                       anchor(peer, 5, "fun take(", "own h: Handle"))
+def project_location(root, file, text, line, prefix, spelling):
+    loc = location(file, text, line, prefix, spelling)
+    return {**loc, "source": file.relative_to(root).as_posix()}
 
 
-def check_project(cli, lsp, root):
-    """同一 source-set 中依次引入两处错误，再逐个修复。每次发布都与真实项目检查对照。"""
+def transfer_edits(root, originals):
+    errors = {}
+    for version, path in product((1, 2), originals):
+        text = originals[path]
+        if version == 1:
+            text = text.replace("send(y)", "send(x)")
+            peer, = originals.keys() - {path}
+            errors[path] = moved_value(
+                project_location(root, path, text, 10, "    send(", "x"),
+                project_location(root, path, text, 9, "    send(", "x"),
+                project_location(root, peer, originals[peer], 5, "fun take(", "own h: Handle"),
+            )
+        else:
+            del errors[path]
+        yield path, version, text, list(errors.values())
+
+
+def named_edits(root, originals):
+    """同一调用三次交付 x。先互换实参名，再只改被调方声明，核对两条形参标签。"""
+    caller, peer = originals
+    declaration = originals[peer]
+
+    def broken_call(order):
+        text = originals[caller].replace(f"two = {MARKER}y", f"{order[0]} = {MARKER}x")
+        return text.replace(f"one = {MARKER}z", f"{order[1]} = {MARKER}x")
+
+    def diagnostics(text, order, declaration, *, shift=0, marker=MARKER):
+        prior = project_location(root, caller, text, 11, f"        six = {MARKER}", "x")
+        errors = []
+        for line, name in enumerate(order, 12):
+            use = project_location(root, caller, text, line, f"        {name} = {MARKER}", "x")
+            formal = project_location(root, peer, declaration, {"one": 6, "two": 7}[name] + shift,
+                                      f"    {marker}", f"own {name}: Handle")
+            errors.append(moved_value(use, prior, formal))
+        return errors
+
+    initial = ("two", "one")
+    first = broken_call(initial)
+    yield caller, 1, first, diagnostics(first, initial, declaration)
+    order = ("one", "two")
+    text = broken_call(order)
+    errors = diagnostics(text, order, declaration)
+    yield caller, 2, text, errors
+
+    # 调用方停在 v2。两条标签同时改变行和 UTF-16 列，关闭覆盖后回到 source-set 基线。
+    yield peer, 1, declaration, errors
+    shifted = declaration.replace("fun take(\n", "fun take(\n\n")
+    shifted = shifted.replace(f"    {MARKER}own", f"    {MARKER * 2}own", 2)
+    yield peer, 3, shifted, diagnostics(text, order, shifted, shift=1, marker=MARKER * 2)
+    yield peer, None, declaration, errors
+    yield caller, 3, originals[caller], []
+    yield caller, None, originals[caller], []
+
+
+def project_sources(root, *, named):
+    template = (CASES / "project/Transfer.ko.in").read_text(encoding="utf-8")
+    caller, peer = [root / f"src/{pkg}/Transfer.ko" for pkg in ("a", "b")]
+    sources = {p: template.replace("@PACKAGE@", p.parent.name).replace("@PEER@", other.parent.name)
+               for p, other in [(caller, peer), (peer, caller)]}
+    if named:
+        # 离线候选复用完全相同的跨文件参数与调用，包括 Unicode 定位标记。
+        params = (CASES / "project/NamedParameters.ko.in").read_text(encoding="utf-8")
+        call = (CASES / "project/NamedCall.ko.in").read_text(encoding="utf-8")
+        sources[peer] = sources[peer].replace("own h: Handle", "\n" + params)
+        sources[caller] = sources[caller].replace("    send(x)\n    send(y)\n", call)
+    return sources
+
+
+def check_project(cli, lsp, root, *, named=False):
+    """每次真实项目检查的结果都与同一 LSP 会话的对应发布逐项对照。"""
     manifest = root / "project.toml"
     manifest.write_text(MANIFEST, encoding="utf-8")
-    template = (CASES / "project/Transfer.ko.in").read_text(encoding="utf-8")
-    files = [root / f"src/{pkg}/Transfer.ko" for pkg in ("a", "b")]
-    originals = {}
-    for path, peer in zip(files, reversed(files)):
-        path.parent.mkdir(parents=True)
-        text = template.replace("@PACKAGE@", path.parent.name).replace("@PEER@", peer.parent.name)
-        originals[path] = text
+    originals = project_sources(root, named=named)
+    files = list(originals)
+    for path, text in originals.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     unit, uris = source_set(cli, manifest)
     if (uris != {p.relative_to(root / "src").as_posix(): p.as_uri() for p in files}
@@ -179,27 +243,48 @@ def check_project(cli, lsp, root):
     events = [references({"uri": files[0].as_uri()}, 2)]
     versions = {p: None for p in files}
     wanted = {2: [publication(p, [], version=None) for p in files]}
-    for key, (version, path) in enumerate(product((1, 2), files), 3):
+    counts = []
+    disk_variants = {}
+    edits = named_edits if named else transfer_edits
+    for key, (path, version, text, expected) in enumerate(edits(root, originals), 3):
         doc = {"uri": path.as_uri()}
-        text = originals[path]
-        if version == 1:
-            text = text.replace("send(y)", "send(x)")
+        if named and text != originals[path]:
+            disk_variants[path] = text
         path.write_text(text, encoding="utf-8")
-        event = opened(doc, 1, text) if version == 1 else change(doc, 2, text)
+        if version is None:
+            event = frame("textDocument/didClose", {"textDocument": doc})
+        elif version == 1:
+            event = opened(doc, version, text)
+        else:
+            event = change(doc, version, text)
         events.extend([event, references(doc, key)])
         versions[path] = version
-        expected = [transfer_error(root, p, peer) for p, peer in zip(files, reversed(files))
-                    if versions[p] == 1]
-        raw = cli_check(cli, root, ["--project", manifest.name], env, len(expected), 4 - len(expected))
+        # 两份样本各只有 transfer 会拒绝。影子摘要按函数计数，同函数多错仍算一次。
+        rejected = len({d["primary"]["source"] for d in expected})
+        args = ["--project", manifest.name]
+        raw = cli_check(cli, root, args, env, rejected, 4 - rejected)
+        if version is None:
+            off = env.copy()
+            del off[shadow.SWITCH]
+            if cli_check(cli, root, args, off, rejected, 4 - rejected) != raw:
+                raise ValueError(f"project edit {key}: CLI stderr changed with shadow disabled")
         records = [load_unique_json(line) for line in BytesIO(raw)]
+        counts.append(str(len(records)))
         if not matches_fields(records, expected):
             raise ValueError(f"project edit {key}: wrong cross-file diagnostics: {records!r}")
         wanted[key] = [
             publication(p, [d for d in records if root / d["primary"]["source"] == p],
                         root=root, version=versions[p]) for p in files
         ]
+    if named:
+        # ADR-0021：所有 CLI 检查和坐标换算完成后，令临时磁盘保留调用方 v2 和被调方 v3。
+        # didClose 若误读任一份文件，将分别留下两条错误或错位形参标签。
+        for path in files:
+            path.write_text(disk_variants[path], encoding="utf-8")
     check_batches(lsp_batches(lsp, env, events, unit=unit), wanted)
-    print("K02 project: CLI shadow on, LSP source-set control, diagnostics=1/2/1/0")
+    label = "named project" if named else "project"
+    mode = "on + off at close" if named else "on"
+    print(f"K02 {label}: CLI shadow {mode}, LSP source-set control, diagnostics={'/'.join(counts)}")
 
 
 if __name__ == "__main__":
@@ -217,3 +302,4 @@ if __name__ == "__main__":
         variant.write_text(source.replace("take(", "take(" + MARKER), encoding="utf-8")
         check(cli, lsp, variant, 2, 1, MARKER)
         check_project(cli, lsp, Path(tmp).resolve())
+        check_project(cli, lsp, Path(tmp).resolve(), named=True)

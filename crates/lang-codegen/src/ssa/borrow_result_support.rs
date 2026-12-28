@@ -284,6 +284,13 @@ pub(super) fn binding(
             )
             && !independent(node.span())
         {
+            #[cfg(test)]
+            crate::ssa::refine::n09_scalar_probe::binding_frontier_rejected(
+                parsed,
+                marker,
+                expression,
+                node.span(),
+            );
             return Err(error(LoweringErrorKind::UnsupportedNode, node.span()));
         }
     }

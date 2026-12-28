@@ -15,6 +15,7 @@ libc.workspace = true
 workspace = true
 
 [features]
+project-route-observation-test-support = []
 loan-observation-test-support = ["lang-frontend/loan-observation-test-support"]
 e2-two-source-test-support = ["lang-frontend/e2-two-source-test-support"]
 two-source-unit = ["lang-frontend/two-source-unit"]

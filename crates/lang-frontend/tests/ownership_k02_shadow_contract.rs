@@ -402,3 +402,223 @@ fun badBorrowReturn(borrow a: R, borrow b: R): borrow R from a = b
         &K02Outcome::AgreeDiagnostics { rejected_count: 1 }
     );
 }
+
+// SPEC-1461：发散调用不产生正常退出。保留之前已经离域和覆盖的清理。
+#[test]
+fn k02_diverging_call_lexical_cleanup() {
+    let rows = compare_k02(
+        r#"
+class Handle(val id: Int) { deinit() {} }
+fun halt(): Nothing = halt()
+fun scoped(): Unit { block { val h = Handle(1); halt() } }
+fun before(): Unit { block { val h = Handle(1) }; halt() }
+fun active(flag: Boolean): Unit { if (flag) { val h = Handle(1); halt() } }
+fun both(): Unit { block { val a = Handle(1) }; block { val b = Handle(2); halt() } }
+fun replaced(): Unit { block { var h = Handle(1); h = Handle(2); halt() } }
+fun oneExit(flag: Boolean): Unit { val h = Handle(1); if (flag) { halt() } }
+"#,
+    );
+    for (name, count) in [
+        ("scoped", 0),
+        ("before", 1),
+        ("active", 0),
+        ("both", 1),
+        ("replaced", 1),
+        ("oneExit", 1),
+    ] {
+        assert_eq!(
+            outcome_of(&rows, name),
+            &K02Outcome::AgreeAcceptedAndCleanup {
+                lexical_drops: count,
+                immediate_releases: 0
+            },
+            "{name}"
+        );
+    }
+}
+
+// SPEC-1462：进入发散调用前可释放的纯内存根与仍被调用借用的根分别核对。
+#[test]
+fn k02_diverging_call_pure_cleanup() {
+    let rows = compare_k02(
+        r#"
+class Pure(val id: Int)
+class Handle(val id: Int) { deinit() {} }
+fun halt(): Nothing = halt()
+fun stop(borrow p: Pure): Nothing = halt()
+fun read(borrow p: Pure): Unit {}
+fun consume(own p: Pure): Unit {}
+fun unused(): Unit { val p = Pure(1); halt() }
+fun used(): Unit { val p = Pure(1); read(p); halt() }
+fun held(): Unit { val p = Pure(1); stop(p) }
+fun moved(): Unit { val p = Pure(1); consume(p); halt() }
+fun mixed(): Unit { val p = Pure(1); val q = Handle(1); halt() }
+fun split(flag: Boolean): Unit { val p = Pure(1); if (flag) { consume(p) }; halt() }
+fun scopedHeld(): Unit { block { val p = Pure(1); stop(p) } }
+fun scopedUnused(): Unit { block { val p = Pure(1); halt() } }
+fun parameter(own p: Pure): Unit { halt() }
+fun different(): Unit { val p = Pure(1); val q = Pure(2); stop(p) }
+fun after(): Unit { val p = Pure(1); halt(); read(p) }
+"#,
+    );
+    for (name, count) in [
+        ("unused", 1),
+        ("used", 1),
+        ("held", 0),
+        ("moved", 0),
+        ("mixed", 1),
+        ("split", 1),
+        ("scopedHeld", 0),
+        ("scopedUnused", 1),
+        ("parameter", 1),
+        ("different", 1),
+        ("after", 1),
+    ] {
+        assert_eq!(
+            outcome_of(&rows, name),
+            &K02Outcome::AgreeAcceptedAndCleanup {
+                lexical_drops: 0,
+                immediate_releases: count
+            },
+            "{name}"
+        );
+    }
+}
+
+// 在嵌套实参内发散，前序共享和独占实参仍在调用期间。按值复制的字段没有借用根。
+#[test]
+fn k02_diverging_operands_preserve_pending_loans_and_completed_copies() {
+    let rows = compare_k02(
+        r#"
+class Pure(val id: Int)
+fun halt(): Nothing = halt()
+fun hold(borrow p: Pure): Nothing = halt()
+fun copy(own n: Int): Nothing = halt()
+fun shared(borrow p: Pure, n: Int): Unit {}
+fun exclusive(inout p: Pure, n: Int): Unit {}
+fun ownPrefix(own p: Pure, n: Int): Unit {}
+fun copied(own id: Int, n: Int): Unit {}
+fun borrowed(borrow id: Int, n: Int): Unit {}
+fun prefix(): Unit { val p = Pure(1); shared(p, halt()) }
+fun inoutPrefix(): Unit { var p = Pure(1); exclusive(&p, halt()) }
+fun twice(): Unit { val p = Pure(1); val q = Pure(2); shared(p, hold(q)) }
+fun owned(): Unit { val p = Pure(1); ownPrefix(p, halt()) }
+fun field(): Unit { val p = Pure(1); copy(p.id) }
+fun copyPrefix(): Unit { val p = Pure(1); copied(p.id, halt()) }
+fun borrowPrefix(): Unit { val p = Pure(1); borrowed(p.id, halt()) }
+"#,
+    );
+    for (name, count) in [
+        ("prefix", 0),
+        ("inoutPrefix", 0),
+        ("twice", 0),
+        ("owned", 0),
+        ("field", 1),
+        ("copyPrefix", 1),
+        ("borrowPrefix", 0),
+    ] {
+        assert_eq!(
+            outcome_of(&rows, name),
+            &K02Outcome::AgreeAcceptedAndCleanup {
+                lexical_drops: 0,
+                immediate_releases: count
+            },
+            "{name}"
+        );
+    }
+}
+
+// 另一条路径仍可能交付根。发散臂不产生正常的分支退出，更不能凭末尾仍有槽就补一笔释放。
+#[test]
+fn k02_diverging_arm_does_not_release_an_owner_moved_on_the_sibling_path() {
+    let rows = compare_k02(
+        r#"
+class Pure(val id: Int)
+fun halt(): Nothing = halt()
+fun hold(borrow p: Pure): Nothing = halt()
+fun read(borrow p: Pure): Unit {}
+fun take(own p: Pure): Unit {}
+fun normal(flag: Boolean): Unit { val p = Pure(1); if (flag) { halt() }; take(p) }
+fun opposite(flag: Boolean): Unit { val p = Pure(1); if (flag) { take(p) } else { halt() } }
+fun twoExits(flag: Boolean): Unit { val p = Pure(1); if (flag) { hold(p) } else { halt() } }
+fun lastRead(flag: Boolean): Unit { val p = Pure(1); if (flag) { read(p); halt() }; take(p) }
+fun unused(flag: Boolean): Unit { val p = Pure(1); if (flag) { halt() } else { halt() } }
+fun returned(flag: Boolean): Pure { val p = Pure(1); if (flag) { halt() }; return p }
+fun rebuilt(flag: Boolean): Unit { var p = Pure(1); take(p); p = Pure(2); if (flag) { halt() } else { halt() } }
+fun nested(flag: Boolean, inner: Boolean): Unit { val p = Pure(1); if (flag) { read(p); if (inner) { halt() } else { halt() } }; take(p) }
+fun inLoop(flag: Boolean): Unit { val p = Pure(1); while (flag) { halt() }; take(p) }
+fun unreachable(flag: Boolean): Unit { val p = Pure(1); if (flag) { halt(); halt() }; take(p) }
+fun retired(flag: Boolean): Unit { val p = Pure(1); if (flag) { borrow val q = p; read(q); halt() }; take(p) }
+fun live(flag: Boolean): Unit { val p = Pure(1); if (flag) { borrow val q = p; hold(q) }; take(p) }
+fun retiredScoped(flag: Boolean): Unit { val p = Pure(1); if (flag) { block { borrow val q = p; read(q) }; halt() }; take(p) }
+"#,
+    );
+    for (name, count) in [
+        ("normal", 0),
+        ("opposite", 0),
+        ("twoExits", 0),
+        ("lastRead", 1),
+        ("unused", 1),
+        ("returned", 0),
+        ("rebuilt", 1),
+        ("nested", 1),
+        ("inLoop", 0),
+        ("unreachable", 0),
+        ("retired", 1),
+        ("live", 0),
+        ("retiredScoped", 1),
+    ] {
+        assert_eq!(
+            outcome_of(&rows, name),
+            &K02Outcome::AgreeAcceptedAndCleanup {
+                lexical_drops: 0,
+                immediate_releases: count
+            },
+            "{name}"
+        );
+    }
+}
+
+// 对字段写入不能直接推断整根释放。它之后完成的共享读取才提供新的释放点。
+#[test]
+fn k02_diverging_after_field_write_requires_a_separate_release_point() {
+    let rows = compare_k02(
+        r#"
+class Pure(var id: Int)
+fun halt(): Nothing = halt()
+fun take(own p: Pure): Unit {}
+fun read(borrow p: Pure): Unit {}
+fun write(): Unit { var p = Pure(1); p.id = 42; halt() }
+fun writeRead(): Unit { var p = Pure(1); p.id = 42; read(p); halt() }
+fun readWrite(): Unit { var p = Pure(1); read(p); p.id = 42; halt() }
+fun branch(flag: Boolean): Unit { var p = Pure(1); if (flag) { read(p); p.id = 42; halt() }; take(p) }
+fun branchRead(flag: Boolean): Unit { var p = Pure(1); if (flag) { p.id = 42; read(p); halt() }; take(p) }
+fun join(flag: Boolean): Unit { var p = Pure(1); if (flag) { p.id = 42 }; halt() }
+fun scoped(): Unit { var p = Pure(1); block { p.id = 42 }; halt() }
+fun replaced(): Unit { var p = Pure(1); p.id = 42; p = Pure(2); halt() }
+fun writeBoth(flag: Boolean): Unit { var p = Pure(1); p.id = 42; if (flag) { halt() } else { halt() } }
+fun unrelated(): Unit { var p = Pure(1); p.id = 42; val q = Pure(2); halt() }
+"#,
+    );
+    for (name, count) in [
+        ("write", 0),
+        ("writeRead", 1),
+        ("readWrite", 0),
+        ("branch", 0),
+        ("branchRead", 1),
+        ("join", 1),
+        ("scoped", 0),
+        ("replaced", 1),
+        ("writeBoth", 0),
+        ("unrelated", 1),
+    ] {
+        assert_eq!(
+            outcome_of(&rows, name),
+            &K02Outcome::AgreeAcceptedAndCleanup {
+                lexical_drops: 0,
+                immediate_releases: count
+            },
+            "{name}"
+        );
+    }
+}
