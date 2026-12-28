@@ -330,3 +330,146 @@ int main(void) {
     let out_d = run_ok(Command::new(&shared_exe), "run algos shared");
     assert_eq!(String::from_utf8_lossy(&out_d.stdout).trim(), "algos ok");
 }
+
+fn defined_global_symbol_names(artifact: &Path) -> Vec<String> {
+    let out = run_ok(
+        {
+            let mut cmd = Command::new("nm");
+            cmd.args(["-gU"]).arg(artifact);
+            cmd
+        },
+        &format!("nm -gU {}", artifact.display()),
+    );
+    let mut syms: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.ends_with(':') {
+                return None;
+            }
+            trimmed.split_whitespace().last().map(str::to_owned)
+        })
+        .collect();
+    syms.sort();
+    syms.dedup();
+    syms
+}
+
+#[test]
+fn cli_repeated_builds_produce_identical_headers_and_exported_symbol_tables() {
+    let temp = TempDir::create("koven-c-hardening-repro");
+    let proj_dir = temp.path().join("repro_proj");
+    fs::create_dir_all(proj_dir.join("src/math")).expect("create src/math");
+    let manifest = proj_dir.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"repro_proj\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write project.toml");
+    fs::write(
+        proj_dir.join("src/math/Ops.ko"),
+        r#"package math
+
+private fun secret_scale(x: Int): Int {
+    return x * 11
+}
+
+fun combine(a: Int, b: Int): Int {
+    return secret_scale(a) + b
+}
+
+fun delta_u64(a: ULong, b: ULong): ULong {
+    return a - b
+}
+"#,
+    )
+    .expect("write Ops.ko");
+
+    let dist_a = temp.path().join("dist_a");
+    let dist_b = temp.path().join("dist_b");
+
+    for dist in [&dist_a, &dist_b] {
+        for kind in ["static", "shared"] {
+            run_ok(
+                {
+                    let mut cmd = kovenc();
+                    cmd.args([
+                        "build",
+                        &format!("--project={}", manifest.display()),
+                        &format!("--lib-kind={kind}"),
+                        "--lib-name=repro_koven",
+                        "--export=math.combine:repro_combine",
+                        "--export=math.delta_u64:repro_delta_u64",
+                        &format!("--out-dir={}", dist.display()),
+                    ]);
+                    cmd
+                },
+                &format!("repro build {kind} into {}", dist.display()),
+            );
+        }
+    }
+
+    // 1. Byte-for-byte identical public headers.
+    let header_a = fs::read(dist_a.join("repro_koven.h")).expect("read dist_a header");
+    let header_b = fs::read(dist_b.join("repro_koven.h")).expect("read dist_b header");
+    assert_eq!(
+        header_a, header_b,
+        "generated headers must be deterministic"
+    );
+
+    // 2. Identical exported global symbol tables for both static and shared artifacts.
+    let shared_name = if cfg!(target_os = "macos") {
+        "librepro_koven.dylib"
+    } else {
+        "librepro_koven.so"
+    };
+    let expected_prefix = if cfg!(target_os = "macos") { "_" } else { "" };
+    let expected_syms = vec![
+        format!("{expected_prefix}repro_combine"),
+        format!("{expected_prefix}repro_delta_u64"),
+    ];
+
+    for file_name in ["librepro_koven.a", shared_name] {
+        let syms_a = defined_global_symbol_names(&dist_a.join(file_name));
+        let syms_b = defined_global_symbol_names(&dist_b.join(file_name));
+        assert_eq!(
+            syms_a, syms_b,
+            "exported global symbols diverged across repeated builds of {file_name}"
+        );
+        for expected in &expected_syms {
+            assert!(
+                syms_a.contains(expected),
+                "{file_name} missing expected symbol `{expected}` in {syms_a:?}"
+            );
+        }
+        assert!(
+            !syms_a.iter().any(|s| s.contains("secret_scale")),
+            "{file_name} leaked private helper in {syms_a:?}"
+        );
+        assert!(
+            !syms_a.iter().any(|s| s == "main" || s == "_main"),
+            "{file_name} unexpectedly exported main in {syms_a:?}"
+        );
+    }
+
+    // 3. Deterministic @rpath install_name on macOS shared libraries.
+    if cfg!(target_os = "macos") {
+        for dist in [&dist_a, &dist_b] {
+            let otool = run_ok(
+                {
+                    let mut cmd = Command::new("otool");
+                    cmd.args(["-D"]).arg(dist.join(shared_name));
+                    cmd
+                },
+                "otool -D",
+            );
+            let out_str = String::from_utf8_lossy(&otool.stdout);
+            assert!(
+                out_str
+                    .lines()
+                    .any(|line| line.trim() == format!("@rpath/{shared_name}")),
+                "expected @rpath/{shared_name} in otool -D output:\n{out_str}"
+            );
+        }
+    }
+}
