@@ -119,6 +119,10 @@ pub(super) fn finish_analyzed_planner(
     let checker = planner.checker;
     #[cfg(test)]
     super::c1_raw_join_probe::finish(&planner);
+    #[cfg(test)]
+    super::cb_retained_map_raw::finish(&planner);
+    #[cfg(test)]
+    super::lp01_return_observation::finish(&planner);
     // Edge observations belong to this planner traversal. Only a scoped caller
     // receives them; observing an edge does not grant ordinary Unit admission.
     if let (Some(capture), Some(plans)) = (
@@ -183,16 +187,23 @@ pub(super) fn finish_analyzed_planner(
     // All markers must match before keeping any normal facts from this source.
     // A duplicate control, unmatched marker, or foreign receipt fails as before.
     let mut exact_markers = std::collections::BTreeMap::new();
-    let matched = prepared_partial_resources.iter().all(|(control, proof)| {
-        proof.validates(*control, checker.typed)
-            && proof.markers().all(|marker| {
-                marker.expression().source_unit() == checker.source_unit
-                    && exact_markers.insert(marker.expression(), marker).is_none()
-            })
-    }) && prepared_loop_resources.iter().all(|(control, row)| {
-        row.validates(*control, checker.typed, checker.parsed)
-            && exact_markers.insert(*control, row.marker).is_none()
-    }) && planner.resource_deferred.len() == exact_markers.len()
+    let guarded = prepared_partial_resources
+        .values()
+        .any(|proof| proof.guarded_complementary().is_some());
+    let matched = (!guarded
+        || (prepared_partial_resources.len() == 1 && prepared_loop_resources.is_empty()))
+        && prepared_partial_resources.iter().all(|(control, proof)| {
+            proof.validates(*control, checker.typed)
+                && proof.markers().all(|marker| {
+                    marker.expression().source_unit() == checker.source_unit
+                        && exact_markers.insert(marker.expression(), marker).is_none()
+                })
+        })
+        && prepared_loop_resources.iter().all(|(control, row)| {
+            row.validates(*control, checker.typed, checker.parsed)
+                && exact_markers.insert(*control, row.marker).is_none()
+        })
+        && planner.resource_deferred.len() == exact_markers.len()
         && planner
             .resource_deferred
             .iter()
@@ -431,6 +442,9 @@ pub(super) fn finish_analyzed_planner(
             .into_values()
             .flatten()
             .collect(),
+        retained_map_choices: planner.alias_cleanup.retained_map.projected(),
+        #[cfg(test)]
+        retained_map_proofs: planner.alias_cleanup.retained_map.complete,
         map_callback_choices,
         callback_prefixes: planner
             .callback_cleanup

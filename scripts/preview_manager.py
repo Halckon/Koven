@@ -139,11 +139,9 @@ def current_version(root):
 
 def verify_installed(package, manifest):
     """Refuse activation of damaged files or links substituted after installation."""
-    files = manifest.get('files')
-    if not isinstance(files, dict) or not CONSUMER.REQUIRED <= files.keys():
-        raise ValueError('invalid installed file manifest')
+    CONSUMER.validate_manifest(manifest)
+    files = manifest['files']
     for name, metadata in files.items():
-        CONSUMER.safe_path(name)
         path = package / name
         if any((package / parent).is_symlink() for parent in Path(name).parents):
             raise ValueError('installed package contains a symlink parent')
@@ -151,6 +149,11 @@ def verify_installed(package, manifest):
                 or stat.S_IMODE(path.stat().st_mode) != metadata['mode']
                 or CONSUMER.sha256(path) != metadata['sha256']):
             raise ValueError(f'installed file changed: {name}')
+    if {entry.name for entry in (package / 'bin').iterdir()} != {
+            name[4:] for name in files if name.startswith('bin/')}:
+        raise ValueError('installed bin directory differs from package')
+    if 'provenance/build.json' in files:
+        CONSUMER.validate_provenance((package / 'provenance/build.json').read_bytes(), manifest)
 
 
 def check_host(package, manifest):
@@ -159,10 +162,7 @@ def check_host(package, manifest):
     host = types.ModuleType('preview_manager_host')
     host.__file__ = str(source)
     exec(compile(source.read_bytes(), str(source), 'exec'), host.__dict__)
-    actual = host.inspect_host(package / 'bin/kovenc')
-    errors = host.compare_hosts(manifest['host'], actual)
-    if errors:
-        raise ValueError(f'host does not satisfy package: {errors}')
+    CONSUMER.inspect_hosts(host, package, manifest, {})
 
 
 def clean_temporary_directory(work, result):

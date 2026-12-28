@@ -1,4 +1,6 @@
 //! Actual ordinary Unit routing of the two historical forced direct-Unit controls.
+mod borrow_controls;
+mod empty_borrow_helper;
 use super::{UnitSource, observe};
 use crate::ssa::{
     model::{

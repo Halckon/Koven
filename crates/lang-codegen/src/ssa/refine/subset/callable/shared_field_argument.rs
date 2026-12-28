@@ -15,7 +15,7 @@ use lang_frontend::{
 use super::{Checker, Owner, RefineBody};
 
 impl Checker<'_, '_> {
-    /// Borrow a direct String field from an active Result.Err payload for
+    /// Borrow a direct String or String? field from an active Result.Err payload for
     /// one synchronous call. Do not extend its lifetime through a return.
     pub(super) fn has_shared_error_field_argument(
         &self,

@@ -50,6 +50,32 @@ impl Builder<'_, '_> {
         )))
     }
 
+    /// A binary read of an Inout String lends a shared child only until both
+    /// operands have been consumed. The enclosing exclusive loan stays live.
+    pub(in crate::ssa::refine::build) fn binary_string_loan(
+        &mut self,
+        binary: ExpressionId,
+        operand: ExpressionId,
+    ) -> Result<Option<Slot>, LoweringError> {
+        let Some(loan) = self.borrowed_string_loan(operand)? else {
+            return Ok(None);
+        };
+        if matches!(
+            self.body.slots[loan.0],
+            EntityType::Loan {
+                kind: LoanKind::Exclusive,
+                ..
+            }
+        ) {
+            let child = self
+                .reborrow_call_argument(binary, operand, self.expression_type(operand)?)?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, self.span(operand)))?;
+            self.pending_call_loans.push(child);
+            return Ok(Some(child));
+        }
+        Ok(Some(loan))
+    }
+
     /// A Borrow String parameter or capture read through its shared loan in `==`, `!=`, `+`.
     pub(in crate::ssa::refine::build) fn borrowed_string_loan(
         &self,

@@ -1,8 +1,8 @@
-# Koven v0.101：程序入口、Runtime 与标准库
+# Koven v0.103：程序入口、Runtime 与标准库
 
-> **性质**：规范性语言规范 · **状态**：current（v0.101） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.103） · **读取时机**：实现或评审 main、project、String、Rc、IO、并发或标准库边界时 · **唯一真源**：本页
 
-本页是现行 Koven v0.101 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.103 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 线程、Channel 与 Move Closure
 
@@ -328,13 +328,12 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 
 ## 文本字节与严格解析
 
-文本函数、TextError、ParseError 与 String 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
+文本函数、TextError、ParseError 与 String、Char 扩展由 `koven.text` 显式导入；File、Directory、Path、stdin/stdout/stderr、IoError、IoErrorKind、DirectoryEntry、DirectoryEntryKind 由 `koven.io` 显式导入。
 这些名称不新增关键字，也不绕过标准源码的可信身份与普通可见性。
-
 
 默认参数为 Borrow；表中所有 String、Array 返回值都是独立 owner，不借用 receiver 的存储。
 采用 UTF-8 **字节偏移**，避免把 Unicode scalar、字节和用户感知字符混为同一种索引。
-所有外部字节严格解码；不替换非法序列、不正规化、不做 locale 处理。
+外部字节转为 String 时严格解码；不替换非法序列、不正规化、不做 locale 处理。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -350,6 +349,7 @@ v1 的用户源码中没有 `unsafe`、`extern` 与裸指针；标准库如何�
 | `text.contains(needle: String): Boolean`（v0.62） | 精确字节子串；空模式为 true |
 | `text.indexOfBytes(needle: String): Int`（v0.62） | 首个匹配的字节偏移，未找到为 -1，空模式为 0；偏移总在 scalar 边界，可直接用于 `sliceBytes` |
 | `text.trim(): String`、`text.trimStart(): String`、`text.trimEnd(): String`（v0.67） | 去掉两端／开头／结尾连续的空白 scalar，空白集合同 Kotlin `Char.isWhitespace`：U+0009–000D、U+001C–0020、U+00A0、U+1680、U+2000–200A、U+2028、U+2029、U+202F、U+205F、U+3000；返回复制的新 String，源仍有效；全为空白时得空串 |
+| `Char.isWhitespace(): Boolean`（v0.102） | `koven.text` 的 [`borrow` 可信扩展](05-declarations-callables.md#可信扩展声明)，显式导入后以 `c.isWhitespace()` 调用。当且仅当该 scalar 属于上行 `trim` 的空白集合时返回 true，与 locale 无关。U+001C 与 U+00A0 为 true，U+0085 为 false |
 | `text.toCharArray(): Array<Char>`（v0.68） | 按 UTF-8 逐个解码为 Unicode scalar，每个 scalar 恰好一个 `Char`（不同于 Kotlin 的 UTF-16 单元）；返回独立复制的数组，改写元素不影响源；空串得空数组 |
 
 `buildString(body: (inout StringBuilder) -> Unit): String`（v0.69）以空的 `StringBuilder` 调用 `body`，
@@ -392,9 +392,8 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 
 ### 同步 IO 与资源责任
 
-本版定义下列便利文件和标准流表面；显式流 owner 与 close 仍是后继合同，不能由便利函数取消。
-同步阻塞，不隐式创建线程。路径为 UTF-8 String，拒绝内嵌 NUL；不展开 `~`、环境变量或通配符。
-相对路径以进程工作目录解释；不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
+便利文件与标准流同步阻塞，不隐式创建线程。显式流 owner 与 close 仍由后继合同定义。
+路径使用 UTF-8 String，拒绝内嵌 NUL，不展开 `~`、环境变量或通配符。相对路径以进程工作目录解释，不规范化大小写，不承诺沙箱隔离或消除检查与使用之间的竞争。
 
 | 公开接口 | 合同 |
 |---|---|
@@ -402,9 +401,13 @@ Path.join 若结果长度超限返回分类 LimitExceeded 的 IoError。解码�
 | `File.readText(path: String, maxBytes: Int): Result<String, IoError>` | 复用 readBytes 和严格 UTF-8；非法输入为 InvalidEncoding，不静默替换 |
 | `File.writeBytes(path: String, bytes: Array<UByte>): Result<Unit, IoError>` | 创建或截断普通文件，循环短写；失败可能留下前缀，不承诺原子替换／持久化 |
 | `File.writeText(path: String, text: String): Result<Unit, IoError>` | 精确 UTF-8 写出，不自动加换行；资源行为同 writeBytes |
+| `File.writeBytesAt(path: String, offset: Long, bytes: Array<UByte>): Result<Unit, IoError>` | 在已有普通文件内[定位写入](#定位写与同步)，文件长度不变 |
+| `File.sync(path: String): Result<Unit, IoError>` | 对已有普通文件执行 [fsync](#定位写与同步) |
+| `Directory.sync(path: String): Result<Unit, IoError>` | 对已有目录执行 [fsync](#定位写与同步) |
 | `Directory.list(path: String, maxEntries: Int): Result<Array<DirectoryEntry>, IoError>` | 非递归；排除 . 与 ..；超过显式非负上限报错；结果本身无顺序保证 |
 | `Path.join(parent: String, child: String): Result<String, IoError>` | 词法拼接，遵循下文 [Path.join](#pathjoin-词法拼接) 合同 |
 | `stdout.write(text: String)`／`stderr.write(text: String)` | 返回 Result<Unit, IoError>；write-all，不自动加换行；不改变现有 println 行为 |
+| `stdout.writeBytes(bytes: Array<UByte>)`／`stderr.writeBytes(bytes: Array<UByte>)`（v0.102） | 返回 `Result<Unit, IoError>`，仅在调用期间共享借用整个数组，按顺序[写尽全部字节](#无库缓冲的-stdout)，成功或失败后数组仍可用 |
 | `stdout.flush()`／`stderr.flush()` | 返回 Result<Unit, IoError>；把本库缓冲交给宿主，不等于磁盘 fsync |
 | `stdin.readLine(maxBytes: Int): Result<String?, IoError>` | EOF 前无字节为 null，空行为空 String；LF／CRLF 去终止符；EOF 的剩余字节仍返回一行 |
 
@@ -430,13 +433,13 @@ String，成功结果是新独立 String，整个操作只处理词法字节。�
 
 #### 无库缓冲的 stdout
 
-`koven.io.stdout` 是显式导入的标准单例。`write(text: String): Result<Unit, IoError>`
-以 Borrow 读取 text，按顺序将全部 UTF-8 字节写到进程标准输出，包括内嵌的 U+0000。
-不添加换行。短写后从已完成位置继续，EINTR 重试。失败时已写入前缀可以保留。
-空写直接返回成功。`flush(): Result<Unit, IoError>` 在无库缓冲的首版直接成功。
-`println` 保留原有公开行为。
-
-write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分类如下。
+`koven.io.stdout` 是显式导入的标准单例。`write(text: String): Result<Unit, IoError>` 以 Borrow 读取 text，
+写出全部 UTF-8 字节，包括 U+0000。`writeBytes(bytes: Array<UByte>): Result<Unit, IoError>` 原样写出数组内容，
+包括零字节和非法 UTF-8 序列，不做文本转换。两者按调用顺序同步写入继承的进程标准输出，不加换行。
+空输入直接成功。非空输入全部写完才成功，短写后从未写后缀继续，EINTR 重试。失败时已写入前缀可以保留。
+不重新打开、不截断、不关闭宿主句柄，不保证原子写入或持久化。`flush(): Result<Unit, IoError>` 在无库缓冲的首版直接成功。
+`println` 保留原有公开行为。写入失败只返回 Err，不另写诊断。两种写入的错误均为 `path = null`，
+`operation` 分别为 `"stdout.write"` 与 `"stdout.writeBytes"`。失败分类如下。
 
 | 宿主原因 | 分类 |
 |---|---|
@@ -449,23 +452,20 @@ write 的错误使用 `operation = "stdout.write"` 与 `path = null`。失败分
 
 #### 无库缓冲的 stderr
 
-`koven.io.stderr` 是显式导入的标准单例，`write(text: String): Result<Unit, IoError>` 与
-`flush(): Result<Unit, IoError>` 沿用[无库缓冲的 stdout](#无库缓冲的-stdout)的写完、重试、空写、
-flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operation = "stderr.write"` 与
-`path = null`，分类与 stdout 表相同。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序
-交给宿主；两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
+`koven.io.stderr` 是显式导入的标准单例，目标为进程标准错误。`write(text: String)`、
+`writeBytes(bytes: Array<UByte>)` 和 `flush()` 均返回 `Result<Unit, IoError>`，沿用[标准输出](#无库缓冲的-stdout)
+的借用、写尽、重试、空写、flush、宿主句柄与错误分类合同。写入错误的 `path = null`，`operation` 分别为
+`"stderr.write"` 与 `"stderr.writeBytes"`。stderr 与 stdout 之间无库缓冲，各次成功写入按调用顺序交给宿主。
+两条流在同一终端或管道中的交错由宿主决定。abort 报告与 `main` 的 Err 报告保持原有行为。
 
 #### 便利文件读写
 
-`koven.io.File` 是显式导入的标准单例，四个函数以 Borrow 读取实参。错误的 `operation` 为函数全名
-（`File.readBytes`、`File.readText`、`File.writeBytes`、`File.writeText`），`path` 独立持有原 path。
-检查按以下顺序，任一失败即返回 Err：
+`koven.io.File` 是显式导入的标准单例。以下四个函数以 Borrow 读取实参，错误的 `operation` 为函数全名（`File.readBytes`、`File.readText`、`File.writeBytes`、`File.writeText`），`path` 独立持有原路径。
+按下列顺序检查，首个失败即返回 Err。
 
-1. path 含 NUL 时返回 InvalidInput，不访问宿主。
-2. 读取的 maxBytes 为负时返回 InvalidInput，不访问宿主。
-3. 宿主打开、读、写或关闭失败时按下表分类。
-4. 读取内容超过 maxBytes 时返回 LimitExceeded，不返回截断结果；等于上限仍合法。
-5. readText 的内容不是严格 UTF-8 时返回 InvalidEncoding。
+1. 路径含 NUL 或读取的 maxBytes 为负时返回 InvalidInput，不访问宿主。
+2. 宿主打开、读、写或关闭失败时按下表分类。
+3. 读取超过 maxBytes 返回 LimitExceeded，不返回截断结果，等于上限仍合法。随后 readText 对非严格 UTF-8 返回 InvalidEncoding。
 
 | 宿主原因 | 分类 |
 |---|---|
@@ -474,8 +474,19 @@ flush 与宿主句柄合同，目标为进程标准错误。错误使用 `operat
 | 文件大小或配额超限（EFBIG、EDQUOT） | LimitExceeded |
 | 目录、设备空间不足、IO 错误及其他失败（如 EISDIR、ENOSPC、EIO） | Other |
 
-EINTR 自动重试，File 不产生 Interrupted。写入以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，
-新建文件的权限为 0666 并受进程 umask 约束。关闭遵循上文便利文件 API 的关闭规则。
+EINTR 自动重试，File 不产生 Interrupted。`writeBytes` 和 `writeText` 以 `O_WRONLY | O_CREAT | O_TRUNC` 打开，新文件权限为 0666 并受进程 umask 约束。关闭遵循[便利文件 API 的关闭规则](#标准流与便利文件)。
+
+#### 定位写与同步
+
+三项操作仅在调用期间共享借用路径和传入的字节数组，不创建、不截断。调用者须保证单写者，相关操作期间路径指向和文件大小稳定。
+错误的 `operation` 分别为 `File.writeBytesAt`、`File.sync`、`Directory.sync`，`path` 独立持有原路径。失败时文件可能已被修改，不承诺原子性、回滚或断电后的数据保全。
+
+1. 路径含 NUL、定位写的 `offset` 为负或 `offset + bytes.size` 超出 `Long` 范围时，访问宿主前返回 `InvalidInput`。
+2. 三者均拒绝路径末段的符号链接。两个 File 操作要求已有普通文件，`Directory.sync` 要求已有目录。检查发现类型不符时返回 `Other`，打开等宿主调用失败按[上表](#便利文件读写)分类。
+3. `writeBytesAt` 从文件开头按字节定位，写入区间右端点超过当前文件长度时在写入前返回 `InvalidInput`。空数组也检查目标与位置，允许偏移恰好等于文件长度。
+   按顺序写尽全部字节，短写后从未写后缀继续，尚有剩余却无进展时返回 `Other`。区间外字节不变，不隐式同步。
+4. 两个 `sync` 操作分别对打开的文件或目录执行宿主 `fsync`。文件同步不替代父目录同步。宿主不支持同步时按实际错误返回。
+5. 除 `close` 外，宿主调用因 EINTR 中断时重试。自行打开的句柄只关闭一次，即使 `close` 返回 EINTR 也不重试。按[关闭规则](#标准流与便利文件)保留首个错误。
 
 #### 基础数学 `koven.math`
 
@@ -551,33 +562,23 @@ InvalidInput，不读取 stdin；宿主读取失败按[便利文件读写](#便�
 EOF 前的孤立 CR 不是终止符，计入内容。readLine 不做库缓冲，只消费到所返回行的终止符为止。
 宿主 EINTR 在无进展时重试，已读写部分保留进度；无法重试的中断才返回 Interrupted。
 
-便利文件 API 在所有正常返回路径关闭自己打开的句柄；先操作失败再关闭失败时保留操作错误，
-操作成功但 close 失败时返回 close 错误。关闭失败不得无条件重试，以免误关已复用句柄。
-标准流不归调用者所有，不关闭宿主标准句柄。显式可关闭流 owner 留给独立后继合同，
-须定义 close 幂等性、drop 的尽力清理及不可观测错误；本合同不从 RAII 推导“close 必成功”。
+便利文件 API 在所有正常返回路径关闭自己打开的句柄。操作与关闭都失败时保留操作错误，只有关闭失败时返回关闭错误。关闭失败不得无条件重试，以免误关已复用句柄。
+标准流不归调用者所有，不关闭宿主标准句柄。显式可关闭流 owner 的独立后继合同须定义 close 幂等性、drop 的尽力清理及不可观测错误，不能由 RAII 推导关闭必成功。
 
-DirectoryEntry 有 owned name、kind（File／Directory／Symlink／Other）、`size: Long?`；
-size 只对普通文件存在，无法表示的宿主大小返回错误。读取元信息不跟随链接；条目消失、
-不可读或不可表示的文件名使整个调用失败，已创建 entry owner 正常释放，不输出部分成功。
-列表不是目录原子快照；入口目录及文件打开仍遵循宿主符号链接行为，不能宣称禁止跟随所有链接。
+`koven.io.DirectoryEntryKind` 公开 File、Directory、Symlink、Other 四个 case。普通 MoveOnly class
+`DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 持有 name，提供同名公开只读字段与普通构造器。
+仅 `Directory.list` 保证只有普通文件带 size，用户构造的值不受此约束。宿主大小无法表示、条目消失、不可读或文件名无法表示时整个调用失败，释放已建条目，不返回部分列表。
+列表不保证原子快照。条目元信息读取不跟随链接。入口目录与四个便利读写函数按宿主规则打开路径，[定位写与同步](#定位写与同步)另行限制末段链接。
 
-`koven.io.DirectoryEntryKind` 公开四个 case：File、Directory、Symlink、Other。普通 MoveOnly class
-`DirectoryEntry(name: String, kind: DirectoryEntryKind, size: Long?)` 提供同名公开只读字段与普通构造器；
-“size 只对普通文件存在”只由 `Directory.list` 保证，用户构造的值不受此约束。
+`koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为 `Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
 
-`koven.io.Directory` 是显式导入的标准单例，`list` 以 Borrow 读取实参。错误的 `operation` 为
-`Directory.list`，`path` 独立持有原 path（条目级错误亦然）。检查按以下顺序，任一失败即返回 Err：
-
-1. path 含 NUL 时返回 InvalidInput，不访问宿主。
+1. 路径含 NUL 时返回 InvalidInput，不访问宿主。
 2. maxEntries 为负时返回 InvalidInput，不访问宿主。
-3. 打开、枚举目录或读取条目元信息失败时按[便利文件读写](#便利文件读写)的宿主原因表分类（入口不是目录的
-   ENOTDIR 为 NotFound；条目在调用中消失为 NotFound）；EINTR 自动重试，不产生 Interrupted。
-   宿主报告负的普通文件大小为 Other。条目数（不计 `.`、`..`）超过 maxEntries 时返回 LimitExceeded，
-   等于上限仍合法。
+3. 打开、枚举或读取元信息失败按[宿主原因表](#便利文件读写)分类（入口 ENOTDIR 或条目消失为 NotFound），EINTR 自动重试，不产生 Interrupted。
+   普通文件大小为负返回 Other。条目数（不计 `.`、`..`）超过 maxEntries 返回 LimitExceeded，等于上限仍合法。
 4. 任一条目名不是严格 UTF-8 时返回 InvalidEncoding。
 
-结果无顺序保证，因此多个条目同时满足第 3、4 步的失败条件时，报告哪一个跨运行不确定。
-关闭目录句柄遵循便利文件 API 的关闭规则。
+结果无顺序保证，因此多个条目同时满足第 3、4 步的失败条件时，报告哪一个跨运行不确定。关闭目录句柄遵循便利文件 API 的关闭规则。
 
 #### 网络 owner 与 `koven.net`
 

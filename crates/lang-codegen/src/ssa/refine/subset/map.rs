@@ -246,20 +246,35 @@ impl Checker<'_, '_> {
                 && self.shared_field_read_type(receiver, None) == Some(map_ty))
     }
 
-    /// 只读查询的接收者：就地借用的 Map，或求值得到的临时 Map。
-    /// `r.success` 一类 case 载荷尚无对应的借用降级，必须明确拒绝，否则构建器会把载荷
-    /// 当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
-    fn map_query_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
-        self.borrowed_map_receiver(receiver, map_ty)
-            || (!self.inputs.stable_field_place(receiver)
-                && !self.inputs.is_case_payload(receiver)
-                && self.expression(receiver))
-    }
-
     /// 可以原地写入或移除的 Map：具名绑定，或可独占对象的字段。
     fn map_mutation_receiver(&self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
         self.mutable_container_binding(receiver, map_ty)
             || self.mutable_field_projection(receiver, map_ty)
+    }
+
+    /// 只读查询的接收者：就地借用的对象字段或具名 Map，或求值得到的临时 Map。
+    /// `r.success` 一类 case 载荷尚无对应的借用降级，必须明确拒绝，否则构建器会把载荷
+    /// 当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
+    fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        if self.inputs.is_field_projection(receiver) {
+            return !self.inputs.is_case_payload(receiver)
+                && self.shared_field_read_type(receiver, None) == Some(map_ty);
+        }
+        self.named_map_owner(receiver, map_ty, true).is_some() || self.expression(receiver)
+    }
+
+    fn map_lookup_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
+        if self.expression_type(key) == Some(key_ty) {
+            if let Some(ok) = self.element_operand(key) {
+                return ok;
+            }
+            if self.copyability_of(key_ty) == Copyability::MoveOnly
+                && self.inputs.is_field_projection(key)
+            {
+                return self.shared_field_read_type(key, None) == Some(key_ty);
+            }
+        }
+        self.map_query_key(key, key_ty)
     }
 
     fn map_contains(&mut self, expression: ExpressionId) -> bool {
@@ -281,9 +296,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let owner = |checker: &mut Self| checker.map_query_receiver(recv_expr, map_ty);
+        let owner = |checker: &mut Self| checker.map_lookup_owner(recv_expr, map_ty);
         let key = descriptor.key().expression();
-        let key_is_supported = |checker: &mut Self| checker.map_query_key(key, key_ty);
+        let key_is_supported = |checker: &mut Self| checker.map_lookup_key(key, key_ty);
         let ok = match descriptor.form() {
             UnitMapContainsForm::Method => owner(self) && key_is_supported(self),
             UnitMapContainsForm::Infix { .. } => key_is_supported(self) && owner(self),
@@ -504,13 +519,13 @@ impl Checker<'_, '_> {
                 self.kind(res_ty),
                 Some(UnitTypeKind::Nullable(inner)) if *inner == value_ty
             )
-            || !self.map_query_receiver(receiver.expression(), map_ty)
+            || !self.map_lookup_owner(receiver.expression(), map_ty)
         {
             return false;
         }
         self.note_nullable(res_ty);
         let key = descriptor.key().expression();
-        let ok = self.map_query_key(key, key_ty);
+        let ok = self.map_lookup_key(key, key_ty);
         self.migrated |= ok;
         ok
     }

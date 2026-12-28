@@ -13,10 +13,21 @@ const SPLIT: &str = r#"if (take) { sink(item) } else { println("retain") }"#;
 
 #[test]
 fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order() {
+    seal_original_pair(MixedLoopTransfer::Continue, "continue");
+}
+
+#[test]
+fn two_invariant_outers_seal_bare_break_pair_and_lexical_drop_order() {
+    seal_original_pair(MixedLoopTransfer::Break, "break");
+}
+
+fn seal_original_pair(transfer: MixedLoopTransfer, jump: &str) {
     for rooted in [false, true] {
         for count in [0, 2, 4] {
             assert_eq!(SOURCE.matches("i < 4").count(), 1);
-            let text = SOURCE.replace("i < 4", &format!("i < {count}"));
+            let text = SOURCE
+                .replace("i < 4", &format!("i < {count}"))
+                .replace("continue", jump);
             let fixture = Fixture::standard_source("lp01-two-outers.ko", &text, rooted);
             let inputs = fixture.inputs();
             let final_types = crate::type_checking::complete_compilation_unit_types(
@@ -49,7 +60,7 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                 )],
                 "rooted={rooted}, count={count}"
             );
-            let proof = proof.expect("actual two-outer Continue receipt");
+            let proof = proof.expect("actual two-outer transfer receipt");
             assert!(
                 proof
                     .validated_plan(&fixture.typed, &final_types, &owned)
@@ -66,8 +77,8 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                 panic!("exact two invariant owners");
             };
             assert_eq!(plan.split, (control, 1));
-            assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
-            assert_eq!(plan.guard.3, qualify("continue"));
+            assert_eq!(plan.transfer, transfer);
+            assert_eq!(plan.guard.3, qualify(jump));
             // Find the real work body and its actual While before finding
             // bindings. The equally named show(item: Guard) formal is not
             // the variable born inside this loop.
@@ -205,7 +216,15 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                 assert_eq!(receipt.formation(), qualify(formation));
                 assert_eq!(fixture.sources.slice(receipt.declaration()), Ok(name));
                 assert_eq!(receipt.resource(), plan.generation.3);
-                assert_eq!(receipt.break_exit(), None);
+                assert_eq!(
+                    receipt.break_exit(),
+                    (transfer == MixedLoopTransfer::Break).then_some((
+                        plan.loop_scope.0,
+                        plan.loop_scope.1,
+                        plan.guard.3
+                    ))
+                );
+                assert!(receipt.return_drop().is_none());
                 assert!(receipt.common_borrow().is_none());
                 assert_eq!(
                     receipt.post_drop().point(),
@@ -253,24 +272,30 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                     .is_some()
             );
         }
-        // These shapes are legal source variants, but this new proof must not
-        // admit an in-loop outer read, Break, or an arbitrary third outer.
-        for text in [
+        // These legal neighbors retain their existing refusal. Exercise each
+        // transfer's own distinct read and extra-root boundary only once.
+        let unsupported_read = if transfer == MixedLoopTransfer::Break {
+            SOURCE.replace("continue", "break").replace(
+                "        take = !take\n",
+                "        show(older)\n        take = !take\n",
+            )
+        } else {
             SOURCE.replace(
                 "println(\"fallthrough\")",
                 "show(younger); println(\"fallthrough\")",
-            ),
-            SOURCE.replace("continue", "break"),
-            SOURCE
-                .replace(
-                    "    var i = 0",
-                    "    val third = Guard(\"drop third\")\n    var i = 0",
-                )
-                .replace(
-                    "    println(\"done\")",
-                    "    show(third)\n    println(\"done\")",
-                ),
-        ] {
+            )
+        };
+        let third = SOURCE
+            .replace("continue", jump)
+            .replace(
+                "    var i = 0",
+                "    val third = Guard(\"drop third\")\n    var i = 0",
+            )
+            .replace(
+                "    println(\"done\")",
+                "    show(third)\n    println(\"done\")",
+            );
+        for text in [unsupported_read, third] {
             let fixture = Fixture::standard_source("lp01-two-outers-neighbor.ko", &text, rooted);
             let inputs = fixture.inputs();
             let final_types = crate::type_checking::complete_compilation_unit_types(
@@ -297,6 +322,230 @@ fn two_invariant_outers_seal_only_original_continue_pair_and_lexical_drop_order(
                 "neighbor must retain the existing refusal"
             );
             assert!(proof.is_none(), "neighbor must not acquire pair authority");
+        }
+    }
+}
+
+// Unlike the previous unresolved diagnostic, this is a strict scoped
+// positive: no proof or missing actual completed loan end is a test failure.
+#[test]
+fn two_invariant_outers_seal_actual_older_common_tail_borrow() {
+    use crate::ownership_checking::{LoanKind, UnitLoanTarget};
+    const ANCHOR: &str = "        take = !take\n";
+    assert_eq!(SOURCE.matches(ANCHOR).count(), 1);
+    let text = SOURCE.replacen(ANCHOR, "        show(older)\n        take = !take\n", 1);
+    let offset = text.find("show(older)").unwrap();
+    assert_eq!(text.matches("show(older)").count(), 2);
+    for rooted in [false, true] {
+        let fixture = Fixture::standard_source("lp01-two-outer-common.ko", &text, rooted);
+        let inputs = fixture.inputs();
+        let final_types = crate::type_checking::complete_compilation_unit_types(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            fixture.typed.types(),
+        )
+        .unwrap()
+        .to_owned_receipt();
+        let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+            &fixture.sources,
+            &inputs,
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            &final_types,
+        )
+        .unwrap();
+        let qualify = |text| UnitExpressionId::new(fixture.source(0), fixture.expression(0, text));
+        let [call] = fixture.parsed[0]
+            .ast()
+            .expressions()
+            .iter()
+            .filter_map(|(id, node)| {
+                (node.span().start() == offset
+                    && fixture.sources.slice(node.span()) == Ok("show(older)"))
+                .then_some(UnitExpressionId::new(fixture.source(0), id))
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual in-loop call, not the lexical suffix");
+        };
+        assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
+        assert_eq!(
+            owned.deferred(),
+            &[UnitOwnershipDeferredFact::new(
+                qualify(SPLIT),
+                OwnershipDeferredReason::ResourceLifetime
+            )]
+        );
+        let proof = proof.expect("actual pair common-tail receipt");
+        assert!(
+            proof
+                .validated_plan(&fixture.typed, &final_types, &owned)
+                .is_none()
+        );
+        let plan = proof
+            .validated_plan_with_invariant_outer(&fixture.typed, &final_types, &owned)
+            .expect("actual scoped same-transaction pair");
+        let [older, younger] = plan.invariant_outers() else {
+            panic!("exact two invariant roots");
+        };
+        assert_eq!(older.symbol(), fixture.local(0, "older"));
+        assert_eq!(younger.symbol(), fixture.local(0, "younger"));
+        assert_ne!(older.symbol(), younger.symbol());
+        assert_eq!(older.formation(), qualify(r#"Guard("drop older")"#));
+        assert_eq!(younger.formation(), qualify(r#"Guard("drop younger")"#));
+        assert_eq!(plan.generation.1, qualify(r#"Guard("drop ${i}")"#));
+        assert_eq!(plan.transfer, MixedLoopTransfer::Continue);
+        assert_eq!(plan.guard.3, qualify("continue"));
+        assert_eq!(plan.split, (qualify(SPLIT), 1));
+        assert!(plan.actions.iter().all(Vec::is_empty));
+        assert!(
+            plan.ordered_peer.is_none()
+                && plan.same_round_peers().is_none()
+                && plan.retained_callback.is_none()
+        );
+        assert!(plan.invariant_outer().is_none());
+        assert_eq!(older.frame(), younger.frame());
+        assert_eq!(older.function_body(), younger.function_body());
+        for outer in [older, younger] {
+            assert_eq!(outer.break_exit(), None);
+            assert_eq!(outer.return_drop(), None);
+            assert_eq!(
+                outer.post_drop().point(),
+                UnitDropPoint::AfterStatement(outer.function_body())
+            );
+            assert_eq!(
+                outer.post_drop().target(),
+                UnitDropTarget::Named(outer.symbol())
+            );
+            assert_eq!(outer.post_drop().value_origin(), outer.declaration());
+        }
+        let borrow = older
+            .common_borrow()
+            .expect("actual older only common-tail receipt");
+        assert!(younger.common_borrow().is_none());
+        assert_eq!(borrow.call(), call);
+        let loan = borrow.loan();
+        assert_eq!(loan.call(), call);
+        assert_eq!(loan.argument(), borrow.argument());
+        assert_eq!(loan.begin_span().start(), offset + "show(".len());
+        assert_eq!(fixture.sources.slice(loan.begin_span()), Ok("older"));
+        assert_eq!(fixture.sources.slice(loan.end_span()), Ok("show(older)"));
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert!(matches!(loan.target(), UnitLoanTarget::Place(place)
+            if place.is_root() && place.root() == older.symbol()));
+        let end = borrow
+            .completed_end()
+            .expect("actual completed action, not just an end span");
+        assert_eq!(end.loan(), loan);
+        assert_eq!(end.point(), UnitDropPoint::CallReturn(call));
+        assert_eq!(end.preceding_drops(), 0);
+        assert_eq!(end.preceding_call_loan_ends(), 0);
+        assert!(
+            !owned
+                .direct_call_loan_ends()
+                .iter()
+                .any(|row| row.loan().call() == call)
+        );
+        let root_drops = owned
+            .drops()
+            .iter()
+            .filter(|row| {
+                [older.symbol(), younger.symbol()]
+                    .into_iter()
+                    .any(|root| row.target() == UnitDropTarget::Named(root))
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(root_drops, [younger.post_drop(), older.post_drop()]);
+    }
+}
+
+#[test]
+fn two_invariant_outers_common_tail_rejects_other_shapes_and_moved_roots() {
+    const ANCHOR: &str = "        take = !take\n";
+    let original = SOURCE.replacen(ANCHOR, "        show(older)\n        take = !take\n", 1);
+    for rooted in [false, true] {
+        // A second read (including of the same root), a younger read, and
+        // either other transfer cannot acquire this narrow receipt.
+        for text in [
+            SOURCE.replacen(ANCHOR, "        show(younger)\n        take = !take\n", 1),
+            original.replacen(
+                "        show(older)\n",
+                "        show(older)\n        show(older)\n",
+                1,
+            ),
+            original.replacen(
+                "        show(older)\n",
+                "        show(older)\n        show(younger)\n",
+                1,
+            ),
+            original.replacen("continue", "break", 1),
+            original.replacen("continue", "return", 1),
+        ] {
+            let fixture = Fixture::standard_source("lp01-two-outer-common-other.ko", &text, rooted);
+            let inputs = fixture.inputs();
+            let final_types = crate::type_checking::complete_compilation_unit_types(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                fixture.typed.types(),
+            )
+            .unwrap()
+            .to_owned_receipt();
+            let (_, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                &fixture.typed,
+                &final_types,
+            )
+            .unwrap();
+            assert!(proof.is_none(), "unapproved common-tail shape: {text}");
+        }
+        for root in ["older", "younger"] {
+            let insertion = format!("        sink({root})\n        show({root})\n");
+            let text = original.replacen(
+                "        show(older)\n",
+                &format!("{insertion}        show(older)\n"),
+                1,
+            );
+            let read = format!("sink({root})\n        show(");
+            let bad = text.find(&read).unwrap() + read.len();
+            let fixture = Fixture::standard_source("lp01-two-outer-common-moved.ko", &text, rooted);
+            let inputs = fixture.inputs();
+            let final_types = crate::type_checking::complete_compilation_unit_types(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                fixture.typed.types(),
+            )
+            .unwrap()
+            .to_owned_receipt();
+            let (owned, proof) = crate::ownership_checking::check_with_mixed_loop_cleanup(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                &fixture.typed,
+                &final_types,
+            )
+            .unwrap();
+            assert!(proof.is_none());
+            assert!(
+                owned.diagnostics().iter().any(|diag| {
+                    diag.code().to_string() == "L0131"
+                        && diag.primary_span().start() == bad
+                        && fixture.sources.slice(diag.primary_span()) == Ok(root)
+                }),
+                "expected actual moved root L0131: {:?}",
+                owned.diagnostics()
+            );
         }
     }
 }

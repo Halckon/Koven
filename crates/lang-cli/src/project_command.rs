@@ -8,10 +8,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use lang_frontend::{
-    lexer::{LexemeKind, TokenKind, lex},
-    source::SourceMap,
-};
+use lang_cli::project_preflight::parse_selector;
 
 use crate::{
     MessageFormat,
@@ -101,26 +98,49 @@ pub(super) fn execute_build(
         Ok(artifacts) => artifacts,
         Err(error) => return operational(format!("cannot reserve build temporaries: {error}")),
     };
-    if let Err(error) = emit_project_object(
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    let emitted = crate::project_route_observation::emit_object(
+        &manifest,
+        &selector,
+        artifacts.object(),
+        &executable,
+        || {
+            emit_project_object(
+                &manifest,
+                &selector,
+                artifacts.object(),
+                &[artifacts.object(), artifacts.executable(), &executable],
+            )
+        },
+    );
+    #[cfg(not(all(test, feature = "project-route-observation-test-support")))]
+    let emitted = emit_project_object(
         &manifest,
         &selector,
         artifacts.object(),
         &[artifacts.object(), artifacts.executable(), &executable],
-    ) {
+    );
+    if let Err(error) = emitted {
         return cleanup_build_output(render_project_error(error, message_format), &mut artifacts);
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::before_link(artifacts.object());
     if let Err(error) = link_native_object(artifacts.object(), artifacts.executable(), None) {
         return cleanup_build_output(
             operational(format!("linker failed: {error:?}")),
             &mut artifacts,
         );
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::after_link(artifacts.object(), artifacts.executable());
     if let Err(error) = artifacts.publish(&executable) {
         return cleanup_build_output(
             operational(format!("build artifact finalization failed: {error}")),
             &mut artifacts,
         );
     }
+    #[cfg(all(test, feature = "project-route-observation-test-support"))]
+    crate::project_route_observation::published(&executable);
     CommandOutput::success(Vec::new())
 }
 
@@ -225,40 +245,8 @@ fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
     );
 }
 
-fn parse_selector(selector: &OsString) -> Result<Vec<String>, String> {
-    let selector = selector
-        .to_str()
-        .ok_or_else(|| "project entry selector must be valid UTF-8".to_owned())?;
-    let segments = selector.split('.').collect::<Vec<_>>();
-    let all_valid = segments.iter().all(|segment| is_koven_identifier(segment));
-    if !lang_cli_kernel::selector_segments_guard::is_valid_selector_shape(segments.len(), all_valid)
-    {
-        return Err(format!(
-            "project entry selector {selector:?} must be dot-separated Koven identifiers"
-        ));
-    }
-    Ok(segments.into_iter().map(str::to_owned).collect())
-}
-
 fn is_option(argument: &OsString) -> bool {
     argument.to_string_lossy().starts_with('-')
-}
-
-fn is_koven_identifier(segment: &str) -> bool {
-    let mut sources = SourceMap::new();
-    let Ok(source) = sources.add_source("<project-entry-selector>", segment) else {
-        return false;
-    };
-    let Ok(lexed) = lex(&sources, source) else {
-        return false;
-    };
-    lexed.diagnostics().is_empty()
-        && matches!(
-            lexed.lexemes(),
-            [identifier, eof]
-                if identifier.kind() == LexemeKind::Token(TokenKind::Identifier)
-                    && eof.kind() == LexemeKind::Eof
-        )
 }
 
 fn require_absent_output(path: &Path) -> Result<(), CommandOutput> {

@@ -247,8 +247,14 @@ impl PendingCleanupPair {
             if ordered_peer.is_some()
                 || self.same_round_peers.is_some()
                 || watch.callback_retained
-                || !matches!(guard.role, TransferExit::Continue | TransferExit::Break)
-                || actions.iter().any(|rows| !rows.is_empty())
+                || !match guard.role {
+                    TransferExit::Continue | TransferExit::Break => {
+                        actions.iter().all(Vec::is_empty)
+                    }
+                    TransferExit::Return => outer.return_rows().is_some_and(|rows| {
+                        actions[0].is_empty() && actions[1] == rows.map(|row| row.into_unit(source))
+                    }),
+                }
             {
                 return None;
             }

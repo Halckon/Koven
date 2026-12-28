@@ -910,6 +910,15 @@ pub(super) fn emit_thunk(
             &inputs,
         );
     }
+    #[cfg(feature = "project-route-observation-test-support")]
+    if result.is_ok() {
+        super::generated_source_identity::project::generated(
+            crate::project_route_observation::ProjectSourceRole::PlannedThunk,
+            plan.thunk,
+            function,
+            &inputs,
+        );
+    }
     result
 }
 

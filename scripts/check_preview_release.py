@@ -15,11 +15,13 @@ import unicodedata
 from zlib import error as DeflateError
 
 from check_preview_install import (
-    DEPENDENCY_PREPARATION_TIMEOUT_SECONDS, EXAMPLE, TARGET_HOSTS, TOOLS, load_json, sha256, verify_archive,
+    DEPENDENCY_PREPARATION_TIMEOUT_SECONDS, EXAMPLE, TARGET_HOSTS, TOOLS, V2, load_json,
+    run_driver_case, sha256, verify_archive,
 )
 from check_tutorial import run_case
 from preview_host import (
-    DYLD_SYSTEM_PREFIXES, ELF_LIBRARY_ROOTS, check_loader_environment, compare_hosts, dyld_load_paths, parse_ldd,
+    DYLD_SYSTEM_PREFIXES, ELF_LIBRARY_ROOTS, check_loader_environment, compare_hosts, dyld_load_paths,
+    observed_system_driver, parse_ldd,
 )
 
 LANE_TARGETS = {
@@ -76,10 +78,11 @@ def matches_elf_resolution(loaded, resolved):
 
 def verify_install_loader(result, binary):
     """Replay the recorded loader observation against this consumer's closure."""
-    host = result['host']
+    driver = binary.name == 'koven'
+    host = result['driver_host' if driver else 'host']
     macos = host['system'] == 'Darwin'
     argv = [str(binary), '--help'] if macos else ['/usr/bin/ldd', str(binary)]
-    inspection = result.get('host_inspection')
+    inspection = result.get('driver_host_inspection' if driver else 'host_inspection')
     commands = inspection.get('commands') if isinstance(inspection, dict) else None
     matching = [
         record for record in commands if isinstance(record, dict) and record.get('argv') == argv
@@ -114,22 +117,26 @@ def verify_install_loader(result, binary):
             if not matches_elf_resolution(path, resolved[name]):
                 raise ValueError(f'ELF dependency path differs from the install receipt: {name}')
         return
-    if not stdout.startswith(b'usage: kovenc'):
+    if not stdout.startswith(b'usage: koven ' if driver else b'usage: kovenc'):
         raise ValueError('installed compiler dyld observation did not reach the command boundary')
     stderr = base64.b64decode(record['stderr_base64'], validate=True)
     # Resolve only aliases already recorded by the consumer, never paths on the reviewing host.
     aliases = {row['name']: row['resolved'] for row in libraries}
-    loaded = {aliases.get(path, path) for path in dyld_load_paths(stderr.decode('utf-8'))
+    paths = dyld_load_paths(stderr.decode('utf-8'))
+    loaded = {aliases.get(path, path) for path in paths
               if path != str(binary) and not path.startswith(DYLD_SYSTEM_PREFIXES)}
-    if not loaded or loaded != set(aliases.values()) or sorted(loaded) != host.get('actual_loaded'):
+    if ((not loaded and not observed_system_driver(binary, paths)) or loaded != set(aliases.values())
+            or sorted(loaded) != host.get('actual_loaded')):
         raise ValueError('actual dyld loading closure differs from the install receipt')
 
 
 def verify_install_commands(result, contract, *, require_dependency_preparation=False):
     commands = result.get('commands')
     cases = contract['cases']
-    if not isinstance(commands, list) or len(commands) != len(cases) * 3:
-        raise ValueError('install receipt must contain all twelve commands')
+    dual = result['manifest']['schema'] == V2
+    if not isinstance(commands, list) or len(commands) != len(cases) * 3 + (3 if dual else 0):
+        count = 'fifteen' if dual else 'twelve'
+        raise ValueError(f'install receipt must contain all {count} commands')
     roots = result.get('project_paths')
     if not isinstance(roots, list) or len(roots) != len(cases):
         raise ValueError('install receipt must contain the four project paths')
@@ -151,6 +158,8 @@ def verify_install_commands(result, contract, *, require_dependency_preparation=
     verify_dependency_preparation(result.get('preparation', []), install, required=require_dependency_preparation)
     binary = install / 'bin/kovenc'
     verify_install_loader(result, binary)
+    if dual:
+        verify_install_loader(result, install / 'bin/koven')
 
     records = iter(enumerate(commands, start=1))
 
@@ -173,6 +182,8 @@ def verify_install_commands(result, contract, *, require_dependency_preparation=
 
     for case, directory in zip(cases, projects):
         run_case(binary, contract, case, directory, execute=verify)
+    if dual:
+        run_driver_case(install, contract, projects, verify)
     return len(commands)
 
 
@@ -191,7 +202,9 @@ def verify_candidate(lane, source_commit, archive, checksum, install_receipt, *,
 
     evidence = install_receipt.read_bytes()
     result = load_json(evidence)
-    if (not isinstance(result, dict) or result.get('schema') != 'koven.preview.install.v1'
+    dual = manifest['schema'] == V2
+    schema = 'koven.preview.install.v2' if dual else 'koven.preview.install.v1'
+    if (not isinstance(result, dict) or result.get('schema') != schema
             or result.get('archive_sha256') != archive_sha or result.get('manifest') != manifest):
         raise ValueError('install receipt is not bound to the supplied archive')
     if result.get('success') is not True or 'failure' in result or 'host_failure' in result:
@@ -203,27 +216,29 @@ def verify_candidate(lane, source_commit, archive, checksum, install_receipt, *,
             or 'verification_error' in sentinel or not isinstance(sentinel.get('path'), str)):
         raise ValueError('install receipt sentinel was not verified')
 
-    consumer = result.get('host')
-    if (not isinstance(consumer, dict)
-            or (consumer.get('system'), consumer.get('arch')) != TARGET_HOSTS[manifest['target']]
-            or not all(isinstance(consumer.get(key), str) and consumer[key]
-                       for key in ('os_version', 'llvm_version'))):
-        raise ValueError('consumer host identity is missing or differs from the candidate target')
-    errors = compare_hosts(manifest['host'], consumer)
-    if errors:
-        raise ValueError('recorded consumer host differs from the candidate host: ' + ', '.join(errors))
+    for key in (('host', 'driver_host') if dual else ('host',)):
+        consumer = result.get(key)
+        if (not isinstance(consumer, dict)
+                or (consumer.get('system'), consumer.get('arch')) != TARGET_HOSTS[manifest['target']]
+                or not all(isinstance(consumer.get(field), str) and consumer[field]
+                           for field in ('os_version', 'llvm_version'))):
+            raise ValueError('consumer host identity is missing or differs from the candidate target')
+        errors = compare_hosts(manifest[key], consumer, driver=key == 'driver_host')
+        if errors:
+            raise ValueError('recorded consumer host differs from the candidate host: ' + ', '.join(errors))
 
     return manifest, {
         'target': manifest['target'],
         'archive': archive.name,
         'archive_sha256': archive_sha,
-        'binary_sha256': manifest['binary_sha256'],
+        'binary_sha256': manifest['files']['bin/kovenc']['sha256'],
+        **({'binaries': manifest['binaries']} if dual else {}),
         'tools_sha256': {
             f'tools/{name}': manifest['files'][f'tools/{name}']['sha256']
             for name in TOOLS
         },
         'install_receipt_sha256': hashlib.sha256(evidence).hexdigest(),
-        'host': {key: consumer[key] for key in ('system', 'arch', 'os_version', 'llvm_version')},
+        'host': {key: result['host'][key] for key in ('system', 'arch', 'os_version', 'llvm_version')},
         'commands_passed': verify_install_commands(
             result, contract, require_dependency_preparation=require_dependency_preparation,
         ),
@@ -257,7 +272,7 @@ def main():
             print(f'preview release: {lane}: {error}', file=sys.stderr)
             return 1
     macos, linux = manifests['macos'], manifests['linux']
-    for key in ('source_tree', 'lock_sha256'):
+    for key in ('schema', 'source_tree', 'lock_sha256'):
         if macos[key] != linux[key]:
             print(f'preview release: candidates differ in {key}', file=sys.stderr)
             return 1

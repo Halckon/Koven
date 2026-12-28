@@ -306,18 +306,7 @@ impl Builder<'_, '_> {
                         && let Some(root) = root
                         && let Some(case) = self.inputs.positive_enum_case(condition, root, symbol)
                     {
-                        let (_, variant, payload) = self.variant(root, case.case, entry.span)?;
-                        let selected = self.value(
-                            ROp::TaggedPayloadPlace {
-                                owner: loan,
-                                variant,
-                            },
-                            EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                target: payload,
-                            },
-                            entry.span,
-                        )?;
+                        let selected = self.select_borrowed_case(case, loan, entry.span)?;
                         selected_case = Some((case, selected));
                     }
                     if subjectless {
@@ -877,7 +866,7 @@ impl Builder<'_, '_> {
             && self.move_only(root_ty)
         {
             if let Some(symbol) = self.inputs.borrowed_enum_subject(expression, root_ty) {
-                let loan = self.borrowed_enum_loan(symbol, root_ty, self.span(expression))?;
+                let loan = self.borrowed_enum_loan(root_ty, symbol, self.span(expression))?;
                 let mut current = expression;
                 let mut operands = vec![current];
                 while let (Expression::Group { expression: inner }, _) = self.node(current)? {

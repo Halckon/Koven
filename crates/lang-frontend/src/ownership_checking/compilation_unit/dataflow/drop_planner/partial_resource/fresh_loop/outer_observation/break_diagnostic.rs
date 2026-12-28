@@ -115,6 +115,8 @@ impl Probe {
                 common: None,
                 common_seen: false,
                 common_receipt: None,
+                return_before: false,
+                return_rows: None,
                 break_diagnostic: Some(Evidence {
                     condition,
                     explicit: None,

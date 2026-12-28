@@ -83,7 +83,7 @@ L0158 定位运算符；短路 RHS 不进入值求值。失败依赖不发布值
 ## nullable when 与非空来源事实
 
 分组包裹的 null selector 沿用主体的 nullable 期望类型。Unit selector 提前退出只截断尚未匹配的路径，保留前序匹配和独立的真假待定写回。 `TypedFile::nullable_whens` / `nullable_when` 保留 subject、来源类别、稳定 symbol、entry/alternative
-输入与剩余域；Boolean/enum 保有限域原子，nullable 域区分 null/non-null，字段/元素不绑定重新求值。
+输入与剩余域；Boolean/enum 保有限域原子，nullable 域区分 null/non-null，字段/元素不绑定重新求值。 同一稳定局部值的枚举 case 收窄与同 case 守卫证明相交时，只保留载荷访问，整值仍使用枚举根类型。
 Unit 为有 subject 的 `null -> …; else -> …` 发布 `UnitNullableWhenDescriptor`，以 source-qualified
 expression/subject/body、真实 reference、symbol 与 generation 连接分支域及 `UnitNullableWhenUseWitness`。
 Name/Group 非空读取只认当前 entry 与 callable 内的同代证明。多分支 `String?` 的最终 `else` 由 `UnitNonNullUseDescriptor::string_when_subject()` 标记去括号后的具名主体。

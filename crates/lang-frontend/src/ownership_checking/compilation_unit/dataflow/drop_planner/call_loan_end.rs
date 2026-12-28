@@ -20,6 +20,12 @@ use std::collections::BTreeMap;
 mod cleanup_receipts;
 mod computed_scalar;
 mod concat_prefix;
+mod held_loop_print;
+pub(super) use held_loop_print::HeldLiteralLocals;
+mod imported_boolean;
+pub(super) use imported_boolean::ImportedBooleanSites;
+#[cfg(test)]
+pub(super) mod imported_selector_observation;
 mod projected_map_print;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -435,7 +441,8 @@ impl DropPlanner<'_, '_> {
             && loan.kind() == LoanKind::Shared
             && (self.observes_owned_string_print_return(loan)
                 || self.named_string_print_root(loan).is_some()
-                || self.observes_imported_string_field_print(loan))
+                || self.observes_imported_string_field_print(loan)
+                || self.observes_imported_boolean_selector(loan))
         {
             return true;
         }
@@ -652,12 +659,20 @@ impl DropPlanner<'_, '_> {
             if let Some(root) = named_print_root
                 && (state.position(root).is_none()
                     || !self.is_asap_owner(root, state)
-                    || self.liveness.expression_after[call.index()].contains(&root))
+                    || (self.liveness.expression_after[call.index()].contains(&root)
+                        && !self.retained_held_loop_print(loan, root, state)))
             {
                 continue;
             }
             let super::model::PendingLoan(action, _, acquisition) =
                 state.pending_loans.remove(index);
+            #[cfg(test)]
+            super::cb_retained_map_raw::drain(
+                self,
+                self.checker.unit_expression(call),
+                super::cb_retained_map_raw::DrainPath::Direct,
+                &action,
+            );
             if let Action::EndCallLoan(loan) = &action {
                 self.observe_alias_view_end(PlannerDropPoint::CallReturn(call), loan);
                 #[cfg(test)]

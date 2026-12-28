@@ -66,8 +66,8 @@ import koven.io.stderr
 
 fun absent(path: String?): Boolean = path == null
 
-fun expected(err: IoError): Boolean {
-    return err.kind == IoErrorKind.Other && err.operation == "stderr.write" && absent(err.path)
+fun expected(err: IoError, operation: String): Boolean {
+    return err.kind == IoErrorKind.Other && err.operation == operation && absent(err.path)
 }
 
 fun main(): Unit {
@@ -76,11 +76,22 @@ fun main(): Unit {
         is Ok -> {}
         is Err -> println("empty write failed")
     }
+    val bytes = Array<UByte>(1) { i -> 255u }
+    val zero = stderr.writeBytes(Array<UByte>(0) { i -> 0u })
+    if (zero is Err) error("empty byte write failed")
+    val raw = stderr.writeBytes(bytes)
+    when (raw) {
+        is Ok -> error("writeBytes succeeded on a broken pipe")
+        is Err -> {
+            if (!expected(raw.error, "stderr.writeBytes")) error("wrong byte error metadata")
+        }
+    }
+    if (bytes[0] != 255u) error("failed write changed bytes")
     val written = stderr.write("broken pipe")
     when (written) {
         is Ok -> println("broken pipe unexpectedly succeeded")
         is Err -> {
-            if (expected(written.error)) {
+            if (expected(written.error, "stderr.write")) {
                 println("observed stderr error")
             } else {
                 println("incorrect stderr error metadata")

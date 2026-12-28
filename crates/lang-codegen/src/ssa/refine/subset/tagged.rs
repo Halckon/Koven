@@ -5,9 +5,10 @@ use lang_frontend::{
     ownership_checking::ConstructionRootKind,
     parser::Expression,
     type_checking::{
-        Copyability, NominalKind, ParameterMode, UnitAggregateProjectionDescriptor,
-        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitConstructionTarget,
-        UnitEnumCaseSignature, UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
+        Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitEnumCaseSignature,
+        UnitNominalSignature, UnitTypeId, UnitTypeKind, UnitTypeRefId,
     },
 };
 
@@ -378,7 +379,15 @@ impl Checker<'_, '_> {
             .is_some_and(|target| self.case_of_type(subject, target).is_some())
     }
 
-    /// `operand is C` as a Boolean value: a stable enum place (`this` or a known name).
+    /// Let the ordinary expression checker validate the producer. The consumer
+    /// reads the tag before applying the planned temporary cleanup.
+    pub(super) fn temporary_enum_operand(&mut self, operand: ExpressionId) -> bool {
+        self.inputs.typed.expression_category(self.id(operand))
+            == Some(ExpressionCategory::Temporary)
+            && self.expression(operand)
+    }
+
+    /// `operand is C` reads the tag of a stable place or temporary enum.
     pub(super) fn type_test_expression(
         &mut self,
         operand: ExpressionId,
@@ -394,7 +403,7 @@ impl Checker<'_, '_> {
                 .inputs
                 .borrowed_enum_subject(operand, operand_type)
                 .is_some()
-                || self.enum_place(operand))
+                || self.enum_operand(operand))
     }
 
     /// 借用枚举的载荷可读：处于已匹配的 `when` 分支，或接收者的静态类型已收窄到该 case。
@@ -405,16 +414,15 @@ impl Checker<'_, '_> {
         field.typed_case || self.borrowed_cases.contains(&field.case)
     }
 
-    /// `this` or a known local/parameter name, read without a drop of its own.
-    fn enum_place(&mut self, expression: ExpressionId) -> bool {
+    fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };
         match node.payload() {
             Expression::This => self.this_expression(expression),
             Expression::Name => self.expression(expression),
-            Expression::Group { expression: inner } => self.enum_place(*inner),
-            _ => false,
+            Expression::Group { expression: inner } => self.enum_operand(*inner),
+            _ => self.temporary_enum_operand(expression),
         }
     }
 

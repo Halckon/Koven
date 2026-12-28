@@ -104,6 +104,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             | Operation::PrintString { .. }
             | Operation::StdoutWrite { .. }
             | Operation::StderrWrite { .. }
+            | Operation::StreamWriteBytes { .. }
             | Operation::StringLiteral { .. }
             | Operation::StringConcat { .. }
             | Operation::StringAppend { .. }

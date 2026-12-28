@@ -14,6 +14,7 @@ pub(super) struct OuterState {
     common_borrow: Option<CommonChain>,
     completed: bool,
     post_seen: bool,
+    return_seen: Option<BlockRef>,
 }
 
 struct Region {
@@ -160,7 +161,8 @@ impl OuterState {
         if !self.completed
             || self.region.is_some()
             || !self.post_seen
-            || drops != 1
+            || drops != 1 + usize::from(expected.returned.is_some())
+            || self.return_seen.is_some() != expected.returned.is_some()
             || match (common, self.common_borrow) {
                 (None, None) => false,
                 (Some(expected), Some(chain)) => {
@@ -175,7 +177,101 @@ impl OuterState {
     }
 }
 
+impl State<'_> {
+    pub(super) fn mark_outer_return(&mut self, block: BlockRef) -> bool {
+        if self.outers.len() != 2
+            || self.outers.iter().any(|outer| {
+                outer.return_seen.is_some() || outer.region.is_none() || outer.completed
+            })
+        {
+            return false;
+        }
+        for outer in &mut self.outers {
+            outer.return_seen = Some(block);
+        }
+        true
+    }
+}
+
 impl Builder<'_, '_> {
+    pub(super) fn checked_outer_return_suffix(
+        &self,
+        point: UnitDropPoint,
+        selected: &[(usize, UnitDropTarget, Span)],
+        block: BlockRef,
+        start: usize,
+    ) -> Result<RetainedDropSuffix, LoweringError> {
+        let span = self.inputs.span;
+        let state = self
+            .mixed_loop_cleanup
+            .as_ref()
+            .ok_or_else(|| invalid(span))?;
+        let [older, younger] = state.plan.outers.as_slice() else {
+            return Err(invalid(span));
+        };
+        let [old_state, young_state] = state.outers.as_slice() else {
+            return Err(invalid(span));
+        };
+        let [
+            (young_i, young_target, young_origin),
+            (old_i, old_target, old_origin),
+        ] = selected
+        else {
+            return Err(invalid(span));
+        };
+        let LoopResourcePhase::Joined {
+            original, carrier, ..
+        } = self.loop_resource
+        else {
+            return Err(invalid(span));
+        };
+        let check = |expected: &InvariantOuter,
+                     outer: &OuterState,
+                     index: usize,
+                     target,
+                     origin,
+                     offset| {
+            let (fact, ordinal) = expected.returned?;
+            let (allocation, owner) = outer.binding?;
+            (index == ordinal
+                && fact.point() == point
+                && fact.target() == target
+                && fact.value_origin() == origin
+                && origin == expected.marker
+                && self.caller_drop_facts().get(index) == Some(&fact)
+                && self.bindings.get(&expected.root) == Some(&owner)
+                && !self.dead.contains(&expected.root)
+                && outer.region.is_some()
+                && !outer.completed
+                && outer.return_seen.is_none()
+                && ![allocation, owner]
+                    .iter()
+                    .any(|slot| [original, carrier].contains(slot)))
+            .then_some(PeerDrop {
+                point,
+                block,
+                start: start + offset,
+                owner,
+                origin,
+            })
+        };
+        let younger = check(
+            younger,
+            young_state,
+            *young_i,
+            *young_target,
+            *young_origin,
+            0,
+        )
+        .ok_or_else(|| invalid(span))?;
+        let older = check(older, old_state, *old_i, *old_target, *old_origin, 1)
+            .ok_or_else(|| invalid(span))?;
+        if younger.owner == older.owner || state.guard != Some(block) || *young_i >= *old_i {
+            return Err(invalid(span));
+        }
+        Ok(RetainedDropSuffix::OuterReturn { younger, older })
+    }
+
     pub(in crate::ssa::refine::build) fn bind_invariant_outer_birth(
         &mut self,
         formed: UnitExpressionId,
@@ -338,10 +434,12 @@ impl Builder<'_, '_> {
             }) {
                 return Err(invalid(span));
             }
-            return Ok(());
         }
-        let [expected] = state.plan.outers.as_slice() else {
-            return Ok(());
+        let expected = match state.plan.outers.as_slice() {
+            [only] => only,
+            [older, younger] if younger.common_borrow.is_none() => older,
+            [_, _] => return Err(invalid(span)),
+            _ => return Ok(()),
         };
         if expected.common_borrow.is_none() {
             return Ok(());
@@ -435,20 +533,39 @@ impl Builder<'_, '_> {
         {
             return Err(invalid(span));
         }
+        let returned = expected
+            .returned
+            .and_then(|(fact, _)| state.explicit.map(|block| (block, fact)));
+        if outer.return_seen != returned.map(|(block, _)| block) {
+            return Err(invalid(span));
+        }
         if state.plan.outers.len() == 2 {
             let explicit = state.explicit.ok_or_else(|| invalid(span))?;
             let natural = state.natural.ok_or_else(|| invalid(span))?;
+            let transfer = state.plan.transfer().1;
             if explicit == natural
                 || !matches!(blocks[region.preheader.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
                 || [explicit, natural].iter().any(|block| {
                     !reachable(blocks, &actual, region.header, region.body, *block, None)
-                        || !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+                        || if *block == explicit {
+                            match transfer {
+                                MixedLoopTransfer::Return => !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Return(None), _))),
+                                MixedLoopTransfer::Break => !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.exit),
+                                MixedLoopTransfer::Continue => !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header),
+                            }
+                        } else {
+                            !matches!(blocks[block.0].terminator.as_ref(), Some((RTerm::Goto(target), _)) if *target == region.header)
+                        }
                 })
                 || actual.iter().any(|block| {
                     blocks[block.0].terminator.as_ref().is_some_and(|(term, _)| {
                         term.successors().iter().any(|target| {
-                            (*target == region.header && ![explicit, natural].contains(block))
-                                || (*target == region.exit && *block != region.finished)
+                            (*target == region.header
+                                && *block != natural
+                                && (*block != explicit || transfer != MixedLoopTransfer::Continue))
+                                || (*target == region.exit
+                                    && *block != region.finished
+                                    && (*block != explicit || transfer != MixedLoopTransfer::Break))
                         })
                     })
                 })
@@ -487,6 +604,19 @@ impl Builder<'_, '_> {
                 if common_borrow.is_some_and(|chain| chain.contains(*block, index)) {
                     return false;
                 }
+                if returned.is_some_and(|(end, fact)| {
+                    end == *block
+                        && (PeerDrop {
+                            point: fact.point(),
+                            block: end,
+                            start: index,
+                            owner,
+                            origin: fact.value_origin(),
+                        })
+                        .matches(stmt)
+                }) {
+                    return false;
+                }
                 stmt.op
                     .operands()
                     .iter()
@@ -496,12 +626,14 @@ impl Builder<'_, '_> {
                 || row.pinned.iter().any(|slot| slots.contains(slot))
                 || row.terminator.as_ref().is_some_and(|(term, _)| {
                     term.operands().iter().any(|slot| slots.contains(slot))
-                        || matches!(
+                        || (matches!(
                             term,
                             RTerm::Return(_)
                                 | RTerm::BorrowReturn { .. }
                                 | RTerm::RangeReturn { .. }
-                        )
+                        ) && !returned.is_some_and(|(end, _)| {
+                            end == *block && matches!(term, RTerm::Return(None))
+                        }))
                         || term
                             .successors()
                             .iter()
@@ -606,6 +738,12 @@ impl Builder<'_, '_> {
             return Ok(Vec::new());
         };
         if point != first.post.point() {
+            if state.plan.transfer().1 == MixedLoopTransfer::Return
+                && state.plan.outers.len() == 2
+                && point == state.explicit_point()
+            {
+                return Ok(Vec::new());
+            }
             return if selected.iter().any(|(_, target, _)| {
                 state
                     .plan

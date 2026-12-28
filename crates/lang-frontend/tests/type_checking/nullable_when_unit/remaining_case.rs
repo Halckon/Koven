@@ -210,3 +210,106 @@ fn remaining_case_payload_ignores_unselected_body_writes() {
         }";
     assert_payload(text, "x.radius", false);
 }
+
+#[test]
+fn diverging_guard_keeps_the_only_remaining_case_of_a_stable_local() {
+    assert_payload(
+        "enum class Maybe<T> { Some(item: T), None }
+        fun stop(): Nothing = stop()
+        fun extract(value: Maybe<Int>): Int {
+            val x = value
+            if (x is Maybe.None<Int>) stop()
+            return x.item
+        }",
+        "x.item",
+        true,
+    );
+    for (cases, ty, binding, guard) in [
+        ("Circle(radius: Int), Point", "Shape", "val", "{}"),
+        (
+            "Circle(radius: Int), Point, Other",
+            "Shape",
+            "val",
+            "stop()",
+        ),
+        ("Circle(radius: Int), Point", "Shape?", "val", "stop()"),
+        (
+            "Circle(radius: Int), Point",
+            "Shape",
+            "var",
+            "stop(); x = Shape.Point",
+        ),
+    ] {
+        assert_payload_rejected(
+            &format!(
+                "enum class Shape {{ {cases} }}
+                fun stop(): Nothing = stop()
+                fun extract(value: {ty}): Int {{
+                    {binding} x = value
+                    if (x is Shape.Point) {guard}
+                    return x.radius
+                }}"
+            ),
+            0,
+        );
+    }
+}
+
+#[test]
+fn retesting_the_surviving_case_keeps_only_the_common_payload_proof() {
+    for retest in [
+        "if (x is Shape.Circle) {}",
+        "if (x !is Shape.Circle) {}",
+        "if (x is Shape.Circle) {} else {}",
+        "if (x !is Shape.Circle) {} else {}",
+    ] {
+        assert_payload(
+            &format!(
+                "enum class Shape {{ Point, Circle(radius: Int) }}
+                fun accept(root: Shape): Unit {{}}
+                fun extract(input: Shape): Int {{
+                    val x = input
+                    if (x is Shape.Point) return 0
+                    {retest}
+                    accept(x)
+                    val rootTest = x is Shape
+                    return x.radius
+                }}"
+            ),
+            "x.radius",
+            false,
+        );
+    }
+    assert_payload(
+        "enum class Maybe<T> { Some(item: T), None }
+        fun extract(input: Maybe<Int>): Int {
+            val x = input
+            if (x is Maybe.None) return 0
+            if (x is Maybe.Some<Int>) {}
+            return x.item
+        }",
+        "x.item",
+        true,
+    );
+}
+
+#[test]
+fn a_retest_cannot_supply_a_missing_or_different_case_on_another_path() {
+    for first in [
+        "if (x is Shape.Point) {}",
+        "if (x is Shape.Circle) return 0",
+    ] {
+        assert_payload_rejected(
+            &format!(
+                "enum class Shape {{ Point, Circle(radius: Int) }}
+                fun extract(input: Shape): Int {{
+                    val x = input
+                    {first}
+                    if (x is Shape.Circle) {{}}
+                    return x.radius
+                }}"
+            ),
+            0,
+        );
+    }
+}

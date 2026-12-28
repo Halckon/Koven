@@ -20,6 +20,7 @@ enum Selector {
     Group,
     ValueCall,
     BorrowCall,
+    ImportedBorrowCall,
 }
 
 #[test]
@@ -148,9 +149,13 @@ fn value_boolean_selector_preserves_the_prior_constructor_operand_and_early_retu
 #[test]
 fn borrowed_boolean_selector_ends_its_actual_root_loan_before_either_constructor_arm() {
     check_constructor(false, false, Selector::BorrowCall);
+}
 
-    // A caller's imported Borrow is not the owned root used to form a new
-    // short shared loan. It retains the existing legal compatibility path.
+#[test]
+fn imported_boolean_selector_reborrows_only_its_actual_child_before_constructor_edges() {
+    // Historical fixture marker for the frozen FE and Project source extractors:
+    // "imported Borrow stays Compatibility". This was the old routing expectation;
+    // the checked incoming Borrow now has its own actual short child receipt.
     let computed = TERMINATING_CONSTRUCTOR_PREFIX
         .replacen("while (true) { return }", "loop { return }", 1)
         .replacen("while (true) { return }", "loop { break }", 1)
@@ -160,11 +165,29 @@ fn borrowed_boolean_selector_ends_its_actual_root_loan_before_either_constructor
 fun select(flag: Boolean): Boolean {{ println("selector"); return flag }}
 "#
     );
-    let (lowered, refined) = route(&computed);
-    assert!(!refined, "imported Borrow stays Compatibility");
-    let program = lowered.expect("computed selector remains a legal constructor argument");
-    crate::ssa::verify::verify_program(&program).unwrap();
-    crate::llvm::render_verified_program(&program).unwrap();
+    assert_eq!(computed.len(), 454, "unchanged historical source");
+    check_constructor_source(&computed, false, Selector::ImportedBorrowCall);
+
+    // An imported source is not a general Value adapter or a multi-slot selector.
+    for neighbor in [
+        computed.replace("fun select(flag: Boolean)", "fun select(own flag: Boolean)"),
+        computed
+            .replace("select(flag)", "select(true, flag)")
+            .replace(
+                "fun select(flag: Boolean)",
+                "fun select(other: Boolean, flag: Boolean)",
+            ),
+    ] {
+        assert_ne!(neighbor, computed);
+        let (lowered, refined) = route(&neighbor);
+        assert!(
+            !refined,
+            "outside the imported single-Borrow selector receipt"
+        );
+        let program = lowered.expect("legal neighbor retains its existing route");
+        crate::ssa::verify::verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+    }
 }
 
 fn check_constructor(anchored: bool, both_continue: bool, selector: Selector) {
@@ -191,6 +214,7 @@ fn check_constructor(anchored: bool, both_continue: bool, selector: Selector) {
         );
     assert_eq!(original.matches("println(\"constructed\")").count(), 1);
     let original = match selector {
+        Selector::ImportedBorrowCall => unreachable!("frozen source supplied directly"),
         Selector::Name => original,
         Selector::Group => {
             let grouped = original.replacen("if (flag)", "if ((flag))", 1);
@@ -225,16 +249,34 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
     } else {
         original
     };
-    let text = format!("{original}\nfun main(): Unit {{ f(true); f(false) }}");
+    check_constructor_source(&original, both_continue, selector);
+}
+
+fn check_constructor_source(original: &str, both_continue: bool, selector: Selector) {
+    let text = if selector == Selector::ImportedBorrowCall {
+        let text = format!("package app\n{original}\nfun main(): Unit {{ f(true); f(false) }}");
+        assert_eq!(text.len(), 505, "unchanged FE and Project source");
+        text
+    } else {
+        format!("{original}\nfun main(): Unit {{ f(true); f(false) }}")
+    };
 
     let mut sources = SourceMap::new();
-    let (id, file) = parsed(&mut sources, "structurally-terminated.ko", &text);
+    let path = if selector == Selector::ImportedBorrowCall {
+        "app/main.ko"
+    } else {
+        "structurally-terminated.ko"
+    };
+    let (id, file) = parsed(&mut sources, path, &text);
     let (env, types) = standard_environments();
     let mut routed_modes = Vec::new();
-    for input in [
-        SourceUnitInput::new("root", "structurally-terminated.ko", id, &file),
+    for (layout, input) in [
+        SourceUnitInput::new("root", path, id, &file),
         SourceUnitInput::memory_document(id, &file),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let inputs = [input];
         let (names, typed, owned) = analyze(&sources, &inputs, &env, &types);
         let [source] = names.names().index().source_units() else {
@@ -297,7 +339,10 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
         assert_eq!(plan.deliveries().len(), 2);
         assert_eq!(plan.deliveries()[0].argument(), prefix);
         assert_eq!(plan.deliveries()[1].argument(), last);
-        if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+        if matches!(
+            selector,
+            Selector::ValueCall | Selector::BorrowCall | Selector::ImportedBorrowCall
+        ) {
             use lang_frontend::ownership_checking::ConstructionDeliveryKind;
             let prefix = plan.deliveries()[0];
             assert_eq!(prefix.construction(), *constructor);
@@ -404,7 +449,10 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
         else {
             panic!("completed prefix precedes the conditional");
         };
-        if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+        if matches!(
+            selector,
+            Selector::ValueCall | Selector::BorrowCall | Selector::ImportedBorrowCall
+        ) {
             let select_fn = module
                 .functions
                 .iter()
@@ -431,8 +479,8 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
                 panic!("actual direct selector");
             };
             let caller_entry = callable.block(callable.entry_block().unwrap()).unwrap();
-            let [EntityId::Value(flag)] = caller_entry.parameters.as_slice() else {
-                panic!("caller has a single Bool Value entry");
+            let [flag] = caller_entry.parameters.as_slice() else {
+                panic!("caller has one actual Boolean entry");
             };
             assert_eq!(call.results.as_slice(), [EntityId::Value(*condition)]);
             assert_eq!(call.block, first_call.block);
@@ -449,6 +497,9 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
                 let [EntityId::Value(operand)] = arguments.as_slice() else {
                     panic!("one Value ABI argument");
                 };
+                let EntityId::Value(flag) = flag else {
+                    panic!("Value caller");
+                };
                 assert_eq!(value_origins(callable, *operand), [*flag].into());
             } else {
                 use crate::ssa::model::LoanKind;
@@ -460,22 +511,64 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
                     .iter()
                     .find(|row| row.results.as_slice() == [EntityId::Loan(*loan)])
                     .unwrap();
-                let Operation::BorrowBegin {
-                    place,
-                    kind: LoanKind::Shared,
-                } = begin.operation
-                else {
-                    panic!("real shared selector loan");
-                };
-                let root = callable
-                    .instructions
-                    .iter()
-                    .find(|row| row.results.as_slice() == [EntityId::Place(place)])
-                    .unwrap();
-                let Operation::RootPlace { owner } = root.operation else {
-                    panic!("loan is of the checked caller root");
-                };
-                assert_eq!(value_origins(callable, owner), [*flag].into());
+                if selector == Selector::ImportedBorrowCall {
+                    let EntityId::Loan(imported) = flag else {
+                        panic!("actual imported Boolean Loan");
+                    };
+                    let Operation::SharedReborrow { source } = begin.operation else {
+                        panic!("imported caller must form a distinct shared child reborrow");
+                    };
+                    let same_source = |actual, expected| {
+                        crate::ssa::refine_subset_tests::routing::from_same_producer(
+                            callable, actual, expected,
+                        )
+                    };
+                    assert_ne!(*imported, *loan);
+                    assert!(same_source(
+                        EntityId::Loan(source),
+                        EntityId::Loan(*imported)
+                    ));
+                    assert_eq!(
+                        callable
+                            .instructions
+                            .iter()
+                            .filter(|row| matches!(
+                                row.operation,
+                                Operation::SharedReborrow { source } if same_source(
+                                    EntityId::Loan(source), EntityId::Loan(*imported)
+                                )
+                            ))
+                            .count(),
+                        1,
+                        "exactly one child is formed from the actual imported loan across all transported columns"
+                    );
+                    assert!(!callable.instructions.iter().any(|row| matches!(row.operation,
+                        Operation::BorrowEnd { loan: ended } if same_source(EntityId::Loan(ended), EntityId::Loan(*imported))
+                    )), "must never end the imported incoming loan");
+                    assert_eq!(callable.instructions.iter().filter(|row| matches!(row.operation,
+                        Operation::BorrowEnd { loan: ended } if same_source(EntityId::Loan(ended), EntityId::Loan(*loan))
+                    )).count(), 1, "one child end across all transported columns");
+                } else {
+                    let EntityId::Value(flag) = flag else {
+                        panic!("owned Value caller");
+                    };
+                    let Operation::BorrowBegin {
+                        place,
+                        kind: LoanKind::Shared,
+                    } = begin.operation
+                    else {
+                        panic!("real shared selector loan");
+                    };
+                    let root = callable
+                        .instructions
+                        .iter()
+                        .find(|row| row.results.as_slice() == [EntityId::Place(place)])
+                        .unwrap();
+                    let Operation::RootPlace { owner } = root.operation else {
+                        panic!("loan is of the checked caller root");
+                    };
+                    assert_eq!(value_origins(callable, owner), [*flag].into());
+                }
                 let ends = callable
                     .instructions
                     .iter()
@@ -545,9 +638,16 @@ fun select({mode}flag: Boolean): Boolean {{ println("selector"); return flag }}
             use crate::native_tests::boxed_enum_tests::{
                 assert_success, run_counted_allocations_in_order,
             };
+            // Same frozen program, both physical layouts verified above.
+            // One native counted run suffices for the imported source.
+            if selector == Selector::ImportedBorrowCall && layout != 0 {
+                continue;
+            }
             assert_success(
                 &run_counted_allocations_in_order(&llvm, &[0]),
-                if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
+                if selector == Selector::ImportedBorrowCall {
+                    b"first argument\nselector\nfirst argument\nselector\n"
+                } else if matches!(selector, Selector::ValueCall | Selector::BorrowCall) {
                     b"first argument\nselector\nfirst argument\nselector\nconstructed\n"
                 } else {
                     b"first argument\nfirst argument\nconstructed\n"

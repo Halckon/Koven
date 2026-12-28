@@ -523,7 +523,7 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
     if let Some(lookup) = inputs.typed.container_get_or_null(id) {
         if inputs.get_or_null_field_receiver(source, lookup.receiver().expression()) {
             return inputs.stable_field_place(lookup.receiver().expression())
-                && read(lookup.index());
+                && lookup.position().index().is_none_or(read);
         }
         // The lookup already checks its shared loan. On a conditional edge,
         // borrow only an existing root and apply the same read rules to the index.

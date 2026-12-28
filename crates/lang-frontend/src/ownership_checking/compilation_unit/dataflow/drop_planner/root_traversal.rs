@@ -20,7 +20,9 @@ impl DropPlanner<'_, '_> {
             self.alternative_site = alternative_terminal_lane::exact_site(self.checker, root);
             let item = crate::type_checking::UnitItemId::new(self.checker.source_unit, root);
             self.active_same_backing_scope = self.checker.same_backing_ranges.get(&item);
+            self.retained_map_begin_root(root);
             let planned = self.item(root);
+            self.retained_map_finish_root(root, planned.is_ok());
             self.active_same_backing_scope = None;
             planned?;
             self.alternative_site = None;

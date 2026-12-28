@@ -14,11 +14,12 @@ impl DropPlanner<'_, '_> {
         if state.closures.contains_key(&symbol) {
             return state.closure_asap.get(&symbol) == Some(&true);
         }
-        match self.checker.typed.is_resource_type(ty) {
+        let (resource, stores_function) = self.checker.typed.resource_storage(ty);
+        match resource {
             Some(true) => false,
             Some(false) => {
                 self.pure_selections.contains(&symbol)
-                    || !self.stores_function_value(ty)
+                    || !stores_function
                     || !self.lambda_owns_resource()
             }
             None => {
@@ -36,57 +37,6 @@ impl DropPlanner<'_, '_> {
                     && !self.lambda_owns_resource()
             }
         }
-    }
-
-    /// SPEC-1391：该类型的值自身或其拥有的内容里是否存有函数值。`move` 前缀只约束“没有借用捕获”，
-    /// 不带它的 `() -> T` 同样可以交付 `move` 闭包，因此类型本身证明不了环境是纯内存。
-    fn stores_function_value(&self, ty: UnitTypeId) -> bool {
-        let typed = self.checker.typed;
-        let mut pending = vec![ty];
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(ty) = pending.pop() {
-            if !seen.insert(ty) {
-                continue;
-            }
-            match typed.types().get(ty) {
-                Some(UnitTypeKind::Function { .. }) => return true,
-                Some(
-                    UnitTypeKind::Nullable(inner) | UnitTypeKind::EnumCase { root: inner, .. },
-                ) => {
-                    pending.push(*inner);
-                }
-                // View 与通道端点不拥有元素，不构成资源类型。
-                Some(UnitTypeKind::Intrinsic {
-                    constructor:
-                        IntrinsicTypeConstructor::View
-                        | IntrinsicTypeConstructor::Sender
-                        | IntrinsicTypeConstructor::Receiver,
-                    ..
-                }) => {}
-                Some(UnitTypeKind::Intrinsic { arguments, .. }) => pending.extend(arguments),
-                Some(UnitTypeKind::Nominal {
-                    declaration,
-                    arguments,
-                }) => {
-                    pending.extend(arguments);
-                    if let Some(nominal) = typed
-                        .signatures()
-                        .declaration(*declaration)
-                        .and_then(|declaration| declaration.nominal())
-                    {
-                        pending.extend(
-                            nominal
-                                .fields()
-                                .iter()
-                                .chain(nominal.enum_cases().iter().flat_map(|case| case.payloads()))
-                                .map(|field| field.ty()),
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
-        false
     }
 
     fn unit_declares_deinit(&self) -> bool {
@@ -211,11 +161,17 @@ impl DropPlanner<'_, '_> {
                     {
                         return state.closure_asap.get(&symbol) == Some(&true);
                     }
-                    // An ordinary function type cannot prove its unknown environment pure.
-                    !matches!(
+                    // 未知来源的直接函数捕获仍不能仅凭签名证明环境纯净。
+                    if matches!(
                         self.checker.typed.types().get(capture.ty()),
-                        Some(crate::type_checking::UnitTypeKind::Function { .. })
-                    ) && self.checker.typed.is_resource_type(capture.ty()) == Some(false)
+                        Some(UnitTypeKind::Function { .. })
+                    ) {
+                        return false;
+                    }
+                    // 聚合捕获也可能通过字段或枚举载荷持有资源闭包。
+                    let (resource, stores_function) =
+                        self.checker.typed.resource_storage(capture.ty());
+                    resource == Some(false) && (!stores_function || !self.lambda_owns_resource())
                 });
                 Ok(Some(pure))
             }

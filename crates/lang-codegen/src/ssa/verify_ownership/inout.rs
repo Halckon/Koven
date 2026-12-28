@@ -176,13 +176,12 @@ fn loan_uses_heap_storage(
     reborrows: &ReborrowDependencies,
     loan: LoanId,
 ) -> bool {
+    if element_swap::is_exclusive_field_loan(function, reborrows, loan) {
+        return true;
+    }
     reborrows.flows.origins.get(&loan).is_some_and(|origins| {
         !origins.is_empty()
             && origins.iter().all(|&origin| {
-                // 独占字段借用直接指向堆对象内的存储（SPEC-1392）。
-                if receiver_field_exchange::exclusive_field_base(function, origin).is_some() {
-                    return true;
-                }
                 let Some(mut place) = borrowed_place(function, origin) else {
                     return false;
                 };

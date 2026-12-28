@@ -82,6 +82,16 @@ impl DropPlanner<'_, '_> {
                     } else {
                         None
                     };
+                    #[cfg(test)]
+                    super::imported_selector_observation::record(
+                        self.checker.parsed.source_id(),
+                        loan,
+                        point.into_unit(self.checker.source_unit),
+                        ordinal,
+                        *count,
+                        *loan_count,
+                        destination.is_some(),
+                    );
                     if let Some(destination) = destination {
                         destination.push(UnitDirectCallLoanEndFact {
                             loan: loan.clone(),

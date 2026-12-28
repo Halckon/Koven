@@ -1,6 +1,6 @@
 //! Guide 10「只读游标」的正反例（SPEC-1381）：同根换绑、整根冻结、结束点与拒绝形状的诊断码和主区间。
 use lang_frontend::{
-    diagnostic::DiagnosticDetail,
+    diagnostic::{Diagnostic, DiagnosticDetail},
     lexer::lex,
     name_resolution::{SourceUnitInput, index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::check_compilation_unit_ownership,
@@ -25,7 +25,7 @@ fun make(): List1 = List1(null, null, 0)\n";
 type Found = Vec<(String, String, Vec<String>)>;
 
 /// 两种入口的诊断：`(诊断码, 主区间源码, 各 label 源码)`；两种入口必须一致。
-fn diagnostics(program: &str) -> Found {
+fn diagnostics(program: &str, types_only: bool) -> Found {
     let text = format!("{PRE}{program}\n");
     let mut results = Vec::new();
     for rooted in [false, true] {
@@ -49,6 +49,30 @@ fn diagnostics(program: &str) -> Found {
             .validate()
             .unwrap();
         let typed = check_compilation_unit_types(&sources, &inputs, &names, &types).unwrap();
+        let collect = |diagnostics: &[Diagnostic]| -> Found {
+            diagnostics
+                .iter()
+                .map(|d| {
+                    (
+                        d.code().to_string(),
+                        sources.slice(d.primary_span()).unwrap().to_owned(),
+                        d.details()
+                            .iter()
+                            .filter_map(|detail| match detail {
+                                DiagnosticDetail::Label(label) => {
+                                    Some(sources.slice(label.span()).unwrap().to_owned())
+                                }
+                                _ => None,
+                            })
+                            .collect(),
+                    )
+                })
+                .collect()
+        };
+        if types_only {
+            results.push(collect(typed.diagnostics()));
+            continue;
+        }
         assert!(
             typed.diagnostics().is_empty(),
             "{program}: {:?}",
@@ -57,25 +81,7 @@ fn diagnostics(program: &str) -> Found {
         let typed = typed.validate().unwrap();
         let unit =
             check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
-        let found: Found = unit
-            .diagnostics()
-            .iter()
-            .map(|d| {
-                (
-                    d.code().to_string(),
-                    sources.slice(d.primary_span()).unwrap().to_owned(),
-                    d.details()
-                        .iter()
-                        .filter_map(|detail| match detail {
-                            DiagnosticDetail::Label(label) => {
-                                Some(sources.slice(label.span()).unwrap().to_owned())
-                            }
-                            _ => None,
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
+        let found = collect(unit.diagnostics());
         if found.is_empty() {
             assert!(unit.clone().validate().is_ok(), "{program}");
         }
@@ -87,12 +93,12 @@ fn diagnostics(program: &str) -> Found {
 
 #[track_caller]
 fn accepts(program: &str) {
-    assert_eq!(diagnostics(program), [], "{program}");
+    assert_eq!(diagnostics(program, false), [], "{program}");
 }
 
 #[track_caller]
 fn rejects(program: &str, code: &str, primary: &str) -> Vec<String> {
-    let found = diagnostics(program);
+    let found = diagnostics(program, false);
     let first = found
         .first()
         .unwrap_or_else(|| panic!("{program}: accepted"));
@@ -131,6 +137,8 @@ fn cursors_walk_chains_and_trees_from_every_supported_root() {
         // 换绑回根、换绑到自身、Copyable 存储换绑不写存储。
         "fun f(list: List1): Unit { borrow var cur = list.head; cur = cur; cur = list.head; cur = list.other; peek(cur) }",
         "fun f(list: List1, node: Node): Int { borrow var n: Int = node.value; n = node.value; return n }",
+        // 判空后读取类型是 Node，但换绑仍指向已有的 Node? 槽。
+        "fun f(node: Node?): Unit { borrow var cur = node; if (node != null) { cur = (node) }; peek(cur) }",
         // 两个游标、普通共享读取与旧别名并存。
         "fun f(list: List1): Unit { borrow var a = list.head; borrow var b = list.other; a = b; b = list.head; peek(a); peek(b); println(\"${list.count}\") }",
         "fun f(list: List1): Unit { borrow var cur = list.head; borrow val old = cur; cur = list.other; peek(old); peek(cur) }",
@@ -290,8 +298,6 @@ fn sources_without_a_stable_place_are_rejected() {
         ("null", "L0162", "null"),
         ("(null)", "L0162", "(null)"),
         ("make().head", "L0162", "make().head"),
-        ("Node(1, null)", "L0162", "Node(1, null)"),
-        ("node", "L0162", "node"),
         (
             "if (pick(true)) list.head else list.other",
             "L0164",
@@ -369,11 +375,37 @@ fn the_binding_slot_is_not_a_writable_place() {
             primary,
         );
     }
-    rejects(
-        "fun f(node: Node): Unit { borrow var n = node.value; n += 1; println(\"${n}\") }",
-        "L0134",
-        "n",
+}
+
+#[test]
+fn compound_cursor_assignment_fails_during_type_checking() {
+    let program =
+        "fun f(node: Node): Unit { borrow var n = node.value; n += 1; println(\"${n}\") }";
+    assert_eq!(
+        diagnostics(program, true),
+        [("L0134".into(), "n".into(), vec!["n".into()])]
     );
+}
+
+#[test]
+fn cursor_rebinding_cannot_wrap_a_non_nullable_source_during_type_checking() {
+    for rhs in ["node", "(node)", "Node(1, null)"] {
+        let program = format!(
+            "fun f(list: List1, node: Node): Unit {{ borrow var cur: Node? = list.head; cur = {rhs}; peek(cur) }}"
+        );
+        assert_eq!(
+            diagnostics(&program, true),
+            [("L0162".into(), rhs.into(), vec![])]
+        );
+    }
+}
+
+#[test]
+fn diverging_rebind_sources_never_produce_a_value_to_wrap() {
+    for rhs in [r#"error("stop")"#, "return"] {
+        let program = format!("fun f(node: Node?): Unit {{ borrow var cur = node; cur = {rhs} }}");
+        accepts(&program);
+    }
 }
 
 #[test]

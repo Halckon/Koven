@@ -1,3 +1,5 @@
+mod forwarding_phis;
+
 use std::path::Path;
 
 use inkwell::{
@@ -66,6 +68,7 @@ pub(crate) fn emit_verified_object(
         &triple,
         &target_machine,
     )?;
+    forwarding_phis::fold(&llvm_module)?;
     #[cfg(test)]
     let object_path = crate::llvm::emission_failure::object_path(path);
     #[cfg(test)]
@@ -76,7 +79,10 @@ pub(crate) fn emit_verified_object(
         .write_to_memory_buffer(&llvm_module, FileType::Object)
         .map_err(|error| LlvmAdapterError::Object(error.to_string()))?;
     std::fs::write(path, object.as_slice())
-        .map_err(|error| LlvmAdapterError::Object(format!("write object: {error}")))
+        .map_err(|error| LlvmAdapterError::Object(format!("write object: {error}")))?;
+    #[cfg(feature = "project-route-observation-test-support")]
+    crate::project_route_observation::emitted(program, native_entry, path, object.as_slice());
+    Ok(())
 }
 
 fn lower_verified_module<'ctx>(

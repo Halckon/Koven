@@ -243,6 +243,100 @@ struct FrontendDiag {
     code: String,
     unsupported: bool,
     labels: Vec<(usize, usize)>,
+    prior_move: Option<(usize, usize)>,
+    selected_parameter: Option<crate::source::Span>,
+}
+
+// K02 在原始标签顺序上识别历史来源。形参可能位于别的文件，必须先核角色再筛同源位置。
+// 诊断尚无结构化角色，按现有 value / this 两种移动文案识别。文案变化只影响只读对照。
+fn prior_move_label(diagnostic: &Diagnostic, source: SourceId) -> Option<(usize, usize)> {
+    let mut labels = diagnostic
+        .details()
+        .iter()
+        .filter_map(|detail| match detail {
+            DiagnosticDetail::Label(label) => Some(label),
+            _ => None,
+        });
+    let first = labels.next()?;
+    let expected = match diagnostic.message() {
+        "use of moved this receiver" => "receiver was moved here",
+        "use of moved value" | "moved value may be used again on the next loop iteration" => {
+            "value was moved here"
+        }
+        _ => return None,
+    };
+    let span = first.span();
+    if span.source_id() != source
+        || first.message() != expected
+        || labels.any(|label| {
+            matches!(
+                label.message(),
+                "value was moved here" | "receiver was moved here"
+            )
+        })
+    {
+        return None;
+    }
+    Some((span.start(), span.end()))
+}
+
+// 直线整值移出时，第二个标签指向已选形参。必须在筛同源、排序和去重前取证。
+fn selected_parameter_label(diagnostic: &Diagnostic) -> Option<crate::source::Span> {
+    let mut labels = diagnostic
+        .details()
+        .iter()
+        .filter_map(|detail| match detail {
+            DiagnosticDetail::Label(label) => Some(label),
+            _ => None,
+        });
+    let formal = labels.nth(1)?;
+    (formal.message() == "selected parameter declared here" && labels.next().is_none())
+        .then(|| formal.span())
+}
+
+fn collect_frontend_diags(
+    diagnostics: &[Diagnostic],
+    source: SourceId,
+    start: usize,
+    end: usize,
+) -> Vec<FrontendDiag> {
+    let mut inside: Vec<FrontendDiag> = diagnostics
+        .iter()
+        .filter(|d| d.severity() == Severity::Error)
+        .filter(|d| {
+            let span = d.primary_span();
+            span.source_id() == source && start <= span.start() && span.start() < end
+        })
+        .map(|d| {
+            let span = d.primary_span();
+            let code = d.code().to_string();
+            let unsupported = FRONTEND_UNSUPPORTED.contains(&code.as_str());
+            let mut labels: Vec<(usize, usize)> = d
+                .details()
+                .iter()
+                .filter_map(|detail| match detail {
+                    DiagnosticDetail::Label(label) if label.span().source_id() == source => {
+                        Some((label.span().start(), label.span().end()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            labels.sort_unstable();
+            labels.dedup();
+            FrontendDiag {
+                start: span.start(),
+                end: span.end(),
+                code,
+                unsupported,
+                prior_move: prior_move_label(d, source),
+                selected_parameter: selected_parameter_label(d),
+                labels,
+            }
+        })
+        .collect();
+    inside
+        .sort_by(|a, b| (a.start, a.end, a.code.as_str()).cmp(&(b.start, b.end, b.code.as_str())));
+    inside
 }
 
 impl KernelVerdicts {
@@ -252,46 +346,7 @@ impl KernelVerdicts {
         self.functions
             .into_iter()
             .map(|f| {
-                // 函数区间内前端 Error 诊断的完整区间、诊断码、同源文件次级标签及是否属于前端自身不支持。
-                let mut inside: Vec<FrontendDiag> = diagnostics
-                    .iter()
-                    .filter(|d| d.severity() == Severity::Error)
-                    .filter(|d| {
-                        let span = d.primary_span();
-                        span.source_id() == f.source
-                            && f.start <= span.start()
-                            && span.start() < f.end
-                    })
-                    .map(|d| {
-                        let span = d.primary_span();
-                        let code = d.code().to_string();
-                        let unsupported = FRONTEND_UNSUPPORTED.contains(&code.as_str());
-                        let mut labels: Vec<(usize, usize)> = d
-                            .details()
-                            .iter()
-                            .filter_map(|detail| match detail {
-                                DiagnosticDetail::Label(label)
-                                    if label.span().source_id() == f.source =>
-                                {
-                                    Some((label.span().start(), label.span().end()))
-                                }
-                                _ => None,
-                            })
-                            .collect();
-                        labels.sort_unstable();
-                        labels.dedup();
-                        FrontendDiag {
-                            start: span.start(),
-                            end: span.end(),
-                            code,
-                            unsupported,
-                            labels,
-                        }
-                    })
-                    .collect();
-                inside.sort_by(|a, b| {
-                    (a.start, a.end, a.code.as_str()).cmp(&(b.start, b.end, b.code.as_str()))
-                });
+                let inside = collect_frontend_diags(diagnostics, f.source, f.start, f.end);
                 let outcome = outcome(f.kernel, &inside);
                 ShadowFunction {
                     source: f.source,

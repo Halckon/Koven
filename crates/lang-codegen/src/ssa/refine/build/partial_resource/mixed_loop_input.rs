@@ -556,21 +556,36 @@ impl<'proof> MixedLoopInput<'proof> {
             |outer| InvariantOuter::checked(input, plan, outer, *function_body, caller);
         let outers = match plan.invariant_outers() {
             [] => Vec::new(),
-            [outer] => vec![check_outer(outer)?],
+            [outer] if plan.transfer != MixedLoopTransfer::Return => vec![check_outer(outer)?],
             [older, younger] => {
                 let older = check_outer(older)?;
                 let younger = check_outer(younger)?;
-                if plan.transfer != MixedLoopTransfer::Continue
-                    || older.root == younger.root
+                if !matches!(
+                    plan.transfer,
+                    MixedLoopTransfer::Continue
+                        | MixedLoopTransfer::Break
+                        | MixedLoopTransfer::Return
+                ) || older.root == younger.root
                     || older.formation == younger.formation
                     || older.formation_span.end() > younger.marker.start()
                     || older.marker.start() >= younger.marker.start()
                     || older.post.point() != younger.post.point()
                     || younger.ordinal >= older.ordinal
-                    || older.common_borrow.is_some()
+                    || (older.common_borrow.is_some()
+                        && plan.transfer != MixedLoopTransfer::Continue)
                     || younger.common_borrow.is_some()
                 {
                     return None;
+                }
+                if plan.transfer == MixedLoopTransfer::Return {
+                    let (older_row, older_ordinal) = older.returned?;
+                    let (younger_row, younger_ordinal) = younger.returned?;
+                    if ordinary[1] != [younger_row, older_row]
+                        || younger_ordinal >= older_ordinal
+                        || older_ordinal >= younger.ordinal
+                    {
+                        return None;
+                    }
                 }
                 vec![older, younger]
             }

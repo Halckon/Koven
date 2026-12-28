@@ -945,7 +945,13 @@
       "status": "active",
       "specs": [
         "0341",
-        "1408"
+        "1408",
+        "1446",
+        "1447",
+        "1448",
+        "1449",
+        "1450",
+        "1451"
       ],
       "guide": "none",
       "phases": [
@@ -1024,7 +1030,13 @@
         "0474",
         "0475",
         "0476",
-        "1408"
+        "1408",
+        "1446",
+        "1447",
+        "1448",
+        "1449",
+        "1450",
+        "1451"
       ],
       "guide": "none",
       "phases": [
@@ -2037,6 +2049,50 @@
       ]
     },
     {
+      "id": "L6c",
+      "stage": "P4",
+      "area": "text-io",
+      "priority": "must",
+      "status": "done",
+      "guide": "enabled",
+      "phases": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "title": "标准流字节写入与字符空白判定",
+      "links": [
+        "guide/13-program-runtime-standard-library.md"
+      ],
+      "note": "Guide v0.102 启用两条标准流的 writeBytes 和 koven.text 的 Char.isWhitespace，独立验收原始字节与空白集合。",
+      "specs": [
+        "1431"
+      ]
+    },
+    {
+      "id": "L6d",
+      "stage": "P4",
+      "area": "text-io",
+      "priority": "must",
+      "status": "done",
+      "guide": "enabled",
+      "phases": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "title": "普通文件定位写与文件、目录同步",
+      "links": [
+        "guide/13-program-runtime-standard-library.md"
+      ],
+      "note": "Guide v0.103 启用已有普通文件内的定位写、文件和目录同步。队列应答顺序由调用方验证。",
+      "specs": [
+        "1432"
+      ]
+    },
+    {
       "id": "L21",
       "stage": "P4",
       "area": "text-io",
@@ -2285,7 +2341,8 @@
         "0929",
         "0948",
         "0949",
-        "0950"
+        "0950",
+        "1424"
       ]
     },
     {

@@ -1,0 +1,21 @@
+--- a/text/src/wc/wc.ko
++++ b/text/src/wc/wc.ko
+@@ -2,7 +2,6 @@
+ // File input preserves exact byte boundaries. Use --utf8 when the host
+ // would normally select a multibyte locale through the environment.
+ import runes.scalar
+-import runes.space
+ import runes.width
+ import koven.io.*
+ import koven.text.*
+@@ -34,7 +33,9 @@
+             if (unicode && c >= 0) this.chars = this.chars + 1L
+             if (c == 10) this.lines = this.lines + 1L
+             if (needWords) {
+-                if (c == 32 || (c >= 9 && c <= 13) || (unicode && (space(c) || c == 8288))) inWord = false
++                // GNU wc keeps U+001C–001F and U+0085 inside words but splits on U+2060.
++                val wideSpace = unicode && c >= 128 && (c == 8288 || Char(c).isWhitespace())
++                if (c == 32 || (c >= 9 && c <= 13) || wideSpace) inWord = false
+                 else if (!inWord) {
+                     this.words = this.words + 1L
+                     inWord = true

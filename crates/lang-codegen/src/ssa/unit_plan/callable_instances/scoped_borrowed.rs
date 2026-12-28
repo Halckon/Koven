@@ -334,8 +334,8 @@ impl CallablePlanner<'_> {
         // Generic callees are monomorphized per instance: compare against the formal's
         // concrete type under this worker's own substitutions.
         let worker_substitutions = self.substitutions(worker, template.span).ok()?;
-        // The only owned result admitted here is a scalar List. Neither its elements
-        // nor the callback's scalar result can retain a caller capture loan.
+        // A scalar List or an owned String cannot retain a caller capture loan.
+        // The String route additionally requires a synchronous inout callback.
         let worker_return = resolve_concrete_type(
             self.typed,
             signature.return_type(),
@@ -357,8 +357,10 @@ impl CallablePlanner<'_> {
             _ => None,
         };
         let list = list_element.is_some();
+        let string = self.typed.types().builtin(BuiltinType::String) == Some(worker_return);
         if worker_return != call.return_type()
             || !(list
+                || string
                 || self.scalar_or_unit(worker_return, unit)
                 || self.scalar_value_class(worker_return))
         {
@@ -444,6 +446,8 @@ impl CallablePlanner<'_> {
                 || !matches!(self.typed.types().get(expected), Some(UnitTypeKind::Function {
                      move_only: false, return_type, parameters,
                 }) if (self.scalar_or_unit(*return_type, unit) || self.scalar_value_class(*return_type))
+                    && (!string || (*return_type == unit && matches!(parameters.as_slice(),
+                       [p] if p.mode() == ParameterMode::Inout)))
                     && (!list || (Some(*return_type) == list_element && matches!(parameters.as_slice(),
                        [p] if p.mode() == ParameterMode::Borrow))))
                 || !matches!(
@@ -462,7 +466,7 @@ impl CallablePlanner<'_> {
             let mut visited = BTreeSet::from([worker.target()]);
             let (invokes, forwards, initializer) =
                 match self.formal_tree(source_unit, span, formal, 0, &mut visited) {
-                    Some((invokes, forwards)) if !list || forwards.is_empty() => {
+                    Some((invokes, forwards)) if (!list && !string) || forwards.is_empty() => {
                         (invokes, forwards, None)
                     }
                     None if list => {
