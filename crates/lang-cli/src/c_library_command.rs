@@ -1,6 +1,6 @@
 //! CLI orchestration for `kovenc build <source.ko>|--project <project.toml> --lib-kind static|shared ...`.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{collections::BTreeSet, ffi::OsString, path::PathBuf};
 
 use crate::{
     MessageFormat,
@@ -194,6 +194,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let mut header_name = None;
     let mut out_dir = None;
     let mut exports = Vec::new();
+    let mut seen_c_names = BTreeSet::new();
 
     while index < arguments.len() {
         let (flag, inline_value) = split_flag_and_inline_value(&arguments[index]);
@@ -286,6 +287,14 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         return Err(format!("empty --export value\n{LIB_BUILD_USAGE}"));
                     }
                 };
+                if let Err(err) = lang_codegen::c_abi::validate_c_export_symbol_name(&c_name) {
+                    return Err(format!("{err}\n{LIB_BUILD_USAGE}"));
+                }
+                if !seen_c_names.insert(c_name.clone()) {
+                    return Err(format!(
+                        "duplicate C export symbol `{c_name}`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
                 exports.push((koven_fn, c_name));
             }
             other => {
@@ -721,5 +730,48 @@ mod tests {
                 .expect("empty inline flag value must fail");
             assert!(err.contains(expected), "args={args:?}, got: {err}");
         }
+    }
+
+    #[test]
+    fn rejects_invalid_reserved_and_duplicate_c_export_names_early() {
+        for (export_arg, expected) in [
+            ("f:123bad", "invalid C export identifier"),
+            ("f:my-bad", "invalid C export identifier"),
+            ("f:int", "invalid C export identifier"),
+            ("f:return", "invalid C export identifier"),
+            ("f:main", "conflicts with process entry"),
+            ("f:koven_rt", "conflicts with Koven runtime"),
+            ("f:malloc", "conflicts with Koven runtime"),
+        ] {
+            let err = parse_library_build_args(&os(&[
+                "a.ko",
+                "--lib-kind=static",
+                "--lib-name=demo",
+                "--export",
+                export_arg,
+                "--out-dir=dist",
+            ]))
+            .err()
+            .expect("invalid or reserved C export symbol must fail early");
+            assert!(
+                err.contains(expected),
+                "export={export_arg}, expected `{expected}`, got: {err}"
+            );
+        }
+
+        let dup_err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=static",
+            "--lib-name=demo",
+            "--export=f1:shared_sym",
+            "--export=f2:shared_sym",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("duplicate C export symbol must fail early");
+        assert!(
+            dup_err.contains("duplicate C export symbol `shared_sym`"),
+            "{dup_err}"
+        );
     }
 }
