@@ -319,6 +319,9 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(tested) = self.field_type_test(operand, type_ref, negated, span)? {
+            return Ok(tested);
+        }
         let root = self.expression_type(operand)?;
         let mut operands = vec![operand];
         let mut inner = operand;

@@ -89,7 +89,7 @@ impl RefineInputs<'_> {
             return Some(symbol);
         }
         (self.typed.copyability(root) == Copyability::MoveOnly
-            && (self.loop_lent_binding(symbol)
+            && (self.lends_shared_storage(symbol)
                 || self
                     .parameters
                     .iter()

@@ -724,42 +724,10 @@ impl Builder<'_, '_> {
             {
                 return Ok(Some(lowered));
             }
-            let field = self.ungrouped_expr(operand)?;
-            if self.inputs.is_nullable_string(operand_ty)
-                && self
-                    .inputs
-                    .typed
-                    .aggregate_projection(self.unit(field))
-                    .is_some_and(|projection| {
-                        projection.kind()
-                            == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
-                            && self.c(projection.ty()) == operand_ty
-                    })
+            if let Some(lowered) =
+                self.field_null_comparison(expression, operand, operator, span)?
             {
-                let (source, loans, receivers) = self.field_projection_loan(field, span)?;
-                let bool_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-                let mut result = self.value(
-                    ROp::NullableLoanIsNull { source },
-                    EntityType::Value(bool_ty),
-                    span,
-                )?;
-                for loan in loans.into_iter().rev() {
-                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-                }
-                let mut reads = vec![operand];
-                let mut grouped = operand;
-                while let (Expression::Group { expression: inner }, _) = self.node(grouped)? {
-                    grouped = inner;
-                    reads.push(grouped);
-                }
-                for read in receivers.into_iter().chain(reads.into_iter().rev()) {
-                    self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
-                }
-                self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
-                if operator == BinaryOperator::NotEqual {
-                    result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
-                }
-                return Ok(Some(Lowered::Value(result)));
+                return Ok(Some(lowered));
             }
             let Some(owner) = self.required(operand)? else {
                 return Ok(Some(Lowered::Diverged));

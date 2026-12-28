@@ -392,7 +392,7 @@ impl RefineInputs<'_> {
     }
 
     /// 共享借用形参，或直接借自既有存储的借用局部（`borrow val` 与 SPEC-1381 游标）。
-    fn lends_shared_storage(&self, symbol: UnitSymbolId) -> bool {
+    pub(super) fn lends_shared_storage(&self, symbol: UnitSymbolId) -> bool {
         use lang_frontend::ownership_checking::{BorrowBindingStorage, OwnershipBindingKind};
         let bindings = self.owned.borrow_results().bindings();
         bindings
@@ -461,7 +461,7 @@ impl RefineInputs<'_> {
         (nominal.kind() == NominalKind::Class).then_some(inner)
     }
 
-    /// 共享借用形参判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
+    /// 共享借用形参或 `borrow val` 判空后可直接借出的内联载荷：顺序容器、MoveOnly 值类与枚举。
     pub(super) fn borrowed_nullable_inline_inner(
         &self,
         symbol: UnitSymbolId,

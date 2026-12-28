@@ -641,6 +641,28 @@ fn requires_enum_discriminant(
             .and_then(|ty| typed.types().get(ty))
             .is_some_and(|kind| matches!(kind, UnitTypeKind::EnumCase { .. })));
     }
+    // SPEC-1393：可空字段主体先读出空标记，再逐条件分派；源码里未必另有 Boolean。
+    if let Expression::When {
+        subject: Some(subject),
+        ..
+    } = node.payload()
+    {
+        let mut subject = *subject;
+        while let Ok(node) = parsed.ast().expressions().get(subject)
+            && let Expression::Group { expression } = node.payload()
+        {
+            subject = *expression;
+        }
+        let subject = UnitExpressionId::new(expression.source_unit(), subject);
+        if typed.aggregate_projection(subject).is_some_and(|field| {
+            matches!(
+                typed.types().get(field.ty()),
+                Some(UnitTypeKind::Nullable(_))
+            )
+        }) {
+            return Ok(true);
+        }
+    }
     Ok(matches!(
         node.payload(),
         Expression::When { entries, .. }

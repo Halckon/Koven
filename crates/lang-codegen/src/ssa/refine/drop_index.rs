@@ -305,7 +305,7 @@ impl super::RefineInputs<'_> {
                         OwnedRoot => true,
                         // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
                         BorrowRoot => {
-                            (mode == Some(ParameterMode::Borrow) || self.loop_lent_binding(root))
+                            (mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root))
                                 && !boxed
                         }
                         _ => false,

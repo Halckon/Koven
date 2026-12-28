@@ -7,8 +7,9 @@ use crate::{
     ownership_checking::{LoanKind, UnitLoanFact, UnitLoanTarget},
     parser::{BinaryOperator, Expression, LiteralKind},
     type_checking::{
-        BuiltinType, Copyability, NominalKind, ParameterMode, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitStringOperationDescriptor, UnitTypeKind,
+        BuiltinType, Copyability, IntrinsicTypeConstructor, NominalKind, ParameterMode,
+        UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitStringOperationDescriptor, UnitTypeKind,
     },
 };
 impl Checker<'_> {
@@ -132,8 +133,13 @@ impl Checker<'_> {
         if !self.needs_read_protection(subject) {
             return Ok(None);
         }
-        let Some(place) = self.place(subject)? else {
-            return Ok(None);
+        // `rc.value.name`：文本由 Rc 句柄保活，条件求值期间不得移动句柄。
+        let place = match self.place(subject)? {
+            Some(place) => place,
+            None => match self.string_binary_field_target(subject)? {
+                Some(UnitLoanTarget::Place(place)) => place,
+                _ => return Ok(None),
+            },
         };
         Ok(Some(ActiveLoan {
             owner: ActiveLoanOwner::WhenSubject(self.unit_expression(control)),
@@ -144,7 +150,7 @@ impl Checker<'_> {
         }))
     }
 
-    /// MoveOnly 值类、枚举或类型参数（含可空）的 `==` 与 String 一样只借用两侧：
+    /// MoveOnly 值类、枚举、`Box`、顺序容器或类型参数（含可空）的 `==` 与 String 一样只借用两侧：
     /// 左侧须活到右侧求值结束，右侧提前退出时也由该出口清理。
     fn is_move_only_value(&self, expression: ExpressionId) -> bool {
         let types = self.typed.types();
@@ -168,6 +174,13 @@ impl Checker<'_> {
                             NominalKind::ValueClass | NominalKind::EnumClass
                         )
                     }),
+                Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
+                    constructor,
+                    IntrinsicTypeConstructor::Box
+                        | IntrinsicTypeConstructor::Array
+                        | IntrinsicTypeConstructor::List
+                        | IntrinsicTypeConstructor::MutableList
+                ),
                 Some(UnitTypeKind::TypeParameter(_) | UnitTypeKind::StaticSelf(_)) => true,
                 _ => false,
             }
@@ -311,6 +324,7 @@ impl Checker<'_> {
         Ok(flows)
     }
 
+    /// 二元运算就地借用的字段：String（含可空），或 `==` 按借用比较的其他 MoveOnly 字段。
     pub(super) fn string_binary_field_target(
         &self,
         mut operand: ExpressionId,
@@ -327,7 +341,9 @@ impl Checker<'_> {
         let kind = self.typed.types().get(projection.ty());
         let nullable = self.is_nullable_builtin(kind, BuiltinType::String);
         if projection.kind() != UnitAggregateProjectionKind::Field
-            || !(nullable || kind == Some(&UnitTypeKind::Builtin(BuiltinType::String)))
+            || !(nullable
+                || kind == Some(&UnitTypeKind::Builtin(BuiltinType::String))
+                || self.is_move_only_value(operand))
         {
             return Ok(None);
         }

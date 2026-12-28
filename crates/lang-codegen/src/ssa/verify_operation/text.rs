@@ -98,6 +98,25 @@ pub(super) fn string_order_contract(
         && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
 }
 
+/// Both operands are loans of the same `Box<T>` or sequential container; result Boolean.
+/// An Inout parameter is read through its exclusive loan, which the operation never writes.
+pub(super) fn structural_equal_contract(
+    module: &Module,
+    function: &Function,
+    loans: [crate::ssa::model::LoanId; 2],
+    results: &[EntityType],
+) -> bool {
+    let [left, right] = loans.map(|loan| match entity_type(function, EntityId::Loan(loan)) {
+        EntityType::Loan { target, .. } => Some(target),
+        _ => None,
+    });
+    left == right
+        && left.is_some_and(|owner| {
+            module.box_payload(owner).is_some() || module.sequential_container(owner).is_some()
+        })
+        && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
+}
+
 fn string_view_type(
     module: &Module,
     function: &Function,

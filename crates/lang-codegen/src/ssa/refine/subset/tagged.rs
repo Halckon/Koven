@@ -394,6 +394,12 @@ impl Checker<'_, '_> {
         type_ref: TypeRefId,
     ) -> bool {
         self.migrated = true;
+        if let Some(field) = self.inputs.tested_case_operand(operand) {
+            return field
+                .root
+                .is_some_and(|root| self.type_test_target(type_ref, root))
+                && self.tested_field_read(operand, field.ty);
+        }
         let Some(operand_type) = self.expression_type(operand) else {
             return false;
         };
@@ -422,6 +428,10 @@ impl Checker<'_, '_> {
             Expression::This => self.this_expression(expression),
             Expression::Name => self.expression(expression),
             Expression::Group { expression: inner } => self.enum_operand(*inner),
+            // Copyable 枚举字段按值复制后判定。
+            Expression::Member { .. } if self.inputs.is_field_projection(expression) => {
+                self.expression(expression)
+            }
             _ => self.temporary_enum_operand(expression),
         }
     }
@@ -627,3 +637,4 @@ impl Checker<'_, '_> {
 }
 
 pub(in crate::ssa::refine::subset) mod receiver;
+mod tested_field;

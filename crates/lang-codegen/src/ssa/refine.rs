@@ -68,6 +68,7 @@ mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
+mod tested_field;
 mod thin_owned;
 mod unit_argument;
 mod unit_value;

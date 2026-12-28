@@ -1466,6 +1466,8 @@
 - [SPEC-1389](1389-when-map-range-membership.md)：`when` 分支条件中的 Map 键与 Range 值
 - [SPEC-1390](1390-v1-enum-equality-layouts.md)：枚举判等覆盖嵌套布局与收窄后的操作数
 - [SPEC-1392](1392-v1-field-containers.md)：class 字段里的容器作接收者
+- [SPEC-1393](1393-v1-n03-tested-fields.md)：字段与载荷作判空操作数和 `when` 主体
+- [SPEC-1397](1397-v1-container-equality.md)：顺序容器与 Box 判等
 - [SPEC-1400](1400-v1-n03-nullable-range-elvis.md)：可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持
 - [SPEC-1401](1401-v1-n03-move-enum-owned-elvis.md)：MoveOnly `enum class` 的 owned Elvis 汇合
 - [SPEC-1402](1402-v1-n03-nullable-range-elvis-literal-rhs.md)：可空 `IntRange?` / `LongRange?` Elvis 右侧支持区间字面量回退
@@ -1480,7 +1482,9 @@
 - [SPEC-1333](1333-moveonly-element-reads.md)：MoveOnly 元素用于只读运算
 - [SPEC-1334](1334-narrowed-nullable-moves.md)：窄化后的可空值捕获与按值消费
 - [SPEC-1391](1391-returned-closure-lexical-drop.md)：返回的闭包按资源类型活到作用域末尾
+- [SPEC-1394](1394-v1-n03-nullable-value-class.md)：判空后的可空值类按非空值类使用
 - [SPEC-1395](1395-v1-n03-loop-binding-narrowing.md)：循环绑定与解构绑定按稳定 place 收窄
 - [SPEC-1396](1396-v1-n08-unit-value.md)：`Unit` 作值
 - [SPEC-1398](1398-v1-l20-first-last-or-null.md)：`firstOrNull` 与 `lastOrNull`
+- [SPEC-1399](1399-v1-n03-elvis-call-left.md)：Elvis 左侧直接接调用与元素
 - [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression

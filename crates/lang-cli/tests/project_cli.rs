@@ -774,9 +774,8 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
         "src/app/Unsupported.ko",
         r#"package app
 class ProbeNode {}
-class ProbeHolder(val item: ProbeNode?)
-fun unsupportedBody(holder: ProbeHolder): Unit { when (holder.item) { null -> {}; else -> {} } }
-fun unsupported(): Unit { unsupportedBody(ProbeHolder(null)) }
+fun unsupportedBody(items: List<ProbeNode?>): Unit { when (items[0]) { null -> {}; else -> {} } }
+fun unsupported(): Unit { unsupportedBody(listOf<ProbeNode?>(null)) }
 "#,
     );
     let unsupported_output = project.join("unsupported");

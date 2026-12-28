@@ -287,7 +287,11 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 ..
             } => self.expression(operand, DropExpressionUse::Read, state),
             Expression::TypeTest { expression, .. } => {
-                self.read_and_drop_temporary(expression, state)
+                if self.is_move_only_temporary(expression) {
+                    self.read_and_drop_temporary(expression, state)
+                } else {
+                    self.tested_operand(expression, state)
+                }
             }
             Expression::Propagate { value, .. } => {
                 let propagates = self

@@ -637,11 +637,20 @@ fn with_original_nullable_inputs(
 mod partial_owned_call;
 
 #[test]
-fn original_nullable_field_projection_stops_at_unsupported_subject() {
-    let text = include_str!(
-        "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-field.ko"
-    );
-    assert_projected_when_boundary(text, "unstable-field.ko", "test(Holder(null))");
+fn nullable_field_subject_lowers_without_narrowing_the_field() {
+    // SPEC-1393：分支仍按 `Node?` 借用 `h.item`，不产生非空视图。
+    let source = UnitSource::analyze(
+        "unstable-field.ko",
+        include_str!(
+            "../../../lang-frontend/tests/ownership_nullable_when/fixtures/unstable-field.ko"
+        ),
+    )
+    .expect("typed source");
+    source.assert_frontend_clean();
+    let entry = source.declaration("test", SymbolKind::Function);
+    source
+        .lower_entry(entry)
+        .expect("a field subject only reads its presence");
 }
 
 #[test]

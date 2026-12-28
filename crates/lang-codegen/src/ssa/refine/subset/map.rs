@@ -814,6 +814,9 @@ impl Checker<'_, '_> {
                     return true;
                 }
             }
+            if self.inputs.tested_field(operand).is_some() {
+                return self.tested_field_read(operand, ty);
+            }
             if !(self.nothing(inner)
                 || self.unit(inner)
                 || self.nullable_scalar_inner(inner)

@@ -95,7 +95,7 @@ impl DropPlanner<'_, '_> {
         Ok(true)
     }
 
-    fn string_binary_operand(
+    pub(super) fn string_binary_operand(
         &mut self,
         expression: ExpressionId,
         state: &mut ValueState,
