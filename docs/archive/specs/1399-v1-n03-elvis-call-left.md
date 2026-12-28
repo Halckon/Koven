@@ -61,3 +61,21 @@ macOS arm64，LLVM 21.1.8；只选相关用例，其余交给 PR 的 CI。
 | `lang-codegen --lib`：`elvis nullable refine_subset value_class n09 field_borrow argument safe_` | 944 过，0 败，2 忽略（原有） |
 | 5 个验收程序与 5 个写入、早退探针的 `leaks --atExit` | 0 泄漏 |
 | `lang-codegen`、`lang-cli` 的 clippy | 通过 |
+
+## 后续更新（2026-12-29）
+
+独立复核发现一条漏记的边界：带主体的 `when` 分支里，产生自有值的 Elvis 报 `UnsupportedNode`。例如 `when (k) { 0 -> { val x = res(0) ?: R(9) }; else -> … }`，以及分支内的 `h.r = res(0) ?: R(9)`、`println(name(0) ?: "x")`。原先担心主体的借用跨越汇合；实际上它在两条边上相同，构造端在汇合处逐项核对，因此去掉这条限制。主体可以是标量、`String`、可空局部、枚举载荷、`Result` 与字段。
+
+一并修复：
+
+- `if`、`when`、循环的分支不写花括号时同样可用：`0 -> println(name(0) ?: "x")`。
+- 表达式体里带主体 `when` 的分支值：`fun f(k: Int): String = when (k) { 0 -> name(0) ?: "x"; else -> "a" }`。
+- 同一调用的其他实参可以是 `&` 实参：`put(&xs, res(0) ?: R(2))`。`&xs` 的借用在后续实参求值前已建立，Elvis 任一侧再使用 `xs` 仍报 `L0135`。
+
+仍报 `UnsupportedNode`，先绑定局部即可：
+
+- 块体里 `if`、`when` 作 `return` 值或初始化值时，分支值是产生自有值的 Elvis：`return when (k) { 0 -> name(0) ?: "x"; else -> "a" }`（与上文 `val r = if …` 一条相同）。
+
+分支里移走外层绑定需要条件析构，仍属 E2/E3：`when (k) { 0 -> { val x = a ?: R(9) }; else -> … }`，`a` 为分支外的可空局部，报 `deferred codegen facts`；`else -> { val z = res(0) ?: u }`，`u` 为主体，报 `UnsupportedNode`。
+
+验收：`joined_values_work_inside_when_entries_with_a_subject`、`an_exclusive_argument_stays_lent_across_the_join`（两个原生入口）与 `operands_cannot_reuse_the_exclusively_lent_place`；SPEC-0922 的拒绝用例去掉带主体 `when` 一例。随机对照生成器加入上述形状与解构绑定，两段共 560 个种子（0–319、400–639）的输出与析构次序全部与独立模型一致，没有拒绝；抽样 16 个程序的 `leaks --atExit` 为 0 泄漏。

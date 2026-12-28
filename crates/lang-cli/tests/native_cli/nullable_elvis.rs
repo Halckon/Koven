@@ -907,11 +907,11 @@ fun main(): Unit {
     );
 }
 
-/// SPEC-0922：带 subject 的 `when`、作为取值的 `if` 与 lambda 体仍不在准入位置；这些位置的
-/// 入口状态可能带待定借用，必须退化为 UnsupportedNode 而非 InvalidModel。循环体与“分支内
-/// return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0964 放开。
+/// SPEC-0922：作为取值的 `if` 与 lambda 体仍不在准入位置；这些位置的入口状态可能带待定借用，
+/// 必须退化为 UnsupportedNode 而非 InvalidModel。循环体与“分支内 return Elvis、外层窄化局部在
+/// 别的路径仍被使用”两种形状由 SPEC-0964 放开，带 subject 的 `when` 由 SPEC-1399 放开。
 #[test]
-fn nested_owned_elvis_rejects_subject_when_value_if_and_lambda() {
+fn nested_owned_elvis_rejects_value_if_and_lambda() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     let prelude = r#"
@@ -922,7 +922,6 @@ fun s(flag: Boolean): String? {
 fun run(body: () -> Unit) { body() }
 "#;
     for (index, tail) in [
-        "fun g(flag: Boolean): String {\n    val n = 1\n    when (n) {\n        1 -> {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        else -> println(\"e\")\n    }\n    return \"r\"\n}",
         "fun g(flag: Boolean): String {\n    val x = if (flag) {\n        val a = s(flag) ?: \"x\"\n        println(a)\n        1\n    } else {\n        0\n    }\n    return \"${x}\"\n}",
         "fun g(flag: Boolean): String {\n    run {\n        if (flag) {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        println(\"t\")\n    }\n    return \"r\"\n}",
     ]
