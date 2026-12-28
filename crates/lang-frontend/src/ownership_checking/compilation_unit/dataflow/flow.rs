@@ -40,6 +40,8 @@ pub(super) enum ActiveLoanOwner {
     Call(UnitExpressionId),
     /// 比较或拼接的操作数，保持到运算完成；插值借用的元素保持到整个字符串完成。
     BinaryRead(UnitExpressionId),
+    /// `xss[i][j]` 的外层元素 place，保持到内层下标求值结束。
+    ElementAddress(UnitExpressionId),
     /// `when` 主体，保持到每个候选表达式求值结束。
     WhenSubject(UnitExpressionId),
     BorrowBinding(UnitSymbolId),

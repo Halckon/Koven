@@ -2,11 +2,13 @@
 
 use crate::{
     diagnostic::{Diagnostic, Severity},
+    ownership_checking::LoanKind,
     type_checking::{Copyability, UnitElementPlaceDescriptor},
 };
 
 use super::{
-    AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State, add_parameter_label,
+    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, ExpressionUse, Flows,
+    OwnershipCheckingError, State, add_parameter_label,
 };
 
 impl Checker<'_> {
@@ -18,14 +20,39 @@ impl Checker<'_> {
         address: UnitElementPlaceDescriptor,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
-        let flows = self.check_expression(
-            address.receiver().expression(),
+        let receiver = address.receiver().expression();
+        let before = self.diagnostics.len();
+        let mut flows = self.check_expression(
+            receiver,
             state,
             ExpressionUse::Place {
                 parameter_span: None,
             },
         )?;
-        self.chain_expression(flows, address.index().expression(), ExpressionUse::Read)
+        let index = address.index().expression();
+        // receiver 本身是元素时，它的 place 先于内层下标形成（Guide 12），求值期间须保持有效。
+        // 只读求值不发布 loan 事实：后端按同一顺序自行借用外层元素。
+        if self.diagnostics.len() != before || !self.is_element_read(receiver)? {
+            return self.chain_expression(flows, index, ExpressionUse::Read);
+        }
+        let owner = ActiveLoanOwner::ElementAddress(self.unit_expression(receiver));
+        if let Some(next) = flows.next.as_mut()
+            && let Some(place) = self.element_read_place(receiver)?
+        {
+            let place = self.canonical_borrow_place(&place, next);
+            next.loans.push(ActiveLoan {
+                owner,
+                target: ActiveLoanTarget::Place(place),
+                kind: LoanKind::Shared,
+                reserved: false,
+                origin: self.parsed.ast().expressions().get(receiver)?.span(),
+            });
+        }
+        let mut flows = self.chain_expression(flows, index, ExpressionUse::Read)?;
+        for edge in flows.states_mut() {
+            edge.loans.retain(|loan| loan.owner != owner);
+        }
+        Ok(flows)
     }
 
     pub(super) fn check_element_expression(
