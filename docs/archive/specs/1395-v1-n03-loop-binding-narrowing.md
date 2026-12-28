@@ -25,6 +25,7 @@
 原生阶段对下列写法仍报 `UnsupportedNode`，把循环提到函数里或先取局部即可绕开：
 
 - 可空枚举先判空、再在内层 `if (e is X)`；借用形参同样如此，与循环无关。
+- `Map<K, String?>` 的分量在 `if (v != null) { … }` 内读取：这类比较仍走只判存在的旧路径。`if (v == null) { continue }` 之后读取可用，其他载荷类型不受影响。
 - `for` 循环体内再嵌套 `while`，以及遍历 `inout` 形参容器。
 - `borrow val v = xs.drop(1)` 之后在同一函数内 `for (x in v)` 并判空；`View<T>` 形参可用。
 
