@@ -118,6 +118,10 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "a69f122550be16dbc7fa6ed33904c1af21a5042a7cebe68f02f7b225876d3e50")
                     apply(("lox-repl",),
                           "492f31644f57633cb7d9045de7d6c4ab5e50fa02332d124e90ba844b1ae2166b")
+                    apply(("xsv-join",),
+                          "8144f0740ab75a8b1e7827ecdd8c783649a5a0d3de0f74ba4807786a0f8c4fd7")
+                    apply(("xsv-records",),
+                          "e3f0b74f13e57acd9c3c44381dbfdfeadcfb8e02a3e974d4f09650b214039890")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
