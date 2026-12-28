@@ -46,6 +46,7 @@ v1 普查缺口 G2：前端接受这些写法，原生生成却只接受局部�
 - MoveOnly 枚举主体的等值条件 `E.Add ->`；改写 `is E.Add`。
 - 与字段无关、仍未支持的局部与形参形状：可空枚举的 `e is C`，以及 `when (e) { null -> …; is C -> … }`（枚举为 MoveOnly 时）。
 - `when` 文本条件里的 `?`（`g()? ->`），局部主体同样不支持。
+- 函数里有区间视图绑定（`borrow val v = xs.drop(1)`）时不能使用带主体的 `when`，主体是局部时也一样。
 - 普通 `class` 的可空容器、Map 与 `Rc` 字段仍不能声明，因此也无从判空；`value class` 字段可用。
 - 只在一个分支里移走带 `deinit` 字段的 `own` 所有者报所有权暂缓；条件换成 `Boolean` 字段也一样，归 E2/E3。
 
@@ -63,4 +64,20 @@ v1 普查缺口 G2：前端接受这些写法，原生生成却只接受局部�
 
 ## 本地实测
 
-TODO
+macOS arm64，与 [SPEC-1392](1392-v1-field-containers.md)、[SPEC-1395](1395-v1-n03-loop-binding-narrowing.md) 合并后的代码；只跑相关目标。
+
+| 检查 | 结果 |
+|---|---|
+| `lang-cli --test native_cli`：`tested_fields field_containers loop_binding when nullable result_ narrowed enum_ element_fields` | 579 过，0 败 |
+| `lang-cli --test project_cli`：`when nullable field enum result` | 48 过，0 败 |
+| `lang-frontend` 全部目标 | 4965 过，1 败，23 忽略 |
+| `lang-codegen --lib`：`when nullable lower_frontend type_plan field_ refine_subset container_operation tagged enum_` | 1759 过，1 败，8 忽略 |
+| 判定、改写、提前退出与临时父对象程序的 `leaks --atExit` | 31 个程序，0 泄漏，析构次序相符 |
+| 三个 crate 的 clippy（`--all-targets -D warnings`） | 通过 |
+
+两处失败的测试和它们检查的实现都与本片无改动，来自所合入的批次：
+
+- `nullable_map_tuple_value_comparison_uses_the_exact_shared_component` 仍断言 List 的 `for` 绑定不进入稳定流，与 SPEC-1395 不符。
+- `only_live_exclusive_field_loans_write_maps_and_reach_inout_parameters` 断言的校验文案与 `map_inout.rs` 不一致。
+
+未跑全量 native 测试与 Linux，留给 PR 的 CI。
