@@ -431,3 +431,270 @@ fn classifier_accepts_shared_loan_scalar_and_rejects_exclusive_loan_and_place() 
         Err(CAbiError::UnsupportedParameter { index: 0, .. })
     ));
 }
+
+#[test]
+fn target_triple_parsing_linker_prefixes_and_scalar_metadata_are_exact() {
+    assert_eq!(
+        CTarget::from_triple("x86_64-unknown-linux-gnu"),
+        Ok(CTarget::X86_64LinuxGnu)
+    );
+    assert_eq!(
+        CTarget::from_triple("x86_64-pc-linux-musl"),
+        Ok(CTarget::X86_64LinuxGnu)
+    );
+    assert_eq!(
+        CTarget::from_triple("aarch64-apple-darwin"),
+        Ok(CTarget::Aarch64AppleDarwin)
+    );
+    assert_eq!(
+        CTarget::from_triple("aarch64-apple-darwin24.0.0"),
+        Ok(CTarget::Aarch64AppleDarwin)
+    );
+
+    for unsupported in [
+        "",
+        "wasm32-unknown-unknown",
+        "x86_64-pc-windows-msvc",
+        "riscv64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+    ] {
+        assert_eq!(
+            CTarget::from_triple(unsupported),
+            Err(CAbiError::UnsupportedTarget(unsupported.to_owned()))
+        );
+    }
+
+    assert_eq!(CTarget::X86_64LinuxGnu.triple(), "x86_64-unknown-linux-gnu");
+    assert_eq!(CTarget::X86_64LinuxGnu.linker_symbol_prefix(), "");
+    assert_eq!(CTarget::Aarch64AppleDarwin.triple(), "aarch64-apple-darwin");
+    assert_eq!(CTarget::Aarch64AppleDarwin.linker_symbol_prefix(), "_");
+
+    let expected_scalars = [
+        (CScalarType::Int8, 1, true, "int8_t", Some("signext")),
+        (CScalarType::Uint8, 1, false, "uint8_t", Some("zeroext")),
+        (CScalarType::Int16, 2, true, "int16_t", Some("signext")),
+        (CScalarType::Uint16, 2, false, "uint16_t", Some("zeroext")),
+        (CScalarType::Int32, 4, true, "int32_t", None),
+        (CScalarType::Uint32, 4, false, "uint32_t", None),
+        (CScalarType::Int64, 8, true, "int64_t", None),
+        (CScalarType::Uint64, 8, false, "uint64_t", None),
+    ];
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        for (ty, bytes, signed, c_name, llvm_attr) in expected_scalars {
+            assert_eq!(ty.size_bytes(), bytes);
+            assert_eq!(ty.alignment(), bytes);
+            assert_eq!(ty.is_signed(), signed);
+            assert_eq!(ty.c_type_name(), c_name);
+            assert_eq!(
+                CArgExtension::for_scalar(target, ty).llvm_attribute_name(),
+                llvm_attr
+            );
+        }
+    }
+}
+
+#[test]
+fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block() {
+    let mut program = Program::default();
+    let module_id = program.add_module("c_abi_bad_returns");
+    let module = program.module_mut(module_id).expect("module");
+
+    let str_ret_id = add_simple_fn(module, "ret_str", &[], Some(SsaTypeKind::StringOwner));
+    let bool_ret_id = add_simple_fn(module, "ret_bool", &[], Some(SsaTypeKind::Boolean));
+    let bool_arg_id = add_simple_fn(module, "arg_bool", &[SsaTypeKind::Boolean], None);
+
+    let i32_ty = module.intern_type(SsaTypeKind::Integer {
+        bits: 32,
+        signed: true,
+    });
+    let multi_ret_id = module
+        .add_function("ret_two", vec![i32_ty, i32_ty], dummy_origin())
+        .expect("add multi-return fn");
+    let entry = module
+        .function_mut(multi_ret_id)
+        .expect("fn")
+        .add_block(vec![], dummy_origin())
+        .expect("entry");
+    module
+        .function_mut(multi_ret_id)
+        .expect("fn")
+        .set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![] },
+            dummy_origin(),
+        )
+        .expect("term");
+
+    let no_block_id = module
+        .add_function("no_entry_block", vec![i32_ty], dummy_origin())
+        .expect("add blockless fn");
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(str_ret_id).expect("str_ret"),
+                "c_ret_str",
+            ),
+            Err(CAbiError::UnsupportedReturn { .. })
+        ));
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(bool_ret_id).expect("bool_ret"),
+                "c_ret_bool",
+            ),
+            Err(CAbiError::UnsupportedReturn { .. })
+        ));
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(bool_arg_id).expect("bool_arg"),
+                "c_arg_bool",
+            ),
+            Err(CAbiError::UnsupportedParameter { index: 0, .. })
+        ));
+        assert!(matches!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(multi_ret_id).expect("multi_ret"),
+                "c_ret_two",
+            ),
+            Err(CAbiError::UnsupportedReturn { .. })
+        ));
+        assert_eq!(
+            classify_c_fn_abi(
+                target,
+                module,
+                module.function(no_block_id).expect("no_block"),
+                "c_no_block",
+            ),
+            Err(CAbiError::MissingEntryBlock("c_no_block".to_owned()))
+        );
+        assert_eq!(
+            plan_c_library_exports(target, module, &[CExportSpec::same_name("missing_fn")]),
+            Err(CAbiError::UnknownExportFunction("missing_fn".to_owned()))
+        );
+    }
+}
+
+#[test]
+fn export_wrapper_and_reverse_import_are_symmetric_across_all_8_scalars_and_both_targets() {
+    let all_ssa_scalars = [
+        (
+            SsaTypeKind::Integer {
+                bits: 8,
+                signed: true,
+            },
+            CScalarType::Int8,
+            CArgExtension::SignExt,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 8,
+                signed: false,
+            },
+            CScalarType::Uint8,
+            CArgExtension::ZeroExt,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 16,
+                signed: true,
+            },
+            CScalarType::Int16,
+            CArgExtension::SignExt,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 16,
+                signed: false,
+            },
+            CScalarType::Uint16,
+            CArgExtension::ZeroExt,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 32,
+                signed: true,
+            },
+            CScalarType::Int32,
+            CArgExtension::None,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 32,
+                signed: false,
+            },
+            CScalarType::Uint32,
+            CArgExtension::None,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 64,
+                signed: true,
+            },
+            CScalarType::Int64,
+            CArgExtension::None,
+        ),
+        (
+            SsaTypeKind::Integer {
+                bits: 64,
+                signed: false,
+            },
+            CScalarType::Uint64,
+            CArgExtension::None,
+        ),
+    ];
+
+    let mut program = Program::default();
+    let module_id = program.add_module("c_abi_symmetry_all8");
+    let module = program.module_mut(module_id).expect("module");
+    let fn_ids: Vec<_> = all_ssa_scalars
+        .iter()
+        .enumerate()
+        .map(|(idx, (ssa_ty, _, _))| {
+            add_simple_fn(
+                module,
+                &format!("id_{idx}"),
+                std::slice::from_ref(ssa_ty),
+                Some(ssa_ty.clone()),
+            )
+        })
+        .collect();
+
+    for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
+        for (idx, (&fn_id, &(_, expected_scalar, expected_ext))) in
+            fn_ids.iter().zip(all_ssa_scalars.iter()).enumerate()
+        {
+            let plan = classify_c_fn_abi(
+                target,
+                module,
+                module.function(fn_id).expect("fn"),
+                &format!("sym_id_{idx}"),
+            )
+            .expect("classify");
+            assert_eq!(plan.parameters.len(), 1);
+            assert_eq!(plan.parameters[0].ty, expected_scalar);
+            assert_eq!(plan.parameters[0].extension, expected_ext);
+            assert_eq!(
+                plan.result,
+                CResultPlan::Direct {
+                    ty: expected_scalar,
+                    extension: expected_ext,
+                }
+            );
+            let export_site = plan.call_site_plan(CCallDirection::ExportWrapper);
+            let import_site = plan.call_site_plan(CCallDirection::ReverseImport);
+            assert_eq!(
+                export_site.physical_arguments,
+                import_site.physical_arguments
+            );
+            assert_eq!(export_site.result, import_site.result);
+        }
+    }
+}
