@@ -1,4 +1,4 @@
-"""Compare unmodified PLB2 C, a matched 4x4 C control, and staged Koven."""
+"""Compare unmodified PLB2 C, a matched 8x8 C control, and staged Koven."""
 import argparse
 import math
 import os
@@ -12,6 +12,8 @@ from record_costs import HERE, digest, invoke, linux_launcher, run_metrics, save
 PLB2 = "1181b3b83fea52ee85a66548845f8bf92e33fb67"
 FLAGS = ["-O3", "-fwrapv", "-flto"]  # PLB2 src/c/Makefile
 SIZES = (1, 128, 512, 768)
+# Check every fringe width after one and many tiles, including the dump limit.
+CHECK_SIZES = (*SIZES, *range(2, 19), 31, 32, 33, 63, 64, 65, 96, 127, 129, *range(248, 257))
 SIDES = ("upstream", "tile-c", "tile-ko")
 
 
@@ -105,7 +107,7 @@ def main(cli, replay, upstream, root):
     if launcher:
         paths["launcher"] = launcher
     hashes = {k: sha256_file(path) for k, path in paths.items()}
-    checks = {n: check(root, n, paths["installed"]) for n in (*SIZES, 7, 255)}
+    checks = {n: check(root, n, paths["installed"]) for n in CHECK_SIZES}
     save(root/"checks.json", dict(hashes=hashes, plb2=PLB2, flags=FLAGS, checks=checks,
                                   os=platform.system(), release=platform.release(),
                                   arch=platform.machine(), clang=subprocess.check_output(["clang", "--version"], text=True)))
