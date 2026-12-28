@@ -248,8 +248,8 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 179 个已通过的退出码与双流摘要为基线，另要求 regress/792.test#40 通过。
-terminal_checks.py 的 506 条对照包含从原版夹具派生的命令，不加入 211 或 49 的原版计数。
+posting_reports.py 以 180 个已通过的退出码与双流摘要为基线，另要求 regress/1066.test#24 和 regress/1177.test#31 通过。
+terminal_checks.py 的 800 条对照包含从原版夹具派生的命令，不加入 211 或 49 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
 
@@ -283,6 +283,33 @@ python3 -B "$p/unicode_checks.py" "$NEW/goawk" "$UP/bin/goawk"
 python3 -B "$p/awk_cli_upstream.py" "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/awk-cli.json"
 python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$WORK/period-costs"
 ```
+
+### 单位换算、正则与编译器绕路
+
+先复写原程序，再用相同输入核对退出码和双流。上游测试、派生对照和宿主转接分别计数。
+只有行为一致的实现才比较成本。期间报告现有 928 条派生对照，包含混合批次的绘图及重估。
+终值测试还覆盖 C 单位换算与 P 行情并存、分数换算和多跳换回原币。
+
+NEW 中放入上述方法构建的 goawk、jq、rg、xsv。JQ_SRC 指向下文的 jq 1.7.1 源码。
+生成器使用 Go 1.27.3。脚本固定上游版本，独立运行原版与复写版，分别校验原版自带预期和输出。
+
+```sh
+(cd "$p/text" && go run gen_awk_properties.go > "$OUT/properties.ko" && cmp src/goawk/properties.ko "$OUT/properties.ko")
+python3 -B "$p/awk_property_checks.py" "$NEW/goawk" "$UP/bin/goawk"
+python3 -B "$p/pattern_upstream.py" goawk "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/original-goawk.json"
+python3 -B "$p/pattern_upstream.py" jq "$JQ_SRC" "$UP/bin/jq" "$NEW/jq" "$OUT/original-jq.json"
+python3 -B "$p/jq_escape_checks.py" "$UP/bin/jq" "$NEW/jq"
+python3 -B "$p/jq_chain_checks.py" "$UP/bin/jq" "$NEW/jq"
+for app in goawk jq xsv rg; do
+    python3 -B "$p/pattern_ranges.py" "$app" "$UP/bin/$app" "$NEW/$app"
+done
+python3 -B bench/v1-repairs/map_key_probe.py "$CLI" "$WORK/map-keys"
+```
+
+map_key_probe.py 默认只做单文件和项目的 check、build 与运行，保留源码及 checks.json。
+Ledger 中 table.requireValue(a.next) 先用 borrow val key = a.next 绑定即可避免显式复制。
+另一组 make().n 可先绑定返回值。探针允许未来编译器接受直接写法，并要求运行结果仍为 3。
+仅在需要对比借用与 clone 两种可运行替代写法时加 --measure。直接写法无法构建时没有耗时基线。
 
 ## 输入消费、字节直出与零报价
 
@@ -360,10 +387,10 @@ python3 -B bench/v1-repairs/matrix_costs.py "$CLI" "$p" "$WORK/upstream" "$WORK/
 ```
 
 - upstream 为固定提交 1181b3b8 的原版 matmul.c，循环顺序 i/k/j，直接重编并与已有 bin/matmul
-  核对中心值。tile-c 是另写的 C 对照，采用与 tile-ko 相同的连续布局、4×4 分块、按 k 顺序累加及标量余边。
+  核对中心值。tile-c 是另写的 C 对照，采用与 tile-ko 相同的连续布局、8×8 分块、按 k 顺序累加及标量余边。
   两份 C 沿用上游 Makefile 的 clang -O3 -fwrapv -flto。tile-ko 由指定 CLI 的默认 build 构建。
   该对照没有统一编译器的浮点收缩策略、运行时和数组检查。
-- 对 1、7、128、255、512、768 阶的完整结果按行与上游 C 函数逐项比较，沿用
+- 对 CHECK_SIZES 的 39 种尺寸（含 1–18、248–256、512、768）的完整结果按行与上游 C 函数逐项比较，沿用
   math.isclose 的相对和绝对容差 1e-12。只在校验副本上把完整导出限制从 256 提高到 768。
   checks.json 保留源码、编译器和程序身份、输出摘要及最大绝对误差。
 - 对 1、128、512、768 阶分别执行两批，每批预热一轮，正式采样 12 轮，轮换尺寸及三程序的全部六种顺序。
