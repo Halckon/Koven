@@ -356,6 +356,32 @@ jq 的 29 组选段按原 shell 断言、实际调用次数和每次退出码核
 适配模式通过现有 --host-* 参数传递宿主信息。缺少非英语 UTF-8 区域时该组明确标记跳过。
 LevelDB 的只读输出对照要求候选报告写失败，上游可能忽略此错误。
 
+### LevelDB 批次日志互操作
+
+使用上述导出的 p 和绝对路径。UP 下的 leveldb 固定为 29465588，GT 为该提交
+third_party/googletest 对应的独立干净检出 a35bc769。从干净源码新建构建目录，避免混用旧库。
+
+```sh
+cmake -S "$UP/leveldb" -B "$UP/level-build" -DCMAKE_BUILD_TYPE=Release \
+  -DLEVELDB_BUILD_TESTS=OFF -DLEVELDB_BUILD_BENCHMARKS=OFF \
+  -DHAVE_SNAPPY=OFF -DHAVE_ZSTD=OFF -DHAVE_CRC32C=OFF -DHAVE_TCMALLOC=OFF
+cmake --build "$UP/level-build" --target leveldbutil
+K="$CLI" P="$p" UP="$UP" GT="$GT" OUT="$WORK/level-run" bash bench/v1-repairs/leveldb/run.sh
+```
+
+脚本构建三个 Koven 入口，核对原版写入、dump 与两次数据库重开，另用原版 C++ 测试
+验证参照库。所有数据库都在新建的私有目录内。C++ 的 read 也可能改写数据库。
+receipts 中保留输入、输出、可执行文件摘要和编译器探针结果。
+
+- logfile.write 接受脚本文件和新日志路径。每行 P61=ff 表示写入，D61 表示删除，
+  键值为十六进制，空行分批，序列号从 1 开始。只用于独占临时目录，禁止并发写入。
+  无原子排他创建保证，未对活动数据库追加、加锁或同步落盘。
+- logfile.restore 接受同库的一份或多份静态 WAL。按全局序列号拒绝相互冲突的操作，
+  保留墓碑，按原始键字节排序，输出小写十六进制键值对。仅忽略可能成立的残缺尾批，
+  在发现损坏时不输出已读键值。恢复不合并 SST、清单或其他数据库状态。
+- 写入脚本、生成日志和每份输入日志各限 64 MiB。完整读入、十六进制转换及保留所有
+  已见序列会增加内存开销。单独执行 book_probes.py 加 --leveldb 可检查字段借用绕路。
+
 性能对照的 PREVIOUS 指向同一编译器构建的 165e58fba 回放二进制目录，文件名和 OUT 一致。
 每个组合在各批次先预热一次，再按现有基准的轮数交错运行。只有退出码和两个标准流
 均与原版一致的版本参与计时。输入摘要、未计时原因、各轮记录及噪声标记留在输出目录。
