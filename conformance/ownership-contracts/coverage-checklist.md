@@ -479,3 +479,52 @@ verifier 仍通过、专用 oracle 明确拒绝。无效额外四层、错来源
 `abdf6d9ea629dd2375cb85a635d9fa00be32ffb44d79c38f13e5e1e9bbb79aed`。
 该窄候选本地验收闭合，仍待统一合批及远端 CI；不启用新 Guide/Spec、不扩大
 任意回调或 ABI，也不声明全局 Refine 已核销。
+
+
+### 2026-12-28 LP-X05 双 invariant 与内层 Break、外层 Continue 窄切片实际证据
+
+本地批准范围仅双 invariant preheader owner 与每轮一个 fresh 条件 carrier，
+固定外层尾部增加使用同一个实际 Int 变量的直接内层 while（单一字面量输出及裸 Break），
+随后仍为原 outer Continue guard 与自然 backedge。内层两个真实边保留外层代际/根与
+原有 cleanup，不能引入新的 root/loan、可变 carry、return、`?` 或任意嵌套效果。
+
+前一候选 `cc280b38713714643ebaf746142929efa4caed8e` / tree
+`d46884d496f38cde3cd86eb6d7b88d5e8fbec4ba`，evidence
+`e23-cc280b387137-actual-20261228-140816` 实际 FE 编译 E0063 FAIL：
+旧 Break-only cfg(test) Probe 初始化缺新字段，尚未运行任何选择器。编译错误 stderr SHA
+`b49029c1707575f8dbd7b68ddd41a171bd487be2145d096cdb06c9ee090019c8`；保留失败。
+直接后继 `3e73098c1a2499584474e7c236bf9facbaff9ce7` / tree
+`9982e5448d5ccc176bdfaafd9509f907b3642b4c`，仅该测试初始化补 `nested: None`，
+生产源和新严格 oracle 不变。实际 evidence `e23-3e73098c1a24-actual-20261228-141154`：
+FE、CG、CLI 编译及四个实际列表通过，六项精确选择器 **6/6**。
+
+| selector（实际 list 匹配） | 结果 / stdout SHA-256 |
+| --- | --- |
+| `lp_x05_nested_break_and_outer_continue_observe_actual_owner_tape` | PASS `db8364671226b3665b8d669275433b4a2bfcfab45f7093826958d5567a3a823b` |
+| `lp_x05_refuses_wider_inner_scope_and_preserves_moved_owner_diagnostic` | PASS `38d7b1eafe1fbdda1b96043fa5b5d7ebc1651003bdcb20b0bb5a11881ea1c5fd` |
+| `lp_x05_nested_break_emits_real_inner_exit_and_outer_carrier_cleanup` | PASS `534e1f6db18accf4961bdb472cd425ada56bcf6883aa3af10ff47f658ffd9692` |
+| `lp_x05_nested_break_preserves_outer_cleanup_at_distinct_trip_bounds` | PASS `736130f0ca43ff1c2fdeaa0179ba318cf72729745d4a844554b29f892aa57e23` |
+| `lp_x05_nested_break_does_not_hide_moved_root_diagnostic` | PASS `6546e2831ccf8f9ed1a4edfd7bea1153dcacccbe6da50201eb82a5e24af88698` |
+| `lp_x05_nested_break_and_outer_continue_actual_public_entries` | PASS `890a5f4e9ad5f8ee8ce74688277c8404bc5129f2228b2b9590838360eadb973e` |
+
+真实 FE memory/rooted 两布局 SourceId0 上实际 outer Statement29、inner Statement22，
+根符号 S8/S9/S12。两个布局均保留 raw/public e36 ResourceLifetime deferred，
+同时真实对应窄 mixed-loop receipt present=true、diagnostics=[]；不是人为清除
+raw marker 或声明任意 deferred 已闭合。内层 e52 Break 的真实 scope 为 inner22、
+boundaries [1,2]，外层 e59 Continue 的真实 scope 为 outer29、boundaries [1]，
+两实际跳边的 outer roots S8/S9 同代仍 live，jump-local drops 为空，最终 AfterStatement34
+严格以 S9→S8 次序退休。严格 CG 独立认证实际 inner header/exit 两边、真实输出临时
+借用结束与析构、outer backedge/carrier/cleanup，保留反极性、错目标、错输出和提前
+Drop 等拒绝对照；原生四种 trip-bound 正例及 moved-root L0131 负控通过。
+
+真实公开 Single 与 Project 各 check/build/native 均成功，两入口 exact stdout
+217 B SHA-256 `b518b3ddd3a79c82c93dd60efebc7985cf815ffe12a5b846e5a2937e5071d4df`，
+exit 0、stderr 空。实际 Project 同对象发射 inventory={Refine: 5}，work 为
+PreparedMixedLoop admission、SourceUnitId17 / Item9 / Declaration339 / token1，
+SourceId0 实际 owner/lowering span 209..732，Ordinary Refine；5R/0C/0U 仅此对象。
+证据 identity.json / results.json SHA-256 分别
+`d459893a870526113efa7f50ba80d22c033fddb4a3d1e487903c688f2dfaeb9a` /
+`fbff3adc2cf9d24e1fb9232fa6a0da7dc3c3eea4fa5c1a762864f0114ced7527`；13 条结果全部
+26 个原始日志及 5 个实际保留二进制 SHA 均逐字节与记录一致。
+仅本 local 窄子项实际核销，仍待统一合批门禁与远端 CI/main；不外推提前传播、
+任意嵌套、outer Break/Return、可变跨代或全局 Compatibility 退役。
