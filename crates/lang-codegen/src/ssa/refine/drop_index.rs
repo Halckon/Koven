@@ -19,6 +19,7 @@ mod r06_typed;
 #[cfg(test)]
 pub(super) mod range_use_work;
 pub(super) mod temporary_regions;
+mod unused_shared_membership;
 use lang_frontend::{
     name_resolution::{SourceUnitId, UnitSymbolId, ValidatedCompilationUnitNames},
     ownership_checking::{

@@ -233,9 +233,7 @@ impl Checker<'_, '_> {
             return false;
         };
         inputs.typed.call(id).is_none()
-            && inputs.typed.ownership_primitive(id).is_none()
-            && inputs.typed.construction(id).is_none()
-            && inputs.typed.aggregate_projection(id).is_none()
+            && index.closed_unused_shared_typed_absent(inputs.typed, id)
             && inputs.typed.result_propagation(id).is_none()
             && index.call_loan_count(id, inputs.owned.loans()) == 0
             && index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) == 0

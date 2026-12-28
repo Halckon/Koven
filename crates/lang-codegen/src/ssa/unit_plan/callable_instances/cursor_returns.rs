@@ -5,12 +5,40 @@ use lang_frontend::{
     name_resolution::UnitReferenceTarget,
     ownership_checking::{BorrowReturnOriginFact, UnitLoanTarget},
     parser::{FunctionBody, FunctionForm},
-    type_checking::{BorrowReturnOrigin, UnitAggregateProjectionReceiver},
+    type_checking::{
+        BorrowReturnOrigin, UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver,
+    },
 };
 use std::collections::{HashMap, HashSet};
 
 type Fact = BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>;
 type Paths = HashMap<UnitExpressionId, Vec<UnitSymbolId>>;
+
+// Actual immutable Unit roster, indexed once for the entire cursor-return
+// freeze. Duplicate source-qualified keys are ambiguous, never first-wins.
+struct ProjectionRows(HashMap<UnitExpressionId, Option<UnitAggregateProjectionDescriptor>>);
+
+impl ProjectionRows {
+    fn new(records: &[UnitAggregateProjectionDescriptor]) -> Self {
+        #[cfg(test)]
+        tests::record_projection_work(0);
+        let mut rows = HashMap::with_capacity(records.len());
+        for row in records.iter().copied() {
+            #[cfg(test)]
+            tests::record_projection_work(1);
+            rows.entry(row.expression())
+                .and_modify(|prior| *prior = None)
+                .or_insert(Some(row));
+        }
+        Self(rows)
+    }
+
+    fn get(&self, expression: UnitExpressionId) -> Option<UnitAggregateProjectionDescriptor> {
+        #[cfg(test)]
+        tests::record_projection_work(2);
+        self.0.get(&expression).copied().flatten()
+    }
+}
 
 impl UnitCallablePlan {
     pub(in crate::ssa) fn cursor_projection_formal(
@@ -39,6 +67,7 @@ impl CallablePlanner<'_> {
         if targets.is_empty() {
             return;
         }
+        let projections = ProjectionRows::new(self.typed.aggregate_projections());
         let mut by_marker: HashMap<Span, Vec<&Fact>> = HashMap::new();
         for row in self.owned.borrow_return_origins() {
             by_marker
@@ -81,7 +110,7 @@ impl CallablePlanner<'_> {
             let Some(expected) = expected_paths(
                 parsed,
                 self.names,
-                self.typed,
+                &projections,
                 template.source_unit,
                 template.item,
                 symbol,
@@ -107,7 +136,7 @@ impl CallablePlanner<'_> {
 fn expected_paths(
     parsed: &ParsedFile,
     names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
+    projections: &ProjectionRows,
     unit: SourceUnitId,
     mut item: ItemId,
     formal: UnitSymbolId,
@@ -131,7 +160,7 @@ fn expected_paths(
     let mut paths = HashMap::new();
     for operand in operands {
         let actual = UnitExpressionId::new(unit, operand);
-        let path = field_path(parsed, names, typed, actual, formal)?;
+        let path = field_path(parsed, names, projections, actual, formal)?;
         if paths.insert(actual, path).is_some() {
             return None;
         }
@@ -202,7 +231,7 @@ fn closed_condition(parsed: &ParsedFile, condition: ExpressionId) -> bool {
 fn field_path(
     parsed: &ParsedFile,
     names: &ValidatedCompilationUnitNames,
-    typed: &CompilationUnitTypes,
+    projections: &ProjectionRows,
     mut current: UnitExpressionId,
     formal: UnitSymbolId,
 ) -> Option<Vec<UnitSymbolId>> {
@@ -216,7 +245,7 @@ fn field_path(
                 safe: false,
                 ..
             } => {
-                let projection = typed.aggregate_projection(current)?;
+                let projection = projections.get(current)?;
                 let next = UnitExpressionId::new(current.source_unit(), *receiver);
                 if projection.expression() != current
                     || projection.receiver() != UnitAggregateProjectionReceiver::Expression(next)
@@ -272,6 +301,37 @@ mod tests {
     use super::*;
     use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
     use lang_frontend::name_resolution::SymbolKind;
+    use std::cell::Cell;
+
+    // Opt-in thread-local counters, scoped to a single actual production
+    // planner invocation. Other tests (including parallel test threads)
+    // neither contribute nor receive counts.
+    thread_local! {
+        static PROJECTION_WORK: Cell<Option<[usize; 3]>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn record_projection_work(slot: usize) {
+        PROJECTION_WORK.with(|cell| {
+            if let Some(mut counts) = cell.get() {
+                counts[slot] += 1;
+                cell.set(Some(counts));
+            }
+        });
+    }
+
+    fn observe_projection_work<T>(operation: impl FnOnce() -> T) -> (T, [usize; 3]) {
+        PROJECTION_WORK.with(|cell| assert!(cell.replace(Some([0; 3])).is_none()));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                PROJECTION_WORK.with(|cell| cell.set(None));
+            }
+        }
+        let _reset = Reset;
+        let actual = operation();
+        let counts = PROJECTION_WORK.with(|cell| cell.replace(None).unwrap());
+        (actual, counts)
+    }
 
     #[test]
     fn real_return_rows_refuse_missing_duplicate_or_wrong_operand() {
@@ -289,10 +349,11 @@ mod tests {
             let signature = unit_callable_signature(unit.types(), target).unwrap();
             let formal = signature.parameters()[0].symbol().unwrap();
             let row = &unit.names().names().index().declarations()[declaration.index()];
+            let projections = ProjectionRows::new(unit.types().aggregate_projections());
             let expected = expected_paths(
                 unit.parsed(),
                 unit.names(),
-                unit.types(),
+                &projections,
                 row.source_unit(),
                 row.root(),
                 formal,
@@ -303,6 +364,31 @@ mod tests {
             };
             let operand = actual.expression();
             let projection = unit.types().aggregate_projection(operand).unwrap();
+            assert_eq!(projections.get(operand), Some(projection));
+            let duplicate = ProjectionRows::new(&[projection, projection]);
+            assert_eq!(duplicate.get(operand), None);
+            assert!(
+                expected_paths(
+                    unit.parsed(),
+                    unit.names(),
+                    &duplicate,
+                    row.source_unit(),
+                    row.root(),
+                    formal
+                )
+                .is_none()
+            );
+            assert!(
+                expected_paths(
+                    unit.parsed(),
+                    unit.names(),
+                    &ProjectionRows::new(&[]),
+                    row.source_unit(),
+                    row.root(),
+                    formal
+                )
+                .is_none()
+            );
             let UnitAggregateProjectionReceiver::Expression(wrong) = projection.receiver() else {
                 panic!("real but wrong identity");
             };
@@ -317,6 +403,85 @@ mod tests {
                 formal,
                 [pair, (wrong, actual.origin())]
             ));
+        }
+    }
+
+    #[test]
+    fn one_projection_index_serves_many_real_cursor_rebind_targets() {
+        const N: usize = 64;
+        // Same original SPEC-1491 source shape: owning Chain, same-root
+        // guarded cursor, and direct field-return call assignment.
+        let mut text = String::from(
+            "package p\nclass Node(val value: Int, var next: Node?)\nclass Chain(var head: Node?, var other: Node?)\nfun make(): Chain = Chain(Node(1, Node(2, null)), null)\n",
+        );
+        for n in 0..N {
+            text.push_str(&format!(
+                "fun next{n}(node: Node): borrow Node? from node = node.next\n"
+            ));
+            text.push_str(&format!("fun walk{n}() {{ val list = make(); borrow var cur = list.head; while (cur != null) {{ cur = next{n}(cur) }} }}\n"));
+        }
+        text.push_str("fun main() { ");
+        for n in 0..N {
+            text.push_str(&format!("walk{n}(); "));
+        }
+        text.push_str("}\n");
+        for rooted in [false, true] {
+            let unit = if rooted {
+                UnitSource::analyze_rooted("p/main.ko", &text)
+            } else {
+                UnitSource::analyze("p/main.ko", &text)
+            }
+            .unwrap();
+            unit.assert_frontend_clean();
+            let actual = unit.ownership().borrow_results().rebinds();
+            assert_eq!(actual.len(), N);
+            let declarations = actual
+                .iter()
+                .map(|rebind| {
+                    let source = rebind
+                        .source_loan()
+                        .expect("real cursor rebind source loan");
+                    let call = unit.types().call(source.call()).unwrap();
+                    let UnitCallTarget::Declaration(target) = call.target() else {
+                        panic!("actual declared return target");
+                    };
+                    target
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(declarations.len(), N);
+            let entry = unit.declaration("main", SymbolKind::Function);
+            // Invoke the same real planner/freeze used by the ordinary
+            // lowering path, with the actual clean source facts.
+            let (plan, work) = observe_projection_work(|| {
+                super::super::super::plan_unit_instances_from_facts(
+                    &[unit.parsed()],
+                    unit.names(),
+                    unit.types(),
+                    unit.ownership(),
+                    entry,
+                    super::super::super::MAX_UNIT_GENERIC_INSTANCES,
+                )
+            });
+            let plan = plan.expect("ordinary real cursor instance plan");
+            for n in 0..N {
+                let declaration = unit.declaration(&format!("next{n}"), SymbolKind::Function);
+                assert!(declarations.contains(&declaration));
+                let target = UnitCallableTarget::Declaration(declaration);
+                let signature = unit_callable_signature(unit.types(), target).unwrap();
+                let formal = signature.parameters()[0].symbol().unwrap();
+                assert_eq!(
+                    plan.callable_plan().cursor_projection_formal(declaration),
+                    Some(formal)
+                );
+            }
+            // One roster construction, exactly one visit per actual projection
+            // row, one indexed lookup per authored one-field return. Moving
+            // construction back into the target loop fails this assertion.
+            assert_eq!(
+                work,
+                [1, unit.types().aggregate_projections().len(), N],
+                "rooted={rooted}"
+            );
         }
     }
 }

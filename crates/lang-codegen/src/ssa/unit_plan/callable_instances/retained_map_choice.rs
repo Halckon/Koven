@@ -527,29 +527,197 @@ impl CallablePlanner<'_> {
         {
             return None;
         }
-        for site in receipt.sites() {
-            let (receiver, receiver_end, key, action) = site.checked_rows();
-            let call = site.call().1;
-            let actual = self
-                .owned
-                .loans()
-                .iter()
-                .filter(|loan| loan.call() == call)
-                .collect::<Vec<_>>();
-            if actual.len() != 3
-                || [receiver, key, action]
-                    .iter()
-                    .any(|row| actual.iter().filter(|found| *found == row).count() != 1)
-                || !self
-                    .owned
-                    .receiver_facts()
-                    .iter()
-                    .filter(|row| row.call() == call)
-                    .eq([receiver_end])
-            {
-                return None;
-            }
+        let calls = receipt.sites().each_ref().map(|site| site.call().1);
+        let checked = receipt.sites().each_ref().map(|site| site.checked_rows());
+        if !exact_retained_site_rows(
+            calls,
+            checked.map(|(receiver, _, key, action)| [receiver, key, action]),
+            self.owned.loans().iter(),
+            |row| row.call(),
+        ) || !exact_retained_site_rows(
+            calls,
+            checked.map(|(_, receiver_end, _, _)| [receiver_end]),
+            self.owned.receiver_facts().iter(),
+            |row| row.call(),
+        ) {
+            return None;
         }
         Some([*first, *second])
     }
+}
+
+// SPEC-1492: group the complete actual table in one traversal, with a
+// constant-size index over the three distinct source-qualified call IDs.
+// The small seen matrix authenticates all expected identities; an extra,
+// ambiguous, repeated or absent relevant row cannot be hidden by grouping.
+fn exact_retained_site_rows<'a, T: PartialEq + 'a, const N: usize>(
+    calls: [UnitExpressionId; 3],
+    expected: [[&T; N]; 3],
+    rows: impl Iterator<Item = &'a T>,
+    row_call: impl Fn(&T) -> UnitExpressionId,
+) -> bool {
+    if calls[0] == calls[1] || calls[0] == calls[2] || calls[1] == calls[2] {
+        return false;
+    }
+    let mut seen = [[false; N]; 3];
+    #[cfg(test)]
+    retained_row_work::visit(N, false);
+    for row in rows {
+        #[cfg(test)]
+        retained_row_work::visit(N, true);
+        let call = row_call(row);
+        let Some(site) = calls.iter().position(|actual| *actual == call) else {
+            continue;
+        };
+        let Some(slot) = expected[site].iter().position(|actual| *actual == row) else {
+            return false;
+        };
+        if std::mem::replace(&mut seen[site][slot], true) {
+            return false;
+        }
+    }
+    seen.iter().flatten().all(|found| *found)
+}
+
+#[cfg(test)]
+mod retained_row_work {
+    use std::cell::Cell;
+
+    // Actual indexed helper invocation count and total rows for each table:
+    // [loan, receiver] × [calls, rows]. Never enabled in production.
+    type Counts = [[usize; 2]; 2];
+    thread_local! {
+        static ACTIVE: Cell<Option<Counts>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn visit(width: usize, row: bool) {
+        ACTIVE.with(|slot| {
+            if let Some(mut counts) = slot.get() {
+                let table = match width {
+                    3 => 0,
+                    1 => 1,
+                    _ => panic!("only the exact two retained Map tables"),
+                };
+                counts[table][usize::from(row)] += 1;
+                slot.set(Some(counts));
+            }
+        });
+    }
+
+    pub(super) fn observe<T>(run: impl FnOnce() -> T) -> (T, Counts) {
+        assert!(ACTIVE.with(|slot| slot.replace(Some([[0; 2]; 2])).is_none()));
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.with(|slot| slot.set(None));
+            }
+        }
+        let _reset = Reset;
+        let result = run();
+        let counts = ACTIVE.with(|slot| slot.get().unwrap());
+        (result, counts)
+    }
+}
+
+#[test]
+fn retained_map_checked_row_index_visits_each_table_once_and_rejects_ambiguity() {
+    use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
+    const RAW: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lang-cli/tests/native_cli/runtime_constructor.rs"
+    ));
+    let source = RAW
+        .split_once("const PREBOUND_MAP_CHOICE: &str = r#\"")
+        .unwrap()
+        .1
+        .split_once("\"#;")
+        .unwrap()
+        .0;
+    let unit = UnitSource::analyze("retained-map-index.ko", source).unwrap();
+    unit.assert_frontend_clean();
+    let owned = unit.ownership();
+    let [first, _, _] = unit.types().map_with_values() else {
+        panic!("three actual authored sites");
+    };
+    let receipt = owned.retained_map_choice_at(first.expression()).unwrap();
+    let calls = receipt.sites().each_ref().map(|site| site.call().1);
+    let checked = receipt.sites().each_ref().map(|site| site.checked_rows());
+    let loans = checked.map(|(receiver, _, key, action)| [receiver, key, action]);
+    let receivers = checked.map(|(_, receiver, _, _)| [receiver]);
+    // Observe the actual ordinary planner through an admitted Unit, rather
+    // than infer one invocation from the helper's standalone mutation test.
+    let entry = unit.declaration("main", SymbolKind::Function);
+    let (lowered, planner_work) = retained_row_work::observe(|| unit.lower_entry(entry));
+    let (program, entry) = lowered.expect("real retained Map source must lower");
+    crate::ssa::verify::verify_program(&program).expect("ordinary SSA verification");
+    crate::llvm::render_verified_program_with_entry(&program, entry)
+        .expect("ordinary LLVM verification");
+    assert_eq!(
+        planner_work,
+        [[1, owned.loans().len()], [1, owned.receiver_facts().len()]]
+    );
+    let mut loan_visits = 0;
+    let mut receiver_visits = 0;
+    assert!(
+        owned.loans().len() > 9,
+        "real unrelated loan rows must be scanned once"
+    );
+    assert!(exact_retained_site_rows(
+        calls,
+        loans,
+        owned.loans().iter().inspect(|_| loan_visits += 1),
+        |row| row.call()
+    ));
+    assert!(exact_retained_site_rows(
+        calls,
+        receivers,
+        owned
+            .receiver_facts()
+            .iter()
+            .inspect(|_| receiver_visits += 1),
+        |row| row.call()
+    ));
+    assert_eq!(loan_visits, owned.loans().len());
+    assert_eq!(receiver_visits, owned.receiver_facts().len());
+    let loan = loans[1][2];
+    let receiver = receivers[2][0];
+    assert!(!exact_retained_site_rows(
+        calls,
+        loans,
+        owned.loans().iter().chain([loan]),
+        |row| row.call()
+    ));
+    assert!(!exact_retained_site_rows(
+        calls,
+        loans,
+        owned.loans().iter().filter(|row| *row != loan),
+        |row| row.call()
+    ));
+    assert!(!exact_retained_site_rows(
+        calls,
+        receivers,
+        owned.receiver_facts().iter().chain([receiver]),
+        |row| row.call()
+    ));
+    assert!(!exact_retained_site_rows(
+        calls,
+        receivers,
+        owned.receiver_facts().iter().filter(|row| *row != receiver),
+        |row| row.call()
+    ));
+    assert!(!exact_retained_site_rows(
+        [calls[0], calls[0], calls[2]],
+        loans,
+        owned.loans().iter(),
+        |row| row.call()
+    ));
+    // Distinct call ID but same type/row category is not an interchangeable identity.
+    let mut wrong = loans;
+    wrong[0][2] = loans[1][2];
+    assert!(!exact_retained_site_rows(
+        calls,
+        wrong,
+        owned.loans().iter(),
+        |row| row.call()
+    ));
 }

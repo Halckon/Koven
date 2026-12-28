@@ -45,6 +45,25 @@ impl RefineDropIndex {
         (row.expression() == expression).then_some(row)
     }
 
+    /// Absence is a stricter question than unique selection: ambiguous
+    /// descriptor keys must also prevent a closed literal proof.
+    pub(in crate::ssa::refine) fn r06_projection_present(
+        &self,
+        typed: &CompilationUnitTypes,
+        expression: UnitExpressionId,
+    ) -> bool {
+        self.r06_projections
+            .get_or_init(|| {
+                unique_rows(
+                    typed
+                        .aggregate_projections()
+                        .iter()
+                        .map(|row| row.expression()),
+                )
+            })
+            .contains_key(&expression)
+    }
+
     pub(in crate::ssa::refine) fn r06_container<'a>(
         &self,
         typed: &'a CompilationUnitTypes,
@@ -76,6 +95,8 @@ fn r06_typed_index_retains_exact_actual_rows_and_refuses_duplicates() {
         panic!("one actual container")
     };
     for _ in 0..3 {
+        assert!(index.r06_projection_present(typed, projection.expression()));
+        assert!(!index.r06_projection_present(typed, container.expression()));
         assert_eq!(
             index.r06_projection(typed, projection.expression()),
             Some(projection)
@@ -93,6 +114,17 @@ fn r06_typed_index_retains_exact_actual_rows_and_refuses_duplicates() {
     let rows = unique_rows(ids.into_iter());
     assert_eq!(rows[&projection.expression()], None);
     assert_eq!(rows[&container.expression()], Some(1));
+    // The exact lookup refuses an ambiguous key, but the closed literal
+    // guard must not infer absence from that refusal.
+    let ambiguous = RefineDropIndex::default();
+    let duplicate = unique_rows([projection.expression(), projection.expression()].into_iter());
+    ambiguous.r06_projections.set(duplicate).unwrap();
+    assert_eq!(
+        ambiguous.r06_projection(typed, projection.expression()),
+        None
+    );
+    assert!(ambiguous.r06_projection_present(typed, projection.expression()));
+    assert!(!ambiguous.r06_projection_present(typed, container.expression()));
 }
 
 #[test]
