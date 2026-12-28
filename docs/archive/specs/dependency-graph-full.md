@@ -1303,6 +1303,7 @@ subgraph Gactive["现行 active"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
   S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
+  S1498["S1498<br/>V1 原书搜索与线程池复写"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3023,6 +3024,7 @@ S1493 --> S1494
 S1494 --> S1495
 S1495 --> S1496
 S1496 --> S1497
+S1497 --> S1498
 ```
 
 ## 节点链接
@@ -4321,6 +4323,7 @@ S1496 --> S1497
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
 | SPEC-1497 | active | [1497-v1-exchange-patterns.md](../../specs/active/1497-v1-exchange-patterns.md) |
+| SPEC-1498 | active | [1498-v1-rust-book.md](../../specs/active/1498-v1-rust-book.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

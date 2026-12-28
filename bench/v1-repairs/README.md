@@ -563,3 +563,21 @@ Kilo 实际运行经 host_tty.py 转发窗口大小、原始按键与空闲脉�
 编辑器对照用同一可执行文件配预设的 raw 终端和输入协议，单列首次 HELP 与保存退出。
 解压使用同一份压缩文件，所有输出先与 zlib 和 Python 逐字节比对。计量中的 input_MB_s
 按压缩文件长度计算。两批均轮换三方顺序，保留墙钟、CPU、峰值 RSS 和噪声标记。
+
+### Rust Book 搜索与线程池
+
+BOOK 为 rust-lang/book 的 0dc9b6b273e51160f839868c1b8287a4e4221cec 工作副本。
+CLI 和 p 沿用上方独立导出。需要 rustc、sha256sum 和本机回环，原版固定监听 127.0.0.1:7878。
+每次运行使用新的输出目录。
+
+```sh
+mkdir "$WORK/book-results"
+K="$CLI" P="$p" WORK="$WORK" EVIDENCE="$WORK/book-results" BOOK="$BOOK" bash bench/v1-repairs/rust_book.sh
+```
+
+- minigrep.book 按原书解释 argv。minigrep.testInsensitive 只测库函数，minigrep.run 保留旧回放的
+  --ignore-case 转接。后两组不计入原 CLI 一致数。驱动允许已知差异，逐条检查退出码和双流。
+- server.pool 在动态回环端口接收两个连接并与原书比较响应字节、完成顺序和退出事件。
+  第六组仅对复写发送九个请求，以原版顺序响应为准，核对每个工作线程都至少执行两次。
+- book_probes.py 在单文件和项目中核对直接与替代写法。lowering、internal 记录编译异常，
+  expected、boundary、library 单列。直接写法修复后核对实际输出，禁止替代写法退化。

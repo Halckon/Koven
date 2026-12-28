@@ -110,6 +110,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "67c420b7a056f895c69913c6332a33c8416507e866c6c7484d4b5acc6e0cf705")
                     apply(("ledger-conversion", "goawk-properties", "matrix-eight"),
                           "97e3feeb87dce669d15d1efc0f6e97c52168af9546c90cf572e7f5e308424ac9")
+                    apply(("book-search", "book-pool"),
+                          "a1c7c07b0f5634cdd10241dff34c5b70b23ac88a91e07d124dcaeb5cacb1db65")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
