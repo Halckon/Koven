@@ -31,7 +31,7 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository, base_only=False, before_fx=False, before_reports=False):
+def stage(destination, repository, base_only=False, before_fx=False, before_reports=False, before_codec=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
@@ -89,6 +89,9 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "48a61fa23959aa577ef2a3ac125c415724d631be1b0ecc4a4dba6f4e48fba924")
                 apply(("cat-direct", "ledger-zero", "jq-input"),
                       "23f3fcfdeaa32e40c1423f62de1ed9ae6b3ee64725aff527f1f7ffdbacca9583")
+                if not before_codec:
+                    apply(("png-filter", "cron-time", "b3-output"),
+                          "4bc812ff9a137a18170a2ab2829b74d447f8a27acb4c2553284a04efcd9213bf")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
@@ -106,5 +109,8 @@ if __name__ == "__main__":
                           help="export the a8939eb31 Ledger and positioned WAL sources")
     variants.add_argument("--before-reports", action="store_true",
                           help="export the Ledger report sources merged in PR #997")
+    variants.add_argument("--before-codec", action="store_true",
+                          help="export the program sources before the PNG, cronexpr and b3sum changes")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx, args.before_reports))
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx,
+                args.before_reports, args.before_codec))
