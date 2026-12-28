@@ -165,7 +165,7 @@ fn cli_rejects_malformed_exports_missing_manifest_and_missing_input_cleanly() {
     fs::create_dir_all(project_dir.join("src/api")).expect("create project src");
     fs::write(
         project_dir.join("project.toml"),
-        "name = \"edge_proj\"\nsource_roots = [\"src\"]\n",
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"edge_proj\"\nsource-roots = [\"src\"]\n",
     )
     .expect("write project.toml");
     fs::write(
@@ -303,4 +303,141 @@ fn cli_rejects_malformed_exports_missing_manifest_and_missing_input_cleanly() {
         "rejected invocations must not create output directory `{}`",
         dist.display()
     );
+}
+
+#[test]
+fn cli_project_library_exercises_bitwise_shifts_when_and_cross_package_calls() {
+    let temp = TempDir::create("koven-c-edge-ctrlflow");
+    let project_dir = temp.path().join("ctrl_proj");
+    fs::create_dir_all(project_dir.join("src/bitops")).expect("create bitops dir");
+    fs::create_dir_all(project_dir.join("src/api")).expect("create api dir");
+
+    fs::write(
+        project_dir.join("project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"ctrl_proj\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write project.toml");
+
+    fs::write(
+        project_dir.join("src/bitops/ops.ko"),
+        r#"package bitops
+
+fun mix_u32(a: UInt, b: UInt): UInt {
+    val left: UInt = a shl 4u
+    val right: UInt = b shr 2u
+    return (left xor right) or (a and b)
+}
+
+fun sum_range(limit: Int): Int {
+    var i: Int = 0
+    var acc: Int = 0
+    while (i < limit) {
+        acc = acc + i
+        i = i + 1
+    }
+    return acc
+}
+"#,
+    )
+    .expect("write ops.ko");
+
+    fs::write(
+        project_dir.join("src/api/dispatch.ko"),
+        r#"package api
+
+import bitops.mix_u32
+import bitops.sum_range
+
+fun dispatch_op(op: Int, a: UInt, b: UInt): UInt {
+    return when (op) {
+        0 -> mix_u32(a, b)
+        1 -> a + b
+        2 -> a xor b
+        else -> a and b
+    }
+}
+
+fun triangular(n: Int): Int {
+    return sum_range(n + 1)
+}
+"#,
+    )
+    .expect("write dispatch.ko");
+
+    let manifest = project_dir.join("project.toml");
+    for (kind, lib_name, out_subdir) in [
+        ("static", "ctrl_static", "dist_static"),
+        ("shared", "ctrl_shared", "dist_shared"),
+    ] {
+        let out_dir = temp.path().join(out_subdir);
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.arg("build")
+                    .arg(format!("--project={}", manifest.display()))
+                    .arg(format!("--lib-kind={kind}"))
+                    .arg(format!("--lib-name={lib_name}"))
+                    .arg(format!("--export=api.dispatch_op:{lib_name}_dispatch"))
+                    .arg(format!("--export=api.triangular:{lib_name}_triangular"))
+                    .arg(format!("--out-dir={}", out_dir.display()));
+                cmd
+            },
+            &format!("kovenc build --project --lib-kind={kind}"),
+        );
+
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = parse_stdout_field(&stdout, "link");
+
+        let client_dir = temp.path().join(format!("client_ctrl_{kind}"));
+        fs::create_dir_all(&client_dir).expect("create client dir");
+        fs::write(
+            client_dir.join("client.c"),
+            format!(
+                r#"#include <stdint.h>
+#include <stdio.h>
+#include "{lib_name}.h"
+
+int main(void) {{
+    uint32_t r0 = {lib_name}_dispatch(0, 0x1234u, 0x00F0u);
+    uint32_t r1 = {lib_name}_dispatch(1, 100u, 250u);
+    uint32_t r2 = {lib_name}_dispatch(2, 0xFF00u, 0x0FF0u);
+    uint32_t r3 = {lib_name}_dispatch(99, 0xFF00u, 0x0FF0u);
+    int32_t t0 = {lib_name}_triangular(0);
+    int32_t t10 = {lib_name}_triangular(10);
+    int32_t t100 = {lib_name}_triangular(100);
+    if (r0 != 0x1237Cu || r1 != 350u || r2 != 0xF0F0u || r3 != 0x0F00u) {{
+        fprintf(stderr, "dispatch mismatch: %x %u %x %x\n", r0, r1, r2, r3);
+        return 1;
+    }}
+    if (t0 != 0 || t10 != 55 || t100 != 5050) {{
+        fprintf(stderr, "triangular mismatch: %d %d %d\n", t0, t10, t100);
+        return 2;
+    }}
+    printf("ok\n");
+    return 0;
+}}
+"#
+            ),
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&client_dir).args(["-c", &link_cmd]);
+                cmd
+            },
+            &format!("verbatim link command for ctrl {kind}"),
+        );
+
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(client_dir.join("client"));
+                cmd.current_dir(&client_dir);
+                cmd
+            },
+            &format!("run ctrl client for {kind}"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
+    }
 }
