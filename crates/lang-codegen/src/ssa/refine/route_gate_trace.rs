@@ -14,6 +14,7 @@ struct Row {
     chosen: Vec<&'static str>,
     factory: Vec<(Span, &'static str, bool)>,
     callbacks: Vec<&'static str>,
+    expression_field_output: Vec<bool>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -100,6 +101,32 @@ pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() ->
         relevant
     });
     (result, observed)
+}
+
+pub(in crate::ssa) fn expression_field_output(scope: Span, accepted: bool) {
+    record(scope, |row| row.expression_field_output.push(accepted));
+}
+pub(in crate::ssa) fn assert_expression_field_output(scope: Span, accepted: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let values = trace
+            .rows
+            .get(&scope)
+            .map_or(&[][..], |row| row.expression_field_output.as_slice());
+        if accepted {
+            assert_eq!(
+                values,
+                [true],
+                "one actual new expression field-output admission"
+            );
+        } else {
+            assert!(
+                !values.contains(&true),
+                "adjacent source must not use new expression admission: {values:?}"
+            );
+        }
+    });
 }
 
 pub(in crate::ssa) fn callback_gate(span: Span, stage: &'static str) {

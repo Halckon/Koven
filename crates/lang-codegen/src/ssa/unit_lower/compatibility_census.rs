@@ -43,6 +43,7 @@ mod read_then_clear_nested;
 mod receiver_prefix_exit;
 mod result_temporary_borrow;
 mod shadowed_debug;
+mod spec1424_nested_key;
 mod v1_delivery;
 mod v1_indexed_method_1498;
 mod v1_lines_1499;

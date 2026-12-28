@@ -51,6 +51,17 @@ fn observe(original: Original) {
         "spec1424-project",
     );
     assert_eq!(receipt.entry_source_text.as_bytes(), source);
+    if original.name == "spec1424-nested-key" {
+        assert_eq!(inventory.by_id.len(), 3);
+        assert!(
+            inventory
+                .by_id
+                .values()
+                .all(|route| *route == Route::Refine),
+            "all three actual original actors must use Refine: {:?}",
+            inventory.by_id
+        );
+    }
     let text = &receipt.entry_source_text;
     let mut physical_ids = BTreeSet::new();
     let mut source_tokens = BTreeSet::new();
@@ -212,5 +223,25 @@ fn frozen_nested_builder_actual_project_routes() {
         output_sha: "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3",
         ordinary: &[("fun main(", 32, 172)],
         lambdas: &[(75, 169), (120, 134)],
+    });
+}
+
+// Exact frozen bench/v1/repro/extended/nested_key.ko; no alternative source or output.
+#[test]
+#[ignore = "D10-R07 SPEC-1424 frozen nested_key strict same-object Refine routing"]
+fn frozen_nested_key_actual_project_routes() {
+    observe(Original {
+        name: "spec1424-nested-key",
+        raw: include_bytes!("v1_spec1424/nested_key.ko.in"),
+        expected: b"A\n",
+        raw_sha: "5dd346ce58b21638b51f84398821bd608d173376724e5e34b7d02f41cbaef021",
+        project_sha: "27dd4a614f697fb7fb1c387897412258b4d3fdcd9ca33a3df4f18912ba7af62e",
+        output_sha: "06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0",
+        ordinary: &[
+            ("fun read(", 83, 125),
+            ("fun show(", 126, 171),
+            ("fun main(", 173, 251),
+        ],
+        lambdas: &[],
     });
 }
