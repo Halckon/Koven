@@ -888,11 +888,15 @@ fn missing_associated_members_and_mismatches_are_reported_in_source_terms() {
 /// SPEC-1335 P3：内建函数与重载组裸写、取成员、作值都是用户错误（退出 1），不是内部错误（退出 2）。
 #[test]
 fn bare_builtin_callables_are_reported_as_user_errors() {
+    const MESSAGE: &str =
+        "this function cannot be used as a value here; call it directly, as in `name(...)`";
     let directory = TestDirectory::create();
     for (index, body) in [
         "println",
         "mutableListOf",
         "val x = println.x",
+        "val f = println",
+        "val x = listOf.size",
         "val x: (String) -> Unit = println",
         "(println)(\"line\")",
         "listOf = 1",
@@ -918,5 +922,13 @@ fn bare_builtin_callables_are_reported_as_user_errors() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{body}: {stderr}");
         assert!(stderr.contains("error[L"), "{body}: {stderr}");
+        // 用户要能从文字看出写的是函数、需要调用。
+        assert!(
+            !stderr.contains("L0165") || stderr.contains(MESSAGE),
+            "{body}: {stderr}"
+        );
+        if ["println", "val f = println", "val x = listOf.size"].contains(&body) {
+            assert!(stderr.contains("error[L0165]"), "{body}: {stderr}");
+        }
     }
 }

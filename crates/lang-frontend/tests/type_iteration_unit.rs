@@ -188,7 +188,7 @@ fn rejection_oracle(
         }
         DiagnosticOracle::DeferredSource => (
             "L0165",
-            "type checking could not complete: overload selection is unresolved",
+            "type checking could not complete: this function cannot be used as a value here; call it directly, as in `name(...)`",
             (58, 68, "::identity"),
             vec![],
         ),

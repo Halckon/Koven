@@ -20,6 +20,7 @@ use lsp_types::{CompletionItem, CompletionItemKind};
 
 use super::matches_prefix;
 use crate::{
+    code_actions::resolve_nominal_type_spelling,
     scope_query::{
         expression_type_ending_at, find_local_symbol_in_scope, find_receiver_expression_start,
         recover_unit_snapshot, replace_span_with_spaces, visible_declarations,
@@ -117,10 +118,14 @@ pub(super) fn type_check_completions(
     let mut items = Vec::new();
     match target_nominal.kind() {
         NominalKind::EnumClass => {
-            let enum_spelling = visible
+            let visible_types = visible
                 .iter()
-                .find_map(|(name, d)| (d.id() == target_decl_id).then_some(name.as_str()))
-                .unwrap_or_else(|| target_decl.name());
+                .filter(|(_, d)| d.namespace() == Namespace::Type)
+                .map(|(name, d)| (name.clone(), d.id()))
+                .collect::<Vec<_>>();
+            // 枚举在当前文件不可见时没有可写的 case。
+            let enum_spelling =
+                resolve_nominal_type_spelling(target_decl_id, names, active_su, &visible_types)?;
             for case in target_nominal.enum_cases() {
                 if covered_cases.contains(&case.type_symbol()) {
                     continue;
@@ -138,7 +143,7 @@ pub(super) fn type_check_completions(
                         .signatures()
                         .declaration(target_decl_id)
                         .map_or(tested_ty, |s| s.ty()),
-                    enum_spelling,
+                    &enum_spelling,
                     typed,
                     names,
                 );

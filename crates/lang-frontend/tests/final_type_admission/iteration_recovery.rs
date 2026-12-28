@@ -132,7 +132,7 @@ fn deferred_iteration_source_reports_initializer_without_static_callee_cascade()
         assert_eq!(diagnostic.code().to_string(), "L0165");
         assert_eq!(
             diagnostic.message(),
-            "type checking could not complete: overload selection is unresolved"
+            "type checking could not complete: this function cannot be used as a value here; call it directly, as in `name(...)`"
         );
         assert_eq!(sources.slice(diagnostic.primary_span()), Ok("::identity"));
         assert_eq!(
@@ -449,7 +449,7 @@ fun identity(n: Long): Long = n";
         assert_eq!(diagnostic.code().to_string(), "L0165");
         assert_eq!(
             diagnostic.message(),
-            "type checking could not complete: overload selection is unresolved"
+            "type checking could not complete: this function cannot be used as a value here; call it directly, as in `name(...)`"
         );
         assert_eq!(
             (

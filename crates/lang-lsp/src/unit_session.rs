@@ -524,6 +524,15 @@ impl UnitSnapshot {
                 }
                 Err(typed) => Err(typed),
             };
+            let types = match &outcome {
+                Ok((typed, _)) => typed.types(),
+                Err(typed) => typed,
+            };
+            diagnostics.extend(crate::analysis::bare_function_diagnostics(
+                &name_snapshot,
+                &type_environment,
+                types,
+            ));
             match outcome {
                 Ok((typed, owned)) => {
                     diagnostics.extend_from_slice(typed.types().diagnostics());

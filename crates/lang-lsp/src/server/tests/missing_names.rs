@@ -234,3 +234,66 @@ fn bare_builtin_call_name_keeps_other_diagnostics_published() {
         .expect("server thread")
         .expect("server");
 }
+
+/// 文件里只有裸写的函数名时，编辑器也要像 `kovenc check` 一样报告它，不能显示成没有问题。
+#[test]
+fn bare_function_name_alone_is_published() {
+    for (text, name) in [
+        ("fun f(): Unit { println }\n", "println"),
+        ("fun f(): Unit { val g = println }\n", "println"),
+        ("fun f(): Unit { val n = listOf.size }\n", "listOf"),
+    ] {
+        assert_bare_function_published(text, name);
+    }
+}
+
+fn assert_bare_function_published(text: &str, name: &str) {
+    let assert_reported = |publication: PublishDiagnosticsParams| {
+        let [diagnostic] = publication.diagnostics.as_slice() else {
+            panic!("expected one diagnostic: {publication:?}");
+        };
+        assert_eq!(
+            diagnostic.code,
+            Some(NumberOrString::String("L0165".to_owned()))
+        );
+        assert_eq!(diagnostic.range.start, position_of(text, name, 0));
+        assert!(diagnostic.message.contains("function"), "{diagnostic:?}");
+        assert!(diagnostic.message.contains("call it"), "{diagnostic:?}");
+    };
+
+    // 单文档
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize(&client);
+    let uri: Uri = "file:///bare-only.ko".parse().expect("URI");
+    send_notification(
+        &client,
+        DidOpenTextDocument::METHOD,
+        serde_json::json!({"textDocument": {
+            "uri": uri, "languageId": "koven", "version": 1, "text": text
+        }}),
+    );
+    assert_reported(receive_diagnostics(&client));
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server");
+
+    // source-set
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    initialize_with_options(
+        &client,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set", "version": 1, "roots": ["src"],
+            "sources": [{"root": "src", "logicalPath": "bare.ko", "uri": uri, "text": text}]
+        }}})),
+    );
+    assert_reported(receive_diagnostics(&client));
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server");
+}

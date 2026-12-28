@@ -130,3 +130,167 @@ fn definition_references_and_rename_stay_inside_the_declaring_file() {
         .expect("server thread")
         .expect("server result");
 }
+
+/// 类型在当前文件不可见时，补分支只能给 `else`：写出它的名字会解析到本文件的同名声明。
+#[test]
+fn when_branches_never_spell_an_enum_hidden_in_another_file() {
+    let (server, client) = Connection::memory();
+    let server_thread = thread::spawn(|| run(server));
+    let uris = ["a", "b"].map(|name| {
+        format!("file:///workspace/app/{name}.ko")
+            .parse::<lsp_types::Uri>()
+            .expect("uri")
+    });
+    let text = [
+        "package app\n\
+         private enum class E { P, Q(n: Int) }\n\
+         internal fun me(): E = E.P\n\
+         internal fun mn(): E? = null\n\
+         fun local(): Unit { val r = when (me()) { } }\n",
+        "package app\n\
+         private enum class E { X, Y }\n\
+         fun plain(): Unit { val r = when (me()) { } }\n\
+         fun nullable(): Unit { val r = when (mn()) { } }\n\
+         fun local(own e: E): Unit { val r = when (e) { } }\n",
+    ];
+    let capabilities = serde_json::from_value(serde_json::json!({"textDocument": {
+        "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["quickfix"]}}}
+    }}))
+    .expect("capabilities");
+    initialize_with_capabilities_and_options(
+        &client,
+        capabilities,
+        Some(serde_json::json!({"koven": {"sourceSet": {
+            "schema": "koven.lsp.source-set",
+            "version": 1,
+            "roots": ["src"],
+            "sources": [
+                {"root": "src", "logicalPath": "app/a.ko", "uri": uris[0], "text": text[0]},
+                {"root": "src", "logicalPath": "app/b.ko", "uri": uris[1], "text": text[1]}
+            ]
+        }}})),
+    );
+    // 源码只有 `when` 未穷尽这一类问题，动作结果不受其他错误影响。
+    for publication in receive_publications(&client, 2) {
+        for diagnostic in &publication.diagnostics {
+            assert_eq!(
+                diagnostic.code,
+                Some(lsp_types::NumberOrString::String("L0111".to_owned())),
+                "{publication:?}"
+            );
+        }
+    }
+
+    let mut id = 10;
+    // (文件, 第几个 when, 应出现的模式；None 表示只许有 else)
+    for (file, nth, own_case) in [
+        (0, 0, Some("E.P ->")),
+        (1, 0, None),
+        (1, 1, None),
+        (1, 2, Some("E.X ->")),
+    ] {
+        let position = position_of(text[file], "when", nth);
+        send_request(
+            &client,
+            RequestId::from(id),
+            "textDocument/codeAction",
+            serde_json::json!({
+                "textDocument": {"uri": uris[file]},
+                "range": {"start": position, "end": position},
+                "context": {"diagnostics": []}
+            }),
+        );
+        id += 1;
+        let actions = receive_response(&client)
+            .response_result
+            .expect("code actions");
+        let branches = actions
+            .as_array()
+            .expect("actions")
+            .iter()
+            .filter(|action| {
+                let title = action["title"].as_str().unwrap_or_default();
+                title.contains("branch")
+            })
+            .map(|action| {
+                action["edit"]["changes"][uris[file].as_str()][0]["newText"]
+                    .as_str()
+                    .expect("inserted text")
+                    .trim()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert!(!branches.is_empty(), "{file}/{nth}: {actions}");
+        for inserted in &branches {
+            match own_case {
+                Some(case) => assert!(inserted.contains(case), "{file}/{nth}: {inserted}"),
+                None => assert_eq!(inserted, "else -> error(\"TODO\")", "{file}/{nth}"),
+            }
+        }
+    }
+
+    // `is` 补全：每次只留一处未写完的条件，其余源码保持完整。
+    for (version, body, visible) in [
+        (1, "val r = me() is ", false),
+        (2, "val r = when (me()) { is  }", false),
+        (3, "val r = e is ", true),
+        (4, "val r = when (e) { is  }", true),
+    ] {
+        let source = format!(
+            "package app\nprivate enum class E {{ X, Y }}\nfun f(own e: E): Unit {{ {body} }}\n"
+        );
+        let (method, params) = if version == 1 {
+            (
+                DidOpenTextDocument::METHOD,
+                serde_json::json!({"textDocument": {
+                    "uri": uris[1], "languageId": "koven", "version": version, "text": source
+                }}),
+            )
+        } else {
+            (
+                DidChangeTextDocument::METHOD,
+                serde_json::json!({
+                    "textDocument": {"uri": uris[1], "version": version},
+                    "contentChanges": [{"text": source}]
+                }),
+            )
+        };
+        send_notification(&client, method, params);
+        receive_publications(&client, 2);
+        let mut position = position_of(&source, " is ", 0);
+        position.character += 4;
+        send_request(
+            &client,
+            RequestId::from(id),
+            "textDocument/completion",
+            serde_json::json!({"textDocument": {"uri": uris[1]}, "position": position}),
+        );
+        id += 1;
+        let result = receive_response(&client)
+            .response_result
+            .expect("completion");
+        let labels = result
+            .as_array()
+            .or_else(|| result["items"].as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item["label"].as_str())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for hidden in ["E.P", "E.Q"] {
+            assert!(
+                !labels.iter().any(|label| label.contains(hidden)),
+                "{body}: {labels:?}"
+            );
+        }
+        assert_eq!(labels.contains(&"E.X"), visible, "{body}: {labels:?}");
+    }
+
+    shutdown(&client);
+    server_thread
+        .join()
+        .expect("server thread")
+        .expect("server result");
+}
