@@ -645,3 +645,78 @@ default native_cli test binary `dada475b9166c72b431ae995df47170fac2c5d869239107c
 本节只签收合流固定树的上述实际窄验收，不把其他私有阶段、未验合法/生成路径、1500 receiver 或 `numberOf`／wider getter residual
 标为完成。保留真实 Compatibility 消费者与旧有效测试，未运行最终完整 corpus、正式双宿主 CI，不关闭 SPEC-0341/D10、不改变 Guide/Spec 编号/语言或 ABI，
 不能视为已提交 PR 或已合入 main。
+
+
+### 2026-12-29：D10 helper forwarding、CF-X04、BR-X04 私有观察后续合流
+
+本地固定候选 `b6d8a82a43b4413e0bbb3874348e99745d026db3`（tree
+`bceb37da5078fbe0348ef14ce174187f73616445`，direct parent `93e6c5cf03ea826cf8f64b213aa2b0a1bc8666c5`，official base `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`）。
+本轮复用上轮成功的 target 作定向构建，所有本轮 14 个精确 selector 均实际执行并通过（FE 7、CG 5、CLI Project 1、default native_cli 1）；
+另外四个编译、四个列表及 workspace all-targets check、affected default/feature strict Clippy 全部 rc=0。前轮 73bef 的其他验收仍是历史记录，不重复计入本轮。
+
+- D10 `numberOf(p: Peer): Int = p.number()`：原 read-only、read-method、read-helper 各 memory/rooted 两布局，main 6R、Peer.number 6R、helper 2R，合计 **14R/0C/0U**，实际 SSA/LLVM 验证。
+  helper 真正进入 Refine，源限定 DirectCall 使用入口 Shared loan、无实参，返回同一 Int；不结束或析构 incoming receiver。沿用精确物理与变异 oracle。
+  两个 wider getter 控制各两布局以及两个 wider helper 控制各两布局分别仍为 Compatibility（4C+4C，独立于 14R），原 indexed 邻界拒绝另行通过。
+  默认 non-test `kovenc` 两入口重新实际 check/build/run 三原例（6 次，stdout `7\n`、exit 0、stderr 空）；本轮未重跑另一个 SIGABRT 专项，保留前轮真实记录。
+- CF-X04 原三源：正/反 registration 的独立真实 FE/CG 物理观察各 5R（10R/0C，非 Project 分母）。真实分支路径 true: Sink(0)→Drop(2)→Drop(1)→Return，false: Sink(1)→Join→Drop(1)→Drop(0)→Return；源、移动/Drop 凭据和普通 verifier-valid 变异与独立 oracle 均通过。
+  原三源真实 Project 同对象 Basic admission：Guard.deinit、work、main、两个 sibling sink **5R/0C/0U**；实际对象 9872B、链接原生 35192B，运行 stdout 72B 精确 fixture、exit 0、stderr 空；两个 moved-root 负控保持 L0131 且无 artifact。不同观察分母不得相加作为全局 census。
+- BR-X04 FE 七 selector 全通过：真实 source[0]/source[1] 及单/拆源布局的静态 shape、实际 acquisition/loan/retirement、精确 source/owner/address/二级 field、End/Drop 点与先后顺序、封闭私有 handoff；活 root move、重复 index row、邻界、错来源/分析和 scope 逃逸拒绝保留。
+  feature 私有 projection 回调前/中/后的普通 validated handoff 仍拒绝（原 L0162 路径未公开）；本轮没有 BR-X04 CG/public/native 接入或 ABI 扩张。
+
+证据目录 `e23-b6d8a82a43b4-actual-20261229-072341`：
+`identity.json` SHA-256 `11dbbd375541688d1adede59ac7b975b2335cacabc5d97e17d8a9ef77fb4f2d1`；
+`results.json` SHA-256 `2c2bd06e71723545dc44d6d718394b431b02fd8d14f44a5b956bc4102ee9ab4c`；25 行/50 stdout+stderr 文件均独立复核。
+实际 retained artifact SHA-256（各 Cargo JSON 唯一 executable/source/profile/features 认证，并重算文件散列）：
+
+| Artifact | SHA-256 |
+| --- | --- |
+| FE loan-observation test | `2c5106e902f5802298443a3dd2677061c8afb0d8b1c1febe7752193e517f2d51` |
+| CG loan-observation test | `2894717a5d125fd908c81b302b5f032715ce883b28625ea935c92446181d43ca` |
+| CLI project-route-observation test | `61ea0db4667ec7b63d621640f7607c527f15f4c6b651e27fe2587c771c5bc680` |
+| default kovenc non-test | `c6dba67272a62c4b7b6c7c5ebf1d47154cdc76622e98c9843cb7c6a46e4712e7` |
+| default native_cli test | `3e04f00322ae01c05979e3a5af86555f91ae304fccbebb7782c87b73208e5384` |
+
+| 实际精确 selector | stdout SHA-256 |
+| --- | --- |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::handoff::brx04_feature_projection_is_exact_scoped_and_never_published` | `900d4f777479a74036f0a39b6443898e523054794c52399006455e25c7ad23f3` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::handoff::brx04_sealed_private_handoff_requires_completed_actual_address_and_source` | `64c103073fb976cf368f106db2994f7bc2bf8df7a54010176807638fb5bfe166` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::brx04_observes_actual_lexical_acquisition_without_publication` | `fbad8f80d29e6d42ccfcfb8ec36e966c6c34388d73ea6199b69b5b478ef38d2e` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::brx04_source_observation_refuses_adjacent_unapproved_shapes` | `62ff361eadfc131f89b5c3f43f348fa2a96a361bb7e13c46e7b41b4d43d76234` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::brx04_private_actual_loan_and_retirement_keep_exact_source_root` | `469f519d56248693d006b269decf1132a794c8797edfff72cbfea171bc2ef7ad` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::brx04_private_actual_shared_loan_rejects_live_root_move` | `22c4da8c64c3a09686c07d44149c464d2582079bc9f796e1cd0f5f452abb5664` |
+| `ownership_checking::compilation_unit::dataflow::borrow_binding::indexed_lexical_probe::brx04_private_duplicate_index_rows_refuse_without_authority` | `da5b70340518d68d7a3994bdecd7980b4ebfcd8dcd9d212748bf7785ed65e092` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::v1_1498_indexed_shared_member_strict_originals` | `1ed3ddea2082e9b967e9d5bfcacb0783bab2a1686ed7634e0a3dbe477985bef1` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::helper_forward::d10_numberof_keeps_wider_getter_controls` | `99c42c627ef5b04fbab2fca20e4d47c6ebb1a7d01521343684bdbf97b22e7d24` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::peer_member::d10_peer_member_keeps_wider_scalar_getter_controls` | `461dcb74942593148e9058479440030e81cb43e155caaa70107956b961ee19fb` |
+| `ssa::unit_lower::compatibility_census::v1_indexed_method_1498::adjacent::v1_1498_indexed_shared_member_adjacent_refusals` | `d5cfe8c592e0e44dc7643342d060a1a2be3d98a5381798f2ca94027a08c2f74f` |
+| `ssa::unit_lower::compatibility_census::cf_x04_early_return::cf_x04_early_return_actual_move_and_physical_cleanup` | `d9100954615639b5b663e2eae8ad4c8062d71392908c67f9bdccba5c0b18402a` |
+| `frozen_project_routes::cf_x04::cf_x04_early_return_observes_actual_sibling_project` | `4bc051e769969c1699ddebccce28e55542c95f642853f124044e46b20199ee90` |
+| `v1_indexed_shared_member_1498::v1_1498_original_indexed_shared_member_and_helper_native` | `0fff8398cb68e560e18d441b0b43cad7afb3881cba7dcd1607cccfddc6ca85ac` |
+
+十四个测试 runner 的 stderr 均为空（SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`）。
+本轮仅签收以上固定树实际窄验收；尚未完成全量合法/生成路径 census、正式双宿主 CI 或 Compatibility 全局退役，不关闭 SPEC-0341，不改变 Guide/Spec/ABI，不等同于已推送或已合入 main。
+
+
+### 2026-12-29：D10 SPEC-1424 nested_key 精确 expression field 输出
+
+本地固定候选 `0d7eff5c80062b8ff1b770ab0aba092916e120a8`（tree `35be1e308968dbcc1a82d6927446730efab68549`，
+direct parent `b6d8a82a43b4413e0bbb3874348e99745d026db3`，official base `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`）。
+上轮 b6d8 的 14/14 记录按 `7e9c2b61a2666bcb62c25625dbffc154d4f1604b` exact documentation 顺序保留；本轮仅重新计入三个 affected selector。
+
+- 原 frozen source 240B SHA-256 `5dd346ce58b21638b51f84398821bd608d173376724e5e34b7d02f41cbaef021`，带 package SHA-256 `27dd4a614f697fb7fb1c387897412258b4d3fdcd9ca33a3df4f18912ba7af62e`。
+  实际 `read(p: Part): Unit = println(p.value)` 新窄 gate=true、family=true、Refine；实际 incoming Shared formal 与 typed concrete String field 身份、同源唯一 Shared child loan/CallReturn End，无 incoming formal End 或 Drop。真实 SSA `SharedHeapFieldLoan→PrintString→BorrowEnd→Return`，source span/producer/loan/cleanup 被验证；read/show/main 两布局各3R，合计6R/0C/0U，独立 SSA/LLVM 验收。
+- 两个相邻合法形状各两布局仍不被本次 expression gate 接入：旧 Block `println(p.value)` 路径继续 Refine（2R），parenthesized `println((p.value))` 保留 Compatibility（2C），正常 SSA/LLVM 均通过。这四次观察是边界负控，不合并正例分母。
+- 同一真实 Project 原件、Basic admission、`app.main`：read/show/main 3R/0C/0U；来源和 incoming DirectCall 均认证，实际对象7472B、链接可执行35272B，运行精确 stdout `A\n`（2B，SHA-256 `06f961b802bc46ee168555f066d28f4f0e9afdf3f88174c1ee6f9de004fc30a0`）、exit 0、stderr 空。Project 分母不与 CG 两布局相加；未重新执行无关 default native_cli 专项。
+
+证据目录 `d10-0d7eff5c8006-actual-20261229-073301`：`identity.json` SHA-256 `283f6d7e0a99ccca9952fb2882b3d82f28397b573441332068e8b764d4b20df5`，
+`results.json` SHA-256 `570612c8fb2b878af8a8e6ce59d2bcfb774f7ddf5afed34da8b58a3de2ef3c8f`；10 行/20 个 stdout+stderr 文件全量复核。
+CG loan-observation test artifact SHA-256 `60b9d99bc713c3a7f0b04260ce2eda60918f92f98f91a1f369d4e5f315468da0`，CLI Project-route observation test artifact `c81fef77c081065c59c09c2b465194e490fd15dba2daeaaea09770c4278d3cca`；
+各 artifact 唯一 Cargo JSON source/features/test profile 与文件散列均复核。本轮两编译、两列表、workspace all-targets check、affected default/feature strict Clippy 均 rc=0，三个精确测试各1 passed/0 failed/0 ignored：
+
+| 精确 selector | stdout SHA-256 |
+| --- | --- |
+| `ssa::unit_lower::compatibility_census::spec1424_nested_key::frozen_nested_key_reports_actual_read_route_and_field_loan` | `4366503df3fce0898de86c2d72111700fadd21220c459d006ca33a6879363c1e` |
+| `ssa::unit_lower::compatibility_census::spec1424_nested_key::expression_field_output_adjacent_sources_do_not_use_the_new_lane` | `646049c43b8f0b423956f56a8f98ce392ca68e93e6259b5ec79a63ad0c69630c` |
+| `frozen_project_routes::v1_spec1424::frozen_nested_key_actual_project_routes` | `3b27b933b9e82b07697152f29e4efe3a8eba9943776097eb0b6f43dfbf3a22d2` |
+
+三个 test runner stderr 均为空。此处仅关闭 exact nested_key 原例的局部迁移差距，保留相邻合法 Compatibility 和尚未核销的其他消费者，不关闭 SPEC-0341/D10；非全量 corpus、非正式双宿主 CI、不改变 Guide/Spec/ABI，未推送或合入 main。
