@@ -1,0 +1,217 @@
+diff --git a/text/src/goawk/fields.ko b/text/src/goawk/fields.ko
+--- a/text/src/goawk/fields.ko
++++ b/text/src/goawk/fields.ko
+@@ -3,6 +3,7 @@
+ import koven.math.*
+ import pattern.*
+ import wire.isByte
++import wire.asBytes
+
+ fun cache(inout vm: Machine, inout store: MutableMap<String,Value>, source: String): Int {
+     val key = "~"+source
+@@ -24,11 +25,25 @@
+
+ fun separate(own input: Array<Char>, fs: String, paragraph: Boolean, regexes: MutableList<Regex>, regex: Int): MutableList<String> {
+     var fields: MutableList<String> = mutableListOf()
++    if (input.size == 0) return fields
++    var i = 0
++    var start = 0
++    // A one-byte separator can match inside a valid UTF-8 scalar.
++    if (regex < 0 && fs.byteLength() == 4 && isByte(fs.toCharArray()[0])) {
++        val data = asBytes(segment(input,0,input.size))
++        val sep = asBytes(fs)[0]
++        while (i < data.size) {
++            if (data[i] == sep || (paragraph && data[i].toInt() == 10)) {
++                fields.add(byteSlice(data,start,i))
++                start = i+1
++            }
++            i = i+1
++        }
++        fields.add(byteSlice(data,start,i))
++        return fields
++    }
+     val view = charView(input)
+     borrow val a = view.chars
+-    if (a.size == 0) return fields
+-    var i = 0
+-    var start = 0
+     if (fs == " " && regex < 0) {
+         while (i < a.size) {
+             while (i < a.size && blank(a[i])) { i = i+1 }
+@@ -45,7 +60,7 @@
+         val sep = fs.toCharArray()[0]
+         // Regex matching sees replacement characters for bad bytes.
+         // Literal splitting must still distinguish their original bytes.
+-        val exact = isByte(sep) || sep.code == 65533
++        val exact = sep.code == 65533
+         while (i < a.size) {
+             val match = if (exact) view.part(i,i+1) == fs else a[i] == sep
+             if (match || (paragraph && a[i] == '\n')) {
+diff --git a/text/src/goawk/functions.ko b/text/src/goawk/functions.ko
+--- a/text/src/goawk/functions.ko
++++ b/text/src/goawk/functions.ko
+@@ -37,22 +37,24 @@
+         val view = charView(s.toCharArray())
+         return view.part(start,end)
+     }
+-    if (size != s.byteLength()) return byteSlice(s,start,end)
++    if (size != s.byteLength()) return byteSlice(asBytes(s),start,end)
+     val part = s.sliceBytes(start,end)
+     return when (part) {
+         is Ok -> part.success
+-        is Err -> byteSlice(s,start,end)
++        is Err -> byteSlice(asBytes(s),start,end)
+     }
+ }
+
+ fun indexOf(s: String, find: String, chars: Boolean): Int {
+-    val a = s.toCharArray()
+-    val key = find.toCharArray()
++    // GoAWK searches the wire bytes even in character mode. Only the
++    // returned position counts runes in that mode.
++    val a = asBytes(s)
++    val key = asBytes(find)
+     var i = 0
+     while (i+key.size <= a.size) {
+         var j = 0
+         while (j < key.size && a[i+j] == key[j]) { j = j+1 }
+-        if (j == key.size) return length(segment(a,0,i),chars)+1
++        if (j == key.size) return if (chars) length(byteSlice(a,0,i),true)+1 else i+1
+         i = i+1
+     }
+     return 0
+diff --git a/text/src/goawk/tokens.ko b/text/src/goawk/tokens.ko
+--- a/text/src/goawk/tokens.ko
++++ b/text/src/goawk/tokens.ko
+@@ -158,7 +158,7 @@
+ fun unescape(s: String): String {
+     val tok = stringToken(s.toCharArray(),0,-1,false)
+     if (tok.kind == "illegal") problem(tok.text)
+-    return tok.text.clone()
++    return canonicalText(tok.text.clone())
+ }
+
+ fun canDivide(prev: String): Boolean {
+diff --git a/text/src/goawk/unicode.ko b/text/src/goawk/unicode.ko
+--- a/text/src/goawk/unicode.ko
++++ b/text/src/goawk/unicode.ko
+@@ -15,12 +15,51 @@
+     }
+ }
+
++// Equal byte sequences must also be equal as literals and separators.
++// Two high-byte markers need at least eight internal UTF-8 bytes.
++fun canonicalText(own s: String): String {
++    if (s.byteLength() < 8 || s.byteLength()-byteSize(s) < 6) return s
++    val data = asBytes(s)
++    return byteSlice(data,0,data.size)
++}
++
++// A marker occupies exactly four UTF-8 bytes. A slice cutting into a
++// different scalar cannot be a marker.
++fun markerAt(s: String, start: Int): String {
++    val part = s.sliceBytes(start,start+4)
++    return when (part) {
++        is Err -> ""
++        is Ok -> if (isByte(part.success.toCharArray()[0])) part.success else ""
++    }
++}
++
++// One scalar can span the join. Decode at most three markers on each
++// side, even when repeatedly appending isolated continuation bytes.
++fun concatenate(left: String, right: String): String {
++    val end = left.byteLength()
++    if (end < 4 || right.byteLength() < 4) return left+right
++    var head = markerAt(right,0)
++    if (head == "" || head.toCharArray()[0].code >= asByte(192).code) return left+right
++    var tail = markerAt(left,end-4)
++    if (tail == "") return left+right
++    var n = 4
++    while (n < 12) {
++        if (tail.byteLength() == n && end >= n+4) tail = markerAt(left,end-n-4)+tail
++        if (head.byteLength() == n && right.byteLength() >= n+4) head = head+markerAt(right,n)
++        n = n+4
++    }
++    val prefix = left.sliceBytes(0,end-tail.byteLength())
++    val suffix = right.sliceBytes(head.byteLength(),right.byteLength())
++    if (prefix is Ok && suffix is Ok) return prefix.success+canonicalText(tail+head)+suffix.success
++    problem("invalid byte marker boundary")
++}
++
+ // Character operations and the pattern engine need scalar positions.
+ // Keep the original offsets for substrings containing isolated bytes.
+-class CharView(val chars: Array<Char>, val raw: Array<Char>, val offsets: MutableList<Int>) {
++class CharView(val chars: Array<Char>, val raw: Array<UByte>, val offsets: MutableList<Int>) {
+     borrow fun part(start: Int, end: Int): String {
+         if (this.offsets.size == 0) return segment(this.chars,start,end)
+-        return segment(this.raw,this.offsets[start],this.offsets[end])
++        return byteSlice(this.raw,this.offsets[start],this.offsets[end])
+     }
+ }
+
+@@ -28,33 +67,26 @@
+     var offsets: MutableList<Int> = mutableListOf()
+     var i = 0
+     while (i < a.size && !isByte(a[i])) { i = i+1 }
+-    if (i == a.size) return CharView(a,arrayOf<Char>(),offsets)
++    if (i == a.size) return CharView(a,arrayOf<UByte>(),offsets)
++    // Byte escapes can combine across string boundaries. Decode the wire
++    // bytes once and map every rune (including each bad byte) back to them.
++    val data = asBytes(segment(a,0,a.size))
+     i = 0
+     var chars: MutableList<Char> = mutableListOf()
+-    while (i < a.size) {
++    while (i < data.size) {
+         offsets.add(i)
+-        if (a[i] == asByte(244) && i+4 <= a.size) {
+-            val code = scalar(asBytes(segment(a,i,i+4)),0)
+-            if (code >= 0 && isByte(Char(code))) {
+-                chars.add(Char(code))
+-                i = i+4
+-                continue
+-            }
+-        }
+-        // Go regexps see malformed octets as RuneError. part() still
+-        // extracts the original byte for printing and substring operations.
+-        chars.add(if (isByte(a[i])) Char(65533) else a[i])
+-        i = i+1
++        val code = scalar(data,i)
++        chars.add(if (code < 0) Char(65533) else Char(code))
++        i = i+width(code)
+     }
+     offsets.add(i)
+     val result = Array<Char>(chars.size) { j -> chars[j] }
+-    return CharView(result,a,offsets)
++    return CharView(result,data,offsets)
+ }
+
+ // Byte-mode substr can cut through a scalar. Keep complete scalars intact
+ // and recover any partial or malformed bytes as individual markers.
+-fun byteSlice(s: String, start: Int, end: Int): String {
+-    val data = asBytes(s)
++fun byteSlice(data: Array<UByte>, start: Int, end: Int): String {
+     return buildString { b ->
+         var i = start
+         while (i < end) {
+diff --git a/text/src/goawk/value.ko b/text/src/goawk/value.ko
+--- a/text/src/goawk/value.ko
++++ b/text/src/goawk/value.ko
+@@ -36,7 +36,8 @@
+         if (at < 0 || at >= this.fields.size) return Value(2,0.0,0)
+         return fieldAt(this.fields,at)
+     }
+-    inout fun str(own s: String): Value {
++    inout fun str(own s: String): Value = this.storeString(canonicalText(s))
++    inout fun storeString(own s: String): Value {
+         if (this.strings.size > 2000000) unsupported("string pool limit")
+         this.strings.add(s)
+         return Value(2,0.0,this.strings.size-1)
+@@ -161,7 +162,7 @@
+ }
+
+ fun binary(inout vm: Machine, op: String, a: Value, b: Value): Value {
+-    if (op == "concat") return vm.str(text(vm,a)+text(vm,b))
++    if (op == "concat") return vm.storeString(concatenate(text(vm,a),text(vm,b)))
+     if (precedence(op) == 8) {
+         val cmp = compare(vm,a,b)
+         if (op == "==") return bool(cmp == 0)

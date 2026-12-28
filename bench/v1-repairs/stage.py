@@ -31,7 +31,7 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository, base_only=False, before_fx=False):
+def stage(destination, repository, base_only=False, before_fx=False, before_reports=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
@@ -50,6 +50,19 @@ def stage(destination, repository, base_only=False, before_fx=False):
         if not before_fx:
             apply(("ledger-fx",),
                   "cb723e1c0c24c43c40aa601b11656f84a7f403d1b5a7b1876d2a34fde7195bc0")
+            if not before_reports:
+                apply(("ledger-reports",),
+                      "e7667a4779d7cf7ba1363ba25710ed9890bb87d088ac6d0038a74f23f7aa90e7")
+                apply(("wc",),
+                      "1876e68e352bd6c315a2e4e9c2ba68b95e14bf425e47bb47ef6c8c2cae4f29b0")
+                apply(("byte-streams",),
+                      "30707c1eb49dc9de17f4e8d01ef124a199739f1459260e006063340943fcf9c1")
+                apply(("ledger-groups",),
+                      "db210393ab783f4cd4ba6707c6465ce80d70419ebd85dc1c03290c8aef261d00")
+                apply(("ledger-register",),
+                      "458727adc5ef8a0bffc274e1d67f5fc7e5f380f34642e07ec501bb6f9f9028ac")
+                apply(("goawk-utf8",),
+                      "b3167b2eec275c9184b561dd9aad649669d34064fa5d1f34715fcccbeae1ec70")
     for path in programs.glob("*.py"):
         shutil.copyfile(path, target / path.name)
     return target
@@ -65,5 +78,7 @@ if __name__ == "__main__":
                         help="export the pre-positioned-write SPEC-1424 programs")
     variants.add_argument("--before-fx", action="store_true",
                           help="export the a8939eb31 Ledger and positioned WAL sources")
+    variants.add_argument("--before-reports", action="store_true",
+                          help="export the Ledger report sources merged in PR #997")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx))
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx, args.before_reports))
