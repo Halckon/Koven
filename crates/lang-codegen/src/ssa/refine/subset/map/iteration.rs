@@ -96,6 +96,24 @@ impl Checker<'_, '_> {
         }
         match (plan.source_access(), plan.source_kind()) {
             (
+                UnitIterationSourceAccess::Owned
+                | UnitIterationSourceAccess::Shared
+                | UnitIterationSourceAccess::Exclusive,
+                IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
+            ) if self.is_projected_source(source) => {
+                if !self.projected_source(source, container_ty, place) {
+                    return false;
+                }
+            }
+            (
+                UnitIterationSourceAccess::Exclusive,
+                IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
+            ) if place.is_root() => {
+                if self.named_container_binding(source, container_ty) != Some(place.root()) {
+                    return false;
+                }
+            }
+            (
                 UnitIterationSourceAccess::Owned,
                 IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
             ) if place.is_root() => {
@@ -106,7 +124,7 @@ impl Checker<'_, '_> {
             (
                 UnitIterationSourceAccess::Shared,
                 IterationSource::BorrowedSource(UnitLoanTarget::Place(place)),
-            ) if place.is_root() => {
+            ) => {
                 let Some(symbol) = self.named_map_owner(source, container_ty, true) else {
                     return false;
                 };

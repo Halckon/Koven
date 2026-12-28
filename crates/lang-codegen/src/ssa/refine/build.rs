@@ -185,6 +185,8 @@ pub(super) struct Builder<'i, 'a> {
     entry_dead: BTreeMap<BlockRef, BTreeSet<UnitSymbolId>>,
     /// 每个循环出口上，`break` 边留下的外层视图。
     break_views: BTreeMap<BlockRef, Vec<View>>,
+    /// 字段或元素来源的父借用，按建立次序排列，与该循环的来源借用一同归还。
+    iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,

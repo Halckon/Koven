@@ -60,6 +60,7 @@ mod element_assign;
 mod element_field;
 mod element_operand;
 mod get_or_null;
+mod iteration_source;
 mod runtime_statement;
 mod standalone_array_for;
 mod swap;
@@ -695,18 +696,14 @@ impl Checker<'_, '_> {
         let source_id = self.id(source);
         let success_field = self.inputs.result_success_iteration_field(plan, source);
         let (place_root, is_temporary) = match plan.source() {
-            Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
             Some(UnitLoanTarget::Place(_)) if success_field.is_some() => (None, false),
-            Some(UnitLoanTarget::Place(place)) => {
-                let ty = self.c(descriptor.source_type());
-                let Some((owner, field)) = self.borrowed_container_field(source, ty) else {
-                    return false;
-                };
-                if place.root() != owner || place.as_field_path() != Some(&[field]) {
+            Some(UnitLoanTarget::Place(place)) if self.is_projected_source(source) => {
+                if !self.projected_source(source, self.c(descriptor.source_type()), place) {
                     return false;
                 }
                 (None, false)
             }
+            Some(UnitLoanTarget::Place(place)) if place.is_root() => (Some(place.root()), false),
             Some(UnitLoanTarget::Temporary(_)) => (None, true),
             _ => return false,
         };
@@ -736,6 +733,7 @@ impl Checker<'_, '_> {
                 plan.source_access(),
                 UnitIterationSourceAccess::Owned
                     | UnitIterationSourceAccess::Shared
+                    | UnitIterationSourceAccess::Exclusive
                     | UnitIterationSourceAccess::Temporary
             )
         {
@@ -763,7 +761,7 @@ impl Checker<'_, '_> {
         } else if let Some(root) = place_root {
             let narrowed = self.reference(self.ungrouped(source)) == Some(root)
                 && self.narrowed_container(source, container_ty);
-            if !narrowed && self.named_container_owner(source, container_ty, true) != Some(root) {
+            if !narrowed && self.named_container_binding(source, container_ty) != Some(root) {
                 return false;
             }
         }
@@ -844,7 +842,8 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
-        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源只有 Refine 能降级，不需要其他依据。
+        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源，以及声明函数的调用结果，由
+        // Refine 降级，不需要其他依据。
         self.has_temporary_for_requiring_anchor |=
             observed_array_gate!(self, source, "loop-body", ok)
                 && is_temporary
@@ -853,6 +852,7 @@ impl Checker<'_, '_> {
                     source,
                     "joined-source",
                     self.inputs.is_joined_value(self.ungrouped(source))
+                        || self.is_function_call(source)
                 )
                 && !observed_array_gate!(
                     self,

@@ -26,10 +26,10 @@ mod elvis_value_delivery;
 mod enum_case_borrow;
 #[path = "native_cli/first_last_or_null.rs"]
 mod first_last_or_null;
-#[path = "native_cli/loop_binding_narrowing.rs"]
-mod loop_binding_narrowing;
 #[path = "native_cli/generic_own_callable.rs"]
 mod generic_own_callable;
+#[path = "native_cli/loop_binding_narrowing.rs"]
+mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -101,6 +101,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/iterate_places.rs"]
+mod iterate_places;
 #[path = "native_cli/joined_temporaries.rs"]
 mod joined_temporaries;
 #[path = "native_cli/lambda_result_inference.rs"]
