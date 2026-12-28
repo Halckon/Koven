@@ -5,6 +5,9 @@ use super::*;
 // SPEC-1333：同为容器元素的就地借用读取，由只读运算触发。
 #[path = "collection_first_last/element_reads.rs"]
 mod element_reads;
+// SPEC-1521：借用结果本身就地用在只读位置。
+#[path = "collection_first_last/result_reads.rs"]
+mod result_reads;
 
 #[test]
 fn first_and_last_work_on_array_list_mutable_list_and_view_with_copyable_and_move_only() {

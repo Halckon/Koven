@@ -299,3 +299,47 @@ fn containers_of_non_equatable_elements_keep_their_diagnostics() {
         assert!(stderr.contains("error[L0161]"), "{bound}\n{stderr}");
     }
 }
+
+/// `Box<T>?` 判等：两侧可空、一侧可空，以及作值类字段与递归枚举载荷；具名值、临时值都只借用。
+#[test]
+fn nullable_boxes_compare_their_payload() {
+    assert_both_native_entries(
+        r#"
+value class Label(val text: String, val n: Int)
+value class Held(val item: Box<Label>?)
+enum class Tree { Leaf, Node(left: Box<Tree>?, n: Int) }
+enum class Code { Empty, Number(n: Int) }
+fun make(k: Int): Box<Label>? { println("make ${k}")
+    if (k == 0) { return null }
+    return Box(Label("s${k}", k)) }
+fun both(a: Box<Label>?, b: Box<Label>?): Boolean = a == b
+fun left(a: Box<Label>?, b: Box<Label>): Boolean = a == b
+fun right(a: Box<Label>, b: Box<Label>?): Boolean = a != b
+fun codes(a: Box<Code>?, b: Box<Code>?): Boolean = a == b
+fun <T : Equatable> same(a: T, b: T): Boolean = a == b
+fun main(): Unit {
+    val a = make(1)
+    val b = make(1)
+    println("${a == b} ${a != b} ${same(a, b)} ${both(a, null)} ${both(null, b)} ${both(null, null)}")
+    println("${left(a, Box(Label("s1", 1)))} ${left(null, Box(Label("s1", 1)))} ${right(Box(Label("s1", 2)), b)}")
+    println("${make(1) == make(2)} ${make(0) == make(0)} ${make(3) != a}")
+    println("${Held(make(4)) == Held(make(4))} ${Held(null) == Held(make(5))}")
+    println("${Tree.Node(Box(Tree.Leaf), 1) == Tree.Node(Box(Tree.Leaf), 1)} ${Tree.Node(null, 1) == Tree.Node(Box(Tree.Leaf), 1)}")
+    println("${codes(Box<Code>(Code.Number(1)), Box<Code>(Code.Number(1)))} ${codes(Box<Code>(Code.Empty), Box<Code>(Code.Number(1)))}")
+}
+"#,
+        b"make 1\nmake 1\ntrue false true false false true\ntrue false true\nmake 1\nmake 2\nmake 0\nmake 0\nmake 3\nfalse true true\nmake 4\nmake 4\nmake 5\ntrue false\ntrue false\ntrue false\n",
+    );
+}
+
+/// 能力表里 `Rc<T>` 与普通 class 不可判等，写成可空仍是 L0085。
+#[test]
+fn nullable_shared_and_class_owners_stay_incomparable() {
+    for ty in ["Rc<Label>", "Res"] {
+        let (code, stderr) = check(&format!(
+            "value class Label(val text: String)\nclass Res(val n: Int)\nfun f(a: {ty}?, b: {ty}?): Boolean = a == b\nfun main(): Unit {{}}\n"
+        ));
+        assert_eq!(code, Some(1), "{ty}: {stderr}");
+        assert!(stderr.contains("L0085"), "{ty}: {stderr}");
+    }
+}

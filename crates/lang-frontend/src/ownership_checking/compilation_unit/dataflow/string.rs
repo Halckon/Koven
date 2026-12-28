@@ -228,8 +228,15 @@ impl Checker<'_> {
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let before = self.diagnostics.len();
-        let left_element = self.is_binary_element_read(left)?;
-        let mut flows = if left_element {
+        let left_result = self.compared_borrow_result(binary, left)?;
+        let right_result = self.compared_borrow_result(binary, right)?;
+        // 只因另一侧是借用结果才走到这里的 Copyable 左值，读取后已是独立副本。
+        let left_element = left_result.is_some()
+            || self.is_binary_element_read(left)?
+            || (right_result.is_some() && !self.needs_read_protection(left));
+        let mut flows = if let Some(call) = left_result {
+            self.chain_borrow_result(Flows::next(state), binary, left, call)?
+        } else if self.is_binary_element_read(left)? {
             self.chain_element_read(Flows::next(state), binary, left)?
         } else {
             self.check_expression(left, state, ExpressionUse::Read)?
@@ -292,6 +299,11 @@ impl Checker<'_> {
                 });
             }
         }
+        if let Some(call) = right_result {
+            let mut flows = self.chain_borrow_result(flows, binary, right, call)?;
+            self.end_held_reads(binary, &mut flows);
+            return Ok(flows);
+        }
         let mut flows = if self.is_binary_element_read(right)? {
             self.chain_element_read(flows, binary, right)?
         } else {
@@ -318,9 +330,7 @@ impl Checker<'_> {
                 self.publish_string_binary_field_loan(binary, right, target)?;
             }
         }
-        for edge in flows.states_mut() {
-            edge.loans.retain(|loan| loan.owner != owner);
-        }
+        self.end_held_reads(binary, &mut flows);
         Ok(flows)
     }
 

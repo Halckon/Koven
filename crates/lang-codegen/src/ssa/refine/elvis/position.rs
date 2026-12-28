@@ -17,7 +17,7 @@ use lang_frontend::{
 /// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
 /// value of the block body, or the sole value of a call argument in such a position
 /// (including an expression statement). It is reached only through nested `block { }`
-/// bodies, the branches of statement-position `if` and subject-less `when`, and loop
+/// bodies, the branches of statement-position `if` and `when`, and loop
 /// bodies. Lambda bodies are never entered; a loop body only adds a loop frame whose
 /// view marks the builder restores per edge and compares at the join.
 pub(in crate::ssa::refine) fn top_level_value(
@@ -73,7 +73,7 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
 
 /// One statement of a searched body: a `val`/`var` initializer, a `return` value,
 /// a plain reassignment, an expression-statement call, a nested `block { }`, a loop
-/// body, or a statement-position `if` / subject-less `when` whose branches are searched.
+/// body, or a statement-position `if` / `when` whose branches are searched.
 fn statement_value(
     inputs: &RefineInputs<'_>,
     statement: StatementId,
@@ -95,10 +95,10 @@ fn statement_value(
         // body statement starts without pending loans of its own.
         Ok(Statement::For { source, body, .. }) => {
             ungroup_expr(inputs, *source) == expression
-                || top_level_value(inputs, *body, expression)
+                || statement_value(inputs, *body, expression)
         }
         Ok(Statement::While { body, .. } | Statement::Loop { body, .. }) => {
-            top_level_value(inputs, *body, expression)
+            statement_value(inputs, *body, expression)
         }
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
@@ -137,22 +137,21 @@ fn statement_value(
                     ..
                 }) => {
                     condition_value(inputs, *condition, expression)
-                        || top_level_value(inputs, *then_branch, expression)
+                        || statement_value(inputs, *then_branch, expression)
                         || else_branch
                             .is_some_and(|branch| statement_value(inputs, branch, expression))
                 }
-                // Only a subject-less `when` searches entry bodies: a subject may keep a
-                // loan or payload view open across the entries. The subject expression itself
-                // runs before any entry, with no pending loans of its own.
+                // The subject runs before any entry. A loan or payload view it keeps open is
+                // the same on both edges of a join inside an entry, and the builder compares
+                // the open views there.
                 Ok(Expression::When {
                     subject, entries, ..
                 }) => {
                     subject.is_some_and(|subject| condition_value(inputs, subject, expression))
                         || when_entry_condition_value(inputs, entries, expression)
-                        || (subject.is_none()
-                            && entries
-                                .iter()
-                                .any(|entry| top_level_value(inputs, entry.body, expression)))
+                        || entries
+                            .iter()
+                            .any(|entry| statement_value(inputs, entry.body, expression))
                 }
                 _ => false,
             }
@@ -163,7 +162,7 @@ fn statement_value(
 
 /// N03: expression-body positions beyond the whole body or direct call arguments:
 /// interpolation operands, equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`),
-/// and the tail value of `if` / subject-less `when` branches.
+/// and the tail value of `if` / `when` branches.
 pub(super) fn expr_body_position(
     inputs: &RefineInputs<'_>,
     expr: ExpressionId,
@@ -199,10 +198,9 @@ pub(super) fn expr_body_position(
         }) => {
             subject.is_some_and(|subject| condition_value(inputs, subject, expression))
                 || when_entry_condition_value(inputs, entries, expression)
-                || (subject.is_none()
-                    && entries
-                        .iter()
-                        .any(|entry| control_branch_value(inputs, entry.body, expression)))
+                || entries
+                    .iter()
+                    .any(|entry| control_branch_value(inputs, entry.body, expression))
         }
         _ => false,
     }
@@ -348,10 +346,8 @@ pub(super) fn call_argument(
                 argument.argument_index() == index
                     && argument.parameter_index() == index
                     && !argument.crosses_thread()
-                    && matches!(
-                        argument.mode(),
-                        ParameterMode::Value | ParameterMode::Borrow
-                    )
+                    // 其他位置的 `&` 实参由前端保证与本实参不冲突；它的独占借用同样跨越两条边。
+                    && (index != position || argument.mode() != ParameterMode::Inout)
                     && (index >= position
                         || inputs
                             .typed

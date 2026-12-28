@@ -87,18 +87,30 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let key_expr = descriptor.key().expression();
         let key_loans = self.pending_call_loans.len();
-        let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
-            return Ok(Lowered::Diverged);
+        let map_expr = descriptor.receiver().expression();
+        // 兄弟字段作键时没有求值动作，等接收者独占父对象之后再从中借出。
+        let early_key = if self.sibling_field_key(key_expr, descriptor.key_type(), map_expr) {
+            None
+        } else {
+            let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
+                return Ok(Lowered::Diverged);
+            };
+            Some(key)
         };
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
         match self.mutate_target(descriptor.receiver(), span)? {
             MutateTarget::Inout { loan, field_loans } => {
+                let key = match early_key {
+                    Some(key) => key,
+                    None => self.sibling_key_loan(key_expr, map_expr, &field_loans)?,
+                };
                 self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
-                self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
                 self.end_query_key_loans(key_loans, span)?;
+                self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
             }
             MutateTarget::Owned(owner) => {
+                let key = early_key.ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
                 let binding = owner.slot;
                 self.push(
                     ROp::MapRemove {

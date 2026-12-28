@@ -825,3 +825,6 @@ fn mutable_list_insert_at_rejects_use_after_move() {
 
 #[path = "ownership_containers/remaining_unit.rs"]
 mod remaining_unit;
+
+#[path = "ownership_containers/result_reads.rs"]
+mod result_reads;

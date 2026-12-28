@@ -50,3 +50,27 @@ macOS arm64，LLVM 21.1.8；只选相关用例，其余交给 PR 的 CI。
 | `lang-codegen --lib`：SSA 校验、容器操作、Map、`inout`、`refine_subset` 相关 | 444 过，0 败 |
 | 写入、移除、`inout` 实参、中途 `return` 等程序的堆检查与 `leaks` | 输出一致，0 泄漏 |
 | `lang-codegen`、`lang-cli` 的 clippy | 通过 |
+
+## 后续更新
+
+2026-12-29，修正一处遗漏。Map 与 `remove` 的键取自同一个对象的不同字段时，前端接受，原生生成却报 `InvalidModel`：
+
+- 单层字段只影响局部所有者，如 `h.m.remove(h.s)`；`this.m.remove(this.s)` 与 `inout` 形参原本可用。
+- 多层字段如 `h.i.m.remove(h.s)`、`h.i.m.remove(h.i.s)`、`this.m.remove(this.i.s)`，对局部、`this` 与 `inout` 形参都失败。
+
+原因是键先从父对象取得共享借用，Map 随后无法独占同一个父对象。现在先逐层取得 Map 的独占借用，再从两条字段路径最深的公共父对象借出键。
+SSA 校验相应认可一种不相交关系：两个借用从同一个父借用出发、在某一层取了不同字段；同一字段及其父对象仍判冲突。
+`put`、下标写入与各种查询的同类组合原本可用，由同一用例固定。
+
+键与 Map 重叠时仍由前端拒绝：借自该 Map 的值（`borrow val v = h.m.requireValue("k")` 后 `h.m.remove(v)`）与键内再次改写该 Map 报 `L0135`。
+
+仍不支持：
+
+- 先 `borrow val b = h.s`，再改写局部对象 `h` 的其他容器字段（`h.m.remove(b)`、`h.xs.add(1)`）：报 `InvalidModel`，与 Map 无关。
+- 键是容器元素（`h.m.remove(h.i.xs[0])`）；改写 `own` 形参的容器字段（`h.xs.add(1)`）；泛型类实例的 `MutableMap<T, V>` 字段：报 `UnsupportedNode`。
+
+| 检查 | 结果 |
+|---|---|
+| `lang-cli --test native_cli`：`field_containers map inout or_null element_fields` | 215 过，0 败，2 忽略（原有） |
+| `lang-codegen --lib`：`field_loans map verify_ownership container_operation receiver_field exchange inout` | 1008 过，0 败，3 忽略（原有） |
+| 移除程序的 `leaks --atExit` | 3 个程序，0 泄漏，析构次序相符 |

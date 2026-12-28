@@ -228,6 +228,9 @@ impl Builder<'_, '_> {
             }
             .map(Some);
         }
+        if let Some(read) = self.inputs.result_read(expression) {
+            return self.copied_result_read(expression, read, span).map(Some);
+        }
         if typed.aggregate_projection(id).is_some() {
             if self.inputs.indexed_copy_field(id).is_some() {
                 return self.lower_indexed_copy_field(expression, span).map(Some);

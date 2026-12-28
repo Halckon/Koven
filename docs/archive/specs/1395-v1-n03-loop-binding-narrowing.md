@@ -32,3 +32,11 @@
 ## 验收
 
 `loop_binding_narrowing`（两个原生入口）覆盖三种顺序容器、View、Map 分量、循环与局部解构，核对输出、析构次数与次序，以及早退路径；前端 `loop_and_destructured_bindings_narrow_within_their_branch` 核对事实的作用范围。
+
+## 后续更新（2026-12-29）
+
+独立复核发现局部解构得到的 MoveOnly 可空绑定不能作 Elvis 左侧：`val (a, b) = U("x", 1)` 之后，`a ?: "z"`、`val c = a ?: return`、`a ?: continue` 报 `UnsupportedNode`。左侧准入只查 `val`、`var` 形成的局部，漏了解构绑定。现与普通 `val` 相同：载荷移出一次，另一个分量仍按逆序析构。
+
+边界不变：循环解构的绑定是共享借用，`for ((a, b) in xs) { a ?: "z" }` 对 MoveOnly 分量仍报 `L0133`。右侧移走另一个具名绑定（`a ?: b ?: R(9)`）仍报 `UnsupportedNode`，与普通 `val` 一致（E2/E3）。
+
+验收：`destructured_bindings_fall_back_through_elvis`（两个原生入口），含析构次序。

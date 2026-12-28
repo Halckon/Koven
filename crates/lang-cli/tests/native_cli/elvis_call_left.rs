@@ -1,5 +1,5 @@
 //! SPEC-1399：Elvis 左侧直接接调用与可空元素；Elvis 作构造实参、容器写入的值与字段赋值。
-use super::assert_both_native_entries;
+use super::{assert_both_native_entries, equality_capability::check};
 
 const PRELUDE: &str = r#"import koven.concurrent.*
 import koven.text.*
@@ -187,4 +187,100 @@ fun main(): Unit {
 "#,
         b"drop 1\nalt c\nnote value\nnote index\ndrop 10\n2 12\n3:x:20\ndrop 20\n3:go:40\ndrop 40\n3:s6:6\ndrop 6\ndef\ns5\ns2 1\nend\ndrop 11\ndrop 12\ndrop 7\ndrop 2\n",
     );
+}
+
+/// 带主体的 `when` 分支里：主体为标量、可空局部、枚举载荷与字段；分支可不写花括号。
+#[test]
+fn joined_values_work_inside_when_entries_with_a_subject() {
+    assert_program(
+        r#"class Slot(var r: Res?)
+enum class Ev { Own(r: Res), Text(s: String), Empty }
+fun ev(k: Int): Ev = when (k) { 0 -> Ev.Own(Res(50))
+    1 -> Ev.Text("t")
+    else -> Ev.Empty }
+fun scalar(k: Int): Unit { val h = Slot(Res(1))
+    when (k) {
+        0 -> { val x = res(0) ?: Res(9)
+            println("${x.id}") }
+        1 -> h.r = res(0) ?: Res(10)
+        2 -> println(name(0) ?: "x")
+        else -> { val x = res(k) ?: return
+            println("${x.id}") }
+    }
+    println("end ${k}") }
+fun nullable(k: Int): Unit { val u = res(k)
+    when (u) { null -> { val x = res(0) ?: Res(20)
+            println("none ${x.id}") }
+        else -> { println(name(0) ?: "some")
+            val x = res(21) ?: return
+            println("${u.id} ${x.id}") } } }
+fun payload(k: Int): Unit { val e = ev(k)
+    when (e) { is Ev.Own -> { val x = res(0) ?: Res(30)
+            println("${e.r.id} ${x.id}") }
+        is Ev.Text -> println(name(0) ?: "y${e.s}")
+        is Ev.Empty -> { for (i in 0..1) { val x = res(i) ?: continue
+                println("loop ${x.id}") } } } }
+fun text(k: Int): String = when (k) { 0 -> name(0) ?: "zero"
+    else -> name(k) ?: "no" }
+fun plain(k: Int): Unit { if (k == 0) println(name(0) ?: "if") else println(name(k) ?: "no") }
+fun main(): Unit {
+    for (k in 0..3) { scalar(k) }
+    nullable(0)
+    nullable(22)
+    for (k in 0..2) { payload(k) }
+    println("${text(0)} ${text(3)}")
+    plain(0)
+    plain(1)
+}
+"#,
+        b"9\ndrop 9\nend 0\ndrop 1\ndrop 1\nend 1\ndrop 10\nx\nend 2\ndrop 1\n3\ndrop 3\nend 3\ndrop 1\nnone 20\ndrop 20\nsome\n22 21\ndrop 21\ndrop 22\n50 30\ndrop 30\ndrop 50\nyt\nloop 1\ndrop 1\nzero s3\nif\ns1\n",
+    );
+}
+
+/// 同一调用的其他 `&` 实参跨越两条边保持独占；右侧提前离开时先结束它。
+#[test]
+fn an_exclusive_argument_stays_lent_across_the_join() {
+    assert_program(
+        r#"class Shelf(var xs: MutableList<Res>) {
+    inout fun fill(k: Int): Unit { put(&this.xs, res(k) ?: Res(60)) }
+}
+fun put(inout xs: MutableList<Res>, own r: Res): Unit { println("put ${r.id}")
+    xs.add(r) }
+fun late(own r: Res, inout n: Int): Unit { n = n + r.id }
+fun early(k: Int): Unit { var xs = mutableListOf(Res(70))
+    put(&xs, res(k) ?: return)
+    println("${xs.size}") }
+fun main(): Unit {
+    var xs = mutableListOf<Res>()
+    put(&xs, res(0) ?: Res(2))
+    put(&xs, res(3) ?: Res(4))
+    var n = 1
+    late(res(0) ?: Res(5), &n)
+    println("${xs.size} ${n}")
+    val shelf = Shelf(mutableListOf())
+    shelf.fill(0)
+    println("${shelf.xs.size}")
+    early(0)
+    early(71)
+}
+"#,
+        b"put 2\nput 3\ndrop 5\n2 6\nput 60\n1\ndrop 70\nput 71\n2\ndrop 71\ndrop 70\ndrop 60\ndrop 3\ndrop 2\n",
+    );
+}
+
+/// `&xs` 的借用在后续实参求值前已建立，两侧操作数再用 `xs` 都是冲突。
+#[test]
+fn operands_cannot_reuse_the_exclusively_lent_place() {
+    for operand in [
+        "xs.removeLastOrNull() ?: Res(1)",
+        "last(xs) ?: Res(1)",
+        "res(0) ?: Res(xs.size)",
+        "res(0) ?: last(xs) ?: Res(1)",
+    ] {
+        let (code, stderr) = check(&format!(
+            "class Res(val id: Int)\nfun res(k: Int): Res? = if (k == 0) null else Res(k)\nfun last(xs: MutableList<Res>): Res? = res(xs.size)\nfun put(inout xs: MutableList<Res>, own r: Res): Unit {{ xs.add(r) }}\nfun main(): Unit {{ var xs = mutableListOf(Res(1))\n    put(&xs, {operand}) }}\n"
+        ));
+        assert_eq!(code, Some(1), "{operand}: {stderr}");
+        assert!(stderr.contains("L0135"), "{operand}: {stderr}");
+    }
 }

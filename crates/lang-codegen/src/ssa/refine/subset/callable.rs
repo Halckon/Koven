@@ -425,9 +425,16 @@ impl Checker<'_, '_> {
             let imported_field = !multi_hop
                 && !has_control_transfer
                 && self.has_imported_field_argument(call, value, projection, class_field);
+            // `w.v.name`、值类方法里的 `this.name`：构造端沿字段链逐层借用。
+            let chained_field = (multi_hop || self.receiver_field(projection))
+                && !(class_field || value_field || imported_field)
+                && !has_control_transfer
+                && !matches!(self.inputs.body, RefineBody::Lambda(_))
+                && !self.field_is_result_source(call, root)
+                && self.shared_field_read_type(root, None) == Some(parameter);
             (
-                class_field || value_field || imported_field,
-                imported_field || value_field,
+                class_field || value_field || imported_field || chained_field,
+                imported_field || value_field || chained_field,
             )
         };
         let owned = self.inputs.owned;

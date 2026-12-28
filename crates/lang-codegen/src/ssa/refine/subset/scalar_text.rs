@@ -704,15 +704,24 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        let is_field = self.class_field(parent_ty, projection.field())
-            || ((self.value_class(parent_ty) || self.move_value_class(parent_ty))
-                && self.value_signature(parent_ty).is_some_and(|(nominal, _)| {
+        self.nominal_field(parent_ty, projection.field())
+            .then_some(field_ty)
+    }
+
+    /// `field` 属于这个普通类或值类。
+    pub(super) fn nominal_field(
+        &self,
+        parent: UnitTypeId,
+        field: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.class_field(parent, field)
+            || ((self.value_class(parent) || self.move_value_class(parent))
+                && self.value_signature(parent).is_some_and(|(nominal, _)| {
                     nominal
                         .fields()
                         .iter()
-                        .any(|candidate| candidate.symbol() == projection.field())
-                }));
-        is_field.then_some(field_ty)
+                        .any(|candidate| candidate.symbol() == field)
+                }))
     }
 
     pub(super) fn numeric_for(

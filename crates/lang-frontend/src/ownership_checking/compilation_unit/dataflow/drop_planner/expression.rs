@@ -401,7 +401,8 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             } if self
                 .checker
                 .uses_string_binary_operands(left, operator, right)
-                || self.checker.reads_element_operand(left, operator, right)? =>
+                || self.checker.reads_element_operand(left, operator, right)?
+                || self.checker.compares_borrow_result(left, operator, right)? =>
             {
                 let continues = self.string_binary(left, right, id, state)?;
                 if continues {
@@ -445,6 +446,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .get(&self.checker.unit_expression(id)) =>
             {
                 self.element_copy_field(id, read, usage, state)
+            }
+            Expression::Member { receiver, .. } if self.reads_result_alone(id)? => {
+                self.copied_result_member(id, receiver, state)
             }
             Expression::Member { receiver, .. } => {
                 if let Some(&root) = self

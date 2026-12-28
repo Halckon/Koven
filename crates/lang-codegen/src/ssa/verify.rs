@@ -828,10 +828,12 @@ fn verify_non_null_edge(
             EntityType::Loan { kind, target } => {
                 if let Some(SsaTypeKind::NullableHandle { inner }) = module.type_kind(target) {
                     let handle = module.type_kind(*inner);
-                    let class_shape = kind == super::model::LoanKind::Shared
-                        && matches!(handle, Some(SsaTypeKind::HeapOwner { payload: Some(payload), boxed: false, .. })
-                            if matches!(module.type_kind(*payload), Some(SsaTypeKind::Aggregate { .. })));
-                    return (class_shape || matches!(handle, Some(SsaTypeKind::SharedOwner { .. })))
+                    // `Box` 与普通 class 同为独占句柄，视图都指向存放句柄的位置。
+                    let owner_shape = kind == super::model::LoanKind::Shared
+                        && (module.box_payload(*inner).is_some()
+                            || matches!(handle, Some(SsaTypeKind::HeapOwner { payload: Some(payload), boxed: false, .. })
+                                if matches!(module.type_kind(*payload), Some(SsaTypeKind::Aggregate { .. }))));
+                    return (owner_shape || matches!(handle, Some(SsaTypeKind::SharedOwner { .. })))
                         .then_some(*inner);
                 }
                 if kind == super::model::LoanKind::Shared {
