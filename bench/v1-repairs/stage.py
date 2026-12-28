@@ -126,6 +126,10 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "ab624d2461ddc839147135840c32b9616937db14bbc9f7af57561db42fdabbbe")
                     apply(("ledger-pricing",),
                           "dbf1f580e6987c020b09ec29b70e15c4131e3acfb88a150a7f742f43f483c563")
+                    apply(("ledger-history",),
+                          "181ca92deccd4a8d1a8b286a8d4386f2217af96b33aa792a880fe653bbf51e27")
+                    apply(("jq-files",),
+                          "93f21800adbcf52c4035a4b33f8f433e268e3b586776dc37fa5e3a63e23ad54b")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
