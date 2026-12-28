@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1496：V1 终端交互、矩阵取值、解压与 Ledger 估值回放](1496-v1-terminal-replay.md)。
 - [SPEC-1495：V1 Ledger 期间汇总与 GoAWK 正则诊断](1495-v1-period-replay.md)。
 - [SPEC-1494：V1 Ledger 终值、估值精度与预测截止](1494-v1-ledger-terminal.md)。
 - [SPEC-1493：V1 标准输入程序对照与矩阵目标代码成本](1493-v1-stream-costs.md)。
