@@ -11,7 +11,7 @@ use lang_frontend::{
     },
 };
 
-/// 必然返回、交付自有 `result` 的直接调用：普通函数、方法与泛型实例。
+/// 必然返回、交付自有 `result` 的直接调用：普通函数、方法、泛型实例与通道的 `receive`。
 pub(super) fn completed_call(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -27,21 +27,23 @@ pub(super) fn completed_call(
         && inputs.typed.expression_category(id) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(id) == Some(true)
         && inputs.typed.call(id).is_some_and(|call| {
-            matches!(
-                call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-            ) && !call.aborts()
+            !call.aborts()
                 && call.result_source() == CallableResultSource::Owned
+                && (call.channel_primitive().is_some()
+                    || matches!(
+                        call.target(),
+                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                    ) && inputs.owned.call_may_dispatch(id) == Some(true))
         })
         && inputs
             .typed
             .expression_type(id)
             .and_then(|ty| inputs.concrete(ty))
             == Some(result)
-        && inputs.owned.call_may_dispatch(id) == Some(true)
 }
 
-/// `xs[i]`：可复制的可空元素按值读出，读完即归还容器借用。
+/// `xs[i]`：可复制的可空元素按值读出，读完即归还容器借用。容器须是具名位置：临时容器要保留到
+/// 两条边汇合之后才析构，构造端没有这条路径。
 pub(super) fn copied_element(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -49,10 +51,14 @@ pub(super) fn copied_element(
 ) -> bool {
     let id = UnitExpressionId::new(inputs.source_unit, source);
     inputs.typed.expression_falls_through(id) == Some(true)
-        && inputs
-            .typed
-            .element_place(id)
-            .is_some_and(|place| inputs.concrete(place.element_type()) == Some(result))
+        && inputs.typed.element_place(id).is_some_and(|place| {
+            inputs.concrete(place.element_type()) == Some(result)
+                && inputs.typed.expression_category(place.receiver())
+                    == Some(ExpressionCategory::Place)
+                && inputs
+                    .field_chain_temporary(place.receiver().expression())
+                    .is_none()
+        })
 }
 
 /// `m.remove(k)`：被移除的值由结果独占。

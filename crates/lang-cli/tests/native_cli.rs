@@ -182,6 +182,8 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_call_left.rs"]
+mod elvis_call_left;
 #[path = "native_cli/elvis_named_exit.rs"]
 mod elvis_named_exit;
 #[path = "native_cli/elvis_named_fallback.rs"]

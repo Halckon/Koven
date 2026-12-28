@@ -8,7 +8,7 @@ use lang_frontend::{
         WhenCondition, WhenEntry,
     },
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
         UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
@@ -129,13 +129,7 @@ fn statement_value(
                     operator: lang_frontend::parser::AssignmentOperator::Assign,
                     value,
                     ..
-                }) if ast
-                    .expressions()
-                    .get(*target)
-                    .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
-                {
-                    matches_value(*value)
-                }
+                }) if super::operand::write_target(inputs, *target) => matches_value(*value),
                 Ok(Expression::If {
                     condition,
                     then_branch,
@@ -305,12 +299,11 @@ pub(super) fn value_or_elvis_chain(
     false
 }
 
-/// SPEC-0964: `expression` is a positional, unmarked actual of a direct top-level or
-/// external declaration call without receiver or type arguments (possibly nested in
-/// such calls). Every earlier actual is a Copyable literal or name read, so at most
-/// their argument loans are pending when the Elvis is lowered and no owned temporary
-/// is; the Elvis result is then an ordinary argument temporary whose cleanup the
-/// frontend plans at the call.
+/// SPEC-0964: `expression` is a positional, unmarked actual of a direct call without
+/// type arguments (possibly nested in such calls); a receiver is a named borrow.
+/// Earlier actuals complete before the Elvis (SPEC-1399): their loans and temporaries stay
+/// pending across both edges, and the builder compares them at the join. The Elvis result
+/// is then an ordinary argument temporary whose cleanup the frontend plans at the call.
 pub(super) fn call_argument(
     inputs: &RefineInputs<'_>,
     call: ExpressionId,
@@ -324,31 +317,25 @@ pub(super) fn call_argument(
     else {
         return false;
     };
+    if let Some(admitted) = super::operand::stored_operand(inputs, call, arguments, expression) {
+        return admitted;
+    }
     let Some(descriptor) = inputs.typed.call(at(call)) else {
         return false;
     };
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
-    let Some(position) = arguments.iter().position(|actual| {
-        let value = ungroup_expr(inputs, actual.value);
-        reads_from(inputs, value, expression)
-            || call_argument(inputs, value, expression)
-            || interpolation_operand(inputs, value, expression)
-    }) else {
+    let Some(position) = arguments
+        .iter()
+        .position(|actual| argument_value(inputs, actual.value, expression))
+    else {
         return false;
     };
     let actual = &arguments[position];
-    let simple_read = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => return true,
-            _ => return false,
-        }
-    };
     matches!(
         descriptor.target(),
-        UnitCallTarget::Declaration(_) | UnitCallTarget::External(_)
-    ) && descriptor.receiver().is_none()
+        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_) | UnitCallTarget::External(_)
+    ) && super::operand::settled_receiver(inputs, descriptor)
         && descriptor.instance().type_arguments().is_empty()
         && arguments.len() == descriptor.arguments().len()
         && actual.named_prefix.is_none()
@@ -366,10 +353,22 @@ pub(super) fn call_argument(
                         ParameterMode::Value | ParameterMode::Borrow
                     )
                     && (index >= position
-                        || (inputs.typed.copyability(argument.parameter_type())
-                            == Copyability::Copyable
-                            && simple_read(arguments[index].value)))
+                        || inputs
+                            .typed
+                            .expression_falls_through(at(arguments[index].value))
+                            == Some(true))
             })
+}
+
+/// 实参本身、它的读取来源、多段 Elvis 的后一段，或它内部的准入实参与插值操作数。
+pub(super) fn argument_value(
+    inputs: &RefineInputs<'_>,
+    value: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let value = ungroup_expr(inputs, value);
+    value_or_elvis_chain(inputs, value, expression)
+        || interpolation_operand(inputs, value, expression)
 }
 
 /// N03: `expression` is a `Format` operand of a string interpolation, or sits inside a
@@ -514,7 +513,7 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 ..
             }) => pure_copyable_read(inputs, root, 0),
             Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
-                super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
+                super::copyable_call_temporary(inputs, root, id.expression(), ty)
             }),
             _ => false,
         }
@@ -614,50 +613,6 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
         Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
         None => read(id),
     }
-}
-
-/// SPEC-1052: the single named class root is lent to the left call only.
-pub(super) fn shared_class_argument(inputs: &RefineInputs<'_>, source: ExpressionId) -> Option<()> {
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ast = inputs.parsed.ast();
-    let Expression::Call { arguments, .. } = ast.expressions().get(source).ok()?.payload() else {
-        return None;
-    };
-    let ([actual], [arg]) = (
-        arguments.as_slice(),
-        inputs.typed.call(at(source))?.arguments(),
-    ) else {
-        return None;
-    };
-    let operand = at(actual.value);
-    let root = crate::ssa::borrow_result_support::ungroup(inputs.parsed, actual.value, inputs.span)
-        .ok()?;
-    let node = ast.expressions().get(root).ok()?;
-    let span = node.span();
-    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    let ty = inputs.concrete(arg.parameter_type())?;
-    let UnitTypeKind::Nominal { declaration, .. } = inputs.typed.types().get(ty)? else {
-        return None;
-    };
-    (inputs
-        .typed
-        .signatures()
-        .declaration(*declaration)?
-        .nominal()?
-        .kind()
-        == NominalKind::Class
-        && matches!(node.payload(), Expression::Name)
-        && actual.mode_marker.is_none()
-        && arg.argument_index() == 0
-        && arg.parameter_index() == 0
-        && arg.mode() == ParameterMode::Borrow
-        && !arg.crosses_thread()
-        && inputs.concrete(inputs.typed.symbol_type(symbol)?) == Some(ty)
-        && inputs.concrete(inputs.typed.expression_type(operand)?) == Some(ty)
-        && inputs.typed.expression_falls_through(operand) == Some(true)
-        && inputs.owned.call_argument_completed(operand)
-        && inputs.has_shared_call_place(at(source), operand, symbol, &[]))
-    .then_some(())
 }
 
 /// N03: 安全方法调用（`r?.method(...)`）或安全扩展属性（`r?.prop`）同样产生一次求值的自有可空临时值。

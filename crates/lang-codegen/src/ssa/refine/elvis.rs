@@ -6,6 +6,7 @@ mod completed_left;
 mod copyable_fallback;
 mod fallback;
 mod named_owner;
+mod operand;
 mod position;
 mod pure_read;
 mod read_only;
@@ -229,9 +230,7 @@ pub(super) fn copyable_value_join(
         return Some(payload);
     }
     let call_temporary = lookup_payload_supported()
-        && (copyable_call_temporary(inputs, source, left, wrapper, true)
-            || call_args::exclusive_place_call(inputs, source, wrapper)
-            || completed_left::completed_call(inputs, source, wrapper)
+        && (completed_left::completed_call(inputs, source, wrapper)
             || completed_left::copied_element(inputs, source, wrapper)
             || nullable_operation
             || is_safe_call_temporary(inputs, source, left, wrapper)
@@ -419,14 +418,12 @@ pub(super) fn copyable_value_join(
     }
 }
 
-/// A direct call with a Copyable result. Only an unconditional operand can
-/// borrow a class root whose last use might retire it in the caller.
+/// A direct call with a Copyable result and scalar actuals.
 fn copyable_call_temporary(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
     left: ExpressionId,
     result: UnitTypeId,
-    allow_shared_class: bool,
 ) -> bool {
     let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
     let Some(call) = inputs.typed.call(at(source)) else {
@@ -442,9 +439,7 @@ fn copyable_call_temporary(
         && call.result_source() == CallableResultSource::Owned
         && call.return_type() == result
         && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-        && (call.arguments().is_empty()
-            || scalar_call_arguments(inputs, source)
-            || (allow_shared_class && position::shared_class_argument(inputs, source).is_some()))
+        && (call.arguments().is_empty() || scalar_call_arguments(inputs, source))
 }
 
 pub(super) fn initialized_int_val(
@@ -742,21 +737,6 @@ pub(super) fn owned_call_temporary_join(
             && op.expression() == at(source)
             && inputs.concrete(op.result_type()) == Some(nullable)
     });
-    let ordinary_call = !safe_string_clone
-        && inputs.typed.call(at(source)).is_some_and(|call| {
-            matches!(call.target(), UnitCallTarget::Declaration(_))
-                && call.receiver().is_none()
-                && call.instance().type_arguments().is_empty()
-                && !call.aborts()
-                && call.result_source() == CallableResultSource::Owned
-                && inputs.concrete(call.return_type()) == Some(nullable)
-                && inputs.owned.call_may_dispatch(at(source)) == Some(true)
-                && (call.arguments().is_empty()
-                    || call_args::closed_string_call_arguments(inputs, source)
-                    || call_args::shared_string_argument(inputs, source).is_some())
-        });
-    let exclusive_call =
-        !safe_string_clone && call_args::exclusive_place_call(inputs, source, nullable);
     let safe_call = !safe_string_clone && is_safe_call_temporary(inputs, source, left, nullable);
     let unplanned = !inputs
         .owned
@@ -772,9 +752,7 @@ pub(super) fn owned_call_temporary_join(
         && inputs.typed.expression_category(at(source)) == Some(ExpressionCategory::Temporary)
         && inputs.typed.expression_falls_through(at(source)) == Some(true)
         && inputs.typed.expression_falls_through(at(left)) == Some(true)
-        && (ordinary_call
-            || exclusive_call
-            || safe_call
+        && (safe_call
             || safe_string_clone
             || completed_left::completed_call(inputs, source, nullable)
             || completed_left::removed_entry(inputs, source, nullable))
