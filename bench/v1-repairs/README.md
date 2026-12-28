@@ -265,7 +265,7 @@ python3 -B bench/v1-repairs/record_costs.py --terminal "$p" "$UP" "$OLD" "$NEW" 
 
 ### 期间汇总与 GoAWK 诊断
 
-posting_reports.py 同时调用 period_checks.py。按原始账本和完整参数去重，覆盖短选项合写、
+posting_reports.py 同时调用 period_checks.py，包含零行情后恢复、再次交易和首报价的 186 项对照。按原始账本和完整参数去重，覆盖短选项合写、
 期间截止与窗口、账户深度、虚实分录、折叠金额筛选、成本换汇与乱序登记。
 原版补充测试通过固定的 Ledger 测试读取器核对，账户名冲突的两条断言需使用原始输入文件和
 固定的 cat -v 输出过滤器，两侧另比对过滤前的字节摘要。
@@ -511,3 +511,28 @@ python3 -B "$D/record_costs.py" "$p" "$UP" "$WORK/before-streams/streams-bin" "$
 计时用同一文件重定向到标准输入。每次启动前重新打开文件，打开动作不计时，输入读取和输出
 写入计时。基准中的词频各不相同，不做排序归一化。三方程序每轮均核对退出码和完整双流。
 图包含稠密有向无环图、重复边和纯自环。保留预热记录，两批各 12 轮有效样本，噪声分开标记。
+
+## 终端交互与解压复验
+
+使用 Python 3.11 以上的私有 PTY。先按本文开头生成当前目录 p，使用 50f309953
+的 stage.py 另导出 old，两个变量均指向导出后的 bench/v1。UP 中需要 Kilo 323d93b29、
+zlib 51b7f2abd 的 bin/kilo、bin/minigzip 及 pigz fe4894f57 的 pigz/pigz。
+计量目录必须是新路径，采样时不要并发其他负载。
+
+```sh
+mkdir -p "$WORK/old-bin" "$WORK/new-bin"
+bin="$WORK/new-bin"
+"$CLI" build --project "$p/terminal/project.toml" --entry events.run -o "$bin/events"
+"$CLI" build --project "$p/codec/project.toml" --entry gzip.minigzip -o "$bin/minigzip"
+"$CLI" build --project "$p/codec/project.toml" --entry gzip.run -o "$bin/pigz"
+"$CLI" build --project "$old/codec/project.toml" --entry gzip.minigzip -o "$WORK/old-bin/minigzip"
+python3 -B "$p/kilo_checks.py" "$UP/bin/kilo" "$bin/events" "$WORK/kilo.json"
+python3 -B "$p/inflate_checks.py" "$bin/minigzip"
+python3 -B "$p/gzip_checks.py" "$bin/minigzip" "$bin/pigz" --upstream "$UP"
+python3 -B bench/v1-repairs/replay_costs.py "$p" "$UP" "$WORK/old-bin" "$bin" "$WORK/replay-costs"
+```
+
+Kilo 实际运行经 host_tty.py 转发窗口大小、原始按键与空闲脉冲。终端模式仍依赖宿主。
+编辑器对照用同一可执行文件配预设的 raw 终端和输入协议，单列首次 HELP 与保存退出。
+解压使用同一份压缩文件，所有输出先与 zlib 和 Python 逐字节比对。计量中的 input_MB_s
+按压缩文件长度计算。两批均轮换三方顺序，保留墙钟、CPU、峰值 RSS 和噪声标记。
