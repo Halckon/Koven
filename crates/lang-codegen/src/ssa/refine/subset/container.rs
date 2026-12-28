@@ -842,8 +842,8 @@ impl Checker<'_, '_> {
         }
         // A reachable `?` needs Refine for this provider's own return cleanup.
         // A propagation in a sibling loop or nested callable cannot qualify it.
-        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源，以及声明函数的调用结果，由
-        // Refine 降级，不需要其他依据。
+        // 经 Elvis、`if`、`when` 或 `!!` 选出的来源，以及含插值或 lambda 的函数里的
+        // 调用结果，只有 Refine 能降级，不需要其他依据。
         self.has_temporary_for_requiring_anchor |=
             observed_array_gate!(self, source, "loop-body", ok)
                 && is_temporary
@@ -852,7 +852,7 @@ impl Checker<'_, '_> {
                     source,
                     "joined-source",
                     self.inputs.is_joined_value(self.ungrouped(source))
-                        || self.is_function_call(source)
+                        || self.is_refine_only_call_source(source)
                 )
                 && !observed_array_gate!(
                     self,

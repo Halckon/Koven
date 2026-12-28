@@ -82,9 +82,10 @@ pub(in crate::ssa) mod direct_fields {
                                 )]
                                 .into()
                             }
-                            // SPEC-0952：嵌套独占字段借用的按类型路径会把父子字段误判为不相交，
+                            // SPEC-0952：嵌套字段借用的按类型路径会把父子字段误判为不相交，
                             // 因此只沿用外层字段的路径。元素里的字段（SPEC-1380）同理。
-                            operation @ Operation::ExclusiveHeapFieldLoan { base, .. }
+                            operation @ (Operation::ExclusiveHeapFieldLoan { base, .. }
+                            | Operation::SharedHeapFieldLoan { base, .. })
                                 if super::super::receiver_field_exchange::exclusive_field_base(
                                     function, *base,
                                 )

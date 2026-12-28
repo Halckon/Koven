@@ -223,8 +223,8 @@ fun main(): Unit {
 /// 循环体内改写来源、来源的外层或整个根都与来源借用冲突。
 #[test]
 fn mutating_the_source_inside_the_loop_is_rejected() {
-    let directory = TestDirectory::new();
-    let source = directory.path("conflict.ko");
+    let directory = TestDirectory::create();
+    let source = directory.join("conflict.ko");
     for body in [
         "class C(var xs: MutableList<Int>) { inout fun f(): Unit { for (x in this.xs) { this.xs.add(x) } } }",
         "class C(var m: MutableMap<Int, Int>) { inout fun f(): Unit { for ((k, v) in this.m) { this.m[k] = v } } }",
@@ -246,8 +246,8 @@ fn mutating_the_source_inside_the_loop_is_rejected() {
 
 #[test]
 fn an_element_source_out_of_bounds_aborts() {
-    let directory = TestDirectory::new();
-    let source = directory.path("bounds.ko");
+    let directory = TestDirectory::create();
+    let source = directory.join("bounds.ko");
     fs::write(
         &source,
         "fun main(): Unit { val g = listOf(listOf(1)); var i = 1; println(\"go\"); for (x in g[i]) { println(\"${x}\") } }\n",

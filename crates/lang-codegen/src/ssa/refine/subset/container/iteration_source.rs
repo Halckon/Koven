@@ -1,5 +1,7 @@
 //! `for` 来源位置的准入：对象字段与容器元素，顺序容器和 Map 共用。
-use lang_frontend::{ownership_checking::UnitOwnershipPlace, type_checking::UnitCallTarget};
+use lang_frontend::{
+    ownership_checking::UnitOwnershipPlace, parser::StringPart, type_checking::UnitCallTarget,
+};
 
 use super::*;
 
@@ -38,11 +40,30 @@ impl Checker<'_, '_> {
                 || self.stable_index_field_type(source) == Some(container_ty))
     }
 
-    /// `xs.map { … }`、`make()` 这类声明函数调用。
-    pub(super) fn is_function_call(&self, source: ExpressionId) -> bool {
-        self.inputs
+    /// 来源是声明函数的调用结果，且所在函数含字符串插值或 lambda：旧路径两者都不能降级，
+    /// 因此整个函数走 Refine 不会改变旧路径已接受的程序。
+    pub(super) fn is_refine_only_call_source(&self, source: ExpressionId) -> bool {
+        let is_call = self
+            .inputs
             .typed
             .call(self.id(self.ungrouped(source)))
-            .is_some_and(|call| matches!(call.target(), UnitCallTarget::Declaration(_)))
+            .is_some_and(|call| matches!(call.target(), UnitCallTarget::Declaration(_)));
+        let Some(scope) = self.inputs.scope_span().filter(|_| is_call) else {
+            return false;
+        };
+        let expressions = self.inputs.parsed.ast().expressions();
+        expressions.iter().any(|(_, node)| {
+            let span = node.span();
+            scope.source_id() == span.source_id()
+                && scope.start() <= span.start()
+                && span.end() <= scope.end()
+                && match node.payload() {
+                    Expression::Lambda { .. } => true,
+                    Expression::String { parts } => parts
+                        .iter()
+                        .any(|part| matches!(part, StringPart::Interpolation { .. })),
+                    _ => false,
+                }
+        })
     }
 }
