@@ -504,3 +504,74 @@ int main() {
     assert_eq!(run_cpp.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run_cpp.stdout).trim(), "cpp17:42");
 }
+
+#[test]
+fn cli_rejects_file_out_dir_early_and_protects_project_manifest_from_header_overlap() {
+    let dir = TempDir::create("path-safety");
+    let source = dir.path().join("ok.ko");
+    fs::write(&source, "fun id(x: Int): Int = x\n").expect("write ok.ko");
+
+    let blocking_file = dir.path().join("not_a_dir");
+    fs::write(&blocking_file, "occupied").expect("write blocking file");
+
+    let file_out_err = run_kovenc(&[
+        "build",
+        source.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "demo",
+        "--export",
+        "id:demo_id",
+        "--out-dir",
+        blocking_file.to_str().unwrap(),
+    ]);
+    assert_eq!(file_out_err.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&file_out_err.stderr).contains("points to an existing file"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&file_out_err.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&blocking_file).expect("read blocking file"),
+        "occupied"
+    );
+
+    // Project mode must reject `--header-name project.toml` when `--out-dir` is the project dir.
+    let proj_dir = dir.path().join("proj");
+    fs::create_dir_all(proj_dir.join("src")).expect("create proj/src");
+    let manifest = proj_dir.join("project.toml");
+    let manifest_body = "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"guard\"\nsource-roots = [\"src\"]\n";
+    fs::write(&manifest, manifest_body).expect("write project.toml");
+    fs::write(
+        proj_dir.join("src/Lib.ko"),
+        "package guard\n\nfun id(x: Int): Int = x\n",
+    )
+    .expect("write Lib.ko");
+
+    let overlap = run_kovenc(&[
+        "build",
+        "--project",
+        manifest.to_str().unwrap(),
+        "--lib-kind",
+        "static",
+        "--lib-name",
+        "guard",
+        "--header-name",
+        "project.toml",
+        "--export",
+        "guard.id:guard_id",
+        "--out-dir",
+        proj_dir.to_str().unwrap(),
+    ]);
+    assert_ne!(overlap.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&overlap.stderr).contains("overlaps manifest or source"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&overlap.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&manifest).expect("manifest preserved"),
+        manifest_body
+    );
+}

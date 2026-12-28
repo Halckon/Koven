@@ -119,6 +119,20 @@ pub(crate) struct PackagedLibrary {
     pub(crate) link_instructions: String,
 }
 
+/// Returns the platform-specific archive or shared library filename (`lib<name>.a`, `.dylib`, or `.so`).
+pub(crate) fn c_library_artifact_file_name(library_name: &str, kind: LibraryKind) -> String {
+    match kind {
+        LibraryKind::StaticArchive => format!("lib{library_name}.a"),
+        LibraryKind::SharedLibrary => {
+            if cfg!(target_os = "macos") {
+                format!("lib{library_name}.dylib")
+            } else {
+                format!("lib{library_name}.so")
+            }
+        }
+    }
+}
+
 /// Packages a PIC object and validated C ABI export plan into a static (`.a`) or
 /// shared (`.dylib`/`.so`) library alongside its public `.h` header using an
 /// atomic staging directory. On any build/link failure, existing artifacts in
@@ -133,16 +147,7 @@ pub(crate) fn package_c_library(
 
     static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
-    let artifact_file_name = match request.kind {
-        LibraryKind::StaticArchive => format!("lib{}.a", request.library_name),
-        LibraryKind::SharedLibrary => {
-            if cfg!(target_os = "macos") {
-                format!("lib{}.dylib", request.library_name)
-            } else {
-                format!("lib{}.so", request.library_name)
-            }
-        }
-    };
+    let artifact_file_name = c_library_artifact_file_name(request.library_name, request.kind);
 
     fs::create_dir_all(request.output_dir).map_err(|error| LinkerError::Launch {
         driver: request.output_dir.to_path_buf(),

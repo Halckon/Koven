@@ -6,7 +6,7 @@ use crate::{
     MessageFormat,
     bootstrap::{BootstrapError, prepare_single_source},
     format::CommandOutput,
-    linker::{LibraryKind, LibraryPackageRequest, package_c_library},
+    linker::{LibraryKind, LibraryPackageRequest, c_library_artifact_file_name, package_c_library},
     project_build::{ProjectBuildError, emit_project_c_library_object},
     project_command::{TemporaryDirectory, parse_selector},
     unit_build::{UnitBuildError, emit_c_library_object},
@@ -45,6 +45,13 @@ pub(super) fn execute_library_build(
         Ok(parsed) => parsed,
         Err(message) => return usage_error(&message),
     };
+
+    if parsed.out_dir.is_file() {
+        return CommandOutput::error(format!(
+            "error: --out-dir `{}` points to an existing file, expected a directory\n",
+            parsed.out_dir.display()
+        ));
+    }
 
     let temp_dir = match TemporaryDirectory::create() {
         Ok(dir) => dir,
@@ -86,7 +93,14 @@ pub(super) fn execute_library_build(
                 project_exports.push((selector, c_name.clone()));
             }
             let header_output = parsed.out_dir.join(&parsed.header_name);
-            let protected = [object_path.as_path(), header_output.as_path()];
+            let artifact_output = parsed
+                .out_dir
+                .join(c_library_artifact_file_name(&parsed.lib_name, parsed.kind));
+            let protected = [
+                object_path.as_path(),
+                header_output.as_path(),
+                artifact_output.as_path(),
+            ];
             match emit_project_c_library_object(
                 manifest,
                 &project_exports,
@@ -407,6 +421,111 @@ mod tests {
                 .err()
                 .expect("duplicate flag must fail");
             assert!(err.contains(expected), "got: {err}");
+        }
+    }
+
+    #[test]
+    fn missing_required_flags_and_invalid_names_are_rejected() {
+        for (args, expected) in [
+            (
+                &[
+                    "a.ko",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "missing --lib-kind",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "missing --lib-name",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                ][..],
+                "missing --out-dir",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "at least one --export is required",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "bad name",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "invalid --lib-name",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--header-name",
+                    "sub/bad.h",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "invalid --header-name",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--header-name",
+                    ".",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "invalid --header-name",
+            ),
+        ] {
+            let err = parse_library_build_args(&os(args))
+                .err()
+                .expect("invalid invocation must fail");
+            assert!(err.contains(expected), "args={args:?}, got: {err}");
         }
     }
 }
