@@ -71,12 +71,12 @@ fft-cli)
 checkout kissfft mborgerding/kissfft de93ec32a1bed6360d6c37a71bea4d984394bb42
 (cd kissfft && clang -O2 -I. tools/fftutil.c kiss_fft.c kiss_fftr.c kiss_fftnd.c kiss_fftndr.c -lm -o ../bin/fftutil)
 ;;
-cron)
+cron|cron-cli)
 checkout supercronic aptible/supercronic f3c366a413c50a240d91f52df125c3d5d2ad2896
 mkdir "$WORK/cron"
 cp -R supercronic/cronexpr "$WORK/cron/"
 (cd "$WORK/cron" && go mod init github.com/aptible/supercronic && go build -o "$WORK/upstream/bin/cronexpr" ./cronexpr/cronexpr/main.go)
-python3 "$driver" cron 70 cron_cases
+if [[ "$1" == cron ]]; then python3 "$driver" cron 70 cron_cases; fi
 ;;
 lox)
 checkout craftinginterpreters munificent/craftinginterpreters 71981404a0e283ef6a9981fbc9c71c1e57c8f23b
@@ -98,13 +98,32 @@ checkout BLAKE3 BLAKE3-team/BLAKE3 5598db50296ffeb363f7fe37e81c99fa5eb35121
 (cd BLAKE3/b3sum && cargo build --locked --release && cp target/release/b3sum ../../bin/)
 python3 "$driver" hash 1236 hash_cases
 ;;
-level-cli)
-checkout leveldb google/leveldb 29465588d3dfdc80fba5e198037582b8fdb5dd60
+b3-cli)
+checkout BLAKE3 BLAKE3-team/BLAKE3 5598db50296ffeb363f7fe37e81c99fa5eb35121
+(
+    cd BLAKE3/b3sum
+    export CARGO_TARGET_DIR="$WORK/b3-target"
+    cargo test --locked --release --test cli_tests --no-run
+    cp "$CARGO_TARGET_DIR/release/b3sum" ../../bin/
+)
+;;
+level-cli|png-cli)
 # The compiler build image does not include CMake.
 archive https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-linux-x86_64.tar.gz cmake.tar.gz \
     630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
 tar -xzf cmake.tar.gz
 cmake=./cmake-3.31.8-linux-x86_64/bin/cmake
+if [[ "$1" == png-cli ]]; then
+    checkout libpng pnggroup/libpng cd08bc1a156bbea2a981977936c7405d985a06f6
+    checkout zlib madler/zlib 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
+    (cd zlib && CC=clang CFLAGS="-O2 -fPIC" ./configure --static && make -j2 libz.a)
+    "$cmake" -S libpng -B png-build -DPNG_SHARED=ON -DPNG_STATIC=ON -DPNG_TESTS=ON -DPNG_FRAMEWORK=OFF \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DZLIB_LIBRARY="$PWD/zlib/libz.a" \
+        -DZLIB_INCLUDE_DIR="$PWD/zlib"
+    "$cmake" --build png-build --target pngtest png_static -j2
+    exit 0
+fi
+checkout leveldb google/leveldb 29465588d3dfdc80fba5e198037582b8fdb5dd60
 "$cmake" -S leveldb -B level-build -DCMAKE_BUILD_TYPE=Release -DLEVELDB_BUILD_TESTS=OFF \
     -DLEVELDB_BUILD_BENCHMARKS=OFF -DHAVE_SNAPPY=OFF -DHAVE_ZSTD=OFF -DHAVE_CRC32C=OFF -DHAVE_TCMALLOC=OFF
 "$cmake" --build level-build --target leveldbutil -j 3
