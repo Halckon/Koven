@@ -131,18 +131,19 @@ impl Checker<'_> {
         let lambda_id = self.unit_expression(lambda);
         let captures = self.captures_of(lambda).collect::<Vec<_>>();
         for capture in &captures {
-            if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
+            let message = if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
                 && state.borrow_bindings.contains_key(&symbol)
             {
-                self.emit_borrow_binding_diagnostic(
-                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
-                    "borrow result capture continuation is not yet proven",
-                    capture.reference_span(),
-                )?;
+                Some("borrow result capture continuation is not yet proven")
             } else if self.captures_view_parameter(capture)? {
+                Some("capturing a `View` parameter in a closure is not yet supported")
+            } else {
+                None
+            };
+            if let Some(message) = message {
                 self.emit_borrow_binding_diagnostic(
                     crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
-                    "capturing a `View` parameter in a closure is not yet supported",
+                    message,
                     capture.reference_span(),
                 )?;
             }
@@ -358,16 +359,12 @@ impl Checker<'_> {
             .expression_type(lambda_id)
             .and_then(|ty| self.typed.types().get(ty))
             .and_then(|ty| match ty {
-                crate::type_checking::UnitTypeKind::Function { return_type, .. } => {
-                    Some(*return_type)
-                }
+                UnitTypeKind::Function { return_type, .. } => Some(*return_type),
                 _ => None,
             });
         let body_result = if let Some(ty) = result_type
-            && self.typed.types().get(ty)
-                != Some(&crate::type_checking::UnitTypeKind::Builtin(
-                    crate::type_checking::BuiltinType::Unit,
-                )) {
+            && self.typed.types().get(ty) != Some(&UnitTypeKind::Builtin(BuiltinType::Unit))
+        {
             // A MoveOnly tail transfers its result just like an explicit return.
             // Reading it would let a borrowed place leave the lambda as an owner.
             let usage = if self.typed.copyability(ty) == Copyability::MoveOnly {
