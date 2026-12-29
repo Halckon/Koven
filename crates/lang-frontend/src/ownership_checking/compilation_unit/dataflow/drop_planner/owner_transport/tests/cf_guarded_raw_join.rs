@@ -1,5 +1,7 @@
 //! Read the actual prepublication joins of the already refused CF guarded
 //! three-source probe. This is diagnostic evidence, not an admission receipt.
+mod false_local;
+mod third_case;
 use super::super::super::{
     c1_raw_join_probe::{self, Phase, Row},
     model::OwnedValue,
@@ -11,7 +13,9 @@ use crate::{
     ownership_checking::{OwnershipDeferredReason, UnitDropPoint, UnitDropTarget},
     parser::Expression,
     source::Span,
-    type_checking::{BuiltinType, ParameterMode, UnitCallTarget, UnitCallableTarget},
+    type_checking::{
+        BuiltinType, ParameterMode, UnitCallTarget, UnitCallableTarget, UnitStatementId,
+    },
 };
 
 const INNER: &str = "if (takeFirst) { sinkFirst(first) } else { sinkSecond(second) }";
@@ -518,3 +522,290 @@ fn guarded_complementary_split_sinks_report_actual_raw_owner_joins() {
         assert!(refused.validate().is_err());
     }
 }
+
+// Observe exactly the same future-only CLI variants. No new candidate, no
+// clearing markers, and no inference from independently traversed root rows.
+#[test]
+#[ignore = "CF-X01/X02 typed source and raw edge observation only"]
+fn residual_guarded_siblings_report_actual_source_and_owner_boundaries() {
+    let (original, first, second) = original();
+    let cli = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lang-cli/tests/project_cli/complementary_resource_project.rs"
+    ));
+    let literal = |name: &str| {
+        let raw = cli
+            .split_once(&format!("const {name}: &str = \""))
+            .unwrap()
+            .1;
+        let raw = raw.split_once("\";").unwrap().0;
+        raw.replace("\\\"", "\"").replace("\\n", "\n")
+    };
+    let third_sink = literal("THIRD_SINK");
+    for variant in ["EMPTY_FALSE", "RESOURCE_FALSE", "THIRD_FALSE"] {
+        let other = literal(variant);
+        let changed = format!("{OUTER}{other}");
+        let mut caller = original.replacen(OUTER, &changed, 1);
+        let third = variant == "THIRD_FALSE";
+        if third {
+            let anchor = "    val second = Guard(\"second\")\n";
+            assert_eq!(caller.matches(anchor).count(), 1);
+            caller = caller.replacen(anchor, &format!("{anchor}{}", literal("THIRD_ROOT")), 1);
+        }
+        let mut files = vec![
+            ("Main.ko", caller.as_str()),
+            ("SinkFirst.ko", first),
+            ("SinkSecond.ko", second),
+        ];
+        if third {
+            files.push(("SinkThird.ko", third_sink.as_str()));
+        }
+        let fixture = Fixture::new(&files);
+        let source = fixture.source(0);
+        let qualify = |text| UnitExpressionId::new(source, fixture.expression(0, text));
+        let inner = qualify(INNER);
+        let outer = qualify(&changed);
+        let returned = qualify("return");
+        let ast = fixture.parsed[0].ast();
+        let resolution = fixture.names.names().source_units()[source.index()].resolution();
+        for (control, expected) in [(outer, "enabled"), (inner, "takeFirst")] {
+            let Expression::If {
+                condition,
+                else_branch: Some(_),
+                ..
+            } = ast
+                .expressions()
+                .get(control.expression())
+                .unwrap()
+                .payload()
+            else {
+                panic!("actual explicit else control")
+            };
+            let span = ast.expressions().get(*condition).unwrap().span();
+            let [reference] = fixture.names.names().references_at(source, span) else {
+                panic!("exact selector")
+            };
+            assert_eq!(
+                reference.target(),
+                &UnitReferenceTarget::Symbol(fixture.symbol(0, expected))
+            );
+        }
+        let Expression::If {
+            else_branch: Some(else_branch),
+            ..
+        } = ast.expressions().get(outer.expression()).unwrap().payload()
+        else {
+            panic!("actual outer else body")
+        };
+        let else_exit = UnitDropPoint::AfterStatement(UnitStatementId::new(source, *else_branch));
+        let mut moved = vec![
+            ("sinkFirst(first)", "first", "sinkFirst"),
+            ("sinkSecond(second)", "second", "sinkSecond"),
+        ];
+        if third {
+            moved.push(("sinkThird(third)", "third", "sinkThird"));
+        }
+        let mut calls = Vec::new();
+        for (i, (text, name, target_name)) in moved.into_iter().enumerate() {
+            let root = fixture.local(0, name);
+            let call = qualify(text);
+            let descriptor = fixture.typed.types().call(call).unwrap();
+            let [mapping] = descriptor.arguments() else {
+                panic!("one exact Own operand")
+            };
+            assert_eq!(
+                (
+                    mapping.argument_index(),
+                    mapping.parameter_index(),
+                    mapping.mode()
+                ),
+                (0, 0, ParameterMode::Value)
+            );
+            assert_eq!(
+                fixture.typed.types().symbol_type(root),
+                Some(mapping.parameter_type())
+            );
+            assert_eq!(
+                fixture
+                    .typed
+                    .types()
+                    .is_resource_type(mapping.parameter_type()),
+                Some(true)
+            );
+            let UnitCallTarget::Declaration(target) = descriptor.target() else {
+                panic!("direct sibling sink")
+            };
+            let declaration = &fixture.names.names().index().declarations()[target.index()];
+            assert_eq!(
+                (declaration.id(), declaration.source_unit()),
+                (target, fixture.source(i + 1))
+            );
+            assert_eq!(
+                fixture.sources.slice(declaration.name_span()),
+                Ok(target_name)
+            );
+            assert_eq!(
+                fixture
+                    .sources
+                    .source_text(fixture.parsed[i + 1].source_id()),
+                Ok(files[i + 1].1)
+            );
+            let Expression::Call { arguments, .. } =
+                ast.expressions().get(call.expression()).unwrap().payload()
+            else {
+                panic!("actual call syntax")
+            };
+            let [argument] = arguments.as_slice() else {
+                panic!("one actual argument")
+            };
+            let span = ast.expressions().get(argument.value).unwrap().span();
+            let [reference] = fixture.names.names().references_at(source, span) else {
+                panic!("actual root read")
+            };
+            assert_eq!(reference.target(), &UnitReferenceTarget::Symbol(root));
+            calls.push((
+                root,
+                call,
+                UnitExpressionId::new(source, argument.value),
+                UnitCallableTarget::Declaration(target),
+            ));
+        }
+        assert_eq!(
+            calls
+                .iter()
+                .map(|row| row.3)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            calls.len()
+        );
+        let sentinel = fixture.local(0, "sentinel");
+        let mut roots = calls.iter().map(|row| row.0).collect::<Vec<_>>();
+        roots.push(sentinel);
+        let local = (variant == "RESOURCE_FALSE").then(|| fixture.local(0, "branch"));
+        roots.extend(local);
+        let parts = fixture.prepublication_parts();
+        for root in roots {
+            with_fixture_checker(&fixture, &parts, false, |checker| {
+                let declaration = resolution.symbols()[root.symbol().index()].span();
+                let (analyzed, rows) = c1_raw_join_probe::observe(
+                    checker.parsed.source_id(),
+                    root,
+                    [inner, outer],
+                    || checker.run(),
+                );
+                let analyzed = analyzed.expect("actual prepublication traversal");
+                println!(
+                    "CF {variant} independent root={root:?} actual rows={rows:?} diagnostics={:?} deferred={:?} prepared={:?}",
+                    checker.diagnostics,
+                    analyzed.deferred,
+                    analyzed
+                        .prepared_partial_resources
+                        .keys()
+                        .collect::<Vec<_>>()
+                );
+                assert!(
+                    checker.diagnostics.is_empty(),
+                    "actual legal-source diagnostic: {:?}",
+                    checker.diagnostics
+                );
+                for &(source_root, call, argument, target) in &calls {
+                    let proof = observe_normal_resource_move(checker, call, source_root)
+                        .expect("actual synchronous normal Own move");
+                    assert_eq!(
+                        (proof.root, proof.call, proof.argument, proof.target),
+                        (source_root, call, argument, target)
+                    );
+                    if root != source_root {
+                        assert!(observe_normal_resource_move(checker, call, root).is_none());
+                    }
+                }
+                let selected = |control| {
+                    rows.iter()
+                        .filter(|row| {
+                            row.control == Some(control) && row.phase == Phase::BeforeMerge
+                        })
+                        .collect::<Vec<_>>()
+                };
+                for (control, consumed) in [
+                    (
+                        inner,
+                        calls
+                            .iter()
+                            .position(|row| row.0 == root)
+                            .filter(|i| *i < 2),
+                    ),
+                    (outer, calls.get(2).filter(|row| row.0 == root).map(|_| 1)),
+                ] {
+                    let matches = selected(control);
+                    let [row] = matches.as_slice() else {
+                        panic!("actual reached merge {control:?}")
+                    };
+                    assert_eq!(row.outcomes, Some((true, true)));
+                    assert_eq!(row.owners.len(), 2);
+                    if let Some(consumed) = consumed {
+                        assert!(row.owners[consumed].is_none());
+                        retained(row, 1 - consumed, root, declaration);
+                    } else if root == sentinel {
+                        let a = retained(row, 0, root, declaration);
+                        same_retained(a, retained(row, 1, root, declaration));
+                    }
+                }
+                let [finished] = rows
+                    .iter()
+                    .filter(|row| row.phase == Phase::Finished)
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("actual finish row")
+                };
+                if root == sentinel {
+                    let [drop] = finished.drops.as_slice() else {
+                        panic!("independent actual sentinel retirement")
+                    };
+                    assert_eq!(
+                        (drop.target(), drop.point(), drop.value_origin()),
+                        (
+                            UnitDropTarget::Named(root),
+                            UnitDropPoint::ControlTransfer(returned),
+                            declaration
+                        )
+                    );
+                } else if local == Some(root) {
+                    // Branch-local resource must not survive to outer lexical return.
+                    let [drop] = finished.drops.as_slice() else {
+                        panic!("actual single local resource cleanup")
+                    };
+                    assert_eq!(drop.target(), UnitDropTarget::Named(root));
+                    assert_eq!(drop.value_origin(), declaration);
+                    assert_eq!(drop.point(), else_exit);
+                    let before = selected(outer);
+                    let [before] = before.as_slice() else {
+                        panic!("actual outer premerge row")
+                    };
+                    assert!(matches!(before.owners.as_slice(), [None, None]));
+                    let [after] = rows
+                        .iter()
+                        .filter(|row| row.control == Some(outer) && row.phase == Phase::AfterMerge)
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("actual outer postmerge row")
+                    };
+                    assert!(matches!(after.owners.as_slice(), [None]));
+                }
+                // Raw rows are observational. No assertion that marked rows
+                // were sealed or that Refine/LLVM/native succeeded.
+            });
+        }
+        let owned = fixture.shared();
+        println!(
+            "CF {variant} raw publication diagnostics={:?} deferred={:?} prepared={:?}",
+            owned.diagnostics(),
+            owned.deferred(),
+            owned
+                .checked_partial_resource_callers(&fixture.typed)
+                .map(|rows| rows.len())
+        );
+        println!("OBSERVATION ONLY; independent traversals are not a combined receipt");
+    }
+}
+
+mod third_public;

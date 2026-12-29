@@ -18,6 +18,7 @@ mod lexical_marker;
 mod local_range_binding;
 mod loop_observers;
 mod map_field_binding;
+mod plain_lexical_cursor;
 pub(in crate::ssa) use map_field_binding::projected_string_parent;
 #[cfg(test)]
 mod marker_scope_work;
@@ -194,9 +195,10 @@ fn has_dedicated_binding_path(
     }
     if !place.is_root() {
         if let Some(parent) = parent {
-            return Ok(map_field_binding::admitted_child(
-                file, names, typed, facts, fact, parent, place,
-            ));
+            return Ok(facts.1.plain_lexical_cursor.contains(&fact.binding())
+                || map_field_binding::admitted_child(
+                    file, names, typed, facts, fact, parent, place,
+                ));
         }
         let expression = crate::ssa::borrow_result_support::ungroup(
             file,
@@ -295,6 +297,7 @@ struct ScopeIndexes<'facts> {
     prefixes: std::cell::OnceCell<range_prefix::CallPrefixes<'facts>>,
     ends: std::cell::OnceCell<lexical_end::LexicalEnds>,
     map_field_loans: std::cell::OnceCell<map_field_binding::LoanIndex>,
+    plain_lexical_cursor: std::collections::HashSet<UnitSymbolId>,
     markers: std::cell::OnceCell<lexical_marker::LexicalMarkers>,
     fatal_bodies: fatal_range_arm::Bodies,
     fresh_list_borrows: std::cell::OnceCell<
@@ -862,6 +865,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
     let mut nullable = nullable_presence::Observers::new(names, typed, owned, &bindings);
     let mut scope_indexes =
         branch_child_named::prepare(ScopeIndexes::default(), parsed, names, typed, owned);
+    scope_indexes.plain_lexical_cursor = plain_lexical_cursor::prepare(parsed, names, typed, owned);
     let derived_returns = derived_break::prepare(
         &mut scope_indexes,
         parsed,

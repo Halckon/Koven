@@ -56,6 +56,7 @@ mod parameter_open_loop;
 mod range_prefix_trace;
 mod read_only_fixture;
 mod return_origin_lookup;
+mod signed_driver_loan_end;
 mod straight_line_binding_work;
 
 use super::super::super::*;
@@ -91,6 +92,16 @@ fn with_fixture_checker<T>(
     constant_control: bool,
     use_checker: impl FnOnce(&mut Checker<'_>) -> T,
 ) -> T {
+    with_fixture_checker_impl(fixture, parts, constant_control, false, use_checker)
+}
+
+fn with_fixture_checker_impl<T>(
+    fixture: &Fixture,
+    parts: &Parts,
+    constant_control: bool,
+    include_source_registry: bool,
+    use_checker: impl FnOnce(&mut Checker<'_>) -> T,
+) -> T {
     let inputs = fixture.inputs();
     let fields = traversal::collect_field_mutability(&inputs, fixture.names.names()).unwrap();
     let constructions = collect_construction_descriptors(
@@ -121,6 +132,12 @@ fn with_fixture_checker<T>(
     let mut assertions = Vec::new();
     let mut callable_sources = callable_provenance::Collection::default();
     let capture_index = closure::capture_index(&parts.capture.captures, fixture.typed.types());
+    let parsed_sources = include_source_registry.then(|| {
+        inputs
+            .iter()
+            .map(|input| (input.source_id(), input.parsed()))
+            .collect::<std::collections::HashMap<_, _>>()
+    });
     let mut checker = Checker::new(
         &fixture.sources,
         &fixture.parsed[0],
@@ -156,6 +173,7 @@ fn with_fixture_checker<T>(
     .unwrap();
     let list_forms = Default::default();
     checker.list_forms = Some(&list_forms);
+    checker.parsed_sources = parsed_sources.as_ref();
     checker.constant_control = constant_control;
     use_checker(&mut checker)
 }
@@ -670,3 +688,5 @@ mod sequential_closed_transactions;
 mod multi_root_stages;
 
 mod root_write_receipts;
+
+mod rcb_result_raw;

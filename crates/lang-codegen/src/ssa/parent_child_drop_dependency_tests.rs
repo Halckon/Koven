@@ -422,7 +422,15 @@ pub(in crate::ssa) mod products {
                     verify_program(&program).unwrap();
                     let module = &program.modules[0];
                     let caller = module.function(entry).unwrap();
-                    assert_eq!(routes.as_slice(), std::slice::from_ref(&caller.name));
+                    crate::ssa::loan_region_ssa_tests::multi_temporary::assert_inspect_routes(
+                        module,
+                        caller,
+                        &routes,
+                        source,
+                        text,
+                        N,
+                        result_count,
+                    );
                     assert_eq!(receipts.len(), count);
                     assert_eq!(caller.instructions.len(), 5 * N + 1);
                     let mut entities = Vec::new();
@@ -604,7 +612,15 @@ pub(in crate::ssa) mod products {
             verify_program(&program).unwrap();
             crate::llvm::render_verified_program(&program).unwrap();
             let caller = program.modules[0].function(entry).unwrap();
-            assert_eq!(routes.as_slice(), std::slice::from_ref(&caller.name));
+            crate::ssa::loan_region_ssa_tests::multi_temporary::assert_inspect_routes(
+                &program.modules[0],
+                caller,
+                &routes,
+                source,
+                text,
+                2,
+                1,
+            );
             assert_eq!(receipts.len(), 1);
         }
     }

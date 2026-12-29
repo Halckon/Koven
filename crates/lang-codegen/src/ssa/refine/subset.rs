@@ -23,6 +23,8 @@ pub(super) mod named_route;
 mod net_guard_gate_probe;
 mod nullable_when;
 mod ordinary_class_return;
+mod ordinary_driver;
+mod ordinary_identity;
 mod owned_receiver_sequence_route;
 mod pending_callback_exit;
 mod range_borrow;
@@ -47,10 +49,10 @@ mod tagged;
 mod thread;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
-use tagged::receiver;
-
-use std::collections::{BTreeMap, BTreeSet};
-
+use super::{RefineBody, RefineInputs, value_equality::ValueEquality};
+use crate::ssa::{
+    lowering_support::string_literal, unit_plan::resolve_nominal_runtime_field_types,
+};
 use lang_frontend::{
     ast::{ExpressionId, StatementId},
     name_resolution::UnitSymbolId,
@@ -63,12 +65,8 @@ use lang_frontend::{
         UnitNominalSignature, UnitTypeId, UnitTypeKind,
     },
 };
-
-use super::{RefineBody, RefineInputs, value_equality::ValueEquality};
-use crate::ssa::{
-    lowering_support::string_literal, unit_plan::resolve_nominal_runtime_field_types,
-};
-
+use std::collections::{BTreeMap, BTreeSet};
+use tagged::receiver;
 struct Checker<'i, 'a> {
     inputs: &'i RefineInputs<'a>,
     /// Parameters and locals declared so far, with whether they are `var`.
@@ -139,7 +137,6 @@ struct Checker<'i, 'a> {
     /// Multi-arm String matches grant access only to checked shared arguments.
     string_when_arguments: BTreeSet<UnitExpressionId>,
 }
-
 fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> (bool, bool) {
     let mut known: BTreeSet<_> = inputs.parameters.iter().copied().collect();
     if let RefineBody::Lambda(thunk) = &inputs.body {
@@ -302,11 +299,13 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 _ => None,
             },
         );
-    let owned_callable_parameter = pending_owned_parameter.or_else(|| {
-        inputs
-            .thin_owned_worker()
-            .map(|worker| worker.delivery.destination().1)
-    });
+    let owned_callable_parameter = pending_owned_parameter
+        .or_else(|| {
+            inputs
+                .thin_owned_worker()
+                .map(|worker| worker.delivery.destination().1)
+        })
+        .or_else(|| checker.staged_identity_worker_parameter());
     if let Some(owner) = owned_callable_parameter {
         checker.callables.insert(owner);
     }
@@ -471,6 +470,8 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.bounded_result_temporary_borrows().is_some()
                 || checker.bounded_constructed_generic_borrow().is_some()
                 || checker.linear_scalar_body()
+                || checker.literal_or_same_root_string_driver()
+                || checker.r05_owner_driver()
                 || checker.borrowed_receiver_field_arithmetic().is_some()
                 || checker.constructed_receiver_scalar_condition().is_some()
                 || checker.borrowed_value_receiver_call_arithmetic().is_some()
@@ -481,10 +482,13 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
                 || checker.imported_string_print_then_int_return().is_some()
                 || checker.shared_string_scalar_forward().is_some()
                 || checker.direct_owned_parameter_identity()
+                || checker.two_unused_owned_parameter_identity()
                 || checker.empty_owned_class_sink()
                 || checker.empty_shared_class_body()
+                || checker.r05_formal_field_output()
                 || checker.guarded_literal_string_return()
                 || checker.closed_string_binary_return()
+                || checker.unrelated_owned_string_concat()
                 || checker.qualified_super_string_concat().is_some()
         );
     // Private diagnostic for the two original forced-native prefix/while
@@ -554,7 +558,6 @@ pub(super) fn bounded_receiver_call(inputs: &RefineInputs<'_>) -> Option<UnitExp
     };
     Some(UnitExpressionId::new(inputs.source_unit, *expression))
 }
-
 fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
     Checker {
         inputs,
@@ -918,6 +921,9 @@ impl Checker<'_, '_> {
                 }
                 if self.inputs.owned.previous_pick_cleanup(scope).is_some() {
                     return self.previous_pick_scope(scope, &elements);
+                }
+                if self.inputs.owned.retained_map_choice(scope).is_some() {
+                    return self.retained_map_scope(scope, &elements);
                 }
                 if self.inputs.owned.retained_alias_cleanup(scope).is_some() {
                     return self.retained_alias_scope(scope, &elements);

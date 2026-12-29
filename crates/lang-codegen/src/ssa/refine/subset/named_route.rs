@@ -2,6 +2,9 @@
 //! receiver calls, and literal String temporary calls. The complete subset precheck remains mandatory.
 mod independent_call;
 mod local_borrow;
+mod r05_inspect;
+mod r05_owned_sink;
+mod r05_transition;
 #[path = "named_receiver_argument.rs"]
 mod receiver_argument;
 
@@ -119,6 +122,28 @@ impl Checker<'_, '_> {
             && self.unit(inputs.return_type)
             && self.independent_continuing_call(*middle).is_some()
             && let Some(call) = self.named_class_borrow_then_move(*borrow, *transfer, *symbol, ty)
+        {
+            return Some(call);
+        }
+        if let [borrow, middle, transfer] = elements.as_slice()
+            && class
+            && self.ordinary_r05_caller()
+            && !self.unit(inputs.return_type)
+            && inputs.return_type == ty
+            && self.closed_nonresource_class(ty)
+            && self.closed_literal_output(*middle).is_some()
+            && self.strict_r05_short_borrow(*borrow, *symbol, ty).is_some()
+            && let Some(call) = self.named_class_borrow_then_move(*borrow, *transfer, *symbol, ty)
+            && self
+                .strict_r05_move_tail(*transfer, call, *symbol, ty)
+                .is_some()
+        {
+            return Some(call);
+        }
+        if let Some([first, second, transfer]) =
+            r05_transition::exact_repeated_r05_statements(elements)
+            && class
+            && let Some(call) = self.repeated_r05_short_borrow(first, second, transfer, *symbol, ty)
         {
             return Some(call);
         }

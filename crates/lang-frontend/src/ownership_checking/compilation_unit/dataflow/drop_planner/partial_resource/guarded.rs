@@ -1,6 +1,7 @@
 //! One actual guarded complementary pair, jointly observed before the normal
 //! planner intersects owner states. No change to the ordinary state lattice.
 use super::*;
+pub(in crate::ownership_checking::compilation_unit::dataflow::drop_planner) mod triple_probe;
 use crate::{
     ast::ItemId,
     ownership_checking::{
@@ -9,7 +10,7 @@ use crate::{
     },
     parser::{FunctionBody, FunctionForm, Item, NameMarker, VariableKind},
     source::Span,
-    type_checking::{NominalKind, UnitTypeId, UnitTypeKind},
+    type_checking::{NominalKind, UnitStatementId, UnitTypeId, UnitTypeKind},
 };
 
 pub(in super::super) struct Watch {
@@ -219,12 +220,73 @@ impl Watch {
         let Expression::If {
             condition: outer_cond,
             then_branch,
-            else_branch: None,
+            else_branch,
             ..
         } = ast.expressions().get(outer).ok()?.payload()
         else {
             return None;
         };
+        // CF-X01 approved 2026-12-27: existing two-column join, plus either
+        // an authored empty false arm or one lexical resource with inert
+        // String construction and one literal output. It does not transport
+        // the false-arm local, admit another sink, or broaden either selector.
+        let mut false_local = None;
+        let false_arm = else_branch.map(|id| UnitStatementId::new(checker.source_unit, id));
+        if let Some(branch) = else_branch {
+            let Statement::ControlBody { elements } = ast.statements().get(*branch).ok()?.payload()
+            else {
+                return None;
+            };
+            match elements.as_slice() {
+                [] => {}
+                [binding, printed] => {
+                    let (root, formation, origin) = local(checker, *binding)?;
+                    if roots.contains(&root)
+                        || selectors.contains(&root)
+                        || checker.typed.symbol_type(root) != Some(resource)
+                        || !checker.formed_owned_locals.contains(&root)
+                    {
+                        return None;
+                    }
+                    let ctor = checker.typed.construction(formation)?;
+                    let [argument] = ctor.arguments() else {
+                        return None;
+                    };
+                    let node = ast
+                        .expressions()
+                        .get(argument.argument().expression())
+                        .ok()?;
+                    if ctor.expression() != formation
+                        || ctor.result_type() != resource
+                        || argument.argument().source_unit() != checker.source_unit
+                        || argument.parameter_index() != 0
+                        || argument.evaluation_index() != 0
+                        || Some(argument.parameter_type())
+                            != checker.typed.types().builtin(BuiltinType::String)
+                        || !matches!(node.payload(), Expression::String { parts, .. } if parts.iter().all(|part| matches!(part, crate::parser::StringPart::Text(_))))
+                    {
+                        return None;
+                    }
+                    let output = checker.unit_expression(statement_expr(checker, *printed)?);
+                    static_output(checker, output.expression())?;
+                    let desc = checker.typed.call(output)?;
+                    let [mapped] = desc.arguments() else {
+                        return None;
+                    };
+                    if !matches!(desc.target(), UnitCallTarget::External(_))
+                        || mapped.argument_index() != 0
+                        || mapped.parameter_index() != 0
+                        || mapped.mode() != ParameterMode::Borrow
+                        || mapped.crosses_thread()
+                        || !checker.entered_calls.contains(&output)
+                    {
+                        return None;
+                    }
+                    false_local = Some((root, formation, origin, output));
+                }
+                _ => return None,
+            }
+        }
         let inner = arm_expression(checker, *then_branch)?;
         let Expression::If {
             condition: inner_cond,
@@ -297,6 +359,7 @@ impl Watch {
             facts_start: 0,
             output_arg,
             row: PreparedGuardedComplementaryResource {
+                third: None,
                 outer_marker: marker(checker.unit_expression(outer)),
                 conditions,
                 selectors,
@@ -304,6 +367,8 @@ impl Watch {
                 roots,
                 origins,
                 output,
+                false_arm,
+                false_local,
             },
         })
     }
@@ -321,6 +386,21 @@ impl Watch {
         {
             return None;
         }
+        if let Some((root, _, _, output)) = self.row.false_local() {
+            let arg = checker.unit_expression(static_output(checker, output.expression())?);
+            let mut loans = checker.loans.iter().filter(|loan| loan.call() == output);
+            if let Some(loan) = loans.next()
+                && (loan.argument() != arg
+                    || loan.kind() != LoanKind::Shared
+                    || loan.target() != &UnitLoanTarget::Temporary(arg)
+                    || loans.next().is_some())
+            {
+                return None;
+            }
+            if checker.loans.iter().any(|loan| matches!(loan.target(), UnitLoanTarget::Place(place) if place.root() == root)) {
+                return None;
+            }
+        }
         if checker.loans.iter().any(|loan| matches!(loan.target(), UnitLoanTarget::Place(place) if self.row.roots.contains(&place.root()))) {
             return None;
         }
@@ -336,10 +416,10 @@ impl Watch {
         deferred: &[UnitOwnershipDeferredFact],
     ) -> Option<()> {
         let [yes, no] = states else { return None };
-        if !facts.is_empty() {
-            return None;
-        }
         if self.phase == 0 && control == self.inner && deferred.is_empty() {
+            if !facts.is_empty() {
+                return None;
+            }
             let [first, peer, second] = incoming.values.as_slice() else {
                 return None;
             };
@@ -393,6 +473,39 @@ impl Watch {
             let peer = edge.unaffected.first()?;
             let second = &edge.additional.as_ref()?.retained;
             let originals = [&edge.retained, peer, second];
+            match self.row.false_local() {
+                None if facts.is_empty() => {}
+                Some((root, _, origin, output)) => {
+                    let arm = self.row.false_arm()?;
+                    let argument = static_output(checker, output.expression())?;
+                    let literal = checker
+                        .parsed
+                        .ast()
+                        .expressions()
+                        .get(argument)
+                        .ok()?
+                        .span();
+                    // The actual borrowed String temporary retires at print return,
+                    // before the branch-local resource's lexical retirement. Both
+                    // ordinary rows are consumed by Refine; neither is a new carrier.
+                    let expected = [
+                        PlannerDropFact::new(
+                            PlannerDropPoint::CallReturn(output.expression()),
+                            PlannerDropTarget::Temporary(argument),
+                            literal,
+                        ),
+                        PlannerDropFact::new(
+                            PlannerDropPoint::AfterStatement(arm.statement()),
+                            PlannerDropTarget::Named(root),
+                            origin,
+                        ),
+                    ];
+                    if facts != expected {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
             if !exact(incoming, &originals) || !exact(yes, &[peer]) || !exact(no, &originals) {
                 return None;
             }
@@ -503,6 +616,7 @@ impl Preparation {
         // move, loan or cleanup tables is needed.
         if !self.guarded_indexed {
             self.guarded_indexed = true;
+            self.guarded_third_pending = triple_probe::Watch::nominate(checker).map(Box::new);
             let ast = checker.parsed.ast();
             let mut candidates = checker.parsed.roots().iter().filter_map(|&item| {
                 let Item::Function {
@@ -525,6 +639,9 @@ impl Preparation {
                 self.guarded_pending = Some(Box::new(watch));
             }
         }
+        self.guarded_third_watch = self
+            .guarded_third_pending
+            .take_if(|watch| watch.callable() == item);
         self.guarded_watch = self
             .guarded_pending
             .take_if(|watch| watch.callable.item() == item);
@@ -537,6 +654,11 @@ impl Preparation {
         (incoming, states): (&ValueState, &[ValueState]),
         (facts, deferred): (&[PlannerDropFact], &[UnitOwnershipDeferredFact]),
     ) {
+        if let Some(watch) = self.guarded_third_watch.as_mut()
+            && !watch.observe_before(checker, id, reaches, (incoming, states), (facts, deferred))
+        {
+            self.guarded_third_watch = None;
+        }
         if let Some(watch) = self.guarded_watch.as_mut()
             && (reaches != (true, true)
                 || watch
@@ -560,6 +682,11 @@ impl Preparation {
         state: &ValueState,
         deferred: &[UnitOwnershipDeferredFact],
     ) {
+        if let Some(watch) = self.guarded_third_watch.as_mut()
+            && !watch.observe_after(checker, id, state, deferred)
+        {
+            self.guarded_third_watch = None;
+        }
         if let Some(watch) = self.guarded_watch.as_mut()
             && watch
                 .after(checker.unit_expression(id), state, deferred)

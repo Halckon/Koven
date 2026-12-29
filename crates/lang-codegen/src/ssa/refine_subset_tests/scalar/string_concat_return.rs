@@ -189,10 +189,10 @@ fn ordinary_string_concat_reads_owned_operands_before_their_exact_retirement() {
 
     let (result, routed) = route(r#"fun f(own unused: String, text: String): String = text + "x""#);
     assert!(
-        !routed,
-        "an unrelated entry owner cannot authorize this binary"
+        routed,
+        "an exact unused owning entry plus the actual literal retirement authorize this binary"
     );
-    let program = result.expect("ordinary Compatibility still accepts the unrelated owner");
+    let program = result.expect("ordinary Refine accepts the exactly retired unrelated owner");
     crate::ssa::verify::verify_program(&program).unwrap();
     crate::llvm::render_verified_program(&program).unwrap();
 }

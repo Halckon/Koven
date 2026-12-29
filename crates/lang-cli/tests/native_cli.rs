@@ -24,6 +24,8 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/generic_own_callable.rs"]
+mod generic_own_callable;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]

@@ -14,6 +14,7 @@ use crate::{
 
 #[derive(Clone, Copy)]
 pub(super) struct Site {
+    pub(super) root: UnitSymbolId,
     pub(super) call: UnitExpressionId,
     argument: UnitExpressionId,
     pub(super) argument_span: Span,
@@ -130,6 +131,7 @@ impl Site {
             return None;
         }
         Some(Self {
+            root: outer,
             call,
             argument,
             argument_span: operand.span(),
@@ -149,6 +151,7 @@ impl Probe {
                     && site.call == receipt.call()
                     && site.argument == receipt.argument()
                     && site.callee == receipt.callee()
+                    && matches!(receipt.loan().target(), UnitLoanTarget::Place(place) if place.is_root() && place.root() == site.root)
             }
             _ => false,
         }
@@ -182,12 +185,15 @@ impl DropPlanner<'_, '_> {
                 || outer.split.is_none()
                 || outer.transfer_seen
                 || outer.natural
-                || outer.guard.role != TransferExit::Continue
+                || !matches!(
+                    outer.guard.role,
+                    TransferExit::Continue | TransferExit::Break
+                )
                 || self.loop_boundaries != [watch.frame - 1]
                 || !self.checker.entered_calls.contains(&call)
                 || self.checker.call_dispatch.get(&call) != Some(&true)
                 || !self.checker.completed_arguments.contains(&site.argument)
-                || state.pending_borrows.as_slice() != [(id, outer.outer.0)]
+                || state.pending_borrows.as_slice() != [(id, site.root)]
                 || !state.pending_temporaries.is_empty()
                 || !state.pending_capture_borrows.is_empty()
                 || !state.pending_borrow_results.is_empty()
@@ -216,7 +222,7 @@ impl DropPlanner<'_, '_> {
             let place = self.checker.place(site.argument.expression()).ok()??;
             let at = self.iteration_actions.finite_cleanup_checkpoint();
             if !place.is_root()
-                || place.root() != outer.outer.0
+                || place.root() != site.root
                 || loan.call() != site.call
                 || loan.argument() != site.argument
                 || loan.kind() != LoanKind::Shared
@@ -265,6 +271,7 @@ impl DropPlanner<'_, '_> {
                 site.call == observation.site.call
                     && site.argument == observation.site.argument
                     && site.callee == observation.site.callee
+                    && site.root == observation.site.root
             })
             && self.loop_boundaries == [watch.frame - 1]
             && outer.outer_only(state)

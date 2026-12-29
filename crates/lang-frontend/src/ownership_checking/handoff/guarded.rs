@@ -7,22 +7,24 @@ use crate::{
         ValidatedCompilationUnitNames,
     },
     parser::{Expression, FunctionBody, FunctionForm, Item, NameMarker, Statement, VariableKind},
-    type_checking::{UnitExpressionId, UnitItemId},
+    type_checking::{CompilationUnitTypes, UnitExpressionId, UnitItemId, UnitStatementId},
 };
 
 pub(super) fn source_matches(
     inputs: &[SourceUnitInput<'_>],
     names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
     owned: &CompilationUnitOwnership,
     caller: UnitItemId,
     proof: &PreparedPartialResource,
 ) -> bool {
-    check(inputs, names, owned, caller, proof).is_some()
+    check(inputs, names, typed, owned, caller, proof).is_some()
 }
 
 fn check(
     inputs: &[SourceUnitInput<'_>],
     names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
     owned: &CompilationUnitOwnership,
     caller: UnitItemId,
     proof: &PreparedPartialResource,
@@ -80,6 +82,16 @@ fn check(
         return None;
     }
 
+    if row.third_sibling().is_some() {
+        return super::guarded_third::published_matches(
+            inputs,
+            names.names(),
+            typed,
+            owned,
+            caller,
+            proof,
+        );
+    }
     let Item::Function {
         parameters,
         form:
@@ -170,7 +182,7 @@ fn check(
     let Expression::If {
         condition,
         then_branch,
-        else_branch: None,
+        else_branch,
         ..
     } = ast
         .expressions()
@@ -182,7 +194,96 @@ fn check(
     };
     if UnitExpressionId::new(unit, *condition) != row.conditions()[0]
         || arm(*then_branch)? != proof.control()
+        || else_branch.map(|id| UnitStatementId::new(unit, id)) != row.false_arm()
     {
+        return None;
+    }
+    if let Some(branch) = else_branch {
+        let Statement::ControlBody { elements } = ast.statements().get(*branch).ok()?.payload()
+        else {
+            return None;
+        };
+        match (elements.as_slice(), row.false_local()) {
+            ([], None) => {}
+            ([binding, printed], Some((root, formation, origin, output))) => {
+                let Statement::LocalVariable { declaration } =
+                    ast.statements().get(*binding).ok()?.payload()
+                else {
+                    return None;
+                };
+                let Item::Variable {
+                    name,
+                    kind: VariableKind::Val,
+                    initializer,
+                    ..
+                } = ast.items().get(*declaration).ok()?.payload()
+                else {
+                    return None;
+                };
+                if *name != NameMarker::Present(origin)
+                    || symbol_at(*name, SymbolKind::Variable)? != root
+                    || UnitExpressionId::new(unit, *initializer) != formation
+                    || expr(*printed)? != output
+                {
+                    return None;
+                }
+                // The same actual two ordinary cleanup rows that the planner
+                // observed must still exist, in order, at source-qualified points.
+                let Expression::Call { arguments, .. } =
+                    ast.expressions().get(output.expression()).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [argument] = arguments.as_slice() else {
+                    return None;
+                };
+                let literal = ast.expressions().get(argument.value).ok()?;
+                if argument.named_prefix.is_some()
+                    || argument.mode_marker.is_some()
+                    || !matches!(literal.payload(), Expression::String { parts, .. }
+                        if parts.iter().all(|part| matches!(part, crate::parser::StringPart::Text(_))))
+                    || !inside(literal.span())
+                {
+                    return None;
+                }
+                use crate::ownership_checking::{UnitDropPoint, UnitDropTarget};
+                let call_return = UnitDropPoint::CallReturn(output);
+                let lexical_exit =
+                    UnitDropPoint::AfterStatement(UnitStatementId::new(unit, *branch));
+                let temporary =
+                    UnitDropTarget::Temporary(UnitExpressionId::new(unit, argument.value));
+                let named = UnitDropTarget::Named(root);
+                let arm_span = ast.statements().get(*branch).ok()?.span();
+                let actual = owned.drops().iter().copied().filter(|drop| {
+                    let at = drop.value_origin();
+                    drop.point() == call_return
+                        || drop.point() == lexical_exit
+                        || drop.target() == temporary
+                        || drop.target() == named
+                        || (at.source_id() == arm_span.source_id()
+                            && at.start() >= arm_span.start()
+                            && at.end() <= arm_span.end())
+                });
+                if !actual
+                    .map(|drop| {
+                        (
+                            drop.point(),
+                            drop.target(),
+                            drop.value_origin(),
+                            drop.is_conditional_temporary(),
+                        )
+                    })
+                    .eq([
+                        (call_return, temporary, literal.span(), false),
+                        (lexical_exit, named, origin, false),
+                    ])
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    } else if row.false_local().is_some() {
         return None;
     }
     let Expression::If {

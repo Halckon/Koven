@@ -544,11 +544,14 @@ fun main(): Unit { val node = Node(7); f(node); println("after") }"#;
         );
     }
 
-    // An intervening call that actually borrows the same owner is not
-    // independent of the source binding, even though its short loan ends.
+    // An intervening call that borrows the same owner is not independent.
+    // This exact pair uses separate verified short loans before the Move.
     let read_owner = source.replace("inspect(n); sink(n)", "inspect(n); inspect(n); sink(n)");
     let (result, routed) = route(read_owner.split("fun main").next().unwrap());
-    assert!(!routed);
+    assert!(
+        routed,
+        "two independently closed loans then the same owner Move"
+    );
     crate::ssa::verify::verify_program(&result.expect("legal Compatibility neighbor")).unwrap();
 }
 
@@ -663,8 +666,8 @@ fun main(): Unit { val node = Node(7); val kept = f(node); if (kept.n == 7) { pr
     );
     let (result, routed) = route(extra.split("fun main").next().unwrap());
     assert!(
-        !routed,
-        "no route based on an unchecked intermediate effect"
+        routed,
+        "the exact literal effect and actual owned return now use Refine"
     );
     crate::ssa::verify::verify_program(&result.expect("legal Compatibility neighbor")).unwrap();
 }
@@ -793,8 +796,8 @@ fun main(): Unit { val a = A(7); val b = B(9); f(a, b); println("after") }"#;
     );
     let (lowered, refined) = route(extra.split("fun main").next().unwrap());
     assert!(
-        !refined,
-        "an additional statement remains outside the closed forwarding contract"
+        refined,
+        "the exact literal prefix preserves the closed forwarding contract"
     );
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility neighbor")).unwrap();
 }
@@ -920,8 +923,8 @@ fun main(): Unit { val a = A(7); val b = B(8); val c = C(9); f(a, b, c); println
     );
     let (lowered, refined) = route(extra.split("fun main").next().unwrap());
     assert!(
-        !refined,
-        "an additional statement remains outside the closed forwarding contract"
+        refined,
+        "the exact literal prefix preserves the closed forwarding contract"
     );
     crate::ssa::verify::verify_program(&lowered.expect("legal Compatibility neighbor")).unwrap();
 }

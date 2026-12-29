@@ -974,6 +974,8 @@ struct Checker<'a> {
     // This Checker alone appends loans while analyzing one source.
     source_loan_base: usize,
     source_delivery_base: usize,
+    source_construction_base: usize,
+    lp_composite_constructions: std::cell::OnceCell<BTreeMap<UnitExpressionId, Option<usize>>>,
     unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
     relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
     relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,

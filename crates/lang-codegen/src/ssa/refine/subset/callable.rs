@@ -891,6 +891,21 @@ impl Checker<'_, '_> {
                                     })
                         }))
                         || scoped.is_some_and(|site| site.at(argument.parameter_index()).is_some())
+                        // The later argument check must still validate the
+                        // actual callable operand and its concrete SSA layout.
+                        // This is only the same sealed ordinary identity ingress,
+                        // not a general Function storage or Value argument rule.
+                        || values.get(argument.argument_index()).is_some_and(|&value| {
+                            self.inputs
+                                .staged_identity_ingress(
+                                    id,
+                                    self.id(value),
+                                    argument.parameter_index(),
+                                    argument.mode(),
+                                    parameter,
+                                )
+                                .is_some()
+                        })
                         || self.storage_type(parameter)
                         || (argument.mode() == ParameterMode::Borrow
                             && self.view_function(parameter))

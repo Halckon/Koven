@@ -32,7 +32,7 @@ pub(in crate::ssa) struct Rows {
 struct Capture {
     span: Span,
     source_unit: SourceUnitId,
-    source: &'static str,
+    source: String,
     targets: Vec<(UnitSymbolId, UnitExpressionId)>,
     rows: Rows,
 }
@@ -46,7 +46,7 @@ fn record(sources: &SourceMap, span: Span, source_unit: SourceUnitId, f: impl Fn
         if let Some(capture) = slot.as_mut()
             && span == capture.span
             && source_unit == capture.source_unit
-            && sources.source_text(span.source_id()) == Ok(capture.source)
+            && sources.source_text(span.source_id()) == Ok(capture.source.as_str())
         {
             f(&mut capture.rows);
         }
@@ -158,7 +158,7 @@ pub(in crate::ssa) fn observe<T>(
 pub(in crate::ssa) fn observe_bindings<T>(
     span: Span,
     source_unit: SourceUnitId,
-    source: &'static str,
+    source: &str,
     targets: &[(UnitSymbolId, UnitExpressionId)],
     lower: impl FnOnce() -> T,
 ) -> (T, Rows) {
@@ -168,7 +168,7 @@ pub(in crate::ssa) fn observe_bindings<T>(
         slot.replace(Some(Capture {
             span,
             source_unit,
-            source,
+            source: source.to_owned(),
             targets: targets.to_vec(),
             rows: Rows::default(),
         }))

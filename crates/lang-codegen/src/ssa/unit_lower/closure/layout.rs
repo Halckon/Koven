@@ -6,6 +6,7 @@ use lang_frontend::parser::Statement;
 
 mod mutable_pointer_facts;
 mod nested_formal;
+mod three_level;
 use mutable_pointer_facts::MutablePointerLayoutFacts;
 
 #[allow(clippy::too_many_arguments)]
@@ -30,6 +31,7 @@ pub(in crate::ssa) fn declare(
     let mut iteration_elements = None;
     let mut mutable_layout = None;
     let mut callback_arguments = None;
+    let mut three_level_arguments = None;
     for (ordinal, instance) in instances.iter().enumerate() {
         let item =
             lang_frontend::type_checking::UnitItemId::new(instance.source_unit(), instance.item());
@@ -89,7 +91,32 @@ pub(in crate::ssa) fn declare(
                 .iter()
                 .filter(|(_, owner)| strictly_contains(*owner, span));
             let mut thin_parent = None;
-            let enclosing = if let Some(&(lambda, parent_span)) = parents.next() {
+            let first = parents.next();
+            let enclosing = if let (Some(first), Some(second)) = (first, parents.next()) {
+                // This extension is a bounded, independently authenticated chain, not
+                // a general relaxation of the existing two-level environment gate.
+                let (middle, outer) = if strictly_contains(second.1, first.1) {
+                    (first.0, second.0)
+                } else if strictly_contains(first.1, second.1) {
+                    (second.0, first.0)
+                } else {
+                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+                };
+                let middle = UnitExpressionId::new(instance.source_unit(), middle);
+                let outer = UnitExpressionId::new(instance.source_unit(), outer);
+                if parents.next().is_some()
+                    || !instance.substitutions().is_empty()
+                    || instance.key().static_self().is_some()
+                    || !three_level_arguments
+                        .get_or_insert_with(|| {
+                            three_level::ChainIndex::new(parsed_by_source, names, typed, owned)
+                        })
+                        .admits(parsed, names, typed, &references, [outer, middle, id])
+                {
+                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+                }
+                Some(middle)
+            } else if let Some(&(lambda, parent_span)) = first {
                 let parent = UnitExpressionId::new(instance.source_unit(), lambda);
                 let independent = nested::array_initializer(owned, typed, parsed, id);
                 let list = nested::admit(owned, typed, id, parent);
@@ -98,15 +125,14 @@ pub(in crate::ssa) fn declare(
                         nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
                             .map(|shape| (parent_span, shape));
                 }
-                if parents.next().is_some()
-                    || (thin_parent.is_none()
-                        && !list
-                        && !independent
-                        && !callback_arguments
-                            .get_or_insert_with(|| {
-                                nested_formal::Arguments::index(parsed_by_source, typed, owned)
-                            })
-                            .admits(parsed, names, typed, owned, id, parent))
+                if thin_parent.is_none()
+                    && !list
+                    && !independent
+                    && !callback_arguments
+                        .get_or_insert_with(|| {
+                            nested_formal::Arguments::index(parsed_by_source, typed, owned)
+                        })
+                        .admits(parsed, names, typed, owned, id, parent)
                 {
                     return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
                 }

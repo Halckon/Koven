@@ -39,7 +39,5 @@ fn ordinary_scalar_bare_loop_routes_without_nullable_anchor() {
     crate::native_tests::boxed_enum_tests::assert_success(&output, b"ok\n");
 
     let non_scalar = format!("fun f(limit: Int, text: String): Int {{ {BODY} }}");
-    let (result, routed) = route(&non_scalar);
-    assert!(!routed, "non-scalar signature retains Compatibility");
-    crate::ssa::verify::verify_program(&result.unwrap()).unwrap();
+    super::unused_shared_block::assert_refine(&non_scalar, "i + 1");
 }

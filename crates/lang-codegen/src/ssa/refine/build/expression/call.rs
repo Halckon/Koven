@@ -11,12 +11,28 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let call = self.unit(expression);
+        #[cfg(test)]
+        let identity_site = self
+            .inputs
+            .source_plan
+            .staged_identity_body(self.inputs.source_token)
+            .is_some_and(|(authored, worker)| !worker && authored.source.ingress == call);
+        macro_rules! identity_checkpoint {
+            ($stage:literal) => {
+                #[cfg(test)]
+                if identity_site {
+                    eprintln!("RCB05 actual ingress {call:?} {span:?} stage={}", $stage);
+                }
+            };
+        }
+        identity_checkpoint!("enter");
         let descriptor = self
             .inputs
             .typed
             .call(call)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
             .clone();
+        identity_checkpoint!("descriptor");
         if descriptor.arguments().len() != arguments.len() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
@@ -162,6 +178,7 @@ impl Builder<'_, '_> {
             .call_site(self.inputs.source_token, call)
             .is_some_and(|site| site.dispatch_key().is_none());
         let mut call_args = call_args.into_iter();
+        identity_checkpoint!("before-operand");
         while let Some((param_slot, value_expression, call_arg_span, mode, parameter_type)) =
             call_args.next()
         {
@@ -544,6 +561,7 @@ impl Builder<'_, '_> {
                 }
                 return Ok(Lowered::Diverged);
             };
+            identity_checkpoint!("actual-operand-evaluated");
             match mode {
                 ParameterMode::Value => {
                     let parameter = self.c(parameter_type);
@@ -566,6 +584,17 @@ impl Builder<'_, '_> {
                     }
                     let mut value = self.adapt(value, value_expression, parameter)?;
                     value = self.snapshot_binding_if_name(value_expression, value)?;
+                    if let Some(physical) = self.inputs.staged_identity_ingress(
+                        call,
+                        self.unit(value_expression),
+                        param_slot,
+                        mode,
+                        parameter,
+                    ) && (self.body.slots.get(value.0) != Some(&EntityType::Value(physical))
+                        || prefix_only)
+                    {
+                        return Err(error(LoweringErrorKind::MissingFact, call_arg_span));
+                    }
                     if scoped_site.is_some_and(|site| site.at(param_slot).is_some()) {
                         let fail = || error(LoweringErrorKind::UnsupportedNode, call_arg_span);
                         let (root, callable) = self
@@ -638,6 +667,7 @@ impl Builder<'_, '_> {
                     self.repoint_temporary(value_expression, value);
                     delivered.push(value_expression);
                     lowered_slots[param_slot] = Some(value);
+                    identity_checkpoint!("value-physical-and-delivery-slot");
                 }
                 ParameterMode::Borrow => {
                     let loan = self.named_argument_loan(
@@ -722,6 +752,7 @@ impl Builder<'_, '_> {
                 .collect::<Option<Vec<_>>>()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
         };
+        identity_checkpoint!("all-slots");
         for value_expression in delivered {
             let relayed = self.inputs.thin_owned_forward_argument(
                 &descriptor,
@@ -733,6 +764,7 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::MissingFact, span));
             }
         }
+        identity_checkpoint!("delivered");
         let mut receiver_loans = Vec::new();
         let mut invoked_callee = None;
         let return_type = self.c(descriptor.return_type());
@@ -866,6 +898,7 @@ impl Builder<'_, '_> {
                 Lowered::Value(self.typed_value(op, expression)?)
             }
         };
+        identity_checkpoint!("call-result");
         for loan in loans.into_iter().rev() {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
@@ -907,6 +940,7 @@ impl Builder<'_, '_> {
                 self.drops(UnitDropPoint::AfterExpression(self.unit(argument)))?;
             }
         }
+        identity_checkpoint!("finished");
         Ok(result)
     }
 

@@ -23,6 +23,7 @@ mod common_backing_preflight;
 mod conditional_alias;
 mod container_append;
 mod control_bridge_receipt;
+mod cursor_projection;
 #[cfg(test)]
 pub(in crate::ssa) mod initializer_probe;
 #[cfg(test)]
@@ -34,6 +35,7 @@ mod nested_exit_receipt;
 mod nested_resume_receipt;
 #[cfg(test)]
 pub(in crate::ssa) mod net_guard_inner_trace;
+mod ordinary_identity;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support::{
     OwnerFault, observe_owner_actions, with_owner_fault,
@@ -281,6 +283,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) references: &'a BTreeMap<(usize, usize), UnitSymbolId>,
     /// `Some` for a function instance, `None` for a lambda thunk.
     pub(in crate::ssa) function_item: Option<ItemId>,
+    /// Authored nominal owner from an ordinary planned member instance.
+    pub(in crate::ssa) function_owner: Option<DeclarationId>,
     pub(in crate::ssa) body: RefineBody,
     pub(in crate::ssa) return_type: UnitTypeId,
     pub(in crate::ssa) receiver: Option<RefineReceiver>,

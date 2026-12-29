@@ -380,3 +380,140 @@ fn mirrored_complementary_split_siblings_keep_lexical_exit_order_and_move_reject
         assert_no_build_temporaries(negative.path());
     }
 }
+
+// Future CF-X01/X02 observations, not additional SPEC-1437 admissions.
+// Reuse the exact authored guarded sibling fixture and mutate one boundary.
+const GUARDED_SPLIT: &str =
+    "if (enabled) { if (takeFirst) { sinkFirst(first) } else { sinkSecond(second) } }";
+const EMPTY_FALSE: &str = " else {}";
+const RESOURCE_FALSE: &str = " else { val branch = Guard(\"branch\"); println(\"disabled\") }";
+const THIRD_FALSE: &str = " else { sinkThird(third) }";
+const THIRD_ROOT: &str = "    val third = Guard(\"third\")\n";
+const THIRD_SINK: &str = "fun sinkThird(own item: Guard): Unit { println(\"take third\") }\n";
+
+fn cf_residual_caller(other: &str) -> String {
+    let caller = guarded_split_sink_caller();
+    assert_eq!(caller.matches(GUARDED_SPLIT).count(), 1);
+    let caller = caller.replacen(GUARDED_SPLIT, &format!("{GUARDED_SPLIT}{other}"), 1);
+    if other == THIRD_FALSE {
+        let anchor = "    val second = Guard(\"second\")\n";
+        assert_eq!(caller.matches(anchor).count(), 1);
+        caller.replacen(anchor, &format!("{anchor}{THIRD_ROOT}"), 1)
+    } else {
+        caller
+    }
+}
+
+fn write_cf_residual(project: &TestProject, caller: &str, third: bool) {
+    write_split_sink_sources(project, caller);
+    if third {
+        project.write("src/SinkThird.ko", THIRD_SINK);
+    }
+}
+
+fn observe_cf_residual(caller: &str, third: bool, expected: &[u8]) -> bool {
+    let project = TestProject::create("cf-residual-probe");
+    let manifest = project.manifest(&["src"]);
+    write_cf_residual(&project, caller, third);
+    let executable = project.join("observe");
+    let checked = run([
+        OsStr::new("--message-format=json"),
+        OsStr::new("check"),
+        OsStr::new("--project"),
+        manifest.as_os_str(),
+    ]);
+    let built = project_build(&manifest, "main", &executable, Some("json"));
+    println!("CF observation check={checked:?} build={built:?}");
+    assert_no_build_temporaries(project.path());
+    if !checked.status.success() || !built.status.success() {
+        assert!(!built.status.success());
+        assert_eq!(
+            std::fs::symlink_metadata(&executable).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        println!(
+            "UNRESOLVED: actual public rejection, no executable; no Refine or native acceptance"
+        );
+        return false;
+    }
+    assert!(executable.is_file() && checked.stderr.is_empty() && built.stderr.is_empty());
+    let actual = Command::new(&executable)
+        .output()
+        .expect("actual emitted artifact");
+    assert_eq!(actual.status.code(), Some(0));
+    assert!(actual.stderr.is_empty(), "{actual:?}");
+    assert_eq!(actual.stdout, expected);
+    println!("NATIVE-OBSERVED: exact stdout on same artifact; route not inferred");
+    true
+}
+
+fn cf_residual_moved_negatives(caller: &str, third: bool) {
+    let mut moves = vec![
+        ("sinkFirst(first)", "first"),
+        ("sinkSecond(second)", "second"),
+    ];
+    if third {
+        moves.push(("sinkThird(third)", "third"));
+    }
+    let anchor = "println(\"join\")";
+    assert_eq!(caller.matches(anchor).count(), 1);
+    for (reuse, root) in moves {
+        let start = (caller.find(anchor).unwrap() + reuse.find('(').unwrap() + 1) as u64;
+        let project = TestProject::create("cf-residual-moved-negative");
+        let manifest = project.manifest(&["src"]);
+        write_cf_residual(&project, &caller.replacen(anchor, reuse, 1), third);
+        let executable = project.join("must-not-build");
+        for output in [
+            run([
+                OsStr::new("--message-format=json"),
+                OsStr::new("check"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+            ]),
+            project_build(&manifest, "main", &executable, Some("json")),
+        ] {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty() && !executable.exists());
+            assert_no_build_temporaries(project.path());
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let first = stderr
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .find(|d| d["severity"] == "error")
+                .expect("actual diagnostic");
+            let point = &first["primary"];
+            assert!(
+                first["code"] == "L0131"
+                    && point["source"]
+                        .as_str()
+                        .is_some_and(|path| std::path::Path::new(path).file_name()
+                            == Some(OsStr::new("Main.ko")))
+                    && point["byte_start"].as_u64() == Some(start)
+                    && point["byte_end"].as_u64() == Some(start + root.len() as u64),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "CF-X01 actual future boundary observation; not delivery admission"]
+fn cf_x01_explicit_false_and_branch_local_resource_observe_actual_project() {
+    let empty = cf_residual_caller(EMPTY_FALSE);
+    let empty_ok = observe_cf_residual(&empty, false, b"join\nsecond\nsentinel\nfirst\njoin\nsecond\nsentinel\nfirst\ntake second\nsecond\njoin\nsentinel\nfirst\ntake first\nfirst\njoin\nsecond\nsentinel\n");
+    cf_residual_moved_negatives(&empty, false);
+    let branch = cf_residual_caller(RESOURCE_FALSE);
+    let branch_ok = observe_cf_residual(&branch, false, b"disabled\nbranch\njoin\nsecond\nsentinel\nfirst\ndisabled\nbranch\njoin\nsecond\nsentinel\nfirst\ntake second\nsecond\njoin\nsentinel\nfirst\ntake first\nfirst\njoin\nsecond\nsentinel\n");
+    cf_residual_moved_negatives(&branch, false);
+    assert!(
+        empty_ok && branch_ok,
+        "CF-X01 native acceptance remains unresolved"
+    );
+}
+
+#[test]
+fn cf_x02_three_distinct_sibling_sinks_and_sentinel_require_native_project() {
+    let third = cf_residual_caller(THIRD_FALSE);
+    assert!(observe_cf_residual(&third, true, b"take third\nthird\njoin\nsecond\nsentinel\nfirst\ntake third\nthird\njoin\nsecond\nsentinel\nfirst\ntake second\nsecond\njoin\nthird\nsentinel\nfirst\ntake first\nfirst\njoin\nthird\nsecond\nsentinel\n"));
+    cf_residual_moved_negatives(&third, true);
+}

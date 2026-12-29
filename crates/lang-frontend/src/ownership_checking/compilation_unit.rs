@@ -158,7 +158,8 @@ mod prepared_partial_resource;
 use prepared_partial_resource::PreparedResourceReinit;
 #[doc(hidden)]
 pub use prepared_partial_resource::{
-    PreparedGuardedComplementaryResource, PreparedPartialResource, PreparedResourceColumn,
+    PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling, PreparedPartialResource,
+    PreparedResourceColumn,
 };
 mod finite_route;
 pub use dataflow::AlternativeOwnedTerminalPlan;

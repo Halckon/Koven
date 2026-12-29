@@ -509,6 +509,14 @@ impl DropPlanner<'_, '_> {
         );
         #[cfg(test)]
         super::super::cb_retained_map_raw::branch(self, id, &branch_states, false);
+        if reaches_then && reaches_else && !then_terminated && !else_terminated {
+            self.settle_returned_result_capture_choice(
+                id,
+                state,
+                &mut branch_states,
+                branch_fact_start,
+            );
+        }
         *state = self.merge_resource_states(id, branch_states);
         #[cfg(test)]
         super::super::cb_retained_map_raw::branch(self, id, std::slice::from_ref(state), true);
@@ -616,7 +624,17 @@ impl DropPlanner<'_, '_> {
                 state,
             );
         }
+        self.partial_resource.before_guarded_third_return(
+            self.checker,
+            id,
+            value.is_none(),
+            state,
+            &self.facts,
+            &self.resource_deferred,
+        );
         self.drop_all(PlannerDropPoint::ControlTransfer(id), state);
+        self.partial_resource
+            .seal_guarded_third_return(self.checker, id, state, &self.facts);
         if let Some(watch) = guarded {
             self.partial_resource
                 .seal_guarded_return(self.checker, watch, state, &self.facts);

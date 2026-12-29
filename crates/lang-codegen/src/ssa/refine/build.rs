@@ -67,6 +67,7 @@ mod normal_header_return;
 mod open_loop_return;
 mod owner_consumer;
 pub(in crate::ssa) mod partial_resource;
+mod retained_map_choice;
 #[cfg(test)]
 pub(crate) use crate::ssa::lower_frontend_tests::boxed_signature_storage_tests::owner_consumer_test_support;
 mod range_borrow;
@@ -493,6 +494,15 @@ impl Builder<'_, '_> {
                 .find(|(formal, _)| formal == symbol)
             {
                 *ty
+            } else if let Some((formal, physical)) = self.inputs.staged_identity_worker() {
+                if *symbol != formal
+                    || param_index != 0
+                    || *mode != ParameterMode::Value
+                    || hidden.is_some()
+                {
+                    return Err(invalid());
+                }
+                physical
             } else {
                 self.symbol_ssa_type(*symbol, self.inputs.span)?
             };

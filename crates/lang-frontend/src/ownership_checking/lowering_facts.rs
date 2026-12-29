@@ -246,6 +246,22 @@ pub trait UnitLoweringFacts: UnitPreflightFacts + std::fmt::Debug {
         None
     }
 
+    /// Original ordinary Unit retained Map scope; other providers cannot mint it.
+    fn retained_map_choice(
+        &self,
+        _scope: UnitStatementId,
+    ) -> Option<&UnitRetainedMapChoiceReceipt> {
+        None
+    }
+
+    /// The same sealed ordinary receipt by its exact source-qualified Map call.
+    fn retained_map_choice_at(
+        &self,
+        _call: UnitExpressionId,
+    ) -> Option<&UnitRetainedMapChoiceReceipt> {
+        None
+    }
+
     /// Concrete disjoint alternatives for one inline synchronous Map callback.
     fn map_callback_choice(&self, _call: UnitExpressionId) -> Option<&UnitMapCallbackChoice> {
         None

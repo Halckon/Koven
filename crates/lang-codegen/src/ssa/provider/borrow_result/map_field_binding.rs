@@ -238,7 +238,7 @@ pub(in crate::ssa) fn projected_string_parent(
 }
 
 // The immediate consumer retains its existing one-field contract. Only
-// the independently proved lexical child may use the exact two-field path.
+// the independently proved lexical child may use exactly two or three fields.
 #[derive(Clone, Copy)]
 enum ProjectedMapPath {
     Direct,
@@ -392,12 +392,12 @@ fn projected_string_parent_with_path(
                 return false;
             }
         }
-        Some([_, _]) if matches!(path, ProjectedMapPath::LexicalChild) => {}
+        Some([_, _] | [_, _, _]) if matches!(path, ProjectedMapPath::LexicalChild) => {}
         _ => return false,
     }
     // This existing proof authenticates every actual class-field projection
     // in source order, then its formed local root and unique Shared origin.
-    // For the two-field lexical child no weaker prefix is sufficient.
+    // For the bounded lexical child no weaker prefix is sufficient.
     exact_owned_field_with(
         file,
         names,

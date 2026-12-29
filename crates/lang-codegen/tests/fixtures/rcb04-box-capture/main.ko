@@ -1,0 +1,9 @@
+value class P(val x: Int)
+fun readTwice(): Int {
+    val b = Box<P>(P(7))
+    val f: move () -> Int = move { b.value.x }
+    return f() + f()
+}
+fun main(): Unit {
+    if (readTwice() == 14) { println("ok") }
+}

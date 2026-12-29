@@ -683,6 +683,7 @@ pub(in crate::ssa) mod map {
                     }),
                     parent_by_child,
                     must_end_children,
+                    projected_borrow_calls: BTreeSet::new(),
                     flows: LoanFlowAliases::compute(function),
                 }
             }

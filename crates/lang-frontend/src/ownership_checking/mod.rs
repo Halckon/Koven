@@ -31,9 +31,10 @@ mod compilation_unit;
 pub mod kernel_projection;
 
 pub use compilation_unit::{
-    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedLoopResource,
-    PreparedNullableLexicalResource, PreparedPartialResource, PreparedResourceColumn,
-    PreparedWhenResource, UnitBoxSharedArgumentFact, UnitDirectSharedDeclaration,
+    IndexedBorrowPreparation, PreparedGuardedComplementaryResource, PreparedGuardedThirdSibling,
+    PreparedLoopResource, PreparedNullableLexicalResource, PreparedPartialResource,
+    PreparedResourceColumn, PreparedWhenResource, UnitBoxSharedArgumentFact,
+    UnitDirectSharedDeclaration,
 };
 mod const_handoff;
 mod constant;
@@ -353,7 +354,7 @@ pub(crate) use mixed_loop_cleanup::prepare_final_unit;
 pub use mixed_loop_cleanup::prepare_mixed_loop_cleanup as check_with_mixed_loop_cleanup;
 #[doc(hidden)]
 pub use mixed_loop_cleanup::{
-    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopInvariantOuter, MixedLoopOuterBorrow,
-    MixedLoopPeerBirth, MixedLoopPlan, MixedLoopRetainedCallback, MixedLoopSameRoundPeers,
-    MixedLoopTransfer, prepare_mixed_loop_cleanup,
+    MixedLoopCleanupProof, MixedLoopFacts, MixedLoopInvariantOuter, MixedLoopNestedBreak,
+    MixedLoopOuterBorrow, MixedLoopPeerBirth, MixedLoopPlan, MixedLoopRetainedCallback,
+    MixedLoopSameRoundPeers, MixedLoopTransfer, prepare_mixed_loop_cleanup,
 };
