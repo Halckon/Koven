@@ -281,8 +281,10 @@ impl RefineInputs<'_> {
         if !copied && *target != parent {
             return None;
         }
-        // A completed prefix still evaluates the parent. An Abort path has no drop fact.
-        if self.owned.call_may_dispatch(call) == Some(false)
+        // A completed prefix still evaluates the parent. An Abort path has no drop fact,
+        // and neither does a callee that never returns: it takes the parent with it.
+        if (self.owned.call_may_dispatch(call) == Some(false)
+            || self.typed.expression_falls_through(call) == Some(false))
             && self.owned.call_argument_completed(argument)
         {
             return Some((parent.expression(), copied));

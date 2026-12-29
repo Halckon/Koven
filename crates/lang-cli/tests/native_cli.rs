@@ -24,6 +24,8 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/exit_joins.rs"]
+mod exit_joins;
 #[path = "native_cli/first_last_or_null.rs"]
 mod first_last_or_null;
 #[path = "native_cli/generic_own_callable.rs"]

@@ -20,7 +20,6 @@ mod branch_value;
 mod entry_drops;
 mod logical;
 mod map_presence;
-mod terminal_lexical_borrow;
 pub(super) use entry_drops::index_if_entry_drops;
 
 use logical::{ConditionInput, ConditionViews, ProofEdges};
@@ -672,8 +671,6 @@ impl Builder<'_, '_> {
                 self.emit_drops(&facts)?;
                 self.finish_drops(&facts);
             }
-            let terminal_borrow =
-                branch.and_then(|branch| self.terminal_lexical_borrow(branch, block));
             #[cfg(test)]
             super::v1_1501_observation::arm(self, control, index, None);
             let value = match branch {
@@ -681,9 +678,6 @@ impl Builder<'_, '_> {
                 None => Some(None),
             };
             self.expected_nullable = saved_expected;
-            if value.is_none() {
-                self.forget_terminal_lexical_borrow(terminal_borrow);
-            }
             #[cfg(test)]
             super::v1_1501_observation::arm(self, control, index, Some(value.is_some()));
             if value.is_some() {
