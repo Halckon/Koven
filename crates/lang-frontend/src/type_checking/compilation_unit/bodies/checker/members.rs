@@ -783,10 +783,14 @@ impl BodyChecker<'_> {
         }
         let root = match self.signatures.types().get(receiver_type) {
             Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
-            Some(UnitTypeKind::StaticSelf(inner)) => match self.signatures.types().get(*inner) {
-                Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
-                _ => None,
-            },
+            // Only collect diagnostic labels from the root of an already
+            // narrowed case. The actual receiver type and projection stay unchanged.
+            Some(UnitTypeKind::StaticSelf(inner) | UnitTypeKind::EnumCase { root: inner, .. }) => {
+                match self.signatures.types().get(*inner) {
+                    Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         let Some(root) = root else {
