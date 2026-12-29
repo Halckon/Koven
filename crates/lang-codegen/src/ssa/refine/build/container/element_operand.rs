@@ -213,11 +213,17 @@ impl Builder<'_, '_> {
         let receiver = element.receiver.expression();
         let root = self.ungrouped_expr(receiver)?;
         let parent = self.inputs.move_only_element(receiver);
+        // 省略接收者的字段 `ms` 也写成名字，但它是 `this.ms`，不是局部。
+        let projected = self
+            .inputs
+            .typed
+            .aggregate_projection(self.unit(root))
+            .is_some();
         let (owner, mut created, reads) = if let Some(held) = self.held_container(receiver)? {
             (held, Vec::new(), Vec::new())
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
-        } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
+        } else if !projected && let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
                 .get(&symbol)
@@ -231,12 +237,7 @@ impl Builder<'_, '_> {
             };
             self.note_index_receiver(receiver, &loan.1)?;
             loan
-        } else if self
-            .inputs
-            .typed
-            .aggregate_projection(self.unit(root))
-            .is_some()
-        {
+        } else if projected {
             let container_ty = self.expression_type(receiver)?;
             let (loan, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?

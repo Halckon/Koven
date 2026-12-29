@@ -486,10 +486,23 @@ impl Builder<'_, '_> {
         }
         let receiver = descriptor.receiver().expression();
         let receiver_span = self.span(receiver);
-        let Some((source_loan, created, receiver_read)) =
-            self.borrow_call_operand_loan(receiver, None, receiver_span)?
-        else {
-            return Ok(None);
+        let (source_loan, created, receiver_reads) = if let Some(element) =
+            self.inputs.move_only_element(receiver)
+        {
+            // `ms[0].requireValue(k)`：元素留在容器里，借用随结果一同归还。
+            let Some((loan, created, mut reads)) = self.element_loan(&element, receiver_span)?
+            else {
+                return Ok(None);
+            };
+            reads.push(receiver);
+            (loan, created, reads)
+        } else {
+            let Some((loan, created, read)) =
+                self.borrow_call_operand_loan(receiver, None, receiver_span)?
+            else {
+                return Ok(None);
+            };
+            (loan, created, read.into_iter().collect())
         };
         for &loan in &created {
             self.pending_call_loans.push(loan);
@@ -520,7 +533,7 @@ impl Builder<'_, '_> {
         for loan in key_created.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
-        for arg in [receiver_read, key_read].into_iter().flatten() {
+        for arg in receiver_reads.into_iter().chain(key_read) {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
         }
         self.drops(UnitDropPoint::CallReturn(id))?;

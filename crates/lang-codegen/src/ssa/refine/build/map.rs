@@ -520,7 +520,14 @@ impl Builder<'_, '_> {
         let receiver = descriptor.receiver().expression();
         let receiver_span = self.span(receiver);
         let query_loans = self.pending_call_loans.len();
-        let field = self.field_map(receiver)?;
+        let field = if let Some(element) = self.inputs.move_only_element(receiver) {
+            let Some(map) = self.element_map(&element, receiver)? else {
+                return Ok(Lowered::Diverged);
+            };
+            Some(map)
+        } else {
+            self.field_map(receiver)?
+        };
         let view = self.narrowed_view(receiver)?;
         let map_loan = if let Some(field) = &field {
             field.loan

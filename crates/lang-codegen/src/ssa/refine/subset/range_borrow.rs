@@ -527,7 +527,7 @@ impl Checker<'_, '_> {
             false
         };
         let named = self.map_require_receiver(descriptor);
-        if !named && !field_receiver_ok {
+        if !named && !field_receiver_ok && !self.nested_container(receiver) {
             return false;
         }
         if self.expression_type(expression) != Some(self.c(descriptor.value_type())) {

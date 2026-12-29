@@ -13,6 +13,7 @@ use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
     refine::{
+        BorrowedElement,
         body::{ROp, Slot},
         build::{Builder, value::field::OwnerLoan},
     },
@@ -31,17 +32,33 @@ pub(super) struct FieldMap {
 }
 
 impl Builder<'_, '_> {
-    /// 借用字段里的 Map；接收者不是字段时返回 `None`。
+    /// 借用对象字段或 `hs[i].m` 里的 Map；接收者不是字段时返回 `None`。
     pub(super) fn field_map(
         &mut self,
         receiver: ExpressionId,
     ) -> Result<Option<FieldMap>, LoweringError> {
-        if !self.inputs.stable_field_place(receiver) {
+        if !self.inputs.stable_field_place(receiver)
+            && self.inputs.element_field_path(receiver).is_none()
+        {
             return Ok(None);
         }
         let (loan, created, parents) = self.field_projection_loan(receiver, self.span(receiver))?;
         self.pending_call_loans.extend(created);
         Ok(Some(FieldMap { loan, parents }))
+    }
+
+    /// `ms[i].withValue(k, …)`：元素留在容器里，只借用到查询完成。下标提前离开时返回 `None`。
+    pub(super) fn element_map(
+        &mut self,
+        element: &BorrowedElement,
+        receiver: ExpressionId,
+    ) -> Result<Option<FieldMap>, LoweringError> {
+        Ok(self
+            .element_loan(element, self.span(receiver))?
+            .map(|(loan, created, parents)| {
+                self.pending_call_loans.extend(created);
+                FieldMap { loan, parents }
+            }))
     }
 
     /// 查询完成：字段链上各父对象在最后一次使用后析构。

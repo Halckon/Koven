@@ -245,10 +245,12 @@ impl Checker<'_, '_> {
         ok
     }
 
-    /// 就地借用的 Map：具名绑定，或对象的字段。
+    /// 就地借用的 Map：具名绑定、对象的字段，或容器元素及其字段。
     fn borrowed_map_receiver(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
         self.named_map_owner(receiver, map_ty, true).is_some()
-            || (self.inputs.stable_field_place(receiver)
+            || self.nested_container(receiver)
+            || ((self.inputs.stable_field_place(receiver)
+                || self.inputs.element_field_path(receiver).is_some())
                 && self.shared_field_read_type(receiver, None) == Some(map_ty))
     }
 
