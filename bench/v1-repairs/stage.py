@@ -31,7 +31,7 @@ def source_digest(target):
     return digest.hexdigest()
 
 
-def stage(destination, repository, base_only=False, before_fx=False, before_reports=False):
+def stage(destination, repository, base_only=False, before_fx=False, before_reports=False, before_codec=False):
     target = export_survey(destination, repository)
     programs = HERE / "programs"
     # The patches are relative to the pinned export, never to the caller's Git index.
@@ -63,8 +63,94 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                       "458727adc5ef8a0bffc274e1d67f5fc7e5f380f34642e07ec501bb6f9f9028ac")
                 apply(("goawk-utf8",),
                       "b3167b2eec275c9184b561dd9aad649669d34064fa5d1f34715fcccbeae1ec70")
-    for path in programs.glob("*.py"):
-        shutil.copyfile(path, target / path.name)
+                apply(("ledger-next",),
+                      "2ee573ec16698db459e7f0541ea401a3df2c7a888bdd4d209c9c9b3c74916d2b")
+                apply(("http-ranges",),
+                      "01bde4b4ddc7db909dd9efd133380d3bb0ff37b71b12ef2edd9b64315c420a7a")
+                apply(("regex-bytes",),
+                      "3885a747f3b3f1c3898ee8e8b242bcfc81287bb2ea0adf465324bedc3ed0873d")
+                apply(("bolt-bytes",),
+                      "f18a11fe3b7a327b0b9cb43c63ae9f0b93980586035b898b532e0cd9bf4b9330")
+                apply(("fft-pipes",),
+                      "cce71a687d8720c956756ec632c66f53107c0321dda33eb7aafcf735fa6a869b")
+                apply(("fft-long",),
+                      "92be800dc15d97a11526aadad6ed955ab3b8b532a03c1a70f292b5d0f367bffc")
+                apply(("http-schedule",),
+                      "92e86b4c33d332f6c8eba964fb2ad1d4fe4a981bea7e7656abaffa3849144b37")
+                apply(("csv-bytes",),
+                      "ed70a1ac0294446d1897d6c42213b691d1fa56411bb8075645ed4001b6aaf62e")
+                apply(("rg-bytes",),
+                      "abb6ade061dde0a331cdd819b84309da3a05edb6336abe14a00426c5b1010dab")
+                apply(("ledger-posting-date",),
+                      "2ab76e32d999f167c79937ee73030c7e46286afe4b5d4d84a292548a1db43d70")
+                apply(("rg-mode", "level-bytes", "jq-raw"),
+                      "7d1235ac610b2e234a562cd77b7b231fad136c9c56e15d0f89da0918630e8835")
+                apply(("ledger-records", "xsv-order-search"),
+                      "48a61fa23959aa577ef2a3ac125c415724d631be1b0ecc4a4dba6f4e48fba924")
+                apply(("cat-direct", "ledger-zero", "jq-input"),
+                      "23f3fcfdeaa32e40c1423f62de1ed9ae6b3ee64725aff527f1f7ffdbacca9583")
+                if not before_codec:
+                    apply(("png-filter", "cron-time", "b3-output"),
+                          "4bc812ff9a137a18170a2ab2829b74d447f8a27acb4c2553284a04efcd9213bf")
+                    apply(("wc-scan",),
+                          "2335835ceb7fc6f142e6379accd935fb0a6f9821f70cd4d1934782120b56b486")
+                    apply(("stream-inputs",),
+                          "6434952c2160d513e481d8cd834e75678a92ae21f0ba9500e0795e45a4934a2e")
+                    apply(("ledger-terminal",),
+                          "5faa6cda3ea485d98fbec2fd1c2d7c32278428cc3da7c8ecd7d143160a46a226")
+                    apply(("ledger-period", "goawk-priority"),
+                          "1b5d97b944fe75755ba9ad704364de6e5bb8cea7f39509940a7c17d50d59044e")
+                    apply(("kilo-search",),
+                          "dae4a51d183f03021e94feccb8306f671da333379c30be09ae285806f329a29b")
+                    apply(("matrix-read",),
+                          "8662cd7e8b2a8abf1374d215fdb1377256e56f7ad722dcfb331ea29dad98a9e7")
+                    apply(("deflate-tables",),
+                          "316db6a1ab9b30f628223843d77f6445f2df91ca6b5dec20d062b417275cf9b3")
+                    apply(("ledger-recovery",),
+                          "67c420b7a056f895c69913c6332a33c8416507e866c6c7484d4b5acc6e0cf705")
+                    apply(("ledger-conversion", "goawk-properties", "matrix-eight"),
+                          "97e3feeb87dce669d15d1efc0f6e97c52168af9546c90cf572e7f5e308424ac9")
+                    apply(("book-search", "book-pool"),
+                          "a1c7c07b0f5634cdd10241dff34c5b70b23ac88a91e07d124dcaeb5cacb1db65")
+                    apply(("ledger-positions",),
+                          "cd6cf3f6aa4ca67640bb29d8a7b1872be07033f28afc0d178dbde581d0f78e06")
+                    apply(("level-wal",),
+                          "a69f122550be16dbc7fa6ed33904c1af21a5042a7cebe68f02f7b225876d3e50")
+                    apply(("lox-repl",),
+                          "492f31644f57633cb7d9045de7d6c4ab5e50fa02332d124e90ba844b1ae2166b")
+                    apply(("xsv-join",),
+                          "8144f0740ab75a8b1e7827ecdd8c783649a5a0d3de0f74ba4807786a0f8c4fd7")
+                    apply(("xsv-records",),
+                          "e3f0b74f13e57acd9c3c44381dbfdfeadcfb8e02a3e974d4f09650b214039890")
+                    apply(("ledger-revaluation",),
+                          "ab624d2461ddc839147135840c32b9616937db14bbc9f7af57561db42fdabbbe")
+                    apply(("ledger-pricing",),
+                          "dbf1f580e6987c020b09ec29b70e15c4131e3acfb88a150a7f742f43f483c563")
+                    apply(("ledger-history",),
+                          "181ca92deccd4a8d1a8b286a8d4386f2217af96b33aa792a880fe653bbf51e27")
+                    apply(("jq-files",),
+                          "93f21800adbcf52c4035a4b33f8f433e268e3b586776dc37fa5e3a63e23ad54b")
+                    apply(("jq-diagnostics",),
+                          "0075aee8617056eb918984323a56b5cd9dcdf9d41e63f4ebdc8842d43cc0767e")
+                    apply(("goawk-input",),
+                          "7eb017a333741213d46958bd49489ee9735597c61f6d4bb4a7deed8e2d265056")
+                    apply(("ledger-cumulative",),
+                          "ed7765e9380bed6441228c9ff547aebff85ddf946960a773cb1f18f1b1cb61f5")
+                    apply(("ledger-settlements",),
+                          "656933631f909b8e6c64521273e119286269a45ec6d90b6cf6ea3f041727f183")
+                    apply(("decimal-redirection",),
+                          "57ef18fc0a6b7cdc9b6a07505a2b32f22eb05955044a80e86dc2653dbb02c37d")
+                    apply(("cron-bolt",),
+                          "4664acd5c8c018a8d95460209dadd264efd504780f9f940efeee3428eb0d26e6")
+                    apply(("mapreduce-output",),
+                          "80f0f42fa7b6e79c45730e5a11f3dbae6cf3415da9d8df53ff976b6df24a927e")
+    # The frozen scripts include terminal_cases.py for PTY and timer tests.
+    # Keep every original driver available alongside the repair probes.
+    for path in sorted(programs.glob("*.py")):
+        output = target / path.name
+        if output.exists():
+            raise ValueError(f"repair driver would overwrite frozen file: {path.name}")
+        shutil.copyfile(path, output)
     return target
 
 
@@ -80,5 +166,8 @@ if __name__ == "__main__":
                           help="export the a8939eb31 Ledger and positioned WAL sources")
     variants.add_argument("--before-reports", action="store_true",
                           help="export the Ledger report sources merged in PR #997")
+    variants.add_argument("--before-codec", action="store_true",
+                          help="export the program sources before the PNG, cronexpr and b3sum changes")
     args = parser.parse_args()
-    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx, args.before_reports))
+    print(stage(args.destination.resolve(), args.repository, args.base_only, args.before_fx,
+                args.before_reports, args.before_codec))

@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1238 份）"]
+subgraph Garchive["已完成（archive，1262 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1247,6 +1247,30 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1444["S1444<br/>真实程序的原始字节输出"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
+  S1459["S1459<br/>V1 二进制管道与静态服务多连接回放"]
+  S1463["S1463<br/>V1 搜索、CSV 原始字节与分录日估值回放"]
+  S1473["S1473<br/>V1 字节匹配、原始记录和存储回放"]
+  S1478["S1478<br/>V1 流水排序、批次合计与 CSV 二进制字段"]
+  S1490["S1490<br/>V1 PNG 行滤波、定时起点与二进制标准输出回放"]
+  S1494["S1494<br/>V1 Ledger 终值、估值精度与预测截止"]
+  S1495["S1495<br/>V1 Ledger 期间汇总与 GoAWK 正则诊断"]
+  S1496["S1496<br/>V1 终端交互、矩阵取值、解压与 Ledger 估值回放"]
+  S1497["S1497<br/>V1 单位换算、正则属性与矩阵分块"]
+  S1498["S1498<br/>V1 原书搜索与线程池复写"]
+  S1499["S1499<br/>V1 Ledger 持仓损益与历史计价"]
+  S1500["S1500<br/>V1 LevelDB 批次日志写入与恢复"]
+  S1501["S1501<br/>V1 clox 会话恢复与求值栈"]
+  S1502["S1502<br/>V1 xsv 连接与索引回读"]
+  S1503["S1503<br/>V1 Ledger 多批次重估与显示精度"]
+  S1504["S1504<br/>V1 Ledger 历史估值与 jq 文件参数"]
+  S1526["S1526<br/>V1 报表、字符和文件请求的增量对照"]
+  S1527["S1527<br/>V1 输入消费、字节直出与零价重估回放"]
+  S1528["S1528<br/>V1 标准输入程序对照与矩阵目标代码成本"]
+  S1529["S1529<br/>V1 累计分组与命令行文件输入"]
+  S1530["S1530<br/>V1 Ledger 固定报表清单与精度边界"]
+  S1531["S1531<br/>V1 jq 数字比较与 GoAWK 重定向"]
+  S1532["S1532<br/>V1 cronexpr 调度与 bbolt 只读参数"]
+  S1533["S1533<br/>V1 map-reduce 并发管道事件"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -3001,12 +3025,37 @@ S1421 --> S1438
 S1421 --> S1467
 S1422 --> S1434
 S1423 --> S1436
+S1437 --> S1526
+S1444 --> S1526
 S1448 --> S1492
 S1456 --> S1458
 S1456 --> S1464
 S1458 --> S1460
+S1459 --> S1463
 S1461 --> S1462
+S1463 --> S1473
 S1464 --> S1466
+S1473 --> S1478
+S1478 --> S1527
+S1490 --> S1528
+S1494 --> S1495
+S1495 --> S1496
+S1496 --> S1497
+S1497 --> S1498
+S1498 --> S1499
+S1499 --> S1500
+S1500 --> S1501
+S1501 --> S1502
+S1502 --> S1503
+S1503 --> S1504
+S1504 --> S1529
+S1526 --> S1459
+S1527 --> S1490
+S1528 --> S1494
+S1529 --> S1530
+S1530 --> S1531
+S1531 --> S1532
+S1532 --> S1533
 ```
 
 ## 节点链接
@@ -4251,6 +4300,30 @@ S1464 --> S1466
 | SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
 | SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
 | SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
+| SPEC-1459 | archive | [1459-v1-stream-replay.md](1459-v1-stream-replay.md) |
+| SPEC-1463 | archive | [1463-v1-text-replay.md](1463-v1-text-replay.md) |
+| SPEC-1473 | archive | [1473-v1-record-replay.md](1473-v1-record-replay.md) |
+| SPEC-1478 | archive | [1478-v1-report-replay.md](1478-v1-report-replay.md) |
+| SPEC-1490 | archive | [1490-v1-codec-cli-replay.md](1490-v1-codec-cli-replay.md) |
+| SPEC-1494 | archive | [1494-v1-ledger-terminal.md](1494-v1-ledger-terminal.md) |
+| SPEC-1495 | archive | [1495-v1-period-replay.md](1495-v1-period-replay.md) |
+| SPEC-1496 | archive | [1496-v1-terminal-replay.md](1496-v1-terminal-replay.md) |
+| SPEC-1497 | archive | [1497-v1-exchange-patterns.md](1497-v1-exchange-patterns.md) |
+| SPEC-1498 | archive | [1498-v1-rust-book.md](1498-v1-rust-book.md) |
+| SPEC-1499 | archive | [1499-v1-ledger-positions.md](1499-v1-ledger-positions.md) |
+| SPEC-1500 | archive | [1500-v1-leveldb-log.md](1500-v1-leveldb-log.md) |
+| SPEC-1501 | archive | [1501-v1-clox-repl.md](1501-v1-clox-repl.md) |
+| SPEC-1502 | archive | [1502-v1-xsv-join.md](1502-v1-xsv-join.md) |
+| SPEC-1503 | archive | [1503-v1-ledger-revaluation.md](1503-v1-ledger-revaluation.md) |
+| SPEC-1504 | archive | [1504-v1-ledger-history-jq-files.md](1504-v1-ledger-history-jq-files.md) |
+| SPEC-1526 | archive | [1526-v1-program-replay.md](1526-v1-program-replay.md) |
+| SPEC-1527 | archive | [1527-v1-input-replay.md](1527-v1-input-replay.md) |
+| SPEC-1528 | archive | [1528-v1-stream-costs.md](1528-v1-stream-costs.md) |
+| SPEC-1529 | archive | [1529-v1-grouped-reports-and-file-inputs.md](1529-v1-grouped-reports-and-file-inputs.md) |
+| SPEC-1530 | archive | [1530-v1-ledger-report-coverage.md](1530-v1-ledger-report-coverage.md) |
+| SPEC-1531 | archive | [1531-v1-decimal-and-redirection.md](1531-v1-decimal-and-redirection.md) |
+| SPEC-1532 | archive | [1532-v1-schedules-and-bolt-flags.md](1532-v1-schedules-and-bolt-flags.md) |
+| SPEC-1533 | archive | [1533-v1-mapreduce-events.md](1533-v1-mapreduce-events.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

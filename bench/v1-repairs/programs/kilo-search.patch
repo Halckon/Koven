@@ -1,0 +1,48 @@
+--- a/terminal/src/events/editor.ko
++++ b/terminal/src/events/editor.ko
+@@ -207,6 +207,14 @@
+             }
+         } else if (c >= 32 && c < 127 && this.query.byteLength() < 256) this.query = this.query+Char(c).toString()
++        else if (this.match >= 0) return
+         this.match = -1
+         this.seek(1)
++    }
++
++    // Delete edits the query. Only arrows cycle through existing hits.
++    inout fun searchEscape(code: Int): Unit {
++        if (code == 51) this.searchKey(127)
++        else if (this.match < 0 || code == 66 || code == 67) this.seek(1)
++        else if (code == 65 || code == 68) this.seek(-1)
+     }
+
+@@ -222,9 +230,9 @@
+         if (this.escape == 2) {
+             this.escape = 0
+-            if (c == 51 || c == 53 || c == 54) {
++            if (c >= 48 && c <= 57) {
+                 this.escape = c
+                 return false
+             }
+-            if (this.searching) this.seek(if (c == 67 || c == 66) 1 else -1)
++            if (this.searching) this.searchEscape(c)
+             else this.cursor(c)
+             this.quit = 3
+@@ -234,6 +242,7 @@
+             val code = this.escape
+             this.escape = 0
+-            if (c == 126) {
+-                if (code == 51) this.backspace()
++            if (c == 126 && (code == 51 || code == 53 || code == 54)) {
++                if (this.searching) this.searchEscape(code)
++                else if (code == 51) this.backspace()
+                 else this.cursor(code)
+             }
+--- a/terminal/src/events/screen.ko
++++ b/terminal/src/events/screen.ko
+@@ -219,5 +219,5 @@
+                 redraw(state)?
+             }
+-        } else if (line == "T" && state.escape == 1) {
++        } else if (line == "T" && state.escape != 0) {
+             state.escape = 0
+             if (state.searching) state.searchKey(27)

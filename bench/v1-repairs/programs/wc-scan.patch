@@ -1,0 +1,65 @@
+--- a/text/src/wc/wc.ko
++++ b/text/src/wc/wc.ko
+@@ -24,6 +24,10 @@
+         val needWidth = flags.contains("L")
+         val needWords = flags.contains("w")
+         if (!needWidth && !needWords && !flags.contains("l") && !(unicode && flags.contains("m"))) return
++        if (!unicode && !needWidth) {
++            this.scanBytes(data, needWords)
++            return
++        }
+         var inWord = false
+         var col = 0L
+         var i = 0
+@@ -32,15 +36,7 @@
+             i = i + (if (unicode) width(c) else 1)
+             if (unicode && c >= 0) this.chars = this.chars + 1L
+             if (c == 10) this.lines = this.lines + 1L
+-            if (needWords) {
+-                // GNU wc keeps U+001C–001F and U+0085 inside words but splits on U+2060.
+-                val wideSpace = unicode && c >= 128 && (c == 8288 || Char(c).isWhitespace())
+-                if (c == 32 || (c >= 9 && c <= 13) || wideSpace) inWord = false
+-                else if (!inWord) {
+-                    this.words = this.words + 1L
+-                    inWord = true
+-                }
+-            }
++            if (needWords) inWord = this.countWord(c, unicode, inWord)
+             if (needWidth) {
+                 if (c == 10 || c == 13 || c == 12) col = 0L
+                 else if (c == 9) col = col + 8L - col % 8L
+@@ -51,6 +47,21 @@
+         }
+     }
+
++    inout fun scanBytes(data: Array<UByte>, needWords: Boolean): Unit {
++        var inWord = false
++        for (byte in data) {
++            val c = byte.toInt()
++            if (c == 10) this.lines = this.lines + 1L
++            if (needWords) inWord = this.countWord(c, false, inWord)
++        }
++    }
++
++    inout fun countWord(c: Int, unicode: Boolean, inWord: Boolean): Boolean {
++        if (wordSpace(c, unicode)) return false
++        if (!inWord) this.words = this.words + 1L
++        return true
++    }
++
+     inout fun include(row: Counts): Unit {
+         this.lines = this.lines + row.lines
+         this.words = this.words + row.words
+@@ -58,6 +69,12 @@
+         this.chars = this.chars + row.chars
+         if (row.longest > this.longest) this.longest = row.longest
+     }
++}
++
++// GNU wc keeps U+001C–001F and U+0085 inside words but splits on U+2060.
++fun wordSpace(c: Int, unicode: Boolean): Boolean {
++    if (c < 128) return c == 32 || (c >= 9 && c <= 13)
++    return unicode && (c == 8288 || Char(c).isWhitespace())
+ }
+
+ // Common combining marks, CJK and emoji. Full wcwidth depends on the host.

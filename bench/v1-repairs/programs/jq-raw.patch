@@ -1,0 +1,314 @@
+diff --git a/text/src/jq/main.ko b/text/src/jq/main.ko
+--- a/text/src/jq/main.ko
++++ b/text/src/jq/main.ko
+@@ -5,6 +5,7 @@
+ import pattern.segment
+ import runes.scalar
+ import runes.width
++import wire.quote
+
+ fun die(code: Int, message: String): Nothing {
+     val result = stderr.write("jq: "+message+"\n")
+@@ -273,15 +274,27 @@
+     return data
+ }
+
++fun inputLocation(p: Pool): String {
++    val name = inputName(p)
++    return if (name == 0) "<unknown>" else p.text(name)+":"+inputNumber(p).toString()
++}
++
+ fun output(p: Pool, v: Int, o: Options): Result<Unit,IoError> {
+-    if (o.flag("Q")) stdout.write(Char(30).toString())?
+     if ((o.flag("r") || o.flag("j")) && p.kind(v) == 4) {
+         val text = p.text(v)
+-        if (o.flag("0") && text.contains(Char(0).toString())) die(5,"Cannot dump a string containing NUL with --raw-output0")
+-        stdout.write(text)?
+-    } else stdout.write(renderValue(p,v,0,o.width,o.flag("S"),o.flag("a"),p.colors.size > 0))?
+-    if (!o.flag("j")) stdout.write(if (o.flag("0")) Char(0).toString() else "\n")?
++        stdout.write(if (o.flag("a")) quote(text,true) else text)?
++    } else {
++        if (o.flag("Q")) stdout.write(Char(30).toString())?
++        stdout.write(renderValue(p,v,0,o.width,o.flag("S"),o.flag("a"),p.colors.size > 0))?
++    }
++    if (o.flag("0")) stdout.write(Char(0).toString())?
++    else if (!o.flag("j")) stdout.write("\n")?
+     return stdout.flush()
++}
++
++fun writeResults(p: Pool, values: MutableList<Int>, o: Options): Result<Int,IoError> {
++    for (v in values) { output(p,v,o)? }
++    return Ok(if (values.size == 0) -1 else values[values.size-1])
+ }
+
+ public fun run(args: Array<String>): Result<Unit,IoError> {
+@@ -297,24 +310,36 @@
+     if (o.flag("D")) dump(syntax.nodes,filter,p)
+     val data = inputs(o,&p,syntax.nodes)
+     p.data = data
++    val nulDelimited = o.flag("0") && !o.flag("a")
+     var last = -1
++    var rejected = false
+     var once = o.flag("n")
+     while (once || (!o.flag("n") && p.cursor < p.data.size)) {
+         val x = if (once) 0 else p.data[p.cursor]
+         if (x < 0) die(5,"parse error: "+p.text(-x))
+         if (!once) p.cursor = p.cursor+1
+         once = false
+-        val values = runFilter(syntax.nodes,filter,&p,x)
+-        for (v in values) {
+-            last = v
+-            output(p,v,o)?
+-        }
+-        if (p.error >= 0) {
+-            val name = inputName(p)
+-            val location = if (name == 0) "<unknown>" else p.text(name)+":"+inputNumber(p).toString()
+-            die(5,"error (at "+location+"): "+stringOf(p,p.error))
+-        }
+-    }
++        var current = -1
++        if (nulDelimited) {
++            var out = Emission(mutableListOf(),empty(),false,-1,-1)
++            p.steps = 0
++            generate(syntax.nodes,filter.code,&p,x,filter.env,-1,&out)
++            rejected = out.rejected
++            current = writeResults(p,out.values,o)?
++        } else {
++            val values = runFilter(syntax.nodes,filter,&p,x)
++            current = writeResults(p,values,o)?
++        }
++        if (rejected) {
++            stderr.write("jq: error (at "+inputLocation(p)+"): Cannot dump a string containing NUL with --raw-output0 option\n")?
++            p.error = -1
++            continue
++        }
++        if (p.error >= 0) die(5,"error (at "+inputLocation(p)+"): "+stringOf(p,p.error))
++        // -e remembers only the last successful input with output.
++        if (current >= 0) last = current
++    }
++    if (rejected) exitProcess(5)
+     if (o.flag("e") && !truth(last)) exitProcess(if (last < 0) 4 else 1)
+     return stdout.flush()
+ }
+diff --git a/text/src/jq/emission.ko b/text/src/jq/emission.ko
+new file mode 100644
+--- /dev/null
++++ b/text/src/jq/emission.ko
+@@ -0,0 +1,217 @@
++package jq
++import koven.text.*
++
++// Deliver each value through the remaining pipeline before reading another
++// input. Only the terminal raw string can reject the current record.
++value class Receiver(val node: Int, val env: Int, val source: Int, val next: Int, val secondOperand: Boolean)
++class Emission(var pending: MutableList<Receiver>, var values: MutableList<Int>, var rejected: Boolean,
++               var stopped: Int, var failed: Int)
++
++fun finished(p: Pool, out: Emission): Boolean = out.rejected || out.stopped >= 0 || halted(p)
++
++fun deliver(t: MutableList<Node>, inout p: Pool, v: Int, next: Int, inout out: Emission): Unit {
++    if (v < 0 || out.rejected) return
++    if (next < 0) {
++        if (p.kind(v) == 4 && p.text(v).contains(Char(0).toString())) out.rejected = true
++        else out.values.add(v)
++        return
++    }
++    val step = out.pending[next]
++    val id = step.node
++    val env = step.env
++    val tail = step.next
++    val x = step.source
++    val kind = kindAt(t,id)
++    if (kind == "bind") {
++        val local = destructure(t,right(t,id),&p,v,env)
++        generate(t,t[id].c,&p,x,local,tail,&out)
++    } else if (kind == "if") {
++        generate(t,if (truth(v)) right(t,id) else t[id].c,&p,x,env,tail,&out)
++    } else if (kind == "foreach") {
++        val local = destructure(t,right(t,id),&p,v,env)
++        val updates = eval(t,argAt(t,id,1),&p,x,local)
++        if (updates.size == 0) out.pending[next] = Receiver(id,env,0,tail,false)
++        for (acc in updates) {
++            out.pending[next] = Receiver(id,env,acc,tail,false)
++            if (arity(t,id) == 3) generate(t,argAt(t,id,2),&p,acc,local,tail,&out)
++            else deliver(t,&p,acc,tail,&out)
++            if (finished(p,out)) break
++        }
++    } else if (kind == "each") {
++        for (item in iterate(&p,v)) {
++            deliver(t,&p,item,tail,&out)
++            if (finished(p,out)) break
++        }
++    } else if (kind == "call" && nameAt(t,id) == "select") {
++        if (truth(v)) deliver(t,&p,x,tail,&out)
++    } else if (kind == "call") {
++        // A bounded receiver stops its own producer only after every
++        // downstream consumer has seen the last permitted value.
++        out.pending[next] = Receiver(id,env,x-1,tail,false)
++        deliver(t,&p,v,tail,&out)
++        if (x == 1 && !finished(p,out)) out.stopped = next
++    } else if (nameAt(t,id) == "and" || nameAt(t,id) == "or") {
++        if (step.secondOperand || truth(v) == (nameAt(t,id) == "or")) {
++            deliver(t,&p,boolean(truth(v)),tail,&out)
++        } else {
++            val at = out.pending.size
++            out.pending.add(Receiver(id,env,x,tail,true))
++            generate(t,right(t,id),&p,x,env,at,&out)
++            val removed = out.pending.removeLast()
++        }
++    } else if (nameAt(t,id) == "//") {
++        if (truth(v)) {
++            out.pending[next] = Receiver(id,env,1,tail,false)
++            deliver(t,&p,v,tail,&out)
++        }
++    } else if (nameAt(t,id) == "|") generate(t,right(t,id),&p,v,env,tail,&out)
++    else if (step.secondOperand) {
++        val value = if (kind == "index") index(&p,v,x) else binary(&p,nameAt(t,id),v,x)
++        deliver(t,&p,value,tail,&out)
++    } else {
++        // A Cartesian operator requests its left filter for each right value.
++        val at = out.pending.size
++        out.pending.add(Receiver(id,env,v,tail,true))
++        generate(t,left(t,id),&p,x,env,at,&out)
++        val removed = out.pending.removeLast()
++    }
++    // A try on the left of a pipe must not catch the right side's errors.
++    if (p.error >= 0 && out.failed < 0) out.failed = next
++}
++
++fun generate(t: MutableList<Node>, id: Int, inout p: Pool, x: Int, env: Int, next: Int,
++             inout out: Emission): Unit {
++    if (id < 0 || x < 0 || finished(p,out)) return
++    if (p.depth >= 512 || p.steps >= 2000000) unsupported("generator limit")
++    p.depth = p.depth+1
++    p.steps = p.steps+1
++    produce(t,id,t[id],&p,x,env,next,&out)
++    p.depth = p.depth-1
++}
++
++fun produce(t: MutableList<Node>, id: Int, n: Node, inout p: Pool, x: Int, env: Int, next: Int,
++            inout out: Emission): Unit {
++    if (n.kind == "op" && n.name == ",") {
++        generate(t,n.a,&p,x,env,next,&out)
++        generate(t,n.b,&p,x,env,next,&out)
++        return
++    }
++    // Bindings and conditionals resume on the original input. A pipe
++    // resumes on its result. Subscripts evaluate keys before the base.
++    val alternative = n.kind == "op" && n.name == "//"
++    val cartesian = n.kind == "index" || (n.kind == "op" && precedence(n.name) >= 8)
++    val logical = n.kind == "op" && (n.name == "and" || n.name == "or")
++    if (alternative || cartesian || logical || (n.kind == "op" && n.name == "|") || n.kind == "if" ||
++        n.kind == "each" || n.kind == "foreach" ||
++        (n.kind == "bind" && kindAt(t,n.b) != "alt")) {
++        val sources = if (n.kind == "foreach") eval(t,arg(n,0),&p,x,env)
++                      else one(if (alternative) 0 else x)
++        for (source in sources) {
++            val at = out.pending.size
++            out.pending.add(Receiver(id,env,source,next,false))
++            generate(t,if (cartesian) n.b else n.a,&p,x,env,at,&out)
++            val removed = out.pending.removeLast()
++            if (finished(p,out)) break
++            if (alternative && removed.source == 0) generate(t,n.b,&p,x,env,next,&out)
++        }
++        return
++    }
++    if (n.kind == "label") {
++        val label = p.bind(env,"*"+n.name,-1,-1,-1)
++        generate(t,n.a,&p,x,label,next,&out)
++        if (p.special == label) p.special = -1
++        return
++    }
++    if (n.kind == "try") {
++        generate(t,n.a,&p,x,env,next,&out)
++        if (p.error >= 0 && !out.rejected && (out.failed < 0 || out.failed > next)) {
++            out.failed = -1
++            val error = p.error
++            p.error = -1
++            generate(t,n.b,&p,error,env,next,&out)
++        }
++        return
++    }
++    if (n.kind == "def") {
++        val local = p.bind(env,signature(n.name,argc(n)),-1,id,env)
++        generate(t,n.b,&p,x,local,next,&out)
++        return
++    }
++    val limited = next >= 0 && kindAt(t,out.pending[next].node) == "call" &&
++        nameAt(t,out.pending[next].node) != "select"
++    if (n.kind == "call") {
++        var slot = p.lookup(env,signature(n.name,argc(n)))
++        if (slot >= 0 && p.value(slot) == -3) slot = p.closure(slot)
++        if (slot >= 0) {
++            val code = p.function(slot)
++            if (p.value(slot) == -2) {
++                val captured = p.closure(slot)
++                generate(t,code,&p,x,captured,next,&out)
++            } else {
++                for (local in scopes(t,n,&p,x,env,slot)) {
++                    generate(t,left(t,code),&p,x,local,next,&out)
++                    if (finished(p,out)) break
++                }
++            }
++            return
++        }
++        if (n.name == "select" && argc(n) == 1) {
++            val at = out.pending.size
++            out.pending.add(Receiver(id,env,x,next,false))
++            generate(t,arg(n,0),&p,x,env,at,&out)
++            val removed = out.pending.removeLast()
++            return
++        }
++        val firstOnly = n.name == "first" && argc(n) == 1
++        if (firstOnly || (n.name == "limit" && argc(n) == 2)) {
++            val counts = if (firstOnly) one(p.int(1)) else eval(t,arg(n,0),&p,x,env)
++            for (c in counts) {
++                val count = integer(p,c)
++                if (count <= 0) continue
++                val at = out.pending.size
++                out.pending.add(Receiver(id,env,count,next,false))
++                generate(t,arg(n,argc(n)-1),&p,x,env,at,&out)
++                val removed = out.pending.removeLast()
++                if (out.stopped == at) out.stopped = -1
++                if (finished(p,out)) break
++            }
++            return
++        }
++        // repeat can request more input, so advance its body one turn at a time.
++        if (limited && n.name == "repeat" && argc(n) == 1) {
++            while (!finished(p,out)) {
++                val remaining = out.pending[next].source
++                generate(t,arg(n,0),&p,x,env,next,&out)
++                if (out.pending[next].source == remaining) break
++            }
++            return
++        }
++        if (n.name == "inputs" && argc(n) == 0) {
++            while (p.cursor < p.data.size && !finished(p,out)) {
++                val item = consume(&p)
++                deliver(t,&p,item,next,&out)
++            }
++            return
++        }
++    }
++    // A failed fold or collection traversal can leave a provisional
++    // accumulator. Check the error before take could count it as a result.
++    val aggregate = n.kind == "reduce" || (n.kind == "call" &&
++        ((n.name == "last" && argc(n) == 1) || n.name == "isempty" || n.name == "any" ||
++         n.name == "all" || n.name == "IN" || n.name == "add" || n.name == "map" ||
++         n.name == "map_values" || n.name == "with_entries" || n.name == "to_entries" ||
++         n.name == "keys" || n.name == "keys_unsorted" || n.name == "sort" || n.name == "sort_by" ||
++         n.name == "group_by" || n.name == "unique" || n.name == "unique_by" ||
++         n.name == "min" || n.name == "max" || n.name == "min_by" || n.name == "max_by"))
++    val values = if (limited && !aggregate) take(t,id,&p,x,env,out.pending[next].source)
++                 else evaluate(t,id,n,&p,x,env)
++    if (aggregate && p.error >= 0) return
++    // Other filters may already have yielded a prefix before a later error.
++    val pendingError = p.error
++    p.error = -1
++    for (v in values) {
++        deliver(t,&p,v,next,&out)
++        if (finished(p,out)) return
++    }
++    p.error = pendingError
++}
