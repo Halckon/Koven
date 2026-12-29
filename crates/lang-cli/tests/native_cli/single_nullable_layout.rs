@@ -40,8 +40,8 @@ fun main(): Unit { op()
     w(#4)
     i(null)
     i(#5)
-    when (g(0)) { null -> println("null"); else -> println("v") }
-    when (g(1)) { null -> println("null"); else -> println("v") }
+    w(g(0))
+    w(g(1))
     val x = g(1)
     if (x != null) { println("local") }
     println("end") }
@@ -86,6 +86,8 @@ fun main(): Unit { op()
     m[6] = #6
     val r = m.remove(3)
     if (r != null) { println("hit") }
+    val gone = r == null
+    println("${gone}")
     w(take(&m, 3))
     w(take(&m, 4))
     val e = m.remove(4) ?: #7
@@ -98,7 +100,7 @@ fun main(): Unit { op()
     for (x in xs) { w(x) }
     println("${m.size}") }
 "#,
-        b"~1\nop\n~2\nhit\nnull\nv\n~4\nelvis\nbang\nv\nnull\n0\n~6\n~5\n~7\n~3\n",
+        b"~1\nop\n~2\nhit\nfalse\nnull\nv\n~4\nelvis\nbang\nv\nnull\n0\n~6\n~5\n~7\n~3\n",
     );
 }
 
@@ -160,7 +162,7 @@ fun main(): Unit {
     );
 }
 
-/// 两侧都缺值时相等，不读取载荷。
+/// 两侧都缺值时相等，不读取载荷；`remove` 的结果可直接作枚举 `when` 主体。
 #[test]
 fn removed_values_compare_by_presence_then_payload() {
     assert_both_native_entries(
@@ -172,8 +174,12 @@ fun row(k: Int): MutableList<W?> { var m = mutableMapOf<Int, W>()
     xs.add(m.remove(k))
     return xs }
 fun main(): Unit {
-    println("${row(1) == row(1)} ${row(1) == row(2)} ${row(2) == row(3)}") }
+    println("${row(1) == row(1)} ${row(1) == row(2)} ${row(2) == row(3)}")
+    var m = mutableMapOf<Int, W>()
+    m[1] = W.C("a")
+    when (m.remove(1)) { null -> println("null"); else -> println("v") }
+    when (m.remove(1)) { null -> println("null"); else -> println("v") } }
 "#,
-        b"true false true\n",
+        b"true false true\nv\nnull\n",
     );
 }

@@ -848,7 +848,8 @@ impl Builder<'_, '_> {
     }
 
     /// Evaluates a value-form named `null_comparison` on a local binding using
-    /// `AggregateProject { field: 0 }` (for `$map.result.tX`) or `NullableIsNull`.
+    /// `AggregateProject { field: 0 }` (for `$map.result.tX`) or `NullableIsNull` (for an owned
+    /// MoveOnly inline nullable), so its drops are emitted once.
     pub(super) fn named_null_comparison_value(
         &mut self,
         expression: ExpressionId,
@@ -861,7 +862,8 @@ impl Builder<'_, '_> {
         let Some(&owner) = self.bindings.get(&fact.symbol()) else {
             return Ok(None);
         };
-        let nullable_ssa = self.ssa_type(self.c(fact.nullable_type()), span)?;
+        let nullable = self.c(fact.nullable_type());
+        let nullable_ssa = self.ssa_type(nullable, span)?;
         let (presence, true_on_present) = if self.types.map_results.contains_key(&nullable_ssa) {
             (
                 ROp::AggregateProject {
@@ -870,11 +872,12 @@ impl Builder<'_, '_> {
                 },
                 true,
             )
-        } else if matches!(
-            self.types.ssa_types.get(nullable_ssa.index()),
-            Some(crate::ssa::model::SsaTypeKind::InlineNullable { inner, niche: true })
-                if matches!(self.types.ssa_types.get(inner.index()), Some(crate::ssa::model::SsaTypeKind::StringOwner))
-        ) {
+        } else if self.move_only(nullable)
+            && matches!(
+                self.types.ssa_types.get(nullable_ssa.index()),
+                Some(crate::ssa::model::SsaTypeKind::InlineNullable { .. })
+            )
+        {
             (ROp::NullableIsNull { owner }, false)
         } else {
             return Ok(None);
