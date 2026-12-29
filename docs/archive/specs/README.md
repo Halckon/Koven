@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1504：V1 Ledger 历史估值与 jq 文件参数](1504-v1-ledger-history-jq-files.md)。
 - [SPEC-1503：V1 Ledger 多批次重估与显示精度](1503-v1-ledger-revaluation.md)。
 - [SPEC-1502：V1 xsv 连接与索引回读](1502-v1-xsv-join.md)。
 - [SPEC-1501：V1 clox 会话恢复与求值栈](1501-v1-clox-repl.md)。

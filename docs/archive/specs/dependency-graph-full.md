@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1256 份）"]
+subgraph Garchive["已完成（archive，1257 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1265,6 +1265,7 @@ subgraph Garchive["已完成（archive，1256 份）"]
   S1501["S1501<br/>V1 clox 会话恢复与求值栈"]
   S1502["S1502<br/>V1 xsv 连接与索引回读"]
   S1503["S1503<br/>V1 Ledger 多批次重估与显示精度"]
+  S1504["S1504<br/>V1 Ledger 历史估值与 jq 文件参数"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1309,7 +1310,6 @@ subgraph Gactive["现行 active"]
   S1486["S1486<br/>K02 随机差分的目标函数覆盖"]
   S1487["S1487<br/>K02 只读对照的产物来源核验"]
   S1488["S1488<br/>K02 同签名调用的声明与实参归属"]
-  S1504["S1504<br/>V1 Ledger 历史估值与 jq 文件参数"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4299,6 +4299,7 @@ S1503 --> S1504
 | SPEC-1501 | archive | [1501-v1-clox-repl.md](1501-v1-clox-repl.md) |
 | SPEC-1502 | archive | [1502-v1-xsv-join.md](1502-v1-xsv-join.md) |
 | SPEC-1503 | archive | [1503-v1-ledger-revaluation.md](1503-v1-ledger-revaluation.md) |
+| SPEC-1504 | archive | [1504-v1-ledger-history-jq-files.md](1504-v1-ledger-history-jq-files.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4341,7 +4342,6 @@ S1503 --> S1504
 | SPEC-1486 | active | [1486-k02-fuzz-coverage.md](../../specs/active/1486-k02-fuzz-coverage.md) |
 | SPEC-1487 | active | [1487-k02-analysis-identity.md](../../specs/active/1487-k02-analysis-identity.md) |
 | SPEC-1488 | active | [1488-k02-selected-targets.md](../../specs/active/1488-k02-selected-targets.md) |
-| SPEC-1504 | active | [1504-v1-ledger-history-jq-files.md](../../specs/active/1504-v1-ledger-history-jq-files.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
