@@ -282,11 +282,17 @@ impl Checker<'_, '_> {
                     || !descriptor.falls_through()
                     || self.inputs.owned.drops().iter().any(|fact| {
                         fact.point() == UnitDropPoint::BeforeReplacement(assignment_id)
-                            && fact.target()
-                                == UnitDropTarget::ReplacedInout {
-                                    assignment: assignment_id,
-                                    symbol,
-                                }
+                            && matches!(
+                                fact.target(),
+                                UnitDropTarget::ReplacedInout {
+                                    assignment,
+                                    symbol: root,
+                                } | UnitDropTarget::ReplacedCapture {
+                                    assignment,
+                                    symbol: root,
+                                    ..
+                                } if assignment == assignment_id && root == symbol
+                            )
                     })
             }
             None => {
@@ -438,6 +444,7 @@ impl Checker<'_, '_> {
                         && matches!(fact.target(),
                             UnitDropTarget::ReplacedField { assignment: replaced, .. }
                             | UnitDropTarget::ReplacedInout { assignment: replaced, .. }
+                            | UnitDropTarget::ReplacedCapture { assignment: replaced, .. }
                                 if replaced == assignment)
                 }
                 UnitDropPoint::LambdaEntry(lambda) => {
@@ -461,8 +468,8 @@ impl Checker<'_, '_> {
                 UnitDropTarget::Named(_)
                 | UnitDropTarget::Temporary(_)
                 | UnitDropTarget::ReplacedField { .. }
-                | UnitDropTarget::ReplacedInout { .. } => true,
-                UnitDropTarget::ReplacedCapture { .. } => false,
+                | UnitDropTarget::ReplacedInout { .. }
+                | UnitDropTarget::ReplacedCapture { .. } => true,
                 UnitDropTarget::This(owner) => self.inputs.receiver.is_some_and(|receiver| {
                     receiver.owner == owner && receiver.mode == ParameterMode::Value
                 }),

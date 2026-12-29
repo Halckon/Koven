@@ -823,19 +823,28 @@ impl Builder<'_, '_> {
             let assignment = self.unit(assignment);
             let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
             let op = if self.move_only(declared) {
-                if !matches!(facts.as_slice(), [(_, UnitDropTarget::ReplacedInout {
-                    assignment: planned, symbol: root,
-                }, _)] if *planned == assignment && *root == symbol)
-                {
+                if !matches!(
+                    facts.as_slice(),
+                    [(_, UnitDropTarget::ReplacedInout {
+                        assignment: planned, symbol: root,
+                    } | UnitDropTarget::ReplacedCapture {
+                        assignment: planned, symbol: root, ..
+                    }, _)] if *planned == assignment && *root == symbol
+                ) {
                     return Err(error(LoweringErrorKind::MissingFact, span));
                 }
                 self.finish_drops(&facts);
                 ROp::LoanReplace { loan, value: slot }
             } else {
                 if !facts.is_empty()
-                    && !matches!(facts.as_slice(), [(_, UnitDropTarget::ReplacedInout {
-                        assignment: planned, symbol: root,
-                    }, _)] if *planned == assignment && *root == symbol)
+                    && !matches!(
+                        facts.as_slice(),
+                        [(_, UnitDropTarget::ReplacedInout {
+                            assignment: planned, symbol: root,
+                        } | UnitDropTarget::ReplacedCapture {
+                            assignment: planned, symbol: root, ..
+                        }, _)] if *planned == assignment && *root == symbol
+                    )
                 {
                     return Err(error(LoweringErrorKind::InvalidModel, span));
                 }

@@ -285,7 +285,10 @@ impl Checker<'_, '_> {
             && self.inputs.typed.non_null_use(self.id(root)).is_none()
             && self.reference(root).is_some_and(|symbol| {
                 self.known.contains(&symbol)
-                    && self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
+                    && matches!(
+                        self.parameter_mode(symbol),
+                        Some(ParameterMode::Borrow | ParameterMode::Inout)
+                    )
                     && self.symbol_type(symbol).is_some_and(|ty| self.string(ty))
             })
     }
