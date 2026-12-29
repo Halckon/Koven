@@ -492,3 +492,177 @@ fn cli_preserves_existing_header_when_artifact_path_becomes_directory_on_rebuild
         "existing header must stay byte-for-byte intact when artifact path is blocked"
     );
 }
+
+#[test]
+fn cli_rejects_ko_extension_header_name_early_in_single_and_project_modes() {
+    let temp = TempDir::create("koven-c-res-ko-hdr");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x }\n").expect("write entry.ko");
+
+    let proj = temp.path().join("proj");
+    fs::create_dir_all(proj.join("src/p")).expect("create src/p");
+    let manifest = proj.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"p\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write project.toml");
+    fs::write(
+        proj.join("src/p/Api.ko"),
+        "package p\n\nfun f(x: Int): Int { return x }\n",
+    )
+    .expect("write Api.ko");
+
+    let nonexistent_dist = temp.path().join("never_created/dist");
+    for args in [
+        vec![
+            "build".to_owned(),
+            src.display().to_string(),
+            "--lib-kind=static".to_owned(),
+            "--lib-name=demo".to_owned(),
+            "--header-name=api.ko".to_owned(),
+            "--export=f".to_owned(),
+            format!("--out-dir={}", nonexistent_dist.display()),
+        ],
+        vec![
+            "build".to_owned(),
+            format!("--project={}", manifest.display()),
+            "--lib-kind=shared".to_owned(),
+            "--lib-name=demo".to_owned(),
+            "--header-name=API.KO".to_owned(),
+            "--export=p.f:demo_f".to_owned(),
+            format!("--out-dir={}", nonexistent_dist.display()),
+        ],
+    ] {
+        let out = kovenc()
+            .args(&args)
+            .output()
+            .expect("spawn kovenc with .ko header name");
+        assert_eq!(out.status.code(), Some(2), "args={args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("invalid --header-name") && stderr.contains(".ko"),
+            "args={args:?}, stderr:\n{stderr}"
+        );
+    }
+    assert!(
+        !nonexistent_dist.exists(),
+        ".ko header rejection must not create out_dir"
+    );
+}
+
+#[cfg(unix)]
+struct RestoreDirMode(PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreDirMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_preserves_existing_artifacts_when_out_dir_is_read_only_on_rebuild() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::create("koven-c-res-ro-dist");
+    let src_v1 = temp.path().join("v1.ko");
+    let src_v2 = temp.path().join("v2.ko");
+    fs::write(&src_v1, "fun f(x: Int): Int { return x + 1 }\n").expect("write v1.ko");
+    fs::write(&src_v2, "fun f(x: Int): Int { return x + 2 }\n").expect("write v2.ko");
+
+    let dist = temp.path().join("dist");
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src_v1.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=ro_lib",
+                "--export=f:ro_f",
+                &format!("--out-dir={}", dist.display()),
+            ]);
+            cmd
+        },
+        "initial static build",
+    );
+
+    let header_path = dist.join("ro_lib.h");
+    let archive_path = dist.join("libro_lib.a");
+    let header_before = fs::read(&header_path).expect("read v1 header");
+    let archive_before = fs::read(&archive_path).expect("read v1 archive");
+
+    fs::set_permissions(&dist, fs::Permissions::from_mode(0o555)).expect("chmod 0555 dist");
+    let _restore = RestoreDirMode(dist.clone());
+
+    let failed = kovenc()
+        .args([
+            "build",
+            src_v2.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=ro_lib",
+            "--export=f:ro_f_v2",
+            &format!("--out-dir={}", dist.display()),
+        ])
+        .output()
+        .expect("spawn rebuild into read-only dist");
+    assert!(
+        !failed.status.success(),
+        "rebuild into read-only dist must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("library packaging failed"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert_eq!(fs::read(&header_path).expect("h"), header_before);
+    assert_eq!(fs::read(&archive_path).expect("a"), archive_before);
+    let leftovers: Vec<_> = fs::read_dir(&dist)
+        .expect("read dist")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".koven-stage-"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover stage dirs: {leftovers:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_fails_cleanly_when_out_dir_parent_is_read_only_and_cannot_be_created() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::create("koven-c-res-ro-parent");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x }\n").expect("write entry.ko");
+
+    let ro_parent = temp.path().join("ro_parent");
+    fs::create_dir_all(&ro_parent).expect("create ro_parent");
+    fs::set_permissions(&ro_parent, fs::Permissions::from_mode(0o555))
+        .expect("chmod 0555 ro_parent");
+    let _restore = RestoreDirMode(ro_parent.clone());
+
+    let child_dist = ro_parent.join("new_dist");
+    let failed = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=ro_parent_lib",
+            "--export=f",
+            &format!("--out-dir={}", child_dist.display()),
+        ])
+        .output()
+        .expect("spawn build under read-only parent");
+    assert!(
+        !failed.status.success(),
+        "build under read-only parent must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("library packaging failed"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert!(!child_dist.exists(), "child_dist must not exist");
+}
