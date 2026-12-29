@@ -384,12 +384,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     self.drop_branch_exit(id, 0, &mut present);
                 }
                 let mut continuing = vec![present];
-                let usage = if self.checker.elvis_fallback_moves(id) {
-                    DropExpressionUse::Consume
-                } else {
-                    DropExpressionUse::Read
-                };
-                if self.expression(right, usage, state)? {
+                if self.expression(right, self.elvis_fallback_use(id), state)? {
                     if branch_cleanup {
                         self.drop_branch_exit(id, 1, state);
                     }

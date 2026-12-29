@@ -2,41 +2,6 @@
   "version": 1,
   "limitations": [
     {
-      "id": "when-moves-narrowed-owner",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "n1\n"
-    },
-    {
-      "id": "elvis-moves-outer-local",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "d1\n"
-    },
-    {
-      "id": "elvis-borrowed-string",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "d\n"
-    },
-    {
-      "id": "return-block-when",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "x\n"
-    },
-    {
-      "id": "own-param-safe-call",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "3\n"
-    },
-    {
-      "id": "when-nullable-box",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "2\n"
-    },
-    {
-      "id": "nullable-field-temporary-owner",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "2\n"
-    },
-    {
       "id": "lambda-tail-heap-local",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "c2\n"

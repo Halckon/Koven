@@ -143,13 +143,15 @@ impl Checker<'_> {
 
     /// 左侧不是具名所有者时，右侧仍是整个表达式的结果（Guide 09）：MoveOnly 结果由右侧移交，
     /// 与 `if`／`when` 的分支尾值、具名左侧的右侧相同；Copyable 结果只读取。
-    /// 含函数值的类型沿用原有读取路径，它的来源由闭包规则另行跟踪。
+    /// 两类结果沿用原有读取路径：含函数值的类型由闭包规则另行跟踪来源；含类型参数的类型
+    /// 代入后可能是 Copyable，`this.v ?: fallback` 这类方法已被接受并运行。
     pub(super) fn elvis_fallback_moves(&self, expression: ExpressionId) -> bool {
         self.typed
             .expression_type(self.unit_expression(expression))
             .is_some_and(|result| {
                 self.typed.copyability(result) == Copyability::MoveOnly
                     && !self.type_has_closure_storage(result)
+                    && !self.typed.mentions_type_parameter(result)
             })
     }
 

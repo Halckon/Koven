@@ -758,6 +758,7 @@ pub(super) fn owned_call_temporary_join(
             || completed_left::removed_entry(inputs, source, nullable))
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
+        && fallback_is_delivered(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
@@ -823,6 +824,17 @@ fn branch_exits_balanced(
         && absent.iter().all(|&dropped| {
             operand == Some(dropped) || present.contains(&dropped) || viewless(dropped)
         })
+}
+
+/// 右侧是具名位置时，前端须已按移交规划它。含类型参数的结果仍按读取规划（SPEC-1561），
+/// 交付它会留下前端还要析构的绑定。
+fn fallback_is_delivered(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
+    let at = UnitExpressionId::new(inputs.source_unit, position::ungroup_expr(inputs, right));
+    inputs.typed.expression_category(at) == Some(ExpressionCategory::Temporary)
+        || inputs
+            .typed
+            .expression_type(at)
+            .is_some_and(|ty| inputs.concrete(ty) == Some(ty))
 }
 
 /// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
