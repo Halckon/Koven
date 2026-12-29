@@ -169,7 +169,7 @@ impl Builder<'_, '_> {
         Ok(Some(Lowered::Value(result)))
     }
 
-    fn element_loan(
+    pub(in crate::ssa::refine::build) fn element_loan(
         &mut self,
         element: &BorrowedElement,
         span: Span,

@@ -350,7 +350,7 @@ fun main(): Unit { val m = a(D(1))
     val n = b("abc")
     println("x") }
 "#,
-            "UnsupportedNode",
+            "L0145",
         ),
         (
             "run",
@@ -363,7 +363,7 @@ fun main(): Unit { val x = a("abc")
     when (y) { is Ok -> println("${y.success()}")
         is Err -> println(y.error) } }
 "#,
-            "UnsupportedNode",
+            "L0145",
         ),
     ] {
         fs::write(&source, program).unwrap();

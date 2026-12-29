@@ -26,15 +26,24 @@ pub(super) struct FieldTest {
 }
 
 impl Builder<'_, '_> {
-    /// 就地借用字段并执行 `read`；借用归还后才处理读取完成时的析构。
+    /// 就地借用字段或容器元素并执行 `read`；借用归还后才处理读取完成时的析构。
+    /// 元素地址求值离开当前路径时返回 `None`。
     fn with_field_loan<T>(
         &mut self,
         operand: ExpressionId,
         span: Span,
         read: impl FnOnce(&mut Self, Slot) -> Result<T, LoweringError>,
-    ) -> Result<T, LoweringError> {
-        let field = self.ungrouped_expr(operand)?;
-        let (source, loans, receivers) = self.field_projection_loan(field, span)?;
+    ) -> Result<Option<T>, LoweringError> {
+        let (source, loans, receivers) =
+            if let Some(element) = self.inputs.move_only_element(operand) {
+                let Some(loan) = self.element_loan(&element, span)? else {
+                    return Ok(None);
+                };
+                loan
+            } else {
+                let field = self.ungrouped_expr(operand)?;
+                self.field_projection_loan(field, span)?
+            };
         let value = read(self, source)?;
         for loan in loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
@@ -48,7 +57,7 @@ impl Builder<'_, '_> {
         for read in receivers.into_iter().chain(reads.into_iter().rev()) {
             self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
         }
-        Ok(value)
+        Ok(Some(value))
     }
 
     /// `h.next == null`：只读取字段的空标记。
@@ -66,9 +75,12 @@ impl Builder<'_, '_> {
         {
             return Ok(None);
         }
-        let mut result = self.with_field_loan(operand, span, |builder, source| {
+        let Some(mut result) = self.with_field_loan(operand, span, |builder, source| {
             builder.typed_value(ROp::NullableLoanIsNull { source }, expression)
-        })?;
+        })?
+        else {
+            return Ok(Some(Lowered::Diverged));
+        };
         self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
         if operator == BinaryOperator::NotEqual {
             result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
@@ -123,7 +135,6 @@ impl Builder<'_, '_> {
                 tag,
             })
         })
-        .map(Some)
     }
 
     /// 从复制出的可空值读出空标记与 case 标签；空值的标签同样是 `-1`。

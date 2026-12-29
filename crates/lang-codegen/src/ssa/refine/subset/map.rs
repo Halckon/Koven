@@ -25,7 +25,7 @@ mod field_presence_work;
 
 impl Checker<'_, '_> {
     /// A concrete `Map<K, V>` or `MutableMap<K, V>` with supported Hashable keys and any
-    /// non-recursive supported storage value `V`, including nullable scalars and owner handles.
+    /// supported storage value `V`, including nullable scalars and owner handles.
     pub(super) fn map_kv(&self, ty: UnitTypeId) -> Option<(UnitTypeId, UnitTypeId)> {
         self.map_kv_seen(ty, &mut BTreeSet::new())
     }
@@ -51,9 +51,12 @@ impl Checker<'_, '_> {
                 .typed
                 .signatures()
                 .satisfies_hashable_bound(*key)
-            || !active.insert(ty)
         {
             return None;
+        }
+        if !active.insert(ty) {
+            // SPEC-1524：值经 class、值类或枚举回到同一 Map；其余成员由外层那次检查。
+            return Some((*key, *value));
         }
         let nullable_ok = match self.kind(*value) {
             Some(UnitTypeKind::Nullable(inner)) => {

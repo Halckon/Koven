@@ -238,8 +238,7 @@ impl Checker<'_, '_> {
     ) -> bool {
         self.migrated = true;
         (!inline_nullable || !is_this)
-            && (self.value_class(owner_type)
-                || (!inline_nullable && self.move_value_class(owner_type)))
+            && (self.value_class(owner_type) || self.move_value_class(owner_type))
             && self
                 .value_signature(owner_type)
                 .is_some_and(|(nominal, args)| {

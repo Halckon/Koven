@@ -45,7 +45,8 @@ impl Checker<'_, '_> {
             return false;
         };
         if !active.insert(ty) {
-            return false;
+            // class 是固定大小的 handle，经容器或 `?` 回到自身合法；其余字段由外层那次检查。
+            return true;
         }
         let nongeneric = matches!(
             self.kind(ty),

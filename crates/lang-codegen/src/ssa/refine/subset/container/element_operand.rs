@@ -112,7 +112,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn element_operand_place(
+    /// SPEC-1523：`g[1].size`、`g[1][0]` 的内层容器是外层的 MoveOnly 元素，只就地借用。
+    pub(in crate::ssa::refine::subset) fn nested_container(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> bool {
+        self.inputs
+            .move_only_element(receiver)
+            .is_some_and(|element| self.element_operand_place(&element, None))
+    }
+
+    pub(in crate::ssa::refine::subset) fn element_operand_place(
         &mut self,
         element: &BorrowedElement,
         temporary: Option<UnitExpressionId>,

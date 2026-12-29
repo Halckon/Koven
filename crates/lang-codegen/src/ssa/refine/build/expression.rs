@@ -191,7 +191,7 @@ impl Builder<'_, '_> {
             return Ok(Some(lowered));
         }
         if self.inputs.typed.box_value_receiver(id).is_some()
-            && let Some(access) = self.inputs.box_value_access(expression)
+            && let Some(access) = self.box_value_access(expression)
         {
             return self.box_value_copy(access, span).map(Some);
         }

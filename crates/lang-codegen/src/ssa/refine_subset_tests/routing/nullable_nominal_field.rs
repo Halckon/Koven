@@ -95,13 +95,19 @@ fn optional_projection_stays_bounded_to_named_copyable_roots() {
         "fun f(inout row: Row): Point? = row.point",
         "fun f(row: Row?): Point? = if (row != null) row.point else null",
         "fun view(row: Row): borrow Row from row = row\nfun f(row: Row): Point? { borrow val v = view(row); return v.point }",
-        "value class Packet(val guard: Guard, val point: Point?)\nfun f(p: Packet): Point? = p.point",
     ] {
         let source = format!(
             "class Guard\nvalue class Point(val x: Double)\nvalue class Row(val point: Point?)\n{body}"
         );
         assert!(!route(&source).1, "{body}");
     }
+}
+
+/// SPEC-1523：含 MoveOnly 字段的值类同样可复制读取它的 Copyable 可空字段。
+#[test]
+fn a_move_only_value_class_copies_its_optional_field() {
+    let source = "class Guard\nvalue class Point(val x: Double)\nvalue class Packet(val guard: Guard, val point: Point?)\nfun f(p: Packet): Point? = p.point";
+    assert!(route(source).1);
 }
 
 /// SPEC-1370：Copyable 值类链上的可空叶子只复制读取，存在与缺值都保持原值。

@@ -74,7 +74,7 @@ impl DropPlanner<'_, '_> {
         Ok(())
     }
 
-    /// Elvis、`if`、`when` 与 `!!` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
+    /// Elvis、`if`、`when`、`!!` 与 `?` 选出的值由该表达式独占，读完字段后与调用结果一样析构一次。
     fn is_joined_value(&self, expression: ExpressionId) -> Result<bool, OwnershipCheckingError> {
         let node = self.checker.parsed.ast().expressions().get(expression)?;
         Ok(matches!(
@@ -82,6 +82,7 @@ impl DropPlanner<'_, '_> {
             Expression::If { .. }
                 | Expression::When { .. }
                 | Expression::NonNullAssert { .. }
+                | Expression::Propagate { .. }
                 | Expression::Binary {
                     operator: crate::parser::BinaryOperator::Elvis,
                     ..

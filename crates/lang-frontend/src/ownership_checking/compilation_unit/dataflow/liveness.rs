@@ -929,10 +929,10 @@ impl Builder<'_, '_> {
                 let outer_roots = self.index_roots.len();
                 if !index_diverges
                     && self.checker.element_place_descriptor(id)?.is_some()
-                    && let Some(place) = self.checker.place(id)?
+                    && let Some(root) = self.checker.index_read_root(id)?
                 {
                     // The actual element access follows index evaluation.
-                    self.index_roots.push(place.root());
+                    self.index_roots.push(root);
                 }
                 let live = self.expression(index, ExpressionUse::Read, index_after);
                 self.index_roots.truncate(outer_roots);
