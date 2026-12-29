@@ -59,6 +59,14 @@ pub(super) fn execute_library_build(
             parsed.out_dir.display()
         ));
     }
+    if fs::symlink_metadata(&parsed.out_dir).is_ok_and(|meta| meta.file_type().is_symlink())
+        && !parsed.out_dir.is_dir()
+    {
+        return CommandOutput::error(format!(
+            "error: --out-dir `{}` is a dangling symlink, expected a directory\n",
+            parsed.out_dir.display()
+        ));
+    }
 
     let header_output = parsed.out_dir.join(&parsed.header_name);
     if header_output.is_dir() {
@@ -339,7 +347,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let header_name = header_name.unwrap_or_else(|| format!("{lib_name}.h"));
     validate_header_name(&header_name)?;
     let artifact_file_name = c_library_artifact_file_name(&lib_name, kind);
-    if header_name == artifact_file_name {
+    if header_name.eq_ignore_ascii_case(&artifact_file_name) {
         return Err(format!(
             "invalid --header-name `{header_name}`; collides with library artifact `{artifact_file_name}`\n{LIB_BUILD_USAGE}"
         ));
@@ -394,6 +402,7 @@ fn validate_header_name(name: &str) -> Result<(), String> {
         || name.contains('/')
         || name.contains('\\')
         || name.contains("..")
+        || name.ends_with('.')
         || !chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
     {
         return Err(format!(
@@ -670,6 +679,7 @@ mod tests {
             "sub\\a.h",
             "api.ko",
             "API.KO",
+            "api.",
         ] {
             let args = [
                 "a.ko",
@@ -847,42 +857,49 @@ mod tests {
 
     #[test]
     fn rejects_header_name_colliding_with_library_artifact_filename() {
-        let static_err = parse_library_build_args(&os(&[
-            "a.ko",
-            "--lib-kind=static",
-            "--lib-name=demo",
-            "--header-name=libdemo.a",
-            "--export=f",
-            "--out-dir=dist",
-        ]))
-        .err()
-        .expect("static header collision must fail");
-        assert!(
-            static_err.contains("collides with library artifact `libdemo.a`"),
-            "{static_err}"
-        );
+        for static_header in ["libdemo.a", "LIBDEMO.A"] {
+            let static_err = parse_library_build_args(&os(&[
+                "a.ko",
+                "--lib-kind=static",
+                "--lib-name=demo",
+                &format!("--header-name={static_header}"),
+                "--export=f",
+                "--out-dir=dist",
+            ]))
+            .err()
+            .expect("static header collision must fail");
+            assert!(
+                static_err.contains("collides with library artifact `libdemo.a`"),
+                "header={static_header}, got: {static_err}"
+            );
+        }
 
         let shared_artifact = if cfg!(target_os = "macos") {
             "libdemo.dylib"
         } else {
             "libdemo.so"
         };
-        let shared_err = parse_library_build_args(&os(&[
-            "a.ko",
-            "--lib-kind=shared",
-            "--lib-name=demo",
-            &format!("--header-name={shared_artifact}"),
-            "--export=f",
-            "--out-dir=dist",
-        ]))
-        .err()
-        .expect("shared header collision must fail");
-        assert!(
-            shared_err.contains(&format!(
-                "collides with library artifact `{shared_artifact}`"
-            )),
-            "{shared_err}"
-        );
+        for shared_header in [
+            shared_artifact.to_owned(),
+            shared_artifact.to_ascii_uppercase(),
+        ] {
+            let shared_err = parse_library_build_args(&os(&[
+                "a.ko",
+                "--lib-kind=shared",
+                "--lib-name=demo",
+                &format!("--header-name={shared_header}"),
+                "--export=f",
+                "--out-dir=dist",
+            ]))
+            .err()
+            .expect("shared header collision must fail");
+            assert!(
+                shared_err.contains(&format!(
+                    "collides with library artifact `{shared_artifact}`"
+                )),
+                "header={shared_header}, got: {shared_err}"
+            );
+        }
     }
 
     #[test]
