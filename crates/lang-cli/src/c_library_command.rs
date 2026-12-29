@@ -132,7 +132,7 @@ pub(super) fn execute_library_build(
         }
     };
 
-    let header_guard = sanitize_header_guard(&parsed.lib_name);
+    let header_guard = lang_codegen::c_abi::sanitize_library_header_guard(&parsed.lib_name);
     let packaged = match package_c_library(
         LibraryPackageRequest {
             object: &object_path,
@@ -160,20 +160,6 @@ pub(super) fn execute_library_build(
         )
         .into_bytes(),
     )
-}
-
-fn sanitize_header_guard(lib_name: &str) -> String {
-    let sanitized: String = lib_name
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() {
-                ch.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!("KOVEN_{sanitized}_H")
 }
 
 fn split_flag_and_inline_value(arg: &OsString) -> (String, Option<OsString>) {
@@ -460,7 +446,8 @@ fn render_unit_error(error: UnitBuildError, message_format: MessageFormat) -> Co
 mod tests {
     use std::ffi::OsString;
 
-    use super::{parse_library_build_args, sanitize_header_guard};
+    use super::parse_library_build_args;
+    use lang_codegen::c_abi::sanitize_library_header_guard;
 
     fn os(args: &[&str]) -> Vec<OsString> {
         args.iter().map(OsString::from).collect()
@@ -468,8 +455,14 @@ mod tests {
 
     #[test]
     fn header_guard_sanitizes_hyphens_into_valid_c_macro_identifier() {
-        assert_eq!(sanitize_header_guard("my-math-2"), "KOVEN_MY_MATH_2_H");
-        assert_eq!(sanitize_header_guard("demo_lib"), "KOVEN_DEMO_LIB_H");
+        assert_eq!(
+            sanitize_library_header_guard("my-math-2"),
+            "KOVEN_MY_MATH_2_H"
+        );
+        assert_eq!(
+            sanitize_library_header_guard("demo_lib"),
+            "KOVEN_DEMO_LIB_H"
+        );
     }
 
     #[test]

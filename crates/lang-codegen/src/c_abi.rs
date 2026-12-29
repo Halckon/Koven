@@ -589,7 +589,7 @@ impl std::error::Error for CAbiError {}
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
-pub use symbols::validate_c_export_symbol_name;
+pub use symbols::{sanitize_library_header_guard, validate_c_export_symbol_name};
 
 /// Classifies a single SSA function under the v0.1 C ABI contract.
 pub(crate) fn classify_c_fn_abi(

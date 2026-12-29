@@ -127,9 +127,27 @@ pub(super) fn sanitize_header_guard(raw: &str) -> String {
     guard
 }
 
+/// Converts a library name (e.g., `my-math-2`) into a deterministic `KOVEN_<NAME>_H` header guard.
+#[must_use]
+pub fn sanitize_library_header_guard(lib_name: &str) -> String {
+    let sanitized: String = lib_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("KOVEN_{sanitized}_H")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{sanitize_header_guard, validate_c_export_symbol_name};
+    use super::{
+        sanitize_header_guard, sanitize_library_header_guard, validate_c_export_symbol_name,
+    };
     use crate::c_abi::CAbiError;
 
     #[test]
@@ -138,6 +156,15 @@ mod tests {
         assert_eq!(sanitize_header_guard(""), "KOVEN_");
         assert_eq!(sanitize_header_guard("my-lib/v1"), "MY_LIB_V1");
         assert_eq!(sanitize_header_guard("KOVEN_DEMO_H"), "KOVEN_DEMO_H");
+        assert_eq!(
+            sanitize_library_header_guard("my-math-2"),
+            "KOVEN_MY_MATH_2_H"
+        );
+        assert_eq!(sanitize_library_header_guard("2d_math"), "KOVEN_2D_MATH_H");
+        assert_eq!(
+            sanitize_library_header_guard("demo_lib"),
+            "KOVEN_DEMO_LIB_H"
+        );
     }
 
     #[test]
@@ -145,6 +172,14 @@ mod tests {
         assert_eq!(
             validate_c_export_symbol_name("_Static_assert"),
             Err(CAbiError::InvalidCIdentifier("_Static_assert".to_owned()))
+        );
+        assert_eq!(
+            validate_c_export_symbol_name(""),
+            Err(CAbiError::InvalidCIdentifier(String::new()))
+        );
+        assert_eq!(
+            validate_c_export_symbol_name("计算"),
+            Err(CAbiError::InvalidCIdentifier("计算".to_owned()))
         );
         assert_eq!(
             validate_c_export_symbol_name("__koven_internal"),
