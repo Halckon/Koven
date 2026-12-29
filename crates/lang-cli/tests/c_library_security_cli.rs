@@ -706,3 +706,106 @@ int main(void) {
         "ultra_strict_ok"
     );
 }
+
+#[test]
+fn cli_failed_missing_or_private_rebuild_preserves_existing_dist_and_leaves_no_stage_dirs() {
+    let temp = TempDir::create("koven-c-sec-preserve");
+    let src = temp.path().join("good.ko");
+    fs::write(&src, "fun ok_fn(x: Int): Int { return x + 1 }\n").expect("write good.ko");
+
+    let proj = temp.path().join("proj");
+    fs::create_dir_all(proj.join("src/p")).expect("create src/p");
+    let manifest = proj.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"p\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write project.toml");
+    fs::write(
+        proj.join("src/p/Api.ko"),
+        "package p\n\nprivate fun hidden_fn(x: Int): Int { return x }\nfun open_fn(x: Int): Int { return hidden_fn(x) }\n",
+    )
+    .expect("write Api.ko");
+
+    let dist = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    src.to_str().unwrap(),
+                    &format!("--lib-kind={kind}"),
+                    "--lib-name=keep_lib",
+                    "--export=ok_fn:keep_ok",
+                    &format!("--out-dir={}", dist.display()),
+                ]);
+                cmd
+            },
+            &format!("initial keep_lib build ({kind})"),
+        );
+    }
+
+    let header_path = dist.join("keep_lib.h");
+    let static_path = dist.join("libkeep_lib.a");
+    let shared_path = dist.join(if cfg!(target_os = "macos") {
+        "libkeep_lib.dylib"
+    } else {
+        "libkeep_lib.so"
+    });
+    let header_before = fs::read(&header_path).expect("read header");
+    let static_before = fs::read(&static_path).expect("read static");
+    let shared_before = fs::read(&shared_path).expect("read shared");
+
+    // 1. Failing single-file rebuild with missing Koven function.
+    let miss = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind=shared",
+            "--lib-name=keep_lib",
+            "--export=does_not_exist:keep_missing",
+            &format!("--out-dir={}", dist.display()),
+        ])
+        .output()
+        .expect("spawn missing export rebuild");
+    assert!(!miss.status.success());
+    assert!(
+        String::from_utf8_lossy(&miss.stderr).contains("was not found"),
+        "expected missing diagnostic:\n{}",
+        String::from_utf8_lossy(&miss.stderr)
+    );
+
+    // 2. Failing project rebuild requesting a private function into the same dist/.
+    let priv_fail = kovenc()
+        .args([
+            "build",
+            &format!("--project={}", manifest.display()),
+            "--lib-kind=static",
+            "--lib-name=keep_lib",
+            "--export=p.hidden_fn:keep_hidden",
+            &format!("--out-dir={}", dist.display()),
+        ])
+        .output()
+        .expect("spawn private export rebuild");
+    assert!(!priv_fail.status.success());
+    assert!(
+        String::from_utf8_lossy(&priv_fail.stderr).contains("private"),
+        "expected private diagnostic:\n{}",
+        String::from_utf8_lossy(&priv_fail.stderr)
+    );
+
+    // 3. Existing artifacts must be byte-for-byte intact and no staging dirs left behind.
+    assert_eq!(fs::read(&header_path).expect("h"), header_before);
+    assert_eq!(fs::read(&static_path).expect("a"), static_before);
+    assert_eq!(fs::read(&shared_path).expect("s"), shared_before);
+    let leftovers: Vec<_> = fs::read_dir(&dist)
+        .expect("read dist")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".koven-stage-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "unexpected leftover stage dirs: {leftovers:?}"
+    );
+}
