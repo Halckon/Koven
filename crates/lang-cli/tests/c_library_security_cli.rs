@@ -809,3 +809,178 @@ fn cli_failed_missing_or_private_rebuild_preserves_existing_dist_and_leaves_no_s
         "unexpected leftover stage dirs: {leftovers:?}"
     );
 }
+
+#[test]
+fn cli_routes_library_flags_without_lib_kind_to_missing_lib_kind_and_rejects_empty_path_flags() {
+    let temp = TempDir::create("koven-c-sec-routing");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x + 1 }\n").expect("write entry.ko");
+    let dist = temp.path().join("dist");
+
+    // 1. Omitting `--lib-kind` while passing `--lib-name`/`--export`/`--out-dir` routes to library build.
+    let no_kind = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn kovenc without --lib-kind");
+    assert_eq!(no_kind.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&no_kind.stderr).contains("missing --lib-kind"),
+        "expected missing --lib-kind diagnostic, got:\n{}",
+        String::from_utf8_lossy(&no_kind.stderr)
+    );
+    assert!(!dist.exists(), "failed build must not create out_dir");
+
+    // 2. Empty space-separated `--out-dir ""` and `--project ""` are rejected early.
+    for args in [
+        vec![
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            "",
+        ],
+        vec![
+            "build",
+            "--project",
+            "",
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ],
+    ] {
+        let out = kovenc()
+            .args(&args)
+            .output()
+            .expect("spawn kovenc empty path flag");
+        assert_eq!(out.status.code(), Some(2), "args={args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("missing value for"),
+            "args={args:?}, stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(
+        !dist.exists(),
+        "empty flag rejection must not create out_dir"
+    );
+}
+
+#[test]
+fn cli_single_file_with_source_root_exports_package_qualified_fn_and_hides_helpers() {
+    let temp = TempDir::create("koven-c-sec-srcroot");
+    let root = temp.path().join("src");
+    fs::create_dir_all(root.join("api")).expect("create src/api");
+
+    let entry = root.join("api/Entry.ko");
+    fs::write(
+        &entry,
+        r#"package api
+
+private fun secret_mul(x: Int): Int { return x * 13 + 2 }
+fun unexported_bias(x: Int): Int { return x + 1 }
+fun api_calc(x: Int): Int { return unexported_bias(secret_mul(x)) }
+"#,
+    )
+    .expect("write api/Entry.ko");
+
+    let dist = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    entry.to_str().unwrap(),
+                    "--source-root",
+                    root.to_str().unwrap(),
+                    "--lib-kind",
+                    kind,
+                    "--lib-name",
+                    "sr_lib",
+                    "--export",
+                    "api_calc:sr_calc",
+                    "--out-dir",
+                    dist.to_str().unwrap(),
+                ]);
+                cmd
+            },
+            &format!("build single-file with --source-root ({kind})"),
+        );
+    }
+
+    let shared_name = if cfg!(target_os = "macos") {
+        "libsr_lib.dylib"
+    } else {
+        "libsr_lib.so"
+    };
+    let expected_sym = if cfg!(target_os = "macos") {
+        "_sr_calc"
+    } else {
+        "sr_calc"
+    };
+    for file in ["libsr_lib.a", shared_name] {
+        let syms = defined_global_symbols(&dist.join(file));
+        assert!(
+            syms.iter().any(|s| s == expected_sym),
+            "{file} missing `{expected_sym}` in {syms:?}"
+        );
+        assert!(
+            !syms
+                .iter()
+                .any(|s| s.contains("secret_mul") || s.contains("unexported_bias")),
+            "{file} leaked internal helper symbol in {syms:?}"
+        );
+    }
+
+    let host_c = temp.path().join("sr_host.c");
+    fs::write(
+        &host_c,
+        "#include \"sr_lib.h\"\n#include <stdio.h>\nint main(void) { int32_t v = sr_calc(3); if (v != 42) return 1; printf(\"sr_ok:%d\\n\", v); return 0; }\n",
+    )
+    .expect("write sr_host.c");
+    let exe = temp.path().join("sr_host");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist.join("libsr_lib.a").to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile sr_host",
+    );
+    let run = run_ok(Command::new(&exe), "run sr_host");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "sr_ok:42");
+}
