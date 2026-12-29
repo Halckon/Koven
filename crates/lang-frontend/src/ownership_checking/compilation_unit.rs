@@ -682,6 +682,10 @@ pub use nested_range_binding::NestedRangeBinding;
 
 #[cfg(feature = "loan-observation-test-support")]
 pub(super) mod loan_observation_test_support;
+#[cfg(feature = "loan-observation-test-support")]
+pub use dataflow::borrow_binding::indexed_lexical_probe::{
+    Brx04PrivateProjection, with_brx04_private_projection,
+};
 
 pub use dataflow::conditional_break::ConditionalBreakInputs;
 

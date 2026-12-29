@@ -8,6 +8,7 @@ mod c1_asymmetric_nullable;
 mod canonical_std_graph;
 mod cb_prebound_map;
 mod cf_guarded_complementary;
+mod cf_x04_early_return;
 mod companion_factory;
 mod cross_file_value_if;
 mod dead_callable_returning_if;
@@ -29,6 +30,7 @@ mod n09_scalar_condition;
 mod named_output_middle;
 mod nested_borrowed_depth;
 mod nested_while_break;
+mod non_last_borrowed_forward;
 mod operand_bypass;
 mod ordinary_catalog;
 mod ordinary_neighbor_routes;
@@ -41,7 +43,11 @@ mod read_then_clear_nested;
 mod receiver_prefix_exit;
 mod result_temporary_borrow;
 mod shadowed_debug;
+mod spec1424_nested_key;
 mod v1_delivery;
+mod v1_indexed_method_1498;
+mod v1_lines_1499;
+mod v1_map_boundary;
 
 type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
 

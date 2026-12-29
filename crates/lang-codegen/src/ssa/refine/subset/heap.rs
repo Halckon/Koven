@@ -453,6 +453,7 @@ impl Checker<'_, '_> {
                 owner,
                 self.c(projection.ty()),
             )
+            || self.direct_borrowed_this_int_field(expression).is_some()
         {
             self.migrated = true;
         }

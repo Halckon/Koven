@@ -443,6 +443,19 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                 self.element_copy_field(id, read, usage, state)
             }
             Expression::Member { receiver, .. } => {
+                #[cfg(any(test, feature = "loan-observation-test-support"))]
+                if let Some(address) = super::super::borrow_binding::indexed_lexical_probe::address(
+                    self.checker,
+                    self.checker.unit_expression(id),
+                ) {
+                    let completed = self.expression(address, DropExpressionUse::Place, state)?;
+                    if completed {
+                        super::super::borrow_binding::indexed_lexical_probe::planner_completed_address(
+                            self.checker, self.checker.unit_expression(id), address,
+                        );
+                    }
+                    return Ok(completed);
+                }
                 if let Some(&root) = self
                     .checker
                     .indexed_copy_reads

@@ -1,7 +1,13 @@
 //! Bind caller-owned hidden loans only for the exact worker variant.
 use super::*;
-use crate::ssa::model::{EntityId, FunctionId, LoanKind};
+use crate::ssa::{
+    model::{EntityId, FunctionId, LoanKind},
+    unit_plan::NonLastBorrowSuffix,
+};
 use lang_frontend::ownership_checking::{LoanKind as CheckedLoanKind, UnitLoanTarget};
+
+type ForwardTarget = (usize, FunctionId, Option<NonLastBorrowSuffix>);
+pub(super) type ForwardDelivery = (FunctionId, Vec<Slot>, Option<NonLastBorrowSuffix>);
 
 pub(super) struct Worker {
     pub(super) formal: UnitSymbolId,
@@ -9,7 +15,7 @@ pub(super) struct Worker {
     pub(super) invokes: BTreeSet<UnitExpressionId>,
     pub(super) emitted: BTreeSet<UnitExpressionId>,
     /// Forwarding calls of this body: the callee's callback slot and its private variant.
-    pub(super) forwards: BTreeMap<UnitExpressionId, (usize, FunctionId)>,
+    forwards: BTreeMap<UnitExpressionId, ForwardTarget>,
     pub(super) forwarded: BTreeSet<UnitExpressionId>,
     pub(super) capture_slots: Vec<Slot>,
 }
@@ -85,7 +91,10 @@ impl Builder<'_, '_> {
             .iter()
             .map(|hop| {
                 let function = *input.hops.get(&hop.call).ok_or_else(invalid)?;
-                Ok((hop.call, (hop.parameter_index, function)))
+                Ok((
+                    hop.call,
+                    (hop.parameter_index, function, hop.suffix.clone()),
+                ))
             })
             .collect::<Result<BTreeMap<_, _>, LoweringError>>()?;
         let capture_count = proof.capture_order.len();
@@ -105,7 +114,7 @@ impl Builder<'_, '_> {
                 .is_none_or(|&ordinary| ordinary == input.worker)
             || forwards
                 .values()
-                .any(|&(_, function)| function == input.worker)
+                .any(|(_, function, _)| *function == input.worker)
             || self.inputs.parameters.get(index) != Some(&formal)
             || self.inputs.modes.get(index) != Some(&ParameterMode::Borrow)
             || input.worker == input.thunk
@@ -224,11 +233,11 @@ impl Builder<'_, '_> {
         call: UnitExpressionId,
         operand: ExpressionId,
         parameter: usize,
-    ) -> Result<Option<(FunctionId, Vec<Slot>)>, LoweringError> {
+    ) -> Result<Option<ForwardDelivery>, LoweringError> {
         let Some(worker) = self.direct_capture_worker.as_ref() else {
             return Ok(None);
         };
-        let Some(&(slot, function)) = worker.forwards.get(&call) else {
+        let Some((slot, function, suffix)) = worker.forwards.get(&call).cloned() else {
             return Ok(None);
         };
         if slot != parameter {
@@ -245,6 +254,84 @@ impl Builder<'_, '_> {
         if !worker.forwarded.insert(call) {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
-        Ok(Some((function, worker.capture_slots.clone())))
+        Ok(Some((function, worker.capture_slots.clone(), suffix)))
+    }
+
+    /// Independently authenticate the one already sealed suffix, then use the
+    /// ordinary short SharedReborrow of the actual incoming List formal.
+    pub(super) fn lower_non_last_forward_suffix(
+        &mut self,
+        call: ExpressionId,
+        callback: ExpressionId,
+        next: Option<(usize, ExpressionId, Span, ParameterMode, UnitTypeId)>,
+        suffix: &NonLastBorrowSuffix,
+    ) -> Result<Slot, LoweringError> {
+        let call_id = self.unit(call);
+        let span = self.span(call);
+        let missing = || error(LoweringErrorKind::MissingFact, span);
+        let (1, expression, _, ParameterMode::Borrow, ty) = next.ok_or_else(missing)? else {
+            return Err(missing());
+        };
+        let (node, operand_span) = self.node(expression)?;
+        let source = self
+            .borrowed
+            .get(&suffix.root)
+            .copied()
+            .ok_or_else(missing)?;
+        let index = self.inputs.drop_index.ok_or_else(missing)?;
+        let owned = self.inputs.owned;
+        let contracts = owned.call_argument_contracts();
+        let rows = index.argument_contract_rows(call_id, contracts);
+        let contract_matches =
+            |expected: &lang_frontend::ownership_checking::UnitCallArgumentOwnershipContract| {
+                rows.iter()
+                    .filter_map(|&i| contracts.get(i))
+                    .filter(|row| *row == expected)
+                    .count()
+                    == 1
+            };
+        let point = UnitDropPoint::CallReturn(call_id);
+        if !matches!(node, Expression::Name)
+            || self.unit(expression) != suffix.operand
+            || self.reference(operand_span) != Ok(suffix.root)
+            || ty != suffix.ty
+            || suffix.contract.call() != call_id
+            || suffix.contract.argument() != suffix.operand
+            || suffix.callback_contract.call() != call_id
+            || suffix.callback_contract.argument() != self.unit(callback)
+            || rows.len() != 2
+            || !contract_matches(&suffix.contract)
+            || !contract_matches(&suffix.callback_contract)
+            || index.call_loan_count(call_id, owned.loans()) != 2
+            || index.exact_call_loan(call_id, suffix.operand, owned.loans()) != Some(&suffix.loan)
+            || index.exact_call_loan(call_id, self.unit(callback), owned.loans())
+                != Some(&suffix.callback_loan)
+            || index.direct_call_end_count(call_id, owned.direct_call_loan_ends()) != 0
+            || !index
+                .value_delivery_rows(call_id, owned.value_deliveries())
+                .is_empty()
+            || !index.emission_rows(point, owned.drops()).is_empty()
+            || index
+                .first_conditional_emission(point, owned.conditional_receiver_drops())
+                .is_some()
+            || !index
+                .binding_end_rows(point, owned.borrow_results().ends())
+                .is_empty()
+            || !owned.call_argument_completed(suffix.operand)
+            || !owned.call_argument_completed(self.unit(callback))
+            || owned.call_may_dispatch(call_id) != Some(true)
+            || self.inputs.typed.expression_falls_through(suffix.operand) != Some(true)
+            || !matches!(
+                self.body.slots.get(source.0),
+                Some(EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    ..
+                })
+            )
+        {
+            return Err(missing());
+        }
+        self.reborrow_call_argument(call, expression, ty)?
+            .ok_or_else(missing)
     }
 }

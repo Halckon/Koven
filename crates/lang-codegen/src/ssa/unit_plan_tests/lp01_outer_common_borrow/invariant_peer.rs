@@ -3,6 +3,15 @@ use super::*;
 
 #[test]
 fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
+    assert_invariant_peer(MixedLoopTransfer::Continue);
+}
+
+#[test]
+fn lp_x04_one_invariant_two_fresh_emit_actual_break_and_lexical_cleanup() {
+    assert_invariant_peer(MixedLoopTransfer::Break);
+}
+
+fn assert_invariant_peer(transfer: MixedLoopTransfer) {
     const SOURCE: &str = include_str!(
         "../../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
     );
@@ -20,6 +29,12 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
         )
         .replace(after, &format!("    show(older)\n{after}"))
         .replace("i >= 3", "i == 3");
+    let text = if transfer == MixedLoopTransfer::Break {
+        assert_eq!(text.matches("continue").count(), 1);
+        text.replacen("continue", "break", 1)
+    } else {
+        text
+    };
     for rooted in [false, true] {
         let mut sources = SourceMap::new();
         let (source, parsed) = parsed(&mut sources, "lp-x04-invariant-peer.ko", &text);
@@ -52,8 +67,17 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
         let older = plan.invariant_outer().unwrap();
         let (younger, younger_birth, _) = plan.ordered_peer.unwrap();
         assert_ne!(older.symbol(), younger);
-        let transfer = MixedLoopTransfer::Continue;
         assert_eq!(plan.transfer, transfer);
+        assert_eq!(
+            older.break_exit(),
+            (transfer == MixedLoopTransfer::Break).then_some((
+                plan.loop_scope.0,
+                plan.loop_scope.1,
+                plan.guard.3
+            ))
+        );
+        assert!(older.return_drop().is_none());
+        assert!(older.common_borrow().is_none());
         let main = declaration(&names, "main");
         let (program, entry) = crate::ssa::unit_lower::lower_prepared_mixed_loop_unit(
             (&sources, &inputs),
@@ -200,7 +224,7 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
             .filter(|i| i.origin == Origin::Source(span(plan.guard.3)))
             .collect::<Vec<_>>()[..]
         else {
-            panic!("one actual Continue cleanup")
+            panic!("one actual authored transfer cleanup")
         };
         let body_span = ast
             .statements()
@@ -233,8 +257,47 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
             panic!("actual loop header")
         };
         let body = when_true.target;
-        assert_eq!(edge(explicit.block).target, header);
-        let exit = Some(when_false.target);
+        let exit = if transfer == MixedLoopTransfer::Break {
+            let exit = edge(explicit.block).target;
+            assert_ne!(exit, header);
+            assert_eq!(edge(when_false.target).target, exit);
+            assert_eq!(
+                work.blocks
+                    .iter()
+                    .filter(|block| edges(block).iter().any(|e| e.target == exit))
+                    .map(|block| block.id)
+                    .collect::<BTreeSet<_>>(),
+                BTreeSet::from([explicit.block, when_false.target])
+            );
+            // Exact matching outer transport on both real loop exits.
+            let [rank] = work
+                .block(exit)
+                .unwrap()
+                .parameters
+                .iter()
+                .enumerate()
+                .filter_map(|(rank, value)| older_values.contains(value).then_some(rank))
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one stable outer exit column")
+            };
+            for from in [explicit.block, when_false.target] {
+                let incoming = edge(from);
+                assert!(older_values.contains(&incoming.arguments[rank]));
+                assert!(
+                    incoming
+                        .arguments
+                        .iter()
+                        .all(|arg| !younger_values.contains(arg)
+                            && !fresh_values.contains(arg)
+                            && !carrier_values.contains(arg))
+                );
+            }
+            Some(exit)
+        } else {
+            assert_eq!(edge(explicit.block).target, header);
+            Some(when_false.target)
+        };
         // Every actual predecessor of the while header must carry the same
         // preheader allocation. Neither fresh generation nor nullable
         // carrier may survive those edges.
@@ -248,7 +311,7 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
         else {
             panic!("one transported outer header parameter");
         };
-        let [predecessor_a, predecessor_b, predecessor_c] = work
+        let predecessors = work
             .blocks
             .iter()
             .flat_map(|block| {
@@ -257,20 +320,25 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
                     .filter(move |edge| edge.target == header)
                     .map(move |edge| (block.id, edge))
             })
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one preheader plus both real backedges");
-        };
-        let predecessors = [predecessor_a, predecessor_b, predecessor_c];
+            .collect::<Vec<_>>();
+        assert_eq!(
+            predecessors.len(),
+            if transfer == MixedLoopTransfer::Break {
+                2
+            } else {
+                3
+            }
+        );
         assert!(
             predecessors
                 .iter()
                 .any(|(block, _)| *block == natural.block)
         );
-        assert!(
+        assert_eq!(
             predecessors
                 .iter()
-                .any(|(block, _)| *block == explicit.block)
+                .any(|(block, _)| *block == explicit.block),
+            transfer == MixedLoopTransfer::Continue
         );
         for (_, incoming) in predecessors {
             assert!(older_values.contains(&incoming.arguments[outer_rank]));
@@ -429,7 +497,14 @@ fn lp_x04_one_invariant_two_fresh_emit_actual_continue_and_lexical_cleanup() {
         assert_eq!(end.block, post.block);
         assert!(position(post) < position(end) && position(end) < position(outer_drop));
         assert!(reached(work, header, when_false.target, post.block, None));
-        assert!(!reached(work, header, body, post.block, None));
+        assert_eq!(
+            reached(work, header, body, post.block, None),
+            transfer == MixedLoopTransfer::Break
+        );
+        if transfer == MixedLoopTransfer::Break {
+            assert!(reached(work, header, explicit.block, post.block, None));
+            assert!(!reached(work, header, natural.block, post.block, None));
+        }
         crate::llvm::render_verified_program(&program)
             .expect("LP-X04 compound SSA verifies through LLVM");
     }

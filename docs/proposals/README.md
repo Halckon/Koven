@@ -17,6 +17,7 @@ Proposal 本身不修改[现行 Guide](../guide/README.md)、不批准 Spec，�
 - [LP-X01/X02 两外层 owner 共用尾部组合](lp-common-tail-root-transfer-increment.md)：窄实现范围获批准，真实验收待办
 - [RCB-03 同布局 owned capture 的 Result 返回](rcb03-result-owned-capture-choice.md)：窄实施范围获批准，真实验收待办
 - [RCB-05 具体 owned 闭包的泛型恒等移交与返回](rcb05-concrete-owned-identity.md)：窄生产接入获批准，本地实际公开入口及同对象路由已验，待合批门禁
+- [CF-X03、LP-X04 Break 与 RCB-08 窄实施边界](e23-adjacent-resource-callback-contracts.md)：窄实施范围获批准，实际失败证据已记录，验收待办
 - [检测扩展与定向外审（M4）](native-safety-validation.md)
 - [用户程序性能基线（M5a 修订案）](performance-baseline.md)
 - [测量、分发与未接受P2预算（M5）](measurement-distribution.md)

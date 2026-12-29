@@ -53,6 +53,8 @@ mod field_operand;
 pub(crate) mod forward_receipt;
 pub(crate) mod fresh_loop_receipt;
 mod indexed_member;
+#[cfg(test)]
+pub(in crate::ssa) mod indexed_member_trace;
 mod inline_range;
 mod inout_field;
 pub(crate) mod loan_receipt;
@@ -75,6 +77,8 @@ pub(crate) mod receiver_receipt;
 #[deny(dead_code)]
 pub(crate) mod single_receipt;
 mod subset;
+#[cfg(test)]
+pub(in crate::ssa) use subset::assert_lines_action_mutations;
 pub(in crate::ssa) use subset::integer as is_integer_builtin;
 #[cfg(test)]
 pub(in crate::ssa) use subset::trim_gate_probe::observe_inner as observe_trim_inner;

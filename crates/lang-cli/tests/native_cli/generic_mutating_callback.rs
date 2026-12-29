@@ -221,15 +221,23 @@ fun main(): Unit { var calls = 0; val r = outer(listOf(1, 2)) { x -> calls = cal
     );
 }
 
-/// 拒绝对照：回调不是转交调用的最后一个实参时不准入。
+/// RCB07：单一同源 helper 直接转交，后接同一普通 Borrow List<Int> 名称。
 #[test]
-fn forwarded_callback_before_other_arguments_stays_rejected() {
-    assert_build_unsupported(
-        r#"fun helper(step: (Int) -> Int, xs: List<Int>): Int { var t = 0; for (x in xs) { t = t + step(x) }; return t }
+fn forwarded_callback_before_other_arguments_is_supported() {
+    let source = r#"fun helper(step: (Int) -> Int, xs: List<Int>): Int { var t = 0; for (x in xs) { t = t + step(x) }; return t }
 fun outer(xs: List<Int>, step: (Int) -> Int): Int = helper(step, xs)
 fun main(): Unit { var calls = 0; val r = outer(listOf(1, 2)) { x -> calls = calls + 1; x }; println("${r} ${calls}") }
-"#,
-    );
+"#;
+    assert_eq!(source.len(), 299);
+    assert_both_native_entries(source, b"3 2\n");
+    assert_both_native_entries(&source.replace("listOf(1, 2)", "listOf<Int>()"), b"0 0\n");
+    assert_both_native_entries(&source.replace("listOf(1, 2)", "listOf(1)"), b"1 1\n");
+    // A computed suffix is not this same incoming direct Borrow name.
+    assert_build_unsupported(&source.replace("helper(step, xs)", "helper(step, listOf(1, 2))"));
+    // A distinct callback parameter delivery mode is not the ordinary Borrow ABI.
+    assert_build_unsupported(&source.replace("step: (Int) -> Int", "step: (own Int) -> Int"));
+    // Named argument syntax remains outside the approved forwarding slice.
+    assert_build_unsupported(&source.replace("helper(step, xs)", "helper(step = step, xs = xs)"));
 }
 
 /// 拒绝对照：递归自转交与同一 helper 被转交两次都不准入。

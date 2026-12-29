@@ -418,3 +418,200 @@ fn named_and_effectful_prefixes_lack_the_ordinary_unwind_anchor() {
         }
     }
 }
+
+/// The actual R14 Project observer retained one ordinary Compatibility callee.
+/// The exact original source now requires all three actual Refine roles and
+/// the untouched incoming Shared String/Boolean ABI; the historical first
+/// rejection remains separately recorded from the previous fixed tree.
+#[test]
+#[ignore = "D10-R14 original Project consumer strict actual Refine and physical evidence"]
+fn original_grouped_prefix_consumer_reports_actual_first_gate() {
+    use super::r05_named_neighbors::full_residual::{physical, source_facts};
+    use crate::ssa::{refine::route_gate_trace, verify::verify_program};
+    use lang_frontend::ownership_checking::OwnershipBindingKind;
+
+    // Exact native source and existing Project observer: raw337B
+    // b29bf7509675cedd2df769a80d94d9a2fcaabdd30657cbc63925f9c79fe98142;
+    // package349B 7fa57a4045af73777cac35f9c3c6e1bf42c1191eab5920fcfe320c4e38828503.
+    let raw = original_source("fn grouped_call_argument_while_return_uses_the_same_prefix_owner()");
+    assert_eq!(raw.len(), 337);
+    let source = format!("package app\n{raw}");
+    assert_eq!(source.len(), 349);
+    assert_eq!(
+        &source[13..77],
+        "fun consume(text: String, flag: Boolean): Unit { println(text) }"
+    );
+    for (layout, analyze) in [UnitSource::analyze_rooted, UnitSource::analyze]
+        .into_iter()
+        .enumerate()
+    {
+        let unit = analyze("app/main.ko", &source).expect("original legal Unit");
+        unit.assert_frontend_clean();
+        assert_eq!(
+            unit.sources().source_text(unit.parsed().source_id()),
+            Ok(source.as_str())
+        );
+        let actors = [("consume", 13, 77), ("work", 78, 241), ("main", 242, 348)].map(
+            |(name, start, end)| {
+                let decl = unit.declaration(name, SymbolKind::Function);
+                let span = unit.declaration_span(decl);
+                assert_eq!(span.source_id(), unit.parsed().source_id());
+                assert_eq!((span.start(), span.end()), (start, end));
+                (name, decl, span)
+            },
+        );
+        let (_, consume, consume_span) = actors[0];
+        let (_, main, _) = actors[2];
+        let typed = unit.types();
+        let signature = typed
+            .signatures()
+            .declaration(consume)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [text, flag] = signature.parameters() else {
+            panic!("exact original two formal signature")
+        };
+        let string = typed.types().builtin(BuiltinType::String).unwrap();
+        let boolean = typed.types().builtin(BuiltinType::Boolean).unwrap();
+        let unit_ty = typed.types().builtin(BuiltinType::Unit).unwrap();
+        assert_eq!((text.mode(), text.ty()), (ParameterMode::Borrow, string));
+        assert_eq!((flag.mode(), flag.ty()), (ParameterMode::Borrow, boolean));
+        assert_eq!(signature.return_type(), unit_ty);
+        let text_symbol = text.symbol().expect("actual text formal");
+        assert_eq!(
+            unit.ownership().binding_kind(text_symbol),
+            Some(OwnershipBindingKind::Shared)
+        );
+        assert_ne!(text_symbol, flag.symbol().unwrap());
+        source_facts(&unit, consume, consume_span);
+        let expected = actors.map(|(name, _, span)| (name, span.start(), span.end()));
+        route_gate_trace::observe_refine(&expected, || {
+            let (lowered, routes) = observe(|| unit.lower_entry(main));
+            let (program, entry) = lowered.expect("original actual ordinary SSA");
+            verify_program(&program).expect("actual valid SSA");
+            crate::llvm::render_verified_program(&program).expect("actual valid LLVM");
+            let functions = || program.modules.iter().flat_map(|module| &module.functions);
+            let actual = actors.map(|(name, decl, span)| {
+                let [function] = functions()
+                    .filter(|function| function.origin == Origin::Source(span))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one exact emitted actor {name}/{span:?}")
+                };
+                if decl == main {
+                    assert_eq!(function.id, entry);
+                }
+                let key = (function.name.clone(), span.start(), span.end());
+                assert_eq!(
+                    functions()
+                        .filter(|row| (
+                            row.name.as_str(),
+                            row.origin.span().start(),
+                            row.origin.span().end()
+                        ) == (key.0.as_str(), key.1, key.2))
+                        .count(),
+                    1
+                );
+                let [route] = routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one completed actual route for {name}: {routes:?}")
+                };
+                assert_eq!(route, "refine", "actual original ordinary route for {name}");
+                println!(
+                    "D10-R14 grouped-consumer rooted={} {name} {span:?} actual-route={route}",
+                    layout == 0
+                );
+                if decl == consume {
+                    physical(&unit, function);
+                    let module = program.module(function.id.module()).unwrap();
+                    let print = unit
+                        .sources()
+                        .span(consume_span.source_id(), 62, 75)
+                        .unwrap();
+                    assert_eq!(unit.sources().slice(print), Ok("println(text)"));
+                    assert!(r14_exact_print(module, function, print));
+                    let mut wrong_origin = function.clone();
+                    wrong_origin.instructions[0].origin = Origin::Source(consume_span);
+                    assert!(!r14_exact_print(module, &wrong_origin, print));
+                }
+                (name, span, route)
+            });
+            route_gate_trace::verify(|name, start, end| {
+                let [(_, span, route)] = actual
+                    .iter()
+                    .filter(|(actor, span, _)| {
+                        (*actor, span.start(), span.end()) == (name, start, end)
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one exact observed actor {name}:{start}..{end}")
+                };
+                (*span, *route)
+            });
+        });
+        // Adjacent legal programs remain outside this tightly bounded family.
+        // They are checked as actual ordinary complete routes, not hard errors.
+        for neighbor in [
+            "package app\nfun consume(text: String, flag: Boolean): Unit { println(text); println(text) }",
+            "package app\nfun consume(text: String, flag: Boolean, extra: Boolean): Unit { println(text) }",
+        ] {
+            let unit = analyze("app/main.ko", neighbor).expect("legal nearby source");
+            unit.assert_frontend_clean();
+            let decl = unit.declaration("consume", SymbolKind::Function);
+            let span = unit.declaration_span(decl);
+            let (lowered, routes) = observe(|| unit.lower_entry(decl));
+            let (program, entry) = lowered.expect("legal nearby ordinary body");
+            verify_program(&program).unwrap();
+            crate::llvm::render_verified_program(&program).unwrap();
+            let function = program
+                .module(entry.module())
+                .unwrap()
+                .function(entry)
+                .unwrap();
+            assert_eq!(function.origin, Origin::Source(span));
+            let key = (function.name.clone(), span.start(), span.end());
+            assert_eq!(
+                routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>(),
+                ["compatibility"],
+                "unrelated legal neighbor must not acquire the exact R14 family"
+            );
+        }
+    }
+}
+
+/// The original real consumer has precisely two distinct incoming Shared
+/// loans in formal ABI order; `println` reuses the caller-owned loan. It
+/// neither begins/ends a local loan, drops an owner nor observes Boolean.
+fn r14_exact_print(
+    module: &crate::ssa::model::Module,
+    function: &crate::ssa::model::Function,
+    print_span: lang_frontend::source::Span,
+) -> bool {
+    use crate::ssa::model::TerminatorKind;
+    let ([block], [print]) = (function.blocks.as_slice(), function.instructions.as_slice()) else {
+        return false;
+    };
+    let [EntityId::Loan(text), EntityId::Loan(flag)] = block.parameters.as_slice() else {
+        return false;
+    };
+    text != flag
+        && matches!(function.entity(EntityId::Loan(*text)).map(|row| row.ty), Some(EntityType::Loan{kind: LoanKind::Shared, target}) if module.type_kind(target)==Some(&SsaTypeKind::StringOwner))
+        && matches!(function.entity(EntityId::Loan(*flag)).map(|row| row.ty), Some(EntityType::Loan{kind: LoanKind::Shared, target}) if module.type_kind(target)==Some(&SsaTypeKind::Boolean))
+        && print.operation == (Operation::PrintString { value: *text })
+        && print.block == block.id
+        && block.instructions.as_slice() == [print.id]
+        && print.origin == Origin::Source(print_span)
+        && print.results.is_empty()
+        && function.return_types.is_empty()
+        && function.receiver.is_none()
+        && function.borrow_return.is_none()
+        && function.carrier_return.is_none()
+        && matches!(block.terminator.as_ref().map(|term| &term.kind), Some(TerminatorKind::Return{values}) if values.is_empty())
+}

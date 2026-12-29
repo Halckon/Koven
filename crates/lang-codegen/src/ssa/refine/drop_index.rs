@@ -12,6 +12,7 @@ mod factory_callee;
 mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
+mod map_direct_key;
 #[cfg(test)]
 mod nullable_when_work;
 mod r05_typed;
@@ -79,6 +80,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
+    map_direct_keys: RefCell<HashMap<(SourceUnitId, SourceId), map_direct_key::SourceRows>>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
     factory_temporary_drops: OnceCell<factory_callee::Rows>,
