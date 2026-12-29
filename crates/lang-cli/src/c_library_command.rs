@@ -400,6 +400,14 @@ fn validate_header_name(name: &str) -> Result<(), String> {
             "invalid --header-name `{name}`; expected a plain filename without path separators\n{LIB_BUILD_USAGE}"
         ));
     }
+    if Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ko"))
+    {
+        return Err(format!(
+            "invalid --header-name `{name}`; must not use the Koven source extension `.ko`\n{LIB_BUILD_USAGE}"
+        ));
+    }
     Ok(())
 }
 
@@ -660,6 +668,8 @@ mod tests {
             "space name.h",
             "sub/a.h",
             "sub\\a.h",
+            "api.ko",
+            "API.KO",
         ] {
             let args = [
                 "a.ko",
