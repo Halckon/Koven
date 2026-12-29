@@ -51,6 +51,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - 函数值形参直接作 `withValue` 的回调：`m.withValue("a", f)`（原有缺口）；
 - 枚举成员函数内 `if (this is E.A) { val f = { item.n } }`：闭包经隐式 `this` 读取载荷（原有缺口）；
 - 非空主体配可空候选：`when (s) { l.opt -> … }`，以及 `inout` 的 `String?` 作主体；
+- 闭包捕获 `own` 接收者的 `this`（原有缺口）；
 - `inout` 的可空标量作 Elvis 左侧：`o ?: 7`，`o` 为 `inout Int?`（原有缺口）；
 - 带 `deinit` 的值只在一条路径上移走：`val r = a ?: b`、`if (c) b else P(3)`、`if (c) { val q = p }`。
 
@@ -68,8 +69,22 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 `unit_lambda_formed_nullable_map_preflight_keeps_nested_scope_boundary`、`nullable_string_when_*_selectors`（可空候选仍拒绝）。
 `unit_resource_deinit_rejects_unimplemented_resource_shapes` 移去未调用的 `move` 闭包一行；
 `frontend_diagnostics_and_unsupported_source_do_not_write_objects` 的不支持样例改用 mutating closure。
-`native_cli` 中 4 例由断言 `UnsupportedNode` 改为核对两个入口的输出：`a_sibling_element_is_replaced_through_a_field_or_inout`、
+`native_cli` 中 5 例由断言 `UnsupportedNode` 改为核对两个入口的输出：`a_sibling_element_is_replaced_through_a_field_or_inout`、
 `deeper_nesting_and_proof_carrying_captures`（7 段源码）、`nested_owned_elvis_*` 的泛型一段（lambda 一段仍拒绝）、
-`thread_spawn_runs_only_its_own_resource_lambda`。
+`thread_spawn_runs_only_its_own_resource_lambda`、`an_exclusive_receiver_is_lent_to_a_callback`（`own` 接收者仍拒绝）。
 
-@@实测@@
+## 本地实测
+
+macOS arm64；只选相关用例，其余交给 PR 的 CI；Linux 与 `frozen_project_routes` 未运行。
+
+- `lang-codegen --lib`（`loan-observation-test-support`）：4634 通过，5 失败，152 忽略。失败的 5 条即
+  [SPEC-1564](1564-v1-exit-joins-and-case-payloads.md) 所列，基点同样失败。
+- `lang-frontend` 全部测试目标：5003 通过，1 失败，31 忽略；失败的 `result_rhs_complement_keeps_adjacent_rejections` 在基点同样失败。
+  `phase2_replay` 971 例通过。
+- `native_cli` 相关过滤分两轮：中间版本 1115 例，最终代码 509 例。共 5 例失败，都是上面改写的旧断言，改写后重跑通过；忽略 6 例（原有）。
+  中间版本之后只改了闭包捕获 `inout this`、闭包借用期间的字段读取与报错种类，其余用例未在最终代码上重跑。
+- `project_cli`、`borrow_cursor_cli` 与影子、所有权等 8 个 CLI 目标的相关过滤：139 例通过，忽略 5 例（原有）。
+- 所有权影子门禁 `check_ownership_shadow.py`：2442 个函数一致，0 分歧。
+- clippy、`cargo fmt --check`、`check_docs.py`、`check_known_limitations.py`、`check_rust_sizes.py` 通过。
+- `leaks --atExit`：验收用例中的 67 个程序均为 0 泄漏。
+- 12–16 层嵌套的闭包、`when` 候选、临时字段实参、元素内 Map、兄弟元素循环与 Elvis 链，单例构建加运行在 0.8–1.1 秒，未见指数增长。
