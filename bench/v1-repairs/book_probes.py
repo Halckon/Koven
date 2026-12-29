@@ -99,6 +99,7 @@ def main(cli, output, suite):
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
+        "map-remove": {"remove": b"0\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
@@ -134,7 +135,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox", "goawk"):
+    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")

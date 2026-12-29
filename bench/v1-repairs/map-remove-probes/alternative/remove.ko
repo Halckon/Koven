@@ -1,0 +1,9 @@
+fun remove(inout map: MutableMap<Int,Int>): Unit {
+    map.remove(1)
+}
+class M(var map: MutableMap<Int,Int>)
+fun main(): Unit {
+    var m = M(mutableMapOf(1 to 2))
+    remove(&m.map)
+    println(m.map.size.toString())
+}

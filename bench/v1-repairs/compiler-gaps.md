@@ -1,16 +1,17 @@
 # Koven V1 真实程序复写发现的编译器问题
 
-**建议先处理 4 组所有权检查内部错误，再处理 11 组常见写法失败，最后补 3 组较窄的表达式组合。**
-这 18 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 18 个独立根因。
+**建议先处理 4 组所有权检查内部错误，再处理 12 组常见写法失败，最后补 3 组较窄的表达式组合。**
+这 19 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 19 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
+新增第 19 组来自 clox 错误恢复。保留原编号，按优先级插入 P1 表。
 初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
 | 顺序 | 当前风险 | 建议验收门槛 |
 |---|---|---|
 | P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
-| P1 · 11 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
+| P1 · 12 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
 | P2 · 3 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
 macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。P0 中仅 03 有两端证据，01、02、04 的最小例只在 macOS 复测。完整统计在文末。
@@ -22,7 +23,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
 | 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
 | 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
-| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–18 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
+| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–19 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
 
 先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
 
@@ -100,6 +101,28 @@ fun main(): Unit { work(false) }
 | 13 | LevelDB 日志恢复。[this.latest.requireValue](leveldb-probes/direct/map_receiver.ko) 的接收者是 Map 字段 | 构建报 `UnsupportedNode`。[历史断点](../../docs/archive/specs/1501-v1-clox-repl.md)定位到字段接收者未通过借用来源检查。与 14 的键表达式不同 | [将 Map 借给自由函数](leveldb-probes/alternative/map_receiver.ko)，输出 `ok`，不复制整张表 |
 | 14 | Ledger 换算。[if 或 while 中以 a.next 查表](map_key_probe.py)，随后重新赋值给 a | 两个变体均构建报 `UnsupportedNode`。无循环、无重赋值的独立缩减现在能运行，不能把所有字段查键都标为失败 | `borrow val key = a.next` 后查表或显式 clone，两版均输出 3。优先局部借用，成本证据见下 |
 | 15 | GoAWK 路径拼接。[buildString 内直接遍历 parts.success](goawk-probes/direct/split_parts.ko) | 前端已接受载荷，构建报 `UnsupportedNode`。与 08 的类型检查拒绝分属不同阶段 | [先绑定局部量再遍历](goawk-probes/alternative/split_parts.ko)，两个入口均输出 `ab`，无需再创建列表 |
+| 19 | clox 交互解释器。[MutableMap 字段直接删除](map-remove-probes/direct/remove.ko) | 单文件、项目的 `check` 均通过，`build` 均报 `UnsupportedNode`。键值均为 Int 即可复现，无需绑定返回值。与 13 的只读查询分开验收 | [把字段传给 inout 函数](map-remove-probes/alternative/remove.ko)，两种入口均输出 0。增加一次辅助调用，不复制 Map。未单独计时 |
+
+### 第 19 组的复现与定位
+
+```kotlin
+class M(var map: MutableMap<Int,Int>)
+fun main(): Unit {
+    var m = M(mutableMapOf(1 to 2))
+    m.map.remove(1)
+    println(m.map.size.toString())
+}
+```
+
+clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可能得到过期值。将删除放在独立函数中，
+通过 `&vm.scalars` 传入可变表，即可保留原来的删除操作。复测应同时覆盖删除已存在的键、
+不存在的键、返回值被使用与忽略，以及实际捕获会话。
+
+[可变接收者筛选](https://github.com/Halckon/Koven/blob/fcafd69b32ba986840e73d265c4bd348588f3521/crates/lang-codegen/src/ssa/refine/subset/map.rs#L526-L575)
+调用 `mutable_container_binding`，
+[构建路径](https://github.com/Halckon/Koven/blob/fcafd69b32ba986840e73d265c4bd348588f3521/crates/lang-codegen/src/ssa/refine/build/map.rs#L487-L501)
+要求具名容器。第 13 组则经过[共享借用来源检查](https://github.com/Halckon/Koven/blob/fcafd69b32ba986840e73d265c4bd348588f3521/crates/lang-codegen/src/ssa/refine/subset/range_borrow.rs#L431-L450)。
+这是源码定位线索，未通过断点证明两者共用根因。
 
 ## P2　局部表达式组合
 
@@ -116,7 +139,7 @@ fun main(): Unit { work(false) }
 - [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
 - 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
 
-## 不计入上述 18 组
+## 不计入上述 19 组
 
 | 类型 | 证据和边界 |
 |---|---|
@@ -144,6 +167,8 @@ python3 -B "$d/map_key_probe.py" "$CLI" "$out/keys"
 python3 -B "$d/conditional_exit.py" "$CLI" "$out/conditional.json"
 python3 -B "$d/conditional_exit.py" "$CLI" "$out/ledger_exit.json" --ledger
 python3 -B "$d/xsv/verify_probes.py" "$CLI" "$out/xsv.json"
+# 第 19 组单列，保留前批 160 条观测的原始口径。
+python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 ```
 
 **脚本退出 0 只说明结果符合当前探针允许的范围。** 对每条检查 `check`、`build`、诊断与实际输出。直接实现能运行后再复核退出码、双流、文件结果、析构次数和带副作用表达式的求值次数。替代实现与负向样例必须保持原有结果。
@@ -154,6 +179,8 @@ python3 -B "$d/xsv/verify_probes.py" "$CLI" "$out/xsv.json"
 | iteration / map_key | 30 / 12 | 26 次运行，16 次 UnsupportedNode |
 | conditional_exit 默认 / --ledger | 20 / 14 | 20 次运行，12 次 InvalidModel，2 次 L0088 |
 | xsv | 6 | 2 次运行，4 次 InvalidModel |
+
+第 19 组另行在 macOS ARM64 运行 4 次。直接写法的单文件构建退出 2、项目构建退出 1，替代写法均构建成功并运行。这 4 次未计入下述历史数据。
 
 表中共 160 次观测，84 次运行，38 次 UnsupportedNode，16 次 InvalidModel，2 次检查内部错误，6 次 L0113，另有 14 次规则或能力边界拒绝。仅 03 属于表内的检查内部错误，另外三组 P0 来自补充复测。
 
