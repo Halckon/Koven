@@ -650,13 +650,6 @@ impl Checker<'_, '_> {
             && let Some(projection) = projection
             && projection.kind() == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
         {
-            if matches!(
-                self.kind(value_ty),
-                Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
-                    if self.rc_payload(*inner).is_some()
-            ) {
-                return false;
-            }
             if self.inputs.receiver_field_replace(id, arguments).is_some() {
                 let supported = self.expression(arguments[1].value);
                 self.migrated |= supported;

@@ -415,9 +415,11 @@ impl Builder<'_, '_> {
                 view_reads.push(value_expression);
                 continue;
             }
-            let lent_type = self
-                .inputs
-                .lent_borrow_type(self.unit(value_expression), self.c(parameter_type));
+            let lent_type = self.inputs.lent_borrow_type(
+                call,
+                self.unit(value_expression),
+                self.c(parameter_type),
+            );
             if mode == ParameterMode::Borrow
                 && let Some((loan, mut created, field_receiver)) =
                     self.borrowed_string_field_loan(value_expression, lent_type, span)?

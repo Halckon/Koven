@@ -45,16 +45,17 @@ pub(super) fn matches_non_null_arm(
             .is_some_and(|arm| arm.body() == witness.body())
 }
 
-/// A synchronous borrow can use either the payload or its niche nullable ABI.
+/// A synchronous borrow can use either the payload or its nullable parameter ABI.
 pub(super) fn widens_borrow_argument(
     inputs: &RefineInputs<'_>,
+    call: UnitExpressionId,
     witness: UnitNullableWhenUseWitness,
     mode: ParameterMode,
     parameter: UnitTypeId,
 ) -> bool {
     mode == ParameterMode::Borrow
         && inputs.concrete(witness.nullable_type()) == Some(parameter)
-        && inputs.niche_borrow_adaptation(witness.expression(), parameter)
+        && inputs.nullable_borrow_adaptation(call, witness.expression(), parameter)
 }
 
 /// An owned String slot with no payload use needs only its nullable tag test.

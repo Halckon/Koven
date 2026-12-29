@@ -1489,3 +1489,4 @@
 - [SPEC-1399](1399-v1-n03-elvis-call-left.md)：Elvis 左侧直接接调用与元素
 - [SPEC-1430](1430-v1-callback-compound-assignment-unit.md)：复合赋值作 lambda 的尾 expression
 - [SPEC-1520](1520-v1-s3-iterate-places.md)：`for` 遍历字段、容器元素、`inout` 形参与函数调用结果
+- [SPEC-1525](1525-v1-n03-nullable-owner-fields.md)：普通 `class` 的可空堆字段与可空借用实参

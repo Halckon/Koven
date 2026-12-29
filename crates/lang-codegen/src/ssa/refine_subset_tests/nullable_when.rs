@@ -578,20 +578,22 @@ fun f(x: Double): Int = when (x) {
     }
 }
 
-/// 借用的 `Box<T>?` 没有可用的判空视图：在准入处拒绝，不进入构建。
+/// SPEC-1525：借用的 `Box<T>?` 与可空 class 一样，按空指针分流并在非空分支使用子借用。
 #[test]
-fn borrowed_nullable_box_when_is_refused_before_lowering() {
+fn borrowed_nullable_box_when_lowers_through_refine() {
     let source = r#"
 value class Cell(val n: Int)
 fun entry(x: Box<Cell>?): Int { return when (x) { null -> 1
-    else -> 2 } }
+    else -> x.value.n } }
 "#;
-    let failure = super::routing::routes_from_entry(source, "entry")
-        .0
-        .err()
-        .expect("a borrowed nullable Box has no narrowed view");
-    assert_eq!(
-        failure.kind,
-        crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode
+    let (result, routed) = super::routing::routes_from_entry(source, "entry");
+    assert!(
+        routed
+            .iter()
+            .any(|name| name.starts_with("koven.p.entry.d")),
+        "{routed:?}"
     );
+    if let Err(error) = result {
+        panic!("{source}: {error:?}");
+    }
 }

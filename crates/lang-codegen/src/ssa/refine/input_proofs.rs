@@ -439,10 +439,10 @@ impl RefineInputs<'_> {
             .map(|symbol| symbol.kind())
     }
 
-    // Only existing nullable class storage behind a shared loan can contribute
-    // this view. Owned and Inout roots stay separate.
+    // Only existing nullable class or Box handles behind a shared loan can
+    // contribute this view. Owned and Inout roots stay separate.
     pub(super) fn borrowed_nullable_class_inner(&self, symbol: UnitSymbolId) -> Option<UnitTypeId> {
-        use lang_frontend::type_checking::NominalKind;
+        use lang_frontend::type_checking::{IntrinsicTypeConstructor, NominalKind};
         if !self.lends_shared_storage(symbol) {
             return None;
         }
@@ -450,13 +450,19 @@ impl RefineInputs<'_> {
         let UnitTypeKind::Nullable(inner) = *self.typed.types().get(nullable)? else {
             return None;
         };
-        let UnitTypeKind::Nominal { declaration, .. } = self.typed.types().get(inner)? else {
-            return None;
+        let declaration = match self.typed.types().get(inner)? {
+            UnitTypeKind::Nominal { declaration, .. } => *declaration,
+            // SPEC-1525：`Box` 与普通类同是空指针表示空值的堆句柄。
+            UnitTypeKind::Intrinsic {
+                constructor: IntrinsicTypeConstructor::Box,
+                ..
+            } => return Some(inner),
+            _ => return None,
         };
         let nominal = self
             .typed
             .signatures()
-            .declaration(*declaration)?
+            .declaration(declaration)?
             .nominal()?;
         (nominal.kind() == NominalKind::Class).then_some(inner)
     }

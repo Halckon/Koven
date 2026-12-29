@@ -236,6 +236,7 @@ impl Checker<'_, '_> {
                         && (self.c(witness.inner_type()) == parameter
                             || super::super::nullable_when::widens_borrow_argument(
                                 self.inputs,
+                                self.id(call),
                                 witness,
                                 mode,
                                 parameter,

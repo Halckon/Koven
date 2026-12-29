@@ -476,12 +476,22 @@ fn unit_field_replace_nested_sibling_loans_preserve_both_fields() {
     }
 }
 
+/// SPEC-1525：可空 `Rc` 字段的整值替换交回旧句柄。
+#[test]
+fn unit_field_replace_accepts_a_nullable_rc_field() {
+    let source = "class Holder(var item: Rc<Int>?)\nfun entry(): Rc<Int>? {\nval holder = Holder(null)\nreturn replace(&holder.item, Rc(11))\n}";
+    for constants in [false, true] {
+        if let Err(error) = lower(source, constants) {
+            panic!("{source}: {error:?}");
+        }
+    }
+}
+
 #[test]
 fn unit_field_replace_keeps_nested_generic_non_owning_boundaries() {
     for source in [
         "class Inner(var text: String)\nclass Outer(var inner: Inner)\nfun entry(): String {\nval outer = Outer(Inner(\"old\"))\nreturn replace(&outer.inner.text, \"new\")\n}",
         "class Holder<T>(var item: T)\nfun entry(): String {\nval holder = Holder(\"old\")\nreturn replace(&holder.item, \"new\")\n}",
-        "class Holder(var item: Rc<Int>?)\nfun entry(): Rc<Int>? {\nval holder = Holder(null)\nreturn replace(&holder.item, Rc(11))\n}",
         "class Holder(var first: Int, var second: Int)\nfun entry(): Int {\nval holder = Holder(1, 2)\nreturn replace(&holder.first, holder.second)\n}",
         "class Holder(var first: String, var second: String)\nfun entry(): String {\nval holder = Holder(\"old\", \"new\")\nreturn replace(&holder.first, holder.second.clone())\n}",
     ] {

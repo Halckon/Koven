@@ -521,19 +521,23 @@ impl Builder<'_, '_> {
             let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
                 continue;
             };
-            let Some(seq) = frame.seq_for else { continue };
-            let Some(plan) = self.inputs.ordinary_iteration(*statement) else {
-                continue;
-            };
-            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
-                continue;
-            };
-            if place.is_root()
-                && seq.source_view.is_none()
-                && seq.range_source.is_none()
-                && self.result_source_loans.contains_key(&place.root())
+            // 来源取自该绑定的判空视图时次序相同：先归还循环借用，再由绑定归还视图。
+            let source = if frame.map_for.is_some() {
+                // Map 计划记录的是绑定背后的来源，这里按源码里的名字找回绑定。
+                self.iteration_source_name(*statement)?
+            } else if frame.seq_for.is_some_and(|seq| seq.range_source.is_none())
+                && let Some(plan) = self.inputs.ordinary_iteration(*statement)
+                && let Some(UnitLoanTarget::Place(place)) = plan.source()
+                && place.is_root()
             {
-                last_use.insert(place.root(), index + 1);
+                Some(place.root())
+            } else {
+                None
+            };
+            if let Some(source) = source
+                && self.result_source_loans.contains_key(&source)
+            {
+                last_use.insert(source, index + 1);
             }
         }
         let ends = self.inputs.owned.borrow_results().ends();
@@ -557,6 +561,28 @@ impl Builder<'_, '_> {
         self.end_all_views(span)?;
         self.emit_iteration_cleanup_actions(point, actions[from..].to_vec())?;
         Ok(true)
+    }
+
+    /// `for (… in name)` 的来源名字；其他来源返回 `None`。
+    fn iteration_source_name(
+        &self,
+        statement: lang_frontend::type_checking::UnitStatementId,
+    ) -> Result<Option<UnitSymbolId>, LoweringError> {
+        let span = self.statement_span(statement.statement())?;
+        let Ok(Statement::For { source, .. }) = self
+            .inputs
+            .parsed
+            .ast()
+            .statements()
+            .get(statement.statement())
+            .map(|node| node.payload())
+        else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        match self.node(self.ungrouped_expr(*source)?)? {
+            (Expression::Name, span) => self.reference(span).map(Some),
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn end_result_bindings(

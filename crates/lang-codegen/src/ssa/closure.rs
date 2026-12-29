@@ -459,6 +459,14 @@ impl Module {
             .or_else(|| self.map_result_value(wrapper))
     }
 
+    /// 带独立存在位的 `T?` 的载荷类型；以空指针表示空值的 `T?` 返回 `None`。
+    pub(crate) fn tagged_nullable_payload(&self, wrapper: SsaTypeId) -> Option<SsaTypeId> {
+        self.presence_payload_type(wrapper).or_else(|| {
+            self.inline_nullable(wrapper)
+                .and_then(|(inner, niche)| (!niche).then_some(inner))
+        })
+    }
+
     pub(in crate::ssa) fn valid_nullable_map_type(
         &self,
         nullable: SsaTypeId,

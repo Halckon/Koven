@@ -26,7 +26,7 @@ use storage::{
 };
 
 use file::file_call_contract;
-use nullable_heap::shared_nullable_heap_widening;
+use nullable_heap::{shared_nullable_heap_widening, shared_tagged_nullable_widening};
 use scalar::{binary_contract, checked_arithmetic_contract, comparison_contract, float_contract};
 use text::{
     string_binary_contract, string_from_scalar_contract, string_literal_contract,
@@ -652,6 +652,7 @@ pub(super) fn verify_operation(
                             Some(SsaTypeKind::InlineNullable { inner, niche: true }) if *inner == actual
                         ),
                     ) || shared_nullable_heap_widening(module, source_kind, actual, *expected)
+                        || shared_tagged_nullable_widening(module, source_kind, actual, *expected)
                 }
                 _ => false,
             }

@@ -60,3 +60,5 @@ macOS arm64，LLVM 21.1.8；只选相关用例，其余交给 PR 的 CI。
 - 普通 class 的 `Box<T>?`、`List<T>?` 字段：`class H(val o: Box<S>?, val t: Int)` 建值即报 `UnsupportedNode`，与读取方式无关。
 
 验收：`nested_value_class_strings_lend_in_place`（两个原生入口）。两条断言旧拒绝的 SSA 测试改为正向：`direct_readonly_string_field_is_lent_from_the_receiver` 与 `borrow_value_field_nested_string_is_lent_in_place`，核对就地借用、逐层归还且不复制。
+
+[SPEC-1525](1525-v1-n03-nullable-owner-fields.md) 随后接通了上面列出的具名值类实参 `f(s)` 与普通 class 的可空堆字段。

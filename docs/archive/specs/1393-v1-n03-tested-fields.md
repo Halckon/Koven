@@ -76,3 +76,7 @@ macOS arm64，与 [SPEC-1392](1392-v1-field-containers.md)、[SPEC-1395](1395-v1
 | 三个 crate 的 clippy（`--all-targets -D warnings`） | 通过 |
 
 未跑全量 native 测试与 Linux，留给 PR 的 CI。
+
+## 后续更新（2026-12-29）
+
+普通 `class` 的可空容器、Map、`Box` 与 `Rc` 字段已由 [SPEC-1525](1525-v1-n03-nullable-owner-fields.md) 接通，判空与 `when` 主体随之可用。

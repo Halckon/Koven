@@ -846,7 +846,7 @@ fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> b
 }
 
 /// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
-/// container, or map payload.
+/// container, map, `Box` or `Rc` payload.
 fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
     if inputs.typed.copyability(payload) != Copyability::MoveOnly
         || inputs.typed.is_resource_type(payload).is_none()
@@ -862,6 +862,8 @@ fn owned_join_payload(inputs: &RefineInputs<'_>, payload: UnitTypeId) -> bool {
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
                 | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Box
+                | lang_frontend::type_checking::IntrinsicTypeConstructor::Rc
         ),
         Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
             .typed
