@@ -4,7 +4,7 @@
 这 18 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 18 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
-复写截至 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
+初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
 | 顺序 | 当前风险 | 建议验收门槛 |
@@ -13,7 +13,18 @@
 | P1 · 11 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
 | P2 · 3 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
-建议第一批先把 01 到 04 的最小例加入前端回归，优先消除内部失败。第二批同步验证 07 的已有分支实现，分别处理 05、11、12 等错误出口问题。第三批收敛其余 P1 和 P2。
+macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。P0 中仅 03 有两端证据，01、02、04 的最小例只在 macOS 复测。完整统计在文末。
+
+### 按失败阶段安排修复
+
+| 排查入口 | 对应编号 | 第一步 |
+|---|---|---|
+| 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
+| 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
+| 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
+| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–18 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
+
+先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
 
 优先级用于安排修复。P0 不代表已经观察到错误机器码或数据损坏。下文的“构建失败”均指前端 `check` 成功，原生 `build` 拒绝。除特别注明外，错误均在单文件和项目两种入口复现。
 
@@ -26,7 +37,24 @@
 | 03 | Rust Book HTTP 服务器接受连接的循环，在短路条件中使用 `connection.error`。[直接](book-probes/direct/reduced.ko) · [替代](book-probes/alternative/reduced.ko) | `deferred codegen facts`。探针入口为空，只能证明编译阶段差异 | 在 Err 分支先绑定错误再判断。增加局部绑定，真实连接另见[线程池回放](../../docs/archive/specs/1498-v1-rust-book.md) |
 | 04 | 从服务器问题另行缩减出的资源类。局部对象带 `deinit`，仅在一个分支移走。[原例说明](../../docs/archive/specs/1498-v1-rust-book.md) | 常量与动态条件都报 `deferred codegen facts`。移除析构、两臂均移动或不移动时可运行，不能由同一错误文本断定与 03 同根 | 在本例中给移动分支加提前返回能构建并运行。只有无需执行后续逻辑时才可这样写。修复时应额外断言两条路径都只析构一次 |
 
-### 可直接保存为单文件的两个 P0 例子
+### P0 最小复现
+
+01 的直接写法如下。对照写法把 `entries[i]` 传给 `single(e: Entry, j: Int)`，在函数内调用 `show(e.name,e.posts[j])`。
+
+```kotlin
+class Item(val n: Int)
+class Entry(val name: String, val posts: MutableList<Item>)
+
+fun show(name: String, x: Item): Unit { println(name+x.n.toString()) }
+fun first(entries: MutableList<Entry>, i: Int, j: Int): Unit {
+    show(entries[i].name,entries[i].posts[j])
+}
+fun main(): Unit {
+    val items = mutableListOf(Item(42))
+    val entries = mutableListOf(Entry("lot",items))
+    first(entries,0,0)
+}
+```
 
 02 的 `pos()` 带可见副作用。修复后应依次打印 `read` 和 `1`，且只求值一次。
 
@@ -44,6 +72,8 @@ fun main(): Unit {
 }
 ```
 
+03 可直接检查[原例](book-probes/direct/reduced.ko)和[先绑定错误的对照](book-probes/alternative/reduced.ko)。两者入口为空，验收时还要在真实线程池中复测超时和退出路径。
+
 04 即使运行时传入 false，也在静态检查阶段失败。
 
 ```kotlin
@@ -60,8 +90,8 @@ fun main(): Unit { work(false) }
 | 编号 | 受影响程序与复现 | 失败阶段和定位 | 已验证的绕路及代价 |
 |---|---|---|---|
 | 05 | b3sum、jq、Ledger 等命令行错误处理。[末位条件参数](lowering/arg_last.ko)、[后续分支](lowering/second_empty.ko)、[错误选择](lowering/error_detail.ko)、[用法提示](lowering/usage_prefix.ko)、[写 stderr](lowering/detail.ko)、[相邻赋值](lowering/assign_exit.ko) | 条件字符串与 `Nothing` 出口组合，六个直接例均构建报 `InvalidModel`。尚未证明共享同一个控制流错误 | [先绑定实参](lowering/bound_arg.ko)、[提前退出](lowering/early_error.ko)、[分支赋值](lowering/assign_exit_alt.ko)或[提取 Unit 函数](lowering/detail_alt.ko)。需改控制流或增加调用 |
-| 06 | Ledger 成本分摊、clox 捕获计数。[整根 inout 容器](iteration_probe.py)和[对象的列表字段](clox-probes/direct/inout_loop.ko)直接 `for` | `MutableList`、`List`、`Array` 全部构建报 `UnsupportedNode`。已定位[独占访问迭代限制](../../docs/archive/specs/1526-v1-program-replay.md)及[字段变体](../../docs/archive/specs/1501-v1-clox-repl.md) | [传给只读函数](clox-probes/alternative/inout_loop.ko)。MutableList 和 Array 也可用下标。List 另见 16 |
-| 07 | Ledger 期初余额、报价和报表选项。Map 在 [inout](ledger-probes/direct/map_iteration.ko)、[类值](ledger-probes/direct/quote_slot.ko)、[字段](ledger-probes/direct/map_field.ko)、[借用别名](ledger-probes/direct/map_alias.ko)上解构遍历 | 四种均构建报 `UnsupportedNode`。[另一分支](../../docs/archive/specs/1530-v1-ledger-report-coverage.md)已验证普通 inout、字段和别名，当前主干四种仍拒绝 | [只读形参](ledger-probes/alternative/quote_slot.ko)输出 `AAPL`。不复制表，仍有线性扫描。优先复用已验证实现，类值版另验 |
+| 06 | Ledger 成本分摊、clox 捕获计数。[整根 inout 容器](iteration_probe.py)和[对象的列表字段](clox-probes/direct/inout_loop.ko)直接 `for` | `MutableList`、`List`、`Array` 全部构建报 `UnsupportedNode`。已定位[独占访问迭代限制](../../docs/archive/specs/1526-v1-program-replay.md)及[字段变体](../../docs/archive/specs/1501-v1-clox-repl.md) | 整根容器可[改用只读形参](iteration_probe.py)。clox 保留 inout 参数，[先借用列表字段再遍历](clox-probes/alternative/inout_loop.ko)。MutableList 和 Array 也可用下标。List 另见 16 |
+| 07 | Ledger 期初余额、报价和报表选项。Map 在 [inout](ledger-probes/direct/map_iteration.ko)、[inout 且值为 class](ledger-probes/direct/quote_slot.ko)、[字段](ledger-probes/direct/map_field.ko)、[借用别名](ledger-probes/direct/map_alias.ko)上解构遍历 | 四种均构建报 `UnsupportedNode`。[另一分支](../../docs/archive/specs/1530-v1-ledger-report-coverage.md)已验证普通 inout、字段和别名，当前主干四种仍拒绝 | [只读形参](ledger-probes/alternative/quote_slot.ko)输出 `AAPL`。不复制表，仍有线性扫描。优先复用已验证实现，类值版另验 |
 | 08 | GoAWK 错误路径。稳定 Result 在[局部短路或](goawk-probes/direct/short_or.ko)、[参数短路或](goawk-probes/direct/param_or.ko)和[参数守卫返回](goawk-probes/direct/param_split.ko)后读取 error | 唯一一组在普通前端诊断阶段列为 P1 的问题。三例均报 L0113。[Guide 06](../../docs/guide/06-blocks-control-flow.md)规定短路右侧接收左侧为假的事实。需要区分短路传递和参数守卫后的剩余 case 证明 | 局部量用[分开的守卫](goawk-probes/alternative/short_or.ko)。参数用[穷尽 when](goawk-probes/alternative/param_split.ko)或正向判型。无需复制载荷 |
 | 09 | Rust Book 线程池。[接收带 String 的 value class](book-probes/direct/basic.ko)后在非空分支读字段 | 通道例构建报 `UnsupportedNode`，改读数字字段仍失败。去掉通道、直接构造可空值会报 `InvalidModel / MissingFact`。两个失败点需分别回归 | [非空分支重新绑定](../../docs/archive/specs/1498-v1-rust-book.md)再读，保留值类并输出 `ok`。改普通 class 也能通过，但会改变对象表示 |
 | 10 | Rust Book 线程池。[下标调用 inout 方法](book-probes/direct/index-mini.ko)、[队列元素直接 send](book-probes/direct/send-index.ko) | 均构建报 `UnsupportedNode`。数组上的可变方法也失败。本次两个只读 `Peer.number()` 对照已恢复 | [取出修改再放回](book-probes/alternative/index-mini.ko)会移动元素，实际列表还要保持原顺序。send 可[借用给函数](book-probes/alternative/send-index.ko) |
@@ -127,4 +157,13 @@ python3 -B "$d/xsv/verify_probes.py" "$CLI" "$out/xsv.json"
 
 表中共 160 次观测，84 次运行，38 次 UnsupportedNode，16 次 InvalidModel，2 次检查内部错误，6 次 L0113，另有 14 次规则或能力边界拒绝。仅 03 属于表内的检查内部错误，另外三组 P0 来自补充复测。
 
-另行核对的归档缩减、P0 例子与语法对照有重合，不累加到此表。首轮 Map 键探针在构建借用对照时超时，换用新输出目录重跑，最终 12 次结果均已取得。原生 Linux 只引用各批归档回执，未在该宿主重新执行本次整张清单。
+另行核对的归档缩减、P0 例子与语法对照有重合，不累加到此表。首轮 Map 键探针在构建借用对照时超时，换用新输出目录重跑，最终 12 次结果均已取得。
+
+### 原生 Linux x86_64 复核
+
+[SPEC-1541 回执](../../docs/archive/specs/1541-v1-terminal-search.md)与
+[Actions 52467264048](https://github.com/Halckon/Koven/actions/runs/52467264048)
+绑定验证提交 `6160ee90b` 和累计复写 `d1aa588a2`，编译器源码仍与主干 `fcafd69b3` 一致。
+已对照 74 个输入文件摘要和上表全部 160 条观测。两端各条的阶段、诊断分类和运行结果一致，
+包括 03 的两次检查内部错误。补充 43 份源码的 86 次观测仍仅限 macOS，包含 01、02、04。
+这里的跨平台一致包括错误复现，不表示这些问题已修复。

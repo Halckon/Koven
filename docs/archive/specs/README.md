@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。
 - [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
 - [SPEC-1539：V1 jq 集合排序与 GoAWK 输出路径](1539-v1-collection-outputs.md)。
 - [SPEC-1538：V1 clox 异常后的开放捕获](1538-v1-clox-captures.md)。
