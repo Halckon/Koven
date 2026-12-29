@@ -67,6 +67,15 @@ pub(super) fn execute_library_build(
             parsed.out_dir.display()
         ));
     }
+    for ancestor in parsed.out_dir.ancestors().skip(1) {
+        if !ancestor.as_os_str().is_empty() && ancestor.is_file() {
+            return CommandOutput::error(format!(
+                "error: --out-dir `{}` has non-directory ancestor `{}`\n",
+                parsed.out_dir.display(),
+                ancestor.display()
+            ));
+        }
+    }
 
     let header_output = parsed.out_dir.join(&parsed.header_name);
     if header_output.is_dir() {

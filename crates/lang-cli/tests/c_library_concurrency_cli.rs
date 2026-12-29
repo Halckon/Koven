@@ -594,3 +594,145 @@ fn cli_handles_apostrophe_and_leading_dash_out_dir_with_verbatim_link_execution(
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok:42");
     }
 }
+
+#[test]
+fn cli_rejects_file_ancestor_out_dir_early_before_compilation() {
+    let temp = TempDir::create("koven-c-conc-file-ancestor");
+    let broken_src = temp.path().join("broken.ko");
+    fs::write(&broken_src, "fun broken( { invalid syntax\n").expect("write broken.ko");
+    let blocker = temp.path().join("not_a_dir");
+    let sentinel = b"keep-me-intact";
+    fs::write(&blocker, sentinel).expect("write blocker file");
+    let bad_out = blocker.join("nested").join("dist");
+
+    let out = kovenc()
+        .args([
+            "build",
+            broken_src.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=demo",
+            "--export=broken:demo_broken",
+            &format!("--out-dir={}", bad_out.display()),
+        ])
+        .output()
+        .expect("spawn kovenc file-ancestor out-dir");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "file ancestor --out-dir must fail fast with exit 2 before compilation, stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("has non-directory ancestor"),
+        "unexpected stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&blocker).expect("read blocker"), sentinel);
+}
+
+#[test]
+fn cli_builds_into_current_working_directory_dot_and_verifies_static_and_shared_symbols() {
+    let temp = TempDir::create("koven-c-conc-dot-out");
+    let src = temp.path().join("dot_src.ko");
+    fs::write(
+        &src,
+        "fun hidden_mul(x: Int): Int { return x * 6 }\nfun pub_eval(x: Int): Int { return hidden_mul(x) + 1 }\n",
+    )
+    .expect("write dot_src.ko");
+
+    let work_dir = temp.path().join("work");
+    fs::create_dir_all(&work_dir).expect("create work dir");
+
+    for kind in ["static", "shared"] {
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.current_dir(&work_dir).args([
+                    "build",
+                    src.to_str().unwrap(),
+                    "--lib-kind",
+                    kind,
+                    "--lib-name=dot_lib",
+                    "--export=pub_eval:dot_eval",
+                    "--out-dir=.",
+                ]);
+                cmd
+            },
+            &format!("build dot_lib ({kind}) into --out-dir=."),
+        );
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("link: "))
+            .map(str::trim)
+            .unwrap_or_else(|| panic!("missing link: in stdout:\n{stdout}"));
+
+        fs::write(
+            work_dir.join("client.c"),
+            "#include \"dot_lib.h\"\n#include <stdio.h>\nint main(void) { int32_t v = dot_eval(7); if (v != 43) return 1; printf(\"dot_ok:%d\\n\", v); return 0; }\n",
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&work_dir).args(["-c", link_cmd]);
+                cmd
+            },
+            &format!("verbatim link command in cwd ({kind}): {link_cmd}"),
+        );
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(work_dir.join("client"));
+                cmd.current_dir(&work_dir);
+                cmd
+            },
+            &format!("run client in cwd ({kind})"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "dot_ok:43");
+    }
+
+    let leftovers: Vec<_> = fs::read_dir(&work_dir)
+        .expect("read work_dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".koven-stage-"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover stage dirs: {leftovers:?}");
+
+    let shared_name = if cfg!(target_os = "macos") {
+        "libdot_lib.dylib"
+    } else {
+        "libdot_lib.so"
+    };
+    let expected_sym = if cfg!(target_os = "macos") {
+        "_dot_eval"
+    } else {
+        "dot_eval"
+    };
+    for artifact in ["libdot_lib.a", shared_name] {
+        let nm = run_ok(
+            {
+                let mut cmd = Command::new("nm");
+                cmd.args(["-gU"]).arg(work_dir.join(artifact));
+                cmd
+            },
+            &format!("nm -gU {artifact}"),
+        );
+        let syms: Vec<String> = String::from_utf8_lossy(&nm.stdout)
+            .lines()
+            .filter_map(|line| {
+                let t = line.trim();
+                if t.is_empty() || t.ends_with(':') {
+                    None
+                } else {
+                    t.split_whitespace().last().map(str::to_owned)
+                }
+            })
+            .collect();
+        assert_eq!(
+            syms,
+            vec![expected_sym.to_owned()],
+            "unexpected exported global symbols in {artifact}: {syms:?}"
+        );
+    }
+}
