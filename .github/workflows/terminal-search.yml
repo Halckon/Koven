@@ -1,0 +1,157 @@
+name: V1 SPEC-1541 terminal and compiler probes
+run-name: Kilo, Bubble Tea and compiler probes · ${{ github.sha }}
+
+on:
+  push:
+    branches: ['feature/spec-1541-linux-validation']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 160
+    container:
+      image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+      options: --user 1001:1001
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPAIR_REV: d1aa588a2014b0f1feb73d266eb5251496781a23
+      SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
+      LC_ALL: C.UTF-8
+      CARGO_TERM_COLOR: never
+      TZ: UTC
+    steps:
+      - name: Check the native runner and writable directories
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]]
+          [[ "$(id -u)" == 1001 && -w "$RUNNER_TEMP" && -w "$HOME" ]]
+          mkdir -p "$HOME/.cargo" "$RUNNER_TEMP/v1-receipts" "$RUNNER_TEMP/survey"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/survey" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/v1-receipts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REPAIR_REV }}
+          path: repair
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SURVEY_REV }}
+          path: oracle
+          persist-credentials: false
+      - name: Bind input, compiler and validation identities
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C repair rev-parse HEAD)" == "$REPAIR_REV" ]]
+          [[ "$(git -C oracle rev-parse HEAD)" == "$SURVEY_REV" ]]
+          bash repair/scripts/verify_ci_toolchain_image.sh
+          printf '%s\n' "$GITHUB_SHA" "$REPAIR_REV" "$SURVEY_REV" > "$EVIDENCE/revisions.txt"
+      - name: Build the pinned compiler
+        working-directory: repair
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p lang-cli --bin kovenc --target-dir "$WORK/target"
+          git diff --exit-code HEAD --
+          k="$WORK/target/release/kovenc"
+          sha256sum "$k" > "$EVIDENCE/compiler.sha256"
+      - name: Export and verify the replay inputs
+        run: |
+          set -euo pipefail
+          python3 -B repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
+          p="$WORK/updated/bench/v1"
+          (cd "$p" && find . -name '*.ko' -print0 | sort -z | xargs -0 sha256sum) > "$EVIDENCE/sources.sha256"
+          echo "P=$p" >> "$GITHUB_ENV"
+          echo "K=$WORK/target/release/kovenc" >> "$GITHUB_ENV"
+          (cd "$p" && find . -maxdepth 1 -name '*.py' -print0 | sort -z | xargs -0 sha256sum) > "$EVIDENCE/drivers.sha256"
+          sha256sum repair/bench/v1-repairs/stage.py bench/v1/upstream.sh > "$EVIDENCE/harness.sha256"
+      - name: Build both terminal entry modes
+        run: |
+          set -euo pipefail
+          "$K" build --project "$P/terminal/project.toml" --entry events.run -o "$WORK/events"
+          sha256sum "$WORK/events" > "$EVIDENCE/events.sha256"
+          (cd "$P" && sha256sum fixtures/timer/trace.go) > "$EVIDENCE/trace.sha256"
+      - name: Replay Kilo search frames, edits and navigation on private PTYs
+        run: |
+          set -euo pipefail
+          rev=323d93b29bd89a2cb446de90c4ed4fea1764176e
+          base="$WORK/upstream"
+          mkdir -p "$base/bin"
+          git init -q "$base/kilo"
+          git -C "$base/kilo" fetch -q --depth=1 https://github.com/antirez/kilo.git "$rev"
+          git -C "$base/kilo" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$base/kilo" rev-parse HEAD)" = "$rev"
+          printf 'antirez/kilo\t%s\n' "$rev" > "$EVIDENCE/upstream.tsv"
+          clang -O2 -D_DEFAULT_SOURCE "$base/kilo/kilo.c" -o "$base/bin/kilo"
+          sha256sum "$base/bin/kilo" > "$EVIDENCE/kilo.sha256"
+          for name in kilo_render kilo_navigation kilo; do
+            python3 -B "$P/${name}_checks.py" "$base/bin/kilo" "$WORK/events" "$EVIDENCE/$name.json"
+          done
+      - name: Replay the pinned Bubble Tea model, paste and keyboard behavior
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh go
+          export PATH="$WORK/go/bin:$PATH" GOTOOLCHAIN=local GOCACHE="$WORK/gocache" GOMODCACHE="$WORK/gomod"
+          rev=5fa601554ac54b88b389c6a313866229d1f07bac
+          base="$WORK/upstream"
+          git init -q "$base/bubbletea"
+          git -C "$base/bubbletea" fetch -q --depth=1 https://github.com/charmbracelet/bubbletea.git "$rev"
+          git -C "$base/bubbletea" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$base/bubbletea" rev-parse HEAD)" = "$rev"
+          printf 'charmbracelet/bubbletea\t%s\n' "$rev" >> "$EVIDENCE/upstream.tsv"
+          (cd "$base/bubbletea/examples" && go build -mod=readonly -o "$base/bin/timer" ./timer)
+          sha256sum "$base/bin/timer" > "$EVIDENCE/timer.sha256"
+          python3 -B "$P/timer_key_checks.py" "$base" "$WORK/events" "$EVIDENCE/timer.json"
+      - name: Record and verify compiler probe outcomes
+        if: success() || failure()
+        run: |
+          (
+            set -euo pipefail
+            d=repair/bench/v1-repairs
+            out="$EVIDENCE/gaps"
+            mkdir "$out"
+            export TMPDIR="$WORK"
+            (
+              cd "$d"
+              sha256sum book_probes.py iteration_probe.py map_key_probe.py record_costs.py conditional_exit.py xsv/verify_probes.py \
+                ../../scripts/{bench_run,bench_compare,e2_two_source_shadow_pilot}.py \
+                ../../scripts/conformance_{catalogs,diagnostics,expectations,probe_oracles,registry,v047_probes}.py \
+                {book,ledger,clox,goawk,leveldb}-probes/{alternative,direct}/*.ko lowering/*.ko xsv/probes/*.ko
+            ) > "$out/inputs.sha256"
+            test -s "$out/inputs.sha256"
+            sha256sum --check "$EVIDENCE/compiler.sha256"
+            python3 -B "$d/book_probes.py" "$K" "$out/book.json"
+            for suite in ledger leveldb clox goawk; do
+              python3 -B "$d/book_probes.py" "$K" "$out/$suite.json" "--$suite"
+            done
+            python3 -B "$d/iteration_probe.py" "$K" "$out/iteration.json"
+            python3 -B "$d/map_key_probe.py" "$K" "$WORK/map-keys"
+            mkdir "$out/keys2"
+            cp "$WORK/map-keys/checks.json" "$out/keys2/checks.json"
+            python3 -B "$d/conditional_exit.py" "$K" "$out/conditional.json"
+            python3 -B "$d/conditional_exit.py" "$K" "$out/ledger_exit.json" --ledger
+            python3 -B "$d/xsv/verify_probes.py" "$K" "$out/xsv.json"
+            for suite in book ledger leveldb clox goawk iteration keys2/checks conditional ledger_exit xsv; do
+              test -s "$out/$suite.json"
+            done
+            manifest="$(realpath "$out/inputs.sha256")"
+            (cd "$d" && sha256sum --check --quiet "$manifest")
+            sha256sum --check "$EVIDENCE/compiler.sha256"
+          )
+      - name: Keep report receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: terminal-search-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v1-receipts
+          retention-days: 14
+          if-no-files-found: error
