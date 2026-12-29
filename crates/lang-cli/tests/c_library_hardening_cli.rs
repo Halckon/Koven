@@ -503,7 +503,8 @@ fn cli_protects_single_file_source_from_output_overlap_and_rejects_header_artifa
         String::from_utf8_lossy(&overlap.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&overlap.stderr).contains("would overwrite source file"),
+        String::from_utf8_lossy(&overlap.stderr)
+            .contains("must not use the Koven source extension `.ko`"),
         "unexpected stderr:\n{}",
         String::from_utf8_lossy(&overlap.stderr)
     );
