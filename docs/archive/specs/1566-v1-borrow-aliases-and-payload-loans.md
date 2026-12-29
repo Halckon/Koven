@@ -34,10 +34,10 @@ SPEC-1564 留下的 5 种写法：`kovenc check` 通过，`kovenc build` 失败�
 
 - 字段作 `when` 候选：`when (p.text) { l.text -> … }`，先写 `val t = l.text`；
 - `inout s: String` 作 `when` 候选；
-- 块内绑定方法返回的借用：`if (c) { borrow val i = h.it(); println(i.name) }`；
-- 块内经 `Map` 别名取借用：`borrow val j = m; borrow val v = j.requireValue("a")`；
-- 全部载荷可复制的枚举以 `borrow` 或 `inout` 传入后 `borrow val n = e.n`，改用 `val`；
 - 闭包捕获已判型的 `inout` 枚举。
+
+本片当时还留下块内绑定方法返回的借用、经 `Map` 别名取借用，以及全可复制枚举传入后借用载荷，已由
+[SPEC-1568](1568-v1-remaining-sources.md) 接通。
 
 `for (h in hs) { borrow val i = h.item; borrow val j = i }` 与闭包捕获 `borrow val` 由前端以 L0164 拒绝，本片不变。
 

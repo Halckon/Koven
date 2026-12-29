@@ -1502,3 +1502,4 @@
 - [SPEC-1565](1565-v1-generic-value-results.md)：泛型体内的 `T` 不从借用中取出
 - [SPEC-1566](1566-v1-borrow-aliases-and-payload-loans.md)：借用别名、载荷借用与 `when` 候选名称
 - [SPEC-1567](1567-v1-closure-forwarding-and-capture.md)：闭包的转交、捕获与结果字段
+- [SPEC-1568](1568-v1-remaining-sources.md)：剩余来源与写入位置
