@@ -2,6 +2,7 @@
 //! and `borrow_return` / `carrier_return` contracts. They mirror `build/range_borrow.rs`.
 mod borrow_return;
 mod carrier_return;
+mod map_direct_key;
 
 use std::collections::BTreeSet;
 
@@ -372,8 +373,15 @@ impl Checker<'_, '_> {
             return false;
         }
         let ok = match fact.source_loan() {
-            // 借用调用的结果不能归根，游标还不支持这种来源（SPEC-1381）。
-            Some(_) if self.inputs.is_cursor(symbol) => false,
+            // Only a sealed direct field-return and a fresh local owner can establish a call cursor.
+            Some(_) if self.inputs.is_cursor(symbol) => {
+                self.loops == 0
+                    && self.for_borrowed.is_empty()
+                    && self
+                        .inputs
+                        .cursor_projection_initializer(&fact)
+                        .is_some_and(|(root, _)| self.known.contains(&root))
+            }
             Some(source) => self.result_call(initializer, source),
             None if self.inputs.is_cursor(symbol) => self.cursor_place(initializer),
             None => self.result_place(initializer),
@@ -446,9 +454,22 @@ impl Checker<'_, '_> {
         } else {
             false
         };
-        (self.map_require_receiver(descriptor) || field_receiver_ok)
-            && self.expression_type(expression) == Some(self.c(descriptor.value_type()))
-            && self.map_query_key(key, self.c(descriptor.key_type()))
+        let named = self.map_require_receiver(descriptor);
+        if !named && !field_receiver_ok {
+            return false;
+        }
+        if self.expression_type(expression) != Some(self.c(descriptor.value_type())) {
+            return false;
+        }
+        let independent = named && self.independent_owned_string_map_key(descriptor);
+        #[cfg(test)]
+        crate::ssa::refine::route_gate_trace::map_boundary::record(
+            self.inputs.parsed.source_id(),
+            id,
+            "subset-independent-owned-string-key",
+            Some(independent),
+        );
+        independent || self.map_query_key(key, self.c(descriptor.key_type()))
     }
 
     fn map_require_receiver(&self, descriptor: UnitMapRequireValueDescriptor) -> bool {

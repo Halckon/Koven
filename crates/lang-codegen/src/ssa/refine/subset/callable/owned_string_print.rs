@@ -295,6 +295,24 @@ impl Checker<'_, '_> {
 
 impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn imported_string_field_output(&self) -> Option<()> {
+        #[cfg(not(test))]
+        {
+            self.checked_imported_string_field_output()
+        }
+        #[cfg(test)]
+        {
+            let accepted = self.checked_imported_string_field_output();
+            if matches!(self.inputs.body, RefineBody::Expression(_)) {
+                crate::ssa::refine::route_gate_trace::expression_field_output(
+                    self.inputs.span,
+                    accepted.is_some(),
+                );
+            }
+            accepted
+        }
+    }
+
+    fn checked_imported_string_field_output(&self) -> Option<()> {
         use super::super::RefineBody;
         use lang_frontend::{
             ownership_checking::OwnershipBindingKind,
@@ -307,32 +325,47 @@ impl Checker<'_, '_> {
         let [root] = inputs.parameters.as_slice() else {
             return None;
         };
-        let RefineBody::Block(body) = inputs.body else {
-            return None;
+        let (expression, indexed_projection) = match inputs.body {
+            RefineBody::Expression(expression) => (
+                expression,
+                Some(self.direct_expression_field_output_source(expression, *root)?),
+            ),
+            RefineBody::Block(body) => {
+                let Statement::Block { elements } = ast.statements().get(body).ok()?.payload()
+                else {
+                    return None;
+                };
+                let [statement] = elements.as_slice() else {
+                    return None;
+                };
+                let Statement::Expression { expression } =
+                    ast.statements().get(*statement).ok()?.payload()
+                else {
+                    return None;
+                };
+                (*expression, None)
+            }
+            _ => return None,
         };
-        let Statement::Block { elements } = ast.statements().get(body).ok()?.payload() else {
-            return None;
-        };
-        let [statement] = elements.as_slice() else {
-            return None;
-        };
-        let Statement::Expression { expression } = ast.statements().get(*statement).ok()?.payload()
-        else {
-            return None;
-        };
-        let Expression::Call { arguments, .. } = ast.expressions().get(*expression).ok()?.payload()
+        let Expression::Call { arguments, .. } = ast.expressions().get(expression).ok()?.payload()
         else {
             return None;
         };
         let [argument] = arguments.as_slice() else {
             return None;
         };
-        let call = self.id(*expression);
+        let call = self.id(expression);
         let arg = self.id(argument.value);
         let owner = self.symbol_type(*root)?;
         let string = typed.types().builtin(BuiltinType::String)?;
         let consumer = typed.call(call)?;
-        let projection = typed.aggregate_projection(arg)?;
+        // Preserve the already supported Block lookup. The new expression
+        // lane carries its one duplicate-aware indexed projection into the
+        // common proof, without scanning the Unit a second time.
+        let projection = match indexed_projection {
+            Some(projection) => projection,
+            None => typed.aggregate_projection(arg)?,
+        };
         let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
             return None;
         };
@@ -387,6 +420,12 @@ impl Checker<'_, '_> {
             return None;
         };
         let end = ends.get(*end)?;
+        if matches!(inputs.body, RefineBody::Expression(_))
+            && (loan.begin_span() != ast.expressions().get(argument.value).ok()?.span()
+                || loan.end_span() != ast.expressions().get(expression).ok()?.span())
+        {
+            return None;
+        }
         (index.call_loan_count(call, loans) == 1
             && loan.kind() == LoanKind::Shared
             && place.root() == *root
@@ -397,6 +436,188 @@ impl Checker<'_, '_> {
             && end.preceding_call_loan_ends() == 0
             && index.emission_rows(point, drops).is_empty())
         .then_some(())
+    }
+
+    // Only extend the existing completed single Shared-field print proof to
+    // this exact ordinary expression body. No new lowering or ownership lane.
+    fn direct_expression_field_output_source(
+        &self,
+        expression: ExpressionId,
+        root: UnitSymbolId,
+    ) -> Option<lang_frontend::type_checking::UnitAggregateProjectionDescriptor> {
+        use lang_frontend::{
+            name_resolution::SymbolKind,
+            parser::{FunctionBody, FunctionForm, Item},
+            type_checking::{UnitAggregateProjectionKind, UnitCallableTarget, UnitItemId},
+        };
+        let inputs = self.inputs;
+        let item = inputs.function_item?;
+        if inputs.function_owner.is_some()
+            || inputs.constant_owned.is_some()
+            || inputs.direct_capture_worker.is_some()
+            || !inputs.callables.is_empty()
+            || root.source_unit() != inputs.source_unit
+        {
+            return None;
+        }
+        let key = inputs.source_plan.source(inputs.source_token)?;
+        let UnitCallableTarget::Declaration(declaration) = key.target() else {
+            return None;
+        };
+        let names = inputs.names.names();
+        let record = names.index().declarations().get(declaration.index())?;
+        let source = names
+            .index()
+            .source_units()
+            .get(inputs.source_unit.index())?;
+        if key.is_specialized()
+            || key.deinit_owner().is_some()
+            || record.id() != declaration
+            || record.kind() != SymbolKind::Function
+            || record.source_unit() != inputs.source_unit
+            || source.id() != inputs.source_unit
+            || source.source_id() != inputs.parsed.source_id()
+            || super::super::source_function_identity::source_function_item(
+                inputs.parsed,
+                record.root(),
+                record.name_span(),
+                item,
+                &inputs.body,
+            )?
+        {
+            return None;
+        }
+        let ast = inputs.parsed.ast();
+        let node = ast.items().get(item).ok()?;
+        let Item::Function {
+            extension_receiver: None,
+            type_parameters,
+            parameters,
+            form:
+                FunctionForm::Explicit {
+                    result_source: None,
+                    body:
+                        FunctionBody::Expression {
+                            expression: actual, ..
+                        },
+                    ..
+                },
+            ..
+        } = node.payload()
+        else {
+            return None;
+        };
+        let signature = inputs
+            .typed
+            .signatures()
+            .declaration(declaration)?
+            .callable()?;
+        let [formal] = signature.parameters() else {
+            return None;
+        };
+        if *actual != expression
+            || !type_parameters.is_empty()
+            || parameters.len() != 1
+            || signature.target() != UnitCallableTarget::Declaration(declaration)
+            || signature.name_span() != record.name_span()
+            || !signature.has_body()
+            || !signature.type_parameters().is_empty()
+            || signature.receiver().is_some()
+            || signature.extension_receiver_symbol().is_some()
+            || signature.result_source() != CallableResultSource::Owned
+            || !self.unit(signature.return_type())
+            || formal.symbol() != Some(root)
+            || formal.mode() != ParameterMode::Borrow
+            || self.symbol_type(root) != Some(formal.ty())
+        {
+            return None;
+        }
+        let call = self.id(expression);
+        let Expression::Call {
+            callee,
+            type_arguments,
+            arguments,
+            ..
+        } = ast.expressions().get(expression).ok()?.payload()
+        else {
+            return None;
+        };
+        let [argument] = arguments.as_slice() else {
+            return None;
+        };
+        let callee = self.id(*callee);
+        let arg = self.id(argument.value);
+        let Expression::Member {
+            receiver,
+            safe: false,
+            ..
+        } = ast.expressions().get(argument.value).ok()?.payload()
+        else {
+            return None;
+        };
+        let receiver = self.id(*receiver);
+        let index = inputs.drop_index?;
+        let projection = *index.r06_projection(inputs.typed, arg)?;
+        if !type_arguments.is_empty()
+            || argument.named_prefix.is_some()
+            || argument.mode_marker.is_some()
+            || !matches!(
+                ast.expressions().get(callee.expression()).ok()?.payload(),
+                Expression::Name
+            )
+            || !matches!(
+                ast.expressions().get(receiver.expression()).ok()?.payload(),
+                Expression::Name
+            )
+            || projection.expression() != arg
+            || projection.kind() != UnitAggregateProjectionKind::Field
+            || projection.receiver()
+                != lang_frontend::type_checking::UnitAggregateProjectionReceiver::Expression(
+                    receiver,
+                )
+            // This is an absence guard, not unique proof selection: the
+            // existing first-row index rejects even duplicated non-null uses.
+            || index.fresh_non_null_use(receiver, inputs.typed.non_null_uses()).is_some()
+            || self.expression_type_of(receiver) != Some(formal.ty())
+            || inputs.typed.expression_falls_through(call) != Some(true)
+            || inputs.typed.expression_falls_through(arg) != Some(true)
+        {
+            return None;
+        }
+        let drops = inputs.owned.drops();
+        let conditional = inputs.owned.conditional_receiver_drops();
+        if !index
+            .candidates(inputs.names, inputs.source_unit, node.span(), drops)?
+            .is_empty()
+            || !index
+                .conditional_candidates(inputs.names, inputs.source_unit, node.span(), conditional)?
+                .is_empty()
+        {
+            return None;
+        }
+        let ends = inputs.owned.direct_call_loan_ends();
+        let points = [
+            UnitDropPoint::FunctionEntry(UnitItemId::new(inputs.source_unit, item)),
+            UnitDropPoint::AfterExpression(callee),
+            UnitDropPoint::AfterExpression(receiver),
+            UnitDropPoint::AfterExpression(arg),
+            UnitDropPoint::AfterExpression(call),
+            UnitDropPoint::CallReturn(call),
+        ];
+        points
+            .into_iter()
+            .all(|point| {
+                index.emission_rows(point, drops).is_empty()
+                    && index
+                        .first_conditional_emission(point, conditional)
+                        .is_none()
+                    && index
+                        .binding_end_rows(point, inputs.owned.borrow_results().ends())
+                        .is_empty()
+                    && index.direct_call_end_rows(point, ends).len()
+                        == usize::from(point == UnitDropPoint::CallReturn(call))
+            })
+            .then_some(projection)
     }
 }
 

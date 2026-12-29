@@ -197,19 +197,31 @@ impl Builder<'_, '_> {
                 }
                 return Ok(Lowered::Diverged);
             }
-            if let Some((target, slots)) =
+            if let Some((target, slots, suffix)) =
                 self.direct_forward(call, value_expression, param_slot)?
             {
                 // The callback formal goes on, unchanged, to a helper's private
                 // variant: its capture loans stand in for the view argument.
                 if forward.is_some()
-                    || call_args.len() != 0
+                    || call_args.len() != usize::from(suffix.is_some())
+                    || (suffix.is_some() && (param_slot != 0 || prefix_only))
                     || !reserved_inout.is_empty()
                     || !deferred_null_values.is_empty()
                     || mode != ParameterMode::Borrow
                     || scoped_site.is_some()
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, call_arg_span));
+                }
+                if let Some(suffix) = suffix {
+                    let loan = self.lower_non_last_forward_suffix(
+                        expression,
+                        value_expression,
+                        call_args.next(),
+                        &suffix,
+                    )?;
+                    lowered_slots[1] = Some(loan);
+                    loans.push(loan);
+                    self.pending_call_loans.push(loan);
                 }
                 forward = Some((param_slot, target, slots));
                 continue;

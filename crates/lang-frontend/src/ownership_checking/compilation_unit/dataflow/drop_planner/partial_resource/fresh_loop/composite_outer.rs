@@ -1,5 +1,5 @@
 //! A single immutable preheader owner plus the existing younger-peer callback pair.
-//! Both real backedges must retain the same old owner, not just the same type.
+//! Both real body exits retain the same old owner, not just the same type.
 use super::*;
 use crate::{
     ownership_checking::{
@@ -31,7 +31,7 @@ impl Probe {
             return None;
         };
         let peer = peer?;
-        if guard?.role != TransferExit::Continue
+        if !matches!(guard?.role, TransferExit::Continue | TransferExit::Break)
             || peer.precedes_carrier
             || entry.scope_depth != depth
             || entry.symbol == carrier
@@ -164,6 +164,17 @@ impl Probe {
 
     pub(super) fn matches_exit(&self, state: &ValueState) -> bool {
         settled(state) && matches!(state.values.as_slice(),[outer] if self.same(outer))
+    }
+
+    // Only the private staged Break owner calls this at the plan's exact
+    // ordinary while exit, before and after actual lexical cleanup.
+    pub(super) fn matches_header_exit(
+        &self,
+        depth: usize,
+        boundaries: &[usize],
+        state: &ValueState,
+    ) -> bool {
+        self.entry.scope_depth == depth && boundaries.is_empty() && self.matches_exit(state)
     }
 
     pub(super) fn root(&self) -> UnitSymbolId {

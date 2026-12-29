@@ -1,0 +1,10 @@
+class Part(val value: String)
+class Row(val parts: MutableList<Part>)
+
+fun read(p: Part): Unit = println(p.value)
+fun show(row: Row): Unit = read(row.parts[0])
+
+fun main(): Unit {
+    val row = Row(mutableListOf(Part("A")))
+    show(row)
+}

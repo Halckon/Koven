@@ -8,6 +8,8 @@ use sites::sites;
 mod early_exit;
 mod exit_order;
 use early_exit::{EarlySite, OutputSite, early_exit};
+#[cfg(test)]
+pub(super) mod factory;
 pub(super) mod fresh_loop;
 mod guarded;
 #[cfg(test)]
@@ -338,6 +340,8 @@ struct ResultRootSite {
 
 #[derive(Clone, Copy)]
 struct Site {
+    #[cfg(test)]
+    staged_factory: Option<factory::FactorySite>,
     callable: UnitItemId,
     returned: UnitExpressionId,
     parameter_count: usize,
@@ -731,6 +735,12 @@ impl Preparation {
             let Some(edge) = multi::paired_columns(checker, control, arms, incoming, states) else {
                 return;
             };
+            #[cfg(test)]
+            if let Some(factory) = site.staged_factory
+                && !factory.authenticates_pair(checker, incoming, &edge)
+            {
+                return;
+            }
             self.pending = Some(ReturnCandidate {
                 site,
                 edge,

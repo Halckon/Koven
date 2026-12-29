@@ -103,7 +103,7 @@ fn assert_outer_not_same_round(source: &str, keyword: &str, rooted: bool) {
     )
     .unwrap();
     let rows = THREE_ROOT_CAPTURE.with(|slot| slot.replace(None).unwrap());
-    if keyword == "continue" {
+    if matches!(keyword, "continue" | "break") {
         println!(
             "LP-X04 original rooted={rooted} actual deferred={:?} diagnostics={:?} constructions={:?}",
             owned.deferred(),
@@ -117,7 +117,33 @@ fn assert_outer_not_same_round(source: &str, keyword: &str, rooted: bool) {
             .validated_plan_with_invariant_outer(&fixture.typed, &final_types, &owned)
             .unwrap();
         assert!(plan.has_invariant_peer_compound());
+        assert!(
+            proof
+                .validated_plan(&fixture.typed, &final_types, &owned)
+                .is_none()
+        );
+        assert!(
+            proof
+                .scoped_facts(&fixture.typed, &final_types, &owned)
+                .is_some()
+        );
+        let transfer = if keyword == "break" {
+            crate::ownership_checking::MixedLoopTransfer::Break
+        } else {
+            crate::ownership_checking::MixedLoopTransfer::Continue
+        };
+        assert_eq!(plan.transfer, transfer);
+        assert_eq!(
+            plan.guard.3,
+            UnitExpressionId::new(fixture.source(0), fixture.expression(0, keyword))
+        );
         let outer = plan.invariant_outer().unwrap();
+        assert_eq!(
+            outer.break_exit(),
+            (keyword == "break").then_some((plan.loop_scope.0, plan.loop_scope.1, plan.guard.3))
+        );
+        assert!(outer.return_drop().is_none());
+        assert!(outer.common_borrow().is_none());
         assert_eq!(outer.symbol(), older);
         assert_eq!(outer.formation(), unit_formation);
         assert_eq!(outer.declaration(), marker);
@@ -226,6 +252,38 @@ fn assert_outer_not_same_round(source: &str, keyword: &str, rooted: bool) {
         };
         let (carrier, carrier_birth) = local(*carrier_stmt, "item", r#"Guard("drop ${i}")"#);
         let (expected_peer, expected_birth) = local(*peer_stmt, "peer", r#"Guard("peer ${i}")"#);
+        // The old source gate could silently refuse Break before observing
+        // the retained callback's real CallReturn cleanup. Assert this exact
+        // source identity and the original loan/drop evidence, not only the
+        // eventual existence of a mixed plan.
+        let callback = plan
+            .retained_callback
+            .as_ref()
+            .expect("retained callback authority");
+        assert_eq!((callback.root, callback.birth), (carrier, carrier_birth));
+        assert_eq!(callback.frame, outer.frame() + 1);
+        let call =
+            UnitExpressionId::new(source_unit, fixture.expression(0, "once({ show(item) })"));
+        let formation = UnitExpressionId::new(source_unit, fixture.expression(0, "{ show(item) }"));
+        assert_eq!((callback.call, callback.formation), (call, formation));
+        assert_eq!(callback.loan.call(), call);
+        assert_eq!(callback.loan.argument(), formation);
+        assert_eq!(
+            callback.loan.kind(),
+            crate::ownership_checking::LoanKind::Shared
+        );
+        assert_eq!(
+            callback.loan.target(),
+            &crate::ownership_checking::UnitLoanTarget::Temporary(formation)
+        );
+        assert_eq!(
+            callback.environment_drop.point(),
+            crate::ownership_checking::UnitDropPoint::CallReturn(call)
+        );
+        assert_eq!(
+            callback.environment_drop.target(),
+            crate::ownership_checking::UnitDropTarget::Temporary(formation)
+        );
         let (peer, birth, drops) = plan.ordered_peer.unwrap();
         assert_eq!((peer, birth), (expected_peer, expected_birth));
         assert_eq!(
@@ -233,6 +291,23 @@ fn assert_outer_not_same_round(source: &str, keyword: &str, rooted: bool) {
             (carrier, carrier_birth)
         );
         assert_eq!(plan.points, drops.map(|row| row.point()));
+        assert_eq!(
+            plan.points,
+            [
+                crate::ownership_checking::UnitDropPoint::AfterStatement(plan.loop_scope.2),
+                crate::ownership_checking::UnitDropPoint::ControlTransfer(plan.guard.3)
+            ]
+        );
+        assert_eq!(plan.actions, drops.map(|row| vec![row]));
+        assert_eq!(
+            outer.post_drop().point(),
+            crate::ownership_checking::UnitDropPoint::AfterStatement(outer.function_body())
+        );
+        assert_eq!(
+            outer.post_drop().target(),
+            crate::ownership_checking::UnitDropTarget::Named(older)
+        );
+        assert_eq!(outer.post_drop().value_origin(), marker);
         assert!(
             drops
                 .iter()
@@ -261,7 +336,16 @@ fn assert_outer_not_same_round(source: &str, keyword: &str, rooted: bool) {
 
 #[test]
 fn lp_x04_rejects_wider_outer_roles_and_preserves_moved_root_diagnostic() {
-    let original = source();
+    assert_wider_outer_roles("continue");
+}
+
+#[test]
+fn lp_x04_break_rejects_wider_outer_roles_and_preserves_moved_roots() {
+    assert_wider_outer_roles("break");
+}
+
+fn assert_wider_outer_roles(keyword: &str) {
+    let original = source().replacen("continue", keyword, 1);
     for (old, new, diagnostic) in [
         ("val older =", "var older =", None),
         ("older ${i}", "older ${i + 0}", None),
@@ -270,6 +354,11 @@ fn lp_x04_rejects_wider_outer_roles_and_preserves_moved_root_diagnostic() {
         ("take = !take", "show(older); take = !take", None),
         ("show(older)\n", "show(older); show(older)\n", None),
         ("sink(item) }", "sink(item); show(item) }", Some("L0131")),
+        (
+            "take = !take",
+            "sink(peer); show(peer); take = !take",
+            Some("L0131"),
+        ),
     ] {
         assert_eq!(original.matches(old).count(), 1);
         let text = original.replacen(old, new, 1);

@@ -269,6 +269,9 @@ pub use compilation_unit::loan_observation_test_support::{
 };
 #[doc(hidden)]
 pub use compilation_unit::{AlternativeOwnedTerminalPlan, ConditionalBreakInputs};
+#[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub use compilation_unit::{Brx04PrivateProjection, with_brx04_private_projection};
 
 #[cfg(any(test, feature = "loan-observation-test-support"))]
 mod research_borrow_frame;

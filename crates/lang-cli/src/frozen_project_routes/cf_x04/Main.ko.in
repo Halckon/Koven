@@ -1,0 +1,13 @@
+class Guard(val label: String) { deinit() { println(this.label) } }
+fun work(takeFirst: Boolean): Unit {
+    val first = Guard("first")
+    val sentinel = Guard("sentinel")
+    val second = Guard("second")
+    if (takeFirst) { sinkFirst(first); return } else { sinkSecond(second) }
+    println("join")
+    return
+}
+fun main(): Unit {
+    work(false)
+    work(true)
+}

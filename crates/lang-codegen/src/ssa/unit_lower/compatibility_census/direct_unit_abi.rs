@@ -2,6 +2,7 @@
 mod borrow_controls;
 mod effectful_condition;
 mod empty_borrow_helper;
+mod nested_arithmetic_condition;
 use super::{UnitSource, observe};
 use crate::ssa::{
     model::{
@@ -436,19 +437,39 @@ fn assert_closed_unit_literal_condition_routes() {
     let computed = original.replace("if (true)", "if (1 == 1)");
     let unequal = original.replace("if (true)", "if (1 == 2)");
     let nested = original.replace("if (true)", "if (1 + 0 == 1)");
+    let nested_unequal = original.replace("if (true)", "if (1 + 0 == 2)");
+    let nested_twice = original.replace("if (true)", "if (1 + 0 + 0 == 1)");
+    let nested_call = format!(
+        "package test\nfun zero(): Int = 0\n{}",
+        original
+            .replace("if (true)", "if (1 + zero() == 1)")
+            .split_once("\n")
+            .unwrap()
+            .1
+    );
     let effectful = "package test\nfun choose(): Boolean { println(\"choose\"); return true }\nfun entry(item: Unit): Int = if (choose()) 0 else 1";
     let effectful_false = effectful.replace("return true", "return false");
     let extra_output = effectful.replace("return true", "println(\"again\"); return true");
+    let extra_output_false = extra_output.replace("return true", "return false");
+    let third_output = extra_output.replace("return true", "println(\"third\"); return true");
+    let nonliteral_output = extra_output.replace(r#"println("again")"#, r#"println("again${1}")"#);
+
     for (text, route, selected, checked) in [
         (original, "refine", Some((true, 0)), false),
         (inverse.as_str(), "refine", Some((false, 1)), false),
         (arithmetic.as_str(), "refine", None, true),
         (computed.as_str(), "refine", None, false),
         (unequal.as_str(), "refine", None, false),
-        (nested.as_str(), "compatibility", None, false),
+        (nested.as_str(), "refine", None, false),
+        (nested_unequal.as_str(), "refine", None, false),
+        (nested_twice.as_str(), "compatibility", None, false),
+        (nested_call.as_str(), "compatibility", None, false),
         (effectful, "refine", None, false),
         (effectful_false.as_str(), "refine", None, false),
-        (extra_output.as_str(), "compatibility", None, false),
+        (extra_output.as_str(), "refine", None, false),
+        (extra_output_false.as_str(), "refine", None, false),
+        (third_output.as_str(), "compatibility", None, false),
+        (nonliteral_output.as_str(), "compatibility", None, false),
     ] {
         for (layout, unit) in [
             ("rooted", UnitSource::analyze_rooted(path, text)),
@@ -473,14 +494,27 @@ fn assert_closed_unit_literal_condition_routes() {
                 None
             };
             let effectful_value = if text == effectful {
-                Some(true)
+                Some((true, &["choose"][..]))
             } else if text == effectful_false {
-                Some(false)
+                Some((false, &["choose"][..]))
+            } else if text == extra_output {
+                Some((true, &["choose", "again"][..]))
+            } else if text == extra_output_false {
+                Some((false, &["choose", "again"][..]))
             } else {
                 None
             };
-            let control =
-                route == "compatibility" || equality.is_some() || effectful_value.is_some();
+            let nested_right = if text == nested {
+                Some(1)
+            } else if text == nested_unequal {
+                Some(2)
+            } else {
+                None
+            };
+            let control = route == "compatibility"
+                || equality.is_some()
+                || effectful_value.is_some()
+                || nested_right.is_some();
             let (lowered, routes) = if control {
                 let source = unit.names().names().index().source_units()[0].id();
                 let ast = unit.parsed().ast();
@@ -519,6 +553,12 @@ fn assert_closed_unit_literal_condition_routes() {
                         "1 == 2"
                     } else if text == nested {
                         "1 + 0 == 1"
+                    } else if text == nested_unequal {
+                        "1 + 0 == 2"
+                    } else if text == nested_twice {
+                        "1 + 0 + 0 == 1"
+                    } else if text == nested_call {
+                        "1 + zero() == 1"
                     } else {
                         "choose()"
                     })
@@ -543,7 +583,7 @@ fn assert_closed_unit_literal_condition_routes() {
             } else {
                 observe(|| unit.lower_entry(declaration))
             };
-            let (program, entry) = lowered.expect("ordinary conditional must lower");
+            let (mut program, entry) = lowered.expect("ordinary conditional must lower");
             let function = program
                 .module(entry.module())
                 .unwrap()
@@ -600,9 +640,9 @@ fn assert_closed_unit_literal_condition_routes() {
             if let Some(right) = equality {
                 assert_computed_unit_equality(&unit, function, right);
             }
-            if let Some(value) = effectful_value {
+            if let Some((value, outputs)) = effectful_value {
                 let callee = effectful_condition::assert_effectful_unit_condition(
-                    &unit, &program, function, value,
+                    &unit, &program, function, value, outputs,
                 );
                 let callee = program
                     .module(callee.module())
@@ -673,6 +713,14 @@ fn assert_closed_unit_literal_condition_routes() {
                 assert_eq!(arithmetic.len(), 2, "both source arithmetic tails remain");
                 assert!(arithmetic.contains(&"1 + 2"));
                 assert!(arithmetic.contains(&"4 - 3"));
+            }
+            if let Some(right) = nested_right {
+                nested_arithmetic_condition::assert_nested_unit_arithmetic(
+                    &unit,
+                    &mut program,
+                    entry,
+                    right,
+                );
             }
         }
     }

@@ -91,26 +91,45 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
             return None;
         };
-        let [output, returned] = elements.as_slice() else {
+        // Preserve the existing single-output proof, extending only to an
+        // exact two-statement literal prefix before the Boolean return.
+        let (returned, outputs) = elements.split_last()?;
+        if !matches!(outputs, [_] | [_, _]) {
             return None;
-        };
-        let Statement::Expression {
-            expression: output_call,
-        } = ast.statements().get(*output).ok()?.payload()
-        else {
-            return None;
-        };
-        let Expression::Call {
-            callee: output_callee,
-            arguments,
-            ..
-        } = ast.expressions().get(*output_call).ok()?.payload()
-        else {
-            return None;
-        };
-        let [literal] = arguments.as_slice() else {
-            return None;
-        };
+        }
+        let mut prefix_points = Vec::with_capacity(outputs.len());
+        let mut roster = vec![condition, *callee];
+        for &output in outputs {
+            let Statement::Expression {
+                expression: output_call,
+            } = ast.statements().get(output).ok()?.payload()
+            else {
+                return None;
+            };
+            let Expression::Call {
+                callee: output_callee,
+                arguments,
+                ..
+            } = ast.expressions().get(*output_call).ok()?.payload()
+            else {
+                return None;
+            };
+            let [literal] = arguments.as_slice() else {
+                return None;
+            };
+            // The existing primitive proves the exact authored literal,
+            // Shared temporary and nonconditional CallReturn cleanup.
+            let drop = self.driver_literal_output(output)?;
+            let point = UnitDropPoint::CallReturn(self.id(*output_call));
+            if prefix_points
+                .iter()
+                .any(|(previous, row)| *previous == point || *row == drop)
+            {
+                return None;
+            }
+            prefix_points.push((point, drop));
+            roster.extend([*output_call, *output_callee, literal.value]);
+        }
         let Statement::Expression {
             expression: returned_expr,
         } = ast.statements().get(*returned).ok()?.payload()
@@ -135,9 +154,8 @@ impl Checker<'_, '_> {
                 .expression_falls_through(self.id(*returned_expr))
                 != Some(false)
             || inputs.typed.call(value_id).is_some()
-            || inputs.typed.ownership_primitive(value_id).is_some()
-            || inputs.typed.construction(value_id).is_some()
-            || inputs.typed.aggregate_projection(value_id).is_some()
+            || index.r05_typed_effect_present(inputs.typed, value_id)
+            || index.r06_projection_present(inputs.typed, value_id)
             || inputs.typed.result_propagation(value_id).is_some()
             || index.call_loan_count(value_id, inputs.owned.loans()) != 0
         {
@@ -146,15 +164,19 @@ impl Checker<'_, '_> {
         // Reuse the established exact literal-output Temporary loan/CallReturn
         // drop validation. Authenticate the target scope and each actual
         // relevant source point separately; no origin-only cleanup inference.
-        let drop = self.driver_literal_output(*output)?;
         let facts = inputs.owned.drops();
         let conditional = inputs.owned.conditional_receiver_drops();
         let ends = inputs.owned.direct_call_loan_ends();
         let bindings = inputs.owned.borrow_results().ends();
-        if index
-            .candidates(inputs.names, inputs.source_unit, target_item.span(), facts)?
-            .as_slice()
-            != [drop]
+        let mut expected_rows = prefix_points
+            .iter()
+            .map(|(_, row)| *row)
+            .collect::<Vec<_>>();
+        let mut actual_rows =
+            index.candidates(inputs.names, inputs.source_unit, target_item.span(), facts)?;
+        expected_rows.sort_unstable();
+        actual_rows.sort_unstable();
+        if actual_rows != expected_rows
             || !index
                 .conditional_candidates(
                     inputs.names,
@@ -166,13 +188,11 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let output_point = UnitDropPoint::CallReturn(self.id(*output_call));
         let point_matches = |point| {
-            let expected: &[usize] = if point == output_point {
-                std::slice::from_ref(&drop)
-            } else {
-                &[]
-            };
+            let expected: &[usize] = prefix_points
+                .iter()
+                .find_map(|(site, row)| (*site == point).then_some(std::slice::from_ref(row)))
+                .unwrap_or(&[]);
             index.emission_rows(point, facts) == expected
                 && index
                     .first_conditional_emission(point, conditional)
@@ -183,24 +203,21 @@ impl Checker<'_, '_> {
         if !point_matches(UnitDropPoint::FunctionEntry(UnitItemId::new(
             inputs.source_unit,
             decl.root(),
-        ))) || ![*body, *output, *returned].into_iter().all(|stmt| {
-            let stmt = UnitStatementId::new(inputs.source_unit, stmt);
-            point_matches(UnitDropPoint::AfterStatement(stmt))
-                && point_matches(UnitDropPoint::LoopExit(stmt))
-        }) {
+        ))) || !std::iter::once(*body)
+            .chain(outputs.iter().copied())
+            .chain(std::iter::once(*returned))
+            .all(|stmt| {
+                let stmt = UnitStatementId::new(inputs.source_unit, stmt);
+                point_matches(UnitDropPoint::AfterStatement(stmt))
+                    && point_matches(UnitDropPoint::LoopExit(stmt))
+            })
+        {
             return None;
         }
         // Include the actual caller's call return and the fully closed target
         // expression roster. The local caller has already no scoped rows.
-        for expression in [
-            condition,
-            *callee,
-            *output_call,
-            *output_callee,
-            literal.value,
-            *returned_expr,
-            *value,
-        ] {
+        roster.extend([*returned_expr, *value]);
+        for expression in roster {
             let id = self.id(expression);
             for branch in 0..2 {
                 if !point_matches(UnitDropPoint::BranchEntry {

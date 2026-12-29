@@ -88,6 +88,8 @@ mod tested_fields;
 mod unit_element_writes;
 #[path = "native_cli/unit_value.rs"]
 mod unit_value;
+#[path = "native_cli/v1_map_direct_key_1498.rs"]
+mod v1_map_direct_key_1498;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -907,3 +909,9 @@ fn assert_build_entry_count(
         "only expected final outputs may remain"
     );
 }
+
+#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
+mod v1_indexed_shared_member_1498;
+
+#[path = "native_cli/v1_lines_provider_1499.rs"]
+mod v1_lines_provider_1499;

@@ -255,7 +255,8 @@ impl Checker<'_, '_> {
     /// operation (including its process-fatal failure edge). Only an untouched
     /// Shared Unit or String formal may admit a top-level literal If with
     /// two closed Int tails. Only unused Shared Unit also admits the exact
-    /// pure Int-literal equality or one authenticated effectful Boolean call
+    /// pure Int-literal equality (optionally one checked Add on its left) or one
+    /// authenticated effectful Boolean call
     /// and two Int-literal tails. The checked-Add pair reads only its own scalar;
     /// no Shared reads or new custody are authorized.
     fn closed_int_body(
@@ -297,9 +298,8 @@ impl Checker<'_, '_> {
                 && inputs.typed.expression_type(id) == Some(expected)
                 && inputs.typed.expression_falls_through(id) == Some(true)
                 && (permit_call || inputs.typed.call(id).is_none())
-                && inputs.typed.ownership_primitive(id).is_none()
-                && inputs.typed.construction(id).is_none()
-                && inputs.typed.aggregate_projection(id).is_none()
+                && !index.r05_typed_effect_present(inputs.typed, id)
+                && !index.r06_projection_present(inputs.typed, id)
                 && inputs.typed.result_propagation(id).is_none()
                 && index.call_loan_count(id, inputs.owned.loans()) == 0
                 && index.direct_call_end_count(id, inputs.owned.direct_call_loan_ends()) == 0
@@ -373,7 +373,39 @@ impl Checker<'_, '_> {
                             )) =>
                         {
                             let condition_span = condition_node.span();
-                            for operand in [left, right] {
+                            let Ok(left_node) = ast.expressions().get(left) else {
+                                return false;
+                            };
+                            // Exactly one optional checked Add on the left. Its operands
+                            // and the right equality operand remain authored Int literals.
+                            // No recursive arithmetic, names, calls, or other operators.
+                            let mut literals =
+                                vec![(left, condition_span), (right, condition_span)];
+                            if let Expression::Binary {
+                                left: add_left,
+                                operator: BinaryOperator::Add,
+                                right: add_right,
+                                ..
+                            } = *left_node.payload()
+                            {
+                                let add_span = left_node.span();
+                                if !seen.insert(left.index())
+                                    || !closed_expression(left, inputs.return_type, false)
+                                    || add_span.start() < condition_span.start()
+                                    || add_span.end() > condition_span.end()
+                                    || !points_empty(UnitDropPoint::AfterBinaryOperands(
+                                        self.id(left),
+                                    ))
+                                {
+                                    return false;
+                                }
+                                literals = vec![
+                                    (add_left, add_span),
+                                    (add_right, add_span),
+                                    (right, condition_span),
+                                ];
+                            }
+                            for (operand, parent) in literals {
                                 let Ok(operand_node) = ast.expressions().get(operand) else {
                                     return false;
                                 };
@@ -386,8 +418,8 @@ impl Checker<'_, '_> {
                                         ))
                                     )
                                     || !closed_expression(operand, inputs.return_type, false)
-                                    || operand_span.start() < condition_span.start()
-                                    || operand_span.end() > condition_span.end()
+                                    || operand_span.start() < parent.start()
+                                    || operand_span.end() > parent.end()
                                 {
                                     return false;
                                 }

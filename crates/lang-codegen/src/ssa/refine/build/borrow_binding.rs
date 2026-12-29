@@ -390,7 +390,7 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Unit);
         };
         if self.inputs.is_cursor(symbol) {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            return self.cursor_call_declaration(&fact, span);
         }
         self.note_cursor_result(symbol, source.argument().expression())?;
         self.body.binding_plans.activate(symbol, id, source, span)?;

@@ -1,5 +1,5 @@
 //! Strict actual public entry gate for the separately approved LP-X04
-//! invariant + two current-round owners, authored Continue only.
+//! invariant + two current-round owners, authored Continue or bare Break.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -44,7 +44,7 @@ fn no_temporary_output(root: &Path) {
     }));
 }
 
-fn native(directory: &FixtureDirectory, executable: &Path, layout: &str) {
+fn native(directory: &FixtureDirectory, executable: &Path, layout: &str, expected: &[u8]) {
     let output = Command::new(executable)
         .current_dir(&directory.0)
         .output()
@@ -58,7 +58,7 @@ fn native(directory: &FixtureDirectory, executable: &Path, layout: &str) {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     assert_eq!(
-        output.stdout, EXPECTED,
+        output.stdout, expected,
         "each current generation and lexical outer must retire once"
     );
 }
@@ -66,6 +66,16 @@ fn native(directory: &FixtureDirectory, executable: &Path, layout: &str) {
 #[test]
 #[ignore = "LP-X04 actual public entries and same-object Project route"]
 fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
+    assert_actual_entries(false);
+}
+
+#[test]
+#[ignore = "LP-X04 exact bare Break actual public entries and same-object Project route"]
+fn lp_x04_original_outer_and_two_fresh_break_actual_entries() {
+    assert_actual_entries(true);
+}
+
+fn assert_actual_entries(is_break: bool) {
     let original = source();
     assert_eq!(
         sha(ORIGINAL.as_bytes()),
@@ -78,15 +88,38 @@ fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
     assert_eq!(original.matches("continue").count(), 1);
     assert_eq!(original.matches("val older =").count(), 1);
     assert_eq!(original.matches("show(older)").count(), 1);
+    let (original, expected, name) = if is_break {
+        const BREAK_EXPECTED: &[u8] = b"callback\ndrop 0\nfallthrough\npeer 0\ndrop 0\ntransfer\ndrop 1\nfallthrough\npeer 1\ncallback\ndrop 2\njump\npeer 2\ndrop 2\ncallback\nolder 0\ndone\nolder 0\noutside\n";
+        let changed = original.replacen("continue", "break", 1);
+        assert_eq!(
+            sha(changed.as_bytes()),
+            "60f2005179adac7644ba421cf5467e9c43dc18f25d5a4804bb404946be3dbcc2"
+        );
+        assert_eq!(
+            sha(BREAK_EXPECTED),
+            "30e410441b09d41b662dd22b25b60c22f994dc8dd364776983d10230874c60dd"
+        );
+        (
+            changed,
+            BREAK_EXPECTED,
+            "lp-x04-one-invariant-two-fresh-break",
+        )
+    } else {
+        (original, EXPECTED, "lp-x04-one-invariant-two-fresh")
+    };
     let project_source = [HEADER, original.as_bytes()].concat();
     assert_eq!(
         sha(&project_source),
-        "adf18743c59a82912a62a93ca8d8a8bac293619308f6e0ac9a7192c848f9a106"
+        if is_break {
+            "10d0bb50c3ab18ad6d3572cddeccdd49dcc7e4a8050c10d2ba3d2285d37a65f1"
+        } else {
+            "adf18743c59a82912a62a93ca8d8a8bac293619308f6e0ac9a7192c848f9a106"
+        }
     );
     let case = Case {
-        name: "lp-x04-one-invariant-two-fresh",
+        name,
         original: original.as_bytes(),
-        expected: EXPECTED,
+        expected,
     };
     let single = FixtureDirectory::create(case);
     let single_source = single.join("single.ko");
@@ -127,7 +160,7 @@ fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
             && built.stdout.is_empty()
             && built.stderr.is_empty()
     );
-    native(&single, &single_exe, "single");
+    native(&single, &single_exe, "single", expected);
 
     // The existing same-object observer has an actual sole-root capability.
     // Package this same authored document in Project rather than fake a
@@ -185,7 +218,10 @@ fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
     assert_eq!(receipt.admission, ProjectAdmission::PreparedMixedLoop);
     let work_start = HEADER.len() + original.find("fun work(").unwrap();
     let work_end = HEADER.len() + original.find("\nfun main(): Unit {").unwrap();
-    assert_eq!((work_start, work_end), (272, 698));
+    assert_eq!(
+        (work_start, work_end),
+        (272, if is_break { 695 } else { 698 })
+    );
     assert_eq!(
         &project_source[work_start..work_start + "fun work(".len()],
         b"fun work("
@@ -242,7 +278,7 @@ fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
     assert_eq!(incoming.role, IncomingRole::DirectCall);
     assert_eq!(incoming.origin.source_id(), receipt.entry_source);
     let call_start = HEADER.len() + original.find("work(outside)").unwrap();
-    assert_eq!(call_start, 757);
+    assert_eq!(call_start, if is_break { 754 } else { 757 });
     assert_eq!(
         (incoming.origin.start(), incoming.origin.end()),
         (call_start, call_start + "work(outside)".len())
@@ -270,6 +306,6 @@ fn lp_x04_original_outer_and_two_fresh_continue_actual_entries() {
             && built.stdout.is_empty()
             && built.stderr.is_empty()
     );
-    native(&project, &executable, "project");
+    native(&project, &executable, "project", expected);
     receipt.verify_executable(&executable).unwrap();
 }

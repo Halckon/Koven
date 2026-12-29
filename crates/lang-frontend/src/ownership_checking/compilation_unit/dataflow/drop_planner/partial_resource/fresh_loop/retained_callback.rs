@@ -2,7 +2,7 @@
 use super::super::super::{
     Checker, DropPlanner, OwnedValue, PlannerDropPoint, ValueState, action_source::ActionHandle,
 };
-use super::{Watch, arm_expression};
+use super::{TransferExit, Watch, arm_expression};
 use crate::{
     ast::{ExpressionId, StatementId},
     name_resolution::{DeclarationId, UnitSymbolId},
@@ -136,6 +136,20 @@ pub(super) fn find_site(
 }
 
 impl Watch {
+    // The original ordinary one-peer callback remains Continue-only.
+    // A bare Break is additionally eligible only for the existing checked
+    // one invariant/one younger peer compound. The actual return cut, split,
+    // transfer and real outside-loop exit still authenticate independently.
+    pub(super) fn retained_callback_transfer_allowed(&self, role: TransferExit) -> bool {
+        role == TransferExit::Continue
+            || (self.peer.is_some() && self.second_peer.is_some() && self.outer.is_none())
+            || (role == TransferExit::Break
+                && self.composite_outer.is_some()
+                && self.outer.is_none()
+                && self.peer.is_some()
+                && self.second_peer.is_none())
+    }
+
     pub(super) fn authenticated_retained_arm(
         &self,
         output: UnitExpressionId,
