@@ -76,10 +76,7 @@ fun main(): Unit {
     println("${genericBorrowed(optNone)} ${genericBorrowed(optSome)}")
 }
 "#;
-    assert_both_native_entries(
-        source,
-        b"0 7\n10 20\n100 105\n31 42\n1 1 8\n-1 12\n-2 14\n",
-    );
+    assert_both_native_entries(source, b"0 7\n10 20\n100 105\n31 42\n1 1 8\n-1 12\n-2 14\n");
 }
 
 #[test]

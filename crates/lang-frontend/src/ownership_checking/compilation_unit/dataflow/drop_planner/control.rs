@@ -693,14 +693,17 @@ impl DropPlanner<'_, '_> {
             }
         }
         let id = self.checker.unit_expression(expression);
-        self.checker.typed.construction(id).is_some_and(|descriptor| {
-            descriptor.expression() == id
-                && descriptor.arguments().is_empty()
-                && matches!(
-                    descriptor.target(),
-                    crate::type_checking::UnitConstructionTarget::EnumCase(_)
-                )
-        })
+        self.checker
+            .typed
+            .construction(id)
+            .is_some_and(|descriptor| {
+                descriptor.expression() == id
+                    && descriptor.arguments().is_empty()
+                    && matches!(
+                        descriptor.target(),
+                        crate::type_checking::UnitConstructionTarget::EnumCase(_)
+                    )
+            })
     }
 
     /// 让 control result 的内部 owner 交付只作用于分支 body 的最后一个表达式。

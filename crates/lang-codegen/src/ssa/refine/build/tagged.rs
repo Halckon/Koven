@@ -298,7 +298,6 @@ impl Builder<'_, '_> {
         self.variant_test(owner, variant, negated, span)
     }
 
-    /// Variant index of a payloadless case value compared with a `root` enum subject.
     pub(super) fn case_value_variant(
         &self,
         root: UnitTypeId,
@@ -306,25 +305,17 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<usize, LoweringError> {
         let id = self.unit(self.ungrouped_expr(expression)?);
-        let descriptor = self
-            .inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| {
-                descriptor.expression() == id
-                    && descriptor.arguments().is_empty()
-                    && self.c(descriptor.result_type()) == root
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let UnitConstructionTarget::EnumCase(case) = descriptor.target() else {
+        let Some(d) = self.inputs.typed.construction(id).filter(|d| {
+            d.expression() == id && d.arguments().is_empty() && self.c(d.result_type()) == root
+        }) else {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
-        let (_, variant, _) = self.variant(root, case, span)?;
-        Ok(variant)
+        let UnitConstructionTarget::EnumCase(case) = d.target() else {
+            return Err(error(LoweringErrorKind::MissingFact, span));
+        };
+        Ok(self.variant(root, case, span)?.1)
     }
 
-    /// A payloadless case value compared with the subject: only its identity is used.
-    /// The test is anchored at the `when` entry, like a type test.
     pub(super) fn case_value_test(
         &mut self,
         owner: Slot,

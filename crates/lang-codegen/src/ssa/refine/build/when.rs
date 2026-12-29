@@ -361,9 +361,8 @@ impl Builder<'_, '_> {
                 }
                 self.active_views = selector_views;
                 if subjectless {
-                    let (incoming, remaining): (Vec<_>, Vec<_>) = edge_views
-                        .into_iter()
-                        .partition(|view| view.target == next);
+                    let (incoming, remaining): (Vec<_>, Vec<_>) =
+                        edge_views.into_iter().partition(|view| view.target == next);
                     edge_views = remaining;
                     self.pending_views.extend(incoming);
                     self.enter(next);
@@ -723,81 +722,13 @@ impl Builder<'_, '_> {
                 },
             ) => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = match subject {
-                    WhenSubject::Value(owner) => {
-                        self.type_test(owner, root, *type_ref, *negated, span)?
-                    }
-                    WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
-                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
-                    }
-                    WhenSubject::Tag(tag) => {
-                        let variant = self.type_test_variant(root, *type_ref, span)?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
-                    }
-                    WhenSubject::BorrowedTag { loan, .. } => {
-                        let variant = self.type_test_variant(root, *type_ref, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        // The verifier authenticates this comparison in the predecessor of the
-                        // exact selected edge; do not reuse a tag from an earlier selector.
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
-                        self.variant_tag_test(tag, variant, *negated, span)?
-                    }
-                };
-                return self.terminate(
-                    RTerm::Branch {
-                        condition: matches,
-                        when_true: matched,
-                        when_false: next,
-                    },
-                    span,
-                );
+                let variant = self.type_test_variant(root, *type_ref, span)?;
+                return self.branch_enum_variant(subject, variant, *negated, edges, span);
             }
             (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = match subject {
-                    WhenSubject::Value(owner) => {
-                        self.case_value_test(owner, root, *condition, span)?
-                    }
-                    WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
-                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
-                    }
-                    WhenSubject::Tag(tag) => {
-                        let variant = self.case_value_variant(root, *condition, span)?;
-                        self.variant_tag_test(tag, variant, false, span)?
-                    }
-                    WhenSubject::BorrowedTag { loan, .. } => {
-                        let variant = self.case_value_variant(root, *condition, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
-                        self.variant_tag_test(tag, variant, false, span)?
-                    }
-                };
-                return self.terminate(
-                    RTerm::Branch {
-                        condition: matches,
-                        when_true: matched,
-                        when_false: next,
-                    },
-                    span,
-                );
+                let variant = self.case_value_variant(root, *condition, span)?;
+                return self.branch_enum_variant(subject, variant, false, edges, span);
             }
             (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition)) => {
                 (subject, *condition)
@@ -989,6 +920,45 @@ impl Builder<'_, '_> {
         Ok(self
             .required_when_value(expression)?
             .map(WhenSubject::Value))
+    }
+
+    fn branch_enum_variant(
+        &mut self,
+        subject: WhenSubject,
+        variant: usize,
+        negated: bool,
+        edges: (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let matches = match subject {
+            WhenSubject::Value(owner) => self.variant_test(owner, variant, negated, span)?,
+            WhenSubject::Tag(tag) => self.variant_tag_test(tag, variant, negated, span)?,
+            WhenSubject::BorrowedTag { loan, .. } => {
+                let integer = self
+                    .inputs
+                    .typed
+                    .types()
+                    .builtin(BuiltinType::Int)
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let tag = self.value(
+                    ROp::TaggedDiscriminant { owner: loan },
+                    EntityType::Value(self.ssa_type(integer, span)?),
+                    span,
+                )?;
+                self.variant_tag_test(tag, variant, negated, span)?
+            }
+            WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
+                return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            }
+        };
+        self.terminate(
+            RTerm::Branch {
+                condition: matches,
+                when_true: edges.0,
+                when_false: edges.1,
+            },
+            span,
+        )
     }
 
     pub(super) fn boolean_type(&self, span: Span) -> Result<SsaTypeId, LoweringError> {

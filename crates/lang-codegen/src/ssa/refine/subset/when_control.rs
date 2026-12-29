@@ -13,11 +13,7 @@ use super::Checker;
 type ProofOrigins = BTreeMap<UnitSymbolId, Option<(usize, usize)>>;
 
 impl Checker<'_, '_> {
-    fn intersect_when_views(
-        &self,
-        intersection: &mut Option<ProofOrigins>,
-        views: &ProofOrigins,
-    ) {
+    fn intersect_when_views(&self, intersection: &mut Option<ProofOrigins>, views: &ProofOrigins) {
         if let Some(intersection) = intersection {
             intersection.retain(|symbol, origin| match views.get(symbol) {
                 Some(other) if origin == other => true,
@@ -108,7 +104,8 @@ impl Checker<'_, '_> {
             }
             if let Some(matched) = matched {
                 if ty == self.inputs.return_type
-                    && self.copyability_of(ty) == lang_frontend::type_checking::Copyability::MoveOnly
+                    && self.copyability_of(ty)
+                        == lang_frontend::type_checking::Copyability::MoveOnly
                 {
                     let tail = self.callable_branch_tail(entry.body);
                     self.owner_tails

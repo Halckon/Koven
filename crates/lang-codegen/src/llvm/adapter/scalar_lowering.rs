@@ -197,9 +197,10 @@ impl<'ctx> FunctionLowerer<'ctx, '_, '_, '_, '_> {
                 self.builder
                     .build_int_unsigned_div(left_value, safe_right, &value_name(result))?
             }
-            (CheckedArithmeticOperator::Remainder, true) => self
-                .builder
-                .build_int_signed_rem(left_value, safe_right, &value_name(result))?,
+            (CheckedArithmeticOperator::Remainder, true) => {
+                self.builder
+                    .build_int_signed_rem(left_value, safe_right, &value_name(result))?
+            }
             (CheckedArithmeticOperator::Remainder, false) => {
                 self.builder
                     .build_int_unsigned_rem(left_value, safe_right, &value_name(result))?
