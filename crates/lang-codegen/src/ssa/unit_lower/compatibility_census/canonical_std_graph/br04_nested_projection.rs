@@ -686,33 +686,38 @@ fn verify_projected_child(source: &str, three: bool) {
             (ordinal, base)
         };
         let (map_at, bucket_loan) = field_base(map_loan);
-        let (bucket_at, table_loan) = field_base(bucket_loan);
-        let extra = three.then(|| field_base(table_loan));
-        let root_loan = extra.map_or(table_loan, |(_, base)| base);
-        let [(table_at, begin)] = instructions
-            .iter()
-            .enumerate()
-            .filter(|(_, inst)| inst.results.as_slice() == [EntityId::Loan(root_loan)])
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one actual Table root loan")
+        let extra = three.then(|| field_base(bucket_loan));
+        // 首个字段直接借自对象载荷，兄弟字段因此仍可写入（SPEC-1523）。
+        let root_loan = extra.map_or(bucket_loan, |(_, base)| base);
+        let result_of = |result| {
+            let [(ordinal, inst)] = instructions
+                .iter()
+                .enumerate()
+                .filter(|(_, inst)| inst.results.as_slice() == [result])
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual definition of {result:?}")
+            };
+            (ordinal, inst)
         };
+        let (root_at, begin) = result_of(EntityId::Loan(root_loan));
         let Operation::BorrowBegin {
             place: root_place,
             kind: SsaLoanKind::Shared,
         } = begin.operation
         else {
-            panic!("actual Table root Shared loan");
+            panic!("actual first field Shared loan");
         };
-        let [place] = instructions
-            .iter()
-            .filter(|inst| inst.results.as_slice() == [EntityId::Place(root_place)])
-            .collect::<Vec<_>>()[..]
+        let Operation::FieldPlace {
+            base: payload,
+            field: 0,
+        } = result_of(EntityId::Place(root_place)).1.operation
         else {
-            panic!("one actual root place")
+            panic!("exact first field place")
         };
-        let Operation::RootPlace { owner } = place.operation else {
-            panic!("actual Table root owner")
+        let Operation::HeapPayloadPlace { owner } = result_of(EntityId::Place(payload)).1.operation
+        else {
+            panic!("actual Table payload owner")
         };
         let [formation] = instructions
             .iter()
@@ -778,10 +783,7 @@ fn verify_projected_child(source: &str, three: bool) {
         let [EntityId::Value(consumed)] = arguments.as_slice() else {
             panic!("actual Table owner operand")
         };
-        let same_owner = *consumed == owner || instructions.iter().any(|inst|
-            matches!(inst.operation, Operation::RootPlaceTake { owner: original, place } if original == owner && place == root_place)
-            && inst.results.as_slice() == [EntityId::Value(*consumed)]);
-        assert!(same_owner);
+        assert_eq!(*consumed, owner);
         let actual_callee = program
             .module(callee.module())
             .unwrap()
@@ -791,12 +793,11 @@ fn verify_projected_child(source: &str, three: bool) {
             actual_callee.origin,
             Origin::Source(file.ast().items().get(consumer.root()).unwrap().span())
         );
-        let mut ordered = vec![table_at];
+        let mut ordered = vec![root_at];
         if let Some((ordinal, _)) = extra {
             ordered.push(ordinal);
         }
         ordered.extend([
-            bucket_at,
             map_at,
             lookup_at,
             end(key_loan),
@@ -806,7 +807,6 @@ fn verify_projected_child(source: &str, three: bool) {
             end(*parent_loan),
             end(map_loan),
             end(bucket_loan),
-            end(table_loan),
         ]);
         if three {
             ordered.push(end(root_loan));

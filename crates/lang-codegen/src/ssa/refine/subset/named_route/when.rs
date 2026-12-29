@@ -37,7 +37,7 @@ impl Checker<'_, '_> {
             return None;
         };
         if !active.insert(ty) {
-            return None;
+            return Some(*payload);
         }
         let ok = self.storage_type_seen(*payload, active);
         active.remove(&ty);
@@ -329,10 +329,15 @@ impl Checker<'_, '_> {
         let Some(entries) = entries.get(..closed_after.unwrap_or(entries.len())) else {
             return false;
         };
+        let tested = self
+            .inputs
+            .tested_when_subject(control.expression(), subject);
         let borrowed_subject = move_enum
             .then(|| self.inputs.borrowed_enum_subject(subject, subject_type))
             .flatten();
-        let subject_ok = if string || nullable_string {
+        let subject_ok = if let Some(field) = tested {
+            self.tested_field_read(subject, field.ty)
+        } else if string || nullable_string {
             self.string_when_subject(subject)
         } else if borrowed_subject.is_some() {
             true
@@ -363,6 +368,7 @@ impl Checker<'_, '_> {
                 || has_else
                 || tagged
                 || boolean_exhaustive
+                || tested.is_some() && closed_after.is_some()
                 || nullable_enum_exhaustive)
         {
             return false;
@@ -392,6 +398,8 @@ impl Checker<'_, '_> {
                             return true;
                         }
                         let ok = match condition {
+                            _ if tested.is_some() => tested
+                                .is_some_and(|field| self.tested_field_condition(field, condition)),
                             WhenCondition::Expression(condition) if string || nullable_string => {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
@@ -590,6 +598,9 @@ impl Checker<'_, '_> {
     }
 
     fn string_when_subject(&mut self, expression: ExpressionId) -> bool {
+        if let Some(ty) = self.inputs.string_field_subject(expression) {
+            return self.tested_field_read(expression, ty);
+        }
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
         };

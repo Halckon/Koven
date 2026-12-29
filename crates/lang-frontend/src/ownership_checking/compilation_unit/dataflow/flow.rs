@@ -78,6 +78,8 @@ pub(super) struct State {
     pub(super) moved: BTreeMap<UnitSymbolId, Span>,
     pub(super) this_moved: Option<Span>,
     pub(super) loans: Vec<ActiveLoan>,
+    /// 由外到内，正在求值下标的投影接收者。
+    pub(super) index_receivers: Vec<super::index_receiver::IndexReceiver>,
     pub(super) selected_range_transport:
         Option<super::inline_range_custody::nested_range_binding::Transport>,
     pub(super) closures: BTreeMap<UnitSymbolId, BTreeSet<UnitExpressionId>>,
@@ -206,6 +208,7 @@ pub(super) fn merge_state(target: &mut State, source: State) {
             target.loans.push(loan);
         }
     }
+    target.merge_index_receivers(source.index_receivers);
     for (symbol, origins) in source.closures {
         target.closures.entry(symbol).or_default().extend(origins);
     }

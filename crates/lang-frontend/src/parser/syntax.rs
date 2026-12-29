@@ -915,6 +915,19 @@ pub enum BinaryOperator {
 }
 
 impl BinaryOperator {
+    /// 六个比较运算。
+    pub(crate) const fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Equal
+                | Self::NotEqual
+                | Self::Less
+                | Self::LessEqual
+                | Self::Greater
+                | Self::GreaterEqual
+        )
+    }
+
     /// 六个比较与 `+`：操作数只被读取，MoveOnly 容器元素按借用参与（Guide 12）。
     pub(crate) const fn reads_operands_in_place(self) -> bool {
         matches!(

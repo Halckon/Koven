@@ -33,11 +33,7 @@ fn named_owner(
             .zip(&inputs.modes)
             .any(|(parameter, mode)| *parameter == symbol && *mode == ParameterMode::Value)
     } else {
-        inputs
-            .owned
-            .formed_owned_locals()
-            .binary_search(&symbol)
-            .is_ok()
+        inputs.holds_owned_local(symbol)
     };
     let payload = inputs.concrete(inputs.typed.expression_type(at(expression))?)?;
     let nullable = inputs.concrete(inputs.typed.expression_type(at(left))?)?;

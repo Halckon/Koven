@@ -68,7 +68,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let lent = if let Some(field) = self.inputs.borrowed_case_field(id) {
-            self.borrowed_cases.contains(&field.case)
+            self.active_borrowed_case(&field)
         } else {
             self.inputs.owned_case_payload(projection)
                 && self.borrowed_enum_payload(projection) == Some(true)

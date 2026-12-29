@@ -6,6 +6,7 @@
 outer返回Unit或既有owned结果；inner沿多参数Borrow/Value、具名wrapper、具体泛型、字段
 返回及透明Group合同。语言依据为[Guide10](../guide/10-ownership-borrowing-drop.md#普通借用结果与显式局部绑定)，
 参数/结果ABI继续由ADR-0016/0029规定。
+插值、比较与只读字段直接使用结果时，改由`BorrowResultFacts::reads()`发布`BorrowReadFact`，来源借用持有到使用处完成（[SPEC-1521](../archive/specs/1521-v1-s3-borrowed-result-reads.md)）。
 
 ## 前端来源与终止事实
 

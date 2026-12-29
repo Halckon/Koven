@@ -20,6 +20,7 @@ use crate::ssa::{
     refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
+mod field;
 mod inout;
 mod query_key;
 
@@ -304,24 +305,26 @@ impl Builder<'_, '_> {
                 builder.map_contains_owner(receiver, span)
             }
         };
-        let ((owner, drop_receiver), key) =
-            if matches!(form, Some(UnitMapContainsForm::Infix { .. })) {
-                let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                let Some(map) = owner(self, &mut reads)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                (map, key)
-            } else {
-                let Some(map) = owner(self, &mut reads)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
-                    return Ok(Lowered::Diverged);
-                };
-                (map, key)
+        // 对象字段是稳定位置，没有求值动作；先求键，键提前离开时就没有待归还的 Map 借用。
+        let key_first = matches!(form, Some(UnitMapContainsForm::Infix { .. }))
+            || self.inputs.stable_field_place(receiver);
+        let ((owner, drop_receiver), key) = if key_first {
+            let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
+                return Ok(Lowered::Diverged);
             };
+            let Some(map) = owner(self, &mut reads)? else {
+                return Ok(Lowered::Diverged);
+            };
+            (map, key)
+        } else {
+            let Some(map) = owner(self, &mut reads)? else {
+                return Ok(Lowered::Diverged);
+            };
+            let Some(key) = self.map_lookup_key(key, key_ty, &mut reads)? else {
+                return Ok(Lowered::Diverged);
+            };
+            (map, key)
+        };
         let op = if form.is_some() {
             ROp::MapContains { owner, key }
         } else {
@@ -398,6 +401,9 @@ impl Builder<'_, '_> {
             return Ok(Some(loan));
         }
         let key_ty = self.c(key_ty);
+        if let Some(loan) = self.field_key_loan(key, key_ty)? {
+            return Ok(Some(loan));
+        }
         if matches!(
             self.inputs.typed.types().get(key_ty),
             Some(UnitTypeKind::Nominal { .. } | UnitTypeKind::Nullable(_))
@@ -481,44 +487,6 @@ impl Builder<'_, '_> {
         Ok(Lowered::Value(result))
     }
 
-    fn map_remove(
-        &mut self,
-        expression: ExpressionId,
-        span: Span,
-    ) -> Result<Lowered, LoweringError> {
-        let id = self.unit(expression);
-        let descriptor = self
-            .inputs
-            .typed
-            .map_remove(id)
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
-        if let Some(loan) = self.inout_loan(symbol) {
-            return self.map_remove_inout(expression, loan, span);
-        }
-        let key_expr = descriptor.key().expression();
-        let key_loans = self.pending_call_loans.len();
-        let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
-            return Ok(Lowered::Diverged);
-        };
-        let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        let removed = self.body.slot(EntityType::Value(result_ty));
-        let owner = self.mutation_owner(descriptor.receiver().expression(), symbol, span)?;
-        let binding = owner.slot;
-        self.push(
-            ROp::MapRemove {
-                owner: binding,
-                key,
-            },
-            vec![binding, removed],
-            span,
-        )?;
-        self.end_query_key_loans(key_loans, span)?;
-        self.finish_mutation(owner, span)?;
-        self.drops(UnitDropPoint::CallReturn(id))?;
-        Ok(Lowered::Value(removed))
-    }
-
     fn map_with_value(
         &mut self,
         expression: ExpressionId,
@@ -542,13 +510,20 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver().expression();
         let receiver_span = self.span(receiver);
-        let symbol = self.named_container_symbol(receiver, span)?;
+        let query_loans = self.pending_call_loans.len();
+        let field = self.field_map(receiver)?;
         let view = self.narrowed_view(receiver)?;
-        let (map_loan, created_map) = if let Some(view) = view {
-            (view, None)
-        } else if let Some(&loan) = self.borrowed.get(&symbol) {
-            (loan, None)
+        let map_loan = if let Some(field) = &field {
+            field.loan
+        } else if let Some(view) = view {
+            view
+        } else if let Some(&loan) = self
+            .borrowed
+            .get(&self.named_container_symbol(receiver, span)?)
+        {
+            loan
         } else {
+            let symbol = self.named_container_symbol(receiver, span)?;
             let map_ty = self.expression_type(receiver)?;
             let map_ssa = self.ssa_type(map_ty, receiver_span)?;
             let owner = *self
@@ -572,19 +547,21 @@ impl Builder<'_, '_> {
                 receiver_span,
             )?;
             self.pending_call_loans.push(loan);
-            (loan, Some(loan))
+            loan
         };
         if retained.is_some()
-            && (view.is_some()
-                || created_map.is_some()
-                || self.borrowed.get(&symbol) != Some(&map_loan))
+            && (field.is_some()
+                || view.is_some()
+                || self
+                    .borrowed
+                    .get(&self.named_container_symbol(receiver, span)?)
+                    != Some(&map_loan))
         {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let key_expr = descriptor.key().expression();
         let key_span = self.span(key_expr);
         let key_ssa = self.ssa_type(self.c(descriptor.key_type()), key_span)?;
-        let key_loans = self.pending_call_loans.len();
         let (key_loan, key_read) =
             if let Some(loan) = self.map_query_key_loan(key_expr, descriptor.key_type())? {
                 (loan, Some(key_expr))
@@ -666,12 +643,8 @@ impl Builder<'_, '_> {
             self.pending_call_loans.retain(|&active| active != loan);
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
         }
-        // 键的借用排在 Map 借用之后登记，须先归还；`key_loans` 之前的登记此时仍未变动。
-        self.end_query_key_loans(key_loans, span)?;
-        if let Some(loan) = created_map {
-            self.pending_call_loans.retain(|&active| active != loan);
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-        }
+        // 键的借用排在 Map 借用之后登记，按相反次序先归还；此前的登记仍未变动。
+        self.end_query_key_loans(query_loans, span)?;
         for arg in [key_read, action_read].into_iter().flatten() {
             self.drops(UnitDropPoint::AfterExpression(self.unit(arg)))?;
         }
@@ -682,6 +655,9 @@ impl Builder<'_, '_> {
             self.finish_retained_map_call(retained, id, span)?;
         } else {
             self.drops(UnitDropPoint::CallReturn(id))?;
+        }
+        if let Some(field) = field {
+            self.finish_field_map(field, receiver)?;
         }
         Ok(Lowered::Value(result))
     }
@@ -748,42 +724,10 @@ impl Builder<'_, '_> {
             {
                 return Ok(Some(lowered));
             }
-            let field = self.ungrouped_expr(operand)?;
-            if self.inputs.is_nullable_string(operand_ty)
-                && self
-                    .inputs
-                    .typed
-                    .aggregate_projection(self.unit(field))
-                    .is_some_and(|projection| {
-                        projection.kind()
-                            == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
-                            && self.c(projection.ty()) == operand_ty
-                    })
+            if let Some(lowered) =
+                self.field_null_comparison(expression, operand, operator, span)?
             {
-                let (source, loans, receivers) = self.field_projection_loan(field, span)?;
-                let bool_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-                let mut result = self.value(
-                    ROp::NullableLoanIsNull { source },
-                    EntityType::Value(bool_ty),
-                    span,
-                )?;
-                for loan in loans.into_iter().rev() {
-                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-                }
-                let mut reads = vec![operand];
-                let mut grouped = operand;
-                while let (Expression::Group { expression: inner }, _) = self.node(grouped)? {
-                    grouped = inner;
-                    reads.push(grouped);
-                }
-                for read in receivers.into_iter().chain(reads.into_iter().rev()) {
-                    self.drops(UnitDropPoint::AfterExpression(self.unit(read)))?;
-                }
-                self.drops(UnitDropPoint::AfterBinaryOperands(self.unit(expression)))?;
-                if operator == BinaryOperator::NotEqual {
-                    result = self.typed_value(ROp::BooleanNot { operand: result }, expression)?;
-                }
-                return Ok(Some(Lowered::Value(result)));
+                return Ok(Some(lowered));
             }
             let Some(owner) = self.required(operand)? else {
                 return Ok(Some(Lowered::Diverged));

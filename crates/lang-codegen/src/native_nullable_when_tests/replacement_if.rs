@@ -881,8 +881,8 @@ fn assert_complete(name: &str, text: &str, shape: Shape) {
 }
 
 pub(super) fn assert_original_replacement(fixture: &sources::Negative) {
-    assert_eq!(sources::NEGATIVES.len(), 17);
-    assert_eq!(sources::NEGATIVES[11].name, "replaced-generation");
+    assert_eq!(sources::NEGATIVES.len(), 15);
+    assert_eq!(sources::NEGATIVES[10].name, "replaced-generation");
     let matching = sources::NEGATIVES
         .iter()
         .filter(|row| row.name == fixture.name)

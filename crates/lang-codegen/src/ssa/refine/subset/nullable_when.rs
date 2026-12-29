@@ -236,6 +236,7 @@ impl Checker<'_, '_> {
                         && (self.c(witness.inner_type()) == parameter
                             || super::super::nullable_when::widens_borrow_argument(
                                 self.inputs,
+                                self.id(call),
                                 witness,
                                 mode,
                                 parameter,
@@ -298,7 +299,12 @@ impl Checker<'_, '_> {
             let Some(root) = descriptor.stable_symbol() else {
                 return false;
             };
-            let mode = self.parameter_mode(root);
+            // 循环元素以共享借用交付，准入同借用形参。
+            let mode = self
+                .inputs
+                .loop_lent_binding(root)
+                .then_some(ParameterMode::Borrow)
+                .or_else(|| self.parameter_mode(root));
             if !self.known.contains(&root)
                 || self.view_symbols.contains(&root)
                 || !matches!(

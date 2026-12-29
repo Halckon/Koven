@@ -15,7 +15,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
-        let parent = self.borrowed_case_loan(field.case, span)?;
+        let (parent, proof) = self.borrowed_case_loan(field, span)?;
         let owner = self.ssa_type(box_type, span)?;
         let target = self.ssa_type(parameter, span)?;
         if self.types.heap_payloads.get(&owner) != Some(&target) {
@@ -45,7 +45,7 @@ impl Builder<'_, '_> {
         // remains live until its lexical scope exits.
         Ok(Some((
             payload,
-            vec![handle, payload],
+            proof.into_iter().chain([handle, payload]).collect(),
             vec![receiver.expression()],
         )))
     }
@@ -318,7 +318,7 @@ impl Builder<'_, '_> {
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let base = self.borrowed_case_loan(field.case, span)?;
+            let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
@@ -339,7 +339,7 @@ impl Builder<'_, '_> {
                     Vec::new()
                 }
             };
-            return Ok((loan, vec![loan], reads));
+            return Ok((loan, proof.into_iter().chain([loan]).collect(), reads));
         }
         let field_type = self.c(projection.ty());
         if self.inputs.owned_case_payload(projection)
@@ -385,7 +385,7 @@ impl Builder<'_, '_> {
                         .borrowed_container_element_loan(receiver.expression(), element, span)?
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     (loan, created, reads, element)
-                } else if let Some(access) = self.inputs.box_value_access(ungrouped)
+                } else if let Some(access) = self.box_value_access(ungrouped)
                     && !matches!(
                         access.owner,
                         crate::ssa::refine::box_value::BoxValueOwner::Temporary

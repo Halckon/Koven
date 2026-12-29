@@ -55,7 +55,7 @@ impl RefineInputs<'_> {
         }
     }
 
-    fn is_inout_parameter(&self, symbol: UnitSymbolId) -> bool {
+    pub(super) fn is_inout_parameter(&self, symbol: UnitSymbolId) -> bool {
         self.parameters
             .iter()
             .zip(&self.modes)

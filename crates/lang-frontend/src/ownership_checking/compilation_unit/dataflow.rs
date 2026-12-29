@@ -26,6 +26,7 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+mod index_receiver;
 mod indexed_borrow_correlation;
 mod indexed_caller_identity;
 mod indexed_copy_field;

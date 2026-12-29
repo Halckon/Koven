@@ -521,18 +521,13 @@ fn non_string_and_subjectless_controls_keep_their_existing_facts() {
 }
 
 #[test]
-fn projected_subject_remains_deferred() {
+fn field_subject_borrows_its_owner() {
     let (_, owned) = analyze(
         "class Holder(val text: String)\nfun entry(holder: Holder): Unit { when (holder.text) { \"early\" -> {} } }",
         false,
     );
-    assert!(
-        owned
-            .deferred()
-            .iter()
-            .any(|fact| fact.reason() == OwnershipDeferredReason::StringWhenComparisonLifetime)
-    );
-    assert!(owned.validate().is_err());
+    assert!(owned.deferred().is_empty());
+    assert!(owned.validate().is_ok());
 }
 
 #[test]

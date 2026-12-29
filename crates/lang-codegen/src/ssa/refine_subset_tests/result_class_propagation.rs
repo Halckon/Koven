@@ -550,8 +550,10 @@ fun f(values: Map<Int, Int>): Result<Int, String> {
     }
 }
 
+/// SPEC-1520：Map 循环内层顺序循环的 `return` 与 `?` 由同一份出口计划清理，
+/// 不要求两层共有一次传播。
 #[test]
-fn result_exit_needs_a_shared_propagation_to_admit_a_mixed_provider_return() {
+fn nested_provider_returns_are_admitted_with_or_without_propagation() {
     let source = r#"package p
 fun read(n: Int): Result<Int, String> = Ok(n)
 fun f(rows: Map<Int, Int>, list: List<Int>, stop: Boolean): Result<Int, String> {
@@ -564,28 +566,14 @@ fun f(rows: Map<Int, Int>, list: List<Int>, stop: Boolean): Result<Int, String> 
     return Ok(0)
 }
 "#;
-    let (result, routed) = route_result(source);
-    assert!(
-        !routed,
-        "the outer propagation does not cover the inner loop"
-    );
-    assert!(matches!(
-        result,
-        Err(LoweringError {
-            kind: crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode,
-            ..
-        })
-    ));
+    lower_owned_result_refine(source);
     let joint = source.replace("if (stop)", "val m = read(item)?; if (stop)");
     lower_owned_result_refine(&joint);
     let sibling = joint.replace(
         "val n = read(value)?",
         "for (other in list) { if (stop) { return Ok(other) } }",
     );
-    assert!(
-        !route_result(&sibling).1,
-        "a sibling loop has its own exits"
-    );
+    lower_owned_result_refine(&sibling);
     let late = source.replace(
         "return Ok(item) }",
         "return Ok(item) }; val m = read(item)?",

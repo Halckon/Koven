@@ -957,10 +957,10 @@ impl Checker<'_, '_> {
                         if !self.known.contains(&symbol)
                             || self.callables.contains(&symbol)
                             || typed.non_null_use(self.id(inner)).is_some_and(|fact| {
-                                inline_nullable
-                                    || fact.symbol() != symbol
-                                    || self.copyability_of(self.c(fact.narrowed_type()))
-                                        != Copyability::Copyable
+                                fact.symbol() != symbol
+                                    || (self.copyability_of(self.c(fact.narrowed_type()))
+                                        == Copyability::Copyable
+                                        && inline_nullable)
                             })
                         {
                             return false;

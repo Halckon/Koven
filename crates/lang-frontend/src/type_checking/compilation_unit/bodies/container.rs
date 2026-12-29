@@ -625,12 +625,34 @@ impl UnitContainerClearDescriptor {
     }
 }
 
-/// 顺序容器的非终止 Copyable 查询，receiver 采用 Borrow 契约。
+/// 非终止查询要读取的元素位置（Guide 12）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitContainerLookupPosition {
+    /// `getOrNull(index)` 的 Int 实参。
+    Index(UnitExpressionId),
+    /// `firstOrNull()`。
+    First,
+    /// `lastOrNull()`。
+    Last,
+}
+
+impl UnitContainerLookupPosition {
+    /// 仅 `getOrNull` 有下标实参。
+    #[must_use]
+    pub const fn index(self) -> Option<UnitExpressionId> {
+        match self {
+            Self::Index(index) => Some(index),
+            Self::First | Self::Last => None,
+        }
+    }
+}
+
+/// 顺序容器或 View 的非终止 Copyable 查询，receiver 采用 Borrow 契约。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitContainerGetOrNullDescriptor {
     pub(super) expression: UnitExpressionId,
     pub(super) receiver: UnitExpressionId,
-    pub(super) index: UnitExpressionId,
+    pub(super) position: UnitContainerLookupPosition,
     pub(super) container_type: UnitTypeId,
     pub(super) element_type: UnitTypeId,
     pub(super) result_type: UnitTypeId,
@@ -649,13 +671,13 @@ impl UnitContainerGetOrNullDescriptor {
         self.receiver
     }
 
-    /// 返回随后求值一次的 Int 实参。
+    /// 返回要读取的位置；`getOrNull` 的下标在 receiver 之后求值一次。
     #[must_use]
-    pub const fn index(self) -> UnitExpressionId {
-        self.index
+    pub const fn position(self) -> UnitContainerLookupPosition {
+        self.position
     }
 
-    /// 返回完整的顺序容器类型。
+    /// 返回完整的顺序容器或 View 类型。
     #[must_use]
     pub const fn container_type(self) -> UnitTypeId {
         self.container_type

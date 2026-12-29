@@ -129,19 +129,14 @@ pub(crate) mod iteration_boundaries {
     fn unit_for_deferred_sources_reject_both_native_views_without_artifact_changes() {
         let cases = [
             (
-                "package p\nclass Holder(val xs: Array<Int>) { fun visit(): Unit { for (x in this.xs) {} } }",
-                "package q\nimport p.Holder\nfun entry(): Unit { Holder(arrayOf(1)).visit() }",
-                "for (x in this.xs) {}",
+                "package p\nclass Holder(val xs: Array<Int>)\nfun visit(): Unit { for (x in Holder(arrayOf(1)).xs) {} }",
+                "package q\nfun entry(): Unit { p.visit() }",
+                "Holder(arrayOf(1)).xs",
             ),
             (
-                "package p\nclass Holder(val xs: List<Int>) { fun visit(): Unit { for (x in xs) {} } }",
-                "package q\nimport p.Holder\nfun entry(): Unit { Holder(listOf(1)).visit() }",
-                "for (x in xs) {}",
-            ),
-            (
-                "package p\nfun visit(inout xs: Array<Int>): Unit { for (x in xs) {} }",
-                "package q\nfun entry(): Unit { var xs = arrayOf(1); p.visit(&xs) }",
-                "inout xs: Array<Int>",
+                "package p\nclass Holder(val xs: List<Int>)\nfun make(): Holder { return Holder(listOf(1)) }\nfun visit(): Unit { for (x in make().xs) {} }",
+                "package q\nfun entry(): Unit { p.visit() }",
+                "make().xs",
             ),
         ];
         for (provider, consumer, rejected) in cases {
@@ -420,11 +415,11 @@ pub(crate) mod for_atomic {
                 assert_eq!(bytes(&directory.0), before);
                 drop(guard);
             }
-            // A frontend-valid field source stays outside the native capability. Failure
+            // A frontend-valid field of a temporary stays outside the native capability. Failure
             // must precede reservation/LLVM and preserve both target and sibling bytes.
             let deferred = analyze_sources(
-                "package p\nclass Holder(val values: Array<Int>) { fun visit(): Unit { for (item in this.values) { println(\"visit\") } } }",
-                "package q\nimport p.Holder\nfun entry(): Unit { Holder(arrayOf(1)).visit() }",
+                "package p\nclass Holder(val values: Array<Int>)\nfun visit(): Unit { for (item in Holder(arrayOf(1)).values) { println(\"visit\") } }",
+                "package q\nfun entry(): Unit { p.visit() }",
             );
             let before = bytes(&directory.0);
             let reservations = NEXT_UNIT_OBJECT_TEMPORARY.load(Ordering::Relaxed);
@@ -441,18 +436,10 @@ pub(crate) mod for_atomic {
             )
             .unwrap_err();
             assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
-            let for_span = deferred
-                .provider
-                .ast()
-                .statements()
-                .iter()
-                .find(|(_, node)| {
-                    matches!(node.payload(), lang_frontend::parser::Statement::For { .. })
-                })
-                .unwrap()
-                .1
-                .span();
-            assert_eq!(error.span(), Some(for_span));
+            assert_eq!(
+                deferred.sources.slice(error.span().unwrap()),
+                Ok("Holder(arrayOf(1)).values")
+            );
             assert_eq!(guard.calls(), 0);
             assert_eq!(
                 NEXT_UNIT_OBJECT_TEMPORARY.load(Ordering::Relaxed),

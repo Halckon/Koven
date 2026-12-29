@@ -525,7 +525,8 @@ unsupported destructuring context 拒绝。未来若开放其他上下文，必�
 - typed/ownership 契约包含 owned place、Borrow、Inout、field 与 temporary source；首轮 native
   必须覆盖 owned named source、Borrow 参数及 temporary source。临时 source 精确求值一次，
   hidden owner 在正常耗尽、break、return 时按[source loan、退出清理与冲突](#source-loan退出清理与冲突)清理，continue 保留，Abort 不展开。
-  Inout/field source 的 native lowering 延后，不得因前端已验证而误报为可执行。
+  Inout source，以及根为具名绑定或 `this` 的 field、容器元素 source 已有 native lowering；
+  临时对象的字段等其余来源仍延后，不得因前端已验证而误报为可执行。
 
 本节不启用 consuming iteration、可逃逸 iterator value、反向/步进/并行迭代、String/
 IO provider、用户自定义 iteration、borrow-return/place-return、动态分发或 coroutine generator。

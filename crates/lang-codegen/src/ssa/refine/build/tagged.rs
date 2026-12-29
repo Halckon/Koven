@@ -1,5 +1,6 @@
 //! Copyable enums in the refined CFG (SPEC-0356 step 3): case construction, case tests on
 //! the discriminant and smart-cast payload reads through the case's payload place.
+mod borrowed_case;
 mod when_subject;
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
@@ -24,21 +25,6 @@ use crate::ssa::{
 };
 
 impl Builder<'_, '_> {
-    pub(super) fn borrowed_case_loan(
-        &self,
-        case: crate::ssa::refine::borrowed_box::Case,
-        span: Span,
-    ) -> Result<Slot, LoweringError> {
-        self.borrowed_cases
-            .iter()
-            .rev()
-            .find_map(|(active, loan)| {
-                (*active == case && self.active_views.iter().any(|view| view.slot == *loan))
-                    .then_some(*loan)
-            })
-            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
-    }
-
     pub(super) fn enum_signature(
         &self,
         root: UnitTypeId,
@@ -333,6 +319,9 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
+        if let Some(tested) = self.field_type_test(operand, type_ref, negated, span)? {
+            return Ok(tested);
+        }
         let root = self.expression_type(operand)?;
         let mut operands = vec![operand];
         let mut inner = operand;
@@ -403,7 +392,7 @@ impl Builder<'_, '_> {
             if self.move_only(self.c(projection.ty())) {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
-            let base = self.borrowed_case_loan(field.case, span)?;
+            let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(
                 ROp::SharedFieldLoan {
@@ -417,7 +406,9 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            for loan in std::iter::once(loan).chain(proof) {
+                self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+            }
             if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {
                 self.drops(UnitDropPoint::AfterExpression(receiver))?;
             }

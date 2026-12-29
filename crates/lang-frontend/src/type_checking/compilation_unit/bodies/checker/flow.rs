@@ -339,7 +339,12 @@ pub(super) fn collect_stable_flow_symbols(checker: &BodyChecker<'_>) -> BTreeSet
         }
         stable.extend(resolution.symbols().iter().filter_map(|symbol| {
             let eligible = match symbol.kind() {
-                SymbolKind::ValueParameter | SymbolKind::LambdaParameter => true,
+                // `for` 与局部解构只引入不可改写的绑定，等同 local `val`；每轮重新绑定，
+                // 事实由循环作用域恢复，不会跨轮。
+                SymbolKind::ValueParameter
+                | SymbolKind::LambdaParameter
+                | SymbolKind::ForBinding
+                | SymbolKind::DestructuringBinding => true,
                 SymbolKind::Variable => {
                     resolution.scopes()[symbol.scope().index()].kind() != ScopeKind::File
                 }
@@ -620,8 +625,15 @@ impl BodyChecker<'_> {
         let symbols = self.names.source_units()[symbol.source_unit().index()]
             .resolution()
             .symbols();
-        if symbols[symbol.symbol().index()].kind() == SymbolKind::Variable
-            && !self.flow_versions.tracks_mutable(key)
+        // SPEC-1522：形参、`for` 与解构绑定和局部 `val` 是同类稳定 place（Guide 06）。
+        if matches!(
+            symbols[symbol.symbol().index()].kind(),
+            SymbolKind::Variable
+                | SymbolKind::ValueParameter
+                | SymbolKind::LambdaParameter
+                | SymbolKind::ForBinding
+                | SymbolKind::DestructuringBinding
+        ) && !self.flow_versions.tracks_mutable(key)
             && self.flow_facts.get(&key).is_none()
             && let Some(&target) = positive.get(&key)
             && let Some(&UnitTypeKind::EnumCase { root, case }) =

@@ -6,14 +6,16 @@ use lang_frontend::{
 use super::Checker;
 
 impl Checker<'_, '_> {
-    /// 字段或元素借给调用；形参为同布局的 `T?` 时按 `T` 取得借用。
+    /// 字段或元素借给调用；形参为 `T?` 时按 `T` 取得借用。
     pub(super) fn borrowed_projection_argument(
         &mut self,
         call: ExpressionId,
         value: ExpressionId,
         parameter: UnitTypeId,
     ) -> bool {
-        let lent = self.inputs.lent_borrow_type(self.id(value), parameter);
+        let lent = self
+            .inputs
+            .lent_borrow_type(self.id(call), self.id(value), parameter);
         let admitted = (lent == parameter || self.storage_type(parameter))
             && (self.element_field_argument(call, value, lent)
                 || self.borrowed_string_field(call, value, lent)
