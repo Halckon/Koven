@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1533：V1 map-reduce 并发管道事件](1533-v1-mapreduce-events.md)。
 - [SPEC-1532：V1 cronexpr 调度与 bbolt 只读参数](1532-v1-schedules-and-bolt-flags.md)。
 - [SPEC-1531：V1 jq 数字比较与 GoAWK 重定向](1531-v1-decimal-and-redirection.md)。
 - [SPEC-1530：V1 Ledger 固定报表清单与精度边界](1530-v1-ledger-report-coverage.md)。

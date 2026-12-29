@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1261 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1262 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1737,7 +1737,7 @@
   <path d="M 1764 3258 C 1764 3290, 2292 3308, 2292 3340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2292 3414 C 2292 3446, 4404 3464, 4404 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 3570 C 4404 3602, 5196 3620, 5196 3652" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 5316 3689 C 73216 3689, 73216 3845, 141116 3845" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5196 3726 C 5196 3758, 5196 3776, 5196 3808" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7423,8 +7423,8 @@
   <text x="5196" y="3675" text-anchor="middle" font-size="13">SPEC-1532</text>
   <text x="5196" y="3693" text-anchor="middle" font-size="13">V1 cronexpr 调度</text>
   <text x="5196" y="3711" text-anchor="middle" font-size="13">与 bbolt 只读参数</text>
-  <rect x="141116" y="3808" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="3831" text-anchor="middle" font-size="13" font-weight="600">SPEC-1533</text>
-  <text x="141236" y="3849" text-anchor="middle" font-size="13">V1 map-reduce </text>
-  <text x="141236" y="3867" text-anchor="middle" font-size="13">并发管道事件</text>
+  <rect x="5076" y="3808" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="3831" text-anchor="middle" font-size="13">SPEC-1533</text>
+  <text x="5196" y="3849" text-anchor="middle" font-size="13">V1 map-reduce </text>
+  <text x="5196" y="3867" text-anchor="middle" font-size="13">并发管道事件</text>
 </svg>
