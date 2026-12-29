@@ -569,7 +569,7 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
-        let (owner, created, field_receivers) = if field_receiver {
+        let (owner, mut created, field_receivers) = if field_receiver {
             let held = self.field_projection_loan(receiver, self.span(receiver))?;
             self.note_index_receiver(receiver, &held.1)?;
             held
@@ -598,6 +598,7 @@ impl Builder<'_, '_> {
         let Some(index) = self.lower_element_read_index(descriptor, &created, span)? else {
             return Ok(Lowered::Diverged);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element_ty = self.c(descriptor.element_type());
         let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
@@ -718,6 +719,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element = self.ssa_type(parameter, span)?;
         let arg_span = self.span(expression);
         let place = self.value(

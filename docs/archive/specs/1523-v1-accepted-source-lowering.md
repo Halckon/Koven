@@ -89,6 +89,12 @@ v1 普查 c 类缺口：`kovenc check` 通过，原生生成却报 `InvalidModel
 **借用结果的来源字段。** `borrow val q = b.xs.first()`、`b.m.requireValue(k)` 后写兄弟字段现可执行：来源只借该字段，借用结果沿用来源的路径。
 写来源字段自身、替换整个对象仍报 `L0135`。
 
+**`inout List` 按下标读取。** 准入此前要求元素可写，`List` 形参的 `xs[0]` 因此报 `UnsupportedNode`，借用元素则报 `InvalidModel`。
+现在下标求值完成后，从独占借用取一次短暂的共享再借用来读元素，读完归还。校验器仍不允许经独占借用直接形成 `List` 元素位置。
+
+**判等合同与 L0145 位置。** `StructuralEqual` 的校验现在递归检查元素类型，普通 class、`Rc`、Map、函数值等没有判等的成员在 SSA 校验处拒绝，
+不再推迟到 LLVM。函数值字段的布局失败只指向向该字段存入函数值的构造；找不到时留在字段声明处，不指向其他文件里的无关构造。
+
 仍报 `UnsupportedNode`：
 
 - 来源根经判空收窄后借它的字段，再写兄弟字段：`if (b != null) { borrow val q = b.xs; b.n = 4 }`。
@@ -97,4 +103,6 @@ v1 普查 c 类缺口：`kovenc check` 通过，原生生成却报 `InvalidModel
 - 多级字段来源的 `borrow val q = b.i.a.first()` 自身；借着 `b.i.m.requireValue(k)` 时写同一内层对象的 `b.i.k`。
 - 值类的容器字段作来源时写兄弟字段。
 
-验收见 `native_cli accepted_source_lowering`（新增 4 例）、`lang-frontend ownership_index_receiver`（4 例）与校验器单元用例。
+- `println(xs[if (b) return 9 else 0])`：`println` 实参的下标里提前返回，与容器种类和借用方式无关；先绑定局部即可。
+
+验收见 `native_cli accepted_source_lowering`（新增 4 例）、`survey_repairs`、`project_cli function_storage`、`lang-frontend ownership_index_receiver`（4 例）与校验器单元用例。
