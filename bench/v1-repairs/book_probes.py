@@ -85,6 +85,10 @@ def probe(cli, path, project, work, outputs):
             if (checked == (2, b"", b"error: check failed: " + DEFERRED)
                     and built == (code, b"", prefix + DEFERRED)):
                 return dict(row, category="internal", failure="deferred codegen facts")
+        elif path.parent.parent.name == "sibling-probes":
+            invalid = b"native object InvalidModel: frontend lowering failed with InvalidModel\n"
+            if checked == CLEAN and built == (code, b"", prefix + invalid):
+                return dict(row, category="invalid", failure="InvalidModel")
         elif name != "nested" and checked == CLEAN and built == (code, b"", prefix + LOWERING):
             return dict(row, category="lowering", failure="UnsupportedNode")
     raise ValueError((path, project, checked, built, exe.exists()))
@@ -99,6 +103,7 @@ def main(cli, output, suite):
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
+        "sibling": {"map": b"1\n0\n", "reverse": b"1\n0\n", "list": b"1\n0\n", "string": b"a\n"},
         "temporary": {"lines_field": b"a!\nb!\n", "list_field": b"a!\nb!\n", "lines_join": b"ab\n"},
         "loop": {"result": b"1\n", "payload": b"1\n"},
         "nested": {"nested_arg": b"0\n"},
@@ -108,6 +113,9 @@ def main(cli, output, suite):
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if suite == "sibling":
+        expected.update(root / "alternative" / (name + ".ko") for name in ("int", "root"))
+        outputs.update(int=b"1\n", root=b"1\n0\n")
     if suite == "temporary":
         expected.update(root / "alternative" / (name + ".ko") for name in ("lines_clone", "lines_print"))
         outputs.update(lines_clone=b"a!\nb!\n", lines_print=b"!\n!\n")
@@ -163,7 +171,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested", "loop", "temporary"):
+    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested", "loop", "temporary", "sibling"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")
