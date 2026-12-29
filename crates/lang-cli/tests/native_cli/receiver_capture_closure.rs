@@ -87,39 +87,34 @@ fun main() { var scale = Scale(3); println("${scale.grow()} ${scale.factor}") }
     );
 }
 
-/// 拒绝边界：`move` 闭包不得捕获 `this`（L0138）；`own` 接收者的捕获仍未实现。
+/// `own` 接收者可被只读捕获（SPEC-1571）；`move` 闭包不得捕获 `this`（L0138）。
 #[test]
-fn owned_receiver_captures_stay_rejected() {
-    for (source_text, code, diagnostic) in [
-        (
-            r#"class Scale(val factor: Int) { fun make(): (Int) -> Int = move { n -> n * factor } }
-fun main() { val f = Scale(3).make(); println("${f(2)}") }
-"#,
-            1,
-            "error[L0138]",
-        ),
-        (
-            r#"fun apply(f: (Int) -> Int): Int = f(1)
+fn an_owned_receiver_is_lent_and_never_moved_into_a_closure() {
+    assert_both_native_entries(
+        r#"fun apply(f: (Int) -> Int): Int = f(1)
 class Scale(val factor: Int) { own fun finish(): Int = apply({ n -> n * factor }) }
 fun main() { println("${Scale(3).finish()}") }
 "#,
-            2,
-            "UnsupportedNode",
-        ),
-    ] {
-        let directory = TestDirectory::create();
-        let source = directory.join("main.ko");
-        fs::write(&source, source_text).expect("source write");
-        let output = directory.join("out");
-        let built = run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            output.as_os_str(),
-        ]);
-        assert_eq!(built.status.code(), Some(code), "{built:?}");
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        assert!(stderr.contains(diagnostic), "{built:?}");
-        assert!(!output.exists(), "{built:?}");
-    }
+        b"3\n",
+    );
+    let directory = TestDirectory::create();
+    let source = directory.join("main.ko");
+    fs::write(
+        &source,
+        r#"class Scale(val factor: Int) { fun make(): (Int) -> Int = move { n -> n * factor } }
+fun main() { val f = Scale(3).make(); println("${f(2)}") }
+"#,
+    )
+    .expect("source write");
+    let output = directory.join("out");
+    let built = run([
+        OsStr::new("build"),
+        source.as_os_str(),
+        OsStr::new("-o"),
+        output.as_os_str(),
+    ]);
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(stderr.contains("error[L0138]"), "{built:?}");
+    assert!(!output.exists(), "{built:?}");
 }

@@ -1545,3 +1545,4 @@
 - [SPEC-1567](1567-v1-closure-forwarding-and-capture.md)：闭包的转交、捕获与结果字段
 - [SPEC-1568](1568-v1-remaining-sources.md)：剩余来源与写入位置
 - [SPEC-1569](1569-v1-adjacent-gaps.md)：遍历写入、嵌套闭包与候选借用的相邻缺口
+- [SPEC-1571](1571-v1-remaining-expressions.md)：元素来源、回调形参、可空候选与元素实参的剩余写法

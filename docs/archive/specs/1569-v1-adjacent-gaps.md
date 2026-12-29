@@ -45,15 +45,13 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - **绑定到局部的 mutating closure**：`val f = { c += 1 }; f()` 与 `val g = { f() }`。Guide 07 允许，但环境需要独占捕获槽，
   其表示由仍待接受的 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md) 决定，本片不代为决定。直接写在实参位置可用。
 - 修改外部变量的 lambda 直接写在实参位置时，其中再写 lambda：`ap({ val h = { n + 1 }; c += h() })`（原有缺口，同属上条的环境问题）；
-- 写兄弟元素的循环体内整体使用根对象 `show(k)`、`&k.g[1]` 传给 `inout` 形参、调用根对象的隐式 `this` 方法、闭包捕获根对象，
+- 写兄弟元素的循环体内整体使用根对象 `show(k)`、调用根对象的隐式 `this` 方法、闭包捕获根对象，
   或根对象来自判空后的可空变量、又使用外层对象的其他字段；
-- `for (x in ps[0].xs) { ps[1].n += x }` 在 `check` 阶段报内部错误 `invalid compilation-unit argument place`（原有缺口）；
-- 函数值形参直接作 `withValue` 的回调：`m.withValue("a", f)`（原有缺口）；
-- 枚举成员函数内 `if (this is E.A) { val f = { item.n } }`：闭包经隐式 `this` 读取载荷（原有缺口）；
-- 非空主体配可空候选：`when (s) { l.opt -> … }`，以及 `inout` 的 `String?` 作主体；
-- 闭包捕获 `own` 接收者的 `this`（原有缺口）；
-- `inout` 的可空标量作 Elvis 左侧：`o ?: 7`，`o` 为 `inout Int?`（原有缺口）；
 - 带 `deinit` 的值只在一条路径上移走：`val r = a ?: b`、`if (c) b else P(3)`、`if (c) { val q = p }`。
+
+以下几条已由 [SPEC-1571](1571-v1-remaining-expressions.md) 接通：`for (x in ps[0].xs) { ps[1].n += x }`、`&k.g[1]` 传给 `inout` 形参、
+函数形参作 `withValue` 的回调、枚举成员的闭包经隐式 `this` 读取载荷、闭包捕获 `own` 接收者的 `this`、可空候选与 `inout` 的
+`String?` 主体、`inout` 可空标量作 Elvis 左侧。
 
 前端按规则拒绝、本片不变：`k.g[0].add(x)` 与变量下标（L0135）；`ms[0]["b"]`、`"a" in ms[0]`、`when` 候选 `l[0]`（L0136）；
 `borrow val x = ms[0].requireValue("a")`（L0162）；`println(ms[0].requireValue("a"))` 直接传参（L0164）；
