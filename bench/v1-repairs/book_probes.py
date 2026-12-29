@@ -99,6 +99,7 @@ def main(cli, output, suite):
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
+        "temporary": {"lines_field": b"a!\nb!\n", "list_field": b"a!\nb!\n", "lines_join": b"ab\n"},
         "loop": {"result": b"1\n", "payload": b"1\n"},
         "nested": {"nested_arg": b"0\n"},
         "capture": {"array": b"a\n"},
@@ -107,6 +108,9 @@ def main(cli, output, suite):
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if suite == "temporary":
+        expected.update(root / "alternative" / (name + ".ko") for name in ("lines_clone", "lines_print"))
+        outputs.update(lines_clone=b"a!\nb!\n", lines_print=b"!\n!\n")
     if suite == "loop":
         for kind, names in (("direct", ("bound", "borrowed", "scalar")),
                             ("alternative", ("single_loop", "string", "access", "single_payload"))):
@@ -159,7 +163,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested", "loop"):
+    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested", "loop", "temporary"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")
