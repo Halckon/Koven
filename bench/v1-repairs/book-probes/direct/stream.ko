@@ -1,0 +1,7 @@
+import koven.concurrent.*
+import koven.net.*
+
+fun start(own stream: TcpStream): Thread<Boolean> =
+    thread(move { stream.localAddr() is Ok })
+
+fun main(): Unit {}

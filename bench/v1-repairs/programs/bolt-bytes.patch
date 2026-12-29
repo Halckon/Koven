@@ -1,0 +1,222 @@
+--- a/storage/src/bolt/info.ko
++++ b/storage/src/bolt/info.ko
+@@ -46,6 +46,10 @@
+ }
+
+ fun emit(a: Array<UByte>, pos: Int, n: Int, mode: String, inout raw: MutableList<UByte>): Unit {
++    if (mode == "bytes") {
++        byteLine(a,pos,n)
++        return
++    }
+     if (mode != "raw-file") {
+         println(show(a,pos,n,mode))
+         return
+@@ -116,7 +120,7 @@
+         // physical page zero. Transactional commands use the active meta.
+         val rawLimit = num(a,56,8)
+         while (id < rawLimit && id < db.limit) {
+-            if (id > 0) println(separator)
++            if (id > 0) pageLine(separator)
+             id = id+printPage(a,db,id,mode)
+         }
+         return
+@@ -124,7 +128,7 @@
+     if (ids.size == 0) fail("page id required")
+     i = 0
+     for (id in ids) {
+-        if (i > 0) println(separator)
++        if (i > 0) pageLine(separator)
+         if (cmd == "dump") dump(a,db,id)
+         else {
+             val consumed = printPage(a,db,id,mode)
+@@ -174,7 +178,10 @@
+                 if (i >= args.size) fail("missing flag argument")
+                 param = args[i].clone()
+             }
+-            if (arg == "--bytes-to") output = param
++            if (arg == "--bytes-to") {
++                if (param == "") fail("invalid byte destination")
++                output = param
++            }
+             else if (arg == "--parse-format") form = param
+             else if (arg == "--from-page") from = number(param)
+             else mode = param
+@@ -194,7 +201,7 @@
+         mode = "raw-file"
+     }
+     val data = File.readBytes(pos[0],67108864)?
+-    if (output != "") destination(output,data)
++    if (output != "") checkDestination(output,data,true)
+     val db = catalog(data)
+     if (cmd == "info") println("Page Size: ${db.size}")
+     else if (cmd == "keys" || cmd == "get" || cmd == "buckets") lookup(data,db,cmd,pos,mode,form,&raw)
+--- a/storage/src/bolt/pages.ko
++++ b/storage/src/bolt/pages.ko
+@@ -1,5 +1,6 @@
+ package bolt
+ import binary.*
++import koven.io.*
+ import koven.text.*
+
+ fun pad(text: String, size: Int): String {
+@@ -80,21 +81,27 @@
+     }
+ }
+
++// bbolt appends one newline even for empty values and values ending in LF.
++fun byteLine(a: Array<UByte>, pos: Int, n: Int): Unit {
++    val line = Array<UByte>(n+1) { i -> if (i == n) 10u else a[pos+i] }
++    val result = stdout.writeBytes(line)
++    if (result is Err) fail(result.error.description)
++}
++
+ fun show(a: Array<UByte>, pos: Int, n: Int, mode: String): String {
+     if (mode == "hex") return hexText(a,pos,n)
+     if (mode == "redacted") return "<redacted len:${n} sha256:"+digest(a,pos,n)+">"
+     if (mode == "ascii-encoded") return quote(a,pos,n,false)
+-    if (mode != "bytes" && mode != "auto" && mode != "key") fail("formatBytes: unsupported format: "+mode)
++    if (mode != "auto" && mode != "key") fail("formatBytes: unsupported format: "+mode)
+     val bytes = Array<UByte>(n) { j -> a[pos+j] }
+     val decoded = decodeUtf8(bytes)
+     return when (decoded) {
+         is Ok -> display(a,pos,n,decoded.success,mode)
+-        is Err -> if (mode == "bytes") fail("binary stdout unavailable, use --bytes-to FILE") else hexText(a,pos,n)
++        is Err -> hexText(a,pos,n)
+     }
+ }
+
+ fun display(a: Array<UByte>, pos: Int, n: Int, text: String, mode: String): String {
+-    if (mode == "bytes") return text.clone()
+     val ranges = if (hasHigh(a,pos,n)) printableRanges() else arrayOf<Int>()
+     for (c in text.toCharArray()) {
+         if (!printable(c.code,ranges)) return hexText(a,pos,n)
+@@ -131,31 +138,39 @@
+     }
+ }
+
++// Header, metadata and payload share the same fallible output stream.
++fun pageText(text: String): Unit {
++    val result = stdout.write(text)
++    if (result is Err) fail(result.error.description)
++}
++
++fun pageLine(text: String): Unit = pageText(text+"\n")
++
+ fun meta(a: Array<UByte>, at: Int): Unit {
+-    println("Version:    ${little(a,at+20,4)}")
+-    println("Page Size:  ${little(a,at+24,4)} bytes")
+-    println("Flags:      "+hexNumber(little(a,at+28,4),8))
+-    println("Root:       <pgid=${little(a,at+32,8)}>")
+-    println("Freelist:   <pgid=${little(a,at+48,8)}>")
+-    println("HWM:        <pgid=${little(a,at+56,8)}>")
+-    println("Txn ID:     ${little(a,at+64,8)}")
+-    println("Checksum:   "+hexNumber(little(a,at+72,8),16))
++    pageLine("Version:    ${little(a,at+20,4)}")
++    pageLine("Page Size:  ${little(a,at+24,4)} bytes")
++    pageLine("Flags:      "+hexNumber(little(a,at+28,4),8))
++    pageLine("Root:       <pgid=${little(a,at+32,8)}>")
++    pageLine("Freelist:   <pgid=${little(a,at+48,8)}>")
++    pageLine("HWM:        <pgid=${little(a,at+56,8)}>")
++    pageLine("Txn ID:     ${little(a,at+64,8)}")
++    pageLine("Checksum:   "+hexNumber(little(a,at+72,8),16))
+ }
+
+ fun printPage(a: Array<UByte>, db: Catalog, id: Int, mode: String): Int {
+     val at = id*db.size
+     val real = little(a,at,8)
+     if (real != id.toULong()) {
+-        println("Printing page ${id} failed: error: invalid value due to unexpected Page id: ${real} != ${id}. Continuing...")
++        pageLine("Printing page ${id} failed: error: invalid value due to unexpected Page id: ${real} != ${id}. Continuing...")
+         return 1
+     }
+     val p = page(a,db,id)
+     val typ = kind(a,p)
+     val extra = num(a,at+12,4)
+-    println("Page ID:    ${id}")
+-    println("Page Type:  "+label(typ))
+-    println("Total Size: ${p.end-at} bytes")
+-    println("Overflow pages: ${extra}")
++    pageLine("Page ID:    ${id}")
++    pageLine("Page Type:  "+label(typ))
++    pageLine("Total Size: ${p.end-at} bytes")
++    pageLine("Overflow pages: ${extra}")
+     if (typ == 4) meta(a,at)
+     else if (typ == 16) {
+         var n = count(a,p)
+@@ -164,28 +179,31 @@
+             n = num(a,pos,8)
+             pos = pos+8
+         }
+-        println("Item Count: ${n}")
+-        println("Overflow: ${extra}\n")
++        pageLine("Item Count: ${n}")
++        pageLine("Overflow: ${extra}\n")
+         if (n > (p.end-pos)/8) invalid()
+         while (n > 0) {
+-            println("${little(a,pos,8)}")
++            pageLine("${little(a,pos,8)}")
+             pos = pos+8
+             n = n-1
+         }
+     } else if (typ == 1 || typ == 2) {
+         val n = count(a,p)
+-        println("Item Count: ${n}\n")
++        pageLine("Item Count: ${n}\n")
+         var i = 0
+         while (i < n) {
+             val e = item(a,p,i)
+             val key = show(a,e.k,e.kn,"key")
+-            if (typ == 1) println(key+": <pgid=${little(a,e.v,8)}>")
+-            else if (e.bucket) println(key+": <pgid=${little(a,e.v,8)},seq=${little(a,e.v+8,8)}>")
+-            else println(key+": "+show(a,e.v,e.vn,mode))
++            if (typ == 1) pageLine(key+": <pgid=${little(a,e.v,8)}>")
++            else if (e.bucket) pageLine(key+": <pgid=${little(a,e.v,8)},seq=${little(a,e.v+8,8)}>")
++            else if (mode == "bytes") {
++                pageText(key+": ")
++                byteLine(a,e.v,e.vn)
++            } else pageLine(key+": "+show(a,e.v,e.vn,mode))
+             i = i+1
+         }
+     }
+-    println("")
++    pageLine("")
+     return 1+extra
+ }
+
+--- a/storage/src/bolt/write.ko
++++ b/storage/src/bolt/write.ko
+@@ -56,6 +56,10 @@
+ // sees dangling links. V1 has no exclusive create, inode id or rename, so
+ // this is not a race-free replacement for O_EXCL on a shared directory.
+ fun destination(path: String, data: Array<UByte>): Unit {
++    checkDestination(path,data,false)
++}
++
++fun checkDestination(path: String, data: Array<UByte>, byteOutput: Boolean): Unit {
+     val bytes = path.toBytes()
+     var pos = bytes.size
+     while (pos > 0 && bytes[pos-1] != 47u) { pos = pos-1 }
+@@ -65,14 +69,21 @@
+     val entries = Directory.list(parent,100000)
+     val state = when (entries) {
+         is Err -> 3
+-        is Ok -> inspectOutput(entries.success,name,path,data)
++        is Ok -> inspectOutput(entries.success,name,path,data,byteOutput)
+     }
+     if (state == 3) fail("cannot check output directory")
+     if (state == 2) fail("source and destination are the same database file")
+     if (state == 1 || !absent(path)) fail("output exists")
+ }
+
+-fun inspectOutput(entries: Array<DirectoryEntry>, name: String, path: String, data: Array<UByte>): Int {
++fun inspectOutput(entries: Array<DirectoryEntry>, name: String, path: String, data: Array<UByte>, byteOutput: Boolean): Int {
++    if (byteOutput) {
++        // A differently spelled name can resolve to a dangling link on a
++        // case- or normalization-insensitive volume. Keep --bytes-to link-free.
++        for (entry in entries) {
++            if (entry.kind == DirectoryEntryKind.Symlink) fail("byte output directory contains symbolic link")
++        }
++    }
+     for (entry in entries) {
+         if (entry.name != name) continue
+         if (entry.kind == DirectoryEntryKind.File || entry.kind == DirectoryEntryKind.Symlink) {

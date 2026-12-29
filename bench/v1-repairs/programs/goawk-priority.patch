@@ -1,0 +1,382 @@
+--- a/text/src/goawk/main.ko
++++ b/text/src/goawk/main.ko
+@@ -47,7 +47,8 @@
+             else if (a[1] == 'o') o.output = option.clone()
+             else if (a[1] == 'N') {
+                 if (option == "crlf") o.newline = "\r\n"
+-                else if (option != "raw" && option != "smart") problem("invalid newline mode")
++                else if (option == "raw" || option == "smart") o.newline = "\n"
++                else problem("-N arg can only be one of: smart, raw, crlf")
+             }
+         }
+     }
+--- a/text/src/goawk/output.ko
++++ b/text/src/goawk/output.ko
+@@ -42,7 +42,8 @@
+         return
+     }
+     if (path == "/dev/stderr") {
+-        val r = stderr.writeBytes(asBytes(output))
++        val bytes = if (vm.newline == "\r\n") asBytes(translate(output)) else asBytes(output)
++        val r = stderr.writeBytes(bytes)
+         if (r is Err) problem("stderr")
+         return
+     }
+--- a/text/src/goawk/patterns.ko
++++ b/text/src/goawk/patterns.ko
+@@ -64,7 +64,7 @@
+     if (c.code >= 128) return false
+     if (digit(c)) return c == '0' || (c <= '7' && i+1 < end && a[i+1] >= '0' && a[i+1] <= '7')
+     if (!letter(c) || c == '_') return true
+-    if ("afnrtvxpdDsSwWP".contains(c.toString())) return true
++    if ("afnrtvpdDsSwWP".contains(c.toString())) return true
+     return !inClass && "AbBz".contains(c.toString())
+ }
+
+@@ -77,6 +77,182 @@
+ fun regexMessage(msg: String, span: String): String = "error parsing regexp: "+msg+": "+Char(96).toString()+span+Char(96).toString()
+
+ fun regexProblem(s: String): String = regexSyntax(charView(s.toCharArray()))
++
++class RegexStep(val end: Int, val error: String)
++
++// An incomplete count or a leading zero makes '{' literal. Consume all
++// digits even when the value is too large, but only report a closed count.
++fun countedRepeat(a: Array<Char>, at: Int, limit: Int): RegexStep {
++    var i = at+1
++    var low = -1
++    while (i < limit && digit(a[i])) {
++        if (a[i] == '0' && i+1 < limit && digit(a[i+1])) break
++        var n = 0
++        while (i < limit && digit(a[i])) {
++            if (n <= 1000) n = n*10+a[i].code-48
++            i = i+1
++        }
++        if (low < 0 && i < limit && a[i] == ',') {
++            i = i+1
++            if (i < limit && a[i] != '}') {
++                low = n
++                continue
++            }
++        }
++        if (i < limit && a[i] == '}') {
++            if (n > 1000 || low > n) return RegexStep(i+1,regexMessage("invalid repeat count",segment(a,at,i+1)))
++            return RegexStep(i+1,"")
++        }
++        break
++    }
++    return RegexStep(at,"")
++}
++
++class RegexRune(val end: Int, val code: Int, val error: String)
++
++// Go reads both digits of a short escape before judging either one.
++// A braced escape instead fails at the first bad digit or overflow.
++fun hexEscape(view: CharView, at: Int, limit: Int): RegexRune {
++    borrow val a = view.chars
++    var i = at+2
++    if (i < limit && a[i] == '{') {
++        i = i+1
++        var code = 0
++        while (i < limit) {
++            val d = hexDigit(a[i])
++            if (a[i] == '}' && i > at+3) return RegexRune(i+1,code,"")
++            code = code*16+d
++            if (d < 0 || code > 1114111) return RegexRune(i+1,-1,regexMessage("invalid escape sequence",view.part(at,i+1)))
++            i = i+1
++        }
++    } else if (i+1 < limit) {
++        val x = hexDigit(a[i])
++        val y = hexDigit(a[i+1])
++        if (x < 0 || y < 0) return RegexRune(i+2,-1,regexMessage("invalid escape sequence",view.part(at,i+2)))
++        return RegexRune(i+2,x*16+y,"")
++    }
++    if (limit < a.size) return RegexRune(limit,-1,"")
++    return RegexRune(limit,-1,regexMessage("invalid escape sequence",view.part(at,limit)+")"))
++}
++
++// A range uses scalar endpoints. A POSIX or Perl class is a complete
++// member instead, so the following '-' is not a range separator for it.
++fun classRune(view: CharView, at: Int, limit: Int): RegexRune {
++    borrow val a = view.chars
++    if (a[at] != '\\') return RegexRune(at+1,a[at].code,"")
++    if (at+1 == limit) return RegexRune(limit,-1,"")
++    val c = a[at+1]
++    if (c == 'x') return hexEscape(view,at,limit)
++    if (!allowedEscape(a,at+1,limit,true) || "pdDsSwWP".contains(c.toString())) {
++        return RegexRune(at+2,-1,regexMessage("invalid escape sequence",view.part(at,at+2)))
++    }
++    if (!digit(c)) return RegexRune(at+2,escaped(c).code,"")
++    var i = at+1
++    var code = 0
++    while (i < limit && i < at+4 && a[i] >= '0' && a[i] <= '7') {
++        code = code*8+a[i].code-48
++        i = i+1
++    }
++    return RegexRune(i,code,"")
++}
++
++// A Unicode property consumes one category letter or its complete braced
++// name. Only a closed name limits the span of an invalid UTF-8 diagnostic.
++fun propertyMember(view: CharView, at: Int, limit: Int): RegexStep {
++    borrow val a = view.chars
++    val name = at+2
++    if (name < limit && a[name] != '{') {
++        if ("CLMNPSZclmnpsz".contains(a[name].toString())) return RegexStep(name+1,"")
++        return RegexStep(name+1,regexMessage("invalid character class range",view.part(at,name+1)))
++    }
++    if (name < limit) {
++        var end = name+1
++        while (end < a.size && a[end] != '}') { end = end+1 }
++        if (end < a.size) {
++            if (limit < end) return RegexStep(end,regexMessage("invalid UTF-8",view.part(limit,end)))
++            if (end == name+1 || (end == name+2 && a[name+1] == '^')) {
++                return RegexStep(end+1,regexMessage("invalid character class range",view.part(at,end+1)))
++            }
++            return RegexStep(end+1,"")
++        }
++    }
++    if (limit < a.size) return RegexStep(limit,"")
++    return RegexStep(limit,regexMessage("invalid character class range",view.part(at,limit)+")"))
++}
++
++fun classMember(view: CharView, at: Int, limit: Int): RegexStep {
++    borrow val a = view.chars
++    if (at+1 < limit && a[at] == '[' && a[at+1] == ':') {
++        var j = at+2
++        while (j+1 < a.size && !(a[j] == ':' && a[j+1] == ']')) { j = j+1 }
++        if (j+1 < a.size) {
++            val name = segment(a,if (a[at+2] == '^') at+3 else at+2,j)
++            val names = " alnum alpha ascii blank cntrl digit graph lower print punct space upper word xdigit "
++            if (name.contains(" ") || !names.contains(" "+name+" ")) {
++                return RegexStep(j+2,regexMessage("invalid character class range",view.part(at,j+2)))
++            }
++            return RegexStep(j+2,"")
++        }
++    }
++    if (at+1 < limit && a[at] == '\\') {
++        val c = a[at+1]
++        if (c == 'p' || c == 'P') return propertyMember(view,at,limit)
++        if ("dDsSwW".contains(c.toString())) return RegexStep(at+2,"")
++    }
++    val low = classRune(view,at,limit)
++    if (low.error != "") return RegexStep(low.end,low.error.clone())
++    val dash = low.end
++    if (dash >= limit || a[dash] != '-') return RegexStep(dash,"")
++    if (dash+1 == limit) {
++        // In a complete pattern GoAWK's wrapping ')' is the upper bound.
++        // If the range is valid, the class still lacks its closing bracket.
++        if (limit < a.size || low.code <= ')'.code) return RegexStep(limit,"")
++        return RegexStep(limit,regexMessage("invalid character class range",view.part(at,limit)+")"))
++    }
++    if (a[dash+1] == ']') return RegexStep(dash,"")
++    val high = classRune(view,dash+1,limit)
++    if (high.error != "") return RegexStep(high.end,high.error.clone())
++    if (high.code >= 0 && high.code < low.code) {
++        return RegexStep(high.end,regexMessage("invalid character class range",view.part(at,high.end)))
++    }
++    return RegexStep(high.end,"")
++}
++
++fun groupPrefix(view: CharView, at: Int, limit: Int): RegexStep {
++    borrow val a = view.chars
++    var i = at+2
++    if (i+1 < limit && a[i] == 'P' && a[i+1] == '<') i = i+1
++    if (i < limit && a[i] == '<') {
++        i = i+1
++        val start = i
++        var valid = true
++        while (i < a.size && a[i] != '>') {
++            if (!letter(a[i]) && !digit(a[i])) valid = false
++            i = i+1
++        }
++        // UTF-8 validation is scoped to the entire name, before checking
++        // identifier syntax. An unterminated name includes the wrapper.
++        if (i == a.size) {
++            if (limit < i) return RegexStep(limit,"")
++            return RegexStep(i,regexMessage("invalid named capture",view.part(at,i)+")"))
++        }
++        if (limit < i) return RegexStep(i,regexMessage("invalid UTF-8",view.part(limit,i)))
++        if (i == start || !valid) return RegexStep(i,regexMessage("invalid named capture",view.part(at,i+1)))
++        return RegexStep(i+1,"")
++    }
++    var minus = -1
++    while (i < limit) {
++        val c = a[i]
++        if (c == '-' && minus < 0) minus = i
++        else if ((c == ':' || c == ')') && minus != i-1) return RegexStep(i+1,"")
++        else if (c != 'i' && c != 'm' && c != 's' && c != 'U') {
++            return RegexStep(i+1,regexMessage("invalid or unsupported Perl syntax",view.part(at,i+1)))
++        }
++        i = i+1
++    }
++    if (limit == a.size && minus == i-1) return RegexStep(i,regexMessage("invalid or unsupported Perl syntax",view.part(at,i)+")"))
++    return RegexStep(limit,"")
++}
+
+ fun regexSyntax(view: CharView): String {
+     borrow val a = view.chars
+@@ -91,9 +267,27 @@
+     var repeat = -1
+     while (i < limit) {
+         val c = a[i]
+-        if (start < 0 && (c == '*' || c == '+' || c == '?')) {
++        if (start >= 0) {
++            if (c == ']' && i > start+1 && !(i == start+2 && a[start+1] == '^')) {
++                start = -1
++                atom = true
++                i = i+1
++            } else {
++                val member = classMember(view,i,limit)
++                if (member.error != "") return member.error.clone()
++                i = member.end
++            }
++            continue
++        }
++        var endRepeat = i
++        if (c == '{') {
++            val count = countedRepeat(a,i,limit)
++            if (count.error != "") return count.error.clone()
++            endRepeat = count.end
++        } else if (c == '*' || c == '+' || c == '?') endRepeat = i+1
++        if (endRepeat > i) {
+             val at = i
+-            i = i+1
++            i = endRepeat
+             if (i < limit && a[i] == '?') i = i+1
+             if (repeat >= 0) return regexMessage("invalid nested repetition operator",segment(a,repeat,i))
+             if (!atom) return regexMessage("missing argument to repetition operator",segment(a,at,i))
+@@ -102,7 +296,7 @@
+         }
+         repeat = -1
+         if (c == '\\' && i+1 < limit) {
+-            if (start < 0 && a[i+1] == 'Q') {
++            if (a[i+1] == 'Q') {
+                 val end = quoteEnd(a,i+2)
+                 if (end == a.size) {
+                     if (limit < a.size) break
+@@ -113,41 +307,33 @@
+                 i = end+2
+                 continue
+             }
+-            if (!allowedEscape(a,i+1,limit,start >= 0)) return regexMessage("invalid escape sequence",view.part(i,i+2))
++            if (a[i+1] == 'x') {
++                val hex = hexEscape(view,i,limit)
++                if (hex.error != "") return hex.error.clone()
++                atom = true
++                i = hex.end
++                continue
++            }
++            if (!allowedEscape(a,i+1,limit,false)) return regexMessage("invalid escape sequence",view.part(i,i+2))
+             atom = true
+             i = i+2
+             continue
+         }
+-        if (start < 0 && c == '[') {
++        if (c == '[') {
+             start = i
+             i = i+1
+             if (i < limit && a[i] == '^') i = i+1
+-            if (i < limit && a[i] == ']') i = i+1
+             continue
+-        }
+-        if (start >= 0) {
+-            if (c == ']') {
+-                start = -1
+-                atom = true
+-            } else if (i+1 < limit && a[i+1] == '-') {
+-                if (i+2 >= limit) {
+-                    if (limit < a.size) break
+-                    return regexMessage("invalid character class range",view.part(i,a.size)+")")
+-                }
+-                val high = a[i+2]
+-                if (high != ']' && high != '\\') {
+-                    if (high < c) return regexMessage("invalid character class range",view.part(i,i+3))
+-                    i = i+3
+-                    continue
+-                }
+-            }
+         } else {
++            if (c == '(' && i+1 < limit && a[i+1] == '?') {
++                val group = groupPrefix(view,i,limit)
++                if (group.error != "") return group.error.clone()
++                i = group.end
++                // A flag-only group preserves the preceding atom.
++                if (a[i-1] != ')') atom = false
++                continue
++            }
+             atom = c != '(' && c != '|'
+-            // A group introducer is not a repetition operator.
+-            if (c == '(' && i+1 < limit && a[i+1] == '?') {
+-                i = i+1
+-                if (i+1 < limit && a[i+1] == ':') i = i+1
+-            }
+         }
+         i = i+1
+     }
+--- a/text/src/goawk/syntax.ko
++++ b/text/src/goawk/syntax.ko
+@@ -18,6 +18,7 @@
+
+ fun show(token: Token): String {
+     if (token.kind == "builtin") return token.text.clone()
++    if (token.kind == "newline") return "<newline>"
+     if (token.kind == "EOF") return "EOF"
+     return token.kind.clone()
+ }
+@@ -120,7 +121,7 @@
+ fun primary(inout p: Parser): Int {
+     val token = p.peek()
+     val at = p.at()
+-    if (token == "EOF") p.error("expected expression instead of EOF")
++    if (token == "EOF" || token == "newline") p.error("expected expression instead of "+p.current())
+     val s = p.take()
+     if (token == "regex") {
+         val error = regexProblem(s)
+@@ -143,7 +144,10 @@
+         return p.atom("var",s,at)
+     }
+     if (token == "(") {
+-        if (p.peek() == ")") p.error("expected expression, not )")
++        val stop = p.peek()
++        if (ends(stop) || stop == "]" || stop == ")" || stop == ">" || stop == "|" || stop == ">>") {
++            p.error("expected expression, not "+p.current())
++        }
+         val args = arguments(&p,")")
+         if (args.size == 1) return p.add("group","",at,args[0],0,0)
+         return p.many("tuple","",at,0,0,args)
+--- a/text/src/goawk/tokens.ko
++++ b/text/src/goawk/tokens.ko
+@@ -26,17 +26,22 @@
+
+ fun renderError(a: Array<Char>, file: String, offset: Int, msg: String): String {
+     val last = if (offset == a.size && offset > 0 && a[offset-1] == '\n') offset-1 else offset
+-    val at = if (offset == a.size && last > 0 && a[last-1] == '\r') last-1 else last
++    // The lexer does not count carriage returns in source columns.
++    // Keep them in the source excerpt, including the CR of a CRLF.
++    val at = last
+     var start = 0
+     var line = 1
+     var i = 0
+     var col = 0
++    var returns = 0
+     while (i < at) {
+         if (a[i] == '\n') {
+             start = i+1
+             line = line+1
+             col = 0
+-        } else col = col+(if (a[i] == '\t') 4 else 1)
++            returns = 0
++        } else if (a[i] == '\r') returns = returns+1
++        else col = col+(if (a[i] == '\t') 4 else 1)
+         i = i+1
+     }
+     var end = at
+@@ -51,6 +56,6 @@
+             j = j+1
+         }
+     }
+-    val bytes = segment(a,start,at).byteLength()+1
++    val bytes = segment(a,start,at).byteLength()-returns+1
+     return file+":${line}:${bytes}: "+msg+"\n"+excerpt+"\n"+repeatText(" ",col)+"^"
+ }

@@ -1,0 +1,13 @@
+fun main(): Unit {
+    val scan: Result<Array<Int>, Int> = Ok(arrayOf(1))
+    if (scan is Err) return
+    show(scan.success)
+}
+
+fun show(entries: Array<Int>): Unit {
+    var j = 0
+    while (j < 1) {
+        for (entry in entries) { println(entry.toString()) }
+        j = j + 1
+    }
+}

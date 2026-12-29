@@ -1,0 +1,13 @@
+class Book(val names: String, var styles: String)
+fun record(names: String, inout styles: String): Unit {
+    styles = names.clone()
+}
+fun draft(inout book: Book): Unit {
+    borrow val names = book.names
+    record(names,&book.styles)
+}
+fun main(): Unit {
+    var book = Book("a","b")
+    draft(&book)
+    println(book.styles)
+}

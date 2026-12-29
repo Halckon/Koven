@@ -1,0 +1,11 @@
+class Amount(val symbol: String)
+class Posting(val units: Amount, val weight: Amount)
+class Entry(val posts: MutableList<Posting>)
+
+fun sameSymbol(entries: MutableList<Entry>, id: Int, index: Int): Boolean =
+    entries[id].posts[index].units.symbol == entries[id].posts[index].weight.symbol
+
+fun main(): Unit {
+    val e = Entry(mutableListOf(Posting(Amount("a"),Amount("a"))))
+    if (sameSymbol(mutableListOf(e),0,0)) println("ok")
+}

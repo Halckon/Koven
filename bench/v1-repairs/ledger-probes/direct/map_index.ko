@@ -1,0 +1,10 @@
+fun display(targets: MutableMap<String,String>, source: String): Unit {
+    val symbol = targets[source] ?: source.clone()
+    println(symbol)
+}
+
+fun main(): Unit {
+    val targets: MutableMap<String,String> = mutableMapOf("AAA" to "USD")
+    display(targets,"AAA")
+    display(targets,"BBB")
+}
