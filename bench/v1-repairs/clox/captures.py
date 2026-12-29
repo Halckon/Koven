@@ -54,12 +54,9 @@ def check(reference, live, replay, output):
                 raise ValueError((name, ref))
             if actual != recorded or path.read_bytes() != data:
                 raise ValueError((name, actual, recorded))
-            # An unoccupied slot can contain an old value. The rewrite
-            # deliberately falls back to the original captured binding.
-            if name == "inactive/reused":
-                if ref[1] != "> > > > 9\n> \n" or actual != (0, "> > > > 4\n> \n", ref[2]):
-                    failures.append(name)
-            elif actual != ref:
+            if name == "inactive/reused" and ref[1] != "> > > > 9\n> \n":
+                raise ValueError(("unexpected scalar reuse", ref))
+            if actual != ref:
                 failures.append(name)
             rows[name] = dict(input=sha256(data).hexdigest(), reference=ref,
                               live=actual, replay=recorded, match=actual == ref)
