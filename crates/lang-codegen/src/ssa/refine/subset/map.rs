@@ -233,8 +233,11 @@ impl Checker<'_, '_> {
                 .has_shared_field_operand_loan(expression, recv_expr)
             {
                 self.shared_container_size_field(recv_expr, map_ty)
+            } else if let Some(ok) = self.temporary_field_operand(recv_expr, map_ty) {
+                ok
             } else {
                 self.named_map_owner(recv_expr, map_ty, true).is_some()
+                    || self.nested_container(recv_expr)
                     || (self.expression_type_of(descriptor.receiver()) == Some(map_ty)
                         && self.expression(recv_expr))
             };
@@ -259,11 +262,16 @@ impl Checker<'_, '_> {
     /// `r.success` 一类 case 载荷尚无对应的借用降级，必须明确拒绝，否则构建器会把载荷
     /// 当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
     fn map_lookup_owner(&mut self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
+        if let Some(ok) = self.temporary_field_operand(receiver, map_ty) {
+            return ok;
+        }
         if self.inputs.is_field_projection(receiver) {
             return !self.inputs.is_case_payload(receiver)
                 && self.shared_field_read_type(receiver, None) == Some(map_ty);
         }
-        self.named_map_owner(receiver, map_ty, true).is_some() || self.expression(receiver)
+        self.named_map_owner(receiver, map_ty, true).is_some()
+            || self.nested_container(receiver)
+            || self.expression(receiver)
     }
 
     fn map_lookup_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
@@ -274,7 +282,9 @@ impl Checker<'_, '_> {
             if self.copyability_of(key_ty) == Copyability::MoveOnly
                 && self.inputs.is_field_projection(key)
             {
-                return self.shared_field_read_type(key, None) == Some(key_ty);
+                return self
+                    .temporary_field_operand(key, key_ty)
+                    .unwrap_or_else(|| self.shared_field_read_type(key, None) == Some(key_ty));
             }
         }
         self.map_query_key(key, key_ty)
@@ -364,6 +374,13 @@ impl Checker<'_, '_> {
         if self.move_only_key_as_nullable(key, key_ty) {
             return self.lent_nullable_key(key, key_ty) || self.temporary_key(key);
         }
+        // `mk().n in m`：可复制字段按值读出，父对象由查询完成点析构。
+        if self.copyability_of(key_ty) == Copyability::Copyable
+            && let Some(field) = self.expression_type(key)
+            && let Some(ok) = self.temporary_field_operand(key, field)
+        {
+            return ok && self.key_or_nothing(key, key_ty);
+        }
         self.key_or_nothing(key, key_ty)
             && (self.borrowed_string_name(key)
                 || (matches!(
@@ -380,8 +397,12 @@ impl Checker<'_, '_> {
     fn map_field_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
         self.copyability_of(key_ty) != Copyability::Copyable
             && self.expression_type(key) == Some(key_ty)
-            && self.inputs.stable_field_place(key)
-            && self.shared_field_read_type(key, None) == Some(key_ty)
+            && self
+                .temporary_field_operand(key, key_ty)
+                .unwrap_or_else(|| {
+                    self.inputs.stable_field_place(key)
+                        && self.shared_field_read_type(key, None) == Some(key_ty)
+                })
     }
 
     /// MoveOnly 的 `T` 用于 `T?` 键。

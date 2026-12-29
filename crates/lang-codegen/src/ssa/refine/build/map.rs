@@ -221,12 +221,17 @@ impl Builder<'_, '_> {
         let view = self.narrowed_view(receiver)?;
         // 字段与枚举载荷里的 Map 与顺序容器一样，只借用投影，不移出父值。
         let field = if view.is_none()
-            && self
+            && (self
                 .inputs
                 .has_shared_field_operand_loan(expression, receiver)
+                || self.inputs.field_chain_temporary(receiver).is_some()
+                || self.inputs.move_only_element(receiver).is_some())
         {
-            let map_ty = self.c(descriptor.map_type());
-            self.shared_container_receiver(expression, receiver, map_ty, span)?
+            let Some(held) = self.shared_container_receiver(expression, receiver, map_ty, span)?
+            else {
+                return Ok(Lowered::Diverged);
+            };
+            Some(held)
         } else {
             None
         };
@@ -301,6 +306,10 @@ impl Builder<'_, '_> {
                 let loan = builder.hold_element_loan(field, reads);
                 reads.push(receiver);
                 Ok(Some((loan, false)))
+            } else if let Some(element) = builder.inputs.move_only_element(receiver) {
+                // `ms[0].contains(k)`：元素留在容器里，只借用到查询完成。
+                let element = builder.element_loan(&element, builder.span(receiver))?;
+                Ok(element.map(|element| (builder.hold_element_loan(element, reads), false)))
             } else {
                 builder.map_contains_owner(receiver, span)
             }
@@ -424,7 +433,7 @@ impl Builder<'_, '_> {
         if let Some(owner) = self.nullable_key_binding(key, key_ty)? {
             return Ok(Some(owner));
         }
-        let Some(value) = self.required_element(key)? else {
+        let Some(value) = self.query_key_value(key)? else {
             return Ok(None);
         };
         self.adapt_borrowed(value, key, key_ty).map(Some)

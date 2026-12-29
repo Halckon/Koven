@@ -127,6 +127,10 @@ impl DropPlanner<'_, '_> {
             } else if self.is_move_only_temporary(operand) {
                 let origin = self.checker.parsed.ast().expressions().get(operand)?.span();
                 self.register_pending_temporary(id, operand, origin, false, state)?;
+            } else if let Some(owner) = self.temporary_field_parent(operand)? {
+                // `mk().n in m`、`mk().m[k]`：父对象存活到查询读完两侧操作数。
+                let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                self.register_pending_temporary(id, owner, origin, false, state)?;
             }
         }
         state.pending_borrows.retain(|(call, _)| *call != id);

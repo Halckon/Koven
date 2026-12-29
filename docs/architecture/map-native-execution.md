@@ -27,7 +27,7 @@ verifier 核对 presence、payload 所有权与注册身份，拒绝裸 V、未�
 检查 presence 和值；窄化与 `!!` 受检 Copy 提取，缺失才 Abort。编译单元签名先登记可达的结果类型。[`?:`](../archive/specs/0760-copyable-map-lookup-elvis.md) 可直接消费已登记的标量 Map 结果。已有 Copyable 布局的 [整数 Range](../archive/specs/0843-map-range-elvis.md)、[值类与枚举](../archive/specs/0845-map-nominal-elvis.md)走同一合流，均只在缺项分支求值右侧。
 两入口的 Copyable 窄化 Borrow 实参核对 typed non-null 的 source/root、声明/窄化类型、注册 payload 和
 Copyable 后复制 inner，建立短时 shared place/loan，保留原 nullable binding，不重解释 aggregate。
-不扩大 MoveOnly 提取、普通 inline nullable ABI 或 entry 借用。查询结束清理 receiver/key；前序 owner 的控制转移义务不变。
+不扩大 MoveOnly 提取、普通 inline nullable ABI 或 entry 借用。查询结束清理 receiver/key；前序 owner 的控制转移义务不变。receiver 或 key 是临时对象的字段时，前端把父对象登记在同一查询完成点；receiver 是容器元素时只借用该元素（[SPEC-1563](../archive/specs/1563-v1-place-and-temporary-operands.md)）。
 
 枚举、值类、String 与顺序容器等 MoveOnly inline V 的 owned remove 交付[普通内联可空值](../archive/specs/1560-v1-single-nullable-layout.md)；普通布局
 不登记的 V 仍用登记的 presence/payload aggregate。结果所有权与 V 一致，条件 drop 只在 present 分支析构 payload，缺失的零值不承担 owner。

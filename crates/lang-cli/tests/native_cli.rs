@@ -64,6 +64,8 @@ mod nullable_text_presence;
 mod nullable_when_copyable;
 #[path = "native_cli/parameterized_main.rs"]
 mod parameterized_main;
+#[path = "native_cli/place_and_temporary_operands.rs"]
+mod place_and_temporary_operands;
 #[path = "native_cli/receiver_capture_closure.rs"]
 mod receiver_capture_closure;
 #[path = "native_cli/resource_member_observation.rs"]

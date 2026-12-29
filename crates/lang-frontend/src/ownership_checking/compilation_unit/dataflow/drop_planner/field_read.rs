@@ -46,11 +46,32 @@ impl DropPlanner<'_, '_> {
         {
             return Ok(None);
         }
+        self.temporary_field_parent(operand)
+    }
+
+    /// `mk().f` 的自有临时父对象。操作数按地址求值（`Place`）时父对象不在字段读取处清理，
+    /// 由使用字段的运算负责登记。
+    pub(super) fn temporary_field_parent(
+        &self,
+        field: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
         Ok(self
             .checker
-            .temporary_field_owner(operand)?
+            .temporary_field_owner(field)?
             .map(|owner| owner.expression())
             .filter(|owner| self.is_move_only_temporary(*owner)))
+    }
+
+    /// `mk()[i]` 的临时容器，或 `mk().xs[i]` 的临时父对象；存活到元素读出。
+    pub(super) fn indexed_temporary(
+        &self,
+        element: ExpressionId,
+        receiver: ExpressionId,
+    ) -> Result<Option<ExpressionId>, OwnershipCheckingError> {
+        Ok(match self.checker.temporary_element_owner(element)? {
+            Some(owner) => Some(owner.expression()),
+            None => self.temporary_field_parent(receiver)?,
+        })
     }
 
     /// `call()?.size`、`call()?.length` 只读取长度；调用得到的容器或文本在读取后析构一次。
