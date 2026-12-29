@@ -230,9 +230,18 @@ pub(crate) fn package_c_library(
             }
         }
 
-        // Atomic commit: only replace destination files after all build steps succeed.
+        // Atomic commit: verify neither destination is a directory before renaming
+        // so we never half-commit the header when the artifact path is blocked.
         let final_header = request.output_dir.join(request.header_name);
         let final_artifact = request.output_dir.join(&artifact_file_name);
+        for destination in [&final_header, &final_artifact] {
+            if destination.is_dir() {
+                return Err(LinkerError::Launch {
+                    driver: destination.clone(),
+                    kind: io::ErrorKind::IsADirectory,
+                });
+            }
+        }
         fs::rename(&staged_header, &final_header).map_err(|error| LinkerError::Launch {
             driver: final_header.clone(),
             kind: error.kind(),
@@ -818,5 +827,88 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
             "expected -Xlinker rpath for comma path, got: {}",
             shared_pkg.link_instructions
         );
+    }
+
+    #[test]
+    fn package_c_library_refuses_directory_destination_without_partial_commit() {
+        use super::{LibraryKind, LibraryPackageRequest, package_c_library};
+        use lang_codegen::c_abi::{
+            CArgExtension, CLibraryExportPlan, CResultPlan, CScalarType, CTarget,
+        };
+
+        let directory = TestDirectory::create();
+        let dist = directory.join("dist");
+        fs::create_dir_all(dist.join("libblocked.a")).expect("create blocking artifact dir");
+        let existing_header = dist.join("blocked.h");
+        fs::write(&existing_header, b"/* original header */\n").expect("write sentinel header");
+
+        let src = directory.join("blocked.c");
+        let obj = directory.join("blocked.o");
+        fs::write(
+            &src,
+            "#include <stdint.h>\nint32_t blk(int32_t x) { return x; }\n",
+        )
+        .expect("write C source");
+        let compile = Command::new(NATIVE_LINK_DRIVER)
+            .args(["-std=c11", "-O0", "-fno-lto", "-fPIC", "-c", "-x", "c"])
+            .arg(&src)
+            .args(["-o"])
+            .arg(&obj)
+            .output()
+            .expect("compile object");
+        assert!(compile.status.success());
+
+        let plan = CLibraryExportPlan::from_signatures(
+            CTarget::host().expect("supported host"),
+            &[(
+                "blk",
+                &[CScalarType::Int32],
+                CResultPlan::Direct {
+                    ty: CScalarType::Int32,
+                    extension: CArgExtension::None,
+                },
+            )],
+        )
+        .expect("export plan");
+
+        let err = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "blocked",
+                header_name: "blocked.h",
+                header_guard: "KOVEN_BLOCKED_H",
+                output_dir: &dist,
+                kind: LibraryKind::StaticArchive,
+            },
+            None,
+        )
+        .expect_err("blocking artifact dir must fail");
+        assert!(
+            matches!(
+                err,
+                LinkerError::Launch {
+                    kind: std::io::ErrorKind::IsADirectory,
+                    ..
+                }
+            ),
+            "expected IsADirectory error, got: {err:?}"
+        );
+        assert_eq!(
+            fs::read(&existing_header).expect("read sentinel header"),
+            b"/* original header */\n",
+            "existing header must not be partially overwritten when artifact destination is blocked"
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dist)
+            .expect("read dist")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".koven-stage-")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "leftover stage dirs: {leftovers:?}");
     }
 }

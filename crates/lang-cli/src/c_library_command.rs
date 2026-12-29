@@ -196,7 +196,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
             return Err(format!("missing value for `--project`\n{LIB_BUILD_USAGE}"));
         }
         (true, PathBuf::from(rest), 1)
-    } else if first.to_string_lossy().starts_with('-') {
+    } else if first.is_empty() || first.to_string_lossy().starts_with('-') {
         return Err(LIB_BUILD_USAGE.to_owned());
     } else {
         (false, PathBuf::from(first), 1)
@@ -878,6 +878,20 @@ mod tests {
     #[test]
     fn rejects_empty_space_separated_project_source_root_and_out_dir_values() {
         for (args, expected) in [
+            (
+                &[
+                    "",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "usage: kovenc build",
+            ),
             (
                 &[
                     "--project",
