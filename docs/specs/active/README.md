@@ -49,4 +49,4 @@
 - [SPEC-1491：只读游标的有界直接借用调用换绑](1491-cursor-direct-borrow-call-rebind.md)。
 - [SPEC-1492：CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费](1492-cb-retained-map-refine.md)。
 - [SPEC-1493：BR-X02 同根普通词法派生借用后接只读游标](1493-plain-lexical-borrow-before-cursor.md)。
-- [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
+- [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。

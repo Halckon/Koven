@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
 - [SPEC-1539：V1 jq 集合排序与 GoAWK 输出路径](1539-v1-collection-outputs.md)。
 - [SPEC-1538：V1 clox 异常后的开放捕获](1538-v1-clox-captures.md)。
 - [SPEC-1537：V1 Ledger 表达式错误定位与调用上下文](1537-v1-ledger-context.md)。

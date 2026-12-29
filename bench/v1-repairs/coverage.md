@@ -66,3 +66,15 @@
    与语言限制、缺少标准库接口、复写结果不一致分开记录。
 4. 功能对齐后才在同宿主、同输入上比较上游、绕路版、补齐后的直接版本。
    目录枚举增加系统调用，整文件缓冲占用与输入相关。尚未计时的路径不填倍率。
+
+## SPEC-1541 终端增量
+
+同一 `terminal/events.run` 的两个模式均经 [host_tty.py](programs/host_tty.py) 转接。
+[运行说明](README.md#kilo-与-bubble-tea-终端回放)列出原版版本和定向命令。
+
+- Kilo 在 61 个原有会话之外，按[搜索显示及编辑](programs/kilo_render_checks.py)和
+  [导航与退出保护](programs/kilo_navigation_checks.py)分别核对 46 和 26 个会话。
+  仍保留原版 Home/End 插入异常字节等行为差异，不复制无效下标访问。
+- Bubble Tea 的[计时器](programs/timer_key_checks.py)核对 Go 原模型 66 条事件轨迹、
+  原版与候选各 45 次 PTY 会话，另对候选核对 4 种传输分片。只实现示例绑定所需的按键子集。
+- [编译器问题优先级](compiler-gaps.md)按主干复测结果区分内部错误、构建失败与语言边界。

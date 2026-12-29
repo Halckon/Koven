@@ -24,6 +24,11 @@ def write_all(stream, data):
         view = view[n:]
 
 
+def bracketed_paste(enabled):
+    write_all(sys.stdout.buffer, b"\x1b[?2004h" if enabled else b"\x1b[?2004l")
+    sys.stdout.buffer.flush()
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in ("kilo","timer-live"):
         raise SystemExit("expected EXECUTABLE (kilo FILENAME | timer-live)")
@@ -40,6 +45,9 @@ def main(argv):
         tty.setraw(0)
         # Wake immediately on child exit even if no further keys arrive.
         with ExitStack() as handles:
+            if timer and os.isatty(1):
+                handles.callback(bracketed_paste, False)
+                bracketed_paste(True)
             read_fd,write_fd = os.pipe()
             done = handles.enter_context(os.fdopen(read_fd,"rb",buffering=0))
             with os.fdopen(write_fd,"wb",buffering=0):

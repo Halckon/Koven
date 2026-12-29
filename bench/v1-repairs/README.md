@@ -6,6 +6,7 @@
 不要把候选文件写入原验证分支。
 
 [28 个目标核查表](coverage.md)按程序列出构建入口、宿主转接、上游验证及缺口。
+[编译器问题优先级](compiler-gaps.md)列出主干复现、已恢复写法和绕路代价。
 先用原版复现输入，再分别比较直接实现和转接实现的退出状态、两路输出与可见副作用。
 记录不一致的最小输入和发生阶段。性能对照只纳入行为等价、宿主及构建参数可核对的组。
 
@@ -786,6 +787,31 @@ Kilo 实际运行经 host_tty.py 转发窗口大小、原始按键与空闲脉�
 编辑器对照用同一可执行文件配预设的 raw 终端和输入协议，单列首次 HELP 与保存退出。
 解压使用同一份压缩文件，所有输出先与 zlib 和 Python 逐字节比对。计量中的 input_MB_s
 按压缩文件长度计算。两批均轮换三方顺序，保留墙钟、CPU、峰值 RSS 和噪声标记。
+
+### Kilo 与 Bubble Tea 终端回放
+
+仅验证交互时使用下列命令。沿用独立导出的 `p` 和 `CLI`，`UP` 下需有 antirez/kilo
+323d93b29 的 bin/kilo 与 charmbracelet/bubbletea 5fa601554 的源码目录 bubbletea。
+Go 版本满足该提交 examples/go.mod，Python 需支持 termios.tcsetwinsize。驱动使用私有 PTY。
+
+```sh
+(cd "$UP/bubbletea/examples" && go build -mod=readonly -o "$UP/bin/timer" ./timer)
+"$CLI" build --project "$p/terminal/project.toml" --entry events.run -o "$WORK/events"
+for name in kilo kilo_render kilo_navigation; do
+    python3 -B "$p/${name}_checks.py" "$UP/bin/kilo" "$WORK/events" "$WORK/$name.json"
+done
+python3 -B "$p/timer_key_checks.py" "$UP" "$WORK/events" "$WORK/timer.json"
+```
+
+计时器先用导出目录中的 fixtures/timer/trace.go 驱动原版 Update 并对照每个事件的输出。
+可用 `--trace` 传入先前从同一提交构建的轨迹程序，仍会检查 66 份轨迹的固定摘要。
+交互组始终运行真实原版，比较暂停、恢复、重置、自然结束与退出，不比较随调度变化的剩余毫秒数。
+宿主转接层负责 raw 模式、窗口事件、按键传输、计时脉冲和计时器的括号粘贴开关。
+Koven 负责解释按键与粘贴边界。只要求复写端恢复原始终端属性，原版恢复状态单列。
+
+Kilo 搜索组比较匹配帧首行、光标和实际存盘字节。原版按制表符展开后的字节偏移定位，
+还将该偏移用于后续编辑。它可能跨过原始行末，插入时须补空格。测试覆盖视口变化、连续退格和
+原文保护。未逐帧对照全部 ANSI 或任意非法编码。导航组另核对翻页后的虚拟行和未保存退出确认。
 
 ### Rust Book 搜索与线程池
 

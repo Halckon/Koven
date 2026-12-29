@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1268 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1269 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1744,7 +1744,8 @@
   <path d="M 3084 4350 C 3084 4382, 3612 4400, 3612 4432" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 4506 C 3612 4538, 2028 4556, 2028 4588" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2028 4662 C 2028 4694, 1500 4712, 1500 4744" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1620 4781 C 71368 4781, 71368 4937, 141116 4937" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 4818 C 1500 4850, 1236 4868, 1236 4900" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1356 4937 C 71236 4937, 71236 5093, 141116 5093" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7458,8 +7459,12 @@
   <text x="1500" y="4767" text-anchor="middle" font-size="13">SPEC-1539</text>
   <text x="1500" y="4785" text-anchor="middle" font-size="13">V1 jq 集合排序与 Go</text>
   <text x="1500" y="4803" text-anchor="middle" font-size="13">AWK 输出路径</text>
-  <rect x="141116" y="4900" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="4923" text-anchor="middle" font-size="13" font-weight="600">SPEC-1540</text>
-  <text x="141236" y="4941" text-anchor="middle" font-size="13">V1 程序清单、命令行与静态</text>
-  <text x="141236" y="4959" text-anchor="middle" font-size="13"> HTTP</text>
+  <rect x="1116" y="4900" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1236" y="4923" text-anchor="middle" font-size="13">SPEC-1540</text>
+  <text x="1236" y="4941" text-anchor="middle" font-size="13">V1 程序清单、命令行与静态</text>
+  <text x="1236" y="4959" text-anchor="middle" font-size="13"> HTTP</text>
+  <rect x="141116" y="5056" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="5079" text-anchor="middle" font-size="13" font-weight="600">SPEC-1541</text>
+  <text x="141236" y="5097" text-anchor="middle" font-size="13">V1 终端搜索、编辑和计时器</text>
+  <text x="141236" y="5115" text-anchor="middle" font-size="13">回放</text>
 </svg>

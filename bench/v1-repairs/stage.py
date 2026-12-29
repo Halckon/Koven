@@ -158,6 +158,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "aae107d221f9bd017106390c1d82c1d96cceee83fbb14cf073557bf2ef669af5")
                     apply(("wc-command", "sort-numeric", "http-mime"),
                           "a6993ecd200f3319b9f426309cc38e278638349a92eb0f61f9c0317f42fbdb3b")
+                    apply(("terminal-input",),
+                          "ceb134b88be209e6083c57ffe86e3c7f44acd1233a8f9fb2aa44d6897c1c0583")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
@@ -165,6 +167,10 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
         if output.exists():
             raise ValueError(f"repair driver would overwrite frozen file: {path.name}")
         shutil.copyfile(path, output)
+    # Supply the trace driver expected by the frozen terminal_cases.trace_oracle.
+    timer = target / "fixtures/timer"
+    timer.mkdir()
+    shutil.copyfile(programs / "trace.go", timer / "trace.go")
     return target
 
 
