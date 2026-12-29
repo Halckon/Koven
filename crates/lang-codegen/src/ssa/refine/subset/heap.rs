@@ -307,7 +307,9 @@ impl Checker<'_, '_> {
             });
         self.migrated |= supported
             && (checked_arms
-                || (!self.migrated && self.direct_companion_factory_construction(expression)));
+                || (!self.migrated
+                    && (self.direct_companion_factory_construction(expression)
+                        || self.direct_plain_long_factory_construction(expression, &descriptor))));
         supported
     }
 

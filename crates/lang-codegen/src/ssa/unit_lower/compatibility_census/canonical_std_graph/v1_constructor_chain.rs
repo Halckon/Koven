@@ -649,6 +649,81 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
                             .iter()
                             .any(|(&route, rows)| route != "refine" && rows.contains(&key))
                     );
+                    // Authenticate the producer's own transfer, not merely its
+                    // route label. The sole allocation must reach the return
+                    // unchanged; the caller's short borrow/drop is separate.
+                    let maker_expression = |text| {
+                        let [span] = ast
+                            .expressions()
+                            .iter()
+                            .filter_map(|(_, node)| {
+                                let span = node.span();
+                                (span.start() >= scope.start()
+                                    && span.end() <= scope.end()
+                                    && sources.slice(span) == Ok(text))
+                                .then_some(span)
+                            })
+                            .collect::<Vec<_>>()[..]
+                        else {
+                            panic!("one maker expression {text}");
+                        };
+                        span
+                    };
+                    let literal = one_operation(maker, maker_expression("3L"), |op| {
+                        *op == Operation::Constant(ScalarConstant::Integer(3))
+                    });
+                    let construction = maker_expression("Value(3L)");
+                    let payload = one_operation(maker, construction, |op| {
+                        matches!(op, Operation::AggregateConstruct { fields, .. }
+                            if fields.as_slice() == [value(literal)])
+                    });
+                    let allocation = one_operation(maker, construction, |op| {
+                        matches!(op, Operation::HeapAllocate { payload: actual, .. }
+                            if *actual == value(payload))
+                    });
+                    let owner = value(allocation);
+                    assert_eq!(
+                        maker
+                            .instructions
+                            .iter()
+                            .filter(|row| matches!(row.operation, Operation::HeapAllocate { .. }))
+                            .count(),
+                        1
+                    );
+                    assert!(
+                        !maker
+                            .instructions
+                            .iter()
+                            .any(|row| row.operation == (Operation::Drop { owner }))
+                    );
+                    let block = maker.block(allocation.block).unwrap();
+                    let rows = [literal, payload, allocation];
+                    let ordinals = rows.map(|row| {
+                        assert_eq!(row.block, block.id);
+                        block
+                            .instructions
+                            .iter()
+                            .position(|id| *id == row.id)
+                            .unwrap()
+                    });
+                    assert!(ordinals.windows(2).all(|pair| pair[0] < pair[1]));
+                    let [terminator] = maker
+                        .blocks
+                        .iter()
+                        .filter_map(|block| block.terminator.as_ref())
+                        .filter(|terminator| {
+                            matches!(
+                                terminator.kind,
+                                crate::ssa::model::TerminatorKind::Return { .. }
+                            )
+                        })
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one real maker return");
+                    };
+                    assert!(matches!(&terminator.kind,
+                        crate::ssa::model::TerminatorKind::Return { values }
+                            if values.as_slice() == [owner]));
                     let actual = one_operation(
                         entry,
                         parent_span,
