@@ -38,6 +38,8 @@ const DOCUMENT_LOCAL_REQUESTS: [&str; 14] = [
 pub(crate) struct TextUpdate {
     config: Option<SourceSetConfig>,
     overlays: BTreeMap<String, Overlay>,
+    /// 关闭采纳的客户端 URI 后需要清空诊断的旧 URI 及恢复后的发现阶段 URI。
+    restored_uri: Option<(Uri, Uri)>,
 }
 
 /// 一次 source-set 事件完整构造、尚未提交的状态。
@@ -46,12 +48,18 @@ pub(crate) struct UnitUpdate {
     pub(super) overlays: BTreeMap<String, Overlay>,
     pub(super) snapshot: UnitSnapshot,
     publications: Vec<UnitPublication>,
+    restored_uri: Option<(Uri, Uri)>,
 }
 
 impl UnitUpdate {
     /// 返回准备完成、按稳定 source key 排序的全部 publications。
     pub(crate) fn publications(&self) -> &[UnitPublication] {
         &self.publications
+    }
+
+    /// 若本次更新将采纳的客户端 URI 恢复为发现阶段 URI，返回需清空诊断的旧客户端 URI。
+    pub(crate) fn cleared_uri(&self) -> Option<&Uri> {
+        self.restored_uri.as_ref().map(|(old, _)| old)
     }
 }
 
@@ -82,6 +90,7 @@ impl UnitSession {
         Ok(TextUpdate {
             config: None,
             overlays,
+            restored_uri: None,
         })
     }
 
@@ -115,10 +124,11 @@ impl UnitSession {
         Ok(TextUpdate {
             config: None,
             overlays,
+            restored_uri: None,
         })
     }
 
-    /// 关闭已打开 URI，回落到 base text。
+    /// 关闭已打开 URI，回落到 base text；若该 URI 曾以客户端拼写采纳，则恢复发现阶段 URI。
     pub(crate) fn close_text(&self, uri: &Uri) -> Result<TextUpdate, UnitSessionError> {
         let mut overlays = self.overlays.clone();
         if overlays.remove(uri.as_str()).is_none() {
@@ -127,9 +137,15 @@ impl UnitSession {
                 uri.as_str()
             )));
         }
+        let mut config = self.config.clone();
+        let (config, restored_uri) = match config.restore_discovered_uri(uri) {
+            Some(restored) => (Some(config), Some((uri.clone(), restored))),
+            None => (None, None),
+        };
         Ok(TextUpdate {
-            config: None,
+            config,
             overlays,
+            restored_uri,
         })
     }
 
@@ -143,6 +159,7 @@ impl UnitSession {
         changed.then(|| TextUpdate {
             config: Some(config),
             overlays: self.overlays.clone(),
+            restored_uri: None,
         })
     }
 
@@ -152,13 +169,22 @@ impl UnitSession {
         if let Some(config) = &update.config {
             self.config = config.clone();
         }
+        if let Some((old, restored)) = &update.restored_uri
+            && self.disk_backed_uris.remove(old.as_str())
+        {
+            self.disk_backed_uris.insert(restored.as_str().to_owned());
+        }
         self.overlays = update.overlays.clone();
         self.current = false;
     }
 
     /// 分析候选文本并预计算全部 publication。
     pub(crate) fn analyze(&self, update: TextUpdate) -> Result<UnitUpdate, UnitSessionError> {
-        let TextUpdate { config, overlays } = update;
+        let TextUpdate {
+            config,
+            overlays,
+            restored_uri,
+        } = update;
         let base = config.as_ref().unwrap_or(&self.config);
         let snapshot = UnitSnapshot::analyze(base, &overlays)?;
         let publications =
@@ -168,6 +194,7 @@ impl UnitSession {
             overlays,
             snapshot,
             publications,
+            restored_uri,
         })
     }
 
@@ -175,6 +202,11 @@ impl UnitSession {
     pub(crate) fn commit(&mut self, update: UnitUpdate) {
         if let Some(config) = update.config {
             self.config = config;
+        }
+        if let Some((old, restored)) = &update.restored_uri
+            && self.disk_backed_uris.remove(old.as_str())
+        {
+            self.disk_backed_uris.insert(restored.as_str().to_owned());
         }
         self.overlays = update.overlays;
         self.snapshot = update.snapshot;

@@ -192,6 +192,9 @@ pub(super) fn handle_unit_notification_with_options(
         session.stage(&update);
     }
     let update = session.analyze(update)?;
+    if let Some(cleared) = update.cleared_uri() {
+        publish(connection, cleared.clone(), None, Vec::new())?;
+    }
     publish_unit(connection, update.publications())?;
     session.commit(update);
     Ok(())

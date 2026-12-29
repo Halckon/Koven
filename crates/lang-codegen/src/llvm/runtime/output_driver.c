@@ -9,8 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/uio.h>
 #include <unistd.h>
+
+#ifndef MAP_ANON
+#define MAP_ANON MAP_ANONYMOUS
+#endif
 
 #define CHECK(condition)                                              \
     do {                                                              \
@@ -30,7 +35,8 @@ static const char *mode;
 
 /* println */
 static unsigned char seen[64];
-static size_t seen_length, delivered;
+static size_t seen_length, delivered, huge_length;
+static const unsigned char *huge_base;
 static int calls;
 
 ssize_t test_writev(int fd, const struct iovec *segments, int count) {
@@ -39,6 +45,13 @@ ssize_t test_writev(int fd, const struct iovec *segments, int count) {
     ++calls;
     if (strcmp(mode, "huge") == 0) {
         CHECK(total > 0 && total <= INT_MAX);
+        CHECK((const unsigned char *)segments[0].iov_base == huge_base + delivered);
+        CHECK(delivered + segments[0].iov_len <= huge_length);
+        if (delivered + segments[0].iov_len == huge_length) {
+            CHECK(segments[1].iov_len == 1 && *(const char *)segments[1].iov_base == '\n');
+        } else {
+            CHECK(segments[1].iov_len == 0);
+        }
         delivered += total;
         return (ssize_t)total;
     }
@@ -66,9 +79,13 @@ static int println_modes(void) {
         return 0;
     }
     if (strcmp(mode, "huge") == 0) {
-        /* 桩不读正文，地址只参与偏移计算。 */
-        const size_t length = (size_t)INT_MAX * 2 + 7;
-        CHECK(println_write(body, length) == 0 && delivered == length + 1 && calls == 3);
+        /* 仅保留虚拟地址空间而不分配物理页，保证 inbounds GEP 全程合法并校验每段偏移与末段 LF。 */
+        huge_length = (size_t)INT_MAX * 2 + 7;
+        void *mapped = mmap(NULL, huge_length, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        CHECK(mapped != MAP_FAILED);
+        huge_base = (const unsigned char *)mapped;
+        CHECK(println_write(huge_base, huge_length) == 0 && delivered == huge_length + 1 && calls == 3);
+        CHECK(munmap(mapped, huge_length) == 0);
         return 0;
     }
     if (strcmp(mode, "empty") == 0) {

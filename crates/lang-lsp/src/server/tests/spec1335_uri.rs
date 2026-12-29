@@ -130,6 +130,9 @@ fn watched_change_reads_event_path_after_client_symlink_is_removed() {
         "textDocument/didClose",
         serde_json::json!({"textDocument": {"uri": link_uri}}),
     );
+    let cleared = receive_diagnostics(&client);
+    assert_eq!(cleared.uri.as_str(), link_uri);
+    assert!(cleared.diagnostics.is_empty());
     receive_publications(&client, 2);
 
     std::fs::remove_file(&link_path).expect("remove symlink");
@@ -146,5 +149,69 @@ fn watched_change_reads_event_path_after_client_symlink_is_removed() {
     );
     let published = receive_publications(&client, 2);
     assert_eq!(published[0].diagnostics.len(), 1, "{published:?}");
+    stop(&client, handle);
+}
+
+#[cfg(unix)]
+#[test]
+fn retargeted_symlink_after_close_does_not_pollute_original_source() {
+    let project = Project::new("retarget_symlink", "p");
+    let root = format!("file://{}", project.dir.display());
+    let link_path = project.dir.with_file_name("retarget-link.ko");
+    let other_path = project.dir.with_file_name("other.ko");
+    std::fs::write(&other_path, "fun unrelated(): Unit { absent }\n").expect("write other");
+    std::os::unix::fs::symlink(project.dir.join("src/demo/math.ko"), &link_path).expect("symlink");
+    let link_uri = format!("file://{}", link_path.display());
+    let main_uri = format!("{root}/src/demo/main.ko");
+    let math_uri = format!("{root}/src/demo/math.ko");
+
+    let (client, handle) = start(Some(&root));
+    receive_publications(&client, 2);
+
+    open(&client, &link_uri, 1, MATH);
+    receive_diagnostics(&client);
+    receive_publications(&client, 2);
+
+    send_notification(
+        &client,
+        "textDocument/didClose",
+        serde_json::json!({"textDocument": {"uri": link_uri}}),
+    );
+    let cleared = receive_diagnostics(&client);
+    assert_eq!(cleared.uri.as_str(), link_uri);
+    assert!(cleared.diagnostics.is_empty());
+    let restored = receive_publications(&client, 2);
+    assert_eq!(restored[1].uri.as_str(), math_uri);
+    assert!(restored.iter().all(|item| item.diagnostics.is_empty()));
+
+    // 将符号链接改指向工作区外的其他文件后，监控事件与重新打开均不得污染原 math.ko。
+    std::fs::remove_file(&link_path).expect("remove old symlink");
+    std::os::unix::fs::symlink(&other_path, &link_path).expect("retarget symlink");
+
+    send_notification(
+        &client,
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes": [{"uri": link_uri, "type": 2}]}),
+    );
+
+    open(&client, &link_uri, 2, "fun unrelated(): Unit { absent }\n");
+    let single_doc = receive_diagnostics(&client);
+    assert_eq!(single_doc.uri.as_str(), link_uri);
+    assert_eq!(single_doc.diagnostics.len(), 1);
+
+    open(&client, &main_uri, 1, MAIN);
+    let published = receive_publications(&client, 2);
+    assert!(
+        published.iter().all(|item| item.diagnostics.is_empty()),
+        "retargeted symlink polluted math.ko: {published:?}"
+    );
+    let target = ask(
+        &client,
+        GotoDefinition::METHOD,
+        &main_uri,
+        Position::new(2, 6),
+    )
+    .expect("definition");
+    assert_eq!(target["uri"], serde_json::json!(math_uri));
     stop(&client, handle);
 }

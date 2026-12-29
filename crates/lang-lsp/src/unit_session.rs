@@ -160,11 +160,12 @@ impl UnitSession {
     }
 
     /// 把磁盘事件的 URI 换成源集当前使用的拼写。
+    /// 磁盘发现的源集必须按规范路径核验，避免符号链接改指后污染原源码。
     pub(crate) fn source_uri(&self, uri: &Uri) -> Option<Uri> {
-        if self.contains_uri(uri) {
-            return Some(uri.clone());
+        if self.config.has_disk_paths() {
+            return self.config.uri_on_disk(uri).cloned();
         }
-        self.config.uri_on_disk(uri).cloned()
+        self.contains_uri(uri).then(|| uri.clone())
     }
 
     /// 客户端以另一种拼写打开源集文件时改用客户端的 URI，返回被替换的旧 URI。

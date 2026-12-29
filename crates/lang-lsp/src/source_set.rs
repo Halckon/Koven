@@ -194,6 +194,7 @@ impl SourceSetConfig {
             {
                 self.set_uri(index, uri);
             }
+            self.sources[index].discovered_uri = Some(self.sources[index].uri.clone());
             self.sources[index].disk_path = Some(path);
         }
     }
@@ -210,6 +211,19 @@ impl SourceSetConfig {
         (self.sources[index].uri.as_str() != uri.as_str()).then(|| self.set_uri(index, uri.clone()))
     }
 
+    /// 关闭由客户端拼写采纳的文档时，恢复发现阶段记录的 URI，返回恢复后的 URI。
+    pub(crate) fn restore_discovered_uri(&mut self, uri: &Uri) -> Option<Uri> {
+        let index = self
+            .sources
+            .iter()
+            .position(|source| source.uri.as_str() == uri.as_str())?;
+        let discovered = self.sources[index].discovered_uri.clone()?;
+        (self.sources[index].uri.as_str() != discovered.as_str()).then(|| {
+            self.set_uri(index, discovered.clone());
+            discovered
+        })
+    }
+
     /// 是否有源位于该磁盘目录下；目录本身可以已被删除。
     pub(crate) fn contains_disk_directory(&self, directory: &Uri) -> bool {
         self.has_disk_paths()
@@ -223,7 +237,7 @@ impl SourceSetConfig {
             })
     }
 
-    fn has_disk_paths(&self) -> bool {
+    pub(crate) fn has_disk_paths(&self) -> bool {
         self.sources.iter().any(|source| source.disk_path.is_some())
     }
 
@@ -252,6 +266,8 @@ pub(crate) struct BaseSource {
     logical_path: String,
     uri: Uri,
     text: String,
+    /// 仅磁盘发现的源登记发现阶段 URI，关闭采纳的客户端拼写后恢复。
+    discovered_uri: Option<Uri>,
     /// 仅磁盘发现的源登记规范路径。
     disk_path: Option<PathBuf>,
 }
@@ -269,6 +285,7 @@ impl BaseSource {
             logical_path: path.to_owned(),
             uri: absolute_uri(item, "uri", context)?,
             text: string_field(item, "text", context)?.to_owned(),
+            discovered_uri: None,
             disk_path: None,
         })
     }
