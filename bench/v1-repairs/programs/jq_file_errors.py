@@ -43,7 +43,7 @@ def check(reference, candidate, output):
           sum(x["rejected"] for x in rows), "/", len(rows))
     print("including exact stderr", sum(x["exact"] for x in rows), "/", len(rows))
     output.write_text(json.dumps(rows, indent=2) + "\n")
-    return int(not all(x["rejected"] for x in rows))
+    return int(not all(x["rejected"] and x["exact"] for x in rows))
 
 
 if __name__ == "__main__":

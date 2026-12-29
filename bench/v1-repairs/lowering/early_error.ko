@@ -1,0 +1,21 @@
+import koven.io.*
+import koven.system.exitProcess
+
+fun fail(message: String): Nothing {
+    println(message)
+    exitProcess(2)
+}
+
+fun report(kind: IoErrorKind, plain: Boolean): Nothing {
+    if (plain) fail("plain")
+    val detail = when (kind) {
+        IoErrorKind.NotFound -> "missing"
+        IoErrorKind.PermissionDenied -> "denied"
+        else -> "other"
+    }
+    fail("open: "+detail)
+}
+
+fun main(args: Array<String>) {
+    report(IoErrorKind.NotFound,args.size > 0)
+}

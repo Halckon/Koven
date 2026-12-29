@@ -57,7 +57,7 @@ def run(ref, app, report):
     if len(rows) != 169 or len({r["data"] for r in rows}) != 169:
         raise ValueError("unexpected jq escape inventory")
     report.write_text(json.dumps(rows, indent=2) + '\n')
-    failures = [r for r in rows if not r['match']]
+    failures = [r for r in rows if not r["match"] or not r["exact"]]
     print('escape order', len(rows)-len(failures), '/', len(rows), 'rejections', sum(r['reject'] for r in rows))
     if failures:
         print('mismatch', Counter(r['group'] for r in failures), failures[0])

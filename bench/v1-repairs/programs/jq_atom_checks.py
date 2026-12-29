@@ -25,7 +25,16 @@ def check(ref, app, report):
                 if not rejected and (a[0] or not a[1] or a[2]):
                     raise ValueError((data, a))
                 match = (b[0] == 2 and not b[1] and bool(b[2])) if rejected else a == b
-                rows.append(dict(input=data.hex(), statuses=[a[0], b[0]], rejected=rejected,
+                # Keep the absolute argv[0] comparison above. With equal
+                # program names the diagnostics must also match exactly.
+                same_name = []
+                for exe in (ref, app):
+                    proc = subprocess.run(["jq", "-nc", "--slurpfile", "x", "input", "$x"],
+                                          executable=exe, input=b"", cwd=td, capture_output=True, timeout=5)
+                    same_name.append((proc.returncode, proc.stdout, proc.stderr))
+                if same_name[0][:2] != a[:2] or same_name[0] != same_name[1]:
+                    raise ValueError((data, same_name))
+                rows.append(dict(named_stderr=sha256(same_name[0][2]).hexdigest(), input=data.hex(), statuses=[a[0], b[0]], rejected=rejected,
                                  stdout=[sha256(r[1]).hexdigest() for r in results], match=match, exact=a == b))
     if len(rows) != 24 or sum(r['rejected'] for r in rows) != 12:
         raise ValueError('unexpected boundary inventory')

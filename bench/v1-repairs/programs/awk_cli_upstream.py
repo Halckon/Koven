@@ -1,4 +1,4 @@
-"""Run 20 unchanged CLI assertions from GoAWK 3ac14d1 (macOS and Linux).
+"""Run 26 unchanged CLI assertions from GoAWK 3ac14d1 (macOS and Linux).
 
 Usage: python3 awk_cli_upstream.py UPSTREAM/goawk UPSTREAM/bin/goawk CANDIDATE REPORT.json
 """
@@ -18,8 +18,11 @@ from unicode_checks import run
 TEST = "fa9a0cf05fb00b492963950b5ffe21268f3f5f91151c0990850c7d16fd7e5f99"
 # Only the GoAWK leaf of each escape/parse case. No gawk or pipe fixtures.
 SELECT = (r"^TestCommandLine$/^(-v_X=|END_\{_printf_X|BEGIN_\{__x\*)/^goawk$"
-          r"|^TestGoAWKSpecificOptions$/(4660|print_length)|^TestNewlineOutputMode$")
-LEAF = r"^ +--- (PASS|FAIL): (TestCommandLine/[^/]+/goawk|Test(?:GoAWKSpecificOptions|NewlineOutputMode)/[^/]+) \("
+          r"|^TestGoAWKSpecificOptions$/(4660|print_length)|^TestNewlineOutputMode$"
+          r"|^TestCommandLine$/^-E_?testdata$/^awc\.awk_-w(_--)?_testdata$/^awc\.awk$/^goawk$"
+          r"|^TestCommandLine$/^-E_testdata$/^awc\.awk_(--_-l|foo=bar)$/^goawk$"
+          r"|^TestGoAWKSpecificOptions$/^-E$")
+LEAF = r"^ +--- (PASS|FAIL): (TestCommandLine/\S+/goawk|Test(?:GoAWKSpecificOptions|NewlineOutputMode)/[^/]+) \("
 
 
 def replay(work, binary):
@@ -31,7 +34,8 @@ def replay(work, binary):
     entries = re.findall(LEAF, proc.stdout, re.M)
     rows = {name: result for result, name in entries}
     failed = [key for key in rows if rows[key] == "FAIL"]
-    if len(rows) != 20 or len(entries) != 20 or proc.returncode != int(bool(failed)):
+    if (sum(k.startswith(("TestCommandLine/-E", "TestGoAWKSpecificOptions/-E")) for k in rows) != 6
+            or len(rows) != 26 or len(entries) != 26 or proc.returncode != int(bool(failed))):
         raise RuntimeError((proc.stdout, proc.stderr))
     if failed:
         print(proc.stdout, file=sys.stderr)
@@ -59,7 +63,12 @@ def check(source, reference, candidate, output):
     if rev != "3ac14d1fcb42a3a28b7b6d7c855edc33ae757c0c":
         raise ValueError("unexpected GoAWK revision")
     with tempfile.TemporaryDirectory() as tmp:
-        work = Path(tmp)
+        work = Path(tmp)/"module"
+        (work/"testdata").mkdir(parents=True)
+        fixture = source/"testdata/awc.awk"
+        if sha256(fixture.read_bytes()).hexdigest() != "cde8531311fa5dbf05f4d7e4d5a90027dc95e0346b3c319691e65f96ebf182bc":
+            raise ValueError("unexpected GoAWK script")
+        shutil.copyfile(fixture, work/"testdata/awc.awk")
         for name in ("go.mod", "goawk.go", "goawk_test.go"):
             shutil.copyfile(source/name, work/name)
         for name in ("internal", "interp", "lexer", "parser"):

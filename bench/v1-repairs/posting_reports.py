@@ -9,8 +9,8 @@ from ledger_delta import UPSTREAM, REPORT_REQUIRED, index_entry, replay
 
 
 # Lock the previous two-host inventory. New matches are separate.
-PREVIOUS = "b540658a028c2fd119c30b97c6b3d436d14205c00eaef92e2c077dae5795f1b4"
-ADDED = {"baseline/opt-historical.test#126", "baseline/opt-historical.test#138"}
+PREVIOUS = "d1faa28ae103fe6171f12476f1c16ec6dec203880a0a4e42f745b9885128decc"
+ADDED = {"regress/group-by-cumulative-related.test#114"}
 
 
 def validate(rows):
@@ -45,7 +45,7 @@ def main(work, compiler, programs, output):
         size = 849 if name == "fx" else 69
         if len(rows) != size or not all(row["match"] for row in rows):
             raise ValueError(("incomplete or divergent Ledger supplement", name))
-    for name in ("fixed", "price_precision", "round"):
+    for name in ("fixed", "price_precision", "round", "ledger_group"):
         subprocess.run([sys.executable, "-B", programs/(name+"_checks.py"), work/"upstream/bin/ledger",
                         folder/"ledger", output/(name+".json")], check=True, timeout=120)
     subprocess.run([sys.executable, "-B", programs/"ledger_record_checks.py", work/"upstream/bin/ledger",

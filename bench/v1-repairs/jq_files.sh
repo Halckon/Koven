@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Use the same merged text project for Ledger and jq. Keep successful
-# output comparisons separate from partial failure-diagnostic checks.
+# Use the same merged text project for Ledger and jq. Keep absolute and
+# equal-program-name diagnostics separate.
 set -euo pipefail
 : "${K:?}" "${P:?}" "${JQ_SRC:?}" "${JQ_REF:?}" "${OUT:?}"
 test "$(git -C "$JQ_SRC" rev-parse HEAD)" = 71c2ab509a8628dbbad4bc7b3f98a64aa90d3297
@@ -9,7 +9,8 @@ cd "$OUT"
 "$K" build --project "$P/text/project.toml" --entry jq.run -o jq
 mkdir receipts
 sha256sum jq "$JQ_REF" > receipts/executables.sha256
-for check in jq_file_checks jq_file_errors jq_atom_checks jq_escape_order jq_filter_checks; do
+for check in jq_file_checks jq_file_errors jq_atom_checks jq_escape_order jq_filter_checks \
+             jq_diagnostics jq_literals jq_decimals; do
     python3 -B "$P/$check.py" "$JQ_REF" "$PWD/jq" "receipts/$check.json"
 done
 {

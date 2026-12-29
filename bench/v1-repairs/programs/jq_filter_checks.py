@@ -48,7 +48,7 @@ def check(ref, app, out):
         raise ValueError("unexpected filter inventory")
     out.write_text(json.dumps(rows, indent=2) + "\n")
     print("filter order", sum(r["match"] for r in rows), "/", len(rows))
-    return int(not all(r["match"] for r in rows))
+    return int(not all(r["match"] and r["exact"] for r in rows))
 
 
 if __name__ == "__main__":

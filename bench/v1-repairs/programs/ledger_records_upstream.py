@@ -1,4 +1,4 @@
-"""Run 101 additional original assertions outside the 211-report selection."""
+"""Run 132 additional original assertions outside the 211-report selection."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,6 +12,14 @@ from ledger_cases import direct, run_one
 # The parent verifies the checkout, fixture tree and original report inventory.
 # Each key is an upstream file and the line of its test terminator.
 EXTRA = {
+    "3207": (32, 43, 54, 72, 84),
+    "coverage-post-payee-tag": (11,),
+    "coverage-post-payee-from-tag": (11,),
+    "group-by-cumulative-related": (60, 78, 96, 132, 150, 168, 195, 222),
+    "group-by-cumulative-reports": (50, 95, 149),
+    "group-by-cumulative-register": (41, 56, 68, 81, 96),
+    "group-by-cumulative-head": (30, 40, 48),
+    "group-by-cumulative-monthly": (33, 45, 57, 67),
     "baseline/opt-wide": (9,),
     "792": (34,),
     "subtotal-virtual-kinds-apart": (46,),
@@ -48,7 +56,7 @@ EXTRA = {
     "coverage-wave10-inject": (24,),
     "coverage-wave11-report-price-hist": (18, 23),
     "gain-plopen-display-exprs": (22, 26, 30, 35, 39),
-    "given-cost-copy": (112, 118, 130),
+    "given-cost-copy": (56, 112, 118, 130),
     "historical-gain-sequence": (29, 37, 44, 49),
     "inject-posting-tag-per-posting": (45,),
     "listing-commands-filters": (71,),
@@ -113,7 +121,7 @@ def check(source, reference, candidate, output):
                             raise ValueError(("duplicate Ledger case", key))
                         row[side] = {}
                         run_one(entry, case, harness, row[side])
-    if len(rows) != 101 or any(r["reference"]["result"] != "passed" for r in rows.values()):
+    if len(rows) != 132 or any(r["reference"]["result"] != "passed" for r in rows.values()):
         raise ValueError("incomplete or failing Ledger reference")
     failures = [key for key, r in rows.items() if r["reference"] != r["candidate"]]
     output.write_text(json.dumps(rows, indent=2) + "\n")
