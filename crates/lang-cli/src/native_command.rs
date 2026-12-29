@@ -47,9 +47,7 @@ pub(super) fn execute_build(
     arguments: &[OsString],
     message_format: MessageFormat,
 ) -> CommandOutput {
-    if arguments.iter().any(|argument| {
-        argument == "--lib-kind" || argument.to_string_lossy().starts_with("--lib-kind=")
-    }) {
+    if arguments.iter().any(is_library_build_flag) {
         return crate::c_library_command::execute_library_build(arguments, message_format);
     }
     if lang_cli_kernel::build_plan_args::classify_native_build_args(
@@ -379,6 +377,23 @@ fn usage(usage: &str, message: impl AsRef<str>) -> CommandOutput {
 
 fn is_option(argument: &OsString) -> bool {
     argument.to_string_lossy().starts_with('-')
+}
+
+fn is_library_build_flag(argument: &OsString) -> bool {
+    const LIBRARY_FLAGS: [&str; 5] = [
+        "--lib-kind",
+        "--lib-name",
+        "--export",
+        "--header-name",
+        "--out-dir",
+    ];
+    let lossy = argument.to_string_lossy();
+    LIBRARY_FLAGS.iter().any(|flag| {
+        lossy == *flag
+            || lossy
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+    })
 }
 
 fn is_unknown_option(argument: &OsString, known: &[&str]) -> bool {

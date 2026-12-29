@@ -179,7 +179,7 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     let (is_project, manifest_or_source, mut index) = if first == "--project" {
         let manifest = arguments
             .get(1)
-            .filter(|arg| !arg.to_string_lossy().starts_with('-'))
+            .filter(|arg| !arg.is_empty() && !arg.to_string_lossy().starts_with('-'))
             .ok_or_else(|| format!("missing value for `--project`\n{LIB_BUILD_USAGE}"))?;
         (true, PathBuf::from(manifest), 2)
     } else if let Some(rest) = first.to_string_lossy().strip_prefix("--project=") {
@@ -232,7 +232,13 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                         "duplicate option `--source-root`\n{LIB_BUILD_USAGE}"
                     ));
                 }
-                source_root = Some(PathBuf::from(take_value("--source-root")?));
+                let value = take_value("--source-root")?;
+                if value.is_empty() {
+                    return Err(format!(
+                        "missing value for `--source-root`\n{LIB_BUILD_USAGE}"
+                    ));
+                }
+                source_root = Some(PathBuf::from(value));
             }
             "--lib-kind" => {
                 if kind.is_some() {
@@ -268,7 +274,11 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
                 if out_dir.is_some() {
                     return Err(format!("duplicate option `--out-dir`\n{LIB_BUILD_USAGE}"));
                 }
-                out_dir = Some(PathBuf::from(take_value(&flag)?));
+                let value = take_value(&flag)?;
+                if value.is_empty() {
+                    return Err(format!("missing value for `{flag}`\n{LIB_BUILD_USAGE}"));
+                }
+                out_dir = Some(PathBuf::from(value));
             }
             "--export" => {
                 let value = take_value("--export")?;
@@ -854,5 +864,61 @@ mod tests {
             )),
             "{shared_err}"
         );
+    }
+
+    #[test]
+    fn rejects_empty_space_separated_project_source_root_and_out_dir_values() {
+        for (args, expected) in [
+            (
+                &[
+                    "--project",
+                    "",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "missing value for `--project`",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--source-root",
+                    "",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "dist",
+                ][..],
+                "missing value for `--source-root`",
+            ),
+            (
+                &[
+                    "a.ko",
+                    "--lib-kind",
+                    "static",
+                    "--lib-name",
+                    "demo",
+                    "--export",
+                    "f",
+                    "--out-dir",
+                    "",
+                ][..],
+                "missing value for `--out-dir`",
+            ),
+        ] {
+            let err = parse_library_build_args(&os(args))
+                .err()
+                .expect("empty path flag value must fail");
+            assert!(err.contains(expected), "args={args:?}, got: {err}");
+        }
     }
 }
