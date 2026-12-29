@@ -1,0 +1,68 @@
+# V1 真实程序核查表
+
+截至 SPEC-1539，14 个领域的 28 个目标共用 24 个冻结构建入口。下表列出各批定向回放的历史结果。
+各批输入与版本不同，部分样本重叠，不能相加或视为同一版本的全量验收。
+
+按[回放说明](README.md)用 [stage.py](stage.py) 从验证提交 `1acda016f2784af1ed9c27faf22a32bf3b045143`
+导出并应用补丁。`$p` 指导出目录中的 `bench/v1`。目标和构建名取自 `$p/portable.py` 的 `TARGETS`，
+入口按 `$p/baseline.py` 的 `PROJECTS` 解析。构建名不同的目标用箭头标出。
+
+- `text/linesort.run` 表示 `--project "$p/text/project.toml" --entry linesort.run`，其余项目同理。
+  `./` 指 `$p` 根项目，单文件直接构建。入口后括号内是冻结调用参数。
+- 转接或扩展列沿用同一项目。表中列出主要驱动，`programs/` 下的驱动从 `$p` 执行。
+  带 `$p/` 的原驱动随冻结语料导出，默认使用冻结编译器。编号链接到当批验收和宿主记录。
+
+| 领域 | 目标 | 冻结入口 | 转接或扩展 | 回放驱动 | 历史证据与边界 |
+|---|---|---|---|---|---|
+| 算法 | `sort` | `text/linesort.run` | 字节直出，文件转接用 `--bytes-to` | [byte_replay.py](programs/byte_replay.py) | [1444](../../docs/archive/specs/1444-survey-byte-streams.md) macOS 原始字节 27/27。诊断中的文件名仍用 UTF-8。 |
+| 算法 | `tsort` | `tsort.ko` | 直出及 `--bytes-to` | [tsort_checks.py](programs/tsort_checks.py)、[tsort_graph_checks.py](programs/tsort_graph_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 12 组字节、12 组图均验双路径，另验 512 个边集。异常路径及目录输入仍有诊断差异。 |
+| 数据结构 | `countwords` | `text/countwords.run` | 标准输入，语料经 `normalize.py` 归一 | [countwords_checks.py](programs/countwords_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 十倍语料 32,187 行匹配，允许同频组内换序。超长词拒绝时机与超过 64 MiB 的输入仍有差异。 |
+| 数据结构 | `beanstalkd` → `service` | `network/server.run`（`jobs`） | `jobs --serve` 配合 `--wal` | [wal_replay.py](programs/wal_replay.py)、[wal/replay.py](wal/replay.py) | [1424](../../docs/archive/specs/1424-v1-survey-repairs.md) v5/v7 日志六对交叉恢复通过。旧断言要求无引号，双方均带引号，未验断电。 |
+| POSIX | `wc` | `text/wc.run` | 显式 `--utf8`、`--regular-stdin` | [wc_checks.py](programs/wc_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 核对 36 条字节、1 条多文件和 33 条 UTF-8 样本，含 0xA0。未读取 POSIXLY_CORRECT。 |
+| POSIX | `cat` | `cat.ko` | 直接写标准输出 | [cat_checks.py](programs/cat_checks.py) | [1527](../../docs/archive/specs/1527-v1-input-replay.md) 33 条命令、60 条扩展和 11 条流与错误对照通过。每文件整体读入，上限 64 MiB。 |
+| 线程 | `mapreduce` | `mapreduce.ko` | 另验 `--channel`、`--after-join` | [mapreduce_oracle.py](programs/mapreduce_oracle.py) | [1533](../../docs/archive/specs/1533-v1-mapreduce-events.md) 三模式 288 次事件与求和通过。默认模式用写线程串行输出，长行无跨线程原子性保证。 |
+| 线程 | `pigz` → `minigzip` | `codec/gzip.run`（`--parallel`） | 复用冻结入口，解压另有 `gzip.unpigz` | [gzip_checks.py](programs/gzip_checks.py)、[byte_replay.py](programs/byte_replay.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) macOS 复跑 make test 和 13 项独立检查。Linux 未复跑完整配方。 |
+| 文本 | `minigrep` | `text/minigrep.run` | 原样 `minigrep.book`，忽略大小写用 `minigrep.testInsensitive`，冻结入口转接 `--ignore-case` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 原样 CLI 14/20，分支和转接各 14/14。差异为四项环境变量和两项路径诊断。 |
+| 文本 | `rg` | `./rg.run` | 字节直出，预处理需宿主进程 | [rg_mode_checks.py](programs/rg_mode_checks.py)、[rust_text.py](rust_text.py) | [1473](../../docs/archive/specs/1473-v1-record-replay.md) 344 项模式、143 项字节和 88 项诊断与 Unicode 对照通过。非 UTF-8 文件名原测在 Linux 失败，macOS 提前返回。 |
+| 序列化 | `xsv` | `text/csvtool.run` | 宿主时间传给 `csvtool.timedFrequency`，目录由宿主代建 | [xsv/run.sh](xsv/run.sh) | [1502](../../docs/archive/specs/1502-v1-xsv-join.md) 连接 1,014 项、展开 238 项匹配。索引与错误原生 48/51，分区与拆分原生 16/18，转接后补齐。 |
+| 序列化 | `jq` | `text/jq.run` | macOS 用 `jq.runDarwin`，宿主参数另验 | [jq_files.sh](jq_files.sh) | [1539](../../docs/archive/specs/1539-v1-collection-outputs.md) 各宿主排序 6,267/6,267。上游跨宿主顺序可不同，Linux 连续输入仍有 12/24 条实际路径错误前缀差异。 |
+| 密码学 | `b2sum` | `b2sum.ko` | 冻结公开向量 | `$p/hash_cases.py` | [1424](../../docs/archive/specs/1424-v1-survey-repairs.md) 沿用公开向量及 CLI 互操作范围。无新增逐项回执，不评价安全性。 |
+| 密码学 | `b3sum` | `b3sum.ko` | 直接 `--raw`，文件转接用 `--raw-to` | [b3_cli_tests.py](programs/b3_cli_tests.py)、[b3_output_checks.py](programs/b3_output_checks.py) | [1490](../../docs/archive/specs/1490-v1-codec-cli-replay.md) 原 CLI 9/9，补充 192/192。仅验功能互操作，未扩展文件名编码或输入上限。 |
+| 二进制与压缩 | `minigzip` | `codec/gzip.run` | 独立流入口 `gzip.minigzip` | [gzip_checks.py](programs/gzip_checks.py)、[inflate_checks.py](programs/inflate_checks.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 与 pigz 共验 22 项命令和四条管线。macOS 另验 15 项，zlib 的 example 系列仍用 C。 |
+| 二进制与压缩 | `pngtest` → `png` | `codec/png.run` | 显式输出路径转接 CTest | [png_filter_checks.py](programs/png_filter_checks.py) | [1490](../../docs/archive/specs/1490-v1-codec-cli-replay.md) 核对四张固定图和合成边界的像素、元数据与滤波，转接两项通过。单参数只读，未要求编码字节相同。 |
+| 解释器 | `lox` | `text/lox.run` | 实时与文件用原入口，录制用 `lox.replay` | [clox/run.sh](clox/run.sh) | [1538](../../docs/archive/specs/1538-v1-clox-captures.md) 固定清单 279/285，含全部 125 个原文件。实时 85/103，录制 103/103，捕获仍有一处失活槽位差异。 |
+| 解释器 | `goawk` | `text/goawk.run` | macOS 用 `goawk.runDarwin` | [awk_cli_upstream.py](programs/awk_cli_upstream.py)、[awk_abort_checks.py](programs/awk_abort_checks.py) | [1539](../../docs/archive/specs/1539-v1-collection-outputs.md) 中止与路径 89 条退出和双流均匹配。文件快照仅 42 条匹配，另 47 条按保护规则保留原文件。 |
+| 存储 | `bbolt` | `storage/bolt.info` | 原测走进程桥，字节文件用 `--bytes-to` | [bolt_option_checks.py](programs/bolt_option_checks.py)、[bolt_upstream.py](programs/bolt_upstream.py) | [1532](../../docs/archive/specs/1532-v1-schedules-and-bolt-flags.md) 两种页大小合计 76/76，原版和桥接各 17 个叶测试。未验事务并发和崩溃恢复。 |
+| 存储 | `leveldb` | `storage/logfile.dump` | 另建 `logfile.write`、`logfile.restore` | [leveldb/run.sh](leveldb/run.sh) | [1500](../../docs/archive/specs/1500-v1-leveldb-log.md) 25 组双向互操作，另验 99 个截断点。仅限独占临时目录的离线日志，未复写在线引擎。 |
+| Web | `rust-book` → `service` | `network/server.run`（`web`） | 四线程版 `server.pool` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 五组十个响应逐字节匹配，另验九次复用。主线程保留连接，未验慢读或调度公平性。 |
+| Web | `mongoose` → `service` | `network/server.run`（`static`） | 多连接用 `static --serve` | [http_checks.py](programs/http_checks.py)、[http_schedule.py](programs/http_schedule.py)、[slow_http.py](programs/slow_http.py) | [1459](../../docs/archive/specs/1459-v1-stream-replay.md) 四项交错读取和 32 项条件与范围请求通过。文件读取与内容标记计算仍同步，无全局内存上限。 |
+| 交互 | `kilo` → `events` | `terminal/events.run`（`edit`） | 宿主伪终端转发至 `kilo` | [kilo_checks.py](programs/kilo_checks.py)、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 61/61，含搜索、保存、窗口变化与终端恢复。制表符搜索行的渲染列仍有差异。 |
+| 交互 | `bubbletea` → `events` | `terminal/events.run`（`timer`） | 轨迹用 `timer-trace`，伪终端转发至 `timer-live` | `$p/terminal_cases.py`、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) macOS 核对 66 条轨迹和六种交互。Linux 仅对照固定轨迹摘要。 |
+| 科学计算 | `fft` | `fft.ko` | 直接流和文件，复用 testkiss.py | [fft_upstream.py](programs/fft_upstream.py)、[fft_checks.py](programs/fft_checks.py) | [1459](../../docs/archive/specs/1459-v1-stream-replay.md) 复数、实数各三例最低 91.9 dB，另 132 项至少 90 dB。超出有限 binary32 时拒绝输出，上游可输出无穷。 |
+| 科学计算 | `matmul` | `matmul.ko` | 仅校验副本放宽 `--dump` 尺寸 | [matrix_costs.py](matrix_costs.py) | [1497](../../docs/archive/specs/1497-v1-exchange-patterns.md) 39 种尺寸的完整乘积按 1e-12 容差比对。跨宿主只核对中心值和元素数。 |
+| 业务与时间 | `ledger` | `text/ledger.run` | 表达式与报表分开回放 | [ledger_eval_checks.py](programs/ledger_eval_checks.py)、[ledger_context_checks.py](programs/ledger_context_checks.py)、[posting_reports.py](posting_reports.py) | [1537](../../docs/archive/specs/1537-v1-ledger-context.md) 表达式 1,040 条及单列 29 条、报表 211 条及 132 条均匹配。eval 仅维护会话内直接报价，未验证全量兼容。 |
+| 业务与时间 | `cronexpr` → `cron` | `text/cron.run` | CLI 直测，Go 原测用进程桥 | [cron_field_checks.py](programs/cron_field_checks.py)、[cron_layout_checks.py](programs/cron_layout_checks.py)、[cron_go_checks.py](programs/cron_go_checks.py) | [1532](../../docs/archive/specs/1532-v1-schedules-and-bolt-flags.md) 表达式 130/130、格式与参数 135/135。四个使上游崩溃的空区间单列，未覆盖守护进程或时区数据库。 |
+
+## SPEC-1540 增量
+
+[定向命令](README.md#命令行与静态-http-行为)保留上表的历史基点。本批只重建三个入口。
+
+- [wc](programs/wc_command_checks.py) 区分参数缩写、文件清单、错误引用和列宽。
+  GNU 按操作数的元数据预估列宽，重复的普通文件标准输入每次都计大小，但内容只读一次。
+  管道不贡献文件大小。Koven 通过宿主提示和首次读取量模拟，已偏移的描述符仍缺少可靠元数据。
+- [sort](programs/sort_numeric_checks.py) 区分 C 空白与 Unicode 空白，十六进制指数与尾数共同舍入。
+  历史 `-nu` 中多行数字键相等时，保留哪一行仍有两组差异。
+- [Mongoose](programs/http_mime_checks.py) 补七种静态文件类型并按原版区分大小写。
+  使用回环上的真实服务器，范围限于静态响应，未运行整个上游单元套件。
+
+### 如何判断绕路
+
+1. 先对照原版及直接入口。参数、数值解析和媒体类型表可以在复写程序内修正。
+2. 同一输入仅加宿主提示重新运行。标准输入类型和 locale 由宿主提供。
+   [环境变量探针](book-probes/direct/env.ko)可通过 [双入口检查](book_probes.py)复验。
+   标准库没有导出 getenv。非目录和路径不存在共用 NotFound，当前逐层枚举父目录确认。
+3. 对 check 成功而 build 失败的情况保留源码和诊断，例如
+   [直接遍历](goawk-probes/direct/split_parts.ko)和[局部绑定](goawk-probes/alternative/split_parts.ko)。
+   与语言限制、缺少标准库接口、复写结果不一致分开记录。
+4. 功能对齐后才在同宿主、同输入上比较上游、绕路版、补齐后的直接版本。
+   目录枚举增加系统调用，整文件缓冲占用与输入相关。尚未计时的路径不填倍率。

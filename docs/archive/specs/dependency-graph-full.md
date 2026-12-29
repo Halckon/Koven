@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1267 份）"]
+subgraph Garchive["已完成（archive，1268 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1276,6 +1276,7 @@ subgraph Garchive["已完成（archive，1267 份）"]
   S1536["S1536<br/>V1 Ledger 函数与调用作用域"]
   S1537["S1537<br/>V1 Ledger 表达式错误定位与调用上下文"]
   S1538["S1538<br/>V1 clox 异常后的开放捕获"]
+  S1539["S1539<br/>V1 jq 集合排序与 GoAWK 输出路径"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1323,7 +1324,7 @@ subgraph Gactive["现行 active"]
   S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
-  S1539["S1539<br/>V1 jq 集合排序与 GoAWK 输出路径"]
+  S1540["S1540<br/>V1 程序清单、命令行与静态 HTTP"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3068,6 +3069,7 @@ S1535 --> S1536
 S1536 --> S1537
 S1537 --> S1538
 S1538 --> S1539
+S1539 --> S1540
 ```
 
 ## 节点链接
@@ -4341,6 +4343,7 @@ S1538 --> S1539
 | SPEC-1536 | archive | [1536-v1-ledger-calls.md](1536-v1-ledger-calls.md) |
 | SPEC-1537 | archive | [1537-v1-ledger-context.md](1537-v1-ledger-context.md) |
 | SPEC-1538 | archive | [1538-v1-clox-captures.md](1538-v1-clox-captures.md) |
+| SPEC-1539 | archive | [1539-v1-collection-outputs.md](1539-v1-collection-outputs.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4386,7 +4389,7 @@ S1538 --> S1539
 | SPEC-1491 | active | [1491-cursor-direct-borrow-call-rebind.md](../../specs/active/1491-cursor-direct-borrow-call-rebind.md) |
 | SPEC-1492 | active | [1492-cb-retained-map-refine.md](../../specs/active/1492-cb-retained-map-refine.md) |
 | SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](../../specs/active/1493-plain-lexical-borrow-before-cursor.md) |
-| SPEC-1539 | active | [1539-v1-collection-outputs.md](../../specs/active/1539-v1-collection-outputs.md) |
+| SPEC-1540 | active | [1540-v1-command-http.md](../../specs/active/1540-v1-command-http.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
