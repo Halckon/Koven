@@ -191,19 +191,17 @@ fun f(k: Int) {{
 }
 
 #[test]
-fn nullable_string_multi_arm_when_borrow_does_not_authorize_a_move() {
+fn nullable_string_multi_arm_when_reads_then_moves_an_owned_subject() {
+    // SPEC-1572：能否移出由前端的移动检查决定；读取用的视图在移出前归还。
     let source = r#"fun read(x: String): Unit {}
 fun consume(own x: String): Int = 1
 fun f(own x: String?): Int =
     when (x) { null -> 0; "a" -> 1; else -> { read(x); consume(x) } }"#;
-    let (lowered, _) = route(source);
-    assert_eq!(
-        lowered
-            .err()
-            .expect("a shared use must not enable a later take")
-            .kind,
-        crate::ssa::LoweringErrorKind::UnsupportedNode
-    );
+    let (lowered, refined) = route(source);
+    let program = lowered.expect("the owned subject moves once on its own arm");
+    verify_program(&program).expect("ownership verifies on every arm");
+    render_verified_program(&program).expect("LLVM verifies");
+    assert!(refined);
 }
 
 #[test]

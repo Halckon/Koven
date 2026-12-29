@@ -445,19 +445,28 @@ fun main(): Unit {
     }
 
     #[test]
-    fn enum_tag_slice_does_not_claim_general_payload_or_move_only_equality() {
-        for (source, condition) in [
+    fn enum_candidates_compare_values_except_whole_move_only_owners() {
+        // SPEC-1572：可复制枚举按值比较，MoveOnly 枚举只比较无载荷 case 的判别值；整体判等仍不支持。
+        for (source, condition, supported) in [
             (
                 "enum class Flag { On, Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
                 "other",
+                true,
             ),
             (
                 "enum class Flag { On(item: Int), Off }\nfun score(s: Flag): Int = when (s) { Flag.On(1) -> 1; else -> 0 }",
                 "Flag.On(1)",
+                true,
             ),
             (
                 "enum class Flag { On(text: String), Off }\nfun score(own s: Flag): Int = when (s) { Flag.Off -> 1; else -> 0 }",
                 "Flag.Off",
+                true,
+            ),
+            (
+                "enum class Flag { On(text: String), Off }\nfun score(s: Flag, other: Flag): Int = when (s) { other -> 1; else -> 0 }",
+                "other",
+                false,
             ),
         ] {
             let analysis = UnitSource::analyze("lowering.ko", source)
@@ -481,8 +490,7 @@ fun main(): Unit {
                 Ok(source)
             );
             if condition == "Flag.Off" {
-                // The original MoveOnly fixture reaches the snapshot-tag rejection, not
-                // the later Copyable enum construction guard.
+                // 主体在最后一次使用后即析构，判别值须先取快照。
                 assert!(
                 analysis.ownership().drops().iter().any(|fact| {
                     let lang_frontend::ownership_checking::UnitDropPoint::AfterExpression(
@@ -522,10 +530,15 @@ fun main(): Unit {
                     .slice(analysis.declaration_span(declaration)),
                 Ok(&source[source.find("fun score").unwrap()..])
             );
+            if supported {
+                let (program, _) = analysis.lower_entry(declaration).expect(source);
+                crate::ssa::verify::verify_program(&program).expect(source);
+                continue;
+            }
             let error = analysis
                 .lower_entry(declaration)
                 .err()
-                .expect("unsupported enum equality must fail explicitly");
+                .expect("whole MoveOnly enum equality must fail explicitly");
             assert_eq_diagnostic!(
                 error.kind,
                 LoweringErrorKind::UnsupportedNode,
