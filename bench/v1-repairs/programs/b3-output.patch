@@ -1,0 +1,268 @@
+--- a/b3sum.ko
++++ b/b3sum.ko
+@@ -141,12 +141,48 @@
+     }
+ }
+
+-fun num(s: String): Int {
++fun optionError(message: String): Nothing {
++    val status = stderr.write("error: "+message+"\n\nFor more information, try '--help'.\n")
++    if (status is Err) exitProcess(1)
++    exitProcess(2)
++}
++
++fun rejectDuplicate(labels: MutableList<String>, label: String): Unit {
++    for (previous in labels) {
++        if (previous == label) usageError("the argument '"+label+"' cannot be used multiple times", "[OPTIONS] [FILE]...")
++    }
++}
++
++fun num(s: String, label: String): Int {
++    if (s == "") optionError("invalid value '' for '"+label+"': cannot parse integer from empty string")
+     val value = parseInt(s)
+-    return when (value) {
+-        is Ok -> if (value.success >= 0) value.success else fail("Negative number")
+-        is Err -> fail("Invalid number")
+-    }
++    if (value is Ok && !s.startsWith("-")) return value.success
++    optionError("invalid value '"+s+"' for '"+label+"': invalid digit found in string")
++}
++
++fun optionLabel(arg: String): String {
++    if (arg == "-c") return "--check"
++    if (arg == "--length" || arg.startsWith("--length=") || arg.startsWith("-l")) return "--length <LEN>"
++    if (arg == "--seek" || arg.startsWith("--seek=")) return "--seek <SEEK>"
++    if (arg == "--derive-key" || arg.startsWith("--derive-key=")) return "--derive-key <CONTEXT>"
++    if (arg == "--check" || arg == "--tag" || arg == "--no-names" || arg == "--quiet" ||
++        arg == "--keyed" || arg == "--raw" || arg == "--no-mmap") return arg.clone()
++    fail("Unknown option " + arg)
++}
++
++fun optionValue(arg: String, args: Array<String>, inout i: Int, label: String): String {
++    if (arg == "--length" || arg == "-l" || arg == "--seek" || arg == "--derive-key") {
++        if (i == args.size || (args[i] != "-" && args[i].startsWith("-"))) {
++            optionError("a value is required for '"+label+"' but none was supplied")
++        }
++        i = i + 1
++        return args[i-1].clone()
++    }
++    if (arg.startsWith("--derive-key=")) return part(arg, 13, arg.byteLength())
++    if (arg.startsWith("--length=")) return part(arg, 9, arg.byteLength())
++    if (arg.startsWith("--seek=")) return part(arg, 7, arg.byteLength())
++    if (arg.startsWith("-l")) return part(arg, if (arg.startsWith("-l=")) 3 else 2, arg.byteLength())
++    return ""
+ }
+
+ fun escaped(path: String): String = buildString { b ->
+@@ -186,7 +222,7 @@
+     return false
+ }
+
+-fun checkLine(line: String, quiet: Boolean): Boolean {
++fun checkLine(line: String, quiet: Boolean, skip: Int): Boolean {
+     val quoted = line.startsWith("\\")
+     val s = if (quoted) part(line, 1, line.byteLength()) else line.clone()
+     val n = s.byteLength()
+@@ -209,7 +245,7 @@
+         is Err -> println(displayName + ": FAILED (" + reason(data.error) + ")")
+         is Ok -> {
+             val output = subtree(data.success, 0, data.success.size, initial(), 0u)
+-            if (hex(output.bytes(32, 0)) == hash) {
++            if (hex(output.bytes(32, skip)) == hash) {
+                 if (!quiet) println(displayName + ": OK")
+                 return true
+             }
+@@ -219,13 +255,13 @@
+     return false
+ }
+
+-fun checkFile(data: Array<UByte>, quiet: Boolean): Int {
++fun checkFile(data: Array<UByte>, quiet: Boolean, skip: Int): Int {
+     val contents = decodeUtf8(data)
+     var failed = 0
+     when (contents) {
+         is Ok -> {
+             for (line in contents.success.lines()) {
+-                if (!checkLine(line, quiet)) failed = failed + 1
++                if (!checkLine(line, quiet, skip)) failed = failed + 1
+             }
+         }
+         is Err -> {
+@@ -234,12 +270,65 @@
+         }
+     }
+     return failed
++}
++
++fun usageError(message: String, usage: String): Nothing {
++    optionError(message+"\n\nUsage: b3sum "+usage)
++}
++
++fun fileUsage(file: Boolean): String = if (file) " <FILE>..." else " [FILE]..."
++
++fun conflictsWithCheck(label: String): Boolean =
++    label == "--raw" || label == "--keyed" || label == "--derive-key <CONTEXT>" ||
++    label == "--length <LEN>" || label == "--tag" || label == "--no-names"
++
++fun conflicts(a: String, b: String): Boolean {
++    if (a == "--check") return conflictsWithCheck(b)
++    if (b == "--check") return conflictsWithCheck(a)
++    return (a == "--keyed" && b == "--derive-key <CONTEXT>") ||
++        (b == "--keyed" && a == "--derive-key <CONTEXT>")
++}
++
++// Report the first conflicting option, retaining compatible options in CLI order.
++fun firstConflict(labels: MutableList<String>): String {
++    for (first in labels) {
++        for (other in labels) {
++            if (conflicts(first, other)) return first.clone()
++        }
++    }
++    return ""
++}
++
++fun validateOptions(labels: MutableList<String>, file: Boolean): Unit {
++    val first = firstConflict(labels)
++    var usage = ""
++    var required = file
++    var single = ""
++    var blocked = ""
++    var count = 0
++    for (other in labels) {
++        if (conflicts(first, other)) {
++            single = other.clone()
++            blocked = blocked+"\n  "+other
++            count = count+1
++        } else {
++            if (other == "--keyed") required = true
++            if (usage != "") usage = usage+" "
++            usage = usage+other
++        }
++    }
++    if (count > 0) {
++        val suffix = if (count == 1) " '"+single+"'" else ":"+blocked
++        usageError("the argument '"+first+"' cannot be used with"+suffix, usage+fileUsage(required))
++    }
++    if (required && !file) usageError("the following required arguments were not provided:\n  <FILE>...", usage+fileUsage(true))
+ }
+
+ fun main(args: Array<String>): Result<Unit, IoError> {
+     var files: MutableList<String> = mutableListOf()
+     var length = 32
+     var skip = 0
++    var labels: MutableList<String> = mutableListOf()
+     var key = initial()
+     var mode = 0u
+     var tag = false
+@@ -247,50 +336,64 @@
+     var check = false
+     var quiet = false
+     var out = ""
++    var raw = false
+     var options = true
+     var i = 0
+     while (i < args.size) {
+         val arg = args[i].clone()
+         i = i + 1
+-        if (!options || arg == "-" || !arg.startsWith("-")) files.add(arg.clone())
+-        else if (arg == "--") options = false
+-        else if (arg == "--tag") tag = true
+-        else if (arg == "--no-names") names = false
+-        else if (arg == "--no-mmap") continue
+-        else if (arg == "--quiet") quiet = true
+-        else if (arg == "--check" || arg == "-c") check = true
+-        else if (arg == "--keyed") {
+-            if (mode != 0u) fail("Conflicting modes")
+-            val bytes = File.readBytes("/dev/stdin", 67108864)?
+-            key = keyWords(bytes)
+-            mode = 16u
+-        } else if (arg == "--raw") fail("Raw stdout unavailable; use --raw-to FILE")
+-        else if (arg.startsWith("--length=")) length = num(part(arg, 9, arg.byteLength()))
+-        else if (arg.startsWith("--seek=")) skip = num(part(arg, 7, arg.byteLength()))
+-        else {
+-            if (i == args.size) fail("Missing option value")
+-            val value = args[i].clone()
+-            if (arg == "--length" || arg == "-l") length = num(value)
+-            else if (arg == "--seek") skip = num(value)
+-            else if (arg == "--raw-to") out = value.clone()
+-            else if (arg == "--derive-key") {
+-                if (mode != 0u) fail("Conflicting modes")
+-                val context = value.toBytes()
+-                val builder = subtree(context, 0, context.size, initial(), 32u)
+-                key = keyWords(builder.bytes(32, 0))
+-                mode = 64u
+-            } else fail("Unknown option " + arg)
+-            i = i + 1
+-        }
++        if (!options || arg == "-" || !arg.startsWith("-")) {
++            files.add(arg.clone())
++            continue
++        }
++        if (arg == "--") {
++            options = false
++            continue
++        }
++        if (arg == "--raw-to") {
++            if (i == args.size || args[i] == "") fail("Missing raw output destination")
++            out = args[i].clone()
++            i = i+1
++            continue
++        }
++        val label = optionLabel(arg)
++        val value = optionValue(arg, args, &i, label)
++        rejectDuplicate(labels, label)
++        labels.add(label.clone())
++        if (label == "--tag") tag = true
++        else if (label == "--no-names") names = false
++        else if (label == "--quiet") quiet = true
++        else if (label == "--check") check = true
++        else if (label == "--keyed") mode = 16u
++        else if (label == "--raw") raw = true
++        else if (label == "--length <LEN>") length = num(value, label)
++        else if (label == "--seek <SEEK>") skip = num(value, label)
++        else if (label == "--derive-key <CONTEXT>") {
++            val context = value.toBytes()
++            val builder = subtree(context, 0, context.size, initial(), 32u)
++            key = keyWords(builder.bytes(32, 0))
++            mode = 64u
++        }
++    }
++    validateOptions(labels, files.size > 0)
++    if (raw && out != "") fail("Conflicting raw output destinations")
++    if (raw && files.size > 1) {
++        stderr.write("Error: Only one filename can be provided when using --raw\n")?
++        exitProcess(1)
+     }
+     if (files.size == 0) files.add("-")
+     if (out != "" && files.size != 1) fail("Only one filename can be provided when using --raw")
+-    if (check && (mode != 0u || out != "" || length != 32 || skip != 0)) fail("Conflicting check options")
++    if (check && out != "") fail("Conflicting check options")
+     if (length > 16777216 || skip > 2147483647 - length) fail("Output range too large")
++    // Check option conflicts and input count before blocking on stdin.
++    if (mode == 16u) {
++        val bytes = File.readBytes("/dev/stdin", 67108864)?
++        key = keyWords(bytes)
++    }
+     var errors = 0
+     var mismatch = 0
+     for (path in files) {
+-        if (path == "-" && mode == 16u) fail("Cannot read both key and data from stdin")
++        if (path == "-" && mode == 16u) fail("-: Cannot open `-` in keyed mode")
+         val input = if (path == "-") "/dev/stdin" else path.clone()
+         val data = File.readBytes(input, 67108864)
+         when (data) {
+@@ -299,11 +402,12 @@
+                 errors = errors + 1
+             }
+             is Ok -> {
+-                if (check) mismatch = mismatch + checkFile(data.success, quiet)
++                if (check) mismatch = mismatch + checkFile(data.success, quiet, skip)
+                 else {
+                     val root = subtree(data.success, 0, data.success.size, key, mode)
+                     val bytes = root.bytes(length, skip)
+-                    if (out != "") File.writeBytes(out, bytes)?
++                    if (raw) stdout.writeBytes(bytes)?
++                    else if (out != "") File.writeBytes(out, bytes)?
+                     else if (!names) println(hex(bytes))
+                     else {
+                         val name = escaped(path)

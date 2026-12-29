@@ -1,0 +1,5 @@
+fun main(): Unit {
+    val r: Result<Int,String> = if (true) Ok(1) else Err("e")
+    if (r is Err) {}
+    error("end")
+}
