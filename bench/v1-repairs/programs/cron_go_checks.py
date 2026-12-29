@@ -1,14 +1,16 @@
-"""Replay only the upstream Zero and NextN tests on both sides of the CLI bridge."""
+"""Replay the pinned upstream cronexpr tests and example on both sides of the CLI bridge."""
 import json
 from pathlib import Path
-import shutil
+import subprocess
 import sys
 import tempfile
 
 from cron_cases import HERE, inject, run
 
 
-TESTS = ("TestZero", "TestNextN", "TestNextN_every5min")
+REV = "f3c366a413c50a240d91f52df125c3d5d2ad2896"
+TESTS = ("TestZero", "TestNextN", "TestNextN_every5min", "TestExpressions", "TestTooManyFields",
+         "TestInterval_Interval60Issue", "TestRange_OutOfOrder", "ExampleMustParse")
 SELECT = "^(" + "|".join(TESTS) + ")$"
 
 
@@ -18,8 +20,12 @@ def replay(source, exe):
         root = out / "cronexpr"
         root.mkdir()
         (out / "go.mod").write_text("module github.com/aptible/supercronic\n\ngo 1.22\n")
-        for path in (source / "cronexpr").glob("*.go"):
-            shutil.copy(path, root)
+        # Use committed sources even if the upstream worktree contains local edits.
+        files = subprocess.check_output(["git", "ls-tree", "--name-only", REV+":cronexpr"], cwd=source)
+        for name in files.decode().splitlines():
+            if name.endswith(".go"):
+                data = subprocess.check_output(["git", "show", REV+":cronexpr/"+name], cwd=source)
+                (root/name).write_bytes(data)
         original = run(out, "original", exe, SELECT)
         inject(root, HERE / "fixtures/cronexpr/bridge_test.go")
         external = run(out, "external", exe, SELECT)

@@ -32,7 +32,7 @@ def probe(cli, path, project, work):
     code, out, err = execute(cli, "build", *args, "-o", app)
     case = path.stem
     result = dict(source=sha256(source).hexdigest(), check=0, build=code)
-    if (case in ("second_empty", "arg_last", "error_detail") and code == (1 if project else 2) and not app.exists() and not out
+    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix") and code == (1 if project else 2) and not app.exists() and not out
             and err == (b"error: project build failed: " if project else b"error: native build failed: ")
             + b"native object InvalidModel: frontend lowering failed with InvalidModel\n"):
         return dict(result, result="InvalidModel")
@@ -40,6 +40,12 @@ def probe(cli, path, project, work):
         raise ValueError((path, code, out, err))
     expected = {"arg_last": b"xa\n", "bound_arg": b"xa\n", "arg_first": b"ax\n"}
     messages = [b"right: yb\n", b"right: ya\n", b"left: xb\n", b"left: xa\n"] if case == "pairfnhelper" else [b""]
+    if case in ("usage_prefix", "assigned_prefix"):
+        for args, status, stderr in (([], 0, b"usage\n"), (["bad"], 2, b"bad\nusage\n")):
+            actual = execute(app, *args)
+            if actual != (status, b"", stderr):
+                raise ValueError((case, args, actual))
+        return dict(result, result="ran", inputs=2)
     if case in ("error_detail", "early_error"):
         for args, line in (([], b"open: missing\n"), (["raw"], b"plain\n")):
             if execute(app, *args) != (2, line, b""):
@@ -56,7 +62,7 @@ if __name__ == "__main__":
     cli, output = (Path(arg).resolve() for arg in sys.argv[1:])
     report = {}
     for name in ("second_empty", "order_swap", "arg_last", "arg_first", "bound_arg", "pairfnhelper",
-                 "error_detail", "early_error"):
+                 "error_detail", "early_error", "usage_prefix", "assigned_prefix"):
         path = Path(__file__).resolve().parent/"lowering"/(name+".ko")
         for mode in ("single", "project"):
             with tempfile.TemporaryDirectory() as tmp:

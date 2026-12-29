@@ -2,7 +2,7 @@
 
 > **性质**：当前变更索引 · **状态**：current · **读取时机**：查找已批准或实施中的 Goal 时 · **唯一真源**：本目录 Spec
 
-当前保留 45 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
+当前保留 46 份活跃 Spec。新增与归档同步登记到[冻结库存](../inventory.md)。
 
 - [SPEC-0341: D10 统一 compilation-unit 检查与代码生成管线](0341-shared-lowering-core.md)
 - [SPEC-1043：单个 Int 快照闭包的同步一跳移交](1043-scoped-owned-int-snapshot-relay.md)。
@@ -49,3 +49,4 @@
 - [SPEC-1491：只读游标的有界直接借用调用换绑](1491-cursor-direct-borrow-call-rebind.md)。
 - [SPEC-1492：CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费](1492-cb-retained-map-refine.md)。
 - [SPEC-1493：BR-X02 同根普通词法派生借用后接只读游标](1493-plain-lexical-borrow-before-cursor.md)。
+- [SPEC-1532：V1 cronexpr 调度与 bbolt 只读参数](1532-v1-schedules-and-bolt-flags.md)。
