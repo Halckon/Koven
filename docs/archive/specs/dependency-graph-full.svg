@@ -1734,6 +1734,7 @@
   <path d="M 16020 294 C 16020 326, 12852 344, 12852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4140 1074 C 4140 1106, 4404 1124, 4404 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 3612 1386 C 3612 1418, 2028 1436, 2028 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 3221 C 71500 3221, 71500 3377, 141116 3377" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7407,4 +7408,8 @@
   <text x="1764" y="3207" text-anchor="middle" font-size="13">SPEC-1529</text>
   <text x="1764" y="3225" text-anchor="middle" font-size="13">V1 累计分组与命令行文件输</text>
   <text x="1764" y="3243" text-anchor="middle" font-size="13">入</text>
+  <rect x="141116" y="3340" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="3363" text-anchor="middle" font-size="13" font-weight="600">SPEC-1530</text>
+  <text x="141236" y="3381" text-anchor="middle" font-size="13">V1 Ledger 固定报表</text>
+  <text x="141236" y="3399" text-anchor="middle" font-size="13">清单与精度边界</text>
 </svg>

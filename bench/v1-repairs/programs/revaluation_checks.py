@@ -148,12 +148,68 @@ P 2024/02/01 BBB ${b}
                     yield group, data, ["reg", "Stock", *mode, "--now", "2024/03/01"]
 
 
+def gains(regress):
+    # First quotes retire several original currencies together. The
+    # historical cost retains its precision, including a fractional cent.
+    journal = (regress / "536.test").read_text().split("\ntest ", 1)[0] + "\n"
+    for args in ("One", "Two", "Institution", "Assets", "", "--head 1 Assets", "--tail 1 Assets",
+                 "--now 2018/02/10 Assets", "--revalued-only Assets", "--no-revalued Assets",
+                 "--empty One or Two or Institution"):
+        yield "gain", journal, ["reg", "--exchange", "CAD", "--gain", *args.split()]
+    # A second purchase can change the rate for the first holding.
+    for units, day in (("3", "03"), ("-3", "03"), ("3", "01")):
+        data = f"""P 2022/04/03 ABC 3.50 USD
+P 2022/04/{day} USD 0.75 EUR
+P 2022/04/04 USD 0.80 EUR
+
+2022/04/01 Buy
+    Assets:Stock  {units} ABC @ 2.00 USD
+    Bank
+
+2022/04/02 Buy
+    Assets:Stock  4 ABC @ 2.25 USD
+    Bank
+"""
+        yield "gain-cross", data, ["reg", "-X", "EUR", "-G", "Stock"]
+        if (units, day) == ("3", "03"):
+            for before, after in (("2.00 USD", "2.0001 USD"), ("2.25 USD", "2.25 EUR")):
+                yield "gain-cost", data.replace(before, after), ["reg", "-X", "EUR", "-G", "Stock"]
+            # For the same pair and timestamp, journal order determines
+            # whether the trade replaces the quote or vice versa.
+            same = data.replace("04/03 ABC", "04/02 ABC")
+            for quotes in (same, same.replace("04/03 USD", "04/02 USD")):
+                rates, trades = quotes.split("\n\n", 1)
+                for body in (quotes, trades + "\n" + rates + "\n"):
+                    yield "gain-same-day", body, ["reg", "-X", "EUR", "-G", "Stock"]
+    # Advance even a half-cent change without taking a transaction slot.
+    # At the next price, the displayed delta and total can differ by a cent.
+    for units, first, last in ((3, "2.001", "3.00"), (3, "2.001", "2.005"), (3, "1.999", "1.995"),
+                               (1, "2.005", "2.016"), (1, "1.995", "1.984")):
+        data = f"""commodity $
+    format $1.00
+
+2022/04/01 Buy
+    Assets:Stock  {units} ABC @ $2.00
+    Bank
+
+P 2022/04/02 ABC ${first}
+P 2022/04/04 ABC ${last}
+"""
+        for flags in ([], ["--head", "1"], ["--tail", "2"], ["--empty"], ["--unround"]):
+            yield "gain-tiny", data, ["reg", "Stock", "-X", "$", "-G", *flags]
+        if units == 1:
+            # One visible source balance is enough for a first quote.
+            price = "0.005" if first == "2.005" else "0.006"
+            switch = data.replace("@ $2.00", "@ 1.00 EUR").replace("$" + first, "$" + price)
+            yield "gain-switch", switch, ["reg", "Stock", "-X", "$", "-G"]
+
+
 def check(source, reference, candidate, output):
     regress = source / "test/regress"
     cleared = (regress / "unrealized-footing-two-lots.test").read_text().split("test bal")[0]
     prices = (regress / "cov9-history-map-prices.test").read_text().split("test reg")[0]
     rows = []
-    for group, data, args in (*cases(cleared), *dates(prices), *sales()):
+    for group, data, args in (*cases(cleared), *dates(prices), *sales(), *gains(regress)):
         digests = []
         for app in (reference, candidate):
             p = subprocess.run([app, "--args-only", "--columns=80", "-f", "-", *args],
@@ -163,7 +219,7 @@ def check(source, reference, candidate, output):
             digests.append(sha256(p.stdout).hexdigest())
         rows.append(dict(group=group, args=args, source=sha256(data.encode()).hexdigest(),
                          stdout=digests, match=digests[0] == digests[1]))
-    if len(rows) != 316 or len({(row["source"], tuple(row["args"])) for row in rows}) != len(rows):
+    if len(rows) != 363 or len({(row["source"], tuple(row["args"])) for row in rows}) != len(rows):
         raise ValueError("incomplete or duplicate revaluation inventory")
     output.write_text(json.dumps(rows, indent=2) + "\n")
     print("revaluation", sum(row["match"] for row in rows), "/", len(rows))

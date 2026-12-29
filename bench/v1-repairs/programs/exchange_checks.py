@@ -1,4 +1,4 @@
-"""Replay Ledger's multi-destination register and compare exact process output."""
+"""Replay Ledger's scalar and multi-destination exchanges and compare exact process output."""
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -20,6 +20,35 @@ def invoke(binary, args, data):
 
 
 def cases(source):
+    # Inline prices introduce the target at the valuation date. A direct
+    # inverse and a path through EUR must both switch an unpriced register.
+    for path in ("regress/price-commodity-created-on-first-use", "baseline/opt-exchange-inline", "regress/1142"):
+        data = (source / f"test/{path}.test").read_bytes()
+        for block in data.split(b"\ntest ")[1:]:
+            command, expected = block.split(b"\n", 1)
+            yield path, shlex.split(command.decode()), data, expected.split(b"end test")[0]
+    first = (source / "test/regress/price-commodity-created-on-first-use.test").read_bytes()
+    for account in ("Broker", "Cash", "Holdings", "Assets"):
+        for flags in (["--now", "2024/01/03"], ["--end", "2024/01/04"], ["--now", "2024/01/02"],
+                      ["--end", "2024/01/04", "--now", "2024/01/05"], ["--now", "2024/01/05", "--end", "2024/01/04"],
+                      ["--now", "2024/01/03", "--no-revalued"], ["--now", "2024/01/03", "--tail", "1"],
+                      ["--now", "2024/01/03", "--revalued-only"], []):
+            yield "inline", ["reg", account, "-X", "GBP=1.25 EUR", *flags], first, None
+    # A lot annotation is not an earlier market quote for an inline
+    # price. A real settlement or an existing quote still prices the lot.
+    lot = b"2024/01/02 Buy\n    Assets:Cash  5.00 EUR {2.00 GBP}\n    Equity:Opening\n"
+    args = ["reg", "Assets", "-X", "GBP=1.25 EUR", "--now", "2024/01/03"]
+    for annotation in (b"{2.00 GBP}", b"{GBP 2.00}", b"{{10.00 GBP}}", b"{=2.00 GBP}",
+                       b"@ 2.00 GBP", b"@@ 10.00 GBP", b"{2.00 GBP} @ 2.50 USD"):
+        data = lot.replace(b"{2.00 GBP}", annotation)
+        for flags in ([], ["--head", "1"], ["--tail", "1"]):
+            yield "inline-lot", [*args, *flags], data, None
+    for prior in (b"commodity GBP\n    format 1.000 GBP\n", b"P 2024/01/01 EUR 2.00 GBP\n",
+                  b"2024/01/01 Open\n    Cash    2.00 GBP\n    Equity\n"):
+        yield "inline-lot", args, prior + b"\n" + lot, None
+    # A bare target still uses the cost before its first quote.
+    for data in (lot.replace(b"2.00 GBP", b"GBP2.00"), b"commodity GBP\n    format 1.000 GBP\n\n" + lot):
+        yield "ordinary-lot", ["reg", "Assets", "-X", "GBP", "--now", "2024/01/03"], data, None
     fixture = source / 'test/baseline/opt-exchange.test'
     journal = fixture.read_bytes()
     for block in journal.split(b'\ntest ')[1:]:
@@ -88,7 +117,7 @@ def check(source, reference, candidate, output):
             raise ValueError(("unexpected exchange reference", name, args, a))
         rows.append(dict(group=name, args=args, source=digest(data),
                          stdout=[digest(a[1]), digest(b[1])], match=a == b))
-    if len(rows) != 50 or len({(row["source"], tuple(row["args"])) for row in rows}) != len(rows):
+    if len(rows) != 118 or len({(row["source"], tuple(row["args"])) for row in rows}) != len(rows):
         raise ValueError("incomplete or duplicate exchange inventory")
     output.write_text(json.dumps(rows, indent=2) + "\n")
     print("exchange", sum(row["match"] for row in rows), "/", len(rows))

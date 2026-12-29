@@ -121,8 +121,56 @@ def _decimals() -> Iterator[Case]:
                     yield f"{key}-{report}", data, ["--unrealized", *NOW, *command.split()]
 
 
+def _amounts() -> Iterator[Case]:
+    # Sell below the final quote, above the purchase cost. An identity
+    # expression uses cost while a computed amount carries only open units.
+    trade = BUY + """
+2024/01/15 Sell
+    Assets:Broker    -1 ABC {$10.00} @ $11.00
+    Cash              $11.00
+    Income:Realized
+"""
+    data = _priced(trade, "13.00")
+    fixed = _priced(trade.replace("3 ABC @", "3 ABC {=$10.00} @"), "13.00")
+    expose = 'commodity == "ABC" ? amount : 0'
+    for mode in ("-V", "-X $"):
+        prefix = "amount-" + mode[1]
+        args = ["bal", *mode.split(), "--unrealized", *NOW]
+        for name, expr in {
+            "identity": "amount",
+            "computed": "(amount)",
+            "priced": "market(amount, value_date, exchange)",
+            "scaled": "market(amount * 2, date, exchange)",
+            "branch": 'commodity == "ABC" ? market(a, date, exchange) : 0',
+            "filter": expose,
+            "other": 'commodity != "ABC" ? 0 : amount',
+            "missing": 'commodity == "ZZZ" ? amount : 0',
+            "double": 'commodity(amount) == "ABC" ? amount * 2 : 0',
+            "scalar": "quantity(amount)",
+        }.items():
+            yield f"{prefix}-{name}", data, [*args, "-t", expr]
+        # Only the bare identity preserves the default market report.
+        for option in ("--invert", "--average", "--deviation"):
+            yield f"{prefix}-identity-{option[2:]}", data, [*args, "-t", "amount", option]
+        # Grouping keeps the units unchanged. Average and deviation
+        # still use the computed total in either position on the CLI.
+        for option in ("--average", "--deviation"):
+            for flag in ("-t", "--amount"):
+                key = f"{prefix}-computed-{option[2:]}-{flag.lstrip('-')}"
+                yield f"{key}-first", data, [*args, flag, "(amount)", option]
+                yield f"{key}-last", data, [*args, option, flag, "(amount)"]
+        yield f"{prefix}-long", data, [*args, "--amount", expose]
+        yield f"{prefix}-invert", data, [*args, "--invert", "-t", expose]
+        yield f"{prefix}-no-change", data, [*args, "--no-revalued", "-t", expose]
+        yield f"{prefix}-loss", _priced(trade, "9.00"), [*args, "--unrealized-losses", "Loss", "-t", expose]
+        yield f"{prefix}-fixed", fixed, [*args, "-t", "amount * 2"]
+        yield f"{prefix}-zero", fixed, [*args, "-t", "amount * 0"]
+    yield "amount-register", data, ["reg", "Broker", "-t", "amount * 2"]
+
+
 def cases() -> Iterator[Case]:
     """Yield stable IDs, stdin bytes and report arguments after the shared -f - prefix."""
     yield from _forecasts()
     yield from _inversions()
     yield from _decimals()
+    yield from _amounts()

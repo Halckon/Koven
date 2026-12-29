@@ -90,11 +90,16 @@ def main(cli, output, suite):
     outputs = {
         "book": OUTPUTS,
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
-                   "map_iteration": b"USD\n12\n"},
+                   "map_iteration": b"USD\n12\n", "map_field": b"ab\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if suite == "ledger":
+        # Binding a field to a borrowed alias is a separate control, not
+        # the working alternative of passing the map to a read-only helper.
+        expected.add(root / "direct" / "map_alias.ko")
+        outputs["map_alias"] = outputs["map_field"]
     if suite == "book":
         expected.update(root / "direct" / (name + ".ko") for name in REJECTIONS)
     mismatch = expected.symmetric_difference(root.rglob("*.ko"))

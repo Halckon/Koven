@@ -70,7 +70,7 @@ def check(reference, candidate, out):
     print("commodity rejection controls", rejected)
     out.write_text(json.dumps(rows, indent=2) + "\n")
     print("terminal balances", len(rows) - len(failures), "/", len(rows), failures)
-    return int(len(rows) != 1158 or rejected != 9 or bool(failures))
+    return int(len(rows) != 1213 or rejected != 9 or bool(failures))
 
 
 if __name__ == "__main__":
