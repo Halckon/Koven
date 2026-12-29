@@ -1,0 +1,130 @@
+# Koven V1 真实程序复写发现的编译器问题
+
+**建议先处理 4 组所有权检查内部错误，再处理 11 组常见写法失败，最后补 3 组较窄的表达式组合。**
+这 18 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 18 个独立根因。
+
+基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
+复写截至 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
+本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
+
+| 顺序 | 当前风险 | 建议验收门槛 |
+|---|---|---|
+| P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
+| P1 · 11 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
+| P2 · 3 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
+
+建议第一批先把 01 到 04 的最小例加入前端回归，优先消除内部失败。第二批同步验证 07 的已有分支实现，分别处理 05、11、12 等错误出口问题。第三批收敛其余 P1 和 P2。
+
+优先级用于安排修复。P0 不代表已经观察到错误机器码或数据损坏。下文的“构建失败”均指前端 `check` 成功，原生 `build` 拒绝。除特别注明外，错误均在单文件和项目两种入口复现。
+
+## P0　所有权检查内部错误
+
+| 编号 | 程序、触发条件与直接证据 | 现象 | 已验证的绕路和代价 |
+|---|---|---|---|
+| 01 | Ledger 同时传递 `entries[i].name` 和 `entries[i].posts[j]`。[原例](../../docs/archive/specs/1437-ledger-reports-and-word-counts.md) | `invalid compilation-unit argument place 17:18`。下标、字段、再下标的组合不能作为调用实参。见[当前位置表示](../../docs/architecture/indexed-copy-field-read.md) | 先把一条 Entry 交给函数，再读两个字段，输出 `lot42`。增加辅助调用，无需复制整个列表 |
+| 02 | 从 [tsort 原例](https://github.com/Halckon/Koven/blob/1acda016f2784af1ed9c27faf22a32bf3b045143/bench/v1/repro/map_index.ko)扩展。Map 键来自列表元素字段，例 `ids[tokens[pos()].name]`、`tokens[pos()].name in ids`。[原始边界](../../docs/archive/specs/1424-v1-survey-repairs.md) | `deferred codegen facts`。把第一个表达式的下标改为常量 0 仍失败。已修的 `ids[tokens[0]]` 不含字段 | 成员判断改为 `ids.contains(tokens[pos()].name)`，取值先复制键再下标查询。两条路径都只打印一次 `read`。复制字符串有成本，直接借用该动态字段另报 L0162 |
+| 03 | Rust Book HTTP 服务器接受连接的循环，在短路条件中使用 `connection.error`。[直接](book-probes/direct/reduced.ko) · [替代](book-probes/alternative/reduced.ko) | `deferred codegen facts`。探针入口为空，只能证明编译阶段差异 | 在 Err 分支先绑定错误再判断。增加局部绑定，真实连接另见[线程池回放](../../docs/archive/specs/1498-v1-rust-book.md) |
+| 04 | 从服务器问题另行缩减出的资源类。局部对象带 `deinit`，仅在一个分支移走。[原例说明](../../docs/archive/specs/1498-v1-rust-book.md) | 常量与动态条件都报 `deferred codegen facts`。移除析构、两臂均移动或不移动时可运行，不能由同一错误文本断定与 03 同根 | 在本例中给移动分支加提前返回能构建并运行。只有无需执行后续逻辑时才可这样写。修复时应额外断言两条路径都只析构一次 |
+
+### 可直接保存为单文件的两个 P0 例子
+
+02 的 `pos()` 带可见副作用。修复后应依次打印 `read` 和 `1`，且只求值一次。
+
+```kotlin
+class Token(val name: String)
+fun pos(): Int {
+    println("read")
+    return 0
+}
+fun main(): Unit {
+    val ids = mapOf("alpha" to 1)
+    val tokens = listOf(Token("alpha"))
+    val n = ids[tokens[pos()].name] ?: -1
+    println(n.toString())
+}
+```
+
+04 即使运行时传入 false，也在静态检查阶段失败。
+
+```kotlin
+class Item { deinit() {} }
+fun work(take: Boolean): Unit {
+    val item = Item()
+    if (take) { val x = item }
+}
+fun main(): Unit { work(false) }
+```
+
+## P1　常用写法被拒绝
+
+| 编号 | 受影响程序与复现 | 失败阶段和定位 | 已验证的绕路及代价 |
+|---|---|---|---|
+| 05 | b3sum、jq、Ledger 等命令行错误处理。[末位条件参数](lowering/arg_last.ko)、[后续分支](lowering/second_empty.ko)、[错误选择](lowering/error_detail.ko)、[用法提示](lowering/usage_prefix.ko)、[写 stderr](lowering/detail.ko)、[相邻赋值](lowering/assign_exit.ko) | 条件字符串与 `Nothing` 出口组合，六个直接例均构建报 `InvalidModel`。尚未证明共享同一个控制流错误 | [先绑定实参](lowering/bound_arg.ko)、[提前退出](lowering/early_error.ko)、[分支赋值](lowering/assign_exit_alt.ko)或[提取 Unit 函数](lowering/detail_alt.ko)。需改控制流或增加调用 |
+| 06 | Ledger 成本分摊、clox 捕获计数。[整根 inout 容器](iteration_probe.py)和[对象的列表字段](clox-probes/direct/inout_loop.ko)直接 `for` | `MutableList`、`List`、`Array` 全部构建报 `UnsupportedNode`。已定位[独占访问迭代限制](../../docs/archive/specs/1526-v1-program-replay.md)及[字段变体](../../docs/archive/specs/1501-v1-clox-repl.md) | [传给只读函数](clox-probes/alternative/inout_loop.ko)。MutableList 和 Array 也可用下标。List 另见 16 |
+| 07 | Ledger 期初余额、报价和报表选项。Map 在 [inout](ledger-probes/direct/map_iteration.ko)、[类值](ledger-probes/direct/quote_slot.ko)、[字段](ledger-probes/direct/map_field.ko)、[借用别名](ledger-probes/direct/map_alias.ko)上解构遍历 | 四种均构建报 `UnsupportedNode`。[另一分支](../../docs/archive/specs/1530-v1-ledger-report-coverage.md)已验证普通 inout、字段和别名，当前主干四种仍拒绝 | [只读形参](ledger-probes/alternative/quote_slot.ko)输出 `AAPL`。不复制表，仍有线性扫描。优先复用已验证实现，类值版另验 |
+| 08 | GoAWK 错误路径。稳定 Result 在[局部短路或](goawk-probes/direct/short_or.ko)、[参数短路或](goawk-probes/direct/param_or.ko)和[参数守卫返回](goawk-probes/direct/param_split.ko)后读取 error | 唯一一组在普通前端诊断阶段列为 P1 的问题。三例均报 L0113。[Guide 06](../../docs/guide/06-blocks-control-flow.md)规定短路右侧接收左侧为假的事实。需要区分短路传递和参数守卫后的剩余 case 证明 | 局部量用[分开的守卫](goawk-probes/alternative/short_or.ko)。参数用[穷尽 when](goawk-probes/alternative/param_split.ko)或正向判型。无需复制载荷 |
+| 09 | Rust Book 线程池。[接收带 String 的 value class](book-probes/direct/basic.ko)后在非空分支读字段 | 通道例构建报 `UnsupportedNode`，改读数字字段仍失败。去掉通道、直接构造可空值会报 `InvalidModel / MissingFact`。两个失败点需分别回归 | [非空分支重新绑定](../../docs/archive/specs/1498-v1-rust-book.md)再读，保留值类并输出 `ok`。改普通 class 也能通过，但会改变对象表示 |
+| 10 | Rust Book 线程池。[下标调用 inout 方法](book-probes/direct/index-mini.ko)、[队列元素直接 send](book-probes/direct/send-index.ko) | 均构建报 `UnsupportedNode`。数组上的可变方法也失败。本次两个只读 `Peer.number()` 对照已恢复 | [取出修改再放回](book-probes/alternative/index-mini.ko)会移动元素，实际列表还要保持原顺序。send 可[借用给函数](book-probes/alternative/send-index.ko) |
+| 11 | xsv 索引错误。[if 生成带 String 的 Result](xsv/probes/direct.ko)，判型后无条件退出 | [最小例](xsv/probes/minimal.ko)和实际形态均构建报 `InvalidModel`。[断点](../../docs/archive/specs/1502-v1-xsv-join.md)曾观测 SSA 所有权校验 `ValueUnavailable`，更早的错误消费位置待查 | [独立函数返回 Result](xsv/probes/alternative.ko)，输出 `e`。与 05 分开验收 |
+| 12 | clox 求值器。[分支借用后返回](clox-probes/direct/borrow_try.ko)，另一条路径随后使用 `?` | 构建报 `UnsupportedNode`。[历史断点](../../docs/archive/specs/1501-v1-clox-repl.md)发现已返回分支的借用结束位置与当前错误传播点不符 | [把借用提到判断前](clox-probes/alternative/borrow_try.ko)，输出 3 和 0。延长源码借用范围，需检查中间是否有写入 |
+| 13 | LevelDB 日志恢复。[this.latest.requireValue](leveldb-probes/direct/map_receiver.ko) 的接收者是 Map 字段 | 构建报 `UnsupportedNode`。[历史断点](../../docs/archive/specs/1501-v1-clox-repl.md)定位到字段接收者未通过借用来源检查。与 14 的键表达式不同 | [将 Map 借给自由函数](leveldb-probes/alternative/map_receiver.ko)，输出 `ok`，不复制整张表 |
+| 14 | Ledger 换算。[if 或 while 中以 a.next 查表](map_key_probe.py)，随后重新赋值给 a | 两个变体均构建报 `UnsupportedNode`。无循环、无重赋值的独立缩减现在能运行，不能把所有字段查键都标为失败 | `borrow val key = a.next` 后查表或显式 clone，两版均输出 3。优先局部借用，成本证据见下 |
+| 15 | GoAWK 路径拼接。[buildString 内直接遍历 parts.success](goawk-probes/direct/split_parts.ko) | 前端已接受载荷，构建报 `UnsupportedNode`。与 08 的类型检查拒绝分属不同阶段 | [先绑定局部量再遍历](goawk-probes/alternative/split_parts.ko)，两个入口均输出 `ab`，无需再创建列表 |
+
+## P2　局部表达式组合
+
+| 编号 | 受影响程序与复现 | 失败与可用对照 |
+|---|---|---|
+| 16 | Ledger 容器探针中的 [inout List 下标读取](iteration_probe.py) | 直接读两个元素、下标循环均构建报 `UnsupportedNode`。单读 size 可运行，MutableList 与 Array 的下标版本均输出 3。只读场景去掉 inout。不可用“改下标循环”笼统解决 06 |
+| 17 | Ledger [函数返回值字段链](map_key_probe.py) `make().n.toString()` | 构建报 `UnsupportedNode`。先绑定返回对象或先保存数字字段都输出 3。直接构造 `Value(3L).n.toString()` 已可运行 |
+| 18 | 枚举载荷。[正向判型后加括号](../../docs/archive/specs/1424-v1-survey-repairs.md) | 在 `enum class E { A, B(b: Int) }` 上，`if (x is E.B) return (x).b` 构建报 `UnsupportedNode`，去掉括号后输出 42。与守卫合流丢失证明的旧问题不同 |
+
+## 哪些已有修复证据
+
+- [冻结 V1 的 33 个编译器原例](../../docs/archive/specs/1424-v1-survey-repairs.md)按 11 类修复。原先有 3 个检查阶段内部错误、3 个前端误拒、[5 个 InvalidModel、22 个 UnsupportedNode](https://github.com/Halckon/Koven/blob/1acda016f2784af1ed9c27faf22a32bf3b045143/bench/v1/repro_cases.py#L40-L70)。覆盖了元素投影、Map 查询借用、替换顺序与析构、借用和循环退出、字段容器、字符串重借用、枚举载荷、临时对象及同步闭包。归档已逐例验收，**本轮没有重跑该历史集合**。同一归档后续还记录可空错误字段传参、枚举守卫后重复判型的修复。
+- [Ledger 临时行序列](ledger-probes/direct/lines.ko)中提前返回并传入 inout，现已输出 `ok`。[前后同源记录](../../docs/archive/specs/1534-v1-ledger-eval.md)中，54 次观测只有此例的两种入口从构建拒绝转为运行。
+- [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
+- 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
+
+## 不计入上述 18 组
+
+| 类型 | 证据和边界 |
+|---|---|
+| 语言或借用能力范围 | Ledger [深层字段比较](ledger-probes/direct/nested.ko)和[正则外层元素借用后内层迭代](../../docs/archive/specs/1473-v1-record-replay.md)报 L0164，已有结构化拒绝。分别把 Entry 或容器传给辅助函数。与 01 的内部错误区别处理。常量 `while (true)` 的返回检查 L0088 可用[显式 loop](lowering/loop_direct.ko)或补末尾返回，按[现有规则](../../docs/archive/specs/1534-v1-ledger-eval.md)单列 |
+| 按设计拒绝及待明确合同 | [按值移出 MoveOnly Map 元素](ledger-probes/direct/map_index.ko)报 L0136，使用 requireValue 借用。跨线程交付借用值、无可转移证明的闭包、复制 Receiver 均不能当作编译器缺陷。TcpStream 跨线程的资源约束仍需单独明确，见[原书线程池](../../docs/archive/specs/1498-v1-rust-book.md) |
+| 标准库与运行时 | [getenv](book-probes/direct/env.ko) 未导出，wc 还缺描述符元数据，普通文件列宽仍需宿主提示。缺失路径和非目录共用 NotFound，GoAWK 要回查父目录。clox 实时输入无法保留全部行终止和非法字节。字符分类在导入 koven.text 后可用。见[程序边界](coverage.md) |
+| 复写差异和性能线索 | Ledger 金额、Kilo 编辑、GoAWK 文件保护差异需分别对照上游。PLB2 的[调试槽写入及离线优化](../../docs/archive/specs/1528-v1-stream-costs.md)是性能调查，尚不能据此断言默认构建生成错误结果 |
+
+## 绕路代价与复测方法
+
+[Ledger 查键历史数据](../../docs/archive/specs/1497-v1-exchange-patterns.md)中，每批 20 万次查找，借用键和复制键的中位耗时分别为 41.31 对 44.84 ms、39.72 对 47.62 ms，样本有噪声。
+这两组都是绕路实现，直接写法无法构建，不能计算相对于直接写法的损失。其他条目只记录已见的额外操作，不把源码调用层数直接换算成运行耗时。
+
+在包含本批复写的仓库根目录执行，`CLI` 指向候选 kovenc。以下只运行定向探针，不启动性能测试。
+
+```sh
+d=bench/v1-repairs
+out=$(mktemp -d)
+python3 -B "$d/book_probes.py" "$CLI" "$out/book.json"
+for suite in ledger leveldb clox goawk; do
+    python3 -B "$d/book_probes.py" "$CLI" "$out/$suite.json" "--$suite"
+done
+python3 -B "$d/iteration_probe.py" "$CLI" "$out/iteration.json"
+python3 -B "$d/map_key_probe.py" "$CLI" "$out/keys"
+python3 -B "$d/conditional_exit.py" "$CLI" "$out/conditional.json"
+python3 -B "$d/conditional_exit.py" "$CLI" "$out/ledger_exit.json" --ledger
+python3 -B "$d/xsv/verify_probes.py" "$CLI" "$out/xsv.json"
+```
+
+**脚本退出 0 只说明结果符合当前探针允许的范围。** 对每条检查 `check`、`build`、诊断与实际输出。直接实现能运行后再复核退出码、双流、文件结果、析构次数和带副作用表达式的求值次数。替代实现与负向样例必须保持原有结果。
+
+| 本次命令组 | 双入口观测数 | 结果 |
+|---|---:|---|
+| book / ledger / leveldb / clox / goawk | 24 / 26 / 4 / 8 / 16 | 36 次运行，22 次 UnsupportedNode，2 次检查内部错误，6 次 L0113，另 12 次按合同或能力边界拒绝 |
+| iteration / map_key | 30 / 12 | 26 次运行，16 次 UnsupportedNode |
+| conditional_exit 默认 / --ledger | 20 / 14 | 20 次运行，12 次 InvalidModel，2 次 L0088 |
+| xsv | 6 | 2 次运行，4 次 InvalidModel |
+
+表中共 160 次观测，84 次运行，38 次 UnsupportedNode，16 次 InvalidModel，2 次检查内部错误，6 次 L0113，另有 14 次规则或能力边界拒绝。仅 03 属于表内的检查内部错误，另外三组 P0 来自补充复测。
+
+另行核对的归档缩减、P0 例子与语法对照有重合，不累加到此表。首轮 Map 键探针在构建借用对照时超时，换用新输出目录重跑，最终 12 次结果均已取得。原生 Linux 只引用各批归档回执，未在该宿主重新执行本次整张清单。
