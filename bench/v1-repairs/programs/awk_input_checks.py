@@ -107,12 +107,16 @@ def invoke(exe, args, source, files, data, root):
     with tempfile.TemporaryDirectory(dir=root) as td:
         work = Path(td)
         (work/'script').write_text(source)
+        folders = {(work/name).parent for name in files if '/' in name}
+        for folder in folders:
+            folder.mkdir(exist_ok=True)
         for name,content in files.items():
             (work/name).write_bytes(content)
         p = subprocess.run([exe,*args], cwd=work, input=data, capture_output=True, timeout=4)
         if p.returncode < 0 or (work/'script').read_text() != source:
             raise ValueError((args, source, p))
-        state = {f.name:f.read_bytes().hex() for f in sorted(work.iterdir()) if f.name != 'script'}
+        state = {str(f.relative_to(work)): f.read_bytes().hex() for f in sorted(work.rglob('*'))
+                 if f != work/'script' and f not in folders}
         return dict(exit=p.returncode, stdout=p.stdout.hex(), stderr=p.stderr.hex(), files=state)
 
 

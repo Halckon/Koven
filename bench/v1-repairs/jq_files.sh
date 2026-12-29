@@ -10,9 +10,10 @@ cd "$OUT"
 mkdir receipts
 sha256sum jq "$JQ_REF" > receipts/executables.sha256
 for check in jq_file_checks jq_file_errors jq_atom_checks jq_escape_order jq_filter_checks \
-             jq_diagnostics jq_literals jq_decimals; do
+             jq_diagnostics jq_literals jq_decimals jq_decimal_compare; do
     python3 -B "$P/$check.py" "$JQ_REF" "$PWD/jq" "receipts/$check.json"
 done
+python3 -B "$P/jq_numeric_upstream.py" "$JQ_SRC" "$JQ_REF" "$PWD/jq" "receipts/jq_numeric_upstream.json"
 {
     python3 -B "$P/jq_raw_checks.py" "$PWD/jq" "$JQ_REF"
     python3 -B "$P/jq_input_checks.py" "$PWD/jq" "$JQ_REF"

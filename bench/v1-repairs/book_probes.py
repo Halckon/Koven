@@ -1,4 +1,4 @@
-"""Replay Rust Book, Ledger, LevelDB or clox source gaps in both CLI modes. Compiler fixes must run the same oracle."""
+"""Replay Rust Book, Ledger, GoAWK, LevelDB or clox source gaps in both CLI modes. Compiler fixes must run the same oracle."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -52,6 +52,11 @@ def probe(cli, path, project, work, outputs):
     rejection = REJECTIONS.get(name)
     if name == "map_index" and path.parent.name == "direct":
         rejection = ("expected", [("L0136", "cannot move MoveOnly map value by index; use requireValue or withValue")])
+    # A different failure phase is a regression, even if another suite
+    # permits that same lowering failure. A repaired compiler must run.
+    if (path.parent.parent.name == "goawk-probes" and path.parent.name == "direct"
+            and not (checked == built == CLEAN)):
+        rejection = ("flow", [("L0113", "enum case payload is not uniquely available in the current flow")])
     if rejection:
         category, expected = rejection
         if checked == built and checked[:2] == (1, b"") and not exe.exists():
@@ -89,6 +94,7 @@ def main(cli, output, suite):
     root = ROOT.with_name(suite + "-probes")
     outputs = {
         "book": OUTPUTS,
+        "goawk": dict.fromkeys(("short_or", "param_or", "param_split"), b"0\n1\n0\n"),
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
@@ -127,7 +133,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox"):
+    for name in ("ledger", "leveldb", "clox", "goawk"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")
