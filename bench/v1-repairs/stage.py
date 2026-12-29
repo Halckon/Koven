@@ -172,6 +172,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "3b5e67c5e1a7191399d8493fbb87734ad52380a80b648669abd88b2120d96638")
                     apply(("xsv-slice",),
                           "a9c6766e821b05e568a088155a1df9dff1bb5243f842956bdacbf2e81831a3cb")
+                    apply(("level-snapshot",),
+                          "e2d5799e9e4dd6f6ac3ec5ec747e1738f65a5012ae986062399d747972c1e1d2")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
