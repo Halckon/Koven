@@ -598,7 +598,7 @@ fun runScale(x: Int): Int = scale(x) + 3
         "default rooted.h must not be emitted when --header-name is set"
     );
     let header_text = fs::read_to_string(&custom_header).expect("read public_api.h");
-    assert!(header_text.contains("#ifndef KOVEN_ROOTED_H"));
+    assert!(header_text.contains("#ifndef KOVEN_ROOTED_"));
     assert!(header_text.contains("KOVEN_API int32_t rooted_run_scale(int32_t arg0);"));
 
     let archive = dist.join("librooted.a");

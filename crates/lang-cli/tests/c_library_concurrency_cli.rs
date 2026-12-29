@@ -312,14 +312,18 @@ fn cli_rejects_cpp17_keywords_stdint_typedefs_and_header_guard_macro_collisions_
     fs::write(&src, "fun f(x: Int): Int { return x + 1 }\n").expect("write ok.ko");
     let dist = temp.path().join("untouched_dist");
 
+    let my_math_guard = lang_codegen::c_abi::sanitize_library_header_guard("my-math");
+    let guard_export = format!("f:{my_math_guard}");
     for (export_arg, expected) in [
         ("f:class", "invalid C export identifier"),
         ("f:namespace", "invalid C export identifier"),
         ("f:nullptr", "invalid C export identifier"),
         ("f:KOVEN_API", "conflicts with Koven runtime"),
         ("f:int32_t", "conflicts with Koven runtime"),
+        ("f:intmax_t", "conflicts with Koven runtime"),
+        ("f:INT32_MAX", "conflicts with Koven runtime"),
         (
-            "f:KOVEN_MY_MATH_H",
+            guard_export.as_str(),
             "collides with generated header guard macro",
         ),
     ] {

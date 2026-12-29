@@ -721,8 +721,8 @@ fun norm2_sq(x: Int, y: Int): Int {
 
         let header = fs::read_to_string(out_dir.join("2d_math.h")).expect("read 2d_math.h");
         assert!(
-            header.contains("#ifndef KOVEN_2D_MATH_H"),
-            "numeric-leading lib name must sanitize to KOVEN_2D_MATH_H:\n{header}"
+            header.contains("#ifndef KOVEN_2D_MATH_"),
+            "numeric-leading lib name must sanitize to KOVEN_2D_MATH_<HASH>_H:\n{header}"
         );
 
         let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");

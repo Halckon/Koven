@@ -129,27 +129,101 @@ fn is_valid_c_identifier(name: &str) -> bool {
     )
 }
 
+fn is_stdint_or_stddef_reserved(name: &str) -> bool {
+    // Exact <stdint.h> / <stddef.h> typedefs and non-width macros
+    if matches!(
+        name,
+        "intmax_t"
+            | "uintmax_t"
+            | "intptr_t"
+            | "uintptr_t"
+            | "size_t"
+            | "ptrdiff_t"
+            | "max_align_t"
+            | "rsize_t"
+            | "NULL"
+            | "INTPTR_MIN"
+            | "INTPTR_MAX"
+            | "INTPTR_WIDTH"
+            | "UINTPTR_MAX"
+            | "UINTPTR_WIDTH"
+            | "INTMAX_MIN"
+            | "INTMAX_MAX"
+            | "INTMAX_C"
+            | "INTMAX_WIDTH"
+            | "UINTMAX_MAX"
+            | "UINTMAX_C"
+            | "UINTMAX_WIDTH"
+            | "PTRDIFF_MIN"
+            | "PTRDIFF_MAX"
+            | "PTRDIFF_WIDTH"
+            | "SIG_ATOMIC_MIN"
+            | "SIG_ATOMIC_MAX"
+            | "SIG_ATOMIC_WIDTH"
+            | "SIZE_MAX"
+            | "SIZE_WIDTH"
+            | "RSIZE_MAX"
+            | "WCHAR_MIN"
+            | "WCHAR_MAX"
+            | "WCHAR_WIDTH"
+            | "WINT_MIN"
+            | "WINT_MAX"
+            | "WINT_WIDTH"
+    ) {
+        return true;
+    }
+
+    // Width-parameterized <stdint.h> typedefs: int{,least,fast}{N}_t and uint{,least,fast}{N}_t
+    if let Some(stem) = name.strip_suffix("_t") {
+        let width = stem
+            .strip_prefix("int_least")
+            .or_else(|| stem.strip_prefix("uint_least"))
+            .or_else(|| stem.strip_prefix("int_fast"))
+            .or_else(|| stem.strip_prefix("uint_fast"))
+            .or_else(|| stem.strip_prefix("int"))
+            .or_else(|| stem.strip_prefix("uint"));
+        if matches!(width, Some("8" | "16" | "32" | "64")) {
+            return true;
+        }
+    }
+
+    // Width-parameterized <stdint.h> limit, constant, and width macros
+    for (prefixes, suffixes) in [
+        (
+            &["INT", "INT_LEAST", "INT_FAST"][..],
+            &["_MIN", "_MAX", "_WIDTH"][..],
+        ),
+        (
+            &["UINT", "UINT_LEAST", "UINT_FAST"][..],
+            &["_MAX", "_WIDTH"][..],
+        ),
+        (&["INT", "UINT"][..], &["_C"][..]),
+    ] {
+        for prefix in prefixes {
+            if let Some(rest) = name.strip_prefix(prefix) {
+                for suffix in suffixes {
+                    if let Some(width) = rest.strip_suffix(suffix)
+                        && matches!(width, "8" | "16" | "32" | "64")
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    false
+}
+
 fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
     name.starts_with("koven_")
         || name.starts_with("__koven_")
+        || name == "KOVEN_API"
+        || is_stdint_or_stddef_reserved(name)
         || matches!(
             name,
-            // Generated public header macro & <stdint.h>/<stddef.h> typedefs
-            "KOVEN_API"
-                | "int8_t"
-                | "uint8_t"
-                | "int16_t"
-                | "uint16_t"
-                | "int32_t"
-                | "uint32_t"
-                | "int64_t"
-                | "uint64_t"
-                | "intptr_t"
-                | "uintptr_t"
-                | "size_t"
-                | "ptrdiff_t"
-                // Common libc / POSIX symbols
-                | "abort"
+            // Common libc / POSIX symbols
+            "abort"
                 | "atexit"
                 | "calloc"
                 | "close"
@@ -195,7 +269,18 @@ pub(super) fn sanitize_header_guard(raw: &str) -> String {
     guard
 }
 
-/// Converts a library name (e.g., `my-math-2`) into a deterministic `KOVEN_<NAME>_H` header guard.
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Converts a library name (e.g., `my-math-2`) into a deterministic, collision-resistant
+/// `KOVEN_<NAME>_<FNV1A64_HEX>_H` header guard that distinguishes raw names such as
+/// `foo-bar`, `foo_bar`, and `Foo_bar`.
 #[must_use]
 pub fn sanitize_library_header_guard(lib_name: &str) -> String {
     let sanitized: String = lib_name
@@ -208,7 +293,8 @@ pub fn sanitize_library_header_guard(lib_name: &str) -> String {
             }
         })
         .collect();
-    format!("KOVEN_{sanitized}_H")
+    let hash = fnv1a_64(lib_name.as_bytes());
+    format!("KOVEN_{sanitized}_{hash:016X}_H")
 }
 
 #[cfg(test)]
@@ -224,15 +310,21 @@ mod tests {
         assert_eq!(sanitize_header_guard(""), "KOVEN_");
         assert_eq!(sanitize_header_guard("my-lib/v1"), "MY_LIB_V1");
         assert_eq!(sanitize_header_guard("KOVEN_DEMO_H"), "KOVEN_DEMO_H");
-        assert_eq!(
-            sanitize_library_header_guard("my-math-2"),
-            "KOVEN_MY_MATH_2_H"
-        );
-        assert_eq!(sanitize_library_header_guard("2d_math"), "KOVEN_2D_MATH_H");
-        assert_eq!(
-            sanitize_library_header_guard("demo_lib"),
-            "KOVEN_DEMO_LIB_H"
-        );
+
+        let g_math = sanitize_library_header_guard("my-math-2");
+        assert!(g_math.starts_with("KOVEN_MY_MATH_2_") && g_math.ends_with("_H"));
+        assert_eq!(g_math, sanitize_library_header_guard("my-math-2"));
+
+        let g_num = sanitize_library_header_guard("2d_math");
+        assert!(g_num.starts_with("KOVEN_2D_MATH_") && g_num.ends_with("_H"));
+
+        // Distinct raw library names that normalize to the same uppercase prefix must not collide.
+        let g_dash = sanitize_library_header_guard("foo-bar");
+        let g_under = sanitize_library_header_guard("foo_bar");
+        let g_case = sanitize_library_header_guard("Foo_bar");
+        assert_ne!(g_dash, g_under);
+        assert_ne!(g_under, g_case);
+        assert_ne!(g_dash, g_case);
     }
 
     #[test]
@@ -261,7 +353,25 @@ mod tests {
                 Err(CAbiError::InvalidCIdentifier(cpp_kw.to_owned()))
             );
         }
-        for header_reserved in ["KOVEN_API", "int32_t", "uint64_t", "size_t"] {
+        for header_reserved in [
+            "KOVEN_API",
+            "int32_t",
+            "uint64_t",
+            "intmax_t",
+            "uintmax_t",
+            "int_least16_t",
+            "uint_fast32_t",
+            "size_t",
+            "NULL",
+            "INT32_MAX",
+            "INT8_MIN",
+            "UINT64_C",
+            "INT_LEAST32_MAX",
+            "UINT_FAST64_MAX",
+            "INTMAX_C",
+            "SIZE_MAX",
+            "PTRDIFF_MIN",
+        ] {
             assert_eq!(
                 validate_c_export_symbol_name(header_reserved),
                 Err(CAbiError::RuntimeOrExternalSymbolConflict(

@@ -506,13 +506,11 @@ mod tests {
 
     #[test]
     fn header_guard_sanitizes_hyphens_into_valid_c_macro_identifier() {
-        assert_eq!(
-            sanitize_library_header_guard("my-math-2"),
-            "KOVEN_MY_MATH_2_H"
-        );
-        assert_eq!(
-            sanitize_library_header_guard("demo_lib"),
-            "KOVEN_DEMO_LIB_H"
+        let math = sanitize_library_header_guard("my-math-2");
+        assert!(math.starts_with("KOVEN_MY_MATH_2_") && math.ends_with("_H"));
+        assert_ne!(
+            sanitize_library_header_guard("foo-bar"),
+            sanitize_library_header_guard("foo_bar")
         );
     }
 
@@ -829,6 +827,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_reserved_and_duplicate_c_export_names_early() {
+        let demo_guard = format!("f:{}", sanitize_library_header_guard("demo"));
         for (export_arg, expected) in [
             ("f:123bad", "invalid C export identifier"),
             ("f:my-bad", "invalid C export identifier"),
@@ -842,8 +841,10 @@ mod tests {
             ("f:malloc", "conflicts with Koven runtime"),
             ("f:KOVEN_API", "conflicts with Koven runtime"),
             ("f:int32_t", "conflicts with Koven runtime"),
+            ("f:intmax_t", "conflicts with Koven runtime"),
+            ("f:INT32_MAX", "conflicts with Koven runtime"),
             (
-                "f:KOVEN_DEMO_H",
+                demo_guard.as_str(),
                 "collides with generated header guard macro",
             ),
         ] {

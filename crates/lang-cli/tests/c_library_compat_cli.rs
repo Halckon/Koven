@@ -417,8 +417,8 @@ fn cli_sanitizes_hyphenated_library_name_in_header_guard_for_c11_and_cpp17() {
 
     let header = fs::read_to_string(dist.join("my-math.h")).expect("read my-math.h");
     assert!(
-        header.contains("#ifndef KOVEN_MY_MATH_H") && header.contains("#define KOVEN_MY_MATH_H"),
-        "expected sanitized include guard KOVEN_MY_MATH_H:\n{header}"
+        header.contains("#ifndef KOVEN_MY_MATH_") && header.contains("#define KOVEN_MY_MATH_"),
+        "expected sanitized include guard KOVEN_MY_MATH_<HASH>_H:\n{header}"
     );
 
     // Include twice to verify header guard idempotence under strict C11 & C++17.
