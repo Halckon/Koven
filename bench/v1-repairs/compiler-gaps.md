@@ -16,6 +16,21 @@
 
 macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。P0 中仅 03 有两端证据，01、02、04 的最小例只在 macOS 复测。完整统计在文末。
 
+### 按真实程序查找
+
+| 涉及程序 | 问题编号及优先级 |
+|---|---|
+| Ledger | P0 01 嵌套下标实参。P1 05 错误退出、06 顺序容器迭代、07 Map 遍历、14 循环查键。P2 16 只读列表下标、17 返回值字段链 |
+| tsort | P0 02 下标元素字段作 Map 键 |
+| Rust Book HTTP 与线程池 | P0 03 短路读取错误、04 条件移动带析构的对象。P1 09 可空值类、10 下标接收者 |
+| clox | P1 06 列表字段迭代、12 借用与错误传播、19 Map 字段删除 |
+| GoAWK | P1 08 枚举证明、15 字符串构建时遍历载荷 |
+| b3sum、jq | P1 05 条件参数与错误退出 |
+| xsv、LevelDB | P1 11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询 |
+| 单独缩减的枚举例 | P2 18 括号包裹已判型的接收者 |
+
+同一编号可以涉及多个程序。有些问题来自对真实写法的进一步缩减，不能据此判定整个程序无法运行。
+
 ### 按失败阶段安排修复
 
 | 排查入口 | 对应编号 | 第一步 |
@@ -39,6 +54,12 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | 04 | 从服务器问题另行缩减出的资源类。局部对象带 `deinit`，仅在一个分支移走。[原例说明](../../docs/archive/specs/1498-v1-rust-book.md) | 常量与动态条件都报 `deferred codegen facts`。移除析构、两臂均移动或不移动时可运行，不能由同一错误文本断定与 03 同根 | 在本例中给移动分支加提前返回能构建并运行。只有无需执行后续逻辑时才可这样写。修复时应额外断言两条路径都只析构一次 |
 
 ### P0 最小复现
+
+[复测脚本](p0_probes.py)同时覆盖单文件和项目入口。01 对照 [嵌套实参](additional/nested.ko) 和 [浅层实参](additional/shallow.ko)，
+02 对照 [字段键](additional/index.ko) 和 [显式保存键](additional/tempkey.ko)，04 对照 [条件移动](additional/dynamic.ko)
+和 [分支提前返回](additional/resource_helper.ko)。03 复用上面的原书探针。
+16 份补充源码在 macOS 上得到 18 次检查内部错误和 14 次对照运行。04 使用空析构函数，只证明构建和退出行为。
+
 
 01 的直接写法如下。对照写法把 `entries[i]` 传给 `single(e: Entry, j: Int)`，在函数内调用 `show(e.name,e.posts[j])`。
 
@@ -145,7 +166,7 @@ clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可
 |---|---|
 | 语言或借用能力范围 | Ledger [深层字段比较](ledger-probes/direct/nested.ko)和[正则外层元素借用后内层迭代](../../docs/archive/specs/1473-v1-record-replay.md)报 L0164，已有结构化拒绝。分别把 Entry 或容器传给辅助函数。与 01 的内部错误区别处理。常量 `while (true)` 的返回检查 L0088 可用[显式 loop](lowering/loop_direct.ko)或补末尾返回，按[现有规则](../../docs/archive/specs/1534-v1-ledger-eval.md)单列 |
 | 按设计拒绝及待明确合同 | [按值移出 MoveOnly Map 元素](ledger-probes/direct/map_index.ko)报 L0136，使用 requireValue 借用。跨线程交付借用值、无可转移证明的闭包、复制 Receiver 均不能当作编译器缺陷。TcpStream 跨线程的资源约束仍需单独明确，见[原书线程池](../../docs/archive/specs/1498-v1-rust-book.md) |
-| 标准库与运行时 | [getenv](book-probes/direct/env.ko) 未导出，wc 还缺描述符元数据，普通文件列宽仍需宿主提示。缺失路径和非目录共用 NotFound，GoAWK 要回查父目录。clox 实时输入无法保留全部行终止和非法字节。字符分类在导入 koven.text 后可用。见[程序边界](coverage.md) |
+| 标准库与运行时 | [getenv](book-probes/direct/env.ko) 未导出，wc 还缺描述符元数据，普通文件列宽仍需宿主提示。缺失路径和非目录共用 NotFound，GoAWK、minigrep、[cat、tsort](programs/command-errors.patch) 要回查父目录。对符号链接或目录快照不完整时，只能保留粗略诊断。clox 实时输入无法保留全部行终止和非法字节。countwords 整体读入时必须等到 EOF 才能拒绝超长词。字符分类在导入 koven.text 后可用。见[程序边界](coverage.md) |
 | 复写差异和性能线索 | Ledger 金额、Kilo 编辑、GoAWK 文件保护差异需分别对照上游。PLB2 的[调试槽写入及离线优化](../../docs/archive/specs/1528-v1-stream-costs.md)是性能调查，尚不能据此断言默认构建生成错误结果 |
 
 ## 绕路代价与复测方法
@@ -158,6 +179,7 @@ clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可
 ```sh
 d=bench/v1-repairs
 out=$(mktemp -d)
+python3 -B "$d/p0_probes.py" "$CLI" "$out/p0.json"
 python3 -B "$d/book_probes.py" "$CLI" "$out/book.json"
 for suite in ledger leveldb clox goawk; do
     python3 -B "$d/book_probes.py" "$CLI" "$out/$suite.json" "--$suite"
@@ -180,7 +202,7 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 | conditional_exit 默认 / --ledger | 20 / 14 | 20 次运行，12 次 InvalidModel，2 次 L0088 |
 | xsv | 6 | 2 次运行，4 次 InvalidModel |
 
-第 19 组另行在 macOS ARM64 运行 4 次。直接写法的单文件构建退出 2、项目构建退出 1，替代写法均构建成功并运行。这 4 次未计入下述历史数据。
+第 19 组另行在 macOS ARM64 和原生 Linux x86_64 各运行 4 次。直接写法的单文件构建退出 2、项目构建退出 1，替代写法均构建成功并运行。这 4 次未计入下述历史数据。
 
 表中共 160 次观测，84 次运行，38 次 UnsupportedNode，16 次 InvalidModel，2 次检查内部错误，6 次 L0113，另有 14 次规则或能力边界拒绝。仅 03 属于表内的检查内部错误，另外三组 P0 来自补充复测。
 
@@ -194,3 +216,7 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 已对照 74 个输入文件摘要和上表全部 160 条观测。两端各条的阶段、诊断分类和运行结果一致，
 包括 03 的两次检查内部错误。补充 43 份源码的 86 次观测仍仅限 macOS，包含 01、02、04。
 这里的跨平台一致包括错误复现，不表示这些问题已修复。
+
+第 19 组的 [Actions 52481902181](https://github.com/Halckon/Koven/actions/runs/52481902181)
+使用验证提交 `fd5804dbf` 和累计复写 `2bf33b9ba`。已比对两端全部 4 次观测，包含源码摘要、检查与构建状态、失败阶段和替代写法输出。
+详见 [SPEC-1544 回执](../../docs/archive/specs/1544-v1-clox-and-ties.md)。

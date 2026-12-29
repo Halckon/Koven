@@ -1048,3 +1048,25 @@ receipts/partition.json 保留实际结果。门禁通过仍可能有明确登�
 - 原始字节复用 wire。输入各限 64 MiB，仍保留表和输出，含 BOM 的连接可能保留额外字符数组。
   未实现原版频数索引并行加速。输出与输入别名、缺失路径的错误文案、所有命令的全部
   非法参数未验证等价。xsv/probes 记录通过前端但构建报 InvalidModel 的写法与独立函数替代。
+
+## 文件错误与目录标准输入
+
+使用新导出目录，令 `p` 指向其 `bench/v1`，`up` 包含 sbase 的 cat、tsort 和 countwords 的
+simple.go 及其编译产物 `bin/countwords`。固定 sbase 为 `52f075d1`，countwords 为 `d8c5cf3a`。
+对照包括退出状态、标准输出、标准错误和写文件模式的实际字节。
+
+```sh
+out=$(mktemp -d)
+"$CLI" build "$p/cat.ko" -o "$out/cat"
+"$CLI" build "$p/tsort.ko" -o "$out/tsort"
+"$CLI" build --project "$p/text/project.toml" --entry countwords.run -o "$out/countwords"
+python3 -B "$p/cat_checks.py" "$out/cat" "$up/sbase/cat"
+python3 -B "$p/cat_paths.py" "$up/sbase/cat" "$out/cat" "$out/cat-paths.json"
+python3 -B "$p/tsort_checks.py" "$out/tsort"
+python3 -B "$p/tsort_graph_checks.py" "$out/tsort" "$up/sbase/tsort"
+python3 -B "$p/tsort_paths.py" "$up/sbase/tsort" "$out/tsort" "$out/tsort-paths.json"
+python3 -B "$p/countwords_checks.py" "$out/countwords" "$up"
+```
+
+两份路径报告中 `host` 单列，允许保留已知诊断或与上游一致，仍检查状态、双流和意外文件。
+严格项按 [核查表](coverage.md) 统计。所有权检查的直接例与对照另见[编译器问题](compiler-gaps.md)。

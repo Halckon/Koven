@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1272 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1273 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1748,7 +1748,8 @@
   <path d="M 1236 4974 C 1236 5006, 1500 5024, 1500 5056" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1500 5130 C 1500 5162, 1236 5180, 1236 5212" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1236 5286 C 1236 5318, 2292 5336, 2292 5368" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 2412 5405 C 71764 5405, 71764 5561, 141116 5561" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 5442 C 2292 5474, 1764 5492, 1764 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 5561 C 71500 5561, 71500 5717, 141116 5717" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7478,8 +7479,12 @@
   <text x="2292" y="5391" text-anchor="middle" font-size="13">SPEC-1543</text>
   <text x="2292" y="5409" text-anchor="middle" font-size="13">V1 minigrep 路径</text>
   <text x="2292" y="5427" text-anchor="middle" font-size="13">和 jq 程序名</text>
-  <rect x="141116" y="5524" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="5547" text-anchor="middle" font-size="13" font-weight="600">SPEC-1544</text>
-  <text x="141236" y="5565" text-anchor="middle" font-size="13">V1 clox 交互标量与同</text>
-  <text x="141236" y="5583" text-anchor="middle" font-size="13">键行选择</text>
+  <rect x="1644" y="5524" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="5547" text-anchor="middle" font-size="13">SPEC-1544</text>
+  <text x="1764" y="5565" text-anchor="middle" font-size="13">V1 clox 交互标量与同</text>
+  <text x="1764" y="5583" text-anchor="middle" font-size="13">键行选择</text>
+  <rect x="141116" y="5680" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="5703" text-anchor="middle" font-size="13" font-weight="600">SPEC-1545</text>
+  <text x="141236" y="5721" text-anchor="middle" font-size="13">V1 命令行文件错误与标准输</text>
+  <text x="141236" y="5739" text-anchor="middle" font-size="13">入</text>
 </svg>

@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1544：V1 clox 交互标量与同键行选择](1544-v1-clox-and-ties.md)。
 - [SPEC-1543：V1 minigrep 路径和 jq 程序名](1543-v1-command-inputs.md)。
 - [SPEC-1542：V1 Ledger 会话名称与金额诊断](1542-v1-ledger-session.md)。
 - [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。

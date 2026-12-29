@@ -1,6 +1,6 @@
 # V1 真实程序核查表
 
-下表以 SPEC-1539 为基线，14 个领域的 28 个目标共用 24 个冻结构建入口。下表列出各批定向回放的历史结果。
+14 个领域的 28 个目标共用 24 个冻结构建入口。下表以 SPEC-1539 为起点。后续每批只更新所测范围，增量见表后记录。
 各批输入与版本不同，部分样本重叠，不能相加或视为同一版本的全量验收。
 
 按[回放说明](README.md)用 [stage.py](stage.py) 从验证提交 `1acda016f2784af1ed9c27faf22a32bf3b045143`
@@ -15,11 +15,11 @@
 | 领域 | 目标 | 冻结入口 | 转接或扩展 | 回放驱动 | 历史证据与边界 |
 |---|---|---|---|---|---|
 | 算法 | `sort` | `text/linesort.run` | 字节直出，文件转接用 `--bytes-to` | [byte_replay.py](programs/byte_replay.py) | [1444](../../docs/archive/specs/1444-survey-byte-streams.md) macOS 原始字节 27/27。诊断中的文件名仍用 UTF-8。 |
-| 算法 | `tsort` | `tsort.ko` | 直出及 `--bytes-to` | [tsort_checks.py](programs/tsort_checks.py)、[tsort_graph_checks.py](programs/tsort_graph_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 12 组字节、12 组图均验双路径，另验 512 个边集。异常路径及目录输入仍有诊断差异。 |
-| 数据结构 | `countwords` | `text/countwords.run` | 标准输入，语料经 `normalize.py` 归一 | [countwords_checks.py](programs/countwords_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 十倍语料 32,187 行匹配，允许同频组内换序。超长词拒绝时机与超过 64 MiB 的输入仍有差异。 |
+| 算法 | `tsort` | `tsort.ko` | 直出及 `--bytes-to` | [tsort_checks.py](programs/tsort_checks.py)、[tsort_graph_checks.py](programs/tsort_graph_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 12 组字节、12 组图均验双路径，另验 512 个边集。[1545 路径](programs/tsort_paths.py)两种入口各 51/51。另有 5 条宿主边界单列。 |
+| 数据结构 | `countwords` | `text/countwords.run` | 标准输入，语料经 `normalize.py` 归一 | [countwords_checks.py](programs/countwords_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 十倍语料 32,187 行匹配，允许同频组内换序。1545 目录标准输入与空白边界匹配。超长词拒绝时机与超过 64 MiB 的输入仍有差异。 |
 | 数据结构 | `beanstalkd` → `service` | `network/server.run`（`jobs`） | `jobs --serve` 配合 `--wal` | [wal_replay.py](programs/wal_replay.py)、[wal/replay.py](wal/replay.py) | [1424](../../docs/archive/specs/1424-v1-survey-repairs.md) v5/v7 日志六对交叉恢复通过。旧断言要求无引号，双方均带引号，未验断电。 |
 | POSIX | `wc` | `text/wc.run` | 显式 `--utf8`、`--regular-stdin` | [wc_checks.py](programs/wc_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 核对 36 条字节、1 条多文件和 33 条 UTF-8 样本，含 0xA0。未读取 POSIXLY_CORRECT。 |
-| POSIX | `cat` | `cat.ko` | 直接写标准输出 | [cat_checks.py](programs/cat_checks.py) | [1527](../../docs/archive/specs/1527-v1-input-replay.md) 33 条命令、60 条扩展和 11 条流与错误对照通过。每文件整体读入，上限 64 MiB。 |
+| POSIX | `cat` | `cat.ko` | 直接写标准输出 | [cat_checks.py](programs/cat_checks.py) | [1527](../../docs/archive/specs/1527-v1-input-replay.md) 33 条命令、60 条扩展和 11 条流与错误对照通过。[1545 路径](programs/cat_paths.py)56/56。每文件整体读入，上限 64 MiB。 |
 | 线程 | `mapreduce` | `mapreduce.ko` | 另验 `--channel`、`--after-join` | [mapreduce_oracle.py](programs/mapreduce_oracle.py) | [1533](../../docs/archive/specs/1533-v1-mapreduce-events.md) 三模式 288 次事件与求和通过。默认模式用写线程串行输出，长行无跨线程原子性保证。 |
 | 线程 | `pigz` → `minigzip` | `codec/gzip.run`（`--parallel`） | 复用冻结入口，解压另有 `gzip.unpigz` | [gzip_checks.py](programs/gzip_checks.py)、[byte_replay.py](programs/byte_replay.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) macOS 复跑 make test 和 13 项独立检查。Linux 未复跑完整配方。 |
 | 文本 | `minigrep` | `text/minigrep.run` | 原样 `minigrep.book`，忽略大小写用 `minigrep.testInsensitive`，冻结入口转接 `--ignore-case` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 原样 CLI 14/20，分支和转接各 14/14。差异为四项环境变量和两项路径诊断。 |
@@ -101,3 +101,18 @@
 说明为何通过可变形参清除失活标量。原先依赖无损读取字节和行尾的实时输入差异另列。
 [同值选择](programs/sort_representative_checks.py)在 macOS 复现了两条旧差异，52 条中
 12 条完全匹配，另 40 条的数值键均为零，但原程序与复写保留了不同的行。
+
+[原生 Linux](../../docs/archive/specs/1544-v1-clox-and-ties.md)的 52 条代表行全部匹配，Koven 两端保留的行相同。
+
+## SPEC-1545 文件错误与目录标准输入
+
+macOS ARM64 下以同一组父路径分别验证 cat 和 tsort。前者还比较出错后继续读文件、合并追加和重复标准输入，
+严格匹配从 28/56 提升到 56/56。后者直出、写文件两种模式各从 36/51 提升到 51/51。
+tsort 循环图单独比较双流。合并输出时 `b c c b` 的诊断与顶点顺序仍不同。
+两者各另有 5 条诊断未对齐，分别涉及指向文件的软链、大小写别名、Unicode 别名、循环链接和超长名称。
+目录回查只在缺失错误后执行，按组件向上查找，每次最多列 8192 项。它会增加目录系统调用和临时分配，
+无法保证目录在两次访问之间不变。识别非空目录依赖当前标准库的条目超限描述，以区别宿主资源超限。
+
+countwords 的 22 条既有输入、18 条扩展和目录标准输入分别与 Go 对照。同频词允许交换位置。
+目录类型要额外检查标准输入路径，在 Darwin 还可能枚举描述符。只写管道的错误文字和开放管道中
+65536 字节长词的拒绝时机仍有差异。整体读入没有解决流式处理问题。本批未测耗时。
