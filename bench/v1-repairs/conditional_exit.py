@@ -24,20 +24,35 @@ def probe(cli, path, project, work):
                             'language-version = "1"\nname = "probe"\nsource-roots = ["src"]\n')
         args = ["--project", manifest]
     checked = execute(cli, "check", *args)
-    if checked != (0, b"", b""):
-        raise ValueError((path, checked))
     if project:
         args += ["--entry", "app.main"]
     app = work/"probe"
     code, out, err = execute(cli, "build", *args, "-o", app)
     case = path.stem
-    result = dict(source=sha256(source).hexdigest(), check=0, build=code)
-    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix") and code == (1 if project else 2) and not app.exists() and not out
+    result = dict(source=sha256(source).hexdigest(), check=checked[0], build=code)
+    if case == "loop" and checked[0] != 0:
+        if (checked == (code, out, err) and code == 1 and not out and not app.exists()
+                and err.count(b"error[") == 1 and b"error[L0088]" in err
+                and b"non-Unit function can reach the end of its body" in err):
+            return dict(result, result="L0088")
+        raise ValueError((case, checked, code, out, err))
+    if checked != (0, b"", b""):
+        raise ValueError((path, checked))
+    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix", "detail") and code == (1 if project else 2) and not app.exists() and not out
             and err == (b"error: project build failed: " if project else b"error: native build failed: ")
             + b"native object InvalidModel: frontend lowering failed with InvalidModel\n"):
         return dict(result, result="InvalidModel")
     if code or out or err or not app.is_file():
         raise ValueError((path, code, out, err))
+    if case in ("detail", "detail_alt"):
+        for args, prefix in (([], b"error: invalid\n"), (["raw"], b"")):
+            if execute(app, *args) != (1, b"", prefix + b"invalid\n"):
+                raise ValueError((case, args))
+        return dict(result, result="ran", inputs=2)
+    if case in ("loop", "loop_alt", "loop_direct"):
+        if execute(app) != (0, b"1\n", b""):
+            raise ValueError(case)
+        return dict(result, result="ran", inputs=1)
     expected = {"arg_last": b"xa\n", "bound_arg": b"xa\n", "arg_first": b"ax\n"}
     messages = [b"right: yb\n", b"right: ya\n", b"left: xb\n", b"left: xa\n"] if case == "pairfnhelper" else [b""]
     if case in ("usage_prefix", "assigned_prefix"):
@@ -59,10 +74,15 @@ def probe(cli, path, project, work):
 
 
 if __name__ == "__main__":
-    cli, output = (Path(arg).resolve() for arg in sys.argv[1:])
+    cli, output = (Path(arg).resolve() for arg in sys.argv[1:3])
+    if sys.argv[3:] not in ([], ["--ledger"]):
+        raise SystemExit("expected COMPILER OUTPUT [--ledger]")
     report = {}
-    for name in ("second_empty", "order_swap", "arg_last", "arg_first", "bound_arg", "pairfnhelper",
-                 "error_detail", "early_error", "usage_prefix", "assigned_prefix"):
+    names = ("second_empty", "order_swap", "arg_last", "arg_first", "bound_arg", "pairfnhelper",
+             "error_detail", "early_error", "usage_prefix", "assigned_prefix")
+    if sys.argv[3:]:
+        names = ("detail", "detail_alt", "loop", "loop_alt", "loop_direct")
+    for name in names:
         path = Path(__file__).resolve().parent/"lowering"/(name+".ko")
         for mode in ("single", "project"):
             with tempfile.TemporaryDirectory() as tmp:
