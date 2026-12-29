@@ -18,7 +18,7 @@ use crate::ssa::{
 #[derive(Clone, Copy, Debug)]
 pub(in crate::ssa::refine::build) struct MutationOwner {
     pub(in crate::ssa::refine::build) slot: Slot,
-    nullable: Option<(UnitSymbolId, Slot, SsaTypeId)>,
+    pub(in crate::ssa::refine::build) nullable: Option<(UnitSymbolId, Slot, SsaTypeId)>,
 }
 
 impl Builder<'_, '_> {

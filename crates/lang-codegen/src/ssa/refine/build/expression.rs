@@ -521,7 +521,9 @@ impl Builder<'_, '_> {
         let Some(fact) = self.inputs.typed.non_null_use(self.unit(root)) else {
             return Ok(None);
         };
-        if !self.move_only(self.c(fact.narrowed_type())) {
+        if !self.move_only(self.c(fact.narrowed_type()))
+            || self.opened_container(fact.symbol(), fact.narrowed_type())?
+        {
             return Ok(None);
         }
         let view = if let Some(witness) = self.inputs.scoped_when_use(self.unit(root)) {

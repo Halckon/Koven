@@ -4,6 +4,7 @@ mod advanced_delivery;
 pub(in crate::ssa::refine) mod first_borrowed_rebind;
 mod mixed_break;
 mod named_range_return;
+mod opened_container;
 mod retained_provider;
 mod selected_owned_loop;
 use selected_owned_loop::FirstDelivery;
@@ -52,6 +53,12 @@ impl Builder<'_, '_> {
                 && span.end() <= loop_span.end()
             {
                 reassigned.extend(self.mutated_root(expression, node.payload()));
+                // 写元素内字段或以元素作接收者，同样要取出判空容器的载荷。
+                reassigned.extend(
+                    self.mutated_receiver(expression, node.payload())
+                        .and_then(|receiver| self.inputs.element_path(receiver))
+                        .and_then(|path| self.container_binding(path.container)),
+                );
             }
             if loop_span.source_id() == span.source_id()
                 && loop_span.start() <= span.start()
@@ -298,9 +305,13 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let held = self.held_containers.len();
-        let lowered = self.provider_for(statement, source, loop_body, span);
+        let opened = self.open_iterated_container(source, span)?;
+        let lowered = self.provider_for(statement, source, loop_body, span)?;
         self.held_containers.truncate(held);
-        lowered
+        if let Some(opened) = opened {
+            self.close_iterated_container(opened, span)?;
+        }
+        Ok(lowered)
     }
 
     fn provider_for(
