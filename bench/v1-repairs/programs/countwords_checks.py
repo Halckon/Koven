@@ -28,6 +28,9 @@ def original(base):
 
 def extra():
     yield "empty", b"", False
+    # The Scanner limit applies to the pending word, not skipped whitespace.
+    yield "long-space", b" " * 65537 + b"B b", False
+    yield "long-unicode-space", "\u3000".encode() * 21846 + b"x X", False
     yield "ties", b"z b Z y b X x Y a a A f g h d d", False
     yield "nul", b"\0a \0A \0b x\0y X\0Y x\0z", False
     yield "controls", b"x\x1cy \x1dy a\x1eb A\x1eB c\x1f", False
@@ -49,6 +52,15 @@ def extra():
 def run(exe, data):
     p = subprocess.run([exe], input=data, capture_output=True, timeout=180)
     return p.returncode, p.stdout, p.stderr
+
+
+def directory_input(exe, directory):
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        p = subprocess.run([exe], stdin=fd, capture_output=True, timeout=5)
+        return p.returncode, p.stdout, p.stderr
+    finally:
+        os.close(fd)
 
 
 def open_pipe(exe):
@@ -84,7 +96,7 @@ def check(args):
                    or len(legacy["small"]) != 22):
         raise ValueError("reference changed since the prior replay")
     failures = 0
-    for label, cases, count in (("original", original(base), 22), ("extra", extra(), 16)):
+    for label, cases, count in (("original", original(base), 22), ("extra", extra(), 18)):
         passed = 0
         for total, (name, data, invalid) in enumerate(cases, 1):
             code, out, err = run(ref, data)
@@ -105,6 +117,12 @@ def check(args):
             raise ValueError(("case inventory", label, total))
         print(label, passed, "/", total)
         failures += total - passed
+    expected = directory_input(ref, base)
+    if expected != (1, b"", b"read /dev/stdin: is a directory\n"):
+        raise ValueError("unexpected Go directory input result")
+    actual = directory_input(args.candidate, base)
+    print("directory stdin", actual == expected)
+    failures += actual != expected
     if args.corpus:
         data = (base / "kjvbible.txt").read_bytes() * 10
         golden = (base / "output.txt").read_bytes()

@@ -166,6 +166,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "462bdd577745c5f6ac90eae9d8d83cb92721d900d473e29846368ca1759355a1")
                     apply(("clox-inactive",),
                           "c2600ef1292ab668e28b588189b567332d9ad60ade703cdbac3c521726ad8174")
+                    apply(("command-errors",),
+                          "07119ec16b34fce0d83fc3e163a5f747dc91f988157f98888cef98592a44e393")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
