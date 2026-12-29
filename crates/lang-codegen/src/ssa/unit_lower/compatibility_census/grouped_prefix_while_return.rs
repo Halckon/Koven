@@ -1,5 +1,5 @@
 //! Actual ordinary default Unit route of the existing native prefix/while fixtures.
-//! Keep the original forced-native counterpart independently.
+//! Keep the original native counterpart independently, using the default route.
 use super::{SymbolKind, UnitSource, observe};
 use crate::ssa::model::{EntityId, EntityType, LoanKind, Operation, Origin, SsaTypeKind};
 use lang_frontend::{

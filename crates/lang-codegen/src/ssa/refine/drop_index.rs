@@ -104,6 +104,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     r05_constructions: OnceCell<r06_typed::Rows>,
     r06_projections: OnceCell<r06_typed::Rows>,
     r06_containers: OnceCell<r06_typed::Rows>,
+    r06_map_requires: OnceCell<r06_typed::Rows>,
     invariant_source_rows: OnceCell<HashMap<SourceUnitId, Vec<usize>>>,
     invariant_loops: RefCell<HashMap<SourceUnitId, InvariantLoops>>,
     conditional_emission: OnceCell<HashMap<UnitDropPoint, usize>>,

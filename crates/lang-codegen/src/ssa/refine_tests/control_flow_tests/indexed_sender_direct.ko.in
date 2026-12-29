@@ -1,0 +1,9 @@
+import koven.concurrent.*
+
+fun main(): Unit {
+    val (sender,receiver) = channel<Int>()
+    val queues = mutableListOf(sender)
+    if (queues[0].send(42)) println("ok")
+    val item = receiver.receive()
+    if (item != null) println("${item}")
+}

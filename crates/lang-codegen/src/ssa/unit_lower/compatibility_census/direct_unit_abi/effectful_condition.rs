@@ -82,7 +82,7 @@ pub(super) fn assert_effectful_unit_condition(
     let ops = super::super::named_output_middle::operations(function);
     let (returned, prefix) = ops.split_last().expect("actual Boolean return");
     assert_eq!(prefix.len(), 6 * expected_outputs.len());
-    assert!(matches!(expected_outputs, [_] | [_, _]));
+    assert!(matches!(expected_outputs, [_] | [_, _] | [_, _, _]));
     let mut output_entities = std::collections::BTreeSet::new();
     let mut last_span_end = function.origin.span().start();
     for (rows, text) in prefix.chunks_exact(6).zip(expected_outputs) {

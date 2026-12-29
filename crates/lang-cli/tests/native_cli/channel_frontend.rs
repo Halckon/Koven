@@ -175,6 +175,10 @@ fn channel_send_requires_a_transferable_value() {
             "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Rc<Int>>()\n    val ok = sender.send(Rc(1))\n}\n",
         ),
         (
+            "rc-indexed-endpoint",
+            "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Rc<Int>>()\n    val queues = mutableListOf(sender)\n    val ok = queues[0].send(Rc(1))\n}\n",
+        ),
+        (
             "rc-shared-owner",
             "import koven.concurrent.*\nfun main(): Unit {\n    val (sender, receiver) = channel<Rc<Int>>()\n    val a = Rc(1)\n    val b = a.share()\n    val ok = sender.send(a)\n    println(\"${b.value}\")\n}\n",
         ),

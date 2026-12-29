@@ -26,7 +26,9 @@ use crate::{
     },
 };
 #[cfg(feature = "loan-observation-test-support")]
-pub use handoff::{Brx04PrivateProjection, with_brx04_private_projection};
+pub use handoff::{
+    Brx04PrivateProjection, with_brx04_private_lowering_facts, with_brx04_private_projection,
+};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

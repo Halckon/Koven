@@ -124,6 +124,26 @@ pub(super) fn declare(
         &mut types,
     )?;
 
+    #[cfg(test)]
+    if let Some(field) = source_plan.direct_owned_field_probe() {
+        // The holder's nominal storage has the constructor origin, not the
+        // nested lambda formation or its captured owner.
+        let constructor = field.source.constructor;
+        let span = parsed_by_source
+            .get(constructor.source_unit().index())
+            .and_then(|file| file.ast().expressions().get(constructor.expression()).ok())
+            .ok_or(LoweringError {
+                kind: LoweringErrorKind::MissingFact,
+                span: None,
+            })?
+            .span();
+        types.intern_direct_field_probe(module, typed, &source_plan, &callable_abi, span)?;
+        let function = typed
+            .expression_type(field.source.formation)
+            .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, span))?;
+        let view = callable_abi::view_type(module, typed, &mut types, function, span)?;
+        callable_abi.record_direct_field_view(field.owner, view);
+    }
     for (ty, span) in source_plan.prefix_views() {
         let view = callable_abi::view_type(module, typed, &mut types, ty, span)?;
         callable_abi.record_view(ty, view);

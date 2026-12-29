@@ -1,6 +1,7 @@
 //! Copyable enums in the refined CFG (SPEC-0356 step 3): case construction, case tests on
 //! the discriminant and smart-cast payload reads through the case's payload place.
 mod borrowed_case;
+mod grouped_receiver;
 mod when_subject;
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
@@ -444,6 +445,9 @@ impl Builder<'_, '_> {
                     Expression::Name => {
                         let symbol = self.reference(receiver_span)?;
                         self.narrowed_or_copyable_read(symbol, root, receiver_span)?
+                    }
+                    Expression::Group { .. } => {
+                        self.grouped_enum_payload_owner(projection, root, span)?
                     }
                     _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
                 };

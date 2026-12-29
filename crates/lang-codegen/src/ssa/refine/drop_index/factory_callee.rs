@@ -89,6 +89,27 @@ impl RefineDropIndex {
             })
     }
 
+    /// The exact factory-display path may fall back only if its selected
+    /// CallReturn row is absent. A selected row with contradictory additional
+    /// cleanup or origin evidence is a refusal, never a legacy admission.
+    pub(in crate::ssa) fn selected_display_parent_drop(
+        &self,
+        facts: &[UnitDropFact],
+        parent: UnitExpressionId,
+        call: UnitExpressionId,
+        origin: lang_frontend::source::Span,
+    ) -> Option<bool> {
+        use lang_frontend::ownership_checking::UnitDropPoint;
+        self.factory_temporary_rows(parent, facts)
+            .iter()
+            .any(|ordinal| {
+                facts
+                    .get(*ordinal)
+                    .is_some_and(|row| row.point() == UnitDropPoint::CallReturn(call))
+            })
+            .then(|| self.exact_display_parent_drop(facts, parent, call, origin))
+    }
+
     pub(in crate::ssa::refine) fn factory_capture_rows(
         &self,
         lambda: UnitExpressionId,

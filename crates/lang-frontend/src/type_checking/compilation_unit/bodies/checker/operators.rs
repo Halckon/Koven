@@ -406,6 +406,7 @@ impl BodyChecker<'_> {
                 .payload(),
             Expression::Literal(LiteralKind::Boolean(_))
         );
+        let right_entry = self.logical_rhs_conditions(source, left, operator, right_entry)?;
         let baseline = (!rhs_is_boolean_literal).then(|| {
             if right_entry.is_empty()
                 && let Some(entry) = restored.as_ref()
@@ -415,7 +416,7 @@ impl BodyChecker<'_> {
             }
             let entered = self
                 .flow_facts
-                .with_conditions(self.signatures.types(), right_entry);
+                .with_conditions(self.signatures.types(), &right_entry);
             let baseline = std::mem::replace(&mut self.flow_facts, entered);
             if let Some(BypassedWrites {
                 before,

@@ -41,6 +41,10 @@ mod r04_driver_physical;
 mod rcb_result_choice;
 mod text_forward_gate;
 mod trim_gate;
+#[cfg(feature = "loan-observation-test-support")]
+mod v1_result_join;
+#[cfg(feature = "loan-observation-test-support")]
+mod v1_string_terminal;
 
 // Original cases which had no route in the single-document census. Public CLI
 // correctness has a separate oracle; these are only source-graph observations.

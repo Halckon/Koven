@@ -7,7 +7,6 @@ pub(in crate::ssa) use orchestrate::observe_final_verifier;
 pub(crate) use orchestrate::{
     lower_prepared_loop_resource_unit, lower_prepared_mixed_loop_unit, lower_prepared_resource_unit,
 };
-
 mod aggregate;
 mod borrow;
 #[cfg(any(test, feature = "project-route-observation-test-support"))]
@@ -23,6 +22,8 @@ pub(crate) mod constant;
 mod construction;
 mod container;
 mod control;
+#[cfg(test)]
+pub(in crate::ssa) mod direct_field_probe;
 mod loop_control;
 mod map;
 mod string;
@@ -48,7 +49,6 @@ mod receiver;
 use control::scalar;
 pub(in crate::ssa) mod type_lower;
 pub(in crate::ssa) mod type_plan;
-
 #[cfg(test)]
 pub(crate) use borrow_result::validate_bindings;
 pub(crate) use constant::lower_owned_unit_with_entry;

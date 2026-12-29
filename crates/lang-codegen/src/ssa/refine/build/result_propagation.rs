@@ -115,6 +115,16 @@ impl Builder<'_, '_> {
         };
         let pending_receiver_state =
             !self.temporaries.is_empty() || !self.index_receiver_loans.is_empty();
+        #[cfg(test)]
+        super::v1_1501_observation::guard(self, id, span, || {
+            [
+                self.result_exit_covers_iterations(id),
+                !pending_receiver_state
+                    || self.get_or_null_exit_covers_receivers(exit)
+                    || self.exit_covers_pending_temporaries(exit),
+                self.propagation_closes_place_bindings(exit),
+            ]
+        });
         if !self.result_exit_covers_iterations(id)
             || (pending_receiver_state
                 && !self.get_or_null_exit_covers_receivers(exit)

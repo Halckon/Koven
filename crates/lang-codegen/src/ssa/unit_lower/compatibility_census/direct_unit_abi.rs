@@ -439,6 +439,9 @@ fn assert_closed_unit_literal_condition_routes() {
     let nested = original.replace("if (true)", "if (1 + 0 == 1)");
     let nested_unequal = original.replace("if (true)", "if (1 + 0 == 2)");
     let nested_twice = original.replace("if (true)", "if (1 + 0 + 0 == 1)");
+    let nested_twice_unequal = nested_twice.replace("== 1", "== 2");
+    let nested_thrice = original.replace("if (true)", "if (1 + 0 + 0 + 0 == 1)");
+    let nested_right_tree = original.replace("if (true)", "if (1 + (0 + 0) == 1)");
     let nested_call = format!(
         "package test\nfun zero(): Int = 0\n{}",
         original
@@ -447,12 +450,22 @@ fn assert_closed_unit_literal_condition_routes() {
             .unwrap()
             .1
     );
+    let nested_twice_call = nested_call.replace("1 + zero()", "1 + 0 + zero()");
     let effectful = "package test\nfun choose(): Boolean { println(\"choose\"); return true }\nfun entry(item: Unit): Int = if (choose()) 0 else 1";
     let effectful_false = effectful.replace("return true", "return false");
     let extra_output = effectful.replace("return true", "println(\"again\"); return true");
     let extra_output_false = extra_output.replace("return true", "return false");
     let third_output = extra_output.replace("return true", "println(\"third\"); return true");
+    let third_output_false = third_output.replace("return true", "return false");
+    let fourth_output = third_output.replace("return true", "println(\"fourth\"); return true");
     let nonliteral_output = extra_output.replace(r#"println("again")"#, r#"println("again${1}")"#);
+    let third_nonliteral = third_output.replace(r#"println("third")"#, r#"println("third${1}")"#);
+    let third_effectful = third_output
+        .replace(
+            "fun choose()",
+            "fun report(): Unit { println(\"third\") }\nfun choose()",
+        )
+        .replace(r#"println("third"); return true"#, "report(); return true");
 
     for (text, route, selected, checked) in [
         (original, "refine", Some((true, 0)), false),
@@ -462,14 +475,22 @@ fn assert_closed_unit_literal_condition_routes() {
         (unequal.as_str(), "refine", None, false),
         (nested.as_str(), "refine", None, false),
         (nested_unequal.as_str(), "refine", None, false),
-        (nested_twice.as_str(), "compatibility", None, false),
+        (nested_twice.as_str(), "refine", None, false),
+        (nested_twice_unequal.as_str(), "refine", None, false),
+        (nested_thrice.as_str(), "compatibility", None, false),
+        (nested_right_tree.as_str(), "compatibility", None, false),
+        (nested_twice_call.as_str(), "compatibility", None, false),
         (nested_call.as_str(), "compatibility", None, false),
         (effectful, "refine", None, false),
         (effectful_false.as_str(), "refine", None, false),
         (extra_output.as_str(), "refine", None, false),
         (extra_output_false.as_str(), "refine", None, false),
-        (third_output.as_str(), "compatibility", None, false),
+        (third_output.as_str(), "refine", None, false),
+        (third_output_false.as_str(), "refine", None, false),
+        (fourth_output.as_str(), "compatibility", None, false),
         (nonliteral_output.as_str(), "compatibility", None, false),
+        (third_nonliteral.as_str(), "compatibility", None, false),
+        (third_effectful.as_str(), "compatibility", None, false),
     ] {
         for (layout, unit) in [
             ("rooted", UnitSource::analyze_rooted(path, text)),
@@ -501,12 +522,16 @@ fn assert_closed_unit_literal_condition_routes() {
                 Some((true, &["choose", "again"][..]))
             } else if text == extra_output_false {
                 Some((false, &["choose", "again"][..]))
+            } else if text == third_output {
+                Some((true, &["choose", "again", "third"][..]))
+            } else if text == third_output_false {
+                Some((false, &["choose", "again", "third"][..]))
             } else {
                 None
             };
-            let nested_right = if text == nested {
+            let nested_right = if text == nested || text == nested_twice {
                 Some(1)
-            } else if text == nested_unequal {
+            } else if text == nested_unequal || text == nested_twice_unequal {
                 Some(2)
             } else {
                 None
@@ -557,6 +582,14 @@ fn assert_closed_unit_literal_condition_routes() {
                         "1 + 0 == 2"
                     } else if text == nested_twice {
                         "1 + 0 + 0 == 1"
+                    } else if text == nested_twice_unequal {
+                        "1 + 0 + 0 == 2"
+                    } else if text == nested_thrice {
+                        "1 + 0 + 0 + 0 == 1"
+                    } else if text == nested_right_tree {
+                        "1 + (0 + 0) == 1"
+                    } else if text == nested_twice_call {
+                        "1 + 0 + zero() == 1"
                     } else if text == nested_call {
                         "1 + zero() == 1"
                     } else {

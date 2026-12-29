@@ -507,12 +507,10 @@ fun main(): Unit {
     println("done")
 }
 "#;
-    crate::ssa::with_per_family_lowering(|| {
-        assert_success(
-            &emit_link_and_run("grouped-argument-while-return.ko", source, "main"),
-            b"outer loan\ndone\n",
-        );
-    });
+    assert_success(
+        &emit_link_and_run("grouped-argument-while-return.ko", source, "main"),
+        b"outer loan\ndone\n",
+    );
 }
 
 #[test]

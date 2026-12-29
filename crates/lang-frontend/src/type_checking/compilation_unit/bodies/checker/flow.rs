@@ -1,6 +1,7 @@
 //! SPEC-0197 compilation-unit type-test 与稳定 place 流事实。
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
@@ -591,6 +592,91 @@ impl BodyChecker<'_> {
             }
             _ => Ok((BTreeMap::new(), BTreeMap::new())),
         }
+    }
+
+    /// A direct positive Result case test in the left operand of `||` has a
+    /// singleton false edge. Publish it only while checking that RHS; the
+    /// normal condition joins and the separate diverging-guard payload fact
+    /// must not be changed by this bounded proof.
+    pub(super) fn logical_rhs_conditions<'a>(
+        &mut self,
+        source: SourceUnitId,
+        mut left: ExpressionId,
+        operator: BinaryOperator,
+        ordinary: &'a BTreeMap<FlowKey, UnitTypeId>,
+    ) -> Result<Cow<'a, BTreeMap<FlowKey, UnitTypeId>>, CompilationUnitTypeError> {
+        use super::when::CoverageAtom;
+        if operator != BinaryOperator::LogicalOr || !ordinary.is_empty() {
+            return Ok(Cow::Borrowed(ordinary));
+        }
+        let (operand, type_ref) = loop {
+            let node = self
+                .file(source)
+                .ast()
+                .expressions()
+                .get(left)
+                .map_err(TypeCheckingError::from)?;
+            match *node.payload() {
+                Expression::Group { expression } => left = expression,
+                Expression::TypeTest {
+                    expression,
+                    type_ref,
+                    negated: false,
+                    ..
+                } => break (expression, type_ref),
+                _ => return Ok(Cow::Borrowed(ordinary)),
+            }
+        };
+        let Some(key @ FlowKey::Symbol(symbol)) = self.stable_flow_key(source, operand) else {
+            return Ok(Cow::Borrowed(ordinary));
+        };
+        let symbols = self.names.source_units()[symbol.source_unit().index()]
+            .resolution()
+            .symbols();
+        if !matches!(
+            symbols[symbol.symbol().index()].kind(),
+            SymbolKind::Variable | SymbolKind::ValueParameter
+        ) || self.flow_versions.tracks_mutable(key)
+            || self.flow_facts.get(&key).is_some()
+            || self.flow_facts.guarded_payload(key).is_some()
+        {
+            return Ok(Cow::Borrowed(ordinary));
+        }
+        let Some(&actual) = self
+            .parts
+            .expression_types
+            .get(&super::UnitExpressionId::new(source, operand))
+        else {
+            return Ok(Cow::Borrowed(ordinary));
+        };
+        let type_ref = UnitTypeRefId::new(source, type_ref);
+        let Some(target) = self
+            .parts
+            .type_ref_types
+            .get(&type_ref)
+            .copied()
+            .or_else(|| self.signatures.type_ref_type(type_ref))
+        else {
+            return Ok(Cow::Borrowed(ordinary));
+        };
+        let Some(&UnitTypeKind::EnumCase { root, case }) = self.signatures.types().get(target)
+        else {
+            return Ok(Cow::Borrowed(ordinary));
+        };
+        // Nonnullable, unrefined root; authenticate the host-authorized
+        // declaration, not a user enum spelling or a raw case tag.
+        if actual != root || !self.is_builtin_result_value(root) {
+            return Ok(Cow::Borrowed(ordinary));
+        }
+        let Some(mut domain) = self.closed_domain(root) else {
+            return Ok(Cow::Borrowed(ordinary));
+        };
+        if domain.len() != 2 || !domain.contains(&CoverageAtom::Case(case)) {
+            return Ok(Cow::Borrowed(ordinary));
+        }
+        domain.retain(|atom| *atom != CoverageAtom::Case(case));
+        let facts = self.facts_for_single_case(Some(root), Some(key), &domain)?;
+        Ok(Cow::Owned(facts))
     }
 
     /// Only the false edge of a positive, diverging guard survives. Reuse

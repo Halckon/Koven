@@ -552,6 +552,8 @@ impl Preparation {
             edge.control,
             super::super::super::super::PreparedPartialResource {
                 guarded: None,
+                #[cfg(any(test, feature = "e2-two-source-test-support"))]
+                pending_factory: site.staged_factory.map(|factory| factory.pending()),
                 callable: site.callable,
                 control: edge.control,
                 marker: UnitOwnershipDeferredFact::new(

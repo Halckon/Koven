@@ -357,6 +357,20 @@ pub(super) fn assert_provider_paths(
         .unwrap();
     extra.blocks[entry.index()].terminator = Some(saved);
     assert_valid_mutation_rejected(program, extra, sources, "extra output");
+    let mut true_header = function.clone();
+    let prefix = sites(function, sources).unwrap().prefix;
+    true_header
+        .instructions
+        .iter_mut()
+        .find(|row| row.id == prefix)
+        .unwrap()
+        .operation = Operation::Constant(ScalarConstant::Boolean(true));
+    assert_valid_mutation_rejected(
+        program,
+        true_header,
+        sources,
+        "changed literal false header",
+    );
     let mut flipped = function.clone();
     let prefix = sites(function, sources).unwrap().prefix;
     let b = flipped.instruction(prefix).unwrap().block;

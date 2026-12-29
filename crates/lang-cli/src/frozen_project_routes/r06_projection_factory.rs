@@ -21,7 +21,7 @@ fn raw(file: &str, selector: &str, marker: &str) -> String {
         .to_owned()
 }
 
-fn observe(name: &'static str, original: &str, expected: &[u8], function: &str) {
+fn observe(name: &'static str, original: &str, expected: &[u8], function: &str, route: Route) {
     let (receipt, actual) = observe_actual_case(
         Case {
             name,
@@ -56,12 +56,20 @@ fn observe(name: &'static str, original: &str, expected: &[u8], function: &str) 
         panic!("one exact real Project procedure {function}")
     };
     assert!(!row.synthetic_origin);
-    assert_eq!(
-        row.route,
-        ProjectRoute::Refine,
-        "actual original R06 function"
+    let expected_route = match route {
+        Route::Refine => ProjectRoute::Refine,
+        Route::Compatibility => ProjectRoute::Compatibility,
+        _ => panic!("expected a classified R06 route"),
+    };
+    assert_eq!(row.route, expected_route, "actual original R06 function");
+    assert_eq!(actual.by_id[&physical(row)], route);
+    assert!(
+        actual
+            .by_id
+            .values()
+            .all(|route| matches!(route, Route::Refine | Route::Compatibility))
     );
-    assert_eq!(actual.by_id[&physical(row)], Route::Refine);
+    println!("R06 {name} actual emitted routes: {:?}", actual.counts);
 }
 
 #[test]
@@ -86,6 +94,7 @@ fn original_inert_prefix_projection_project() {
         &driver,
         b"same\n",
         "fun f(): Unit { while (false) {};",
+        Route::Refine,
     );
 }
 
@@ -108,5 +117,34 @@ fn original_one_hop_factory_project() {
         &original,
         b"make\nbetween\nmake\neight\nnine\n",
         "fun f(stop: Boolean): Unit {",
+        Route::Refine,
+    );
+}
+
+#[test]
+#[ignore = "D10-R06 retained nonempty literal-false prefix; exact same-object Project observation"]
+fn original_nonempty_false_prefix_projection_project() {
+    let source = raw(
+        ROUTING,
+        "fn array_for_nullable_text_projection_retires_children_before_dropping_the_root() {",
+        "let source = r#\"",
+    );
+    assert_eq!(source.matches("{ println(label) }").count(), 1);
+    assert_eq!(source.matches("fun f(): Unit {").count(), 1);
+    let original = source
+        .replace("{ println(label) }", "{ println(label) }; break")
+        .replace("fun f(): Unit {", "fun f(): Unit { while (false) {};");
+    assert_eq!(original.matches("{}").count(), 1);
+    let original = original.replace("{}", r#"{ println("x") }"#);
+    assert_eq!(original.len(), 341);
+    let driver = format!("{original}\nfun main(): Unit {{ f() }}");
+    assert_eq!(driver.len(), 366);
+    // Bind the actual source-authored f route to the same object that runs.
+    observe(
+        "r06-nonempty-false-prefix",
+        &driver,
+        b"same\n",
+        r#"fun f(): Unit { while (false) { println("x") };"#,
+        Route::Refine,
     );
 }

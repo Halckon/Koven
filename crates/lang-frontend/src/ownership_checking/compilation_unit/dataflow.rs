@@ -9,6 +9,8 @@ mod call_contract;
 mod callable_provenance;
 pub(super) mod callback_prefix;
 mod checker_init;
+mod checker_state;
+use checker_state::Checker;
 mod closure;
 #[cfg(test)]
 mod closure_lifecycle_probe;
@@ -312,6 +314,11 @@ pub(super) fn analyze(
         checker.callback_prefix.map_sites = map_sites.remove(&source.id()).unwrap_or_default();
         checker.list_forms = Some(&list_forms);
         checker.parsed_sources = Some(&parsed_sources);
+        #[cfg(feature = "e2-two-source-test-support")]
+        if super::prepared_partial_resource::factory::private_pair().is_some() && !constant_control
+        {
+            checker.cf_factory_constructions = Some(&construction_descriptors);
+        }
         checker.unit_relay_roots = Some(&relay_roots);
         checker.constant_control = constant_control;
         {
@@ -857,145 +864,6 @@ pub(super) fn analyze(
         conditional_receiver_drops,
         deferred,
     })
-}
-#[allow(clippy::too_many_arguments)]
-struct Checker<'a> {
-    mixed_loop: Option<&'a crate::ownership_checking::mixed_loop_cleanup::Capture>,
-    conditional_alias: conditional_alias::Observations,
-    conditional_for_escape: Option<Box<escape_witness::ConditionalForExit>>,
-    conditional_while_zero: Option<(crate::type_checking::UnitStatementId, UnitSymbolId)>,
-    replacement_choice: replacement_choice::Observations,
-    callback_prefix: callback_prefix::Observations,
-    named_callable_prefix: Option<named_callable_prefix::Scope>,
-    named_callable_prefixes: BTreeMap<UnitExpressionId, Option<named_callable_prefix::Witness>>,
-    computed_callee_site: Option<computed_callee::Site>,
-    computed_callee_retirements: BTreeMap<UnitExpressionId, Option<computed_callee::Retirement>>,
-    guarded_capture_site: Option<guarded_capture_incoming::Site>,
-    guarded_capture_inputs: BTreeMap<UnitExpressionId, Option<guarded_capture_incoming::Pair>>,
-    nested_shared: Option<drop_planner::nested_shared::Request>,
-    nullable_recurrence: std::cell::RefCell<Option<Box<drop_planner::nullable_recurrence::Watch>>>,
-    active_indexed_copy_use: Option<ExpressionId>,
-    indexed_caller_item: Option<crate::type_checking::UnitItemId>,
-    indexed_copy_reads: BTreeMap<UnitExpressionId, UnitSymbolId>,
-    element_field_reads: BTreeMap<UnitExpressionId, element_field_read::ElementFieldRead>,
-    indexed_publication_obligations: Option<Vec<borrow_result::IndexedBorrowPublicationObligation>>,
-    test_state: flow::CheckerTestState,
-    same_backing_ranges: BTreeMap<crate::type_checking::UnitItemId, drop_planner::SameBackingScope>,
-    paired_guard_receipts: BTreeMap<UnitExpressionId, UnitExpressionId>,
-    active_same_backing_item: Option<crate::type_checking::UnitItemId>,
-    borrow_call_admission: std::cell::OnceCell<borrow_call_admission::AdmissionIndex>,
-    conditional_scope: Option<inline_range_custody::conditional_custody_tracker::Tracker>,
-    mixed_single_backing_sites:
-        BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
-    mixed_range_tails: std::cell::OnceCell<BTreeMap<UnitExpressionId, [ExpressionId; 2]>>,
-    mixed_range_returns:
-        BTreeMap<UnitExpressionId, Option<inline_range_custody::mixed_return::MixedRangeSite>>,
-    list_return_pairs: std::cell::RefCell<
-        BTreeMap<UnitExpressionId, Option<borrow_call_use::return_argument_shape::pair::Pair>>,
-    >,
-    direct_return_borrow_callers: std::cell::OnceCell<BTreeMap<UnitExpressionId, ItemId>>,
-    loop_spans: loop_spans::LoopSpans,
-    loop_accesses: Vec<loop_carried_capture::LoopAccess>,
-    // Exact source-local control and its terminal returns, for a single producer/consumer pair.
-    return_borrow_candidates: BTreeMap<
-        (UnitExpressionId, UnitExpressionId),
-        (ExpressionId, ExpressionId, Option<ExpressionId>),
-    >,
-    list_forms: Option<&'a list_forms::ListForms>,
-    callable_sources: &'a mut callable_provenance::Collection,
-    iterations: BTreeMap<
-        crate::type_checking::UnitStatementId,
-        crate::ownership_checking::UnitIterationOwnershipPlan,
-    >,
-    map_iterations: BTreeMap<
-        crate::type_checking::UnitStatementId,
-        crate::ownership_checking::UnitMapIterationOwnershipPlan,
-    >,
-    entered_calls: std::collections::BTreeSet<UnitExpressionId>,
-    interpolation_evaluations: super::super::callable_provenance::InterpolationEvaluations,
-    call_dispatch: BTreeMap<UnitExpressionId, bool>,
-    completed_arguments: std::collections::BTreeSet<UnitExpressionId>,
-    visited_lambdas: std::collections::BTreeSet<UnitExpressionId>,
-    constant_control: bool,
-    exact_guard_scope: Option<neutral_guard::ExactGuardScope>,
-    short_circuits: BTreeMap<UnitExpressionId, super::constant::UnitShortCircuitPlan>,
-    constant_materializations:
-        BTreeMap<UnitExpressionId, super::constant::UnitConstantMaterializationPlan>,
-    sources: &'a SourceMap,
-    parsed: &'a ParsedFile,
-    parsed_sources: Option<&'a std::collections::HashMap<crate::source::SourceId, &'a ParsedFile>>,
-    #[cfg(test)]
-    cf_factory_constructions: Option<&'a ConstructionDescriptors>,
-    source_unit: SourceUnitId,
-    names: &'a CompilationUnitNames,
-    typed: &'a CompilationUnitTypes,
-    bindings: &'a BTreeMap<UnitSymbolId, UnitOwnershipBindingDescriptor>,
-    capture_index: &'a closure::CaptureIndex<'a>,
-    closures: &'a [UnitClosureDescriptor],
-    transferabilities: &'a [Transferability],
-    construction_descriptors: &'a BTreeMap<UnitExpressionId, UnitConstructionDescriptor>,
-    references_by_span: BTreeMap<(usize, usize), UnitSymbolId>,
-    symbols_by_span: BTreeMap<(usize, usize), UnitSymbolId>,
-    variable_kinds: BTreeMap<UnitSymbolId, VariableKind>,
-    field_kinds: &'a BTreeMap<UnitSymbolId, VariableKind>,
-    contracts_by_call: BTreeMap<UnitExpressionId, Vec<UnitCallArgumentOwnershipContract>>,
-    receiver_contracts_by_call: BTreeMap<UnitExpressionId, UnitCallReceiverOwnershipContract>,
-    current_receiver: Option<ReceiverContext>,
-    checking_borrow_return: bool,
-    nested_borrow_returns: nested_borrow_return::Returns,
-    nested_range: inline_range_custody::nested_range_binding::Selection,
-    allowed_borrow_call: Option<ExpressionId>,
-    inline_range: Option<inline_range_custody::Scope>,
-    no_carry: Option<no_carry::Session>,
-    no_carry_prefix: no_carry_prefix::Evidence,
-    no_carry_proofs: Vec<crate::ownership_checking::loop_no_carry::Proof<UnitSymbolId>>,
-    borrow_results: crate::ownership_checking::borrow_result::UnitBorrowResults,
-    box_shared_arguments: BTreeMap<UnitExpressionId, Option<super::UnitBoxSharedArgumentFact>>,
-    range_use_slots: BTreeMap<UnitExpressionId, usize>,
-    range_producers: crate::ownership_checking::range_producer::UnitRangeProducers,
-    normal_member_receivers: borrow_call_use::normal_member::Receivers,
-    member_return_guards: BTreeMap<(UnitExpressionId, UnitExpressionId), UnitExpressionId>,
-    range_join_arm: Option<traversal::RangeJoinArm>,
-    alias_range_replacement: Option<traversal::alias_range_replacement::Site>,
-    independent_range_arm: Option<traversal::IndependentRangeArm>,
-    current_borrow_return: Option<borrow_result::BorrowReturnContext>,
-    borrow_return_origins:
-        Vec<crate::ownership_checking::BorrowReturnOriginFact<UnitExpressionId, UnitLoanTarget>>,
-    expression_live_after: Vec<std::collections::BTreeSet<UnitSymbolId>>,
-    branch_capture_releases: closure::BranchCaptureReleases,
-    branch_release_holders: BTreeSet<UnitSymbolId>,
-    call_capture_sources: closure::CallCaptureSources,
-    if_branch_live_in: BTreeMap<usize, [std::collections::BTreeSet<UnitSymbolId>; 2]>,
-    when_entry_live_in: BTreeMap<(usize, usize), std::collections::BTreeSet<UnitSymbolId>>,
-    statement_live_after: Vec<std::collections::BTreeSet<UnitSymbolId>>,
-    non_fallthrough_whiles: std::collections::BTreeSet<usize>,
-    loop_has_exit: BTreeMap<usize, bool>,
-    codes: Codes,
-    diagnostics: &'a mut Vec<Diagnostic>,
-    formed_owned_locals: Vec<UnitSymbolId>,
-    // This Checker alone appends loans while analyzing one source.
-    source_loan_base: usize,
-    source_delivery_base: usize,
-    source_construction_base: usize,
-    lp_composite_constructions: std::cell::OnceCell<BTreeMap<UnitExpressionId, Option<usize>>>,
-    unit_relay_roots: Option<&'a std::cell::OnceCell<thin_relay_index::RelayRoots>>,
-    relay_roots: std::cell::OnceCell<thin_relay_index::RelayRoots>,
-    relay_deliveries: std::cell::OnceCell<thin_relay_index::RelayDeliveries>,
-    fresh_list_body: fresh_list_body::Session,
-    loans: &'a mut Vec<UnitLoanFact>,
-    value_deliveries: &'a mut Vec<UnitValueDeliveryFact>,
-    // As with loans, only this source's receiver observations can be rolled back.
-    source_receiver_base: usize,
-    receiver_facts: &'a mut Vec<UnitReceiverOwnershipFact>,
-    receiver_activations: Vec<UnitReceiverOwnershipFact>,
-    conditional_receiver_deliveries: &'a mut Vec<UnitConditionalReceiverDeliveryFact>,
-    rc_effects: &'a mut Vec<UnitRcOwnershipEffect>,
-    construction_plans: &'a mut Vec<UnitConstructionOwnershipPlan>,
-    non_null_assertions: &'a mut Vec<UnitNonNullAssertionOwnershipPlan>,
-    ownership_primitives: Vec<crate::ownership_checking::UnitOwnershipPrimitiveOwnershipPlan>,
-    field_replacements: Vec<crate::ownership_checking::UnitFieldReplaceOwnershipPlan>,
-    checker_deferred: Vec<UnitOwnershipDeferredFact>,
-    nullable_whens: nullable_when::Collection,
 }
 #[cfg(test)]
 mod tests;

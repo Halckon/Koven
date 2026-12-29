@@ -4,6 +4,8 @@ use crate::native_tests::boxed_enum_tests::unit_source::UnitSource;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
 mod box_capture;
+#[cfg(feature = "loan-observation-test-support")]
+mod brx04_lexical;
 mod c1_asymmetric_nullable;
 mod canonical_std_graph;
 mod cb_prebound_map;
@@ -44,8 +46,12 @@ mod receiver_prefix_exit;
 mod result_temporary_borrow;
 mod shadowed_debug;
 mod spec1424_nested_key;
+#[cfg(feature = "loan-observation-test-support")]
+mod v1_1498_private_lexical;
+mod v1_borrow_try_1501;
 mod v1_delivery;
 mod v1_indexed_method_1498;
+mod v1_leveldb_this_map;
 mod v1_lines_1499;
 mod v1_map_boundary;
 

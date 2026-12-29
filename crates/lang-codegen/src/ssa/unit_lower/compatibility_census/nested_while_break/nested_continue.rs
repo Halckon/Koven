@@ -7,47 +7,98 @@ use std::collections::BTreeSet;
 // Follow a real edge through unconditional blocks only. Every intermediate
 // has exactly its own actual predecessor; stop before checking the shared
 // destination, whose complete predecessor set is checked separately.
-fn linear(graph: &Graph<'_>, from: BlockId, start: BlockId, end: BlockId) -> BlockId {
-    assert_ne!(from, end);
+fn linear_checked(
+    graph: &Graph<'_>,
+    from: BlockId,
+    start: BlockId,
+    end: BlockId,
+) -> Option<BlockId> {
+    if from == end {
+        return None;
+    }
     let mut prev = from;
     let mut next = start;
     let mut seen = BTreeSet::new();
     while next != end {
-        assert!(
-            seen.insert(next),
-            "unexpected cycle before authenticated destination"
-        );
-        graph
-            .incoming_from(next, &[prev])
-            .expect("unique continuing predecessor");
-        let term = graph.term(next).unwrap();
-        assert!(term.abort.is_none());
+        if !seen.insert(next) {
+            return None;
+        }
+        graph.incoming_from(next, &[prev]).ok()?;
+        if graph.term(next).ok()?.abort.is_some() {
+            return None;
+        }
         prev = next;
-        next = graph.branch(next).expect("actual continuing edge").target;
+        next = graph.branch(next).ok()?.target;
     }
-    prev
+    Some(prev)
+}
+
+fn linear(graph: &Graph<'_>, from: BlockId, start: BlockId, end: BlockId) -> BlockId {
+    linear_checked(graph, from, start, end).expect("exact continuing predecessor path")
+}
+
+fn authored_jump_checked(function: &Function, span: Span) -> Option<(BlockId, BlockId)> {
+    let mut sites = function.blocks.iter().filter_map(|block| {
+        let term = block.terminator.as_ref()?;
+        (term.origin == Origin::Source(span)).then_some((block.id, term))
+    });
+    let (block, term) = sites.next()?;
+    if sites.next().is_some() || term.abort.is_some() {
+        return None;
+    }
+    let TerminatorKind::Branch(edge) = &term.kind else {
+        return None;
+    };
+    Some((block, edge.target))
 }
 
 fn authored_jump(function: &Function, span: Span) -> (BlockId, BlockId) {
-    let sites: Vec<_> = function
-        .blocks
-        .iter()
-        .filter_map(|block| {
-            let term = block.terminator.as_ref()?;
-            if term.origin != Origin::Source(span) {
-                return None;
-            }
-            let TerminatorKind::Branch(edge) = &term.kind else {
-                panic!("authored jump must branch")
-            };
-            assert!(term.abort.is_none());
-            Some((block.id, edge.target))
-        })
-        .collect();
-    let [site] = sites.as_slice() else {
-        panic!("one actual authored jump {span:?}")
+    authored_jump_checked(function, span).expect("one actual authored jump")
+}
+
+fn actual_true_branch(function: &Function, span: Span) -> Option<(BlockId, BlockId)> {
+    let mut sites = function.blocks.iter().filter_map(|block| {
+        let term = block.terminator.as_ref()?;
+        (term.origin == Origin::Source(span)).then_some((block.id, term))
+    });
+    let (block, term) = sites.next()?;
+    if sites.next().is_some() || term.abort.is_some() {
+        return None;
+    }
+    let TerminatorKind::Conditional { when_true, .. } = &term.kind else {
+        return None;
     };
-    *site
+    Some((block, when_true.target))
+}
+
+// Check actual source-bound true edges and the complete incoming sets, not
+// the existence of two edges to an arbitrary condition or an old preheader.
+fn exact_continue_backedge(
+    function: &Function,
+    graph: &Graph<'_>,
+    outer_condition: Span,
+    inner_condition: Span,
+    inner_if: Span,
+    continued: Span,
+) -> Option<BlockId> {
+    let (outer, outer_true) = actual_true_branch(function, outer_condition)?;
+    let (inner, inner_true) = actual_true_branch(function, inner_condition)?;
+    let (branch, if_true) = actual_true_branch(function, inner_if)?;
+    if outer == inner || outer == branch || inner == branch {
+        return None;
+    }
+    let outer_pred = linear_checked(graph, outer, outer_true, inner)?;
+    let inner_pred = linear_checked(graph, inner, inner_true, branch)?;
+    graph.incoming_from(branch, &[inner_pred]).ok()?;
+    let (continue_block, continue_target) = authored_jump_checked(function, continued)?;
+    let continue_pred = linear_checked(graph, branch, if_true, continue_block)?;
+    graph.incoming_from(continue_block, &[continue_pred]).ok()?;
+    if continue_target == outer {
+        return None;
+    }
+    let back_pred = linear_checked(graph, continue_block, continue_target, inner)?;
+    graph.incoming_from(inner, &[outer_pred, back_pred]).ok()?;
+    Some(back_pred)
 }
 
 #[test]
@@ -191,7 +242,7 @@ fn original_nested_continue_reports_actual_default_route_and_inner_header() {
         assert_eq!(unit.sources().slice(*outer_break), Ok("break"));
 
         let (lowered, completed) = observe(|| unit.lower_entry(entry));
-        let (program, entry_id) = lowered.unwrap_or_else(|e| {
+        let (mut program, entry_id) = lowered.unwrap_or_else(|e| {
             panic!("nested continue rooted={rooted}: {e:?}; routes={completed:?}")
         });
         verify_program(&program).expect("actual ordinary SSA");
@@ -223,9 +274,9 @@ fn original_nested_continue_reports_actual_default_route_and_inner_header() {
         );
         assert_eq!(routes, ["refine"]);
 
-        let (outer, outer_value, outer_true, outer_false) = conditional(function, *outer_condition);
-        let (inner, inner_value, inner_true, inner_false) = conditional(function, *inner_condition);
-        let (branch, if_value, if_true, if_false) = conditional(function, *inner_if);
+        let (outer, outer_value, _, outer_false) = conditional(function, *outer_condition);
+        let (inner, inner_value, _, inner_false) = conditional(function, *inner_condition);
+        let (branch, if_value, _, if_false) = conditional(function, *inner_if);
         assert_eq!(
             [outer.id, inner.id, branch.id]
                 .into_iter()
@@ -270,19 +321,15 @@ fn original_nested_continue_reports_actual_default_route_and_inner_header() {
                 .expect("only initial outer header entry, never an outer backedge");
         }
 
-        let outer_pred = linear(&graph, outer.id, outer_true.target, inner.id);
-        let inner_pred = linear(&graph, inner.id, inner_true.target, branch.id);
-        graph.incoming_from(branch.id, &[inner_pred]).unwrap();
-        let (continue_block, continue_target) = authored_jump(function, continued);
-        let continue_pred = linear(&graph, branch.id, if_true.target, continue_block);
-        graph
-            .incoming_from(continue_block, &[continue_pred])
-            .unwrap();
-        assert_ne!(continue_target, outer.id);
-        let back_pred = linear(&graph, continue_block, continue_target, inner.id);
-        graph
-            .incoming_from(inner.id, &[outer_pred, back_pred])
-            .expect("actual Continue backedge returns to inner header only");
+        let back_pred = exact_continue_backedge(
+            function,
+            &graph,
+            *outer_condition,
+            *inner_condition,
+            *inner_if,
+            continued,
+        )
+        .expect("actual true Continue backedge returns to the inner header only");
 
         let (break_block, inner_exit) = authored_jump(function, *inner_break);
         let break_pred = linear(&graph, branch.id, if_false.target, break_block);
@@ -324,6 +371,70 @@ fn original_nested_continue_reports_actual_default_route_and_inner_header() {
         println!(
             "nested-continue rooted={rooted} inner={:?}, backedge={back_pred:?}, inner-exit={inner_exit:?}, outer-exit={outer_exit:?}",
             inner.id
+        );
+
+        // Swap the actual authored inner-if edges, preserving every edge's
+        // destination and arguments as a pair. The ordinary SSA verifier
+        // must accept this semantic mutation; the same source-bound
+        // Continue predicate used above must refuse the reversed polarity.
+        let id = function.id();
+        let branch_id = branch.id;
+        let original = function.clone();
+        let mut swapped = original.clone();
+        let term = swapped.blocks[branch_id.index()]
+            .terminator
+            .as_mut()
+            .unwrap();
+        assert_eq!(term.origin, Origin::Source(*inner_if));
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &mut term.kind
+        else {
+            panic!("exact source-authored inner if")
+        };
+        assert_ne!(when_true.target, when_false.target);
+        std::mem::swap(when_true, when_false);
+        *program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap() = swapped;
+        verify_program(&program)
+            .expect("swapped inner-if polarity remains ordinary-verifier-valid");
+        let changed = program.module(id.module()).unwrap().function(id).unwrap();
+        let changed_graph = Graph::new(changed).expect("actual swapped CFG");
+        assert!(
+            exact_continue_backedge(
+                changed,
+                &changed_graph,
+                *outer_condition,
+                *inner_condition,
+                *inner_if,
+                continued
+            )
+            .is_none(),
+            "the exact Continue oracle must reject a verifier-valid polarity swap"
+        );
+        *program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap() = original;
+        verify_program(&program).expect("restore exact actual nested source");
+        let restored = program.module(id.module()).unwrap().function(id).unwrap();
+        let restored_graph = Graph::new(restored).unwrap();
+        assert_eq!(
+            exact_continue_backedge(
+                restored,
+                &restored_graph,
+                *outer_condition,
+                *inner_condition,
+                *inner_if,
+                continued
+            ),
+            Some(back_pred)
         );
     }
 }

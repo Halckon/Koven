@@ -41,6 +41,35 @@ const CASES: [Case; 2] = [
     },
 ];
 
+const FACTORY: Case = Case {
+    id: "factory-chain",
+    raw: include_str!("v1_constructor_chain/factory-chain.ko.in"),
+    bytes: [109, 121],
+    sha: [
+        "053043ba6965658ec7d852bfc2ba035662e112ae519e65046a0ea598ad82f2aa",
+        "4e5a948ae8c15b3ddddc44481ad9417548925525611210e4bbd77f24f4eaa8ec",
+    ],
+    fnv: [0xdbf31d76f9597f78, 0xaba6a3fbb0312279],
+    control: false,
+};
+
+#[test]
+fn v1_factory_long_display_actual_refine() {
+    let case = &FACTORY;
+    let project = format!("package app\n{}", case.raw);
+    for (layout, (root, path, text)) in [
+        ("single", "main.ko", case.raw),
+        ("src", "app/Main.ko", project.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(text.len(), case.bytes[layout]);
+        assert_eq!(fingerprint(text), case.fnv[layout]);
+        inspect(case, root, path, text, layout);
+    }
+}
+
 #[test]
 #[ignore = "V1-1498 strict constructor-chain actual ordinary SSA/LLVM; native separately"]
 fn v1_1498_constructor_chain_actual_failure_boundary() {
@@ -157,13 +186,18 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
             node.payload()
         );
     }
-    let parent_text = if case.control { "make()" } else { "Value(3L)" };
-    let projection_text = if case.control {
+    let factory = case.id == FACTORY.id;
+    let parent_text = if case.control || factory {
+        "make()"
+    } else {
+        "Value(3L)"
+    };
+    let projection_text = if case.control || factory {
         "make().n"
     } else {
         "Value(3L).n"
     };
-    let conversion_text = if case.control {
+    let conversion_text = if case.control || factory {
         "make().n.toString()"
     } else {
         "Value(3L).n.toString()"
@@ -203,8 +237,21 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
         receiver.origin(),
         lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(projection_id)
     );
-    if case.control {
+    if case.control || factory {
         assert!(raw.call(parent).is_some());
+        if factory {
+            let call = raw.call(parent).unwrap();
+            assert!(matches!(
+                call.target(),
+                lang_frontend::type_checking::UnitCallTarget::Declaration(_)
+            ));
+            assert_eq!(
+                call.result_source(),
+                lang_frontend::type_checking::CallableResultSource::Owned
+            );
+            assert!(call.receiver().is_none() && call.arguments().is_empty());
+            assert!(raw.construction(parent).is_none());
+        }
     } else {
         assert!(raw.construction(parent).is_some());
     }
@@ -246,12 +293,35 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
             .get(projection_id.expression())
             .unwrap()
             .span();
-        let outer_call = unique_in_main("println(Value(3L).n.toString())");
+        let outer_call = unique_in_main(if factory {
+            "println(make().n.toString())"
+        } else {
+            "println(Value(3L).n.toString())"
+        });
         let check =
             |facts: &[lang_frontend::ownership_checking::UnitDropFact], parent, call, origin| {
                 RefineDropIndex::default().exact_display_parent_drop(facts, parent, call, origin)
             };
         assert!(check(facts.drops(), parent, conversion, parent_span));
+        if factory {
+            let [loan] = facts
+                .loans()
+                .iter()
+                .filter(|loan| loan.call() == conversion)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual display loan");
+            };
+            assert_eq!(loan.argument(), projection_id);
+            assert_eq!(
+                loan.kind(),
+                lang_frontend::ownership_checking::LoanKind::Shared
+            );
+            assert_eq!(
+                loan.target(),
+                &lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)
+            );
+        }
         let [drop] = drops.as_slice() else {
             panic!("one actual parent retirement")
         };
@@ -265,6 +335,22 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
             .filter(|d| d.target() != UnitDropTarget::Temporary(parent))
             .collect::<Vec<_>>();
         assert!(!check(&missing, parent, conversion, parent_span));
+        if factory {
+            let selected = |rows: &[lang_frontend::ownership_checking::UnitDropFact],
+                            call,
+                            origin| {
+                RefineDropIndex::default().selected_display_parent_drop(rows, parent, call, origin)
+            };
+            assert_eq!(selected(facts.drops(), conversion, parent_span), Some(true));
+            assert_eq!(selected(&duplicate, conversion, parent_span), Some(false));
+            assert_eq!(
+                selected(facts.drops(), conversion, projection_span),
+                Some(false)
+            );
+            assert_eq!(selected(&missing, conversion, parent_span), None);
+            assert_eq!(selected(facts.drops(), outer_call, parent_span), None);
+        }
+
         assert!(!check(facts.drops(), parent, outer_call, parent_span));
         assert!(!check(facts.drops(), parent, conversion, projection_span));
         assert!(!check(
@@ -398,15 +484,60 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
                     .get(projection_id.expression())
                     .unwrap()
                     .span();
-                let argument = unique_in_main("3L");
-                let argument_span = ast.expressions().get(argument.expression()).unwrap().span();
-                check_physical_parent(
-                    entry,
-                    argument_span,
-                    parent_span,
-                    projection_span,
-                    conversion_span,
-                );
+                if factory {
+                    let [(make, scope)] = actors
+                        .iter()
+                        .filter(|(row, _)| row.name() == "make")
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one actual maker declaration");
+                    };
+                    let [maker] = program
+                        .modules
+                        .iter()
+                        .flat_map(|module| &module.functions)
+                        .filter(|function| function.origin == Origin::Source(*scope))
+                        .collect::<Vec<_>>()[..]
+                    else {
+                        panic!("one actual maker body {}", make.name());
+                    };
+                    let key = (maker.name.clone(), scope.start(), scope.end());
+                    assert!(
+                        completed
+                            .get("refine")
+                            .is_some_and(|rows| rows.contains(&key))
+                    );
+                    assert!(
+                        !completed
+                            .iter()
+                            .any(|(&route, rows)| route != "refine" && rows.contains(&key))
+                    );
+                    let actual = one_operation(
+                        entry,
+                        parent_span,
+                        |op| matches!(op, Operation::DirectCall { callee, receiver: None, arguments, .. } if *callee == maker.id() && arguments.is_empty()),
+                    );
+                    assert_eq!(entry.instructions.iter().filter(|row| matches!(row.operation, Operation::DirectCall { callee, .. } if callee == maker.id())).count(), 1);
+                    check_physical_tail(
+                        entry,
+                        parent_span,
+                        projection_span,
+                        conversion_span,
+                        &[actual],
+                        value(actual),
+                    );
+                } else {
+                    let argument = unique_in_main("3L");
+                    let argument_span =
+                        ast.expressions().get(argument.expression()).unwrap().span();
+                    check_physical_parent(
+                        entry,
+                        argument_span,
+                        parent_span,
+                        projection_span,
+                        conversion_span,
+                    );
+                }
             } else {
                 let [(make, scope)] = actors
                     .iter()
@@ -496,6 +627,24 @@ fn check_physical_parent(
         |op| matches!(op, Operation::HeapAllocate { payload: actual, .. } if *actual == payload),
     );
     let owner = value(allocate);
+    check_physical_tail(
+        function,
+        parent_span,
+        field_span,
+        conversion_span,
+        &[constant, aggregate, allocate],
+        owner,
+    );
+}
+
+fn check_physical_tail(
+    function: &Function,
+    parent_span: Span,
+    field_span: Span,
+    conversion_span: Span,
+    prefix: &[&Instruction],
+    owner: crate::ssa::model::ValueId,
+) {
     let root = one_operation(function, field_span, |op| {
         *op == (Operation::RootPlace { owner })
     });
@@ -543,10 +692,12 @@ fn check_physical_parent(
             .count(),
         1
     );
-    let rows = [
-        constant, aggregate, allocate, root, lent, read, end, convert, drop,
-    ];
-    let block = function.block(constant.block).unwrap();
+    let rows = prefix
+        .iter()
+        .copied()
+        .chain([root, lent, read, end, convert, drop])
+        .collect::<Vec<_>>();
+    let block = function.block(prefix[0].block).unwrap();
     let ordinals: Vec<_> = rows
         .iter()
         .map(|row| {
