@@ -1494,3 +1494,4 @@
 - [SPEC-1523](1523-v1-accepted-source-lowering.md)：前端接受的写法不再以内部错误结束
 - [SPEC-1524](1524-v1-recursive-container-storage.md)：枚举、值类与普通 class 经容器递归
 - [SPEC-1525](1525-v1-n03-nullable-owner-fields.md)：普通 `class` 的可空堆字段与可空借用实参
+- [SPEC-1560](1560-v1-single-nullable-layout.md)：一个程序里 `V?` 只有一种布局

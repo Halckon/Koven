@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1253 份）"]
+subgraph Garchive["已完成（archive，1254 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1262,6 +1262,7 @@ subgraph Garchive["已完成（archive，1253 份）"]
   S1523["S1523<br/>前端接受的写法不再以内部错误结束"]
   S1524["S1524<br/>枚举、值类与普通 class 经容器递归"]
   S1525["S1525<br/>普通 class 的可空堆字段与可空借用实参"]
+  S1560["S1560<br/>一个程序里 V? 只有一种布局"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4281,6 +4282,7 @@ S1464 --> S1466
 | SPEC-1523 | archive | [1523-v1-accepted-source-lowering.md](1523-v1-accepted-source-lowering.md) |
 | SPEC-1524 | archive | [1524-v1-recursive-container-storage.md](1524-v1-recursive-container-storage.md) |
 | SPEC-1525 | archive | [1525-v1-n03-nullable-owner-fields.md](1525-v1-n03-nullable-owner-fields.md) |
+| SPEC-1560 | archive | [1560-v1-single-nullable-layout.md](1560-v1-single-nullable-layout.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

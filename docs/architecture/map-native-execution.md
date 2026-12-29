@@ -29,8 +29,8 @@ verifier 核对 presence、payload 所有权与注册身份，拒绝裸 V、未�
 Copyable 后复制 inner，建立短时 shared place/loan，保留原 nullable binding，不重解释 aggregate。
 不扩大 MoveOnly 提取、普通 inline nullable ABI 或 entry 借用。查询结束清理 receiver/key；前序 owner 的控制转移义务不变。
 
-String 和 MoveOnly inline V 的 owned remove 复用登记的 presence/payload aggregate，
-结果所有权与 V 一致。条件 drop 只在 present 分支析构 payload；缺失的零值不承担 owner。
+枚举、值类、String 与顺序容器等 MoveOnly inline V 的 owned remove 交付[普通内联可空值](../archive/specs/1560-v1-single-nullable-layout.md)；普通布局
+不登记的 V 仍用登记的 presence/payload aggregate。结果所有权与 V 一致，条件 drop 只在 present 分支析构 payload，缺失的零值不承担 owner。
 `!!` 复用 NullableBranch 的真实 owner/proof 关系和 NullableTake 的消费，缺失边直接 Abort。
 payload view 使用入口栈槽，不产生隐式 Box；verifier 封闭普通 aggregate explode、
 field/place/loan 对 owned 结果的绕过。Resource class 仍使用现行 pointer-niche nullable ABI，
