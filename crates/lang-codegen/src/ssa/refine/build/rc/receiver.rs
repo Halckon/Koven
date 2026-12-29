@@ -7,6 +7,11 @@ pub(in crate::ssa::refine::build) enum Receiver {
         loans: Vec<Slot>,
     },
     Reserved(OwnerRef),
+    /// 容器元素 `g[i]`：下标先于实参求值，实参就绪后才独占元素。
+    ReservedElement {
+        element: ExpressionId,
+        address: (ElementPath, Vec<Slot>),
+    },
     ReservedInline {
         place: Slot,
         target: SsaTypeId,
@@ -20,6 +25,43 @@ pub(in crate::ssa::refine::build) struct ActiveReceiver {
     pub(in crate::ssa::refine::build) loans: Vec<Slot>,
     pub(in crate::ssa::refine::build) writeback: Option<super::super::inout::Writeback>,
     pub(in crate::ssa::refine::build) narrowed: Option<MutationOwner>,
+}
+
+impl Receiver {
+    /// 已经借出、且没有判空包装的接收者。
+    pub(in crate::ssa::refine::build) fn lent(
+        chain: &[OwnerLoan],
+        span: Span,
+    ) -> Result<Self, LoweringError> {
+        let active = ActiveReceiver::chain(chain, span)?;
+        if active.narrowed.is_some() {
+            return Err(error(LoweringErrorKind::InvalidModel, span));
+        }
+        Ok(Self::Ready {
+            operand: active.operand,
+            loans: active.loans,
+        })
+    }
+}
+
+impl ActiveReceiver {
+    /// 从根逐层独占借用到接收者；末个借用即接收者。
+    fn chain(chain: &[OwnerLoan], span: Span) -> Result<Self, LoweringError> {
+        let operand = chain
+            .last()
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+            .loan;
+        Ok(Self {
+            operand,
+            loans: chain
+                .iter()
+                .filter(|loan| loan.scoped)
+                .map(|loan| loan.loan)
+                .collect(),
+            writeback: None,
+            narrowed: chain.iter().find_map(|loan| loan.narrowed),
+        })
+    }
 }
 
 impl Builder<'_, '_> {
@@ -227,6 +269,17 @@ impl Builder<'_, '_> {
             }
             ParameterMode::Inout => {
                 let receiver_ty = self.c(receiver.ty());
+                if let OwnerRef::Expression(element) = owner
+                    && self.inputs.element_path(element).is_some()
+                {
+                    // 准入已要求下标正常完成。
+                    let Some(ReceiverAddress(Some(address))) =
+                        self.receiver_address(element, span)?
+                    else {
+                        return Err(error(LoweringErrorKind::InvalidModel, span));
+                    };
+                    return Ok(Some(Receiver::ReservedElement { element, address }));
+                }
                 if (self.is_value_class(receiver_ty) || self.is_enum(receiver_ty))
                     && let OwnerRef::Expression(mut expression) = owner
                 {
@@ -308,25 +361,16 @@ impl Builder<'_, '_> {
                 writeback: None,
                 narrowed: None,
             }),
+            Receiver::ReservedElement { address, .. } => {
+                let chain = self.receiver_loans(&address, LoanKind::Exclusive, span)?;
+                ActiveReceiver::chain(&chain, span)
+            }
             Receiver::Reserved(owner) => {
                 if let OwnerRef::Expression(expression) = owner
                     && self.field_projection(expression).is_some()
                 {
                     let chain = self.nested_owner_loans(expression, span)?;
-                    let operand = chain
-                        .last()
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                        .loan;
-                    return Ok(ActiveReceiver {
-                        operand,
-                        loans: chain
-                            .iter()
-                            .filter(|loan| loan.scoped)
-                            .map(|loan| loan.loan)
-                            .collect(),
-                        writeback: None,
-                        narrowed: chain.iter().find_map(|loan| loan.narrowed),
-                    });
+                    return ActiveReceiver::chain(&chain, span);
                 }
                 let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
                 let mut loans = Vec::new();

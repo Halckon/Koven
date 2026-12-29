@@ -255,6 +255,16 @@ impl Checker<'_, '_> {
             self.migrated |= ok;
             return ok;
         }
+        // SPEC-1572：`g[1].hit(3)`、`k.g[1].hit(3)` 只独占这个元素。
+        if receiver.mode() == ParameterMode::Inout
+            && let UnitCallReceiverOrigin::Expression(element) = receiver.origin()
+            && element.source_unit() == self.inputs.source_unit
+            && self.inputs.element_path(element.expression()).is_some()
+        {
+            let ok = self.element_argument(call, element.expression(), receiver_ty);
+            self.migrated |= ok;
+            return ok;
+        }
         if receiver.mode() == ParameterMode::Inout && !self.class(receiver_ty) {
             if self.span_has_control_transfer(call_node.span())
                 || fact.kind() != UnitReceiverOwnershipKind::ExclusiveLoan

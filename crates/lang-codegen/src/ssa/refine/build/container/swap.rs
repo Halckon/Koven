@@ -44,7 +44,8 @@ impl Builder<'_, '_> {
         };
         let mut mutated = None;
         let (owner, field_loans) = if let Some(address) = &address.0 {
-            let loans = self.receiver_loans(address, span)?;
+            let loans =
+                self.receiver_loans(address, crate::ssa::model::LoanKind::Exclusive, span)?;
             let leaf = loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?

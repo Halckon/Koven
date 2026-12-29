@@ -12,12 +12,15 @@ use lang_frontend::{
 
 use super::{
     Builder, Lowered, callable::ProjectionLoan, container::narrowed_owner::MutationOwner,
-    field::OwnerRef,
+    element_field::ReceiverAddress, field::OwnerRef, value::field::OwnerLoan,
 };
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind, SsaTypeId},
-    refine::body::{ROp, Slot},
+    refine::{
+        body::{ROp, Slot},
+        element_field_path::ElementPath,
+    },
 };
 
 pub(in crate::ssa::refine::build) mod receiver;

@@ -1,22 +1,26 @@
 //! SPEC-1380：`xs[i].f1...fn` 从容器到叶字段所在对象的路径。
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::UnitSymbolId,
+    parser::Expression,
     type_checking::{
-        UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
-        UnitAggregateProjectionReceiver, UnitElementPlaceDescriptor, UnitExpressionId,
+        ParameterMode, UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitElementPlaceDescriptor,
+        UnitExpressionId,
     },
 };
 
 use super::RefineInputs;
 
 /// 从容器走向叶字段所在对象的一步。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum ElementFieldStep {
     Element(UnitElementPlaceDescriptor),
     Field(UnitAggregateProjectionDescriptor),
 }
 
 /// 从容器走到元素之内某个对象的地址。`steps` 按求值顺序排列，首步总是下标。
+#[derive(Clone, Debug)]
 pub(super) struct ElementPath {
     pub(super) container: ExpressionId,
     pub(super) steps: Vec<ElementFieldStep>,
@@ -80,6 +84,81 @@ impl RefineInputs<'_> {
             container: outermost.receiver().expression(),
             steps,
         })
+    }
+
+    /// 字段容器 `k.g` 从根到容器的字段链；根不是具名位置或 `this` 时返回 `None`。
+    fn field_container(&self, container: ExpressionId) -> Option<Vec<UnitSymbolId>> {
+        let mut fields = Vec::new();
+        let mut current = container;
+        while let Some(field) = self.field_step(current) {
+            fields.push(field.field());
+            let Some(owner) = self.field_owner(field) else {
+                return Some(fields);
+            };
+            current = owner;
+        }
+        let root = self
+            .parsed
+            .ast()
+            .expressions()
+            .get(self.step_id(current)?.expression())
+            .ok()?;
+        match root.payload() {
+            Expression::This => {}
+            Expression::Name => fields.push(
+                *self
+                    .references
+                    .get(&(root.span().start(), root.span().end()))?,
+            ),
+            _ => return None,
+        }
+        (fields.len() > 1 || matches!(root.payload(), Expression::This)).then_some(fields)
+    }
+
+    /// 两个位置是否位于同一字段容器的元素之内。
+    pub(super) fn same_field_container(&self, left: ExpressionId, right: ExpressionId) -> bool {
+        let container = |value| self.field_container(self.element_path(value)?.container);
+        container(left).is_some_and(|left| container(right) == Some(left))
+    }
+
+    /// SPEC-1572：`operand` 位于字段容器的元素之内，且 `call` 还从同一容器借出另一个元素、
+    /// 其中至少一个独占。此时整次调用只独占一次容器，各元素都从这一借用借出。
+    pub(super) fn lends_beside(&self, call: UnitExpressionId, operand: ExpressionId) -> bool {
+        let Some(descriptor) = self.typed.call(call) else {
+            return false;
+        };
+        let Ok(node) = self.parsed.ast().expressions().get(call.expression()) else {
+            return false;
+        };
+        let Expression::Call { arguments, .. } = node.payload() else {
+            return false;
+        };
+        let receiver = descriptor
+            .receiver()
+            .and_then(|receiver| match receiver.origin() {
+                UnitCallReceiverOrigin::Expression(origin)
+                    if origin.source_unit() == self.source_unit =>
+                {
+                    Some((origin.expression(), receiver.mode()))
+                }
+                _ => None,
+            });
+        let operands = descriptor.arguments().iter().filter_map(|argument| {
+            Some((
+                arguments.get(argument.argument_index())?.value,
+                argument.mode(),
+            ))
+        });
+        let mut others = 0;
+        let mut exclusive = false;
+        for (other, mode) in receiver.into_iter().chain(operands) {
+            if other != operand && !self.same_field_container(other, operand) {
+                continue;
+            }
+            others += usize::from(other != operand);
+            exclusive |= mode == ParameterMode::Inout;
+        }
+        others > 0 && exclusive && self.same_field_container(operand, operand)
     }
 
     fn step_id(&self, expression: ExpressionId) -> Option<UnitExpressionId> {

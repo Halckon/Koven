@@ -64,7 +64,8 @@ impl Builder<'_, '_> {
                     home: OwnedHome::Element(element),
                 }));
             }
-            let field_loans = self.receiver_loans(address, span)?;
+            let field_loans =
+                self.receiver_loans(address, crate::ssa::model::LoanKind::Exclusive, span)?;
             let loan = field_loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?

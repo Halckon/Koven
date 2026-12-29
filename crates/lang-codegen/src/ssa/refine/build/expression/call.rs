@@ -1,6 +1,6 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
 use super::super::container::narrowed_owner::MutationOwner;
-use super::{super::element_field::ReceiverAddress, nullable_argument::WhenArgument, *};
+use super::{nullable_argument::WhenArgument, *};
 use lang_frontend::{name_resolution::UnitSymbolId, type_checking::BuiltinType};
 
 impl Builder<'_, '_> {
@@ -118,7 +118,7 @@ impl Builder<'_, '_> {
             None
         };
         let mut receiver_reads = Vec::new();
-        let receiver = if is_extension {
+        let mut receiver = if is_extension {
             None
         } else {
             self.receiver_before_arguments(call, &descriptor, &mut receiver_reads, span)?
@@ -275,6 +275,22 @@ impl Builder<'_, '_> {
                 lowered_slots[param_slot] = Some(slot);
                 continue;
             }
+            if let Some(kind) = self.reserved_element(call, value_expression, mode, parameter_type)
+            {
+                let Some(element) =
+                    self.reserve_element(value_expression, param_slot, kind, call_arg_span)?
+                else {
+                    for (_, skipped, ..) in call_args {
+                        self.unreachable_drop_scopes.push(self.span(skipped));
+                    }
+                    return Ok(Lowered::Diverged);
+                };
+                if mode == ParameterMode::Borrow {
+                    view_reads.push(value_expression);
+                }
+                reserved_elements.push(element);
+                continue;
+            }
             if mode == ParameterMode::Inout {
                 if let Some(element) =
                     self.inputs
@@ -289,19 +305,6 @@ impl Builder<'_, '_> {
                     lowered_slots[param_slot] = Some(loan);
                     loans.push(loan);
                     self.pending_call_loans.push(loan);
-                    continue;
-                }
-                if self.inputs.element_path(value_expression).is_some() {
-                    // SPEC-1571：下标按实参次序求值一次，其余实参就绪后才独占元素。
-                    let Some(ReceiverAddress(Some(address))) =
-                        self.receiver_address(value_expression, call_arg_span)?
-                    else {
-                        for (_, skipped, ..) in call_args {
-                            self.unreachable_drop_scopes.push(self.span(skipped));
-                        }
-                        return Ok(Lowered::Diverged);
-                    };
-                    reserved_elements.push((param_slot, address, call_arg_span));
                     continue;
                 }
                 if self.inputs.is_field_projection(value_expression)
@@ -739,7 +742,9 @@ impl Builder<'_, '_> {
                 writebacks.push(writeback);
             }
         }
-        field_owners.extend(self.lend_elements(reserved_elements, &mut lowered_slots)?);
+        let (elements, containers) =
+            self.lend_elements(call, reserved_elements, &mut receiver, &mut lowered_slots)?;
+        field_owners.extend(elements);
         for (param_slot, nullable, span) in deferred_null_values {
             lowered_slots[param_slot] = Some(self.value(
                 ROp::NullableNull { nullable },
@@ -928,6 +933,9 @@ impl Builder<'_, '_> {
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);
+        }
+        for container in containers.into_iter().rev() {
+            self.end_owner_loan(container, span)?;
         }
         for writeback in writebacks {
             self.write_back(writeback)?;

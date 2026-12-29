@@ -204,6 +204,11 @@ impl Checker<'_, '_> {
                     return accepted;
                 }
                 if mode == ParameterMode::Borrow
+                    && self.element_beside_exclusive(call, value, parameter)
+                {
+                    return true;
+                }
+                if mode == ParameterMode::Borrow
                     && (self.nested_borrow_argument(call, value, parameter)
                         || self.short_range_argument(value, parameter)
                         || self.borrowed_move_only_name(value, parameter)

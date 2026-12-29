@@ -3,7 +3,7 @@ use super::*;
 use lang_frontend::{
     ownership_checking::{
         LoanKind, UnitLoanFact, UnitLoanTarget, UnitOwnershipPlace, UnitReceiverOwnershipFact,
-        UnitReceiverOwnershipTarget,
+        UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
     },
     type_checking::{UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitExpressionId},
 };
@@ -85,8 +85,9 @@ impl Checker<'_, '_> {
             }))
     }
 
-    /// SPEC-1571：`&xs[i]`、`&k.g[i]`：只独占这个元素；容器的其余部分可以同时被借用。
-    fn element_argument(
+    /// SPEC-1571、SPEC-1572：`&xs[i]`、`&k.g[i]` 与 `inout` 方法的接收者 `xs[i]`：
+    /// 只独占这个元素；容器的其余部分可以同时被借用。
+    pub(in crate::ssa::refine::subset) fn element_argument(
         &mut self,
         call: ExpressionId,
         value: ExpressionId,
@@ -95,18 +96,55 @@ impl Checker<'_, '_> {
         let Some(path) = self.inputs.element_path(value) else {
             return false;
         };
+        let (call_id, value_id) = (self.id(call), self.id(value));
+        let lent = self.inputs.owned.loans().iter().any(|loan| {
+            loan.call() == call_id
+                && loan.argument() == value_id
+                && loan.kind() == LoanKind::Exclusive
+                && matches!(loan.target(), UnitLoanTarget::Place(place)
+                    if place.element().is_some())
+        }) || self
+            .inputs
+            .owned
+            .receiver_fact(call_id)
+            .is_some_and(|fact| {
+                fact.source() == UnitCallReceiverOrigin::Expression(value_id)
+                    && fact.kind() == UnitReceiverOwnershipKind::ExclusiveLoan
+                    && matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
+                    if place.element().is_some())
+            });
         path.ends_at_element()
             && self.storage_type(parameter)
+            && lent
+            && (self.owned_element_container(path.container)
+                || self.element_path_unshared(self.id(call), value, path.container))
+            && self.mutable_element_container(value, parameter)
+    }
+
+    /// 与同一字段容器的另一个元素一起借出的共享元素实参：`mix(&k.g[0], k.g[1])`。
+    pub(in crate::ssa::refine::subset) fn element_beside_exclusive(
+        &mut self,
+        call: ExpressionId,
+        value: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let (call_id, value_id) = (self.id(call), self.id(value));
+        let Some(path) = self.inputs.element_path(value) else {
+            return false;
+        };
+        let ok = self.copyability_of(parameter) == Copyability::MoveOnly
+            && self.inputs.lends_beside(call_id, value)
             && self.inputs.owned.loans().iter().any(|loan| {
-                loan.call() == self.id(call)
-                    && loan.argument() == self.id(value)
-                    && loan.kind() == LoanKind::Exclusive
+                loan.call() == call_id
+                    && loan.argument() == value_id
+                    && loan.kind() == LoanKind::Shared
                     && matches!(loan.target(), UnitLoanTarget::Place(place)
                         if place.element().is_some())
             })
-            && (self.owned_element_container(path.container)
-                || self.field_path_unshared(self.id(call), value, path.container))
-            && self.mutable_element_container(value, parameter)
+            && self.element_path_unshared(call_id, value, path.container)
+            && self.mutable_element_container(value, parameter);
+        self.migrated |= ok;
+        ok
     }
 
     /// 具名容器自身：同一调用的其他元素实参直接从它借出，两个常量下标不相交由所有权事实与
@@ -163,6 +201,38 @@ impl Checker<'_, '_> {
             .filter_map(move |outer| self.inputs.owned.receiver_fact(outer))
     }
 
+    /// 容器元素所在的字段容器：自有类局部的直接字段单独借出，不借整个对象。
+    fn element_path_unshared(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        container: ExpressionId,
+    ) -> bool {
+        let owned_field = self
+            .inputs
+            .typed
+            .aggregate_projection(self.id(self.ungrouped(container)))
+            .is_some_and(|field| {
+                matches!(field.receiver(), UnitAggregateProjectionReceiver::Expression(owner)
+                    if self.owned_class_local(owner.expression()))
+            });
+        owned_field || self.field_path_unshared(call, argument, container)
+    }
+
+    fn owned_class_local(&self, owner: ExpressionId) -> bool {
+        self.inputs.typed.non_null_use(self.id(owner)).is_none()
+            && self
+                .direct_place_symbol(owner)
+                .filter(|&symbol| {
+                    matches!(
+                        self.parameter_mode(symbol),
+                        None | Some(ParameterMode::Value)
+                    )
+                })
+                .and_then(|symbol| self.symbol_type(symbol))
+                .is_some_and(|ty| self.class(ty))
+    }
+
     /// `this` 或 `inout` 形参的直接字段只借出该字段，与同一对象的其他字段互不影响。其余字段链须
     /// 独占借用根或中间对象，因此覆盖该调用的借用除它自己外都不得经过同一个根。
     /// `path` 是 `argument` 所在的字段链；实参为容器元素时，它是容器自身。
@@ -201,6 +271,14 @@ impl Checker<'_, '_> {
             Some(root) => place.root() == root,
             None => !self.known.contains(&place.root()),
         };
+        // 同一调用从同一容器借出的其他元素共用一份容器借用。
+        let grouped = |other: UnitExpressionId| {
+            other.source_unit() == self.inputs.source_unit
+                && self.inputs.lends_beside(call, argument)
+                && self
+                    .inputs
+                    .same_field_container(other.expression(), argument)
+        };
         let argument = self.id(argument);
         // 可复制的共享实参先复制再传，独占借用取得时已不再经过原字段。
         let copied = |loan: &UnitLoanFact| {
@@ -210,7 +288,8 @@ impl Checker<'_, '_> {
                     .is_some_and(|ty| self.copyability_of(ty) == Copyability::Copyable)
         };
         !self.inputs.owned.loans().iter().any(|loan| {
-            let itself = loan.call() == call && loan.argument() == argument;
+            let itself =
+                loan.call() == call && (loan.argument() == argument || grouped(loan.argument()));
             !itself
                 && !copied(loan)
                 && match loan.target() {
@@ -221,6 +300,9 @@ impl Checker<'_, '_> {
                 && self.covers_call(loan.call(), call)
         }) && !self.covering_receivers(call).any(|fact| {
             fact.source() != UnitCallReceiverOrigin::Expression(argument)
+                && !(self.inputs.owned.receiver_fact(call) == Some(fact)
+                    && matches!(fact.source(), UnitCallReceiverOrigin::Expression(source)
+                        if grouped(source)))
                 && match fact.target() {
                     UnitReceiverOwnershipTarget::Place(place) => shares(place),
                     UnitReceiverOwnershipTarget::This(_) => root.is_none(),

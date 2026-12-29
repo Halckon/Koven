@@ -12,7 +12,10 @@ use lang_frontend::{
     },
 };
 
-use super::super::{Builder, value::field::OwnerRef};
+use super::super::{
+    Builder,
+    value::field::{OwnerLoan, OwnerRef},
+};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
@@ -160,6 +163,26 @@ impl Builder<'_, '_> {
             .filter(|loan| loan.scoped)
             .map(|loan| loan.loan)
             .collect())
+    }
+
+    /// 一次调用从同一字段容器借出多个元素时独占该容器；已由外围独占时没有新借用。
+    /// 调用方在元素借出后撤销登记，并在调用后归还返回的借用。
+    pub(in crate::ssa::refine::build) fn hold_call_container(
+        &mut self,
+        container: ExpressionId,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if self.held_container(container)?.is_some() {
+            return Ok(Vec::new());
+        }
+        let loans = self.chain_owner_loans(container, true, span)?;
+        if let Some(leaf) = loans.last() {
+            self.held_containers.push(HeldContainer {
+                path: self.field_chain(container)?.0,
+                loan: leaf.loan,
+            });
+        }
+        Ok(loans)
     }
 
     /// 循环 `statement` 内是否整体使用 `container` 的根，或使用通向它的上层对象的其他内容。

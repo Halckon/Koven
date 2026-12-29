@@ -2,13 +2,16 @@
 //!
 //! 下标按源码顺序各求值一次并立即检查边界，随后求值右侧，最后才独占借用元素与字段。
 use lang_frontend::{
-    ast::ExpressionId, ownership_checking::UnitDropPoint, parser::AssignmentOperator, source::Span,
-    type_checking::UnitTypeId,
+    ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
+    parser::AssignmentOperator,
+    source::Span,
+    type_checking::{ParameterMode, UnitExpressionId, UnitTypeId},
 };
 
 use super::{
     Builder, IndexReceiver, Lowered, container::narrowed_owner::MutationOwner,
-    value::field::OwnerLoan,
+    rc::receiver::Receiver, value::field::OwnerLoan,
 };
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
@@ -21,6 +24,15 @@ use crate::ssa::{
 
 /// 容器写入的接收者地址：在元素之内时，记下已求值的下标。
 pub(super) struct ReceiverAddress(pub(super) Option<(ElementPath, Vec<Slot>)>);
+
+/// 下标已求值、等其余实参就绪后才借出的元素实参。
+pub(super) struct ReservedElement {
+    parameter: usize,
+    argument: ExpressionId,
+    kind: LoanKind,
+    address: (ElementPath, Vec<Slot>),
+    span: Span,
+}
 
 /// 暂时换出的容器元素：`access` 借到元素所在的容器，改写后按同一下标放回。
 pub(super) struct TakenElement {
@@ -144,13 +156,14 @@ impl Builder<'_, '_> {
             .map(|indices| ReceiverAddress(Some((path, indices)))))
     }
 
-    /// 实参求值完成后独占元素之内的容器；末个借用即容器自身，全部借用须逆序归还。
+    /// 实参求值完成后借出元素之内的位置；末个借用即该位置自身，全部借用须逆序归还。
     pub(super) fn receiver_loans(
         &mut self,
         (path, indices): &(ElementPath, Vec<Slot>),
+        kind: LoanKind,
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
-        let mut access = self.element_access(path, indices, LoanKind::Exclusive, span)?;
+        let mut access = self.element_access(path, indices, kind, span)?;
         if let (Some(owner), Some(first)) = (access.narrowed, access.loans.first_mut()) {
             // 归还首个借用之后再把判空后取出的容器放回。
             first.narrowed = Some(owner);
@@ -158,19 +171,80 @@ impl Builder<'_, '_> {
         Ok(access.loans)
     }
 
-    /// SPEC-1571：其余实参就绪后独占各个 `&xs[i]` 实参；返回的借用须在调用后逆序归还。
+    /// 须推迟到其余实参就绪后才借出的元素实参：`inout` 形参的 `&xs[i]`，以及与它同处一个
+    /// 字段容器的共享元素。返回借用的种类。
+    pub(super) fn reserved_element(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        mode: ParameterMode,
+        parameter: UnitTypeId,
+    ) -> Option<LoanKind> {
+        match mode {
+            ParameterMode::Inout => (self.inputs.element_path(argument).is_some()
+                && self
+                    .inputs
+                    .inout_array_element_argument(call, argument, parameter)
+                    .is_none())
+            .then_some(LoanKind::Exclusive),
+            ParameterMode::Borrow => (self.move_only(self.c(parameter))
+                && self.inputs.lends_beside(call, argument))
+            .then_some(LoanKind::Shared),
+            ParameterMode::Value => None,
+        }
+    }
+
+    /// SPEC-1571：下标按实参次序求值一次，其余实参就绪后才借出元素。提前退出时返回 `None`。
+    pub(super) fn reserve_element(
+        &mut self,
+        argument: ExpressionId,
+        parameter: usize,
+        kind: LoanKind,
+        span: Span,
+    ) -> Result<Option<ReservedElement>, LoweringError> {
+        let Some(ReceiverAddress(Some(address))) = self.receiver_address(argument, span)? else {
+            return Ok(None);
+        };
+        Ok(Some(ReservedElement {
+            parameter,
+            argument,
+            kind,
+            address,
+            span,
+        }))
+    }
+
+    /// SPEC-1571：其余实参就绪后借出各个元素实参。同一字段容器只独占一次，其中的元素（含
+    /// 接收者）都从这一借用借出。返回元素的借用与容器的借用，调用后先后逆序归还。
     pub(super) fn lend_elements(
         &mut self,
-        elements: Vec<(usize, (ElementPath, Vec<Slot>), Span)>,
+        call: UnitExpressionId,
+        elements: Vec<ReservedElement>,
+        receiver: &mut Option<Receiver>,
         arguments: &mut [Option<Slot>],
-    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+    ) -> Result<(Vec<OwnerLoan>, Vec<OwnerLoan>), LoweringError> {
+        let outer = self.held_containers.len();
+        let mut containers = Vec::new();
         let mut owners = Vec::new();
-        for (parameter, address, span) in elements {
-            let path = self.receiver_loans(&address, span)?;
-            arguments[parameter] = path.last().map(|element| element.loan);
+        for element in elements {
+            let span = element.span;
+            if self.inputs.lends_beside(call, element.argument) {
+                containers.extend(self.hold_call_container(element.address.0.container, span)?);
+            }
+            let path = self.receiver_loans(&element.address, element.kind, span)?;
+            arguments[element.parameter] = path.last().map(|element| element.loan);
             owners.extend(path);
         }
-        Ok(owners)
+        if let Some(Receiver::ReservedElement { element, address }) = receiver
+            && self.inputs.lends_beside(call, *element)
+        {
+            let span = self.span(*element);
+            containers.extend(self.hold_call_container(address.0.container, span)?);
+            let path = self.receiver_loans(address, LoanKind::Exclusive, span)?;
+            *receiver = Some(Receiver::lent(&path, span)?);
+        }
+        self.held_containers.truncate(outer);
+        Ok((owners, containers))
     }
 
     /// 验证器只允许经形参或字段的独占借用增删内容，因此先用空容器换出元素，改写后再换回。
@@ -241,7 +315,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
         match &address.0 {
-            Some(address) => self.receiver_loans(address, span),
+            Some(address) => self.receiver_loans(address, LoanKind::Exclusive, span),
             None => self.nested_owner_loans(receiver, span),
         }
     }
@@ -335,7 +409,11 @@ impl Builder<'_, '_> {
         let mut loans = Vec::new();
         let mut narrowed = None;
         let object = if self.field_projection(container).is_some() {
-            loans = self.nested_owner_loans(container, span)?;
+            // 自有对象只借这个字段，同一调用仍可借用它的其他字段。
+            loans = match self.held_container(container)? {
+                Some(_) => self.nested_owner_loans(container, span)?,
+                None => self.chain_owner_loans(container, true, span)?,
+            };
             loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
