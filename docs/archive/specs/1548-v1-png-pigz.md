@@ -1,15 +1,15 @@
 # SPEC-1548：V1 PNG 交错写回与 pigz 列表
 
-> **性质**：实施合同 · **状态**：in-progress · **读取时机**：核对 PNG 交错和压缩文件列表 · **唯一真源**：本批范围与验收记录
+> **性质**：实施合同 · **状态**：done · **读取时机**：核对 PNG 交错和压缩文件列表 · **唯一真源**：本批范围与验收记录
 
 | 字段 | 值 |
 |---|---|
-| 状态 | in-progress |
+| 状态 | done |
 | Goal ID | KOV-P6-1548 |
 | 所属 Phase | 6，真实程序复写与定向回放 |
 | 语言规范 | [Guide v0.103](../../guide/README.md)，无合同变化 |
 | 批准依据 | 用户要求优先复写、定位绕路及缺口，复用原始测试，独立验证两端 |
-| 前置 Spec | [SPEC-1547](../../archive/specs/1547-v1-leveldb-snapshot.md) |
+| 前置 Spec | [SPEC-1547](1547-v1-leveldb-snapshot.md) |
 
 ## 范围
 
@@ -21,7 +21,7 @@
 
 - [x] 核对原版样本、Adam7 各遍与已有 PNG 对照。
 - [x] 核对列表和现有压缩管线。
-- [ ] 核实原生 Linux 回执。
+- [x] 核实原生 Linux 回执。
 
 ## macOS ARM64
 
@@ -38,3 +38,11 @@ pigz fe4894f5 原版与复写各 13 组配方、逐段各 54 条命令。
 
 [编译器第 22 组](../../../bench/v1-repairs/compiler-gaps.md#第-22-组的最小复现)有 10 次构建拒绝与 12 次对照运行。
 第 21 组 Linux 回执已归档。未改动语言合同，不以本批代替其他程序回放。
+
+## 原生 Linux x86_64
+
+[Actions 52495875303](https://github.com/Halckon/Koven/actions/runs/52495875303) 用 93d8f735c 验证 cd164077c。
+已核对三份提交身份和 [回执 18134791302](https://github.com/Halckon/Koven/actions/runs/52495875303/artifacts/18134791302) 的 SHA-256
+`a3fabe609bfb6447f9463a1afc16bfeace9e119ae6bf53b43a64aa7f63af0ae8`。
+已核对 313 份源码、150 份驱动、232 张图、两项 CTest、压缩命令和第 22 组的 22 条编译器观测。
+原生 Linux 原版与复写均执行 12 组配方和 51 个独立阶段。缺少 compress，LZW 管道一组明确跳过。

@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1548：V1 PNG 交错写回与 pigz 列表](1548-v1-png-pigz.md)。
 - [SPEC-1547：V1 LevelDB 离线目录快照](1547-v1-leveldb-snapshot.md)。
 - [SPEC-1546：V1 CSV 切片与统计、拓扑排序合并输出](1546-v1-slice-stats-graph.md)。
 - [SPEC-1545：V1 命令行文件错误与标准输入](1545-v1-command-errors.md)。

@@ -1138,3 +1138,21 @@ python3 -B "$D/book_probes.py" "$CLI" "$WORK/loop.json" --loop
 
 最后一项复验[编译器问题 22](compiler-gaps.md#第-22-组的最小复现)。原版 make test 与逐段核对分开记录。
 缺少 compress 的宿主单列跳过的 LZW 管线。列表仅对照 gzip，64 MiB 解压上限按同一文件内所有成员累计。
+
+## Ledger 批次与结算精度
+
+沿用前文导出的 p、CLI、D 和 WORK，up 下放 Ledger 81c26c7b 的源码 ledger 和原版 bin/ledger。
+使用空输出目录，保留各驱动独立回执。批次清单含已知差异，范围见[核查表](coverage.md#ledger-批次与隐式对手分录)。
+
+```sh
+app="$WORK/lot-ledger"
+"$CLI" build --project "$p/text/project.toml" --entry ledger.run -o "$app"
+python3 -B "$p/ledger_lot_checks.py" "$app" "$up/bin/ledger" "$up/ledger" "$WORK/lots.json"
+python3 -B "$p/ledger_lot_precision.py" "$app" "$up/bin/ledger" "$WORK/precision.json"
+python3 -B "$p/ledger_lot_eval.py" "$up/bin/ledger" "$app" "$WORK/lot-eval.json"
+python3 -B "$p/ledger_multi_checks.py" "$app" "$up/bin/ledger" "$up/ledger" "$WORK/multi.json"
+python3 -B "$p/ledger_lot_inventory.py" "$app" "$up/bin/ledger" "$up/ledger" "$WORK/inventory.json"
+python3 -B "$D/book_probes.py" "$CLI" "$WORK/temporary.json" --temporary
+```
+
+最后一条复测临时序列循环内拼接字段的构建边界。命令成功并不表示所有直接写法均能构建。
