@@ -82,7 +82,7 @@ block/empty block/scope for/closure_in_body for/return_closure for/return_inside
 while/closure_in_body while/return_closure while/return_inside while/syntax
 if/dangling_else if/else if/if if/truth'''.split()
 # Include upstream limits and the declarations affected by the new VM stack.
-SCRIPT_DIRS = ("super", "method", "class", "assignment", "limit", "closure")
+SCRIPT_DIRS = ("super", "method", "class", "assignment", "limit", "closure", "function", "call", "return")
 
 
 MULTILINE = {
@@ -311,7 +311,7 @@ def main(up, candidate, output):
     selected = {test / (name + ".lox") for name in SCRIPTS}
     for folder in SCRIPT_DIRS:
         selected.update((test / folder).glob("*.lox"))
-    if len(selected) != 102:
+    if len(selected) != 125:
         raise ValueError("incomplete upstream file inventory")
     for path in sorted(selected):
         name = path.relative_to(test).with_suffix("").as_posix()
@@ -321,7 +321,7 @@ def main(up, candidate, output):
     if os.path.lexists(missing):
         raise ValueError("missing-file control already exists")
     check("cli/missing", [missing], status=74)
-    if len(records) != 262:
+    if len(records) != 285:
         raise ValueError(("unexpected case count", len(records)))
     output.write_text(json.dumps(records, sort_keys=True, indent=2) + "\n")
     for kind in ("repl", "upstream-repl", "script", "cli", "trace", "slots", "constants", "bytes", "limits", "capture", "encoding"):
