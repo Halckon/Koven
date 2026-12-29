@@ -347,3 +347,250 @@ fn cli_rejects_cpp17_keywords_stdint_typedefs_and_header_guard_macro_collisions_
         "early C/C++ symbol rejections must not create output directory"
     );
 }
+
+#[test]
+fn cli_mixed_c11_and_cpp17_multi_tu_host_shares_generated_header_without_odr_conflicts() {
+    let temp = TempDir::create("koven-c-conc-multi-tu");
+    let src = temp.path().join("kernel.ko");
+    fs::write(
+        &src,
+        r#"fun scale_i32(x: Int, factor: Int): Int { return x * factor }
+fun add_u64(a: ULong, b: ULong): ULong { return a + b }
+"#,
+    )
+    .expect("write kernel.ko");
+    let dist = temp.path().join("dist");
+
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    src.to_str().unwrap(),
+                    "--lib-kind",
+                    kind,
+                    "--lib-name=multi_tu",
+                    "--export=scale_i32:mtu_scale",
+                    "--export=add_u64:mtu_add_u64",
+                    &format!("--out-dir={}", dist.display()),
+                ]);
+                cmd
+            },
+            &format!("build multi_tu ({kind})"),
+        );
+    }
+
+    let c_tu = temp.path().join("c_tu.c");
+    let c_obj = temp.path().join("c_tu.o");
+    fs::write(
+        &c_tu,
+        r#"#include "multi_tu.h"
+int32_t from_c_tu(int32_t v);
+int32_t from_c_tu(int32_t v) {
+    return mtu_scale(v, 3);
+}
+"#,
+    )
+    .expect("write c_tu.c");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Wmissing-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                "-c",
+                c_tu.to_str().unwrap(),
+                "-o",
+                c_obj.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile strict C11 TU",
+    );
+
+    let cpp_tu = temp.path().join("cpp_tu.cpp");
+    let cpp_obj = temp.path().join("cpp_tu.o");
+    fs::write(
+        &cpp_tu,
+        r#"#include "multi_tu.h"
+#include <cstdio>
+
+extern "C" int32_t from_c_tu(int32_t v);
+
+int main() {
+    int32_t c_val = from_c_tu(11);
+    uint64_t cpp_val = mtu_add_u64(static_cast<uint64_t>(c_val), UINT64_C(9));
+    if (c_val != 33 || cpp_val != UINT64_C(42)) return 1;
+    std::printf("multi_tu_ok:%d:%llu\n", c_val, static_cast<unsigned long long>(cpp_val));
+    return 0;
+}
+"#,
+    )
+    .expect("write cpp_tu.cpp");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                "-std=c++17",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                "-c",
+                cpp_tu.to_str().unwrap(),
+                "-o",
+                cpp_obj.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile strict C++17 TU",
+    );
+
+    // Link C11 TU + C++17 TU against static archive
+    let exe_static = temp.path().join("mixed_tu_static");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                cpp_obj.to_str().unwrap(),
+                c_obj.to_str().unwrap(),
+                dist.join("libmulti_tu.a").to_str().unwrap(),
+                "-o",
+                exe_static.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "link C11+C++17 TUs with static library",
+    );
+    let out_s = run_ok(Command::new(&exe_static), "run static multi-TU binary");
+    assert_eq!(
+        String::from_utf8_lossy(&out_s.stdout).trim(),
+        "multi_tu_ok:33:42"
+    );
+
+    // Link C11 TU + C++17 TU against shared library
+    let exe_shared = temp.path().join("mixed_tu_shared");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                cpp_obj.to_str().unwrap(),
+                c_obj.to_str().unwrap(),
+                "-L",
+                dist.to_str().unwrap(),
+                &format!("-Wl,-rpath,{}", dist.display()),
+                "-lmulti_tu",
+                "-o",
+                exe_shared.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "link C11+C++17 TUs with shared library",
+    );
+    let out_d = run_ok(Command::new(&exe_shared), "run shared multi-TU binary");
+    assert_eq!(
+        String::from_utf8_lossy(&out_d.stdout).trim(),
+        "multi_tu_ok:33:42"
+    );
+}
+
+#[test]
+fn cli_handles_apostrophe_and_leading_dash_out_dir_with_verbatim_link_execution() {
+    let temp = TempDir::create("koven-c-conc-special-out");
+    let src = temp.path().join("calc.ko");
+    fs::write(&src, "fun bump(x: Int): Int { return x + 7 }\n").expect("write calc.ko");
+
+    let apostrophe_dir = temp.path().join("it's dist");
+    let cases = [
+        (
+            "static",
+            "apos_st",
+            apostrophe_dir.display().to_string(),
+            temp.path().to_path_buf(),
+        ),
+        (
+            "shared",
+            "apos_sh",
+            apostrophe_dir.display().to_string(),
+            temp.path().to_path_buf(),
+        ),
+        (
+            "static",
+            "dash_st",
+            "-dash_dist".to_owned(),
+            temp.path().to_path_buf(),
+        ),
+        (
+            "shared",
+            "dash_sh",
+            "-dash_dist".to_owned(),
+            temp.path().to_path_buf(),
+        ),
+    ];
+
+    for (kind, lib_name, out_dir_arg, work_dir) in cases {
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.current_dir(&work_dir).args([
+                    "build",
+                    src.to_str().unwrap(),
+                    "--lib-kind",
+                    kind,
+                    "--lib-name",
+                    lib_name,
+                    &format!("--export=bump:{lib_name}_bump"),
+                    &format!("--out-dir={out_dir_arg}"),
+                ]);
+                cmd
+            },
+            &format!("build {lib_name} ({kind}) into {out_dir_arg}"),
+        );
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("link: "))
+            .map(str::trim)
+            .unwrap_or_else(|| panic!("missing link: in stdout:\n{stdout}"));
+
+        fs::write(
+            work_dir.join("client.c"),
+            format!(
+                "#include \"{lib_name}.h\"\n#include <stdio.h>\nint main(void) {{ int32_t v = {lib_name}_bump(35); if (v != 42) return 1; printf(\"ok:%d\\n\", v); return 0; }}\n"
+            ),
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&work_dir).args(["-c", link_cmd]);
+                cmd
+            },
+            &format!("verbatim link command for {lib_name} ({kind}): {link_cmd}"),
+        );
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(work_dir.join("client"));
+                cmd.current_dir(&work_dir);
+                cmd
+            },
+            &format!("run client for {lib_name} ({kind})"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok:42");
+    }
+}

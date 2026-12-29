@@ -177,9 +177,10 @@ pub(crate) fn package_c_library(
         match request.kind {
             LibraryKind::StaticArchive => {
                 let ar_path = Path::new("ar");
+                let safe_staged_artifact = safe_tool_path(&staged_artifact);
                 let args: Vec<OsString> = vec![
                     "rcs".into(),
-                    staged_artifact.as_os_str().to_owned(),
+                    safe_staged_artifact.as_os_str().to_owned(),
                     request.object.as_os_str().to_owned(),
                 ];
                 run_driver_command(ar_path, &args, control)?;
@@ -251,12 +252,13 @@ pub(crate) fn package_c_library(
             kind: error.kind(),
         })?;
 
-        let out_dir_display = request.output_dir.display().to_string();
+        let safe_out_dir = safe_tool_path(request.output_dir);
+        let out_dir_display = safe_out_dir.display().to_string();
         let include_flag = shell_quote_if_needed(&format!("-I{out_dir_display}"));
         let link_instructions = match request.kind {
             LibraryKind::StaticArchive => format!(
                 "cc {include_flag} client.c {} -o client",
-                shell_quote_if_needed(&final_artifact.display().to_string())
+                shell_quote_if_needed(&safe_tool_path(&final_artifact).display().to_string())
             ),
             LibraryKind::SharedLibrary => {
                 let rpath_flag = if out_dir_display.contains(',') {
@@ -284,6 +286,14 @@ pub(crate) fn package_c_library(
 
     let _ = fs::remove_dir_all(&stage_dir);
     result
+}
+
+fn safe_tool_path(path: &Path) -> PathBuf {
+    if path.is_relative() && path.to_string_lossy().starts_with('-') {
+        Path::new(".").join(path)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 fn shell_quote_if_needed(arg: &str) -> String {
@@ -748,7 +758,8 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
 
     #[test]
     fn shell_quote_if_needed_preserves_safe_args_and_quotes_spaces_and_apostrophes() {
-        use super::shell_quote_if_needed;
+        use super::{safe_tool_path, shell_quote_if_needed};
+        use std::path::Path;
 
         assert_eq!(shell_quote_if_needed("-I/tmp/dist"), "-I/tmp/dist");
         assert_eq!(
@@ -764,6 +775,18 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
             "'/tmp/it'\\''s dist/libmath.a'"
         );
         assert_eq!(shell_quote_if_needed(""), "''");
+        assert_eq!(
+            safe_tool_path(Path::new("-dist/liba.a")),
+            Path::new("./-dist/liba.a")
+        );
+        assert_eq!(
+            safe_tool_path(Path::new("dist/liba.a")),
+            Path::new("dist/liba.a")
+        );
+        assert_eq!(
+            safe_tool_path(Path::new("/-dist/liba.a")),
+            Path::new("/-dist/liba.a")
+        );
     }
 
     #[test]
