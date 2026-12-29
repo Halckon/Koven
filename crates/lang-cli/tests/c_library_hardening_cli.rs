@@ -473,3 +473,213 @@ fun delta_u64(a: ULong, b: ULong): ULong {
         }
     }
 }
+
+#[test]
+fn cli_protects_single_file_source_from_output_overlap_and_rejects_header_artifact_collision() {
+    let temp = TempDir::create("koven-c-hardening-overlap");
+    let src_dir = temp.path().join("src");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+    let src = src_dir.join("input_lib.ko");
+    let original_bytes = b"fun keep_me(x: Int): Int { return x + 1 }\n";
+    fs::write(&src, original_bytes).expect("write input_lib.ko");
+
+    // 1. Single-file header overlapping the input source file must fail without modifying source.
+    let overlap = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=safe_lib",
+            "--header-name=input_lib.ko",
+            "--export=keep_me:safe_keep_me",
+            &format!("--out-dir={}", src_dir.display()),
+        ])
+        .output()
+        .expect("spawn kovenc overlap");
+    assert_eq!(
+        overlap.status.code(),
+        Some(2),
+        "source overlap must exit 2, stderr:\n{}",
+        String::from_utf8_lossy(&overlap.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&overlap.stderr).contains("would overwrite source file"),
+        "unexpected stderr:\n{}",
+        String::from_utf8_lossy(&overlap.stderr)
+    );
+    assert_eq!(
+        fs::read(&src).expect("read source after rejected build"),
+        original_bytes,
+        "source file must remain byte-for-byte untouched"
+    );
+
+    // 2. Header filename colliding with artifact filename must fail before touching out-dir.
+    let untouched_dist = temp.path().join("untouched_dist");
+    let shared_artifact = if cfg!(target_os = "macos") {
+        "libdemo.dylib"
+    } else {
+        "libdemo.so"
+    };
+    for (kind, header_name) in [("static", "libdemo.a"), ("shared", shared_artifact)] {
+        let collision = kovenc()
+            .args([
+                "build",
+                src.to_str().unwrap(),
+                &format!("--lib-kind={kind}"),
+                "--lib-name=demo",
+                &format!("--header-name={header_name}"),
+                "--export=keep_me:demo_keep_me",
+                &format!("--out-dir={}", untouched_dist.display()),
+            ])
+            .output()
+            .expect("spawn kovenc collision");
+        assert_eq!(collision.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&collision.stderr);
+        assert!(
+            stderr.contains(&format!("collides with library artifact `{header_name}`")),
+            "expected collision diagnostic for {kind}, got:\n{stderr}"
+        );
+    }
+    assert!(
+        !untouched_dist.exists(),
+        "collision rejections must not create output dir"
+    );
+}
+
+#[test]
+fn cli_cpp17_host_colinks_static_and_shared_koven_libraries_together() {
+    let temp = TempDir::create("koven-c-hardening-cpp-mixed");
+    let alpha_ko = temp.path().join("alpha.ko");
+    let beta_ko = temp.path().join("beta.ko");
+    fs::write(
+        &alpha_ko,
+        r#"fun helper(x: Int): Int {
+    return x * 5
+}
+
+fun encode_i8_to_i32(x: Byte, y: UShort): Int {
+    if (x < 0) {
+        return helper(-1) - 10
+    }
+    val _u = y
+    return helper(7)
+}
+"#,
+    )
+    .expect("write alpha.ko");
+
+    fs::write(
+        &beta_ko,
+        r#"fun helper(x: Int): Int {
+    return x * 13
+}
+
+fun scale_u64(base: ULong, extra: Int): ULong {
+    if (extra < 0) {
+        return base + 100uL
+    }
+    return base + 1uL
+}
+
+fun mix_i32(v: Int): Int {
+    return helper(v) + 2
+}
+"#,
+    )
+    .expect("write beta.ko");
+
+    let dist_alpha = temp.path().join("dist_alpha");
+    let dist_beta = temp.path().join("dist_beta");
+
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                alpha_ko.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=alpha_st",
+                "--export=encode_i8_to_i32:alpha_encode",
+                &format!("--out-dir={}", dist_alpha.display()),
+            ]);
+            cmd
+        },
+        "build static alpha_st",
+    );
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                beta_ko.to_str().unwrap(),
+                "--lib-kind=shared",
+                "--lib-name=beta_sh",
+                "--export=scale_u64:beta_scale_u64",
+                "--export=mix_i32:beta_mix_i32",
+                &format!("--out-dir={}", dist_beta.display()),
+            ]);
+            cmd
+        },
+        "build shared beta_sh",
+    );
+
+    let host_cpp = temp.path().join("mixed_host.cpp");
+    fs::write(
+        &host_cpp,
+        r#"#include "alpha_st.h"
+#include "beta_sh.h"
+#include <cstdint>
+#include <cstdio>
+
+int main() {
+    int32_t neg = alpha_encode(INT8_MIN, UINT16_MAX);
+    int32_t pos = alpha_encode(3, 42u);
+    int32_t mixed = beta_mix_i32(pos);
+    uint64_t scaled = beta_scale_u64(UINT64_C(1000), neg);
+    if (neg != -15 || pos != 35 || mixed != 457 || scaled != UINT64_C(1100)) {
+        std::fprintf(stderr, "mismatch: %d %d %d %llu\n", neg, pos, mixed, (unsigned long long)scaled);
+        return 1;
+    }
+    std::printf("cpp17_mixed_ok:%d:%llu\n", mixed, (unsigned long long)scaled);
+    return 0;
+}
+"#,
+    )
+    .expect("write mixed_host.cpp");
+
+    let exe = temp.path().join("mixed_cpp17");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                "-std=c++17",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Werror",
+                "-I",
+                dist_alpha.to_str().unwrap(),
+                "-I",
+                dist_beta.to_str().unwrap(),
+                host_cpp.to_str().unwrap(),
+                dist_alpha.join("libalpha_st.a").to_str().unwrap(),
+                "-L",
+                dist_beta.to_str().unwrap(),
+                &format!("-Wl,-rpath,{}", dist_beta.display()),
+                "-lbeta_sh",
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile C++17 static+shared mixed host",
+    );
+
+    let run = run_ok(Command::new(&exe), "run C++17 static+shared mixed host");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "cpp17_mixed_ok:457:1100"
+    );
+}
