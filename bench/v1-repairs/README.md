@@ -595,6 +595,29 @@ PNG 单参数只读，两个原版 CTest 通过独立目录转接，计时用显
 host_io.py 调用 --raw-to。conditional_exit.py 区分构建被拒和实际运行，不能把脚本成功解释为
 所有用例已能构建。
 
+## map-reduce 并发事件
+
+以 [Rust by Example 的可编辑示例](https://github.com/rust-lang/rust-by-example/blob/dcc14f912bf8790792a2df082eddc82ab2539229/src/std_misc/threads/testcase_mapreduce.md)
+为参照。UP 包含原文 mapreduce.md、原代码块 mapreduce.rs 和按原样编译的 bin/mapreduce。
+p 为当前导出目录，CLI、UP 和新建的 OUT 都用绝对路径。
+
+```sh
+"$CLI" build "$p/mapreduce.ko" -o "$OUT/mapreduce"
+python3 -B "$p/mapreduce_oracle.py" "$UP" "$OUT/mapreduce" "$OUT/events.json"
+```
+
+驱动校验原文摘要并重新编译原例，只为派生输入替换数据字面量。对照内置数据与标准输入、
+长短行、空串、混合空白与 Unicode 分隔符。每组每种模式运行八次。沿用 check.py 的
+reduction 检查每段输入、先后因果、单段结果及最终和，独立任务的完成顺序可以变化。
+通过仅代表已观察的调度。输入仍限 1 MiB、256 段。
+
+stdout.write 保证写尽，不保证跨线程原子写。默认模式让启动通知先入队，工作线程发送
+结果，一个额外线程在计算时消费两种消息。主线程等待写线程结束后发总计。
+--channel 先输出启动通知，在工作线程结束后读取结果，--after-join 逐一等待并按逆序输出。
+借用字符串不能直接转移给线程，分段仍显式复制。默认模式为每段多发送一条启动消息，
+保留队列占用及线程开销，不由正确性对照推算时间。Rust 和 Koven 的空白集合不同，
+保留 Rust 使用的 U+0085，排除 U+001C 至 U+001F。
+
 ## 标准输入、词频和拓扑排序
 
 沿用生成独立程序目录一节的 CLI、WORK、p，均用绝对路径。上游固定 sbase 52f075d1 的

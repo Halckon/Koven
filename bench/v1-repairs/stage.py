@@ -142,6 +142,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "57ef18fc0a6b7cdc9b6a07505a2b32f22eb05955044a80e86dc2653dbb02c37d")
                     apply(("cron-bolt",),
                           "4664acd5c8c018a8d95460209dadd264efd504780f9f940efeee3428eb0d26e6")
+                    apply(("mapreduce-output",),
+                          "80f0f42fa7b6e79c45730e5a11f3dbae6cf3415da9d8df53ff976b6df24a927e")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
