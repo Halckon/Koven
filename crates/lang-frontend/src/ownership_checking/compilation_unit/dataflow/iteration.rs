@@ -290,6 +290,21 @@ impl Checker<'_> {
             None
         };
         let actual_source = range.unwrap_or(source);
+        // 元素之内再经下标到达的来源（`hs[0].xs[1]`）与临时容器元素的字段没有可登记的借用位置。
+        if !numeric
+            && range.is_none()
+            && self.borrowed_operand_place(source)?.is_none()
+            && self.projects_into_element(source)?
+        {
+            if self.diagnostics.len() == errors {
+                self.emit_borrow_binding_diagnostic(
+                    crate::diagnostic::codes::UNSUPPORTED_BORROW_FLOW,
+                    "iterating a container reached through a nested or temporary container element is not yet supported",
+                    span,
+                )?;
+            }
+            return Ok(IterationPrefix::Recovery { prefix, errors });
+        }
         let range_fact = staged_range
             .as_ref()
             .or_else(|| self.range_use(actual_source));
@@ -298,7 +313,9 @@ impl Checker<'_> {
         } else {
             Some(if let Some(fact) = range_fact {
                 fact.origin().clone()
-            } else if let Some(place) = self.place(source)? {
+            } else if let Some(place) = self.borrowed_operand_place(source)? {
+                // 元素的字段作来源时（`ps[0].xs`）借用整个元素，并登记该字段的就地读取。
+                self.prove_element_field(source)?;
                 let place = if map_descriptor.is_some() {
                     self.canonical_borrow_place(&place, base)
                 } else {
