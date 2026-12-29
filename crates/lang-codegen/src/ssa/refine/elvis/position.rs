@@ -55,17 +55,19 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
         current = match nodes.get(callee).map(|node| node.payload()) {
             Ok(Expression::Group { expression }) if callee == current => *expression,
             Ok(Expression::Index { receiver, .. }) if callee == current => *receiver,
-            // 多段 Elvis 的后一段只在前一段为空时求值，此时同样没有未决借用。
+            // 前一段最先求值；后一段只在前一段为空时求值，此时同样没有未决借用。
             Ok(Expression::Binary {
+                left,
                 operator: BinaryOperator::Elvis,
                 right,
                 ..
-            }) if callee == current => *right,
-            Ok(Expression::Member {
-                receiver,
-                safe: false,
-                ..
-            }) => *receiver,
+            }) if callee == current => {
+                if reads_from(inputs, *left, expression) {
+                    return true;
+                }
+                *right
+            }
+            Ok(Expression::Member { receiver, .. }) => *receiver,
             _ => return false,
         };
     }
@@ -84,8 +86,7 @@ fn statement_value(
         let inner = ungroup_expr(inputs, value);
         value_or_elvis_chain(inputs, inner, expression)
             || call_argument(inputs, inner, expression)
-            || interpolation_operand(inputs, inner, expression)
-            || string_concat_operand(inputs, inner, expression)
+            || expr_body_position(inputs, inner, expression)
     };
     match ast.statements().get(statement).map(|node| node.payload()) {
         Ok(Statement::Block { .. } | Statement::ControlBody { .. }) => {
@@ -174,13 +175,13 @@ pub(super) fn expr_body_position(
     {
         return true;
     }
+    branch_value(inputs, expr, expression)
+}
+
+/// `expression` 在值位 `if`／`when` 的条件、主体或某个分支里。
+fn branch_value(inputs: &RefineInputs<'_>, expr: ExpressionId, expression: ExpressionId) -> bool {
     let ast = inputs.parsed.ast();
-    let mut root = expr;
-    while let Ok(Expression::Group { expression: inner }) =
-        ast.expressions().get(root).map(|node| node.payload())
-    {
-        root = *inner;
-    }
+    let root = ungroup_expr(inputs, expr);
     match ast.expressions().get(root).ok().map(|node| node.payload()) {
         Some(Expression::If {
             condition,
@@ -219,12 +220,16 @@ fn control_branch_value(
             || expr_body_position(inputs, inner, expression)
     };
     match ast.statements().get(branch).map(|node| node.payload()) {
+        // 尾值之前的语句已完整结束，与块体里的语句相同。
         Ok(Statement::ControlBody { elements } | Statement::Block { elements }) => {
-            elements.last().is_some_and(|last| {
-                match ast.statements().get(*last).map(|n| n.payload()) {
-                    Ok(Statement::Expression { expression: value }) => matches_tail(*value),
-                    _ => false,
-                }
+            elements.split_last().is_some_and(|(last, leading)| {
+                leading
+                    .iter()
+                    .any(|statement| statement_value(inputs, *statement, expression))
+                    || match ast.statements().get(*last).map(|n| n.payload()) {
+                        Ok(Statement::Expression { expression: value }) => matches_tail(*value),
+                        _ => false,
+                    }
             })
         }
         Ok(Statement::Expression { expression: value }) => matches_tail(*value),
@@ -365,6 +370,7 @@ pub(super) fn argument_value(
     let value = ungroup_expr(inputs, value);
     value_or_elvis_chain(inputs, value, expression)
         || interpolation_operand(inputs, value, expression)
+        || branch_value(inputs, value, expression)
 }
 
 /// N03: `expression` is a `Format` operand of a string interpolation, or sits inside a
@@ -388,6 +394,7 @@ pub(super) fn interpolation_operand(
             reads_from(inputs, target, expression)
                 || call_argument(inputs, target, expression)
                 || interpolation_operand(inputs, target, expression)
+                || branch_value(inputs, target, expression)
         }
         _ => false,
     })
@@ -434,8 +441,10 @@ pub(super) fn string_concat_operand(
             ..
         }) => {
             reads_from(inputs, *left, expression)
+                || branch_value(inputs, *left, expression)
                 || ungroup(*left).is_some_and(|l| string_concat_operand(inputs, l, expression))
-                || (ungroup(*right) == Some(expression)
+                || ((ungroup(*right) == Some(expression)
+                    || branch_value(inputs, *right, expression))
                     && ungroup(*left).is_some_and(|l| {
                         ast.expressions().get(l).is_ok_and(|n| {
                             matches!(

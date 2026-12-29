@@ -335,6 +335,13 @@ impl Checker<'_, '_> {
         }
         self.note_nullable(nullable);
         self.migrated = true;
+        self.note_owner_tails(
+            result_type,
+            descriptor
+                .entries()
+                .iter()
+                .map(|entry| entry.body().statement()),
+        );
         let outer = self.view_symbols.clone();
         let mut common = outer.clone();
         for (index, entry) in descriptor.entries().iter().enumerate() {

@@ -34,7 +34,6 @@ impl Checker<'_, '_> {
             let owner_ready = if field.narrowed.is_some() {
                 self.view_symbols.contains(&field.owner)
                     && self.owned_proof(field.owner)
-                    && !self.is_map_remove_symbol(field.owner)
                     && !self.owner_lent_across(self.id(call), field.owner)
             } else {
                 matches!(

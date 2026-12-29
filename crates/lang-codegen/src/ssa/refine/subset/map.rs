@@ -409,7 +409,6 @@ impl Checker<'_, '_> {
             .is_some_and(|(symbol, _)| {
                 self.known.contains(&symbol)
                     && !self.callables.contains(&symbol)
-                    && !self.is_map_remove_symbol(symbol)
                     && self.parameter_mode(symbol) != Some(ParameterMode::Inout)
             })
     }
@@ -944,36 +943,6 @@ impl Checker<'_, '_> {
                 } if *name_span == symbol_span => {
                     let root = self.ungrouped(*initializer);
                     self.inputs.typed.map_remove(self.id(root)).is_some()
-                }
-                _ => false,
-            })
-    }
-
-    pub(super) fn is_direct_statement_call(&self, call: ExpressionId) -> bool {
-        let nodes = self.inputs.parsed.ast().expressions();
-        let Ok(call_node) = nodes.get(call) else {
-            return false;
-        };
-        let call_span = call_node.span();
-        if nodes.iter().any(|(id, node)| {
-            id != call
-                && node.span().start() <= call_span.start()
-                && call_span.end() <= node.span().end()
-                && !matches!(
-                    node.payload(),
-                    Expression::Group { .. } | Expression::If { .. }
-                )
-        }) {
-            return false;
-        }
-        self.inputs
-            .parsed
-            .ast()
-            .statements()
-            .iter()
-            .any(|(_, statement)| match statement.payload() {
-                lang_frontend::parser::Statement::Expression { expression } => {
-                    self.ungrouped(*expression) == call
                 }
                 _ => false,
             })
