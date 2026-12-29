@@ -4,10 +4,10 @@ use crate::ssa::refine::fresh_loop_receipt::{PublicationStage, observe_publicati
 use lang_frontend::ownership_checking::{check_compilation_unit_ownership, with_loan_observation};
 
 fn check_unit(fails: bool) {
-    // 已登记的限制（elvis-borrowed-string）：自有左值与借用默认值合流后作实参。
-    const REJECTED: &str = "maybe() ?: other";
+    // SPEC-1561 登记的限制：Elvis 右侧移走带 `deinit` 的局部，未选中的边需要条件析构。
+    const REJECTED: &str = "maybe() ?: held";
     let tail = if fails {
-        "fun maybe():String? = null\nfun later(source:String,other:String,flag:Boolean):Unit { consume(maybe() ?: other) }"
+        "class Held { deinit() {} }\nfun maybe():Held? = null\nfun take(own item:Held):Unit {}\nfun later(source:String,other:String,flag:Boolean):Unit { val held = Held(); take(maybe() ?: held) }"
     } else {
         "fun later(source:String,flag:Boolean):Unit {while(flag){borrow val x=view(source);consume(x);consume(x)}}"
     };
@@ -64,7 +64,7 @@ fn check_unit(fails: bool) {
             if fails {
                 let error = result
                     .err()
-                    .expect("FE legal owned/borrowed Elvis join remains unsupported in CG");
+                    .expect("a resource moved by an Elvis fallback remains unsupported in CG");
                 assert_eq!(
                     error.kind,
                     crate::ssa::lowering_support::LoweringErrorKind::UnsupportedNode

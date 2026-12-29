@@ -275,9 +275,9 @@ impl super::RefineInputs<'_> {
     /// 与 `if (x == null) … else …` 等价，非空分支沿用普通判空视图，不需要专用的使用事实。
     pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
         use lang_frontend::type_checking::{
-            Copyability, IntrinsicTypeConstructor,
+            Copyability,
             NullableWhenSubjectCategory::{BorrowRoot, OwnedRoot},
-            ParameterMode, UnitTypeKind,
+            ParameterMode,
         };
         self.nullable_when_descriptor(control)
             .is_some_and(|descriptor| {
@@ -293,20 +293,11 @@ impl super::RefineInputs<'_> {
                 let Some(inner) = self.concrete(descriptor.inner_type()) else {
                     return false;
                 };
-                let boxed = matches!(
-                    self.typed.types().get(inner),
-                    Some(UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Box,
-                        ..
-                    })
-                );
                 self.typed.copyability(inner) == Copyability::MoveOnly
                     && match descriptor.source_category() {
                         OwnedRoot => true,
-                        // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
                         BorrowRoot => {
-                            (mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root))
-                                && !boxed
+                            mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root)
                         }
                         _ => false,
                     }

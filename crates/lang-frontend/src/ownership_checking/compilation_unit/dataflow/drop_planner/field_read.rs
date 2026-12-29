@@ -97,9 +97,6 @@ impl DropPlanner<'_, '_> {
     ) -> Result<(), OwnershipCheckingError> {
         let typed = self.checker.typed;
         let unit_field = self.checker.unit_expression(field);
-        if typed.safe_size(unit_field).is_some() {
-            return self.drop_measured_temporary(receiver);
-        }
         let mut constructor = receiver;
         // 安全成员读取支持可空与不可空临时 receiver，均在 receiver 完成后析构一次。
         let (field_type, nullable_receiver) =
@@ -126,6 +123,16 @@ impl DropPlanner<'_, '_> {
                     (safe.field_type(), false)
                 } else {
                     (safe.field_type(), safe.receiver_type() != safe.inner_type())
+                }
+            } else if let Some(size) = typed.safe_size(unit_field) {
+                // `make().xs?.size` 同样只借用 xs，读完长度后清理完整的父对象。
+                if typed.copyability(size.receiver_type()) == Copyability::MoveOnly
+                    && let Some(parent) = self.checker.temporary_field_owner(receiver)?
+                {
+                    constructor = parent.expression();
+                    (size.result_type(), false)
+                } else {
+                    return self.drop_measured_temporary(receiver);
                 }
             } else {
                 return Ok(());

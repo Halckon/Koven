@@ -356,6 +356,8 @@ mod net_udp_ipv6;
 mod net_udp_leaks;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
+#[path = "native_cli/nullable_owner_delivery.rs"]
+mod nullable_owner_delivery;
 #[cfg(target_os = "linux")]
 #[path = "native_cli/preload_shim.rs"]
 mod preload_shim;

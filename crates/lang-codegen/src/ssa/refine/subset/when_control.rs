@@ -32,6 +32,7 @@ impl Checker<'_, '_> {
         if !self.unit(ty) && !entries.iter().any(|entry| entry.else_span.is_some()) {
             return false;
         }
+        self.note_owner_tails(ty, entries.iter().map(|entry| entry.body));
         let outer_views = self.view_symbols.clone();
         let mut continuing = None;
         let mut can_reach_entry = true;
