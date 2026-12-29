@@ -31,7 +31,7 @@ pub(super) fn select(
             ));
         }
         CommandOutput::error(String::from(
-            "error: expected `check --workspace <project.toml> [--member <name>]` or `build|run --workspace <project.toml> --member <name> --entry ...`\n",
+            "error: expected `check --workspace <project.toml> [--member <name>]` or `build|run --workspace <project.toml> --member <name> (--entry ... | --lib-kind ...)`\n",
         ))
     };
     let (manifest, tail): (std::path::PathBuf, &[OsString]) = match arguments.first() {

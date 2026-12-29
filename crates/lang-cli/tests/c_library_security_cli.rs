@@ -428,3 +428,80 @@ fun b_fn(x: Int): Int { return x + 4 }
     let run = run_ok(Command::new(&exe), "run order_host");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "order_ok:50");
 }
+
+#[test]
+fn cli_trailing_slash_out_dir_and_workspace_usage_hint_remain_clean() {
+    let temp = TempDir::create("koven-c-sec-slash");
+    let src = temp.path().join("slash.ko");
+    fs::write(&src, "fun bump(x: Int): Int { return x + 9 }\n").expect("write slash.ko");
+
+    // 1. Trailing slash on --out-dir must still produce working verbatim `link:` commands.
+    for (kind, lib_name, subdir) in [
+        ("static", "slash_st", "out_st"),
+        ("shared", "slash_sh", "out_sh"),
+    ] {
+        let out_dir = temp.path().join(subdir);
+        let out_with_slash = format!("{}/", out_dir.display());
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    src.to_str().unwrap(),
+                    &format!("--lib-kind={kind}"),
+                    &format!("--lib-name={lib_name}"),
+                    &format!("--export=bump:{lib_name}_bump"),
+                    &format!("--out-dir={out_with_slash}"),
+                ]);
+                cmd
+            },
+            &format!("build with trailing slash ({kind})"),
+        );
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("link: "))
+            .map(str::trim)
+            .expect("missing link: line");
+
+        let client_dir = temp.path().join(format!("client_{kind}"));
+        fs::create_dir_all(&client_dir).expect("create client dir");
+        fs::write(
+            client_dir.join("client.c"),
+            format!(
+                "#include \"{lib_name}.h\"\n#include <stdio.h>\nint main(void) {{ if ({lib_name}_bump(33) != 42) return 1; printf(\"slash_ok\\n\"); return 0; }}\n"
+            ),
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&client_dir).args(["-c", link_cmd]);
+                cmd
+            },
+            &format!("verbatim link for trailing slash ({kind})"),
+        );
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(client_dir.join("client"));
+                cmd.current_dir(&client_dir);
+                cmd
+            },
+            &format!("run trailing slash client ({kind})"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "slash_ok");
+    }
+
+    // 2. Workspace usage error mentions `--lib-kind` alongside `--entry`.
+    let bad_ws = kovenc()
+        .args(["build", "--workspace", "missing_ws.toml"])
+        .output()
+        .expect("spawn kovenc bad ws");
+    assert_eq!(bad_ws.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&bad_ws.stderr);
+    assert!(
+        stderr.contains("--lib-kind"),
+        "workspace usage error should mention --lib-kind:\n{stderr}"
+    );
+}
