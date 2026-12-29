@@ -361,6 +361,8 @@ mod propagation_operands;
 mod rc_string_operand;
 #[path = "native_cli/recursive_storage.rs"]
 mod recursive_storage;
+#[path = "native_cli/single_nullable_layout.rs"]
+mod single_nullable_layout;
 #[path = "native_cli/std_errors_display.rs"]
 mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]

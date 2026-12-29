@@ -677,6 +677,7 @@ pub(in crate::ssa) mod integer {
                 EntityId, EntityType, Function, LoanId, LoanKind, MapContainerKind, Module,
                 Operation, Ownership, SsaTypeId, SsaTypeKind, ValueId,
             },
+            types::inline_nullable_niche,
             verify_operation::{is_koven_int, single_value_result, value_type},
         };
 
@@ -872,12 +873,7 @@ pub(in crate::ssa) mod integer {
                     if results.len() == 2 {
                         results[0] == EntityType::Value(owner_ty)
                             && matches!(results[1], EntityType::Value(res_ty)
-                                if module.map_result_value(res_ty) == Some(val_ty)
-                                    || (module.map_container(val_ty).is_some()
-                                        && module.nullable_map_inner(res_ty) == Some(val_ty))
-                                    || (matches!(module.type_kind(val_ty), Some(SsaTypeKind::StringOwner))
-                                        && module.inline_nullable(res_ty) == Some((val_ty, true)))
-                                    || matches!(module.type_kind(res_ty), Some(SsaTypeKind::NullableHandle { inner }) if *inner == val_ty))
+                                if is_removed_value(module, val_ty, res_ty))
                     } else {
                         false
                     }
@@ -899,15 +895,25 @@ pub(in crate::ssa) mod integer {
                         return false;
                     }
                     matches!(results[0], EntityType::Value(res_ty)
-                        if module.map_result_value(res_ty) == Some(val_ty)
-                            || (module.map_container(val_ty).is_some()
-                                && module.nullable_map_inner(res_ty) == Some(val_ty))
-                            || (matches!(module.type_kind(val_ty), Some(SsaTypeKind::StringOwner))
-                                && module.inline_nullable(res_ty) == Some((val_ty, true)))
-                            || matches!(module.type_kind(res_ty), Some(SsaTypeKind::NullableHandle { inner }) if *inner == val_ty))
+                        if is_removed_value(module, val_ty, res_ty))
                 }
                 _ => false,
             }
+        }
+
+        /// `remove` 交付的 `V?` 布局。内联可空只接受 MoveOnly 载荷与它唯一的 niche 选择：
+        /// 移出的值连同存在位整体交给结果，缺值时由存在位或空指针表示。
+        fn is_removed_value(module: &Module, value: SsaTypeId, result: SsaTypeId) -> bool {
+            module.map_result_value(result) == Some(value)
+                || (module.map_container(value).is_some()
+                    && module.nullable_map_inner(result) == Some(value))
+                || (module.type_ownership(value) == Some(Ownership::MoveOnly)
+                    && module
+                        .inline_nullable(result)
+                        .is_some_and(|(inner, niche)| {
+                            inner == value && inline_nullable_niche(module, value) == Some(niche)
+                        }))
+                || matches!(module.type_kind(result), Some(SsaTypeKind::NullableHandle { inner }) if *inner == value)
         }
 
         fn iteration_source_types(

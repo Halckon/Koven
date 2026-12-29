@@ -196,6 +196,7 @@ impl Checker<'_, '_> {
             || typed.range_element_place(id).is_some()
             || typed.container_construction(id).is_some_and(|d| {
                 d.kind() == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
+                    || self.wraps_nullable_elements(self.c(d.element_type()), payload)
             })
             || typed
                 .aggregate_projection(id)
@@ -230,6 +231,15 @@ impl Checker<'_, '_> {
             } if include_when => self.when_requires_refine(id, *subject, entries),
             _ => false,
         }
+    }
+
+    /// `listOf<T?>(null, v)` 有元素须装入可空层；旧路径按实参自身的布局建容器，没有这一步。
+    fn wraps_nullable_elements(&self, element: UnitTypeId, construction: &Expression) -> bool {
+        matches!(self.kind(element), Some(UnitTypeKind::Nullable(_)))
+            && matches!(construction, Expression::Call { arguments, .. }
+                if arguments
+                    .iter()
+                    .any(|argument| self.expression_type(argument.value) != Some(element)))
     }
 
     fn when_requires_refine(
