@@ -240,22 +240,21 @@ pub(super) fn lower(
     let Some(layout) = checked else {
         return Ok((types.intern(module, typed, concrete, span)?, None));
     };
-    let signature = crate::ssa::model::CallableSignature {
-        parameters: Vec::new(),
-        returns: Vec::new(),
-        never_returns: false,
-    };
-    let invalid = |_| lowering_error(LoweringErrorKind::InvalidModel, span);
+    let view = super::super::callable_abi::view_type(module, typed, types, concrete, span)?;
     let ty = match layout {
-        CapturedLayout::Pointer | CapturedLayout::FactoryPointer => module
-            .add_function_pointer_signature(signature.clone())
-            .map_err(invalid)?,
         CapturedLayout::Closure(ty) => ty,
+        CapturedLayout::Pointer | CapturedLayout::FactoryPointer => {
+            let Some(crate::ssa::model::SsaTypeKind::CallableView { signature }) =
+                module.type_kind(view)
+            else {
+                return Err(lowering_error(LoweringErrorKind::InvalidModel, span));
+            };
+            module
+                .add_function_pointer_signature(signature.clone())
+                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?
+        }
     };
-    Ok((
-        ty,
-        Some(module.add_callable_view_type(signature).map_err(invalid)?),
-    ))
+    Ok((ty, Some(view)))
 }
 
 pub(super) fn shared_capture_storage(

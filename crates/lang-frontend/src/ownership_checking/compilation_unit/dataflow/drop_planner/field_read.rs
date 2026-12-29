@@ -172,14 +172,16 @@ impl DropPlanner<'_, '_> {
             constructor = *expression;
         }
         let declaration = if nullable_receiver {
-            // 可空结果来自声明调用或方法调用（含链式 `a?.next()?.field`）。
+            // 可空结果来自声明、方法或函数值的调用（含链式 `a?.next()?.field`）。
             let unit = self.checker.unit_expression(constructor);
             let Some(call) = typed.call(unit) else {
                 return Ok(());
             };
             if !matches!(
                 call.target(),
-                UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                UnitCallTarget::Declaration(_)
+                    | UnitCallTarget::Symbol(_)
+                    | UnitCallTarget::FunctionValue
             ) || call.result_source() != CallableResultSource::Owned
             {
                 return Ok(());
@@ -209,7 +211,9 @@ impl DropPlanner<'_, '_> {
                 Some(call) => {
                     matches!(
                         call.target(),
-                        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
+                        UnitCallTarget::Declaration(_)
+                            | UnitCallTarget::Symbol(_)
+                            | UnitCallTarget::FunctionValue
                     ) && call.result_source() == CallableResultSource::Owned
                 }
                 None => self.is_joined_value(constructor)?,

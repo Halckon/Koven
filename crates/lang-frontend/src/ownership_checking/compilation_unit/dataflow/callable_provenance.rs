@@ -528,6 +528,7 @@ impl Checker<'_> {
                 self.parsed.ast().expressions().get(value)?.payload(),
                 Expression::Name
                     | Expression::Lambda { .. }
+                    | Expression::Call { .. }
                     | Expression::CallableReference { receiver: None, .. }
             );
             let ty = self.callable_type(id);
@@ -606,19 +607,43 @@ pub(super) fn finish(
             *span,
         ));
     }
+    // `fun via() = mk(3)`：交付另一次调用返回的闭包，布局沿用那个工厂。工厂可以再转交，
+    // 因此逐轮扩展到不再增加为止；互相转交而没有 lambda 的函数始终不登记。
+    let solved = loop {
+        let solved = graph.solve(|origin| match origin {
+            UnitCallableOrigin::FactoryResult(call) => {
+                factory_target(typed, call).is_some_and(|target| {
+                    returns.iter().any(|summary| summary.target() == target)
+                        || closure_returns
+                            .iter()
+                            .any(|summary| summary.target() == target)
+                })
+            }
+            _ => true,
+        });
+        let known = closure_returns.len();
+        for frame in &collection.returns {
+            if let [(expression, node, span, true)] = frame.deliveries.as_slice()
+                && let Some(UnitCallableOrigin::FactoryResult(call)) = solved.get(*node)
+                && !closure_returns
+                    .iter()
+                    .any(|summary| summary.target() == frame.target)
+            {
+                closure_returns.push(UnitClosureCallableReturnSummary::new(
+                    frame.target,
+                    *expression,
+                    call,
+                    frame.function_type,
+                    *span,
+                ));
+            }
+        }
+        if closure_returns.len() == known {
+            break solved;
+        }
+    };
     returns.sort_by_key(|summary| summary.target());
     closure_returns.sort_by_key(|summary| summary.target());
-    let solved = graph.solve(|origin| match origin {
-        UnitCallableOrigin::FactoryResult(call) => {
-            factory_target(typed, call).is_some_and(|target| {
-                returns.iter().any(|summary| summary.target() == target)
-                    || closure_returns
-                        .iter()
-                        .any(|summary| summary.target() == target)
-            })
-        }
-        _ => true,
-    });
     let origins = collection
         .uses
         .values()

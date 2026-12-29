@@ -43,7 +43,13 @@ impl Builder<'_, '_> {
                         },
                         callee_span,
                     )?;
-                    return Ok(Some(PreparedCallee::OpenedCapture(view)));
+                    // 每次调用只打开一次；实参提前离开时由出口归还。
+                    self.pending_call_loans.push(view);
+                    return Ok(Some(PreparedCallee::Lent {
+                        view,
+                        loans: vec![view],
+                        reads: Vec::new(),
+                    }));
                 }
                 return Ok(Some(PreparedCallee::View(loan)));
             }
@@ -116,18 +122,6 @@ impl Builder<'_, '_> {
                 )
             }
 
-            PreparedCallee::OpenedCapture(view) => {
-                if !arguments.is_empty() || !self.is_unit(return_type) {
-                    return Err(error(LoweringErrorKind::InvalidModel, span));
-                }
-                self.push(
-                    ROp::CallableInvokeView { view, arguments },
-                    Vec::new(),
-                    span,
-                )?;
-                self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
-                return Ok((Lowered::Unit, None));
-            }
             PreparedCallee::View(view) => (ROp::CallableInvokeView { view, arguments }, None),
             PreparedCallee::Value {
                 callable,

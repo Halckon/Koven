@@ -90,8 +90,7 @@ impl Checker<'_, '_> {
                     self.known.contains(&symbol)
                         && (self.view_parameter(symbol)
                             || self.callables.contains(&symbol)
-                            || values.is_empty()
-                                && matches!(&self.inputs.body, RefineBody::Lambda(thunk)
+                            || matches!(&self.inputs.body, RefineBody::Lambda(thunk)
                             if thunk.captures.iter().any(|capture| capture.symbol == symbol
                                 && (capture.captured_view || capture.callable_view.is_some()))))
                 }),

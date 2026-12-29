@@ -1,5 +1,5 @@
 //! SPEC-1562：闭包与函数值的交付。块尾局部、可空结果与可空形参、直接调用返回的闭包、方法返回
-//! 闭包、捕获对象的字段插值；每例都跑单文件与项目两个入口，并用 `deinit` 输出核对析构次序。
+//! 闭包、捕获对象的字段插值；SPEC-1567 加上转交工厂结果、捕获另一个闭包与直接读取结果字段。每例都跑单文件与项目两个入口，并用 `deinit` 输出核对析构次序。
 use super::*;
 
 const P: &str = "class P(val n: Int) { deinit() { println(\"~${this.n}\") } }\n";
@@ -248,6 +248,160 @@ fun main(): Unit {
 "#,
         b"a-i-w-1\na-i-w-1\nv2\nn=bc\nb\n~b\n~c\nm=d\n~d\nnil\nend\n~a\n",
     );
+}
+
+/// 转交另一个工厂的结果：布局沿调用链传递，环境只由最终持有者析构一次，与声明次序无关。
+#[test]
+fn a_factory_forwards_another_factorys_closure() {
+    assert_runs(
+        r#"fun main(): Unit {
+    val a = twice(3)
+    println("${a()}${a()}")
+    println("${via(4)()}")
+    val b = later(true)
+    val c = later(false)
+    println("${b()}${c()}")
+    for (i in 0..<3) { val f = via(i)
+        if (i == 1) continue
+        println("i${f()}") }
+    println("${pointer()(1)}")
+    println("end")
+}
+fun twice(n: Int): () -> Int = (via(n))
+fun via(n: Int): () -> Int = mk(P(n))
+fun later(b: Boolean): () -> Int { println("later")
+    return via(if (b) 7 else 8) }
+fun mk(own p: P): () -> Int = move { p.n + 1 }
+fun inc(n: Int): Int = n + 1
+fun raw(): (Int) -> Int = ::inc
+fun pointer(): (Int) -> Int = raw()
+"#,
+        b"44\n~4\n5\nlater\nlater\n89\ni1\n~0\n~1\ni3\n~2\n2\nend\n~8\n~7\n~3\n",
+    );
+}
+
+/// `move` 闭包把另一个闭包整体移入环境：每次调用只借出，外层析构时内层环境各析构一次。
+#[test]
+fn a_move_closure_owns_another_closure() {
+    assert_runs(
+        r#"fun main(): Unit {
+    val a = P(1)
+    val b = P(2)
+    val f = move { a.n + 1 }
+    val g = move { f() + b.n }
+    val h = move { g() * 10 }
+    println("${h()}${h()}")
+    println("${early(true)}${early(false)}")
+    val w = wrap(P(5))
+    println("${w(3)}${w(4)}")
+    for (i in 0..<3) { val x = P(i)
+        val y = move { x.n + 1 }
+        val z = move { y() + 1 }
+        if (i == 1) continue
+        println("${z()}") }
+    val two: (String, P) -> String = move { s, p -> s + "${p.n}" }
+    val t: (Int) -> String = move { n -> if (n > 0) two("a", P(n)) + "z" else "none" }
+    println(t(1))
+    println(t(0))
+    val p = ::inc
+    val q = move { p(1) }
+    println("${q()}")
+    println("${gen("s")}${gen(3)}")
+    println("end")
+}
+fun early(c: Boolean): Int { val k = P(4)
+    val f = move { k.n + 1 }
+    if (c) return 0
+    val g = move { f() + 1 }
+    if (g() > 100) return 1
+    return g() }
+fun wrap(own p: P): (Int) -> Int { val f = mk(p)
+    return move { n -> f(n) + 1 } }
+fun mk(own p: P): (Int) -> Int = move { x -> p.n + x }
+fun inc(n: Int): Int = n + 1
+fun <T : Display> gen(own t: T): Int { val f = move { println("${t}")
+        2 }
+    val g = move { f() + 1 }
+    return g() + g() }
+"#,
+        b"4040\n~4\n~4\n06\n910\n2\n~0\n~1\n4\n~2\n~1\na1z\nnone\n2\ns\ns\n3\n3\n66\nend\n~5\n~2\n~1\n",
+    );
+}
+
+/// 实参里的 `?` 提前离开时，已借出的内层闭包先归还，环境仍只析构一次。
+#[test]
+fn an_abandoned_inner_call_keeps_the_captured_closure() {
+    assert_runs(
+        r#"fun big(n: Int): Result<Int, String> = if (n > 1) Ok(n) else Err("small")
+fun mk(own p: P): (Int) -> Int = move { x -> p.n + x }
+fun wrap(n: Int): () -> Result<Int, String> { val f = mk(P(n))
+    return move { val v = f(big(n)?)
+        println("v${v}")
+        Ok(v) } }
+fun main(): Unit {
+    val a = wrap(1)
+    println("${a() is Ok}${a() is Ok}")
+    println("${wrap(2)() is Ok}")
+    println("end")
+}
+"#,
+        b"falsefalse\nv4\n~2\ntrue\nend\n~1\n",
+    );
+}
+
+/// 函数值调用的 MoveOnly 结果直接取字段：只调用一次，读出字段后析构父对象。
+#[test]
+fn a_callback_result_lends_its_field() {
+    assert_runs(
+        r#"class Q(val p: P, val k: String) { deinit() { println("~" + this.k) } }
+fun big(n: Int): Result<Int, String> = if (n > 1) Ok(n) else Err("small")
+fun ap(f: (Int) -> P, k: Int): Int = f(k).n
+fun deep(f: (Int) -> Q): Unit { println("${f(1).p.n}")
+    println(f(2).k) }
+fun until(f: (Int) -> P): Unit { for (i in 0..<3) { if (f(i).n == 1) break
+        println("i${i}") } }
+fun argument(f: (Int) -> P): Result<Int, String> = Ok(f(big(1)?).n)
+fun after(f: (Int) -> P): Result<Int, String> = Ok(big(f(1).n)?)
+fun maybe(f: (Int) -> P?, k: Int): Int { val n = f(k)?.n
+    if (n == null) return 0
+    return n }
+fun main(): Unit {
+    val mk: (Int) -> P = { x -> println("mk${x}")
+        P(x) }
+    println("${mk(9).n}")
+    println("${ap({ x -> P(x) }, 2)}")
+    deep({ x -> Q(P(x), "q${x}") })
+    until({ x -> P(x) })
+    println("${argument({ x -> P(x) }) is Ok}")
+    println("${after({ x -> P(x) }) is Ok}")
+    println("${maybe({ x -> if (x > 0) P(x) else null }, 0)}")
+    println("${maybe({ x -> if (x > 0) P(x) else null }, 6)}")
+}
+"#,
+        b"mk9\n~9\n9\n~2\n2\n~q1\n~1\n1\nq2\n~q2\n~2\n~0\ni0\n~1\nfalse\n~1\nfalse\n0\n~6\n6\n",
+    );
+}
+
+/// 可变绑定的函数值没有唯一布局，移入另一个闭包仍在编译期拒绝。
+#[test]
+fn a_rebindable_closure_is_not_captured() {
+    let outputs = super::element_place_internal_errors::run_single_and_project(
+        "run",
+        &format!(
+            "{P}{}",
+            r#"fun mk(own p: P): () -> Int = move { p.n }
+fun main(): Unit { var f = mk(P(1))
+    f = mk(P(2))
+    val g = move { f() + 1 }
+    println("${g()}") }
+"#
+        ),
+    );
+    for (output, code) in outputs.iter().zip([2, 1]) {
+        assert_eq!(output.status.code(), Some(code));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("UnsupportedNode"), "{stderr}");
+    }
 }
 
 /// ADR-0034 延后的形状仍在编译期拒绝，不进入代码生成。

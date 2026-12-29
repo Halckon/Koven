@@ -51,8 +51,7 @@ pub(super) type ProjectionLoan = (Slot, Vec<Slot>, Vec<ExpressionId>);
 pub(super) enum PreparedCallee {
     DirectCaptureWorker,
     View(Slot),
-    OpenedCapture(Slot),
-    /// `Result` 载荷中的函数值，只在本次调用期间借出（SPEC-1383）。
+    /// `Result` 载荷或闭包环境中的函数值，只在本次调用期间借出（SPEC-1383、SPEC-1567）。
     Lent {
         view: Slot,
         loans: Vec<Slot>,

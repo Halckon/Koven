@@ -3,6 +3,7 @@ use lang_frontend::ownership_checking::UnitLoweringFacts;
 
 mod borrow_view_capture;
 mod call_routes;
+pub(in crate::ssa) mod captured_callables;
 pub(in crate::ssa) use borrow_view_capture::is_borrow_view_capture;
 mod call_scope_index;
 mod callable_owner;
@@ -785,6 +786,8 @@ pub(super) fn plan_unit_root_set_inner(
             template.span,
         )?;
         resource_lambdas.extend(callables.selected_resource_lambdas(source_token));
+        let parsed = parsed_by_source[template.source_unit.index()];
+        captured_callables::extend_selected(&mut resource_lambdas, typed, owned, names, parsed);
         #[cfg(test)]
         if let Some(request) = direct_field.as_ref().filter(|r| r.is_caller(&key)) {
             resource_lambdas.insert(callables.freeze_direct_field(
@@ -798,7 +801,7 @@ pub(super) fn plan_unit_root_set_inner(
             typed,
             owned,
             names,
-            parsed_by_source[template.source_unit.index()],
+            parsed,
             template,
             &key,
             &substitutions,

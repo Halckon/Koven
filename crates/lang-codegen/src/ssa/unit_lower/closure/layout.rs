@@ -32,7 +32,15 @@ pub(in crate::ssa) fn declare(
     let mut mutable_layout = None;
     let mut callback_arguments = None;
     let mut three_level_arguments = None;
-    for (ordinal, instance) in instances.iter().enumerate() {
+    for ordinal in moved_callable::order(
+        instances,
+        source_plan,
+        names,
+        typed,
+        owned,
+        parsed_by_source,
+    ) {
+        let instance = &instances[ordinal];
         let item =
             lang_frontend::type_checking::UnitItemId::new(instance.source_unit(), instance.item());
         if owned.requires_named_owned_body(item) && owned.nullable_owned_loop(typed, item).is_none()
@@ -688,6 +696,22 @@ pub(in crate::ssa) fn declare(
                     )
                 } else {
                     None
+                };
+                let checked = if checked.is_none()
+                    && enclosing.is_none()
+                    && matches!(
+                        typed.types().get(concrete),
+                        Some(UnitTypeKind::Function { .. })
+                    ) {
+                    moved_callable::layout(
+                        (&closures, instance.source_token()),
+                        source_plan,
+                        names,
+                        parsed,
+                        capture,
+                    )
+                } else {
+                    checked
                 };
                 let factory = matches!(
                     checked,

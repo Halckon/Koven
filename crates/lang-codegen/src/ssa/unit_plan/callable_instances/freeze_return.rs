@@ -19,7 +19,7 @@ impl CallablePlanner<'_> {
         let Some(summary) = self.owned.pointer_callable_return(key.target()) else {
             // SPEC-0365: a capturing (move) closure return keeps its concrete identity.
             if let Some(summary) = self.owned.closure_callable_return(key.target()).copied() {
-                return self.freeze_closure_return(factory, &key, summary, span);
+                return self.freeze_closure_return(factory, &key, summary, pending, span);
             }
             return Ok(());
         };
@@ -109,6 +109,7 @@ impl CallablePlanner<'_> {
         factory: SourceToken,
         key: &UnitFunctionInstanceKey,
         summary: lang_frontend::ownership_checking::UnitClosureCallableReturnSummary,
+        pending: &mut BTreeSet<UnitFunctionInstanceKey>,
         span: Span,
     ) -> Result<(), LoweringError> {
         let signature = unit_callable_signature(self.typed, key.target())
@@ -128,6 +129,24 @@ impl CallablePlanner<'_> {
             summary.span(),
         )?;
         let lambda = summary.origin();
+        if self.owned.closure(lambda).is_none() {
+            // SPEC-1567：转交另一次调用返回的闭包，返回布局就是那个工厂的布局。
+            let callable = self.factory_return(
+                factory,
+                &factory_substitutions,
+                lambda,
+                pending,
+                summary.span(),
+            )?;
+            self.plan.returns.insert(
+                factory,
+                UnitPlannedCallableReturn {
+                    callable,
+                    function_type,
+                },
+            );
+            return Ok(());
+        }
         let template = &self.templates[*self
             .by_target
             .get(&key.target())
