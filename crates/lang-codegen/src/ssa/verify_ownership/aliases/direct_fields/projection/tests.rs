@@ -392,7 +392,7 @@ fn loop_parameters_keep_a_path_only_when_every_edge_agrees() {
     }
 }
 
-/// 遍历借用下的元素沿用容器字段；独占元素内的字段没有任何不相交证明。
+/// 元素及其内部字段沿用容器所在的字段，独占与共享都如此：与兄弟字段不相交，与容器自身相交。
 #[test]
 fn element_fields_never_escape_their_container_field() {
     for second in [KIDS, COUNT] {
@@ -419,9 +419,30 @@ fn element_fields_never_escape_their_container_field() {
         let element = g.element(kids, LoanKind::Exclusive);
         let inner = g.field(element, COUNT, LoanKind::Exclusive);
         let direct = g.field(receiver, second, LoanKind::Exclusive);
-        let (disjoint, errors) = g.finish(inner, direct);
-        assert!(!disjoint, "field {second}");
-        assert_ne!(errors, "", "field {second}");
+        if second == KIDS {
+            g.rejects(inner, direct);
+        } else {
+            g.accepts(inner, direct);
+        }
+    }
+}
+
+/// 自有对象的直接字段借用也能提供独占元素；元素与兄弟字段的借用可以同时存在，
+/// 与同一字段的借用不可以。
+#[test]
+fn an_owned_field_loan_lends_its_elements_beside_a_sibling() {
+    for (borrowed, accepted) in [(CHILD, true), (OTHER, true), (KIDS, false)] {
+        for sibling_first in [false, true] {
+            let mut g = Graph::new();
+            let owner = as_value(g.parameter(1));
+            let sibling = sibling_first.then(|| g.field_of(owner, borrowed, LoanKind::Shared));
+            let kids = g.field_of(owner, KIDS, LoanKind::Exclusive);
+            let element = g.element(kids, LoanKind::Exclusive);
+            let sibling = sibling.unwrap_or_else(|| g.field_of(owner, borrowed, LoanKind::Shared));
+            let (disjoint, errors) = g.finish(element, sibling);
+            assert_eq!(disjoint, accepted, "field {borrowed}");
+            assert_eq!(errors.is_empty(), accepted, "field {borrowed}: {errors}");
+        }
     }
 }
 

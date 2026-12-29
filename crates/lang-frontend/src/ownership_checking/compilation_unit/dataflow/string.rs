@@ -309,7 +309,7 @@ impl Checker<'_> {
         } else {
             self.chain_expression(flows, right, ExpressionUse::Read)?
         };
-        if let Some(next) = flows.next.as_ref()
+        if let Some(next) = flows.next.as_mut()
             && self.diagnostics.len() == before
             && let Some(target) = self.string_binary_field_target(right)?
         {

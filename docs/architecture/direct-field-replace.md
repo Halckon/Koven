@@ -91,7 +91,7 @@ SPEC-0368 补齐 unit 直接字段 sibling shared/exclusive 两个求值方向�
 独立字段来源证明只认唯一 owner root、相同父类型和不同一级字段；CFG 合流保留每条入边，
 未知来源、混合字段／root 与无来源循环不能建立证明。嵌套投影不建立自己的路径，只沿用外层
 一级字段的路径（SPEC-1520），因此能与外层的兄弟字段区分，不能与该字段内的任何位置区分；
-独占元素之内的投影仍为未知。`borrow val` 从具名普通 class 局部的字段借用时也走 HeapPayloadPlace/FieldPlace，
+容器元素与借用结果同样沿用容器或来源所在的字段，元素之间仍只凭常量下标区分。`borrow val` 从具名普通 class 局部的字段借用时也走 HeapPayloadPlace/FieldPlace，
 因此借用期间兄弟字段仍可写入（[SPEC-1523](../archive/specs/1523-v1-accepted-source-lowering.md)）。BorrowBegin 和
 HeapFieldExchange 使用该证明排除兄弟字段冲突；全局 overlap、父 owner move/drop 和
 root exchange 继续使用完整 root。文本 receiver 与参数中的 sibling replace 已有 native

@@ -56,3 +56,15 @@ Guide 08 要求内联递归经普通 class、Box、动态顺序容器或其他�
 - 前端、代码生成、项目入口与 clippy 的结果与 SPEC-1523 同批执行，见其验收节。
 - `leaks --atExit`：枚举、class 树、泛型与互递归、移出与替换共 6 个程序 0 泄漏。
 - 只在 macOS arm64 实测；Linux 交给 PR 的 CI。
+
+## 后续更新
+
+2026-12-29，修正一处遗漏：值为枚举或值类、且布局里出现自身可空形式（`enum class W { N, C(f: List<W?>) }`）时，
+`MutableMap<K, W>.remove` 报 `InvalidModel`。登记 `W` 会先经 `List<W?>` 把 `W?` 记成普通内联可空布局，随后与 Map 结果布局冲突。
+现在先声明全部 Map 结果类型，再登记布局，任何位置先到达 `W?` 都得到同一种布局；没有 Map 查询或 `remove` 的程序不受影响。
+
+仍不支持：
+
+- 泛型枚举经容器递归（`enum class T<E> { Leaf(v: E), Node(kids: List<T<E>>) }`）报 `UnsupportedNode`。
+- 同一程序既有 `MutableMap<K, W>.remove`，又在 `for (x in xs)` 里对 `W?` 元素用 `when (x) { null -> … }`，报 `InvalidModel`；
+  非递归的 `W` 同样如此。支持 `W?` 元素作 `when` 主题之前，这种程序报 `UnsupportedNode`。

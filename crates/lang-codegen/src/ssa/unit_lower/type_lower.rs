@@ -33,6 +33,8 @@ pub(in crate::ssa) struct UnitTypeLowering {
     active_inline: BTreeSet<UnitTypeId>,
     active_owner_definitions: BTreeMap<UnitTypeId, Span>,
     pending_owners: BTreeMap<UnitTypeId, PendingOwnerDefinition>,
+    /// 由 Map 查询或 `remove` 返回的 `V?`；任何位置先到达它，都用同一种 Map 结果布局。
+    map_result_types: BTreeSet<UnitTypeId>,
     /// `Result` 载荷中函数类型的唯一具体布局（SPEC-1383）。
     stored_callables: StoredCallables,
 }
@@ -81,6 +83,7 @@ impl UnitTypeLowering {
             active_inline: BTreeSet::new(),
             active_owner_definitions: BTreeMap::new(),
             pending_owners: BTreeMap::new(),
+            map_result_types: BTreeSet::new(),
             stored_callables: StoredCallables::default(),
         }
     }
@@ -111,43 +114,6 @@ impl UnitTypeLowering {
         let id = self.intern_inner(module, typed, ty, span)?;
         self.define_pending_owners(module, typed)?;
         Ok(id)
-    }
-
-    pub(in crate::ssa) fn intern_map_result(
-        &mut self,
-        module: &mut Module,
-        typed: &CompilationUnitTypes,
-        ty: UnitTypeId,
-        span: Span,
-    ) -> Result<SsaTypeId, LoweringError> {
-        let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty) else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
-        };
-        if matches!(
-            typed.types().get(*inner),
-            Some(
-                UnitTypeKind::Builtin(BuiltinType::String)
-                    | UnitTypeKind::Intrinsic {
-                        constructor: IntrinsicTypeConstructor::Map
-                            | IntrinsicTypeConstructor::MutableMap,
-                        ..
-                    }
-            )
-        ) {
-            // A Map producer must use the existing String? niche ABI of the Unit.
-            return self.intern(module, typed, ty, span);
-        }
-        let inner = self.intern(module, typed, *inner, span)?;
-        let result = if matches!(
-            module.type_kind(inner),
-            Some(SsaTypeKind::HeapOwner { .. } | SsaTypeKind::SharedOwner { .. })
-        ) {
-            module.add_nullable_handle_type(inner)
-        } else {
-            module.add_map_result_type(inner)
-        }
-        .map_err(|_| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
-        self.record_type_identity(ty, result, span)
     }
 
     pub(super) fn intern_range_get_or_null_result(
@@ -235,6 +201,11 @@ impl UnitTypeLowering {
         }
         if let Some(id) = self.type_ids.get(&ty).copied() {
             return Ok(id);
+        }
+        if self.map_result_types.contains(&ty)
+            && let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty)
+        {
+            return self.intern_reserved_map_result(module, typed, ty, *inner, span);
         }
         let kind = typed
             .types()

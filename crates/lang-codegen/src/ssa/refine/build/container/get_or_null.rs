@@ -43,6 +43,7 @@ impl Builder<'_, '_> {
         let Some((loan, created, field_receivers)) = receiver_loan else {
             return Ok(Lowered::Diverged);
         };
+        self.note_index_receiver(receiver.expression(), &created)?;
         let temporary = self.temporaries.get(&receiver).copied();
         let types = self.inputs.typed.types();
         let int = types

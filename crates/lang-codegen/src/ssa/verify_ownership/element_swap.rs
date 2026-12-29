@@ -31,6 +31,7 @@ pub(super) fn check_provider(
         inout::is_parameter_loan(function, reborrows, loan)
             || receiver_field_exchange::is_current_receiver_field_loan(function, reborrows, loan)
             || is_exclusive_field_loan(function, reborrows, loan)
+            || is_owned_field_loan(function, reborrows, loan)
             || is_inside_element(function, loan),
     ) {
         lang_codegen_kernel::element_swap_gate::ElementProviderVerdict::LoanInactive => {

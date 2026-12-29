@@ -120,6 +120,7 @@ pub(super) fn build_inner<'a>(
         pending_call_loans: Vec::new(),
         interpolation_owners: Vec::new(),
         index_receiver_loans: Vec::new(),
+        index_receiver_paths: BTreeMap::new(),
         index_receivers: Vec::new(),
         result_source_loans: BTreeMap::new(),
         range_views: BTreeMap::new(),
