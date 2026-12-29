@@ -131,7 +131,6 @@ struct Checker<'i, 'a> {
     range_view_bindings: BTreeSet<UnitSymbolId>,
     /// MoveOnly nullable bindings whose non-null proof view is active in the current branch.
     view_symbols: BTreeSet<UnitSymbolId>,
-    borrowed_cases: Vec<super::borrowed_box::Case>,
     /// Name references already checked as non-consuming reads of a When view.
     when_view_reads: BTreeSet<UnitExpressionId>,
     /// Multi-arm String matches grant access only to checked shared arguments.
@@ -175,7 +174,7 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
-        borrowed_cases: Vec::new(),
+
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     };
@@ -588,7 +587,7 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
-        borrowed_cases: Vec::new(),
+
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     }

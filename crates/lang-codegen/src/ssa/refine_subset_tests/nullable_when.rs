@@ -46,21 +46,15 @@ fn nullable_string_when_compares_the_shared_parameter_without_taking_it() {
 }
 
 #[test]
-fn nullable_string_when_lends_exclusive_selectors_and_rejects_nullable_ones() {
-    // SPEC-1566：自有形参只被候选比较读取，与借用形参一样可用；SPEC-1569：`inout` 形参只读重借。
-    for parameter in ["own key: String", "inout key: String"] {
+fn nullable_string_when_lends_exclusive_and_nullable_selectors() {
+    // SPEC-1566：自有形参只被候选比较读取，与借用形参一样可用；SPEC-1569：`inout` 形参只读重借；
+    // SPEC-1571：可空候选按 `==` 的可空相等比较。
+    for parameter in ["own key: String", "inout key: String", "key: String?"] {
         let (lowered, _) = route(&format!(
             "fun f(x: String?, {parameter}): Int = when (x) {{ key -> 1; null -> 2; else -> 0 }}"
         ));
         crate::ssa::verify::verify_program(&lowered.expect("a lent candidate")).unwrap();
     }
-    let source =
-        "fun f(x: String?, key: String?): Int = when (x) { key -> 1; null -> 2; else -> 0 }";
-    let (lowered, _) = route(source);
-    assert_eq!(
-        lowered.err().expect("unsupported candidate").kind,
-        crate::ssa::LoweringErrorKind::UnsupportedNode,
-    );
 }
 
 #[test]

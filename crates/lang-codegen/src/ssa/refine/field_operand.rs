@@ -234,9 +234,7 @@ impl RefineInputs<'_> {
     pub(super) fn lends_case_payload(&self, place: ExpressionId) -> bool {
         let id = UnitExpressionId::new(self.source_unit, place);
         self.borrowed_case_field(id).is_some()
-            || self
-                .lent_case_field(id)
-                .is_some_and(|field| field.typed_case)
+            || self.lent_case_field(id).is_some()
             || self
                 .typed
                 .aggregate_projection(id)

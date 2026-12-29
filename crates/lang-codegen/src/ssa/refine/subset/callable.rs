@@ -403,9 +403,8 @@ impl Checker<'_, '_> {
                 self.shared_field_read_type(root, None) == Some(parameter),
                 true,
             )
-        } else if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.active_borrowed_case(&field);
-            (active, active)
+        } else if self.inputs.borrowed_case_field(id).is_some() {
+            (true, true)
         } else if let Some(ok) = self.borrowed_enum_payload(projection) {
             (ok, ok)
         } else {
@@ -699,10 +698,9 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.active_borrowed_case(&field);
-            self.migrated |= active;
-            return active.then_some(field_ty);
+        if self.inputs.borrowed_case_field(id).is_some() {
+            self.migrated = true;
+            return Some(field_ty);
         }
         if allow_local_root
             && self.inputs.owned_case_payload(projection)

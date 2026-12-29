@@ -24,8 +24,6 @@ pub(super) struct Case {
 pub(super) struct CaseField {
     pub(super) case: Case,
     pub(super) index: usize,
-    /// 接收者的静态类型已收窄到该 case；隐式 `this` 的裸载荷名没有这一证据。
-    pub(super) typed_case: bool,
 }
 
 impl RefineInputs<'_> {
@@ -431,7 +429,6 @@ impl RefineInputs<'_> {
         Some(CaseField {
             case: Case { symbol, root, case },
             index,
-            typed_case: true,
         })
     }
 

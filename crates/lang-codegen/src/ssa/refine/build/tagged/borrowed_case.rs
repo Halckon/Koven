@@ -3,7 +3,7 @@ use lang_frontend::source::Span;
 
 use super::super::Builder;
 use crate::ssa::{
-    lowering_support::{LoweringError, LoweringErrorKind, error},
+    lowering_support::LoweringError,
     refine::{
         body::{RAbort, RTerm, Slot},
         borrowed_box::CaseField,
@@ -25,9 +25,6 @@ impl Builder<'_, '_> {
         });
         if let Some(loan) = active {
             return Ok((loan, Vec::new()));
-        }
-        if !field.typed_case {
-            return Err(error(LoweringErrorKind::MissingFact, span));
         }
         let case = field.case;
         let (owner, view) = self.borrowed_enum_loan(case.root, case.symbol, span)?;

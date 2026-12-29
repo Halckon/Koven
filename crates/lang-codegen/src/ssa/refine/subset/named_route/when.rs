@@ -469,16 +469,6 @@ impl Checker<'_, '_> {
                         }
                         ok
                     });
-            let mark = self.borrowed_cases.len();
-            if selector_count == 1
-                && let Some(symbol) = borrowed_subject
-                && let Some(condition) = entry.conditions.first()
-                && let Some(case) = self
-                    .inputs
-                    .positive_enum_case(condition, subject_type, symbol)
-            {
-                self.borrowed_cases.push(case);
-            }
             if nullable_string
                 && let Some(borrow) = self
                     .inputs
@@ -493,7 +483,6 @@ impl Checker<'_, '_> {
                     } else {
                         self.statement(entry.body)
                     });
-            self.borrowed_cases.truncate(mark);
             self.view_symbols = saved;
             ok
         })

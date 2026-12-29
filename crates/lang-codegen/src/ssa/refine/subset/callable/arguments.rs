@@ -188,12 +188,13 @@ impl Checker<'_, '_> {
                     return admitted;
                 }
                 if mode == ParameterMode::Borrow
-                    && let Some((field, _, _)) =
-                        self.inputs
-                            .borrowed_box_operand(self.id(call), self.id(value), parameter)
+                    && self
+                        .inputs
+                        .borrowed_box_operand(self.id(call), self.id(value), parameter)
+                        .is_some()
                 {
                     self.migrated = true;
-                    return self.active_borrowed_case(&field);
+                    return true;
                 }
                 if mode == ParameterMode::Borrow
                     && let Some(access) = self.inputs.box_value_argument(call, value, parameter)

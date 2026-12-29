@@ -412,14 +412,6 @@ impl Checker<'_, '_> {
                 || self.enum_operand(operand))
     }
 
-    /// 借用枚举的载荷可读：处于已匹配的 `when` 分支，或接收者的静态类型已收窄到该 case。
-    pub(super) fn active_borrowed_case(
-        &self,
-        field: &crate::ssa::refine::borrowed_box::CaseField,
-    ) -> bool {
-        field.typed_case || self.borrowed_cases.contains(&field.case)
-    }
-
     fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
@@ -456,12 +448,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
-            if take {
-                return false;
-            }
-            self.migrated = true;
-            return self.active_borrowed_case(&field);
+        if self.inputs.borrowed_case_field(id).is_some() {
+            self.migrated |= !take;
+            return !take;
         }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {
