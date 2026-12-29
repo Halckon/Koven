@@ -771,12 +771,13 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     assert_eq!(missing_text.lines().count(), 1);
     assert!(!missing_output.exists());
 
-    // 前端接受、原生后端仍拒绝的见证：直接调用返回的闭包，见已知限制 `call-returned-closure`。
+    // 前端接受、原生后端仍拒绝的见证：见已知限制 `replace-sibling-element`。
     project.write(
         "src/app/Unsupported.ko",
         r#"package app
-fun add(a: Int): (Int) -> Int = move { b -> a + b }
-fun unsupported(): Unit { println("${add(1)(2)}") }
+class H(val g: MutableList<MutableList<Int>>)
+fun unsupported(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
+    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) } }
 "#,
     );
     let unsupported_output = project.join("unsupported");

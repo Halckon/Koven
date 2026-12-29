@@ -24,7 +24,7 @@
 | `for (x in g[0]) { g[1] = … }` | 替换要独占整个容器 | 支持自有局部容器；只独占被替换的元素 |
 | 遍历临时容器、字段、元素、`borrow val` 别名的任意嵌套，并 `return`／`break` | 函数落到旧降级路径 | 支持 |
 | `while`／`loop` 内的 `for` 与分支同时输出插值 | 同上 | 支持 |
-| `println(xs[if (b) return 9 else 0])` | 一概拒绝含提前退出的实参 | 支持任意函数的实参，及 `h.names[…]`、`xs[…].s` |
+| `println(xs[if (b) return 9 else 0])` | 一概拒绝含提前退出的实参 | 支持任意函数的单个借用实参，及 `h.names[…]`、`xs[…].s` |
 
 循环几项不在 E2/E3（SPEC-0341/1408/1446–1451）的有界形状之内：它们不涉及资源 carrier 或闭包传递。
 
@@ -76,4 +76,11 @@
 
 macOS arm64；只选相关用例，其余交给 PR 的 CI。
 
-@RESULTS@
+与 SPEC-1560 至 1562 合流后执行：
+
+| 检查 | 结果 |
+|---|---|
+| `lang-codegen --lib`（`loan-observation-test-support`） | 4618 过，0 败，143 忽略 |
+| `lang-frontend` 全部目标 | 全过；`ownership_map` 修正用例后单独重跑 23 过 |
+| `native_cli` 相关过滤 | 679 过，0 败，5 忽略 |
+| 17 个新增程序 `leaks --atExit` | 0 泄漏（合流前） |
