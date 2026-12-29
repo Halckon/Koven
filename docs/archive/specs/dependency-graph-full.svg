@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1262 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1263 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1738,8 +1738,8 @@
   <path d="M 2292 3414 C 2292 3446, 4404 3464, 4404 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 4404 3570 C 4404 3602, 5196 3620, 5196 3652" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 3726 C 5196 3758, 5196 3776, 5196 3808" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 5316 3845 C 73216 3845, 73216 4001, 141116 4001" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 141236 4038 C 141236 4070, 141236 4088, 141236 4120" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5196 3882 C 5196 3914, 1764 3932, 1764 3964" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 4001 C 71500 4001, 71500 4157, 141116 4157" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7429,10 +7429,10 @@
   <text x="5196" y="3831" text-anchor="middle" font-size="13">SPEC-1533</text>
   <text x="5196" y="3849" text-anchor="middle" font-size="13">V1 map-reduce </text>
   <text x="5196" y="3867" text-anchor="middle" font-size="13">并发管道事件</text>
-  <rect x="141116" y="3964" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="3987" text-anchor="middle" font-size="13" font-weight="600">SPEC-1534</text>
-  <text x="141236" y="4005" text-anchor="middle" font-size="13">V1 Ledger 表达式复</text>
-  <text x="141236" y="4023" text-anchor="middle" font-size="13">写</text>
+  <rect x="1644" y="3964" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="3987" text-anchor="middle" font-size="13">SPEC-1534</text>
+  <text x="1764" y="4005" text-anchor="middle" font-size="13">V1 Ledger 表达式复</text>
+  <text x="1764" y="4023" text-anchor="middle" font-size="13">写</text>
   <rect x="141116" y="4120" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="141236" y="4143" text-anchor="middle" font-size="13" font-weight="600">SPEC-1535</text>
   <text x="141236" y="4161" text-anchor="middle" font-size="13">V1 clox 函数调用与录</text>

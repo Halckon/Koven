@@ -9,7 +9,7 @@
 | 所属 Phase | 6，真实程序复写与定向回放 |
 | 语言规范 | [Guide v0.103](../../guide/README.md)，无合同变化 |
 | 批准依据 | 用户要求先对齐程序、复用上游测试、定位编译器缺口并记录绕路 |
-| 前置 Spec | [SPEC-1534](1534-v1-ledger-eval.md) |
+| 前置 Spec | [SPEC-1534](../../archive/specs/1534-v1-ledger-eval.md) |
 
 ## 范围
 
