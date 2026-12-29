@@ -99,12 +99,21 @@ def main(cli, output, suite):
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
+        "nested": {"nested_arg": b"0\n"},
         "capture": {"array": b"a\n"},
         "payload": {"paren": b"42\n"},
         "map-remove": {"remove": b"0\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if suite == "nested":
+        for name in ("list", "array", "cell", "unused"):
+            expected.add(root / "direct" / (name + ".ko"))
+        for name in ("forward", "int", "shallow", "size", "string"):
+            expected.add(root / "alternative" / (name + ".ko"))
+        outputs.update(dict.fromkeys(("list", "array", "cell", "int"), b"1\n"))
+        outputs.update(dict.fromkeys(("forward", "shallow", "size"), b"0\n"))
+        outputs.update(unused=b"ok\n", string=b"ok\n")
     if suite == "capture":
         expected.update((root / "direct/outer.ko", root / "alternative/literal.ko"))
         outputs.update(outer=b"a\n", literal=b"a\n")
@@ -144,7 +153,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture"):
+    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")

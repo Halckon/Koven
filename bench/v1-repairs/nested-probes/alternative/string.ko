@@ -1,0 +1,7 @@
+class Descriptor(val live: String)
+class Replay(val meta: Descriptor)
+fun emit(live: String): Unit = println(live)
+fun main(): Unit {
+    val catalog = Replay(Descriptor("ok"))
+    emit(catalog.meta.live)
+}
