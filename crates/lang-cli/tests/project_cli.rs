@@ -769,13 +769,12 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     assert_eq!(missing_text.lines().count(), 1);
     assert!(!missing_output.exists());
 
-    // 前端接受、原生后端仍拒绝的见证：闭包内对外层 var 的可变捕获（SPEC-0877 后浮点插值已可构建）。
+    // 前端接受、原生后端仍拒绝的见证：直接调用返回的闭包，见已知限制 `call-returned-closure`。
     project.write(
         "src/app/Unsupported.ko",
         r#"package app
-class ProbeNode {}
-fun unsupportedBody(items: List<ProbeNode?>): Unit { when (items[0]) { null -> {}; else -> {} } }
-fun unsupported(): Unit { unsupportedBody(listOf<ProbeNode?>(null)) }
+fun add(a: Int): (Int) -> Int = move { b -> a + b }
+fun unsupported(): Unit { println("${add(1)(2)}") }
 "#,
     );
     let unsupported_output = project.join("unsupported");
