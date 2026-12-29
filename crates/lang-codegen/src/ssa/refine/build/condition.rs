@@ -95,6 +95,25 @@ impl Builder<'_, '_> {
         )
     }
 
+    pub(super) fn condition_for_subjectless_when(
+        &mut self,
+        expression: ExpressionId,
+        matched: BlockRef,
+        missed: BlockRef,
+    ) -> Result<(), LoweringError> {
+        self.condition_internal(
+            expression,
+            matched,
+            missed,
+            ConditionViews {
+                ordinary: ProofEdges::Both,
+                borrowed: ProofEdges::Both,
+            },
+            None,
+            true,
+        )
+    }
+
     fn condition_internal(
         &mut self,
         expression: ExpressionId,

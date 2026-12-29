@@ -395,6 +395,8 @@ mod enum_payload_consume;
 mod lambda_return_inference;
 #[path = "native_cli/process_exit.rs"]
 mod process_exit;
+#[path = "native_cli/subjectless_when_narrowing.rs"]
+mod subjectless_when_narrowing;
 #[path = "native_cli/text_field_reads.rs"]
 mod text_field_reads;
 #[path = "native_cli/thread_frontend.rs"]

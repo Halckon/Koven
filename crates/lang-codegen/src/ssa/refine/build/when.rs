@@ -160,6 +160,7 @@ impl Builder<'_, '_> {
         let mut string_view = None;
         let subjectless = subject.is_none();
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
+        let outer_case_mark = self.borrowed_cases.len();
         let nullable_drops = self.nullable_when_operand_drops(subject)?;
         let join = self.body.block();
         self.body.blocks[join.0].origin = Some(span);
@@ -258,12 +259,19 @@ impl Builder<'_, '_> {
                         entry.span,
                     )?;
                 } else {
+                    if subjectless
+                        && selector_count == 1
+                        && let WhenCondition::Expression(cond) = condition
+                    {
+                        self.borrowed_if_guards
+                            .extend(self.inputs.borrowed_if_cases(*cond));
+                    }
                     self.when_condition(
                         &mut subject,
                         root.or(nullable_enum_root),
                         condition,
                         (matched, next),
-                        entry.span,
+                        if subjectless { span } else { entry.span },
                         string.then_some(UnitDropPoint::WhenComparisonCompleted {
                             control,
                             entry: index,
@@ -271,6 +279,11 @@ impl Builder<'_, '_> {
                         }),
                     )?;
                 }
+                let mut edge_views = if subjectless {
+                    std::mem::take(&mut self.pending_views)
+                } else {
+                    Vec::new()
+                };
                 let match_point = UnitDropPoint::WhenAlternativeMatch {
                     control,
                     entry: index,
@@ -285,9 +298,16 @@ impl Builder<'_, '_> {
                 let selector_temporaries = self.temporaries.clone();
                 let matched_reached = self.body.blocks[matched.0].has_predecessor;
                 if matched_reached {
-                    let mark = self.enter(matched);
-                    self.leave_unclaimed(mark, entry.span)?;
-                    if !subjectless {
+                    if subjectless {
+                        let (incoming, remaining): (Vec<_>, Vec<_>) = edge_views
+                            .into_iter()
+                            .partition(|view| view.target == matched);
+                        edge_views = remaining;
+                        self.pending_views.extend(incoming);
+                        self.enter(matched);
+                    } else {
+                        let mark = self.enter(matched);
+                        self.leave_unclaimed(mark, entry.span)?;
                         self.end_new_views(&views_before, entry.span)?;
                     }
                     // A later comparison can share a body with null. Retire the
@@ -325,6 +345,9 @@ impl Builder<'_, '_> {
                     self.unreachable_drop_points.push(match_point);
                 }
                 if !self.body.blocks[next.0].has_predecessor {
+                    if !edge_views.is_empty() {
+                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    }
                     self.unreachable_drop_points.push(miss_point);
                     if !matched_reached {
                         self.unreachable_drop_points
@@ -337,9 +360,19 @@ impl Builder<'_, '_> {
                     continue;
                 }
                 self.active_views = selector_views;
-                let mark = self.enter(next);
-                self.leave_unclaimed(mark, entry.span)?;
-                if !subjectless {
+                if subjectless {
+                    let (incoming, remaining): (Vec<_>, Vec<_>) = edge_views
+                        .into_iter()
+                        .partition(|view| view.target == next);
+                    edge_views = remaining;
+                    self.pending_views.extend(incoming);
+                    self.enter(next);
+                    if !edge_views.is_empty() {
+                        return Err(error(LoweringErrorKind::InvalidModel, entry.span));
+                    }
+                } else {
+                    let mark = self.enter(next);
+                    self.leave_unclaimed(mark, entry.span)?;
                     self.end_new_views(&views_before, entry.span)?;
                 }
                 self.temporaries = selector_temporaries;
@@ -410,7 +443,7 @@ impl Builder<'_, '_> {
             self.borrowed_cases.truncate(case_mark);
             self.expected_nullable = saved_expected;
             if subjectless && value.is_some() {
-                self.leave_continuing_branch(&outer_views, span, false)?;
+                self.leave_continuing_branch(&outer_views, span, true)?;
             } else {
                 self.leave(mark, span)?;
             }
@@ -465,7 +498,7 @@ impl Builder<'_, '_> {
             }
             self.active_views = unmatched_views;
             if subjectless {
-                self.leave_continuing_branch(&outer_views, span, false)?;
+                self.leave_continuing_branch(&outer_views, span, true)?;
             }
             self.drops(UnitDropPoint::BranchExit {
                 control,
@@ -531,6 +564,7 @@ impl Builder<'_, '_> {
         if !self.pending_views.is_empty() {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         }
+        self.borrowed_cases.truncate(outer_case_mark);
         if let Some(outer) = outer_pending_views {
             self.pending_views = outer;
         }
@@ -665,7 +699,7 @@ impl Builder<'_, '_> {
                 );
             }
             (None, WhenCondition::Expression(condition)) => {
-                return self.condition_for_selector(*condition, matched, next);
+                return self.condition_for_subjectless_when(*condition, matched, next);
             }
             (
                 Some(WhenSubject::Value(subject)),
