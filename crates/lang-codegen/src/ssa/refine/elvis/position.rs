@@ -370,6 +370,7 @@ pub(super) fn argument_value(
     let value = ungroup_expr(inputs, value);
     value_or_elvis_chain(inputs, value, expression)
         || interpolation_operand(inputs, value, expression)
+        || string_concat_operand(inputs, value, expression)
         || branch_value(inputs, value, expression)
 }
 

@@ -844,6 +844,7 @@ impl Checker<'_, '_> {
             if super::super::elvis::named_owned_join(self.inputs, expression, left, right).is_some()
             {
                 self.migrated = true;
+                self.owner_tails.insert(self.id(self.ungrouped(right)));
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
@@ -852,6 +853,7 @@ impl Checker<'_, '_> {
                     .is_some()
             {
                 self.migrated = true;
+                self.owner_tails.insert(self.id(self.ungrouped(right)));
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)

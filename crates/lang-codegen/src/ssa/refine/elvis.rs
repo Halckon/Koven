@@ -758,7 +758,6 @@ pub(super) fn owned_call_temporary_join(
             || completed_left::removed_entry(inputs, source, nullable))
         && unplanned
         && branch_exits_balanced(inputs, expression, right, None)
-        && !fallback_moves_place(inputs, right)
         && owned_join_payload(inputs, payload))
     .then_some((source, payload))
 }
@@ -824,25 +823,6 @@ fn branch_exits_balanced(
         && absent.iter().all(|&dropped| {
             operand == Some(dropped) || present.contains(&dropped) || viewless(dropped)
         })
-}
-
-/// SPEC-0921/0964: the frontend plans an unselected Elvis fallback as a read, so a
-/// fallback that is itself a MoveOnly place (`s() ?: loc`) would deliver a binding the
-/// planner still owns. Calls, operators and projections inside the fallback produce
-/// fresh values and are planned normally.
-fn fallback_moves_place(inputs: &RefineInputs<'_>, mut right: ExpressionId) -> bool {
-    let ast = inputs.parsed.ast();
-    while let Ok(Expression::Group { expression }) =
-        ast.expressions().get(right).map(|node| node.payload())
-    {
-        right = *expression;
-    }
-    let at = UnitExpressionId::new(inputs.source_unit, right);
-    inputs.typed.expression_category(at) != Some(ExpressionCategory::Temporary)
-        || inputs
-            .typed
-            .expression_type(at)
-            .is_none_or(|ty| inputs.typed.copyability(ty) != Copyability::MoveOnly)
 }
 
 /// The owned joins carry a MoveOnly String, concrete class, enum class, sequential
