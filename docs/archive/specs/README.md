@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1535：V1 clox 函数调用与录制输入](1535-v1-clox-recording.md)。
 - [SPEC-1534：V1 Ledger 表达式复写](1534-v1-ledger-eval.md)。
 - [SPEC-1533：V1 map-reduce 并发管道事件](1533-v1-mapreduce-events.md)。
 - [SPEC-1532：V1 cronexpr 调度与 bbolt 只读参数](1532-v1-schedules-and-bolt-flags.md)。

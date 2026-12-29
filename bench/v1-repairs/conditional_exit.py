@@ -38,7 +38,7 @@ def probe(cli, path, project, work):
         raise ValueError((case, checked, code, out, err))
     if checked != (0, b"", b""):
         raise ValueError((path, checked))
-    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix", "detail") and code == (1 if project else 2) and not app.exists() and not out
+    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix", "detail", "assign_exit") and code == (1 if project else 2) and not app.exists() and not out
             and err == (b"error: project build failed: " if project else b"error: native build failed: ")
             + b"native object InvalidModel: frontend lowering failed with InvalidModel\n"):
         return dict(result, result="InvalidModel")
@@ -49,6 +49,11 @@ def probe(cli, path, project, work):
             if execute(app, *args) != (1, b"", prefix + b"invalid\n"):
                 raise ValueError((case, args))
         return dict(result, result="ran", inputs=2)
+    if case in ("assign_exit", "assign_exit_alt"):
+        for count, out in enumerate((b"no\narguments\n", b"one\nargument\n", b"many\narguments\n")):
+            if execute(app, *(["arg"] * count)) != (1, out, b""):
+                raise ValueError((case, count))
+        return dict(result, result="ran", inputs=3)
     if case in ("loop", "loop_alt", "loop_direct"):
         if execute(app) != (0, b"1\n", b""):
             raise ValueError(case)
@@ -81,7 +86,7 @@ if __name__ == "__main__":
     names = ("second_empty", "order_swap", "arg_last", "arg_first", "bound_arg", "pairfnhelper",
              "error_detail", "early_error", "usage_prefix", "assigned_prefix")
     if sys.argv[3:]:
-        names = ("detail", "detail_alt", "loop", "loop_alt", "loop_direct")
+        names = ("detail", "detail_alt", "loop", "loop_alt", "loop_direct", "assign_exit", "assign_exit_alt")
     for name in names:
         path = Path(__file__).resolve().parent/"lowering"/(name+".ko")
         for mode in ("single", "project"):

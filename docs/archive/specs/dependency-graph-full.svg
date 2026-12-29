@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1263 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1264 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1739,7 +1739,8 @@
   <path d="M 4404 3570 C 4404 3602, 5196 3620, 5196 3652" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 3726 C 5196 3758, 5196 3776, 5196 3808" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5196 3882 C 5196 3914, 1764 3932, 1764 3964" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 1884 4001 C 71500 4001, 71500 4157, 141116 4157" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 4038 C 1764 4070, 1764 4088, 1764 4120" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1884 4157 C 71500 4157, 71500 4313, 141116 4313" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7433,8 +7434,12 @@
   <text x="1764" y="3987" text-anchor="middle" font-size="13">SPEC-1534</text>
   <text x="1764" y="4005" text-anchor="middle" font-size="13">V1 Ledger 表达式复</text>
   <text x="1764" y="4023" text-anchor="middle" font-size="13">写</text>
-  <rect x="141116" y="4120" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="4143" text-anchor="middle" font-size="13" font-weight="600">SPEC-1535</text>
-  <text x="141236" y="4161" text-anchor="middle" font-size="13">V1 clox 函数调用与录</text>
-  <text x="141236" y="4179" text-anchor="middle" font-size="13">制输入</text>
+  <rect x="1644" y="4120" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="4143" text-anchor="middle" font-size="13">SPEC-1535</text>
+  <text x="1764" y="4161" text-anchor="middle" font-size="13">V1 clox 函数调用与录</text>
+  <text x="1764" y="4179" text-anchor="middle" font-size="13">制输入</text>
+  <rect x="141116" y="4276" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="4299" text-anchor="middle" font-size="13" font-weight="600">SPEC-1536</text>
+  <text x="141236" y="4317" text-anchor="middle" font-size="13">V1 Ledger 函数与调</text>
+  <text x="141236" y="4335" text-anchor="middle" font-size="13">用作用域</text>
 </svg>

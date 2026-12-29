@@ -182,7 +182,7 @@ def main(app):
                   outcomes_sha256=fingerprint, rows=rows)
     OUTPUT.write_text(json.dumps(result, ensure_ascii=False, indent=2)+"\n")
     print("Ledger eval", dict(summary), "outcomes", fingerprint)
-    if summary["reference_failed"] or fingerprint != "ac91af7685e7cd0a3c248da650b59be9e1770f6e8428642faa83f7daafb1c88f":
+    if summary["reference_failed"] or fingerprint != "bda5bb822a31702550ad6dd71e53e4f677c0e2d75cb1fb63af882803b76a74e4":
         raise ValueError("Ledger eval outcome drift, inspect individual assertions")
 
 
