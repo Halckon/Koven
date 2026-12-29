@@ -336,6 +336,38 @@ fun main() { var c = C(1, mutableListOf(5)); println("${c.go()} ${c.n}") }
 "#,
             "9 9\n",
         ),
+        (
+            r#"class P(var n: Int, val s: String) { deinit() { println("d${n}") } }
+fun show(p: P): Unit { println("${p.n}" + p.s) }
+fun go(inout p: P): Int { val f = { p.n + p.s.length }; show(p); println(p.s); val m = p.n; p.n.toString(); val r = f() + m; p.n = 7; p = P(8, "z"); return r }
+fun main() { var p = P(1, "ab"); println("${go(&p)}"); println("${p.n}") }
+"#,
+            "1ab\nab\nd7\n4\n8\nd8\n",
+        ),
+        (
+            r#"class Q(val n: Int, val s: String)
+class P(var n: Int, val xs: MutableList<Int>, val q: Q, val m: Map<String, Int>)
+fun len(s: String): Int = s.length
+fun two(a: Int, b: Int): Int = a * 10 + b
+fun go(inout p: P): Int { val f = { p.n + p.xs.size }; println("${p.xs.size} ${p.xs[0]} ${p.q.n}" + p.q.s); println("${len(p.q.s)} ${p.m.requireValue("a")} ${p.m.get("a") ?: 0}"); for (x in p.xs) { println("${x + p.n}") }; val z = two(p.n, p.q.n); return f() + z }
+fun main() { var p = P(1, mutableListOf(3, 4), Q(2, "qq"), mapOf("a" to 6)); println("${go(&p)}") }
+"#,
+            "2 3 2qq\n2 6 6\n4\n5\n15\n",
+        ),
+        (
+            r#"enum class E { A(n: Int, s: String), B }
+fun go(inout e: E): Int { val f = { if (e is E.A) { e.n } else { 0 } }; if (e is E.A) println(e.s); val r = f(); e = E.B; return r + f2(e) }
+fun f2(e: E): Int = when (e) { is E.A -> 1; else -> 2 }
+fun main() { var e = E.A(2, "ab"); println("${go(&e)}") }
+"#,
+            "ab\n4\n",
+        ),
+        (
+            r#"class C(var n: Int, var xs: MutableList<Int>) { inout fun go(): Int { val f = { xs.size + n }; val a = n + xs.size + xs[0]; for (x in xs) { println("${x}") }; val r = f() + a; n = 3; xs.add(1); return r } }
+fun main() { var c = C(1, mutableListOf(5)); println("${c.go()} ${c.n} ${c.xs.size}") }
+"#,
+            "5\n9 3 2\n",
+        ),
     ]);
 }
 

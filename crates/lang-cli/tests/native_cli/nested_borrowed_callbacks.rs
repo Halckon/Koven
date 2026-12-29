@@ -1,8 +1,7 @@
 //! SPEC-1360：同步回调内再写一个同步回调，内层可借用外层的参数、局部值与外层已有的共享捕获。
 //! 每例经单文件与项目两个入口构建运行，逐字节断言输出。
-use std::{ffi::OsStr, fs};
 
-use super::{TestDirectory, assert_both_native_entries, run};
+use super::assert_both_native_entries;
 
 /// 内层只借用外层已捕获的值，或完全不捕获。
 #[test]

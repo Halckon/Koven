@@ -51,6 +51,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 - 函数值形参直接作 `withValue` 的回调：`m.withValue("a", f)`（原有缺口）；
 - 枚举成员函数内 `if (this is E.A) { val f = { item.n } }`：闭包经隐式 `this` 读取载荷（原有缺口）；
 - 非空主体配可空候选：`when (s) { l.opt -> … }`，以及 `inout` 的 `String?` 作主体；
+- `inout` 的可空标量作 Elvis 左侧：`o ?: 7`，`o` 为 `inout Int?`（原有缺口）；
 - 带 `deinit` 的值只在一条路径上移走：`val r = a ?: b`、`if (c) b else P(3)`、`if (c) { val q = p }`。
 
 前端按规则拒绝、本片不变：`k.g[0].add(x)` 与变量下标（L0135）；`ms[0]["b"]`、`"a" in ms[0]`、`when` 候选 `l[0]`（L0136）；

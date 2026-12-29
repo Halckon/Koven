@@ -193,6 +193,8 @@ pub(super) struct Builder<'i, 'a> {
     iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
     /// 外围循环独占的字段容器，循环体从同一借用访问其他元素。
     held_containers: Vec<container_for::HeldContainer>,
+    /// 本函数曾把 `inout` 借用再借给闭包；此后标量字段经只读重借读取，两份共享借用可以并存。
+    lends_exclusive: bool,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,

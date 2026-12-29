@@ -370,8 +370,10 @@ impl Builder<'_, '_> {
         };
         // An earlier argument may already reborrow this Inout root. Read through
         // a shared loan of just the field, keeping disjoint sibling access intact.
-        // 外围循环独占它的另一个字段时同样如此。
-        let result = if (!self.pending_call_loans.is_empty() || !self.held_containers.is_empty())
+        // 外围循环独占它的另一个字段，或闭包仍借着它时同样如此。
+        let result = if (!self.pending_call_loans.is_empty()
+            || !self.held_containers.is_empty()
+            || self.lends_exclusive)
             && let EntityType::Loan {
                 kind: LoanKind::Exclusive,
                 target,

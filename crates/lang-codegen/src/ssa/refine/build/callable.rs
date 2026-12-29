@@ -852,6 +852,13 @@ impl Builder<'_, '_> {
                     self.borrowed.get(&symbol).copied()
                 };
                 if let Some(source) = held {
+                    self.lends_exclusive |= matches!(
+                        self.body.slots[source.0],
+                        EntityType::Loan {
+                            kind: LoanKind::Exclusive,
+                            ..
+                        }
+                    );
                     return self.value(ROp::SharedReborrow { source }, shared, span);
                 }
                 let owner = *self
