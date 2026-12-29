@@ -1,0 +1,103 @@
+name: V1 LevelDB snapshot
+run-name: LevelDB snapshots and WAL · ${{ github.sha }}
+
+on:
+  push:
+    branches: ['feature/spec-1547-linux-validation']
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 160
+    container:
+      image: ghcr.io/halckon/koven-ci-toolchain@sha256:b5ce8a4479579ecc57194e385f13109a52022114f0e19cab93fc426bdbb9500e
+      options: --user 1001:1001
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPAIR_REV: df8a2fd872c630308e62ca43ada91972b43a2033
+      SURVEY_REV: 1acda016f2784af1ed9c27faf22a32bf3b045143
+      LC_ALL: C.UTF-8
+      CARGO_TERM_COLOR: never
+      TZ: UTC
+    steps:
+      - name: Check the native runner and writable directories
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && "$(uname -m)" == x86_64 ]]
+          [[ "$(id -u)" == 1001 && -w "$RUNNER_TEMP" && -w "$HOME" ]]
+          mkdir -p "$HOME/.cargo" "$RUNNER_TEMP/v1-receipts" "$RUNNER_TEMP/survey"
+          echo "CARGO_HOME=$HOME/.cargo" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/survey" >> "$GITHUB_ENV"
+          echo "EVIDENCE=$RUNNER_TEMP/v1-receipts" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REPAIR_REV }}
+          path: repair
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SURVEY_REV }}
+          path: oracle
+          persist-credentials: false
+      - name: Bind input, compiler and validation identities
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C repair rev-parse HEAD)" == "$REPAIR_REV" ]]
+          [[ "$(git -C oracle rev-parse HEAD)" == "$SURVEY_REV" ]]
+          bash repair/scripts/verify_ci_toolchain_image.sh
+          printf '%s\n' "$GITHUB_SHA" "$REPAIR_REV" "$SURVEY_REV" > "$EVIDENCE/revisions.txt"
+      - name: Build the pinned compiler
+        working-directory: repair
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p lang-cli --bin kovenc --target-dir "$WORK/target"
+          git diff --exit-code HEAD --
+          k="$WORK/target/release/kovenc"
+          sha256sum "$k" > "$EVIDENCE/compiler.sha256"
+      - name: Export and verify the replay inputs
+        run: |
+          set -euo pipefail
+          python3 -B repair/bench/v1-repairs/stage.py "$WORK/updated" --repository oracle
+          p="$WORK/updated/bench/v1"
+          (cd "$p" && find . -name '*.ko' -print0 | sort -z | xargs -0 sha256sum) > "$EVIDENCE/sources.sha256"
+          echo "P=$p" >> "$GITHUB_ENV"
+          echo "K=$WORK/target/release/kovenc" >> "$GITHUB_ENV"
+          (cd "$p" && find . -maxdepth 1 -name '*.py' -print0 | sort -z | xargs -0 sha256sum) > "$EVIDENCE/drivers.sha256"
+      - name: Verify LevelDB snapshots, WAL writers, recovery and upstream tests
+        run: |
+          set -euo pipefail
+          bash bench/v1/upstream.sh level-cli
+          export UP="$WORK/upstream"
+          export GT="$WORK/gtest"
+          rev=$(git -C "$UP/leveldb" rev-parse HEAD:third_party/googletest)
+          [[ "$rev" == a35bc7693c117a048152beeb34f6aac354b9423f ]]
+          git init -q "$GT"
+          git -C "$GT" fetch --depth=1 https://github.com/google/googletest.git "$rev"
+          git -C "$GT" checkout --detach FETCH_HEAD
+          printf 'google/googletest\t%s\n' "$rev" >> "$EVIDENCE/upstream.tsv"
+          export OUT="$WORK/level-run"
+          (cd repair/bench/v1-repairs && sha256sum leveldb/*.cc leveldb/*.py leveldb/run.sh level_fixture.cc book_probes.py leveldb-probes/*/*.ko nested-probes/*/*.ko) > "$EVIDENCE/harness.sha256"
+          bash repair/bench/v1-repairs/leveldb/run.sh
+      - name: Collect available receipts
+        if: always()
+        run: |
+          if [[ -d "$WORK/level-run/receipts" ]]; then
+            cp -R "$WORK/level-run/receipts/." "$EVIDENCE/"
+          fi
+      - name: Keep report receipts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: level-snapshot-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v1-receipts
+          retention-days: 3
+          if-no-files-found: error
