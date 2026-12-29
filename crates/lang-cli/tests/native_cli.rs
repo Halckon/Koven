@@ -250,6 +250,8 @@ mod text_bytes;
 mod accepted_source_lowering;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/closure_delivery.rs"]
+mod closure_delivery;
 #[path = "native_cli/comparable_scalar_text.rs"]
 mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
