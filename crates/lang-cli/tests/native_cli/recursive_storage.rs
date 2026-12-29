@@ -163,3 +163,40 @@ fun main() {
         b"9999\n",
     );
 }
+
+/// `V` 的布局经 `List<V?>` 先到达 `V?` 时，`MutableMap<K, V>.remove` 仍返回同一种可空值；
+/// 移出的值只析构一次，容器里的 `V?` 元素照常读取。
+#[test]
+fn a_map_removes_values_that_contain_their_own_nullable_form() {
+    assert_both_native_entries(
+        r#"class P(val n: Int) { deinit() { println("~${this.n}") } }
+enum class W { N, C(f: List<W?>), L(v: P) }
+value class V(val f: List<V?>, val v: P)
+enum class A { N, C(v: P, f: List<B>) }
+class B(val v: P, val f: List<A?>)
+enum class Q { N, C(f: List<W?>), L(v: P) }
+class H(var m: MutableMap<Int, W>)
+fun out(inout m: MutableMap<Int, W>): W? { return m.remove(1) }
+fun show(own w: W?): Unit {
+    when (w) { null -> println("none"); else -> println("some") }
+}
+fun main() {
+    var w = mutableMapOf<Int, W>(1 to W.C(listOf<W?>(null, W.L(P(1)))), 2 to W.L(P(2)))
+    show(w.remove(1))
+    show(w.remove(1))
+    var h = H(mutableMapOf<Int, W>(1 to W.L(P(3))))
+    show(h.m.remove(1))
+    show(out(&w))
+    println("${w.size} ${h.m.size}")
+    var v = mutableMapOf<Int, V>(1 to V(listOf<V?>(null), P(4)))
+    val z = v.remove(1)
+    var a = mutableMapOf<Int, A>(1 to A.C(P(5), listOf(B(P(6), listOf<A?>(null)))))
+    val y = a.remove(1)
+    var q = mutableMapOf<Int, Q>(1 to Q.C(listOf<W?>(W.L(P(7)))))
+    val x = q.remove(1)
+    println("end")
+}
+"#,
+        b"some\n~1\nnone\nsome\n~3\nnone\n1 0\nend\n~7\n~6\n~5\n~4\n~2\n",
+    );
+}

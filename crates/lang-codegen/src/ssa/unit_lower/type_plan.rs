@@ -39,6 +39,7 @@ pub(in crate::ssa) fn intern_map_result_types(
     typed: &CompilationUnitTypes,
     types: &mut UnitTypeLowering,
 ) -> Result<(), LoweringError> {
+    let mut results = Vec::new();
     for instance in instances {
         let parsed = parsed_by_source
             .get(instance.source_unit().index())
@@ -88,8 +89,12 @@ pub(in crate::ssa) fn intern_map_result_types(
                 instance.key().static_self(),
                 span,
             )?;
-            types.intern_map_result(module, typed, result, span)?;
+            types.reserve_map_result(typed, result, span)?;
+            results.push((result, span));
         }
+    }
+    for (result, span) in results {
+        types.intern_map_result(module, typed, result, span)?;
     }
     Ok(())
 }
