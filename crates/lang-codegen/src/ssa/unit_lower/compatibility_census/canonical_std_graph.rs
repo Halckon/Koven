@@ -112,7 +112,7 @@ const STANDARD: [(&str, &str); 17] = [
     asset!("koven/builtin/members.ko"),
 ];
 
-pub(super) fn register_standard(
+pub(in crate::ssa) fn register_standard(
     sources: &mut SourceMap,
     descriptors: &mut Vec<UnitSourceDescriptor>,
     names: &mut NameEnvironment,

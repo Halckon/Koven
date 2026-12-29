@@ -304,23 +304,160 @@ fn inspect(case: &Case, root: &str, path: &str, text: &str, layout: usize) {
             };
         assert!(check(facts.drops(), parent, conversion, parent_span));
         if factory {
-            let [loan] = facts
-                .loans()
+            use lang_frontend::{
+                ownership_checking::{
+                    UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
+                    UnitReceiverOwnershipTarget,
+                },
+                type_checking::{BuiltinType, UnitCallReceiverOrigin, UnitCallTarget},
+            };
+            let [receiver] = facts
+                .receiver_facts()
                 .iter()
-                .filter(|loan| loan.call() == conversion)
+                .filter(|row| row.call() == conversion)
                 .collect::<Vec<_>>()[..]
             else {
-                panic!("one actual display loan");
+                panic!(
+                    "one actual display receiver row: {:?}",
+                    facts.receiver_facts()
+                );
             };
-            assert_eq!(loan.argument(), projection_id);
+            assert!(
+                !facts.loans().iter().any(|loan| loan.call() == conversion),
+                "ordinary Display has no explicit argument loan"
+            );
+            let conversion_span = ast
+                .expressions()
+                .get(conversion.expression())
+                .unwrap()
+                .span();
+            let display = view.types().call(conversion).expect("actual typed Display");
+            let typed_receiver = display.receiver().expect("actual Display receiver");
+            assert!(display.is_display_requirement() && display.arguments().is_empty());
             assert_eq!(
-                loan.kind(),
-                lang_frontend::ownership_checking::LoanKind::Shared
+                typed_receiver.origin(),
+                UnitCallReceiverOrigin::Expression(projection_id)
             );
             assert_eq!(
-                loan.target(),
-                &lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)
+                typed_receiver.mode(),
+                lang_frontend::type_checking::ParameterMode::Borrow
             );
+            assert_eq!(
+                typed_receiver.category(),
+                lang_frontend::type_checking::ExpressionCategory::Place
+            );
+            println!("actual ordinary display receiver fact={receiver:?}");
+            let long = view.types().types().builtin(BuiltinType::Long).unwrap();
+            let string = view.types().types().builtin(BuiltinType::String).unwrap();
+            assert_eq!(
+                receiver.source(),
+                UnitCallReceiverOrigin::Expression(projection_id)
+            );
+            assert_eq!(receiver.kind(), UnitReceiverOwnershipKind::SharedLoan);
+            assert_eq!(
+                receiver.target(),
+                &UnitReceiverOwnershipTarget::Temporary(parent)
+            );
+            assert_eq!(receiver.receiver_type(), long);
+            assert_eq!(
+                (receiver.begin_span(), receiver.end_span()),
+                (projection_span, conversion_span)
+            );
+            let receiver_check =
+                |rows: &[UnitReceiverOwnershipFact], call, operand, parent, ty, spans| {
+                    RefineDropIndex::default()
+                        .exact_display_parent_receiver(rows, call, operand, parent, ty, spans)
+                };
+            let rows = facts.receiver_facts();
+            let spans = (projection_span, conversion_span);
+            assert!(receiver_check(
+                rows,
+                conversion,
+                projection_id,
+                parent,
+                long,
+                spans
+            ));
+            let mut duplicate = rows.to_vec();
+            duplicate.push((*receiver).clone());
+            assert!(!receiver_check(
+                &duplicate,
+                conversion,
+                projection_id,
+                parent,
+                long,
+                spans
+            ));
+            let missing = rows
+                .iter()
+                .filter(|row| row.call() != conversion)
+                .cloned()
+                .collect::<Vec<_>>();
+            assert!(!receiver_check(
+                &missing,
+                conversion,
+                projection_id,
+                parent,
+                long,
+                spans
+            ));
+            assert!(!receiver_check(
+                rows,
+                outer_call,
+                projection_id,
+                parent,
+                long,
+                spans
+            ));
+            assert!(!receiver_check(
+                rows, conversion, parent, parent, long, spans
+            ));
+            assert!(!receiver_check(
+                rows,
+                conversion,
+                projection_id,
+                projection_id,
+                long,
+                spans
+            ));
+            assert!(!receiver_check(
+                rows,
+                conversion,
+                projection_id,
+                parent,
+                string,
+                spans
+            ));
+            assert!(!receiver_check(
+                rows,
+                conversion,
+                projection_id,
+                parent,
+                long,
+                (parent_span, conversion_span)
+            ));
+            assert!(!receiver_check(
+                rows,
+                conversion,
+                projection_id,
+                parent,
+                long,
+                (projection_span, projection_span)
+            ));
+            let UnitCallTarget::Symbol(display_symbol) = display.target() else {
+                panic!("actual standard Display requirement symbol");
+            };
+            assert_ne!(display_symbol.source_unit(), owner);
+            let foreign_operand =
+                UnitExpressionId::new(display_symbol.source_unit(), projection_id.expression());
+            assert!(!receiver_check(
+                rows,
+                conversion,
+                foreign_operand,
+                parent,
+                long,
+                spans
+            ));
         }
         let [drop] = drops.as_slice() else {
             panic!("one actual parent retirement")

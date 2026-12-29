@@ -84,6 +84,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
     factory_temporary_drops: OnceCell<factory_callee::Rows>,
+    factory_display_receivers: OnceCell<factory_callee::ReceiverRows>,
     factory_capture_rows: OnceCell<factory_callee::Rows>,
     factory_initializers: RefCell<factory_callee::Initializers>,
     borrow_return_origins: OnceCell<borrow_return_origins::Rows>,

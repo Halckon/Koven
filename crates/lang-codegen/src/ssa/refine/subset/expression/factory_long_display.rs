@@ -4,7 +4,10 @@
 use super::*;
 use lang_frontend::{
     name_resolution::{ScopeKind, SymbolKind},
-    type_checking::{UnitAggregateProjectionKind, UnitAggregateProjectionReceiver},
+    type_checking::{
+        ParameterMode, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
+        UnitCallReceiverOrigin,
+    },
 };
 
 impl Checker<'_, '_> {
@@ -109,16 +112,31 @@ impl Checker<'_, '_> {
         {
             return Some(false);
         }
-        let loans = inputs.owned.loans();
-        if index.call_loan_count(call_id, loans) != 1
-            || !index
-                .exact_call_loan(call_id, operand_id, loans)
-                .is_some_and(|loan| {
-                    loan.kind() == LoanKind::Shared
-                        && loan.target() == &UnitLoanTarget::Temporary(parent)
-                        && loan.begin_span() == operand_node.span()
-                        && loan.end_span() == call_node.span()
-                })
+        // The typed Display has no explicit arguments. Ordinary FE publishes
+        // its shared temporary projection as a receiver fact, not UnitLoanFact;
+        // the actual parent cleanup and physical short field borrow stay separate.
+        let display_receiver = typed
+            .call(call_id)
+            .filter(|display| {
+                display.expression() == call_id
+                    && display.is_display_requirement()
+                    && display.arguments().is_empty()
+            })
+            .and_then(|display| display.receiver());
+        if !display_receiver.is_some_and(|receiver| {
+            receiver.origin() == UnitCallReceiverOrigin::Expression(operand_id)
+                && receiver.mode() == ParameterMode::Borrow
+                && receiver.category() == ExpressionCategory::Place
+                && receiver.ty() == ty
+        }) || index.call_loan_count(call_id, inputs.owned.loans()) != 0
+            || !index.exact_display_parent_receiver(
+                inputs.owned.receiver_facts(),
+                call_id,
+                operand_id,
+                parent,
+                ty,
+                (operand_node.span(), call_node.span()),
+            )
         {
             return Some(false);
         }

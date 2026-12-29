@@ -7,7 +7,7 @@ mod box_capture;
 #[cfg(feature = "loan-observation-test-support")]
 mod brx04_lexical;
 mod c1_asymmetric_nullable;
-mod canonical_std_graph;
+pub(in crate::ssa) mod canonical_std_graph;
 mod cb_prebound_map;
 mod cf_guarded_complementary;
 mod cf_x04_early_return;

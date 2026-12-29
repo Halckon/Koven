@@ -29,7 +29,7 @@ mod map;
 mod string;
 use construction::nullable_proof;
 #[cfg(test)]
-mod compatibility_census;
+pub(in crate::ssa) mod compatibility_census;
 #[cfg(any(
     feature = "two-source-unit",
     all(test, feature = "e2-two-source-test-support")
