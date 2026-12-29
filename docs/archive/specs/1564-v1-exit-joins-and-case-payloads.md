@@ -42,11 +42,8 @@
 
 ## 仍不支持
 
-- `for (part in xs) { when (part.text) { line -> … } }`：前端报 `ownership analysis contains deferred codegen facts`。
-- `if (…) { borrow val i = h.item; borrow val j = i }`：块内为借用再起别名，普通 class 也不行；函数顶层可用。
-- `borrow val e = h.e; if (e is E.A) …`：先借出枚举字段，再判型。
-- `inout e: E` 判型后 `borrow val i = e.item`。
-- 自有枚举的 `Copyable` 载荷：`borrow val n = r.success`（`Int`），改用 `val`。
+本片当时留下的 5 种写法（循环变量作 `when` 候选、块内借用别名、借出枚举字段再判型、`inout` 枚举判型后借用载荷、
+`Copyable` 载荷的 `borrow val`）已由 [SPEC-1566](1566-v1-borrow-aliases-and-payload-loans.md) 接通；相邻缺口见该文。
 
 ## 验收
 

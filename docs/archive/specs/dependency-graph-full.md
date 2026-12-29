@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1259 份）"]
+subgraph Garchive["已完成（archive，1261 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1268,6 +1268,8 @@ subgraph Garchive["已完成（archive，1259 份）"]
   S1563["S1563<br/>字段、元素与临时对象作操作数和循环来源"]
   S1564["S1564<br/>汇合后的不返回调用与枚举载荷的借用"]
   S1565["S1565<br/>泛型体内的 T 不从借用中取出"]
+  S1566["S1566<br/>借用别名、载荷借用与 when 候选名称"]
+  S1567["S1567<br/>闭包的转交、捕获与结果字段"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4293,6 +4295,8 @@ S1464 --> S1466
 | SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
 | SPEC-1564 | archive | [1564-v1-exit-joins-and-case-payloads.md](1564-v1-exit-joins-and-case-payloads.md) |
 | SPEC-1565 | archive | [1565-v1-generic-value-results.md](1565-v1-generic-value-results.md) |
+| SPEC-1566 | archive | [1566-v1-borrow-aliases-and-payload-loans.md](1566-v1-borrow-aliases-and-payload-loans.md) |
+| SPEC-1567 | archive | [1567-v1-closure-forwarding-and-capture.md](1567-v1-closure-forwarding-and-capture.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |

@@ -1500,3 +1500,5 @@
 - [SPEC-1563](1563-v1-place-and-temporary-operands.md)：字段、元素与临时对象作操作数和循环来源
 - [SPEC-1564](1564-v1-exit-joins-and-case-payloads.md)：汇合后的不返回调用与枚举载荷的借用
 - [SPEC-1565](1565-v1-generic-value-results.md)：泛型体内的 `T` 不从借用中取出
+- [SPEC-1566](1566-v1-borrow-aliases-and-payload-loans.md)：借用别名、载荷借用与 `when` 候选名称
+- [SPEC-1567](1567-v1-closure-forwarding-and-capture.md)：闭包的转交、捕获与结果字段
