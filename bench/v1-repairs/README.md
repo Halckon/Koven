@@ -26,6 +26,26 @@ python3 bench/v1-repairs/recheck.py "$CLI" "$p" "$WORK/recheck.json"
 python3 bench/v1-repairs/compare.py "$FROZEN" "$CLI" "$WORK/costs.json"
 ```
 
+## minigrep 路径和 jq 程序名
+
+复用 [Rust Book 驱动](rust_book.sh) 生成的原版和 `minigrep.book`，以及
+[jq 文件对照](jq_files.sh)的原版、候选和 24 条 `jq_atom_checks.json` 回执。
+`OUT` 指向该次 jq 输出目录，`JQ_REF` 指向固定的 jq 1.7.1。新回执路径须不存在。
+
+```sh
+python3 -B "$p/minigrep_paths.py" "$WORK/book-bin/minigrep" "$WORK/book-bin/book" "$WORK/paths.json"
+python3 -B "$p/jq_program_name.py" "$JQ_REF" "$OUT/jq" "$OUT/receipts/jq_atom_checks.json" "$WORK/names.json"
+```
+
+- minigrep 仅在读取失败后回查。用零条上限识别目录，对路径缺失逐级枚举父目录。
+  只有同名普通文件或特殊节点才确认为非目录。父目录超过 8,192 项、枚举失败和软链目标
+  无法确认时保留原错误。目录与文件可能在两次查询间改变。24 条严格路径须匹配，
+  另列 3 条文件别名和 6 条环境变量观察。后两组需读取 `exact`，不能只看驱动退出码。
+- jq 用同一个显式程序名启动双方，核对进程名、完整错误正文、标准输出和退出码。
+  [入口合同](../../docs/guide/13-program-runtime-standard-library.md#程序入口与共享所有权)
+  不向 Koven 程序传入可执行文件名。候选固定打印 `jq`，原版打印实际传入的名字。
+  `prefix_only` 单列有差异的结果。所有路径都使用宿主进程调用，没有修改候选的标准错误。
+
 ## 恢复、上游和性能
 
 ```sh

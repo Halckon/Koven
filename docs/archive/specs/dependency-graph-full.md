@@ -1327,6 +1327,7 @@ subgraph Gactive["现行 active"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
   S1542["S1542<br/>V1 Ledger 会话名称与金额诊断"]
+  S1543["S1543<br/>V1 minigrep 路径和 jq 程序名"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -3074,6 +3075,7 @@ S1538 --> S1539
 S1539 --> S1540
 S1540 --> S1541
 S1541 --> S1542
+S1542 --> S1543
 ```
 
 ## 节点链接
@@ -4396,6 +4398,7 @@ S1541 --> S1542
 | SPEC-1492 | active | [1492-cb-retained-map-refine.md](../../specs/active/1492-cb-retained-map-refine.md) |
 | SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](../../specs/active/1493-plain-lexical-borrow-before-cursor.md) |
 | SPEC-1542 | active | [1542-v1-ledger-session.md](../../specs/active/1542-v1-ledger-session.md) |
+| SPEC-1543 | active | [1543-v1-command-inputs.md](../../specs/active/1543-v1-command-inputs.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |
