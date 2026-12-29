@@ -36,6 +36,7 @@ pub(super) struct PredecessorBranch {
 enum WhenSubject {
     Value(Slot),
     Tag(Slot),
+    NullableTag(Slot),
     BorrowedTag {
         loan: Slot,
         symbol: UnitSymbolId,
@@ -85,9 +86,12 @@ impl Builder<'_, '_> {
             let ssa_ty = self.expression_ssa_type(expression, ty, span)?;
             Some(self.body.slot(EntityType::Value(ssa_ty)))
         };
-        // A Copyable enum subject is tested by case; its domain is closed.
-        let nullable_enum_root =
-            subject.and_then(|subject| self.inputs.nullable_copyable_enum_inner(subject));
+        // A Copyable or MoveOnly nullable enum subject is tested by presence and case.
+        let nullable_enum_root = subject.and_then(|subject| {
+            self.inputs
+                .nullable_copyable_enum_inner(subject)
+                .or_else(|| self.inputs.nullable_move_enum_inner(subject))
+        });
         let root = match subject {
             Some(subject) => self.when_enum_root(subject)?,
             None => None,
@@ -725,6 +729,14 @@ impl Builder<'_, '_> {
                 let variant = self.type_test_variant(root, *type_ref, span)?;
                 return self.branch_enum_variant(subject, variant, *negated, edges, span);
             }
+            (Some(WhenSubject::NullableTag(tag)), WhenCondition::Expression(condition))
+                if matches!(
+                    self.inputs.copyable_when_selector(*condition),
+                    Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
+                ) =>
+            {
+                return self.branch_nullable_tag_is_null(tag, edges, span);
+            }
             (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
                 let variant = self.case_value_variant(root, *condition, span)?;
@@ -834,6 +846,9 @@ impl Builder<'_, '_> {
         {
             return self.nullable_scalar_when_subject(expression, inner);
         }
+        if let Some(inner) = self.inputs.nullable_move_enum_inner(expression) {
+            return self.nullable_move_enum_when_subject(expression, inner);
+        }
         if string {
             let (payload, span) = self.node(expression)?;
             let id = self.unit(expression);
@@ -932,7 +947,9 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         let matches = match subject {
             WhenSubject::Value(owner) => self.variant_test(owner, variant, negated, span)?,
-            WhenSubject::Tag(tag) => self.variant_tag_test(tag, variant, negated, span)?,
+            WhenSubject::Tag(tag) | WhenSubject::NullableTag(tag) => {
+                self.variant_tag_test(tag, variant, negated, span)?
+            }
             WhenSubject::BorrowedTag { loan, .. } => {
                 let integer = self
                     .inputs

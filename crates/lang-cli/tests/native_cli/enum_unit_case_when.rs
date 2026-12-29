@@ -119,3 +119,79 @@ fun main(): Unit {
         "expected INVALID_WHEN_CONDITION (L0107), got:\n{stderr}"
     );
 }
+
+#[test]
+fn nullable_move_only_enum_unit_case_when_runs_end_to_end() {
+    let source = r#"
+class Boxed(val n: Int) {
+    deinit() {
+        println("drop:${n}")
+    }
+}
+
+enum class E {
+    Empty,
+    Hold(b: Boxed)
+}
+
+fun probe(own e: E?): Int = when (e) {
+    null -> 0
+    E.Empty -> 1
+    else -> 2
+}
+
+fun probeCaseFirst(own e: E?): Int = when (e) {
+    E.Empty -> 11
+    null -> 10
+    else -> 12
+}
+
+fun probeExhaustive(own e: E?): Int = when (e) {
+    null -> 20
+    E.Empty -> 21
+    is E.Hold -> 22
+}
+
+fun probeBorrowed(e: E?): Int = when (e) {
+    null -> 30
+    E.Empty -> 31
+    else -> 32
+}
+
+fun makeNullable(kind: Int): E? = when (kind) {
+    0 -> null
+    1 -> E.Empty
+    else -> E.Hold(Boxed(kind))
+}
+
+fun main(): Unit {
+    println("${probe(null)} ${probe(E.Empty)} ${probe(E.Hold(Boxed(7)))}")
+    println("${probeCaseFirst(null)} ${probeCaseFirst(E.Empty)} ${probeCaseFirst(E.Hold(Boxed(8)))}")
+    println("${probeExhaustive(null)} ${probeExhaustive(E.Empty)} ${probeExhaustive(E.Hold(Boxed(9)))}")
+    val bNull: E? = null
+    val bEmpty: E? = E.Empty
+    val bHold: E? = E.Hold(Boxed(5))
+    println("${probeBorrowed(bNull)} ${probeBorrowed(bEmpty)} ${probeBorrowed(bHold)}")
+    val t0 = when (makeNullable(0)) {
+        null -> 40
+        E.Empty -> 41
+        else -> 42
+    }
+    val t1 = when (makeNullable(1)) {
+        null -> 40
+        E.Empty -> 41
+        else -> 42
+    }
+    val t2 = when (makeNullable(6)) {
+        null -> 40
+        E.Empty -> 41
+        else -> 42
+    }
+    println("${t0} ${t1} ${t2}")
+}
+"#;
+    assert_both_native_entries(
+        source,
+        b"drop:7\n0 1 2\ndrop:8\n10 11 12\ndrop:9\n20 21 22\n30 31 32\ndrop:6\n40 41 42\ndrop:5\n",
+    );
+}

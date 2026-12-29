@@ -672,6 +672,10 @@ impl DropPlanner<'_, '_> {
         };
         let root = match typed.types().get(ty) {
             Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+            Some(UnitTypeKind::Nullable(inner)) => match typed.types().get(*inner) {
+                Some(UnitTypeKind::EnumCase { root, .. }) => *root,
+                _ => *inner,
+            },
             _ => ty,
         };
         let Some(UnitTypeKind::Nominal { declaration, .. }) = typed.types().get(root) else {

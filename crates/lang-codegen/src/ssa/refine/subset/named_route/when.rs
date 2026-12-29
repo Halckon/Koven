@@ -311,6 +311,12 @@ impl Checker<'_, '_> {
             .inputs
             .nullable_copyable_enum_inner(subject)
             .filter(|inner| self.enum_type(*inner));
+        // SPEC-1341：可空 MoveOnly `enum class` 主体先按存在位与判别式快照为标签。
+        let nullable_move_enum_inner = self
+            .inputs
+            .nullable_move_enum_inner(subject)
+            .filter(|inner| self.box_enum_type(*inner));
+        let nullable_enum_inner = nullable_copy_enum_inner.or(nullable_move_enum_inner);
         // SPEC-1197：Copyable `value class` 与可空 `value class?` 复用结构相等分支。
         let copy_value_class = self.inputs.copyable_value_class_type(subject_type);
         let nullable_copy_vc_inner = self.inputs.nullable_copyable_value_class_inner(subject);
@@ -320,7 +326,7 @@ impl Checker<'_, '_> {
             .or(nullable_copy_enum_inner)
             .or(nullable_copy_vc_inner);
         let nullable_scalar = nullable_inner.is_some();
-        let nullable_enum = nullable_copy_enum_inner.is_some();
+        let nullable_enum = nullable_enum_inner.is_some();
         let nullable_boolean = nullable_inner.is_some_and(|inner| {
             self.kind(inner) == Some(&UnitTypeKind::Builtin(BuiltinType::Boolean))
         });
@@ -338,6 +344,9 @@ impl Checker<'_, '_> {
             true
         } else if move_enum {
             self.move_enum_when_subject(control, subject, subject_type, entries)
+        } else if nullable_move_enum_inner.is_some() {
+            self.storage_type(subject_type)
+                && self.nullable_move_enum_when_subject(subject, subject_type)
         } else {
             (self.scalar(subject_type)
                 || character
@@ -356,8 +365,7 @@ impl Checker<'_, '_> {
                     lang_frontend::type_checking::BuiltinType::Boolean
                 ))
             ) && (closed_after.is_some() || self.boolean_two_arms(entries));
-        let nullable_enum_exhaustive =
-            closed_after.is_some() && nullable_inner.is_some_and(|inner| self.enum_type(inner));
+        let nullable_enum_exhaustive = closed_after.is_some() && nullable_enum_inner.is_some();
         if !subject_ok
             || !(self.unit(ty)
                 || has_else
@@ -402,7 +410,7 @@ impl Checker<'_, '_> {
                                 matches!(
                                 self.inputs.copyable_when_selector(*condition),
                                 Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
-                            ) || nullable_copy_enum_inner.is_some_and(|inner| {
+                            ) || nullable_enum_inner.is_some_and(|inner| {
                                     self.case_value_condition(*condition, inner)
                                 })
                             }
@@ -439,7 +447,7 @@ impl Checker<'_, '_> {
                                 }),
                             WhenCondition::TypeTest { type_ref, .. } => {
                                 (tagged && self.type_test_target(*type_ref, subject_type))
-                                    || nullable_copy_enum_inner.is_some_and(|inner| {
+                                    || nullable_enum_inner.is_some_and(|inner| {
                                         self.type_test_target(*type_ref, inner)
                                     })
                             }
@@ -486,6 +494,27 @@ impl Checker<'_, '_> {
             self.view_symbols = saved;
             ok
         })
+    }
+
+    fn nullable_move_enum_when_subject(
+        &mut self,
+        subject: ExpressionId,
+        subject_type: UnitTypeId,
+    ) -> bool {
+        let leaf = self.ungrouped(subject);
+        if let Ok(node) = self.inputs.parsed.ast().expressions().get(leaf)
+            && matches!(node.payload(), Expression::Name)
+            && let Some(symbol) = self.reference(leaf)
+            && self.known.contains(&symbol)
+            && self.symbol_type(symbol) == Some(subject_type)
+            && (matches!(
+                self.parameter_mode(symbol),
+                Some(ParameterMode::Borrow | ParameterMode::Inout)
+            ) || self.for_borrowed.contains(&symbol))
+        {
+            return true;
+        }
+        self.expression(subject)
     }
 
     fn move_enum_when_subject(
