@@ -1,0 +1,536 @@
+--- a/text/src/csvtool/combine.ko
++++ b/text/src/csvtool/combine.ko
+@@ -122,8 +122,11 @@
+     out.append("\n")
+ }
+
++fun lengthMessage(record: Int, line: Int, offset: Int, found: Int, expected: Int): String =
++    "CSV error: record ${record} (line: ${line}, byte: ${offset}): found record with ${found} fields, but the previous record has ${expected} fields"
++
+ fun joinLengthError(path: String, prefix: String, record: Int, line: Int, offset: Int, found: Int, expected: Int): Nothing {
+-    return joinError(path,prefix,"CSV error: record ${record} (line: ${line}, byte: ${offset}): found record with ${found} fields, but the previous record has ${expected} fields")
++    return joinError(path,prefix,lengthMessage(record,line,offset,found,expected))
+ }
+
+ fun checkJoinRow(inout out: StringBuilder, path: String, t: Table, i: Int): Unit {
+--- a/text/src/csvtool/data.ko
++++ b/text/src/csvtool/data.ko
+@@ -42,6 +42,12 @@
+ // A nonzero start seeks to a single indexed record. A BOM may reveal
+ // a quoted field spanning multiple physical lines, so scan the actual source.
+ fun scanRows(a: Array<Char>, delim: Char, flexible: Boolean, quote: Char, escape: Int, deferLength: Boolean, from: Int): Table {
++    return scanFrom(a,delim,flexible,quote,escape,deferLength,from,from > 0)
++}
++
++// Join seeks to one record. An indexed slice keeps reading from the seek
++// point, which may reveal a BOM and a previously unrecognized quoted field.
++fun scanFrom(a: Array<Char>, delim: Char, flexible: Boolean, quote: Char, escape: Int, deferLength: Boolean, from: Int, firstOnly: Boolean): Table {
+     var data: MutableList<String> = mutableListOf()
+     var ends: MutableList<Int> = mutableListOf()
+     var starts: MutableList<RowStart> = mutableListOf()
+@@ -105,7 +111,7 @@
+             ends.add(data.size)
+             // Keep the first malformed row so the consumer can report it
+             // in read order after writing the preceding output.
+-            if (from > 0 || unequal) break
++            if (firstOnly || unequal) break
+             startLine = line
+             last = data.size
+             offset = byte
+@@ -145,28 +151,37 @@
+
+ fun loadRecords(path: String, o: Options, inout binary: Boolean): Table {
+     val file = if (path == "-") "/dev/stdin" else path.clone()
+-    val deferLength = o.cmd == "join" || o.cmd == "flatten" || o.cmd == "frequency"
++    val deferLength = o.cmd == "index" || o.cmd == "slice" || o.cmd == "join" || o.cmd == "flatten" || o.cmd == "frequency"
+     binary = deferLength
+-    val raw = binary || o.cmd == "select" || o.cmd == "slice" || o.cmd == "count" ||
++    val raw = binary || o.cmd == "select" || o.cmd == "count" ||
+               o.cmd == "fmt" || o.cmd == "input" || o.cmd == "fixlengths" ||
+               o.cmd == "sort" || o.cmd == "search"
+     val input = if (raw) readRecords(file,&binary) else File.readText(file,67108864)
+-    val fallback = if (deferLength) joinDelimiter(path) else ","
++    val fallback = if (deferLength || o.cmd == "stats") joinDelimiter(path) else ","
+     val delim = separator(o.option("--delimiter",fallback))
+     val quote = if (o.cmd == "input") separator(o.option("--quote","\"")) else '"'
+     val escape = if (o.cmd != "input") -1 else if (o.has("--no-quoting")) -2 else
+         if (o.has("--escape")) separator(o.option("--escape","")).code else -1
+     return when (input) {
+-        is Ok -> readRows(input.success,delim,o.cmd == "fixlengths" || o.cmd == "fmt",quote,escape,deferLength)
+-        is Err -> die(input.error.description)
++        is Ok -> readRows(input.success,delim,o.cmd == "slice" || o.cmd == "fixlengths" || o.cmd == "fmt",quote,escape,deferLength)
++        is Err -> {
++            if (o.cmd == "slice" && input.error.kind == IoErrorKind.NotFound)
++                die("failed to open " + path + ": No such file or directory (os error 2)")
++            die(input.error.description)
++        }
+     }
+ }
+
+ fun writeIndex(t: Table, path: String, o: Options): Result<Unit, IoError> {
+     if (path == "-") die("Cannot index standard input")
+-    var bytes = Array<UByte>((t.rows()+1)*8) { i -> 0u }
++    // A malformed record leaves the prefix of offsets, without a trailing
++    // count. The deferred reader stops immediately after that record.
++    val last = t.rows()-1
++    val bad = last > 0 && t.cols(last) != t.cols(0)
++    val words = if (bad) last else t.rows()+1
++    var bytes = Array<UByte>(words*8) { i -> 0u }
+     var i = 0
+-    while (i <= t.rows()) {
++    while (i < words) {
+         var n = if (i == t.rows()) i else t.offsets[i].offset
+         var j = 7
+         while (n > 0) {
+@@ -176,7 +191,14 @@
+         }
+         i = i + 1
+     }
+-    return File.writeBytes(o.option("--output", path + ".idx"), bytes)
++    val status = File.writeBytes(o.option("--output", path + ".idx"), bytes)
++    if (bad && status is Ok) {
++        val pos = t.offsets[last]
++        val width = t.cols(0)
++        val found = t.cols(last)
++        die(lengthMessage(last,pos.line,pos.offset,found,width))
++    }
++    return status
+ }
+
+ fun encode(s: String, delimiter: String, force: Boolean): String {
+--- a/text/src/csvtool/driver.ko
++++ b/text/src/csvtool/driver.ko
+@@ -189,8 +189,44 @@
+     return row[b.size]
+ }
+
++// xsv 0.13.0 src/cmd/slice.rs USAGE, distributed under the Unlicense.
++fun sliceHelp(): String =
++    "Returns the rows in the range specified (starting at 0, half-open interval).\n" +
++    "The range does not include headers.\n" +
++    "\n" +
++    "If the start of the range isn't specified, then the slice starts from the first\n" +
++    "record in the CSV data.\n" +
++    "\n" +
++    "If the end of the range isn't specified, then the slice continues to the last\n" +
++    "record in the CSV data.\n" +
++    "\n" +
++    "This operation can be made much faster by creating an index with 'xsv index'\n" +
++    "first. Namely, a slice on an index requires parsing just the rows that are\n" +
++    "sliced. Without an index, all rows up to the first row in the slice must be\n" +
++    "parsed.\n" +
++    "\n" +
++    "Usage:\n" +
++    "    xsv slice [options] [<input>]\n" +
++    "\n" +
++    "slice options:\n" +
++    "    -s, --start <arg>      The index of the record to slice from.\n" +
++    "    -e, --end <arg>        The index of the record to slice to.\n" +
++    "    -l, --len <arg>        The length of the slice (can be used instead\n" +
++    "                           of --end).\n" +
++    "    -i, --index <arg>      Slice a single record (shortcut for -s N -l 1).\n" +
++    "\n" +
++    "Common options:\n" +
++    "    -h, --help             Display this message\n" +
++    "    -o, --output <file>    Write output to <file> instead of stdout.\n" +
++    "    -n, --no-headers       When set, the first row will not be interpreted\n" +
++    "                           as headers. Otherwise, the first row will always\n" +
++    "                           appear in the output as the header row.\n" +
++    "    -d, --delimiter <arg>  The field delimiter for reading CSV data.\n" +
++    "                           Must be a single character. (default: ,)\n"
++
+ fun validateFlag(cmd: String, name: String, key: String): Unit {
+-    val flags = if (cmd == "flatten") arrayOf("--condense","--separator","--help","--no-headers","--delimiter")
++    val flags = if (cmd == "slice") arrayOf("--start","--end","--len","--index","--help","--output","--no-headers","--delimiter")
++                else if (cmd == "flatten") arrayOf("--condense","--separator","--help","--no-headers","--delimiter")
+                 else if (cmd == "frequency") arrayOf("--select","--limit","--asc","--no-nulls",
+                         "--jobs","--help","--output","--no-headers","--delimiter")
+                 else arrayOf("--no-case","--left","--right","--full","--cross","--nulls",
+@@ -301,7 +337,7 @@
+     if (timed && cmd != "frequency") die("Expected frequency command")
+     var flags: MutableMap<String, String> = mutableMapOf()
+     var files: MutableList<String> = mutableListOf()
+-    val strict = cmd == "join" || cmd == "flatten" || cmd == "frequency"
++    val strict = cmd == "slice" || cmd == "join" || cmd == "flatten" || cmd == "frequency"
+     var active = true
+     var duplicate = false
+     var i = 1
+@@ -352,10 +388,17 @@
+         val help = files.size == 0 && flags.size == 1 && flags.contains("--help")
+         if (duplicate || (files.size != 4 && !help)) commandUsage(cmd,"Invalid arguments.")
+     }
+-    if (cmd == "flatten" || cmd == "frequency") {
++    if (cmd == "flatten" || cmd == "frequency" || cmd == "slice") {
+         if (duplicate || files.size > 1) commandUsage(cmd,"Invalid arguments.")
+         if (!flags.contains("--help")) {
+-            if (cmd == "flatten") normalizeCount(&flags,"--condense")
++            if (cmd == "slice") {
++                for (name in arrayOf("--start","--end","--len","--index")) {
++                    if (flags.contains(name)) {
++                        val n = sliceNumber(flag(flags,name,""),name)
++                        flags[name.clone()] = n.toString()
++                    }
++                }
++            } else if (cmd == "flatten") normalizeCount(&flags,"--condense")
+             else {
+                 normalizeCount(&flags,"--limit")
+                 normalizeCount(&flags,"--jobs")
+@@ -386,8 +429,8 @@
+         val indexTime = timestamp(o,"--index-time")
+     }
+     val cmd = o.cmd.clone()
+-    if ((cmd == "flatten" || cmd == "frequency") && o.has("--help")) {
+-        val text = if (cmd == "flatten") flattenHelp() else frequencyHelp()
++    if ((cmd == "flatten" || cmd == "frequency" || cmd == "slice") && o.has("--help")) {
++        val text = if (cmd == "slice") sliceHelp() else if (cmd == "flatten") flattenHelp() else frequencyHelp()
+         stdout.write(text)?
+         return stdout.flush()
+     }
+@@ -421,6 +464,11 @@
+         val input = load(path,o)
+         return writeOutput(o,frequency(input,o,plan),true)
+     }
++    if (cmd == "slice") {
++        val index = sliceIndex(path)
++        val input = load(path,o)
++        return writeOutput(o,slice(input,o,index),true)
++    }
+     if (cmd == "count") {
+         val count = indexedCount(path,o)
+         if (count >= 0) return printCount(count,o.first())
+@@ -432,7 +480,6 @@
+     if (cmd == "count") return printCount(table.rows(),o.first())
+     val output = when (cmd) {
+         "select" -> select(table,o,binary)
+-        "slice" -> slice(table, o)
+         "stats" -> stats(table, o)
+         "sort" -> ordered(table, o, binary)
+         "headers" -> headers(table, o)
+--- a/text/src/csvtool/files.ko
++++ b/text/src/csvtool/files.ko
+@@ -154,3 +154,27 @@
+     }
+     return -1
+ }
++
++// Only explicit files have an automatic sidecar. The last big-endian u64
++// counts records. Validate a seek only if the requested range is nonempty.
++fun sliceIndex(path: String): Array<UByte> {
++    if (path != "-") {
++        val file = File.readBytes(path+".idx",67108864)
++        if (file is Ok) {
++            if (file.success.size < 8) die("Invalid argument (os error 22)")
++            return file.success
++        }
++        if (file.error.kind == IoErrorKind.LimitExceeded) die(file.error.description)
++    }
++    return Array<UByte>(0) { i -> 0u }
++}
++
++fun indexValue(bytes: Array<UByte>, at: Int): ULong {
++    var n = 0uL
++    var j = at
++    while (j < at+8) {
++        n = n*256uL + bytes[j].toULong()
++        j = j+1
++    }
++    return n
++}
+--- a/text/src/csvtool/selection.ko
++++ b/text/src/csvtool/selection.ko
+@@ -177,23 +177,92 @@
+     }
+ }
+
+-fun slice(t: Table, o: Options): String {
++// Keep the full usize for range checks and diagnostics, even for small tables.
++fun sliceNumber(raw: String, key: String): ULong {
++    val text = if (raw == "") "0" else raw.clone()
++    val value = selectorNumber(text)
++    if (value is Err) die("Could not deserialize '" + text + "' to u64 for '" + key + "'.")
++    return value.success
++}
++
++fun appendSeek(inout b: StringBuilder, t: Table, i: Int, take: ULong, delim: String, dest: String): Unit {
++    val cursor = t.offsets[i]
++    val rows = scanFrom(t.source,cursor.delim,true,'"',-1,true,cursor.start,false)
++    var j = 0
++    val width = t.cols(0)
++    while (j < rows.rows() && j.toULong() < take) {
++        val found = rows.cols(j)
++        if (found != width) {
++            val p = rows.offsets[j]
++            val record = i+j
++            val position = cursor.offset+p.offset
++            joinLengthError(dest,b.toString(),record,p.line,position,found,width)
++        }
++        b.append(joinRow(rows,j,delim,t.cols(0)))
++        b.append('\n')
++        j = j+1
++    }
++}
++
++fun slice(t: Table, o: Options, index: Array<UByte>): String {
+     val first = o.first()
+-    if ((o.has("--len") && o.has("--end")) ||
+-        (o.has("--index") && (o.has("--start") || o.has("--end") || o.has("--len")))) die("Invalid range")
+-    val start = o.amount("--index", o.amount("--start", 0))
+-    val len = if (o.has("--index")) 1 else o.amount("--len", t.rows())
+-    val end = o.amount("--end", t.rows())
+-    if (o.has("--end") && start > end) die("Invalid range")
++    val dest = o.option("--output","-")
++    val delim = joinDelimiter(dest)
++    val start = sliceNumber(o.option("--index",o.option("--start","0")),"--start")
++    val end = sliceNumber(o.option("--end","18446744073709551615"),"--end")
++    val len = if (o.has("--index")) 1uL else sliceNumber(o.option("--len","18446744073709551615"),"--len")
+     return buildString { b ->
+-        var i = 0
++        // The original writes the header before validating the range.
++        if (first == 1 && t.rows() > 0) {
++            b.append(joinRow(t,0,delim,t.cols(0)))
++            b.append('\n')
++        }
++        if (o.has("--index") && (o.has("--start") || o.has("--end") || o.has("--len")))
++            joinError(dest,b.toString(),"--index cannot be used with --start, --end or --len")
++        if (o.has("--end") && o.has("--len"))
++            joinError(dest,b.toString(),"--end and --len cannot be used at the same time.")
++        if (o.has("--end") && start > end)
++            joinError(dest,b.toString(),"The end of the range (${end}) must be greater than or\nequal to the start of the range (${start}).")
++        if (index.size != 0 && len != 0uL && start != end) {
++            val total = indexValue(index,index.size-8)
++            val count = if (first == 1 && total > 0uL) total-1uL else total
++            if (start >= count)
++                joinError(dest,b.toString(),"invalid record index ${start} (there are ${count} records)")
++            val slot = start + first.toULong()
++            if (slot >= (index.size/8).toULong())
++                joinError(dest,b.toString(),"failed to fill whole buffer")
++            val pos = indexValue(index,slot.toInt()*8)
++            if (slot >= t.rows().toULong() || pos != t.offsets[slot.toInt()].offset.toULong())
++                joinError(dest,b.toString(),"Index offset does not match input")
++        }
++        // skip(start) discards width errors. Only take(len) propagates them.
++        // Subtract after the lower bound to avoid overflowing start + len.
++        var i = first
++        var skippedLines = 0
+         while (i < t.rows()) {
+-            val k = i - first
+-            if (i < first || (k >= start && k < end && k - start < len)) {
+-                b.append(row(t, i, t.cols(i)))
++            val k = (i-first).toULong()
++            if (k >= end) break
++            if (k >= start) {
++                if (k-start >= len) break
++                // A seek past the reader's first record resets BOM handling.
++                // Reparse the tail: a newly revealed quote can span lines.
++                val cursor = t.offsets[i]
++                if (index.size > 0 && i > 1 && k == start && cursor.reset) {
++                    val take = if (len < end-start) len else end-start
++                    appendSeek(&b,t,i,take,delim,dest)
++                    break
++                }
++                if (index.size > 0 && i > 1 && k == start) skippedLines = cursor.line-1
++                val width = t.cols(0)
++                val found = t.cols(i)
++                if (found != width) {
++                    val line = cursor.line-skippedLines
++                    joinLengthError(dest,b.toString(),i,line,cursor.offset,found,width)
++                }
++                b.append(joinRow(t,i,delim,width))
+                 b.append('\n')
+             }
+-            i = i + 1
++            i = i+1
+         }
+     }
+ }
+--- a/text/src/csvtool/stats.ko
++++ b/text/src/csvtool/stats.ko
+@@ -4,15 +4,40 @@
+ import koven.concurrent.*
+ import koven.math.sqrt
+
+-value class StatsPlan(val median: Boolean, val mode: Boolean, val distinct: Boolean, val include: Boolean, val first: Int)
++value class StatsPlan(val median: Boolean, val mode: Boolean, val distinct: Boolean, val include: Boolean, val first: Int, val tsv: Boolean, val chunk: Int)
++value class Observation(val value: Double, val row: Int, val segment: Int)
++
++// streaming-stats 0.2.0 scans sorted runs and resets on a tie. A later
++// repeated value may then win even when its count is below the tied count.
++fun statsMode(counts: MutableMap<String,Int>): String {
++    var repeated: MutableList<String> = mutableListOf()
++    for ((key, n) in counts) {
++        if (n > 1) repeated.add(key.clone())
++    }
++    repeated.sort()
++    var best = 0
++    var winner = "N/A"
++    for (key in repeated) {
++        borrow val n = counts.requireValue(key)
++        if (n > best) {
++            best = n
++            winner = key.clone()
++        } else if (n == best) {
++            best = 0
++            winner = "N/A"
++        }
++    }
++    return winner
++}
+
+ fun summary(t: Table, col: Int, plan: StatsPlan, label: String): String {
++    val delim = if (plan.tsv) "\t" else ","
+     val median = plan.median
+     val mode = plan.mode
+     val distinct = plan.distinct
+     val include = plan.include
+     var counts: MutableMap<String, Int> = mutableMapOf()
+-    var values: MutableList<Double> = mutableListOf()
++    var values: MutableList<Observation> = mutableListOf()
+     var kind = 0
+     var lo = ""
+     var hi = ""
+@@ -28,8 +53,8 @@
+     var integerMax = 0L
+     var mean = 0.0
+     var variance = 0.0
+-    var best = 0
+-    var winner = "N/A"
++    var segment = 0
++    var numericPrefix = true
+     var i = plan.first
+     while (i < t.rows()) {
+         val s = t.get(i, col)
+@@ -42,32 +67,40 @@
+             if (hi == "" || s > hi) hi = s.clone()
+         }
+         if (x.kind > kind) kind = x.kind
+-        if (kind < 3 && (s != "" || include)) {
+-            val v = x.x
+-            if (s != "") {
+-                if (measured == 0 || v < min) min = v
+-                if (measured == 0 || v > max) max = v
++        // Each indexed worker starts fresh. For a mixed column the upstream
++        // median merges each chunk's numeric prefix, even after promotion to text.
++        if (plan.chunk > 0 && (i-plan.first)%plan.chunk == 0) numericPrefix = true
++        if (x.kind >= 3) numericPrefix = false
++        if (numericPrefix && (s != "" || include)) {
++            // Median parses the original spelling as f64. Range only does
++            // so after promotion to Float, so an earlier integer -0 stays +0.
++            val v = if (x.kind == 1 && x.n == 0L && s.startsWith("-")) -0.0 else x.x
++            if (median && s != "") {
++                if (v != v) segment = i+1
++                values.add(Observation(v,i,segment))
++            }
++            if (kind < 3 && s != "") {
++                val bound = if (kind == 1) x.x else v
++                if (measured == 0 || bound < min) min = bound
++                if (measured == 0 || bound > max) max = bound
+                 if (kind == 1) {
+                     if (measured == 0 || x.n < integerMin) integerMin = x.n
+                     if (measured == 0 || x.n > integerMax) integerMax = x.n
+                     integerTotal = integerSum(integerTotal,x.n)
+                     sum = integerTotal.toDouble()
+                 } else sum = sum+v
+-                if (median) values.add(v)
+                 measured = measured+1
+             }
+-            val prev = variance*n.toDouble()
+-            n = n + 1
+-            val delta = v - mean
+-            mean = mean + delta / n.toDouble()
+-            variance = (prev+delta*(v-mean))/n.toDouble()
++            if (kind < 3) {
++                val prev = variance*n.toDouble()
++                n = n + 1
++                val delta = v - mean
++                mean = mean + delta / n.toDouble()
++                variance = (prev+delta*(v-mean))/n.toDouble()
++            }
+         }
+         if (mode || distinct) {
+             val cnt = (counts[s] ?: 0) + 1
+-            if (cnt > best) {
+-                best = cnt
+-                winner = s.clone()
+-            } else if (cnt == best) winner = "N/A"
+             counts[s] = cnt
+         }
+         i = i + 1
+@@ -79,28 +112,30 @@
+         else -> "Unicode"
+     }
+     val numeric = kind == 1 || kind == 2
+-    var result = encode(label, ",", false) + "," + typeName + ","
+-    if (kind == 1) result = result+"${integerTotal},${integerMin},${integerMax}"
+-    else if (numeric) result = result+statsText(sum)+","+statsText(min)+","+statsText(max)
+-    else result = result + "," + encode(lo, ",", false) + "," + encode(hi, ",", false)
+-    if (minLength == -1) result = result + ",,"
+-    else result = result + ",${minLength},${maxLength}"
+-    if (numeric) result = result + "," + statsText(mean) + "," + statsText(sqrt(variance))
+-    else result = result + ",,"
++    var result = encode(label,delim,false) + delim + typeName + delim
++    if (kind == 1) result = result+"${integerTotal}${delim}${integerMin}${delim}${integerMax}"
++    else if (numeric) result = result+statsText(sum)+delim+statsText(min)+delim+statsText(max)
++    else result = result + delim + encode(lo,delim,false) + delim + encode(hi,delim,false)
++    if (minLength == -1) result = result + delim + delim
++    else result = result + "${delim}${minLength}${delim}${maxLength}"
++    if (numeric) result = result + delim + statsText(mean) + delim + statsText(sqrt(variance))
++    else result = result + delim + delim
+     if (median) {
+-        result = result + ","
++        result = result + delim
+         if (values.size > 0) {
+-            values.sort()
+-            val a = values[(values.size - 1)/2]
+-            val b = values[values.size/2]
++            // A NaN is unordered. Keep it before the following run instead
++            // of comparing across it, and preserve equal signed zeroes by row.
++            values.sortWith { x, y ->
++                if (x.segment != y.segment) x.segment-y.segment
++                else if (x.value < y.value) -1 else if (x.value > y.value) 1 else x.row-y.row
++            }
++            val a = values[(values.size-1)/2].value
++            val b = values[values.size/2].value
+             result = result + statsText(if (values.size%2 == 1) a else (a+b)/2.0)
+         }
+     }
+-    if (mode) {
+-        if (best <= 1) winner = "N/A"
+-        result = result + "," + encode(winner, ",", false)
+-    }
+-    if (distinct) result = result + ",${counts.size}"
++    if (mode) result = result + delim + encode(statsMode(counts),delim,false)
++    if (distinct) result = result + delim + counts.size.toString()
+     return result + "\n"
+ }
+
+@@ -146,19 +181,24 @@
+ fun stats(t: Table, o: Options): String {
+     val cols = columns(t, o.option("--select", ""), o.first())
+     val all = o.has("--everything")
+-    val plan = StatsPlan(all || o.has("--median"),all || o.has("--mode"),
+-                         all || o.has("--cardinality"),o.has("--nulls"),o.first())
++    val delim = joinDelimiter(o.option("--output","-"))
+     val indexed = indexedCount(o.file(0),o)
+     if (indexed >= 0 && indexed != t.rows()) die("Index row count differs from input")
+     val jobs = o.amount("--jobs",0)
++    // -j 0 uses a host-dependent CPU count. Only explicit row boundaries
++    // are known here. With fewer records than jobs xsv uses a single chunk.
++    val available = indexed-o.first()
++    val chunk = if (jobs > 1 && available >= jobs) available/jobs else 0
++    val plan = StatsPlan(all || o.has("--median"),all || o.has("--mode"),
++                         all || o.has("--cardinality"),o.has("--nulls"),o.first(),delim == "\t",chunk)
+     val limit = if (jobs == 0) 4 else if (jobs > 32) 32 else jobs
+     val background = indexed > 0 && limit > 1 && cols.size > 1
+     val workers = if (background) parallel(t,cols,plan,limit) else ""
+     return buildString { b ->
+-        b.append("field,type,sum,min,max,min_length,max_length,mean,stddev")
+-        if (plan.median) b.append(",median")
+-        if (plan.mode) b.append(",mode")
+-        if (plan.distinct) b.append(",cardinality")
++        b.append("field${delim}type${delim}sum${delim}min${delim}max${delim}min_length${delim}max_length${delim}mean${delim}stddev")
++        if (plan.median) b.append("${delim}median")
++        if (plan.mode) b.append("${delim}mode")
++        if (plan.distinct) b.append("${delim}cardinality")
+         b.append('\n')
+         if (background) b.append(workers)
+         else {

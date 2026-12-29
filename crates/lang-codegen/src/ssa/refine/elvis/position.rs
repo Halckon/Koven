@@ -81,11 +81,13 @@ fn statement_value(
     statement: StatementId,
     expression: ExpressionId,
 ) -> bool {
+    #[cfg(test)]
+    super::position_work::visit();
     let ast = inputs.parsed.ast();
     let matches_value = |value: ExpressionId| {
         let inner = ungroup_expr(inputs, value);
+        // `value_or_elvis_chain` 已搜索调用实参；再搜一次会让嵌套分支按深度翻倍。
         value_or_elvis_chain(inputs, inner, expression)
-            || call_argument(inputs, inner, expression)
             || expr_body_position(inputs, inner, expression)
     };
     match ast.statements().get(statement).map(|node| node.payload()) {

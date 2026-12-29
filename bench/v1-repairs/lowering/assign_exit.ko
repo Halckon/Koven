@@ -1,0 +1,16 @@
+import koven.system.exitProcess
+
+fun main(args: Array<String>) {
+    var count = ""
+    var unit = ""
+    if (args.size > 0) {
+        count = if (args.size == 1) "one" else "many"
+        unit = if (args.size == 1) "argument" else "arguments"
+    } else {
+        count = "no"
+        unit = "arguments"
+    }
+    println(count)
+    println(unit)
+    exitProcess(1)
+}

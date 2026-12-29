@@ -1,0 +1,16 @@
+import koven.text.*
+
+fun join(path: String): String {
+    val parts = path.split("/")
+    if (parts is Err) return ""
+    val names = parts.success
+    return buildString { b ->
+        for (part in names) {
+            b.append(part)
+        }
+    }
+}
+
+fun main(): Unit {
+    println(join("a/b"))
+}

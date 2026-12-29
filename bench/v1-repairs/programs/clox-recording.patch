@@ -1,0 +1,44 @@
+--- a/text/src/lox/main.ko
++++ b/text/src/lox/main.ko
+@@ -97,3 +97,41 @@
+     }
+     return stdout.flush()
+ }
++
++// Encode all high bytes, including split UTF-8 and literal wire markers.
++private fun recordedLine(bytes: Array<UByte>, start: Int, end: Int): String = buildString { b ->
++    var i = start
++    while (i < end) {
++        b.append(asByte(bytes[i].toInt()))
++        i = i+1
++    }
++}
++
++// Offline only. A recording retains terminators that stdin.readLine strips.
++public fun replay(args: Array<String>): Result<Unit,IoError> {
++    if (args.size != 1) {
++        report("Usage: clox-replay <recording>")
++        exitProcess(64)
++    }
++    val bytes = File.readBytes(args[0],67108864)?
++    var vm = machine()
++    vm.binary = true
++    var store: MutableMap<String,Value> = mutableMapOf()
++    define(vm,&store,"clock",Value(4,0.0,0,0,0,0,0,0))
++    var p = parserFromTokens(scan(""),true)
++    var pos = 0
++    prompt()?
++    while (pos < bytes.size) {
++        // fgets(line,1024) keeps LF and consumes bytes beyond a NUL in the line.
++        val start = pos
++        while (pos < bytes.size && pos-start < 1023) {
++            val c = bytes[pos].toInt()
++            pos = pos+1
++            if (c == 10) break
++        }
++        replInput(&p,&vm,&store,recordedLine(bytes,start,pos))
++        prompt()?
++    }
++    println("")
++    return stdout.flush()
++}

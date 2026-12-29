@@ -1,0 +1,14 @@
+value class Capture(val depth: Int, val key: Int)
+class Parser(var captures: MutableList<Capture>)
+fun count(inout p: Parser, depth: Int): Int {
+    var n = 0
+    borrow val xs = p.captures
+    for (entry in xs) {
+        if (entry.depth == depth) n = n+1
+    }
+    return n
+}
+fun main(): Unit {
+    var parser = Parser(mutableListOf(Capture(1,2)))
+    println("${count(&parser,1)}")
+}

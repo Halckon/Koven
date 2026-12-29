@@ -1,0 +1,791 @@
+--- a/text/src/ledger/accounts.ko
++++ b/text/src/ledger/accounts.ko
+@@ -214,7 +214,7 @@
+ fun decorated(name: String, ancestor: String, indent: Int, children: Int, data: Accounts, styles: MutableMap<String,Style>,
+               metadata: MutableMap<String,String>, o: Options): Boolean {
+     var env = accountFields(name,ancestor,indent,children,data,styles,metadata,o)
+-    if (name != "" && o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return false
++    if (o.command != "bal" && name != "" && o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return false
+     val lead = template(o.opt("--prepend-format"),&env)
+     val tail = template(o.opt("--append-format"),&env)
+     if (o.has("--format")) {
+--- a/text/src/ledger/balance.ko
++++ b/text/src/ledger/balance.ko
+@@ -266,7 +266,8 @@
+     }
+ }
+
+-fun balance(entries: MutableList<Entry>, styles: MutableMap<String,Style>, metadata: MutableMap<String,String>, o: Options): Unit {
++fun balance(entries: MutableList<Entry>, styles: MutableMap<String,Style>, metadata: MutableMap<String,String>, o: Options,
++            carried: Boolean, title: String): Boolean {
+     val depth = if (o.has("--collapse")) 1 else if (o.has("--depth")) integer(o.opt("--depth")) else 0
+     var sums: MutableMap<String,Long> = mutableMapOf()
+     var seen: MutableMap<String,Int> = mutableMapOf()
+@@ -287,8 +288,9 @@
+     symbols.sort()
+     if (o.command == "equity") {
+         equity(names,symbols,sums,styles,get(latest,""))
+-        return
+-    }
++        return true
++    }
++    val data = Accounts(sums,symbols)
+     var children: MutableMap<String,Int> = mutableMapOf()
+     var show: MutableMap<String,Int> = mutableMapOf()
+     var i = names.size
+@@ -298,17 +300,26 @@
+         val name = names[i].clone()
+         val count = children[name] ?: 0
+         val direct = seen[name] ?: 0
+-        val keep = o.has("--empty") || o.has("legacy") || visibleBalance(name,styles,sums,symbols,o)
+-        if (keep || count > 0 || (o.command == "budget" && budgetVisible(name,sums,symbols))) {
+-            val deviation = count == 0 && o.has("--deviation") && terminalBalance(o)
+-            if (flat || count > 1 || direct == 1 || deviation || (count == 1 && metadata.contains(code("posted",name)))) {
+-                show[name.clone()] = 1
+-            }
++        var keep = o.has("--empty") || o.has("legacy") || visibleBalance(name,styles,data.sums,data.units,o)
++        if (o.command == "budget" && budgetVisible(name,data.sums,data.units)) keep = true
++        // Count only visible branches. An unposted ancestor filtered by
++        // --display cannot shorten its child's label or indent that row.
++        if (keep && o.command == "bal" && o.has("--display")) {
++            var env = accountFields(name,"",0,count,data,styles,metadata,o)
++            keep = truth(evalExpression(o.opt("--display"),&env,0))
++        }
++        val parentRow = count > 1 || (count == 1 && metadata.contains(code("posted",name)))
++        if (parentRow || (keep && (flat || count != 1 || direct == 1 || carried))) {
++            show[name.clone()] = 1
++        }
++        if (count > 0 || show.contains(name)) {
+             val key = parent(name)
+             val prev = children[key] ?: 0
+             children[key] = prev+1
+         }
+     }
+-    val data = Accounts(sums,symbols)
++    if (show.size == 0) return false
++    if (title != "") printText(title)
+     renderAccounts(names,show,children,latest,data,styles,metadata,o)
+-}
++    return true
++}
+--- a/text/src/ledger/grouping.ko
++++ b/text/src/ledger/grouping.ko
+@@ -4,7 +4,7 @@
+
+ // Filtering happens against the source posting before pivots and other
+ // reporting expressions can rename fields or separate a transaction.
+-class ReportPost(val group: String, val transaction: Transaction, val post: Posting)
++class ReportPost(val group: String, val matched: Boolean, val transaction: Transaction, val post: Posting)
+
+ fun splitTransactions(o: Options): Boolean =
+     o.has("--account") || o.has("--payee") || o.has("--date") || o.has("--pivot") || o.has("--pivot-only")
+@@ -44,17 +44,31 @@
+     return if (only) prefix.clone() else prefix+":"+account
+ }
+
+-fun projected(t: Transaction, p: Posting, o: Options, book: Book): ReportPost {
++// Insert synthetic quote rows after grouping the source postings.
++// Injected and recurring reports have already been priced by their own pass.
++fun groupedQuote(o: Options): Boolean =
++    o.has("--group-by") && registerQuote(o) && !onlyRevaluations(o) && !o.has("--inject") && !repeating(o)
++
++fun groupedRelated(o: Options): Boolean =
++    o.has("--group-by") && (o.has("--related") || o.has("--related-all"))
++
++fun projected(t: Transaction, p: Posting, o: Options, book: Book, matched: Boolean, sourceId: Int): ReportPost {
+     var env = bindings(t,p,o)
+     val original = if (o.has("--account")) p.account.clone() else pivotName(t,p,p.account,o,true)
+     var group = ""
+-    if (o.has("--group-by")) {
++    if (matched && o.has("--group-by")) {
+         env["account"] = text(original)
++        env["payee"] = text(postPayee(t,p,o))
+         group = stringOf(evalExpression(o.opt("--group-by"),&env,0))
+     }
+     var account = rewritten(original,false,book.rewrites)
+     var payee = rewritten(t.payee,true,book.rewrites)
+     var day = postDate(t,p,o)
++    // Detail transfer expressions see the rewritten transaction.
++    if (book.rewrites.size > 0) {
++        env["account"] = text(account)
++        env["payee"] = text(payee)
++    }
+     if (o.has("--account")) {
+         val prefix = stringOf(evalExpression(o.opt("--account"),&env,0))
+         if (prefix != "" && !prefix.endsWith(":")) account = prefix+":"+account
+@@ -65,44 +79,101 @@
+         invalidReportAccount(o,p.line,book.lines)
+     }
+     val header = if (book.rewrites.size > 0 && !o.has("--date"))
+-        Transaction(t.id,t.date.clone(),t.effective.clone(),t.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
+-    else Transaction(t.id,day.clone(),day,p.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
++        Transaction(sourceId,t.date.clone(),t.effective.clone(),t.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
++    else Transaction(sourceId,day.clone(),day,p.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
+     val post = Posting(account,copyAmount(p.units),copyAmount(p.weight),p.note.clone(),p.raw.clone(),
+         p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+-    return ReportPost(group,header,post)
++    return ReportPost(group,matched,header,post)
+ }
+
+ fun collectRows(t: Transaction, posts: MutableList<Posting>, o: Options, book: Book, inout rows: MutableList<ReportPost>,
+                 inout groups: MutableMap<String,Int>): Unit {
+     val whole = o.command == "print" && book.rewrites.size > 0
+     if (whole && !printSelection(t,posts,o,o.filters)) return
++    // Related postings are selected inside each group, so retain the
++    // siblings of a match even when they do not pass the source filter.
++    val related = groupedRelated(o)
++    // Pivots copy each posting into a separate transaction before grouping,
++    // even for a missing tag. Other transfers run after sibling selection.
++    val pivot = !o.has("--account") && (o.has("--pivot") || o.has("--pivot-only"))
++    // --pivot runs before positional queries. --pivot-only runs afterwards,
++    // so the query can still match any posting in the original transaction.
++    val query = related && o.has("--related-all") && (!pivot || !o.has("--pivot"))
++    if (query && !transactionQuery(t,posts,o,o.filters,false)) return
+     for (p in posts) {
+-        if (!whole && !selected(t,p,o)) continue
+-        val row = projected(t,p,o,book)
+-        groups[row.group.clone()] = 1
++        val matched = if (related) sourceSelection(t,p,o,query) else whole || selected(t,p,o)
++        if (!matched && !related) continue
++        val row = projected(t,p,o,book,matched,if (pivot) rows.size else t.id)
++        if (matched) groups[row.group.clone()] = 1
+         rows.add(row)
++    }
++}
++
++// Count distinct source groups visiting this transaction. A cumulative
++// balance includes each visit, even when it repeats the same sibling.
++fun relatedVisits(rows: MutableList<ReportPost>, start: Int, key: String, cumulative: Boolean): Int {
++    val id = inputId(rows[start])
++    var seen: MutableMap<String,Int> = mutableMapOf()
++    var j = start
++    while (j < rows.size && inputId(rows[j]) == id) {
++        if (kept(rows[j],key,cumulative)) seen[rows[j].group.clone()] = 1
++        j = j+1
++    }
++    return seen.size
++}
++
++// Fold each source transaction before the register sorts the whole group.
++// Keep the first occurrence of a subtotal in place, so ties still use the
++// original transaction and posting order. Revaluations remain separate.
++fun addDepthPost(p: Posting, depth: Int, inout items: MutableList<Posting>,
++                 inout positions: MutableMap<String,Int>): Unit {
++    val account = accountPath(p.account,depth)
++    val key = code(account,code(p.units.symbol,p.weight.symbol))
++    val index = positions[key] ?: -1
++    if (index < 0) {
++        positions[key] = items.size
++        items.add(postAs(p,account,false))
++    } else {
++        val units = Amount(p.units.symbol.clone(),checkedAdd(items[index].units.n,p.units.n),p.units.style)
++        val weight = Amount(p.weight.symbol.clone(),checkedAdd(items[index].weight.n,p.weight.n),p.weight.style)
++        items[index] = Posting(account,units,weight,"","","",false,false,"",0,false,false)
+     }
+ }
+
+ fun groupRows(rows: MutableList<ReportPost>, key: String, o: Options): MutableList<Entry> {
+     val split = splitTransactions(o)
+-    val cumulative = o.has("--group-by-cumulative")
++    // Interval and explicit collapse reports handle depth in collectBand.
++    val depth = if (o.command == "reg" && o.has("--group-by") && o.has("--depth") &&
++        !o.has("interval") && !o.has("--by-payee") && !o.has("--dow") && !o.has("--subtotal") &&
++        !o.has("--collapse") && !o.has("--collapse-if-zero")) integer(o.opt("--depth")) else 0
++    val cumulative = o.has("--group-by-cumulative") && o.command != "reg"
++    val related = groupedRelated(o)
+     var result: MutableList<Entry> = mutableListOf()
+     var i = 0
+     while (i < rows.size) {
+-        if (!kept(rows[i],key,cumulative)) {
++        val id = inputId(rows[i])
++        val visits = if (related) relatedVisits(rows,i,key,cumulative) else 0
++        var items: MutableList<Posting> = mutableListOf()
++        var positions: MutableMap<String,Int> = mutableMapOf()
++        var first = i
++        while (i < rows.size && inputId(rows[i]) == id) {
++            val match = kept(rows[i],key,cumulative)
++            var copies = if (match) 1 else 0
++            if (related) copies = if (match && !o.has("--related-all")) visits-1 else visits
++            if (copies > 0 && items.size == 0) first = i
++            while (copies > 0) {
++                if (depth > 0) addDepthPost(rows[i].post,depth,&items,&positions)
++                else items.add(reportPosting(rows[i]))
++                copies = copies-1
++            }
++            if (split && items.size > 0) {
++                result.add(Entry(reportHeader(rows[i],result.size),items))
++                items = mutableListOf()
++                if (depth > 0) positions = mutableMapOf()
++            }
+             i = i+1
+-            continue
+-        }
+-        val t = reportHeader(rows[i],result.size)
+-        val id = inputId(rows[i])
+-        var items: MutableList<Posting> = mutableListOf()
+-        while (i < rows.size && inputId(rows[i]) == id) {
+-            if (kept(rows[i],key,cumulative)) items.add(reportPosting(rows[i]))
+-            i = i+1
+-            if (split) break
+-        }
+-        result.add(Entry(t,items))
++        }
++        if (items.size > 0) result.add(Entry(reportHeader(rows[first],result.size),items))
+     }
+     return result
+ }
+@@ -111,19 +182,44 @@
+ fun reportHeader(row: ReportPost, id: Int): Transaction = renamed(row.transaction,id)
+ fun reportPosting(row: ReportPost): Posting = copyPost(row.post)
+ fun kept(row: ReportPost, key: String, cumulative: Boolean): Boolean =
+-    row.group == key || (cumulative && row.group < key)
++    row.matched && (row.group == key || (cumulative && row.group < key))
++
++// A rewrite copies a whole transaction once, including siblings that
++// did not match the rule. Unlike original postings, its copies retain
++// their display marks across cumulative groups. Transfers make fresh rows.
++fun markRewriteCopies(e: Entry, rules: MutableList<Rewrite>, inout sums: MutableMap<String,Long>): Unit {
++    var copied = rewriteTarget(e.transaction.payee,true,rules) != ""
++    for (p in e.posts) {
++        if (!copied && rewriteTarget(p.account,false,rules) != "") copied = true
++    }
++    if (!copied) return
++    for (p in e.posts) {
++        if (!p.generated && p.line > 0) sums[rewriteCopyKey(p)] = 0L
++    }
++}
++
++fun rewriteCopyKey(p: Posting): String = code("\0\0rewrite",p.line.toString())
+
+ fun groupedReports(entries: MutableList<Entry>, book: Book, o: Options): Unit {
+     var rows: MutableList<ReportPost> = mutableListOf()
+     var groups: MutableMap<String,Int> = mutableMapOf()
+-    for (e in entries) { collectRows(e.transaction,e.posts,o,book,&rows,&groups) }
++    var sums: MutableMap<String,Long> = mutableMapOf()
++    val copied = o.command == "reg" && groupedRelated(o) && o.has("--group-by-cumulative") &&
++        book.rewrites.size > 0 && !splitTransactions(o)
++    for (e in entries) {
++        if (copied) markRewriteCopies(e,book.rewrites,&sums)
++        collectRows(e.transaction,e.posts,o,book,&rows,&groups)
++    }
+     var names: MutableList<String> = mutableListOf()
+     for ((key,count) in groups) { names.add(key.clone()) }
+     names.sort()
++    var symbols: MutableList<String> = mutableListOf()
+     var first = true
++    var carried = false
+     for (name in names) {
+         var selected = groupRows(rows,name,o)
+-        if (projectedBalance(o)) selected = valuedEntries(selected,book,o)
++        if (selected.size == 0) continue
++        if (projectedBalance(o) || groupedQuote(o)) selected = valuedEntries(selected,book,o)
+         else if (onlyRevaluations(o)) {
+             selected = valuedEntries(selected,book,o)
+             var changed = false
+@@ -132,15 +228,28 @@
+             }
+             if (!changed) continue
+         }
++        var title = ""
+         if (!o.has("--no-titles") && o.has("--group-by")) {
+-            if (!first) println("")
++            if (!first) title = "\n"
+             if (o.has("--group-title-format")) {
+                 var env = initial(o)
+                 env["value"] = text(name)
+-                printText(template(o.opt("--group-title-format"),&env))
+-            } else println(name)
++                title = title+template(o.opt("--group-title-format"),&env)
++            } else title = title+name+"\n"
++        }
++        if (o.command == "reg") {
++            if (!o.has("--group-by-cumulative")) {
++                sums = mutableMapOf()
++                symbols = mutableListOf()
++            }
++            if (registerFrom(selected,book,o,title,&sums,&symbols)) first = false
++        } else if (o.command == "bal" || o.command == "cleared") {
++            if (balance(selected,book.styles,book.names,o,carried,title)) first = false
++            carried = o.has("--group-by-cumulative")
++        } else {
++            printText(title)
++            report(selected,book,o)
+             first = false
+         }
+-        report(selected,book,o)
+-    }
+-}
++    }
++}
+--- a/text/src/ledger/inject.ko
++++ b/text/src/ledger/inject.ko
+@@ -45,23 +45,18 @@
+         p.marker.clone(),p.virtual,false,tag.clone(),p.line,true,p.separateNote)
+ }
+
+-fun injectionHeader(t: Transaction, p: Posting, id: Int, names: MutableMap<String,String>, o: Options): Transaction {
+-    var payee = t.payee.clone()
+-    val name = tagValue(p.note,"Payee")
+-    if (o.command == "reg" && name != "") {
+-        val alias = csvMatch(names,"payee",name)
+-        payee = if (alias == "") name.clone() else alias
+-    }
++fun injectionHeader(t: Transaction, p: Posting, id: Int, o: Options): Transaction {
++    val payee = if (o.command == "reg") postPayee(t,p,o) else t.payee.clone()
+     val day = if (id < 0) postDate(t,p,o) else t.date.clone()
+     val effective = if (id < 0) day.clone() else t.effective.clone()
+     return Transaction(id,day,effective,t.marker.clone(),t.code.clone(),payee,t.note.clone(),"projected")
+ }
+
+-fun originalRows(t: Transaction, posts: MutableList<Posting>, names: MutableMap<String,String>, o: Options,
++fun originalRows(t: Transaction, posts: MutableList<Posting>, o: Options,
+                  inout rows: MutableList<ReportPost>): Unit {
+     for (source in posts) {
+-        val header = injectionHeader(t,source,t.id,names,o)
+-        rows.add(ReportPost("",header,copyPost(source)))
++        val header = injectionHeader(t,source,t.id,o)
++        rows.add(ReportPost("",true,header,copyPost(source)))
+     }
+ }
+
+@@ -102,19 +97,19 @@
+             if (value == "") continue
+             if (!amountToken(value) && !value.contains(":")) missingInjectionAmount(o,p.line,lines)
+             val item = injectedPosting(t,p,local,tag,value,names,o,&styles)
+-            val header = injectionHeader(t,p,-1-rows.size,names,o)
+-            rows.add(ReportPost("",header,item))
++            val header = injectionHeader(t,p,-1-rows.size,o)
++            rows.add(ReportPost("",true,header,item))
+         }
+         if (whole) {
+             // Print emits the entire source transaction at its first
+             // posting. A later injection still follows that transaction.
+             if (!printed) {
+-                originalRows(t,posts,names,o,&rows)
++                originalRows(t,posts,o,&rows)
+                 printed = true
+             }
+         } else {
+-            val header = injectionHeader(t,p,t.id,names,o)
+-            rows.add(ReportPost("",header,copyPost(p)))
++            val header = injectionHeader(t,p,t.id,o)
++            rows.add(ReportPost("",true,header,copyPost(p)))
+         }
+     }
+ }
+--- a/text/src/ledger/ledger.ko
++++ b/text/src/ledger/ledger.ko
+@@ -76,7 +76,8 @@
+ }
+
+ class Options(val command: String, val path: String, var flags: MutableMap<String,String>, var filters: MutableList<Filter>,
+-              var facts: Facts, var related: MutableMap<Int,Boolean>, var lotStyles: MutableMap<String,Style>) {
++              var facts: Facts, var related: MutableMap<Int,Boolean>, var lotStyles: MutableMap<String,Style>,
++              var payees: MutableMap<String,String>) {
+     inout fun prepare(names: MutableMap<String,String>, entries: MutableList<Entry>, styles: MutableMap<String,Style>): Unit {
+         var known = collectLotStyles(entries,styles)
+         // A declared precision overrides extra digits on unrelated postings.
+@@ -86,6 +87,9 @@
+             }
+         }
+         this.lotStyles = known
++        for ((key,value) in names) {
++            if (key.startsWith(code("payee",""))) this.payees[key.clone()] = value.clone()
++        }
+         if (this.has("--no-aliases")) {
+             val none: MutableMap<String,String> = mutableMapOf()
+             this.filters = queryProgram(this.flags,none)
+@@ -220,7 +224,7 @@
+     var path = ""
+     if (args.size == 2 && (args[0] == "balance" || args[0] == "accounts") && !args[1].startsWith("-")) {
+         flags["legacy"] = "true"
+-        return Options(op(args[0]),args[1].clone(),flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf())
++        return Options(op(args[0]),args[1].clone(),flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf(),mutableMapOf())
+     }
+     var i = 0
+     var terms: MutableList<String> = mutableListOf()
+@@ -366,7 +370,7 @@
+         !flags.contains("--total") && !flags.contains("--amount") && !flags.contains("--average") &&
+         !flags.contains("--deviation") && !flags.contains("--percent")) flags["lot-total"] = "true"
+     if (cmd == "select") cmd = selectReport(&flags)
+-    return Options(cmd,path,flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf())
++    return Options(cmd,path,flags,filters,Facts(mutableListOf(),mutableMapOf()),mutableMapOf(),mutableMapOf(),mutableMapOf())
+ }
+
+ public fun run(args: Array<String>): Result<Unit,IoError> {
+@@ -434,7 +438,7 @@
+         val valued = valuedEntries(active,book,o)
+         if (projects(o,book.rewrites)) groupedReports(valued,book,o)
+         else report(valued,book,o)
+-    } else if (projectedBalance(o) || (onlyRevaluations(o) && projects(o,book.rewrites))) {
++    } else if (projectedBalance(o) || groupedQuote(o) || (onlyRevaluations(o) && projects(o,book.rewrites))) {
+         // A group owns its opening balance. Valuing first would put
+         // synthetic rows in a separate group named after the adjustment.
+         render(book.entries,book,o)
+@@ -455,8 +459,9 @@
+ }
+
+ fun report(entries: MutableList<Entry>, book: Book, o: Options): Unit {
+-    if (o.command == "budget" || o.command == "bal" || o.command == "equity" || o.command == "cleared") balance(entries,book.styles,book.names,o)
+-    else if (o.command == "reg") register(entries,book,o)
++    if (o.command == "budget" || o.command == "bal" || o.command == "equity" || o.command == "cleared") {
++        val displayed = balance(entries,book.styles,book.names,o,false,"")
++    } else if (o.command == "reg") register(entries,book,o)
+     else if (o.command == "print") printBook(entries,book.styles,o)
+     else if (o.command == "stats") stats(entries,o)
+     else listing(entries,o)
+--- a/text/src/ledger/order.ko
++++ b/text/src/ledger/order.ko
+@@ -34,6 +34,13 @@
+     val priced = holdingValue(p,base,day,book,o)
+     if (priced.symbol == base.symbol || base.n == p.units.n || p.units.n == 0L) return priced
+     return Amount(priced.symbol.clone(),multiply(priced.n,divide(base.n,p.units.n)),priced.style)
++}
++
++fun postPayee(t: Transaction, p: Posting, o: Options): String {
++    val tag = tagValue(p.note,"Payee")
++    if (tag == "") return t.payee.clone()
++    val alias = csvMatch(o.payees,"payee",tag)
++    return if (alias == "") tag else alias
+ }
+
+ fun collectOrder(t: Transaction, posts: MutableList<Posting>, book: Book, o: Options,
+@@ -54,7 +61,7 @@
+             val term = if (sign == -1) rest(raw,1) else raw.clone()
+             if (term == "account" || term == "A") keys.add(OrderKey(p.account.clone(),0L,sign))
+             else if (term == "date" || term == "d") keys.add(OrderKey(postDate(t,p,o),0L,sign))
+-            else if (term == "payee" || term == "P") keys.add(OrderKey(t.payee.clone(),0L,sign))
++            else if (term == "payee" || term == "P") keys.add(OrderKey(postPayee(t,p,o),0L,sign))
+             else {
+                 var env = bindings(t,p,o)
+                 if (o.has("--exchange")) env["display_amount"] = valOf(p.weight)
+@@ -96,7 +103,17 @@
+ // Count transactions only after display filtering. The unfiltered posting
+ // history used for rounding is independent of this output window.
+ class RegisterWindow(val head: Int, val tail: Int, val size: Int, var prior: Int, var count: Int, var started: Boolean,
+-                     var lot: String, var zeroLot: Boolean, var lotUnits: MutableList<String>, var annotated: Boolean) {
++                     var lot: String, var zeroLot: Boolean, var lotUnits: MutableList<String>, var annotated: Boolean,
++                     var title: String) {
++    // Empty groups have no heading or separator. Print at the first row
++    // that has passed the display predicate and the transaction window.
++    inout fun beginRow(): Unit {
++        if (this.title != "") {
++            printText(this.title)
++            this.title = ""
++        }
++    }
++
+     inout fun includes(id: Int): Boolean {
+         if (this.prior != id) {
+             this.prior = id
+@@ -243,10 +260,23 @@
+     // Ordinary postings affect the balance and the window even when hidden.
+     // Match the synthetic transaction, never the account or payee text.
+     if (onlyRevaluations(o) && t.header != "revaluation") return
++    // Reused copies still advance the total and pass through the window.
++    // Only their second and subsequent actual displays are suppressed.
++    if (t.header == "projected" && !p.generated && groupedRelated(o) && o.has("--group-by-cumulative")) {
++        val key = rewriteCopyKey(p)
++        if (sums.contains(key)) {
++            if (amountFor(sums,key) != 0L) return
++            sums[key] = 1L
++        }
++    }
+     val day = postDate(t,p,o)
++    window.beginRow()
++    val first = last.transaction != t.id || last.day != day
++    val payee = postPayee(t,p,o)
++    val changed = !first && last.payee != payee
+     if (o.has("--format")) {
+         val full = if (window.annotated) totals(sums,window.lotUnits,styles,"\0\0lots",0,o) else ""
+-        printText(formattedTotals(o.opt("--format"),t,p,o,money,sum,full))
++        printText(formattedTotals(o.opt("--format"),t,p,o,money,sum,full,changed))
+     }
+     else if (o.has("--plot-total") || o.has("--plot-amount")) {
+         val total = if (o.has("--plot-total") && (!computed || registerExchange(o) || switched))
+@@ -260,17 +290,10 @@
+             if (!computed && !o.has("--total")) styled = totalLines(sums,symbols,styles,"",0,o,true,target,precise)
+             else if (negativeTotal) styled = namedStyle(sum,"red",o)
+         }
+-        // Sorted postings can switch from a Payee tag back to the
+-        // transaction payee without repeating the date.
+-        val first = last.transaction != t.id || last.day != day
+-        if (o.has("--sort")) {
+-            val tag = tagValue(p.note,"Payee")
+-            val payee = if (tag == "") t.payee.clone() else tag
+-            val title = if (first || last.payee != payee) payee.clone() else ""
+-            registerColumns(t,p,o,money,sum,styled,first,!totalAmount && shown < 0L,bold,title,"")
+-            last.payee = payee
+-        } else registerLine(t,p,o,money,sum,styled,first,!totalAmount && shown < 0L,bold)
+-    }
++        val title = if (first || changed) payee.clone() else ""
++        registerColumns(t,p,o,money,sum,styled,first,!totalAmount && shown < 0L,bold,title,"")
++    }
++    last.payee = payee
+     last.transaction = t.id
+     last.day = day
+ }
+@@ -325,6 +348,7 @@
+             if (!truth(evalExpression(o.opt("--display"),&env,0))) continue
+         }
+         if (!window.includes(t.id)) continue
++        window.beginRow()
+         val sum = totalLines(sums,symbols,styles,"",0,o,false,symbol,expected)
+         val money = stringOf(Value(1,symbol.clone(),amount,style))
+         val day = postDate(t,p,o)
+@@ -333,7 +357,7 @@
+             val colored = if (o.has("--force-color")) totalLines(sums,symbols,styles,"",0,o,true,symbol,expected) else sum.clone()
+             val first = last.transaction != t.id || last.day != day
+             registerLine(t,adj,o,money,sum,colored,first,amount < 0L,false)
+-            if (first && o.has("--sort")) last.payee = t.payee.clone()
++            last.payee = t.payee.clone()
+         }
+         last.transaction = t.id
+         last.day = day
+@@ -506,6 +530,7 @@
+         if (o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return
+     }
+     if (!window.includes(t.id)) return
++    window.beginRow()
+     val money = totals(change,keys,styles,"",0,o)
+     val day = postDate(t,row,o)
+     if (o.has("--format")) printText(formatted(o.opt("--format"),t,row,o,money,sum))
+@@ -622,6 +647,21 @@
+ fun onlyRevaluations(o: Options): Boolean = o.has("--revalued-only") && !o.has("--no-revalued")
+
+ fun register(entries: MutableList<Entry>, book: Book, o: Options): Unit {
++    var sums: MutableMap<String,Long> = mutableMapOf()
++    var symbols: MutableList<String> = mutableListOf()
++    val displayed = registerFrom(entries,book,o,"",&sums,&symbols)
++}
++
++fun copyOpening(sums: MutableMap<String,Long>, symbols: MutableList<String>,
++                inout scratch: MutableMap<String,Long>, inout units: MutableList<String>): Unit {
++    for ((key,n) in sums) { scratch[key.clone()] = n }
++    for (symbol in symbols) { units.add(symbol.clone()) }
++}
++
++// A new group gets fresh window, sort and display state. Only the
++// running totals pass from one cumulative register group to the next.
++fun registerFrom(entries: MutableList<Entry>, book: Book, o: Options, title: String,
++                 inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>): Boolean {
+     // Grouping rewrites the transaction header. Revaluation rows keep their
+     // quote dates and their identity even when the report groups ordinary rows.
+     val rollup = o.has("interval") || o.has("--by-payee") || o.has("--dow") ||
+@@ -630,19 +670,28 @@
+     val tail = if (o.has("--tail")) integer(o.opt("--tail")) else 0
+     // Interval adjustments belong to their subtotal, even when the
+     // underlying account rows are hidden by --revalued-only.
+-    if (rollup && (o.has("interval") || !onlyRevaluations(o))) {
+-        var size = 0
+-        if (tail != 0) size = grouped(entries,book,o,head,tail,-1)
+-        val displayed = grouped(entries,book,o,head,tail,size)
+-        return
+-    }
++    val aggregate = rollup && (o.has("interval") || !onlyRevaluations(o))
+     var order: MutableList<Order> = mutableListOf()
+-    for (e in entries) { collectOrder(e.transaction,e.posts,book,o,&order) }
+-    if (o.has("--sort")) { order.sortWith { x, y -> ordering(x,y) } }
+-    // Only a tail window needs the final number of displayed transactions.
+-    var groups = 0
+-    if (tail != 0) groups = registerPass(entries,order,book,o,head,tail,-1)
+-    val displayed = registerPass(entries,order,book,o,head,tail,groups)
++    if (!aggregate) {
++        for (e in entries) { collectOrder(e.transaction,e.posts,book,o,&order) }
++        if (o.has("--sort")) { order.sortWith { x, y -> ordering(x,y) } }
++    }
++    // Count the tail window against the same opening balance without
++    // adding its postings to the balance used for actual display.
++    var size = 0
++    if (tail != 0) {
++        var scratch: MutableMap<String,Long> = mutableMapOf()
++        var units: MutableList<String> = mutableListOf()
++        copyOpening(sums,symbols,&scratch,&units)
++        var count = RegisterWindow(head,tail,-1,-1,0,false,"",false,mutableListOf(),false,"")
++        if (aggregate) grouped(entries,book,o,&count,&scratch,&units)
++        else registerPass(entries,order,book,o,&count,&scratch,&units)
++        size = count.count
++    }
++    var window = RegisterWindow(head,tail,size,-1,0,false,"",false,mutableListOf(),false,title.clone())
++    if (aggregate) grouped(entries,book,o,&window,&sums,&symbols)
++    else registerPass(entries,order,book,o,&window,&sums,&symbols)
++    return window.title == ""
+ }
+
+ // A later value date emits each intermediate quote once. A move back
+@@ -730,11 +779,9 @@
+ }
+
+ fun registerPass(entries: MutableList<Entry>, order: MutableList<Order>, book: Book,
+-                 o: Options, head: Int, tail: Int, size: Int): Int {
+-    var sums: MutableMap<String,Long> = mutableMapOf()
+-    var symbols: MutableList<String> = mutableListOf()
++                 o: Options, inout window: RegisterWindow,
++                 inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>): Unit {
+     var last = LastRow(-1,"","")
+-    var window = RegisterWindow(head,tail,size,-1,0,false,"",false,mutableListOf(),false)
+     val quote = registerQuote(o)
+     var change: MutableMap<String,Long> = mutableMapOf()
+     var keys: MutableList<String> = mutableListOf()
+@@ -857,5 +904,4 @@
+         }
+         passEntry(entries[id],index,book,o,&window,&sums,&symbols,&last)
+     }
+-    return window.count
+-}
++}
+--- a/text/src/ledger/quantified.ko
++++ b/text/src/ledger/quantified.ko
+@@ -115,7 +115,13 @@
+     return Mask(result)
+ }
+
+-fun printSelection(t: Transaction, posts: MutableList<Posting>, o: Options, filters: MutableList<Filter>): Boolean {
++fun printSelection(t: Transaction, posts: MutableList<Posting>, o: Options, filters: MutableList<Filter>): Boolean =
++    transactionQuery(t,posts,o,filters,true)
++
++// --related-all wraps positional terms only. Explicit limits still select
++// individual postings, even when a different sibling matched the query.
++fun transactionQuery(t: Transaction, posts: MutableList<Posting>, o: Options, filters: MutableList<Filter>,
++                     requireEligible: Boolean): Boolean {
+     var stack: MutableList<Mask> = mutableListOf()
+     for (f in filters) {
+         if (f.section != 0) continue
+@@ -136,11 +142,11 @@
+             }
+         }
+     }
+-    if (stack.size == 0) return includeRelated(t,posts,o)
++    if (stack.size == 0) return !requireEligible || includeRelated(t,posts,o)
+     val result = stack.removeLast()
+     var i = 0
+     for (p in posts) {
+-        if (result.values[i] && eligible(t,p,o)) return true
++        if (result.values[i] && (!requireEligible || eligible(t,p,o))) return true
+         i = i+1
+     }
+     return false
+--- a/text/src/ledger/register.ko
++++ b/text/src/ledger/register.ko
+@@ -84,7 +84,7 @@
+ fun registerField(k: String, t: Transaction, p: Posting, o: Options, money: String, sum: String): String {
+     if (k == "D" || k == "date") return postDate(t,p,o)
+     if (k == "d" || k == "format_date(date)") return shortDate(postDate(t,p,o),o.opt("--date-format"))
+-    if (k == "P" || k == "payee") return t.payee.clone()
++    if (k == "P" || k == "payee") return postPayee(t,p,o)
+     if (k == "a" || k == "A" || k == "account" || k == "display_account") {
+         if ((k == "display_account" || o.has("projection")) && p.virtual) return if (p.original.startsWith("[")) "["+p.account+"]" else "("+p.account+")"
+         return p.account.clone()
+@@ -148,9 +148,9 @@
+ }
+
+ fun formatted(fmt: String, t: Transaction, p: Posting, o: Options, money: String, sum: String): String =
+-    formattedTotals(fmt,t,p,o,money,sum,"")
+-
+-fun formattedTotals(fmt: String, t: Transaction, p: Posting, o: Options, money: String, sum: String, full: String): String {
++    formattedTotals(fmt,t,p,o,money,sum,"",false)
++
++fun formattedTotals(fmt: String, t: Transaction, p: Posting, o: Options, money: String, sum: String, full: String, changed: Boolean): String {
+     val a = fmt.toCharArray()
+     return buildString { b ->
+         var i = 0
+@@ -165,7 +165,8 @@
+                 // Expressions retain the zero quote's commodity. Plain
+                 // register columns (%t and %T) continue to print bare zero.
+                 val expression = a[field.end-1] == ')' || a[field.end-1] == '}'
+-                val value = if (full != "" && fullTotal(field,a)) full.clone()
++                val value = if (field.key == "payee_changed") changed.toString()
++                    else if (full != "" && fullTotal(field,a)) full.clone()
+                     else if (expression && quoteSwitch(t,p) && p.weight.n == 0L) {
+                         val zero = stringOf(valOf(p.weight))
+                         registerField(field.key,t,p,o,zero,if (sum == "0") zero.clone() else sum.clone())
+--- a/text/src/ledger/reports.ko
++++ b/text/src/ledger/reports.ko
+@@ -71,10 +71,12 @@
+     return true
+ }
+
+-fun baseSelection(t: Transaction, p: Posting, o: Options): Boolean {
++fun baseSelection(t: Transaction, p: Posting, o: Options): Boolean = sourceSelection(t,p,o,false)
++
++fun sourceSelection(t: Transaction, p: Posting, o: Options, transactionMatched: Boolean): Boolean {
+     if (!eligible(t,p,o)) return false
+     if (o.command == "bal" && (!matchFilters(o.filters,t,p,o,1) || !matchFilters(o.filters,t,p,o,2))) return false
+-    return matchFilters(o.filters,t,p,o,0)
++    return transactionMatched || matchFilters(o.filters,t,p,o,0)
+ }
+
+ fun relatedId(ids: MutableMap<Int,Boolean>, id: Int): Boolean = ids.contains(id)
+--- a/text/src/ledger/rollup.ko
++++ b/text/src/ledger/rollup.ko
+@@ -357,6 +357,7 @@
+         if (!matchesComponent(filter,t,row,o)) return
+     } else if (!matchFilters(o.filters,t,row,o,1) || !matchFilters(o.filters,t,row,o,2)) return
+     if (!window.includes(t.id)) return
++    window.beginRow()
+     val debit = totals(sides,symbols,styles,"debit",0,o)
+     val credit = totals(sides,symbols,styles,"credit",0,o)
+     val sum = totals(sums,symbols,styles,"",0,o)
+@@ -424,19 +425,25 @@
+     return result
+ }
+
+-fun grouped(entries: MutableList<Entry>, book: Book, o: Options, head: Int, tail: Int, size: Int): Int {
++fun reconcileQuote(sums: MutableMap<String,Long>, symbols: MutableList<String>,
++                   inout delta: MutableMap<String,Long>, inout carried: MutableList<String>): Unit {
++    for (unit in symbols) {
++        carried.add(unit.clone())
++        add(&delta,code("",unit),-amountFor(sums,code("",unit)))
++    }
++}
++
++fun grouped(entries: MutableList<Entry>, book: Book, o: Options, inout window: RegisterWindow,
++            inout sums: MutableMap<String,Long>, inout symbols: MutableList<String>): Unit {
+     borrow val styles = book.styles
+     val plot = o.has("--plot-amount") || o.has("--plot-total")
+-    var window = RegisterWindow(head,tail,size,-1,0,false,"",false,mutableListOf(),false)
+-    var hidden = RegisterWindow(0,0,-1,-1,0,false,"",false,mutableListOf(),false)
+-    var sums: MutableMap<String,Long> = mutableMapOf()
+-    var symbols: MutableList<String> = mutableListOf()
++    var hidden = RegisterWindow(0,0,-1,-1,0,false,"",false,mutableListOf(),false,"")
+     if (o.has("--dc") && o.has("--collapse") && !o.has("interval") && !o.has("--by-payee") && !o.has("--dow") &&
+         !o.has("--subtotal") && !o.has("--format") && !o.has("--display") && !o.has("--amount") && !o.has("--total") &&
+         !o.has("--average") && !o.has("--deviation") && !o.has("--percent") && !o.has("--plot-amount") && !o.has("--plot-total")) {
+         val filter = pairFilter(o)
+         for (e in entries) { collapsedPair(e.transaction,e.posts,styles,o,filter,&window,&sums,&symbols) }
+-        return window.count
++        return
+     }
+     var groups: MutableMap<String,Long> = mutableMapOf()
+     var days: MutableMap<String,String> = mutableMapOf()
+@@ -472,9 +479,9 @@
+     val simple = !o.has("--dc") && !o.has("--amount") && !o.has("--total") &&
+         !o.has("--average") && !o.has("--deviation") && !o.has("--percent") && !o.has("--collapse-if-zero")
+     val compound = simple && (o.has("interval") || directCollapse(o)) && o.has("--collapse")
+-    val perKind = simple && !o.has("--collapse") && (o.has("interval") || o.has("--subtotal"))
++    val perKind = simple && !o.has("--collapse") && (o.has("interval") || o.has("--subtotal") || o.has("--by-payee"))
+     val filter = if (compound && o.has("interval")) periodFilter(o) else PairFilter("",false,0L)
+-    val byAccount = o.has("--collapse") && o.has("--depth") && integer(o.opt("--depth")) > 0
++    val byAccount = (o.has("--collapse") || o.has("--group-by")) && o.has("--depth") && integer(o.opt("--depth")) > 0
+     // --sort amount orders output after collapse. Its components still arrive in account order.
+     val byAmount = o.opt("--sort") == "amount" && (filter.op == "" || byAccount)
+     if (!byAccount && (o.has("--collapse") || o.has("--collapse-if-zero"))) {
+@@ -594,10 +601,7 @@
+                 delta = previousQuote
+                 previousQuote = mutableMapOf()
+                 carried = mutableListOf()
+-                for (unit in symbols) {
+-                    carried.add(unit.clone())
+-                    add(&delta,code("",unit),-amountFor(sums,code("",unit)))
+-                }
++                reconcileQuote(sums,symbols,&delta,&carried)
+             }
+             if (carried.size > 0) {
+                 if (window.started && !quoted.contains(band) && !o.has("--no-revalued") &&
+@@ -655,5 +659,4 @@
+         if (show) renderPosting(t,p,styles,o,&window,&sums,&symbols,&last)
+         else renderPosting(t,p,styles,o,&hidden,&sums,&symbols,&last)
+     }
+-    return window.count
+-}
++}

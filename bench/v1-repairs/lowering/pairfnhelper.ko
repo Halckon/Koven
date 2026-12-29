@@ -1,0 +1,19 @@
+import koven.io.*
+import koven.system.exitProcess
+
+fun fail(message: String, detail: String): Nothing {
+    val status = stderr.write(message + ": " + detail + "\n")
+    if (status is Err) exitProcess(1)
+    exitProcess(2)
+}
+
+fun label(file: Boolean): String = if (file) "a" else "b"
+
+fun report(first: Boolean, file: Boolean): Nothing {
+    if (first) fail("left", "x" + label(file))
+    fail("right", "y" + label(file))
+}
+
+fun main(args: Array<String>) {
+    report(args.size > 1, args.size == 3 || args.size == 1)
+}

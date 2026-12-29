@@ -1,0 +1,14 @@
+import koven.io.*
+import koven.system.exitProcess
+
+fun usage(message: String): Nothing {
+    val prefix = if (message == "") "" else message+"\n"
+    val written = stderr.write(prefix+"usage\n")
+    if (written is Err || message != "") exitProcess(2)
+    exitProcess(0)
+}
+
+fun main(args: Array<String>) {
+    if (args.size == 0) usage("")
+    usage(args[0])
+}

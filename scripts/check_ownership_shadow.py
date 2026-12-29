@@ -32,6 +32,8 @@ DIVERGENCE_KINDS = (
     "kernel-failed",
 )
 STANDARD_SOURCES = "crates/lang-std/"
+# 真实程序问题的最小复现探针目录（有意包含未修复/暂缓的诊断用例），不作为影子覆盖基线语料。
+SURVEY_PROBES = "bench/v1-repairs/"
 # `kovenc check` 的内部或操作错误退出码（诊断为 1，panic 为 101）。
 OPERATIONAL_FAILURE = 2
 # check 约定的全部退出码：0 干净、1 有诊断、2 内部或操作错误；其余一律视为门禁失败。
@@ -288,8 +290,13 @@ def check(cli, files, root, jobs=1):
 
 
 def corpus(paths):
-    """待检文件：`.ko` 用户源码，排除标准库源码，按路径排序。"""
-    return sorted(p for p in paths if p.endswith(".ko") and not p.startswith(STANDARD_SOURCES))
+    """待检文件：`.ko` 用户源码，排除标准库源码与复现探针目录，按路径排序。"""
+    return sorted(
+        p for p in paths
+        if p.endswith(".ko")
+        and not p.startswith(STANDARD_SOURCES)
+        and not p.startswith(SURVEY_PROBES)
+    )
 
 
 def tracked_sources(root):
