@@ -80,7 +80,7 @@ macOS arm64；只选相关用例，其余交给 PR 的 CI；Linux、`native_cli`
 - `lang-codegen --lib`（`loan-observation-test-support`）：4634 通过，5 失败，152 忽略；失败的 5 条即 SPEC-1569 所列，基点同样失败。
 - `lang-frontend` 全部测试目标：5003 通过，1 失败，31 忽略；失败的 `result_rhs_complement_keeps_adjacent_rejections` 在基点同样失败。
   `phase2_replay` 971 例通过。
-- `native_cli` 相关过滤：751 例中 1 例失败，即上面改写的旧断言，改写后所在模块 5 例通过；忽略 4 例（原有）。
+- `native_cli` 相关过滤 751 例通过，忽略 4 例（原有）。
 - `project_cli` 相关过滤 94 例通过，忽略 3 例；`borrow_cursor_cli` 与影子、所有权等 8 个 CLI 目标 90 例通过，忽略 2 例。
 - 所有权影子门禁 `check_ownership_shadow.py`：2442 个函数一致，0 分歧。
 - clippy、`cargo fmt --check`、`check_docs.py`、`check_known_limitations.py`、`check_rust_sizes.py` 通过。

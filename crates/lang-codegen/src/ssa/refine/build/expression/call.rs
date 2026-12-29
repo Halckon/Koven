@@ -739,11 +739,7 @@ impl Builder<'_, '_> {
                 writebacks.push(writeback);
             }
         }
-        for (param_slot, address, span) in reserved_elements {
-            let path = self.receiver_loans(&address, span)?;
-            lowered_slots[param_slot] = path.last().map(|element| element.loan);
-            field_owners.extend(path);
-        }
+        field_owners.extend(self.lend_elements(reserved_elements, &mut lowered_slots)?);
         for (param_slot, nullable, span) in deferred_null_values {
             lowered_slots[param_slot] = Some(self.value(
                 ROp::NullableNull { nullable },

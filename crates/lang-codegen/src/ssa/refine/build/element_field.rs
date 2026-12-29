@@ -158,6 +158,21 @@ impl Builder<'_, '_> {
         Ok(access.loans)
     }
 
+    /// SPEC-1571：其余实参就绪后独占各个 `&xs[i]` 实参；返回的借用须在调用后逆序归还。
+    pub(super) fn lend_elements(
+        &mut self,
+        elements: Vec<(usize, (ElementPath, Vec<Slot>), Span)>,
+        arguments: &mut [Option<Slot>],
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        let mut owners = Vec::new();
+        for (parameter, address, span) in elements {
+            let path = self.receiver_loans(&address, span)?;
+            arguments[parameter] = path.last().map(|element| element.loan);
+            owners.extend(path);
+        }
+        Ok(owners)
+    }
+
     /// 验证器只允许经形参或字段的独占借用增删内容，因此先用空容器换出元素，改写后再换回。
     /// 实参都已求值，两次交换之间没有用户代码。
     pub(super) fn take_element(
