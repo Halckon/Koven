@@ -215,9 +215,20 @@ fn is_stdint_or_stddef_reserved(name: &str) -> bool {
     false
 }
 
+fn is_implementation_reserved_identifier(name: &str) -> bool {
+    // C11 §7.1.3 & C++17 §17.6.4.3.2 reserve identifiers beginning with `__` or `_[A-Z]`
+    // (which includes predefined compiler macros such as `__GNUC__`, `__clang__`,
+    // `__cplusplus`, `__STDC__`, and `_LP64`).
+    name.starts_with("__")
+        || name
+            .strip_prefix('_')
+            .and_then(|rest| rest.as_bytes().first())
+            .is_some_and(u8::is_ascii_uppercase)
+}
+
 fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
     name.starts_with("koven_")
-        || name.starts_with("__koven_")
+        || is_implementation_reserved_identifier(name)
         || name == "KOVEN_API"
         || is_stdint_or_stddef_reserved(name)
         || matches!(
@@ -355,6 +366,12 @@ mod tests {
         }
         for header_reserved in [
             "KOVEN_API",
+            "__GNUC__",
+            "__clang__",
+            "__cplusplus",
+            "__STDC__",
+            "_LP64",
+            "_STDINT_H",
             "int32_t",
             "uint64_t",
             "intmax_t",

@@ -182,7 +182,12 @@ fn cli_shared_library_with_exports_lst_and_exports_map_header_names_compiles_in_
     let src = temp.path().join("api.ko");
     fs::write(&src, "fun tri(x: Int): Int { return x * 3 }\n").expect("write api.ko");
 
-    for (header_name, lib_name) in [("exports.lst", "hdr_lst"), ("exports.map", "hdr_map")] {
+    for (header_name, lib_name) in [
+        ("exports.lst", "hdr_lst"),
+        ("exports.map", "hdr_map"),
+        ("control", "hdr_ctrl"),
+        ("backup", "hdr_bak"),
+    ] {
         let dist = temp.path().join(format!("dist_{lib_name}"));
         run_ok(
             {
@@ -307,6 +312,11 @@ fn cli_rejects_stdint_typedefs_and_macros_early_before_compilation() {
         "SIZE_MAX",
         "PTRDIFF_MIN",
         "NULL",
+        "__GNUC__",
+        "__clang__",
+        "__cplusplus",
+        "_LP64",
+        "_STDINT_H",
     ] {
         let out = kovenc()
             .args([

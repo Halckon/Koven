@@ -83,8 +83,15 @@ pub(crate) fn package_c_library(
     })?;
 
     let result = (|| -> Result<PackagedLibrary, LinkerError> {
-        let staged_header = stage_dir.join(request.header_name);
-        let staged_artifact = stage_dir.join(&artifact_file_name);
+        // Keep staged deliverables inside `stage_dir/out/` so no custom `--header-name`
+        // (such as `control` or `backup`) can ever collide with internal staging subdirs.
+        let staged_out_dir = stage_dir.join("out");
+        fs::create_dir(&staged_out_dir).map_err(|error| LinkerError::Launch {
+            driver: staged_out_dir.clone(),
+            kind: error.kind(),
+        })?;
+        let staged_header = staged_out_dir.join(request.header_name);
+        let staged_artifact = staged_out_dir.join(&artifact_file_name);
 
         let header_content = request.export_plan.render_c_header(request.header_guard);
         fs::write(&staged_header, header_content).map_err(|error| LinkerError::Launch {
@@ -258,9 +265,73 @@ impl Drop for DirCommitLock {
     }
 }
 
+enum PriorHeaderBackup {
+    None,
+    File(PathBuf),
+    #[cfg(unix)]
+    Symlink {
+        target: PathBuf,
+        scratch: PathBuf,
+    },
+}
+
+impl PriorHeaderBackup {
+    fn capture(stage_dir: &Path, final_header: &Path) -> Result<Self, LinkerError> {
+        let Ok(meta) = fs::symlink_metadata(final_header) else {
+            return Ok(Self::None);
+        };
+        let backup_dir = stage_dir.join("backup");
+        fs::create_dir_all(&backup_dir).map_err(|error| LinkerError::Launch {
+            driver: backup_dir.clone(),
+            kind: error.kind(),
+        })?;
+        let backup_path = backup_dir.join("prev-header");
+        if meta.file_type().is_symlink() {
+            #[cfg(unix)]
+            {
+                let target = fs::read_link(final_header).map_err(|error| LinkerError::Launch {
+                    driver: final_header.to_path_buf(),
+                    kind: error.kind(),
+                })?;
+                return Ok(Self::Symlink {
+                    target,
+                    scratch: backup_path,
+                });
+            }
+        }
+        // Prefer hard-linking so `final_header` stays continuously visible with zero ENOENT gap
+        // until `fs::rename(staged_header, final_header)` atomically swaps it.
+        if fs::hard_link(final_header, &backup_path).is_err() {
+            fs::copy(final_header, &backup_path).map_err(|error| LinkerError::Launch {
+                driver: final_header.to_path_buf(),
+                kind: error.kind(),
+            })?;
+        }
+        Ok(Self::File(backup_path))
+    }
+
+    fn restore(self, final_header: &Path) {
+        match self {
+            Self::None => {
+                let _ = fs::remove_file(final_header);
+            }
+            Self::File(backup_path) => {
+                let _ = fs::rename(&backup_path, final_header);
+            }
+            #[cfg(unix)]
+            Self::Symlink { target, scratch } => {
+                let _ = fs::remove_file(&scratch);
+                if std::os::unix::fs::symlink(&target, &scratch).is_ok() {
+                    let _ = fs::rename(&scratch, final_header);
+                }
+            }
+        }
+    }
+}
+
 /// Atomically commits `(staged_header, staged_artifact)` to `(final_header, final_artifact)`.
-/// If the second rename fails, rolls back `final_header` to its previous state (restoring any
-/// prior file/symlink or removing the newly placed header when none existed before).
+/// Captures a non-destructive backup of any prior header (zero ENOENT gap for readers) and
+/// rolls back `final_header` if the second rename fails.
 fn commit_staged_library_pair(
     stage_dir: &Path,
     staged_header: &Path,
@@ -277,38 +348,15 @@ fn commit_staged_library_pair(
         }
     }
 
-    let backup_header = if fs::symlink_metadata(final_header).is_ok() {
-        let backup_dir = stage_dir.join("backup");
-        fs::create_dir_all(&backup_dir).map_err(|error| LinkerError::Launch {
-            driver: backup_dir.clone(),
-            kind: error.kind(),
-        })?;
-        let backup_path = backup_dir.join("prev-header");
-        fs::rename(final_header, &backup_path).map_err(|error| LinkerError::Launch {
-            driver: final_header.to_path_buf(),
-            kind: error.kind(),
-        })?;
-        Some(backup_path)
-    } else {
-        None
-    };
+    let backup_header = PriorHeaderBackup::capture(stage_dir, final_header)?;
 
-    if let Err(error) = fs::rename(staged_header, final_header) {
-        if let Some(backup_path) = backup_header {
-            let _ = fs::rename(&backup_path, final_header);
-        }
-        return Err(LinkerError::Launch {
-            driver: final_header.to_path_buf(),
-            kind: error.kind(),
-        });
-    }
+    fs::rename(staged_header, final_header).map_err(|error| LinkerError::Launch {
+        driver: final_header.to_path_buf(),
+        kind: error.kind(),
+    })?;
 
     if let Err(error) = fs::rename(staged_artifact, final_artifact) {
-        if let Some(backup_path) = backup_header {
-            let _ = fs::rename(&backup_path, final_header);
-        } else {
-            let _ = fs::remove_file(final_header);
-        }
+        backup_header.restore(final_header);
         return Err(LinkerError::Launch {
             driver: final_artifact.to_path_buf(),
             kind: error.kind(),
@@ -459,5 +507,44 @@ mod tests {
             "newly placed header must be removed when artifact commit fails"
         );
         assert!(!final_artifact.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commit_staged_library_pair_restores_prior_symlink_header_on_second_rename_failure() {
+        let scratch = ScratchDir::create("rollback-symlink");
+        let dist = scratch.path().join("dist");
+        let stage = dist.join(".koven-stage-test");
+        fs::create_dir_all(&stage).expect("create stage");
+
+        let final_header = dist.join("link.h");
+        let final_artifact = dist.join("liblink.a");
+        let original_target = PathBuf::from("nonexistent-target.h");
+        std::os::unix::fs::symlink(&original_target, &final_header)
+            .expect("create prior dangling symlink header");
+
+        let staged_header = stage.join("link.h");
+        fs::write(&staged_header, b"/* new header */\n").expect("write staged header");
+        let missing_staged_artifact = stage.join("liblink.a");
+
+        let err = commit_staged_library_pair(
+            &stage,
+            &staged_header,
+            &final_header,
+            &missing_staged_artifact,
+            &final_artifact,
+        )
+        .expect_err("missing staged artifact must fail second rename");
+        assert!(matches!(
+            err,
+            LinkerError::Launch {
+                kind: io::ErrorKind::NotFound,
+                ..
+            }
+        ));
+        assert_eq!(
+            fs::read_link(&final_header).expect("restored header must remain original symlink"),
+            original_target
+        );
     }
 }
