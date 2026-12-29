@@ -1,4 +1,4 @@
-"""Re-use jq's literal, binary64 and abs tests, keeping the raw streams too."""
+"""Re-use jq's ordering, literal, binary64 and abs tests, keeping the raw streams too."""
 import json
 from pathlib import Path
 import sys
@@ -10,7 +10,7 @@ from corpora import digest, execute, jq_cases, jq_golden
 def replay(root, ref, app, out):
     if digest((root/'tests/jq.test').read_bytes()) != '35aade216e95e78e63e77011fb4588856a5d04d6ac7be572ad382a3430d8b4d5':
         raise ValueError('unexpected jq.test digest')
-    wanted = [f'jq/{n}' for n in (1833, 1839, 1843, 1847, 1854, 1858, 1862, 1866, 1871, 1880, 1884, 1888, 1893)]
+    wanted = [f'jq/{n}' for n in (1396, 1400, 1408, 1412, 1416, 1420, 1833, 1839, 1843, 1847, 1854, 1858, 1862, 1866, 1871, 1880, 1884, 1888, 1893)]
     rows = {}
     for key, program, args, data, expected in jq_cases(root):
         if key not in wanted:
@@ -29,7 +29,7 @@ def replay(root, ref, app, out):
     if list(rows) != wanted:
         raise ValueError(list(rows))
     out.write_text(json.dumps(rows, indent=2)+'\n')
-    print('upstream decimal', sum(r['exact'] for r in rows.values()), '/', len(rows))
+    print('upstream ordering and decimal', sum(r['exact'] for r in rows.values()), '/', len(rows))
     return int(not all(r['exact'] and r['golden'] for r in rows.values()))
 
 

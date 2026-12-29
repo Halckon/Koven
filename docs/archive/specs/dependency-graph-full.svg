@@ -6,7 +6,7 @@
   </defs>
   <rect width="148992" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="140992" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1265 份）</text>
+  <text x="70536" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1267 份）</text>
   <rect x="141096" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="143876" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="146720" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1741,8 +1741,9 @@
   <path d="M 5196 3882 C 5196 3914, 1764 3932, 1764 3964" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 4038 C 1764 4070, 1764 4088, 1764 4120" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 4194 C 1764 4226, 3084 4244, 3084 4276" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 3204 4313 C 72160 4313, 72160 4469, 141116 4469" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 141236 4506 C 141236 4538, 141236 4556, 141236 4588" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3084 4350 C 3084 4382, 3612 4400, 3612 4432" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3612 4506 C 3612 4538, 2028 4556, 2028 4588" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2148 4625 C 71632 4625, 71632 4781, 141116 4781" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7444,12 +7445,16 @@
   <text x="3084" y="4299" text-anchor="middle" font-size="13">SPEC-1536</text>
   <text x="3084" y="4317" text-anchor="middle" font-size="13">V1 Ledger 函数与调</text>
   <text x="3084" y="4335" text-anchor="middle" font-size="13">用作用域</text>
-  <rect x="141116" y="4432" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="4455" text-anchor="middle" font-size="13" font-weight="600">SPEC-1537</text>
-  <text x="141236" y="4473" text-anchor="middle" font-size="13">V1 Ledger 表达式错</text>
-  <text x="141236" y="4491" text-anchor="middle" font-size="13">误定位与调用上下文</text>
-  <rect x="141116" y="4588" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="141236" y="4611" text-anchor="middle" font-size="13" font-weight="600">SPEC-1538</text>
-  <text x="141236" y="4629" text-anchor="middle" font-size="13">V1 clox 异常后的开放</text>
-  <text x="141236" y="4647" text-anchor="middle" font-size="13">捕获</text>
+  <rect x="3492" y="4432" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="4455" text-anchor="middle" font-size="13">SPEC-1537</text>
+  <text x="3612" y="4473" text-anchor="middle" font-size="13">V1 Ledger 表达式错</text>
+  <text x="3612" y="4491" text-anchor="middle" font-size="13">误定位与调用上下文</text>
+  <rect x="1908" y="4588" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="4611" text-anchor="middle" font-size="13">SPEC-1538</text>
+  <text x="2028" y="4629" text-anchor="middle" font-size="13">V1 clox 异常后的开放</text>
+  <text x="2028" y="4647" text-anchor="middle" font-size="13">捕获</text>
+  <rect x="141116" y="4744" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="141236" y="4767" text-anchor="middle" font-size="13" font-weight="600">SPEC-1539</text>
+  <text x="141236" y="4785" text-anchor="middle" font-size="13">V1 jq 集合排序与 Go</text>
+  <text x="141236" y="4803" text-anchor="middle" font-size="13">AWK 输出路径</text>
 </svg>

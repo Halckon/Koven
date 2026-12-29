@@ -55,7 +55,7 @@ def probe(cli, path, project, work, outputs):
     # A different failure phase is a regression, even if another suite
     # permits that same lowering failure. A repaired compiler must run.
     if (path.parent.parent.name == "goawk-probes" and path.parent.name == "direct"
-            and not (checked == built == CLEAN)):
+            and name != "split_parts" and not (checked == built == CLEAN)):
         rejection = ("flow", [("L0113", "enum case payload is not uniquely available in the current flow")])
     if rejection:
         category, expected = rejection
@@ -94,7 +94,8 @@ def main(cli, output, suite):
     root = ROOT.with_name(suite + "-probes")
     outputs = {
         "book": OUTPUTS,
-        "goawk": dict.fromkeys(("short_or", "param_or", "param_split"), b"0\n1\n0\n"),
+        "goawk": {**dict.fromkeys(("short_or", "param_or", "param_split"), b"0\n1\n0\n"),
+                  "split_parts": b"ab\n"},
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},

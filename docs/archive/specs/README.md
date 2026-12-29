@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1538：V1 clox 异常后的开放捕获](1538-v1-clox-captures.md)。
+- [SPEC-1537：V1 Ledger 表达式错误定位与调用上下文](1537-v1-ledger-context.md)。
 - [SPEC-1536：V1 Ledger 函数与调用作用域](1536-v1-ledger-calls.md)。
 - [SPEC-1535：V1 clox 函数调用与录制输入](1535-v1-clox-recording.md)。
 - [SPEC-1534：V1 Ledger 表达式复写](1534-v1-ledger-eval.md)。

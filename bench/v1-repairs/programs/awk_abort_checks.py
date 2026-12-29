@@ -38,7 +38,53 @@ def aborts():
 
 # NotFound also covers a file in a parent position. The local abort
 # must preserve the file if absence cannot be confirmed.
+def interrupted():
+    # Looking past a redundant path component must not expand the set of
+    # errors on which pending truncations are committed.
+    for path in ('missing//file', 'missing/./file', 'missing/../file'):
+        for op in ('>', '>>'):
+            for files in ({}, {'out': b'old'}):
+                source = ('BEGIN { print "new" > "out"; print "x" '+op+' ARGV[1]; '
+                          'print "after"; close("out"); print 1/0 }')
+                yield ['-Escript', path], source, files, 1, b'', (
+                    'output redirection error: open '+path+': no such file or directory\n'
+                ).encode(), {'out': b'new\n'}
+
+
 def occupied():
+    # Directory traversal must stop at a regular file before a later
+    # separator, dot or dot-dot. A late close must remain unreachable.
+    for path in ('regular/', 'regular//', 'dir/regular/', 'dir//regular//', 'missing/', 'missing/sub/'):
+        for op in ('>', '>>'):
+            source = ('BEGIN { print "x" '+op+' ARGV[1]; print "after"; '
+                      'print "new" > "out"; close("out"); print 1/0 }')
+            files = {'regular': b'file', 'dir/regular': b'file', 'out': b'old'}
+            reason = 'not a directory' if 'regular' in path else 'no such file or directory'
+            if sys.platform.startswith('linux') and path != 'missing/sub/':
+                reason = 'is a directory'
+            yield ['-Escript', path], source, files, 1, b'', (
+                'output redirection error: open '+path+': '+reason+'\n'
+            ).encode(), files
+
+    for path in ('regular//file', 'regular/./file', 'regular/../file',
+                 './regular/.//x', 'regular//sub//x', 'regular/sub/./x', 'regular/sub/../file'):
+        for op in ('>', '>>'):
+            source = ('BEGIN { print "x" '+op+' ARGV[1]; print "after"; '
+                      'print "new" > "out"; close("out"); print 1/0 }')
+            files = {'regular': b'file', 'out': b'old'}
+            yield ['-Escript', path], source, files, 1, b'', (
+                'output redirection error: open '+path+': not a directory\n'
+            ).encode(), files
+
+    for path in ('regular/file', 'regular/sub/file'):
+        for op in ('>', '>>'):
+            source = ('BEGIN { print "before"; print "x" '+op+
+                      ' ARGV[1]; print "after" } END { print "end" }')
+            files = {'regular': b'file'}
+            yield ['-Escript', path], source, files, 1, b'before\n', (
+                'output redirection error: open '+path+': not a directory\n'
+            ).encode(), files
+
     for path in ('regular/file', 'regular/sub/file', 'pending/file', './pending/sub/file'):
         for op in ('>', '>>'):
             prior = 'print "p" > "pending"; ' if 'pending' in path else ''
@@ -51,6 +97,24 @@ def occupied():
                 'output redirection error: open '+path+': not a directory\n'
             ).encode(), result
 
+    # A pending namesake must not hide a confirmed file, even if it
+    # appeared first. A late close would commit an unreachable overwrite.
+    for pending in (False, True):
+        for op in ('>', '>>'):
+            files = {'out': b'old', 'dir/seed': b''}
+            prior = 'print "p" > "dir/regular"; '
+            if pending:
+                prior += 'print "q" > "regular"; '
+            else:
+                files['regular'] = b'file'
+            source = ('BEGIN { '+prior+'print "x" '+op+
+                      ' ARGV[1]; print "after"; print "new" > "out"; close("out"); print 1/0 }')
+            result = {**files, 'dir/regular': b'p\n'}
+            if pending:
+                result['regular'] = b'q\n'
+            yield ['-Escript', 'regular/file'], source, files, 1, b'', (
+                b'output redirection error: open regular/file: not a directory\n'
+            ), result
 
     for alias in ('dir/./pending', 'dir//pending'):
         for output, parent in ((alias, 'dir/pending'), ('dir/pending', alias)):
@@ -67,7 +131,7 @@ def occupied():
 
 def run(ref, app, report, group):
     rows = []
-    for name, cases in (('parent', parents), ('abort', aborts), ('occupied', occupied)):
+    for name, cases in (('parent', parents), ('abort', aborts), ('occupied', occupied), ('interrupted', interrupted)):
         if group not in (name,'all'):
             continue
         for args, source, files, code, out, err, result in cases():
@@ -78,13 +142,11 @@ def run(ref, app, report, group):
                 raise ValueError((source, args, reference, expected))
             initial = {k:v.hex() for k,v in files.items()}
             target = reference if name == 'parent' else dict(reference, files=initial)
-            if name == 'occupied':
-                target['stderr'] = b'division by zero\n'.hex()
             rows.append(dict(group=name, args=args, source=source, initial=initial,
                              reference=reference, candidate=candidate,
                              match=reference==candidate, contract=target==candidate))
         subset = [r for r in rows if r['group']==name]
-        if len(subset) != {'parent':12, 'abort':15, 'occupied':16}[name]:
+        if len(subset) != {'parent':12, 'abort':15, 'occupied':50, 'interrupted':12}[name]:
             raise ValueError(name)
         print(name, len(subset), 'upstream matches', sum(r['match'] for r in subset),
               'local contract', sum(r['contract'] for r in subset))
@@ -96,5 +158,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('ref','app','report'):
         parser.add_argument(arg, type=lambda p: Path(p).resolve())
-    parser.add_argument('--group', choices=('all','parent','abort','occupied'), default='all')
+    parser.add_argument('--group', choices=('all','parent','abort','occupied','interrupted'), default='all')
     sys.exit(run(**vars(parser.parse_args())))
