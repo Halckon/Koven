@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1531：V1 jq 数字比较与 GoAWK 重定向](1531-v1-decimal-and-redirection.md)。
 - [SPEC-1530：V1 Ledger 固定报表清单与精度边界](1530-v1-ledger-report-coverage.md)。
 - [SPEC-1529：V1 累计分组与命令行文件输入](1529-v1-grouped-reports-and-file-inputs.md)。
 - [SPEC-1528：V1 标准输入程序对照与矩阵目标代码成本](1528-v1-stream-costs.md)。
