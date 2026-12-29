@@ -5,7 +5,9 @@ use crate::{
     type_checking::{Copyability, UnitElementPlaceDescriptor},
 };
 
-use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State, add_parameter_label};
+use super::{
+    AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State, add_parameter_label,
+};
 
 impl Checker<'_> {
     /// Evaluate only the address: receiver as a place, then the index as a

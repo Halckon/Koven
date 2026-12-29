@@ -62,6 +62,7 @@ mod element_operand;
 mod get_or_null;
 mod iteration_source;
 mod runtime_statement;
+mod span_query;
 mod standalone_array_for;
 mod swap;
 
@@ -964,39 +965,5 @@ impl Checker<'_, '_> {
                     )
             })
             .any(|(_, candidate)| !self.inside_enclosing_lambda(span, candidate.span()))
-    }
-
-    pub(super) fn span_has_result_propagation(&self, span: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(id, candidate)| {
-                let target = candidate.span();
-                span.source_id() == target.source_id()
-                    && span.start() <= target.start()
-                    && target.end() <= span.end()
-                    && self.inputs.typed.result_propagation(self.id(id)).is_some()
-                    && !self.inside_enclosing_lambda(span, target)
-            })
-    }
-
-    fn inside_enclosing_lambda(&self, span: Span, target: Span) -> bool {
-        self.inputs
-            .parsed
-            .ast()
-            .expressions()
-            .iter()
-            .any(|(_, boundary)| {
-                let bspan = boundary.span();
-                matches!(boundary.payload(), Expression::Lambda { .. })
-                    && bspan != target
-                    && span.source_id() == bspan.source_id()
-                    && span.start() <= bspan.start()
-                    && bspan.end() <= span.end()
-                    && bspan.start() <= target.start()
-                    && target.end() <= bspan.end()
-            })
     }
 }
