@@ -927,15 +927,9 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     return Ok(false);
                 }
                 // The backing owner already exists if evaluating the index exits early.
-                if let Some(owner) = self.checker.temporary_element_owner(id)? {
-                    let origin = self
-                        .checker
-                        .parsed
-                        .ast()
-                        .expressions()
-                        .get(owner.expression())?
-                        .span();
-                    self.register_pending_temporary(id, owner.expression(), origin, false, state)?;
+                if let Some(owner) = self.indexed_temporary(id, receiver)? {
+                    let origin = self.checker.parsed.ast().expressions().get(owner)?.span();
+                    self.register_pending_temporary(id, owner, origin, false, state)?;
                 }
                 if !self.expression(index, DropExpressionUse::Read, state)? {
                     return Ok(false);
@@ -944,10 +938,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
                     .pending_temporaries
                     .retain(|pending| pending.control != id);
                 if usage != DropExpressionUse::Place
-                    && let Some(temporary) = self
-                        .checker
-                        .temporary_element_owner(id)?
-                        .map(UnitExpressionId::expression)
+                    && let Some(temporary) = self.indexed_temporary(id, receiver)?
                 {
                     self.push_fact(PlannerDropFact::new(
                         PlannerDropPoint::AfterExpression(id),
