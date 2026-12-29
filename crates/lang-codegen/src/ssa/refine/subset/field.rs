@@ -298,7 +298,6 @@ impl Checker<'_, '_> {
         let ok = mode_ok && self.delivered(value);
         if ok
             && self.parameter_mode(symbol) == Some(ParameterMode::Inout)
-            && self.copyability_of(target_ty) == Copyability::MoveOnly
             && descriptor.falls_through()
         {
             self.replacements.insert(assignment_id);

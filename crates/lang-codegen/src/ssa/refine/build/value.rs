@@ -820,9 +820,9 @@ impl Builder<'_, '_> {
         self.deliver(value);
         if let Some(loan) = self.inout_loan(symbol) {
             self.end_views_of(symbol, span)?;
+            let assignment = self.unit(assignment);
+            let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
             let op = if self.move_only(declared) {
-                let assignment = self.unit(assignment);
-                let facts = self.collect_drops(UnitDropPoint::BeforeReplacement(assignment));
                 if !matches!(facts.as_slice(), [(_, UnitDropTarget::ReplacedInout {
                     assignment: planned, symbol: root,
                 }, _)] if *planned == assignment && *root == symbol)
@@ -832,6 +832,14 @@ impl Builder<'_, '_> {
                 self.finish_drops(&facts);
                 ROp::LoanReplace { loan, value: slot }
             } else {
+                if !facts.is_empty()
+                    && !matches!(facts.as_slice(), [(_, UnitDropTarget::ReplacedInout {
+                        assignment: planned, symbol: root,
+                    }, _)] if *planned == assignment && *root == symbol)
+                {
+                    return Err(error(LoweringErrorKind::InvalidModel, span));
+                }
+                self.finish_drops(&facts);
                 ROp::LoanMutate { loan, value: slot }
             };
             self.push(op, Vec::new(), span)?;
