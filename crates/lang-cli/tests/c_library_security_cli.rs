@@ -1,0 +1,430 @@
+//! End-to-end isolation, const-project, and header-ordering tests for C ABI library builds:
+//! - Workspace dependency functions cannot be directly re-exported and stay hidden in symbol tables
+//! - Multi-file `--project` with `const val` across packages builds static & shared C11/C++17 libs
+//! - Header preserves explicit `--export` declaration order and handles UTF-8/Unicode comments
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn create(prefix: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn kovenc() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_kovenc"))
+}
+
+fn run_ok(mut cmd: Command, label: &str) -> Output {
+    let out = cmd
+        .output()
+        .unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+    assert!(
+        out.status.success(),
+        "{label} failed (code={:?}):\nstdout:\n{}\nstderr:\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    out
+}
+
+fn defined_global_symbols(artifact: &Path) -> Vec<String> {
+    let out = run_ok(
+        {
+            let mut cmd = Command::new("nm");
+            cmd.args(["-gU"]).arg(artifact);
+            cmd
+        },
+        &format!("nm -gU {}", artifact.display()),
+    );
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.ends_with(':') {
+                return None;
+            }
+            trimmed.split_whitespace().last().map(str::to_owned)
+        })
+        .collect()
+}
+
+#[test]
+fn cli_rejects_direct_export_of_workspace_dependency_function_and_hides_dep_symbols() {
+    let temp = TempDir::create("koven-c-sec-dep-iso");
+    let ws_root = temp.path().join("ws");
+    fs::create_dir_all(ws_root.join("dep/src/dep")).expect("create dep dir");
+    fs::create_dir_all(ws_root.join("app/src/app")).expect("create app dir");
+
+    let ws_manifest = ws_root.join("project.toml");
+    fs::write(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"dep\", \"app\"]\n",
+    )
+    .expect("write ws manifest");
+
+    fs::write(
+        ws_root.join("dep/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"dep\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write dep manifest");
+    fs::write(
+        ws_root.join("dep/src/dep/Core.ko"),
+        "package dep\n\nfun secret_dep_fn(x: Int): Int {\n    return x * 17 + 3\n}\n",
+    )
+    .expect("write dep Core.ko");
+
+    fs::write(
+        ws_root.join("app/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"app\"\nsource-roots = [\"src\"]\n\n[dependencies]\ndep = { path = \"../dep\" }\n",
+    )
+    .expect("write app manifest");
+    fs::write(
+        ws_root.join("app/src/app/Api.ko"),
+        "package app\n\nimport dep.secret_dep_fn\n\nfun public_entry(x: Int): Int {\n    return secret_dep_fn(x) + 1\n}\n",
+    )
+    .expect("write app Api.ko");
+
+    // 1. Attempting to directly export a dependency's function from `--member=app` must fail.
+    let bad_dist = temp.path().join("bad_dist");
+    let rejected = kovenc()
+        .args([
+            "build",
+            &format!("--workspace={}", ws_manifest.display()),
+            "--member=app",
+            "--lib-kind=static",
+            "--lib-name=app_bad",
+            "--export=dep.secret_dep_fn:leaked_dep",
+            &format!("--out-dir={}", bad_dist.display()),
+        ])
+        .output()
+        .expect("spawn kovenc dep export rejection");
+    assert!(
+        !rejected.status.success(),
+        "exporting dependency function directly must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("was not found"),
+        "expected missing entry diagnostic, got:\n{}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(
+        !bad_dist.exists(),
+        "rejected build must not create output directory"
+    );
+
+    // 2. Exporting `app.public_entry` succeeds and hides `secret_dep_fn` in both .a and .dylib/.so.
+    let dist = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    &format!("--workspace={}", ws_manifest.display()),
+                    "--member=app",
+                    &format!("--lib-kind={kind}"),
+                    "--lib-name=app_iso",
+                    "--export=app.public_entry:app_entry",
+                    &format!("--out-dir={}", dist.display()),
+                ]);
+                cmd
+            },
+            &format!("build app_iso ({kind})"),
+        );
+    }
+
+    let shared_name = if cfg!(target_os = "macos") {
+        "libapp_iso.dylib"
+    } else {
+        "libapp_iso.so"
+    };
+    let expected_sym = if cfg!(target_os = "macos") {
+        "_app_entry"
+    } else {
+        "app_entry"
+    };
+    for file in ["libapp_iso.a", shared_name] {
+        let syms = defined_global_symbols(&dist.join(file));
+        assert!(
+            syms.iter().any(|s| s == expected_sym),
+            "{file} missing `{expected_sym}` in {syms:?}"
+        );
+        assert!(
+            !syms.iter().any(|s| s.contains("secret_dep_fn")),
+            "{file} leaked dependency symbol in {syms:?}"
+        );
+    }
+
+    let host_c = temp.path().join("host.c");
+    fs::write(
+        &host_c,
+        "#include \"app_iso.h\"\n#include <stdio.h>\nint main(void) { int32_t v = app_entry(2); if (v != 38) return 1; printf(\"iso:%d\\n\", v); return 0; }\n",
+    )
+    .expect("write host.c");
+    let exe = temp.path().join("iso_host");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                "-L",
+                dist.to_str().unwrap(),
+                &format!("-Wl,-rpath,{}", dist.display()),
+                "-lapp_iso",
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile iso_host",
+    );
+    let run = run_ok(Command::new(&exe), "run iso_host");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "iso:38");
+}
+
+#[test]
+fn cli_multi_file_project_const_val_exports_work_in_static_and_shared_c11_and_cpp17() {
+    let temp = TempDir::create("koven-c-sec-const-proj");
+    let proj = temp.path().join("const_proj");
+    fs::create_dir_all(proj.join("src/cfg")).expect("create src/cfg");
+    fs::create_dir_all(proj.join("src/api")).expect("create src/api");
+
+    let manifest = proj.join("project.toml");
+    fs::write(
+        &manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"const_proj\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write project.toml");
+    fs::write(
+        proj.join("src/cfg/Constants.ko"),
+        "package cfg\n\nconst val BASE_OFFSET: Long = 100000L\nconst val FACTOR: Int = 7\n",
+    )
+    .expect("write Constants.ko");
+    fs::write(
+        proj.join("src/api/Compute.ko"),
+        r#"package api
+
+import cfg.BASE_OFFSET
+import cfg.FACTOR
+
+fun scale_int(x: Int): Int {
+    return x * FACTOR
+}
+
+fun offset_long(x: Long): Long {
+    return x + BASE_OFFSET
+}
+"#,
+    )
+    .expect("write Compute.ko");
+
+    let dist = temp.path().join("dist");
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    &format!("--project={}", manifest.display()),
+                    &format!("--lib-kind={kind}"),
+                    "--lib-name=const_proj_lib",
+                    "--export=api.scale_int:cp_scale",
+                    "--export=api.offset_long:cp_offset",
+                    &format!("--out-dir={}", dist.display()),
+                ]);
+                cmd
+            },
+            &format!("build const_proj ({kind})"),
+        );
+    }
+
+    let host_c = temp.path().join("host.c");
+    fs::write(
+        &host_c,
+        "#include \"const_proj_lib.h\"\n#include <stdio.h>\nint main(void) { if (cp_scale(6) != 42 || cp_offset(23) != 100023) return 1; printf(\"c11_const_ok\\n\"); return 0; }\n",
+    )
+    .expect("write host.c");
+    let exe_c = temp.path().join("host_c");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist.join("libconst_proj_lib.a").to_str().unwrap(),
+                "-o",
+                exe_c.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile C11 const project host",
+    );
+    let out_c = run_ok(Command::new(&exe_c), "run C11 const project host");
+    assert_eq!(
+        String::from_utf8_lossy(&out_c.stdout).trim(),
+        "c11_const_ok"
+    );
+
+    let host_cpp = temp.path().join("host.cpp");
+    fs::write(
+        &host_cpp,
+        "#include \"const_proj_lib.h\"\n#include <cstdio>\nint main() { if (cp_scale(9) != 63 || cp_offset(-100000) != 0) return 1; std::printf(\"cpp17_const_ok\\n\"); return 0; }\n",
+    )
+    .expect("write host.cpp");
+    let exe_cpp = temp.path().join("host_cpp");
+    run_ok(
+        {
+            let mut cmd = Command::new("c++");
+            cmd.args([
+                "-std=c++17",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_cpp.to_str().unwrap(),
+                "-L",
+                dist.to_str().unwrap(),
+                &format!("-Wl,-rpath,{}", dist.display()),
+                "-lconst_proj_lib",
+                "-o",
+                exe_cpp.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile C++17 const project host",
+    );
+    let out_cpp = run_ok(Command::new(&exe_cpp), "run C++17 const project host");
+    assert_eq!(
+        String::from_utf8_lossy(&out_cpp.stdout).trim(),
+        "cpp17_const_ok"
+    );
+}
+
+#[test]
+fn cli_header_preserves_export_declaration_order_and_handles_unicode_comments() {
+    let temp = TempDir::create("koven-c-sec-order");
+    let src = temp.path().join("unicode_order.ko");
+    fs::write(
+        &src,
+        r#"// 中文注释与希腊字母 αβγδ — 确认 UTF-8 注释不影响 C ABI 导出
+fun z_fn(x: Int): Int { return x + 1 }
+fun a_fn(x: Int): Int { return x + 2 }
+fun m_fn(x: Int): Int { return x + 3 }
+fun b_fn(x: Int): Int { return x + 4 }
+"#,
+    )
+    .expect("write unicode_order.ko");
+
+    let dist = temp.path().join("dist");
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=order_lib",
+                "--export=z_fn:api_z",
+                "--export=a_fn:api_a",
+                "--export=m_fn:api_m",
+                "--export=b_fn:api_b",
+                &format!("--out-dir={}", dist.display()),
+            ]);
+            cmd
+        },
+        "build order_lib",
+    );
+
+    let header = fs::read_to_string(dist.join("order_lib.h")).expect("read order_lib.h");
+    let pos_z = header.find("api_z(").expect("missing api_z");
+    let pos_a = header.find("api_a(").expect("missing api_a");
+    let pos_m = header.find("api_m(").expect("missing api_m");
+    let pos_b = header.find("api_b(").expect("missing api_b");
+    assert!(
+        pos_z < pos_a && pos_a < pos_m && pos_m < pos_b,
+        "header must preserve exact --export order (z < a < m < b):\n{header}"
+    );
+
+    let host_c = temp.path().join("order_host.c");
+    fs::write(
+        &host_c,
+        "#include \"order_lib.h\"\n#include <stdio.h>\nint main(void) { int32_t s = api_z(10) + api_a(10) + api_m(10) + api_b(10); if (s != 50) return 1; printf(\"order_ok:%d\\n\", s); return 0; }\n",
+    )
+    .expect("write order_host.c");
+    let exe = temp.path().join("order_host");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist.join("liborder_lib.a").to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile order_host",
+    );
+    let run = run_ok(Command::new(&exe), "run order_host");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "order_ok:50");
+}
