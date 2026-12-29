@@ -14,7 +14,7 @@ use lang_frontend::{
     },
 };
 
-use super::RefineInputs;
+use super::{RefineBody, RefineInputs};
 
 impl RefineInputs<'_> {
     /// An evaluated String fragment borrowing one field through a chain of class or
@@ -233,7 +233,8 @@ impl RefineInputs<'_> {
         .then_some(())
     }
 
-    /// 共享或独占形参、已形成的自有局部，或 `own` 形参：读取其字段时所有者必定存在。
+    /// 共享或独占形参、已形成的自有局部、`own` 形参，或闭包环境持有的捕获：读取其字段时
+    /// 所有者必定存在。捕获名称在源码中仍是外层绑定，因此不能只看它在外层的种类。
     fn readable_owner(&self, symbol: lang_frontend::name_resolution::UnitSymbolId) -> bool {
         let owned = self.owned;
         matches!(
@@ -241,6 +242,8 @@ impl RefineInputs<'_> {
             Some(OwnershipBindingKind::Shared | OwnershipBindingKind::Exclusive)
         ) || self.holds_owned_local(symbol)
             || self.owned_parameter(symbol)
+            || matches!(&self.body, RefineBody::Lambda(thunk)
+                if thunk.captures.iter().any(|capture| capture.symbol == symbol))
     }
 
     pub(super) fn owned_parameter(

@@ -1,5 +1,5 @@
 //! Callable control-flow joins, reassignment, and borrowed view arguments.
-use super::{lower, run_counted, try_lower};
+use super::{lower, run_counted};
 
 #[test]
 fn temporary_iteration_keeps_callable_only_routes() {
@@ -23,17 +23,19 @@ fn temporary_iteration_keeps_callable_only_routes() {
 }
 
 #[test]
-fn temporary_factory_callee_without_cleanup_is_rejected() {
+fn returned_factory_callee_is_invoked_and_retired_once() {
     let source = r#"class Data(val v: Int)
     fun make(own d: Data): (Int) -> Int = move { n -> n + d.v }
     fun main(): Unit { val result = make(Data(10))(4); if (result == 14) { println("ok") } }"#;
-    // Preserve the historical source fixture above. Its nested counterpart
-    // has no standalone initializer retirement and must still fail closed.
-    let nested = source.replace("make(Data(10))(4);", "make(Data(10))(4) + 1;");
-    let Err(error) = try_lower(&nested) else {
-        panic!("nested direct factory callee lacks exact retirement facts");
-    };
-    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
+    // SPEC-1562: an enclosing expression does not extend the callee beyond its own call.
+    let nested = source
+        .replace("make(Data(10))(4);", "make(Data(10))(4) + 1;")
+        .replace("result == 14", "result == 15");
+    for source in [source, &nested] {
+        let (program, routed, entry) = lower(source);
+        assert!(routed.iter().any(|name| name.starts_with("koven.p.main.d")));
+        run_counted(&program, entry, 1, b"ok\n");
+    }
 }
 
 #[test]

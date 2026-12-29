@@ -877,7 +877,7 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
                 | IntrinsicTypeConstructor::MutableList,
             arguments,
         }) => {
-            matches!(arguments.as_slice(), [element] if is_nullable_container_element(typed, *element))
+            matches!(arguments.as_slice(), [element] if is_supported_value_type(typed, *element))
         }
         Some(UnitTypeKind::Nominal {
             declaration,
@@ -907,9 +907,11 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
     }
 }
 
-/// SPEC-1523：`List<E>?` 的元素。容器是间接 handle，元素自己的布局（含内联可空）不影响
-/// 外层 `?` 的布局，故内联可空元素与再嵌一层的顺序容器都接受。
-fn is_nullable_container_element(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+/// 能作一个完整值存放或传递的类型，含内联可空与顺序容器的可空。
+///
+/// SPEC-1523 用于 `List<E>?` 的元素：容器是间接 handle，元素自己的布局不影响外层 `?`。
+/// SPEC-1562 用于 lambda 的形参与结果，与普通函数签名接受的可空类型一致。
+pub(super) fn is_supported_value_type(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
     is_supported_storage_type(typed, ty)
         || is_inline_nullable_inner(typed, ty)
         || matches!(

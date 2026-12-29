@@ -69,7 +69,8 @@ impl Checker<'_, '_> {
         let Expression::Call { callee, .. } = node.payload() else {
             return false;
         };
-        let callee = self.ungrouped(*callee);
+        let grouped = *callee;
+        let callee = self.ungrouped(grouped);
         let callee_ok = self.lent_stored_function(callee)
             || match self
                 .inputs
@@ -97,7 +98,7 @@ impl Checker<'_, '_> {
                     else_branch: Some(_),
                     ..
                 }) => self.conditional_callable_target(id, callee, *condition, values),
-                Ok(Expression::Call { .. }) => self.direct_factory_callee(id, callee, values),
+                Ok(Expression::Call { .. }) => self.returned_callable_callee(id, grouped),
                 // Other temporary callees lack the frontend cleanup facts a call needs.
                 _ => false,
             };
