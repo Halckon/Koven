@@ -37,36 +37,6 @@
       "stdout": "2\n"
     },
     {
-      "id": "lambda-tail-heap-local",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "c2\n"
-    },
-    {
-      "id": "nullable-callback-result",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "3\n"
-    },
-    {
-      "id": "nullable-callback-parameter",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "1\n"
-    },
-    {
-      "id": "call-returned-closure",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "3\n"
-    },
-    {
-      "id": "method-returned-closure",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "3\n"
-    },
-    {
-      "id": "returned-closure-string-field",
-      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
-      "stdout": "a\n"
-    },
-    {
       "id": "borrow-this-field",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "2\n"
