@@ -8,8 +8,8 @@ use crate::{
     native::{NativeObjectErrorKind, owned_unit_process_program},
     ssa::{
         model::{
-            EntityId, EntityType, Function, Instruction, LoanId, LoanKind, Operation, Origin,
-            PlaceAccess, TerminatorKind,
+            EntityId, EntityType, Function, Instruction, InstructionId, LoanId, LoanKind,
+            Operation, Origin, PlaceAccess, TerminatorKind,
         },
         refine::route_gate_trace::map_boundary,
         verify::verify_program,
@@ -398,7 +398,31 @@ fn inspect(case: Case, root: &str, path: &str, text: &str) {
                     .iter()
                     .all(|(&label, rows)| label == "refine" || !rows.contains(&origin))
             );
-            physical(method, span(call), span(receiver), span(key), case);
+            let flag_span = (case == Case::Conditional).then(|| {
+                let [flag_span] = ast
+                    .expressions()
+                    .iter()
+                    .filter_map(|(_, node)| {
+                        (matches!(node.payload(), Expression::Name)
+                            && sources.slice(node.span()) == Ok("flag")
+                            && method_span.start() <= node.span().start()
+                            && node.span().end() <= method_span.end())
+                        .then_some(node.span())
+                    })
+                    .collect::<Vec<_>>()[..]
+                else {
+                    panic!("one actual flag use")
+                };
+                flag_span
+            });
+            physical(
+                method,
+                span(call),
+                span(receiver),
+                span(key),
+                case,
+                flag_span,
+            );
             println!(
                 "Row13 {case:?} {root}: STRICT verified Refine + physical; native not executed"
             );
@@ -424,7 +448,14 @@ fn inspect(case: Case, root: &str, path: &str, text: &str) {
     }
 }
 
-fn physical(method: &Function, call: Span, receiver: Span, key: Span, case: Case) {
+fn physical(
+    method: &Function,
+    call: Span,
+    receiver: Span,
+    key: Span,
+    case: Case,
+    flag_span: Option<Span>,
+) {
     let entry = method.block(method.entry_block().expect("entry")).unwrap();
     let EntityId::Loan(incoming) = entry.parameters[0] else {
         panic!("incoming receiver loan");
@@ -444,19 +475,20 @@ fn physical(method: &Function, call: Span, receiver: Span, key: Span, case: Case
         let [_, flag] = entry.parameters.as_slice() else {
             panic!("incoming receiver and Boolean flag")
         };
-        let (yes, yes_aliases) = conditional_path(method, *flag, true);
-        let (no, _) = conditional_path(method, *flag, false);
-        assert!(!no.iter().any(|row| matches!(
-            row.operation,
-            Operation::MapRequireValue { .. }
-                | Operation::PrintString { .. }
-                | Operation::BorrowBegin { .. }
-                | Operation::BorrowEnd { .. }
-                | Operation::SharedHeapFieldLoan { .. }
-                | Operation::SharedReborrow { .. }
-                | Operation::Drop { .. }
-                | Operation::StringLiteral { .. }
-        )));
+        let flag_span = flag_span.expect("actual authored conditional flag");
+        let (yes, yes_aliases, yes_read) = conditional_path(method, *flag, flag_span, true);
+        let (no, _, no_read) = conditional_path(method, *flag, flag_span, false);
+        assert_eq!(yes_read, no_read, "both paths evaluate the same condition");
+        // The false edge has no authored body. The only possible instruction
+        // on its whole path is the exact flag read used by the branch (or
+        // nothing when the parameter is already a Value). Jumps/Unit return
+        // are checked separately by conditional_path. Fail closed on any
+        // other instruction, even apparently pure or unrelated operations.
+        assert_eq!(
+            no.iter().map(|row| row.id).collect::<Vec<_>>(),
+            no_read.into_iter().collect::<Vec<_>>(),
+            "false path may only read its actual flag: {no:?}"
+        );
         assert_eq!(
             method
                 .instructions
@@ -619,16 +651,19 @@ fn canonical(
 fn conditional_path(
     method: &Function,
     flag: EntityId,
+    flag_span: Span,
     take: bool,
 ) -> (
     Vec<&Instruction>,
     std::collections::BTreeMap<EntityId, EntityId>,
+    Option<InstructionId>,
 ) {
     let mut block = method.entry_block().unwrap();
     let mut visited = std::collections::BTreeSet::new();
     let mut aliases = std::collections::BTreeMap::new();
     let mut rows = Vec::new();
     let mut split = false;
+    let mut flag_read = None;
     loop {
         assert!(visited.insert(block), "acyclic authored if");
         let current = method.block(block).unwrap();
@@ -661,6 +696,8 @@ fn conditional_path(
                         matches!(read.operation, Operation::Read { source: PlaceAccess::Loan(loan) }
                         if canonical(&aliases, EntityId::Loan(loan)) == flag)
                     );
+                    assert_eq!(read.origin, Origin::Source(flag_span));
+                    flag_read = Some(read.id);
                 }
                 assert_ne!(when_true.target, when_false.target);
                 if take { when_true } else { when_false }
@@ -668,7 +705,7 @@ fn conditional_path(
             TerminatorKind::Return { values } => {
                 assert!(values.is_empty(), "Unit exits");
                 assert!(split, "actual flag split reached");
-                return (rows, aliases);
+                return (rows, aliases, flag_read);
             }
             other => panic!("unexpected conditional route terminator {other:?}"),
         };
