@@ -282,10 +282,9 @@ impl Checker<'_, '_> {
             if self.copyability_of(key_ty) == Copyability::MoveOnly
                 && self.inputs.is_field_projection(key)
             {
-                return match self.temporary_field_operand(key, key_ty) {
-                    Some(ok) => ok,
-                    None => self.shared_field_read_type(key, None) == Some(key_ty),
-                };
+                return self
+                    .temporary_field_operand(key, key_ty)
+                    .unwrap_or_else(|| self.shared_field_read_type(key, None) == Some(key_ty));
             }
         }
         self.map_query_key(key, key_ty)
@@ -375,10 +374,9 @@ impl Checker<'_, '_> {
         if self.move_only_key_as_nullable(key, key_ty) {
             return self.lent_nullable_key(key, key_ty) || self.temporary_key(key);
         }
-        // `mk().n in m`：字段按值读出，父对象由查询完成点析构。
-        if let Some(field) = self
-            .expression_type(key)
-            .filter(|field| self.copyability_of(*field) == Copyability::Copyable)
+        // `mk().n in m`：可复制字段按值读出，父对象由查询完成点析构。
+        if self.copyability_of(key_ty) == Copyability::Copyable
+            && let Some(field) = self.expression_type(key)
             && let Some(ok) = self.temporary_field_operand(key, field)
         {
             return ok && self.key_or_nothing(key, key_ty);
@@ -399,8 +397,12 @@ impl Checker<'_, '_> {
     fn map_field_key(&mut self, key: ExpressionId, key_ty: UnitTypeId) -> bool {
         self.copyability_of(key_ty) != Copyability::Copyable
             && self.expression_type(key) == Some(key_ty)
-            && self.inputs.stable_field_place(key)
-            && self.shared_field_read_type(key, None) == Some(key_ty)
+            && self
+                .temporary_field_operand(key, key_ty)
+                .unwrap_or_else(|| {
+                    self.inputs.stable_field_place(key)
+                        && self.shared_field_read_type(key, None) == Some(key_ty)
+                })
     }
 
     /// MoveOnly 的 `T` 用于 `T?` 键。

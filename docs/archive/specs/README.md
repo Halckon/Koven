@@ -1495,3 +1495,4 @@
 - [SPEC-1524](1524-v1-recursive-container-storage.md)：枚举、值类与普通 class 经容器递归
 - [SPEC-1525](1525-v1-n03-nullable-owner-fields.md)：普通 `class` 的可空堆字段与可空借用实参
 - [SPEC-1560](1560-v1-single-nullable-layout.md)：一个程序里 `V?` 只有一种布局
+- [SPEC-1563](1563-v1-place-and-temporary-operands.md)：字段、元素与临时对象作操作数和循环来源

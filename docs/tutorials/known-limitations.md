@@ -222,165 +222,26 @@ fun mk(own x: C): () -> Unit = move { println(x.name) }
 fun main(): Unit { val f = mk(C("a")); f() }
 ```
 
-## 字段、元素与临时对象
-
-### 方法内用 `borrow val` 借 `this` 的字段
-
-```koven limit-borrow-this-field
-class C(val xs: List<Int>) { fun f(): Int { borrow val q = this.xs
-        return q.size } }
-fun main(): Unit { val c = C(listOf(1, 2)); println("${c.f()}") }
-```
-
-绕行：
-
-```koven fix-borrow-this-field
-class C(val xs: List<Int>) { fun f(): Int { return this.xs.size } }
-fun main(): Unit { val c = C(listOf(1, 2)); println("${c.f()}") }
-```
-
-### `Rc<值类>` 直接读标量字段
-
-```koven limit-rc-value-class-field
-value class V(val n: Int)
-fun main(): Unit { val x = Rc(V(5))
-    println("${x.value.n}") }
-```
-
-绕行：
-
-```koven fix-rc-value-class-field
-class V(val n: Int)
-fun main(): Unit { val x = Rc(V(5))
-    println("${x.value.n}") }
-```
-
-### 临时对象的字段作 Map 键
-
-```koven limit-temporary-key-field
-class C(val n: Int)
-fun mk(): C = C(1)
-fun main(): Unit { val m = mapOf(1 to 2)
-    println("${mk().n in m}") }
-```
-
-绕行：
-
-```koven fix-temporary-key-field
-class C(val n: Int)
-fun mk(): C = C(1)
-fun main(): Unit { val m = mapOf(1 to 2)
-    val k = mk().n
-    println("${k in m}") }
-```
-
-### 临时对象的字段直接 `.clone()`
-
-```koven limit-temporary-field-clone
-class C(val s: String)
-fun mk(): C = C("a")
-fun main(): Unit { println(mk().s.clone()) }
-```
-
-绕行：
-
-```koven fix-temporary-field-clone
-class C(val s: String)
-fun mk(): C = C("a")
-fun main(): Unit { val c = mk()
-    println(c.s.clone()) }
-```
-
-### 直接查询元素里的 Map
-
-```koven limit-list-of-map-element
-fun main(): Unit { val ms = listOf(mapOf(1 to 2))
-    println("${ms[0].size}") }
-```
-
-绕行：
-
-```koven fix-list-of-map-element
-fun n(m: Map<Int, Int>): Int = m.size
-fun main(): Unit { val ms = listOf(mapOf(1 to 2))
-    println("${n(ms[0])}") }
-```
-
 ## 循环
 
-### 遍历一个元素时整体替换另一个元素
+### 经字段或 `inout` 容器，在遍历一个元素时整体替换另一个元素
 
 ```koven limit-replace-sibling-element
-fun main(): Unit { val g = mutableListOf(mutableListOf(1), mutableListOf(2))
-    for (x in g[0]) { g[1] = mutableListOf(x, 9) }
-    println("${g[1].size}") }
+class H(val g: MutableList<MutableList<Int>>)
+fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
+    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) }
+    println("${h.g[1].size}") }
 ```
 
 绕行：
 
 ```koven fix-replace-sibling-element
-fun main(): Unit { val g = mutableListOf(mutableListOf(1), mutableListOf(2))
+class H(val g: MutableList<MutableList<Int>>)
+fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
     var n = 0
-    for (x in g[0]) { n = x }
-    g[1] = mutableListOf(n, 9)
-    println("${g[1].size}") }
-```
-
-### 外层遍历临时容器、内层遍历字段并 `return`
-
-```koven limit-nested-loop-temporary-source
-class C(val ys: List<Int>)
-fun f(c: C): Int { for (y in listOf(1)) { for (x in c.ys) { return x } }
-    return 9 }
-fun main(): Unit { println("${f(C(listOf(4)))}") }
-```
-
-绕行：
-
-```koven fix-nested-loop-temporary-source
-class C(val ys: List<Int>)
-fun f(c: C): Int { val os = listOf(1)
-    for (y in os) { for (x in c.ys) { return x } }
-    return 9 }
-fun main(): Unit { println("${f(C(listOf(4)))}") }
-```
-
-### 遍历别名的循环内再遍历临时容器并 `return`
-
-```koven limit-nested-literal-loop-alias
-fun f(c: List<Int>): Int { borrow val a = c
-    for (x in a) { for (y in listOf(1)) { return x } }
-    return 9 }
-fun main(): Unit { println("${f(listOf(4))}") }
-```
-
-绕行：
-
-```koven fix-nested-literal-loop-alias
-fun f(c: List<Int>): Int {
-    for (x in c) { for (y in listOf(1)) { return x } }
-    return 9 }
-fun main(): Unit { println("${f(listOf(4))}") }
-```
-
-### `while` 内的 `for` 与分支同时输出插值
-
-```koven limit-while-for-interpolation
-fun main(): Unit { var i = 0
-    while (i < 3) { for (x in listOf(1)) { println("${x}") }
-        if (i == 1) { println("a") }
-        i += 1 } }
-```
-
-绕行：
-
-```koven fix-while-for-interpolation
-fun show(xs: List<Int>): Unit { for (x in xs) { println("${x}") } }
-fun main(): Unit { val xs = listOf(1)
-    var i = 0
-    while (i < 3) { show(xs)
-        if (i == 1) { println("a") }
-        i += 1 } }
+    for (x in h.g[0]) { n = x }
+    h.g[1] = mutableListOf(n, 9)
+    println("${h.g[1].size}") }
 ```
 
 ## 不在本页实测范围内的边界

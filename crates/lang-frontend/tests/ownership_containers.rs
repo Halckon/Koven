@@ -828,5 +828,3 @@ mod remaining_unit;
 
 #[path = "ownership_containers/result_reads.rs"]
 mod result_reads;
-#[path = "ownership_containers/temporary_queries.rs"]
-mod temporary_queries;
