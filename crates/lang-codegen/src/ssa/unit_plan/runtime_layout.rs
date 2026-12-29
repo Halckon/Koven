@@ -125,6 +125,23 @@ fn runtime_storage_depends_on(
     if ty == dependent {
         return Ok(true);
     }
+    if let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty)
+        && (visiting.contains(&ty) || visiting.contains(inner))
+        && matches!(
+            typed.types().get(*inner),
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) if arguments.is_empty()
+                && typed
+                    .signatures()
+                    .declaration(*declaration)
+                    .and_then(|signature| signature.nominal())
+                    .is_some_and(|nominal| nominal.kind() == NominalKind::Class)
+        )
+    {
+        return Ok(false);
+    }
     if !visiting.insert(ty) {
         return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
     }
