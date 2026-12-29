@@ -40,7 +40,7 @@ pub(super) fn select(
             else {
                 return Err(usage());
             };
-            if manifest.to_string_lossy().starts_with('-') {
+            if manifest.is_empty() || manifest.to_string_lossy().starts_with('-') {
                 return Err(usage());
             }
             (std::path::PathBuf::from(manifest), tail)
