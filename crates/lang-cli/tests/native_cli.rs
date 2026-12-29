@@ -115,6 +115,8 @@ mod enum_equality;
 mod hashable_map_keys;
 #[path = "native_cli/inout_lambda_parameters.rs"]
 mod inout_lambda_parameters;
+#[path = "native_cli/inout_move_only_enum.rs"]
+mod inout_move_only_enum;
 #[path = "native_cli/integer_map_keys.rs"]
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
