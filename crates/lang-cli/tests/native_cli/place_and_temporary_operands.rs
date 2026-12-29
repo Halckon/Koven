@@ -117,6 +117,20 @@ fun main() { var m = mutableMapOf(1 to 2)
     );
 }
 
+/// 列表字段的 `in` 走标准库的 `contains`，父对象在比较完成后析构一次。
+#[test]
+fn membership_in_a_temporary_list_field_drops_the_parent_once() {
+    assert_both_native_entries(
+        r#"class C(val xs: List<Int>, val ys: MutableList<String>) { deinit() { println("~C") } }
+fun mk(): C { println("mk"); return C(listOf(1), mutableListOf("a${1}")) }
+fun main() { println("${1 in mk().xs}")
+ if (2 !in mk().xs) { println("no") }
+ println("${"a1" in mk().ys}") }
+"#,
+        b"mk\n~C\ntrue\nmk\n~C\nno\nmk\n~C\ntrue\n",
+    );
+}
+
 /// 查询的另一个操作数提前退出时，已形成的父对象先于外层局部析构。
 #[test]
 fn leaving_a_query_early_drops_the_temporary_once() {

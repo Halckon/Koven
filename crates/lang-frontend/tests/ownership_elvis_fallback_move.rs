@@ -63,6 +63,39 @@ fn a_borrowed_or_projected_fallback_cannot_be_moved() {
     }
 }
 
+/// SPEC-1565：Guide 08、11 规定未声明 `Copyable` 的 `T` 在泛型体内按 MoveOnly 检查。借用形参与接收者的
+/// 字段都不能作结果，与 `x`、`if`、`this.v!!` 相同；非泛型的 MoveOnly 字段也一样。
+#[test]
+fn a_type_parameter_without_copyable_is_not_copied_out_of_a_borrow() {
+    for (function, code) in [
+        (
+            "class G<T>(val v: T?) { fun get(own fb: T): T = this.v ?: fb }",
+            "L0132",
+        ),
+        (
+            "class G<T>(val v: T?) { fun get(own fb: T): T = v ?: fb }",
+            "L0132",
+        ),
+        (
+            "class G(val v: Q?) { fun get(own fb: Q): Q = this.v ?: fb }",
+            "L0132",
+        ),
+        (
+            "fun <T> keep(own a: T?): T? = a\nfun <T> f(own a: T?, b: T): T = keep(a) ?: b",
+            "L0133",
+        ),
+        // 对照：原本就拒绝的同类写法。
+        ("class G<T>(val v: T?) { fun get(): T = this.v!! }", "L0132"),
+        ("fun <T> f(x: T): T = x", "L0133"),
+        (
+            "fun <T> f(c: Boolean, own a: T, b: T): T = if (c) a else b",
+            "L0133",
+        ),
+    ] {
+        assert_eq!(codes(function), [code], "{function}");
+    }
+}
+
 /// 合法的移交、Copyable 右侧与只读取右侧内部字段都不受影响。
 #[test]
 fn delivered_and_copyable_fallbacks_stay_accepted() {
@@ -71,8 +104,9 @@ fn delivered_and_copyable_fallbacks_stay_accepted() {
         "fun f(own d: Q): Q { val r = q(0) ?: d; return r }",
         "fun f(own d: Q, k: Int): Unit { if (k == 0) { see(q(k) ?: d) } else { see(d) } }",
         "fun f(d: Int): Int { val r = n(0) ?: d; return r + d }",
-        // 含类型参数的结果代入后可能是 Copyable，仍按读取检查。
-        "class G<T>(val v: T?) { fun get(fallback: T): T = this.v ?: fallback }",
+        "class G<T : Copyable>(val v: T?) { fun get(fallback: T): T = this.v ?: fallback }",
+        "fun <T : Copyable> f(a: T?, b: T): T = a ?: b",
+        "fun <T> keep(own a: T?): T? = a\nfun <T> f(own a: T?, own b: T): T = keep(a) ?: b",
         "fun f(own h: H): Int { val r = n(0) ?: h.q.n; return r + h.q.n }",
     ] {
         assert_eq!(codes(function), Vec::<String>::new(), "{function}");

@@ -187,17 +187,28 @@ fn copyable_results_are_judged_whatever_the_left_operand() {
 }
 
 #[test]
+fn a_temporary_left_operand_moves_the_named_fallback() {
+    // SPEC-1561：左侧是临时值时，移动专属的右侧同样移交给结果。
+    verdicts(&[
+        (
+            "fun f(own r: Res) { val a = mkn() ?: r; eat(r) }",
+            Some(("MOVE_UNAVAILABLE", 44)),
+        ),
+        ("fun f(own r: Res) { look(mkn() ?: r) }", None),
+        (
+            "fun f(own x: Res?) { val a = x ?: mkn() ?: idr(x!!) }",
+            None,
+        ),
+    ]);
+}
+
+#[test]
 fn elvis_shapes_outside_the_frontend_selection_stay_out_of_scope() {
-    // 前端 `elvis_selection` 只为“移动专属、无闭包存储的具名 nullable 局部”建立移出；其余形状两侧
-    // 都按读取检查（右侧 owner 交给结果后仍可用）。宿主按 Guide 消费右侧会比前端更严，在前端
-    // 补齐之前报告范围外（复审）。
+    // 前端 `elvis_selection` 只为“移动专属、无闭包存储的具名 nullable 局部”建立左侧移出；含函数值的
+    // 类型两侧仍按读取检查。左侧触及移动专属跟踪值的其他形状也报告范围外（复审）。
     for function in [
-        "fun f(own r: Res) { val a = mkn() ?: r; eat(r) }",
-        "fun f(own r: Res) { look(mkn() ?: r) }",
         "fun f(own x: Res?, own r: Res) { val a = idn(x) ?: r; eat(r) }",
         "fun f(own x: W?, own y: W) { val a = x ?: y; takew(y) }",
-        // 外层选中、内层（`mkn() ?: ..`）未选中：内层右侧触及移动专属跟踪值。
-        "fun f(own x: Res?) { val a = x ?: mkn() ?: idr(x!!) }",
     ] {
         assert!(projected(function).is_err(), "{function}");
     }

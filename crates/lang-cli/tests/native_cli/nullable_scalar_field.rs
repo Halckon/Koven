@@ -109,7 +109,7 @@ fun <U> logIdentity(own x: U): U {
     println("gen-rhs")
     return x
 }
-class GScore<T>(val v: T?) {
+class GScore<T : Copyable>(val v: T?) {
     fun getOr(fallback: T): T = this.v ?: fallback
     fun getOrVia(own fallback: T): T = this.v ?: logIdentity(fallback)
 }

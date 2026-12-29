@@ -1499,3 +1499,4 @@
 - [SPEC-1562](1562-v1-closure-delivery.md)：闭包与函数值的交付
 - [SPEC-1563](1563-v1-place-and-temporary-operands.md)：字段、元素与临时对象作操作数和循环来源
 - [SPEC-1564](1564-v1-exit-joins-and-case-payloads.md)：汇合后的不返回调用与枚举载荷的借用
+- [SPEC-1565](1565-v1-generic-value-results.md)：泛型体内的 `T` 不从借用中取出

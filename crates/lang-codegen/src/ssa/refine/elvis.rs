@@ -826,8 +826,7 @@ fn branch_exits_balanced(
         })
 }
 
-/// 右侧是具名位置时，前端须已按移交规划它。含类型参数的结果仍按读取规划（SPEC-1561），
-/// 交付它会留下前端还要析构的绑定。
+/// 右侧是具名位置时，只在具体类型上汇合；泛型体内移交的 `T`（SPEC-1565）尚未支持，明确拒绝。
 fn fallback_is_delivered(inputs: &RefineInputs<'_>, right: ExpressionId) -> bool {
     let at = UnitExpressionId::new(inputs.source_unit, position::ungroup_expr(inputs, right));
     inputs.typed.expression_category(at) == Some(ExpressionCategory::Temporary)
