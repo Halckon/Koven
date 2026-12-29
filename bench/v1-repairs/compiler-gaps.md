@@ -1,10 +1,10 @@
 # Koven V1 真实程序复写发现的编译器问题
 
-**建议先处理 4 组所有权检查内部错误，再处理 12 组常见写法失败，最后补 3 组较窄的表达式组合。**
-这 19 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 19 个独立根因。
+**建议先处理 4 组所有权检查内部错误，再处理 12 组常见写法失败，最后补 4 组较窄的表达式组合。**
+这 20 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 20 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
-新增第 19 组来自 clox 错误恢复。保留原编号，按优先级插入 P1 表。
+第 20 组来自 xsv 切片回放。第 05 组新增一个整数实参对照，保留原编号。
 初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
@@ -12,9 +12,12 @@
 |---|---|---|
 | P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
 | P1 · 12 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
-| P2 · 3 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
+| P2 · 4 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
-macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。P0 中仅 03 有两端证据，01、02、04 的最小例只在 macOS 复测。完整统计在文末。
+macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。四组 P0 均已双端复现。01、02、04 的 32 次观测另列。完整统计在文末。
+
+按首次失败阶段统计，前端 5 组，构建 15 组。构建阶段 12 组只见 `UnsupportedNode`，
+2 组只见 `InvalidModel`。第 09 组在不同缩减例中触发两种失败，单列一组。
 
 ### 按真实程序查找
 
@@ -26,7 +29,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | clox | P1 06 列表字段迭代、12 借用与错误传播、19 Map 字段删除 |
 | GoAWK | P1 08 枚举证明、15 字符串构建时遍历载荷 |
 | b3sum、jq | P1 05 条件参数与错误退出 |
-| xsv、LevelDB | P1 11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询 |
+| xsv、LevelDB | P1 05 xsv 退出实参、11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询。P2 20 xsv 的闭包捕获 |
 | 单独缩减的枚举例 | P2 18 括号包裹已判型的接收者 |
 
 同一编号可以涉及多个程序。有些问题来自对真实写法的进一步缩减，不能据此判定整个程序无法运行。
@@ -38,7 +41,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
 | 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
 | 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
-| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–19 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
+| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–20 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
 
 先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
 
@@ -58,7 +61,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 [复测脚本](p0_probes.py)同时覆盖单文件和项目入口。01 对照 [嵌套实参](additional/nested.ko) 和 [浅层实参](additional/shallow.ko)，
 02 对照 [字段键](additional/index.ko) 和 [显式保存键](additional/tempkey.ko)，04 对照 [条件移动](additional/dynamic.ko)
 和 [分支提前返回](additional/resource_helper.ko)。03 复用上面的原书探针。
-16 份补充源码在 macOS 上得到 18 次检查内部错误和 14 次对照运行。04 使用空析构函数，只证明构建和退出行为。
+16 份补充源码在 macOS 和原生 Linux 各得到 18 次检查内部错误和 14 次对照运行。04 使用空析构函数，只证明构建和退出行为。
 
 
 01 的直接写法如下。对照写法把 `entries[i]` 传给 `single(e: Entry, j: Int)`，在函数内调用 `show(e.name,e.posts[j])`。
@@ -124,6 +127,15 @@ fun main(): Unit { work(false) }
 | 15 | GoAWK 路径拼接。[buildString 内直接遍历 parts.success](goawk-probes/direct/split_parts.ko) | 前端已接受载荷，构建报 `UnsupportedNode`。与 08 的类型检查拒绝分属不同阶段 | [先绑定局部量再遍历](goawk-probes/alternative/split_parts.ko)，两个入口均输出 `ab`，无需再创建列表 |
 | 19 | clox 交互解释器。[MutableMap 字段直接删除](map-remove-probes/direct/remove.ko) | 单文件、项目的 `check` 均通过，`build` 均报 `UnsupportedNode`。键值均为 Int 即可复现，无需绑定返回值。与 13 的只读查询分开验收 | [把字段传给 inout 函数](map-remove-probes/alternative/remove.ko)，两种入口均输出 0。增加一次辅助调用，不复制 Map。未单独计时 |
 
+### 第 05 组的整数实参对照
+
+xsv 跳转到带 BOM 的记录后，如果列数不符，需要打印已写出的内容并报告位置。
+[整数加法](lowering/arith_direct.ko)即可复现。函数签名为 `fail(s: String, n: Int): Nothing`，
+调用 `fail("x", 1+1)` 时检查通过，构建报 `InvalidModel`。此例不需要条件字符串或容器。
+[提前计算](lowering/arith_prebound.ko)或[交换形参和实参](lowering/arith_swap.ko)都能运行。
+[改成 Unit 返回](lowering/arith_unitresult.ko)和[首参也改成数字](lowering/arith_numeric.ko)只用于缩小范围。
+实装预先绑定记录号和位置，不额外复制表。这些结果尚不能证明与 05 的其他错误出口同根。
+
 ### 第 19 组的复现与定位
 
 ```kotlin
@@ -152,6 +164,24 @@ clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可
 | 16 | Ledger 容器探针中的 [inout List 下标读取](iteration_probe.py) | 直接读两个元素、下标循环均构建报 `UnsupportedNode`。单读 size 可运行，MutableList 与 Array 的下标版本均输出 3。只读场景去掉 inout。不可用“改下标循环”笼统解决 06 |
 | 17 | Ledger [函数返回值字段链](map_key_probe.py) `make().n.toString()` | 构建报 `UnsupportedNode`。先绑定返回对象或先保存数字字段都输出 3。直接构造 `Value(3L).n.toString()` 已可运行 |
 | 18 | 枚举载荷。[正向判型后加括号](../../docs/archive/specs/1424-v1-survey-repairs.md) | 在 `enum class E { A, B(b: Int) }` 上，`if (x is E.B) return (x).b` 构建报 `UnsupportedNode`，去掉括号后输出 42。与守卫合流丢失证明的旧问题不同 |
+| 20 | xsv 切片。[在 buildString 内创建数组](capture-probes/direct/array.ko)，初始化闭包捕获字符 | `check` 通过，构建报 `UnsupportedNode`。[将字符移到外层](capture-probes/direct/outer.ko)仍失败。[抽取函数](capture-probes/alternative/array.ko)和[无捕获对照](capture-probes/alternative/literal.ko)都输出 a |
+
+### 第 20 组的最小复现
+
+```kotlin
+import koven.text.*
+public fun main(): Unit {
+    println(buildString { b ->
+        val x = 'a'
+        val a = Array<Char>(1) { i -> x }
+        b.append(a[0])
+    })
+}
+```
+
+把数组构造移到 `chars(x: Char)` 后仍由初始化闭包捕获形参，已能运行。
+实际[切片实现](programs/xsv-slice.patch)改为在原字符数组上从记录偏移重新扫描，
+省去原方案的尾部复制。在遇到需要重置 BOM 的索引跳转时仍需重新解析尾部。未测耗时。
 
 ## 哪些已有修复证据
 
@@ -160,7 +190,7 @@ clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可
 - [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
 - 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
 
-## 不计入上述 19 组
+## 不计入上述 20 组
 
 | 类型 | 证据和边界 |
 |---|---|
@@ -179,6 +209,9 @@ clox 需要在对象覆盖原标量时删除旧快照，否则下一次读取可
 ```sh
 d=bench/v1-repairs
 out=$(mktemp -d)
+python3 -B "$d/book_probes.py" "$CLI" "$out/payload.json" --payload
+python3 -B "$d/book_probes.py" "$CLI" "$out/capture.json" --capture
+python3 -B "$d/conditional_exit.py" "$CLI" "$out/arithmetic.json" --arithmetic
 python3 -B "$d/p0_probes.py" "$CLI" "$out/p0.json"
 python3 -B "$d/book_probes.py" "$CLI" "$out/book.json"
 for suite in ledger leveldb clox goawk; do
@@ -202,7 +235,7 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 | conditional_exit 默认 / --ledger | 20 / 14 | 20 次运行，12 次 InvalidModel，2 次 L0088 |
 | xsv | 6 | 2 次运行，4 次 InvalidModel |
 
-第 19 组另行在 macOS ARM64 和原生 Linux x86_64 各运行 4 次。直接写法的单文件构建退出 2、项目构建退出 1，替代写法均构建成功并运行。这 4 次未计入下述历史数据。
+第 19 组另行在 macOS ARM64 和原生 Linux x86_64 各取得 4 条观测。直接写法的单文件构建退出 2、项目构建退出 1，替代写法均构建成功并运行。这 4 次未计入下述历史数据。
 
 表中共 160 次观测，84 次运行，38 次 UnsupportedNode，16 次 InvalidModel，2 次检查内部错误，6 次 L0113，另有 14 次规则或能力边界拒绝。仅 03 属于表内的检查内部错误，另外三组 P0 来自补充复测。
 
@@ -214,9 +247,18 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 [Actions 52467264048](https://github.com/Halckon/Koven/actions/runs/52467264048)
 绑定验证提交 `6160ee90b` 和累计复写 `d1aa588a2`，编译器源码仍与主干 `fcafd69b3` 一致。
 已对照 74 个输入文件摘要和上表全部 160 条观测。两端各条的阶段、诊断分类和运行结果一致，
-包括 03 的两次检查内部错误。补充 43 份源码的 86 次观测仍仅限 macOS，包含 01、02、04。
+包括 03 的两次检查内部错误。补充 43 份源码的 86 次观测中，01、02、04 已在后续批次复核。
 这里的跨平台一致包括错误复现，不表示这些问题已修复。
 
 第 19 组的 [Actions 52481902181](https://github.com/Halckon/Koven/actions/runs/52481902181)
 使用验证提交 `fd5804dbf` 和累计复写 `2bf33b9ba`。已比对两端全部 4 次观测，包含源码摘要、检查与构建状态、失败阶段和替代写法输出。
 详见 [SPEC-1544 回执](../../docs/archive/specs/1544-v1-clox-and-ties.md)。
+
+[原生 Linux 的 P0 补测](../../docs/archive/specs/1545-v1-command-errors.md)用 `f9a083d50`
+验证 `acab118c6`。01、02、04 共 32 条观测与本机一致，18 条内部错误、14 条运行对照。
+这 32 条属于 86 条补充观测的子集。
+
+本批 macOS ARM64 单文件和项目分别测试。第 18 组 6 条观测与原补充材料一致，
+其中[括号接收者](payload-probes/direct/paren.ko)的两次构建失败，去掉括号与重复判型均输出 42。
+第 20 组 8 条观测含 4 次构建失败、4 次对照运行。第 05 组的整数变体 10 条观测含
+2 次构建失败、8 次按预期运行后退出 2。这里的程序退出 2 与编译器内部错误无关。

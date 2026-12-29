@@ -1070,3 +1070,31 @@ python3 -B "$p/countwords_checks.py" "$out/countwords" "$up"
 
 两份路径报告中 `host` 单列，允许保留已知诊断或与上游一致，仍检查状态、双流和意外文件。
 严格项按 [核查表](coverage.md) 统计。所有权检查的直接例与对照另见[编译器问题](compiler-gaps.md)。
+
+## 切片、统计和拓扑排序合并流
+
+按前文生成新目录。设置 `p`、`up`、`CLI`。将 `XSV` 和 `TESTS` 分别指向 xsv `2b4cbaa0`
+同一次锁定 Cargo 构建的命令和测试程序。用独立输出目录反向应用单个补丁得到旧版 tsort，
+全程不改冻结语料。Linux 宿主需提供伪终端。
+
+```sh
+d="$PWD/bench/v1-repairs"
+out=$(mktemp -d)
+"$CLI" build --project "$p/text/project.toml" --entry csvtool.run -o "$out/xsv"
+python3 -B "$d/rust_text.py" xsv-slice "$TESTS" "$XSV" "$out/xsv" "$out/upstream.json"
+python3 -B "$p/slice_cases.py" "$out/xsv" "$XSV" "$out/slice.json"
+python3 -B "$p/index_cases.py" "$out/xsv" "$XSV"
+python3 -B "$p/xsv_stats.py" "$out/xsv" "$XSV"
+python3 -B "$p/xsv_byte_checks.py" "$out/xsv" "$XSV"
+cp "$p/tsort.ko" "$out/"
+(cd "$out" && git apply --no-index -R "$d/programs/tsort-streams.patch")
+"$CLI" build "$out/tsort.ko" -o "$out/previous"
+"$CLI" build "$p/tsort.ko" -o "$out/tsort"
+python3 -B "$p/tsort_stream_checks.py" --build-buffered "$CLI" "$out/buffered"
+python3 -B "$p/tsort_stream_checks.py" "$out/tsort" "$up/sbase/tsort" --buffered "$out/buffered" --baseline "$out/previous"
+```
+
+仅在明确使用 release 版 xsv 时才给统计驱动加 `--release`，额外 4 项触发有符号整数溢出。
+拓扑排序原生与宿主转接分别记录。转接入口以临时源码更换 main 的委托，Python 将实际
+`isatty` 和 `st_blksize` 推得的缓冲大小交给复写程序。它不提供通用 stdio 或终端能力。
+普通输出流和写文件模式仍需通过原有对照。

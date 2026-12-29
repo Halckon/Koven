@@ -15,14 +15,14 @@
 | 领域 | 目标 | 冻结入口 | 转接或扩展 | 回放驱动 | 历史证据与边界 |
 |---|---|---|---|---|---|
 | 算法 | `sort` | `text/linesort.run` | 字节直出，文件转接用 `--bytes-to` | [byte_replay.py](programs/byte_replay.py) | [1444](../../docs/archive/specs/1444-survey-byte-streams.md) macOS 原始字节 27/27。诊断中的文件名仍用 UTF-8。 |
-| 算法 | `tsort` | `tsort.ko` | 直出及 `--bytes-to` | [tsort_checks.py](programs/tsort_checks.py)、[tsort_graph_checks.py](programs/tsort_graph_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 12 组字节、12 组图均验双路径，另验 512 个边集。[1545 路径](programs/tsort_paths.py)两种入口各 51/51。另有 5 条宿主边界单列。 |
+| 算法 | `tsort` | `tsort.ko` | 直出及 `--bytes-to` | [tsort_checks.py](programs/tsort_checks.py)、[tsort_graph_checks.py](programs/tsort_graph_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 12 组字节、12 组图均验双路径，另验 512 个边集。[1545 路径](programs/tsort_paths.py)两种入口各 51/51。[1546 合并流](programs/tsort_stream_checks.py)直写管道 8/24，转接 24/24。 |
 | 数据结构 | `countwords` | `text/countwords.run` | 标准输入，语料经 `normalize.py` 归一 | [countwords_checks.py](programs/countwords_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 十倍语料 32,187 行匹配，允许同频组内换序。1545 目录标准输入与空白边界匹配。超长词拒绝时机与超过 64 MiB 的输入仍有差异。 |
 | 数据结构 | `beanstalkd` → `service` | `network/server.run`（`jobs`） | `jobs --serve` 配合 `--wal` | [wal_replay.py](programs/wal_replay.py)、[wal/replay.py](wal/replay.py) | [1424](../../docs/archive/specs/1424-v1-survey-repairs.md) v5/v7 日志六对交叉恢复通过。旧断言要求无引号，双方均带引号，未验断电。 |
 | POSIX | `wc` | `text/wc.run` | 显式 `--utf8`、`--regular-stdin` | [wc_checks.py](programs/wc_checks.py) | [1528](../../docs/archive/specs/1528-v1-stream-costs.md) 核对 36 条字节、1 条多文件和 33 条 UTF-8 样本，含 0xA0。未读取 POSIXLY_CORRECT。 |
 | POSIX | `cat` | `cat.ko` | 直接写标准输出 | [cat_checks.py](programs/cat_checks.py) | [1527](../../docs/archive/specs/1527-v1-input-replay.md) 33 条命令、60 条扩展和 11 条流与错误对照通过。[1545 路径](programs/cat_paths.py)56/56。每文件整体读入，上限 64 MiB。 |
 | 线程 | `mapreduce` | `mapreduce.ko` | 另验 `--channel`、`--after-join` | [mapreduce_oracle.py](programs/mapreduce_oracle.py) | [1533](../../docs/archive/specs/1533-v1-mapreduce-events.md) 三模式 288 次事件与求和通过。默认模式用写线程串行输出，长行无跨线程原子性保证。 |
 | 线程 | `pigz` → `minigzip` | `codec/gzip.run`（`--parallel`） | 复用冻结入口，解压另有 `gzip.unpigz` | [gzip_checks.py](programs/gzip_checks.py)、[byte_replay.py](programs/byte_replay.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) macOS 复跑 make test 和 13 项独立检查。Linux 未复跑完整配方。 |
-| 文本 | `minigrep` | `text/minigrep.run` | 原样 `minigrep.book`，忽略大小写用 `minigrep.testInsensitive`，冻结入口转接 `--ignore-case` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 原样 CLI 14/20，分支和转接各 14/14。差异为四项环境变量和两项路径诊断。 |
+| 文本 | `minigrep` | `text/minigrep.run` | 原样 `minigrep.book`，忽略大小写用 `minigrep.testInsensitive`，冻结入口转接 `--ignore-case` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 原样 CLI 14/20，分支和转接各 14/14。差异为四项环境变量和两项路径诊断。1543 路径更新后原样 16/20，余下 4 项与环境有关。 |
 | 文本 | `rg` | `./rg.run` | 字节直出，预处理需宿主进程 | [rg_mode_checks.py](programs/rg_mode_checks.py)、[rust_text.py](rust_text.py) | [1473](../../docs/archive/specs/1473-v1-record-replay.md) 344 项模式、143 项字节和 88 项诊断与 Unicode 对照通过。非 UTF-8 文件名原测在 Linux 失败，macOS 提前返回。 |
 | 序列化 | `xsv` | `text/csvtool.run` | 宿主时间传给 `csvtool.timedFrequency`，目录由宿主代建 | [xsv/run.sh](xsv/run.sh) | [1502](../../docs/archive/specs/1502-v1-xsv-join.md) 连接 1,014 项、展开 238 项匹配。索引与错误原生 48/51，分区与拆分原生 16/18，转接后补齐。 |
 | 序列化 | `jq` | `text/jq.run` | macOS 用 `jq.runDarwin`，宿主参数另验 | [jq_files.sh](jq_files.sh) | [1539](../../docs/archive/specs/1539-v1-collection-outputs.md) 各宿主排序 6,267/6,267。上游跨宿主顺序可不同，Linux 连续输入仍有 12/24 条实际路径错误前缀差异。 |
@@ -30,13 +30,13 @@
 | 密码学 | `b3sum` | `b3sum.ko` | 直接 `--raw`，文件转接用 `--raw-to` | [b3_cli_tests.py](programs/b3_cli_tests.py)、[b3_output_checks.py](programs/b3_output_checks.py) | [1490](../../docs/archive/specs/1490-v1-codec-cli-replay.md) 原 CLI 9/9，补充 192/192。仅验功能互操作，未扩展文件名编码或输入上限。 |
 | 二进制与压缩 | `minigzip` | `codec/gzip.run` | 独立流入口 `gzip.minigzip` | [gzip_checks.py](programs/gzip_checks.py)、[inflate_checks.py](programs/inflate_checks.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 与 pigz 共验 22 项命令和四条管线。macOS 另验 15 项，zlib 的 example 系列仍用 C。 |
 | 二进制与压缩 | `pngtest` → `png` | `codec/png.run` | 显式输出路径转接 CTest | [png_filter_checks.py](programs/png_filter_checks.py) | [1490](../../docs/archive/specs/1490-v1-codec-cli-replay.md) 核对四张固定图和合成边界的像素、元数据与滤波，转接两项通过。单参数只读，未要求编码字节相同。 |
-| 解释器 | `lox` | `text/lox.run` | 实时与文件用原入口，录制用 `lox.replay` | [clox/run.sh](clox/run.sh) | [1538](../../docs/archive/specs/1538-v1-clox-captures.md) 固定清单 279/285，含全部 125 个原文件。实时 85/103，录制 103/103，捕获仍有一处失活槽位差异。 |
+| 解释器 | `lox` | `text/lox.run` | 实时与文件用原入口，录制用 `lox.replay` | [clox/run.sh](clox/run.sh) | [1538](../../docs/archive/specs/1538-v1-clox-captures.md) 固定清单 279/285，含全部 125 个原文件。实时 85/103，录制 103/103，1544 修正失活标量后 32 项捕获匹配，对象回收另列。 |
 | 解释器 | `goawk` | `text/goawk.run` | macOS 用 `goawk.runDarwin` | [awk_cli_upstream.py](programs/awk_cli_upstream.py)、[awk_abort_checks.py](programs/awk_abort_checks.py) | [1539](../../docs/archive/specs/1539-v1-collection-outputs.md) 中止与路径 89 条退出和双流均匹配。文件快照仅 42 条匹配，另 47 条按保护规则保留原文件。 |
 | 存储 | `bbolt` | `storage/bolt.info` | 原测走进程桥，字节文件用 `--bytes-to` | [bolt_option_checks.py](programs/bolt_option_checks.py)、[bolt_upstream.py](programs/bolt_upstream.py) | [1532](../../docs/archive/specs/1532-v1-schedules-and-bolt-flags.md) 两种页大小合计 76/76，原版和桥接各 17 个叶测试。未验事务并发和崩溃恢复。 |
 | 存储 | `leveldb` | `storage/logfile.dump` | 另建 `logfile.write`、`logfile.restore` | [leveldb/run.sh](leveldb/run.sh) | [1500](../../docs/archive/specs/1500-v1-leveldb-log.md) 25 组双向互操作，另验 99 个截断点。仅限独占临时目录的离线日志，未复写在线引擎。 |
 | Web | `rust-book` → `service` | `network/server.run`（`web`） | 四线程版 `server.pool` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 五组十个响应逐字节匹配，另验九次复用。主线程保留连接，未验慢读或调度公平性。 |
 | Web | `mongoose` → `service` | `network/server.run`（`static`） | 多连接用 `static --serve` | [http_checks.py](programs/http_checks.py)、[http_schedule.py](programs/http_schedule.py)、[slow_http.py](programs/slow_http.py) | [1459](../../docs/archive/specs/1459-v1-stream-replay.md) 四项交错读取和 32 项条件与范围请求通过。文件读取与内容标记计算仍同步，无全局内存上限。 |
-| 交互 | `kilo` → `events` | `terminal/events.run`（`edit`） | 宿主伪终端转发至 `kilo` | [kilo_checks.py](programs/kilo_checks.py)、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 61/61，含搜索、保存、窗口变化与终端恢复。制表符搜索行的渲染列仍有差异。 |
+| 交互 | `kilo` → `events` | `terminal/events.run`（`edit`） | 宿主伪终端转发至 `kilo` | [kilo_checks.py](programs/kilo_checks.py)、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 61/61，含搜索、保存、窗口变化与终端恢复。1541 搜索与导航再验 46、26 组，均匹配。 |
 | 交互 | `bubbletea` → `events` | `terminal/events.run`（`timer`） | 轨迹用 `timer-trace`，伪终端转发至 `timer-live` | `$p/terminal_cases.py`、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) macOS 核对 66 条轨迹和六种交互。Linux 仅对照固定轨迹摘要。 |
 | 科学计算 | `fft` | `fft.ko` | 直接流和文件，复用 testkiss.py | [fft_upstream.py](programs/fft_upstream.py)、[fft_checks.py](programs/fft_checks.py) | [1459](../../docs/archive/specs/1459-v1-stream-replay.md) 复数、实数各三例最低 91.9 dB，另 132 项至少 90 dB。超出有限 binary32 时拒绝输出，上游可输出无穷。 |
 | 科学计算 | `matmul` | `matmul.ko` | 仅校验副本放宽 `--dump` 尺寸 | [matrix_costs.py](matrix_costs.py) | [1497](../../docs/archive/specs/1497-v1-exchange-patterns.md) 39 种尺寸的完整乘积按 1e-12 容差比对。跨宿主只核对中心值和元素数。 |
@@ -116,3 +116,20 @@ tsort 循环图单独比较双流。合并输出时 `b c c b` 的诊断与顶点
 countwords 的 22 条既有输入、18 条扩展和目录标准输入分别与 Go 对照。同频词允许交换位置。
 目录类型要额外检查标准输入路径，在 Darwin 还可能枚举描述符。只写管道的错误文字和开放管道中
 65536 字节长词的拒绝时机仍有差异。整体读入没有解决流式处理问题。本批未测耗时。
+
+[1545 原生 Linux](../../docs/archive/specs/1545-v1-command-errors.md)也通过上述严格项。
+两条命令的宿主诊断各有 2/5 匹配。仍有差异的是指向普通文件的软链接子路径、循环链接与超长名称。
+
+## SPEC-1546 CSV 切片与统计、拓扑排序输出
+
+- 上游 xsv 的 44 条切片、250 条统计测试在修改前后均通过。[切片差分](programs/slice_cases.py)
+  从 57/280 到 280/280。范围外的坏行不再使切片退出，范围内的首个坏行保留前缀与原版位置。
+  [索引互读](programs/index_cases.py)包含 TSV、非法 UTF-8、索引跳转时的 BOM 以及坏行前的部分索引。
+  复写会读入整个文件并核对所选行偏移，缺少文件修改时间和定位读。未模拟任意损坏索引。
+- [统计](programs/xsv_stats.py)从 27/81 到 81/81。显式任务数决定混合列的数值前缀分块，
+  并发仍按列复制，默认 CPU 数、浮点合并次序和所有 NaN 排列不作一致性承诺。
+  在 macOS 另用 release 原版覆盖 4 条整数溢出。debug 原版会中止，不能将这 4 条计入 debug 结果。
+- tsort 原生直写在管道和文件合并标准错误时各 8/24 与 sbase 一致，另 16 条各自与上轮原生程序逐字节相同。
+  显式转接用 Python 读取输出描述符类型和块大小，Koven 在至多一个块内缓冲。两种合并方式各 24/24，
+  真实伪终端两种入口各 4/4。关闭描述符的诊断和非 glibc Linux 未覆盖。
+- 本批数值为 macOS ARM64 定向结果。分组存在重叠，未做性能测试。
