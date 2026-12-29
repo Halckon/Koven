@@ -299,9 +299,10 @@ pub(super) fn source<'i, 'a>(
                 symbol.kind(),
                 SymbolKind::Variable
                     | SymbolKind::ValueParameter
+                    | SymbolKind::LambdaParameter
                     | SymbolKind::ForBinding
                     | SymbolKind::DestructuringBinding
-            ) || symbol.is_synthetic()
+            ) || (symbol.is_synthetic() && symbol.kind() != SymbolKind::LambdaParameter)
             {
                 return Err(unsupported());
             }

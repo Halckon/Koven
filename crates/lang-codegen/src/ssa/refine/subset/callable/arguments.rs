@@ -258,9 +258,7 @@ impl Checker<'_, '_> {
                     return self.c(fact.narrowed_type()) == parameter
                         && self.reference(root) == Some(fact.symbol())
                         && self.known.contains(&fact.symbol())
-                        && self.view_symbols.contains(&fact.symbol())
-                        && (!self.is_map_remove_symbol(fact.symbol())
-                            || self.is_direct_statement_call(call));
+                        && self.view_symbols.contains(&fact.symbol());
                 }
                 if mode == ParameterMode::Value
                     && let Some(symbol) = self.inputs.narrowed_owner_delivery(

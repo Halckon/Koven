@@ -458,15 +458,7 @@ impl Checker<'_, '_> {
                 };
                 self.view_symbols.extend(when_true);
                 let (reaches_then, reaches_else) = self.condition_outcomes(condition);
-                // 结果类型与函数返回类型一致时，分支尾部可以移走已收窄的 owner，与 `return` 相同。
-                if ty == self.inputs.return_type && self.copyability_of(ty) == Copyability::MoveOnly
-                {
-                    for branch in [Some(then_branch), else_branch].into_iter().flatten() {
-                        let tail = self.callable_branch_tail(branch);
-                        self.owner_tails
-                            .extend(tail.map(|tail| self.id(self.ungrouped(tail))));
-                    }
-                }
+                self.note_owner_tails(ty, [Some(then_branch), else_branch].into_iter().flatten());
                 let outer_runtime_if_arm = self.in_runtime_if_arm;
                 self.in_runtime_if_arm |= reaches_then && reaches_else;
                 let case_mark = self.borrowed_cases.len();
@@ -699,7 +691,6 @@ impl Checker<'_, '_> {
                     && self.copyability_of(narrowed) == Copyability::MoveOnly
                     && self.storage_type(narrowed)
                     && self.inputs.scoped_when_use(self.id(root)).is_none()
-                    && !self.is_map_remove_symbol(symbol)
             })
             .map(|fact| fact.symbol());
         moved.is_some_and(|symbol| self.view_symbols.remove(&symbol))
@@ -707,11 +698,47 @@ impl Checker<'_, '_> {
 
     pub(super) fn returned_nullable_owner(&self, expression: ExpressionId) -> bool {
         let root = self.ungrouped(expression);
+        self.inputs
+            .typed
+            .non_null_use(self.id(root))
+            .is_some_and(|fact| {
+                self.narrowed_owner(root) && self.c(fact.declared_type()) == self.inputs.return_type
+                    || self.c(fact.narrowed_type()) == self.inputs.return_type
+                        && self.movable_narrowed_owner(root)
+            })
+    }
+
+    /// 值位 `if`／`when` 的分支尾部可以整体移走已收窄的 owner，与 `return` 相同。
+    pub(super) fn note_owner_tails(
+        &mut self,
+        ty: UnitTypeId,
+        branches: impl IntoIterator<Item = lang_frontend::ast::StatementId>,
+    ) {
+        if self.copyability_of(ty) == Copyability::MoveOnly {
+            for branch in branches {
+                let tail = self.callable_branch_tail(branch);
+                self.owner_tails
+                    .extend(tail.map(|tail| self.id(self.ungrouped(tail))));
+            }
+        }
+    }
+
+    /// 已收窄的自有可空绑定可以取出载荷：整个绑定随之搬空。
+    fn movable_narrowed_owner(&self, root: ExpressionId) -> bool {
+        self.narrowed_owner(root)
+            && self
+                .inputs
+                .typed
+                .non_null_use(self.id(root))
+                .is_some_and(|fact| self.storage_type(self.c(fact.narrowed_type())))
+    }
+
+    /// `root` 是判空视图仍然有效的自有 MoveOnly 可空绑定。
+    fn narrowed_owner(&self, root: ExpressionId) -> bool {
         let Some(fact) = self.inputs.typed.non_null_use(self.id(root)) else {
             return false;
         };
         let symbol = fact.symbol();
-        let narrowed = self.c(fact.narrowed_type());
         self.reference(root) == Some(symbol)
             && self.known.contains(&symbol)
             && !self.callables.contains(&symbol)
@@ -720,11 +747,7 @@ impl Checker<'_, '_> {
                 Some(ParameterMode::Borrow | ParameterMode::Inout)
             )
             && self.view_symbols.contains(&symbol)
-            && self.copyability_of(narrowed) == Copyability::MoveOnly
-            && (self.c(fact.declared_type()) == self.inputs.return_type
-                || (narrowed == self.inputs.return_type
-                    && self.storage_type(narrowed)
-                    && !self.is_map_remove_symbol(symbol)))
+            && self.copyability_of(self.c(fact.narrowed_type())) == Copyability::MoveOnly
     }
 
     pub(super) fn package_qualifier(&self, expression: ExpressionId) -> bool {
@@ -780,9 +803,8 @@ impl Checker<'_, '_> {
                 let narrowed = self.c(fact.narrowed_type());
                 fact.symbol() == symbol
                     && (self.copyability_of(narrowed) == Copyability::Copyable
-                        || (narrowed == self.inputs.return_type
-                            && self.owner_tails.contains(&self.id(expression))
-                            && self.returned_nullable_owner(expression)))
+                        || (self.owner_tails.contains(&self.id(expression))
+                            && self.movable_narrowed_owner(expression)))
             }
             None => true,
         }
@@ -826,6 +848,7 @@ impl Checker<'_, '_> {
             if super::super::elvis::named_owned_join(self.inputs, expression, left, right).is_some()
             {
                 self.migrated = true;
+                self.owner_tails.insert(self.id(self.ungrouped(right)));
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::owned_call_temporary_join(self.inputs, expression, left, right)
@@ -834,6 +857,7 @@ impl Checker<'_, '_> {
                     .is_some()
             {
                 self.migrated = true;
+                self.owner_tails.insert(self.id(self.ungrouped(right)));
                 return self.expression(left) && self.expression(right);
             }
             if super::super::elvis::returning_call_operand(self.inputs, expression, left, right)

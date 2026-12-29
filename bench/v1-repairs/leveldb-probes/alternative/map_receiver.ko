@@ -1,0 +1,11 @@
+class Replay(val latest: MutableMap<String,String>)
+fun emit(latest: MutableMap<String,String>): Unit {
+    borrow val value = latest.requireValue("a")
+    println(value)
+}
+fun main(): Unit {
+    var m: MutableMap<String,String> = mutableMapOf()
+    m["a"] = "ok"
+    val state = Replay(m)
+    emit(state.latest)
+}

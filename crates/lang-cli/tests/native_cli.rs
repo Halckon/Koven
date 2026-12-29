@@ -64,6 +64,8 @@ mod nullable_text_presence;
 mod nullable_when_copyable;
 #[path = "native_cli/parameterized_main.rs"]
 mod parameterized_main;
+#[path = "native_cli/place_and_temporary_operands.rs"]
+mod place_and_temporary_operands;
 #[path = "native_cli/receiver_capture_closure.rs"]
 mod receiver_capture_closure;
 #[path = "native_cli/resource_member_observation.rs"]
@@ -254,6 +256,8 @@ mod text_bytes;
 mod accepted_source_lowering;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
+#[path = "native_cli/closure_delivery.rs"]
+mod closure_delivery;
 #[path = "native_cli/comparable_scalar_text.rs"]
 mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
@@ -358,6 +362,8 @@ mod net_udp_ipv6;
 mod net_udp_leaks;
 #[path = "native_cli/net_values.rs"]
 mod net_values;
+#[path = "native_cli/nullable_owner_delivery.rs"]
+mod nullable_owner_delivery;
 #[cfg(target_os = "linux")]
 #[path = "native_cli/preload_shim.rs"]
 mod preload_shim;
@@ -367,6 +373,8 @@ mod propagation_operands;
 mod rc_string_operand;
 #[path = "native_cli/recursive_storage.rs"]
 mod recursive_storage;
+#[path = "native_cli/single_nullable_layout.rs"]
+mod single_nullable_layout;
 #[path = "native_cli/std_errors_display.rs"]
 mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]

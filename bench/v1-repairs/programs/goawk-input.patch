@@ -1,0 +1,449 @@
+--- a/text/src/goawk/csv.ko
++++ b/text/src/goawk/csv.ko
+@@ -85,13 +85,16 @@
+     return data
+ }
+
+-fun quoteCSV(s: String, sep: Char): String {
++fun quoteCSV(s: String, sep: Char, crlf: Boolean): String {
+     val a = s.toCharArray()
+     if (a.size == 0) return ""
+     if (!blank(a[0]) && !s.contains(sep.toString()) && !s.contains("\"") && !s.contains("\n") && !s.contains("\r") && s != "\\.") return s.clone()
+     return buildString { b ->
+         b.append('"')
+         for (c in a) {
++            // Go's CSV writer removes CR before emitting CRLF for every LF.
++            if (crlf && c == '\r') continue
++            if (crlf && c == '\n') b.append('\r')
+             if (c == '"') b.append('"')
+             b.append(c)
+         }
+--- a/text/src/goawk/fields.ko
++++ b/text/src/goawk/fields.ko
+@@ -105,14 +105,14 @@
+     store["NF"] = integer(fields.size)
+ }
+
+-fun lineOf(vm: Machine, values: MutableList<Value>, sep: String): String {
++fun lineOf(vm: Machine, values: MutableList<Value>, sep: String, crlf: Boolean): String {
+     return buildString { b ->
+         var i = 0
+         for (v in values) {
+             if (i > 0) b.append(sep)
+             val s = if (v.tag == 1) formattedNumber(vm,vm.ofmt,v.n,true) else text(vm,v)
+-            if (vm.outputMode != "") b.append(quoteCSV(s,vm.outputSep))
+-            else b.append(s)
++            if (vm.outputMode != "") b.append(quoteCSV(s,vm.outputSep,crlf))
++            else b.append(outputPart(s,crlf))
+             i = i+1
+         }
+     }
+@@ -120,7 +120,7 @@
+
+ fun refresh(inout vm: Machine, inout store: MutableMap<String,Value>): Unit {
+     val sep = if (vm.outputMode != "") vm.outputSep.toString() else setting(vm,store,"OFS")
+-    val line = lineOf(vm,vm.fields,sep)
++    val line = lineOf(vm,vm.fields,sep,false)
+     vm.row = vm.str(line)
+     store["NF"] = integer(vm.fields.size)
+ }
+--- a/text/src/goawk/input.ko
++++ b/text/src/goawk/input.ko
+@@ -5,10 +5,33 @@
+ import pattern.*
+
+ fun readFile(path: String): String {
++    val contents = loadFile(path)
++    return when (contents) {
++        is Ok -> contents.success
++        is Err -> problem(inputError(path,contents.error))
++    }
++}
++
++fun inputError(path: String, error: IoError): String {
++    if (error.kind == IoErrorKind.NotFound) return "file "+quoted(charView(path.toCharArray()))+" not found"
++    return error.description.clone()
++}
++
++fun loadFile(path: String): Result<String,IoError> {
+     val contents = File.readBytes(if (path == "-") "/dev/stdin" else path.clone(),67108864)
+     return when (contents) {
+-        is Ok -> decoded(contents.success)
+-        is Err -> problem(contents.error.description)
++        is Ok -> Ok(decoded(contents.success))
++        is Err -> Err(contents.error)
++    }
++}
++
++// File.readBytes reports directories as Other. A zero-entry listing also
++// identifies a nonempty directory without materializing its contents.
++fun isDirectory(path: String): Boolean {
++    val probe = Directory.list(path,0)
++    return when (probe) {
++        is Ok -> true
++        is Err -> probe.error.kind == IoErrorKind.LimitExceeded
+     }
+ }
+
+@@ -24,35 +47,49 @@
+     return true
+ }
+
+-fun openNext(inout vm: Machine, inout store: MutableMap<String,Value>): Boolean {
++fun openNext(inout vm: Machine, inout store: MutableMap<String,Value>): Result<Boolean,String> {
+     val argv = arrayId(&vm,&store,"ARGV")
+     var path = "-"
+     while (true) {
+         if (vm.arg >= asInt(numberOf(vm,global(store,"ARGC")))) {
+-            if (store.contains(":input")) return false
++            if (store.contains(":input")) return Ok(false)
+             break
+         }
+         val key = indexKey(argv,vm.arg.toString())
+         val name = setting(vm,store,key)
+         vm.arg = vm.arg+1
+         if (name == "") continue
+-        if (assigned(&vm,&store,name)) continue
++        // BEGIN or getline may have changed ARGV since options were parsed.
++        if (!vm.noArgVars && assigned(&vm,&store,name)) continue
+         path = name.clone()
+         break
++    }
++    val previousError = store.remove(":readError")
++    if (path == "-" && store.contains(":stdin")) vm.input = arrayOf<Char>()
++    else if (path != "-" && store.contains(emptyFileKey(path))) vm.input = arrayOf<Char>()
++    else {
++        val file = if (path == "-" && vm.relay != "") vm.relay+"/input" else path.clone()
++        val data = loadFile(file)
++        when (data) {
++            is Ok -> vm.input = data.success.toCharArray()
++            is Err -> {
++                val kind = data.error.kind
++                if (kind == IoErrorKind.NotFound || kind == IoErrorKind.PermissionDenied) return Err(inputError(file,data.error))
++                // A local size limit or unknown host error must never run AWK fallback code.
++                if (kind != IoErrorKind.Other || !isDirectory(file)) problem(data.error.description)
++                // The directory opened successfully. Reads fail until nextfile.
++                store[":readError"] = vm.str("error reading from input: read "+path+": is a directory")
++            }
++        }
++        if (path == "-") store[":stdin"] = integer(1)
+     }
+     store[":input"] = integer(1)
+     vm.open = true
+     vm.pos = 0
+-    if (path == "-" && store.contains(":stdin")) vm.input = arrayOf<Char>()
+-    else {
+-        val file = if (path == "-" && vm.relay != "") vm.relay+"/input" else path.clone()
+-        vm.input = readFile(file).toCharArray()
+-        if (path == "-") store[":stdin"] = integer(1)
+-    }
+     store["FILENAME"] = vm.str(path.clone())
+     store["FNR"] = integer(0)
+     val header = store.remove(":header")
+-    return true
++    return Ok(true)
+ }
+
+ class Record(val text: String, val rt: String, val next: Int)
+@@ -147,12 +184,16 @@
+     store[":header"] = integer(1)
+ }
+
+-fun readRecord(inout vm: Machine, inout store: MutableMap<String,Value>): Value {
++fun readRecord(inout vm: Machine, inout store: MutableMap<String,Value>): Result<Value,String> {
+     while (true) {
+         vm.charge()
+         if (!vm.open) {
+-            if (!openNext(&vm,&store)) return nil()
+-        }
++            val opened = openNext(&vm,&store)?
++            if (!opened) return Ok(nil())
++        }
++        // A main-input scan sets RT even on read failure or EOF. Opening failed earlier.
++        store["RT"] = global(store,"RS")
++        if (store.contains(":readError")) return Err(setting(vm,store,":readError"))
+         val rs = setting(vm,store,"RS")
+         val id = if (rs.toCharArray().size > 1) cache(&vm,&store,rs) else -1
+         val r = nextRow(vm,rs,id)
+@@ -168,9 +209,9 @@
+         store["FNR"] = num(numberOf(vm,global(store,"FNR"))+1.0)
+         store["NR"] = num(numberOf(vm,global(store,"NR"))+1.0)
+         store["RT"] = vm.str(r.rt.clone())
+-        return vm.dual(r.text.clone())
+-    }
+-    return nil()
++        return Ok(vm.dual(r.text.clone()))
++    }
++    return Ok(nil())
+ }
+
+ fun nextRow(vm: Machine, rs: String, id: Int): Record {
+--- a/text/src/goawk/main.ko
++++ b/text/src/goawk/main.ko
+@@ -6,12 +6,13 @@
+ import pattern.segment
+
+ class Options(var name: String, var program: String, var fs: String, var files: MutableList<String>, var vars: MutableList<String>,
+-              var chars: Boolean, var input: String, var output: String, var header: Boolean, var newline: String, var outPath: String, var relay: String)
++              var chars: Boolean, var input: String, var output: String, var header: Boolean, var newline: String, var outPath: String, var relay: String,
++              var noArgVars: Boolean)
+
+ fun options(args: Array<String>): Options {
+-    var o = Options("<cmdline>",""," ",mutableListOf(),mutableListOf(),false,"","",false,"\n","","")
++    var o = Options("<cmdline>",""," ",mutableListOf(),mutableListOf(),false,"","",false,"\n","","",false)
+     var i = 0
+-    var file = false
++    var scripts: MutableList<String> = mutableListOf()
+     while (i < args.size) {
+         val s = args[i].clone()
+         if (s == "-" || !s.startsWith("-")) break
+@@ -29,18 +30,20 @@
+         else if (s == "--csv" || s == "-csv") o.input = "csv"
+         else {
+             val a = s.toCharArray()
+-            if (a.size < 2 || !"fFvioN".contains(a[1].toString())) unsupported(s)
++            if (a.size < 2 || !"fEFvioN".contains(a[1].toString())) unsupported(s)
+             var option = segment(a,2,a.size)
+             if (option == "") {
+                 if (i >= args.size) problem("flag needs an argument: "+s)
+                 option = args[i].clone()
+                 i = i+1
+             }
+-            if (a[1] == 'f') {
+-                if (!file) o.name = option.clone()
+-                val source = readFile(option)
+-                o.program = o.program+source+(if (source.endsWith("\n")) "" else "\n")
+-                file = true
++            if (a[1] == 'f' || a[1] == 'E') {
++                scripts.add(option.clone())
++                // -E ends option parsing. The script owns all remaining arguments.
++                if (a[1] == 'E') {
++                    o.noArgVars = true
++                    break
++                }
+             } else if (a[1] == 'F') o.fs = option.clone()
+             else if (a[1] == 'v') o.vars.add(option.clone())
+             else if (a[1] == 'i') o.input = option.clone()
+@@ -52,7 +55,14 @@
+             }
+         }
+     }
+-    if (!file) {
++    // Parse all options before attempting to open the first program file.
++    if (scripts.size > 0) {
++        o.name = scripts[0].clone()
++        for (path in scripts) {
++            val source = readFile(path)
++            o.program = o.program+source+(if (source.endsWith("\n")) "" else "\n")
++        }
++    } else {
+         if (i >= args.size) problem("expected AWK program")
+         o.program = args[i]+(if (args[i].endsWith("\n")) "" else "\n")
+         i = i+1
+@@ -113,7 +123,7 @@
+     val o = options(args)
+     var p = parser(o.name,o.program)
+     val rules = parse(&p)
+-    var vm = machine(o.chars)
++    var vm = machine(o.chars,o.noArgVars)
+     var store: MutableMap<String,Value> = mutableMapOf()
+     resolveAll(p,rules,&store)
+     init(o,&vm,&store)
+--- a/text/src/goawk/output.ko
++++ b/text/src/goawk/output.ko
+@@ -14,6 +14,12 @@
+             prev = c.code
+         }
+     }
++}
++
++// GoAWK translates each print argument and separator independently.
++fun outputPart(own s: String, crlf: Boolean): String {
++    if (crlf) return translate(s)
++    return s
+ }
+
+ fun send(inout vm: Machine, text: String): Unit {
+@@ -36,6 +42,19 @@
+     if (result is Err) problem(result.error.description)
+ }
+
++// An unflushed create/truncate is visible to ARGV readers as an empty file.
++// Keep actual writes at flush/close so a failed script cannot truncate early.
++fun emptyFileKey(path: String): String {
++    if (!path.startsWith("./")) return ":empty:"+path
++    val a = path.toCharArray()
++    var i = 0
++    while (i+1 < a.size && a[i] == '.' && a[i+1] == '/') {
++        i = i+2
++        while (i < a.size && a[i] == '/') { i = i+1 }
++    }
++    return ":empty:"+segment(a,i,a.size)
++}
++
+ fun emit(inout vm: Machine, inout store: MutableMap<String,Value>, op: String, path: String, output: String): Unit {
+     if (op == "" || path == "-" || path == "/dev/stdout") {
+         send(&vm,output)
+@@ -51,9 +70,17 @@
+     val key = ">"+path
+     var prefix = ""
+     if (store.contains(key)) prefix = setting(vm,store,key)
+-    else if (op == ">>") {
+-        val old = File.readBytes(path,67108864)
+-        if (old is Ok) prefix = decoded(old.success)
++    else if (op != "|" && !path.startsWith("/dev/")) {
++        if (op == ">>") {
++            val old = File.readBytes(path,67108864)
++            when (old) {
++                is Ok -> prefix = decoded(old.success)
++                is Err -> {
++                    if (old.error.kind != IoErrorKind.NotFound) problem(old.error.description)
++                    store[emptyFileKey(path)] = integer(1)
++                }
++            }
++        } else store[emptyFileKey(path)] = integer(1)
+     }
+     if (op == "|") store["|"+path] = integer(1)
+     store[key] = vm.str(prefix+output)
+@@ -107,6 +134,7 @@
+             send(&vm,result.data)
+             return result.code
+         }
++        val empty = store.remove(emptyFileKey(path))
+         return redirectedWrite(vm,path,output,"closing")
+     }
+     if (store.contains("<"+path)) {
+@@ -145,7 +173,7 @@
+     if (r is Err) problem("output")
+ }
+
+-fun flushFiles(vm: Machine, store: MutableMap<String,Value>, path: String): Int {
++fun flushFiles(vm: Machine, inout store: MutableMap<String,Value>, path: String): Int {
+     if (path != "" && !store.contains(">"+path)) {
+         val result = stderr.write("error flushing \""+path+"\": not an output file or pipe\n")
+         if (result is Err) problem("stderr")
+@@ -157,6 +185,9 @@
+         if (!store.contains("|"+name)) {
+             val value = setting(vm,store,">"+name)
+             if (redirectedWrite(vm,name,value,"flushing") != 0) status = -1
++            else {
++                val empty = store.remove(emptyFileKey(name))
++            }
+         }
+     }
+     val r = stdout.flush()
+@@ -165,7 +196,7 @@
+
+ fun ioFunction(inout vm: Machine, inout store: MutableMap<String,Value>, name: String, s: String): Value {
+     if (name == "close") return integer(closeStream(&vm,&store,s))
+-    if (name == "fflush") return integer(flushFiles(vm,store,s))
++    if (name == "fflush") return integer(flushFiles(vm,&store,s))
+     val input = if (s == "cat" && vm.relay == "") readFile("-") else ""
+     val result = pipeCommand(vm,s,input)
+     send(&vm,result.data)
+@@ -187,19 +218,29 @@
+             val source = File.readBytes(if (path == "-") file.clone() else path.clone(),67108864)
+             when (source) {
+                 is Ok -> store[key.clone()] = vm.str(decoded(source.success))
+-                is Err -> return Value(-1,0.0,0)
++                is Err -> {
++                    // A local read limit must not enable an AWK fallback that overwrites the input.
++                    if (source.error.kind == IoErrorKind.LimitExceeded) problem(source.error.description)
++                    val failure = Value(-1,0.0,0)
++                    // A directory opened before the read failed. Keep its stream until close().
++                    if (source.error.kind == IoErrorKind.Other && isDirectory(path)) store[key.clone()] = failure
++                    return failure
++                }
+             }
+             if (path == "-") store[":stdin"] = integer(1)
+         }
+     }
+-    val a = setting(vm,store,key).toCharArray()
++    val stream = global(store,key)
++    if (stream.tag < 0) return stream
++    val a = text(vm,stream).toCharArray()
+     val pos = asInt(global(store,"#"+path).n)
+     val rs = setting(vm,store,"RS")
+     val id = if (rs.toCharArray().size > 1) cache(&vm,&store,rs) else -1
+     val r = record(a,pos,rs,vm.regexes,id)
+     if (r.next < 0) return nil()
+     store["#"+path] = integer(r.next)
+-    store["RT"] = vm.str(r.rt.clone())
++    // Only paragraph and regex splitters update RT during a redirected read.
++    if (byteSize(rs) != 1) store["RT"] = vm.str(r.rt.clone())
+     return vm.dual(r.text.clone())
+ }
+
+@@ -208,7 +249,13 @@
+     if (vm.flow != "") return nil()
+     val text = text(vm,path)
+     val target = place(t,n.a,&vm,&store)
+-    val value = if (n.b == 0 && n.c == 0) readRecord(&vm,&store) else redirected(&vm,&store,text,n.c != 0)
++    val value = if (n.b == 0 && n.c == 0) {
++        val record = readRecord(&vm,&store)
++        when (record) {
++            is Ok -> record.success
++            is Err -> return integer(-1)
++        }
++    } else redirected(&vm,&store,text,n.c != 0)
+     if (value.tag <= 0) return integer(value.tag)
+     if (n.a == 0) setRow(&vm,&store,value)
+     else put(&vm,&store,target,value)
+--- a/text/src/goawk/run.ko
++++ b/text/src/goawk/run.ko
+@@ -16,13 +16,14 @@
+     val list = if (count(n) == 1 && kindAt(t,arg(n,0)) == "tuple") arg(n,0) else -1
+     val values = if (list >= 0) argumentsOf(t,t[list],&vm,&store) else argumentsOf(t,n,&vm,&store)
+     if (vm.flow != "") return
++    val crlf = vm.newline == "\r\n" && (n.name == ">" || n.name == ">>")
+     var output = ""
+-    if (n.kind == "printf") output = format(vm,values)
+-    else if (values.size == 0) output = currentLine(vm)+setting(vm,store,"ORS")
++    if (n.kind == "printf") output = outputPart(format(vm,values),crlf)
++    else if (values.size == 0) output = outputPart(currentLine(vm),crlf)+outputPart(setting(vm,store,"ORS"),crlf)
+     else {
+         val sep = if (vm.outputMode != "") vm.outputSep.toString() else setting(vm,store,"OFS")
+         val end = if (vm.outputMode != "") "\n" else setting(vm,store,"ORS")
+-        output = lineOf(vm,values,sep)+end
++        output = lineOf(vm,values,outputPart(sep,crlf),crlf)+outputPart(end,crlf)
+     }
+     val dest = eval(t,n.a,&vm,&store)
+     if (vm.flow != "") return
+@@ -120,7 +121,14 @@
+     phase(t,rules,"BEGIN",&vm,&store)
+     while (records && vm.flow != "exit") {
+         vm.flow = ""
+-        val value = readRecord(&vm,&store)
++        val record = readRecord(&vm,&store)
++        val value = when (record) {
++            is Ok -> record.success
++            is Err -> {
++                finish(&vm,&store)
++                problem(record.error)
++            }
++        }
+         if (value.tag == 0) break
+         setRow(&vm,&store,value)
+         for (id in rules) {
+--- a/text/src/goawk/value.ko
++++ b/text/src/goawk/value.ko
+@@ -21,7 +21,7 @@
+
+ class Machine(
+     var strings: MutableList<String>, var fields: MutableList<Value>, var regexes: MutableList<Regex>,
+-    val lower: Array<Int>, val upper: Array<Int>, val chars: Boolean, var row: Value, var flow: String, var result: Value,
++    val lower: Array<Int>, val upper: Array<Int>, val chars: Boolean, val noArgVars: Boolean, var row: Value, var flow: String, var result: Value,
+     var status: Int, var frame: Int, var uid: Int, var steps: Int, var depth: Int,
+     var input: Array<Char>, var pos: Int, var arg: Int, var open: Boolean,
+     var inputMode: String, var outputMode: String, var newline: String, var header: Boolean,
+@@ -57,8 +57,8 @@
+     }
+ }
+
+-fun machine(chars: Boolean): Machine =
+-    Machine(mutableListOf(""),mutableListOf(),mutableListOf(),lowerRanges(),upperRanges(),chars,nil(),"",nil(),
++fun machine(chars: Boolean, noArgVars: Boolean): Machine =
++    Machine(mutableListOf(""),mutableListOf(),mutableListOf(),lowerRanges(),upperRanges(),chars,noArgVars,nil(),"",nil(),
+             0,0,0,0,0,arrayOf<Char>(),0,1,false,"","","\n",false,',',Char(0),',',"%.6g","%.6g","",mutableListOf(),arrayOf<ULong>(),1.0,0,"")
+
+ fun numericText(s: String, strict: Boolean): Decimal {

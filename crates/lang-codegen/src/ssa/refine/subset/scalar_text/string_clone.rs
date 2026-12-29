@@ -27,7 +27,7 @@ impl Checker<'_, '_> {
             Some(lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Temporary(
                 owner,
             )) => Some(*owner),
-            _ => None,
+            _ => self.temporary_operand_parent(receiver),
         };
         let active_payload = self
             .inputs

@@ -1,0 +1,6 @@
+class Descriptor(val live: MutableMap<Int,Int>)
+fun emit(live: MutableMap<Int,Int>): Unit = println(live.size.toString())
+fun main(): Unit {
+    val catalog = Descriptor(mutableMapOf<Int,Int>())
+    emit(catalog.live)
+}

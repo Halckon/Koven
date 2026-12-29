@@ -1,0 +1,10 @@
+fun missing(probe: Result<Int, Int>): Boolean {
+    if (probe is Err && probe.error == 1) return true
+    return false
+}
+
+fun main(): Unit {
+    println(if (missing(Ok(0))) "1" else "0")
+    println(if (missing(Err(1))) "1" else "0")
+    println(if (missing(Err(2))) "1" else "0")
+}

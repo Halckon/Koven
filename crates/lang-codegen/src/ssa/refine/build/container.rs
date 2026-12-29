@@ -487,6 +487,7 @@ impl Builder<'_, '_> {
             .inputs
             .has_shared_field_operand_loan(expression, receiver)
             || self.inputs.get_or_null_field_receiver(expression, receiver)
+            || self.inputs.field_chain_temporary(receiver).is_some()
         {
             let root = self.ungrouped_expr(receiver)?;
             if self.is_enum_projection(root) {

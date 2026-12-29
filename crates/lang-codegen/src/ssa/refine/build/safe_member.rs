@@ -208,11 +208,14 @@ impl Builder<'_, '_> {
                     .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             }
             None if !self.move_only(receiver_type) => self.copyable_read(symbol, receiver_span),
-            None if self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type) => self
-                .borrowed
-                .get(&symbol)
-                .copied()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span)),
+            None if self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
+                || self.inputs.borrowed_nullable_inline_inner(symbol) == Some(inner_type) =>
+            {
+                self.borrowed
+                    .get(&symbol)
+                    .copied()
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
+            }
             None => Err(error(LoweringErrorKind::MissingFact, span)),
         }
     }

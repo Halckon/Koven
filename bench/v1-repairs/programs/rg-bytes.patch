@@ -1,0 +1,664 @@
+--- a/search/rg/rg.ko
++++ b/search/rg/rg.ko
+@@ -29,7 +29,7 @@
+     var start = -1
+     var end = -1
+     for (p in pats) {
+-        val m = find(p,chars,from,whole,word)
++        val m = wireMatch(p,chars,from,whole,word,false)
+         if (m.start >= 0 && (start < 0 || m.start < start)) {
+             start = m.start
+             end = m.end
+@@ -47,7 +47,8 @@
+     if (!all && !words && !offsets && o.has("fixed-strings") && o.get("case","") == "") {
+         borrow val texts = o.patterns
+         for (text in texts) {
+-            if ((whole && text == line) || (!whole && line.contains(text))) {
++            val bytes = literalBytes(text)
++            if ((whole && bytes == line) || (!whole && line.contains(bytes))) {
+                 hits.add(Hit(0,0))
+                 break
+             }
+@@ -101,9 +102,9 @@
+ }
+
+ fun prefix(o: Config, name: String, number: Int, column: Int, offset: Int, context: Boolean): String {
+-    val sep = if (context) separator(o.get("field-context-separator","-")) else separator(o.get("field-match-separator",":"))
++    val sep = literalBytes(if (context) separator(o.get("field-context-separator","-")) else separator(o.get("field-match-separator",":")))
+     var s = ""
+-    if (name != "" && !o.has("heading")) s = paint(name,"path",o) + (if (o.has("null")) "\0" else sep.clone())
++    if (name != "" && !o.has("heading")) s = paint(literalBytes(name),"path",o) + (if (o.has("null")) "\0" else sep.clone())
+     val col = o.has("column") || (o.has("vimgrep") && !o.has("no-column"))
+     if ((o.has("line-number") || o.has("pretty") || o.has("vimgrep") || col) && !o.has("no-line-number")) s = s + paint("${number}","line",o) + sep
+     if (col && column > 0) s = s + paint("${column}","column",o) + sep
+@@ -111,14 +112,44 @@
+     return s
+ }
+
+-fun shorten(line: String, o: Config, count: Int, context: Boolean): String {
++// A line keeps its actual terminator. Synthetic lines and matches without
++// a terminator use the configured one, with no extra bytes in the limit.
++fun terminator(o: Config): String {
++    if (o.has("null-data")) return "\0"
++    return if (o.has("crlf")) "\r\n" else "\n"
++}
++
++fun shorten(line: String, o: Config, count: Int, context: Boolean, ending: String): String {
+     val limit = o.num("max-columns",0)
+     val text = if (o.has("trim")) line.trimStart() else line.clone()
+-    if (limit == 0 || text.byteLength() <= limit) return text
++    if (limit == 0 || byteSize(text)+ending.byteLength() <= limit) {
++        return text + (if (ending == "") terminator(o) else ending.clone())
++    }
++    return omitted(text,o,count,context,limit) + terminator(o)
++}
++
++// A literal Unicode scalar can occupy several escaped byte markers.
++// Count it once and keep its complete byte sequence in the preview.
++fun previewEnd(text: String, chars: Array<Char>, limit: Int): Int {
++    if (byteSize(text) == text.byteLength()) return if (chars.size < limit) chars.size else limit
++    val bytes = asBytes(text)
++    var i = 0
++    var pos = 0
++    var count = 0
++    while (i < chars.size && count < limit) {
++        val n = width(scalar(bytes,pos))
++        pos = pos+n
++        i = i+(if (isByte(chars[i])) n else 1)
++        count = count+1
++    }
++    return i
++}
++
++fun omitted(text: String, o: Config, count: Int, context: Boolean, limit: Int): String {
+     if (o.has("max-columns-preview")) {
+         val a = text.toCharArray()
+-        if (a.size <= limit) return text
+-        val visible = segment(a,0,limit)
++        val stop = previewEnd(text,a,limit)
++        val visible = segment(a,0,stop)
+         if (o.has("vimgrep") || o.has("only-matching")) return visible + " [... 0 more matches]"
+         if (o.has("multiline") || o.has("replace-enabled") || o.has("column") || o.get("color","") == "always") {
+             val plural = if (count == 1) "" else "es"
+@@ -127,23 +158,24 @@
+         return visible + " [... omitted end of long line]"
+     }
+     if (context) return "[Omitted long context line]"
+-    if (!o.has("replace-enabled") && !o.has("column") && !o.has("multiline")) return "[Omitted long matching line]"
+-    val plural = if (count == 1) "" else "es"
+-    return "[Omitted long line with ${count} match" + plural + "]"
++    if (o.has("only-matching") || (!o.has("replace-enabled") && !o.has("column") && !o.has("vimgrep") && !ansi(o))) {
++        return "[Omitted long matching line]"
++    }
++    return "[Omitted long line with ${count} matches]"
+ }
+
+ fun display(o: Config, pats: MutableList<Regex>, name: String, line: String, number: Int, offset: Int,
+             hits: MutableList<Hit>, context: Boolean, eol: String): String {
+     if (context || hits.size == 0) {
+         val p = prefix(o,name,number,0,offset,context)
+-        return p + shorten(line,o,hits.size,context) + eol
++        return p + shorten(line,o,hits.size,context,eol)
+     }
+     val only = o.has("only-matching")
+     val each = only || o.has("vimgrep")
+     val replace = o.has("replace-enabled")
+-    val value = o.get("replace","")
++    val value = literalBytes(o.get("replace",""))
+     if (!each && !replace && !o.has("column") && !ansi(o)) {
+-        return prefix(o,name,number,1,offset,false) + shorten(line,o,hits.size,false) + eol
++        return prefix(o,name,number,1,offset,false) + shorten(line,o,hits.size,false,eol)
+     }
+     val chars = line.toCharArray()
+     var result = ""
+@@ -154,13 +186,13 @@
+     for (hit in hits) {
+         val start = hit.start
+         val end = hit.end
+-        val bytes = segment(chars,0,start).byteLength()
++        val bytes = byteSize(segment(chars,0,start))
+         val s = segment(chars,start,end)
+         val sub = if (replace) substitute(pats,chars,hit,value,o) else s.clone()
+         if (each) {
+             val p = prefix(o,name,number,bytes+1,offset+(if (only) bytes else 0),false)
+             val section = if (only && limit == 0) paint(sub,"match",o) else if (only) sub.clone() else line.clone()
+-            result = result + p + shorten(section,o,hits.size,false) + eol
++            result = result + p + shorten(section,o,hits.size,false,if (only) "" else eol.clone())
+         } else {
+             if (leader == "") leader = prefix(o,name,number,bytes+1,offset,false)
+             result = result + segment(chars,cursor,start)
+@@ -172,20 +204,20 @@
+     if (!each) {
+         val rest = result + segment(chars,cursor,chars.size)
+         val n = if (o.has("max-columns-preview")) hidden else hits.size
+-        result = leader + shorten(rest,o,n,false) + eol
++        result = leader + shorten(rest,o,n,false,eol)
+     }
+     return result
+ }
+
+ fun rawOutput(s: String, o: Config): Unit {
+-    if (o.has("host-raw")) {
+-        val status = stdout.write(s)
+-        if (status is Err) exitProcess(2)
+-    } else output(s)
++    // The frozen host relay still expects the private byte markers.
++    val status = if (o.has("host-raw") || byteSize(s) == s.byteLength()) stdout.write(s)
++                 else stdout.writeBytes(asBytes(s))
++    if (status is Err) exitProcess(2)
+ }
+
+ fun output(s: String): Unit {
+-    val result = stdout.write(printable(s))
++    val result = stdout.write(s)
+     if (result is Err) exitProcess(2)
+ }
+
+@@ -214,7 +246,7 @@
+     val pass = o.has("passthru")
+     val max = o.num("max-count",2147483647)
+     val delim = if (o.has("null-data")) "\0" else "\n"
+-    val eol = if (o.has("crlf")) "\r\n" else delim.clone()
++    val crlf = o.has("crlf") && !o.has("null-data")
+     if (bin.skip && (bin.stop == 0 || counts || without)) return Outcome(false,0,0,0,0L)
+     val split = text.split(delim)
+     val lines = when (split) {
+@@ -236,7 +268,9 @@
+         val n = byteSize(raw)
+         val suppress = bin.offset >= 0 && offset+n+1 > bin.stop
+         if (suppress && (bin.skip || (matches > 0 && !counts && !stats))) break
+-        val line = if (o.has("crlf") && raw.endsWith("\r")) cut(raw,0,raw.byteLength()-1) else raw.clone()
++        val paired = crlf && i+1 < lines.size && raw.endsWith("\r")
++        val eol = if (paired) "\r\n" else if (i+1 < lines.size) delim.clone() else ""
++        val line = if (paired) cut(raw,0,raw.byteLength()-1) else raw.clone()
+         if (!pass && matches >= max && i > last) break
+         val hits = spans(line,pats,o)
+         val selected = matches < max && ((hits.size != 0) != invert)
+@@ -253,7 +287,10 @@
+             if (from <= emitted) from = emitted+1
+             if (context && emitted >= 0 && from > emitted+1 && !o.has("no-context-separator")) output(separator(o.get("context-separator","--")) + "\n")
+             while (from < i) {
+-                rawOutput(display(o,pats,name,lines[from],from+1,offsets[from],hits,true,eol),o)
++                val prev = lines[from].clone()
++                val pair = crlf && prev.endsWith("\r")
++                val body = if (pair) cut(prev,0,prev.byteLength()-1) else prev.clone()
++                rawOutput(display(o,pats,name,body,from+1,offsets[from],hits,true,if (pair) "\r\n" else delim.clone()),o)
+                 from = from+1
+             }
+             rawOutput(display(o,pats,name,line,i+1,offset,hits,!selected,eol),o)
+--- a/search/rg/blocks.ko
++++ b/search/rg/blocks.ko
+@@ -41,6 +41,14 @@
+     }
+     if (lo > 0 && lo == r.size() && r.chars[pos-1] != r.delimiter) return lo-1
+     return lo
++}
++
++fun rowEnding(r: Rows, i: Int, crlf: Boolean): String {
++    if (i >= r.size()) return ""
++    val end = r.offset(i+1)
++    if (r.chars[end-1] != r.delimiter) return ""
++    if (crlf && end > r.offset(i)+1 && r.chars[end-2] == '\r') return "\r\n"
++    return "${r.delimiter}"
+ }
+
+ fun rowText(r: Rows, i: Int, crlf: Boolean): String {
+@@ -115,23 +123,25 @@
+     }
+ }
+
+-fun pieces(s: String, first: Int, offset: Int, col: Int, name: String, n: Int, o: Config): Unit {
++fun pieces(s: String, first: Int, offset: Int, col: Int, name: String, n: Int, o: Config, matchedRows: Boolean): Unit {
+     val delim = if (o.has("null-data")) '\0' else '\n'
+     val part = rows(s,delim)
+-    val crlf = o.has("crlf")
+-    val eol = if (crlf) "\r\n" else "${delim}"
++    val crlf = o.has("crlf") && !o.has("null-data")
+     var j = 0
+     while (j < part.size() || j == 0) {
+         val line = if (s == "") "" else rowText(part,j,crlf)
+-        val head = prefix(o,name,first+j+1,if (j == 0) col else 1,offset+part.byte(j),false)
+-        rawOutput(head + shorten(line,o,n,false) + eol,o)
++        // Every row of a multiline -o match reports that match's start.
++        val column = if (matchedRows || j == 0) col else 1
++        val at = if (matchedRows) offset else offset+part.byte(j)
++        val head = prefix(o,name,first+j+1,column,at,false)
++        val ending = if (matchedRows) "" else rowEnding(part,j,crlf)
++        rawOutput(head + shorten(line,o,n,false,ending),o)
+         j = j+1
+     }
+ }
+
+-fun textBlock(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>, name: String, context: Boolean): Unit {
+-    val crlf = o.has("crlf")
+-    val eol = if (crlf) "\r\n" else "${r.delimiter}"
++fun textBlock(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>, name: String, context: Boolean, origin: Int): Unit {
++    val crlf = o.has("crlf") && !o.has("null-data")
+     val replace = o.has("replace-enabled")
+     if (!context && (o.has("only-matching") || o.has("vimgrep"))) {
+         var k = b.lo
+@@ -142,15 +152,17 @@
+             if (o.has("only-matching")) {
+                 val stop = hits[k].end
+                 val part = if (replace) replacement(r,hits[k],o,pats) else segment(r.chars,pos,stop)
+-                pieces(part,i,r.byte(i)+col-1,col,name,1,o)
++                val at = r.byte(i)+col-1
++                val multi = crossesLine(pats,r.delimiter)
++                pieces(part,i,at,if (multi) at-origin+1 else col,name,1,o,multi)
+             } else {
+                 val part = rowText(r,i,crlf)
+-                rawOutput(prefix(o,name,i+1,col,r.byte(i),false) + shorten(part,o,1,false) + eol,o)
++                rawOutput(prefix(o,name,i+1,col,r.byte(i),false) + shorten(part,o,1,false,rowEnding(r,i,crlf)),o)
+             }
+             k = k+1
+         }
+     } else if (!context && replace) {
+-        pieces(rewritten(r,hits,b,o,pats),b.first,r.byte(b.first),1,name,b.hi-b.lo,o)
++        pieces(rewritten(r,hits,b,o,pats),b.first,r.byte(b.first),1,name,b.hi-b.lo,o,false)
+     } else {
+         var i = b.first
+         var k = b.lo
+@@ -162,7 +174,7 @@
+             val pos = if (k < b.hi) hits[k].start else end
+             if (pos > start && pos < end) col = byteSize(segment(r.chars,start,pos))+1
+             val part = rowText(r,i,crlf)
+-            rawOutput(prefix(o,name,i+1,col,r.byte(i),context) + shorten(part,o,b.hi-b.lo,context) + eol,o)
++            rawOutput(prefix(o,name,i+1,col,r.byte(i),context) + shorten(part,o,b.hi-b.lo,context,rowEnding(r,i,crlf)),o)
+             i = i+1
+         }
+     }
+@@ -176,7 +188,7 @@
+ }
+
+ fun replacement(r: Rows, h: Hit, o: Config, pats: MutableList<Regex>): String {
+-    val format = o.get("replace","")
++    val format = literalBytes(o.get("replace",""))
+     if (o.has("multiline") && !o.has("line-regexp")) return substitute(pats,r.chars,h,format,o)
+     val i = rowAt(r,h.start)
+     val start = r.offset(i)
+@@ -202,6 +214,7 @@
+     var lines = 0
+     var printed = 0L
+     var emitted = 0
++    var origin = 0
+     val before = o.num("before-context",o.num("context",0))
+     val after = o.num("after-context",o.num("context",0))
+     val pass = o.has("passthru")
+@@ -216,6 +229,8 @@
+             continue
+         }
+         if (selected) {
++            // Consecutive matching rows share one multiline column origin.
++            if (j == 0 || groups[j-1].end != i) origin = r.byte(i)
+             n = n+groups[j].hi-groups[j].lo
+             lines = lines+groups[j].end-i
+             last = if (after >= r.size()-groups[j].end) r.size() else groups[j].end+after
+@@ -233,8 +248,8 @@
+                 if (selected) printed = printed+jsonBlock(r,hits,groups[j],o,pats,filename,false)
+                 else printed = printed+jsonBlock(r,hits,context,o,pats,filename,true)
+             } else {
+-                if (selected) textBlock(r,hits,groups[j],o,pats,name,false)
+-                else textBlock(r,hits,context,o,pats,name,true)
++                if (selected) textBlock(r,hits,groups[j],o,pats,name,false,origin)
++                else textBlock(r,hits,context,o,pats,name,true,origin)
+             }
+             emitted = end
+         }
+--- a/search/rg/input.ko
++++ b/search/rg/input.ko
+@@ -1,5 +1,7 @@
+ package rg
+ import pattern.*
++import runes.scalar
++import runes.width
+ import gzip.gunzip
+ import gzip.unlzw
+ import koven.text.*
+@@ -28,8 +30,7 @@
+         }
+         if (i < a.size) b.append(Char(65533)) else {}
+     }
+-    guardText(text)
+-    return text
++    return literalBytes(text)
+ }
+
+ // JIS X 0208 and single-byte kana. Vendor extensions and JIS X 0212
+@@ -71,8 +72,34 @@
+     }
+ }
+
++// Explicit UTF-8 replaces a maximal ill-formed prefix with one replacement
++// character. Auto and none keep the input bytes for output and offsets.
++fun utf8Text(a: Array<UByte>, start: Int): String {
++    val text = buildString { b ->
++        var i = start
++        while (i < a.size) {
++            val c = scalar(a,i)
++            if (c >= 0) {
++                b.append(Char(c))
++                i = i+width(c)
++                continue
++            }
++            b.append(Char(65533))
++            val x = a[i].toInt()
++            i = i+1
++            if (x < 224 || x > 244 || i == a.size) continue
++            val y = a[i].toInt()
++            if (y < 128 || y >= 192 || (x == 224 && y < 160) || (x == 237 && y >= 160) ||
++                (x == 240 && y < 144) || (x == 244 && y >= 144)) continue
++            i = i+1
++            if (x >= 240 && i < a.size && a[i] >= 128u && a[i] < 192u) i = i+1
++        }
++    }
++    return literalBytes(text)
++}
++
+ fun decodeInput(a: Array<UByte>, encoding: String): String {
+-    if (encoding == "none") return decoded(a)
++    if (encoding == "none") return inputMarkers(a)
+     if (encoding == "sjis" || encoding == "shift_jis" || encoding == "shift-jis") return japanese(a,true)
+     if (encoding == "euc-jp") return japanese(a,false)
+     val auto = encoding == "auto"
+@@ -85,8 +112,10 @@
+         if (first == 65279) return utf16(a,2,false)
+         if (!auto) return utf16(a,0,little)
+     }
+-    val s = decoded(a)
+-    if (first == 61371 && a.size >= 3 && a[2].toInt() == 191) return cut(s,3,s.byteLength())
++    val bom = first == 61371 && a.size >= 3 && a[2].toInt() == 191
++    if (!auto) return utf8Text(a,if (bom) 3 else 0)
++    val s = inputMarkers(a)
++    if (bom) return cut(s,3,s.byteLength())
+     return s
+ }
+
+@@ -103,13 +132,26 @@
+     return decodeInput(part,encoding)
+ }
+
+-fun printable(s: String): String {
++// Names, replacement literals and field separators are real UTF-8.
++// Escape only the private scalars that overlap the raw byte alphabet.
++fun literalBytes(s: String): String {
+     if (byteSize(s) == s.byteLength()) return s.clone()
+     return buildString { b ->
+         for (c in s.toCharArray()) {
+-            b.append(if (isByte(c)) Char(65533) else c)
+-        }
+-    }
++            if (isByte(c)) {
++                for (v in c.toString().toBytes()) { b.append(asByte(v.toInt())) }
++            } else b.append(c)
++        }
++    }
++}
++
++// Preserve malformed bytes and encode genuine private-use scalars as
++// their four UTF-8 bytes. Unlike a malformed byte, the latter still form
++// one valid Unicode scalar when matched or serialized as JSON.
++fun inputMarkers(data: Array<UByte>): String {
++    val text = decodeUtf8(data)
++    if (text is Ok && byteSize(text.success) == text.success.byteLength()) return text.success
++    return markedText(data)
+ }
+
+ // The buffered grep implementation checks for a NUL in each 64 KiB
+@@ -136,7 +178,7 @@
+                     part[k-start] = a[k]
+                     k = k+1
+                 }
+-                if (spans(decoded(part),pats,o).size != 0) return Binary(j,start,skip)
++                if (spans(inputMarkers(part),pats,o).size != 0) return Binary(j,start,skip)
+                 j = end
+                 start = j+1
+             }
+@@ -169,7 +211,7 @@
+     val data = asBytes(text)
+     var p = stop
+     while (p > 0 && data[p-1].toInt() != 10) { p = p-1 }
+-    return decoded(Array<UByte>(p) { i -> data[i] })
++    return inputMarkers(Array<UByte>(p) { i -> data[i] })
+ }
+
+ fun convertNul(s: String): String = buildString { b ->
+--- a/search/rg/json.ko
++++ b/search/rg/json.ko
+@@ -5,7 +5,10 @@
+
+ fun jsonData(s: String): String {
+     if (s.byteLength() == byteSize(s)) return "{\"text\":" + quote(s,false) + "}"
+-    return "{\"bytes\":\"" + encode64(asBytes(s)) + "\"}"
++    val bytes = asBytes(s)
++    val decoded = decodeUtf8(bytes)
++    if (decoded is Ok) return "{\"text\":" + quote(decoded.success,false) + "}"
++    return "{\"bytes\":\"" + encode64(bytes) + "\"}"
+ }
+
+ fun submatches(r: Rows, hits: MutableList<Hit>, b: Block, o: Config, pats: MutableList<Regex>): String {
+@@ -36,7 +39,7 @@
+ }
+
+ fun event(kind: String, name: String, fields: String): Long {
+-    val s = "{\"type\":\"" + kind + "\",\"data\":{\"path\":" + jsonData(name) + fields + "}}\n"
++    val s = "{\"type\":\"" + kind + "\",\"data\":{\"path\":" + jsonData(literalBytes(name)) + fields + "}}\n"
+     output(s)
+     return s.byteLength().toLong()
+ }
+--- a/search/rg/replacement.ko
++++ b/search/rg/replacement.ko
+@@ -54,7 +54,7 @@
+ fun substitute(pats: MutableList<Regex>, chars: Array<Char>, hit: Hit, value: String, o: Config): String {
+     if (!value.contains("$")) return value.clone()
+     for (p in pats) {
+-        val m = captures(p,chars,hit.start,o.has("line-regexp"),o.has("word-regexp"),false,false)
++        val m = wireMatch(p,chars,hit.start,o.has("line-regexp"),o.has("word-regexp"),true)
+         if (m.start == hit.start && m.end == hit.end) return interpolate(p,m,chars,value)
+     }
+     return ""
+--- a/search/rg/syntax.ko
++++ b/search/rg/syntax.ko
+@@ -10,27 +10,65 @@
+     return fatal("invalid hex escape")
+ }
+
++// Byte-mode Unicode literals still denote the full UTF-8 sequence.
++// A quantifier belongs to the entire literal, not its last byte.
++fun rawLiteral(c: Char, cls: Boolean): String {
++    if (cls) fatal("Unicode not allowed here")
++    return "(?:" + literalBytes(c.toString()) + ")"
++}
++
++fun invalidEscape(source: String, start: Int, end: Int, message: String): Nothing {
++    val underline = buildString { b ->
++        var i = 0
++        while (i < end) {
++            b.append(if (i < start) ' ' else '^')
++            i = i+1
++        }
++    }
++    return fatal("regex parse error:\n    (?:"+source+")\n       "+underline+"\nerror: "+message)
++}
++
+ // Lower scoped dot-all groups without changing the capture numbering.
+ // The grep caller encloses each alternative in a non-capturing group.
+-fun grepRegex(source: String, raw: Boolean, allowNul: Boolean): String {
++fun grepRegex(source: String, skip: Int, raw: Boolean, allowNul: Boolean): String {
+     val a = source.toCharArray()
+     return buildString { b ->
+         var stack: MutableList<Boolean> = mutableListOf()
+         var depth = 0
+         var dots = false
+         var cls = false
+-        var i = 0
++        var i = skip
+         b.append("(?:")
+         while (i < a.size) {
+             val c = a[i]
+             i = i+1
+-            if (c == '\\' && i < a.size) {
+-                if (a[i] == 'x' && i+2 < a.size && a[i+1] != '{') {
++            if (raw && isByte(c)) b.append(rawLiteral(c,cls))
++            else if (c == '\\' && i < a.size) {
++                if (a[i].code >= 128) invalidEscape(source,i-1,i+1,"unrecognized escape sequence")
++                val braced = i+1 < a.size && a[i+1] == '{'
++                if (a[i] == 'x' && i+2 < a.size && !braced) {
+                     val n = hexDigit(a[i+1])*16+hexDigit(a[i+2])
+                     if (!allowNul && n == 0) fatal("NUL byte in pattern requires --text")
+                     if (raw && n >= 128) b.append(asByte(n))
+                     else b.append(segment(a,i-1,i+3))
+                     i = i+3
++                } else if (a[i] == 'U' || a[i] == 'u' || (braced && a[i] == 'x')) {
++                    val digits = if (a[i] == 'u') 4 else 8
++                    val start = if (braced) i+2 else i+1
++                    var end = start
++                    var code = 0
++                    while (end < a.size && (if (braced) a[end] != '}' else end-start < digits)) {
++                        val digit = hexDigit(a[end])
++                        if (code <= 1114111) code = code*16+digit
++                        end = end+1
++                    }
++                    if (end == start || (if (braced) end == a.size else end-start != digits)) fatal("invalid hex escape")
++                    if (code > 1114111 || (code >= 55296 && code <= 57343)) {
++                        invalidEscape(source,start,end,"hexadecimal literal is not a Unicode scalar value")
++                    }
++                    if (raw && code >= 65536 && isByte(Char(code))) b.append(rawLiteral(Char(code),cls))
++                    else b.append("\\x{"+segment(a,start,end)+"}")
++                    i = if (braced) end+1 else end
+                 } else {
+                     b.append(c)
+                     b.append(a[i])
+@@ -80,8 +118,9 @@
+             if (text.startsWith("(?s)")) dots = true
+             text = cut(text,if (text.startsWith("(?-")) 5 else 4,text.byteLength())
+         }
+-        text = grepRegex(text,raw,o.has("text") || o.has("null-data"))
+-    }
++        // The stripped modifiers are ASCII. Keep the full source for diagnostics.
++        text = grepRegex(source,source.byteLength()-text.byteLength(),raw,o.has("text") || o.has("null-data"))
++    } else if (raw) text = literalBytes(text)
+     val delim = if (!lines) -1 else if (o.has("null-data")) 0 else if (o.has("crlf")) 13 else 10
+     val rich = !raw && (o.has("word-regexp") || (!literal && (text.contains("\\w") || text.contains("\\W") ||
+         text.contains("\\d") || text.contains("\\D") || text.contains("\\b") || text.contains("\\B") ||
+--- a/text/src/pattern/search.ko
++++ b/text/src/pattern/search.ko
+@@ -1,5 +1,6 @@
+ package pattern
+ import runes.*
++import wire.*
+ import koven.text.*
+
+ public class Hit(public val start: Int, public val end: Int)
+@@ -144,7 +145,18 @@
+     return false
+ }
+
+-fun step(p: Regex, op: Op, text: Array<Char>, i: Int, base: Int): Int {
++// The private byte alphabet occupies plane 16. A genuine scalar from
++// this range is represented by four byte markers, starting with F4.
++// A malformed byte cannot be consumed by any Unicode atom, even '.'.
++fun markedScalar(text: Array<Char>, i: Int): Int {
++    if (i < 0 || i+4 > text.size || text[i] != asByte(244)) return -1
++    if (!isByte(text[i+1]) || !isByte(text[i+2]) || !isByte(text[i+3])) return -1
++    val first = asByte(128).code
++    val bytes = Array<UByte>(4) { j -> (text[i+j].code-first+128).toUByte() }
++    return scalar(bytes,0)
++}
++
++fun step(p: Regex, op: Op, text: Array<Char>, i: Int, base: Int, encoded: Boolean): Int {
+     if (op.kind == 2) {
+         if (i == base) return i
+         val delim = if (p.terminator == 13) 10 else p.terminator
+@@ -161,11 +173,21 @@
+         return if (text[i].code == p.terminator) i else -1
+     }
+     if (op.kind == 7 || op.kind == 8) {
++        // Unicode \B requires valid scalar neighbors when present. A raw
++        // byte does not count as a non-word scalar, but \bX still matches.
++        if (encoded && op.kind == 8) {
++            if (i > base && isByte(text[i-1]) && markedScalar(text,i-4) < 0) return -1
++            if (i < text.size && isByte(text[i]) && markedScalar(text,i) < 0) return -1
++        }
+         val before = i > base && wordAt(p,text[i-1].code)
+         val after = i < text.size && wordAt(p,text[i].code)
+         return if ((before != after) == (op.kind == 7)) i else -1
+     }
+     if (i >= text.size) return -1
++    if (encoded && isByte(text[i])) {
++        val c = markedScalar(text,i)
++        return if (c >= 0 && accepts(p,p.source,op,c)) i+4 else -1
++    }
+     return if (accepts(p,p.source,op,text[i].code)) i+1 else -1
+ }
+
+@@ -181,7 +203,7 @@
+ // before trying its other branch. Only the chosen path's marks escape.
+ fun execute(p: Regex, code: MutableList<Op>, text: Array<Char>, from: Int,
+             whole: Boolean, words: Boolean, nonempty: Boolean, longest: Boolean,
+-            entry: Int, anchored: Boolean, capture: Boolean, base: Int): Match {
++            entry: Int, anchored: Boolean, capture: Boolean, base: Int, encoded: Boolean): Match {
+     var pcStack: MutableList<Int> = mutableListOf()
+     var posStack: MutableList<Int> = mutableListOf()
+     var checkpoints: MutableList<Int> = mutableListOf()
+@@ -192,6 +214,14 @@
+     var start = from
+     while (start <= text.size) {
+         if ((whole && start > 0) || (anchored && start > from)) break
++        if (encoded && start < text.size && isByte(text[start])) {
++            var back = 1
++            while (back <= 3 && markedScalar(text,start-back) < 0) { back = back+1 }
++            if (back <= 3) {
++                start = start-back+4
++                continue
++            }
++        }
+         if (words && start > 0 && wordAt(p,text[start-1].code)) {
+             start = start+1
+             continue
+@@ -247,11 +277,11 @@
+                     pc = code[pc].next
+                 } else if (kind == 12 || kind == 13) {
+                     val target = code[pc].a
+-                    val test = execute(p,code,text,i,false,false,false,false,target,true,false,base)
++                    val test = execute(p,code,text,i,false,false,false,false,target,true,false,base,encoded)
+                     if ((test.start >= 0) != (kind == 12)) break
+                     pc = code[pc].next
+                 } else {
+-                    i = step(p,code[pc],text,i,base)
++                    i = step(p,code[pc],text,i,base,encoded)
+                     pc = code[pc].next
+                 }
+             }
+@@ -262,16 +292,21 @@
+     return Match(-1,-1,marks)
+ }
+
++// Keep capture coordinates in the caller's wire string. ASCII-mode
++// expressions scan the byte markers directly, including raw hex escapes.
++public fun wireMatch(p: Regex, text: Array<Char>, from: Int, whole: Boolean, words: Boolean, capture: Boolean): Match =
++    execute(p,p.code,text,from,whole,words,false,false,p.entry,false,capture,0,p.table.size != 0)
++
+ public fun find(p: Regex, text: Array<Char>, from: Int, whole: Boolean, words: Boolean): Hit {
+-    val hit = execute(p,p.code,text,from,whole,words,false,false,p.entry,false,false,0)
++    val hit = execute(p,p.code,text,from,whole,words,false,false,p.entry,false,false,0,false)
+     return Hit(hit.start,hit.end)
+ }
+
+ public fun captures(p: Regex, text: Array<Char>, from: Int, whole: Boolean, words: Boolean, nonempty: Boolean, longest: Boolean): Match =
+-    execute(p,p.code,text,from,whole,words,nonempty,longest,p.entry,false,true,0)
++    execute(p,p.code,text,from,whole,words,nonempty,longest,p.entry,false,true,0,false)
+
+ public fun longest(p: Regex, text: Array<Char>, from: Int): Hit {
+-    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,0)
++    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,0,false)
+     return Hit(hit.start,hit.end)
+ }
+
+@@ -307,6 +342,6 @@
+ // Unlike a repeated search over one string, an AWK record separator
+ // sees the unread suffix as a new input on each call.
+ public fun separatorMatch(p: Regex, text: Array<Char>, from: Int): Hit {
+-    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,from)
++    val hit = execute(p,p.code,text,from,false,false,false,true,p.entry,false,false,from,false)
+     return Hit(hit.start,hit.end)
+ }

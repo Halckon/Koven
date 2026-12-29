@@ -62,7 +62,9 @@ impl Builder<'_, '_> {
         key: ExpressionId,
         key_ty: UnitTypeId,
     ) -> Result<Option<Slot>, LoweringError> {
-        if !self.move_only(key_ty) || !self.inputs.stable_field_place(key) {
+        if !self.move_only(key_ty)
+            || !(self.inputs.stable_field_place(key) || self.inputs.is_temporary_field_operand(key))
+        {
             return Ok(None);
         }
         let (loan, created, _) = self.field_projection_loan(key, self.span(key))?;

@@ -1,0 +1,4 @@
+enum class E { A, B(b: Int) }
+fun read(x:E): Int { if (x is E.B) return x.b
+return 0 }
+fun main(): Unit { println(read(E.B(42)).toString()) }

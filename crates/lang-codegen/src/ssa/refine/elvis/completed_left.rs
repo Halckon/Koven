@@ -11,7 +11,7 @@ use lang_frontend::{
     },
 };
 
-/// 必然返回、交付自有 `result` 的直接调用：普通函数、方法、泛型实例与通道的 `receive`。
+/// 必然返回、交付自有 `result` 的直接调用：普通函数、方法、泛型实例、函数值与通道的 `receive`。
 pub(super) fn completed_call(
     inputs: &RefineInputs<'_>,
     source: ExpressionId,
@@ -33,7 +33,10 @@ pub(super) fn completed_call(
                     || matches!(
                         call.target(),
                         UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-                    ) && inputs.owned.call_may_dispatch(id) == Some(true))
+                    ) && inputs.owned.call_may_dispatch(id) == Some(true)
+                    // 函数值以自有结果返回；被调用者在分流前已借用并归还。
+                    || call.target() == UnitCallTarget::FunctionValue
+                        && inputs.owned.call_may_dispatch(id) != Some(false))
         })
         && inputs
             .typed

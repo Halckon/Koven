@@ -1,0 +1,179 @@
+--- a/text/src/ledger/balance.ko
++++ b/text/src/ledger/balance.ko
+@@ -73,7 +73,7 @@
+             // Ledger rounds the aggregate to the commodity display scale.
+             val single = styles.contains("\0settle"+symbol) && (sums[settledCount(account,symbol)] ?: 0L) <= 1L
+             val shown = if (adjusted != symbol && unroundedRegister(o) && amountFor(sums,nativeKey(symbol)) == 0L) quoteChange(n,style.precision)
+-                else if (o.command == "reg" && sums.contains(displayKey(symbol))) quoteChange(n,style.precision)
++                else if (o.command == "reg" && (sums.contains(displayKey(symbol)) || multiExchange(o))) quoteChange(n,style.precision)
+                 else if (!styles.contains("\0lotScale"+symbol) && symbol != "" && !o.has("--unround") && styles.contains(symbol) && !single) rounded(n,style.precision) else n
+             if (shown == 0L && o.command == "bal" && o.has("--dc")) continue
+             if (result != "") result = result+"\n"
+--- /dev/null
++++ b/text/src/ledger/exchange.ko
+@@ -0,0 +1,68 @@
++package ledger
++import koven.text.*
++import koven.time.systemNow
++
++// Collect quote dates before repricing. A quote involving only hidden
++// currencies affects the next posting, without its own revaluation row.
++fun exchangeDates(t: Transaction, first: String, day: String, end: Boolean, open: MutableMap<String,Long>,
++                  book: Book, o: Options, inout window: RegisterWindow, inout sums: MutableMap<String,Long>,
++                  inout symbols: MutableList<String>, inout last: LastRow): Unit {
++    val limit = if (end && !o.has("--now") && !o.has("--end"))
++        shifted("1970/01/01",(systemNow().epochSeconds/86400L).toInt()) else day.clone()
++    // Offsetting cash may hide a priced position in the display total.
++    // A second forced market conversion uses only that displayed balance.
++    val offset = !visible("",sums,symbols) && !(o.has("--market") && o.opt("--exchange").contains("!"))
++    var dates: MutableList<String> = mutableListOf()
++    var prior = first.clone()
++    for (q in book.rates) {
++        if (q.day > limit) break
++        if (q.day <= prior) continue
++        if (amountFor(sums,code("",q.source)) == 0L && amountFor(sums,code("",q.target)) == 0L) {
++            if (!offset || (amountFor(open,q.source) == 0L && amountFor(open,q.target) == 0L)) continue
++        }
++        dates.add(q.day.clone())
++        prior = q.day.clone()
++    }
++    val quoted = dates.size
++    if (prior != limit) dates.add(limit)
++    prior = first.clone()
++    var i = 0
++    for (date in dates) {
++        val quote = i < quoted || end
++        val event = if (quote) Transaction(-2-i,date.clone(),date.clone(),"","","Commodities revalued","","revaluation")
++                    else renamed(t,t.id)
++        exchangeChange(event,quote,open,prior,date,book,o,&window,&sums,&symbols,&last)
++        prior = date.clone()
++        i = i+1
++    }
++}
++
++// Compare balances by destination, then exchange the difference itself.
++// A forced destination can turn a denomination switch into a visible zero.
++fun exchangeChange(t: Transaction, quote: Boolean, open: MutableMap<String,Long>, first: String, day: String,
++                   book: Book, o: Options, inout window: RegisterWindow, inout sums: MutableMap<String,Long>,
++                   inout symbols: MutableList<String>, inout last: LastRow): Unit {
++    var change: MutableMap<String,Long> = mutableMapOf()
++    for ((source,n) in open) {
++        if (n == 0L) continue
++        val base = quantity(n,source,book.styles)
++        val old = valuation(base,first,book,o)
++        val current = valuation(base,day,book,o)
++        add(&change,old.symbol,-old.n)
++        add(&change,current.symbol,current.n)
++    }
++    var visible = false
++    var amounts: MutableMap<String,Long> = mutableMapOf()
++    var keys: MutableList<String> = mutableListOf()
++    for ((symbol,n) in change) {
++        if (n == 0L) continue
++        advance(&sums,&symbols,symbol,n)
++        val delta = quantity(n,symbol,book.styles)
++        if (quoteChange(n,delta.style.precision) != 0L) visible = true
++        val shown = valuation(delta,day,book,o)
++        advance(&amounts,&keys,shown.symbol,shown.n)
++    }
++    if (!visible || (!quote && o.has("--no-rounding"))) return
++    val account = if (quote) "<Revalued>" else "<Adjustment>"
++    renderCompound(t,account,"",amounts,keys,book.styles,o,&window,sums,symbols,&last,false)
++}
+--- a/text/src/ledger/market.ko
++++ b/text/src/ledger/market.ko
+@@ -345,7 +345,8 @@
+     val rawCsv = o.command == "csv" && !o.has("--format")
+     // After a sub-cent revaluation the sale must remove the full
+     // value of the sold units. Only the displayed column rounds it.
+-    val n = if (use && !rawCsv && !registerQuote(o) && !o.has("--plopen") && !historicalRegister(o) && !unitConversion(p.units,a,book.styles) && o.command != "bal" && a.symbol != p.units.symbol && !o.has("--unround") && !o.has("--no-rounding")) rounded(a.n,displayStyle.precision) else a.n
++    val n = if (use && !rawCsv && !registerQuote(o) && !multiExchange(o) && !o.has("--plopen") && !historicalRegister(o) && !unitConversion(p.units,a,book.styles) && o.command != "bal" && a.symbol != p.units.symbol &&
++        (roundedRegister(o) || (!o.has("--unround") && !o.has("--no-rounding")))) rounded(a.n,displayStyle.precision) else a.n
+     return Posting(p.account.clone(),copyAmount(p.units),Amount(a.symbol.clone(),n,displayStyle),p.note.clone(),
+         p.raw.clone(),p.marker.clone(),p.virtual,p.implied,p.original.clone(),p.line,p.generated,p.separateNote)
+ }
+@@ -515,7 +516,14 @@
+     o.has("--plopen") && (o.has("--exchange") || o.has("--market")) &&
+     !o.has("--historical") && !o.has("--immediate") && !o.has("interval") && !o.has("--subtotal")
+
++// --round converts each posting at today's price before aggregation.
++// The resulting amounts no longer follow intermediate quote dates.
++fun roundedRegister(o: Options): Boolean =
++    o.has("--round") && plainRegister(o) && simpleMarket(o) &&
++    !o.has("--plopen") && !o.has("--collapse") && !showLots(o)
++
+ fun registerQuote(o: Options): Boolean {
++    if (roundedRegister(o)) return false
+     if (o.has("--exchange")) return registerExchange(o)
+     return o.has("--market") && !o.has("--price") && !showLots(o) && !o.has("--sort") && plainRegister(o)
+ }
+@@ -650,9 +658,19 @@
+     return false
+ }
+
++// A destination list can move a priced balance from one target to
++// another. It needs all displayed components at the preceding posting.
++fun multiExchange(o: Options): Boolean {
++    val goal = o.opt("--exchange")
++    return !roundedRegister(o) && goal.contains(",") && !goal.contains(":") && !goal.contains("=") &&
++        plainRegister(o) && !o.has("--collapse") && !o.has("--price") && !o.has("--dc") &&
++        !o.has("--no-revalued") && !showLots(o) && !o.has("--unround")
++}
++
+ // A sorted or backdated register must revalue the holdings in posting
+ // order. Keep each row's own converted amount available as a sort key.
+ fun orderedExchange(book: Book, o: Options): Boolean {
++    if (multiExchange(o)) return true
+     // Collapsed transactions consume chronological revaluations in grouped().
+     if (!registerQuote(o) || o.has("--collapse") || o.has("--price") || o.has("--dc") || o.has("--no-revalued") ||
+         projects(o,book.rewrites) || repeating(o)) return false
+@@ -731,14 +749,15 @@
+ fun valueAll(entries: MutableList<Entry>, book: Book, o: Options, rates: MutableList<Quote>): MutableList<Entry> {
+     // --end filters entries. With an explicit --now, the second market
+     // expression uses that display date even for an earlier interval.
+-    val limit = if (o.has("--plopen")) {
++    val rounded = roundedRegister(o)
++    val limit = if (o.has("--plopen") || rounded) {
+         if (o.has("--end") && o.opt("position-date") != "--now") cutoff(o)
+         else if (o.has("--now")) o.opt("--now")
+         else shifted("1970/01/01",(systemNow().epochSeconds/86400L).toInt())
+     } else if (postingMarket(o) && o.has("--now")) o.opt("--now") else cutoff(o)
+     // --plopen fixes the market side at the display date. Only an
+     // independent -X or -V can still reprice an unconverted cost.
+-    val live = o.command == "reg" && (!o.has("--plopen") || positionExchange(o)) && !o.has("--price") && !o.has("--historical") && !o.has("--immediate") &&
++    val live = o.command == "reg" && !rounded && (!o.has("--plopen") || positionExchange(o)) && !o.has("--price") && !o.has("--historical") && !o.has("--immediate") &&
+         (!o.has("--basis") || o.has("--exchange"))
+     val chronological = live && !orderedExchange(book,o)
+     val periodic = live && o.has("interval")
+--- a/text/src/ledger/order.ko
++++ b/text/src/ledger/order.ko
+@@ -498,7 +498,7 @@
+     val sum = totals(sums,symbols,styles,"",0,o)
+     if (!filtered && (o.filters.size > 0 || o.has("--display"))) {
+         var env = bindings(t,row,o)
+-        if (t.header == "group" || account == "<Adjustment>") bindSubtotal(change,keys,styles,o,&env)
++        if (t.header == "group" || account == "<Adjustment>" || account == "<Revalued>") bindSubtotal(change,keys,styles,o,&env)
+         env["total"] = totalField("",sums,symbols,styles,o)
+         if (!matchBound(o.filters,t,row,o,1,&env) || !matchBound(o.filters,t,row,o,2,&env)) return
+         if (o.has("--display") && !truth(evalExpression(o.opt("--display"),&env,0))) return
+@@ -734,6 +734,7 @@
+     var change: MutableMap<String,Long> = mutableMapOf()
+     var keys: MutableList<String> = mutableListOf()
+     val ordered = orderedExchange(book,o)
++    val multi = multiExchange(o)
+     val historical = historicalRegister(o)
+     var previous = -1
+     var open: MutableMap<String,Long> = mutableMapOf()
+@@ -781,7 +782,11 @@
+         }
+         if (ordered) {
+             val day = if (end) cutoff(o) else rowDate(entries[id],index,o)
+-            if (day < prior) {
++            if (multi) {
++                if (prior != "" && prior != day) {
++                    exchangeDates(entries[id].transaction,prior,day,end,open,book,o,&window,&sums,&symbols,&last)
++                }
++            } else if (day < prior) {
+                 // Undo one forward valuation. Crossing the first quote
+                 // restores the original units as well as removing the price.
+                 var events: MutableList<Entry> = mutableListOf()

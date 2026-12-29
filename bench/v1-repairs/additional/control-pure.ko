@@ -1,0 +1,5 @@
+class Item
+fun main(): Unit {
+    val item = Item()
+    if (true) { val x = item }
+}

@@ -17,9 +17,9 @@ use lang_frontend::{
     source::Span,
     type_checking::{
         BuiltinType, CallableResultSource, Copyability, IntrinsicTypeConstructor,
-        IterationProvider, ParameterMode, UnitConstructionTarget, UnitExpressionId,
-        UnitMapRequireValueDescriptor, UnitSequentialIterationBinding, UnitStatementId, UnitTypeId,
-        UnitTypeKind,
+        IterationProvider, ParameterMode, UnitConstructionTarget, UnitDisplayTarget,
+        UnitExpressionId, UnitInterpolationPart, UnitMapRequireValueDescriptor,
+        UnitSequentialIterationBinding, UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -99,11 +99,46 @@ impl Checker<'_, '_> {
                         matches!(
                             plan.descriptor().provider(),
                             IterationProvider::NumericRange(_)
-                        )
+                        ) || self.refine_only_place_source(plan)
                     })
             }
             _ => false,
         }
+    }
+
+    /// 旧循环路线只遍历具名所有者；来源是字段或元素，或经 `borrow val` 命名时只有 Refine 能降级。
+    fn refine_only_place_source(
+        &self,
+        plan: &lang_frontend::ownership_checking::UnitIterationOwnershipPlan,
+    ) -> bool {
+        let Some(UnitLoanTarget::Place(place)) = plan.source() else {
+            return false;
+        };
+        let source = plan.descriptor().source().expression();
+        self.is_projected_source(source)
+            || self
+                .inputs
+                .owned
+                .borrow_results()
+                .bindings()
+                .iter()
+                .any(|fact| {
+                    Some(fact.binding()) == self.reference(self.ungrouped(source))
+                        || fact.binding() == place.root()
+                })
+    }
+
+    /// 旧插值路线只格式化正常完成的 `Char` 名称。
+    fn interpolation_requires_refine(&self, id: UnitExpressionId) -> bool {
+        self.inputs
+            .typed
+            .interpolation_plan(id)
+            .is_some_and(|parts| {
+                parts.iter().any(|part| {
+                    matches!(part, UnitInterpolationPart::Format { target, .. }
+                    if !matches!(target, UnitDisplayTarget::Builtin(BuiltinType::Char)))
+                })
+            })
     }
 
     fn while_requires_refine(&self, condition: ExpressionId) -> bool {
@@ -197,6 +232,7 @@ impl Checker<'_, '_> {
             || typed.range_element_place(id).is_some()
             || typed.container_construction(id).is_some_and(|d| {
                 d.kind() == lang_frontend::type_checking::ContainerConstructionKind::RuntimeLength
+                    || self.wraps_nullable_elements(self.c(d.element_type()), payload)
             })
             || typed
                 .aggregate_projection(id)
@@ -226,11 +262,21 @@ impl Checker<'_, '_> {
                     || self.is_map_put_target(*target)
             }
             Expression::If { condition, .. } => self.if_requires_refine(*condition),
+            Expression::String { .. } => self.interpolation_requires_refine(id),
             Expression::When {
                 subject, entries, ..
             } if include_when => self.when_requires_refine(id, *subject, entries),
             _ => false,
         }
+    }
+
+    /// `listOf<T?>(null, v)` 有元素须装入可空层；旧路径按实参自身的布局建容器，没有这一步。
+    fn wraps_nullable_elements(&self, element: UnitTypeId, construction: &Expression) -> bool {
+        matches!(self.kind(element), Some(UnitTypeKind::Nullable(_)))
+            && matches!(construction, Expression::Call { arguments, .. }
+                if arguments
+                    .iter()
+                    .any(|argument| self.expression_type(argument.value) != Some(element)))
     }
 
     fn when_requires_refine(
@@ -388,7 +434,7 @@ impl Checker<'_, '_> {
                     || self.current_receiver_map_result_binding(&fact, initializer, source)
             }
             None if self.inputs.is_cursor(symbol) => self.cursor_place(initializer),
-            None => self.result_place(initializer),
+            None => self.binding_place(initializer),
         };
         if ok {
             self.known.insert(symbol);
@@ -445,7 +491,8 @@ impl Checker<'_, '_> {
             .inputs
             .shared_field_operand_target(expression, receiver)
         {
-            !place.is_root()
+            // `this.m` 以字段自身为根，没有后续路径。
+            (!place.is_root() || self.inputs.stable_field_place(receiver))
                 && self
                     .stable_index_field_type(receiver)
                     .is_some_and(|map_ty| {

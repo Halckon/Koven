@@ -936,6 +936,12 @@ impl Checker<'_, '_> {
                                 .any(|field| field.symbol() == projection.field())
                         });
                 }
+                // `rc.value.n`：载荷可复制，构造端先读出载荷再取字段，与 `val v = rc.value` 相同。
+                if typed.rc_operation(self.id(inner)).is_some() {
+                    return self.expression_type(inner).is_some_and(|owner| {
+                        self.value_class(owner) && self.nominal_field(owner, projection.field())
+                    }) && self.expression(receiver_expr);
+                }
                 if self.temporary_value_call(inner) {
                     return self.computed_value_class_field(
                         inner,

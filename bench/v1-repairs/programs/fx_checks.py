@@ -820,6 +820,110 @@ for trade_day, bad_day, reason in (
 if invalid_lots:
     raise ValueError(('invalid virtual lot dates', invalid_lots))
 
+# Periods are priced at their inclusive end. Plotting reports the change
+# at the next subtotal and at the terminus, while text keeps each quote.
+period_prices = """P 2024/01/01 ABC $10.00
+P 2024/01/20 ABC $12.00
+P 2024/02/03 ABC $13.00
+P 2024/02/25 ABC $16.00
+P 2024/04/04 ABC $19.00
+
+2024/01/05 Buy
+    Assets:Broker  2 ABC @ $10.00
+    Cash
+
+2024/02/22 Grocery
+    Food  $1
+    Cash
+
+2024/03/06 Buy
+    Assets:Broker  1 ABC @ $18.00
+    Cash
+"""
+for flags in ('-j', '-J', '', '--revalued-only', '--no-revalued', '-J --no-revalued'):
+    check(period_prices, 'reg -M -X $ --now 2024/04/12 Assets ' + flags)
+for flags in ('-J -M -V --end 2024/04/12', '-j --period monthly -X $ --now 2024/04/12',
+              '-J -X $ --now 2024/04/12'):
+    check(period_prices, 'reg Assets ' + flags)
+
+# A transfer creates one transaction per posting. The last selected row
+# sets the valuation date of the balance before the final quote.
+dated_buy = """P 2024/01/01 $ 0.90 EUR
+P 2024/01/10 $ 0.80 EUR
+
+2024/01/01 Buy
+    Assets:Brokerage        10 AAPL @ $150  ; [2024/01/15]
+    Assets:Checking
+
+P 2024/03/05 AAPL $170
+"""
+for option in ('--pivot payee', '--pivot-only payee', '--account account', '--payee payee', '--date date'):
+    for mode in ('-X EUR', '-V'):
+        check(dated_buy, f'bal {mode} --unrealized {option}')
+for option in ('--date [2024/01/15]', '--date [2024/03/06]', '--pivot payee --unrealized-gains Equity:Delta',
+               '--payee payee Brokerage', '--payee payee Checking', '--payee payee --now 2024/01/14'):
+    check(dated_buy, 'bal -X EUR --unrealized ' + option)
+for variant in ('P 2023/12/01 AAPL $120\n' + dated_buy,
+                dated_buy.replace('0.80', '1.10'), dated_buy.replace('$170', '$110'),
+                dated_buy.replace('  ; [2024/01/15]', '').replace('Assets:Checking', 'Assets:Checking  ; [2024/01/15]'),
+                dated_buy + '\n2024/02/01 Coffee\n    Food  $5\n    Cash\n',
+                dated_buy + '\n2024/03/10 Coffee\n    Food  $5\n    Cash\n'):
+    check(variant, 'bal -X EUR --unrealized --payee payee')
+
+# Only ordinary transfers use the posting-date quote. Suppressing
+# revaluation leaves no synthetic transfer, even with a custom pivot.
+for flags in ('--no-revalued', '--invert', '--invert Checking', '--end 2024/02/01',
+              '--begin 2024/01/04', '--now 2024/01/05'):
+    check(dated_buy, 'bal -X EUR --unrealized --payee payee ' + flags)
+check(dated_buy.replace('01/15', '01/01'), 'bal -X EUR --unrealized --payee payee --invert')
+
+# Inferred exchanges use the exact amount of the other side.
+def basis_check(case, data, args):
+    check(data, ' '.join(args), empty=case == 'reversed', pair=case)
+
+
+for name in ('3314_exchange', '3314_parens', 'xact-price-inference-hours'):
+    path = Path('upstream/ledger/test/regress') / (name + '.test')
+    data = path.read_text().split('\ntest ')[0]
+    args = ['bal', '--flat', '--basis'] if name.startswith('3314') else ['bal', '--basis']
+    basis_check(name, data, args)
+
+for real, virtual, memo in product([False, True], repeat=3):
+    if not (real or virtual):
+        continue
+    data = '2025/01/01 Loan\n'
+    if real:
+        data += '    A  1 EUR\n'
+    if virtual:
+        data += '    [X]  2 EUR\n'
+    if memo:
+        data += '    (Memo)  1 GBP @ $3\n'
+    if real:
+        data += '    B  $-7.00\n'
+    if virtual:
+        data += '    [Y]  $-18.00\n'
+    for arg in (['bal', '--flat', '--basis'], ['bal', '--flat'], ['bal', '--basis', '--no-total']):
+        basis_check(str((real, virtual, memo)), data, arg)
+for legs in (('A  1 EUR', 'B  $-3'), ('A  $-3', 'B  1 EUR'), ('A  2 EUR @ $3', 'B  $-6'),
+             ('A  1 EUR', 'B'), ('A  2 EUR', 'B  -2 EUR'), ('A  1 EUR', 'B  $-3', '[X]  1 USD @ $7', '[Y]  $-7')):
+    for flag in ('', 'P 2024/01/01 EUR $2\n'):
+        data = flag + '2025/01/01 Trade\n    ' + '\n    '.join(legs) + '\n'
+        basis_check(str(legs) + flag, data, ['bal', '--flat', '--basis'])
+
+order = '2025/01/02 Trade\n    B  $-7\n    A  1 EUR\n'
+for leg in ('2 ABC @ $3', '2 ABC @@ $6', '2 ABC', '2 ABC (@) $3'):
+    data = f'2025/01/01 Hold\n    Hold  {leg}\n    Other  $-6\n\n' + order
+    basis_check('prior-' + leg, data, ['bal', '--basis', 'B'])
+simple = '2025/01/01 Trade\n    A  1 EUR\n    B  $-7\n'
+for opt in ('--basis -O', '--basis --quantity', '--basis --amount amount', '-O -B', '--amount amount --basis'):
+    basis_check(opt, simple, ['bal', *opt.split()])
+basis_check('reversed', simple + '\n2025/01/02 Trade\n    B  $7\n    A  -1 EUR\n', ['bal', '--basis'])
+basis_check('same-transaction', simple + '    [X]  $6\n    [Y]  -2 ABC\n', ['bal', '--basis'])
+for kind in ('{}', '[{}]'):
+    legs = [('Zero', '$0'), ('A', '2 EUR'), ('B', '$-7')]
+    data = '2025/01/01 Trade\n' + ''.join('    ' + kind.format(a) + '  ' + amt + '\n' for a, amt in legs)
+    basis_check('zero-' + kind, data, ['bal', '--basis', 'A'])
+
 Path(sys.argv[2]).write_text(json.dumps(rows, indent=2))
 print('fx', sum(r['match'] for r in rows), len(rows))
 sys.exit(int(not all(r['match'] for r in rows)))

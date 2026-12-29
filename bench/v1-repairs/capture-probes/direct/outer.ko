@@ -1,0 +1,8 @@
+import koven.text.*
+public fun main(): Unit {
+    val x = 'a'
+    println(buildString { b ->
+        val a = Array<Char>(1) { i -> x }
+        b.append(a[0])
+    })
+}

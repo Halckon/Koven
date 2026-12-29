@@ -50,7 +50,6 @@ impl Checker<'_, '_> {
         matches!(self.kind(ty), Some(UnitTypeKind::Function { .. }))
             && self.inputs.views.contains_key(&ty)
     }
-
     /// A Borrow parameter of function type: a callable view.
     pub(super) fn view_parameter(&self, symbol: UnitSymbolId) -> bool {
         self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
@@ -71,7 +70,8 @@ impl Checker<'_, '_> {
         let Expression::Call { callee, .. } = node.payload() else {
             return false;
         };
-        let callee = self.ungrouped(*callee);
+        let grouped = *callee;
+        let callee = self.ungrouped(grouped);
         #[cfg(test)]
         if let Some(supported) = self.direct_field_invoke(id, descriptor, callee, values) {
             return supported;
@@ -103,7 +103,7 @@ impl Checker<'_, '_> {
                     else_branch: Some(_),
                     ..
                 }) => self.conditional_callable_target(id, callee, *condition, values),
-                Ok(Expression::Call { .. }) => self.direct_factory_callee(id, callee, values),
+                Ok(Expression::Call { .. }) => self.returned_callable_callee(id, grouped),
                 // Other temporary callees lack the frontend cleanup facts a call needs.
                 _ => false,
             };

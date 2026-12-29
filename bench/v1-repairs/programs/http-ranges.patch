@@ -1,0 +1,78 @@
+diff --git a/network/src/server/http_files.ko b/network/src/server/http_files.ko
+--- a/network/src/server/http_files.ko
++++ b/network/src/server/http_files.ko
+@@ -159,25 +159,54 @@
+
+ fun notFound(): Response = message("404 Not Found","Not found\n")
+
++// Mongoose strips only SP and HTAB around a field value or range bound.
++// Other characters, including a non-breaking space, are part of the value.
++fun trimPadding(raw: String): String {
++    val a = raw.toBytes()
++    var first = 0
++    var last = a.size
++    while (first < last && (a[first] == 32u || a[first] == 9u)) { first = first+1 }
++    while (last > first && (a[last-1] == 32u || a[last-1] == 9u)) { last = last-1 }
++    return part(raw,first,last)
++}
++
+ fun headerValue(request: String, key: String): String {
+     for (line in request.lines()) {
+-        if (lower(before(line,":")) == key) return after(line,":").trim()
++        if (lower(before(line,":")) != key) continue
++        val value = after(line,":")
++        if (key == "range" || key == "if-none-match") return trimPadding(value)
++        return value.trim()
+     }
+     return ""
+ }
+
+-fun rangeResponse(data: Array<UByte>, headers: String, range: String): Response {
+-    val spec = rest(range,6)
+-    // Keep the pinned Mongoose parser's one-number semantics, including
+-    // suffix-only input. With only the second number parsed it starts at 0.
+-    val first = unsigned(before(spec,"-"))
+-    val second = unsigned(after(spec,"-"))
+-    val lo = if (first < 0L && second >= 0L) 0L else first
+-    val hi = if (first < 0L || second < 0L) data.size.toLong()-1L else second
+-    if (lo < 0L || hi < lo || hi >= data.size.toLong()) {
++// Mongoose parses a 64-bit size_t. Overflow is a malformed bound,
++// while a representable offset past EOF remains a valid range operand.
++fun rangeIndex(raw: String, size: Int): Int {
++    val text = trimPadding(raw)
++    if (text == "") return -1
++    var n = 0uL
++    for (c in text.toBytes()) {
++        if (c < 48u || c > 57u) return -1
++        val digit = c.toULong()-48uL
++        if (n > (18446744073709551615uL-digit)/10uL) return -1
++        n = n*10uL+digit
++    }
++    return if (n >= size.toULong()) size else n.toInt()
++}
++
++fun rangeResponse(own data: Array<UByte>, headers: String, spec: String): Response {
++    // Pinned Mongoose ignores ranges without either bound. A lone second
++    // bound still counts as one parsed number, starting at offset zero.
++    val first = rangeIndex(before(spec,"-"),data.size)
++    val second = rangeIndex(after(spec,"-"),data.size)
++    if (first < 0 && second < 0) return Response("200 OK",headers.clone(),data)
++    val lo = if (first < 0) 0 else first
++    val hi = if (first < 0 || second < 0) data.size-1 else second
++    if (hi < lo || hi >= data.size) {
+         return Response("416 Requested Range Not Satisfiable",headers+"Content-Range: bytes */${data.size}\r\n",emptyBytes())
+     }
+-    val slice = copy(data,lo.toInt(),(hi-lo+1L).toInt())
++    val slice = copy(data,lo,hi-lo+1)
+     return Response("206 Partial Content",headers+"Content-Range: bytes ${lo}-${hi}/${data.size}\r\n",slice)
+ }
+
+@@ -220,7 +249,7 @@
+             val extra = if (gzip) "Content-Encoding: gzip\r\n" else ""
+             val headers = "Content-Type: "+mime(path)+"\r\nEtag: "+etag+"\r\n"+extra
+             val range = headerValue(request,"range")
+-            if (range.startsWith("bytes=")) return rangeResponse(data,headers,range)
++            if (range.contains("bytes=")) return rangeResponse(data,headers,after(range,"bytes="))
+             return Response("200 OK",headers,data)
+         }
+         is Err -> return notFound()

@@ -112,6 +112,19 @@ chmod +x "$4"
             self.assertLess(row["wall_ms"], 2000)
             self.assertGreaterEqual(row["cpu_ms"], 0)
 
+    def test_file_stdin_restarts_each_run_and_default_stays_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            data = b"abc\x00\xff\n" * 13000
+            source = work / "input"
+            source.write_bytes(data)
+            launcher = bench.linux_launcher(work) if sys.platform == "linux" else None
+            for _ in range(2):
+                row = bench.invoke(["/bin/cat"], work, 5, data, launcher=launcher, stdin_path=source)
+                self.assertTrue(row["ok"])
+            self.assertFalse(bench.invoke(["/bin/cat"], work, 5, data[:-1], stdin_path=source)["ok"])
+            self.assertTrue(bench.invoke(["/bin/cat"], work, 5, b"")["ok"])
+
     def test_missing_binary_is_a_retained_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

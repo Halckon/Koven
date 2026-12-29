@@ -56,7 +56,7 @@ Group 决定 RHS，无需再次求值 initializer。动态计划保留可达旁�
 unit 前端已消费 typed provider 并验证完整清理顺序，native 仍拒绝；见[unit 事实](finite-sequential-iteration.md#compilation-unit-前端事实)。普通 loan Partial 观察见[实际动作源](unit-loan-action-source.md)。
 单文件 `for` checker 已消费 typed iteration descriptor，source 与 element 使用独立于 call 的
 loan owner；显式 `this.field` 与裸字段共用字段 owner，source loan 覆盖两种写法；字段写入与 Inout 交付受当前 receiver mode 限制，lambda 内隐式 member call 也记录 `this` capture 并按共享能力检查；unit 的 If/When 返回分支尾值和 Elvis 直接交付操作数检查 borrowed closure 逃逸；可变字段的 Elvis RHS（含透明 Group）也按 escaping 交付检查，保留不可变字段 L0134 优先级和局部赋值路径；binding/component 登记为 non-owning，Copyable 字段 Value delivery 按 Read 处理；回边和退出边检查仍持有本轮 binding capture 的 closure，形成时保存被捕获的旧 closure 来源，非法存活报 L0137 且不发布清理计划。
-escaping Elvis 的 nullable 左值在正常 Read 完成后消费既有冻结借用见证，保原释放点、已有 L0164 优先级和右侧检查；该诊断补充不将见证变为 holder 或 loan。 Elvis 结果仅聚合已发布操作数借用见证供后续诊断消费，未提升完整性 Coverage 或延长持有。
+escaping Elvis 的 nullable 左值在正常 Read 完成后消费既有冻结借用见证，保原释放点、已有 L0164 优先级和右侧检查；该诊断补充不将见证变为 holder 或 loan。 Elvis 结果仅聚合已发布操作数借用见证供后续诊断消费，未提升完整性 Coverage 或延长持有。 左侧为临时值时 MoveOnly 右侧[按移交检查](../archive/specs/1561-v1-nullable-owner-delivery.md)，未选中的边析构被移走的局部；含函数值的类型仍按读取。
 drop planner 的 iteration 生命周期与[有限图、phi state、入边职责](../archive/development/ownership-planning-milestone.md#frontend-iteration)已分离；通过 iteration frame、shared capture 和具名 pending callee 保持 owner，并保存
 临时 source 退出义务及完整结果/索引 backing container 的 owner 定义身份；索引求值期间提前退出与 provider 退出共用同一 backing 定义 ID；liveness 将 provider source root 纳入 backedge。break/return/耗尽各自
 清理，continue 保留 source；nested jump 按 loop depth 选 frame，scope/return 按 binding 原声明位置逆序清理；OwnedValue 分开保存声明 Span 与当前值来源，重绑及条件合流不改变声明顺序；有限迭代校验见[顺序迭代事实与provider](finite-sequential-iteration.md)。

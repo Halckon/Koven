@@ -1,0 +1,9 @@
+fun main(): Unit {
+    val scan: Result<Array<Int>, Int> = Ok(arrayOf(1))
+    if (scan is Err) return
+    var j = 0
+    while (j < 1) {
+        println(scan.success.size.toString())
+        j = j + 1
+    }
+}

@@ -1,0 +1,11 @@
+import koven.text.*
+class Value(val text: String)
+fun text(s: String): Value = Value(s.clone())
+fun main(): Unit {
+    var result = ""
+    for (line in "a\nb".lines()) {
+        val part = text(line)
+        result = result + part.text
+    }
+    println(result)
+}

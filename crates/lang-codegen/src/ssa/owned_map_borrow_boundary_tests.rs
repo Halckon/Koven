@@ -144,8 +144,9 @@ fn owned_map_borrow_frontend_negative_controls() {
     }
 }
 
+/// SPEC-1561：`remove` 的结果与其他 `V?` 同一布局，判空后的借用不再限于语句位置的直接调用。
 #[test]
-fn owned_map_borrow_unit_bounded_result_and_nested_positions() {
+fn owned_map_borrow_unit_accepts_result_and_nested_positions() {
     let setup = "var values = mutableMapOf<Int, String>(); values.put(1, \"value\".clone()); val removed = values.remove(1);";
     for (label, source) in [
         (
@@ -167,15 +168,9 @@ fn owned_map_borrow_unit_bounded_result_and_nested_positions() {
             ),
         ),
     ] {
-        let error = super::borrow_storage_contract_tests::unit(&source)
-            .err()
-            .expect("bounded source must reject");
-        diagnostic!("{label}: {error:?}; source={source}");
-        assert_eq!(
-            error.kind,
-            super::LoweringErrorKind::UnsupportedNode,
-            "{label}"
-        );
-        assert!(error.span.is_some(), "source-located boundary {label}");
+        let program = super::borrow_storage_contract_tests::unit(&source)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        super::verify::verify_program(&program)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
     }
 }

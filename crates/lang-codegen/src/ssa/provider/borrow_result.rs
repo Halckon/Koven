@@ -31,6 +31,7 @@ mod parsed_source_work;
 mod prefix_scan_work;
 mod r_loop;
 mod range_prefix;
+mod receiver_field;
 mod string_result_observers;
 use super::{
     bounded_declaration, branch_declaration, multi_continuation_declaration, nested_declaration,
@@ -163,6 +164,9 @@ fn has_dedicated_binding_path(
         return Ok(map_field_binding::admitted(
             file, names, typed, facts, fact, source, place,
         ));
+    }
+    if receiver_field::admitted(file, typed, owned, fact, place) {
+        return Ok(true);
     }
     if observes_returned_field
         && let Some(parent) = parent

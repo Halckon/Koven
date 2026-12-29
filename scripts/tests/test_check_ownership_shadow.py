@@ -219,7 +219,13 @@ class CheckTest(unittest.TestCase):
 
 class CorpusTest(unittest.TestCase):
     def test_corpus_excludes_standard_sources_and_is_sorted(self):
-        files = gate.corpus(["b/x.ko", "crates/lang-std/koven/a.ko", "a/y.ko", "a/z.txt"])
+        files = gate.corpus([
+            "b/x.ko",
+            "crates/lang-std/koven/a.ko",
+            "bench/v1-repairs/probe.ko",
+            "a/y.ko",
+            "a/z.txt",
+        ])
         self.assertEqual(files, ["a/y.ko", "b/x.ko"])
 
 

@@ -1,0 +1,9 @@
+import koven.concurrent.*
+class Task(val id: Int, val line: String)
+
+fun main(): Unit {
+    val (sender,receiver) = channel<Task>()
+    sender.send(Task(1,"ok"))
+    val reply = receiver.receive()
+    if (reply != null) println(reply.line)
+}

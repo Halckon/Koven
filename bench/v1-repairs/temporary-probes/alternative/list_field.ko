@@ -1,0 +1,9 @@
+class Value(val text: String)
+
+fun main(): Unit {
+    val part = Value("!")
+    val rows = listOf("a", "b")
+    for (line in rows) {
+        println(line + part.text)
+    }
+}

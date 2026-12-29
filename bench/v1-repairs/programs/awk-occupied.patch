@@ -1,0 +1,144 @@
+--- a/text/src/goawk/main.ko
++++ b/text/src/goawk/main.ko
+@@ -118,12 +118,15 @@
+     }
+ }
+
+-public fun run(args: Array<String>): Unit {
++public fun run(args: Array<String>): Unit = runAwk(args,false)
++public fun runDarwin(args: Array<String>): Unit = runAwk(args,true)
++
++fun runAwk(args: Array<String>, darwin: Boolean): Unit {
+     for (option in args) { guardText(option) }
+     val o = options(args)
+     var p = parser(o.name,o.program)
+     val rules = parse(&p)
+-    var vm = machine(o.chars,o.noArgVars)
++    var vm = machine(o.chars,o.noArgVars,darwin)
+     var store: MutableMap<String,Value> = mutableMapOf()
+     resolveAll(p,rules,&store)
+     init(o,&vm,&store)
+--- a/text/src/goawk/output.ko
++++ b/text/src/goawk/output.ko
+@@ -55,10 +55,27 @@
+     return ":empty:"+segment(a,i,a.size)
+ }
+
+-// Directory.list folds ENOTDIR and ENOENT into NotFound. Confirm that
+-// the component is absent from its parent before stopping the script.
+-fun missingOutputParent(store: MutableMap<String,Value>, path: String): Boolean {
+-    if (!path.contains("/") || path.endsWith("/")) return false
++// Compare pending output names without resolving ".." across links.
++// Keep absolute and relative names distinct. Never open the comparison key.
++fun outputName(path: String): String {
++    val parts = path.split("/")
++    if (parts is Err) return path.clone()
++    val names = parts.success
++    return buildString { b ->
++        if (path.startsWith("/")) b.append('/')
++        for (part in names) {
++            if (part != "" && part != ".") {
++                b.append(part)
++                b.append('/')
++            }
++        }
++    }
++}
++
++// Directory.list folds ENOTDIR and ENOENT into NotFound. Abort immediately
++// on an occupied component. Only a confirmed absence allows a flush.
++fun missingOutputParent(store: MutableMap<String,Value>, path: String, darwin: Boolean): Boolean {
++    if (!path.contains("/")) return false
+     val a = path.toCharArray()
+     var end = a.size-1
+     while (end > 0 && a[end] != '/') { end = end-1 }
+@@ -67,27 +84,52 @@
+     if (probe is Ok) return false
+     if (probe.error.kind != IoErrorKind.NotFound) return false
+     val pending = outputs(store)
++    var trailing = a.size
++    while (trailing > 0 && a[trailing-1] == '/') { trailing = trailing-1 }
++    var ambiguous = false
++    var preserve = trailing < a.size
+     while (end > 0) {
+         var start = end
+         while (start > 0 && a[start-1] != '/') { start = start-1 }
+         val part = segment(a,start,end)
+-        if (part == "" || part == "." || part == "..") return false
+-        // A buffered file may use a different spelling (dir/./name).
+-        // Without an open handle a matching basename is ambiguous.
++        if (part == "" || part == "." || part == "..") {
++            // Do not resolve ".." across links. Earlier components must
++            // still be directories for this exact path to be traversable.
++            preserve = true
++            end = start-1
++            continue
++        }
++        var occupied = false
+         for (file in pending) {
+-            if (file == part || file.endsWith("/"+part)) return false
++            if (file != part && !file.endsWith("/"+part)) continue
++            // A namesake blocks inferring absence, but must not hide a file.
++            if (store.contains("|"+file) || outputName(file) != outputName(segment(a,0,end))) ambiguous = true
++            else occupied = true
+         }
+         val parent = if (start == 0) "." else segment(a,0,start)
+         val entries = Directory.list(parent,8192)
+         when (entries) {
+             is Ok -> {
+                 for (entry in entries.success) {
+-                    if (entry.name == part) return false
++                    if (entry.name != part) continue
++                    if (entry.kind != DirectoryEntryKind.File) return false
++                    occupied = true
++                    break
+                 }
+-                return true
++                // Stop before the next statement. Do not flush pending truncations.
++                // Linux rejects creation with a trailing slash before
++                // testing the final component. Earlier components must
++                // still be directories on both hosts.
++                if (end == trailing && !darwin && (occupied || !ambiguous))
++                    problem("output redirection error: open "+path+": is a directory")
++                if (occupied) problem("output redirection error: open "+path+": not a directory")
++                if (preserve && !ambiguous)
++                    problem("output redirection error: open "+path+": no such file or directory")
++                return !ambiguous
+             }
+             is Err -> {
+                 if (entries.error.kind != IoErrorKind.NotFound) return false
++                if (occupied) ambiguous = true
+             }
+         }
+         end = start-1
+@@ -111,7 +153,7 @@
+     var prefix = ""
+     if (store.contains(key)) prefix = setting(vm,store,key)
+     else if (op != "|" && !path.startsWith("/dev/")) {
+-        if (missingOutputParent(store,path)) {
++        if (missingOutputParent(store,path,vm.darwin)) {
+             finish(&vm,&store)
+             problem("output redirection error: open "+path+": no such file or directory")
+         }
+--- a/text/src/goawk/value.ko
++++ b/text/src/goawk/value.ko
+@@ -21,7 +21,7 @@
+
+ class Machine(
+     var strings: MutableList<String>, var fields: MutableList<Value>, var regexes: MutableList<Regex>,
+-    val lower: Array<Int>, val upper: Array<Int>, val chars: Boolean, val noArgVars: Boolean, var row: Value, var flow: String, var result: Value,
++    val lower: Array<Int>, val upper: Array<Int>, val chars: Boolean, val noArgVars: Boolean, val darwin: Boolean, var row: Value, var flow: String, var result: Value,
+     var status: Int, var frame: Int, var uid: Int, var steps: Int, var depth: Int,
+     var input: Array<Char>, var pos: Int, var arg: Int, var open: Boolean,
+     var inputMode: String, var outputMode: String, var newline: String, var header: Boolean,
+@@ -57,8 +57,8 @@
+     }
+ }
+
+-fun machine(chars: Boolean, noArgVars: Boolean): Machine =
+-    Machine(mutableListOf(""),mutableListOf(),mutableListOf(),lowerRanges(),upperRanges(),chars,noArgVars,nil(),"",nil(),
++fun machine(chars: Boolean, noArgVars: Boolean, darwin: Boolean): Machine =
++    Machine(mutableListOf(""),mutableListOf(),mutableListOf(),lowerRanges(),upperRanges(),chars,noArgVars,darwin,nil(),"",nil(),
+             0,0,0,0,0,arrayOf<Char>(),0,1,false,"","","\n",false,',',Char(0),',',"%.6g","%.6g","",mutableListOf(),arrayOf<ULong>(),1.0,0,"")
+
+ fun numericText(s: String, strict: Boolean): Decimal {

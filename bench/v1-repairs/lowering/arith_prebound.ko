@@ -1,0 +1,11 @@
+import koven.system.exitProcess
+
+fun fail(s: String, n: Int): Nothing {
+    println(s)
+    exitProcess(n)
+}
+
+fun main() {
+    val count = 1+1
+    fail("x", count)
+}

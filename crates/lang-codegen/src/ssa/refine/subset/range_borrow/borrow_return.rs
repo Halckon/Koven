@@ -18,6 +18,11 @@ impl Checker<'_, '_> {
         self.projected_place(initializer, false)
     }
 
+    /// `borrow val` 的来源：`inout` 接收者的字段从独占借用再借出，接收者的其他字段仍可写入。
+    pub(super) fn binding_place(&self, initializer: ExpressionId) -> bool {
+        self.projected_place(initializer, true)
+    }
+
     /// `borrow var` 的来源：lowering 会从独占 receiver 再借出共享根，所以 mutating receiver 的字段也可用。
     pub(in crate::ssa::refine::subset) fn cursor_place(&self, source: ExpressionId) -> bool {
         self.projected_place(source, true)
@@ -178,6 +183,8 @@ impl Checker<'_, '_> {
                         if !(self.borrowed_move_only_name(recv_expr, recv_ty)
                             || self.short_range_argument(recv_expr, recv_ty)
                             || self.result_place(recv_expr)
+                            || self.inputs.is_field_projection(recv_expr)
+                                && self.binding_place(recv_expr)
                             || self.expression(recv_expr))
                         {
                             return false;

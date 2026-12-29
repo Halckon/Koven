@@ -1,0 +1,11 @@
+import koven.concurrent.*
+
+fun submit(queue: Sender<Int>): Boolean = queue.send(42)
+
+fun main(): Unit {
+    val (sender,receiver) = channel<Int>()
+    val queues = mutableListOf(sender)
+    if (submit(queues[0])) println("ok")
+    val item = receiver.receive()
+    if (item != null) println("${item}")
+}

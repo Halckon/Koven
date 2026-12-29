@@ -352,9 +352,13 @@ fn field_replace_accepts_nullable_heap_intrinsic_fields() {
         "Array<Int>?",
         "Map<Int, Int>?",
         "MutableMap<Int, Int>?",
+        // SPEC-1561：泛型实例与对应的非空字段同一条规则。
+        "Node<Int>?",
+        "Pair<Int>?",
+        "Choice<Int>?",
     ] {
         let source = format!(
-            "value class Inline(val id: Int)\nclass Holder(val state: {field})\nfun test(own input: Holder): Unit {{}}"
+            "value class Inline(val id: Int)\nclass Node<T>(val id: T)\nvalue class Pair<T>(val id: T)\nenum class Choice<T> {{ None, Some(id: T) }}\nclass Holder(val state: {field})\nfun test(own input: Holder): Unit {{}}"
         );
         if let Err(error) = lower_field(&analyze_field(&source)) {
             panic!("{source}: {error:?}");
@@ -365,12 +369,13 @@ fn field_replace_accepts_nullable_heap_intrinsic_fields() {
 #[test]
 fn field_replace_single_nullable_layout_keeps_generic_boundaries() {
     for (declarations, owner) in [
+        // 以外层类型参数代入的值类与枚举：非空字段 `state: Node<T>` 同样没有布局。
         (
-            "class Node<T>(val id: T)\nclass Holder(val state: Node<Int>?)",
-            "Holder",
+            "value class Node<T>(val id: T)\nclass Holder<T>(val state: Node<T>?)",
+            "Holder<Int>",
         ),
         (
-            "class Node(val id: Int)\nclass Holder<T>(val state: Node?)",
+            "enum class Node<T> { None, Some(id: T) }\nclass Holder<T>(val state: Node<T>?)",
             "Holder<Int>",
         ),
     ] {
