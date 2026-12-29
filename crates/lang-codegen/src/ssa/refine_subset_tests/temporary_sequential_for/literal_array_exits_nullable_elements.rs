@@ -157,28 +157,17 @@ fun main(): Unit { f(); println("between"); empty(); println("done") }"#;
                     _ => None,
                 })
                 .expect("copy of the tagged nullable element from its loan");
-            // Ordinary scalar comparison emits a Boolean presence predicate;
-            // it need not mint a payload loan as a NullableBranch would.
-            let [predicate] = f
-                .instructions
+            // 循环绑定可收窄（SPEC-1395），判空后离开与 `val` 局部一样直接按存在位分支。
+            let branches = f
+                .blocks
                 .iter()
-                .filter(|row| {
-                    matches!(&row.operation,
-                    Operation::NullableIsNull { owner }
+                .filter(|block| {
+                    matches!(block.terminator.as_ref().map(|term| &term.kind),
+                    Some(TerminatorKind::NullableBranch { owner, .. })
                         if from_same_producer(f, EntityId::Value(*owner), read))
                 })
-                .collect::<Vec<_>>()[..]
-            else {
-                panic!("one null predicate of the actual copied element");
-            };
-            let [condition @ EntityId::Value(_)] = predicate.results.as_slice() else {
-                panic!("actual Boolean null predicate");
-            };
-            assert!(matches!(
-                f.block(predicate.block).unwrap().terminator.as_ref().map(|term| &term.kind),
-                Some(TerminatorKind::Conditional { condition: branch, .. })
-                    if from_same_producer(f, EntityId::Value(*branch), *condition)
-            ));
+                .count();
+            assert_eq!(branches, 1, "one null branch of the actual copied element");
             let drops = f
                 .instructions
                 .iter()

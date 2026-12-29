@@ -86,6 +86,8 @@ pub(crate) enum Operation {
         left: EntityId,
         right: EntityId,
     },
+    /// Guide 03 equality through two `Box<T>` or sequential container loans.
+    StructuralEqual([LoanId; 2]),
     /// SPEC-0962：按 UTF-8 字节序列字典序比较两个非空 String view（Guide 03），只承载
     /// `<`/`<=`/`>`/`>=`，结果为 Boolean。
     StringCompare {
@@ -640,6 +642,7 @@ impl Operation {
             | Self::StringCompare { left, right, .. } => {
                 vec![*left, *right]
             }
+            Self::StructuralEqual(loans) => loans.map(EntityId::Loan).to_vec(),
             Self::StringCopySlice { source, start, end } => vec![
                 EntityId::Loan(*source),
                 EntityId::Value(*start),

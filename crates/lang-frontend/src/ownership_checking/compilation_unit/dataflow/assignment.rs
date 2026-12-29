@@ -62,13 +62,7 @@ impl Checker<'_> {
         });
         let mut flows = if element_assignment {
             // Evaluate receiver and index once, without acquiring an element loan.
-            let mut flows = self.check_element_expression(
-                target,
-                state,
-                ExpressionUse::Place {
-                    parameter_span: None,
-                },
-            )?;
+            let mut flows = self.check_assignment_address(target, state)?;
             if let Some(next) = flows.next.take() {
                 flows.merge(self.check_escaping_expression(value, next, usage)?);
             }

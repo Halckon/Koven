@@ -11,48 +11,52 @@ enum Receiver {
     Element,
 }
 
+/// SPEC-1394：值类只读方法里的 `println(this.text)` 从接收者借出字段，不复制，打印后归还。
 #[test]
-fn direct_readonly_string_field_remains_a_unit_backend_boundary() {
-    let name = "app/readonly-method.ko";
-    let text = format!(
-        "package app\n{}",
-        string_field("println(this.text); return 7")
-    );
-    let unit = UnitSource::analyze(name, &text).unwrap();
-    unit.assert_frontend_clean();
-    let entry = unit.declaration("entry", SymbolKind::Function);
-    let mut sources = SourceMap::new();
-    let (source, parsed) = crate::ssa::unit_lower_test_support::parsed(&mut sources, name, &text);
-    let inputs = [SourceUnitInput::new("app", name, source, &parsed)];
-    let (environment, types) = standard_environments();
-    let (names, typed, owned) =
-        crate::ssa::unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
-    let rooted_entry = crate::ssa::unit_lower_test_support::declaration(&names, "app", "entry");
-    let rooted = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
-        &sources,
-        &inputs,
-        &names,
-        &types,
-        &typed,
-        &owned,
-        rooted_entry,
-    );
-    for (map, source, result) in [
-        (
-            unit.sources(),
-            unit.parsed().source_id(),
-            unit.lower_entry(entry),
-        ),
-        (&sources, source, rooted),
-    ] {
-        let error = result
-            .err()
-            .expect("direct readonly String field remains unsupported");
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let span = error.span.unwrap();
-        assert_eq!(span, map.span(source, 73, 82).unwrap());
-        assert_eq!(map.source_text(source), Ok(text.as_str()));
-        assert_eq!(map.slice(span), Ok("this.text"));
+fn direct_readonly_string_field_is_lent_from_the_receiver() {
+    let source = string_field("println(this.text); return 7");
+    for layout in [Pipeline::Single, Pipeline::Unit] {
+        let label = format!("{layout:?}");
+        let (program, entry_id) = lower(&source, layout, &label, "item.read()");
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program_with_entry(&program, entry_id).unwrap();
+        let module = program.module(entry_id.module()).unwrap();
+        let entry = module.function(entry_id).unwrap();
+        let callee = entry
+            .instructions
+            .iter()
+            .find_map(|i| match i.operation {
+                Operation::DirectCall {
+                    callee,
+                    receiver: Some(EntityId::Loan(_)),
+                    ..
+                } => Some(callee),
+                _ => None,
+            })
+            .expect(&label);
+        let method = module.function(callee).unwrap();
+        let lent = method
+            .instructions
+            .iter()
+            .find(|i| matches!(i.operation, Operation::SharedFieldLoan { .. }))
+            .expect(&label);
+        let [EntityId::Loan(field)] = lent.results.as_slice() else {
+            panic!("{label}: one field loan");
+        };
+        assert!(
+            method
+                .instructions
+                .iter()
+                .any(|i| { i.operation == Operation::BorrowEnd { loan: *field } }),
+            "{label}: the field loan ends in the method"
+        );
+        assert!(
+            !method
+                .instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::StringClone { .. })),
+            "{label}: the field is not copied"
+        );
     }
 }
 

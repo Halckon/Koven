@@ -414,7 +414,7 @@ pub(super) fn collect_call_argument_contracts(
         if !seen_calls.insert(descriptor.expression()) {
             return Err(invalid_unit_call(descriptor.expression()));
         }
-        contracts.push(get_or_null_contracts(inputs, names, typed, descriptor)?.1);
+        contracts.extend(get_or_null_contracts(inputs, names, typed, descriptor)?.1);
     }
     map::collect_constructions(inputs, names, typed, &mut seen_calls, &mut contracts)?;
     contracts.extend(map::collect(inputs, names, typed)?.1);
@@ -436,13 +436,13 @@ fn get_or_null_contracts(
 ) -> Result<
     (
         UnitCallReceiverOwnershipContract,
-        UnitCallArgumentOwnershipContract,
+        Option<UnitCallArgumentOwnershipContract>,
     ),
     OwnershipCheckingError,
 > {
     let call = descriptor.expression();
     let receiver = descriptor.receiver();
-    let index = descriptor.index();
+    let index = descriptor.position().index();
     let parsed = parsed_for_call(inputs, names, call)?;
     let expressions = parsed.ast().expressions();
     let node = expressions.get(call.expression())?;
@@ -452,10 +452,12 @@ fn get_or_null_contracts(
     else {
         return Err(invalid_unit_call(call));
     };
-    let [argument] = arguments.as_slice() else {
-        return Err(invalid_unit_call(call));
+    let argument = match arguments.as_slice() {
+        [] => None,
+        [argument] => Some(UnitExpressionId::new(call.source_unit(), argument.value)),
+        _ => return Err(invalid_unit_call(call)),
     };
-    if index != UnitExpressionId::new(call.source_unit(), argument.value)
+    if index != argument
         || receiver.source_unit() != call.source_unit()
         || !matches!(expressions.get(*callee)?.payload(), Expression::Member {
             receiver: operand, safe: false, ..
@@ -466,16 +468,32 @@ fn get_or_null_contracts(
     let receiver_category = typed
         .expression_category(receiver)
         .ok_or_else(|| invalid_unit_call(call))?;
-    let index_category = typed
-        .expression_category(index)
-        .ok_or_else(|| invalid_unit_call_argument(call, 0))?;
     let int = typed
         .types()
         .builtin(BuiltinType::Int)
         .ok_or_else(|| invalid_unit_call(call))?;
     let receiver_span = expressions.get(receiver.expression())?.span();
-    let index_span = expressions.get(index.expression())?.span();
     // The ordinary shared receiver loan stays live during the Value index operand.
+    let index = index
+        .map(|index| {
+            let index_span = expressions.get(index.expression())?.span();
+            Ok::<_, OwnershipCheckingError>(UnitCallArgumentOwnershipContract {
+                call,
+                argument: index,
+                parameter_index: 0,
+                parameter_type: int,
+                category: typed
+                    .expression_category(index)
+                    .ok_or_else(|| invalid_unit_call_argument(call, 0))?,
+                kind: ownership_kind(ParameterMode::Value),
+                crosses_thread: false,
+                argument_span: index_span,
+                call_span: node.span(),
+                parameter_span: None,
+                loan_begin_span: index_span,
+            })
+        })
+        .transpose()?;
     Ok((
         UnitCallReceiverOwnershipContract::new(
             call,
@@ -488,19 +506,7 @@ fn get_or_null_contracts(
             node.span(),
             None,
         ),
-        UnitCallArgumentOwnershipContract {
-            call,
-            argument: index,
-            parameter_index: 0,
-            parameter_type: int,
-            category: index_category,
-            kind: ownership_kind(ParameterMode::Value),
-            crosses_thread: false,
-            argument_span: index_span,
-            call_span: node.span(),
-            parameter_span: None,
-            loan_begin_span: index_span,
-        },
+        index,
     ))
 }
 

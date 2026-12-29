@@ -94,7 +94,7 @@ impl Builder<'_, '_> {
         {
             return Ok(None);
         }
-        let Some(access) = self.inputs.box_value_access(receiver) else {
+        let Some(access) = self.box_value_access(receiver) else {
             return Ok(None);
         };
         let BoxValueOwner::Owned(symbol) = access.owner else {
@@ -229,6 +229,19 @@ impl Builder<'_, '_> {
         let value = self.value(ROp::BoxUnbox { owner }, EntityType::Value(payload), span)?;
         self.drops(UnitDropPoint::CallReturn(call))?;
         Ok(Lowered::Value(value))
+    }
+
+    /// 当前函数体内的 Box 访问。非 `move` 闭包捕获的 Box 只有共享借用、没有所有权绑定，
+    /// 与共享形参同样读取（SPEC-1523）。
+    pub(super) fn box_value_access(&self, expression: ExpressionId) -> Option<BoxValueAccess> {
+        let mut access = self.inputs.box_value_access(expression)?;
+        if let BoxValueOwner::Owned(symbol) = access.owner
+            && !self.bindings.contains_key(&symbol)
+            && self.borrowed.contains_key(&symbol)
+        {
+            access.owner = BoxValueOwner::SharedParameter(symbol);
+        }
+        Some(access)
     }
 
     /// A shared formal already has a handle-slot loan. Only an owned Box creates a place.

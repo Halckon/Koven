@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     ast::ExpressionId,
-    name_resolution::SourceUnitId,
+    name_resolution::{SourceUnitId, SymbolKind, UnitSymbolId},
     parser::{BinaryOperator, Expression, LiteralKind, PrefixOperator},
     type_checking::{
         BuiltinType, CompilationUnitTypeError, TypeCheckingError, UnitMapIterationDescriptor,
@@ -398,7 +398,9 @@ impl BodyChecker<'_> {
         let mode = match node.payload() {
             Expression::Name => match self.reference(source, node.span(), Namespace::Value) {
                 Some(UnitReferenceTarget::Symbol(symbol))
-                    if self.lexical_borrow_bindings.contains(symbol) =>
+                    if self.lexical_borrow_bindings.contains(symbol)
+                        // 循环元素与分量以共享借用交付。
+                        || self.is_for_binding(*symbol) =>
                 {
                     return Ok(Category::BorrowRoot);
                 }
@@ -429,5 +431,13 @@ impl BodyChecker<'_> {
             Some(ParameterMode::Inout) => Category::InoutRoot,
             _ => Category::OwnedRoot,
         })
+    }
+
+    fn is_for_binding(&self, symbol: UnitSymbolId) -> bool {
+        self.names
+            .source_units()
+            .get(symbol.source_unit().index())
+            .and_then(|source| source.resolution().symbols().get(symbol.symbol().index()))
+            .is_some_and(|symbol| symbol.kind() == SymbolKind::ForBinding)
     }
 }

@@ -354,7 +354,14 @@ impl Builder<'_, '_> {
         while let (Expression::Group { expression: inner }, _) = self.node(receiver)? {
             receiver = inner;
         }
-        let owner = if let (Expression::Name, receiver_span) = self.node(receiver)? {
+        let mut projection = None;
+        let owner = if self.inputs.is_field_projection(receiver) {
+            // SPEC-1525：字段（含裸写的 `this` 字段）就地借用，汇合后归还。
+            let field = self.field_projection_loan(receiver, span)?;
+            let loan = field.0;
+            projection = Some(field);
+            loan
+        } else if let (Expression::Name, receiver_span) = self.node(receiver)? {
             let symbol = self.reference(receiver_span)?;
             self.borrowed
                 .get(&symbol)
@@ -426,7 +433,7 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let wrapped = self.wrap_safe_result(value, scalar_ty, nullable, span)?;
-            self.receiver_drops(fact.receiver().expression(), None, span)?;
+            self.receiver_drops(fact.receiver().expression(), projection, span)?;
             return Ok(Some(Lowered::Value(wrapped)));
         }
         let result = self.body.slot(EntityType::Value(nullable));
@@ -462,7 +469,7 @@ impl Builder<'_, '_> {
         self.push(ROp::Alias { source: null }, vec![result], span)?;
         self.goto(join, span)?;
         self.enter(join);
-        self.receiver_drops(fact.receiver().expression(), None, span)?;
+        self.receiver_drops(fact.receiver().expression(), projection, span)?;
         Ok(Some(Lowered::Value(result)))
     }
 

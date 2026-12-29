@@ -45,7 +45,7 @@ impl Builder<'_, '_> {
         self.nullable_place_argument(call, argument, parameter)
     }
 
-    /// Lend the original non-null storage using the nullable parameter ABI.
+    /// Lend non-null storage using the nullable parameter ABI.
     pub(in crate::ssa::refine::build) fn nullable_place_argument(
         &mut self,
         call: ExpressionId,
@@ -55,7 +55,7 @@ impl Builder<'_, '_> {
         let parameter = self.c(parameter);
         if !self
             .inputs
-            .niche_borrow_adaptation(self.unit(argument), parameter)
+            .nullable_borrow_adaptation(self.unit(call), self.unit(argument), parameter)
         {
             return Ok(None);
         }
@@ -257,7 +257,7 @@ impl Builder<'_, '_> {
         };
         let node_span = self.span(argument);
         let parameter = self.c(parameter);
-        let widened = nullable_when::widens_borrow_argument(inputs, witness, mode, parameter);
+        let widened = nullable_when::widens_borrow_argument(inputs, call, witness, mode, parameter);
         if fact.call() != call
             || fact.argument() != argument_id
             || fact.witness() != witness

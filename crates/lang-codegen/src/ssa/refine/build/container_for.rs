@@ -7,7 +7,10 @@ mod named_range_return;
 mod retained_provider;
 mod selected_owned_loop;
 use selected_owned_loop::FirstDelivery;
+pub(super) use source_loan::IndexReceiverPath;
+use source_loan::SourceLoan;
 mod sequential_cursor;
+mod source_loan;
 mod unit_terminal;
 
 use lang_frontend::{
@@ -375,115 +378,23 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let int_ty = self.ssa_type(int_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
-        let mut field_parent = None;
-        let source_loan = if is_range_view {
+        let (source_loan, source_view) = if is_range_view {
             let Some(loan) = self.range_iteration_loan(&plan, source, container, span)? else {
                 return Ok(Lowered::Diverged);
             };
-            loan
-        } else if matches!(plan.source(), Some(UnitLoanTarget::Place(place)) if !place.is_root())
-            && self.inputs.is_field_projection(source)
-        {
-            let Some((loan, created, _)) =
-                self.borrowed_string_field_loan(source, container_ty, span)?
-            else {
-                return Err(error(LoweringErrorKind::MissingFact, span));
-            };
-            field_parent = match created.as_slice() {
-                [field] if *field == loan => None,
-                [owner, field] if *field == loan => Some(*owner),
-                _ => return Err(error(LoweringErrorKind::InvalidModel, span)),
-            };
-            loan
+            (loan, None)
         } else {
-            match plan.source_access() {
-                UnitIterationSourceAccess::Shared => {
-                    // 判空后的可空形参以视图为来源；调用方的借用指向整个可空包装。
-                    let caller_loan = match self.narrowed_view(source)? {
-                        Some(view) => view,
-                        None => {
-                            let symbol = self.named_container_symbol(source, span)?;
-                            *self
-                                .borrowed
-                                .get(&symbol)
-                                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                        }
-                    };
-                    self.value(
-                        ROp::SharedReborrow {
-                            source: caller_loan,
-                        },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: container,
-                        },
-                        span,
-                    )?
-                }
-                UnitIterationSourceAccess::Owned => {
-                    if let Some(view) = self.narrowed_view(source)? {
-                        self.value(
-                            ROp::SharedReborrow { source: view },
-                            EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                target: container,
-                            },
-                            span,
-                        )?
-                    } else {
-                        let symbol = self.named_container_symbol(source, span)?;
-                        let owner = *self
-                            .bindings
-                            .get(&symbol)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                        let place = self.value(
-                            ROp::RootPlace { owner },
-                            EntityType::Place(container),
-                            span,
-                        )?;
-                        self.value(
-                            ROp::BorrowBegin {
-                                place,
-                                kind: LoanKind::Shared,
-                            },
-                            EntityType::Loan {
-                                kind: LoanKind::Shared,
-                                target: container,
-                            },
-                            span,
-                        )?
-                    }
-                }
-                UnitIterationSourceAccess::Temporary => {
-                    let Some(owner) =
-                        self.temporary_iteration_owner(source, plan.source(), span)?
-                    else {
-                        return Ok(Lowered::Diverged);
-                    };
-                    let place =
-                        self.value(ROp::RootPlace { owner }, EntityType::Place(container), span)?;
-                    self.value(
-                        ROp::BorrowBegin {
-                            place,
-                            kind: LoanKind::Shared,
-                        },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: container,
-                        },
-                        span,
-                    )?
-                }
-                _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
-            }
-        };
-        let source_view = match plan.source_access() {
-            UnitIterationSourceAccess::Shared | UnitIterationSourceAccess::Owned
-                if !is_range_view =>
-            {
-                self.narrowed_view(source)?
-            }
-            _ => None,
+            let Some(source) = self.iteration_source_loan(
+                statement_id,
+                source,
+                container_ty,
+                (plan.source_access(), plan.source()),
+                span,
+            )?
+            else {
+                return Ok(Lowered::Diverged);
+            };
+            (source.loan, source.view)
         };
         self.end_reassigned_loop_views(span)?;
         let length_op = if is_range_view {
@@ -583,7 +494,6 @@ impl Builder<'_, '_> {
             broken: false,
             seq_for: Some(SeqForFrame {
                 source_loan,
-                field_parent,
                 source_view,
                 elem_loan,
                 cursor,
@@ -664,7 +574,6 @@ impl Builder<'_, '_> {
         let container_ty = self.c(descriptor.source_type());
         let key_ty = self.c(descriptor.key_type());
         let value_ty = self.c(descriptor.value_type());
-        let container = self.ssa_type(container_ty, span)?;
         let key_ssa = self.ssa_type(key_ty, span)?;
         let value_ssa = self.ssa_type(value_ty, span)?;
         let ulong_unit = self
@@ -681,90 +590,19 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let cursor_ty = self.ssa_type(ulong_unit, span)?;
         let bool_ty = self.ssa_type(bool_unit, span)?;
-        let source_view = match plan.source_access() {
-            UnitIterationSourceAccess::Shared | UnitIterationSourceAccess::Owned => {
-                self.narrowed_view(source)?
-            }
-            _ => None,
-        };
-        let (seed, source_loan) = match plan.source_access() {
-            UnitIterationSourceAccess::Shared => {
-                let caller_loan = match source_view {
-                    Some(view) => view,
-                    None => {
-                        let symbol = self.named_container_symbol(source, span)?;
-                        *self
-                            .borrowed
-                            .get(&symbol)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                    }
-                };
-                let loan = self.value(
-                    ROp::SharedReborrow {
-                        source: caller_loan,
-                    },
-                    EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target: container,
-                    },
-                    span,
-                )?;
-                (caller_loan, loan)
-            }
-            UnitIterationSourceAccess::Owned => {
-                let symbol = self.named_container_symbol(source, span)?;
-                let owner = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                if let Some(view) = source_view {
-                    let loan = self.value(
-                        ROp::SharedReborrow { source: view },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: container,
-                        },
-                        span,
-                    )?;
-                    (owner, loan)
-                } else {
-                    let place =
-                        self.value(ROp::RootPlace { owner }, EntityType::Place(container), span)?;
-                    let loan = self.value(
-                        ROp::BorrowBegin {
-                            place,
-                            kind: LoanKind::Shared,
-                        },
-                        EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            target: container,
-                        },
-                        span,
-                    )?;
-                    (owner, loan)
-                }
-            }
-            UnitIterationSourceAccess::Temporary => {
-                let Some(owner) = self.temporary_iteration_owner(source, plan.source(), span)?
-                else {
-                    return Ok(Lowered::Diverged);
-                };
-                let place =
-                    self.value(ROp::RootPlace { owner }, EntityType::Place(container), span)?;
-                let loan = self.value(
-                    ROp::BorrowBegin {
-                        place,
-                        kind: LoanKind::Shared,
-                    },
-                    EntityType::Loan {
-                        kind: LoanKind::Shared,
-                        target: container,
-                    },
-                    span,
-                )?;
-                (owner, loan)
-            }
-            _ => return Err(error(LoweringErrorKind::UnsupportedNode, span)),
+        let Some(SourceLoan {
+            loan: source_loan,
+            seed,
+            view: source_view,
+        }) = self.iteration_source_loan(
+            statement_id,
+            source,
+            container_ty,
+            (plan.source_access(), plan.source()),
+            span,
+        )?
+        else {
+            return Ok(Lowered::Diverged);
         };
         self.end_reassigned_loop_views(span)?;
         let cursor = self.value(
@@ -925,6 +763,8 @@ impl Builder<'_, '_> {
                 }
                 Action::EndBinding { statement, symbol } => {
                     let span = self.statement_span(statement.statement())?;
+                    // 早退留下的非空视图借自这个绑定，须先归还。
+                    self.end_views_of(symbol, span)?;
                     if let Some(seq) = self.seq_for_frame(statement) {
                         let loan = *self
                             .borrowed
@@ -963,16 +803,7 @@ impl Builder<'_, '_> {
                 Action::EndSource(statement) => {
                     let span = self.statement_span(statement.statement())?;
                     if let Some(seq) = self.seq_for_frame(statement) {
-                        self.push(
-                            ROp::BorrowEnd {
-                                loan: seq.source_loan,
-                            },
-                            Vec::new(),
-                            span,
-                        )?;
-                        if let Some(loan) = seq.field_parent {
-                            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
-                        }
+                        self.end_iteration_source(statement, seq.source_loan, span)?;
                         if let Some(range_source) = seq.range_source {
                             let actual = self.ungrouped_expr(range_source)?;
                             if self.short_ranges.contains_key(&self.unit(actual)) {
@@ -980,13 +811,7 @@ impl Builder<'_, '_> {
                             }
                         }
                     } else if let Some(map_for) = self.map_for_frame(statement) {
-                        self.push(
-                            ROp::BorrowEnd {
-                                loan: map_for.source_loan,
-                            },
-                            Vec::new(),
-                            span,
-                        )?;
+                        self.end_iteration_source(statement, map_for.source_loan, span)?;
                     } else {
                         return Err(error(LoweringErrorKind::MissingFact, span));
                     }

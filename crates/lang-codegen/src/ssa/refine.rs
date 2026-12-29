@@ -60,6 +60,7 @@ mod inout_field;
 pub(crate) mod loan_receipt;
 pub(crate) mod loop_receipt;
 mod map_exit;
+mod map_field;
 #[deny(dead_code)]
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]
@@ -69,8 +70,10 @@ mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
+mod tested_field;
 mod thin_owned;
 mod unit_argument;
+mod unit_value;
 mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;

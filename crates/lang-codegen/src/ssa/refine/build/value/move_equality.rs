@@ -22,16 +22,15 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         match plan {
             ValueEquality::Always => self.goto(equal, span),
-            ValueEquality::String => {
+            ValueEquality::String | ValueEquality::Owner => {
                 let boolean = self.boolean_type(span)?;
-                let condition = self.value(
-                    ROp::StringEqual {
-                        left: left_loan,
-                        right: right_loan,
-                    },
-                    EntityType::Value(boolean),
-                    span,
-                )?;
+                let (left, right) = (left_loan, right_loan);
+                let op = if matches!(plan, ValueEquality::String) {
+                    ROp::StringEqual { left, right }
+                } else {
+                    ROp::StructuralEqual { left, right }
+                };
+                let condition = self.value(op, EntityType::Value(boolean), span)?;
                 self.terminate(
                     RTerm::Branch {
                         condition,
@@ -108,6 +107,15 @@ impl Builder<'_, '_> {
                 }
                 self.goto(equal, span)
             }
+            ValueEquality::Mixed(nullable_left, inner, inner_plan) => self
+                .branch_move_mixed_equality(
+                    *nullable_left,
+                    *inner,
+                    inner_plan,
+                    [left_loan, right_loan],
+                    (equal, unequal),
+                    span,
+                ),
             ValueEquality::Nullable(inner, inner_plan) => self.branch_move_nullable_equality(
                 *inner,
                 inner_plan,
@@ -124,6 +132,47 @@ impl Builder<'_, '_> {
             ),
             _ => Err(error(LoweringErrorKind::UnsupportedNode, span)),
         }
+    }
+
+    /// Compares `T?` with `T`: absence is unequal, a present payload is viewed in place.
+    fn branch_move_mixed_equality(
+        &mut self,
+        nullable_left: bool,
+        inner: UnitTypeId,
+        inner_plan: &ValueEquality,
+        [left, right]: [Slot; 2],
+        (equal, unequal): (BlockRef, BlockRef),
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let present = self.body.block();
+        let view = self.body.slot(EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: self.ssa_type(inner, span)?,
+        });
+        self.body.blocks[present.0].view = Some(view);
+        self.terminate(
+            RTerm::NullBranch {
+                owner: if nullable_left { left } else { right },
+                when_null: unequal,
+                when_non_null: present,
+            },
+            span,
+        )?;
+        self.block = Some(present);
+        let (left, right) = if nullable_left {
+            (view, right)
+        } else {
+            (left, view)
+        };
+        let matched = self.body.block();
+        let mismatched = self.body.block();
+        self.branch_move_value_equality(inner_plan, left, right, (matched, mismatched), span)?;
+        for (block, exit) in [(matched, equal), (mismatched, unequal)] {
+            self.block = Some(block);
+            self.push(ROp::BorrowEnd { loan: view }, Vec::new(), span)?;
+            self.goto(exit, span)?;
+        }
+        Ok(())
     }
 
     fn branch_move_nullable_equality(

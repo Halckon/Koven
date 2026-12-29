@@ -157,6 +157,7 @@ fn is_exclusive_field_chain_base(
 ) -> bool {
     is_inout_base(function, dependencies, loan)
         || is_exclusive_local_root_loan(function, loan)
+        || element_swap::is_owned_field_origin(function, loan)
         || element_swap::is_mutable_element(module, function, loan)
         || exclusive_field_base(function, loan)
             .is_some_and(|base| is_exclusive_field_chain_base(module, function, dependencies, base))
@@ -189,6 +190,27 @@ pub(super) fn exclusive_field_base(function: &Function, origin: LoanId) -> Optio
         Operation::ExclusiveHeapFieldLoan { base, .. } => Some(base),
         _ => None,
     }
+}
+
+/// 两个借用从同一个父借用出发、在某一层取了不同字段：各自之后的存储互不相交。
+/// 多层独占字段借用没有路径描述，只能沿定义逐层核对。
+fn diverging_fields(function: &Function, left: LoanId, right: LoanId) -> bool {
+    let projection = |loan| match function.entity(EntityId::Loan(loan))?.definition {
+        Definition::InstructionResult {
+            instruction,
+            index: 0,
+        } => match function.instruction(instruction)?.operation {
+            Operation::ExclusiveHeapFieldLoan { base, field }
+            | Operation::SharedHeapFieldLoan { base, field }
+            | Operation::SharedFieldLoan { base, field } => Some((base, field)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let steps = |loan| std::iter::successors(projection(loan), move |&(base, _)| projection(base));
+    steps(left).any(|(base, field)| {
+        steps(right).any(|(other_base, other)| base == other_base && field != other)
+    })
 }
 
 pub(super) fn is_current_receiver_field_loan(
@@ -258,6 +280,8 @@ pub(super) fn apply(
                     && !aliases
                         .direct_fields
                         .disjoint(*child, EntityId::Loan(*active))
+                    && !matches!(child, EntityId::Loan(child)
+                        if diverging_fields(function, *child, *active))
             }) {
                 errors.push(error(
                     VerifyErrorKind::LoanDependencyActive {

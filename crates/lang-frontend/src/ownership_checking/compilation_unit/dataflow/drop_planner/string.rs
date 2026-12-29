@@ -95,7 +95,7 @@ impl DropPlanner<'_, '_> {
         Ok(true)
     }
 
-    fn string_binary_operand(
+    pub(super) fn string_binary_operand(
         &mut self,
         expression: ExpressionId,
         state: &mut ValueState,
@@ -106,13 +106,24 @@ impl DropPlanner<'_, '_> {
                 .expression(expression, DropExpressionUse::Read, state)
                 .map(|continues| (continues, None));
         }
+        if self.checker.borrow_read_fact(expression)?.is_some() {
+            return self.result_read_operand(expression, state);
+        }
         if self.checker.is_binary_element_read(expression)? {
             return self.element_read_operand(expression, state);
         }
         if let Some(target) = self.checker.string_binary_field_target(expression)? {
             // The field remains borrowed through the operation, so its parent
             // follows the binary's last-use and control-transfer cleanup.
+            // SPEC-1523：`rc.value.name` 求值时会经过 `rc.value`；句柄须留到整个运算完成或提前
+            // 退出，不能在该处清理。
+            if let crate::ownership_checking::UnitLoanTarget::Place(place) = &target {
+                state.pending_borrows.push((expression, place.root()));
+            }
             let continues = self.expression(expression, DropExpressionUse::Place, state)?;
+            state
+                .pending_borrows
+                .retain(|(control, _)| *control != expression);
             let drop = match target {
                 crate::ownership_checking::UnitLoanTarget::Place(place) => {
                     let root = place.root();

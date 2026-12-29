@@ -8,7 +8,7 @@ use lang_frontend::{
         WhenCondition, WhenEntry,
     },
     type_checking::{
-        CallableResultSource, Copyability, ExpressionCategory, NominalKind, ParameterMode,
+        CallableResultSource, Copyability, ExpressionCategory, ParameterMode,
         UnitAggregateProjectionKind, UnitAggregateProjectionReceiver, UnitCallTarget,
         UnitExpressionId, UnitInterpolationPart, UnitTypeId, UnitTypeKind,
     },
@@ -17,7 +17,7 @@ use lang_frontend::{
 /// SPEC-0920/0922/0964: the Elvis is a statement-level `val` initializer or `return`
 /// value of the block body, or the sole value of a call argument in such a position
 /// (including an expression statement). It is reached only through nested `block { }`
-/// bodies, the branches of statement-position `if` and subject-less `when`, and loop
+/// bodies, the branches of statement-position `if` and `when`, and loop
 /// bodies. Lambda bodies are never entered; a loop body only adds a loop frame whose
 /// view marks the builder restores per edge and compares at the join.
 pub(in crate::ssa::refine) fn top_level_value(
@@ -73,7 +73,7 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
 
 /// One statement of a searched body: a `val`/`var` initializer, a `return` value,
 /// a plain reassignment, an expression-statement call, a nested `block { }`, a loop
-/// body, or a statement-position `if` / subject-less `when` whose branches are searched.
+/// body, or a statement-position `if` / `when` whose branches are searched.
 fn statement_value(
     inputs: &RefineInputs<'_>,
     statement: StatementId,
@@ -95,10 +95,10 @@ fn statement_value(
         // body statement starts without pending loans of its own.
         Ok(Statement::For { source, body, .. }) => {
             ungroup_expr(inputs, *source) == expression
-                || top_level_value(inputs, *body, expression)
+                || statement_value(inputs, *body, expression)
         }
         Ok(Statement::While { body, .. } | Statement::Loop { body, .. }) => {
-            top_level_value(inputs, *body, expression)
+            statement_value(inputs, *body, expression)
         }
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
@@ -129,13 +129,7 @@ fn statement_value(
                     operator: lang_frontend::parser::AssignmentOperator::Assign,
                     value,
                     ..
-                }) if ast
-                    .expressions()
-                    .get(*target)
-                    .is_ok_and(|node| matches!(node.payload(), Expression::Name)) =>
-                {
-                    matches_value(*value)
-                }
+                }) if super::operand::write_target(inputs, *target) => matches_value(*value),
                 Ok(Expression::If {
                     condition,
                     then_branch,
@@ -143,22 +137,21 @@ fn statement_value(
                     ..
                 }) => {
                     condition_value(inputs, *condition, expression)
-                        || top_level_value(inputs, *then_branch, expression)
+                        || statement_value(inputs, *then_branch, expression)
                         || else_branch
                             .is_some_and(|branch| statement_value(inputs, branch, expression))
                 }
-                // Only a subject-less `when` searches entry bodies: a subject may keep a
-                // loan or payload view open across the entries. The subject expression itself
-                // runs before any entry, with no pending loans of its own.
+                // The subject runs before any entry. A loan or payload view it keeps open is
+                // the same on both edges of a join inside an entry, and the builder compares
+                // the open views there.
                 Ok(Expression::When {
                     subject, entries, ..
                 }) => {
                     subject.is_some_and(|subject| condition_value(inputs, subject, expression))
                         || when_entry_condition_value(inputs, entries, expression)
-                        || (subject.is_none()
-                            && entries
-                                .iter()
-                                .any(|entry| top_level_value(inputs, entry.body, expression)))
+                        || entries
+                            .iter()
+                            .any(|entry| statement_value(inputs, entry.body, expression))
                 }
                 _ => false,
             }
@@ -169,7 +162,7 @@ fn statement_value(
 
 /// N03: expression-body positions beyond the whole body or direct call arguments:
 /// interpolation operands, equality comparison operands (e.g. `(maybe(k) ?: "no") == "ok"`),
-/// and the tail value of `if` / subject-less `when` branches.
+/// and the tail value of `if` / `when` branches.
 pub(super) fn expr_body_position(
     inputs: &RefineInputs<'_>,
     expr: ExpressionId,
@@ -205,10 +198,9 @@ pub(super) fn expr_body_position(
         }) => {
             subject.is_some_and(|subject| condition_value(inputs, subject, expression))
                 || when_entry_condition_value(inputs, entries, expression)
-                || (subject.is_none()
-                    && entries
-                        .iter()
-                        .any(|entry| control_branch_value(inputs, entry.body, expression)))
+                || entries
+                    .iter()
+                    .any(|entry| control_branch_value(inputs, entry.body, expression))
         }
         _ => false,
     }
@@ -305,12 +297,11 @@ pub(super) fn value_or_elvis_chain(
     false
 }
 
-/// SPEC-0964: `expression` is a positional, unmarked actual of a direct top-level or
-/// external declaration call without receiver or type arguments (possibly nested in
-/// such calls). Every earlier actual is a Copyable literal or name read, so at most
-/// their argument loans are pending when the Elvis is lowered and no owned temporary
-/// is; the Elvis result is then an ordinary argument temporary whose cleanup the
-/// frontend plans at the call.
+/// SPEC-0964: `expression` is a positional, unmarked actual of a direct call without
+/// type arguments (possibly nested in such calls); a receiver is a named borrow.
+/// Earlier actuals complete before the Elvis (SPEC-1399): their loans and temporaries stay
+/// pending across both edges, and the builder compares them at the join. The Elvis result
+/// is then an ordinary argument temporary whose cleanup the frontend plans at the call.
 pub(super) fn call_argument(
     inputs: &RefineInputs<'_>,
     call: ExpressionId,
@@ -324,31 +315,25 @@ pub(super) fn call_argument(
     else {
         return false;
     };
+    if let Some(admitted) = super::operand::stored_operand(inputs, call, arguments, expression) {
+        return admitted;
+    }
     let Some(descriptor) = inputs.typed.call(at(call)) else {
         return false;
     };
     // The Elvis is this actual, or sits (recursively) in an admitted actual of a call
     // passed here, as in `println(name(tag(k) ?: Tag("d")))`.
-    let Some(position) = arguments.iter().position(|actual| {
-        let value = ungroup_expr(inputs, actual.value);
-        reads_from(inputs, value, expression)
-            || call_argument(inputs, value, expression)
-            || interpolation_operand(inputs, value, expression)
-    }) else {
+    let Some(position) = arguments
+        .iter()
+        .position(|actual| argument_value(inputs, actual.value, expression))
+    else {
         return false;
     };
     let actual = &arguments[position];
-    let simple_read = |mut expr: ExpressionId| loop {
-        match ast.expressions().get(expr).map(|node| node.payload()) {
-            Ok(Expression::Group { expression }) => expr = *expression,
-            Ok(Expression::Literal(_) | Expression::Name) => return true,
-            _ => return false,
-        }
-    };
     matches!(
         descriptor.target(),
-        UnitCallTarget::Declaration(_) | UnitCallTarget::External(_)
-    ) && descriptor.receiver().is_none()
+        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_) | UnitCallTarget::External(_)
+    ) && super::operand::settled_receiver(inputs, descriptor)
         && descriptor.instance().type_arguments().is_empty()
         && arguments.len() == descriptor.arguments().len()
         && actual.named_prefix.is_none()
@@ -361,15 +346,25 @@ pub(super) fn call_argument(
                 argument.argument_index() == index
                     && argument.parameter_index() == index
                     && !argument.crosses_thread()
-                    && matches!(
-                        argument.mode(),
-                        ParameterMode::Value | ParameterMode::Borrow
-                    )
+                    // 其他位置的 `&` 实参由前端保证与本实参不冲突；它的独占借用同样跨越两条边。
+                    && (index != position || argument.mode() != ParameterMode::Inout)
                     && (index >= position
-                        || (inputs.typed.copyability(argument.parameter_type())
-                            == Copyability::Copyable
-                            && simple_read(arguments[index].value)))
+                        || inputs
+                            .typed
+                            .expression_falls_through(at(arguments[index].value))
+                            == Some(true))
             })
+}
+
+/// 实参本身、它的读取来源、多段 Elvis 的后一段，或它内部的准入实参与插值操作数。
+pub(super) fn argument_value(
+    inputs: &RefineInputs<'_>,
+    value: ExpressionId,
+    expression: ExpressionId,
+) -> bool {
+    let value = ungroup_expr(inputs, value);
+    value_or_elvis_chain(inputs, value, expression)
+        || interpolation_operand(inputs, value, expression)
 }
 
 /// N03: `expression` is a `Format` operand of a string interpolation, or sits inside a
@@ -514,19 +509,23 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 ..
             }) => pure_copyable_read(inputs, root, 0),
             Ok(Expression::Call { .. }) => inputs.typed.expression_type(id).is_some_and(|ty| {
-                super::copyable_call_temporary(inputs, root, id.expression(), ty, false)
+                super::copyable_call_temporary(inputs, root, id.expression(), ty)
             }),
             _ => false,
         }
     };
     let id = UnitExpressionId::new(inputs.source_unit, source);
     if let Some(lookup) = inputs.typed.container_get_or_null(id) {
+        if inputs.get_or_null_field_receiver(source, lookup.receiver().expression()) {
+            return inputs.stable_field_place(lookup.receiver().expression())
+                && lookup.position().index().is_none_or(read);
+        }
         // The lookup already checks its shared loan. On a conditional edge,
         // borrow only an existing root and apply the same read rules to the index.
         return inputs.owned.receiver_fact(id).is_some_and(|fact| {
             matches!(fact.target(), UnitReceiverOwnershipTarget::Place(place)
                 if place.is_root() && inputs.typed.symbol_type(place.root()) == Some(lookup.container_type()))
-        }) && read(lookup.receiver()) && read(lookup.index());
+        }) && read(lookup.receiver()) && lookup.position().index().is_none_or(read);
     }
     if let Some((receiver, key)) = inputs
         .typed
@@ -545,7 +544,11 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                     .get(r)
                     .is_ok_and(|n| matches!(n.payload(), Expression::Name))
             });
-        return is_named_receiver && read(receiver) && read(key);
+        // 字段接收者求值没有副作用，借用只在查询时存在（SPEC-1392）。
+        return ((is_named_receiver && read(receiver))
+            || (receiver.source_unit() == inputs.source_unit
+                && inputs.stable_field_place(receiver.expression())))
+            && read(key);
     }
     if let Some(safe) = inputs.typed.safe_member(id) {
         return read(safe.receiver());
@@ -591,54 +594,21 @@ pub(super) fn nested_scalar_source(inputs: &RefineInputs<'_>, source: Expression
                 call.arguments().is_empty() || super::scalar_call_arguments(inputs, source)
             });
     }
+    // 只读取调用方存储的调用与下标，跳过它不会留下清理差异。
+    if let Some(wrapper) = inputs
+        .typed
+        .expression_type(id)
+        .and_then(|ty| inputs.concrete(ty))
+        && (super::completed_left::completed_call(inputs, source, wrapper)
+            || super::completed_left::copied_element(inputs, source, wrapper))
+        && super::read_only::read_only_fallback(inputs, source)
+    {
+        return true;
+    }
     match inputs.typed.integer_operation(id) {
         Some(op) => read(op.receiver()) && op.argument().is_none_or(read),
         None => read(id),
     }
-}
-
-/// SPEC-1052: the single named class root is lent to the left call only.
-pub(super) fn shared_class_argument(inputs: &RefineInputs<'_>, source: ExpressionId) -> Option<()> {
-    let at = |expr| UnitExpressionId::new(inputs.source_unit, expr);
-    let ast = inputs.parsed.ast();
-    let Expression::Call { arguments, .. } = ast.expressions().get(source).ok()?.payload() else {
-        return None;
-    };
-    let ([actual], [arg]) = (
-        arguments.as_slice(),
-        inputs.typed.call(at(source))?.arguments(),
-    ) else {
-        return None;
-    };
-    let operand = at(actual.value);
-    let root = crate::ssa::borrow_result_support::ungroup(inputs.parsed, actual.value, inputs.span)
-        .ok()?;
-    let node = ast.expressions().get(root).ok()?;
-    let span = node.span();
-    let symbol = *inputs.references.get(&(span.start(), span.end()))?;
-    let ty = inputs.concrete(arg.parameter_type())?;
-    let UnitTypeKind::Nominal { declaration, .. } = inputs.typed.types().get(ty)? else {
-        return None;
-    };
-    (inputs
-        .typed
-        .signatures()
-        .declaration(*declaration)?
-        .nominal()?
-        .kind()
-        == NominalKind::Class
-        && matches!(node.payload(), Expression::Name)
-        && actual.mode_marker.is_none()
-        && arg.argument_index() == 0
-        && arg.parameter_index() == 0
-        && arg.mode() == ParameterMode::Borrow
-        && !arg.crosses_thread()
-        && inputs.concrete(inputs.typed.symbol_type(symbol)?) == Some(ty)
-        && inputs.concrete(inputs.typed.expression_type(operand)?) == Some(ty)
-        && inputs.typed.expression_falls_through(operand) == Some(true)
-        && inputs.owned.call_argument_completed(operand)
-        && inputs.has_shared_call_place(at(source), operand, symbol, &[]))
-    .then_some(())
 }
 
 /// N03: 安全方法调用（`r?.method(...)`）或安全扩展属性（`r?.prop`）同样产生一次求值的自有可空临时值。
@@ -694,7 +664,7 @@ pub(super) fn owned_diverging_call_elvis(
 ) -> Option<(ExpressionId, UnitTypeId, bool)> {
     use lang_frontend::{
         ownership_checking::{UnitDropPoint, UnitDropTarget},
-        type_checking::{BuiltinType, NominalKind, UnitTypeKind},
+        type_checking::UnitTypeKind,
     };
     if inputs.borrow_return.is_some()
         || inputs.carrier_return.is_some()
@@ -723,42 +693,13 @@ pub(super) fn owned_diverging_call_elvis(
     {
         return None;
     }
-    let payload_ok = match inputs.typed.types().get(payload) {
-        Some(UnitTypeKind::Builtin(BuiltinType::String)) => true,
-        Some(UnitTypeKind::Intrinsic { constructor, .. }) => matches!(
-            constructor,
-            lang_frontend::type_checking::IntrinsicTypeConstructor::List
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableList
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::Array
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::Map
-                | lang_frontend::type_checking::IntrinsicTypeConstructor::MutableMap
-        ),
-        Some(UnitTypeKind::Nominal { declaration, .. }) => inputs
-            .typed
-            .signatures()
-            .declaration(*declaration)
-            .and_then(|sig| sig.nominal())
-            .is_some_and(|nominal| {
-                matches!(nominal.kind(), NominalKind::Class | NominalKind::EnumClass)
-            }),
-        _ => false,
-    };
-    if !payload_ok {
+    if !super::owned_join_payload(inputs, payload) {
         return None;
     }
-    let call = inputs.typed.call(at(source))?;
-    let safe_call = is_safe_call_temporary(inputs, source, left, nullable);
-    let ordinary_call = matches!(
-        ast.expressions().get(source).ok()?.payload(),
-        Expression::Call { .. }
-    ) && matches!(
-        call.target(),
-        UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
-    ) && !call.aborts()
-        && call.result_source() == CallableResultSource::Owned
-        && inputs.concrete(call.return_type()) == Some(nullable)
-        && inputs.owned.call_may_dispatch(at(source)) == Some(true);
-    if !(safe_call || ordinary_call) {
+    if !(is_safe_call_temporary(inputs, source, left, nullable)
+        || super::completed_left::completed_call(inputs, source, nullable)
+        || super::completed_left::removed_entry(inputs, source, nullable))
+    {
         return None;
     }
     // 非空边由 Elvis 接管载荷，因此 `source` 不应再被安排普通的表达式后析构。

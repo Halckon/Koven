@@ -1,4 +1,125 @@
 {
   "version": 1,
-  "limitations": []
+  "limitations": [
+    {
+      "id": "when-moves-narrowed-owner",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "n1\n"
+    },
+    {
+      "id": "elvis-moves-outer-local",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "d1\n"
+    },
+    {
+      "id": "elvis-borrowed-string",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "d\n"
+    },
+    {
+      "id": "return-block-when",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "x\n"
+    },
+    {
+      "id": "own-param-safe-call",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "3\n"
+    },
+    {
+      "id": "when-nullable-box",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "2\n"
+    },
+    {
+      "id": "nullable-field-temporary-owner",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "2\n"
+    },
+    {
+      "id": "map-remove-nullable-when",
+      "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with InvalidModel\n",
+      "stdout": "null\nv\n"
+    },
+    {
+      "id": "temporary-source-nullable-if",
+      "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with MissingFact\n",
+      "stdout": "null\nv\n"
+    },
+    {
+      "id": "lambda-tail-heap-local",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "c2\n"
+    },
+    {
+      "id": "nullable-callback-result",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "3\n"
+    },
+    {
+      "id": "nullable-callback-parameter",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "1\n"
+    },
+    {
+      "id": "call-returned-closure",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "3\n"
+    },
+    {
+      "id": "method-returned-closure",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "3\n"
+    },
+    {
+      "id": "returned-closure-string-field",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "a\n"
+    },
+    {
+      "id": "borrow-this-field",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "2\n"
+    },
+    {
+      "id": "rc-value-class-field",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "5\n"
+    },
+    {
+      "id": "temporary-key-field",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "true\n"
+    },
+    {
+      "id": "temporary-field-clone",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "a\n"
+    },
+    {
+      "id": "list-of-map-element",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "1\n"
+    },
+    {
+      "id": "replace-sibling-element",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "2\n"
+    },
+    {
+      "id": "nested-loop-temporary-source",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "4\n"
+    },
+    {
+      "id": "nested-literal-loop-alias",
+      "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with InvalidModel\n",
+      "stdout": "4\n"
+    },
+    {
+      "id": "while-for-interpolation",
+      "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
+      "stdout": "1\n1\na\n1\n"
+    }
+  ]
 }

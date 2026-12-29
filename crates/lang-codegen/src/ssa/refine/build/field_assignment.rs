@@ -25,14 +25,21 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<Slot>, LoweringError> {
-        if self.pending_call_loans.is_empty() {
-            return Ok(None);
-        }
         let Ok(symbol) = self.named_container_symbol(expression, span) else {
             return Ok(None);
         };
+        // 它的某个字段正被遍历或由 `borrow val` 借着时，也只能独占借用另一个字段。
+        let iterating = self.iterates_field_of(symbol);
+        if self.pending_call_loans.is_empty() && !iterating {
+            return Ok(None);
+        }
+        let narrowed = self.narrowed_view(expression)?.is_some();
+        if iterating && (narrowed || self.is_value_class(self.expression_type(expression)?)) {
+            // 写入须先从可空层取出整个对象，或整体替换值类，而遍历还借着它。
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         if self.borrowed.contains_key(&symbol)
-            || self.narrowed_view(expression)?.is_some()
+            || narrowed
             || !self.is_class(self.expression_type(expression)?)
         {
             return Ok(None);
@@ -351,6 +358,10 @@ impl Builder<'_, '_> {
         let projection = self
             .field_projection(receiver)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        // 逐层独占借用会盖住正在遍历或借出的内层字段；字段自身的冲突已由前端拒绝。
+        if self.iterates_inside(receiver)? {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let inner = match projection.receiver() {
             UnitAggregateProjectionReceiver::Expression(inner)
                 if self.field_projection(inner.expression()).is_some() =>
@@ -366,6 +377,22 @@ impl Builder<'_, '_> {
             }
             None => {
                 let (owner, owner_type, _) = self.projection_owner(projection.receiver(), span)?;
+                if let OwnerRef::Expression(expression) = owner
+                    && self.iterates_root(expression)?
+                    && let Some(owner) = self.argument_owned_class(expression, span)?
+                {
+                    let field = *self
+                        .types
+                        .field_indices
+                        .get(&(owner_type, projection.field()))
+                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                    let target = self.ssa_type(self.c(projection.ty()), span)?;
+                    return Ok(vec![OwnerLoan {
+                        loan: self.borrow_owned_heap_field(owner, field, target, span)?,
+                        scoped: true,
+                        narrowed: None,
+                    }]);
+                }
                 (
                     vec![self.owner_loan(owner, LoanKind::Exclusive, span)?],
                     owner_type,

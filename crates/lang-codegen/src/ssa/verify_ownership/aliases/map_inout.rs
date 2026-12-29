@@ -69,6 +69,7 @@ fn check_map_inout_loan(
 ) {
     if !inout::is_parameter_loan(function, reborrows, loan)
         && !element_swap::is_exclusive_field_loan(function, reborrows, loan)
+        && !element_swap::is_owned_field_loan(function, reborrows, loan)
     {
         errors.push(error(
             VerifyErrorKind::OperationContract {

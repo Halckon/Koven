@@ -18,6 +18,7 @@ pub(super) mod copy_test_observation;
 mod map_argument;
 mod member_return;
 pub(super) mod normal_member;
+mod result_read;
 #[cfg(test)]
 pub(super) mod return_argument_probe;
 pub(super) mod return_argument_shape;
@@ -28,6 +29,8 @@ pub(super) type DirectBorrowUse = BorrowCallUseFact<
     LoanTarget,
     DropPoint,
 >;
+pub(super) type ResultRead =
+    crate::ownership_checking::BorrowReadFact<UnitExpressionId, LoanTarget>;
 type ReturnCandidate = (ExpressionId, ExpressionId, Option<ExpressionId>);
 
 /// An actual direct handoff in local flow, not yet a planner fact.

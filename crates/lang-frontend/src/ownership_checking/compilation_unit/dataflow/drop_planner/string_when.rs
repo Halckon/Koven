@@ -42,6 +42,12 @@ impl DropPlanner<'_, '_> {
         let subject = self.ungroup_string_when(subject)?;
         let node = self.checker.parsed.ast().expressions().get(subject)?;
         let eligible = match node.payload() {
+            // 字段只被借用，判定期间由所有者保管（SPEC-1393）。
+            Expression::Name | Expression::Member { .. }
+                if self.checker.string_binary_field_target(subject)?.is_some() =>
+            {
+                true
+            }
             Expression::Name => {
                 !self.checker.is_constant_use(subject)
                     && self
@@ -179,7 +185,7 @@ impl DropPlanner<'_, '_> {
             ));
             return Ok(Some(false));
         };
-        let (continues, subject_drop) = self.string_view_operand(subject, state)?;
+        let (continues, subject_drop) = self.string_binary_operand(subject, state)?;
         if !continues {
             return Ok(Some(false));
         }

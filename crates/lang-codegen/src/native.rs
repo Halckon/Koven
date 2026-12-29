@@ -27,6 +27,7 @@ use lang_frontend::{
     },
 };
 
+mod function_storage;
 mod process_entry;
 
 use crate::{
@@ -406,7 +407,8 @@ pub fn emit_native_owned_unit_object(
         unit.names(),
         entry.declaration(),
     );
-    let (program, plan) = owned_unit_process_program(unit, entry)?;
+    let (program, plan) = owned_unit_process_program(unit, entry)
+        .map_err(|error| function_storage::explain(error, sources, unit.inputs(), unit.types()))?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;
@@ -554,7 +556,8 @@ pub fn emit_native_const_owned_unit_object(
         unit.names(),
         entry.declaration(),
     );
-    let (program, plan) = const_owned_unit_process_program(unit, entry)?;
+    let (program, plan) = const_owned_unit_process_program(unit, entry)
+        .map_err(|error| function_storage::explain(error, sources, unit.inputs(), unit.types()))?;
     let temporary = SiblingObject::reserve(output)?;
     llvm::emit_verified_object(&program, sources, plan, temporary.path())
         .map_err(|error| map_backend_error(sources, &program, error))?;

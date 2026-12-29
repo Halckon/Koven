@@ -349,7 +349,7 @@ impl DropPlanner<'_, '_> {
         }
         let usage = self.control_result_usage(id);
         if let Some(subject) = subject {
-            if !self.expression(subject, DropExpressionUse::Read, state)? {
+            if !self.tested_operand(subject, state)? {
                 return Ok(false);
             }
             if self.is_move_only_temporary(subject)

@@ -197,7 +197,7 @@ impl Checker<'_> {
                             AccessKind::SharedLoan,
                             capture.reference_span(),
                             None,
-                            &state,
+                            &mut state,
                         )?
                     {
                         state.loans.push(ActiveLoan {
