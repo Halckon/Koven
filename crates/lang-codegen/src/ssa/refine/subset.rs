@@ -608,16 +608,25 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     for (expression, node) in inputs.parsed.ast().expressions().iter() {
         let span = node.span();
         if item.start() <= span.start() && span.end() <= item.end() {
-            if !compares_discriminants
-                && let Expression::Binary {
+            let compared = match node.payload() {
+                Expression::Binary {
                     operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
                     left,
                     right,
                     ..
-                } = node.payload()
+                } => Some((*left, *right)),
+                // 主体与候选按同一规则比较。
+                Expression::When {
+                    subject: Some(subject),
+                    ..
+                } => Some((*subject, *subject)),
+                _ => None,
+            };
+            if !compares_discriminants
+                && let Some((left, right)) = compared
                 && let (Some(left), Some(right)) = (
-                    checker.expression_type(*left),
-                    checker.expression_type(*right),
+                    checker.expression_type(left),
+                    checker.expression_type(right),
                 )
             {
                 compares_discriminants = ValueEquality::comparison(inputs, left, right)

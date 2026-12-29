@@ -413,31 +413,29 @@ impl Checker<'_, '_> {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
-                                copy_enum && self.case_value_condition(*condition, subject_type)
+                                // MoveOnly 枚举只比较判别值；整体判等的候选仍不支持。
+                                self.case_value_condition(*condition, subject_type)
+                                    || copy_enum && self.enum_candidate(*condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(
                                 self.inputs.copyable_when_selector(*condition),
                                 Some(crate::ssa::refine::nullable_when::CopyableWhenSelector::Null)
-                            ) || nullable_copy_enum_inner.is_some_and(|inner| {
-                                    self.case_value_condition(*condition, inner)
-                                })
+                            ) || nullable_copy_enum_inner
+                                    .is_some_and(|inner| self.enum_candidate(*condition, inner))
                             }
                             WhenCondition::Expression(condition) if nullable_scalar => {
                                 self.inputs.copyable_when_selector(*condition).is_some()
-                                    || (self.expression_type(*condition) == nullable_inner
-                                        && self.expression(*condition))
                                     || nullable_inner.is_some_and(|inner| {
-                                        self.enum_type(inner)
-                                            && self.case_value_condition(*condition, inner)
+                                        if self.enum_type(inner) {
+                                            self.enum_candidate(*condition, inner)
+                                        } else {
+                                            self.compared_candidate(*condition, inner)
+                                        }
                                     })
                             }
                             WhenCondition::Expression(condition) => {
-                                self.expression_type(*condition).is_some_and(|ty| {
-                                    ty == subject_type
-                                        || self.inputs.copyable_nullable_inner(ty)
-                                            == Some(subject_type)
-                                }) && self.expression(*condition)
+                                self.compared_candidate(*condition, subject_type)
                             }
                             WhenCondition::Contains { expression, .. } => self
                                 .when_membership(
@@ -554,7 +552,13 @@ impl Checker<'_, '_> {
                     .conditions
                     .iter()
                     .take(selectors)
-                    .all(|condition| matches!(condition, WhenCondition::TypeTest { .. }))
+                    .all(|condition| match condition {
+                        WhenCondition::TypeTest { .. } => true,
+                        WhenCondition::Expression(candidate) => {
+                            self.case_value_condition(*candidate, subject_type)
+                        }
+                        WhenCondition::Contains { .. } => false,
+                    })
             })
     }
 

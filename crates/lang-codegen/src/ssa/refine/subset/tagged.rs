@@ -358,17 +358,29 @@ impl Checker<'_, '_> {
         expression: ExpressionId,
         subject: UnitTypeId,
     ) -> bool {
-        let id = self.id(self.ungrouped(expression));
         self.inputs
-            .typed
-            .construction(id)
-            .filter(|descriptor| descriptor.expression() == id)
-            .is_some_and(|descriptor| {
-                matches!(descriptor.target(), UnitConstructionTarget::EnumCase(_))
-                    && descriptor.arguments().is_empty()
-                    && self.c(descriptor.result_type()) == subject
-                    && self.expression_type(expression) == Some(subject)
-            })
+            .payloadless_case(self.id(self.ungrouped(expression)), subject)
+            && self.expression_type(expression) == Some(subject)
+    }
+
+    /// 枚举主体的普通条件：无载荷 case 只比较判别值；其他候选求值后按 `subject == candidate`
+    /// 比较，候选可以是可空的同一枚举。
+    pub(super) fn enum_candidate(&mut self, candidate: ExpressionId, inner: UnitTypeId) -> bool {
+        self.case_value_condition(candidate, inner)
+            || self.compared_candidate(candidate, inner)
+                && ValueEquality::nominal(self.inputs, inner, inner).is_some()
+    }
+
+    /// 可复制主体的候选与主体的非空类型相同，或是它的可空形式。
+    pub(super) fn compared_candidate(
+        &mut self,
+        candidate: ExpressionId,
+        inner: UnitTypeId,
+    ) -> bool {
+        self.expression_type(candidate).is_some_and(|ty| {
+            ValueEquality::storage(self.inputs, ty) == inner
+                || self.inputs.copyable_nullable_inner(ty) == Some(inner)
+        }) && self.expression(candidate)
     }
 
     /// `is C` / `!is C` against a case of the subject's own enum root.

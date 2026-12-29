@@ -2,6 +2,7 @@
 //! subject is evaluated once and compared by value or by integer Range membership; a
 //! Copyable enum subject is tested by case.
 mod boolean;
+mod candidate;
 mod joins;
 mod membership;
 mod nullable;
@@ -134,14 +135,9 @@ impl Builder<'_, '_> {
         };
         // Selectors compare the original scalar, even if one of them rebinds
         // the local. Keep its symbol for the existing narrowing checks.
-        let membership_selector = root.is_some_and(|ty| !self.move_only(ty))
-            && entries.iter().enumerate().any(|(entry, row)| {
-                row.conditions.iter().enumerate().any(|(alternative, _)| {
-                    self.inputs.is_when_membership(control, entry, alternative)
-                })
-            });
+        let value_selector = self.enum_value_selector(control, root, entries)?;
         if !string
-            && (root.is_none() || membership_selector)
+            && (root.is_none() || value_selector)
             && let Some(expression) = subject_expression
             && let Some(
                 WhenSubject::Value(slot) | WhenSubject::CopyableNullable { owner: slot, .. },
@@ -729,19 +725,9 @@ impl Builder<'_, '_> {
                     }
                     WhenSubject::BorrowedTag { loan, .. } => {
                         let variant = self.type_test_variant(root, *type_ref, span)?;
-                        let integer = self
-                            .inputs
-                            .typed
-                            .types()
-                            .builtin(BuiltinType::Int)
-                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                         // The verifier authenticates this comparison in the predecessor of the
                         // exact selected edge; do not reuse a tag from an earlier selector.
-                        let tag = self.value(
-                            ROp::TaggedDiscriminant { owner: loan },
-                            EntityType::Value(self.ssa_type(integer, span)?),
-                            span,
-                        )?;
+                        let tag = self.discriminant(loan, span)?;
                         self.variant_tag_test(tag, variant, *negated, span)?
                     }
                 };
@@ -754,11 +740,11 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
-            (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition))
-                if root.is_some() =>
+            (Some(subject), WhenCondition::Expression(condition))
+                if let Some(root) = root
+                    && self.case_candidate(*condition, root)? =>
             {
-                let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = self.case_value_test(subject, root, *condition, span)?;
+                let matches = self.case_candidate_test(subject, root, *condition, span)?;
                 return self.terminate(
                     RTerm::Branch {
                         condition: matches,

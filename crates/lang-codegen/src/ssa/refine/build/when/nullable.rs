@@ -172,7 +172,7 @@ impl Builder<'_, '_> {
                 let Some(value) = self.required(expression)? else {
                     return Ok(None);
                 };
-                (next, Some(value))
+                (next, Some((self.expression_type(expression)?, value)))
             }
         };
         let payload = self.unwrap_copyable_nullable(owner, inner, when_null, span)?;
@@ -183,8 +183,8 @@ impl Builder<'_, '_> {
         {
             self.record_narrowing(symbol, payload, span)?;
         }
-        if let Some(candidate) = candidate {
-            self.branch_payload_equality_for(selector, payload, candidate, edges, span)?;
+        if let Some((ty, candidate)) = candidate {
+            self.branch_payload_equality_for(ty, payload, candidate, edges, span)?;
         } else {
             self.branch_copied_selector(selector, payload, edges, span)?;
         }
@@ -271,10 +271,7 @@ impl Builder<'_, '_> {
         match condition {
             lang_frontend::parser::WhenCondition::Expression(condition) => {
                 if let Some(root) = root
-                    && !matches!(
-                        self.inputs.copyable_when_selector(*condition),
-                        Some(CopyableWhenSelector::Null)
-                    )
+                    && self.case_candidate(*condition, root)?
                 {
                     self.copyable_nullable_enum_branch(
                         owner,
@@ -284,6 +281,20 @@ impl Builder<'_, '_> {
                         root,
                         Some(*condition),
                         None,
+                        edges,
+                        span,
+                    )?;
+                    return Ok(true);
+                }
+                if self.inputs.copyable_when_selector(*condition).is_none()
+                    && let Some(ty) = self
+                        .inputs
+                        .copyable_nullable_inner(self.expression_type(*condition)?)
+                {
+                    self.nullable_candidate(
+                        (owner, *payload_on_miss),
+                        (inner, ty),
+                        *condition,
                         edges,
                         span,
                     )?;
@@ -376,7 +387,8 @@ impl Builder<'_, '_> {
             self.record_narrowing(symbol, payload, span)?;
         }
         let condition = if let Some(expression) = case_value {
-            self.case_value_test(payload, root, expression, span)?
+            let variant = self.case_value_variant(root, expression, span)?;
+            self.variant_test(payload, variant, false, span)?
         } else if let Some((type_ref, negated)) = type_test {
             self.type_test(payload, root, type_ref, negated, span)?
         } else {
@@ -398,25 +410,19 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    fn branch_payload_equality_for(
+    /// 两个非空载荷按 `ty` 的判等规则比较。
+    pub(super) fn branch_payload_equality_for(
         &mut self,
-        selector: CopyableWhenSelector,
+        ty: UnitTypeId,
         payload: Slot,
         candidate: Slot,
         edges: (BlockRef, BlockRef),
         span: Span,
     ) -> Result<(), LoweringError> {
-        if let CopyableWhenSelector::Value(expr) = selector {
-            let candidate_ty = self.expression_type(expr)?;
-            if let Some(plan) = crate::ssa::refine::value_equality::ValueEquality::nominal(
-                self.inputs,
-                candidate_ty,
-                candidate_ty,
-            ) {
-                return self.branch_value_equality(&plan, payload, candidate, edges, span);
-            }
+        match crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty) {
+            Some(plan) => self.branch_value_equality(&plan, payload, candidate, edges, span),
+            None => self.branch_payload_equality(payload, candidate, edges, span),
         }
-        self.branch_payload_equality(payload, candidate, edges, span)
     }
 
     /// `subject in lo..hi` / `lo..<hi`: both endpoints are evaluated in order, then the
@@ -706,7 +712,7 @@ impl Builder<'_, '_> {
                     return Ok(());
                 };
                 return self.branch_payload_equality_for(
-                    CopyableWhenSelector::Value(candidate_expr),
+                    self.expression_type(candidate_expr)?,
                     condition,
                     candidate,
                     (matched, next),
