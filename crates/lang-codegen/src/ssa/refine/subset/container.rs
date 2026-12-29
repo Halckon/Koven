@@ -312,6 +312,7 @@ impl Checker<'_, '_> {
             .named_container_binding(receiver, container_ty)
             .is_some()
             || self.narrowed_container(receiver, container_ty)
+            || self.nested_container(receiver)
             || self.expression(receiver))
             && self
                 .inputs
@@ -404,9 +405,10 @@ impl Checker<'_, '_> {
                             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                         }))
                 || (self.copyability_of(element_ty) == Copyability::Copyable
-                    && self.inputs.typed.expression_category(descriptor.receiver())
-                        == Some(ExpressionCategory::Temporary)
-                    && self.expression(receiver))
+                    && (self.nested_container(receiver)
+                        || (self.inputs.typed.expression_category(descriptor.receiver())
+                            == Some(ExpressionCategory::Temporary)
+                            && self.expression(receiver))))
         };
         if !known_receiver {
             return false;

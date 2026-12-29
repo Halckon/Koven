@@ -37,7 +37,7 @@ impl Checker<'_, '_> {
             return None;
         };
         if !active.insert(ty) {
-            return None;
+            return Some(*payload);
         }
         let ok = self.storage_type_seen(*payload, active);
         active.remove(&ty);

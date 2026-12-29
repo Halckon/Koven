@@ -171,7 +171,7 @@ impl RefineInputs<'_> {
                 .is_ok_and(|node| matches!(node.payload(), Expression::Call { .. }))
     }
 
-    /// Elvis、`if`、`when` 与 `!!` 选出的值，由该表达式独占。
+    /// Elvis、`if`、`when`、`!!` 与 `?` 选出的值，由该表达式独占。
     pub(super) fn is_joined_value(&self, expression: ExpressionId) -> bool {
         self.parsed
             .ast()
@@ -183,6 +183,7 @@ impl RefineInputs<'_> {
                     Expression::If { .. }
                         | Expression::When { .. }
                         | Expression::NonNullAssert { .. }
+                        | Expression::Propagate { .. }
                         | Expression::Binary {
                             operator: BinaryOperator::Elvis,
                             ..

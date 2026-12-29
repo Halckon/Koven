@@ -234,6 +234,51 @@ fn narrowed_loop_bindings_stay_readonly_and_per_iteration() {
     }
 }
 
+/// SPEC-1522：排除一个 case 后离开，形参、`for` 与解构绑定可读另一个 case 的载荷。
+/// 载荷只借用：资源随原所有者析构一次，早退不影响次序；`own` 形参可以交出载荷。
+#[test]
+fn excluding_a_case_reads_the_remaining_payload() {
+    check(
+        r#"enum class Step { Skip, Run(r: Res) }
+enum class Word { Mark(z: Int), Text(s: String) }
+value class Pair(val w: Word, val k: Int)
+fun show(s: Step): Unit {
+    if (s is Step.Skip) { println("skip"); return }
+    println("${s.r.n}${s.r.s}")
+    when (s) { is Step.Skip -> println("never")
+        is Step.Run -> println("again ${s.r.n}") }
+}
+fun text(own w: Word): String {
+    if (w is Word.Mark) { return "mark" }
+    return w.s
+}
+fun checked(r: Result<Int, String>): Int {
+    if (r is Err) { println("err ${r.error}"); return -1 }
+    return r.success
+}
+fun main(): Unit {
+    val steps = listOf(Step.Run(Res(1, "a")), Step.Skip, Step.Run(Res(2, "b")))
+    for (s in steps) { if (s is Step.Skip) { continue }
+        println("r${s.r.n}") }
+    for (s in steps) { if (s is Step.Skip) { break }
+        println("b${s.r.n}") }
+    show(Step.Run(Res(3, "c")))
+    show(Step.Skip)
+    println(text(Word.Text("moved")))
+    println(text(Word.Mark(1)))
+    val m = mapOf("x" to Word.Text("in"), "y" to Word.Mark(2))
+    for ((k, w) in m) { if (w is Word.Mark) { continue }
+        println("${k}=${w.s}") }
+    println("${checked(Ok(5))} ${checked(Err("no"))}")
+    val (w, k) = Pair(Word.Text("d"), 9)
+    if (w is Word.Mark) { return }
+    println("${w.s}${k}")
+}
+"#,
+        b"r1\nr2\nb1\n3c\nagain 3\n~3\nskip\nmoved\nmark\nx=in\nerr no\n5 -1\nd9\n~2\n~1\n",
+    );
+}
+
 /// 局部解构得到的可空绑定可作 Elvis 左侧：载荷移出一次，另一个分量仍按逆序析构。
 #[test]
 fn destructured_bindings_fall_back_through_elvis() {

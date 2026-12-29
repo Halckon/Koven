@@ -191,7 +191,7 @@ impl Builder<'_, '_> {
             return Ok(Some(lowered));
         }
         if self.inputs.typed.box_value_receiver(id).is_some()
-            && let Some(access) = self.inputs.box_value_access(expression)
+            && let Some(access) = self.box_value_access(expression)
         {
             return self.box_value_copy(access, span).map(Some);
         }
@@ -227,6 +227,9 @@ impl Builder<'_, '_> {
                 _ => self.construction(expression, span),
             }
             .map(Some);
+        }
+        if let Some(read) = self.inputs.result_read(expression) {
+            return self.copied_result_read(expression, read, span).map(Some);
         }
         if typed.aggregate_projection(id).is_some() {
             if self.inputs.indexed_copy_field(id).is_some() {

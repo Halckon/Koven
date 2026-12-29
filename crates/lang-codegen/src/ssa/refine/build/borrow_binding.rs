@@ -1,4 +1,6 @@
 //! Local borrow binding initialization, statement loan-tag dispatch, and receipt retirement.
+mod owned_field;
+
 use super::*;
 use crate::ssa::{
     borrow_result_support::ordinary_local,
@@ -369,7 +371,11 @@ impl Builder<'_, '_> {
                 return Ok(declared);
             }
             self.child_initializer(symbol, initializer, fact.parent(), span)?;
-            let Some(lowered) = self.lower_result_place(initializer, span)? else {
+            let lowered = match self.owned_field_place(initializer, span)? {
+                Some(lowered) => Some(lowered),
+                None => self.lower_result_place(initializer, span)?,
+            };
+            let Some(lowered) = lowered else {
                 return Ok(Lowered::Diverged);
             };
             let (loan, created) = self.rebase_cursor_alias(symbol, initializer, lowered, span)?;
@@ -502,9 +508,7 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
         span: Span,
     ) -> Result<bool, LoweringError> {
-        use lang_frontend::ownership_checking::{
-            UnitIterationCleanupAction as Action, UnitLoanTarget,
-        };
+        use lang_frontend::ownership_checking::UnitIterationCleanupAction as Action;
         if self.loops.is_empty() || self.result_source_loans.is_empty() {
             return Ok(false);
         }
@@ -521,23 +525,14 @@ impl Builder<'_, '_> {
             let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
                 continue;
             };
-            // 来源取自该绑定的判空视图时次序相同：先归还循环借用，再由绑定归还视图。
-            let source = if frame.map_for.is_some() {
-                // Map 计划记录的是绑定背后的来源，这里按源码里的名字找回绑定。
-                self.iteration_source_name(*statement)?
-            } else if frame.seq_for.is_some_and(|seq| seq.range_source.is_none())
-                && let Some(plan) = self.inputs.ordinary_iteration(*statement)
-                && let Some(UnitLoanTarget::Place(place)) = plan.source()
-                && place.is_root()
+            if frame.seq_for.is_some_and(|seq| seq.range_source.is_some()) {
+                continue;
+            }
+            // 来源可以是别名本身，也可以是它的字段或元素；Map 循环同样先归还来源。
+            if let Some(alias) = self.iteration_source_symbol(*statement)?
+                && self.result_source_loans.contains_key(&alias)
             {
-                Some(place.root())
-            } else {
-                None
-            };
-            if let Some(source) = source
-                && self.result_source_loans.contains_key(&source)
-            {
-                last_use.insert(source, index + 1);
+                last_use.insert(alias, index + 1);
             }
         }
         let ends = self.inputs.owned.borrow_results().ends();
@@ -561,28 +556,6 @@ impl Builder<'_, '_> {
         self.end_all_views(span)?;
         self.emit_iteration_cleanup_actions(point, actions[from..].to_vec())?;
         Ok(true)
-    }
-
-    /// `for (… in name)` 的来源名字；其他来源返回 `None`。
-    fn iteration_source_name(
-        &self,
-        statement: lang_frontend::type_checking::UnitStatementId,
-    ) -> Result<Option<UnitSymbolId>, LoweringError> {
-        let span = self.statement_span(statement.statement())?;
-        let Ok(Statement::For { source, .. }) = self
-            .inputs
-            .parsed
-            .ast()
-            .statements()
-            .get(statement.statement())
-            .map(|node| node.payload())
-        else {
-            return Err(error(LoweringErrorKind::MissingFact, span));
-        };
-        match self.node(self.ungrouped_expr(*source)?)? {
-            (Expression::Name, span) => self.reference(span).map(Some),
-            _ => Ok(None),
-        }
     }
 
     pub(super) fn end_result_bindings(

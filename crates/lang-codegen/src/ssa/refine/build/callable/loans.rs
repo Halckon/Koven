@@ -385,7 +385,7 @@ impl Builder<'_, '_> {
                         .borrowed_container_element_loan(receiver.expression(), element, span)?
                         .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                     (loan, created, reads, element)
-                } else if let Some(access) = self.inputs.box_value_access(ungrouped)
+                } else if let Some(access) = self.box_value_access(ungrouped)
                     && !matches!(
                         access.owner,
                         crate::ssa::refine::box_value::BoxValueOwner::Temporary

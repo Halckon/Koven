@@ -65,6 +65,19 @@ impl DropPlanner<'_, '_> {
                 state.pending_borrows.push(pending);
             }
         }
+        // 只读位置的借用结果：来源存活到外围运算完成，由该运算清理。
+        if let Some(fact) = self
+            .checker
+            .borrow_results
+            .reads
+            .get(&self.checker.unit_expression(id))
+            && let UnitLoanTarget::Place(place) = fact.origin()
+            && state.position(place.root()).is_some()
+        {
+            state
+                .pending_borrows
+                .push((fact.consumer().expression(), place.root()));
+        }
         let mut copied_source = None;
         for fact in self
             .checker

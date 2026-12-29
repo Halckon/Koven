@@ -242,6 +242,8 @@ mod value_class_equality;
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/accepted_source_lowering.rs"]
+mod accepted_source_lowering;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
 #[path = "native_cli/comparable_scalar_text.rs"]
@@ -355,6 +357,8 @@ mod preload_shim;
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
 mod rc_string_operand;
+#[path = "native_cli/recursive_storage.rs"]
+mod recursive_storage;
 #[path = "native_cli/std_errors_display.rs"]
 mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]

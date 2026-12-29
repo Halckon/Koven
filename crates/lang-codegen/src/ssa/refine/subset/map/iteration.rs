@@ -14,7 +14,7 @@ use super::super::Checker;
 
 impl Checker<'_, '_> {
     /// Match all element ends against the complete return of their own
-    /// sequential provider. A shared propagation may follow an explicit return.
+    /// sequential provider, for explicit returns and propagation alike.
     fn map_iteration_exits(&self, exits: &[UnitIterationExitPlan]) -> bool {
         let mut providers = BTreeMap::new();
         for exit in exits {
@@ -47,18 +47,15 @@ impl Checker<'_, '_> {
             let IterationProvider::Sequential(_) = seq.descriptor().provider() else {
                 return false;
             };
-            let mut shared_propagation = false;
             for exit in seq.exits() {
                 if let UnitIterationExitKind::Return(id) = exit.kind()
                     && let Some(expected) = returns.remove(&id)
+                    && exit != expected
                 {
-                    if exit != expected {
-                        return false;
-                    }
-                    shared_propagation |= self.inputs.typed.result_propagation(id).is_some();
+                    return false;
                 }
             }
-            if !shared_propagation || !returns.is_empty() {
+            if !returns.is_empty() {
                 return false;
             }
         }

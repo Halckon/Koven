@@ -315,6 +315,9 @@ impl Checker<'_, '_> {
             }
             return self.construction(expression);
         }
+        if let Some(read) = self.inputs.result_read(expression) {
+            return read.copied && self.result_read(&read);
+        }
         if self.inputs.typed.aggregate_projection(id).is_some() {
             return (self.copyability_of(ty) == Copyability::Copyable
                 && self.box_field_read_type(expression) == Some(ty))

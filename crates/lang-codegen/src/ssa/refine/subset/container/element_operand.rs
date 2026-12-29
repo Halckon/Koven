@@ -2,7 +2,9 @@
 use lang_frontend::type_checking::UnitExpressionId;
 
 use super::*;
-use crate::ssa::refine::{BorrowedElement, value_equality::ValueEquality};
+use crate::ssa::refine::{
+    BorrowedElement, element_operand::ResultRead, value_equality::ValueEquality,
+};
 
 impl Checker<'_, '_> {
     /// `None` 表示操作数不是借用读取的元素，调用方继续按原有规则判断。
@@ -10,6 +12,11 @@ impl Checker<'_, '_> {
         &mut self,
         operand: ExpressionId,
     ) -> Option<bool> {
+        if let Some(read) = self.inputs.result_read(operand)
+            && !read.copied
+        {
+            return Some(self.result_read(&read));
+        }
         let read = self.inputs.element_operand(operand)?;
         let temporary = match read.target {
             UnitLoanTarget::Temporary(owner) => Some(*owner),
@@ -23,6 +30,22 @@ impl Checker<'_, '_> {
         }
         self.migrated |= ok;
         Some(ok)
+    }
+
+    /// SPEC-1521：借用结果调用照常准入，随后沿普通类或值类的字段借到操作数。
+    pub(in crate::ssa::refine::subset) fn result_read(&mut self, read: &ResultRead) -> bool {
+        let Some(mut ty) = self.expression_type(read.call) else {
+            return false;
+        };
+        for field in &read.fields {
+            if !self.nominal_field(ty, field.field()) {
+                return false;
+            }
+            ty = self.c(field.ty());
+        }
+        let ok = self.storage_type(ty) && self.result_call(read.call, read.source);
+        self.migrated |= ok;
+        ok
     }
 
     /// 名义相等的一侧：借用比较可直接引用已知的具名 owner，其余操作数按通用规则准入。
@@ -89,7 +112,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    fn element_operand_place(
+    /// SPEC-1523：`g[1].size`、`g[1][0]` 的内层容器是外层的 MoveOnly 元素，只就地借用。
+    pub(in crate::ssa::refine::subset) fn nested_container(
+        &mut self,
+        receiver: ExpressionId,
+    ) -> bool {
+        self.inputs
+            .move_only_element(receiver)
+            .is_some_and(|element| self.element_operand_place(&element, None))
+    }
+
+    pub(in crate::ssa::refine::subset) fn element_operand_place(
         &mut self,
         element: &BorrowedElement,
         temporary: Option<UnitExpressionId>,

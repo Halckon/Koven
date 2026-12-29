@@ -37,10 +37,13 @@ impl DropPlanner<'_, '_> {
         roots: &mut Vec<crate::name_resolution::UnitSymbolId>,
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
-        if !self.checker.is_element_read(operand)? {
+        let (continues, held) = if self.checker.borrow_read_fact(operand)?.is_some() {
+            self.result_read_operand(operand, state)?
+        } else if self.checker.is_element_read(operand)? {
+            self.element_read_operand(operand, state)?
+        } else {
             return self.expression(operand, DropExpressionUse::Read, state);
-        }
-        let (continues, held) = self.element_read_operand(operand, state)?;
+        };
         match held {
             Some(StringOperandDrop::Named(root)) if continues => {
                 state.pending_borrows.push((string, root));
@@ -71,5 +74,64 @@ impl DropPlanner<'_, '_> {
                 self.drop_named_asap(PlannerDropPoint::AfterExpression(string), root, state);
             }
         }
+    }
+
+    /// 求值借用结果操作数，返回运算完成后才可析构的具名来源。
+    pub(super) fn result_read_operand(
+        &mut self,
+        operand: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<(bool, Option<StringOperandDrop>), OwnershipCheckingError> {
+        // `Place` 使成员链不在自己的读取点清理来源。
+        if !self.expression(operand, DropExpressionUse::Place, state)? {
+            return Ok((false, None));
+        }
+        let source = self.result_read_source(operand, state)?;
+        Ok((true, source.map(StringOperandDrop::Named)))
+    }
+
+    /// 借用结果的具名来源；仍由本作用域持有时才需要在使用处之后析构。
+    fn result_read_source(
+        &self,
+        operand: ExpressionId,
+        state: &ValueState,
+    ) -> Result<Option<crate::name_resolution::UnitSymbolId>, OwnershipCheckingError> {
+        let root = match self
+            .checker
+            .borrow_read_fact(operand)?
+            .map(|fact| fact.origin())
+        {
+            Some(crate::ownership_checking::UnitLoanTarget::Place(place)) => Some(place.root()),
+            _ => None,
+        };
+        Ok(root.filter(|&root| state.position(root).is_some()))
+    }
+
+    /// 成员表达式自己就是借用结果的使用处（`xs.first().age`）。
+    pub(super) fn reads_result_alone(
+        &self,
+        member: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self
+            .checker
+            .borrow_read_fact(member)?
+            .is_some_and(|fact| fact.consumer() == self.checker.unit_expression(member)))
+    }
+
+    /// 字段复制后立即归还来源，并按最后使用析构具名来源。
+    pub(super) fn copied_result_member(
+        &mut self,
+        member: ExpressionId,
+        receiver: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        let continues = self.expression(receiver, DropExpressionUse::Place, state)?;
+        let source = if continues {
+            self.result_read_source(member, state)?
+        } else {
+            None
+        };
+        self.finish_interpolated_elements(member, Vec::from_iter(source), state);
+        Ok(continues)
     }
 }

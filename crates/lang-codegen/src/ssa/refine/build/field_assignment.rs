@@ -28,7 +28,7 @@ impl Builder<'_, '_> {
         let Ok(symbol) = self.named_container_symbol(expression, span) else {
             return Ok(None);
         };
-        // 正在遍历它的某个字段时，也只能独占借用另一个字段，不能借走整个对象。
+        // 它的某个字段正被遍历或由 `borrow val` 借着时，也只能独占借用另一个字段。
         let iterating = self.iterates_field_of(symbol);
         if self.pending_call_loans.is_empty() && !iterating {
             return Ok(None);
@@ -358,7 +358,7 @@ impl Builder<'_, '_> {
         let projection = self
             .field_projection(receiver)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        // 逐层独占借用会盖住正在遍历的内层字段；字段自身的冲突已由前端拒绝。
+        // 逐层独占借用会盖住正在遍历或借出的内层字段；字段自身的冲突已由前端拒绝。
         if self.iterates_inside(receiver)? {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }

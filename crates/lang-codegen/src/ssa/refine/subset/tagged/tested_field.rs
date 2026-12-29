@@ -9,7 +9,7 @@ use crate::ssa::refine::subset::Checker;
 use crate::ssa::{lowering_support::is_null_literal, refine::tested_field::TestedField};
 
 impl Checker<'_, '_> {
-    /// MoveOnly 字段可以在判定期间就地借用。
+    /// MoveOnly 字段或容器元素可以在判定期间就地借用。
     pub(in crate::ssa::refine::subset) fn tested_field_read(
         &mut self,
         operand: ExpressionId,
@@ -20,6 +20,14 @@ impl Checker<'_, '_> {
             self.note_nullable(ty);
             self.migrated = true;
             return self.expression(operand);
+        }
+        if let Some(element) = self.inputs.move_only_element(operand) {
+            let ok = self.element_operand_place(&element, None);
+            if ok {
+                self.note_nullable(ty);
+                self.migrated = true;
+            }
+            return ok;
         }
         let parent = self.inputs.field_chain_temporary(operand);
         let ok = self.shared_field_read_type(operand, parent) == Some(ty);

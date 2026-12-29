@@ -620,7 +620,10 @@ impl UnitTypeLowering {
         let fields = nominal.fields().to_vec();
         let concrete_fields = resolve_nominal_runtime_field_types(typed, ty, nominal, arguments)?;
         if nominal.kind() == NominalKind::ValueClass && !self.active_inline.insert(ty) {
-            return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            // SPEC-1524：前端已拒绝内联环（L0116），再次到达必经容器 handle。
+            return module
+                .declare_recursive_inline_type(value_class_name(declaration, ty), false)
+                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span));
         }
         for (index, field) in fields.iter().enumerate() {
             if self
@@ -662,12 +665,15 @@ impl UnitTypeLowering {
                     })
                     .collect::<Result<Vec<_>, _>>()
                     .and_then(|fields| {
-                        module
-                            .add_aggregate_type(
-                                format!("value#d{}.u{}", declaration.index(), ty.index()),
-                                fields,
-                            )
-                            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
+                        match self.type_ids.get(&ty).copied() {
+                            Some(declared) => module
+                                .define_recursive_inline_type(declared, fields)
+                                .map(|()| declared),
+                            None => {
+                                module.add_aggregate_type(value_class_name(declaration, ty), fields)
+                            }
+                        }
+                        .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))
                     });
                 self.active_inline.remove(&ty);
                 result
@@ -698,8 +704,15 @@ impl UnitTypeLowering {
         if cases.len() != concrete_payloads.len() {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         }
-        if cases.is_empty() || !self.active_inline.insert(ty) {
+        if cases.is_empty() {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        let name = format!("enum#d{}.u{}", declaration.index(), ty.index());
+        if !self.active_inline.insert(ty) {
+            // SPEC-1524：同值类，`List<Self>` 与 `Map<K, Self>` 先引用声明。
+            return module
+                .declare_recursive_inline_type(name, true)
+                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span));
         }
         let result = (|| {
             let mut payloads = Vec::with_capacity(cases.len());
@@ -740,12 +753,14 @@ impl UnitTypeLowering {
                 );
                 payloads.push((case, payload));
             }
-            let tagged = module
-                .add_tagged_union_type(
-                    format!("enum#d{}.u{}", declaration.index(), ty.index()),
-                    payloads.iter().map(|(_, payload)| *payload).collect(),
-                )
-                .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
+            let variants = payloads.iter().map(|(_, payload)| *payload).collect();
+            let tagged = match self.type_ids.get(&ty).copied() {
+                Some(declared) => module
+                    .define_recursive_inline_type(declared, variants)
+                    .map(|()| declared),
+                None => module.add_tagged_union_type(name, variants),
+            }
+            .map_err(|_| lowering_error(LoweringErrorKind::InvalidModel, span))?;
             for (variant, (case, payload)) in payloads.into_iter().enumerate() {
                 self.enum_payloads
                     .insert((tagged, case.value_symbol()), (variant, payload));
@@ -757,6 +772,13 @@ impl UnitTypeLowering {
         self.active_inline.remove(&ty);
         result
     }
+}
+
+fn value_class_name(
+    declaration: lang_frontend::name_resolution::DeclarationId,
+    ty: UnitTypeId,
+) -> String {
+    format!("value#d{}.u{}", declaration.index(), ty.index())
 }
 
 fn is_floating_map_key(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
@@ -884,7 +906,7 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
                 | IntrinsicTypeConstructor::MutableList,
             arguments,
         }) => {
-            matches!(arguments.as_slice(), [element] if is_supported_storage_type(typed, *element))
+            matches!(arguments.as_slice(), [element] if is_nullable_container_element(typed, *element))
         }
         Some(UnitTypeKind::Nominal {
             declaration,
@@ -912,6 +934,17 @@ pub(super) fn is_inline_nullable_inner(typed: &CompilationUnitTypes, ty: UnitTyp
             }),
         _ => false,
     }
+}
+
+/// SPEC-1523：`List<E>?` 的元素。容器是间接 handle，元素自己的布局（含内联可空）不影响
+/// 外层 `?` 的布局，故内联可空元素与再嵌一层的顺序容器都接受。
+fn is_nullable_container_element(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
+    is_supported_storage_type(typed, ty)
+        || is_inline_nullable_inner(typed, ty)
+        || matches!(
+            typed.types().get(ty),
+            Some(UnitTypeKind::Nullable(inner)) if is_inline_nullable_inner(typed, *inner)
+        )
 }
 
 /// The broad storage recipe stays pointer-like; inline nullable layout is requested

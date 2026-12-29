@@ -363,6 +363,7 @@ impl ROp {
             } => vec![*payload],
             Self::Drop { owner }
             | Self::BorrowEnd { loan: owner }
+            | Self::StringAppend { owner, .. }
             | Self::AggregateExplode { aggregate: owner }
             | Self::HeapAllocate { payload: owner, .. }
             | Self::BoxUnbox { owner }
@@ -379,6 +380,7 @@ impl ROp {
             | Self::NullableWrap { owner, .. } => vec![*owner],
 
             Self::NullableTake { owner, proof } => vec![*owner, *proof],
+            Self::RootPlaceTake { owner, place } => vec![*owner, *place],
 
             Self::RangeEnd { view, source } => vec![*view, *source],
 

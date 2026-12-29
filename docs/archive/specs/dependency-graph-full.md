@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1249 份）"]
+subgraph Garchive["已完成（archive，1253 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1257,6 +1257,10 @@ subgraph Garchive["已完成（archive，1249 份）"]
   S1444["S1444<br/>真实程序的原始字节输出"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
   S1520["S1520<br/>for 遍历字段、容器元素与 inout 形参"]
+  S1521["S1521<br/>借用结果直接用在只读位置"]
+  S1522["S1522<br/>排除一个 case 后读取另一个 case 的载荷"]
+  S1523["S1523<br/>前端接受的写法不再以内部错误结束"]
+  S1524["S1524<br/>枚举、值类与普通 class 经容器递归"]
   S1525["S1525<br/>普通 class 的可空堆字段与可空借用实参"]
 end
 subgraph Gactive["现行 active"]
@@ -4272,6 +4276,10 @@ S1464 --> S1466
 | SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
 | SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
 | SPEC-1520 | archive | [1520-v1-s3-iterate-places.md](1520-v1-s3-iterate-places.md) |
+| SPEC-1521 | archive | [1521-v1-s3-borrowed-result-reads.md](1521-v1-s3-borrowed-result-reads.md) |
+| SPEC-1522 | archive | [1522-v1-n03-excluded-case-payload.md](1522-v1-n03-excluded-case-payload.md) |
+| SPEC-1523 | archive | [1523-v1-accepted-source-lowering.md](1523-v1-accepted-source-lowering.md) |
+| SPEC-1524 | archive | [1524-v1-recursive-container-storage.md](1524-v1-recursive-container-storage.md) |
 | SPEC-1525 | archive | [1525-v1-n03-nullable-owner-fields.md](1525-v1-n03-nullable-owner-fields.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |

@@ -5,8 +5,8 @@ use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::ConstructionRootKind,
     type_checking::{
-        IntrinsicTypeConstructor, UnitAggregateProjectionKind, UnitAggregateProjectionReceiver,
-        UnitConstructionTarget, UnitTypeId, UnitTypeKind,
+        IntrinsicTypeConstructor, ParameterMode, UnitAggregateProjectionKind,
+        UnitAggregateProjectionReceiver, UnitConstructionTarget, UnitTypeId, UnitTypeKind,
     },
 };
 
@@ -51,6 +51,13 @@ impl Checker<'_, '_> {
     pub(in crate::ssa::refine::subset) fn box_owner(&mut self, access: &BoxValueAccess) -> bool {
         match access.owner {
             BoxValueOwner::SharedParameter(_) => true,
+            // SPEC-1523：非 `move` 闭包捕获的句柄只有共享借用，读取方式与共享形参相同。
+            BoxValueOwner::Owned(symbol)
+                if self.known.contains(&symbol)
+                    && self.parameter_mode(symbol) == Some(ParameterMode::Borrow) =>
+            {
+                true
+            }
             BoxValueOwner::Owned(_) | BoxValueOwner::Temporary => self.expression(access.receiver),
             BoxValueOwner::Lent => {
                 let root = self.ungrouped(access.receiver);

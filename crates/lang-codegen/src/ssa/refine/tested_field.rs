@@ -35,10 +35,16 @@ impl RefineInputs<'_> {
     }
 
     fn tested_place(&self, operand: ExpressionId) -> Option<TestedField> {
-        if !self.is_field_projection(operand) {
+        let ty = self.concrete_expression_type(UnitExpressionId::new(self.source_unit, operand))?;
+        let copied_element =
+            self.typed.copyability(ty) == Copyability::Copyable && self.is_element(operand);
+        if !self.is_field_projection(operand) && !copied_element {
             return None;
         }
-        let ty = self.concrete_expression_type(UnitExpressionId::new(self.source_unit, operand))?;
+        self.tested_type(ty)
+    }
+
+    fn tested_type(&self, ty: UnitTypeId) -> Option<TestedField> {
         let types = self.typed.types();
         let (value, nullable) = match types.get(ty)? {
             UnitTypeKind::Nullable(inner) => (*inner, true),
@@ -62,6 +68,17 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// 容器元素 `xs[i]`。Copyable 元素与 Copyable 字段一样先复制再判定（SPEC-1523）。
+    fn is_element(&self, operand: ExpressionId) -> bool {
+        crate::ssa::borrow_result_support::ungroup(self.parsed, operand, self.span).is_ok_and(
+            |root| {
+                self.typed
+                    .element_place(UnitExpressionId::new(self.source_unit, root))
+                    .is_some()
+            },
+        )
+    }
+
     /// `when` 主体按标签分派的字段。字段的借用在主体求值完成时归还，分支可以改写所有者。
     /// 带 String 等值条件的主体要跨条件借用文本，另走 String 主体路径。
     pub(super) fn tested_when_subject(
@@ -69,11 +86,16 @@ impl RefineInputs<'_> {
         control: ExpressionId,
         subject: ExpressionId,
     ) -> Option<TestedField> {
-        let field = self.tested_place(subject)?;
         let presence_only = || {
             self.nullable_when_descriptor(UnitExpressionId::new(self.source_unit, control))
                 .is_some()
         };
+        let field = self.tested_place(subject).or_else(|| {
+            // MoveOnly 可空元素只读空标记；元素始终留在容器里（SPEC-1523）。
+            let element = self.concrete(self.move_only_element(subject)?.element)?;
+            let field = self.tested_type(element)?;
+            (field.nullable && presence_only()).then_some(field)
+        })?;
         // Copyable 字段只有 `null` / `else` 两支时才只读标记，其余条件比较复制出的值。
         if self.typed.copyability(field.ty) != Copyability::MoveOnly {
             return (field.nullable && presence_only()).then_some(field);

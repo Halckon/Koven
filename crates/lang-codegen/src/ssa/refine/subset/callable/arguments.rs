@@ -157,7 +157,7 @@ impl Checker<'_, '_> {
                 {
                     let ok = self
                         .expression_type(parent)
-                        .is_some_and(|ty| self.class(ty))
+                        .is_some_and(|ty| self.class(ty) || self.move_value_class(ty))
                         && self.expression(parent);
                     if ok {
                         self.temporary_field_parents.insert(self.id(parent));
