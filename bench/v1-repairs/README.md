@@ -356,7 +356,9 @@ OLD 是用同一 CLI 从 c9b42f4e1 导出并构建的目录，NEW 放入当前 l
 未通过输出预检的旧复写不参与该项计时。
 
 ```sh
-"$CLI" build --project "$p/text/project.toml" --entry goawk.run -o "$NEW/goawk"
+entry=goawk.run
+if [ "$(uname -s)" = Darwin ]; then entry=goawk.runDarwin; fi
+"$CLI" build --project "$p/text/project.toml" --entry "$entry" -o "$NEW/goawk"
 python3 -B "$p/unicode_checks.py" "$NEW/goawk" "$UP/bin/goawk"
 python3 -B "$p/awk_cli_upstream.py" "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/awk-cli.json"
 python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$WORK/period-costs"
@@ -401,11 +403,15 @@ done
   文件立即终止，禁止误走会覆盖输入的脚本分支，核对全文件摘要。上游能读取并成功退出。
   复写仍按文件缓冲，临时标记让同名输入看到尚未刷出的空文件。未对齐缓冲区溢出时间、
   路径别名或其他进程观察结果。
-- abort_checks 再检查 12 条父目录对照。首次 > 或 >> 时，确认缺目录就停止并保留此前输出，
-  不再执行后续语句和 END。NotFound 也可能表示父路径含普通文件，因此先以零上限探测，
-  再向上回查目录项，每层至多 8192 项。同名缓冲输出、路径歧义或无法列举时保留延迟处理。
-  不保证链接、大小写折叠和并发更名。另有 15 条异常退出与 16 条路径分量被占用的保护，
-  单独核对原版行为与本地不截断约束。读写同一流、除零时文件结果仍与上游不同。
+- abort_checks 固定 89 条。12 条父目录对照、15 条运行错误、50 条路径占用及尾斜杠、
+  12 条中间路径含冗余分量的中止对照。分开记录退出、双流和全部文件。明确缺失的普通路径
+  仍会提交此前输出。遇到普通文件占据父路径立即停止，避免执行后续 close。
+  对异常中止保留未刷文件的初始状态，即使原版已截断文件。路径歧义、链接与并发更名
+  仍有边界。Linux 使用 goawk.run，macOS 使用 goawk.runDarwin。
+  创建末尾带斜杠的文件时，Linux 可能先报「是目录」，macOS 则区分末级缺失和非目录。
+- Directory.list 的 NotFound 同时覆盖父组件缺失与类型不符。逐层回查每层最多 8,192 项，
+  同名时核对待写路径，不跨链接化简 ..。buildString 直接遍历 parts.success 会在生成
+  本机代码时报 UnsupportedNode。先绑定局部变量再遍历，不需要另建列表。
 - 使用 book_probes.py "$CLI" "$OUT/goawk-probes.json" --goawk 核对短路条件。
   对两种入口分别检查 Result。主干上，稳定局部量或参数在 is Ok 的短路或右侧
   读取 error 会报 L0113。局部量可先在 Ok 时返回，再读取 error。参数拆分后仍报错，
@@ -448,7 +454,9 @@ repeat 和 range 的消费顺序。读取剩余输入，区分结果相同但提
 ```sh
 "$CLI" build "$p/cat.ko" -o "$OUT/cat"
 python3 -B "$p/cat_checks.py" "$OUT/cat" "$UP/sbase/cat"
-"$CLI" build --project "$p/text/project.toml" --entry jq.run -o "$OUT/jq"
+entry=jq.run
+if [ "$(uname -s)" = Darwin ]; then entry=jq.runDarwin; fi
+"$CLI" build --project "$p/text/project.toml" --entry "$entry" -o "$OUT/jq"
 python3 -B "$p/jq_input_checks.py" "$OUT/jq" "$UP/bin/jq"
 ```
 
@@ -467,7 +475,9 @@ python3 -B bench/v1-repairs/record_costs.py --inputs "$p" "$UP" "$PREVIOUS" "$CU
 静态库与 leveldbutil 来自同一构建。每次使用新的输出目录。
 
 ```sh
-"$CLI" build --project "$p/text/project.toml" --entry jq.run -o "$OUT/jq"
+entry=jq.run
+if [ "$(uname -s)" = Darwin ]; then entry=jq.runDarwin; fi
+"$CLI" build --project "$p/text/project.toml" --entry "$entry" -o "$OUT/jq"
 "$CLI" build --project "$p/storage/project.toml" --entry logfile.dump -o "$OUT/leveldb"
 c++ -std=c++17 -fno-rtti -fno-exceptions -I"$UP/leveldb/include" \
   bench/v1-repairs/level_fixture.cc "$UP/level-build/libleveldb.a" -pthread -o "$OUT/create"
@@ -843,11 +853,20 @@ K="$CLI" P="$p" JQ_SRC="$JQ_SRC" JQ_REF="$JQ_REF" OUT="$WORK/jq-files" bash benc
   对照，原版按 argv[0] 输出错误前缀，复写固定使用 jq，绝对路径模式下的差异单列。
 - 文件错误位置 71 项、容器与字面量 158 项、指数及分隔符 212 项。各组有交集。
   字节列在报错时回扫，目录错误由 Directory.list(path,0) 辅助判定。十进制显示存储有效数字与
-  小数位数，极小值按上游下限舍入。jq_numeric_upstream.py 从 jq.test 中复用 13 条原测，
+  小数位数，极小值按上游下限舍入。jq_numeric_upstream.py 从 jq.test 中复用 19 条原测，
   同时核对上游预期、退出和双流。jq_decimal_compare.py 另验 54 条比较、排序和极值。
 - 两侧都是字面量时，以符号、十进制数量级和去掉尾零的有效数字比较。临时空间随文本长度增长，
   不按指数补零。任一侧是计算结果时仍使用 Double。混合比较可能不具传递性，极值按输入顺序
-  逐项选取，最小值相同取首项，最大值相同取末项。混合输入的排序、去重和分组仍可能与宿主不同。
+  逐项选取，最小值相同取首项，最大值相同取末项。
+- 上游调用宿主 qsort。jq_files.sh 在构建时按宿主选入口，保存在 receipts/entry.txt。
+  jq.run 按 Linux 参考程序的顺序归并，额外需要线性索引缓冲。jq.runDarwin 使用取样分区、
+  短序列插入和深度限制，超过预算用标准库堆排序。保留原始索引作为相等键的次序。
+  不依赖交换比较参数来反转顺序，NaN 比较不满足该规则。共享容器的排序仍须检查内部元素。
+  jq_order_checks.py 单列 6,267 个输入，按同宿主原版逐字节判断。两端的输出摘要允许不同，
+  不能推及其他 libc 或所有非传递比较。
+- jq_entry_checks.py 复用 17 条上游记录及 67 个派生对照，共 82 个不同输入。
+  from_entries 按 key、Key、name、Name 取第一个有效键，显式 value 为 false 或 null
+  时仍保留。过长的错误摘要按字节截断，切入 UTF-8 字符时使用替代字符。
   另跑原版 shtest 的 29 组直接选段及输入、原始输出与正则回归。
 - conditional_exit.py 用 error_detail 和 early_error 检查错误退出路径。先用 when 选择字符串，
   随后按条件提前退出，可能通过前端后在原生构建报 InvalidModel。复写先判断是否直接退出，
