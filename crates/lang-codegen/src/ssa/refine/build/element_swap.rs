@@ -190,7 +190,15 @@ impl Builder<'_, '_> {
         // 不相交由验证器证明。字段容器此时须已由循环独占。
         // 元素之内的容器只独占它所在的元素，不经过这里。
         let beside_held = address.0.is_none() && self.iterates_inside(receiver_expr)?;
-        if beside_held && is_field && self.held_container(receiver_expr)?.is_none() {
+        // 判空后的容器须整体取出，同样不能在借着元素时改写。
+        if beside_held
+            && (is_field && self.held_container(receiver_expr)?.is_none()
+                || self
+                    .inputs
+                    .typed
+                    .non_null_use(self.unit(receiver_expr))
+                    .is_some())
+        {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         let (symbol, inout_array) = if is_field {

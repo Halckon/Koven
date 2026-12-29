@@ -40,6 +40,10 @@ impl Builder<'_, '_> {
                 nullable: None,
             });
         };
+        // 外围循环正借着其中一个元素时，载荷不能整体取出。
+        if self.iterates_inside(receiver)? {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let EntityType::Loan { target: inner, .. } = self.body.slots[proof.0] else {
             return Err(error(LoweringErrorKind::InvalidModel, span));
         };
