@@ -254,6 +254,32 @@ CURRENT 中的 xsv 来自上面的 OUT，ledger 使用 posting_reports.py 所打
 python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$CURRENT" "$WORK/report-costs"
 ```
 
+### Ledger 独立表达式
+
+在新的回放目录中构建一次，两个脚本共用同一个可执行文件。上游固定为 Ledger 81c26c7b。
+
+```sh
+up="$WORK/upstream"
+"$CLI" build --project "$p/text/project.toml" --entry ledger.run -o "$WORK/eval-ledger"
+python3 -B "$p/ledger_eval_checks.py" "$up/ledger" "$up/bin/ledger" "$WORK/eval-ledger" "$WORK/eval.json"
+python3 -B "$p/ledger_eval_variants.py" "$up/bin/ledger" "$WORK/eval-ledger" "$WORK/variants.json"
+python3 -B bench/v1-repairs/conditional_exit.py "$CLI" "$WORK/eval-probes.json" --ledger
+```
+
+- 原测按文件和断言结束行定位，固定 1,069 条清单。使用上游读取器和断言，不启动 shell。
+  1,040 条对照退出状态、标准输出、标准错误和原断言结果。29 条涉及管道、重定向、
+  显式文件、改变行情或打印等操作，保留排除原因。门禁锁定逐条匹配和差异类型，
+  返回成功只证明该集合未漂移。新增匹配要逐项检查后更新摘要。
+- 算术复用报表的分数运算。无币种标量保留约分后的分子分母和显示精度，显示时才舍入。
+  中间量受 Long 和检查乘法限制，十进制字面量有效小数最多 18 位，显示精度最多 4,096 位。
+  带币种的乘除仍回到十亿分之一单位。复合结果按表达式环境保存分量，增加键、字符串和容器分配。
+  原版任意精度数、全部函数和完整脚本语言仍未覆盖。
+- lowering/detail.ko 将条件产生的文本写到标准错误，直接写法前端通过，原生构建报 InvalidModel。
+  detail_alt.ko 把写入和失败退出移入独立函数，保留两条错误路径的输出，增加一次源码级调用。
+  lowering/loop.ko 的常量真循环内已返回，前端仍报 L0088。loop_alt.ko 改为跳出后显式返回。
+  按 Guide 第 6 章，loop_direct.ko 使用无可达 break 的 loop，编译器可证明末尾不可达。
+  这里记录控制流写法差异，不计为编译器故障。两组都检查单文件和项目入口，能构建则验证运行。
+
 ### Ledger 终值、精度和预测截止
 
 posting_reports.py 以 202 个已通过的退出码与双流摘要为基线，另要求 ADDED 中九条命令通过。
@@ -711,8 +737,9 @@ python3 -B bench/v1-repairs/book_probes.py "$CLI" "$OUT/ledger-probes.json" --le
 ```
 
 ledger-probes 独立核对两种入口。nested 逐次下标读取遇到 L0164，改用只借用一条 Entry 的辅助函数。
-lines 在临时行序列的循环体内提前返回并传递 inout，构建报 UnsupportedNode，先绑定行序列即可运行。
-允许编译器将来直接通过并输出 ok。原 Rust Book 探针仍使用无 --ledger 的命令。
+lines 在临时行序列的循环体内提前返回并传递 inout。在 a7bb50f6a 构建报 UnsupportedNode，
+先绑定行序列即可运行。fcafd69b3 上原写法的两种入口均已输出 ok，无需该绑定。
+原 Rust Book 探针仍使用无 --ledger 的命令。
 
 ### Ledger 重估、舍入与多目标汇兑
 
