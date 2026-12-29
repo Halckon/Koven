@@ -13,6 +13,7 @@ impl Checker<'_, '_> {
         self.literal_borrow_comparison_driver().is_some()
             || self.r01_two_unused_shared_string_literal().is_some()
             || self.r01_two_string_conditional_driver().is_some()
+            || self.r14_shared_string_bool_output().is_some()
     }
 
     fn r01_two_unused_shared_string_literal(&self) -> Option<()> {

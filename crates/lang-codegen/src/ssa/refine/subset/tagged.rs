@@ -394,6 +394,12 @@ impl Checker<'_, '_> {
         type_ref: TypeRefId,
     ) -> bool {
         self.migrated = true;
+        if let Some(field) = self.inputs.tested_case_operand(operand) {
+            return field
+                .root
+                .is_some_and(|root| self.type_test_target(type_ref, root))
+                && self.tested_field_read(operand, field.ty);
+        }
         let Some(operand_type) = self.expression_type(operand) else {
             return false;
         };
@@ -406,6 +412,14 @@ impl Checker<'_, '_> {
                 || self.enum_operand(operand))
     }
 
+    /// 借用枚举的载荷可读：处于已匹配的 `when` 分支，或接收者的静态类型已收窄到该 case。
+    pub(super) fn active_borrowed_case(
+        &self,
+        field: &crate::ssa::refine::borrowed_box::CaseField,
+    ) -> bool {
+        field.typed_case || self.borrowed_cases.contains(&field.case)
+    }
+
     fn enum_operand(&mut self, expression: ExpressionId) -> bool {
         let Ok(node) = self.inputs.parsed.ast().expressions().get(expression) else {
             return false;
@@ -414,6 +428,10 @@ impl Checker<'_, '_> {
             Expression::This => self.this_expression(expression),
             Expression::Name => self.expression(expression),
             Expression::Group { expression: inner } => self.enum_operand(*inner),
+            // Copyable 枚举字段按值复制后判定。
+            Expression::Member { .. } if self.inputs.is_field_projection(expression) => {
+                self.expression(expression)
+            }
             _ => self.temporary_enum_operand(expression),
         }
     }
@@ -443,7 +461,7 @@ impl Checker<'_, '_> {
                 return false;
             }
             self.migrated = true;
-            return self.borrowed_cases.contains(&field.case);
+            return self.active_borrowed_case(&field);
         }
         let root = match projection.receiver() {
             UnitAggregateProjectionReceiver::This(owner) => {
@@ -619,3 +637,4 @@ impl Checker<'_, '_> {
 }
 
 pub(in crate::ssa::refine::subset) mod receiver;
+mod tested_field;

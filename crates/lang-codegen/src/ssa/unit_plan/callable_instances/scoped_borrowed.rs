@@ -11,6 +11,8 @@ use lang_frontend::{
     type_checking::{BuiltinType, IntrinsicTypeConstructor},
 };
 use std::cell::OnceCell;
+mod non_last_forward;
+pub(in crate::ssa) use non_last_forward::NonLastBorrowSuffix;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BorrowedCallbackCustody {
@@ -40,6 +42,7 @@ pub(crate) struct BorrowedForward {
     pub(in crate::ssa) argument_index: usize,
     pub(in crate::ssa) target: UnitCallableTarget,
     pub(in crate::ssa) parameter_index: usize,
+    pub(in crate::ssa) suffix: Option<NonLastBorrowSuffix>,
     pub(in crate::ssa) formal: UnitSymbolId,
     pub(in crate::ssa) invokes: BTreeSet<UnitExpressionId>,
     pub(in crate::ssa) forwards: Vec<BorrowedForward>,
@@ -73,6 +76,7 @@ pub(super) struct Evidence {
     refs: OnceCell<BTreeMap<UnitSymbolId, Vec<(SourceUnitId, Span)>>>,
     syntax: BTreeMap<SourceUnitId, SourceUses>,
     invocations: BTreeMap<UnitSymbolId, Option<FormalUses>>,
+    non_last: OnceCell<non_last_forward::NonLastRows>,
 }
 
 #[derive(Default)]
@@ -488,6 +492,19 @@ impl CallablePlanner<'_> {
                     }
                     _ => return None,
                 };
+            if forwards.iter().any(|hop| hop.suffix.is_some())
+                && (extension
+                    || template.source_unit != site.source_unit()
+                    || argument_index != 1
+                    || parameter_index != 1
+                    || call.arguments().len() != 2
+                    || capture_order.len() != 1
+                    || captures.get(&capture_order[0]) != Some(&LoanKind::Exclusive)
+                    || self.typed.symbol_type(capture_order[0])
+                        != self.typed.types().builtin(BuiltinType::Int))
+            {
+                return None;
+            }
             proof = Some(BorrowedCallbackCustody {
                 formation,
                 callable,
@@ -721,6 +738,7 @@ impl CallablePlanner<'_> {
                 formal,
             )?
             .clone();
+        let exact_outer = depth == 0 && invokes.is_empty() && forward_uses.len() == 1;
         let mut forwards = Vec::with_capacity(forward_uses.len());
         for (call_id, argument_index) in forward_uses {
             if depth >= MAX_FORWARD_DEPTH {
@@ -735,9 +753,20 @@ impl CallablePlanner<'_> {
                 || call.borrow_return().is_some()
                 || call.aborts()
                 || self.owned.call_may_dispatch(call_id) != Some(true)
-                || argument_index.checked_add(1) != Some(call.arguments().len())
-                || !visited.insert(target)
             {
+                return None;
+            }
+            let suffix = if argument_index.checked_add(1) == Some(call.arguments().len()) {
+                None
+            } else if exact_outer && argument_index == 0 {
+                if visited.len() != 1 {
+                    return None;
+                }
+                Some(self.non_last_borrow_suffix(*visited.first()?, formal, call_id, target)?)
+            } else {
+                return None;
+            };
+            if !visited.insert(target) {
                 return None;
             }
             let mapping = call
@@ -773,6 +802,9 @@ impl CallablePlanner<'_> {
                 depth + 1,
                 visited,
             )?;
+            if suffix.is_some() && (helper_invokes.len() != 1 || !helper_forwards.is_empty()) {
+                return None;
+            }
             // A helper stays visited: each appears once in the whole tree, so every
             // forwarding call names exactly one private variant.
             forwards.push(BorrowedForward {
@@ -780,6 +812,7 @@ impl CallablePlanner<'_> {
                 argument_index,
                 target,
                 parameter_index: mapping.parameter_index(),
+                suffix,
                 formal: helper_formal,
                 invokes: helper_invokes,
                 forwards: helper_forwards,

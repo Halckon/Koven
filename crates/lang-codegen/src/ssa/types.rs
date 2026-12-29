@@ -164,6 +164,50 @@ impl Module {
         Ok(())
     }
 
+    /// 为经容器 handle 递归的内联类型先占一个身份；[`Self::define_recursive_inline_type`]
+    /// 随后补上布局。递归必经容器 owner，所以它一定是 MoveOnly。
+    pub(crate) fn declare_recursive_inline_type(
+        &mut self,
+        name: impl Into<String>,
+        tagged: bool,
+    ) -> Result<SsaTypeId, ModelError> {
+        let name = name.into();
+        self.check_new_type_name(&name)?;
+        let ownership = Ownership::MoveOnly;
+        let kind = if tagged {
+            SsaTypeKind::TaggedUnion {
+                name: name.clone(),
+                variants: Vec::new(),
+                ownership,
+            }
+        } else {
+            SsaTypeKind::Aggregate {
+                name: name.clone(),
+                fields: Vec::new(),
+                ownership,
+            }
+        };
+        Ok(self.push_named_type(name, kind))
+    }
+
+    /// 补上先前声明的成员；成员不含 MoveOnly 类型说明声明并非来自容器递归。
+    pub(crate) fn define_recursive_inline_type(
+        &mut self,
+        id: SsaTypeId,
+        members: Vec<SsaTypeId>,
+    ) -> Result<(), ModelError> {
+        self.check_type_id(id)?;
+        if self.aggregate_ownership(&members)? != Ownership::MoveOnly {
+            return Err(ModelError::ExpectedAggregate { ty: id });
+        }
+        match &mut self.types[id.index()] {
+            SsaTypeKind::Aggregate { fields, .. } if fields.is_empty() => *fields = members,
+            SsaTypeKind::TaggedUnion { variants, .. } if variants.is_empty() => *variants = members,
+            _ => return Err(ModelError::ExpectedAggregate { ty: id }),
+        }
+        Ok(())
+    }
+
     pub(crate) fn add_sequential_container_type(
         &mut self,
         kind: SequentialContainerKind,

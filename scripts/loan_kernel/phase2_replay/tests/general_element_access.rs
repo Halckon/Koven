@@ -491,12 +491,47 @@ fn reading_a_field_after_a_different_move_or_reinitialization_keeps_the_parent()
         "f",
         false,
     );
-    compare(
-        "class H(val xs: List<Int>)\nfun take(own h: H): Int = 0\n\
-         fun f(b: Boolean) { var h = H(listOf(1)); val v = h.xs[if (b) { take(h); h = H(listOf(2)); 0 } else 0] }",
-        "f",
-        false,
-    );
+}
+
+/// SPEC-1523：投影接收者先于下标求值，下标正常完成时对它的改写报 L0135；改写后提前离开仍合法。
+/// 内核没有“完成时才冲突”的操作，两者都须退回范围外，不能静默接受。
+#[test]
+fn an_index_writing_its_projected_receiver_is_never_silently_accepted() {
+    let pre = "class H(var xs: MutableList<Int>)\nfun take(own h: H): Int = 0\n\
+               fun grow(inout xs: MutableList<List<Int>>): Int { xs.add(listOf(1)); return 0 }\n";
+    for (body, rejected) in [
+        (
+            "fun f(b: Boolean) { var h = H(mutableListOf(1)); val v = h.xs[if (b) { take(h); h = H(mutableListOf(2)); 0 } else 0] }",
+            true,
+        ),
+        (
+            "fun f() { val h = H(mutableListOf(1)); val v = h.xs[if (true) { h.xs = mutableListOf(2); 0 } else 0] }",
+            true,
+        ),
+        (
+            "fun f() { var g = mutableListOf(listOf(1)); val v = g[0][grow(&g)] }",
+            true,
+        ),
+        (
+            "fun f(b: Boolean) { val h = H(mutableListOf(1)); val v = h.xs[if (b) { h.xs = mutableListOf(2); return } else 0] }",
+            false,
+        ),
+    ] {
+        let source = format!("{pre}{body}\n");
+        let owned = check(
+            &source,
+            "f",
+            ShadowOutcome::OutOfScope {
+                reason: "general: index writes the root of its projected receiver".into(),
+            },
+        );
+        let codes: Vec<_> = owned
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
+        assert_eq!(codes, vec!["L0135"; usize::from(rejected)], "{body}");
+    }
 }
 
 #[test]
@@ -558,9 +593,9 @@ fn a_projected_copy_field_reads_the_element_at_the_field() {
     for read in ["h.xs[take(h)].n", "(h.xs[take(h)]).n"] {
         assert_moved_field_name(&field_chain("E", read), ".n }");
     }
-    // 字段之后再取下标时，中间元素仍只求地址。
+    // 字段之后再取下标时，中间元素只求地址，末级元素取值时根已移出。
     for read in ["h.xs[take(h)].ys[0]", "h.xs[0].ys[take(h)]"] {
-        compare(&field_chain("E", read), "f", false);
+        assert_moved_index(&field_chain("E", read), "f", read);
     }
 }
 
@@ -655,9 +690,9 @@ fn direct_root_projected_copy_field_reads_the_element_at_the_field() {
     for read in ["xs[take(xs)].n", "(xs[take(xs)]).n"] {
         assert_moved_field_name(&direct_chain("E", read), ".n }");
     }
-    // 字段之后再取下标时，中间元素仍只求地址。
+    // 字段之后再取下标时，中间元素只求地址，末级元素取值时根已移出。
     for read in ["xs[take(xs)].ys[0]", "xs[0].ys[take(xs)]"] {
-        compare(&direct_chain("E", read), "f", false);
+        assert_moved_direct_index(&direct_chain("E", read), "f", read);
     }
 }
 

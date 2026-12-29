@@ -5,6 +5,11 @@ pub(in crate::ssa) mod direct_fields {
     use super::*;
     use crate::ssa::model::{CheckedArithmeticOperator, ScalarConstant};
 
+    mod forwarding;
+    mod projection;
+
+    use forwarding::{forwarded_value, value_forwarding};
+
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     enum Path {
         Unknown,
@@ -13,7 +18,11 @@ pub(in crate::ssa) mod direct_fields {
         Element(SsaTypeId, i32),
     }
 
-    pub(in crate::ssa) struct DirectFields(BTreeMap<EntityId, BTreeSet<Path>>);
+    type Paths = BTreeMap<EntityId, BTreeSet<Path>>;
+
+    /// 每个 place 与 loan 的直接路径。第二份只在函数写元素时存在：元素沿用容器所在的字段，
+    /// 因此 `b.ys[0]` 与兄弟字段 `b.xs` 仍可证明不相交；两份路径从不互相比较。
+    pub(in crate::ssa) struct DirectFields(Paths, Paths);
 
     impl DirectFields {
         pub(in crate::ssa) fn compute(
@@ -37,8 +46,19 @@ pub(in crate::ssa) mod direct_fields {
                     if loan_kind(function, base) == LoanKind::Exclusive)
                 })
             {
-                return Self(BTreeMap::new());
+                return Self(BTreeMap::new(), BTreeMap::new());
             }
+            Self(
+                Self::paths(function, roots, element_paths),
+                element_paths.map_or_else(BTreeMap::new, |_| Self::paths(function, roots, None)),
+            )
+        }
+
+        fn paths(
+            function: &Function,
+            roots: &BTreeMap<EntityId, BTreeSet<EntityId>>,
+            element_paths: Option<&Module>,
+        ) -> Paths {
             let incoming_blocks: BTreeSet<_> = function
                 .blocks
                 .iter()
@@ -49,7 +69,7 @@ pub(in crate::ssa) mod direct_fields {
                 })
                 .collect();
             let forwards = value_forwarding(function);
-            let mut paths: BTreeMap<_, BTreeSet<_>> = all_entities(function)
+            let mut paths: Paths = all_entities(function)
                 .into_iter()
                 .map(|id| (id, BTreeSet::new()))
                 .collect();
@@ -72,7 +92,7 @@ pub(in crate::ssa) mod direct_fields {
                                     .copied()
                                     .filter(|_| roots[&owner].len() == 1)
                                     .unwrap_or_else(|| {
-                                        EntityId::Value(forwarded_owner(&forwards, *value))
+                                        EntityId::Value(forwarded_value(&forwards, *value))
                                     });
                                 [Path::Payload(
                                     root,
@@ -80,18 +100,22 @@ pub(in crate::ssa) mod direct_fields {
                                 )]
                                 .into()
                             }
-                            // SPEC-0952：嵌套独占字段借用的按类型路径会把父子字段误判为不相交，
-                            // 因此保守记为 Unknown。元素里的字段（SPEC-1380）同理。
-                            Operation::ExclusiveHeapFieldLoan { base, .. }
+                            // SPEC-0952：嵌套字段借用的按类型路径会把父子字段误判为不相交，
+                            // 因此只沿用外层字段的路径。元素里的字段（SPEC-1380）同理。
+                            operation @ (Operation::ExclusiveHeapFieldLoan { base, .. }
+                            | Operation::SharedHeapFieldLoan { base, .. })
                                 if super::super::receiver_field_exchange::exclusive_field_base(
                                     function, *base,
                                 )
                                 .is_some()
+                                    || super::super::element_swap::is_owned_field_origin(
+                                        function, *base,
+                                    )
                                     || super::super::element_swap::is_inside_element(
                                         function, *base,
                                     ) =>
                             {
-                                [Path::Unknown].into()
+                                projection::projected_paths(operation, &paths)
                             }
                             Operation::ExclusiveHeapFieldLoan { base, field }
                             | Operation::SharedHeapFieldLoan { base, field }
@@ -129,21 +153,7 @@ pub(in crate::ssa) mod direct_fields {
                                     .map_or(Path::Unknown, |index| Path::Element(ty, index));
                                 [path].into()
                             }
-                            Operation::BorrowBegin { place, .. } => paths[&EntityId::Place(*place)]
-                                .iter()
-                                .map(|path| match path {
-                                    Path::Field(..) | Path::Element(..) => *path,
-                                    _ => Path::Unknown,
-                                })
-                                .collect(),
-                            Operation::SharedReborrow { source } => paths[&EntityId::Loan(*source)]
-                                .iter()
-                                .map(|path| match path {
-                                    Path::Field(..) | Path::Element(..) => *path,
-                                    _ => Path::Unknown,
-                                })
-                                .collect(),
-                            _ => [Path::Unknown].into(),
+                            operation => projection::projected_paths(operation, &paths),
                         };
                         let target = paths.get_mut(result).unwrap();
                         let before = target.len();
@@ -152,6 +162,12 @@ pub(in crate::ssa) mod direct_fields {
                     }
                 }
                 for block in &function.blocks {
+                    if let Some((view, incoming)) = projection::view_paths(block, &paths) {
+                        let target = paths.get_mut(&view).unwrap();
+                        let before = target.len();
+                        target.extend(incoming);
+                        changed |= target.len() != before;
+                    }
                     for edge in edges(&block.terminator.as_ref().expect("verified terminator").kind)
                     {
                         let target = function.block(edge.target).unwrap();
@@ -174,7 +190,7 @@ pub(in crate::ssa) mod direct_fields {
                     }
                 }
             }
-            Self(paths)
+            paths
         }
 
         fn to_kernel_path(path: Path) -> lang_codegen_kernel::direct_field_disjoint::DirectPath {
@@ -237,7 +253,11 @@ pub(in crate::ssa) mod direct_fields {
         }
 
         pub(in crate::ssa) fn disjoint(&self, left: EntityId, right: EntityId) -> bool {
-            let (Some(left), Some(right)) = (self.0.get(&left), self.0.get(&right)) else {
+            Self::disjoint_in(&self.0, left, right) || Self::disjoint_in(&self.1, left, right)
+        }
+
+        fn disjoint_in(paths: &Paths, left: EntityId, right: EntityId) -> bool {
+            let (Some(left), Some(right)) = (paths.get(&left), paths.get(&right)) else {
                 return false;
             };
             if left.len() != 1 || right.len() != 1 {
@@ -281,44 +301,6 @@ pub(in crate::ssa) mod direct_fields {
         }
     }
 
-    /// A CFG value parameter forwards an exact SSA value only if every
-    /// incoming edge carries that same value. Entry parameters have no proof.
-    fn value_forwarding(function: &Function) -> BTreeMap<ValueId, Option<ValueId>> {
-        let mut forwards = BTreeMap::new();
-        for block in &function.blocks {
-            for edge in edges(&block.terminator.as_ref().expect("verified terminator").kind) {
-                if edge.target.index() == 0 {
-                    continue;
-                }
-                let parameters = &function.block(edge.target).unwrap().parameters;
-                for (parameter, argument) in parameters.iter().zip(&edge.arguments) {
-                    if let (EntityId::Value(parameter), EntityId::Value(argument)) =
-                        (*parameter, *argument)
-                    {
-                        let forward = forwards.entry(parameter).or_insert(Some(argument));
-                        if *forward != Some(argument) {
-                            *forward = None;
-                        }
-                    }
-                }
-            }
-        }
-        forwards
-    }
-
-    fn forwarded_owner(forwards: &BTreeMap<ValueId, Option<ValueId>>, start: ValueId) -> ValueId {
-        let mut owner = start;
-        // Merge points with differing incoming values are identity boundaries.
-        // A cycle has no canonical predecessor.
-        for _ in 0..=forwards.len() {
-            let Some(Some(previous)) = forwards.get(&owner) else {
-                return owner;
-            };
-            owner = *previous;
-        }
-        start
-    }
-
     fn value_definition(function: &Function, value: ValueId) -> Option<(&Operation, usize)> {
         let Definition::InstructionResult { instruction, index } =
             function.entity(EntityId::Value(value))?.definition
@@ -330,17 +312,14 @@ pub(in crate::ssa) mod direct_fields {
 
     fn constant_index(
         function: &Function,
-        forwards: &BTreeMap<ValueId, Option<ValueId>>,
+        forwards: &BTreeMap<ValueId, ValueId>,
         mut index: ValueId,
     ) -> Option<i32> {
         let mut negate = false;
         let mut has_negation = false;
         let mut seen = BTreeSet::new();
         while seen.insert(index) {
-            if let Some(forward) = forwards.get(&index) {
-                index = (*forward)?;
-                continue;
-            }
+            index = forwarded_value(forwards, index);
             match value_definition(function, index)? {
                 (Operation::Constant(ScalarConstant::Integer(value)), 0) => {
                     let value = i32::try_from(*value).ok()?;

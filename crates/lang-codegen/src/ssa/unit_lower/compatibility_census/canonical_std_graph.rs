@@ -4,6 +4,7 @@
 mod net_guard_gate;
 mod r01_same_root_residual;
 mod rcb_generic_own;
+mod v1_constructor_chain;
 use super::{Counts, generated_routes, observe};
 use crate::{
     llvm::{entry::NativeEntryPlan, render_verified_program_with_entry_plan},
@@ -107,7 +108,7 @@ const STANDARD: [(&str, &str); 17] = [
     asset!("koven/builtin/members.ko"),
 ];
 
-fn register_standard(
+pub(super) fn register_standard(
     sources: &mut SourceMap,
     descriptors: &mut Vec<UnitSourceDescriptor>,
     names: &mut NameEnvironment,
@@ -202,7 +203,7 @@ fn register_standard(
 
 // A stable non-cryptographic content fingerprint, independently recomputed
 // from registered bytes. The actual text equality checks are authoritative.
-fn fingerprint(text: &str) -> u64 {
+pub(super) fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
     })
@@ -946,3 +947,4 @@ mod discard_result;
 mod br04_nested_projection;
 
 mod brx02_plain_alias;
+mod brx03a_initializer;

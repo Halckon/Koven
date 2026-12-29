@@ -1,5 +1,7 @@
 //! Unit source identities and frozen routes consume the sealed frontend provenance tables.
 mod cursor_returns;
+#[cfg(test)]
+mod direct_field_probe;
 mod freeze_return;
 mod guarded_borrowed;
 mod join_argument;
@@ -14,7 +16,7 @@ mod scoped_borrowed;
 mod scoped_calls;
 mod thin_owned;
 pub(in crate::ssa) use scoped_borrowed::{
-    BorrowedCallbackCustody, BorrowedForward, is_scalar_value_class,
+    BorrowedCallbackCustody, BorrowedForward, NonLastBorrowSuffix, is_scalar_value_class,
 };
 pub(in crate::ssa) use thin_owned::{ThinOwnedExit, ThinOwnedWorker};
 
@@ -86,6 +88,7 @@ pub(crate) struct UnitCallablePlan {
     returns: BTreeMap<SourceToken, UnitPlannedCallableReturn>,
     ordinary_identity: Option<ordinary_identity_candidate::WorklistReceipt>,
     cursor_projection_returns: BTreeMap<DeclarationId, UnitSymbolId>,
+    cursor_initializer_returns: BTreeMap<DeclarationId, UnitSymbolId>,
     runtime_callbacks: BTreeMap<SourceToken, BTreeMap<UnitExpressionId, CallableToken>>,
     retained_map_choices: BTreeMap<SourceToken, RetainedMapChoicePlan>,
     /// ADR-0034: concrete callables passed to Borrow function parameters, by caller and argument

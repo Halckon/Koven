@@ -17,7 +17,7 @@ use lang_frontend::{
     type_checking::{BuiltinType, UnitExpressionId, UnitTypeId, UnitTypeKind},
 };
 
-use super::{Builder, Lowered, View};
+use super::{Builder, Lowered, View, tested_field::FieldTest};
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{ComparisonOperator, EntityType, LoanKind, SsaTypeId},
@@ -52,6 +52,8 @@ enum WhenSubject {
         owner: Slot,
         proof: Option<Slot>,
     },
+    /// 字段主体只留下读出的标记，不再持有借用。
+    Field(FieldTest),
 }
 
 impl Builder<'_, '_> {
@@ -113,7 +115,14 @@ impl Builder<'_, '_> {
                 }
             })
             .transpose()?;
-        let mut subject = if self.inputs.nullable_when_descriptor(control).is_some() {
+        // 只有 String 字段主体跨条件借用；选中分支或全部落空时归还。
+        let mut field_loans = Vec::new();
+        let mut subject = if let Some(subject) = subject
+            && let Some((subject, loans)) = self.field_when_subject(expression, subject, entries)?
+        {
+            field_loans = loans;
+            Some(subject)
+        } else if self.inputs.nullable_when_descriptor(control).is_some() {
             match self.nullable_when_subject(control)? {
                 Some(subject) => Some(subject),
                 None => return Ok(Lowered::Diverged),
@@ -196,6 +205,8 @@ impl Builder<'_, '_> {
             }
             self.active_views.clone_from(&unmatched_views);
             self.pending_call_loans = outer_pending_loans.clone();
+            // 条件里的提前退出与未完成的实参一样归还主体借用。
+            self.pending_call_loans.extend(&field_loans);
             self.short_ranges = outer_short_ranges.clone();
             let body = self.body.block();
             let mut matched_paths = Vec::new();
@@ -323,6 +334,7 @@ impl Builder<'_, '_> {
                     {
                         self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
                     }
+                    self.end_field_loans(&field_loans, entry.span)?;
                     self.drops(match_point)?;
                     joins::intersect_temporaries(&mut matched_temporaries, &self.temporaries);
                     if selector_count == 1
@@ -379,6 +391,9 @@ impl Builder<'_, '_> {
                     self.end_new_views(&views_before, entry.span)?;
                 }
                 self.temporaries = selector_temporaries;
+                if string::last_selector(entries) == Some((index, alternative)) {
+                    self.end_field_loans(&field_loans, entry.span)?;
+                }
                 self.drops(miss_point)?;
             }
             let unmatched = self.block;
@@ -407,6 +422,7 @@ impl Builder<'_, '_> {
                 matched_temporaries.unwrap_or_default(),
             );
             let mark = self.enter(body);
+            self.pending_call_loans = outer_pending_loans.clone();
             let case_mark = self.borrowed_cases.len();
             if string_borrow
                 .as_ref()
@@ -639,6 +655,9 @@ impl Builder<'_, '_> {
         completed: Option<UnitDropPoint>,
     ) -> Result<(), LoweringError> {
         let (matched, next) = edges;
+        if let Some(WhenSubject::Field(test)) = *subject {
+            return self.field_test_condition(test, condition, edges, span);
+        }
         if let Some(WhenSubject::CopyableNullable {
             owner,
             inner,
@@ -964,7 +983,9 @@ impl Builder<'_, '_> {
                 )?;
                 self.variant_tag_test(tag, variant, negated, span)?
             }
-            WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
+            WhenSubject::Nullable { .. }
+            | WhenSubject::CopyableNullable { .. }
+            | WhenSubject::Field(_) => {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
         };

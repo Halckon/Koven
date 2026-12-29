@@ -325,26 +325,17 @@ fn rc_backed_fields_do_not_gain_direct_parent_events() {
 }
 
 #[test]
-fn index_backed_field_keeps_its_exact_deferred_boundary() {
+fn a_field_of_a_temporary_container_element_is_rejected_where_it_is_read() {
     let field = "listOf(Holder(\"field\"))[0].text";
     let observed = observe(&format!(
         "class Holder(val text: String)\nfun read(text: String): Unit {{}}\nfun run() {{ read({field}) }}"
     ));
-    for (unit, names) in observed.units.iter().zip(&observed.unit_names) {
-        assert!(unit.diagnostics().is_empty());
-        let [source] = names.names().index().source_units() else {
-            panic!("one source")
+    for unit in &observed.units {
+        let [diagnostic] = unit.diagnostics() else {
+            panic!("one diagnostic: {:?}", unit.diagnostics())
         };
-        assert_eq!(
-            unit.deferred()
-                .iter()
-                .map(|fact| (fact.expression(), fact.reason()))
-                .collect::<Vec<_>>(),
-            [(
-                UnitExpressionId::new(source.id(), expression(&observed, field)),
-                OwnershipDeferredReason::IndexPlace
-            )]
-        );
+        assert_eq!(diagnostic.code().to_string(), "L0164");
+        assert!(unit.deferred().is_empty());
         assert!(unit.direct_call_loan_ends().is_empty());
         assert!(unit.clone().validate().is_err());
     }

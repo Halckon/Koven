@@ -1,6 +1,8 @@
 //! 在创建 LLVM 复合类型前验证 target-dependent storage layout。
 
-use std::collections::BTreeMap;
+mod container_storage;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use inkwell::{AddressSpace, context::Context, targets::TargetData, types::BasicTypeEnum};
 
@@ -47,6 +49,8 @@ pub(super) struct RawLayout {
 pub(super) struct TargetLayoutPlan {
     layouts: BTreeMap<SsaTypeId, CheckedLayout>,
     shared_controls: BTreeMap<SsaTypeId, CheckedLayout>,
+    /// 按内联依赖排好的类型：成员总在使用者之前。
+    inline_order: Vec<SsaTypeId>,
 }
 
 impl TargetLayoutPlan {
@@ -78,6 +82,8 @@ impl TargetLayoutPlan {
             size_layout,
             maximum,
             raw: BTreeMap::new(),
+            active: BTreeSet::new(),
+            order: Vec::new(),
         };
         let mut layouts = BTreeMap::new();
         for index in 0..module.types.len() {
@@ -88,9 +94,10 @@ impl TargetLayoutPlan {
             if matches!(module.type_kind(ty), Some(SsaTypeKind::Opaque { .. })) {
                 continue;
             }
-            let raw = calculator.layout(ty)?;
+            let raw = calculator.dependency(ty)?;
             layouts.insert(ty, calculator.checked(ty, LayoutQuantity::Size, raw)?);
         }
+        calculator.check_container_storage()?;
         let mut shared_controls = BTreeMap::new();
         for index in 0..module.types.len() {
             let owner = SsaTypeId {
@@ -113,6 +120,7 @@ impl TargetLayoutPlan {
         Ok(Self {
             layouts,
             shared_controls,
+            inline_order: calculator.order,
         })
     }
 
@@ -144,6 +152,8 @@ struct LayoutCalculator<'a, 'ctx> {
     size_layout: RawLayout,
     maximum: u128,
     raw: BTreeMap<SsaTypeId, RawLayout>,
+    active: BTreeSet<SsaTypeId>,
+    order: Vec<SsaTypeId>,
 }
 
 impl LayoutCalculator<'_, '_> {
@@ -227,10 +237,8 @@ impl LayoutCalculator<'_, '_> {
                 let tag = self.llvm_layout(self.context.i32_type().into());
                 self.record(ty, &[tag, payload])?
             }
-            Some(SsaTypeKind::SequentialContainer { kind, element }) => {
-                let element = *element;
-                let element_layout = self.dependency(element)?;
-                self.check_quantity(ty, LayoutQuantity::Stride, element_layout.size)?;
+            // 容器只存 handle；元素布局由 `check_container_storage` 在全部类型就绪后核对。
+            Some(SsaTypeKind::SequentialContainer { kind, .. }) => {
                 let fields = match kind {
                     SequentialContainerKind::Array | SequentialContainerKind::List => {
                         vec![self.pointer_layout, self.size_layout]
@@ -241,26 +249,17 @@ impl LayoutCalculator<'_, '_> {
                 };
                 self.record(ty, &fields)?
             }
-            Some(SsaTypeKind::MapContainer { key, value, .. }) => {
-                let key = self.dependency(*key)?;
-                let value = self.dependency(*value)?;
-                let state = self.llvm_layout(self.context.i32_type().into());
-                let slot =
-                    self.record(ty, &[state, key, value, self.size_layout, self.size_layout])?;
-                self.check_quantity(ty, LayoutQuantity::Stride, slot.size)?;
-                self.checked(ty, LayoutQuantity::Stride, slot)?;
-                self.record(
-                    ty,
-                    &[
-                        self.pointer_layout,
-                        self.size_layout,
-                        self.size_layout,
-                        self.size_layout,
-                        self.size_layout,
-                        self.size_layout,
-                    ],
-                )?
-            }
+            Some(SsaTypeKind::MapContainer { .. }) => self.record(
+                ty,
+                &[
+                    self.pointer_layout,
+                    self.size_layout,
+                    self.size_layout,
+                    self.size_layout,
+                    self.size_layout,
+                    self.size_layout,
+                ],
+            )?,
             Some(SsaTypeKind::ConcreteClosure { environment, .. }) => {
                 let environment = self.dependency(*environment)?;
                 self.record(ty, &[self.pointer_layout, environment])?
@@ -285,17 +284,24 @@ impl LayoutCalculator<'_, '_> {
         };
         self.check_quantity(ty, LayoutQuantity::Size, layout.size)?;
         self.check_quantity(ty, LayoutQuantity::Alignment, layout.alignment)?;
-        self.raw.insert(ty, layout);
         Ok(layout)
     }
 
-    fn dependency(&self, ty: SsaTypeId) -> Result<RawLayout, LlvmAdapterError> {
-        self.raw.get(&ty).copied().ok_or_else(|| {
-            LlvmAdapterError::InvalidSsa(
-                "target layout dependency is forward, cyclic, foreign, or has no storage"
-                    .to_owned(),
-            )
-        })
+    /// 经容器递归的类型先声明后定义，成员可以排在它后面，因此按需计算（SPEC-1524）。
+    fn dependency(&mut self, ty: SsaTypeId) -> Result<RawLayout, LlvmAdapterError> {
+        if let Some(layout) = self.raw.get(&ty) {
+            return Ok(*layout);
+        }
+        if !self.active.insert(ty) {
+            return Err(LlvmAdapterError::InvalidSsa(
+                "target layout dependency forms an inline cycle".to_owned(),
+            ));
+        }
+        let layout = self.layout(ty)?;
+        self.active.remove(&ty);
+        self.raw.insert(ty, layout);
+        self.order.push(ty);
+        Ok(layout)
     }
 
     fn llvm_layout(&self, ty: BasicTypeEnum<'_>) -> RawLayout {
@@ -716,7 +722,12 @@ pub(crate) mod type_map {
             }
 
             let mut tagged_layouts = BTreeMap::new();
-            for (id, value) in tagged {
+            // 内层枚举先定型，外层 payload 才能取大小；递归声明的 id 不再保证这个顺序。
+            for (id, value) in layout_plan
+                .inline_order
+                .iter()
+                .filter_map(|id| tagged.get(id).map(|value| (*id, *value)))
+            {
                 let variants = module.tagged_variants(id).ok_or_else(|| {
                     LlvmAdapterError::InvalidSsa("tagged union 缺少 payload 定义".to_owned())
                 })?;

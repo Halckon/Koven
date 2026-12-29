@@ -345,6 +345,17 @@ impl Checker<'_> {
                     UnitValueDeliverySource::BorrowedProjection { owner },
                 )));
             }
+            // SPEC-1521：`f(xs.first().n)` 的字段在求值时已从借用结果复制出来。
+            if kind == UnitValueDeliveryKind::Copy
+                && let Some(call) = self.borrow_result_read(expression)?
+            {
+                return Ok(Some((
+                    kind,
+                    UnitValueDeliverySource::BorrowedProjection {
+                        owner: self.unit_expression(call),
+                    },
+                )));
+            }
             // SPEC-1380：求值时已按元素检查读取冲突，可复制字段复制后交付；MoveOnly 字段在求值时
             // 已报 L0136。
             if kind == UnitValueDeliveryKind::Copy

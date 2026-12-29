@@ -116,6 +116,106 @@ impl Builder<'_, '_> {
         Ok(Some(Lowered::Unit))
     }
 
+    /// A static BorrowCall forms its child from a fresh stable local root.
+    /// Neither the call operand nor result may retire the stable root.
+    pub(super) fn cursor_call_declaration(
+        &mut self,
+        fact: &crate::ssa::refine::drop_index::BindingFact,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let unsupported = || error(LoweringErrorKind::UnsupportedNode, span);
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let (symbol, source) = self
+            .inputs
+            .cursor_projection_initializer(fact)
+            .ok_or_else(unsupported)?;
+        let binding = fact.binding();
+        let origin = Origin::Symbol(symbol);
+        if self.shared_root(origin).is_some()
+            || self.base_loan(origin).is_some()
+            || self.active_view(symbol).is_some()
+            || !self.borrowed.is_empty()
+            || !self.loops.is_empty()
+            || self.cursors.roots.contains_key(&binding)
+            || !self.pending_call_loans.is_empty()
+        {
+            return Err(unsupported());
+        }
+        let arg = source.argument().expression();
+        let Some(owner) = self.required(arg)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let EntityType::Value(target) = self.body.slots[owner.0] else {
+            return Err(invalid());
+        };
+        let arg_span = self.span(arg);
+        let place = self.value(
+            ROp::RootPlace { owner },
+            EntityType::Place(target),
+            arg_span,
+        )?;
+        let ty = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target,
+        };
+        let root = self.value(
+            ROp::BorrowBegin {
+                place,
+                kind: LoanKind::Shared,
+            },
+            ty,
+            arg_span,
+        )?;
+        let operand = self.value(ROp::SharedReborrow { source: root }, ty, arg_span)?;
+        if self.borrowed.insert(symbol, operand).is_some() {
+            return Err(invalid());
+        }
+        let result = self.lower_result_call(
+            source.call().expression(),
+            source,
+            span,
+            Some(crate::ssa::borrow_result_support::ordinary_local::Policy::Scoped),
+            None,
+            None,
+        );
+        if self.borrowed.remove(&symbol) != Some(operand) {
+            return Err(invalid());
+        }
+        let (result, created) = result?.ok_or_else(invalid)?;
+        let declared = self.inputs.typed.symbol_type(binding).ok_or_else(invalid)?;
+        let result_ty = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: self.ssa_type(self.c(declared), span)?,
+        };
+        if !created.is_empty()
+            || !self.pending_call_loans.is_empty()
+            || self.body.slots[result.0] != result_ty
+            || [root, operand].contains(&result)
+        {
+            return Err(invalid());
+        }
+        let cursor = self.value(
+            ROp::SharedLoanRebase {
+                root,
+                source: result,
+            },
+            result_ty,
+            span,
+        )?;
+        self.end_source((result, vec![operand]), span)?;
+        self.borrowed.insert(binding, cursor);
+        self.result_source_loans.insert(binding, vec![root]);
+        self.cursors.roots.insert(
+            binding,
+            Root {
+                loan: root,
+                origin,
+                rebased: true,
+            },
+        );
+        Ok(Lowered::Unit)
+    }
+
     /// 普通赋值若为游标换绑则在此完成。
     pub(super) fn cursor_rebind(
         &mut self,

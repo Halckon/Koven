@@ -19,8 +19,24 @@ use crate::ssa::{
     },
 };
 
-/// 借用一侧操作数所得的借用，以及没有析构事实、须由比较自行释放的临时值。
-type EqualityOperand = (Slot, Option<(ExpressionId, Slot)>);
+/// 比较一侧操作数的借用。
+struct EqualityOperand {
+    loan: Slot,
+    /// 没有析构事实、须由比较自行释放的临时值。
+    temporary: Option<(ExpressionId, Slot)>,
+    /// 比较后随借用一起结束读取的字段接收者。
+    receivers: Vec<ExpressionId>,
+}
+
+impl EqualityOperand {
+    const fn borrowed(loan: Slot) -> Self {
+        Self {
+            loan,
+            temporary: None,
+            receivers: Vec::new(),
+        }
+    }
+}
 
 impl Builder<'_, '_> {
     pub(super) fn nominal_equality(
@@ -52,16 +68,18 @@ impl Builder<'_, '_> {
         let (left_expr, right_expr) = (left, right);
         let uses_loans = plan.uses_loans();
         let mut owned_temps = Vec::new();
+        let mut receivers = Vec::new();
         // 左侧借用须跨越右侧求值；提前退出时与未完成的调用实参共用同一清理。
         let loan_boundary = self.pending_call_loans.len();
         let (left, right) = if uses_loans {
             let mut loans = Vec::with_capacity(2);
             for operand in [left, right] {
-                let Some((loan, temp)) = self.equality_operand_loan(operand, span)? else {
+                let Some(operand) = self.equality_operand_loan(expression, operand, span)? else {
                     return Ok(Lowered::Diverged);
                 };
-                loans.push(loan);
-                owned_temps.extend(temp);
+                loans.push(operand.loan);
+                owned_temps.extend(operand.temporary);
+                receivers.extend(operand.receivers);
             }
             (loans[0], loans[1])
         } else {
@@ -114,6 +132,9 @@ impl Builder<'_, '_> {
             self.goto(join, span)?;
         }
         self.block = Some(join);
+        for receiver in receivers {
+            self.drops(UnitDropPoint::AfterExpression(self.unit(receiver)))?;
+        }
         if uses_loans {
             self.drops(UnitDropPoint::AfterExpression(self.unit(left_expr)))?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(right_expr)))?;
@@ -129,6 +150,7 @@ impl Builder<'_, '_> {
     /// 借用一侧操作数并登记其借用；`None` 表示求值已离开当前路径。
     fn equality_operand_loan(
         &mut self,
+        binary: ExpressionId,
         expression: ExpressionId,
         span: Span,
     ) -> Result<Option<EqualityOperand>, LoweringError> {
@@ -137,7 +159,27 @@ impl Builder<'_, '_> {
                 return Ok(None);
             };
             self.pending_call_loans.extend(created);
-            return Ok(Some((loan, None)));
+            return Ok(Some(EqualityOperand::borrowed(loan)));
+        }
+        if self
+            .inputs
+            .shared_field_operand_target(binary, expression)
+            .is_some()
+        {
+            let field_span = self.span(expression);
+            let (loan, created, receivers) = self
+                .borrowed_string_field_loan(
+                    expression,
+                    self.expression_type(expression)?,
+                    field_span,
+                )?
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, field_span))?;
+            self.pending_call_loans.extend(created);
+            return Ok(Some(EqualityOperand {
+                loan,
+                temporary: None,
+                receivers,
+            }));
         }
         let mut inner = expression;
         while let (Expression::Group { expression: next }, _) = self.node(inner)? {
@@ -152,7 +194,7 @@ impl Builder<'_, '_> {
             if owner.scoped {
                 self.pending_call_loans.push(owner.loan);
             }
-            return Ok(Some((owner.loan, None)));
+            return Ok(Some(EqualityOperand::borrowed(owner.loan)));
         }
         let Some(owner) = self.required(expression)? else {
             return Ok(None);
@@ -167,8 +209,11 @@ impl Builder<'_, '_> {
             fact.target() == UnitDropTarget::Temporary(unit_expr)
                 || fact.target() == UnitDropTarget::Temporary(leaf)
         });
-        let temp = (!has_drop_fact).then_some((expression, owner));
-        Ok(Some((loan.loan, temp)))
+        Ok(Some(EqualityOperand {
+            loan: loan.loan,
+            temporary: (!has_drop_fact).then_some((expression, owner)),
+            receivers: Vec::new(),
+        }))
     }
 
     pub(super) fn branch_value_equality(
@@ -181,7 +226,7 @@ impl Builder<'_, '_> {
     ) -> Result<(), LoweringError> {
         let op = match plan {
             ValueEquality::Always => return self.goto(equal, span),
-            ValueEquality::String => {
+            ValueEquality::String | ValueEquality::Owner | ValueEquality::Mixed(..) => {
                 return Err(error(LoweringErrorKind::UnsupportedNode, span));
             }
             ValueEquality::Scalar => ROp::Compare {
@@ -601,6 +646,15 @@ impl Builder<'_, '_> {
                     .typed
                     .box_value_receiver(self.unit(receiver))
                     .is_some()
+                {
+                    return self.read_projected_field(expression, span);
+                }
+                // 判空后的 MoveOnly 值类同样只借用视图读字段，不整体移走。
+                if self
+                    .inputs
+                    .typed
+                    .non_null_use(self.unit(receiver))
+                    .is_some_and(|fact| self.move_only(self.c(fact.narrowed_type())))
                 {
                     return self.read_projected_field(expression, span);
                 }

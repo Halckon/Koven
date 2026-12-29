@@ -43,6 +43,21 @@ impl Checker<'_, '_> {
         resolve_nominal_runtime_field_types(self.inputs.typed, ty, nominal, &arguments).ok()
     }
 
+    /// 值类 `owner` 里 `field` 的具体类型。
+    pub(in crate::ssa::refine::subset) fn value_field_type(
+        &self,
+        owner: UnitTypeId,
+        field: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Option<UnitTypeId> {
+        let index = self
+            .value_signature(owner)?
+            .0
+            .fields()
+            .iter()
+            .position(|candidate| candidate.symbol() == field)?;
+        self.value_fields(owner)?.get(index).copied()
+    }
+
     /// A concrete Copyable value class whose fields are supported storage types.
     pub(in crate::ssa::refine::subset) fn value_class(&self, ty: UnitTypeId) -> bool {
         self.value_class_seen(ty, &mut BTreeSet::new())
@@ -202,7 +217,7 @@ impl Checker<'_, '_> {
         };
         let owned = self.inputs.owned;
         match self.parameter_mode(symbol) {
-            None => owned.formed_owned_locals().binary_search(&symbol).is_ok(),
+            None => self.inputs.holds_owned_local(symbol),
             Some(ParameterMode::Value) => {
                 owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
             }
@@ -223,8 +238,7 @@ impl Checker<'_, '_> {
     ) -> bool {
         self.migrated = true;
         (!inline_nullable || !is_this)
-            && (self.value_class(owner_type)
-                || (!inline_nullable && self.move_value_class(owner_type)))
+            && (self.value_class(owner_type) || self.move_value_class(owner_type))
             && self
                 .value_signature(owner_type)
                 .is_some_and(|(nominal, args)| {

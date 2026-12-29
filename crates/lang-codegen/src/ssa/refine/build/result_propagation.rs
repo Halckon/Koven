@@ -212,9 +212,7 @@ impl Builder<'_, '_> {
                       exits: &[UnitIterationExitPlan],
                       finish: &[Action]| {
             let simple_source = match source {
-                Some(UnitLoanTarget::Place(place)) => {
-                    place.is_root() && self.active_view(place.root()) == source_view
-                }
+                Some(UnitLoanTarget::Place(place)) => self.active_view(place.root()) == source_view,
                 Some(UnitLoanTarget::Temporary(_)) => true,
                 _ => false,
             };

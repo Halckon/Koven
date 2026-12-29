@@ -182,14 +182,7 @@ impl Checker<'_, '_> {
             let initializer = self.id(self.ungrouped(initializer));
             if self
                 .inputs
-                .typed
-                .container_construction(initializer)
-                .is_some_and(|construction| {
-                    construction.expression() == initializer
-                        && construction.container()
-                            == lang_frontend::type_checking::SequentialContainerKind::List
-                        && self.c(construction.container_type()) == declared
-                })
+                .indexed_member_local_owner(initializer, initializer_id, symbol, declared)
             {
                 self.indexed_member_list_owners.insert(symbol);
             }
@@ -964,10 +957,10 @@ impl Checker<'_, '_> {
                         if !self.known.contains(&symbol)
                             || self.callables.contains(&symbol)
                             || typed.non_null_use(self.id(inner)).is_some_and(|fact| {
-                                inline_nullable
-                                    || fact.symbol() != symbol
-                                    || self.copyability_of(self.c(fact.narrowed_type()))
-                                        != Copyability::Copyable
+                                fact.symbol() != symbol
+                                    || (self.copyability_of(self.c(fact.narrowed_type()))
+                                        == Copyability::Copyable
+                                        && inline_nullable)
                             })
                         {
                             return false;

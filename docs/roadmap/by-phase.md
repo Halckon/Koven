@@ -14,10 +14,10 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Phase 0 骨架 | 3 | 0 | 1 | 0 | 0 | 0 | 4 |
 | Phase 1 Parser | 4 | 0 | 1 | 0 | 0 | 0 | 5 |
-| Phase 2 名称/类型 | 52 | 6 | 2 | 0 | 0 | 0 | 60 |
-| Phase 3 所有权 | 33 | 4 | 3 | 0 | 0 | 0 | 40 |
-| Phase 4 SSA/native | 44 | 7 | 3 | 0 | 0 | 0 | 54 |
-| Phase 5 标准库 | 10 | 3 | 1 | 0 | 0 | 0 | 14 |
+| Phase 2 名称/类型 | 58 | 0 | 2 | 0 | 0 | 0 | 60 |
+| Phase 3 所有权 | 37 | 0 | 3 | 0 | 0 | 0 | 40 |
+| Phase 4 SSA/native | 50 | 1 | 3 | 0 | 0 | 0 | 54 |
+| Phase 5 标准库 | 13 | 0 | 1 | 0 | 0 | 0 | 14 |
 | Phase 6 工具 | 10 | 1 | 1 | 0 | 0 | 0 | 12 |
 
 ## 矩阵
@@ -60,15 +60,15 @@
 | ▶ 进行中 | E3 | 通用所有权细化层：typed + ownership facts → 显式 move/drop/loan 指令 + CFG → SSA（D10） | P1 | — |  |  |  | ● | ● |  |  |
 | ✅ 已交付 | N01 | 赋值与可变性：字段赋值 obj.f = v、inout 标量参数赋值、inout class 参数、泛型 class 的 inout 方法 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N02 | when：Int/String/Char/MoveOnly enum subject、enum 方法内 when (this)、project 模式 enum case 条件 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N03 | nullable 全路径：标量 T?、nullable 参数、Elvis、?.、!! | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N04 | 闭包：lambda 直接作实参、函数引用 ::f、move 闭包返回与存储 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N05 | Double/Float 运算与 Char 比较的 native 支持 | P2 | 已定义 |  |  |  |  | ● |  |  |
 | ✅ 已交付 | N06 | interface bound 泛型调用、companion 函数调用、interface 实现与默认方法（单文件） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N07 | Box.value / unbox() 与 Rc.value 字段投影 | P2 | 已定义 |  |  | ● | ● | ● |  |  |
-| ◐ 部分 | N08 | Result 与后缀 ? 的自有载荷全路径（标量、名义类型、容器、Box、Rc、函数值与泛型函数内传播） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
+| ✅ 已交付 | N08 | Result 与后缀 ? 的自有载荷全路径（标量、名义类型、容器、Box、Rc、函数值与泛型函数内传播） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N09 | borrow T from this（泛型类 receiver 来源） | P2 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | N10 | 单文件独有缺口：普通 class 方法、泛型 value class 方法、class inout 方法、if 作值 | P2 | 已定义 |  |  |  |  | ● |  |  |
-| ◐ 部分 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
+| ✅ 已交付 | L1 | 值语义协议 Equatable/Hashable/Display（Comparable 只给内建数值、Char、String）；value class/enum 自动推导相等与哈希；Map 键 K : Equatable + Hashable（D1） | P3 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | L2 | 字符串插值降级："${x}" 要求 x : Display（D2） | P3 | 已定义 |  |  | ● |  | ● |  |  |
 | ✅ 已交付 | L3 | 八种整数之间的 checked 转换（越界 Abort） | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | L3b | 转换族其余部分：OrNull 变体、浮点↔整数 checked、Char 码点 | P3 | 已定义 |  |  | ● |  | ● |  |  |
@@ -86,11 +86,11 @@
 | ✅ 已交付 | L17 | 丢弃 Result 返回值报诊断（must-use）（D14） | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | L18 | value class 局部解构按字段名匹配（D15） | P3 | 已定义 |  | ● | ● |  |  |  |  |
 | ✅ 已交付 | L19 | companion 语法改为 `companion { }`，语义不变（不产生对象）（D13） | P3 | 需新增 |  | ● | ● |  |  |  |  |
-| ◐ 部分 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 | 已定义 |  |  | ● |  | ● | ● |  |
+| ✅ 已交付 | L20 | 可能 abort 的标准 API 必须提供不 abort 版本：getOrNull、checked 运算（返回 T?）等 | P3 | 已定义 |  |  | ● |  | ● | ● |  |
 | ✅ 已交付 | L14 | 按 D6 将 unsafe、extern 与 RawPtr 草图移出 Guide（D6） | P3 | 已定义 |  |  |  |  |  |  |  |
 | ✅ 已交付 | S1 | 非逃逸闭包以 exclusive loan 可变捕获 var（D7） | P3 | 需新增 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | S2 | 泛型推导读取 lambda 返回值（两段式） | P3 | 已定义 |  |  | ● |  |  |  |  |
-| ◐ 部分 | S3 | 集合算法 map、fold、contains、indexOf、reverse 与后续原地算法 | P3 | 已定义 |  |  | ● | ● | ● | ● |  |
+| ✅ 已交付 | S3 | 集合算法 map、fold、contains、indexOf、reverse 与后续原地算法 | P3 | 已定义 |  |  | ● | ● | ● | ● |  |
 | ✅ 已交付 | S4 | 无后缀整数字面量在二元运算中随对侧整数类型定型 | P3 | 已定义 |  |  | ● |  |  |  |  |
 | ✅ 已交付 | S6 | Map 带初值构造 mapOf("a" to 1) | P3 | 已定义 |  |  | ● | ● | ● |  |  |
 | ✅ 已交付 | S7 | 只读 borrow var 游标（链表/树的迭代遍历） | P3 | 已定义 |  | ● | ● | ● | ● |  |  |

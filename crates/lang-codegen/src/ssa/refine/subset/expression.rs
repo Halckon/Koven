@@ -5,6 +5,7 @@ use lang_frontend::{
     type_checking::{ExpressionCategory, UnitDisplayTarget, UnitInterpolationPart},
 };
 
+mod constructor_long_display;
 mod interpolation;
 
 impl Checker<'_, '_> {
@@ -173,6 +174,11 @@ impl Checker<'_, '_> {
                 receiver.is_some_and(|receiver| {
                     self.string_clone_receiver(expression, operand, receiver)
                 })
+            } else if builtin == BuiltinType::Long {
+                match self.constructor_long_display(expression, operand) {
+                    Some(accepted) => accepted,
+                    None => self.expression(operand),
+                }
             } else {
                 self.expression(operand)
             };
@@ -258,7 +264,13 @@ impl Checker<'_, '_> {
         if self.inputs.typed.range_size(id).is_some() {
             return self.storage_type(ty) && self.range_size(expression);
         }
-        if let Some(descriptor) = self.inputs.nullable_when_descriptor(id) {
+        // 主体是字段时只有标记可读，不产生判空视图，与普通 `when` 走同一条路径。
+        let tested_field = matches!(*node.payload(),
+            Expression::When { subject: Some(subject), .. }
+                if self.inputs.tested_when_subject(expression, subject).is_some());
+        if let Some(descriptor) = self.inputs.nullable_when_descriptor(id)
+            && !tested_field
+        {
             let accepted = self.nullable_when(expression);
             self.has_refine_only_when |= accepted
                 && (!matches!(
@@ -280,7 +292,7 @@ impl Checker<'_, '_> {
         {
             return self.callable_value_expr(expression);
         }
-        if !self.unspecialized(expression)
+        if !(tested_field || self.unspecialized(expression))
             || !(returns
                 || self.unit(ty)
                 || self.storage_type(ty)
@@ -308,6 +320,9 @@ impl Checker<'_, '_> {
                 _ => {}
             }
             return self.construction(expression);
+        }
+        if let Some(read) = self.inputs.result_read(expression) {
+            return read.copied && self.result_read(&read);
         }
         if self.inputs.typed.aggregate_projection(id).is_some() {
             return (self.copyability_of(ty) == Copyability::Copyable
@@ -725,6 +740,10 @@ impl Checker<'_, '_> {
 
     pub(super) fn name(&mut self, expression: ExpressionId) -> bool {
         if self.object_name(expression) || self.known_function(expression) {
+            self.migrated = true;
+            return true;
+        }
+        if self.inputs.is_unit_value(expression) {
             self.migrated = true;
             return true;
         }

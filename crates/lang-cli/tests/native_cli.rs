@@ -12,6 +12,8 @@ mod builtin_members;
 mod callable_join_argument;
 #[path = "native_cli/callable_when_subject.rs"]
 mod callable_when_subject;
+#[path = "native_cli/callback_compound_assignment.rs"]
+mod callback_compound_assignment;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
@@ -22,8 +24,12 @@ mod elvis_fallback_operands;
 mod elvis_value_delivery;
 #[path = "native_cli/enum_case_borrow.rs"]
 mod enum_case_borrow;
+#[path = "native_cli/first_last_or_null.rs"]
+mod first_last_or_null;
 #[path = "native_cli/generic_own_callable.rs"]
 mod generic_own_callable;
+#[path = "native_cli/loop_binding_narrowing.rs"]
+mod loop_binding_narrowing;
 #[path = "native_cli/mixed_nullable_nominal_equality.rs"]
 mod mixed_nullable_nominal_equality;
 #[path = "native_cli/narrowing_after_exit.rs"]
@@ -44,6 +50,8 @@ mod nullable_elvis;
 mod nullable_elvis_extended;
 #[path = "native_cli/nullable_enum_move_elvis.rs"]
 mod nullable_enum_move_elvis;
+#[path = "native_cli/nullable_owner_fields.rs"]
+mod nullable_owner_fields;
 #[path = "native_cli/nullable_range_elvis.rs"]
 mod nullable_range_elvis;
 #[path = "native_cli/nullable_storage_boundaries.rs"]
@@ -74,8 +82,16 @@ mod run_exit_status;
 mod safe_member;
 #[path = "native_cli/shared_handle_places.rs"]
 mod shared_handle_places;
+#[path = "native_cli/survey_repairs.rs"]
+mod survey_repairs;
+#[path = "native_cli/tested_fields.rs"]
+mod tested_fields;
 #[path = "native_cli/unit_element_writes.rs"]
 mod unit_element_writes;
+#[path = "native_cli/unit_value.rs"]
+mod unit_value;
+#[path = "native_cli/v1_map_direct_key_1498.rs"]
+mod v1_map_direct_key_1498;
 
 #[path = "native_cli/checked_integer_arithmetic.rs"]
 mod checked_integer_arithmetic;
@@ -93,6 +109,8 @@ mod inout_lambda_parameters;
 mod integer_map_keys;
 #[path = "native_cli/integer_range.rs"]
 mod integer_range;
+#[path = "native_cli/iterate_places.rs"]
+mod iterate_places;
 #[path = "native_cli/joined_temporaries.rs"]
 mod joined_temporaries;
 #[path = "native_cli/lambda_result_inference.rs"]
@@ -176,6 +194,8 @@ mod collection_reverse;
 mod collection_sort;
 #[path = "native_cli/container_safe_mutation.rs"]
 mod container_safe_mutation;
+#[path = "native_cli/elvis_call_left.rs"]
+mod elvis_call_left;
 #[path = "native_cli/elvis_named_exit.rs"]
 mod elvis_named_exit;
 #[path = "native_cli/elvis_named_fallback.rs"]
@@ -196,6 +216,8 @@ mod narrowed_inout_field;
 mod narrowed_object_mutation;
 #[path = "native_cli/narrowed_owner_move.rs"]
 mod narrowed_owner_move;
+#[path = "native_cli/narrowed_value_class.rs"]
+mod narrowed_value_class;
 #[path = "native_cli/nullable_boolean_char_equality.rs"]
 mod nullable_boolean_char_equality;
 #[path = "native_cli/nullable_borrow_argument.rs"]
@@ -224,12 +246,16 @@ mod value_class_equality;
 #[path = "native_cli/text_bytes.rs"]
 mod text_bytes;
 
+#[path = "native_cli/accepted_source_lowering.rs"]
+mod accepted_source_lowering;
 #[path = "native_cli/char_code.rs"]
 mod char_code;
 #[path = "native_cli/comparable_scalar_text.rs"]
 mod comparable_scalar_text;
 #[path = "native_cli/construction_expected.rs"]
 mod construction_expected;
+#[path = "native_cli/container_equality.rs"]
+mod container_equality;
 #[path = "native_cli/deferred_member_diagnostic.rs"]
 mod deferred_member_diagnostic;
 #[path = "native_cli/element_fields.rs"]
@@ -238,6 +264,8 @@ mod element_fields;
 mod element_place_internal_errors;
 #[path = "native_cli/equality_capability.rs"]
 mod equality_capability;
+#[path = "native_cli/field_containers.rs"]
+mod field_containers;
 #[path = "native_cli/float_conversion.rs"]
 mod float_conversion;
 #[path = "native_cli/guide_box_case.rs"]
@@ -333,6 +361,8 @@ mod preload_shim;
 mod propagation_operands;
 #[path = "native_cli/rc_string_operand.rs"]
 mod rc_string_operand;
+#[path = "native_cli/recursive_storage.rs"]
+mod recursive_storage;
 #[path = "native_cli/std_errors_display.rs"]
 mod std_errors_display;
 #[path = "native_cli/text_queries.rs"]
@@ -885,3 +915,9 @@ fn assert_build_entry_count(
         "only expected final outputs may remain"
     );
 }
+
+#[path = "native_cli/v1_indexed_shared_member_1498.rs"]
+mod v1_indexed_shared_member_1498;
+
+#[path = "native_cli/v1_lines_provider_1499.rs"]
+mod v1_lines_provider_1499;

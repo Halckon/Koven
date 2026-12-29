@@ -5,6 +5,46 @@ use crate::llvm::runtime::StandardStream;
 impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
     FunctionLowerer<'ctx, 'llvm, 'ssa, 'functions, 'sources>
 {
+    /// Both owners are read through their loans; the helper never takes or drops them.
+    fn lower_structural_equal(
+        &mut self,
+        loans: [LoanId; 2],
+        results: &[ValueId],
+    ) -> Result<(), LlvmAdapterError> {
+        let [result] = results else {
+            return Err(invalid_result_count("value equal", 1, results.len()));
+        };
+        let ty = self
+            .function
+            .entity(EntityId::Loan(loans[0]))
+            .ok_or_else(|| LlvmAdapterError::InvalidSsa("missing equality operand".into()))?
+            .ty
+            .semantic_type();
+        let owner = self.dependencies.type_map.basic_type(ty)?;
+        let name = value_name(*result);
+        let load = |loan, side| -> Result<_, LlvmAdapterError> {
+            let place = self.access(PlaceAccess::Loan(loan))?;
+            Ok(self
+                .builder
+                .build_load(owner, place, &format!("{name}.{side}"))?)
+        };
+        let value = crate::llvm::map::value_equal(
+            self.context,
+            self.llvm,
+            &self.builder,
+            self.llvm_function,
+            self.dependencies.type_map,
+            self.dependencies.runtime,
+            self.module,
+            ty,
+            load(loans[0], "left")?,
+            load(loans[1], "right")?,
+            &name,
+        )?;
+        self.values.insert(*result, value.into());
+        Ok(())
+    }
+
     fn string_equality_view(
         &self,
         operand: EntityId,
@@ -290,6 +330,7 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                 )?;
                 self.values.insert(*result, value.into());
             }
+            Operation::StructuralEqual(loans) => self.lower_structural_equal(*loans, &results)?,
             Operation::StringCompare {
                 operator,
                 left,

@@ -356,11 +356,7 @@ impl RefineInputs<'_> {
             && matches!(owner.payload(), Expression::Name)
             && self.concrete(self.typed.symbol_type(symbol)?) == Some(carrier)
             && (self.owned.binding_kind(symbol) == Some(OwnershipBindingKind::Owned)
-                || self
-                    .owned
-                    .formed_owned_locals()
-                    .binary_search(&symbol)
-                    .is_ok()))
+                || self.holds_owned_local(symbol)))
         .then_some((projection, symbol))
     }
 

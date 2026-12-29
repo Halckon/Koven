@@ -1,5 +1,6 @@
 //! Scoped test-only evidence from the *actual* route decision, not another precheck.
 use super::CallableRoute;
+pub(in crate::ssa) mod map_boundary;
 use lang_frontend::source::Span;
 use std::{cell::RefCell, collections::HashMap};
 type Key = (&'static str, usize, usize);
@@ -13,6 +14,7 @@ struct Row {
     chosen: Vec<&'static str>,
     factory: Vec<(Span, &'static str, bool)>,
     callbacks: Vec<&'static str>,
+    expression_field_output: Vec<bool>,
 }
 struct Observation {
     expected: Vec<Key>,
@@ -101,6 +103,32 @@ pub(in crate::ssa) fn observe_partial<T>(spans: &[Span], lower: impl FnOnce() ->
     (result, observed)
 }
 
+pub(in crate::ssa) fn expression_field_output(scope: Span, accepted: bool) {
+    record(scope, |row| row.expression_field_output.push(accepted));
+}
+pub(in crate::ssa) fn assert_expression_field_output(scope: Span, accepted: bool) {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("actual scoped route observation");
+        let values = trace
+            .rows
+            .get(&scope)
+            .map_or(&[][..], |row| row.expression_field_output.as_slice());
+        if accepted {
+            assert_eq!(
+                values,
+                [true],
+                "one actual new expression field-output admission"
+            );
+        } else {
+            assert!(
+                !values.contains(&true),
+                "adjacent source must not use new expression admission: {values:?}"
+            );
+        }
+    });
+}
+
 pub(in crate::ssa) fn callback_gate(span: Span, stage: &'static str) {
     record(span, |row| row.callbacks.push(stage));
 }
@@ -128,6 +156,26 @@ pub(in crate::ssa) fn factory_gate(
     accepted: bool,
 ) {
     record(scope, |row| row.factory.push((provider, stage, accepted)));
+}
+/// Read observations only while the scoped test observer owns this actual trace.
+pub(in crate::ssa) fn observed_factory_stage(
+    scope: Span,
+    provider: Span,
+    stage: &'static str,
+) -> Vec<bool> {
+    TRACE.with(|slot| {
+        let slot = slot.borrow();
+        let trace = slot.as_ref().expect("scoped actual trace");
+        trace
+            .rows
+            .get(&scope)
+            .into_iter()
+            .flat_map(|row| row.factory.iter())
+            .filter_map(|(at, name, accepted)| {
+                (*at == provider && *name == stage).then_some(*accepted)
+            })
+            .collect()
+    })
 }
 pub(in crate::ssa) fn verify_factory(scope: Span, provider: Span) {
     TRACE.with(|slot| {

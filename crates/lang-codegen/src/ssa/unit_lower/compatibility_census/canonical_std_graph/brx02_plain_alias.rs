@@ -597,6 +597,6 @@ fn producer_roots(function: &Function, entity: EntityId) -> std::collections::BT
     roots
 }
 
-fn same_producer(function: &Function, actual: EntityId, expected: EntityId) -> bool {
+pub(super) fn same_producer(function: &Function, actual: EntityId, expected: EntityId) -> bool {
     producer_roots(function, actual) == std::collections::BTreeSet::from([expected])
 }

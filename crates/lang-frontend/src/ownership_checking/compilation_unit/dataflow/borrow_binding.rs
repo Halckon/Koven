@@ -1,4 +1,6 @@
 //! 显式 shared 结果绑定：来源解析、调用 loan 交接、词法 scope 权限恢复。
+#[cfg(any(test, feature = "loan-observation-test-support"))]
+pub(in crate::ownership_checking::compilation_unit) mod indexed_lexical_probe;
 use super::{ActiveLoan, ActiveLoanOwner, ActiveLoanTarget};
 use super::{Checker, ExpressionUse, Flows, OwnershipCheckingError, State};
 use crate::ownership_checking::borrow_result::origin_expression;
@@ -82,6 +84,9 @@ impl Checker<'_> {
         marker: Span,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        let indexed_lexical =
+            indexed_lexical_probe::observe(self, name, initializer, marker, &state);
         // 循环体内的借用局部每轮建立，按受限 last-use 或作用域退出结束，不跨过所属循环的下一轮
         // 入口（Guide v0.94 R-loop，SPEC-1021）。来源为循环 binding 时只接受顺序容器的单名称
         // element；其余循环 binding 来源仍以 L0164 拒绝。专用的 fresh/no-carry 证明照旧优先。
@@ -152,6 +157,19 @@ impl Checker<'_> {
         });
         let previous = std::mem::replace(&mut self.allowed_borrow_call, call);
         let loan_start = self.loans.len();
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        let checked = if let Some(site) = indexed_lexical {
+            self.check_expression(
+                site.address.expression().expression(),
+                state,
+                ExpressionUse::Place {
+                    parameter_span: None,
+                },
+            )
+        } else {
+            self.check_expression(initializer, state, ExpressionUse::Read)
+        };
+        #[cfg(not(any(test, feature = "loan-observation-test-support")))]
         let checked = self.check_expression(initializer, state, ExpressionUse::Read);
         self.allowed_borrow_call = previous;
         let pair_inline = nested_range_binding
@@ -194,12 +212,14 @@ impl Checker<'_> {
                 .map(|origin| self.expression_is_this(origin))
                 .transpose()?
                 .unwrap_or(false);
-        let Some(place) = actual
+        let place = actual
             .map(|origin| self.place(origin))
             .transpose()?
-            .flatten()
-            .filter(|_| !needs_conversion)
-        else {
+            .flatten();
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        let place = place
+            .or_else(|| indexed_lexical.map(|site| OwnershipPlace::new(site.owner, Vec::new())));
+        let Some(place) = place.filter(|_| !needs_conversion) else {
             if is_this_origin && let Some(call) = call {
                 next.loans
                     .retain(|loan| loan.owner != ActiveLoanOwner::Call(self.unit_expression(call)));
@@ -412,6 +432,10 @@ impl Checker<'_> {
         {
             if let Some(trace) = self.indexed_binding_trace(&fact, loan_start, next) {
                 self.borrow_results.indexed_binding_traces.push(trace);
+            }
+            #[cfg(any(test, feature = "loan-observation-test-support"))]
+            if let Some(site) = indexed_lexical {
+                indexed_lexical_probe::committed(self, site, &fact, next);
             }
             self.borrow_results.bindings.push(fact);
         }

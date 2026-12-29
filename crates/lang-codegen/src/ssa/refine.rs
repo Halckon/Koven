@@ -53,11 +53,14 @@ mod field_operand;
 pub(crate) mod forward_receipt;
 pub(crate) mod fresh_loop_receipt;
 mod indexed_member;
+#[cfg(test)]
+pub(in crate::ssa) mod indexed_member_trace;
 mod inline_range;
 mod inout_field;
 pub(crate) mod loan_receipt;
 pub(crate) mod loop_receipt;
 mod map_exit;
+mod map_field;
 #[deny(dead_code)]
 pub(crate) mod multi_receipt;
 #[deny(dead_code)]
@@ -67,14 +70,18 @@ mod nullable_when;
 mod paired_range_retirement;
 mod receiver_field_replace;
 mod receiver_scalar_return;
+mod tested_field;
 mod thin_owned;
 mod unit_argument;
+mod unit_value;
 mod value_equality;
 pub(in crate::ssa) use nullable_when::owned_string_presence_only;
 pub(crate) mod receiver_receipt;
 #[deny(dead_code)]
 pub(crate) mod single_receipt;
 mod subset;
+#[cfg(test)]
+pub(in crate::ssa) use subset::assert_lines_action_mutations;
 pub(in crate::ssa) use subset::integer as is_integer_builtin;
 #[cfg(test)]
 pub(in crate::ssa) use subset::trim_gate_probe::observe_inner as observe_trim_inner;

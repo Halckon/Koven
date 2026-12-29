@@ -1,0 +1,5 @@
+class Node(val value: Int, var next: Node?)
+class Chain(var head: Node?, var other: Node?)
+fun next(node: Node): borrow Node? from node = node.next
+fun make(): Chain = Chain(Node(1, Node(2, null)), null)
+fun main() { val node = Node(1, Node(2, null)); borrow var cur = next(node); if (cur != null) { println("read") } }

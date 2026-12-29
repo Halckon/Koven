@@ -39,6 +39,7 @@ pub(in crate::ssa) fn intern_map_result_types(
     typed: &CompilationUnitTypes,
     types: &mut UnitTypeLowering,
 ) -> Result<(), LoweringError> {
+    let mut results = Vec::new();
     for instance in instances {
         let parsed = parsed_by_source
             .get(instance.source_unit().index())
@@ -88,8 +89,12 @@ pub(in crate::ssa) fn intern_map_result_types(
                 instance.key().static_self(),
                 span,
             )?;
-            types.intern_map_result(module, typed, result, span)?;
+            types.reserve_map_result(typed, result, span)?;
+            results.push((result, span));
         }
+    }
+    for (result, span) in results {
+        types.intern_map_result(module, typed, result, span)?;
     }
     Ok(())
 }
@@ -640,6 +645,28 @@ fn requires_enum_discriminant(
             .type_ref_type(UnitTypeRefId::new(expression.source_unit(), *type_ref))
             .and_then(|ty| typed.types().get(ty))
             .is_some_and(|kind| matches!(kind, UnitTypeKind::EnumCase { .. })));
+    }
+    // SPEC-1393：可空字段主体先读出空标记，再逐条件分派；源码里未必另有 Boolean。
+    if let Expression::When {
+        subject: Some(subject),
+        ..
+    } = node.payload()
+    {
+        let mut subject = *subject;
+        while let Ok(node) = parsed.ast().expressions().get(subject)
+            && let Expression::Group { expression } = node.payload()
+        {
+            subject = *expression;
+        }
+        let subject = UnitExpressionId::new(expression.source_unit(), subject);
+        if typed.aggregate_projection(subject).is_some_and(|field| {
+            matches!(
+                typed.types().get(field.ty()),
+                Some(UnitTypeKind::Nullable(_))
+            )
+        }) {
+            return Ok(true);
+        }
     }
     Ok(matches!(
         node.payload(),

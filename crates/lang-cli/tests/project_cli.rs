@@ -39,6 +39,8 @@ mod mutable_list_delivery;
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "project_cli/function_storage.rs"]
+mod function_storage;
 #[path = "project_cli/local_library.rs"]
 mod local_library;
 
@@ -769,14 +771,12 @@ fn project_output_preflight_and_operational_errors_are_non_clobbering() {
     assert_eq!(missing_text.lines().count(), 1);
     assert!(!missing_output.exists());
 
-    // 前端接受、原生后端仍拒绝的见证：闭包内对外层 var 的可变捕获（SPEC-0877 后浮点插值已可构建）。
+    // 前端接受、原生后端仍拒绝的见证：直接调用返回的闭包，见已知限制 `call-returned-closure`。
     project.write(
         "src/app/Unsupported.ko",
         r#"package app
-class ProbeNode {}
-class ProbeHolder(val item: ProbeNode?)
-fun unsupportedBody(holder: ProbeHolder): Unit { when (holder.item) { null -> {}; else -> {} } }
-fun unsupported(): Unit { unsupportedBody(ProbeHolder(null)) }
+fun add(a: Int): (Int) -> Int = move { b -> a + b }
+fun unsupported(): Unit { println("${add(1)(2)}") }
 "#,
     );
     let unsupported_output = project.join("unsupported");

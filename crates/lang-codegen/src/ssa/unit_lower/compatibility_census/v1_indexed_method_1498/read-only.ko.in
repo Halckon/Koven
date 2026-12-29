@@ -1,0 +1,8 @@
+class Peer(val id: Int) {
+    fun number(): Int = this.id
+}
+fun main(): Unit {
+    val peers = mutableListOf(Peer(7))
+    val n = peers[0].number()
+    println(n.toString())
+}

@@ -168,6 +168,7 @@ impl Builder<'_, '_> {
         let mut writebacks = Vec::new();
         let mut narrowed_receiver = None;
         let mut narrowed_owners = Vec::new();
+        let mut field_owners = Vec::new();
         let mut reserved_inout = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
@@ -196,19 +197,31 @@ impl Builder<'_, '_> {
                 }
                 return Ok(Lowered::Diverged);
             }
-            if let Some((target, slots)) =
+            if let Some((target, slots, suffix)) =
                 self.direct_forward(call, value_expression, param_slot)?
             {
                 // The callback formal goes on, unchanged, to a helper's private
                 // variant: its capture loans stand in for the view argument.
                 if forward.is_some()
-                    || call_args.len() != 0
+                    || call_args.len() != usize::from(suffix.is_some())
+                    || (suffix.is_some() && (param_slot != 0 || prefix_only))
                     || !reserved_inout.is_empty()
                     || !deferred_null_values.is_empty()
                     || mode != ParameterMode::Borrow
                     || scoped_site.is_some()
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, call_arg_span));
+                }
+                if let Some(suffix) = suffix {
+                    let loan = self.lower_non_last_forward_suffix(
+                        expression,
+                        value_expression,
+                        call_args.next(),
+                        &suffix,
+                    )?;
+                    lowered_slots[1] = Some(loan);
+                    loans.push(loan);
+                    self.pending_call_loans.push(loan);
                 }
                 forward = Some((param_slot, target, slots));
                 continue;
@@ -414,9 +427,11 @@ impl Builder<'_, '_> {
                 view_reads.push(value_expression);
                 continue;
             }
-            let lent_type = self
-                .inputs
-                .lent_borrow_type(self.unit(value_expression), self.c(parameter_type));
+            let lent_type = self.inputs.lent_borrow_type(
+                call,
+                self.unit(value_expression),
+                self.c(parameter_type),
+            );
             if mode == ParameterMode::Borrow
                 && let Some((loan, mut created, field_receiver)) =
                     self.borrowed_string_field_loan(value_expression, lent_type, span)?
@@ -688,30 +703,19 @@ impl Builder<'_, '_> {
             }
         }
         for (param_slot, expression, parameter_type) in reserved_inout {
-            if self.inputs.is_field_projection(expression) {
-                let loan = if let Some(field) =
-                    self.inputs.inout_field(call, expression, parameter_type)
-                {
-                    self.borrow_inout_field(field, &mut narrowed_owners)?
-                } else {
-                    let field = self
-                        .inputs
-                        .receiver_field_projection(call, expression, parameter_type)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-                    let base = self
-                        .receiver
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, field.begin))?;
-                    let target = self.ssa_type(self.c(parameter_type), field.begin)?;
-                    self.borrow_exclusive_heap_field(
-                        base,
-                        field.owner_type,
-                        field.field,
-                        target,
-                        field.begin,
-                    )?
-                };
+            if let Some(field) = self
+                .inputs
+                .owned_inout_field(call, expression, parameter_type)
+            {
+                let loan = self.borrow_inout_field(field, &mut narrowed_owners)?;
                 lowered_slots[param_slot] = Some(loan);
                 loans.push(loan);
+                continue;
+            }
+            if self.inputs.is_field_projection(expression) {
+                let path = self.nested_owner_loans(expression, self.span(expression))?;
+                lowered_slots[param_slot] = path.last().map(|leaf| leaf.loan);
+                field_owners.extend(path);
                 continue;
             }
             let (loan, writeback) = self.inout_argument(expression)?;
@@ -903,6 +907,9 @@ impl Builder<'_, '_> {
             self.end_short_call_loan(loan, span)?;
             self.pending_call_loans.retain(|&active| active != loan);
         }
+        for owner in field_owners.into_iter().rev() {
+            self.end_owner_loan(owner, span)?;
+        }
         for loan in receiver_loans.into_iter().rev() {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);
@@ -951,16 +958,6 @@ impl Builder<'_, '_> {
         narrowed: &mut Vec<(UnitSymbolId, MutationOwner)>,
     ) -> Result<Slot, LoweringError> {
         let span = field.begin;
-        let target = self.ssa_type(field.target, span)?;
-        if let Some(base) = self.inout_loan(field.owner) {
-            return self.borrow_exclusive_heap_field(
-                base,
-                field.owner_ty,
-                field.field,
-                target,
-                span,
-            );
-        }
         let held = narrowed.iter().find(|(symbol, _)| *symbol == field.owner);
         let owner = if let Some((_, owner)) = held {
             owner.slot
@@ -981,6 +978,7 @@ impl Builder<'_, '_> {
             .field_indices
             .get(&(field.owner_ty, field.field))
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let target = self.ssa_type(field.target, span)?;
         self.borrow_owned_heap_field(owner, index, target, span)
     }
 }
