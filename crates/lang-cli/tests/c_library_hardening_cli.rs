@@ -683,3 +683,121 @@ int main() {
         "cpp17_mixed_ok:457:1100"
     );
 }
+
+#[test]
+fn cli_workspace_json_diagnostics_preserve_dist_and_symlink_out_dir_builds_cleanly() {
+    let temp = TempDir::create("koven-c-hardening-ws-sym");
+    let ws_root = temp.path().join("ws");
+    fs::create_dir_all(ws_root.join("svc/src/svc")).expect("create svc dir");
+    let ws_manifest = ws_root.join("project.toml");
+    fs::write(
+        &ws_manifest,
+        "schema = \"koven.project\"\nversion = 1\n\n[workspace]\nmembers = [\"svc\"]\n",
+    )
+    .expect("write ws manifest");
+    fs::write(
+        ws_root.join("svc/project.toml"),
+        "schema = \"koven.project\"\nversion = 1\n\n[project]\nlanguage-version = \"1\"\nname = \"svc\"\nsource-roots = [\"src\"]\n",
+    )
+    .expect("write svc manifest");
+    let svc_ko = ws_root.join("svc/src/svc/Api.ko");
+    fs::write(
+        &svc_ko,
+        "package svc\n\nfun triple(x: Int): Int { return x * 3 }\n",
+    )
+    .expect("write Api.ko");
+
+    // 1. Build through a symlinked --out-dir (static + shared).
+    let real_out = temp.path().join("real_dist");
+    fs::create_dir_all(&real_out).expect("create real_dist");
+    let link_out = temp.path().join("link_dist");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real_out, &link_out).expect("create symlink out_dir");
+
+    for kind in ["static", "shared"] {
+        run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    &format!("--workspace={}", ws_manifest.display()),
+                    "--member=svc",
+                    &format!("--lib-kind={kind}"),
+                    "--lib-name=svc_lib",
+                    "--export=svc.triple:svc_triple",
+                    &format!("--out-dir={}", link_out.display()),
+                ]);
+                cmd
+            },
+            &format!("workspace build into symlinked out_dir ({kind})"),
+        );
+    }
+
+    let header_path = real_out.join("svc_lib.h");
+    let static_path = real_out.join("libsvc_lib.a");
+    let shared_path = real_out.join(if cfg!(target_os = "macos") {
+        "libsvc_lib.dylib"
+    } else {
+        "libsvc_lib.so"
+    });
+    assert!(header_path.is_file(), "missing header via symlink");
+    assert!(static_path.is_file(), "missing static archive via symlink");
+    assert!(shared_path.is_file(), "missing shared library via symlink");
+
+    let leftover_stages: Vec<_> = fs::read_dir(&real_out)
+        .expect("read real_dist")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".koven-stage-"))
+        .collect();
+    assert!(
+        leftover_stages.is_empty(),
+        "unexpected leftover stage dirs in symlinked out_dir: {leftover_stages:?}"
+    );
+
+    let header_before = fs::read(&header_path).expect("read header before failure");
+    let static_before = fs::read(&static_path).expect("read static before failure");
+    let shared_before = fs::read(&shared_path).expect("read shared before failure");
+
+    // 2. Introduce a frontend type error and rebuild with --message-format=json;
+    //    must exit 1, emit JSON diagnostic lines on stderr, and preserve existing dist/ bytes.
+    fs::write(
+        &svc_ko,
+        "package svc\n\nfun triple(x: Int): Int { return true }\n",
+    )
+    .expect("write broken Api.ko");
+
+    let failed = kovenc()
+        .args([
+            "--message-format=json",
+            "build",
+            &format!("--workspace={}", ws_manifest.display()),
+            "--member=svc",
+            "--lib-kind=shared",
+            "--lib-name=svc_lib",
+            "--export=svc.triple:svc_triple",
+            &format!("--out-dir={}", link_out.display()),
+        ])
+        .output()
+        .expect("spawn kovenc json failure");
+    assert_eq!(
+        failed.status.code(),
+        Some(1),
+        "frontend error must exit 1, stderr:\n{}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    let stderr_str = String::from_utf8_lossy(&failed.stderr);
+    let json_lines: Vec<&str> = stderr_str
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        !json_lines.is_empty()
+            && json_lines
+                .iter()
+                .all(|line| line.starts_with('{') && line.ends_with('}')),
+        "expected JSON Lines diagnostics on stderr:\n{stderr_str}"
+    );
+    assert_eq!(fs::read(&header_path).expect("h"), header_before);
+    assert_eq!(fs::read(&static_path).expect("a"), static_before);
+    assert_eq!(fs::read(&shared_path).expect("s"), shared_before);
+}
