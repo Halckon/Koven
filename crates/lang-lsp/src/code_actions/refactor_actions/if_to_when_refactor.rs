@@ -536,12 +536,25 @@ fn early_exit_narrows_following_code(
         .map(|span| span.end())
         .max()
         .unwrap_or(root_span.end());
+    if !guards.has_unknown_or_this && guards.names.is_empty() {
+        return false;
+    }
     parsed.ast().expressions().iter().any(|(_, node)| {
         let span = node.span();
-        span.source_id() == root_span.source_id()
-            && root_span.end() <= span.start()
-            && span.end() <= body_end
-            && span_references_guarded(parsed, span, text, &guards)
+        if span.source_id() != root_span.source_id()
+            || span.start() < root_span.end()
+            || span.end() > body_end
+        {
+            return false;
+        }
+        if guards.has_unknown_or_this {
+            return true;
+        }
+        matches!(node.payload(), Expression::Name)
+            && text
+                .get(span.start()..span.end())
+                .map(str::trim)
+                .is_some_and(|name| guards.names.contains(name))
     })
 }
 

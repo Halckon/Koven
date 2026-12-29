@@ -148,7 +148,7 @@ pub(super) fn handle_workspace(
         let mut closed_updates = Vec::new();
         for ev in params.changes {
             if let Some(uri) = session.source_uri(&ev.uri)
-                && let Some(path) = workspace_manifest::file_uri_to_path(&uri)
+                && let Some(path) = workspace_manifest::file_uri_to_path(&ev.uri)
                 && let Ok(disk_text) = std::fs::read_to_string(&path)
             {
                 if session.open_document_version(&uri).is_some() {

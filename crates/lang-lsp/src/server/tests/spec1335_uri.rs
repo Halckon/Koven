@@ -108,3 +108,43 @@ fn watched_change_with_another_spelling_refreshes_the_closed_file() {
     assert_eq!(published[0].diagnostics.len(), 1, "{published:?}");
     stop(&client, handle);
 }
+
+#[cfg(unix)]
+#[test]
+fn watched_change_reads_event_path_after_client_symlink_is_removed() {
+    let project = Project::new("watch_symlink", "p");
+    let root = format!("file://{}", project.dir.display());
+    let link_path = project.dir.with_file_name("math-link.ko");
+    std::os::unix::fs::symlink(project.dir.join("src/demo/math.ko"), &link_path).expect("symlink");
+    let link_uri = format!("file://{}", link_path.display());
+
+    let (client, handle) = start(Some(&root));
+    receive_publications(&client, 2);
+
+    open(&client, &link_uri, 1, MATH);
+    receive_diagnostics(&client);
+    receive_publications(&client, 2);
+
+    send_notification(
+        &client,
+        "textDocument/didClose",
+        serde_json::json!({"textDocument": {"uri": link_uri}}),
+    );
+    receive_publications(&client, 2);
+
+    std::fs::remove_file(&link_path).expect("remove symlink");
+    std::fs::write(
+        project.dir.join("src/demo/math.ko"),
+        MATH.replace("helper", "renamed"),
+    )
+    .expect("edit");
+
+    send_notification(
+        &client,
+        "workspace/didChangeWatchedFiles",
+        serde_json::json!({"changes": [{"uri": format!("{root}/src/demo/math.ko"), "type": 2}]}),
+    );
+    let published = receive_publications(&client, 2);
+    assert_eq!(published[0].diagnostics.len(), 1, "{published:?}");
+    stop(&client, handle);
+}
