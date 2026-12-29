@@ -174,7 +174,6 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
-
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     };
@@ -587,7 +586,6 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         sequential_elements: BTreeSet::new(),
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
-
         when_view_reads: BTreeSet::new(),
         string_when_arguments: BTreeSet::new(),
     }

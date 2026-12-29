@@ -619,52 +619,52 @@ impl Builder<'_, '_> {
             };
         }
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
-        let (result, created_action, action_read) =
-            if let Some(receipt) = self.inputs.owned.map_callback_choice(id) {
-                if retained.is_some() {
-                    return Err(error(LoweringErrorKind::MissingFact, span));
-                }
-                (
-                    self.selected_map_callback(
-                        &descriptor,
-                        receipt,
-                        map_loan,
-                        key_loan,
-                        result_ty,
-                        span,
-                    )?,
-                    Vec::new(),
-                    None,
-                )
-            } else if retained.is_none()
-                && let Some(callback) = self.worker_callback(expression, action_expr)?
-            {
-                let result =
-                    self.map_callback_view(map_loan, key_loan, callback, result_ty, span)?;
-                (result, Vec::new(), Some(action_expr))
+        let (result, created_action, action_read) = if let Some(receipt) =
+            self.inputs.owned.map_callback_choice(id)
+        {
+            if retained.is_some() {
+                return Err(error(LoweringErrorKind::MissingFact, span));
+            }
+            (
+                self.selected_map_callback(
+                    &descriptor,
+                    receipt,
+                    map_loan,
+                    key_loan,
+                    result_ty,
+                    span,
+                )?,
+                Vec::new(),
+                None,
+            )
+        } else if retained.is_none()
+            && let Some(callback) = self.worker_callback(expression, action_expr)?
+        {
+            let result = self.map_callback_view(map_loan, key_loan, callback, result_ty, span)?;
+            (result, Vec::new(), Some(action_expr))
+        } else {
+            let action = if let Some(retained) = retained {
+                Some(self.retained_map_action_loan(retained, action_expr, action_span)?)
             } else {
-                let action = if let Some(retained) = retained {
-                    Some(self.retained_map_action_loan(retained, action_expr, action_span)?)
-                } else {
-                    self.runtime_initializer_loan(action_expr, action_span)?
-                };
-                let Some((action_loan, created_action, action_read)) = action else {
-                    return Ok(Lowered::Diverged);
-                };
-                let result = match self.callback_view(action_expr, action_loan)? {
-                    Some(view) => self.map_callback_view(map_loan, key_loan, view, result_ty, span)?,
-                    None => self.value(
-                        ROp::MapWithValue {
-                            source: map_loan,
-                            key: key_loan,
-                            action: action_loan,
-                        },
-                        EntityType::Value(result_ty),
-                        span,
-                    )?,
-                };
-                (result, created_action, action_read)
+                self.runtime_initializer_loan(action_expr, action_span)?
             };
+            let Some((action_loan, created_action, action_read)) = action else {
+                return Ok(Lowered::Diverged);
+            };
+            let result = match self.callback_view(action_expr, action_loan)? {
+                Some(view) => self.map_callback_view(map_loan, key_loan, view, result_ty, span)?,
+                None => self.value(
+                    ROp::MapWithValue {
+                        source: map_loan,
+                        key: key_loan,
+                        action: action_loan,
+                    },
+                    EntityType::Value(result_ty),
+                    span,
+                )?,
+            };
+            (result, created_action, action_read)
+        };
         for loan in created_action.into_iter().rev() {
             self.pending_call_loans.retain(|&active| active != loan);
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
