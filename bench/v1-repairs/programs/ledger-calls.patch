@@ -1,0 +1,1071 @@
+--- /dev/null
++++ b/text/src/ledger/eval_accounts.ko
+@@ -0,0 +1,24 @@
++package ledger
++import koven.text.*
++
++// Batch eval is a precommand. Even with -f, the session journal contains
++// only its unnamed root. String lookup searches children, while a mask
++// searches the root first. A failed lookup still returns a scope value.
++fun evalAccount(args: MutableList<Value>, env: MutableMap<String,Value>): Value {
++    if (args.size == 0 || (args.size == 1 && args[0].kind == 0))
++        evalCallError(env,"account","",false,"Too few arguments to function")
++    val key = if (args.size == 1 && args[0].kind == 11) resolve(env,sequenceKey(args[0].n,0)) else dup(args[0])
++    if (key.kind == 2) {
++        if (key.text == "" || key.text.startsWith(":"))
++            evalCallError(env,"account",key.text,false,"Account name contains an empty sub-account name")
++    } else if (key.kind != 5) return nothing()
++    val root = key.kind == 5 && accepts(reportMask(key.text,false,env.contains("\0fold")),"")
++    return Value(14,"",if (root) 1L else 0L,unitStyle())
++}
++
++fun evalScopeCall(name: String, scope: Value, env: MutableMap<String,Value>): Value {
++    if (name == "to_boolean") return flagValue(truth(scope))
++    if (name == "str" || name == "to_string")
++        evalCallError(env,name,stringOf(scope),true,"Cannot convert a scope to a string")
++    unsupported("scope argument to "+name)
++}
+--- /dev/null
++++ b/text/src/ledger/eval_calls.ko
+@@ -0,0 +1,206 @@
++package ledger
++import koven.text.*
++import pattern.segment
++
++// Standalone eval resolves parameters before the caller's bindings. Frame
++// keys cannot collide with source names. Keep the same component store so
++// returned sequences and balances do not lose their exact values.
++fun callFrame(env: MutableMap<String,Value>): String {
++    if (!env.contains("\0call")) return ""
++    val current = resolve(env,"\0call")
++    return current.text.clone()
++}
++
++fun bindingKey(name: String, env: MutableMap<String,Value>): String {
++    var frame = callFrame(env)
++    while (frame != "") {
++        if (env.contains(frame+name)) return frame+name
++        val parent = resolve(env,frame)
++        frame = parent.text.clone()
++    }
++    return name.clone()
++}
++
++fun parameterName(s: String): Boolean {
++    if (s == "") return false
++    for (c in s.toCharArray()) {
++        if (c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z')) return false
++    }
++    return true
++}
++
++// Kind 13 stores formal names and unevaluated source separated by NUL.
++// The body is resolved on invocation, not when the definition is encountered.
++fun lambdaValue(raw: String, body: String, inout env: MutableMap<String,Value>): Value {
++    if (body.trim() == "") unsupported("function body")
++    val key = "\0functions"
++    val last = if (env.contains(key)) resolve(env,key) else nothing()
++    val id = last.n+1L
++    env[key] = num(id)
++    var params = raw.trim()
++    if (params.startsWith("(") && params.endsWith(")")) params = cut(params,1,params.byteLength()-1).trim()
++    if (params == ",") unsupported("function parameter")
++    if (params.endsWith(",")) params = drop(params,1).trim()
++    if (params == "") return Value(13,"\0"+body.trim(),id,unitStyle())
++    var names = ""
++    val parts = split(params,",")
++    for (part in parts) {
++        val name = part.trim()
++        if (!parameterName(name)) unsupported("function parameter")
++        if (names != "") names = names+", "
++        names = names+name
++    }
++    return Value(13,names+"\0"+body.trim(),id,unitStyle())
++}
++
++fun lambdaText(s: String): String {
++    val params = before(s,"\0")
++    val left = if (params.contains(",")) "("+params+")" else params.clone()
++    return "<#EXPR ("+left+" -> "+renderBody(after(s,"\0"),0,true)+")>"
++}
++
++fun renderBody(raw: String, depth: Int, dump: Boolean): String {
++    if (depth > 80) unsupported("expression depth")
++    val s = raw.trim()
++    val chars = s.toCharArray()
++    val part = scanExpression(chars,"",true)
++    if (part.at > 0) {
++        val x = renderBody(segment(chars,0,part.at),depth+1,dump)
++        val y = renderBody(segment(chars,part.at+part.op.byteLength(),chars.size),depth+1,dump)
++        if (part.op == ",") return "("+x+", "+y+")"
++        return "("+x+" "+part.op.trim()+" "+y+")"
++    }
++    if (s.startsWith("(") && s.endsWith(")")) return renderBody(cut(s,1,s.byteLength()-1),depth+1,dump)
++    val number = scalarLiteral(chars)
++    if (number != null) return if (dump) "{"+stringOf(number)+"}" else stringOf(number)
++    return s.clone()
++}
++
++fun defineEval(left: String, right: String, inout env: MutableMap<String,Value>, depth: Int): Value {
++    val frame = callFrame(env)
++    if (left.contains("(") && left.endsWith(")")) {
++        val name = before(left,"(").trim()
++        if (!parameterName(name)) die("Invalid function definition")
++        val fn = lambdaValue(drop(after(left,"("),1),right,&env)
++        env[frame+name] = fn
++        return nothing()
++    }
++    if (!parameterName(left)) die("Invalid function definition")
++    // A self-referential local keeps its state across calls to this
++    // definition, independently of the caller and of other definitions.
++    val local = frame+left
++    val owner = if (frame == "") nothing() else resolve(env,frame)
++    val saved = "\0state"+owner.n.toString()+":"+left
++    if (!env.contains(local)) {
++        val prior = if (frame != "" && env.contains(saved)) resolve(env,saved) else nothing()
++        env[local.clone()] = prior
++    }
++    val v = evalExpression(right,&env,depth+1)
++    if (frame != "") env[saved] = dup(v)
++    env[local] = v
++    return nothing()
++}
++
++fun callEval(fn: Value, name: String, raw: String, inout env: MutableMap<String,Value>, depth: Int): Value {
++    if (fn.kind != 13) unsupported("non-callable expression")
++    val params = before(fn.text,"\0")
++    var names: MutableList<String> = mutableListOf()
++    if (params != "") names = split(params,", ")
++    var args: MutableList<Value> = mutableListOf()
++    var tail = raw.trim()
++    // A grouped comma list is the argument list. A returned sequence or
++    // the result of a nested call still occupies one argument position.
++    var wrappers = 0
++    while (tail.startsWith("(") && tail.endsWith(")")) {
++        val whole = tail.toCharArray()
++        if (scanExpression(whole,"",true).at >= 0 || scanExpression(whole,"call",true).at >= 0) break
++        wrappers = wrappers+1
++        if (wrappers+depth > 80) unsupported("expression depth")
++        tail = segment(whole,1,whole.size-1).trim()
++    }
++    val arguments = tail.clone()
++    // Evaluate actual arguments in the caller. The comma in 1,2 belongs
++    // to the number, while the comma in 1, 2 separates two arguments.
++    while (tail != "") {
++        val chars = tail.toCharArray()
++        val comma = scanExpression(chars,",",true)
++        val arg = if (comma.at < 0) tail.clone() else segment(chars,0,comma.at)
++        if (args.size >= names.size) extraArguments(name,arguments,args,env)
++        args.add(evalExpression(arg,&env,depth+1))
++        if (comma.at < 0) break
++        tail = segment(chars,comma.at+1,chars.size).trim()
++    }
++    val parent = callFrame(env)
++    val prior = if (env.contains("\0call")) resolve(env,"\0call") else nothing()
++    if (prior.n >= 4096L) unsupported("function call limit")
++    val count = prior.n+1L
++    val frame = "\0local"+count.toString()+":"
++    val link = frame.clone()
++    env[link] = Value(2,parent.clone(),fn.n,unitStyle())
++    env["\0call"] = Value(2,frame.clone(),count,unitStyle())
++    var i = 0
++    for (formal in names) {
++        val arg = if (i < args.size) dup(args[i]) else nothing()
++        env[frame+formal] = arg
++        i = i+1
++    }
++    val result = evalExpression(after(fn.text,"\0"),&env,depth+1)
++    val current = resolve(env,"\0call")
++    env["\0call"] = Value(2,parent,current.n,unitStyle())
++    return result
++}
++
++// Ledger renders definitions as null once they have been bound. Only
++// attach source context for a final call preceded solely by definitions.
++fun callContext(name: String, args: String, env: MutableMap<String,Value>): Unit {
++    val expr = resolve(env,"\0eval")
++    var tail = expr.text.trim()
++    var prefix = ""
++    while (tail != "") {
++        val chars = tail.toCharArray()
++        val semi = locate(chars,";")
++        if (semi.at < 0) break
++        val part = segment(chars,0,semi.at).toCharArray()
++        if (scanExpression(part,"",true).op != "=") return
++        prefix = prefix+"null; "
++        tail = segment(chars,semi.at+1,chars.size).trim()
++    }
++    if (!tail.endsWith(")") || before(tail,"(").trim() != name) return
++    val call = name+"("+args+")"
++    val line = if (prefix == "") call.clone() else "("+prefix+call+")"
++    val indent = if (prefix == "") 2 else prefix.byteLength()+3
++    val mark = replaceText(spaces(call.byteLength())," ","^")
++    reportEvalError("While evaluating value expression:\n  "+line+"\n"+spaces(indent)+mark+"\n")
++}
++
++fun extraArguments(name: String, args: String, values: MutableList<Value>, env: MutableMap<String,Value>): Unit {
++    var tail = args.clone()
++    var shown = ""
++    var detail = ""
++    var count = 0
++    while (tail != "") {
++        val chars = tail.toCharArray()
++        val comma = scanExpression(chars,",",true)
++        val raw = if (comma.at < 0) tail.clone() else segment(chars,0,comma.at)
++        if (count > 0) {
++            shown = shown+", "
++            detail = detail+", "
++        }
++        shown = shown+renderBody(raw,0,false)
++        if (count < values.size) detail = detail+evalDisplay(values[count],env)
++        else detail = detail+"<#EXPR "+renderBody(raw,0,true)+">"
++        count = count+1
++        if (comma.at < 0) break
++        tail = segment(chars,comma.at+1,chars.size).trim()
++    }
++    callContext(name,shown,env)
++    if (count > 1) detail = "("+detail+")"
++    reportEvalError("While calling function '"+name+" "+detail+"':\n")
++    die("Too many arguments in function call (saw "+count.toString()+", wanted "+values.size.toString()+")")
++}
++
++fun invalidCallee(name: String, args: String, v: Value, env: MutableMap<String,Value>): Unit {
++    callContext(name,renderBody(args,0,false),env)
++    if (v.kind == 2) die("Cannot call a string as a function")
++    die("Cannot call an amount as a function")
++}
+--- a/text/src/ledger/eval_money.ko
++++ b/text/src/ledger/eval_money.ko
+@@ -91,6 +91,7 @@
+ }
+
+ fun expressionTruth(x: Value, env: MutableMap<String,Value>): Boolean {
++    if (x.kind == 11) return sequenceTruth(x,env)
+     if (x.kind == 1 && x.text != "" && env.contains("\0eval")) return evalAmountText(x,env,true) != ""
+     return truth(x)
+ }
+--- a/text/src/ledger/eval_numeric.ko
++++ b/text/src/ledger/eval_numeric.ko
+@@ -4,9 +4,10 @@
+ // Unpriced eval operands carry their own display precision. Keep values
+ // that fit the normal scale as amounts. Kind 10 stores a reduced numerator
+ // in n and its positive denominator in text, never a commodity identifier.
+-fun scalar(x: Value): Boolean = x.kind == 10 || (x.kind == 1 && x.text == "")
++fun scalar(x: Value): Boolean = x.kind == 15 || x.kind == 10 || (x.kind == 1 && x.text == "")
+
+ fun evalFraction(x: Value): Fraction {
++    if (x.kind == 15) return Fraction("",x.n,1L,unitStyle())
+     if (x.kind == 1) return fraction(Amount(x.text.clone(),x.n,x.style))
+     if (x.kind != 10) unsupported("numeric operand")
+     val d = parseLong(x.text)
+@@ -172,7 +173,8 @@
+     if (a.n < 0L) units = -units
+     if (places < 0) units = scaledProduct(units,factor)
+     val den = if (places < 0) 1L else factor
+-    if (integer || scalar(x)) return scalarValue(units,den,if (integer) 0 else x.style.precision)
++    if (integer) return evalInteger(units)
++    if (scalar(x)) return scalarValue(units,den,x.style.precision)
+     val n = applyRatio(if (units < 0L) -1000000000L else 1000000000L,abs(units),den)
+     return Value(1,x.text.clone(),n,x.style)
+ }
+--- /dev/null
++++ b/text/src/ledger/eval_options.ko
+@@ -0,0 +1,146 @@
++package ledger
++import koven.text.*
++
++// A local may shadow a bare option, but options.<name> still reads the
++// report setting. Store only active switches in the private namespace.
++fun bindEvalOptions(flags: MutableMap<String,String>, inout env: MutableMap<String,Value>): Unit {
++    for ((key,value) in flags) {
++        if (toggle(key)) env["\0option"+key] = flagValue(value != "")
++    }
++    if (flags.contains("--related-all")) env["\0option--related"] = flagValue(true)
++    if (flags.contains("--lot-tags") || flags.contains("--lot-notes")) {
++        env["\0option--lot-tags"] = flagValue(true)
++        env["\0option--lot-notes"] = flagValue(true)
++    }
++    if (flags.contains("--rich-data") || flags.contains("--detail")) {
++        env["\0option--rich-data"] = flagValue(true)
++        env["\0option--detail"] = flagValue(true)
++    }
++    val revalue = flags.contains("--gain") || flags.contains("--market") || flags.contains("--basis") ||
++        flags.contains("--historical") || flags.contains("--exchange") || flags.contains("--revalued")
++    if (revalue) {
++        // The normalized flags do not retain argv order between opposing switches.
++        if (flags.contains("--quantity") || flags.contains("--no-revalued")) env["\0option--revalued"] = nothing()
++        else env["\0option--revalued"] = flagValue(true)
++    }
++    env["\0option--group-by"] = text(get(flags,"--group-by"))
++    env["\0option--only"] = text(get(flags,"--only"))
++}
++
++fun evalReportOption(raw: String, env: MutableMap<String,Value>): Value {
++    val member = if (raw.startsWith("options.") || raw.startsWith("options().")) after(raw,".") else raw.clone()
++    val name = if (member.endsWith("()")) drop(member,2) else member.clone()
++    if (name == "options") return Value(14,"options",1L,unitStyle())
++    if (name == "is_seq" || name == "post") return flagValue(false)
++    // Functions take precedence over same-named options. Some command
++    // line switches have no corresponding expression identifier.
++    if (name == "round" || name == "unround" || name == "percent" || name == "quantity" ||
++        name == "market" || name == "reverse" || name == "ignore_assertions" ||
++        name == "plot_total" || name == "plot_amount") unsupported("expression "+raw)
++    val key = "--"+replaceText(name,"_","-")
++    if (toggle(key)) {
++        val slot = "\0option"+key
++        if (!env.contains(slot)) return flagValue(false)
++        val setting = resolve(env,slot)
++        if (setting.kind == 0) unsupported("option order "+name)
++        return setting
++    }
++    val option = if (name.endsWith("_")) drop(key,1) else key.clone()
++    if (option == "--group-by" || option == "--only") return resolve(env,"\0option"+option)
++    unsupported("expression "+raw)
++}
++
++fun evalReportCall(name: String): Boolean =
++    name == "is_seq" || name == "to_sequence" || name == "get_at" || name == "top_amount" ||
++    name == "rounded" || name == "roundto_commodity" || name == "to_boolean"
++
++// A sequence is true if any component is true, including nested ones.
++fun sequenceTruth(x: Value, env: MutableMap<String,Value>): Boolean {
++    var i = 0
++    while (env.contains(sequenceKey(x.n,i))) {
++        if (expressionTruth(resolve(env,sequenceKey(x.n,i)),env)) return true
++        i = i+1
++    }
++    return false
++}
++
++// A cast preserves the sequence type even for a single element.
++fun castSequence(x: Value, inout env: MutableMap<String,Value>): Value {
++    if (x.kind == 11) return dup(x)
++    var items: MutableList<Value> = mutableListOf()
++    if (x.kind != 0) items.add(dup(x))
++    return sequenceValue(items,&env)
++}
++
++fun reportElement(x: Value, index: Long, env: MutableMap<String,Value>): Value {
++    if (x.kind != 11) return if (index == 0L) dup(x) else nothing()
++    if (index < 0L || index > 2147483647L) return nothing()
++    val key = sequenceKey(x.n,index.toInt())
++    return if (env.contains(key)) resolve(env,key) else nothing()
++}
++
++fun reportIndex(x: Value): Long {
++    if (x.kind == 0 || x.kind == 4 || x.kind == 15) return x.n
++    if (x.kind == 2) return integer(x.text).toLong()
++    val n = evalNumberFunction("to_int",x,nothing())
++    return n.n
++}
++
++fun topAmount(x: Value, env: MutableMap<String,Value>): Value {
++    if (x.kind == 11) return topAmount(reportElement(x,0L,env),env)
++    // evalMoney stores components in commodity display order.
++    if (x.kind == 9) return evalPart(x,0,env)
++    return dup(x)
++}
++
++// rounded changes display only. roundto_commodity changes the quantity
++// before aggregation, except when no positive precision is declared.
++fun reportRound(x: Value, physical: Boolean, inout env: MutableMap<String,Value>): Value {
++    if (scalar(x)) return dup(x)
++    if (x.kind == 1) {
++        val style = evalUnit(x.text,env)
++        if (!physical || style.precision == 0) return dup(x)
++        return Value(1,x.text.clone(),rounded(x.n,style.precision),style)
++    }
++    if (x.kind != 9 && x.kind != 11) unsupported("rounding operand")
++    var parts: MutableList<Value> = mutableListOf()
++    var i = 0
++    while (true) {
++        val key = if (x.kind == 9) componentKey(x.n,i) else sequenceKey(x.n,i)
++        if (!env.contains(key)) break
++        val part = resolve(env,key)
++        parts.add(reportRound(part,physical,&env))
++        i = i+1
++    }
++    if (x.kind == 9) return collectBalance(parts,false,&env)
++    return sequenceValue(parts,&env)
++}
++
++// A comma list as the entire call forms the argument list, unlike a
++// single computed sequence. Reuse the expression scanner for decimals.
++fun evalReportFunction(name: String, raw: String, inout env: MutableMap<String,Value>, depth: Int): Value {
++    if (raw == "") {
++        if (name == "is_seq") return flagValue(false)
++        unsupported("missing argument "+name)
++    }
++    var nesting = depth
++    var tail = raw.clone()
++    while (tail.startsWith("(") && tail.endsWith(")") && scanExpression(tail.toCharArray(),"",true).at < 0) {
++        if (scanExpression(tail.toCharArray(),"call",true).at >= 0) break
++        nesting = nesting+1
++        if (nesting > 80) unsupported("expression depth")
++        tail = cut(tail,1,tail.byteLength()-1).trim()
++    }
++    val list = scanExpression(tail.toCharArray(),"",true).op == ","
++    val value = evalExpression(tail,&env,nesting+1)
++    if (name == "is_seq") return flagValue(list || value.kind == 11)
++    if (name == "rounded" || name == "roundto_commodity") checkRounding(name,value,env)
++    if (name == "rounded" || name == "roundto_commodity") return reportRound(value,name == "roundto_commodity",&env)
++    if (name == "top_amount") return topAmount(value,env)
++    val first = if (list) reportElement(value,0L,env) else dup(value)
++    if (name == "to_sequence") return castSequence(first,&env)
++    if (name == "to_boolean") return flagValue(expressionTruth(first,env))
++    if (!list || value.kind != 11 || !env.contains(sequenceKey(value.n,1))) unsupported("missing index")
++    val index = reportElement(value,1L,env)
++    return reportElement(first,reportIndex(index),env)
++}
+--- /dev/null
++++ b/text/src/ledger/eval_parse_errors.ko
+@@ -0,0 +1,112 @@
++package ledger
++import koven.text.*
++import pattern.segment
++import runes.space
++
++// Ledger marks the lookahead in bytes. At EOF the marker line is empty.
++fun evalParseError(option: String, a: Array<Char>, at: Int, end: Int, reason: String): Nothing {
++    val marker = if (at == end) "" else spaces(2+segment(a,0,at).byteLength())+
++        replaceText(spaces(segment(a,at,end).byteLength())," ","^")
++    reportEvalError("While parsing value expression:\n  "+segment(a,0,a.size)+"\n"+marker+"\n")
++    optionError(option,reason)
++}
++
++fun evalLiteralEnd(option: String, a: Array<Char>, start: Int): Int {
++    val c = a[start]
++    val close = if (c == '[') ']' else if (c == '{') '}' else c
++    var i = start+1
++    while (i < a.size) {
++        if (a[i] == close) return i+1
++        if (a[i] == '\\') i = i+1
++        i = i+1
++    }
++    if (c != '/') evalParseError(option,a,0,0,"Missing '"+close.toString()+"'")
++    if (i > a.size) evalParseError(option,a,0,0,"Unexpected '\\' at end of pattern")
++    evalParseError(option,a,0,0,"Expected '/' at end of pattern")
++}
++
++// A reserved word inside a bare commodity symbol is not an operator.
++fun evalBare(c: Char): Boolean =
++    !digit(c) && !space(c.code) && !"!\"&'()*+,-./:;<=>?@[]^{}|~".contains(c.toString())
++
++fun evalOperator(token: String): String {
++    if (token == "and" || token == "&&") return "&"
++    if (token == "or" || token == "||") return "|"
++    if (token == "div") return "/"
++    if (token == "not") return "!"
++    if (token == "if" || token == "else" || token == "!" || token == "." || token == ":") return token.clone()
++    if (precedence(token) > 0 && token != ";" && token != "=") return token.clone()
++    return ""
++}
++
++// A short-circuited branch still needs a right operand. Check the original
++// eval source once, before splitting it into subexpressions for evaluation.
++// Keep literals opaque and leave precedence and amount conversion to eval.
++fun checkEvalSyntax(input: String, option: String): Unit {
++    val a = input.toCharArray()
++    var i = 0
++    var depth = 0
++    var queries = 0
++    var pending = ""
++    var prefix = true
++    while (i < a.size) {
++        val start = i
++        val c = a[i]
++        i = i+1
++        if (space(c.code)) continue
++        if (c == '"' || c == '\'' || c == '[' || c == '{' || (prefix && c == '/')) {
++            i = evalLiteralEnd(option,a,start)
++            pending = ""
++            prefix = false
++            continue
++        }
++        if (c == '(') depth = depth+1
++        if (c == ')') {
++            if (pending != "") evalParseError(option,a,start,i,") operator not followed by argument")
++            if (depth == 0) evalParseError(option,a,if (prefix) i else start,i,"Unexpected expression token ')'")
++            depth = depth-1
++        }
++        if (digit(c)) {
++            while (i < a.size && digit(a[i])) { i = i+1 }
++            var prev = start
++            while (prev > 0 && space(a[prev-1].code)) { prev = prev-1 }
++            var next = i
++            while (next < a.size && space(a[next].code)) { next = next+1 }
++            if (prev > 0 && prev < start && (digit(a[prev-1]) || (prev > 1 && a[prev-1] == '.' && digit(a[prev-2]))) && (next == a.size || a[next] == ')')) {
++                val number = parseLong(segment(a,start,i))
++                if (number is Ok) {
++                    val value = "value '"+number.success.toString()+"'"
++                    val message = if (depth == 0) "Unexpected "+value else "Invalid token '<"+value+">' (wanted ')')"
++                    evalParseError(option,a,start,i,message)
++                }
++            }
++        } else if (evalBare(c)) {
++            // Escaped punctuation belongs to the commodity even at
++            // the start of its name. Do not parse it as an operator.
++            i = start
++            while (i < a.size && evalBare(a[i])) {
++                if (a[i] == '\\' && i+1 < a.size) i = i+1
++                i = i+1
++            }
++        } else if (i < a.size && (precedence(segment(a,start,i+1)) > 0 || (c == '-' && a[i] == '>'))) {
++            i = i+1
++            if (i < a.size && a[i] == '~' && segment(a,start,i) == "==") i = i+1
++        }
++        val token = segment(a,start,i)
++        val op = if (c == '.' && start > 0 && digit(a[start-1])) "" else evalOperator(token)
++        if (pending != "" && (op == "+" || op == "*" || op == ":" || op == "?"))
++            evalParseError(option,a,start,i,op+" operator not followed by argument")
++        if ((op == "!" && !prefix) || (op == ":" && queries == 0)) {
++            val pos = if (op == "!" && i == a.size) i else start
++            evalParseError(option,a,pos,i,"Unexpected expression token '"+op+"'")
++        }
++        if (op == "?") queries = queries+1
++        if (op == ":" && queries > 0) queries = queries-1
++        pending = op.clone()
++        prefix = op != "" || c == '(' || c == ';' || c == ',' || token == "=" || token == "->"
++    }
++    if (pending == "if" || pending == "else") evalParseError(option,a,0,0,"'"+pending+"' keyword not followed by argument")
++    if (pending != "") evalParseError(option,a,0,0,pending+" operator not followed by argument")
++    if (queries > 0) evalParseError(option,a,0,0,"Invalid token '<end of input>' (wanted ':')")
++    if (depth > 0) evalParseError(option,a,0,0,"Invalid token '<end of input>' (wanted ')')")
++}
+--- a/text/src/ledger/eval_sequence.ko
++++ b/text/src/ledger/eval_sequence.ko
+@@ -17,8 +17,9 @@
+ // The environment owns each component so nested sequences keep their
+ // numeric values even when their printed form has fewer decimal places.
+ fun sequenceValue(items: MutableList<Value>, inout env: MutableMap<String,Value>): Value {
+-    if (items.size == 1) return dup(items[0])
+-    val id = env.size.toLong()
++    // An empty sequence stores no components, so it must not reuse the
++    // ID assigned to the next nonempty sequence.
++    val id = if (items.size == 0) -1L else env.size.toLong()
+     var index = 0
+     var s = "("
+     for (x in items) {
+@@ -44,6 +45,8 @@
+         items.add(evalExpression(segment(a,0,comma.at),&env,depth+1))
+         rest = segment(a,comma.at+1,a.size).trim()
+     }
++    // Only a bare trailing comma simplifies a one-element list.
++    if (items.size == 1) return dup(items[0])
+     return sequenceValue(items,&env)
+ }
+
+--- a/text/src/ledger/eval_text.ko
++++ b/text/src/ledger/eval_text.ko
+@@ -16,6 +16,35 @@
+     env["d"] = dup(now)
+     env["value_date"] = dup(now)
+     env["now"] = now
++}
++
++// After the option terminator a second leading dash is an expression
++// token. Ledger requires parentheses for nested unary minus.
++fun checkEvalSign(input: String): Unit {
++    val s = input.trim()
++    if (!s.startsWith("-")) return
++    val arg = rest(s,1).trim()
++    if (arg != "" && !arg.startsWith("-")) return
++    val index = input.indexOfBytes("-")+1+rest(s,1).indexOfBytes("-")
++    val marker = if (arg == "" || index+1 >= input.byteLength()) "" else spaces(index+2)+"^"
++    reportEvalError("While parsing value expression:\n  "+input+"\n"+marker+"\n")
++    die("- operator not followed by argument")
++}
++
++// Constant dates are negated during parsing. Clock bindings are resolved
++// later, so Ledger identifies the evaluated operand instead.
++fun negateDate(s: String, v: Value, env: MutableMap<String,Value>): Nothing {
++    val name = rest(s,1).trim()
++    val context = "While negating "+v.text+":\n"
++    if (env.contains(name)) {
++        val expr = "(- "+name+")"
++        val underline = replaceText(spaces(expr.byteLength())," ","^")
++        reportEvalError("While evaluating value expression:\n  "+expr+"\n  "+underline+"\n"+context)
++    } else {
++        val expr = resolve(env,"\0eval")
++        reportEvalError(context+"While parsing value expression:\n  "+expr.text+"\n\n")
++    }
++    die(if (v.kind == 3) "Cannot negate a date" else "Cannot negate a date/time")
+ }
+
+ fun evalTextCall(name: String, args: MutableList<Value>): Boolean {
+--- /dev/null
++++ b/text/src/ledger/eval_types.ko
+@@ -0,0 +1,115 @@
++package ledger
++import koven.text.*
++
++// Preserve an explicit integer cast through parameter passing. Convert it
++// to the existing exact scalar only after checking operand compatibility.
++fun evalInteger(n: Long): Value = Value(15,"",n,unitStyle())
++
++fun stringInteger(name: String, s: String, env: MutableMap<String,Value>): Value {
++    val n = parseLong(s)
++    if (n is Ok && !s.startsWith("+")) {
++        if (n.success < -9223372036854775807L) unsupported("integer magnitude")
++        return evalInteger(n.success)
++    }
++    evalCallError(env,name,s,true,"Cannot convert a string to an integer")
++    return nothing()
++}
++
++fun typeLabel(v: Value): String {
++    if (v.kind == 1 || v.kind == 10) return "an amount"
++    if (v.kind == 2) return "a string"
++    if (v.kind == 3) return "a date"
++    if (v.kind == 4) return "a boolean"
++    if (v.kind == 5) return "a regexp"
++    if (v.kind == 11) return "a sequence"
++    if (v.kind == 12) return "a date/time"
++    if (v.kind == 15) return "an integer"
++    return ""
++}
++
++fun errorOperand(v: Value): String = if (v.kind == 4) v.n.toString() else stringOf(v)
++
++fun evalErrorHeader(line: String, width: Int, start: Int): Unit {
++    val mark = replaceText(spaces(width)," ","^")
++    reportEvalError("While evaluating value expression:\n  "+line+"\n"+spaces(start+2)+mark+"\n")
++}
++
++fun badTypes(op: String, x: Value, y: Value, raw: String): Unit {
++    val a = typeLabel(x)
++    val b = typeLabel(y)
++    if (a == "" || b == "" || op == "=~" || op == "!~") return
++    val left = scalar(x) || x.kind == 1
++    val right = scalar(y) || y.kind == 1
++    if ((x.kind == 11 || y.kind == 11) && !(left && op == "*" && y.kind == 11)) return
++    if (left && right) {
++        if (op == "/" && y.n == 0L) {
++            val line = renderBody(raw,0,false)
++            evalErrorHeader(line,line.byteLength(),0)
++            die("Divide by zero")
++        }
++        return
++    }
++    if (precedence(op) == 6) {
++        if (x.kind == y.kind) return
++    } else {
++        if (x.kind == 2 && (op == "+" || (op == "*" && (right || y.kind == 4 || y.kind == 2)))) return
++        if ((x.kind == 3 || x.kind == 12) && (op == "+" || op == "-") && (right || y.kind == x.kind)) return
++    }
++    val desc = renderBody(raw,0,false)
++    if (op == "!=") {
++        val positive = replaceText(desc," != "," == ")
++        evalErrorHeader("(! "+positive+")",positive.byteLength(),3)
++    } else evalErrorHeader(desc,desc.byteLength(),0)
++    val l = errorOperand(x)
++    val r = errorOperand(y)
++    var context = ""
++    var reason = ""
++    if (op == "+") {
++        context = "adding "+r+" to "+l
++        reason = "add "+b+" to "+a
++    } else if (op == "-") {
++        context = "subtracting "+r+" from "+l
++        reason = "subtract "+b+" from "+a
++    } else if (op == "*") {
++        context = "multiplying "+r+" with "+l
++        reason = "multiply "+a+" with "+b
++    } else if (op == "/") {
++        context = "dividing "+l+" by "+r
++        reason = "divide "+a+" by "+b
++    } else {
++        // Ledger expresses > and <= in terms of a reversed less-than.
++        val reverse = op == ">" || op == "<="
++        if (op == "==" || op == "!=") context = "comparing equality of "+l+" and "+r
++        else if (reverse) context = "comparing if "+r+" is less than "+l
++        else context = "comparing if "+l+" is less than "+r
++        if (reverse) reason = "compare "+b+" to "+a else reason = "compare "+a+" to "+b
++    }
++    reportEvalError("While "+context+":\n")
++    die("Cannot "+reason)
++}
++
++fun checkRounding(name: String, x: Value, env: MutableMap<String,Value>): Unit {
++    if (x.kind == 1 || x.kind == 9 || x.kind == 10 || x.kind == 11 || x.kind == 15) return
++    val kind = typeLabel(x)
++    if (kind == "") return
++    var action = ""
++    var reason = ""
++    val s = errorOperand(x)
++    if (name == "roundto_commodity") {
++        action = "rounding "+s+" to commodity precision"
++        reason = "round "+kind+" to commodity precision"
++    } else if (name == "round" || name == "rounded") {
++        action = "rounding "+s
++        reason = "set rounding for "+kind
++    } else if (name == "truncate") {
++        action = "truncating "+s
++        reason = "truncate "+kind
++    } else if (name == "floor" || name == "unround" || name == "ceiling") {
++        if (name == "ceiling") action = "ceiling "+s else action = name+"ing "+s
++        reason = name+" "+kind
++    } else return
++    val expr = resolve(env,"\0eval")
++    evalErrorHeader(expr.text,expr.text.byteLength(),0)
++    reportEvalError("While "+action+":\nWhile calling function '"+name+" "+s+"':\n")
++    die("Cannot "+reason)
++}
+--- a/text/src/ledger/expression.ko
++++ b/text/src/ledger/expression.ko
+@@ -5,7 +5,7 @@
+ // 0 null, 1 amount, 2 string, 3 date, 4 Boolean, 5 pattern, 6 commodity name, 7 two-commodity change, 8 absolute change.
+ // A balance (9) keeps its rendered text and the index of its components
+ // in this expression's environment. Never treat the index as an amount.
+-// Standalone eval adds reduced scalar (10), sequence (11) and instant (12).
++// Standalone eval adds reduced scalar (10), sequence (11), instant (12), function (13), scope (14) and explicit integer (15).
+ class Value(val kind: Int, val text: String, val n: Long, val style: Style)
+ fun num(n: Long): Value = Value(1,"",n,unitStyle())
+ fun text(s: String): Value = Value(2,s.clone(),0L,unitStyle())
+@@ -14,9 +14,12 @@
+ fun nothing(): Value = Value(0,"",0L,unitStyle())
+ fun dup(x: Value): Value = Value(x.kind,x.text.clone(),x.n,x.style)
+ fun valOf(a: Amount): Value = Value(1,a.symbol.clone(),a.n,a.style)
+-fun truth(x: Value): Boolean = if (x.kind == 1 || x.kind == 4 || x.kind == 10) x.n != 0L else x.text != ""
++fun truth(x: Value): Boolean = if (x.kind == 1 || x.kind == 4 || x.kind == 10 || x.kind == 14 || x.kind == 15) x.n != 0L else x.text != ""
+
+ fun stringOf(x: Value): String {
++    if (x.kind == 13) return lambdaText(x.text)
++    if (x.kind == 15) return x.n.toString()
++    if (x.kind == 14) return "<#SCOPE>"
+     if (x.kind == 10) return scalarText(x)
+     if (x.kind == 4) return if (x.n == 0L) "false" else "true"
+     if (x.kind == 5) return "/"+x.text+"/"
+@@ -52,7 +55,7 @@
+     if (op == "?") return 3
+     if (op == "||" || op == "|" || op == " or ") return 4
+     if (op == "&&" || op == "&" || op == " and ") return 5
+-    if (op == "==" || op == "!=" || op == "=~" || op == "!~" || op == ">=" || op == "<=" || op == "<" || op == ">") return 6
++    if (op == "==" || op == "!=" || op == "=~" || op == "!~" || op == "==~" || op == ">=" || op == "<=" || op == "<" || op == ">") return 6
+     if (op == "+" || op == "-") return 7
+     if (op == "*" || op == "/") return 8
+     return 0
+@@ -82,29 +85,38 @@
+             }
+         } else if (c == '"' || c == '\'' || (prefix && c == '/')) quote = c
+         else if (c == '(' || c == '[' || c == '{') {
++            if (standalone && target == "call" && depth == 0 && c == '(' && i > 0) return Split(i,"(")
+             depth = depth+1
+             prefix = true
+         } else if (c == ')' || c == ']' || c == '}') {
+             depth = depth-1
+             prefix = false
++        } else if (standalone && c == '\\' && i+1 < a.size) {
++            i = i+1
++            prefix = false
+         } else if (depth > 0) {
+             if (c != ' ' && c != '\t') prefix = c == ',' || c == '=' || c == '~' || c == '!' || c == '?' || c == ':'
+         } else if (depth == 0) {
+-            if (target != "" && c.toString() == target) return Split(i,target.clone())
++            val decimalComma = standalone && c == ',' && i > 0 && i+1 < a.size && digit(a[i-1]) && digit(a[i+1])
++            if (target != "" && c.toString() == target && !decimalComma) return Split(i,target.clone())
+             if (c == ' ' && target.startsWith(" ") && i+target.byteLength() <= a.size &&
+                 segment(a,i,i+target.byteLength()) == target) return Split(i,target.clone())
+             var op = c.toString()
+             if (i+1 < a.size && (c == '=' || c == '!' || c == '>' || c == '<' || c == '&' || c == '|')) {
+                 val pair = segment(a,i,i+2)
+-                if (precedence(pair) != 0) op = pair.clone()
++                if (standalone && pair == "==" && i+2 < a.size && a[i+2] == '~') op = "==~"
++                else if (precedence(pair) != 0) op = pair.clone()
+             }
+             if (c == ' ' && i+4 <= a.size && segment(a,i,i+4) == " or ") op = " or "
+             if (c == ' ' && i+5 <= a.size && segment(a,i,i+5) == " and ") op = " and "
+             if (standalone && c == ' ' && i+5 <= a.size && segment(a,i,i+5) == " div ") op = " div "
+             if (standalone && c == ' ' && i+4 <= a.size && segment(a,i,i+4) == " if ") op = " if "
+-            val separator = standalone && c == ',' && !(i > 0 && i+1 < a.size && digit(a[i-1]) && digit(a[i+1]))
+-            val rank = if (op == ";") 1 else if (separator) 2 else if (op == " div ") 9 else if (op == " if ") 4
+-                else if (precedence(op) > 0) precedence(op)+1 else 0
++            if (standalone && c == '-' && i+1 < a.size && a[i+1] == '>') op = "->"
++            val separator = standalone && c == ',' && !decimalComma
++            val rank = if (op == ";") 1 else if (op == "=") 2 else if (op == "->") 3 else if (separator) 4
++                else if (op == " div ") 10 else if (op == " if ") 5
++                else if (standalone && c == '.' && i > 0 && (a[i-1] == ' ' || a[i-1] == '\t')) 11
++                else if (precedence(op) > 0) precedence(op)+2 else 0
+             if (rank > 0 && !prefix) {
+                 if ((rank < best || (rank == best && !separator)) && target == "") {
+                     best = rank
+@@ -136,7 +148,7 @@
+ }
+
+ fun compareValues(a: Value, b: Value): Int {
+-    if ((a.kind == 10 || b.kind == 10) && scalar(a) && scalar(b)) return scalarCompare(evalFraction(a),evalFraction(b))
++    if ((a.kind == 10 || b.kind == 10 || a.kind == 15 || b.kind == 15) && scalar(a) && scalar(b)) return scalarCompare(evalFraction(a),evalFraction(b))
+     if ((a.kind == 1 || a.kind == 4) && (b.kind == 1 || b.kind == 4)) return if (a.n < b.n) -1 else if (a.n == b.n) 0 else 1
+     val x = if (b.kind == 6 && a.kind == 2) symbolString(a.text) else stringOf(a)
+     val y = if (a.kind == 6 && b.kind == 2) symbolString(b.text) else stringOf(b)
+@@ -287,11 +299,13 @@
+ }
+
+ fun evalExpression(input: String, inout env: MutableMap<String,Value>, depth: Int): Value {
++    if (depth > 80 && callFrame(env) != "") die("Expression evaluation depth limit exceeded")
+     if (depth > 80) unsupported("expression depth")
+     val s = input.trim()
+     val a = s.toCharArray()
+     if (a.size == 0) return nothing()
+-    if (env.contains(s)) return resolve(env,s)
++    val key = if (env.contains("\0call")) bindingKey(s,env) else s.clone()
++    if (env.contains(key)) return resolve(env,key)
+     if (s == "should_bold") {
+         if (!env.contains("\0bold-if")) return flagValue(false)
+         val condition = resolve(env,"\0bold-if")
+@@ -308,6 +322,8 @@
+         val op = if (splitAt.op == " div ") "/" else splitAt.op.clone()
+         val left = segment(a,0,i).trim()
+         val right = segment(a,i+splitAt.op.byteLength(),a.size)
++        if (op == "->") return lambdaValue(left,right,&env)
++        if (standalone && op == "=") return defineEval(left,right,&env,depth)
+         if (op == "=") {
+             val value = evalExpression(right,&env,depth+1)
+             env[left] = dup(value)
+@@ -315,17 +331,38 @@
+         }
+         if (op == " if ") {
+             val args = right.toCharArray()
+-            val other = locate(args," else ").at
++            val other = scanExpression(args," else ",standalone).at
+             val test = if (other < 0) right.clone() else segment(args,0,other)
+             if (expressionTruth(evalExpression(test,&env,depth+1),env)) return evalExpression(left,&env,depth+1)
+             if (other < 0) return nothing()
+             return evalExpression(segment(args,other+6,args.size),&env,depth+1)
+         }
+-        val x = evalExpression(left,&env,depth+1)
++        if (standalone && op == ";" && parameterName(left)) {
++            val previous = bindingKey(left,env)
++            val assign = scanExpression(right.toCharArray(),"",true)
++            if (assign.op == "=" && !env.contains(previous) && before(right,"=").trim() == left) {
++                val frame = callFrame(env)
++                env[frame+left] = nothing()
++            }
++        }
++        if (op == "==~") {
++            val mask = evalExpression(right,&env,depth+1)
++            if (mask.kind != 5) unsupported("expected a regexp")
++            val value = evalExpression(left,&env,depth+1)
++            return extractMask(mask.text,stringOf(value),&env)
++        }
++        var x = evalExpression(left,&env,depth+1)
+         if (standalone && op == ";" && right.trim() == "") return x
++        if (op == ".") {
++            if (x.kind == 14 && x.text == "options") return evalReportOption(right.trim(),env)
++            if (x.kind == 14) unsupported("account member")
++            val line = "("+renderBody(left,0,false)+"."+renderBody(right,0,false)+")"
++            evalErrorHeader(line,line.byteLength(),0)
++            die("Left operand does not evaluate to an object")
++        }
+         if (op == "?") {
+             val args = right.toCharArray()
+-            val colon = locate(args,":")
++            val colon = scanExpression(args,":",standalone)
+             if (colon.at < 0) unsupported("conditional")
+             val branch = if (expressionTruth(x,env)) segment(args,0,colon.at) else segment(args,colon.at+1,args.size)
+             return evalExpression(branch,&env,depth+1)
+@@ -333,8 +370,19 @@
+         if ((op == "&&" || op == "&" || op == " and ") && !expressionTruth(x,env)) return flagValue(false)
+         val either = op == "||" || op == "|" || op == " or "
+         if (either && expressionTruth(x,env)) return if (standalone) x else flagValue(true)
+-        val y = evalExpression(right,&env,depth+1)
++        var y = evalExpression(right,&env,depth+1)
+         if (op == ";" || (standalone && (either || op == "&&" || op == "&" || op == " and "))) return y
++        if (standalone) badTypes(op,x,y,s)
++        if (x.kind == 15) x = scalarValue(x.n,1L,0)
++        if (y.kind == 15) y = scalarValue(y.n,1L,0)
++        if (standalone && op == "+" && x.kind == 0) return y
++        if (standalone && (op == "+" || op == "-") && y.kind == 0) return x
++        if (standalone && op == "-" && x.kind == 0 && (scalar(y) || y.kind == 1))
++            return evalProduct(y,"*",num(-1000000000L))
++        if (x.kind == 14 || y.kind == 14) {
++            if ((op == "==" || op == "!=") && (x.kind == 0 || y.kind == 0)) return flagValue(op == "!=")
++            unsupported("scope operator "+op)
++        }
+         if ((x.kind == 11 || y.kind == 11) && precedence(op) == 6 && op != "=~" && op != "!~")
+             return sequenceCompare(x,op,y,env)
+         if (standalone && x.kind == 11 && (op == "+" || op == "*")) return sequenceOperation(x,op,y,&env)
+@@ -371,12 +419,18 @@
+     if (s == "true") return flagValue(true)
+     if (s == "false") return flagValue(false)
+     if (s == "null") return nothing()
++    if (standalone && (s == "amount_expr" || s == "total_expr")) return text("")
+     if (s.startsWith("!") || s.startsWith("not ")) {
+         val start = if (s.startsWith("!")) 1 else 4
+         return flagValue(!expressionTruth(evalExpression(rest(s,start),&env,depth+1),env))
+     }
+     if (s.startsWith("-")) {
+         val v = evalExpression(rest(s,1),&env,depth+1)
++        if (standalone && v.kind == 4) return flagValue(!truth(v))
++        if (standalone && v.kind == 0) return v
++        if (standalone && (v.kind == 3 || v.kind == 12)) negateDate(s,v,env)
++        if (v.kind == 15) return evalInteger(-v.n)
++        if (v.kind == 14) unsupported("scope negation")
+         if (v.kind == 10) return Value(10,v.text.clone(),-v.n,v.style)
+         if (v.kind == 9) return balanceOperation("*",v,num(-1000000000L),&env)
+         if (v.kind == 7 || v.kind == 8) return quoteDelta(resolve(env,"\0prior"),resolve(env,"\0price"),-v.n,v.kind)
+@@ -394,21 +448,44 @@
+         val raw = cut(s,1,s.byteLength()-1)
+         return if (standalone) evalLiteral(raw,true,&env) else valOf(amount(raw,"",false))
+     }
++    if (standalone && s.endsWith(")")) {
++        val call = scanExpression(a,"call",true)
++        if (call.at > 0) {
++            val callee = segment(a,0,call.at).trim()
++            val keyName = bindingKey(callee,env)
++            if (callee.startsWith("(") || env.contains(keyName)) {
++                val fn = evalExpression(callee,&env,depth+1)
++                val raw = segment(a,call.at+1,a.size-1)
++                if (fn.kind == 13) return callEval(fn,callee,raw,&env,depth)
++                if (raw.trim() != "" && (fn.kind == 1 || fn.kind == 2 || fn.kind == 10))
++                    invalidCallee(callee,raw,fn,env)
++            }
++        }
++    }
+     if (a[0] == '(' && s.endsWith(")")) return evalExpression(cut(s,1,s.byteLength()-1),&env,depth+1)
++    if (standalone && (s.startsWith("options.") || s.startsWith("options()."))) return evalReportOption(s,env)
+     if (s.contains("(") && s.endsWith(")")) {
+         val name = before(s,"(").trim()
+         var tail = drop(after(s,"("),1)
++        if (standalone && evalReportCall(name)) return evalReportFunction(name,tail.trim(),&env,depth)
+         if (name == "should_bold" && tail.trim() == "") return evalExpression(name,&env,depth+1)
+         var args: MutableList<Value> = mutableListOf()
+         while (tail != "") {
+             val chars = tail.toCharArray()
+-            val comma = locate(chars,",")
++            val comma = scanExpression(chars,",",standalone)
+             val arg = if (comma.at < 0) tail.clone() else segment(chars,0,comma.at)
+             if (name == "ansify_if" && args.size == 1) args.add(colorArgument(arg,&env,depth+1))
+-            else args.add(evalExpression(arg,&env,depth+1))
++            else {
++                val value = evalExpression(arg,&env,depth+1)
++                if (value.kind == 15) args.add(scalarValue(value.n,1L,0))
++                else args.add(value)
++            }
+             if (comma.at < 0) break
+             tail = segment(chars,comma.at+1,chars.size)
+         }
++        if (standalone && args.size == 1) checkRounding(name,args[0],env)
++        if (standalone && name == "account") return evalAccount(args,env)
++        if (standalone && args.size > 0 && args[0].kind == 14) return evalScopeCall(name,args[0],env)
+         if (args.size > 0 && args[0].kind == 9 &&
+             (name == "abs" || name == "round" || name == "roundto" || name == "floor" || name == "ceiling")) {
+             val scale = if (args.size > 1) dup(args[1]) else nothing()
+@@ -421,6 +498,7 @@
+         }
+         if (standalone && name == "unround" && args.size > 1) return sequenceValue(args,&env)
+         if (standalone && evalTextCall(name,args)) return evalTextFunction(name,args,&env,depth)
++        if (standalone && args.size == 0) return evalExpression(name,&env,depth+1)
+         return function(name,args,env)
+     }
+     if (digit(a[0]) || a[0] == '$' || a[0] == '.' || s.contains(" ") || (standalone && digit(a[a.size-1]))) {
+@@ -431,6 +509,7 @@
+         }
+         return valOf(amount(s,"",false))
+     }
++    if (standalone) return evalReportOption(s,env)
+     unsupported("expression "+s)
+ }
+
+@@ -459,6 +538,10 @@
+ }
+
+ fun builtin(name: String, x: Value, y: Value, env: MutableMap<String,Value>): Value {
++    if (env.contains("\0eval")) {
++        if (x.kind == 2 && (name == "int" || name == "to_int")) return stringInteger(name,x.text,env)
++        if (x.kind == 2 && name == "to_balance") evalCallError(env,name,x.text,true,"Cannot convert a string to a balance")
++    }
+     if (env.contains("\0eval") && (x.kind == 1 || x.kind == 10) &&
+         (name == "roundto" || name == "truncate" || (name == "truncated" && y.kind == 0) ||
+          name == "int" || name == "to_int" || name == "round" ||
+@@ -631,6 +714,9 @@
+     var env = initial(o)
+     env["\0eval"] = text(o.opt("expr"))
+     if (o.has("--now")) bindEvalClock(o,&env)
++    bindEvalOptions(o.flags,&env)
++    checkEvalSign(o.opt("expr"))
++    checkEvalSyntax(o.opt("expr"),"")
+     val v = evalExpression(o.opt("expr"),&env,0)
+     if (v.kind == 4) println("${v.n}")
+     else if (v.kind == 1 || v.kind == 9) {
+--- a/text/src/ledger/ledger.ko
++++ b/text/src/ledger/ledger.ko
+@@ -235,6 +235,8 @@
+     // Ledger resolves a leading --current using the first --now anywhere in
+     // the options, then freezes each subsequent bound when it is encountered.
+     var pendingCurrent = false
++    var evalOperands = false
++    var valueOptions: MutableList<String> = mutableListOf()
+     // A bundle queues short options in order. Valued options still
+     // consume the next argument, even if that value looks like a bundle.
+     var bundle = arrayOf<Char>()
+@@ -248,11 +250,15 @@
+             arg = args[i].clone()
+             i = i+1
+         }
++        if (cmd == "eval" && !evalOperands && arg == "--") {
++            evalOperands = true
++            continue
++        }
+         if (cmd == "convert" && !arg.startsWith("-")) flags["csv-input"] = arg.clone()
+         else if ((cmd == "template" || cmd == "xact") && !arg.startsWith("-")) {
+             val prev = get(flags,"draft")
+             flags["draft"] = if (prev == "") arg.clone() else prev+"\0"+arg
+-        } else if ((cmd == "period" || cmd == "eval" || cmd == "echo" || cmd == "select") && !arg.startsWith("--")) {
++        } else if ((cmd == "period" || cmd == "eval" || cmd == "echo" || cmd == "select") && (evalOperands || !arg.startsWith("--"))) {
+             val prev = get(flags,"expr")
+             flags["expr"] = if (prev == "") arg.clone() else prev+" "+arg
+         } else if (arg.startsWith("-")) {
+@@ -293,6 +299,10 @@
+                     if (i >= args.size) die("missing value for "+key)
+                     value = args[i].clone()
+                     i = i+1
++                }
++                if ((cmd == "" || cmd == "eval") &&
++                    (key == "--value-expr" || key == "--account-value-expr" || key == "--commodity-value-expr")) {
++                    valueOptions.add(arg+"\0"+value)
+                 }
+                 if (key == "--time-round") {
+                     val seconds = timeRound(value,arg,"")
+@@ -343,6 +353,16 @@
+             } else unsupported("option "+key)
+         } else if (cmd == "") cmd = op(arg)
+         else terms.add(arg.clone())
++    }
++    // A value expression option is parsed but never evaluated by the
++    // eval precommand. Retain its original spelling for error context.
++    if (cmd == "eval") {
++        for (item in valueOptions) {
++            val option = before(item,"\0")
++            val value = after(item,"\0")
++            if (value == "") optionError(option,"No argument provided for "+before(option,"="))
++            checkEvalSyntax(value,option)
++        }
+     }
+     // --revalued-only does not enable revaluation. A later -O restores
+     // quantities and turns it off, while --no-revalued wins in either order.
+--- a/text/src/ledger/masks.ko
++++ b/text/src/ledger/masks.ko
+@@ -27,3 +27,22 @@
+     if (mask.fold) return matches(mask.pattern,foldMask(value))
+     return matches(mask.pattern,value)
+ }
++
++// ==~ returns the first match and any groups. Folding preserves scalar
++// positions, so the returned text retains its original spelling.
++fun extractMask(raw: String, value: String, inout env: MutableMap<String,Value>): Value {
++    val mask = reportMask(raw,false,env.contains("\0fold"))
++    val source = value.toCharArray()
++    val hit = if (mask.fold) captures(mask.pattern,foldMask(value).toCharArray(),0,false,false,false,false)
++        else captures(mask.pattern,source,0,false,false,false,false)
++    if (hit.start < 0) return flagValue(false)
++    var parts = mutableListOf(text(segment(source,hit.start,hit.end)))
++    var i = 0
++    while (i < hit.marks.size) {
++        val start = hit.marks[i]
++        parts.add(text(if (start < 0) "" else segment(source,start,hit.marks[i+1])))
++        i = i+2
++    }
++    if (parts.size == 1) return dup(parts[0])
++    return sequenceValue(parts,&env)
++}

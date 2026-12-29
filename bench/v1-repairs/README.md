@@ -280,6 +280,28 @@ python3 -B bench/v1-repairs/conditional_exit.py "$CLI" "$WORK/eval-probes.json" 
   按 Guide 第 6 章，loop_direct.ko 使用无可达 break 的 loop，编译器可证明末尾不可达。
   这里记录控制流写法差异，不计为编译器故障。两组都检查单文件和项目入口，能构建则验证运行。
 
+### Ledger 自定义函数与作用域
+
+复用独立表达式一节的命令，再运行以下定向对照。
+
+```sh
+python3 -B "$p/ledger_call_checks.py" "$up/bin/ledger" "$WORK/eval-ledger" "$WORK/calls.json"
+python3 -B bench/v1-repairs/book_probes.py "$CLI" "$WORK/ledger-probes.json" --ledger
+```
+
+- 独立 eval 为预命令，不加载 -f 账簿。account 的正则可以匹配空名根账户。
+  这项验证不代表报表中的账户成员查询、别名和多账簿均已等价。
+- 自定义函数和 Lambda 保存形参与未求值的函数体。调用先在调用方求实参，
+  再按参数、局部和调用方的顺序解析绑定。按函数定义隔离自引用累加值。
+  只有字面逗号列表拆为参数，已经算出的序列仍是一个参数。表达式深度至多 80，
+  单次求值最多 4,096 次函数调用。重扫函数体、参数键和保留的局部值会增加时间与内存。
+- 单独区分整数转换、金额、布尔、日期及序列。语法检查在短路求值前执行。
+  未实现完整语法树、所有错误位置、所有运算符组合或任意精度数。
+- 遍历选项时把 Map 字段传给只读辅助函数，避开直接遍历字段的 UnsupportedNode，
+  无须克隆整张表。错误输出前的相邻条件字符串赋值可触发 InvalidModel，
+  改为在各分支内赋值。lowering/assign_exit.ko 和 assign_exit_alt.ko 只差一行，
+  按源码正常运行时应退出 1，测试还检查三个输入分支和两条输出流。未做性能计时。
+
 ### Ledger 终值、精度和预测截止
 
 posting_reports.py 以 202 个已通过的退出码与双流摘要为基线，另要求 ADDED 中九条命令通过。

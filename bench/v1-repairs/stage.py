@@ -148,6 +148,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "b5217f8204d34d481d7861dfb5851221c3a21fb276942891c10cdfbda76572a2")
                     apply(("clox-recording",),
                           "31675935621d2e26fa164fb630f7a826874db1e4752138e522b959e5117f2ff2")
+                    apply(("ledger-calls",),
+                          "9a58ae7b865cee7e59cd38809e2d18909cd96637906dedf4c3a0103c0dff7c04")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
