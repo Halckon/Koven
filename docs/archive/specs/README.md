@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1536：V1 Ledger 函数与调用作用域](1536-v1-ledger-calls.md)。
 - [SPEC-1535：V1 clox 函数调用与录制输入](1535-v1-clox-recording.md)。
 - [SPEC-1534：V1 Ledger 表达式复写](1534-v1-ledger-eval.md)。
 - [SPEC-1533：V1 map-reduce 并发管道事件](1533-v1-mapreduce-events.md)。

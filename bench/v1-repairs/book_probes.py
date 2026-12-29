@@ -96,7 +96,7 @@ def main(cli, output, suite):
         "book": OUTPUTS,
         "goawk": dict.fromkeys(("short_or", "param_or", "param_split"), b"0\n1\n0\n"),
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
-                   "map_iteration": b"USD\n12\n", "map_field": b"ab\n"},
+                   "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]

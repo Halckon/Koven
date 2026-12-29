@@ -1,6 +1,6 @@
 """Replay the pinned independent Ledger eval assertions without invoking a shell.
 
-Usage: ledger_eval_checks.py LEDGER_SOURCE ORIGINAL REWRITE OUTPUT.json
+Usage: ledger_eval_checks.py [--extra] LEDGER_SOURCE ORIGINAL REWRITE OUTPUT.json
 A zero exit checks the exact matched set, not full parity. Unmatched assertions
 and excluded commands remain individually visible in the receipt.
 """
@@ -15,9 +15,10 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-if len(sys.argv) != 5:
+EXTRA = sys.argv[1:2] == ["--extra"]
+if len(sys.argv) != (6 if EXTRA else 5):
     raise SystemExit(__doc__)
-SRC, REF, APP, OUTPUT = (Path(arg).resolve() for arg in sys.argv[1:])
+SRC, REF, APP, OUTPUT = (Path(arg).resolve() for arg in sys.argv[-4:])
 BENCH = HERE
 TEST = SRC / "test"
 sys.path[:0] = [str(BENCH), str(TEST)]
@@ -40,13 +41,19 @@ for path, expected in PIN.items():
 from ledger_cases import OutsideCLI, direct, run_one, tree_digest
 from LedgerHarness import LedgerHarness, sanitized_env
 import RegressTests
+if EXTRA:
+    import ledger_eval_extra
+
 
 def identity(app):
     rev = subprocess.check_output(["git", "-C", SRC, "rev-parse", "HEAD"], text=True).strip()
     if rev != REV or tree_digest(SRC) != TREE:
         raise ValueError("Ledger checkout or fixture tree changed")
+    inputs = list(PIN)
+    if EXTRA:
+        inputs.extend((Path(ledger_eval_extra.__file__), Path("/bin/cat"), Path("/usr/bin/tail")))
     return dict(revision=rev, fixture_tree=TREE, original=digest(REF), candidate=digest(app), driver=digest(Path(__file__)),
-                pinned={p.name:digest(p) for p in PIN}, now=RegressTests.NOW,
+                pinned={p.name:digest(p) for p in inputs}, now=RegressTests.NOW,
                 tz=sanitized_env()["TZ"], python=sys.version.split()[0])
 
 def select(command):
@@ -131,10 +138,10 @@ def inventory():
 def replay(rows, side, app):
     by_source = {}
     for row in rows:
-        if "reason" not in row:
+        if ("reason" in row) == EXTRA:
             by_source.setdefault(row["source"], {})[row["end_line"]] = row
     with tempfile.TemporaryDirectory(dir=OUTPUT.parent) as folder:
-        h = Commands(app, SRC, timeout=5)
+        h = ledger_eval_extra.Extra(app, SRC) if EXTRA else Commands(app, SRC, timeout=5)
         h.folder = folder
         RegressTests.harness = h
         for name, targets in by_source.items():
@@ -144,7 +151,10 @@ def replay(rows, side, app):
                         row = targets.pop(entry.line_num)
                         if case.command.strip() != row["command"] or case.exitcode != row["expected"]:
                             raise ValueError(("changed command", row["id"]))
-                        h.expected_words = ["-f", str(entry.filename.resolve()), *row["words"]]
+                        if EXTRA:
+                            h.prepare(row, entry, folder)
+                        else:
+                            h.expected_words = ["-f", str(entry.filename.resolve()), *row["words"]]
                         row[side] = {}
                         run_one(entry, case, h, row[side])
                         row[side].pop("diff", None)
@@ -165,6 +175,8 @@ def main(app):
     replay(rows, "candidate", app)
     if info != identity(app):
         raise ValueError("replay inputs changed")
+    if EXTRA:
+        return ledger_eval_extra.finish(info, signature, [r for r in rows if "reason" in r], OUTPUT)
     summary = Counter()
     for row in rows:
         if "reason" in row:
@@ -182,7 +194,7 @@ def main(app):
                   outcomes_sha256=fingerprint, rows=rows)
     OUTPUT.write_text(json.dumps(result, ensure_ascii=False, indent=2)+"\n")
     print("Ledger eval", dict(summary), "outcomes", fingerprint)
-    if summary["reference_failed"] or fingerprint != "bda5bb822a31702550ad6dd71e53e4f677c0e2d75cb1fb63af882803b76a74e4":
+    if summary["reference_failed"] or fingerprint != "bb97e8ea9a3047df20ae191895d94d4b69e1a53ee3a70a5197e546dc544bdcd5":
         raise ValueError("Ledger eval outcome drift, inspect individual assertions")
 
 
