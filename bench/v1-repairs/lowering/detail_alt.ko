@@ -1,0 +1,17 @@
+import koven.io.stderr
+import koven.system.exitProcess
+
+fun report(message: String): Unit {
+    val result = stderr.write(message)
+    if (result is Err) exitProcess(2)
+}
+
+fun fail(message: String, flag: Boolean): Nothing {
+    val detail = if (flag) "error: " + message else ""
+    report(detail+message)
+    exitProcess(1)
+}
+
+fun main(args: Array<String>) {
+    fail("invalid\n", args.size == 0)
+}

@@ -1,0 +1,13 @@
+class Item(val n: Int)
+class Entry(val name: String, val posts: MutableList<Item>)
+
+fun show(name: String, x: Item): Unit { println(name+x.n.toString()) }
+fun single(e: Entry, j: Int): Unit { show(e.name,e.posts[j]) }
+fun first(entries: MutableList<Entry>, i: Int, j: Int): Unit {
+    single(entries[i],j)
+}
+fun main(): Unit {
+    val items = mutableListOf(Item(42))
+    val entries = mutableListOf(Entry("lot",items))
+    first(entries,0,0)
+}

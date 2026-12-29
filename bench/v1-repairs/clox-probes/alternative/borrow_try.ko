@@ -1,0 +1,19 @@
+class Node(val items: MutableList<Int>)
+
+fun read(n: Int): Result<Int,Int> = Ok(n)
+
+fun collect(node: Node): Result<Int,Int> {
+    borrow val items = node.items
+    if (node.items.size > 0) {
+        return Ok(items.size)
+    }
+    val n = read(0)?
+    return Ok(n)
+}
+
+fun main(): Unit {
+    val r = collect(Node(mutableListOf(1,2,3)))
+    if (r is Ok) println("${r.success}")
+    val z = collect(Node(mutableListOf<Int>()))
+    if (z is Ok) println("${z.success}")
+}

@@ -1,0 +1,270 @@
+--- a/text/src/jq/framing.ko
++++ b/text/src/jq/framing.ko
+@@ -35,7 +35,7 @@
+         var end = if (seq) pos else chars.size
+         while (end < chars.size && chars[end].code != 30) { end = end+1 }
+         val part = segment(chars,pos,end).toCharArray()
+-        var reader = Reader(0,empty(),"",o.flag("E"))
++        var reader = Reader(0,empty(),"",o.flag("E"),false)
+         reader.skip(part)
+         while (reader.pos < part.size) {
+             val v = reader.read(part,&p,0)
+--- a/text/src/jq/json.ko
++++ b/text/src/jq/json.ko
+@@ -1,5 +1,8 @@
+ package jq
+ import wire.quote
++import wire.asByte
++import wire.asBytes
++import wire.isByte
+ import koven.text.*
+ import numbers.number
+ import koven.algorithms.*
+@@ -29,14 +32,16 @@
+ }
+
+ // Decode both source literals and JSON strings, joining surrogate pairs.
+-fun unpack(a: Array<Char>, begin: Int, end: Int): String? {
++fun unpack(a: Array<Char>, begin: Int, end: Int, marked: Boolean): String? {
+     var chars: MutableList<Char> = mutableListOf()
++    var restore = false
+     var i = begin
+     while (i < end) {
+         val c = a[i]
+         i = i+1
+         if (c.code < 32) return null
+         if (c != '\\') {
++            if (marked && isByte(c)) restore = true
+             chars.add(c)
+             continue
+         }
+@@ -60,12 +65,18 @@
+                 code = 65536+(code-55296)*1024+tail-56320
+                 i = i+6
+             } else if (code >= 56320 && code < 57344) code = 65533
+-            chars.add(Char(code))
++            // An escaped private-use scalar must survive as real UTF-8 even
++            // if its value is also used internally to represent a raw byte.
++            if (marked && isByte(Char(code))) {
++                for (byte in Char(code).toString().toBytes()) { chars.add(asByte(byte.toInt())) }
++                restore = true
++            } else chars.add(Char(code))
+         } else return null
+     }
+-    return buildString { b ->
++    val text = buildString { b ->
+         for (c in chars) { b.append(c) }
+     }
++    return if (restore) unicode(asBytes(text),true) else text
+ }
+
+ fun endOfNumber(a: Array<Char>, start: Int): Int {
+@@ -84,7 +95,7 @@
+     return i
+ }
+
+-class Reader(var pos: Int, var path: MutableList<Int>, var reason: String, val tracing: Boolean) {
++class Reader(var pos: Int, var path: MutableList<Int>, var reason: String, val tracing: Boolean, val marked: Boolean) {
+     inout fun skip(a: Array<Char>): Unit {
+         while (this.pos < a.size && space(a[this.pos])) { this.pos = this.pos+1 }
+     }
+@@ -96,7 +107,7 @@
+         while (this.pos < a.size) {
+             val c = a[this.pos]
+             this.pos = this.pos+1
+-            if (c == '"') return unpack(a,begin,this.pos-1)
++            if (c == '"') return unpack(a,begin,this.pos-1,this.marked)
+             if (c == '\\') this.pos = this.pos+1
+         }
+         return null
+@@ -194,7 +205,7 @@
+
+ fun parseJson(inout p: Pool, s: String): Int {
+     val a = s.toCharArray()
+-    var reader = Reader(if (a.size > 0 && a[0].code == 65279) 1 else 0,empty(),"",false)
++    var reader = Reader(if (a.size > 0 && a[0].code == 65279) 1 else 0,empty(),"",false,false)
+     val id = reader.read(a,&p,0)
+     reader.skip(a)
+     if (reader.pos != a.size) return -1
+--- a/text/src/jq/main.ko
++++ b/text/src/jq/main.ko
+@@ -6,6 +6,7 @@
+ import runes.scalar
+ import runes.width
+ import wire.quote
++import wire.markedText
+
+ fun die(code: Int, message: String): Nothing {
+     val result = stderr.write("jq: "+message+"\n")
+@@ -110,17 +111,19 @@
+         } else if (more && (s == "--arg" || s == "--argjson" || s == "--rawfile" || s == "--slurpfile")) {
+             if (i+1 >= args.size) die(2,"missing argument")
+             val key = "$"+args[i]
+-            val value = args[i+1].clone()
+-            var v = -1
+-            if (s == "--arg") v = p.str(value.clone())
+-            else if (s == "--argjson") v = parseJson(&p,value)
+-            else if (s == "--rawfile") v = p.str(read(value))
+-            else {
+-                val data = input(&p,read(value),false)
+-                v = p.array(data)
+-            }
+-            if (v < 0) die(2,"invalid JSON text passed to "+s)
++            // Named options bind once. A shadowed argument consumes both
++            // tokens without opening a file or parsing a JSON value.
+             if (p.lookup(o.env,key) < 0) {
++                val value = args[i+1].clone()
++                var v = -1
++                if (s == "--arg") v = p.str(value.clone())
++                else if (s == "--argjson") v = parseJson(&p,value)
++                else if (s == "--rawfile") v = p.str(readData(value,s))
++                else {
++                    val data = records(&p,readData(value,s),false,true)
++                    v = p.array(data)
++                }
++                if (v < 0) die(2,"invalid JSON text passed to "+s)
+                 put(&labels,&values,args[i].clone(),v)
+                 o.env = p.bind(o.env,key,v,-1,-1)
+             }
+@@ -145,7 +148,7 @@
+                 }
+             }
+         } else if (!filter) {
+-            o.filter = if (o.flag("f")) read(s) else s.clone()
++            o.filter = s.clone()
+             filter = true
+         } else if (positional == 1) extras.add(p.str(s.clone()))
+         else if (positional == 2) {
+@@ -159,6 +162,12 @@
+     val bindings = p.obj(mutableListOf("named","positional"),mutableListOf(named,positions))
+     o.env = p.bind(o.env,"$ARGS",bindings,-1,-1)
+     if (!filter) o.filter = "."
++    // -f can follow its operand. Named options must finish parsing
++    // before the program file is opened, including when it is stdin.
++    if (o.flag("f") && !o.flag("X")) {
++        val program = readData(o.filter,"-f")
++        o.filter = program
++    }
+     if (!explicit && home != "" && !o.flag("X")) {
+         val path = home+"/.jq"
+         val config = File.readText(path,8388608)
+@@ -172,7 +181,14 @@
+     return o
+ }
+
+-fun input(inout p: Pool, text: String, raw: Boolean): MutableList<Int> {
++fun input(inout p: Pool, text: String, raw: Boolean): MutableList<Int> =
++    records(&p,text,raw,false)
++
++fun atomChar(c: Char): Boolean =
++    !space(c) && c != '"' && c != '[' && c != '{'
++
++// A malformed --slurpfile is an option failure, before filter execution.
++fun records(inout p: Pool, text: String, raw: Boolean, slurpFile: Boolean): MutableList<Int> {
+     val chars = text.toCharArray()
+     var data = empty()
+     if (raw) {
+@@ -187,11 +203,17 @@
+         }
+         if (start < i) data.add(p.str(segment(chars,start,i)))
+     } else {
+-        var r = Reader(if (chars.size > 0 && chars[0].code == 65279) 1 else 0,empty(),"",false)
++        var r = Reader(if (chars.size > 0 && chars[0].code == 65279) 1 else 0,empty(),"",false,slurpFile)
+         r.skip(chars)
+         while (r.pos < chars.size) {
++            val start = chars[r.pos]
+             val id = r.read(chars,&p,0)
+-            if (id < 0) die(5,"parse error: Invalid JSON")
++            if (id < 0) die(if (slurpFile) 2 else 5,"parse error: Invalid JSON")
++            // A quote or container delimits both adjacent values. Without
++            // either delimiter, "1true" is a single malformed literal.
++            if (slurpFile && r.pos < chars.size && atomChar(start) && atomChar(chars[r.pos])) {
++                die(2,"parse error: Invalid JSON")
++            }
+             data.add(id)
+             r.skip(chars)
+         }
+@@ -199,7 +221,23 @@
+     return data
+ }
+
+-fun unicode(data: Array<UByte>): String {
++// For each complete string jq replaces an invalid sequence once,
++// stopping before a non-continuation byte or consuming a truncated tail.
++fun invalidWidth(data: Array<UByte>, i: Int): Int {
++    val lead = data[i].toInt()
++    if (lead < 194 || lead > 244) return 1
++    val size = if (lead < 224) 2 else if (lead < 240) 3 else 4
++    if (data.size-i < size) return data.size-i
++    var n = 1
++    while (n < size && i+n < data.size) {
++        val next = data[i+n].toInt()
++        if (next < 128 || next >= 192) break
++        n = n+1
++    }
++    return n
++}
++
++fun unicode(data: Array<UByte>, groupInvalid: Boolean): String {
+     val text = decodeUtf8(data)
+     if (text is Ok) return text.success
+     return buildString { b ->
+@@ -207,15 +245,16 @@
+         while (i < data.size) {
+             val c = scalar(data,i)
+             b.append(if (c < 0) Char(65533) else Char(c))
+-            i = i+width(c)
+-        }
+-    }
+-}
+-
+-fun readData(path: String): String {
+-    val contents = File.readBytes(if (path == "-") "/dev/stdin" else path.clone(),67108864)
++            i = i+(if (c < 0 && groupInvalid) invalidWidth(data,i) else width(c))
++        }
++    }
++}
++
++fun readData(path: String, option: String): String {
++    val contents = File.readBytes(path,67108864)
+     return when (contents) {
+-        is Ok -> unicode(contents.success)
++        // Keep bytes reversible until Reader has validated and unescaped each string.
++        is Ok -> if (option == "--slurpfile") markedText(contents.success) else unicode(contents.success,option != "")
+         is Err -> die(2,contents.error.description)
+     }
+ }
+@@ -236,7 +275,8 @@
+     val name = if (file == "-") "<stdin>" else file.clone()
+     val label = p.str(name)
+     p.context.last = label
+-    val text = readData(file)
++    // Only a positional input operand treats "-" as standard input.
++    val text = readData(if (file == "-") "/dev/stdin" else file.clone(),"")
+     if (o.flag("R")) {
+         val total = lineCount(text.toCharArray())
+         p.context.line = total
+--- a/text/src/jq/modules.ko
++++ b/text/src/jq/modules.ko
+@@ -140,6 +140,10 @@
+         aliases.add(alias)
+     }
+     if (q.issue != "") return UnitInfo(0,0)
++    if (depth == 0 && q.peek() == ":eof") {
++        q.note("Top-level program not given (try \".\")")
++        return UnitInfo(0,0)
++    }
+     var code = parse(&q)
+     if (q.issue != "") return UnitInfo(0,0)
+     var defs = empty()
+--- a/text/src/jq/scanner.ko
++++ b/text/src/jq/scanner.ko
+@@ -42,7 +42,7 @@
+     while (i < a.size) {
+         val c = a[i]
+         if (c == '"' || (c == '\\' && i+1 < a.size && a[i+1] == '(')) {
+-            val s = unpack(a,start,i)
++            val s = unpack(a,start,i,false)
+             val pos = begin+1
+             if (s == null) {
+                 out.add(Token(":invalid",escapeMessage(a,begin,i),pos))

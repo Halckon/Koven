@@ -1,0 +1,492 @@
+--- /dev/null
++++ b/text/src/jq/file_error.ko
+@@ -0,0 +1,38 @@
++package jq
++import koven.text.*
++import wire.isByte
++import koven.io.*
++
++fun optionError(message: String): Nothing {
++    die(2,message+"\nUse jq --help for help with command-line options,\nor see the jq manpage, or online docs  at https://jqlang.github.io/jq")
++}
++
++// Count input bytes after the optional BOM. Invalid bytes are represented
++// by marked scalars until a complete JSON string can be unescaped.
++fun fileLocation(a: Array<Char>, end: Int): String {
++    var col = 0
++    var i = if (a.size > 0 && a[0].code == 65279) 1 else 0
++    while (i < end && i < a.size) {
++        val c = a[i]
++        if (c == '\n') col = 0
++        else if (c.code < 128 || isByte(c)) col = col+1
++        else col = col+c.toString().byteLength()
++        i = i+1
++    }
++    return " at line "+lineAt(a,end).toString()+", column "+col.toString()
++}
++
++fun fileProblem(a: Array<Char>, pos: Int, reason: String): String {
++    if (reason != "") return reason+fileLocation(a,pos)
++    if (pos >= a.size) return "Unfinished JSON term at EOF"+fileLocation(a,a.size)
++    return "Invalid JSON"+fileLocation(a,pos+1)
++}
++
++// File.readBytes reports a directory as Other. A zero-entry listing
++// distinguishes an empty directory and stops at the first actual entry.
++fun fileFailure(path: String, fallback: String): String {
++    val entries = Directory.list(path,0)
++    if (entries is Ok) return "It's a directory"
++    if (entries.error.kind == IoErrorKind.LimitExceeded) return "It's a directory"
++    return fallback.clone()
++}
+--- a/text/src/jq/json.ko
++++ b/text/src/jq/json.ko
+@@ -32,14 +32,17 @@
+ }
+
+ // Decode both source literals and JSON strings, joining surrogate pairs.
+-fun unpack(a: Array<Char>, begin: Int, end: Int, marked: Boolean): String? {
++fun unpack(a: Array<Char>, begin: Int, end: Int, marked: Boolean, inout problem: String): String? {
+     var chars: MutableList<Char> = mutableListOf()
+     var restore = false
+     var i = begin
+     while (i < end) {
+         val c = a[i]
+         i = i+1
+-        if (c.code < 32) return null
++        if (c.code < 32) {
++            problem = "Invalid string: control characters from U+0000 through U+001F must be escaped"
++            return null
++        }
+         if (c != '\\') {
+             if (marked && isByte(c)) restore = true
+             chars.add(c)
+@@ -57,11 +60,16 @@
+         else if (esc == 'u') {
+             var code = four(a,i,end)
+             i = i+4
+-            if (code < 0) return null
++            if (code < 0) {
++                problem = if (i > end) "Invalid \\uXXXX escape" else "Invalid characters in \\uXXXX escape"
++                return null
++            }
+             if (code >= 55296 && code < 56320) {
++                problem = "Invalid \\uXXXX\\uXXXX surrogate pair escape"
+                 if (i+6 > end || a[i] != '\\' || a[i+1] != 'u') return null
+                 val tail = four(a,i+2,end)
+                 if (tail < 56320 || tail >= 57344) return null
++                problem = ""
+                 code = 65536+(code-55296)*1024+tail-56320
+                 i = i+6
+             } else if (code >= 56320 && code < 57344) code = 65533
+@@ -71,7 +79,10 @@
+                 for (byte in Char(code).toString().toBytes()) { chars.add(asByte(byte.toInt())) }
+                 restore = true
+             } else chars.add(Char(code))
+-        } else return null
++        } else {
++            problem = "Invalid escape"
++            return null
++        }
+     }
+     val text = buildString { b ->
+         for (c in chars) { b.append(c) }
+@@ -107,10 +118,39 @@
+         while (this.pos < a.size) {
+             val c = a[this.pos]
+             this.pos = this.pos+1
+-            if (c == '"') return unpack(a,begin,this.pos-1,this.marked)
++            if (c == '"') {
++                var issue = ""
++                val decoded = unpack(a,begin,this.pos-1,this.marked,&issue)
++                if (this.marked) this.reason = issue
++                return decoded
++            }
+             if (c == '\\') this.pos = this.pos+1
+         }
++        if (this.marked) this.reason = "Unfinished string at EOF"
+         return null
++    }
++
++    // A second value after a key or value is reported when jq recognizes
++    // it. An atom can finish at EOF, a string finishes at its closing quote.
++    inout fun missingSeparator(a: Array<Char>, inout p: Pool, depth: Int): Unit {
++        val next = a[this.pos]
++        if (next == '}' || next == ',' || next == ']' || next == ':') {
++            this.pos = this.pos+1
++            this.reason = if (next == ']') "Unmatched ']'"
++                else if (next == ':') "':' not as part of an object" else "Objects must consist of key:value pairs"
++            return
++        }
++        var eof = false
++        if (next == '[' || next == '{') this.pos = this.pos+1
++        else {
++            val extra = this.read(a,&p,depth+1)
++            if (extra < 0) return
++            if (atomChar(next)) {
++                if (this.pos == a.size) eof = true
++                else this.pos = this.pos+1
++            }
++        }
++        this.reason = if (eof) "Expected separator between values at EOF" else "Expected separator between values"
+     }
+
+     inout fun read(a: Array<Char>, inout p: Pool, depth: Int): Int {
+@@ -131,14 +171,32 @@
+             var items = empty()
+             while (this.pos < a.size && a[this.pos] != end) {
+                 if (items.size > 0) {
+-                    if (a[this.pos] != ',') return -1
++                    if (a[this.pos] != ',') {
++                        if (this.marked) this.missingSeparator(a,&p,depth)
++                        return -1
++                    }
+                     this.pos = this.pos+1
+                     this.skip(a)
+                 }
++                if (this.marked && this.pos < a.size && a[this.pos] == end) {
++                    this.pos = this.pos+1
++                    this.reason = if (obj) "Expected another key-value pair" else "Expected another array element"
++                    return -1
++                }
+                 if (obj) {
++                    if (this.marked && this.pos < a.size && a[this.pos] != '"') {
++                        val other = this.read(a,&p,depth+1)
++                        if (other < 0) return -1
++                        this.skip(a)
++                        if (this.pos < a.size) {
++                            this.reason = if (a[this.pos] == ':') "Object keys must be strings" else "Objects must consist of key:value pairs"
++                            this.pos = this.pos+1
++                        }
++                        return -1
++                    }
+                     val key = this.string(a)
+                     if (key == null) {
+-                        if (this.pos < a.size) {
++                        if (this.pos < a.size && this.reason == "") {
+                             val whereKey = if (items.size == 0) "'{'" else "',' in object"
+                             this.reason = "Expected string key after "+whereKey+", not '"+a[this.pos].toString()+"'"
+                         }
+@@ -147,7 +205,8 @@
+                     if (this.tracing) this.path.add(p.str(key.clone()))
+                     this.skip(a)
+                     if (this.pos >= a.size || a[this.pos] != ':') {
+-                        this.reason = "Objects must consist of key:value pairs"
++                        if (!this.marked) this.reason = "Objects must consist of key:value pairs"
++                        else if (this.pos < a.size) this.missingSeparator(a,&p,depth)
+                         return -1
+                     }
+                     this.pos = this.pos+1
+@@ -173,7 +232,33 @@
+             if (obj) return p.obj(keys,items)
+             return p.array(items)
+         }
++        if (!this.marked) return this.atom(a,&p)
++        if (!atomChar(c)) {
++            this.pos = this.pos+1
++            this.reason = if (c == ',') "Expected value before ','"
++                else if (c == ':') "Expected string key before ':'" else "Unmatched '"+c.toString()+"'"
++            return -1
++        }
++        // File literals stop at structural tokens, even inside arrays.
++        // Never accept a parsed prefix such as the 1 in 1true.
++        val begin = this.pos
++        val id = this.atom(a,&p)
++        if (id >= 0 && (this.pos == a.size || !atomChar(a[this.pos]))) return id
++        while (this.pos < a.size && atomChar(a[this.pos])) { this.pos = this.pos+1 }
++        val keyword = c == 't' || c == 'f' || (c == 'n' && begin+1 < this.pos && a[begin+1] == 'u')
++        this.reason = if (keyword) "Invalid literal" else "Invalid numeric literal"
++        if (this.pos == a.size) this.reason = this.reason+" at EOF"
++        else this.pos = this.pos+1
++        return -1
++    }
++
++    inout fun atom(a: Array<Char>, inout p: Pool): Int {
++        if (this.marked && a[this.pos] == '+') {
++            this.pos = this.pos+1
++            if (this.pos == a.size || (!digit(a[this.pos]) && a[this.pos] != '.')) return -1
++        }
+         val start = this.pos
++        val c = a[start]
+         val sign = c == '-'
+         val at = if (sign) start+1 else start
+         if (at < a.size && (a[at] == 'n' || a[at] == 'N' || a[at] == 'i' || a[at] == 'I')) {
+--- a/text/src/jq/main.ko
++++ b/text/src/jq/main.ko
+@@ -109,7 +109,10 @@
+             p.root = segment(chars,2,chars.size)
+             p.context.libraries.add(segment(chars,2,chars.size))
+         } else if (more && (s == "--arg" || s == "--argjson" || s == "--rawfile" || s == "--slurpfile")) {
+-            if (i+1 >= args.size) die(2,"missing argument")
++            if (i+1 >= args.size) {
++                val kind = if (s == "--arg") "value" else if (s == "--argjson") "text" else "filename"
++                optionError(s+" takes two parameters (e.g. "+s+" varname "+kind+")")
++            }
+             val key = "$"+args[i]
+             // Named options bind once. A shadowed argument consumes both
+             // tokens without opening a file or parsing a JSON value.
+@@ -118,12 +121,16 @@
+                 var v = -1
+                 if (s == "--arg") v = p.str(value.clone())
+                 else if (s == "--argjson") v = parseJson(&p,value)
+-                else if (s == "--rawfile") v = p.str(readData(value,s))
+                 else {
+-                    val data = records(&p,readData(value,s),false,true)
+-                    v = p.array(data)
++                    val context = "Bad JSON in "+s+" "+args[i]+" "+value+": "
++                    val contents = readData(value,s,context)
++                    if (s == "--rawfile") v = p.str(contents)
++                    else {
++                        val data = records(&p,contents,false,context)
++                        v = p.array(data)
++                    }
+                 }
+-                if (v < 0) die(2,"invalid JSON text passed to "+s)
++                if (v < 0) optionError("invalid JSON text passed to "+s)
+                 put(&labels,&values,args[i].clone(),v)
+                 o.env = p.bind(o.env,key,v,-1,-1)
+             }
+@@ -165,7 +172,7 @@
+     // -f can follow its operand. Named options must finish parsing
+     // before the program file is opened, including when it is stdin.
+     if (o.flag("f") && !o.flag("X")) {
+-        val program = readData(o.filter,"-f")
++        val program = readData(o.filter,"-f","")
+         o.filter = program
+     }
+     if (!explicit && home != "" && !o.flag("X")) {
+@@ -182,13 +189,14 @@
+ }
+
+ fun input(inout p: Pool, text: String, raw: Boolean): MutableList<Int> =
+-    records(&p,text,raw,false)
++    records(&p,text,raw,"")
+
+ fun atomChar(c: Char): Boolean =
+-    !space(c) && c != '"' && c != '[' && c != '{'
++    !space(c) && c != '"' && c != '[' && c != '{' && c != ']' && c != '}' && c != ',' && c != ':'
+
+ // A malformed --slurpfile is an option failure, before filter execution.
+-fun records(inout p: Pool, text: String, raw: Boolean, slurpFile: Boolean): MutableList<Int> {
++fun records(inout p: Pool, text: String, raw: Boolean, context: String): MutableList<Int> {
++    val slurpFile = context != ""
+     val chars = text.toCharArray()
+     var data = empty()
+     if (raw) {
+@@ -206,13 +214,10 @@
+         var r = Reader(if (chars.size > 0 && chars[0].code == 65279) 1 else 0,empty(),"",false,slurpFile)
+         r.skip(chars)
+         while (r.pos < chars.size) {
+-            val start = chars[r.pos]
+             val id = r.read(chars,&p,0)
+-            if (id < 0) die(if (slurpFile) 2 else 5,"parse error: Invalid JSON")
+-            // A quote or container delimits both adjacent values. Without
+-            // either delimiter, "1true" is a single malformed literal.
+-            if (slurpFile && r.pos < chars.size && atomChar(start) && atomChar(chars[r.pos])) {
+-                die(2,"parse error: Invalid JSON")
++            if (id < 0) {
++                if (slurpFile) die(2,context+fileProblem(chars,r.pos,r.reason))
++                die(5,"parse error: Invalid JSON")
+             }
+             data.add(id)
+             r.skip(chars)
+@@ -250,12 +255,21 @@
+     }
+ }
+
+-fun readData(path: String, option: String): String {
++fun readData(path: String, option: String, context: String): String {
+     val contents = File.readBytes(path,67108864)
+     return when (contents) {
+         // Keep bytes reversible until Reader has validated and unescaped each string.
+         is Ok -> if (option == "--slurpfile") markedText(contents.success) else unicode(contents.success,option != "")
+-        is Err -> die(2,contents.error.description)
++        is Err -> {
++            if (option == "") die(2,contents.error.description)
++            val problem = when (contents.error.kind) {
++                IoErrorKind.NotFound -> "No such file or directory"
++                IoErrorKind.PermissionDenied -> "Permission denied"
++                IoErrorKind.Other -> fileFailure(path,contents.error.description)
++                else -> contents.error.description.clone()
++            }
++            die(2,context+"Could not open "+path+": "+problem)
++        }
+     }
+ }
+
+@@ -276,7 +290,7 @@
+     val label = p.str(name)
+     p.context.last = label
+     // Only a positional input operand treats "-" as standard input.
+-    val text = readData(if (file == "-") "/dev/stdin" else file.clone(),"")
++    val text = readData(if (file == "-") "/dev/stdin" else file.clone(),"","")
+     if (o.flag("R")) {
+         val total = lineCount(text.toCharArray())
+         p.context.line = total
+--- a/text/src/jq/numeric.ko
++++ b/text/src/jq/numeric.ko
+@@ -22,76 +22,89 @@
+     return segment(a,0,digits)+"e"+sign+segment(a,i+1,a.size)
+ }
+
+-// Preserve decimal precision of source literals independently of the
+-// binary64 arithmetic path. This also preserves trailing significant zeros.
+-fun expanded(s: String): String {
+-    val chars = s.toCharArray()
+-    val negative = chars.size > 0 && chars[0] == '-'
+-    val begin = if (negative) 1 else 0
+-    var j = begin
+-    while (j+1 < chars.size && chars[j] == '0' && digit(chars[j+1])) { j = j+1 }
+-    if (j > begin) return expanded((if (negative) "-" else "")+segment(chars,j,chars.size))
+-    if (negative && chars.size > 1 && chars[1] == '.') return expanded("-0"+segment(chars,1,chars.size))
+-    if (!s.contains("e") && !s.contains("E")) {
+-        if (s.startsWith(".")) return "0"+s
+-        if (s.endsWith(".")) return s+"0"
+-        return s.clone()
++// jq 1.7.1 uses decNumber's base context with 147483648 digits.
++// At Etiny = Emin - precision + 1, round discarded digits half up.
++fun roundTiny(inout digits: MutableList<Char>, drop: Long): Unit {
++    if (drop > digits.size.toLong()) {
++        digits = mutableListOf('0')
++        return
+     }
++    val keep = digits.size-drop.toInt()
++    val up = digits[keep] >= '5'
++    while (digits.size > keep) {
++        val removed = digits.removeLast()
++    }
++    if (up) {
++        var i = keep-1
++        while (i >= 0 && digits[i] == '9') {
++            digits[i] = '0'
++            i = i-1
++        }
++        if (i >= 0) digits[i] = Char(digits[i].code+1)
++        else {
++            digits.add('0')
++            digits[0] = '1'
++        }
++    } else if (keep == 0) digits.add('0')
++}
++
++// number() has checked the syntax. Preserve the decimal coefficient and
++// its trailing zeroes independently of the binary64 arithmetic value.
++fun expanded(s: String, value: Double): String {
+     val a = s.toCharArray()
+     val sign = if (a[0] == '-') "-" else ""
++    var i = if (a[0] == '+' || a[0] == '-') 1 else 0
+     var digits: MutableList<Char> = mutableListOf()
+-    var i = sign.byteLength()
+-    var dot = -1
++    var fraction = false
++    var scale = 0L
+     while (i < a.size && a[i] != 'e' && a[i] != 'E') {
+-        if (a[i] == '.') dot = digits.size
+-        else digits.add(a[i])
++        if (a[i] == '.') fraction = true
++        else {
++            if (fraction) scale = scale-1L
++            if (digits.size > 0 || a[i] != '0') digits.add(a[i])
++        }
+         i = i+1
+     }
+-    if (dot < 0) dot = digits.size
+-    val power = parseInt(segment(a,i+1,a.size))
+-    when (power) {
+-        is Ok -> {
+-            if (power.success > 0 || power.success < -100) {
+-                var k = 0
+-                while (k+1 < digits.size && digits[k] == '0') { k = k+1 }
+-                val exponent = power.success.toLong()+(dot-k-1).toLong()
+-                val mark = if (exponent < 0L) "E" else "E+"
+-                val offset = k
+-                val mantissa = buildString { b ->
+-                    b.append(digits[offset])
+-                    var j = offset+1
+-                    if (j < digits.size) b.append('.')
+-                    while (j < digits.size) {
+-                        b.append(digits[j])
+-                        j = j+1
+-                    }
+-                }
+-                return sign+mantissa+mark+exponent.toString()
+-            }
+-            dot = dot+power.success
++    if (digits.size == 0) digits.add('0')
++    if (i < a.size) {
++        val power = parseInt(segment(a,i+1,a.size))
++        when (power) {
++            is Ok -> scale = scale+power.success.toLong()
++            // Even accounting for the coefficient, this is beyond the
++            // decimal range. Never pass a non-JSON spelling through.
++            is Err -> scale = if (a[i+1] == '-') -4000000000L else 4000000000L
+         }
+-        is Err -> return s.clone()
+     }
+-    var start = 0
+-    while (start+1 < digits.size && digits[start] == '0' && start+1 < dot) { start = start+1 }
+-    val pos = dot
+-    val first = start
++    val tiny = -1147483646L
++    if (scale < tiny) {
++        roundTiny(&digits,tiny-scale)
++        scale = tiny
++    }
++    if (digits[0] == '0' && scale > 999999999L) scale = 999999999L
++    val adjusted = scale+digits.size.toLong()-1L
++    if (adjusted > 999999999L) return floatText(value)
++    val scientific = scale > 0L || adjusted < -6L
++    val point = if (scientific) 1 else adjusted.toInt()+1
+     return buildString { b ->
+         b.append(sign)
+-        var j = first
+-        if (pos <= 0) {
++        if (point <= 0) {
+             b.append("0.")
+-            var pad = pos
++            var pad = point
+             while (pad < 0) {
+                 b.append('0')
+                 pad = pad+1
+             }
+         }
++        var j = 0
+         while (j < digits.size) {
+-            if (j == pos && pos > 0) b.append('.')
++            if (j == point && point > 0) b.append('.')
+             b.append(digits[j])
+             j = j+1
+         }
++        if (scientific) {
++            b.append(if (adjusted > 0L) "E+" else "E")
++            b.append(adjusted.toString())
++        } else b.append("")
+     }
+ }
+
+--- a/text/src/jq/scanner.ko
++++ b/text/src/jq/scanner.ko
+@@ -42,7 +42,8 @@
+     while (i < a.size) {
+         val c = a[i]
+         if (c == '"' || (c == '\\' && i+1 < a.size && a[i+1] == '(')) {
+-            val s = unpack(a,start,i,false)
++            var issue = ""
++            val s = unpack(a,start,i,false,&issue)
+             val pos = begin+1
+             if (s == null) {
+                 out.add(Token(":invalid",escapeMessage(a,begin,i),pos))
+--- a/text/src/jq/value.ko
++++ b/text/src/jq/value.ko
+@@ -113,9 +113,8 @@
+     inout fun literal(s: String): Int {
+         val value = number(s)
+         if (value.kind != 1 && value.kind != 2) return -1
+-        val text = expanded(s)
+-        val result = if (text != s) number(text).value else value.value
+-        return this.save(Json(3,true,text,result,mutableListOf(),mutableListOf()))
++        val text = expanded(s,value.value)
++        return this.save(Json(3,true,text,value.value,mutableListOf(),mutableListOf()))
+     }
+     inout fun array(own data: MutableList<Int>): Int = this.save(Json(5,false,"",0.0,mutableListOf(),data))
+     inout fun obj(own keys: MutableList<String>, own data: MutableList<Int>): Int =

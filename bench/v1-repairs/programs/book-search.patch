@@ -1,0 +1,72 @@
+--- a/text/src/minigrep/minigrep.ko
++++ b/text/src/minigrep/minigrep.ko
+@@ -4,8 +4,6 @@
+ import koven.system.exitProcess
+ import runes.*
+
+-// The Rust version reads IGNORE_CASE. V1 exposes process exit but no getenv.
+-// A trailing switch lets the driver test the search independently of that gap.
+ fun cased(a: Array<Char>, at: Int, direction: Int, context: Array<Int>): Boolean {
+     var i = at+direction
+     while (i >= 0 && i < a.size) {
+@@ -31,26 +29,49 @@
+     }
+ }
+
+-fun search(text: String, query: String, ignore: Boolean): Unit {
+-    val table = if (ignore) lowerRanges() else Array<Int>(0) { i -> 0 }
+-    val context = if (ignore && (text.contains("Σ") || query.contains("Σ"))) contexts() else Array<Int>(0) { i -> 0 }
+-    val needle = if (ignore) lowercase(query,table,context) else query.clone()
+-    for (line in text.lines()) {
+-        if (ignore) {
+-            if (lowercase(line,table,context).contains(needle)) println(line)
+-        } else if (line.contains(needle)) println(line)
++// Match the two library functions of Rust Book 12-24. Each result owns its line.
++public fun search(query: String, contents: String): MutableList<String> {
++    var results: MutableList<String> = mutableListOf()
++    for (line in contents.lines()) {
++        if (line.contains(query)) results.add(line.clone())
+     }
++    return results
+ }
+
+-public fun run(args: Array<String>): Result<Unit, IoError> {
++public fun searchCaseInsensitive(query: String, contents: String): MutableList<String> {
++    val table = lowerRanges()
++    val context = if (contents.contains("Σ") || query.contains("Σ")) contexts() else Array<Int>(0) { i -> 0 }
++    val needle = lowercase(query,table,context)
++    var results: MutableList<String> = mutableListOf()
++    for (line in contents.lines()) {
++        if (lowercase(line,table,context).contains(needle)) results.add(line.clone())
++    }
++    return results
++}
++
++// Only the unset IGNORE_CASE branch can be selected directly under Guide 0.103.
++public fun book(args: Array<String>): Result<Unit, IoError> = execute(args,false)
++
++// Only this entry accepts the explicit switch used by the historical replay.
++public fun run(args: Array<String>): Result<Unit, IoError> =
++    execute(args,args.size >= 3 && args[args.size-1] == "--ignore-case")
++
++public fun testInsensitive(args: Array<String>): Result<Unit, IoError> = execute(args,true)
++
++fun execute(args: Array<String>, ignoreCase: Boolean): Result<Unit, IoError> {
+     if (args.size < 2) {
+         stderr.write("Problem parsing arguments: not enough arguments\n")?
+         stderr.flush()?
+         exitProcess(1)
+     }
+-    val text = File.readText(args[1], 67108864)
++    // Use the V1 String byte limit, without a separate 64 MiB cutoff.
++    val text = File.readText(args[1], 2147483647)
+     when (text) {
+-        is Ok -> search(text.success, args[0], args.size >= 3 && args[args.size-1] == "--ignore-case")
++        is Ok -> {
++            val results = if (ignoreCase) searchCaseInsensitive(args[0],text.success)
++                          else search(args[0],text.success)
++            for (line in results) { println(line) }
++        }
+         is Err -> {
+             val reason = when (text.error.kind) {
+                 IoErrorKind.NotFound -> "No such file or directory (os error 2)"

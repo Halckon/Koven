@@ -1,0 +1,7 @@
+class Descriptor(val live: Array<Int>)
+class Replay(val meta: Descriptor)
+fun emit(live: Array<Int>): Unit = println(live.size.toString())
+fun main(): Unit {
+    val catalog = Replay(Descriptor(arrayOf(1)))
+    emit(catalog.meta.live)
+}

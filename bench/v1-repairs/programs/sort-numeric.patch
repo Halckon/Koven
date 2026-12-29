@@ -1,0 +1,123 @@
+--- a/text/src/linesort/sort.ko
++++ b/text/src/linesort/sort.ko
+@@ -6,6 +6,7 @@
+ // extracting a field does not allocate once per comparison.
+ import koven.algorithms.*
+ import koven.io.*
++import koven.math.*
+ import koven.text.*
+ import koven.system.exitProcess
+
+@@ -19,9 +20,61 @@
+
+ fun digit(c: Char): Boolean = c >= '0' && c <= '9'
+
++// Delay rounding until the binary exponent is known. Keep at least
++// 54 bits for binary64 and remember whether the discarded tail is nonzero.
++fun hexNumber(a: Array<Char>, start: Int): Double {
++    var i = start
++    var point = false
++    var more = false
++    var mantissa = 0L
++    var power = 0
++    while (i < a.size) {
++        val n = hex(a[i])
++        if (n >= 0) {
++            if (point) power = power-4
++            if (mantissa < 9007199254740992L) mantissa = mantissa*16L+n.toLong()
++            else {
++                power = power+4
++                if (n != 0) more = true
++            }
++        } else if (!point && a[i] == '.') point = true
++        else break
++        i = i+1
++    }
++    if (mantissa == 0L) return 0.0
++    if (i < a.size && (a[i] == 'p' || a[i] == 'P')) {
++        i = i+1
++        var direction = 1
++        if (i < a.size && (a[i] == '-' || a[i] == '+')) {
++            if (a[i] == '-') direction = -1
++            i = i+1
++        }
++        // Nine exponent digits cover every offset in a 64 MiB input.
++        var e = 0
++        while (i < a.size && digit(a[i])) {
++            e = if (e < 100000000) e*10+a[i].code-48 else 1000000000
++            i = i+1
++        }
++        power = power+direction*e
++    }
++    var half = false
++    while (mantissa >= 9007199254740992L || power < -1074) {
++        if (mantissa == 0L) return 0.0
++        if (half) more = true
++        half = mantissa%2L == 1L
++        mantissa = mantissa/2L
++        power = power+1
++    }
++    if (half && (more || mantissa%2L == 1L)) mantissa = mantissa+1L
++    return mantissa.toDouble()*2.0.pow(power)
++}
++
+ fun numeric(text: String): Double {
+-    val a = text.trimStart().toCharArray()
++    // sbase uses C-locale strtod. Unicode spaces stop the conversion.
++    val a = text.toCharArray()
+     var i = 0
++    while (i < a.size && (a[i] == ' ' || (a[i].code >= 9 && a[i].code <= 13))) { i = i+1 }
++    val start = i
+     var sign = 1.0
+     if (i < a.size && (a[i] == '-' || a[i] == '+')) {
+         if (a[i] == '-') sign = -1.0
+@@ -42,40 +95,8 @@
+             return inf-inf
+         }
+     }
+-    var n = 0.0
+     if (i+2 < a.size && a[i] == '0' && (a[i+1] == 'x' || a[i+1] == 'X')) {
+-        i = i+2
+-        while (i < a.size && hex(a[i]) >= 0) {
+-            n = n*16.0+hex(a[i]).toDouble()
+-            i = i+1
+-        }
+-        if (i < a.size && a[i] == '.') {
+-            i = i+1
+-            var scale = 1.0
+-            while (i < a.size && hex(a[i]) >= 0) {
+-                scale = scale/16.0
+-                n = n+scale*hex(a[i]).toDouble()
+-                i = i+1
+-            }
+-        }
+-        if (i < a.size && (a[i] == 'p' || a[i] == 'P')) {
+-            i = i+1
+-            var step = 2.0
+-            if (i < a.size && (a[i] == '-' || a[i] == '+')) {
+-                if (a[i] == '-') step = 0.5
+-                i = i+1
+-            }
+-            var e = 0
+-            while (i < a.size && digit(a[i]) && e < 2048) {
+-                e = e*10+a[i].code-48
+-                i = i+1
+-            }
+-            while (e > 0) {
+-                n = n*step
+-                e = e-1
+-            }
+-        }
+-        return sign*n
++        return sign*hexNumber(a,i+2)
+     }
+     // strtod accepts a numeric prefix. Keep its spelling intact until
+     // the common converter rounds it once, even with a trailing unit.
+@@ -92,6 +113,6 @@
+             i = j
+         }
+     }
+-    val decimal = number(segment(a,0,i))
++    val decimal = number(segment(a,start,i))
+     return decimal.value
+ }

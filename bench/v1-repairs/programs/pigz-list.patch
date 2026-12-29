@@ -1,0 +1,610 @@
+--- a/codec/src/deflate/inflate.ko
++++ b/codec/src/deflate/inflate.ko
+@@ -1,9 +1,16 @@
+ package deflate
+
++// Strict callers keep their diagnostics. Listing also needs zlib's reason
++// to resume after a corrupt stream. An empty reason means incomplete input.
++public class InflateError(public val message: String, public val reason: String)
++
+ class Cursor(var pos: Int, var word: Int, var count: Int) {
+-    inout fun take(a: Array<UByte>, n: Int): Int {
++    fun has(a: Array<UByte>, n: Int): Boolean =
++        this.count >= n || a.size-this.pos >= (n-this.count+7)/8
++
++    inout fun take(a: Array<UByte>, n: Int): Result<Int,InflateError> {
+         while (this.count < n) {
+-            if (this.pos == a.size) invalid("truncated DEFLATE stream")
++            if (this.pos == a.size) return Err(InflateError("truncated DEFLATE stream",""))
+             this.word = this.word or (a[this.pos].toInt() shl this.count)
+             this.pos = this.pos+1
+             this.count = this.count+8
+@@ -11,7 +18,7 @@
+         val low = this.word and ((1 shl n)-1)
+         this.word = this.word shr n
+         this.count = this.count-n
+-        return low
++        return Ok(low)
+     }
+     inout fun align(): Unit {
+         this.count = 0
+@@ -22,12 +29,14 @@
+ class Book(val counts: Array<Int>, val symbols: Array<Int>, val short: Array<Int>)
+
+ // Canonical Huffman codes in length order, stable within a length.
+-fun book(lens: Array<Int>, start: Int, n: Int, required: Boolean, lookup: Boolean): Book {
++fun book(lens: Array<Int>, start: Int, n: Int, required: Boolean, lookup: Boolean): Result<Book,InflateError> {
++    val reason = if (required) "invalid code lengths set"
++        else if (start == 0) "invalid literal/lengths set" else "invalid distances set"
+     var counts = Array<Int>(16) { i -> 0 }
+     var i = 0
+     while (i < n) {
+         val bits = lens[start+i]
+-        if (bits < 0 || bits > 15) invalid("invalid code length")
++        if (bits < 0 || bits > 15) return Err(InflateError("invalid code length",reason))
+         counts[bits] = counts[bits]+1
+         i = i+1
+     }
+@@ -37,12 +46,13 @@
+     i = 1
+     while (i <= 15) {
+         left = left*2-counts[i]
+-        if (left < 0) invalid("oversubscribed Huffman alphabet")
++        if (left < 0) return Err(InflateError("oversubscribed Huffman alphabet",reason))
+         offsets[i] = total
+         total = total+counts[i]
+         i = i+1
+     }
+-    if (left > 0 && (required || total > 1 || (total == 1 && counts[1] != 1))) invalid("incomplete Huffman alphabet")
++    if (left > 0 && (required || total > 1 || (total == 1 && counts[1] != 1)))
++        return Err(InflateError("incomplete Huffman alphabet",reason))
+     var symbols = Array<Int>(total) { j -> 0 }
+     i = 0
+     while (i < n) {
+@@ -53,9 +63,9 @@
+         }
+         i = i+1
+     }
+-    if (!lookup) return Book(counts,symbols,Array<Int>(0) { j -> 0 })
++    if (!lookup) return Ok(Book(counts,symbols,Array<Int>(0) { j -> 0 }))
+     val short = shortCodes(counts,symbols)
+-    return Book(counts,symbols,short)
++    return Ok(Book(counts,symbols,short))
+ }
+
+ // Canonical symbols are already ordered by width. Replicate each short code
+@@ -83,29 +93,34 @@
+     return short
+ }
+
+-fun symbol(data: Array<UByte>, inout bits: Cursor, tree: Book): Int {
++fun symbol(data: Array<UByte>, inout bits: Cursor, tree: Book, distanceCode: Boolean): Result<Int,InflateError> {
+     // Fall back for long codes, empty entries and a missing lookahead byte.
+     // Peek without advancing into a trailer or the next member.
+     if (tree.short.size != 0 && bits.pos < data.size) {
+         val key = bits.word or (data[bits.pos].toInt() shl bits.count)
+         val entry = tree.short[key and 255]
+         if (entry != 0) {
+-            bits.take(data,entry and 15)
+-            return entry shr 4
+-        }
+-    }
++            bits.take(data,entry and 15)?
++            return Ok(entry shr 4)
++        }
++    }
++    // Empty and singleton payload alphabets have one-bit invalid entries in zlib.
++    val width = if (tree.symbols.size <= 1) 1 else 15
+     var index = 0
+     var code = 0
+     var i = 1
+-    while (i <= 15) {
+-        code = code*2 + bits.take(data,1)
++    while (i <= width) {
++        code = code*2 + bits.take(data,1)?
+         val count = tree.counts[i]
+-        if (code < count) return tree.symbols[index+code]
++        if (code < count) return Ok(tree.symbols[index+code])
+         code = code-count
+         index = index+count
+         i = i+1
+     }
+-    return invalid("invalid Huffman symbol")
++    val reason = if (distanceCode) "invalid distance code" else "invalid literal/length code"
++    // The strict decoder historically tried all 15 bits before rejecting a code.
++    val message = if (bits.has(data,15-width)) "invalid Huffman symbol" else "truncated DEFLATE stream"
++    return Err(InflateError(message,reason))
+ }
+
+ class Trees(val literal: Book, val dist: Book)
+@@ -123,61 +138,77 @@
+     return Trees(literal,Book(dist,Array<Int>(32) { i -> i },Array<Int>(0) { j -> 0 }))
+ }
+
+-fun dynamic(data: Array<UByte>, inout bits: Cursor): Trees {
+-    val literals = bits.take(data,5)+257
+-    val distances = bits.take(data,5)+1
+-    val n = bits.take(data,4)+4
+-    if (literals > 286 || distances > 30) invalid("invalid dynamic alphabet")
++fun dynamic(data: Array<UByte>, inout bits: Cursor): Result<Trees,InflateError> {
++    val literals = bits.take(data,5)?+257
++    val distances = bits.take(data,5)?+1
++    val n = bits.take(data,4)?+4
++    if (literals > 286 || distances > 30)
++        return Err(InflateError("invalid dynamic alphabet","too many length or distance symbols"))
+     val order = arrayOf(16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15)
+     var lengths = Array<Int>(19) { i -> 0 }
++    var empty = true
+     var i = 0
+     while (i < n) {
+-        lengths[order[i]] = bits.take(data,3)
+-        i = i+1
+-    }
+-    val codes = book(lengths,0,19,true,false)
++        lengths[order[i]] = bits.take(data,3)?
++        if (lengths[order[i]] != 0) empty = false
++        i = i+1
++    }
++    if (empty) {
++        // zlib reads one zero length per bit before checking for the end-of-block code.
++        val reason = if (bits.has(data,literals+distances)) "invalid code -- missing end-of-block" else ""
++        return Err(InflateError("incomplete Huffman alphabet",reason))
++    }
++    val codes = book(lengths,0,19,true,false)?
+     var sizes = Array<Int>(literals+distances) { j -> 0 }
+     i = 0
+     while (i < sizes.size) {
+-        val code = symbol(data,&bits,codes)
++        val code = symbol(data,&bits,codes,false)?
+         var len = 0
+         var count = 1
+         if (code < 16) len = code
+         else if (code == 16) {
+-            if (i == 0) invalid("repeat without preceding length")
++            if (i == 0) {
++                // zlib requests both extra bits before validating the previous length.
++                val reason = if (bits.has(data,2)) "invalid bit length repeat" else ""
++                return Err(InflateError("repeat without preceding length",reason))
++            }
+             len = sizes[i-1]
+-            count = 3 + bits.take(data,2)
+-        } else if (code == 17) count = 3 + bits.take(data,3)
+-        else count = 11 + bits.take(data,7)
+-        if (count > sizes.size-i) invalid("code length overrun")
++            count = 3 + bits.take(data,2)?
++        } else if (code == 17) count = 3 + bits.take(data,3)?
++        else count = 11 + bits.take(data,7)?
++        if (count > sizes.size-i) return Err(InflateError("code length overrun","invalid bit length repeat"))
+         while (count > 0) {
+             sizes[i] = len
+             i = i+1
+             count = count-1
+         }
+     }
+-    if (sizes[256] == 0) invalid("missing end of block")
++    if (sizes[256] == 0) return Err(InflateError("missing end of block","invalid code -- missing end-of-block"))
+     // Only amortize the table for dynamic payloads. Fixed blocks can be tiny.
+-    return Trees(book(sizes,0,literals,false,true),book(sizes,literals,distances,false,true))
++    val literal = book(sizes,0,literals,false,true)?
++    val dist = book(sizes,literals,distances,false,true)?
++    return Ok(Trees(literal,dist))
+ }
+
+ fun compressed(data: Array<UByte>, inout bits: Cursor, inout out: MutableList<UByte>,
+-               trees: Trees, limit: Int): Unit {
++               trees: Trees, limit: Int): Result<Unit,InflateError> {
+     val base = lengths()
+     while (true) {
+-        val sym = symbol(data,&bits,trees.literal)
++        val sym = symbol(data,&bits,trees.literal,false)?
+         if (sym == 256) break
+         if (sym < 256) {
+             if (out.size >= limit) invalid("output limit")
+             out.add(sym.toUByte())
+         } else {
+-            if (sym > 285) invalid("reserved length")
++            if (sym > 285) return Err(InflateError("reserved length","invalid literal/length code"))
+             val code = sym-257
+-            val n = base[code]+bits.take(data,lenBits(code))
+-            val d = symbol(data,&bits,trees.dist)
+-            if (d >= 30) invalid("reserved distance")
+-            val back = distance(d)+bits.take(data,distanceBits(d))
+-            if (back > out.size || n > limit-out.size) invalid("invalid back-reference or output limit")
++            val n = base[code]+bits.take(data,lenBits(code))?
++            val d = symbol(data,&bits,trees.dist,true)?
++            if (d >= 30) return Err(InflateError("reserved distance","invalid distance code"))
++            val back = distance(d)+bits.take(data,distanceBits(d))?
++            if (back > out.size)
++                return Err(InflateError("invalid back-reference or output limit","invalid distance too far back"))
++            if (n > limit-out.size) invalid("invalid back-reference or output limit")
+             var i = 0
+             while (i < n) {
+                 val value = out[out.size-back]
+@@ -186,34 +217,48 @@
+             }
+         }
+     }
+-}
++    return Ok(completeBlock())
++}
++
++private fun completeBlock(): Unit {}
+
+ public class Decoded(public val data: Array<UByte>, public val next: Int)
+
+ public fun inflate(data: Array<UByte>, start: Int, limit: Int): Decoded {
+-    if (start < 0 || start >= data.size || limit < 0) invalid("invalid input range")
++    if (start == data.size) invalid("invalid input range")
++    val result = tryInflate(data,start,limit)
++    if (result is Err) invalid(result.error.message)
++    return result.success
++}
++
++// Bounds and output limits remain fatal for every consumer.
++public fun tryInflate(data: Array<UByte>, start: Int, limit: Int): Result<Decoded,InflateError> {
++    if (start < 0 || start > data.size || limit < 0) invalid("invalid input range")
+     var cursor = Cursor(start,0,0)
+     var out: MutableList<UByte> = mutableListOf()
+     while (true) {
+-        val last = cursor.take(data,1)
+-        val type = cursor.take(data,2)
++        val last = cursor.take(data,1)?
++        val type = cursor.take(data,2)?
+         if (type == 0) {
+             cursor.align()
+-            val n = cursor.take(data,16)
+-            if (cursor.take(data,16) + n != 65535 || n > limit-out.size) invalid("invalid stored block")
++            val n = cursor.take(data,16)?
++            if (cursor.take(data,16)? + n != 65535)
++                return Err(InflateError("invalid stored block","invalid stored block lengths"))
++            if (n > limit-out.size) invalid("invalid stored block")
+             var i = 0
+             while (i < n) {
+-                out.add(cursor.take(data,8).toUByte())
++                val byte = cursor.take(data,8)?
++                out.add(byte.toUByte())
+                 i = i+1
+             }
+-        } else if (type == 1) compressed(data,&cursor,&out,fixed(),limit)
++        } else if (type == 1) compressed(data,&cursor,&out,fixed(),limit)?
+         else if (type == 2) {
+-            val codes = dynamic(data,&cursor)
+-            compressed(data,&cursor,&out,codes,limit)
+-        } else invalid("reserved block type")
++            val codes = dynamic(data,&cursor)?
++            compressed(data,&cursor,&out,codes,limit)?
++        } else return Err(InflateError("reserved block type","invalid block type"))
+         if (last == 1) break
+     }
+-    return Decoded(bytes(out),cursor.pos)
++    return Ok(Decoded(bytes(out),cursor.pos))
+ }
+
+ public fun unzlib(data: Array<UByte>, limit: Int): Decoded {
+--- /dev/null
++++ b/codec/src/gzip/list.ko
+@@ -0,0 +1,172 @@
++package gzip
++import deflate.*
++import koven.io.*
++import koven.system.exitProcess
++import koven.text.*
++
++fun suffixes(): Array<String> = arrayOf(".z","-z","_z",".Z",".gz","-gz",".zz","-zz",".zip",".ZIP",".tgz")
++
++fun listName(data: Array<UByte>, info: Header, path: String): Array<UByte> {
++    if (info.name >= 0) return copyRange(data,info.name,if (info.length > 48) 49 else info.length)
++    for (s in suffixes()) {
++        val n = path.byteLength()-s.byteLength()
++        if (n > 0 && path.endsWith(s)) {
++            val tail = if (s == ".tgz") ".tar" else ""
++            return (section(path,0,n)+tail).toBytes()
++        }
++    }
++    return path.toBytes()
++}
++
++fun padLeft(value: String, width: Int): String {
++    var text = value.clone()
++    while (text.byteLength() < width) { text = " "+text }
++    return text
++}
++
++// Print one decimal place, retaining the sign even when rounding to zero.
++fun reduction(packed: Int, plain: Long): String {
++    if (plain == 0L) return "-inf"
++    val diff = plain-packed.toLong()
++    val sign = if (diff < 0L) "-" else ""
++    val percent = 100.0*(if (diff < 0L) -diff else diff).toDouble()/plain.toDouble()
++    val scaled = percent*10.0
++    var units = scaled.toLong()
++    val fraction = scaled-units.toDouble()
++    // Multiplication by ten can create a false tie. Recover the rounding
++    // error of 8x + 2x (FastTwoSum) before applying ties-to-even.
++    val error = percent*2.0-(scaled-percent*8.0)
++    if (fraction > 0.5 || (fraction == 0.5 && (error > 0.0 || (error == 0.0 && units%2L != 0L))))
++        units = units+1L
++    return sign+"${units/10L}.${units%10L}"
++}
++
++class Listing(var first: Boolean, var failed: Boolean) {
++    inout fun skip(path: String, reason: String): Result<Unit,IoError> {
++        this.failed = true
++        return stderr.write("pigz: skipping: "+path+reason+"\n")
++    }
++
++    inout fun row(packed: Int, plain: Long, tag: Array<UByte>, deflated: Boolean): Result<Unit,IoError> {
++        if (this.first) {
++            stdout.write("compressed   original reduced  name\n")?
++            this.first = false
++        }
++        val unknown = deflated && packed.toLong() > plain+plain/1024L+12L
++        val ratio = if (unknown) "?  unk    " else " "+padLeft(reduction(packed,plain),6)+"%  "
++        stdout.write(padLeft("${packed}",10)+" "+padLeft("${plain}",10)+ratio)?
++        if (tag.size > 48) {
++            stdout.writeBytes(copyRange(tag,0,45))?
++            return stdout.write("...\n")
++        }
++        stdout.writeBytes(tag)?
++        return stdout.write("\n")
++    }
++
++    inout fun show(data: Array<UByte>, path: String, test: Boolean): Result<Unit,IoError> {
++        if (data.size == 0) return this.skip(path," empty")
++        var start = 0
++        var packed = 0
++        var plain = 0
++        var count = 0
++        while (true) {
++            val info = header(data,start)
++            if (info.error != "") {
++                if (count > 0) break
++                if (info.error == "gzip header checksum") return this.skip(path," corrupt: header crc error")
++                return this.skip(path," unrecognized format")
++            }
++            val deflated = data[start+2] == 8u
++            if (test && !deflated) {
++                if (count > 0) break
++                return this.skip(path," unknown compression method")
++            }
++            val tag = if (count == 0) listName(data,info,path) else "<...>".toBytes()
++            // Plain -l reads just the first header and last ISIZE, even for
++            // concatenated members. Only -lt validates the entire stream.
++            if (!test) {
++                val size = data.size-info.payload-8
++                if (size < 2) return this.skip(path," not a valid gzip file")
++                return this.row(size,little(data,data.size-4,4).toLong(),tag,deflated)
++            }
++            val result = tryInflate(data,info.payload,67108864-plain)
++            if (result is Err) {
++                val reason = result.error.reason.clone()
++                if (reason == "") return this.skip(path,": corrupted -- incomplete deflate data")
++                return this.skip(path,": corrupted -- invalid deflate data ("+reason+")")
++            }
++            val decoded = result.success
++            val problem = trailerError(data,decoded)
++            if (problem != "") return this.skip(path,": corrupted -- "+problem)
++            val size = decoded.next-info.payload
++            this.row(size,decoded.data.size.toLong(),tag,deflated)?
++            packed = packed+size
++            plain = plain+decoded.data.size
++            count = count+1
++            start = decoded.next+8
++            if (start == data.size) break
++        }
++        if (count > 1) return this.row(packed,plain.toLong(),"(total)".toBytes(),false)
++        return stdout.flush()
++    }
++
++    // V1 has directory snapshots but no lstat. Resolve a missing name in
++    // suffix priority order without following a link during the search.
++    inout fun showFile(file: String, test: Boolean, follow: Boolean): Result<Unit,IoError> {
++        if (file == "-") {
++            val input = File.readBytes("/dev/stdin",67108864)?
++            return this.show(input,"<stdin>",test)
++        }
++        val raw = file.toBytes()
++        var i = raw.size
++        while (i > 0 && raw[i-1].toInt() != 47) { i = i-1 }
++        val name = section(file,i,raw.size)
++        if (name == "" || name == "." || name == "..") {
++            val probe = Directory.list(file,0)
++            if (probe is Ok) return this.skip(file," is a directory")
++            if (probe.error.kind == IoErrorKind.LimitExceeded)
++                return this.skip(file," is a directory")
++            return this.skip(file," does not exist")
++        }
++        val folder = if (i == 0) "." else section(file,0,i)
++        val scan = Directory.list(folder,65536)
++        if (scan is Err) {
++            if (scan.error.kind == IoErrorKind.NotFound) return this.skip(file," does not exist")
++            return Err(scan.error)
++        }
++        return this.lookup(file,name,scan.success,test,follow)
++    }
++
++    inout fun lookup(file: String, name: String, entries: Array<DirectoryEntry>, test: Boolean, follow: Boolean): Result<Unit,IoError> {
++        val endings = suffixes()
++        var j = -1
++        while (j < endings.size) {
++            val tail = if (j < 0) "" else endings[j].clone()
++            val wanted = name+tail
++            for (entry in entries) {
++                if (entry.name != wanted) continue
++                val path = file+tail
++                if (entry.kind == DirectoryEntryKind.Directory) return this.skip(path," is a directory")
++                if (entry.kind == DirectoryEntryKind.Symlink && !follow) return this.skip(path," is a symbolic link")
++                if (entry.kind == DirectoryEntryKind.Other) return this.skip(path," is a special file or device")
++                val data = File.readBytes(path,67108864)
++                if (data is Ok) return this.show(data.success,path,test)
++                if (data.error.kind == IoErrorKind.NotFound) {
++                    stderr.write("pigz: abort: read error on "+path+" (No such file or directory)\n")?
++                    exitProcess(2)
++                }
++                return Err(data.error)
++            }
++            j = j+1
++        }
++        return this.skip(file," does not exist")
++    }
++}
++
++fun listFiles(files: MutableList<String>, test: Boolean, follow: Boolean): Result<Unit,IoError> {
++    var table = Listing(true,false)
++    for (file in files) { table.showFile(file,test,follow)? }
++    stdout.flush()?
++    if (table.failed) exitProcess(1)
++    return stderr.flush()
++}
+--- a/codec/src/gzip/main.ko
++++ b/codec/src/gzip/main.ko
+@@ -21,12 +21,13 @@
+
+ class Settings(val mini: Boolean, var decode: Boolean, var test: Boolean, var stream: Boolean, var force: Boolean,
+                var mode: String, var level: Int, var workers: Int, var block: Int, var independent: Boolean,
+-               var strategy: String, var target: String)
++               var strategy: String, var target: String, var listing: Boolean)
+
+ fun options(args: Array<String>, mini: Boolean, decode: Boolean, inout files: MutableList<String>): Settings {
+-    var o = Settings(mini,decode,false,false,false,"gzip",6,1,128,false,"","")
++    var o = Settings(mini,decode,false,false,false,"gzip",6,1,128,false,"","",false)
+     var i = 0
+     var literal = false
++    var testList = false
+     while (i < args.size) {
+         var arg = args[i].clone()
+         i = i+1
+@@ -49,6 +50,7 @@
+             if (arg == "--zip") arg = "-K"
+             if (arg == "--force") arg = "-f"
+             if (arg == "--keep") arg = "-k"
++            if (arg == "--list" && !mini) arg = "-l"
+             if (arg == "--test") arg = "-t"
+             if (arg == "--stdout" || arg == "--to-stdout") arg = "-c"
+             if (arg == "--no-name") arg = "-n"
+@@ -59,8 +61,12 @@
+             while (j < chars.size) {
+                 val c = chars[j]
+                 j = j+1
+-                if (c == 'd') o.decode = true
++                if (c == 'd') {
++                    o.decode = true
++                    testList = false
++                } else if (c == 'l' && !mini) o.listing = true
+                 else if (c == 't') {
++                    testList = true
+                     o.test = true
+                     o.decode = true
+                 } else if (c == 'c') o.stream = true
+@@ -91,6 +97,9 @@
+         }
+     }
+     if (o.block < 32 || o.block > 65536 || o.workers < 1 || o.workers > 32) invalid("invalid block size or process count")
++    // The last -d or -t selects how to list. Keep the survey's existing
++    // no-write guarantee for non-listing commands containing -t.
++    if (o.listing) o.test = testList
+     if (files.size == 0) files.add("-")
+     return o
+ }
+@@ -170,6 +179,7 @@
+ fun command(args: Array<String>, mini: Boolean, decodeByName: Boolean): Result<Unit,IoError> {
+     var files: MutableList<String> = mutableListOf()
+     val o = options(args,mini,decodeByName,&files)
++    if (o.listing) return listFiles(files,o.test,o.force || o.stream)
+     // All positional operands are inputs. File output for the survey
+     // requires an explicit destination, including the two-file case.
+     if (o.target != "" && !o.test) checkOutput(o.target,false)
+--- a/codec/src/gzip/member.ko
++++ b/codec/src/gzip/member.ko
+@@ -34,26 +34,62 @@
+     return bytes(out)
+ }
+
+-fun header(data: Array<UByte>, start: Int): Int {
+-    if (data.size-start < 18 || little(data,start,3) != 0x088b1fu) invalid("invalid gzip header")
++// Preserve raw filename bytes for -l. A bad header only skips that operand
++// when listing, but must still stop ordinary decompression.
++class Header(val payload: Int, val name: Int, val length: Int, val error: String)
++
++fun badHeader(message: String): Header = Header(0,0,0,message.clone())
++
++fun header(data: Array<UByte>, start: Int): Header = parseHeader(data,start,false)
++
++private fun parseHeader(data: Array<UByte>, start: Int, strict: Boolean): Header {
++    if (data.size-start < 10 || little(data,start,2) != 0x8b1fu) return badHeader("invalid gzip header")
+     val flags = data[start+3].toInt()
+-    if (flags >= 32) invalid("reserved gzip flag")
++    if (flags >= 32) return badHeader("reserved gzip flag")
+     var i = start+10
+-    if ((flags and 4) != 0) i = i+2+little(data,i,2).toInt()
++    if ((flags and 4) != 0) {
++        if (data.size-i < 2) {
++            // pigz reads absent XLEN bytes as zero. If no name or comment
++            // intervenes, an empty extra field still reaches the header CRC.
++            val empty = i == data.size || data[i] == 0u
++            if (empty && (flags and 24) == 0 && (flags and 2) != 0) return badHeader("gzip header checksum")
++            return badHeader("truncated field")
++        }
++        i = i+2+little(data,i,2).toInt()
++        // Strict decoding diagnoses the next requested field or inflate range.
++        if (!strict && i > data.size) return badHeader("truncated field")
++    }
++    val name = if ((flags and 8) != 0) i else -1
++    var length = 0
+     var flag = 8
+     while (flag <= 16) {
+         if ((flags and flag) != 0) {
+             while (i < data.size && data[i].toInt() != 0) { i = i+1 }
+-            if (i >= data.size) invalid("truncated name or comment")
++            if (i >= data.size) return badHeader("truncated name or comment")
++            if (flag == 8) length = i-name
+             i = i+1
+         }
+         flag = flag*2
+     }
+     if ((flags and 2) != 0) {
+-        if (little(data,i,2) != (crc32(data,start,i) and 65535u)) invalid("gzip header checksum")
++        if ((!strict && data.size-i < 2) || little(data,i,2) != (crc32(data,start,i) and 65535u))
++            return badHeader("gzip header checksum")
+         i = i+2
+     }
+-    return i
++    return Header(i,name,length,"")
++}
++
++fun trailerError(data: Array<UByte>, decoded: Decoded): String {
++    if (data.size-decoded.next < 8) return "missing trailer"
++    return checkTrailer(data,decoded)
++}
++
++// Ordinary decoding checks the CRC before reading the length field.
++private fun checkTrailer(data: Array<UByte>, decoded: Decoded): String {
++    val end = decoded.next
++    if (little(data,end,4) != crc32(decoded.data,0,decoded.data.size)) return "crc32 mismatch"
++    if (little(data,end+4,4) != decoded.data.size.toUInt()) return "length mismatch"
++    return ""
+ }
+
+ public fun gunzip(data: Array<UByte>): Array<UByte> = members(data,false,false)
+@@ -62,13 +98,15 @@
+     var out: MutableList<UByte> = mutableListOf()
+     var i = 0
+     while (true) {
+-        val start = header(data,i)
+-        val decoded = inflate(data,start,67108864-out.size)
+-        val end = decoded.next
+-        if (little(data,end,4) != crc32(decoded.data,0,decoded.data.size)) invalid("gzip CRC mismatch")
+-        if (little(data,end+4,4) != decoded.data.size.toUInt()) invalid("gzip length mismatch")
++        if (data.size-i < 18 || data[i+2] != 8u) invalid("invalid gzip header")
++        val info = parseHeader(data,i,true)
++        if (info.error != "") invalid(info.error)
++        val decoded = inflate(data,info.payload,67108864-out.size)
++        val problem = checkTrailer(data,decoded)
++        if (problem == "crc32 mismatch") invalid("gzip CRC mismatch")
++        if (problem == "length mismatch") invalid("gzip length mismatch")
+         append(&out,decoded.data)
+-        i = end+8
++        i = decoded.next+8
+         if (i == data.size) break
+         if ((copyTail || discardTail) && (data.size-i < 2 || little(data,i,2) != 0x8b1fu)) {
+             if (copyTail) {
