@@ -14,6 +14,8 @@ mod callable_join_argument;
 mod callable_when_subject;
 #[path = "native_cli/callback_compound_assignment.rs"]
 mod callback_compound_assignment;
+#[path = "native_cli/case_payload_borrows.rs"]
+mod case_payload_borrows;
 #[path = "native_cli/collection_iteration.rs"]
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]

@@ -4,11 +4,16 @@ use super::*;
 use lang_frontend::{
     ownership_checking::{LoanKind as CheckedLoanKind, UnitClosureCaptureDescriptor},
     parser::ParsedFile,
-    type_checking::{CompilationUnitTypes, UnitCallTarget},
+    type_checking::{CompilationUnitTypes, ContainerConstructionKind, UnitCallTarget},
 };
 use std::collections::BTreeSet;
 
-pub(super) struct Arguments(BTreeSet<UnitExpressionId>);
+pub(super) struct Arguments {
+    /// 直接写作声明函数借用实参的闭包。
+    lent: BTreeSet<UnitExpressionId>,
+    /// 运行期长度 `Array` 的初始化闭包：构造期间逐个下标同步调用，之后不再持有。
+    initializers: BTreeSet<UnitExpressionId>,
+}
 
 impl Arguments {
     /// Index once per layout pass, not once per nested closure or specialization.
@@ -52,7 +57,26 @@ impl Arguments {
                 }
             }
         }
-        Self(direct)
+        let mut initializers = BTreeSet::new();
+        for construction in typed.container_constructions() {
+            let id = construction.expression();
+            if construction.kind() == ContainerConstructionKind::RuntimeLength
+                && let Some(file) = files.get(id.source_unit().index())
+                && let Ok(node) = file.ast().expressions().get(id.expression())
+                && let Expression::Call { arguments, .. } = node.payload()
+                && let [_, initializer] = arguments.as_slice()
+            {
+                initializers.insert(UnitExpressionId::new(id.source_unit(), initializer.value));
+            }
+        }
+        Self {
+            lent: direct,
+            initializers,
+        }
+    }
+
+    fn synchronous(&self, closure: UnitExpressionId) -> bool {
+        self.lent.contains(&closure) || self.initializers.contains(&closure)
     }
 
     /// Both literals are lent synchronously, so the child only borrows values that outlive
@@ -72,8 +96,10 @@ impl Arguments {
                 .closure(id)
                 .is_some_and(|closure| !closure.move_owned())
         };
-        if !self.0.contains(&inner)
-            || !self.0.contains(&outer)
+        // 初始化闭包在父闭包的这一次调用内用完，父闭包由谁持有都不影响它借用的值。
+        let synchronous = self.initializers.contains(&inner)
+            || (self.lent.contains(&inner) && self.synchronous(outer));
+        if !synchronous
             || inner.source_unit() != outer.source_unit()
             || !borrowed(inner)
             || !borrowed(outer)

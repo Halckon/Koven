@@ -206,6 +206,16 @@ impl RefineInputs<'_> {
         self.owned_case_payload_inner(projection).is_some()
     }
 
+    /// 能就地借出的 case 载荷：枚举只读借用时任意载荷，自有时限 MoveOnly 载荷。
+    pub(super) fn lends_case_payload(&self, place: ExpressionId) -> bool {
+        let id = UnitExpressionId::new(self.source_unit, place);
+        self.borrowed_case_field(id).is_some()
+            || self
+                .typed
+                .aggregate_projection(id)
+                .is_some_and(|field| self.owned_case_payload(field))
+    }
+
     fn owned_case_payload_inner(
         &self,
         projection: UnitAggregateProjectionDescriptor,

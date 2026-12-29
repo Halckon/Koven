@@ -75,7 +75,19 @@ impl RefineInputs<'_> {
             .then_some((receiver.owner, signature.symbol()))
     }
 
-    /// A shared MoveOnly enum receiver or formal, not a Copyable value or an exclusive loan.
+    /// 闭包体经环境只读捕获的绑定；独占捕获不在此列。
+    fn captured_shared(&self, symbol: UnitSymbolId) -> bool {
+        use lang_frontend::ownership_checking::{ClosureCaptureMode, LoanKind};
+        matches!(&self.body, super::RefineBody::Lambda(thunk)
+        if thunk.captures.iter().any(|capture| capture.symbol == symbol
+            && matches!(
+                (capture.mode, capture.borrow_kind),
+                (ClosureCaptureMode::Shared, Some(LoanKind::Shared))
+                    | (ClosureCaptureMode::Owned, None)
+            )))
+    }
+
+    /// A shared MoveOnly enum receiver, formal or capture, not a Copyable value or an exclusive loan.
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
@@ -90,6 +102,7 @@ impl RefineInputs<'_> {
         }
         (self.typed.copyability(root) == Copyability::MoveOnly
             && (self.lends_shared_storage(symbol)
+                || self.captured_shared(symbol)
                 || self
                     .parameters
                     .iter()
