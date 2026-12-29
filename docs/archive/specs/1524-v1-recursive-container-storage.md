@@ -66,5 +66,7 @@ Guide 08 要求内联递归经普通 class、Box、动态顺序容器或其他�
 仍不支持：
 
 - 泛型枚举经容器递归（`enum class T<E> { Leaf(v: E), Node(kids: List<T<E>>) }`）报 `UnsupportedNode`。
-- 同一程序既有 `MutableMap<K, W>.remove`，又在 `for (x in xs)` 里对 `W?` 元素用 `when (x) { null -> … }`，报 `InvalidModel`；
-  非递归的 `W` 同样如此。支持 `W?` 元素作 `when` 主题之前，这种程序报 `UnsupportedNode`。
+- 值类型 `W` 为带自有载荷的枚举时，程序只要有 `MutableMap<K, W>.remove`，对 `W?` 形参、循环元素或下标元素的
+  `when (x) { null -> … }` 就报 `InvalidModel`，与是否递归无关；`if (x == null)` 与具名局部不受影响。`W?` 在一个程序里
+  只登记一种布局，`remove` 使它成为 Map 结果布局，而这些 `when` 按普通可空布局生成。形参与循环元素两种早于本批，
+  下标元素由 `UnsupportedNode` 变为 `InvalidModel`。绕行写法见[已知限制](../../tutorials/known-limitations.md)。

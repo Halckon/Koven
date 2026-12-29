@@ -37,6 +37,16 @@
       "stdout": "2\n"
     },
     {
+      "id": "map-remove-nullable-when",
+      "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with InvalidModel\n",
+      "stdout": "null\nv\n"
+    },
+    {
+      "id": "temporary-source-nullable-if",
+      "stderr": "error: native build failed: native object InvalidModel: frontend lowering failed with MissingFact\n",
+      "stdout": "null\nv\n"
+    },
+    {
       "id": "lambda-tail-heap-local",
       "stderr": "error: native build failed: native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n",
       "stdout": "c2\n"

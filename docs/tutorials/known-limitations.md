@@ -126,6 +126,51 @@ fun main(): Unit { val c = mk()
     println("${c.o?.size ?: 0}") }
 ```
 
+### 用过 `MutableMap.remove` 的程序里用 `when` 判空同一可空类型
+
+值类型 `V` 是带自有载荷的枚举时，程序只要有 `MutableMap<K, V>.remove`，对 `V?` 形参、循环元素或下标元素的
+`when (x) { null -> … }` 就无法编译。改用 `if`，或用普通 `class` 包一层作 Map 的值。
+
+```koven limit-map-remove-nullable-when
+enum class W { N, C(s: String) }
+fun f(x: W?): Unit { when (x) { null -> println("null"); else -> println("v") } }
+fun main(): Unit { var m = mutableMapOf<Int, W>()
+    m[1] = W.C("a")
+    m.remove(1)
+    f(null)
+    f(W.N) }
+```
+
+绕行：
+
+```koven fix-map-remove-nullable-when
+enum class W { N, C(s: String) }
+class Item(val w: W)
+fun f(x: W?): Unit { when (x) { null -> println("null"); else -> println("v") } }
+fun main(): Unit { var m = mutableMapOf<Int, Item>()
+    m[1] = Item(W.C("a"))
+    m.remove(1)
+    f(null)
+    f(W.N) }
+```
+
+### 直接遍历临时容器时用 `if` 判空枚举元素
+
+```koven limit-temporary-source-nullable-if
+enum class W { N, C(s: String) }
+fun main(): Unit { for (x in listOf<W?>(null, W.N)) {
+        if (x == null) { println("null") } else { println("v") } } }
+```
+
+绕行：先绑定容器。
+
+```koven fix-temporary-source-nullable-if
+enum class W { N, C(s: String) }
+fun main(): Unit { val xs = listOf<W?>(null, W.N)
+    for (x in xs) {
+        if (x == null) { println("null") } else { println("v") } } }
+```
+
 ## 闭包与函数值
 
 ### lambda 块尾交付堆局部
