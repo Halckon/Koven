@@ -761,11 +761,35 @@ impl Builder<'_, '_> {
                     span,
                 );
             }
-            (Some(WhenSubject::Value(subject)), WhenCondition::Expression(condition))
-                if root.is_some() =>
-            {
+            (Some(subject), WhenCondition::Expression(condition)) if root.is_some() => {
                 let root = root.ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
-                let matches = self.case_value_test(subject, root, *condition, span)?;
+                let matches = match subject {
+                    WhenSubject::Value(owner) => {
+                        self.case_value_test(owner, root, *condition, span)?
+                    }
+                    WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
+                        return Err(error(LoweringErrorKind::UnsupportedNode, span));
+                    }
+                    WhenSubject::Tag(tag) => {
+                        let variant = self.case_value_variant(root, *condition, span)?;
+                        self.variant_tag_test(tag, variant, false, span)?
+                    }
+                    WhenSubject::BorrowedTag { loan, .. } => {
+                        let variant = self.case_value_variant(root, *condition, span)?;
+                        let integer = self
+                            .inputs
+                            .typed
+                            .types()
+                            .builtin(BuiltinType::Int)
+                            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                        let tag = self.value(
+                            ROp::TaggedDiscriminant { owner: loan },
+                            EntityType::Value(self.ssa_type(integer, span)?),
+                            span,
+                        )?;
+                        self.variant_tag_test(tag, variant, false, span)?
+                    }
+                };
                 return self.terminate(
                     RTerm::Branch {
                         condition: matches,

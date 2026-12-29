@@ -396,7 +396,7 @@ impl Checker<'_, '_> {
                                 self.string_when_candidate(*condition, nullable_string)
                             }
                             WhenCondition::Expression(condition) if tagged => {
-                                copy_enum && self.case_value_condition(*condition, subject_type)
+                                self.case_value_condition(*condition, subject_type)
                             }
                             WhenCondition::Expression(condition) if nullable_enum => {
                                 matches!(
@@ -543,11 +543,14 @@ impl Checker<'_, '_> {
                     .typed
                     .when_final_selector_count(control, index)
                     .unwrap_or(entry.conditions.len());
-                entry
-                    .conditions
-                    .iter()
-                    .take(selectors)
-                    .all(|condition| matches!(condition, WhenCondition::TypeTest { .. }))
+                entry.conditions.iter().take(selectors).all(|condition| {
+                    matches!(condition, WhenCondition::TypeTest { .. })
+                        || matches!(
+                            condition,
+                            WhenCondition::Expression(expression)
+                                if self.case_value_condition(*expression, subject_type)
+                        )
+                })
             })
     }
 

@@ -391,6 +391,8 @@ mod channel_native;
 mod collection_algorithms_value_class;
 #[path = "native_cli/enum_payload_consume.rs"]
 mod enum_payload_consume;
+#[path = "native_cli/enum_unit_case_when.rs"]
+mod enum_unit_case_when;
 #[path = "native_cli/lambda_return_inference.rs"]
 mod lambda_return_inference;
 #[path = "native_cli/process_exit.rs"]

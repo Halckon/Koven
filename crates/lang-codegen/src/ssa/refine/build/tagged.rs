@@ -298,15 +298,13 @@ impl Builder<'_, '_> {
         self.variant_test(owner, variant, negated, span)
     }
 
-    /// A payloadless case value compared with the subject: only its identity is used.
-    /// The test is anchored at the `when` entry, like a type test.
-    pub(super) fn case_value_test(
-        &mut self,
-        owner: Slot,
+    /// Variant index of a payloadless case value compared with a `root` enum subject.
+    pub(super) fn case_value_variant(
+        &self,
         root: UnitTypeId,
         expression: ExpressionId,
         span: Span,
-    ) -> Result<Slot, LoweringError> {
+    ) -> Result<usize, LoweringError> {
         let id = self.unit(self.ungrouped_expr(expression)?);
         let descriptor = self
             .inputs
@@ -322,6 +320,19 @@ impl Builder<'_, '_> {
             return Err(error(LoweringErrorKind::MissingFact, span));
         };
         let (_, variant, _) = self.variant(root, case, span)?;
+        Ok(variant)
+    }
+
+    /// A payloadless case value compared with the subject: only its identity is used.
+    /// The test is anchored at the `when` entry, like a type test.
+    pub(super) fn case_value_test(
+        &mut self,
+        owner: Slot,
+        root: UnitTypeId,
+        expression: ExpressionId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let variant = self.case_value_variant(root, expression, span)?;
         self.variant_test(owner, variant, false, span)
     }
 
