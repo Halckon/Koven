@@ -1,8 +1,8 @@
-# Koven v0.103：一致性、Phase 与实施边界
+# Koven v0.104：一致性、Phase 与实施边界
 
-> **性质**：规范性语言规范 · **状态**：current（v0.103） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.104） · **读取时机**：判断规范权限、Phase 归属、实现门禁和明确非目标时 · **唯一真源**：本页
 
-本页是现行 Koven v0.103 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.104 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## 不支持自定义属性 Getter/Setter
 
@@ -622,9 +622,6 @@ v0.100 继承 v0.99，不新增语法、关键字与诊断码，只明确三处�
 wildcard 歧义（Phase 2）；顺序容器与 `View` 的 MoveOnly 元素可作为比较、`String` 拼接与插值的操作数按共享借用读取
 （Phase 3，Phase 4/5 只做借用读取，不复制元素）。`when` 主体、`in`、Elvis、`!!`、解构与 owned 初始化中的 MoveOnly 元素读取
 不在本版，继续按既有规则拒绝。两个 exact import 的同名冲突规则不变。
-`View` 的 Copyable 元素下标与 `List` 一致（2026-12-25 用户裁定，[SPEC-1336](../specs/active/1336-view-copyable-index.md)）。
-同日用户另裁定三项：`println` 一次写出、并发 abort 各自完整报告（[SPEC-1337](../specs/active/1337-concurrent-output.md)）；不同文件的顶层
-`private` 声明可以同名，泛型 enum 的 `when` 值条件从 subject 取得类型实参（[SPEC-1338](../specs/active/1338-file-private-names-enum-when.md)）。
 
 ## v0.101 启用边界
 
@@ -652,3 +649,11 @@ v0.102 继承 v0.101，仅新增 [`Char.isWhitespace()`](13-program-runtime-stan
 v0.103 继承 v0.102，启用已有普通文件内的[定位写与文件、目录同步](13-program-runtime-standard-library.md#定位写与同步)。
 Phase 2 按可信标准源与成员签名定型，Phase 3 核对调用期共享借用，Phase 4/5 按已验证的目标和参数
 生成定位写及同步操作，返回既有 IO 结果。文件追加、显式流生命周期、文件锁与原子替换仍未启用。
+
+## v0.104 启用边界
+
+v0.104 继承 v0.103，不新增语法、关键字与诊断码，承载 E5 第三轮用户裁定的四项规则：
+`View` 的 Copyable 元素下标与 `List` 一致（[Guide 12](12-collections-destructuring.md)，[SPEC-1336](../specs/active/1336-view-copyable-index.md)）；
+`println` 正文与 LF 合并为一次写出且不加锁、并发 abort 各自完整报告（[Guide 09](09-nullability-errors.md#abort-输出合同)、[Guide 13](13-program-runtime-standard-library.md)，[SPEC-1337](../specs/active/1337-concurrent-output.md)）；
+同包不同文件的顶层 `private` 声明可以同名，泛型 enum 的 `when` 值条件从 subject 取得类型实参（[Guide 02](02-names-files-packages.md)、[Guide 06](06-blocks-control-flow.md)，[SPEC-1338](../specs/active/1338-file-private-names-enum-when.md)）。
+Phase 2–5 按各自 Spec 边界交付；`exitProcess` 是否等待在途 abort 报告、不可判等载荷的 `G.N ->` 及 MoveOnly 元素的 `view[i]` 取出不在本版。

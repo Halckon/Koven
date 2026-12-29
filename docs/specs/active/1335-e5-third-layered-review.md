@@ -7,8 +7,8 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-REVIEW-1335` |
 | 所属 Phase | Phase 0–6 |
-| 语言规范 | 现行 [Guide v0.100](../../guide/README.md) |
-| 批准依据 | 2026-12-24 用户的 E5 持续复审与修复目标 |
+| 语言规范 | 现行 [Guide v0.104](../../guide/README.md) |
+| 批准依据 | 2026-12-24 用户的 E5 持续复审与修复目标；2026-12-28 用户同意将本轮语义条文启用为 Guide v0.104 |
 | 前置 Spec | [SPEC-1330](../../archive/specs/1330-e5-second-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |

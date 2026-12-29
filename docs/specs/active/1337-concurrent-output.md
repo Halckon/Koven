@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-GUIDE-1337` |
 | 所属 Phase | Phase 4–5 |
-| 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 09](../../guide/09-nullability-errors.md) |
-| 批准依据 | 2026-12-25 用户裁定：`println` 合成一次写出；多线程 abort 都要输出 |
+| 语言规范 | 现行 [Guide v0.104](../../guide/README.md)，[Guide 09](../../guide/09-nullability-errors.md) |
+| 批准依据 | 2026-12-25 用户裁定：`println` 合成一次写出；多线程 abort 都要输出；2026-12-28 用户同意启用为 Guide v0.104 |
 | 前置 Spec | [SPEC-1335](1335-e5-third-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |
 | 影响范围 | lang-codegen 的 stdout 与 abort runtime |
-| 语言语义变更 | 是，用户已批准；在 v0.100 上就地补充，单线程输出不变 |
+| 语言语义变更 | 是，用户已批准；启用为 Guide v0.104，单线程输出不变 |
 
 ## 1. Goal
 

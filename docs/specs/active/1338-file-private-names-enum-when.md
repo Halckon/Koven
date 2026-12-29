@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-GUIDE-1338` |
 | 所属 Phase | Phase 1–5 |
-| 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 02](../../guide/02-names-files-packages.md)、[Guide 06](../../guide/06-blocks-control-flow.md) |
-| 批准依据 | 2026-12-25 用户裁定：两项均允许 |
+| 语言规范 | 现行 [Guide v0.104](../../guide/README.md)，[Guide 02](../../guide/02-names-files-packages.md)、[Guide 06](../../guide/06-blocks-control-flow.md) |
+| 批准依据 | 2026-12-25 用户裁定：两项均允许；2026-12-28 用户同意启用为 Guide v0.104 |
 | 前置 Spec | [SPEC-1335](1335-e5-third-layered-review.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |
 | 影响范围 | frontend 名称解析与类型检查、codegen 符号命名 |
-| 语言语义变更 | 是，用户已批准；在 v0.100 上就地扩充，只接受原先被拒绝的程序 |
+| 语言语义变更 | 是，用户已批准；启用为 Guide v0.104，只接受原先被拒绝的程序 |
 
 ## 1. Goal
 

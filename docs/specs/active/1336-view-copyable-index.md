@@ -7,14 +7,14 @@
 | 状态 | in-progress |
 | Goal ID | `KOV-GUIDE-1336` |
 | 所属 Phase | Phase 2–5 |
-| 语言规范 | 现行 [Guide v0.100](../../guide/README.md)，[Guide 12](../../guide/12-collections-destructuring.md) |
-| 批准依据 | 2026-12-25 用户裁定「View<Int>的跟List<Int>的保持一致」 |
+| 语言规范 | 现行 [Guide v0.104](../../guide/README.md)，[Guide 12](../../guide/12-collections-destructuring.md) |
+| 批准依据 | 2026-12-25 用户裁定「View<Int>的跟List<Int>的保持一致」；2026-12-28 用户同意启用为 Guide v0.104 |
 | 前置 Spec | [SPEC-1333](../../archive/specs/1333-moveonly-element-reads.md) |
 | 前置 ADR | 无 |
 | 关联 ADR | 无 |
 | 阻塞项 | 无 |
 | 影响范围 | frontend 类型与所有权检查、codegen 的 Refine lowering |
-| 语言语义变更 | 是，用户已批准；在 v0.100 上就地扩充，只接受原先被拒绝的程序 |
+| 语言语义变更 | 是，用户已批准；启用为 Guide v0.104，只接受原先被拒绝的程序 |
 
 ## 1. Goal
 
