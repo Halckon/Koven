@@ -61,7 +61,7 @@ def stream(data):
         if pos == 8:
             if kind != b"IHDR" or n != 13:
                 raise ValueError("IHDR")
-            metadata.append(("IHDR", body[:12].hex()))
+            metadata.append(("IHDR", body.hex()))
         elif kind == b"IDAT":
             if idats and metadata[-1][0] != "IDAT":
                 raise ValueError("split IDAT run")
@@ -89,6 +89,34 @@ def expected(data, samples):
     step, stride = (bits+7)//8, (width*bits+7)//8
     if len(samples) != height*stride:
         raise ValueError("sample length")
+    if not data[28]:
+        return residuals(samples, height, stride, step)
+    # Adam7 as a repeating 8x8 tile. Select the samples assigned to each
+    # pass independently of the Koven start/step calculation.
+    tile = ("16462646", "77777777", "56565656", "77777777",
+            "36463646", "77777777", "56565656", "77777777")
+    out = bytearray()
+    for phase in "1234567":
+        rows = []
+        for y in range(height):
+            xs = [x for x in range(width) if tile[y % 8][x % 8] == phase]
+            if not xs:
+                continue
+            row = samples[y*stride:(y+1)*stride]
+            if bits >= 8:
+                rows.append(b"".join(row[x*step:(x+1)*step] for x in xs))
+            else:
+                packed = bytearray((len(xs)*bits+7)//8)
+                for i, x in enumerate(xs):
+                    val = row[x*bits//8] >> (8-bits-x*bits%8)
+                    packed[i*bits//8] |= (val & ((1 << bits)-1)) << (8-bits-i*bits%8)
+                rows.append(bytes(packed))
+        if rows:
+            out.extend(residuals(b"".join(rows), len(rows), len(rows[0]), step))
+    return bytes(out)
+
+
+def residuals(samples, height, stride, step):
     out = bytearray()
     for y in range(height):
         rows = [bytearray() for _ in range(5)]
@@ -203,7 +231,7 @@ def check(args, name, data):
         meta, raw = stream(encoded)
         if meta != metadata or run(work, args.oracle, path) != samples:
             raise ValueError(("metadata or pixels", path))
-        if candidate and (encoded[28] or raw != filtered):
+        if candidate and raw != filtered:
             raise ValueError(("adaptive filters", path))
 
     if run(work, args.candidate, src) != stdout or list(work.iterdir()) != [src]:

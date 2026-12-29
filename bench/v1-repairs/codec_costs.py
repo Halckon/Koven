@@ -1,6 +1,7 @@
 """Use the same decoded PNG, or the same CLI output, for each timed comparison."""
 import os
 import platform
+import struct
 import subprocess
 from pathlib import Path
 import sys
@@ -36,6 +37,7 @@ def measure(replay, upstream, previous, current, pngtest, oracle, root):
 
     output = root/"pngout.png"
     expected = {}
+    excluded = {"fraction/previous": "unsupported timestamp"}
     paths = {key+"/"+side: Path(cmd[0]) for key, group in tasks.items() for side, cmd in group.items()}
     paths["raw/previous"] = previous/"b3sum"
     paths.update(oracle=oracle, python=Path(sys.executable), relay=replay/"host_io.py", data=root/"data")
@@ -51,7 +53,9 @@ def measure(replay, upstream, previous, current, pngtest, oracle, root):
         if name in IMAGES:
             src = root/(name+".png")
             pixels = run(root, oracle, src)
-            metadata, _ = stream(src.read_bytes())
+            data = src.read_bytes()
+            metadata, _ = stream(data)
+            width, height = struct.unpack_from(">II", data, 16)
         for side, cmd in group.items():
             if name == "fraction" and side == "previous":
                 rejected = subprocess.run(cmd, cwd=root, capture_output=True, timeout=10)
@@ -60,11 +64,21 @@ def measure(replay, upstream, previous, current, pngtest, oracle, root):
                 continue
             stdout = run(root, *cmd)
             if name in IMAGES:
-                if run(root, oracle, output) != pixels or stream(output.read_bytes())[0] != metadata:
+                if side != "reference" and stdout != f"{width} {height}\n".encode():
+                    raise ValueError(("PNG dimensions", name, side))
+                actual, _ = stream(output.read_bytes())
+                # Older writers flatten Adam7. Verify everything else before excluding that work.
+                flattened = (side == "previous" and metadata[0][1].endswith("01")
+                             and actual[0][1].endswith("00"))
+                header = ("IHDR", metadata[0][1][:-2] + "00") if flattened else metadata[0]
+                if run(root, oracle, output) != pixels or actual != [header, *metadata[1:]]:
                     raise ValueError(("PNG mismatch", name, side))
                 result = stdout, sha256_file(output)
                 output.unlink()
-                if side == "current" and result != expected[name, "previous"]:
+                if flattened:
+                    excluded[name+"/previous"] = "Adam7 converted to noninterlaced"
+                    continue
+                if side == "current" and (name, "previous") in expected and result != expected[name, "previous"]:
                     raise ValueError(("changed encoding", name))
             else:
                 result = stdout, None
@@ -76,7 +90,7 @@ def measure(replay, upstream, previous, current, pngtest, oracle, root):
                 for (key, side), (stdout, file_hash) in expected.items()}
     save(root/"checks.json", dict(inputs=hashes, expected=receipts, os=platform.system(),
                                   arch=platform.machine(), release=platform.release(),
-                                  excluded={"fraction/previous": "unsupported timestamp"},
+                                  excluded=excluded,
                                   adapter={"raw/previous": "host_io.py via --raw-to"}))
     sides = ("reference", "previous", "current")
     for batch in ("a", "b"):
