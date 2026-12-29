@@ -591,8 +591,10 @@ impl DropPlanner<'_, '_> {
         state: &mut ValueState,
     ) -> Result<bool, OwnershipCheckingError> {
         let return_consumer = if let Some(value) = value {
-            let result =
-                self.evaluate_owner_expression(value, DropExpressionUse::Consume, state)?;
+            let outer = self.enter_returned_value(value)?;
+            let result = self.evaluate_owner_expression(value, DropExpressionUse::Consume, state);
+            self.returned_value = outer;
+            let result = result?;
             if !result.continues {
                 return Ok(false);
             }

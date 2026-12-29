@@ -10,8 +10,8 @@ use crate::{
     name_resolution::{UnitReferenceTarget, UnitSymbolId},
     ownership_checking::{
         OwnershipCheckingError, UnitCallableOrigin, UnitCallableOriginFact,
-        UnitClosureCallableReturnSummary, UnitPointerCallableReturnOrigin,
-        UnitPointerCallableReturnSummary,
+        UnitClosureCallableReturnSummary, UnitClosureCaptureDescriptor, UnitClosureCaptureSource,
+        UnitPointerCallableReturnOrigin, UnitPointerCallableReturnSummary,
         callable_provenance::{
             InterpolationEvaluations, UnitCallableFacts,
             graph::{Collector, NodeId, ReturnFrame},
@@ -147,6 +147,24 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+    /// 捕获的函数值在闭包体内仍是形成闭包时的那一个：借用期间来源不能重新赋值。
+    pub(super) fn seed_captured_callables(
+        &self,
+        captures: &[UnitClosureCaptureDescriptor],
+        entry: &State,
+        state: &mut State,
+    ) {
+        for capture in captures {
+            if let UnitClosureCaptureSource::Symbol(symbol) = capture.source()
+                && matches!(
+                    self.typed.signatures().types().get(capture.ty()),
+                    Some(UnitTypeKind::Function { .. })
+                )
+            {
+                state.origins.bind(symbol, entry.origins.binding(symbol));
+            }
+        }
     }
     pub(super) fn enter_callable(
         &mut self,

@@ -180,6 +180,8 @@ impl Builder<'_, '_> {
             .clone_field_loan(argument, &mut loans, span)?
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         if !copied {
+            let lent = self.expression_type(argument)?;
+            let field = self.widen_lent_view(field, lent, parameter, &mut loans, span)?;
             return Ok(Some((field, loans)));
         }
         let payload = self.ssa_type(self.expression_type(argument)?, span)?;
@@ -768,6 +770,10 @@ impl Builder<'_, '_> {
             let mut parents = Vec::new();
             for capture in &callable.captures {
                 if let Some(view) = capture.captured_view {
+                    if let Some(&outer) = self.borrowed.get(&capture.symbol) {
+                        captures.push(self.relay_captured_view(outer, view, span)?);
+                        continue;
+                    }
                     let source = *self
                         .bindings
                         .get(&capture.symbol)
@@ -804,6 +810,24 @@ impl Builder<'_, '_> {
         };
         self.temporaries.insert(self.unit(lambda), slot);
         Ok(slot)
+    }
+
+    /// 外层闭包已捕获的函数值：只读借用的再借出同一个视图，移入环境的先取得视图。
+    fn relay_captured_view(
+        &mut self,
+        outer: Slot,
+        view: SsaTypeId,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let loan = EntityType::Loan {
+            kind: LoanKind::Shared,
+            target: view,
+        };
+        if self.body.slots[outer.0] == loan {
+            self.value(ROp::SharedReborrow { source: outer }, loan, span)
+        } else {
+            self.value(ROp::CallableViewOf { source: outer }, loan, span)
+        }
     }
 
     fn capture_operand(

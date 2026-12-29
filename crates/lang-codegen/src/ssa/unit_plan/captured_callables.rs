@@ -1,6 +1,4 @@
 //! 闭包以 `move` 移入或只读借用的另一个闭包（SPEC-1567、SPEC-1568）。函数类型不含环境布局，布局只能取自不可变局部的初始化式。
-use std::collections::BTreeSet;
-
 use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, ValidatedCompilationUnitNames},
@@ -9,10 +7,8 @@ use lang_frontend::{
         UnitClosureCaptureSource,
     },
     parser::{Expression, Item, NameMarker, ParsedFile, VariableKind},
-    type_checking::{CompilationUnitTypes, UnitExpressionId, UnitTypeKind},
+    type_checking::UnitExpressionId,
 };
-
-use super::UnitLoweringFacts;
 
 /// 被整体移入环境或只读借用的函数值，其 `val` 局部的初始化式（去掉分组）。可变绑定与形参没有唯一布局。
 pub(in crate::ssa) fn captured_initializer(
@@ -75,31 +71,4 @@ pub(super) fn known(
     parsed
         .get(capture.lambda().source_unit().index())
         .is_some_and(|parsed| captured_initializer(names, parsed, capture).is_some())
-}
-
-/// 选中的闭包会调用并析构它捕获的闭包，因此后者的函数体同样需要登记析构。
-pub(super) fn extend_selected(
-    selected: &mut BTreeSet<UnitExpressionId>,
-    typed: &CompilationUnitTypes,
-    owned: &dyn UnitLoweringFacts,
-    names: &ValidatedCompilationUnitNames,
-    parsed: &ParsedFile,
-) {
-    let mut pending: Vec<_> = selected.iter().copied().collect();
-    while let Some(lambda) = pending.pop() {
-        for capture in owned.captures().iter().filter(|capture| {
-            capture.lambda() == lambda
-                && matches!(
-                    typed.types().get(capture.ty()),
-                    Some(UnitTypeKind::Function { .. })
-                )
-        }) {
-            if let Some(inner) = captured_initializer(names, parsed, capture)
-                && owned.closure(inner).is_some()
-                && selected.insert(inner)
-            {
-                pending.push(inner);
-            }
-        }
-    }
 }

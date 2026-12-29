@@ -20,7 +20,6 @@ mod recipe_validation;
 mod runtime_layout;
 pub(crate) mod scoped_owned;
 mod static_calls;
-mod stored_callables;
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
@@ -617,33 +616,10 @@ pub(super) fn plan_unit_root_set_inner(
         let instance_recipe_facts =
             recipe_root_facts_for_instance(typed, &template.type_parameters, key.type_arguments())?;
 
-        let mut resource_lambdas = stored_callables::result_lambdas(
-            typed,
-            owned,
-            names,
-            parsed_by_source[template.source_unit.index()],
-            template,
-        );
         for (call_index, span) in &calls_by_template[template_index] {
             let call = &typed.calls()[*call_index];
-            // SPEC-0918：受信 `thread` 不实例化函数体。调用点直接执行的闭包
-            // 没有普通 callable 路由，只有已交付的跨线程实参可据此规划析构。
-            if let Some(index) = super::thread_spawn::thread_spawn_argument(call) {
-                if owned.call_may_dispatch(call.expression()) == Some(true) {
-                    let lambda = owned
-                        .call_argument_contracts_for(call.expression())
-                        .nth(index)
-                        .filter(|contract| contract.crosses_thread())
-                        .ok_or_else(|| lowering_error(LoweringErrorKind::MissingFact, *span))?
-                        .argument();
-                    if lambda.source_unit() == template.source_unit
-                        && owned.call_argument_completed(lambda)
-                        && owned.lambda_was_entered(lambda)
-                        && owned.closure(lambda).is_some()
-                    {
-                        resource_lambdas.insert(lambda);
-                    }
-                }
+            // SPEC-0918：受信 `thread` 不实例化函数体，也没有普通 callable 路由。
+            if super::thread_spawn::thread_spawn_argument(call).is_some() {
                 continue;
             }
             let target = match call.target() {
@@ -651,17 +627,7 @@ pub(super) fn plan_unit_root_set_inner(
                     UnitCallableTarget::Declaration(declaration)
                 }
                 UnitCallTarget::Symbol(symbol) => UnitCallableTarget::Symbol(symbol),
-                UnitCallTarget::External(_) => continue,
-                UnitCallTarget::FunctionValue => {
-                    if let Some(lambda) = deinit::directly_invoked_lambda(
-                        owned,
-                        parsed_by_source[template.source_unit.index()],
-                        call,
-                    )? {
-                        resource_lambdas.insert(lambda);
-                    }
-                    continue;
-                }
+                UnitCallTarget::External(_) | UnitCallTarget::FunctionValue => continue,
             };
             let mut call_recipe_failures = Vec::new();
             preflight_unit_call_recipes(
@@ -785,17 +751,10 @@ pub(super) fn plan_unit_root_set_inner(
             &mut pending,
             template.span,
         )?;
-        resource_lambdas.extend(callables.selected_resource_lambdas(source_token));
         let parsed = parsed_by_source[template.source_unit.index()];
-        captured_callables::extend_selected(&mut resource_lambdas, typed, owned, names, parsed);
         #[cfg(test)]
         if let Some(request) = direct_field.as_ref().filter(|r| r.is_caller(&key)) {
-            resource_lambdas.insert(callables.freeze_direct_field(
-                request,
-                source_token,
-                &mut pending,
-                template.span,
-            )?);
+            callables.freeze_direct_field(request, source_token, &mut pending, template.span)?;
         }
         deinit::plan_instance_deinits(
             typed,
@@ -805,7 +764,6 @@ pub(super) fn plan_unit_root_set_inner(
             template,
             &key,
             &substitutions,
-            &resource_lambdas,
             &mut pending,
         )?;
 

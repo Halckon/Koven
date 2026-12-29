@@ -5,8 +5,6 @@ use super::*;
 use lang_frontend::parser::Statement;
 
 mod mutable_pointer_facts;
-mod nested_formal;
-mod three_level;
 use mutable_pointer_facts::MutablePointerLayoutFacts;
 
 #[allow(clippy::too_many_arguments)]
@@ -30,8 +28,6 @@ pub(in crate::ssa) fn declare(
     let mut local_initializers = BTreeMap::new();
     let mut iteration_elements = None;
     let mut mutable_layout = None;
-    let mut callback_arguments = None;
-    let mut three_level_arguments = None;
     for ordinal in moved_callable::order(
         instances,
         source_plan,
@@ -95,59 +91,17 @@ pub(in crate::ssa) fn declare(
             .collect::<Vec<_>>();
         for &(expression, span) in &lambdas {
             let id = UnitExpressionId::new(instance.source_unit(), expression);
-            let mut parents = lambdas
+            // 直接外层是包含它的 lambda 中最内层的一个，与嵌套层数无关。
+            let parent = lambdas
                 .iter()
-                .filter(|(_, owner)| strictly_contains(*owner, span));
-            let mut thin_parent = None;
-            let first = parents.next();
-            let enclosing = if let (Some(first), Some(second)) = (first, parents.next()) {
-                // This extension is a bounded, independently authenticated chain, not
-                // a general relaxation of the existing two-level environment gate.
-                let (middle, outer) = if strictly_contains(second.1, first.1) {
-                    (first.0, second.0)
-                } else if strictly_contains(first.1, second.1) {
-                    (second.0, first.0)
-                } else {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                };
-                let middle = UnitExpressionId::new(instance.source_unit(), middle);
-                let outer = UnitExpressionId::new(instance.source_unit(), outer);
-                if parents.next().is_some()
-                    || !instance.substitutions().is_empty()
-                    || instance.key().static_self().is_some()
-                    || !three_level_arguments
-                        .get_or_insert_with(|| {
-                            three_level::ChainIndex::new(parsed_by_source, names, typed, owned)
-                        })
-                        .admits(parsed, names, typed, &references, [outer, middle, id])
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
-                Some(middle)
-            } else if let Some(&(lambda, parent_span)) = first {
-                let parent = UnitExpressionId::new(instance.source_unit(), lambda);
-                let independent = nested::array_initializer(owned, typed, parsed, id);
-                let list = nested::admit(owned, typed, id, parent);
-                if !list && !independent {
-                    thin_parent =
-                        nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
-                            .map(|shape| (parent_span, shape));
-                }
-                if thin_parent.is_none()
-                    && !list
-                    && !independent
-                    && !callback_arguments
-                        .get_or_insert_with(|| {
-                            nested_formal::Arguments::index(parsed_by_source, typed, owned)
-                        })
-                        .admits(parsed, names, typed, owned, id, parent)
-                {
-                    return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-                }
-                Some(parent)
-            } else {
-                None
-            };
+                .filter(|(_, owner)| strictly_contains(*owner, span))
+                .min_by_key(|(_, owner)| owner.end() - owner.start());
+            let enclosing =
+                parent.map(|&(lambda, _)| UnitExpressionId::new(instance.source_unit(), lambda));
+            let thin_parent = parent.zip(enclosing).and_then(|(&(_, span), parent)| {
+                nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
+                    .map(|shape| (span, shape))
+            });
             let node = parsed
                 .ast()
                 .expressions()
@@ -698,7 +652,6 @@ pub(in crate::ssa) fn declare(
                     None
                 };
                 let checked = if checked.is_none()
-                    && enclosing.is_none()
                     && matches!(
                         typed.types().get(concrete),
                         Some(UnitTypeKind::Function { .. })
@@ -719,8 +672,7 @@ pub(in crate::ssa) fn declare(
                 );
                 // Reborrow the existing callable view as a shared reference. In particular,
                 // there is no owned callable to reopen or release in the capturing body.
-                let (ty, callable_view) = if enclosing.is_none()
-                    && checked.is_none()
+                let (ty, callable_view) = if checked.is_none()
                     && crate::ssa::unit_plan::is_borrow_view_capture(
                         typed,
                         instance.key(),

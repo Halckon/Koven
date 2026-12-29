@@ -291,7 +291,7 @@ fn transported_from(function: &Function, value: EntityId, source: EntityId) -> b
 }
 
 #[test]
-fn evaluated_nested_lambda_rejects_at_its_real_inner_literal_after_frontend() {
+fn evaluated_nested_lambda_lowers_through_both_thunks() {
     let unit = strict(NESTED);
     let [document] = unit.names().names().index().source_units() else {
         unreachable!();
@@ -321,11 +321,9 @@ fn evaluated_nested_lambda_rejects_at_its_real_inner_literal_after_frontend() {
         .span();
     assert_eq!((span.start(), span.end()), (70, 72));
     let entry = unit.declaration("entry", SymbolKind::Function);
-    let Err(error) = unit.lower_entry(entry) else {
-        panic!("the unsupported evaluated nested closure must return no Program");
-    };
-    assert_eq!(
-        (error.kind, error.span),
-        (LoweringErrorKind::UnsupportedNode, Some(span))
-    );
+    // SPEC-1569：内层 lambda 在外层 thunk 内形成，两层各有自己的 thunk。
+    let (program, _) = unit
+        .lower_entry(entry)
+        .expect("a nested lambda lowers through the refinement route");
+    crate::ssa::verify::verify_program(&program).unwrap();
 }

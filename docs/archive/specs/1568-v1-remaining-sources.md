@@ -42,12 +42,10 @@ SSA 验证器与所有权影子内核都没有放宽。
 
 以下写法前端接受，原生生成报 `UnsupportedNode` 或 `MissingFact`：
 
-- 经字段遍历时写兄弟元素：`for (x in k.g[0]) { k.g[1].add(x) }`，与[已知限制](../../tutorials/known-limitations.md)同类；
-- 嵌套闭包捕获外层闭包已捕获的闭包：`val g = { val h = { f() + 1 }; h() }`；
 - 只读捕获 `var` 绑定的闭包：没有唯一布局；
-- 捕获一个修改外部变量的闭包：`val f = { c += 1 }; val g = { f() }`；
-- 读取元素内 `Map`：`println("${ms[0].requireValue("a")}")`；
-- 临时父对象的非空 `String` 字段传给 `String?` 形参：`show(mk().n)`，先写 `val p = mk()`。
+- 捕获一个修改外部变量的闭包：`val f = { c += 1 }; val g = { f() }`，见[SPEC-1569](1569-v1-adjacent-gaps.md)。
+
+本片当时还留下经字段遍历时写兄弟元素、嵌套闭包再捕获函数值、读取元素内 `Map`，以及 `show(mk().n)`，已由 [SPEC-1569](1569-v1-adjacent-gaps.md) 接通。
 
 `g[i].add(x)`（遍历 `g[0]`、下标非常量）与 `val` 的 `List<MutableList<Int>>` 元素写入由前端以 L0135、L0134 拒绝，
 `hs[0].xs.add(x)`、`ms.requireValue("a").add(x)` 以 L0164 拒绝，本片不变。

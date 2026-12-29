@@ -270,7 +270,9 @@ impl RefineInputs<'_> {
             return None;
         };
         let actual = self.concrete(self.typed.expression_type(argument)?)?;
-        let copied = actual != parameter;
+        // MoveOnly 字段以同布局的可空视图借出，父对象仍保留到调用返回（SPEC-1569）。
+        let widened = self.niche_borrow_adaptation(argument, parameter);
+        let copied = actual != parameter && !widened;
         if copied
             && (*target != argument
                 || self.typed.copyability(actual) != Copyability::Copyable

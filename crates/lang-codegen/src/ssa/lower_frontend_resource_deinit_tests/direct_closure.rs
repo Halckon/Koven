@@ -108,32 +108,39 @@ pub(super) fn assert_cleanup(source: &str, invocations: usize) {
         .expect("body Resource and owned environment cleanup verify through LLVM");
 }
 
-#[test]
-fn resource_lambdas_without_a_dispatch_keep_their_exact_existing_boundary() {
-    use super::{LoweringErrorKind, UnitSource};
-    use lang_frontend::name_resolution::SymbolKind;
+/// 每个 lambda 体内的 `Resource` 都要由同一个 `deinit` 析构；`count` 是全模块的析构处数。
+fn assert_resource_drops(source: &str, count: usize) {
+    let unit = lower_resource(source, "run");
+    let module = unit.module();
+    let deinit = Some(unit.deinit("Resource").id());
+    let drops = module
+        .functions
+        .iter()
+        .flat_map(|function| {
+            function
+                .instructions
+                .iter()
+                .filter_map(|instruction| match instruction.operation {
+                    Operation::Drop { owner } => {
+                        Some(function.entity(EntityId::Value(owner)).unwrap().ty)
+                    }
+                    _ => None,
+                })
+        })
+        .filter(|ty| matches!(ty, EntityType::Value(ty) if module.deinit(*ty) == deinit))
+        .count();
+    assert_eq!(drops, count, "{source}");
+    render_verified_program(&unit.program).expect("resource lambda bodies verify through LLVM");
+}
 
+/// SPEC-1569：thunk 随闭包构造一起生成，因此从未调用的 lambda 也登记它的资源析构。
+#[test]
+fn resource_lambdas_without_a_dispatch_still_plan_their_deinit() {
     for source in [
         "class Resource { deinit() {} }\nfun run(): Unit { val callback = move { val resource = Resource() } }",
         "class Resource { deinit() {} }\nfun run(): Unit { val callback: move (Int) -> Unit = move { value -> val resource = Resource() }; callback(return) }",
     ] {
-        let unit =
-            UnitSource::analyze("lowering.ko", source).expect("original strict Unit frontend");
-        unit.assert_frontend_clean();
-        assert!(unit.ownership().deferred().is_empty());
-        let failure = unit
-            .lower_entry(unit.declaration("run", SymbolKind::Function))
-            .err()
-            .expect("unselected resource lambdas remain outside this bounded slice");
-        assert_eq!(failure.kind, LoweringErrorKind::UnsupportedNode);
-        let span = failure.span.expect("original resource construction span");
-        let start = source.find("Resource()").unwrap();
-        assert_eq!(span.source_id(), unit.parsed().source_id());
-        assert_eq!(
-            (span.start(), span.end()),
-            (start, start + "Resource()".len())
-        );
-        assert_eq!(unit.sources().slice(span), Ok("Resource()"));
+        assert_resource_drops(source, 1);
     }
 }
 
@@ -223,10 +230,7 @@ fun run(own flag: Boolean): Unit {{
 }
 
 #[test]
-fn dispatched_resource_lambda_does_not_admit_its_unselected_sibling() {
-    use super::{LoweringErrorKind, UnitSource};
-    use lang_frontend::name_resolution::SymbolKind;
-
+fn dispatched_and_unselected_sibling_resource_lambdas_each_plan_their_deinit() {
     for call in ["", "unselected(return)"] {
         let source = format!(
             r#"class Resource {{ deinit() {{}} }}
@@ -237,22 +241,7 @@ fun run(): Unit {{
     {call}
 }}"#
         );
-        let unit = UnitSource::analyze("sibling.ko", &source).expect("strict Unit frontend");
-        unit.assert_frontend_clean();
-        assert!(unit.ownership().deferred().is_empty());
-        let error = unit
-            .lower_entry(unit.declaration("run", SymbolKind::Function))
-            .err()
-            .expect("only the invoked lambda may contribute resource plans");
-        assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-        let span = error.span.expect("unselected Resource construction");
-        let start = source.rfind("Resource()").unwrap();
-        assert_eq!(span.source_id(), unit.parsed().source_id());
-        assert_eq!(
-            (span.start(), span.end()),
-            (start, start + "Resource()".len())
-        );
-        assert_eq!(unit.sources().slice(span), Ok("Resource()"));
+        assert_resource_drops(&source, 2);
     }
 }
 

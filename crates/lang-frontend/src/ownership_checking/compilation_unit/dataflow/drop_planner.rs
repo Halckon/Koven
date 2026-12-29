@@ -246,6 +246,8 @@ type PlannerLiveness = PlannerIndex<liveness::Liveness>;
 
 struct DropPlanner<'a, 'checker> {
     function_tail: Option<ExpressionId>,
+    /// 函数正在交付的结果表达式（`= e` 或 `return e`，去掉分组）；求值后紧接函数出口清理。
+    returned_value: Option<ExpressionId>,
     // Actual block item paired with function_tail; no whole-unit source scan.
     function_block_item: Option<ItemId>,
     indexed_formal: Option<indexed_formal::Site>,
@@ -463,6 +465,7 @@ impl<'a, 'checker> DropPlanner<'a, 'checker> {
             iteration_actions: action_source::ActionSource::default(),
             borrow_binding_transports: Vec::new(),
             function_tail: None,
+            returned_value: None,
             function_block_item: None,
             indexed_formal: None,
             conditional_ranges: conditional_custody::Capture::new(

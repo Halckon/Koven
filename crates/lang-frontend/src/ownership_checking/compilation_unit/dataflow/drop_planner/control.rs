@@ -202,6 +202,9 @@ impl DropPlanner<'_, '_> {
                 );
             }
             self.drop_branch_exit(id, 1, state);
+            if let [present] = continuing.as_mut_slice() {
+                self.settle_returned_fallback(id, present, state);
+            }
             continuing.push(std::mem::take(state));
         }
         let falls_through = !continuing.is_empty();

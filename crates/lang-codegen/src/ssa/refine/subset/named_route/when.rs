@@ -611,13 +611,23 @@ impl Checker<'_, '_> {
                     self.known.contains(&symbol)
                         && (self.parameter_mode(symbol) == Some(ParameterMode::Borrow)
                             || self.for_borrowed.contains(&symbol))
-                }) =>
+                }) || self.inout_string_name(expression) =>
             {
                 true
             }
             Expression::Member { .. } | Expression::Index { .. } => false,
             _ => self.expression(expression),
         }
+    }
+
+    /// `inout` 的 String 形参：`when` 在比较期间经它的独占借用只读重借。
+    fn inout_string_name(&self, expression: ExpressionId) -> bool {
+        self.reference(expression).is_some_and(|symbol| {
+            self.parameter_mode(symbol) == Some(ParameterMode::Inout)
+                && self.known.contains(&symbol)
+                && self.expression_type(expression)
+                    == self.inputs.typed.types().builtin(BuiltinType::String)
+        })
     }
 
     fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
@@ -628,8 +638,14 @@ impl Checker<'_, '_> {
         match node.payload() {
             Expression::Literal(lang_frontend::parser::LiteralKind::Null) => nullable,
             // 任何共享借用的名称（形参、循环变量、`borrow val`）与自有局部都可在比较期间直接借用。
+            Expression::Name | Expression::Member { .. }
+                if let Some(ty) = self.inputs.string_field_subject(expression) =>
+            {
+                self.tested_field_read(expression, ty)
+            }
             Expression::Name => {
                 self.borrowed_string_name(expression)
+                    || self.inout_string_name(expression)
                     || (self
                         .inputs
                         .typed

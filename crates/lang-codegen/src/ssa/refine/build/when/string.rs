@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::LoanKind,
+    model::{EntityType, LoanKind},
     refine::body::ROp,
 };
 
@@ -28,10 +28,9 @@ impl Builder<'_, '_> {
         condition: ExpressionId,
         span: Span,
     ) -> Result<(Slot, Option<Slot>), LoweringError> {
-        if let Some(loan) = self.borrowed_string_loan(condition)? {
-            return Ok((loan, None));
-        }
+        // `inout` 形参持有独占借用，比较期间只读重借。
         let owner = self.owner_loan(OwnerRef::Expression(condition), LoanKind::Shared, span)?;
+        let owner = self.shared_operand(owner, span)?;
         Ok((owner.loan, owner.scoped.then_some(owner.loan)))
     }
 
@@ -51,11 +50,25 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
             return Ok(Some((WhenSubject::Field(test), Vec::new())));
         }
-        if self.inputs.string_field_subject(subject).is_none() {
-            return Ok(None);
-        }
         let field = self.ungroup_when(subject)?;
-        let (loan, mut loans, _) = self.field_projection_loan(field, span)?;
+        let (loan, mut loans) = if self.inputs.string_field_subject(subject).is_some() {
+            let (loan, loans, _) = self.field_projection_loan(field, span)?;
+            (loan, loans)
+        } else if self.borrowed_string_loan(field)?.is_some_and(|loan| {
+            matches!(
+                self.body.slots[loan.0],
+                EntityType::Loan {
+                    kind: LoanKind::Exclusive,
+                    ..
+                }
+            )
+        }) {
+            // `when (s)` 的 `s` 是 `inout` 形参：比较期间只读重借，选中分支后可以替换它。
+            let (loan, scoped) = self.string_when_name_candidate(field, span)?;
+            (loan, scoped.into_iter().collect())
+        } else {
+            return Ok(None);
+        };
         if last_selector(entries).is_none() {
             self.end_field_loans(&loans, span)?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(field)))?;

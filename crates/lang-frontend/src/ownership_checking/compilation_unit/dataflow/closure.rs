@@ -301,6 +301,7 @@ impl Checker<'_> {
 
         let mut body_state = State::default();
         self.seed_lambda_parameters(lambda, &mut body_state)?;
+        self.seed_captured_callables(&captures, &entry_state, &mut body_state);
         for origin in entry_state.closure_tree(captured_closures.iter().copied()) {
             if let Some(nested) = entry_state.closure_captures.get(&origin) {
                 body_state.closure_captures.insert(origin, nested.clone());

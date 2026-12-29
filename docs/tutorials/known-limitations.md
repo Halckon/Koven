@@ -8,24 +8,48 @@
 
 ## 循环
 
-### 经字段或 `inout` 容器，在遍历一个元素时整体替换另一个元素
+### 写兄弟元素的同一循环里整体使用容器所属的对象
 
-```koven limit-replace-sibling-element
-class H(val g: MutableList<MutableList<Int>>)
-fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
-    for (x in h.g[0]) { h.g[1] = mutableListOf(x, 9) }
-    println("${h.g[1].size}") }
+遍历 `k.g[0]` 时可以写 `k.g[1]`、读写 `k` 的其他字段；把 `k` 本身传给函数时，编译器还不能证明两者互不影响。
+
+```koven limit-whole-owner-in-sibling-loop
+class K(val g: MutableList<MutableList<Int>>, val n: Int)
+fun show(k: K): Unit { println("${k.n}") }
+fun main(): Unit { val k = K(mutableListOf(mutableListOf(1), mutableListOf(2)), 7)
+    for (x in k.g[0]) { k.g[1].add(x)
+        show(k) } }
 ```
 
 绕行：
 
-```koven fix-replace-sibling-element
-class H(val g: MutableList<MutableList<Int>>)
-fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
-    var n = 0
-    for (x in h.g[0]) { n = x }
-    h.g[1] = mutableListOf(n, 9)
-    println("${h.g[1].size}") }
+```koven fix-whole-owner-in-sibling-loop
+class K(val g: MutableList<MutableList<Int>>, val n: Int)
+fun show(n: Int): Unit { println("${n}") }
+fun main(): Unit { val k = K(mutableListOf(mutableListOf(1), mutableListOf(2)), 7)
+    for (x in k.g[0]) { k.g[1].add(x)
+        show(k.n) } }
+```
+
+## 闭包
+
+### 把修改外部变量的闭包绑定到局部
+
+修改外部 `var` 的 lambda 直接写在实参位置时可以编译；先绑定到局部再调用，或再被另一个闭包捕获，还不能编译。
+
+```koven limit-bound-mutating-closure
+fun main(): Unit { var c = 0
+    val add = { c += 1 }
+    add()
+    println("${c}") }
+```
+
+绕行：
+
+```koven fix-bound-mutating-closure
+fun run(action: () -> Unit): Unit { action() }
+fun main(): Unit { var c = 0
+    run({ c += 1 })
+    println("${c}") }
 ```
 
 ## 不在本页实测范围内的边界
@@ -55,3 +79,7 @@ fun main(): Unit { val h = H(mutableListOf(mutableListOf(1), mutableListOf(2)))
 
 已解除：Guide v0.95 启用的循环体内借用局部（R-loop）已接入所有权细化层原生构建运行
 （见 [SPEC-1022](../archive/specs/1022-e3-loop-borrow-locals-native.md)）。本节只保留供旧链接定位，不再有限制条目。
+
+## 经字段或 `inout` 容器，在遍历一个元素时整体替换另一个元素
+
+已解除：见 [SPEC-1569](../archive/specs/1569-v1-adjacent-gaps.md)。本节只保留供旧链接定位，不再有限制条目。

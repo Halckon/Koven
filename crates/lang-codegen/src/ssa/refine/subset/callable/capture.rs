@@ -41,6 +41,9 @@ impl Checker<'_, '_> {
         {
             return false;
         }
+        if self.relays_captured_view(capture) {
+            return true;
+        }
         if capture.checked_callable_layout {
             return matches!(
                 (capture.mode, capture.effect),
@@ -58,7 +61,8 @@ impl Checker<'_, '_> {
         }
         let mode = self.parameter_mode(symbol);
         match (capture.mode, capture.effect) {
-            (ClosureCaptureMode::Shared, _) => mode != Some(ParameterMode::Inout),
+            // `inout` 形参在闭包存活期间以共享借用再借出，期间的写入已由前端拒绝（SPEC-1569）。
+            (ClosureCaptureMode::Shared, _) => true,
             (ClosureCaptureMode::Owned, ClosureCaptureEffect::Copy) => {
                 self.copyability_of(ty) == Copyability::Copyable
                     && mode != Some(ParameterMode::Inout)
@@ -68,6 +72,28 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    /// 当前闭包已捕获的函数值，再由内层闭包只读捕获：环境中已有它的视图，或能取得视图的完整布局。
+    fn relays_captured_view(&self, capture: &RefineCapture) -> bool {
+        let RefineBody::Lambda(thunk) = &self.inputs.body else {
+            return false;
+        };
+        // 函数形参本就是视图；局部函数值另有具体布局。
+        let parameter_view = self.inputs.views.get(&capture.unit_ty) == Some(&capture.ty);
+        let Some(view) = capture
+            .captured_view
+            .or(parameter_view.then_some(capture.ty))
+        else {
+            return false;
+        };
+        capture.mode == ClosureCaptureMode::Shared
+            && capture.effect == ClosureCaptureEffect::Borrow
+            && thunk.captures.iter().any(|outer| {
+                outer.symbol == capture.symbol
+                    && (outer.target == view
+                        || (outer.callable_view == Some(view) && outer.target == capture.ty))
+            })
     }
 
     /// Facts inside a nested lambda body belong to its thunk, not to this body.

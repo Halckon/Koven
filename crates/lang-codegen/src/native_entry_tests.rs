@@ -224,7 +224,7 @@ fn frontend_diagnostics_and_unsupported_source_do_not_write_objects() {
 
     let unsupported = UnitSource::analyze(
         "unsupported.ko",
-        "fun closure(): Unit { val callback: ()->Unit = { val nested: ()->Unit = {}\nnested() }\ncallback() }",
+        "fun closure(): Unit { var count = 0\nval callback: ()->Unit = { count = count + 1 }\ncallback() }",
     ).expect("original source must pass strict Unit admission");
     unsupported.assert_frontend_clean();
     let unsupported_output = directory.join("unsupported.o");

@@ -32,10 +32,10 @@ SPEC-1562 留下的 3 种写法：前端接受，原生生成报 `UnsupportedNod
 - 按条件返回两种布局的闭包（ADR-0034 延后项），以及两处 `return` 交付同一工厂的不同调用：
   `if (n > 0) mk(1) else mk(2)`，改为 `mk(if (n > 0) 1 else 2)`；
 - 返回的闭包自身带函数类型形参；
-- 移入另一个闭包的函数值来自 `var`；
-- 从未调用的 `move` 闭包捕获带 `deinit` 的对象：`val f = move { k.n }`，之后不使用 `f`（原有缺口）。
+- 移入另一个闭包的函数值来自 `var`。
 
-本片当时还留下共享捕获另一个闭包，以及 `println(mk(4).n.toString())`，已由 [SPEC-1568](1568-v1-remaining-sources.md) 接通。
+本片当时还留下共享捕获另一个闭包，以及 `println(mk(4).n.toString())`，已由 [SPEC-1568](1568-v1-remaining-sources.md) 接通；
+从未调用的 `move { k.n }`（`k` 带 `deinit`）已由 [SPEC-1569](1569-v1-adjacent-gaps.md) 接通。
 
 ## 验收
 

@@ -781,7 +781,7 @@ impl Builder<'_, '_> {
                 self.node(condition)?.0,
                 Expression::Literal(lang_frontend::parser::LiteralKind::Null)
             );
-        let mut candidate_loan = None;
+        let mut candidate_loans = Vec::new();
         let operation = if null {
             match self.body.slots[subject.0] {
                 EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
@@ -790,10 +790,14 @@ impl Builder<'_, '_> {
             }
         } else {
             let candidate = if completed.is_some()
-                && matches!(self.node(condition)?.0, Expression::Name)
+                && self.inputs.string_field_subject(condition).is_some()
             {
+                let (loan, loans, _) = self.field_projection_loan(condition, condition_span)?;
+                candidate_loans = loans;
+                loan
+            } else if completed.is_some() && matches!(self.node(condition)?.0, Expression::Name) {
                 let (loan, scoped) = self.string_when_name_candidate(condition, condition_span)?;
-                candidate_loan = scoped;
+                candidate_loans.extend(scoped);
                 loan
             } else {
                 let Some(value) = self.required(condition)? else {
@@ -826,12 +830,13 @@ impl Builder<'_, '_> {
             }
         };
         let equal = self.value(operation, EntityType::Value(boolean), condition_span)?;
-        if let Some(loan) = candidate_loan {
-            self.push(ROp::BorrowEnd { loan }, Vec::new(), condition_span)?;
-        }
+        self.end_field_loans(&candidate_loans, condition_span)?;
         if let Some(completed) = completed.filter(|_| !null) {
             self.drops(completed)?;
-            if matches!(self.node(condition)?.0, Expression::Name) {
+            if matches!(
+                self.node(condition)?.0,
+                Expression::Name | Expression::Member { .. }
+            ) {
                 self.drops(UnitDropPoint::AfterExpression(self.unit(condition)))?;
             }
         }

@@ -31,7 +31,8 @@ Guide 08、11：未声明 `Copyable` 上界的 `T` 在泛型体内是 MoveOnly�
 
 ## 仍不支持
 
-泛型体内自有的 MoveOnly 回退：`fun <T> pick(own a: T?, own b: T): T = keep(a) ?: b` 以 MoveOnly 实例化时，前端接受、原生报 `UnsupportedNode`。
+带 `deinit` 的回退值不在函数结果位置：`val r = keep(a) ?: b` 前端接受、原生报 `UnsupportedNode`。函数结果 `= keep(a) ?: b` 以 MoveOnly 实例化已由
+[SPEC-1569](1569-v1-adjacent-gaps.md) 接通。
 
 ## 验收
 

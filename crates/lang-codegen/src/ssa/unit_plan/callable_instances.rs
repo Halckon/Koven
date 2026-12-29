@@ -360,52 +360,6 @@ impl<'a> CallablePlanner<'a> {
         Ok(())
     }
 
-    /// Resource bodies are enabled only for lambdas selected by the frozen callable routes.
-    pub(super) fn selected_resource_lambdas(
-        &self,
-        source: SourceToken,
-    ) -> BTreeSet<UnitExpressionId> {
-        let tokens = self
-            .plan
-            .routes_for(source)
-            .flat_map(|route| {
-                route
-                    .key
-                    .callable_arguments()
-                    .iter()
-                    .map(|(_, token)| *token)
-            })
-            .chain(
-                self.plan
-                    .pending_owned
-                    .get(&source)
-                    .into_iter()
-                    .flat_map(|by_call| by_call.values())
-                    .flat_map(|arms| arms.iter())
-                    .flat_map(|arm| {
-                        arm.key()
-                            .callable_arguments()
-                            .iter()
-                            .map(|(_, token)| *token)
-                    }),
-            )
-            .chain(self.plan.runtime_callbacks_for(source))
-            .chain(self.plan.borrowed_arguments(source))
-            .chain(
-                self.plan
-                    .callable_return(source)
-                    .map(|value| value.callable()),
-            );
-        tokens
-            .filter_map(|token| match self.plan.callable(token) {
-                Some(CallableKey::Lambda { owner, expression }) if *owner == source => {
-                    Some(*expression)
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     fn substitutions(
         &self,
         key: &UnitFunctionInstanceKey,

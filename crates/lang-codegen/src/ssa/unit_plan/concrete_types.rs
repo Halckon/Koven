@@ -343,44 +343,6 @@ pub(in crate::ssa::unit_plan) mod deinit {
         }))
     }
 
-    /// Direct invocation selects a resource body only through the proved callable origin.
-    /// A completed receiver prefix alone cannot admit a lambda whose arguments never dispatch.
-    pub(in crate::ssa::unit_plan) fn directly_invoked_lambda(
-        owned: &dyn UnitLoweringFacts,
-        parsed: &ParsedFile,
-        call: &lang_frontend::type_checking::UnitCallDescriptor,
-    ) -> Result<Option<UnitExpressionId>, LoweringError> {
-        if owned.call_may_dispatch(call.expression()) != Some(true) {
-            return Ok(None);
-        }
-        let node = parsed
-            .ast()
-            .expressions()
-            .get(call.expression().expression())
-            .map_err(|_| LoweringError {
-                kind: LoweringErrorKind::MissingFact,
-                span: None,
-            })?;
-        let Expression::Call { callee, .. } = node.payload() else {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, node.span()));
-        };
-        let callee = UnitExpressionId::new(call.expression().source_unit(), *callee);
-        let Some(fact) = owned.callable_origin(callee) else {
-            return Ok(None);
-        };
-        let lang_frontend::ownership_checking::UnitCallableOrigin::Lambda(lambda) = fact.origin()
-        else {
-            return Ok(None);
-        };
-        if lambda.source_unit() != call.expression().source_unit()
-            || owned.closure(lambda).is_none()
-            || !owned.lambda_was_entered(lambda)
-        {
-            return Err(lowering_error(LoweringErrorKind::MissingFact, node.span()));
-        }
-        Ok(Some(lambda))
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(in crate::ssa::unit_plan) fn plan_instance_deinits(
         typed: &CompilationUnitTypes,
@@ -390,7 +352,6 @@ pub(in crate::ssa::unit_plan) mod deinit {
         template: &UnitFunctionTemplate,
         key: &UnitFunctionInstanceKey,
         substitutions: &BTreeMap<UnitSymbolId, UnitTypeId>,
-        resource_lambdas: &BTreeSet<UnitExpressionId>,
         pending: &mut BTreeSet<UnitFunctionInstanceKey>,
     ) -> Result<(), LoweringError> {
         let mut roots = Vec::new();
@@ -503,11 +464,7 @@ pub(in crate::ssa::unit_plan) mod deinit {
             if !contains_resource(typed, concrete, &mut BTreeSet::new(), span)? {
                 continue;
             }
-            if lambda_spans.iter().any(|&(lambda, lambda_span)| {
-                span_contains(lambda_span, span) && !resource_lambdas.contains(&lambda)
-            }) {
-                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
-            }
+            // 检查过的 lambda 都会随构造生成 thunk，从未调用的也一样，其中的资源同样登记析构。
             schedule_layout(typed, concrete, pending, &mut visited, span)?;
         }
         Ok(())

@@ -30,14 +30,9 @@ SPEC-1564 留下的 5 种写法：`kovenc check` 通过，`kovenc build` 失败�
 
 ## 仍不支持
 
-以下写法前端接受，原生生成报 `UnsupportedNode`；前两条在 `build` 报 `ownership analysis contains deferred codegen facts`：
-
-- 字段作 `when` 候选：`when (p.text) { l.text -> … }`，先写 `val t = l.text`；
-- `inout s: String` 作 `when` 候选；
-- 闭包捕获已判型的 `inout` 枚举。
-
 本片当时还留下块内绑定方法返回的借用、经 `Map` 别名取借用，以及全可复制枚举传入后借用载荷，已由
-[SPEC-1568](1568-v1-remaining-sources.md) 接通。
+[SPEC-1568](1568-v1-remaining-sources.md) 接通；字段与 `inout s: String` 作 `when` 候选、闭包捕获已判型的 `inout` 枚举，已由
+[SPEC-1569](1569-v1-adjacent-gaps.md) 接通。
 
 `for (h in hs) { borrow val i = h.item; borrow val j = i }` 与闭包捕获 `borrow val` 由前端以 L0164 拒绝，本片不变。
 
