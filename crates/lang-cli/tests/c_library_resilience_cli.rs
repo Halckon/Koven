@@ -666,3 +666,163 @@ fn cli_fails_cleanly_when_out_dir_parent_is_read_only_and_cannot_be_created() {
     );
     assert!(!child_dist.exists(), "child_dist must not exist");
 }
+
+#[test]
+fn cli_rejects_case_insensitive_header_artifact_collision_and_trailing_dot_early() {
+    let temp = TempDir::create("koven-c-res-case-hdr");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x }\n").expect("write entry.ko");
+    let unused_dist = temp.path().join("never_created");
+
+    let shared_upper = if cfg!(target_os = "macos") {
+        "LIBDEMO.DYLIB"
+    } else {
+        "LIBDEMO.SO"
+    };
+
+    for (kind, bad_header, expected) in [
+        ("static", "LIBDEMO.A", "collides with library artifact"),
+        ("shared", shared_upper, "collides with library artifact"),
+        ("static", "api.", "invalid --header-name"),
+    ] {
+        let out = kovenc()
+            .args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind",
+                kind,
+                "--lib-name",
+                "demo",
+                "--header-name",
+                bad_header,
+                "--export",
+                "f",
+                "--out-dir",
+                unused_dist.to_str().unwrap(),
+            ])
+            .output()
+            .expect("spawn kovenc with colliding or trailing-dot header");
+        assert_eq!(out.status.code(), Some(2), "header={bad_header}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected),
+            "header={bad_header}, expected `{expected}`, stderr:\n{stderr}"
+        );
+    }
+    assert!(
+        !unused_dist.exists(),
+        "rejected header names must not create out_dir"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_rejects_dangling_symlink_out_dir_early_before_compilation() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::create("koven-c-res-dangling-out");
+    let src = temp.path().join("broken.ko");
+    // Deliberately invalid Koven syntax: proves rejection happens before frontend compilation.
+    fs::write(&src, "fun broken( ::: invalid syntax\n").expect("write broken.ko");
+
+    let missing_target = temp.path().join("nonexistent_dir");
+    let dangling_out = temp.path().join("dangling_out");
+    symlink(&missing_target, &dangling_out).expect("create dangling out_dir symlink");
+
+    let out = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=demo",
+            "--export=f",
+            &format!("--out-dir={}", dangling_out.display()),
+        ])
+        .output()
+        .expect("spawn kovenc with dangling symlink out_dir");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("dangling symlink"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !missing_target.exists(),
+        "dangling symlink target must not be created"
+    );
+    assert!(
+        fs::symlink_metadata(&dangling_out)
+            .expect("dangling symlink metadata")
+            .file_type()
+            .is_symlink(),
+        "dangling symlink itself must remain untouched"
+    );
+}
+
+#[test]
+fn cli_handles_unicode_output_dir_and_executes_verbatim_link_command() {
+    let temp = TempDir::create("koven-c-res-unicode");
+    let src = temp.path().join("算法.ko");
+    fs::write(&src, "fun calc(x: Int): Int { return x * 3 + 7 }\n").expect("write unicode source");
+
+    for (kind, lib_name, subdir) in [
+        ("static", "uni_st", "输出_αβ_static"),
+        ("shared", "uni_sh", "输出_αβ_shared"),
+    ] {
+        let out_dir = temp.path().join(subdir);
+        let build = run_ok(
+            {
+                let mut cmd = kovenc();
+                cmd.args([
+                    "build",
+                    src.to_str().unwrap(),
+                    "--lib-kind",
+                    kind,
+                    "--lib-name",
+                    lib_name,
+                    "--export",
+                    &format!("calc:{lib_name}_calc"),
+                    "--out-dir",
+                    out_dir.to_str().unwrap(),
+                ]);
+                cmd
+            },
+            &format!("build into unicode dir ({kind})"),
+        );
+
+        let stdout = String::from_utf8(build.stdout).expect("utf-8 stdout");
+        let link_cmd = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("link: "))
+            .map(str::trim)
+            .expect("missing link: line");
+
+        let client_dir = temp.path().join(format!("宿主_{kind}"));
+        fs::create_dir_all(&client_dir).expect("create unicode client dir");
+        fs::write(
+            client_dir.join("client.c"),
+            format!(
+                "#include \"{lib_name}.h\"\n#include <stdio.h>\nint main(void) {{ int32_t v = {lib_name}_calc(10); if (v != 37) return 1; printf(\"uni_ok:%d\\n\", v); return 0; }}\n"
+            ),
+        )
+        .expect("write client.c");
+
+        run_ok(
+            {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.current_dir(&client_dir).args(["-c", link_cmd]);
+                cmd
+            },
+            &format!("execute verbatim link command in unicode dir ({kind})"),
+        );
+        let run = run_ok(
+            {
+                let mut cmd = Command::new(client_dir.join("client"));
+                cmd.current_dir(&client_dir);
+                cmd
+            },
+            &format!("run unicode host client ({kind})"),
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "uni_ok:37");
+    }
+}
