@@ -71,6 +71,7 @@ fun entry() {
         &context,
         &program,
         Some(NativeEntryPlan::NoArguments { function }),
+        None,
         Some(source.sources()),
         &triple,
         &machine,

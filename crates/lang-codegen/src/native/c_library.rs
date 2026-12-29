@@ -11,7 +11,9 @@ use lang_frontend::{
 use crate::{
     c_abi::{CLibraryExportPlan, CTarget, plan_c_library_exports_by_id},
     llvm,
-    ssa::unit_lower::{lower_const_owned_unit_c_library_roots, lower_owned_unit_c_library_roots},
+    ssa::unit_lower::orchestrate::c_library::{
+        lower_const_owned_unit_c_library_roots, lower_owned_unit_c_library_roots,
+    },
 };
 
 use super::{

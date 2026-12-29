@@ -245,7 +245,6 @@ fn append_cleanup_error(output: &mut CommandOutput, error: &io::Error) {
     );
 }
 
-
 fn is_option(argument: &OsString) -> bool {
     argument.to_string_lossy().starts_with('-')
 }

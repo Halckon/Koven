@@ -1,13 +1,11 @@
 //! SPEC-0199 compilation-unit frontend 到单一 verified SSA module 的 lowering。
 use lang_frontend::ownership_checking::UnitLoweringFacts;
-pub(in crate::ssa) mod orchestrate;
+pub(crate) mod orchestrate;
 use orchestrate::lower_unit_from_facts;
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 pub(in crate::ssa) use orchestrate::observe_final_verifier;
 pub(crate) use orchestrate::{
-    lower_const_owned_unit_c_library_roots, lower_owned_unit_c_library_roots,
-    lower_prepared_loop_resource_unit, lower_prepared_mixed_loop_unit,
-    lower_prepared_resource_unit,
+    lower_prepared_loop_resource_unit, lower_prepared_mixed_loop_unit, lower_prepared_resource_unit,
 };
 
 mod aggregate;
