@@ -1,6 +1,5 @@
 //! E3 循环体内借用局部（R-loop，SPEC-1022）的 SSA 细化层结构与负控测试。
 use super::*;
-use crate::ssa::LoweringErrorKind;
 use lang_frontend::{
     name_resolution::{index_compilation_unit, resolve_compilation_unit_names},
     ownership_checking::check_compilation_unit_ownership,
