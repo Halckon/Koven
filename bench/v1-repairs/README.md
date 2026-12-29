@@ -764,7 +764,8 @@ cron_go_checks.py 从指定提交读取 cronexpr 包的七个测试和一个示�
 中的 usage_prefix 与 assigned_prefix 在两个入口分别复验直接写法和先初始化再条件赋值。
 
 PNG 单参数只读，两个原版 CTest 通过独立目录转接，计时用显式输出。核对解码样本与元数据，
-另要求两版 Koven 的输出文件相同。cronexpr 只计同一固定起点的 64 次调度，旧版不接受的
+同一交错方式仍要求两版 Koven 输出文件相同。旧版将 Adam7 展平时核对像素、尺寸输出和其余元数据，
+在 checks.json 记录排除原因，不将该旧版纳入计时。cronexpr 只计同一固定起点的 64 次调度，旧版不接受的
 小数秒输入仅比较上游与新版。b3sum 对 64 KiB 输入比较二进制和十六进制输出，旧版二进制经
 host_io.py 调用 --raw-to。conditional_exit.py 区分构建被拒和实际运行，不能把脚本成功解释为
 所有用例已能构建。
@@ -1115,3 +1116,25 @@ python3 -B "$p/tsort_stream_checks.py" "$out/tsort" "$up/sbase/tsort" --buffered
 拓扑排序原生与宿主转接分别记录。转接入口以临时源码更换 main 的委托，Python 将实际
 `isatty` 和 `st_blksize` 推得的缓冲大小交给复写程序。它不提供通用 stdio 或终端能力。
 普通输出流和写文件模式仍需通过原有对照。
+
+## PNG 交错写回和 pigz 列表
+
+沿用上文 PNG 章节的 CLI、p、UP、PNG_BUILD、WORK、bin 和 samples，另需固定的
+madler/pigz fe4894f5，目录中已有 pigz 和 unpigz。报告写到新路径。
+
+```sh
+for entry in gzip.run:pigz gzip.minigzip:minigzip gzip.unpigz:unpigz; do
+    "$CLI" build --project "$p/codec/project.toml" --entry "${entry%:*}" -o "$bin/${entry#*:}"
+done
+python3 -B "$p/png_suite.py" "$bin/png" "$UP/libpng" "$PNG_BUILD/pngtest" "$WORK/samples" "$WORK/suite.json"
+python3 -B "$p/gzip_list_checks.py" "$bin/pigz" "$UP/pigz/pigz"
+python3 -B "$p/gzip_list_corrupt.py" "$bin/pigz" "$UP/pigz/pigz" --png "$bin/png"
+python3 -B "$p/gzip_list_boundaries.py" "$bin/pigz" "$UP/pigz/pigz"
+python3 -B "$p/gzip_checks.py" "$bin/minigzip" "$bin/pigz" --upstream "$UP"
+python3 -B "$p/inflate_checks.py" "$bin/minigzip"
+python3 -B "$p/pigz_replay.py" "$UP/pigz" "$bin/pigz" "$bin/unpigz" "$WORK/pigz.json"
+python3 -B "$D/book_probes.py" "$CLI" "$WORK/loop.json" --loop
+```
+
+最后一项复验[编译器问题 22](compiler-gaps.md#第-22-组的最小复现)。原版 make test 与逐段核对分开记录。
+缺少 compress 的宿主单列跳过的 LZW 管线。列表仅对照 gzip，64 MiB 解压上限按同一文件内所有成员累计。

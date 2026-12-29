@@ -1,22 +1,22 @@
 # Koven V1 真实程序复写发现的编译器问题
 
-**建议先处理 4 组所有权检查内部错误，再处理 13 组常见写法失败，最后补 4 组较窄的表达式组合。**
-这 21 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 21 个独立根因。
+**建议先处理 4 组所有权检查内部错误，再处理 14 组常见写法失败，最后补 4 组较窄的表达式组合。**
+这 22 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 22 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
-第 21 组来自 LevelDB 离线目录读取。保留历史编号，按优先级插入 P1。
+第 22 组来自 pigz 文件列表。保留历史编号，按优先级插入 P1。前 21 组已有双端代表用例，第 22 组本次先列 macOS 双入口结果。
 初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
 | 顺序 | 当前风险 | 建议验收门槛 |
 |---|---|---|
 | P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
-| P1 · 13 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
+| P1 · 14 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
 | P2 · 4 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
-macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。四组 P0 均已双端复现。01、02、04 的 32 次观测另列。完整统计在文末。
+macOS ARM64 与原生 Linux x86_64 的 **首批 160 条观测逐条一致**，包括运行结果和失败表现。四组 P0 均已双端复现。01、02、04 的 32 次观测另列。完整统计在文末。
 
-按首次失败阶段统计，前端 5 组，构建 16 组。构建阶段 13 组只见 `UnsupportedNode`，
+按首次失败阶段统计，前端 5 组，构建 17 组。构建阶段 14 组只见 `UnsupportedNode`，
 2 组只见 `InvalidModel`。第 09 组在不同缩减例中触发两种失败，单列一组。
 
 ### 按真实程序查找
@@ -30,6 +30,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | GoAWK | P1 08 枚举证明、15 字符串构建时遍历载荷 |
 | b3sum、jq | P1 05 条件参数与错误退出 |
 | xsv、LevelDB | P1 05 xsv 退出实参、11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询、21 两级字段传参。P2 20 xsv 的闭包捕获 |
+| pigz | P1 08 目录探测中的短路或、22 同一函数含 Result 局部量与嵌套迭代 |
 | 单独缩减的枚举例 | P2 18 括号包裹已判型的接收者 |
 
 同一编号可以涉及多个程序。有些问题来自对真实写法的进一步缩减，不能据此判定整个程序无法运行。
@@ -41,7 +42,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
 | 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
 | 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
-| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–21 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
+| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–22 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
 
 先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
 
@@ -127,6 +128,33 @@ fun main(): Unit { work(false) }
 | 15 | GoAWK 路径拼接。[buildString 内直接遍历 parts.success](goawk-probes/direct/split_parts.ko) | 前端已接受载荷，构建报 `UnsupportedNode`。与 08 的类型检查拒绝分属不同阶段 | [先绑定局部量再遍历](goawk-probes/alternative/split_parts.ko)，两个入口均输出 `ab`，无需再创建列表 |
 | 19 | clox 交互解释器。[MutableMap 字段直接删除](map-remove-probes/direct/remove.ko) | 单文件、项目的 `check` 均通过，`build` 均报 `UnsupportedNode`。键值均为 Int 即可复现，无需绑定返回值。与 13 的只读查询分开验收 | [把字段传给 inout 函数](map-remove-probes/alternative/remove.ko)，两种入口均输出 0。增加一次辅助调用，不复制 Map。未单独计时 |
 | 21 | LevelDB 通过两级字段向只读函数传参。[直接传入 catalog.meta.live](nested-probes/direct/nested_arg.ko) | 单文件与项目检查通过，构建报 `UnsupportedNode` | [先绑定借用](nested-probes/alternative/nested_arg.ko)或[用函数转发](nested-probes/alternative/forward.ko)均输出 0。前者无需复制或新增调用 |
+| 22 | pigz 目录查询。同一函数有 Result 局部量，while 内用 for 遍历数组 | 即使[遍历独立数组](loop-probes/direct/scalar.ko)，仍通过检查、构建报 `UnsupportedNode` | [传数组给只读函数](loop-probes/alternative/payload.ko)，将嵌套遍历与 Result 分开。增加一次函数调用，无需复制数组，未测耗时 |
+
+### 第 22 组的最小复现
+
+```kotlin
+fun main(): Unit {
+    val scan: Result<Int, Int> = Ok(1)
+    val entries = arrayOf(1)
+    var j = 0
+    while (j < 1) {
+        for (entry in entries) { println(entry.toString()) }
+        j = j + 1
+    }
+}
+```
+
+[直接例](loop-probes/direct/result.ko)里的 `scan` 甚至没有被使用。两种入口的 `check` 都通过，
+`build` 报 `UnsupportedNode`。单文件退出 2，项目退出 1。
+[去掉 Result 局部量](loop-probes/alternative/result.ko)、[换成字符串](loop-probes/alternative/string.ko)
+或[去掉外层循环](loop-probes/alternative/single_loop.ko)都输出 1。
+
+[pigz 列表](programs/pigz-list.patch)先扫描父目录，再按压缩后缀的优先级遍历目录项。
+[直接遍历载荷](loop-probes/direct/payload.ko)、提前绑定 [val](loop-probes/direct/bound.ko)
+或 [borrow val](loop-probes/direct/borrowed.ko) 均失败，第 15 组的改写不足以解决该例。
+[单层遍历载荷](loop-probes/alternative/single_payload.ko)与[循环内只读大小](loop-probes/alternative/access.ko)均成功。
+这与第 08 组在 `check` 阶段的短路或拒绝可以分开复现。修复时应保留外层循环和未使用的局部量，
+同时核对嵌套遍历的次数及顺序。当前证据只能划定触发范围。
 
 ### 第 21 组的最小复现
 
@@ -213,7 +241,7 @@ public fun main(): Unit {
 - [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
 - 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
 
-## 不计入上述 21 组
+## 不计入上述 22 组
 
 | 类型 | 证据和边界 |
 |---|---|
@@ -221,6 +249,10 @@ public fun main(): Unit {
 | 按设计拒绝及待明确合同 | [按值移出 MoveOnly Map 元素](ledger-probes/direct/map_index.ko)报 L0136，使用 requireValue 借用。跨线程交付借用值、无可转移证明的闭包、复制 Receiver 均不能当作编译器缺陷。TcpStream 跨线程的资源约束仍需单独明确，见[原书线程池](../../docs/archive/specs/1498-v1-rust-book.md) |
 | 标准库与运行时 | [getenv](book-probes/direct/env.ko) 未导出，wc 还缺描述符元数据，普通文件列宽仍需宿主提示。缺失路径和非目录共用 NotFound，GoAWK、minigrep、[cat、tsort](programs/command-errors.patch) 要回查父目录。对符号链接或目录快照不完整时，只能保留粗略诊断。clox 实时输入无法保留全部行终止和非法字节。countwords 整体读入时必须等到 EOF 才能拒绝超长词。字符分类在导入 koven.text 后可用。见[程序边界](coverage.md) |
 | 复写差异和性能线索 | Ledger 金额、Kilo 编辑、GoAWK 文件保护差异需分别对照上游。PLB2 的[调试槽写入及离线优化](../../docs/archive/specs/1528-v1-stream-costs.md)是性能调查，尚不能据此断言默认构建生成错误结果 |
+
+pigz 的 `x?.toUByte()` 被诊断为 L0165。[传播语法](../../docs/guide/09-nullability-errors.md)
+要求将传播结果分组为 `(x?).toUByte()`，或先绑定 `val value = x?`。两种写法都验证了成功和错误路径。
+文件类型检查缺少单路径不跟随链接的元数据接口，需用父目录快照，见[核查表](coverage.md)。这两项均不计入编译器问题。
 
 ## 绕路代价与复测方法
 
@@ -232,6 +264,7 @@ public fun main(): Unit {
 ```sh
 d=bench/v1-repairs
 out=$(mktemp -d)
+python3 -B "$d/book_probes.py" "$CLI" "$out/loop.json" --loop
 python3 -B "$d/book_probes.py" "$CLI" "$out/nested.json" --nested
 python3 -B "$d/book_probes.py" "$CLI" "$out/payload.json" --payload
 python3 -B "$d/book_probes.py" "$CLI" "$out/capture.json" --capture
@@ -292,3 +325,9 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 
 第 21 组另在 macOS ARM64 复测 11 份源码。22 次检查通过，10 次直接写法构建失败，
 12 次对照运行得到预期输出。单文件与项目的构建失败分别退出 2 和 1。未测耗时。
+
+[第 21 组原生 Linux 回执](../../docs/archive/specs/1547-v1-leveldb-snapshot.md)与上述 22 条观测逐项一致。
+至此 21 组均有双端代表用例，尚有缩减变体只在 macOS 复测。
+
+第 22 组在 macOS ARM64 核对 11 份源码、22 条双入口观测。检查均通过。
+5 个直接例共 10 次构建拒绝，6 个对照共 12 次运行，均输出 1。与第 21 组各自独立计数。
