@@ -1,0 +1,9 @@
+fun main(): Unit {
+    val scan = "a"
+    val entries = arrayOf(1)
+    var j = 0
+    while (j < 1) {
+    for (entry in entries) { println(entry.toString()) }
+        j = j + 1
+    }
+}

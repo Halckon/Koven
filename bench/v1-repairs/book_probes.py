@@ -1,4 +1,4 @@
-"""Replay Rust Book, Ledger, GoAWK, LevelDB or clox source gaps in both CLI modes. Compiler fixes must run the same oracle."""
+"""Replay Rust Book, Ledger, GoAWK, LevelDB, pigz or clox source gaps in both CLI modes. Compiler fixes must run the same oracle."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -99,6 +99,7 @@ def main(cli, output, suite):
         "ledger": {"nested": b"ok\n", "lines": b"ok\n", "map_index": b"USD\nBBB\n",
                    "map_iteration": b"USD\n12\n", "map_field": b"ab\n", "quote_slot": b"AAPL\n"},
         "clox": {"borrow_try": b"3\n0\n", "inout_loop": b"1\n"},
+        "loop": {"result": b"1\n", "payload": b"1\n"},
         "nested": {"nested_arg": b"0\n"},
         "capture": {"array": b"a\n"},
         "payload": {"paren": b"42\n"},
@@ -106,6 +107,11 @@ def main(cli, output, suite):
         "leveldb": {"map_receiver": b"ok\n"},
     }[suite]
     expected = {root / kind / (name + ".ko") for kind in ("direct", "alternative") for name in outputs}
+    if suite == "loop":
+        for kind, names in (("direct", ("bound", "borrowed", "scalar")),
+                            ("alternative", ("single_loop", "string", "access", "single_payload"))):
+            expected.update(root / kind / (name + ".ko") for name in names)
+            outputs.update(dict.fromkeys(names, b"1\n"))
     if suite == "nested":
         for name in ("list", "array", "cell", "unused"):
             expected.add(root / "direct" / (name + ".ko"))
@@ -153,7 +159,7 @@ if __name__ == "__main__":
     parser.add_argument("cli", type=Path)
     parser.add_argument("output", type=Path)
     choices = parser.add_mutually_exclusive_group()
-    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested"):
+    for name in ("ledger", "leveldb", "clox", "goawk", "map-remove", "payload", "capture", "nested", "loop"):
         choices.add_argument("--"+name, dest="suite", action="store_const", const=name,
                              help=f"run the {name} cases instead of Rust Book")
     parser.set_defaults(suite="book")
