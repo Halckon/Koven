@@ -352,6 +352,12 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
             "invalid --header-name `{header_name}`; collides with library artifact `{artifact_file_name}`\n{LIB_BUILD_USAGE}"
         ));
     }
+    let header_guard = lang_codegen::c_abi::sanitize_library_header_guard(&lib_name);
+    if seen_c_names.contains(&header_guard) {
+        return Err(format!(
+            "C export symbol `{header_guard}` collides with generated header guard macro\n{LIB_BUILD_USAGE}"
+        ));
+    }
 
     let input = if is_project {
         LibraryInput::Project {
@@ -819,9 +825,18 @@ mod tests {
             ("f:my-bad", "invalid C export identifier"),
             ("f:int", "invalid C export identifier"),
             ("f:return", "invalid C export identifier"),
+            ("f:class", "invalid C export identifier"),
+            ("f:namespace", "invalid C export identifier"),
+            ("f:nullptr", "invalid C export identifier"),
             ("f:main", "conflicts with process entry"),
             ("f:koven_rt", "conflicts with Koven runtime"),
             ("f:malloc", "conflicts with Koven runtime"),
+            ("f:KOVEN_API", "conflicts with Koven runtime"),
+            ("f:int32_t", "conflicts with Koven runtime"),
+            (
+                "f:KOVEN_DEMO_H",
+                "collides with generated header guard macro",
+            ),
         ] {
             let err = parse_library_build_args(&os(&[
                 "a.ko",

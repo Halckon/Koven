@@ -29,6 +29,7 @@ fn is_valid_c_identifier(name: &str) -> bool {
     }
     !matches!(
         name,
+        // C11 keywords
         "auto"
             | "break"
             | "case"
@@ -73,6 +74,58 @@ fn is_valid_c_identifier(name: &str) -> bool {
             | "_Noreturn"
             | "_Static_assert"
             | "_Thread_local"
+            // C++17 keywords and alternative operator tokens (public headers support C++17)
+            | "alignas"
+            | "alignof"
+            | "and"
+            | "and_eq"
+            | "asm"
+            | "bitand"
+            | "bitor"
+            | "bool"
+            | "catch"
+            | "char16_t"
+            | "char32_t"
+            | "class"
+            | "compl"
+            | "constexpr"
+            | "const_cast"
+            | "decltype"
+            | "delete"
+            | "dynamic_cast"
+            | "explicit"
+            | "export"
+            | "false"
+            | "friend"
+            | "mutable"
+            | "namespace"
+            | "new"
+            | "noexcept"
+            | "not"
+            | "not_eq"
+            | "nullptr"
+            | "operator"
+            | "or"
+            | "or_eq"
+            | "private"
+            | "protected"
+            | "public"
+            | "reinterpret_cast"
+            | "static_assert"
+            | "static_cast"
+            | "template"
+            | "this"
+            | "thread_local"
+            | "throw"
+            | "true"
+            | "try"
+            | "typeid"
+            | "typename"
+            | "using"
+            | "virtual"
+            | "wchar_t"
+            | "xor"
+            | "xor_eq"
     )
 }
 
@@ -81,7 +134,22 @@ fn is_reserved_runtime_or_libc_symbol(name: &str) -> bool {
         || name.starts_with("__koven_")
         || matches!(
             name,
-            "abort"
+            // Generated public header macro & <stdint.h>/<stddef.h> typedefs
+            "KOVEN_API"
+                | "int8_t"
+                | "uint8_t"
+                | "int16_t"
+                | "uint16_t"
+                | "int32_t"
+                | "uint32_t"
+                | "int64_t"
+                | "uint64_t"
+                | "intptr_t"
+                | "uintptr_t"
+                | "size_t"
+                | "ptrdiff_t"
+                // Common libc / POSIX symbols
+                | "abort"
                 | "atexit"
                 | "calloc"
                 | "close"
@@ -187,6 +255,20 @@ mod tests {
                 "__koven_internal".to_owned()
             ))
         );
+        for cpp_kw in ["class", "namespace", "template", "nullptr", "bool", "and"] {
+            assert_eq!(
+                validate_c_export_symbol_name(cpp_kw),
+                Err(CAbiError::InvalidCIdentifier(cpp_kw.to_owned()))
+            );
+        }
+        for header_reserved in ["KOVEN_API", "int32_t", "uint64_t", "size_t"] {
+            assert_eq!(
+                validate_c_export_symbol_name(header_reserved),
+                Err(CAbiError::RuntimeOrExternalSymbolConflict(
+                    header_reserved.to_owned()
+                ))
+            );
+        }
         assert!(validate_c_export_symbol_name("_valid_leading_underscore").is_ok());
     }
 }

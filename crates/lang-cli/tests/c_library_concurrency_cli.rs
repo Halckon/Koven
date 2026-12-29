@@ -304,3 +304,46 @@ fn cli_builds_static_and_shared_for_same_lib_name_into_shared_out_dir_for_c11_an
         "cpp_shared:73"
     );
 }
+
+#[test]
+fn cli_rejects_cpp17_keywords_stdint_typedefs_and_header_guard_macro_collisions_early() {
+    let temp = TempDir::create("koven-c-conc-sym-guards");
+    let src = temp.path().join("ok.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x + 1 }\n").expect("write ok.ko");
+    let dist = temp.path().join("untouched_dist");
+
+    for (export_arg, expected) in [
+        ("f:class", "invalid C export identifier"),
+        ("f:namespace", "invalid C export identifier"),
+        ("f:nullptr", "invalid C export identifier"),
+        ("f:KOVEN_API", "conflicts with Koven runtime"),
+        ("f:int32_t", "conflicts with Koven runtime"),
+        (
+            "f:KOVEN_MY_MATH_H",
+            "collides with generated header guard macro",
+        ),
+    ] {
+        let out = kovenc()
+            .args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=my-math",
+                "--export",
+                export_arg,
+                &format!("--out-dir={}", dist.display()),
+            ])
+            .output()
+            .expect("spawn kovenc reserved/header-guard collision");
+        assert_eq!(out.status.code(), Some(2), "export={export_arg}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected),
+            "export={export_arg}, expected `{expected}`, got:\n{stderr}"
+        );
+    }
+    assert!(
+        !dist.exists(),
+        "early C/C++ symbol rejections must not create output directory"
+    );
+}
