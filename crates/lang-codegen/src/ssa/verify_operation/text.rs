@@ -1,4 +1,8 @@
 use super::*;
+use std::collections::BTreeSet;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn string_literal_contract(
     module: &Module,
@@ -112,9 +116,48 @@ pub(super) fn structural_equal_contract(
     });
     left == right
         && left.is_some_and(|owner| {
-            module.box_payload(owner).is_some() || module.sequential_container(owner).is_some()
+            (module.box_payload(owner).is_some() || module.sequential_container(owner).is_some())
+                && supports_structural_equality(module, owner)
         })
         && single_value_result(results).is_some_and(|ty| is_boolean(module, ty))
+}
+
+/// 存储类型及其全部成员都能按 Guide 03 判等，与 LLVM 的 `build_key_equal` 覆盖范围一致。
+/// 普通 class、`Rc`、Map、函数值与宿主句柄没有判等。递归布局的每个类型只检查一次。
+fn supports_structural_equality(module: &Module, owner: SsaTypeId) -> bool {
+    let mut members = vec![owner];
+    let mut seen = BTreeSet::new();
+    while let Some(ty) = members.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        if let Some((inner, _)) = module.nullable_map_key_payload(ty) {
+            members.push(inner);
+            continue;
+        }
+        match module.type_kind(ty) {
+            Some(
+                SsaTypeKind::Unit
+                | SsaTypeKind::Boolean
+                | SsaTypeKind::Char
+                | SsaTypeKind::Integer { .. }
+                | SsaTypeKind::Float32
+                | SsaTypeKind::Float64
+                | SsaTypeKind::StringOwner,
+            ) => {}
+            Some(SsaTypeKind::NullableHandle { inner }) => members.push(*inner),
+            Some(SsaTypeKind::HeapOwner {
+                payload: Some(payload),
+                boxed: true,
+                ..
+            }) => members.push(*payload),
+            Some(SsaTypeKind::SequentialContainer { element, .. }) => members.push(*element),
+            Some(SsaTypeKind::Aggregate { fields, .. }) => members.extend(fields),
+            Some(SsaTypeKind::TaggedUnion { variants, .. }) => members.extend(variants),
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn string_view_type(

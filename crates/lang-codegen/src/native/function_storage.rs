@@ -5,9 +5,11 @@
 
 use lang_frontend::{
     diagnostic::{Diagnostic, Severity, codes},
-    name_resolution::SourceUnitInput,
+    name_resolution::{SourceUnitInput, UnitSymbolId},
     source::{SourceMap, Span},
-    type_checking::{CompilationUnitTypes, UnitExpressionId, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        CompilationUnitTypes, UnitExpressionId, UnitFieldSignature, UnitTypeId, UnitTypeKind,
+    },
 };
 
 use super::{NativeObjectError, NativeObjectErrorKind};
@@ -34,7 +36,8 @@ pub(super) fn explain(
     error
 }
 
-/// 与失败位置重叠的构造表达式；失败落在字段声明上时，取源码顺序中首个存入函数值的构造。
+/// 与失败位置重叠的构造表达式。失败落在字段声明上时，取源码顺序中首个向该字段存入函数值的构造；
+/// 没有这样的构造就留在字段声明处，不指向无关的存入。
 fn storage_site(
     failed: Span,
     inputs: &[SourceUnitInput<'_>],
@@ -51,37 +54,46 @@ fn storage_site(
         .iter()
         .filter(|site| stores(site.value_type()))
         .map(|site| site.expression());
-    let nominals = typed
-        .constructions()
-        .iter()
-        .filter(|site| {
-            site.arguments()
-                .iter()
-                .any(|argument| stores(argument.parameter_type()))
-        })
-        .map(|site| site.expression());
-    let mut sites: Vec<_> = containers
-        .chain(maps)
-        .chain(nominals)
-        .filter_map(|expression| {
-            let span = expression_span(inputs, expression)?;
-            Some((expression.source_unit().index(), span))
-        })
-        .collect();
-    sites.sort_by_key(|(unit, span)| (*unit, span.start(), span.end()));
-    let mut sites = sites.into_iter().map(|(_, span)| span);
-    let first = sites.clone().next();
-    sites
-        .find(|span| {
+    let nominals = |field: Option<UnitSymbolId>| {
+        typed
+            .constructions()
+            .iter()
+            .filter(move |site| {
+                site.arguments().iter().any(|argument| {
+                    stores_function(typed, argument.parameter_type())
+                        && field.is_none_or(|field| argument.parameter_symbol() == Some(field))
+                })
+            })
+            .map(|site| site.expression())
+    };
+    if let Some(field) = field_declaration(typed, failed) {
+        return first_span(inputs, nominals(Some(field.symbol())), |_| true)
+            .or_else(|| stores(field.ty()).then_some(failed));
+    }
+    first_span(
+        inputs,
+        containers.chain(maps).chain(nominals(None)),
+        |span| {
             span.source_id() == failed.source_id()
                 && span.start() < failed.end()
                 && failed.start() < span.end()
+        },
+    )
+}
+
+/// 按源码顺序，首个满足 `accepts` 的表达式位置。
+fn first_span(
+    inputs: &[SourceUnitInput<'_>],
+    expressions: impl Iterator<Item = UnitExpressionId>,
+    accepts: impl Fn(Span) -> bool,
+) -> Option<Span> {
+    expressions
+        .filter_map(|expression| {
+            let span = expression_span(inputs, expression)?;
+            accepts(span).then_some((expression.source_unit().index(), span))
         })
-        .or_else(|| {
-            is_field_declaration(typed, failed)
-                .then_some(first)
-                .flatten()
-        })
+        .min_by_key(|(unit, span)| (*unit, span.start(), span.end()))
+        .map(|(_, span)| span)
 }
 
 fn stores_function(typed: &CompilationUnitTypes, ty: UnitTypeId) -> bool {
@@ -102,8 +114,8 @@ fn expression_span(inputs: &[SourceUnitInput<'_>], expression: UnitExpressionId)
     node.ok().map(|node| node.span())
 }
 
-/// 失败位置是否为函数类型（或由类型参数代入函数类型）的字段或枚举载荷声明。
-fn is_field_declaration(typed: &CompilationUnitTypes, failed: Span) -> bool {
+/// 失败位置所在的函数类型（或由类型参数代入函数类型）的字段或枚举载荷声明。
+fn field_declaration(typed: &CompilationUnitTypes, failed: Span) -> Option<&UnitFieldSignature> {
     let holds = |ty| {
         stores_function(typed, ty)
             || matches!(typed.types().get(ty), Some(UnitTypeKind::TypeParameter(_)))
@@ -113,13 +125,13 @@ fn is_field_declaration(typed: &CompilationUnitTypes, failed: Span) -> bool {
         .declarations()
         .iter()
         .filter_map(|declaration| declaration.nominal())
-        .any(|nominal| {
+        .flat_map(|nominal| {
             nominal
                 .fields()
                 .iter()
                 .chain(nominal.enum_cases().iter().flat_map(|case| case.payloads()))
-                .any(|field| field.span() == failed && holds(field.ty()))
         })
+        .find(|field| field.span() == failed && holds(field.ty()))
 }
 
 fn unsupported_storage(sources: &SourceMap, primary: Span) -> Option<Diagnostic> {
