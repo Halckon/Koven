@@ -102,6 +102,17 @@ pub(in crate::ssa) fn declare(
                 nested::thin_child(owned, typed, parsed, id, parent, (names, &references))
                     .map(|shape| (span, shape))
             });
+            // 修改外部变量的闭包降为没有环境的私有 worker，内层闭包没有可取用的外层环境。
+            if thin_parent.is_none()
+                && enclosing.is_some_and(|parent| {
+                    owned.captures_of(parent).any(|capture| {
+                        capture.borrow_kind()
+                            == Some(lang_frontend::ownership_checking::LoanKind::Exclusive)
+                    })
+                })
+            {
+                return Err(lowering_error(LoweringErrorKind::UnsupportedNode, span));
+            }
             let node = parsed
                 .ast()
                 .expressions()

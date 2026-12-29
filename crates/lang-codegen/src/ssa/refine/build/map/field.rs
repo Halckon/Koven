@@ -4,6 +4,7 @@ use lang_frontend::{
     name_resolution::UnitSymbolId,
     ownership_checking::UnitDropPoint,
     parser::Expression,
+    source::Span,
     type_checking::{
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionReceiver, UnitTypeId,
     },
@@ -15,7 +16,7 @@ use crate::ssa::{
     refine::{
         BorrowedElement,
         body::{ROp, Slot},
-        build::{Builder, value::field::OwnerLoan},
+        build::{Builder, callable::ProjectionLoan, value::field::OwnerLoan},
     },
 };
 
@@ -45,6 +46,25 @@ impl Builder<'_, '_> {
         let (loan, created, parents) = self.field_projection_loan(receiver, self.span(receiver))?;
         self.pending_call_loans.extend(created);
         Ok(Some(FieldMap { loan, parents }))
+    }
+
+    /// `requireValue` 的接收者：命名位置、对象字段，或 `ms[0]`、`hs[i].m`。元素留在容器里，借用随结果一同归还。
+    pub(in crate::ssa::refine::build) fn required_map_loan(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Option<ProjectionLoan>, LoweringError> {
+        let Some(element) = self.inputs.move_only_element(receiver) else {
+            return Ok(self
+                .borrow_call_operand_loan(receiver, None, span)?
+                .map(|(loan, created, read)| (loan, created, read.into_iter().collect())));
+        };
+        Ok(self
+            .element_loan(&element, span)?
+            .map(|(loan, created, mut reads)| {
+                reads.push(receiver);
+                (loan, created, reads)
+            }))
     }
 
     /// `ms[i].withValue(k, …)`：元素留在容器里，只借用到查询完成。下标提前离开时返回 `None`。

@@ -871,7 +871,7 @@ fun main(): Unit {
 /// “分支内 return Elvis、外层窄化局部在别的路径仍被使用”两种形状由 SPEC-0964 放开，带 subject 的
 /// `when` 由 SPEC-1399 放开，取值的 `if` 由 SPEC-1561 放开。
 #[test]
-fn nested_owned_elvis_rejects_lambda_and_generic_fallback() {
+fn nested_owned_elvis_rejects_lambda_and_delivers_generic_fallback() {
     let directory = TestDirectory::create();
     let source = directory.join("main.ko");
     let prelude = r#"
@@ -881,9 +881,15 @@ fun s(flag: Boolean): String? {
 }
 fun run(body: () -> Unit) { body() }
 "#;
+    // 泛型体内移交的 `T` 作函数结果由 SPEC-1569 放开。
+    assert_both_native_entries(
+        &format!(
+            "{prelude}fun <T> keep(own item: T?): T? = item\nfun <T> pick(own item: T?, own other: T): T = keep(item) ?: other\nfun g(flag: Boolean): String = pick(s(flag), \"p\" + \"q\")\nfun main(): Unit {{ println(g(false)); println(g(true)) }}\n"
+        ),
+        b"pq\nval\n",
+    );
     for (index, tail) in [
         "fun g(flag: Boolean): String {\n    run {\n        if (flag) {\n            val a = s(flag) ?: \"x\"\n            println(a)\n        }\n        println(\"t\")\n    }\n    return \"r\"\n}",
-        "fun <T> keep(own item: T?): T? = item\nfun <T> pick(own item: T?, own other: T): T = keep(item) ?: other\nfun g(flag: Boolean): String = pick(s(flag), \"p\" + \"q\")",
     ]
     .into_iter()
     .enumerate()

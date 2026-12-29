@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use crate::{
     native_tests::boxed_enum_tests::unit_source::UnitSource,
     ssa::{
-        LoweringErrorKind,
         model::{Definition, Edge, EntityId, Function, LoanKind, Operation, TerminatorKind},
         verify::verify_program,
     },

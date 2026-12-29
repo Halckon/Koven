@@ -20,7 +20,7 @@
 | `println("${ms[0].requireValue("a")}")`、`ms[0].withValue(…)` | Map 接收者只认局部与字段 | 接收者可为元素或元素的字段，下标与键可带 `?` |
 | `val g = { val h = { f() + 1 }; h() }` | 嵌套 lambda 只认几种固定形状；thunk 内不能再捕获函数值 | 任意层数，可再捕获外层已捕获的函数值，也可把它作实参传递 |
 | `val f = move { k.n }`，之后不调用 | 未被选中的 lambda 不登记资源析构 | 环境与体内资源各析构一次 |
-| `val f = { e.item.n }`，`e` 为 `inout` 形参 | 只读捕获排除 `inout` | 以共享借用再借出；闭包结束后可再写入。已判型的枚举与普通值同样 |
+| `val f = { e.item.n }`，`e` 为 `inout` 形参或 `inout fun` 的 `this` | 只读捕获排除 `inout` | 以共享借用再借出；闭包结束后可再写入。已判型的枚举与普通值同样 |
 | `when (p.text) { l.text -> … }`；`inout s: String` 作候选或主体 | 候选只认名称与临时文本 | 只在比较期间借用；`mk().text` 作候选时父对象在比较完成时析构 |
 | `show(mk().n)`，形参为 `String?` | 临时父对象的字段只认同类型形参 | 以同布局的可空视图借出，父对象保留到调用返回 |
 | `fun <T> pick(own a: T?, own b: T): T = keep(a) ?: b` 以 MoveOnly 实例化 | 未选中的 `b` 没有析构点 | 支持，见下 |
@@ -44,6 +44,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 
 - **绑定到局部的 mutating closure**：`val f = { c += 1 }; f()` 与 `val g = { f() }`。Guide 07 允许，但环境需要独占捕获槽，
   其表示由仍待接受的 [ADR-0036](../../adr/proposed/0036-exclusive-closure-capture-storage.md) 决定，本片不代为决定。直接写在实参位置可用。
+- 修改外部变量的 lambda 直接写在实参位置时，其中再写 lambda：`ap({ val h = { n + 1 }; c += h() })`（原有缺口，同属上条的环境问题）；
 - 写兄弟元素的循环体内整体使用根对象 `show(k)`、`&k.g[1]` 传给 `inout` 形参、调用根对象的隐式 `this` 方法、闭包捕获根对象，
   或根对象来自判空后的可空变量、又使用外层对象的其他字段；
 - `for (x in ps[0].xs) { ps[1].n += x }` 在 `check` 阶段报内部错误 `invalid compilation-unit argument place`（原有缺口）；
@@ -66,5 +67,8 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 `unit_lambda_formed_nullable_map_preflight_keeps_nested_scope_boundary`、`nullable_string_when_*_selectors`（可空候选仍拒绝）。
 `unit_resource_deinit_rejects_unimplemented_resource_shapes` 移去未调用的 `move` 闭包一行；
 `frontend_diagnostics_and_unsupported_source_do_not_write_objects` 的不支持样例改用 mutating closure。
+`native_cli` 中 4 例由断言 `UnsupportedNode` 改为核对两个入口的输出：`a_sibling_element_is_replaced_through_a_field_or_inout`、
+`deeper_nesting_and_proof_carrying_captures`（7 段源码）、`nested_owned_elvis_*` 的泛型一段（lambda 一段仍拒绝）、
+`thread_spawn_runs_only_its_own_resource_lambda`。
 
 @@实测@@

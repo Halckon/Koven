@@ -34,9 +34,9 @@ fun main(): Unit {
     );
 }
 
-/// 同一个函数中，只有实际派发给线程的闭包能据此进入资源析构规划。
+/// 同一个函数中，派发给线程的闭包执行一次；从未调用的闭包不执行函数体（SPEC-1569 起可以编译）。
 #[test]
-fn thread_spawn_selects_only_its_own_resource_lambda() {
+fn thread_spawn_runs_only_its_own_resource_lambda() {
     let program = r#"import koven.concurrent.*
 
 class Payload { deinit() { println("drop") } }
@@ -46,24 +46,13 @@ fun main(): Unit {
 }
 "#;
     assert_both_native_entries(program, b"drop\n");
-
-    let directory = TestDirectory::create();
-    let source = directory.join("main.ko");
-    let executable = directory.join("out");
-    let uncalled = program.replace(
-        "    val worker",
-        "    val unused = move { Payload() }\n    val worker",
+    assert_both_native_entries(
+        &program.replace(
+            "    val worker",
+            "    val unused = move { Payload() }\n    val worker",
+        ),
+        b"drop\n",
     );
-    fs::write(&source, uncalled).unwrap();
-    let checked = run([OsStr::new("check"), source.as_os_str()]);
-    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
-    let built = build(source.as_os_str(), "main", executable.as_os_str());
-    assert_eq!(built.status.code(), Some(2), "{built:?}");
-    assert!(
-        String::from_utf8_lossy(&built.stderr).contains("UnsupportedNode"),
-        "{built:?}"
-    );
-    assert!(!executable.exists());
 }
 
 /// 提前 return 也在离开作用域前 join：worker 的输出必然先于调用方打印的结果。

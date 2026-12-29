@@ -208,6 +208,30 @@ fun main() { val k = "abc"; val f: (String) -> Int = { x -> x.length + k.length 
 "#,
             "109\n",
         ),
+        (
+            r#"fun <T> ap(x: T, f: (T) -> Int): Int { val g = { val h = { f(x) + 1 }; h() }; return g() }
+fun main() { println("${ap("abc", { s -> s.length })}${ap(4, { s -> s * 2 })}") }
+"#,
+            "49\n",
+        ),
+        (
+            r#"fun mk(n: Int): move () -> Int { val f = move { n + 1 }; val g = move { val h = { val i = { f() + n }; i() }; h() }; return g }
+fun main() { val m = mk(4); println("${m()}${m()}") }
+"#,
+            "99\n",
+        ),
+        (
+            r#"fun ap(f: () -> Int): Int = f()
+fun main() { val f = { 1 }; val g = { val f2 = { f() + 1 }; val r = ap(f2) + ap(f); r }; val h = { ap(g) + ap(f) }; println("${ap(h)}") }
+"#,
+            "4\n",
+        ),
+        (
+            r#"fun ap(f: () -> Int): Int = f()
+fun main() { for (i in 0..<3) { val g = { val h = { i * 2 }; if (i == 1) 100 else h() }; println("${ap(g)}") } }
+"#,
+            "0\n100\n4\n",
+        ),
     ]);
 }
 
@@ -290,6 +314,27 @@ fun go(inout e: P): Int { val r = ap({ e.n }); e.n = 9; return r }
 fun main() { var e = P(1); println("${go(&e)}"); println("${e.n}") }
 "#,
             "1\n9\n",
+        ),
+        (
+            r#"enum class E { A(n: P), B }
+class P(val n: Int) { deinit() { println("d${n}") } }
+fun go(inout e: E): Int { if (e is E.A) { val g = { val h = { e.n.n + 1 }; h() + e.n.n }; val r = g(); e = E.B; return r }; return 0 }
+fun main() { var e = E.A(P(4)); println("${go(&e)}"); println("${go(&e)}") }
+"#,
+            "d4\n9\n0\n",
+        ),
+        (
+            r#"class C(var n: Int) { inout fun go(): Int { val f = { this.n + 1 }; val r = f(); n = 9; return r } }
+fun main() { var c = C(1); println("${c.go()} ${c.n}") }
+"#,
+            "2 9\n",
+        ),
+        (
+            r#"class C(var n: Int, var xs: MutableList<Int>) { inout fun go(): Int { val f = { val g = { n + this.xs[0] }; g() }; val r = f() + n; xs.add(1); n = 9; return r + ap2({ xs.size }) } }
+fun ap2(f: () -> Int): Int = f()
+fun main() { var c = C(1, mutableListOf(5)); println("${c.go()} ${c.n}") }
+"#,
+            "9 9\n",
         ),
     ]);
 }

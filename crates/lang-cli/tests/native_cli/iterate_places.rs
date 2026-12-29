@@ -327,38 +327,23 @@ fun main(): Unit {
     );
 }
 
-/// 遍历 `g[0]` 时替换 `g[1]` 合法；自有局部容器已支持（SPEC-1563）。经字段或 `inout` 须先独占
-/// 容器本身，仍要报明确的不支持，不得以内部模型错误失败。
+/// 遍历 `g[0]` 时替换 `g[1]` 合法：自有局部容器（SPEC-1563），经字段或 `inout` 的容器（SPEC-1569）。
 #[test]
-fn replacing_a_sibling_element_through_a_field_or_inout_is_unsupported() {
-    let directory = TestDirectory::create();
-    let source = directory.join("sibling.ko");
-    let executable = directory.join("sibling");
-    for body in [
-        "var g = mutableListOf(mutableListOf(1), mutableListOf(2)); set(&g)",
-        "var h = H(mutableListOf(mutableListOf(1), mutableListOf(2))); for (x in h.g[0]) { h.g[1] = mutableListOf(x) }",
-    ] {
-        fs::write(
-            &source,
-            format!(
-                "class H(var g: MutableList<MutableList<Int>>)\nfun set(inout g: MutableList<MutableList<Int>>): Unit {{ for (x in g[0]) {{ g[1] = mutableListOf(x) }} }}\nfun main(): Unit {{ {body} }}\n"
-            ),
-        )
-        .unwrap();
-        let checked = run([OsStr::new("check"), source.as_os_str()]);
-        assert!(checked.status.success(), "{body}\n{checked:?}");
-        let output = run([
-            OsStr::new("build"),
-            source.as_os_str(),
-            OsStr::new("-o"),
-            executable.as_os_str(),
-        ]);
-        assert!(!output.status.success(), "{body}\n{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("UnsupportedNode"),
-            "{body}\n{output:?}"
-        );
-    }
+fn a_sibling_element_is_replaced_through_a_field_or_inout() {
+    assert_both_native_entries(
+        r#"class H(var g: MutableList<MutableList<Int>>)
+fun set(inout g: MutableList<MutableList<Int>>): Unit { for (x in g[0]) { g[1] = mutableListOf(x) } }
+fun main(): Unit {
+    var g = mutableListOf(mutableListOf(1), mutableListOf(2, 3))
+    set(&g)
+    println("${g[1].size} ${g[1][0]}")
+    var h = H(mutableListOf(mutableListOf(4), mutableListOf(2, 3)))
+    for (x in h.g[0]) { h.g[1] = mutableListOf(x) }
+    println("${h.g[1].size} ${h.g[1][0]}")
+}
+"#,
+        b"1 1\n1 4\n",
+    );
 }
 
 /// 循环体内改写来源、来源的外层或整个根都与来源借用冲突。
