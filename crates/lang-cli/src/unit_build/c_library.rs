@@ -11,16 +11,16 @@ use lang_frontend::{
     name_resolution::{DeclarationVisibility, SymbolKind},
     ownership_checking::{const_owned_compilation_unit_view, owned_compilation_unit_view},
     source::SourceId,
-    type_checking::TypeEnvironment,
+    type_checking::{FinalTypeAdmissionInternalError, TypeEnvironment},
 };
 
 use super::{
     CheckedProducts, CheckedUnit, ProjectEntryError, SingleEntryError, UnitBuildError,
-    check_single_unit_frontend, check_unit_frontend, function_with_body,
+    check_single_unit_frontend, check_unit_frontend, codegen_error, function_with_body,
 };
 
 /// Runs single-unit frontend analysis, resolves each `(koven_fn, c_export_name)` pair
-/// to a unique top-level function declaration in `source`, and emits a PIC library `.o`.
+/// to a unique top-level function declaration with a body in `source`, and emits a PIC library `.o`.
 pub(crate) fn emit_c_library_object(
     snapshot: &UnitNameSnapshot,
     type_environment: &TypeEnvironment,
@@ -30,6 +30,7 @@ pub(crate) fn emit_c_library_object(
 ) -> Result<CLibraryExportPlan, UnitBuildError> {
     let checked = check_single_unit_frontend(snapshot, type_environment, source)?;
     let index = checked.names.names().index();
+    let inputs = snapshot.inputs();
     let source_unit = index
         .source_units()
         .iter()
@@ -39,15 +40,21 @@ pub(crate) fn emit_c_library_object(
 
     let mut bindings = Vec::with_capacity(exports.len());
     for (koven_name, export_name) in exports {
-        let candidates = index
-            .declarations()
-            .iter()
-            .filter(|declaration| {
-                declaration.source_unit() == source_unit
-                    && declaration.kind() == SymbolKind::Function
-                    && declaration.name() == koven_name.as_str()
-            })
-            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
+        for declaration in index.declarations() {
+            if declaration.source_unit() == source_unit
+                && declaration.kind() == SymbolKind::Function
+                && declaration.name() == koven_name.as_str()
+                && function_with_body(
+                    &inputs,
+                    declaration.source_unit().index(),
+                    declaration.root(),
+                )?
+                .is_some()
+            {
+                candidates.push(declaration.id());
+            }
+        }
         match candidates.as_slice() {
             [] => {
                 return Err(UnitBuildError::SingleEntry(SingleEntryError::Missing(
@@ -56,7 +63,7 @@ pub(crate) fn emit_c_library_object(
             }
             [single] => {
                 bindings.push(CExportBinding {
-                    declaration: single.id(),
+                    declaration: *single,
                     export_name: export_name.clone(),
                 });
             }
@@ -183,8 +190,18 @@ fn emit_checked_c_library_object(
     let sources = snapshot.sources();
     let inputs = snapshot.inputs();
     let names = checked.names;
+    let source_units = names.names().index().source_units();
     match &checked.products {
-        CheckedProducts::Basic { typed, owned, .. } => {
+        CheckedProducts::Basic {
+            final_types,
+            typed,
+            owned,
+        } => {
+            if !final_types.is_same_analysis(typed.types()) {
+                return Err(UnitBuildError::TypeAdmission(
+                    FinalTypeAdmissionInternalError::MismatchedAnalysisIdentity,
+                ));
+            }
             let unit = owned_compilation_unit_view(
                 sources,
                 &inputs,
@@ -193,8 +210,12 @@ fn emit_checked_c_library_object(
                 typed,
                 owned,
             )
-            .map_err(|err| UnitBuildError::Codegen(NativeObjectError::from(err)))?;
-            emit_native_c_library_object(&unit, bindings, object).map_err(UnitBuildError::Codegen)
+            .map_err(|err| codegen_error(sources, source_units, NativeObjectError::from(err)))?;
+            let unit = unit.with_final_types(final_types).map_err(|err| {
+                codegen_error(sources, source_units, NativeObjectError::from(err))
+            })?;
+            emit_native_c_library_object(&unit, bindings, object)
+                .map_err(|err| codegen_error(sources, source_units, err))
         }
         CheckedProducts::Constant { typed, owned } => {
             let unit = const_owned_compilation_unit_view(
@@ -205,9 +226,9 @@ fn emit_checked_c_library_object(
                 typed,
                 owned,
             )
-            .map_err(|err| UnitBuildError::Codegen(NativeObjectError::from(err)))?;
+            .map_err(|err| codegen_error(sources, source_units, NativeObjectError::from(err)))?;
             emit_native_const_c_library_object(&unit, bindings, object)
-                .map_err(UnitBuildError::Codegen)
+                .map_err(|err| codegen_error(sources, source_units, err))
         }
         CheckedProducts::PreparedResource { .. }
         | CheckedProducts::PreparedLoopResource { .. }
