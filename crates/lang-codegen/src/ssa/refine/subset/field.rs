@@ -942,7 +942,8 @@ impl Checker<'_, '_> {
                         self.value_class(owner) && self.nominal_field(owner, projection.field())
                     }) && self.expression(receiver_expr);
                 }
-                if self.temporary_value_call(inner) {
+                // `(o ?: V(4)).a`、`(if (b) x else y).a`：先得到选出的值，再从中复制字段。
+                if self.temporary_value_call(inner) || self.inputs.is_joined_value(inner) {
                     return self.computed_value_class_field(
                         inner,
                         receiver_expr,

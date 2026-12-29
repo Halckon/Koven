@@ -68,9 +68,32 @@ fn reads_from(inputs: &RefineInputs<'_>, value: ExpressionId, expression: Expres
                 *right
             }
             Ok(Expression::Member { receiver, .. }) => *receiver,
+            Ok(Expression::Prefix { operand, .. }) if callee == current => *operand,
+            // `(a ?: b).n + 1`、`1 < (a ?: b).n`：左侧最先求值；左侧的结果可复制时已经读出，
+            // 右侧求值前同样没有新增借用。
+            Ok(Expression::Binary { left, right, .. }) if callee == current => {
+                if reads_from(inputs, *left, expression) {
+                    return true;
+                }
+                if !copied_value(inputs, *left) {
+                    return false;
+                }
+                *right
+            }
             _ => return false,
         };
     }
+}
+
+/// 能正常完成且结果可复制的操作数。
+fn copied_value(inputs: &RefineInputs<'_>, value: ExpressionId) -> bool {
+    let id = UnitExpressionId::new(inputs.source_unit, value);
+    inputs.typed.expression_falls_through(id) == Some(true)
+        && inputs
+            .typed
+            .expression_type(id)
+            .and_then(|ty| inputs.concrete(ty))
+            .is_some_and(|ty| inputs.typed.copyability(ty) == Copyability::Copyable)
 }
 
 /// One statement of a searched body: a `val`/`var` initializer, a `return` value,
@@ -100,9 +123,13 @@ fn statement_value(
             ungroup_expr(inputs, *source) == expression
                 || statement_value(inputs, *body, expression)
         }
-        Ok(Statement::While { body, .. } | Statement::Loop { body, .. }) => {
-            statement_value(inputs, *body, expression)
+        Ok(Statement::While {
+            condition, body, ..
+        }) => {
+            condition_value(inputs, *condition, expression)
+                || statement_value(inputs, *body, expression)
         }
+        Ok(Statement::Loop { body, .. }) => statement_value(inputs, *body, expression),
         Ok(Statement::LocalVariable { declaration }) => {
             ast.items().get(*declaration).is_ok_and(|item| {
                 matches!(
@@ -127,12 +154,11 @@ fn statement_value(
                     call_argument(inputs, stmt_expr, expression)
                         || reads_from(inputs, stmt_expr, expression)
                 }
-                Ok(Expression::Assignment {
-                    target,
-                    operator: lang_frontend::parser::AssignmentOperator::Assign,
-                    value,
-                    ..
-                }) if super::operand::write_target(inputs, *target) => matches_value(*value),
+                Ok(Expression::Assignment { target, value, .. })
+                    if super::operand::write_target(inputs, *target) =>
+                {
+                    matches_value(*value)
+                }
                 Ok(Expression::If {
                     condition,
                     then_branch,
