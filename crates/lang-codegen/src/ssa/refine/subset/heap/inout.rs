@@ -27,6 +27,9 @@ impl Checker<'_, '_> {
                 && self.is_int_index(element.index)
                 && self.expression(element.index);
         }
+        if self.inputs.element_path(value).is_some() {
+            return self.element_argument(call, value, parameter);
+        }
         if let Some(field) = self
             .inputs
             .owned_inout_field(self.id(call), value, parameter)
@@ -50,7 +53,7 @@ impl Checker<'_, '_> {
             return self.mutable_field_projection(value, parameter)
                 && self.storage_type(parameter)
                 && self.inputs.lent_exclusively(self.id(call), self.id(value))
-                && self.field_path_unshared(self.id(call), value);
+                && self.field_path_unshared(self.id(call), value, value);
         }
         let Some(symbol) = self.direct_place_symbol(value) else {
             return false;
@@ -80,6 +83,37 @@ impl Checker<'_, '_> {
                     && matches!(fact.target(), lang_frontend::ownership_checking::UnitReceiverOwnershipTarget::Place(place)
                         if place.is_root() && place.root() == symbol)
             }))
+    }
+
+    /// SPEC-1571：`&xs[i]`、`&k.g[i]`：只独占这个元素；容器的其余部分可以同时被借用。
+    fn element_argument(
+        &mut self,
+        call: ExpressionId,
+        value: ExpressionId,
+        parameter: UnitTypeId,
+    ) -> bool {
+        let Some(path) = self.inputs.element_path(value) else {
+            return false;
+        };
+        path.ends_at_element()
+            && self.storage_type(parameter)
+            && self.inputs.owned.loans().iter().any(|loan| {
+                loan.call() == self.id(call)
+                    && loan.argument() == self.id(value)
+                    && loan.kind() == LoanKind::Exclusive
+                    && matches!(loan.target(), UnitLoanTarget::Place(place)
+                        if place.element().is_some())
+            })
+            && (self.owned_element_container(path.container)
+                || self.field_path_unshared(self.id(call), value, path.container))
+            && self.mutable_element_container(value, parameter)
+    }
+
+    /// 具名容器自身：同一调用的其他元素实参直接从它借出，两个常量下标不相交由所有权事实与
+    /// 验证器各自证明。判空后的容器须整体取出，不在此列。
+    fn owned_element_container(&self, container: ExpressionId) -> bool {
+        !self.inputs.is_field_projection(container)
+            && self.inputs.typed.non_null_use(self.id(container)).is_none()
     }
 
     /// 判空后的 `owner` 在 `call` 期间须整体取出，因此覆盖该调用的其他借用都不得经过它：
@@ -131,9 +165,15 @@ impl Checker<'_, '_> {
 
     /// `this` 或 `inout` 形参的直接字段只借出该字段，与同一对象的其他字段互不影响。其余字段链须
     /// 独占借用根或中间对象，因此覆盖该调用的借用除它自己外都不得经过同一个根。
-    fn field_path_unshared(&self, call: UnitExpressionId, value: ExpressionId) -> bool {
+    /// `path` 是 `argument` 所在的字段链；实参为容器元素时，它是容器自身。
+    fn field_path_unshared(
+        &self,
+        call: UnitExpressionId,
+        argument: ExpressionId,
+        path: ExpressionId,
+    ) -> bool {
         let mut depth = 0;
-        let mut owner = value;
+        let mut owner = path;
         // `None` 表示根是当前接收者；它的字段在所有权事实中直接以字段符号为根。
         let root = loop {
             let step = self
@@ -161,7 +201,7 @@ impl Checker<'_, '_> {
             Some(root) => place.root() == root,
             None => !self.known.contains(&place.root()),
         };
-        let argument = self.id(value);
+        let argument = self.id(argument);
         // 可复制的共享实参先复制再传，独占借用取得时已不再经过原字段。
         let copied = |loan: &UnitLoanFact| {
             loan.kind() == LoanKind::Shared

@@ -1,6 +1,6 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
 use super::super::container::narrowed_owner::MutationOwner;
-use super::{nullable_argument::WhenArgument, *};
+use super::{super::element_field::ReceiverAddress, nullable_argument::WhenArgument, *};
 use lang_frontend::{name_resolution::UnitSymbolId, type_checking::BuiltinType};
 
 impl Builder<'_, '_> {
@@ -170,6 +170,7 @@ impl Builder<'_, '_> {
         let mut narrowed_owners = Vec::new();
         let mut field_owners = Vec::new();
         let mut reserved_inout = Vec::new();
+        let mut reserved_elements = Vec::new();
         let mut deferred_null_values = Vec::new();
         let mut view_reads = Vec::new();
         let mut delivered = Vec::new();
@@ -288,6 +289,19 @@ impl Builder<'_, '_> {
                     lowered_slots[param_slot] = Some(loan);
                     loans.push(loan);
                     self.pending_call_loans.push(loan);
+                    continue;
+                }
+                if self.inputs.element_path(value_expression).is_some() {
+                    // SPEC-1571：下标按实参次序求值一次，其余实参就绪后才独占元素。
+                    let Some(ReceiverAddress(Some(address))) =
+                        self.receiver_address(value_expression, call_arg_span)?
+                    else {
+                        for (_, skipped, ..) in call_args {
+                            self.unreachable_drop_scopes.push(self.span(skipped));
+                        }
+                        return Ok(Lowered::Diverged);
+                    };
+                    reserved_elements.push((param_slot, address, call_arg_span));
                     continue;
                 }
                 if self.inputs.is_field_projection(value_expression)
@@ -724,6 +738,11 @@ impl Builder<'_, '_> {
                 loans.push(loan);
                 writebacks.push(writeback);
             }
+        }
+        for (param_slot, address, span) in reserved_elements {
+            let path = self.receiver_loans(&address, span)?;
+            lowered_slots[param_slot] = path.last().map(|element| element.loan);
+            field_owners.extend(path);
         }
         for (param_slot, nullable, span) in deferred_null_values {
             lowered_slots[param_slot] = Some(self.value(

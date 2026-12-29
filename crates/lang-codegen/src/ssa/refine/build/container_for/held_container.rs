@@ -7,7 +7,8 @@ use lang_frontend::{
     parser::Expression,
     source::Span,
     type_checking::{
-        UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitStatementId, UnitTypeId,
+        ParameterMode, UnitAggregateProjectionReceiver, UnitCallReceiverOrigin, UnitStatementId,
+        UnitTypeId,
     },
 };
 
@@ -248,15 +249,34 @@ impl Builder<'_, '_> {
             if !region_contains(region, node.span()) {
                 continue;
             }
-            let Some(receiver) = self.mutated_receiver(expression, node.payload()) else {
-                continue;
+            // 交给 `inout` 形参的元素由被调函数改写。
+            let operands: &[_] = match node.payload() {
+                Expression::Call { arguments, .. } => arguments,
+                _ => &[],
             };
-            let written = self
+            let lent = self
                 .inputs
-                .element_path(receiver)
-                .map_or(receiver, |path| path.container);
-            if self.inputs.is_field_projection(written) && self.field_chain(written)?.0 == held {
-                return Ok(true);
+                .typed
+                .call(self.unit(expression))
+                .into_iter()
+                .flat_map(|call| call.arguments())
+                .filter(|argument| argument.mode() == ParameterMode::Inout)
+                .filter_map(|argument| operands.get(argument.argument_index()))
+                .map(|argument| argument.value)
+                .filter(|argument| self.inputs.element_path(*argument).is_some());
+            for receiver in self
+                .mutated_receiver(expression, node.payload())
+                .into_iter()
+                .chain(lent)
+            {
+                let written = self
+                    .inputs
+                    .element_path(receiver)
+                    .map_or(receiver, |path| path.container);
+                if self.inputs.is_field_projection(written) && self.field_chain(written)?.0 == held
+                {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
