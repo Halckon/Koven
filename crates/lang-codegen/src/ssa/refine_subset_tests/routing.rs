@@ -584,17 +584,14 @@ fun f(): Unit { inspect(Owner(Section(null)), true) }
         r#"{ if (early) { println("unrelated") }; return }"#,
     );
     let (result, routed) = routes_from_entry(&unrelated, "f");
-    assert!(matches!(
-        result,
-        Err(LoweringError {
-            kind: crate::ssa::LoweringErrorKind::UnsupportedNode,
-            ..
-        })
-    ));
+    // SPEC-1568：借出对象的绑定不受无关控制流限制，仍须通过完整校验。
+    let program = result.unwrap_or_else(|err| panic!("{err:?}; routes: {routed:?}"));
     assert!(
-        routed.is_empty(),
-        "an unrelated preceding if still requires its own proof"
+        routed
+            .iter()
+            .any(|name| name.starts_with("koven.p.inspect.d"))
     );
+    crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
 }
 
 #[test]
@@ -635,17 +632,10 @@ fun f(): Unit {
         "    for (other in arrayOf(\"other\")) { println(other) }\n    for (label",
     );
     let (result, routed) = routes_from_entry(&unrelated, "f");
-    assert!(matches!(
-        result,
-        Err(LoweringError {
-            kind: crate::ssa::LoweringErrorKind::UnsupportedNode,
-            ..
-        })
-    ));
-    assert!(
-        routed.is_empty(),
-        "one array observer cannot admit a sibling loop"
-    );
+    // SPEC-1568：借出对象的绑定不受无关控制流限制，仍须通过完整校验。
+    let program = result.unwrap_or_else(|err| panic!("{err:?}; routes: {routed:?}"));
+    assert!(routed.iter().any(|name| name.starts_with("koven.p.f.d")));
+    crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
 }
 
 #[path = "routing/map_lookup_elvis.rs"]

@@ -301,30 +301,10 @@ fn r_loop_l0164_shapes_never_enter_backend() {
     }
 }
 
+/// 声明在循环外、来自普通调用的借用局部跨循环存活：由 Refine 降级并经完整校验（SPEC-1568）。
 #[test]
-fn non_loop_unproven_borrow_local_with_loop_still_unsupported() {
-    // 负控：声明在循环外的普通借用局部，若无已证明跨循环事实，仍应走既有前哨并报 UnsupportedNode。
-    let function = "fun f(c: Boolean, x: Res) { borrow val l = view(x); while (pick(c)) { look(l) }; look(l) }";
-    let text = format!("{PRE}{function}\n");
-    let mut sources = SourceMap::new();
-    let (source, parsed) =
-        unit_lower_test_support::parsed(&mut sources, "r_loop_residual_neg.ko", &text);
-    let (environment, types) = standard_environments();
-    let inputs = [SourceUnitInput::memory_document(source, &parsed)];
-    let (names, typed, owned) =
-        unit_lower_test_support::analyze(&sources, &inputs, &environment, &types);
-    let entry = names
-        .names()
-        .index()
-        .declarations()
-        .iter()
-        .find(|d| d.name() == "f")
-        .unwrap()
-        .id();
-    let Err(err) = crate::ssa::unit_lower::lower_scalar_unit_with_entry(
-        &sources, &inputs, &names, &types, &typed, &owned, entry,
-    ) else {
-        panic!("expected UnsupportedNode for non-loop unproven borrow local");
-    };
-    assert_eq!(err.kind, LoweringErrorKind::UnsupportedNode);
+fn call_borrow_local_outlives_a_following_loop() {
+    lower_both_entries(
+        "fun f(c: Boolean, x: Res) { borrow val l = view(x); while (pick(c)) { look(l) }; look(l) }",
+    );
 }

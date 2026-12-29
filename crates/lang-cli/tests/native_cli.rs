@@ -74,6 +74,8 @@ mod parameterized_main;
 mod place_and_temporary_operands;
 #[path = "native_cli/receiver_capture_closure.rs"]
 mod receiver_capture_closure;
+#[path = "native_cli/remaining_sources.rs"]
+mod remaining_sources;
 #[path = "native_cli/resource_member_observation.rs"]
 mod resource_member_observation;
 #[path = "native_cli/result_closed_payload.rs"]

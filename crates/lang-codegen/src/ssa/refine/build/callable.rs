@@ -765,17 +765,16 @@ impl Builder<'_, '_> {
             )?
         } else {
             let mut captures = Vec::with_capacity(callable.captures.len());
-            let mut parent = None;
+            let mut parents = Vec::new();
             for capture in &callable.captures {
                 if let Some(view) = capture.captured_view {
-                    if callable.captures.len() != 1 || self.shared_wrapper_parent.is_some() {
-                        return Err(error(LoweringErrorKind::MissingFact, span));
-                    }
-                    let (source, drop) =
-                        self.shared_wrapper_binding(lambda, capture.symbol, span)?;
+                    let source = *self
+                        .bindings
+                        .get(&capture.symbol)
+                        .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
                     let (view, loan) =
                         self.lend_callable_owner(source, capture.ty, view, span, span)?;
-                    parent = Some((loan, drop));
+                    parents.push(loan);
                     captures.push(view);
                 } else {
                     captures.push(self.capture_operand(capture, span)?);
@@ -798,8 +797,8 @@ impl Builder<'_, '_> {
                     .scoped_snapshot_formations
                     .insert(wrapper, snapshot);
             }
-            if let Some((loan, drop)) = parent {
-                self.shared_wrapper_parent = Some((loan, drop));
+            if !parents.is_empty() {
+                self.view_parents.insert(wrapper, parents);
             }
             wrapper
         };

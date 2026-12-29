@@ -46,7 +46,7 @@ impl RefineInputs<'_> {
                 Expression::This => {
                     let receiver = self.receiver?;
                     return self
-                        .borrowed_enum_this(self.box_canonical(receiver.ty))
+                        .lent_enum_this(self.box_canonical(receiver.ty))
                         .map(|(_, symbol)| symbol);
                 }
                 Expression::Name => {
@@ -59,15 +59,9 @@ impl RefineInputs<'_> {
     }
 
     /// A nominal identity for an implicit or explicit shared receiver, never a local binding.
-    pub(super) fn borrowed_enum_this(
-        &self,
-        root: UnitTypeId,
-    ) -> Option<(DeclarationId, UnitSymbolId)> {
+    pub(super) fn lent_enum_this(&self, root: UnitTypeId) -> Option<(DeclarationId, UnitSymbolId)> {
         let receiver = self.receiver?;
-        if receiver.mode != ParameterMode::Borrow
-            || self.box_canonical(receiver.ty) != root
-            || self.typed.copyability(root) != Copyability::MoveOnly
-        {
+        if receiver.mode != ParameterMode::Borrow || self.box_canonical(receiver.ty) != root {
             return None;
         }
         let signature = self.typed.signatures().declaration(receiver.owner)?;
@@ -101,22 +95,28 @@ impl RefineInputs<'_> {
         subject: ExpressionId,
         root: UnitTypeId,
     ) -> Option<UnitSymbolId> {
+        (self.typed.copyability(root) == Copyability::MoveOnly)
+            .then(|| self.lent_enum_subject(subject, root))
+            .flatten()
+    }
+
+    /// 同上，但不论枚举是否可复制：值读取会复制可复制的枚举，`borrow val` 仍须就地借用。
+    fn lent_enum_subject(&self, subject: ExpressionId, root: UnitTypeId) -> Option<UnitSymbolId> {
         let symbol = self.borrowed_enum_name(UnitExpressionId::new(self.source_unit, subject))?;
         if self
-            .borrowed_enum_this(root)
+            .lent_enum_this(root)
             .is_some_and(|(_, receiver)| symbol == receiver)
         {
             return Some(symbol);
         }
-        (self.typed.copyability(root) == Copyability::MoveOnly
-            && (self.lends_shared_storage(symbol)
-                || self.captured_shared(symbol)
-                || self.exclusive_formal(symbol)
-                || self
-                    .parameters
-                    .iter()
-                    .zip(&self.modes)
-                    .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
+        ((self.lends_shared_storage(symbol)
+            || self.captured_shared(symbol)
+            || self.exclusive_formal(symbol)
+            || self
+                .parameters
+                .iter()
+                .zip(&self.modes)
+                .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Borrow))
             && self
                 .typed
                 .symbol_type(symbol)
@@ -359,6 +359,12 @@ impl RefineInputs<'_> {
     }
 
     pub(super) fn borrowed_case_field(&self, id: UnitExpressionId) -> Option<CaseField> {
+        self.lent_case_field(id)
+            .filter(|field| self.typed.copyability(field.case.root) == Copyability::MoveOnly)
+    }
+
+    /// 借来的枚举中能就地借出的 case 载荷，不论枚举是否可复制。
+    pub(super) fn lent_case_field(&self, id: UnitExpressionId) -> Option<CaseField> {
         if id.source_unit() != self.source_unit {
             return None;
         }
@@ -379,12 +385,12 @@ impl RefineInputs<'_> {
                     return None;
                 };
                 let root = self.box_canonical(*root);
-                let symbol = self.borrowed_enum_subject(receiver.expression(), root)?;
+                let symbol = self.lent_enum_subject(receiver.expression(), root)?;
                 (root, symbol, Some(*case))
             }
             UnitAggregateProjectionReceiver::This(owner) => {
                 let root = self.box_canonical(self.receiver?.ty);
-                let (actual, symbol) = self.borrowed_enum_this(root)?;
+                let (actual, symbol) = self.lent_enum_this(root)?;
                 if actual != owner {
                     return None;
                 }

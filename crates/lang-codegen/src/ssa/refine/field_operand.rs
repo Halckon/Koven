@@ -235,6 +235,9 @@ impl RefineInputs<'_> {
         let id = UnitExpressionId::new(self.source_unit, place);
         self.borrowed_case_field(id).is_some()
             || self
+                .lent_case_field(id)
+                .is_some_and(|field| field.typed_case)
+            || self
                 .typed
                 .aggregate_projection(id)
                 .is_some_and(|field| self.named_owned_case(field).is_some())

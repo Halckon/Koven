@@ -317,7 +317,7 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        if let Some(field) = self.inputs.borrowed_case_field(id) {
+        if let Some(field) = self.inputs.lent_case_field(id) {
             let (base, proof) = self.borrowed_case_loan(field, span)?;
             let target = self.payload_ssa_type(self.c(projection.ty()), span)?;
             let loan = self.value(

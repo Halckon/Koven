@@ -2,7 +2,7 @@
 use super::{capture_layout::CapturedLayout, *};
 use crate::ssa::{
     lowering_support::callable_instances::{CallableKey, SourceToken},
-    unit_plan::{UnitCallablePlan, UnitPlannedInstance, captured_callables::moved_initializer},
+    unit_plan::{UnitCallablePlan, UnitPlannedInstance, captured_callables::captured_initializer},
 };
 use lang_frontend::{
     ownership_checking::UnitClosureCaptureDescriptor, parser::ParsedFile,
@@ -22,7 +22,7 @@ fn source(
     parsed: &ParsedFile,
     capture: &UnitClosureCaptureDescriptor,
 ) -> Option<Moved> {
-    let id = moved_initializer(names, parsed, capture)?;
+    let id = captured_initializer(names, parsed, capture)?;
     match parsed
         .ast()
         .expressions()

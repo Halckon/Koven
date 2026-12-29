@@ -774,6 +774,8 @@ impl<'a> CallablePlanner<'a> {
                         && !super::borrow_view_capture::is_borrow_view_capture(
                             self.typed, source, *capture, ty,
                         )
+                        // 环境布局取自初始化式；被调方只得到视图（ADR-0034）。
+                        && !super::captured_callables::known(self.names, self.parsed, capture)
                     {
                         return Err(lowering_error(
                             LoweringErrorKind::UnsupportedNode,

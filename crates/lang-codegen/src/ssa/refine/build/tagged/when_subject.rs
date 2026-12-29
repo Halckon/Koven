@@ -11,7 +11,7 @@ impl Builder<'_, '_> {
     ) -> Result<(Slot, Option<Slot>), LoweringError> {
         let loan = if self
             .inputs
-            .borrowed_enum_this(root_ty)
+            .lent_enum_this(root_ty)
             .is_some_and(|(_, receiver)| receiver == symbol)
         {
             self.receiver

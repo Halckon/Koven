@@ -47,7 +47,6 @@ mod receiver_join;
 mod result_propagation;
 mod safe_call;
 mod safe_member;
-mod shared_wrapper;
 #[cfg(test)]
 pub(in crate::ssa) mod v1_1501_observation;
 
@@ -159,7 +158,8 @@ pub(super) struct Builder<'i, 'a> {
     /// Thunk-entry capture loans (parent field loans and shared reference follow loans).
     capture_loans: Vec<Slot>,
     direct_capture_worker: Option<direct_capture_worker::Worker>,
-    shared_wrapper_parent: Option<(Slot, usize)>,
+    /// 共享捕获另一个闭包的闭包，及其视图所依赖的上级借用：该闭包析构后随即归还。
+    view_parents: BTreeMap<Slot, Vec<Slot>>,
     /// The current receiver's value, or the shared loan of a Borrow receiver.
     receiver: Option<Slot>,
     /// Copyable inner values available in each block while constructing the CFG.

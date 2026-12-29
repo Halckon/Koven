@@ -76,12 +76,6 @@ impl Builder<'_, '_> {
                 return Err(error(LoweringErrorKind::InvalidModel, *span));
             }
             self.push(ROp::Drop { owner: slot }, Vec::new(), *span)?;
-            if let Some((parent, authorized)) = self.shared_wrapper_parent
-                && *index == authorized
-            {
-                self.push(ROp::BorrowEnd { loan: parent }, Vec::new(), *span)?;
-                self.shared_wrapper_parent = None;
-            }
             self.counter_drop_emitted(counter, *span)?;
             self.bridge_emitted(bridge, None, *span)?;
             self.bridge_exit_drop_emitted(bridge_exit, *span)?;

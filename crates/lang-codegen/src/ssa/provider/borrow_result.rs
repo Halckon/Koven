@@ -889,6 +889,7 @@ pub(in crate::ssa) fn validate_bindings_for_ordinary(
         match policy {
             Some(ordinary_local::Policy::Scoped)
                 if r_loop::is_proven_r_loop_binding(file, typed, owned, fact, &scope_indexes) => {}
+            Some(ordinary_local::Policy::Scoped) if receiver_field::lends_object(typed, fact) => {}
             Some(ordinary_local::Policy::Scoped) => {
                 let (mut observers, loops) = nullable
                     .take(file, names, typed, owned, fact)

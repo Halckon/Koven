@@ -124,3 +124,19 @@ fn chain(
     fields.reverse();
     Some(fields)
 }
+
+/// 声明的调用借出普通类或 MoveOnly 值类对象，或从字段借出 `String`：`borrow val i = h.it()`、
+/// `borrow val n = h.item.name()`。这类绑定只由 Refine 降级，其借用跨分支与循环的存续由 Refine
+/// 和校验器核对，不需要旧路线的全函数控制流限制。
+pub(super) fn lends_object(typed: &CompilationUnitTypes, fact: &Binding) -> bool {
+    typed.symbol_type(fact.binding()).is_some_and(|ty| {
+        typed.copyability(ty) == lang_frontend::type_checking::Copyability::MoveOnly
+            && match typed.types().get(ty) {
+                Some(UnitTypeKind::Nominal { .. }) => true,
+                Some(UnitTypeKind::Builtin(BuiltinType::String)) => {
+                    matches!(fact.origin(), UnitLoanTarget::Place(place) if !place.is_root())
+                }
+                _ => false,
+            }
+    })
+}

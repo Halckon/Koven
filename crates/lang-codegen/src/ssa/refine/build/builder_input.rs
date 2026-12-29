@@ -94,7 +94,7 @@ pub(super) fn build_inner<'a>(
         borrowed_if_guards: BTreeMap::new(),
         capture_loans: Vec::new(),
         direct_capture_worker: None,
-        shared_wrapper_parent: None,
+        view_parents: BTreeMap::new(),
         receiver: None,
         narrowed: BTreeMap::new(),
         narrow_slots: BTreeMap::new(),
@@ -279,7 +279,7 @@ pub(super) fn build_inner<'a>(
     builder.finish_checked_edge_receipts()?;
     builder.finish_counter_tail_receipt()?;
     builder.finish_control_bridge()?;
-    if builder.shared_wrapper_parent.is_some() || !builder.nested_borrowed_rebind.complete() {
+    if !builder.nested_borrowed_rebind.complete() {
         return Err(error(LoweringErrorKind::MissingFact, inputs.span));
     }
     if builder.selected_list.is_some() {
