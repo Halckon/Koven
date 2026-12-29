@@ -68,4 +68,17 @@ Copyable 结果不变。两类结果仍按读取检查：含函数值的类型�
 
 macOS arm64；只选相关用例，其余交给 PR 的 CI。
 
-RESULTS
+| 检查 | 结果 |
+|---|---|
+| `lang-frontend --lib` 与 17 个所有权/类型集成目标 | 1380 过、23 忽略；集成目标全过 |
+| `lang-codegen --lib`（`loan-observation-test-support`） | 4616 过、143 忽略 |
+| `native_cli` 可空、`when`、Elvis、Map、移交等过滤 | 937 过、3 败、5 忽略；3 败处理后，受影响的过滤重跑 233 过、1 忽略 |
+| `conditional_ownership_cli` 相关过滤 | 2 过 |
+| `lang-frontend`、`lang-codegen`、`lang-cli` 的 clippy（`-D warnings`） | 通过 |
+| 仓库 864 个 `.ko` 的 `check` 新旧对照 | 输出全部相同 |
+| 仓库 400 个带 `main` 的 `.ko` 构建并运行的新旧对照 | 326 个两边都可运行、74 个两边都拒绝，无差异 |
+| `check_ownership_shadow.py` | 2444 个函数，2442 一致，0 分歧 |
+| `check_known_limitations.py` | 剩余 15 条均复现 |
+
+上述 3 败中，两例断言的是本片放开的拒绝，已改写；另一例暴露了泛型回退被误拒，已在前端改回按读取检查。
+Linux 与其余集成目标未在本地运行。
