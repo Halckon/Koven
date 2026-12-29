@@ -30,16 +30,22 @@ use lang_frontend::{
 mod adjacent;
 mod strict_physical;
 
-struct Case {
+struct Case<'a> {
     label: &'static str,
-    raw: &'static str,
+    raw: &'a str,
+    temporary_provider: bool,
+    initial_name: &'static str,
+    value_name: &'static str,
     bytes: usize,
     sha: [&'static str; 2],
     fnv: [u64; 2],
 }
-const CASES: [Case; 2] = [
+const CASES: [Case<'static>; 2] = [
     Case {
         label: "direct",
+        temporary_provider: true,
+        initial_name: "initial",
+        value_name: "value",
         raw: include_str!("v1_lines_1499/direct.ko.in"),
         bytes: 418,
         sha: [
@@ -50,6 +56,9 @@ const CASES: [Case; 2] = [
     },
     Case {
         label: "alternative",
+        temporary_provider: false,
+        initial_name: "initial",
+        value_name: "value",
         raw: include_str!("v1_lines_1499/alternative.ko.in"),
         bytes: 440,
         sha: [
@@ -63,16 +72,49 @@ const CASES: [Case; 2] = [
 #[test]
 #[ignore = "V1-1499 original String.lines temporary provider and named control actual first gate"]
 fn v1_1499_lines_provider_reports_actual_return_cleanup_and_first_boundary() {
-    observe_cases(false);
+    observe_cases(&CASES, false);
 }
 
 #[test]
 fn v1_1499_lines_provider_strict_originals() {
-    observe_cases(true);
+    observe_cases(&CASES, true);
 }
 
-fn observe_cases(strict: bool) {
-    for case in &CASES {
+#[test]
+fn v1_1499_lines_provider_strict_renamed_helpers() {
+    let original = CASES[0].raw;
+    assert_eq!(original.matches("initial(").count(), 2);
+    assert_eq!(original.matches("value(").count(), 2);
+    let renamed = original
+        .replace("initial(", "makeEnv(")
+        .replace("value(", "fetchValue(");
+    assert_eq!(
+        renamed
+            .replace("makeEnv(", "initial(")
+            .replace("fetchValue(", "value("),
+        original
+    );
+    observe_cases(
+        &[Case {
+            label: "renamed-helpers",
+            raw: &renamed,
+            temporary_provider: true,
+            initial_name: "makeEnv",
+            value_name: "fetchValue",
+            bytes: 428,
+            sha: [
+                "a84261a411a7c943987ea64403befcff63b17d2c6cd721b006ef23fbd98f0149",
+                "24cdaf71c053d11de6d1c0d934e234e491007c1aa9578de1584a9b88782eb4d2",
+            ],
+            fnv: [0x9c5aa25ff685b26d, 0x355e24088b23713e],
+        }],
+        true,
+    );
+}
+
+fn observe_cases(cases: &[Case<'_>], strict: bool) {
+    let mut accepted = 0;
+    for case in cases {
         let package = format!("package app\n{}", case.raw);
         for (layout, (root, path, text)) in [
             ("single", "main.ko", case.raw),
@@ -98,6 +140,11 @@ fn observe_cases(strict: bool) {
                     "actual name refusal={:?}; no lowering attempted",
                     snapshot.names().diagnostics()
                 );
+                assert!(
+                    !strict,
+                    "strict original/renamed name or type analysis must succeed: {} {root} {path}",
+                    case.label
+                );
                 assert_ne!(case.label, "alternative", "known legal named control");
                 continue;
             }
@@ -120,6 +167,11 @@ fn observe_cases(strict: bool) {
                 println!(
                     "actual type refusal={:?}; no lowering attempted",
                     raw.diagnostics()
+                );
+                assert!(
+                    !strict,
+                    "strict original/renamed name or type analysis must succeed: {} {root} {path}",
+                    case.label
                 );
                 assert_ne!(case.label, "alternative", "known legal named control");
                 continue;
@@ -153,7 +205,7 @@ fn observe_cases(strict: bool) {
             let names = names.names();
             // Exact lexical scopes; the provider-specific route trace already
             // records source-expression/body/joined-source/transfer/anchor.
-            let actors = ["pick", "main", "initial", "value"].map(|name| {
+            let actors = ["pick", "main", case.initial_name, case.value_name].map(|name| {
                 let [row] = names
                     .index()
                     .declarations()
@@ -290,7 +342,7 @@ fn observe_cases(strict: bool) {
             let provider = UnitExpressionId::new(unit, *provider);
             let body_span = ast.statements().get(*body).unwrap().span();
             assert!(in_pick(body_span));
-            if case.label == "direct" {
+            if case.temporary_provider {
                 assert_eq!(provider, lines);
             } else {
                 assert_eq!(sources.slice(span(provider)), Ok("lines"));
@@ -312,7 +364,7 @@ fn observe_cases(strict: bool) {
             );
 
             let early = exact("return raw");
-            let tail = exact("return value(raw,&env)");
+            let tail = exact(&format!("return {}(raw,&env)", case.value_name));
             let final_return = exact("return \"\"");
             for (edge, id) in [
                 ("true return", early),
@@ -371,7 +423,7 @@ fn observe_cases(strict: bool) {
                 typed.syntactic_if_outcomes(branch),
                 typed.ordinary_boolean_outcomes(guard)
             );
-            let value = exact("value(raw,&env)");
+            let value = exact(&format!("{}(raw,&env)", case.value_name));
             let value_call = typed.call(value).expect("actual tail call");
             let value_node = ast.expressions().get(value.expression()).unwrap();
             let Expression::Call { arguments, .. } = value_node.payload() else {
@@ -473,7 +525,7 @@ fn observe_cases(strict: bool) {
                     .collect::<Vec<_>>()
             );
             if let Some(plan) = owned.iteration(statement) {
-                if strict && case.label == "direct" {
+                if strict && case.temporary_provider {
                     crate::ssa::refine::assert_lines_action_mutations(plan, span(provider));
                 }
 
@@ -536,7 +588,7 @@ fn observe_cases(strict: bool) {
                 route_gate_trace::observe_partial(&spans, || {
                     observe(|| {
                         let result = owned_unit_process_program(&view, main.id().into());
-                        if strict && case.label == "direct" {
+                        if strict && case.temporary_provider {
                             assert_eq!(
                                 route_gate_trace::observed_factory_stage(
                                     pick_span,
@@ -646,7 +698,7 @@ fn observe_cases(strict: bool) {
                             );
                         }
                         if actor.id() == pick.id() {
-                            if strict && case.label == "direct" {
+                            if strict && case.temporary_provider {
                                 let callee_scope = |id: UnitExpressionId| {
                                     let UnitCallTarget::Declaration(target) =
                                         typed.call(id).unwrap().target()
@@ -708,7 +760,7 @@ fn observe_cases(strict: bool) {
                                         starts_decl: callee_scope(exact("raw.startsWith(\":\")")),
                                         starts_receiver: span(starts_receiver),
                                         starts_colon: span(starts_colon),
-                                        initial: span(exact("initial()")),
+                                        initial: span(exact(&format!("{}()", case.initial_name))),
                                         initial_decl: actors[2].1,
                                         value: span(value),
                                         value_decl: actors[3].1,
@@ -737,9 +789,17 @@ fn observe_cases(strict: bool) {
                             }
                         }
                     }
+                    accepted += 1;
                     println!("actual SSA/LLVM verified, native not executed");
                 }
             }
         }
+    }
+    if strict {
+        assert_eq!(
+            accepted,
+            cases.len() * 2,
+            "all strict case/layout observations must verify"
+        );
     }
 }

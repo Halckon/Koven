@@ -25,6 +25,23 @@ fn v1_1499_lines_provider_false_and_exhaustion_native_companions() {
         assert_native(&raw.replace("pick(\"ok\")", "pick(\"\")"), b"\n");
     }
 }
+#[test]
+fn v1_1499_lines_provider_renamed_helpers_native_both_entries() {
+    assert_eq!(DIRECT.matches("initial(").count(), 2);
+    assert_eq!(DIRECT.matches("value(").count(), 2);
+    let renamed = DIRECT
+        .replace("initial(", "makeEnv(")
+        .replace("value(", "fetchValue(");
+    assert_eq!(
+        renamed
+            .replace("makeEnv(", "initial(")
+            .replace("fetchValue(", "value("),
+        DIRECT
+    );
+    assert_native(&renamed, b"ok\n");
+    assert_native(&renamed.replace("pick(\"ok\")", "pick(\":x\")"), b":x\n");
+    assert_native(&renamed.replace("pick(\"ok\")", "pick(\"\")"), b"\n");
+}
 fn assert_native(raw: &str, stdout: &[u8]) {
     let directory = TestDirectory::create();
     fs::create_dir_all(directory.join("src/app")).unwrap();

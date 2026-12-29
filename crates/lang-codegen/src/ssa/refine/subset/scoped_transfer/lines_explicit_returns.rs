@@ -126,7 +126,7 @@ impl Checker<'_, '_> {
         if binding.symbol() != *row || binding.kind() != OwnershipBindingKind::Shared {
             return None;
         }
-        let lines = self.lines_direct_call(*source, "lines", true)?;
+        let lines = self.lines_direct_call(*source, Some("lines"))?;
         if lines.return_type() != descriptor.source_type() || !lines.arguments().is_empty() {
             return None;
         }
@@ -185,12 +185,12 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let trim_call = self.lines_direct_call(trim, "trim", true)?;
+        let trim_call = self.lines_direct_call(trim, Some("trim"))?;
         if trim_call.return_type() != string || !trim_call.arguments().is_empty() {
             return None;
         }
         self.lines_receiver(trim_call, *row, string, false)?;
-        let starts_call = self.lines_direct_call(*starts, "startsWith", true)?;
+        let starts_call = self.lines_direct_call(*starts, Some("startsWith"))?;
         let [guard_arg] = starts_call.arguments() else {
             return None;
         };
@@ -216,7 +216,7 @@ impl Checker<'_, '_> {
         }
         self.lines_receiver(starts_call, raw, string, false)?;
 
-        let init = self.lines_direct_call(initial, "initial", false)?;
+        let init = self.lines_direct_call(initial, None)?;
         let map = init.return_type();
         if init.receiver().is_some()
             || !init.arguments().is_empty()
@@ -224,7 +224,7 @@ impl Checker<'_, '_> {
         {
             return None;
         }
-        let call = self.lines_direct_call(tail, "value", false)?;
+        let call = self.lines_direct_call(tail, None)?;
         let [shared, exclusive] = call.arguments() else {
             return None;
         };
@@ -390,12 +390,13 @@ impl Checker<'_, '_> {
                 .is_ok()
     }
     /// The actual planned ordinary call, rather than a spelling-only match.
-    /// For text extensions require canonical registered standard source key.
+    /// For text extensions require canonical registered standard source key
+    /// and exact standard name. Ordinary same-source direct calls are selected
+    /// by typed dispatch identity, never by fixture helper names.
     fn lines_direct_call(
         &self,
         id: ExpressionId,
-        name: &str,
-        standard: bool,
+        standard_name: Option<&str>,
     ) -> Option<&UnitCallDescriptor> {
         let inputs = self.inputs;
         let expression = self.id(id);
@@ -429,12 +430,12 @@ impl Checker<'_, '_> {
             || decl.kind() != SymbolKind::Function
             || src.id() != decl.source_unit()
             || decl.name_span().source_id() != src.source_id()
-            || inputs.sources.slice(decl.name_span()).ok()? != name
         {
             return None;
         }
-        if standard {
-            if decl.source_unit() == inputs.source_unit
+        if let Some(name) = standard_name {
+            if inputs.sources.slice(decl.name_span()).ok()? != name
+                || decl.source_unit() == inputs.source_unit
                 || src.key().root()?.as_str() != "koven-std"
                 || src.key().logical_path()?.as_str() != "koven/text/text.ko"
             {
