@@ -505,3 +505,204 @@ fn cli_trailing_slash_out_dir_and_workspace_usage_hint_remain_clean() {
         "workspace usage error should mention --lib-kind:\n{stderr}"
     );
 }
+
+#[test]
+fn cli_shared_library_remains_runnable_after_relocating_to_new_rpath_directory() {
+    let temp = TempDir::create("koven-c-sec-reloc");
+    let src = temp.path().join("reloc.ko");
+    fs::write(
+        &src,
+        "fun mul_add(a: Int, b: Int): Int { return a * 11 + b }\n",
+    )
+    .expect("write reloc.ko");
+
+    let orig_dir = temp.path().join("dist_orig");
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=shared",
+                "--lib-name=reloc",
+                "--export=mul_add:reloc_mul_add",
+                &format!("--out-dir={}", orig_dir.display()),
+            ]);
+            cmd
+        },
+        "build reloc shared library",
+    );
+
+    let shared_name = if cfg!(target_os = "macos") {
+        "libreloc.dylib"
+    } else {
+        "libreloc.so"
+    };
+    let moved_dir = temp.path().join("dist_relocated");
+    fs::create_dir_all(&moved_dir).expect("create moved_dir");
+    fs::rename(orig_dir.join(shared_name), moved_dir.join(shared_name))
+        .expect("relocate shared library");
+    fs::rename(orig_dir.join("reloc.h"), moved_dir.join("reloc.h")).expect("relocate header");
+    fs::remove_dir_all(&orig_dir).expect("remove original build dir");
+    assert!(
+        !orig_dir.exists(),
+        "original build dir must be completely removed before linking"
+    );
+
+    let host_c = temp.path().join("reloc_host.c");
+    fs::write(
+        &host_c,
+        "#include \"reloc.h\"\n#include <stdio.h>\nint main(void) { int32_t v = reloc_mul_add(4, 5); if (v != 49) return 1; printf(\"reloc_ok:%d\\n\", v); return 0; }\n",
+    )
+    .expect("write reloc_host.c");
+    let exe = temp.path().join("reloc_host");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                moved_dir.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                "-L",
+                moved_dir.to_str().unwrap(),
+                &format!("-Wl,-rpath,{}", moved_dir.display()),
+                "-lreloc",
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile host against relocated shared library",
+    );
+    let run = run_ok(Command::new(&exe), "run relocated host");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "reloc_ok:49");
+}
+
+#[test]
+fn cli_header_passes_ultra_strict_warning_flags_and_rejects_non_ascii_c_symbol() {
+    let temp = TempDir::create("koven-c-sec-strict");
+    let src = temp.path().join("strict.ko");
+    fs::write(
+        &src,
+        r#"fun f_i8(x: Byte): Byte { return x }
+fun f_u8(x: UByte): UByte { return x }
+fun f_i16(x: Short): Short { return x }
+fun f_u16(x: UShort): UShort { return x }
+fun f_i32(x: Int): Int { return x }
+fun f_u32(x: UInt): UInt { return x }
+fun f_i64(x: Long): Long { return x }
+fun f_u64(x: ULong): ULong { return x }
+fun f_void(): Unit {}
+"#,
+    )
+    .expect("write strict.ko");
+
+    // 1. Reject non-ASCII UTF-8 and digit-leading C export symbols before creating out_dir.
+    let bad_dist = temp.path().join("bad_non_ascii_dist");
+    for bad_export in ["f_i32:计算", "f_i32:0abc"] {
+        let out = kovenc()
+            .args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=strict_bad",
+                &format!("--export={bad_export}"),
+                &format!("--out-dir={}", bad_dist.display()),
+            ])
+            .output()
+            .expect("spawn kovenc bad export");
+        assert_eq!(out.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("invalid C export identifier"),
+            "export={bad_export}, stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(!bad_dist.exists(), "bad export must not create out_dir");
+
+    // 2. Build valid static lib and compile C11 host with ultra-strict warning flags.
+    let dist = temp.path().join("dist");
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=strict_all",
+                "--export=f_i8:st_i8",
+                "--export=f_u8:st_u8",
+                "--export=f_i16:st_i16",
+                "--export=f_u16:st_u16",
+                "--export=f_i32:st_i32",
+                "--export=f_u32:st_u32",
+                "--export=f_i64:st_i64",
+                "--export=f_u64:st_u64",
+                "--export=f_void:st_void",
+                &format!("--out-dir={}", dist.display()),
+            ]);
+            cmd
+        },
+        "build strict_all static lib",
+    );
+
+    let host_c = temp.path().join("ultra_strict.c");
+    fs::write(
+        &host_c,
+        r#"#include "strict_all.h"
+#include <stdio.h>
+
+int main(void) {
+    st_void();
+    if (st_i8(-5) != -5 || st_u8(200u) != 200u) return 1;
+    if (st_i16(-1000) != -1000 || st_u16(60000u) != 60000u) return 2;
+    if (st_i32(-77) != -77 || st_u32(77u) != 77u) return 3;
+    if (st_i64(-9999999999LL) != -9999999999LL || st_u64(9999999999ULL) != 9999999999ULL) return 4;
+    printf("ultra_strict_ok\n");
+    return 0;
+}
+"#,
+    )
+    .expect("write ultra_strict.c");
+    let exe = temp.path().join("ultra_strict");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Wmissing-prototypes",
+                "-Wconversion",
+                "-Wsign-conversion",
+                "-Wshadow",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist.join("libstrict_all.a").to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile ultra-strict C11 host",
+    );
+    let run = run_ok(Command::new(&exe), "run ultra-strict C11 host");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "ultra_strict_ok"
+    );
+}
