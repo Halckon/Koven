@@ -45,7 +45,7 @@ Koven 现有原生构建链以可执行文件（隐式/显式进程入口 `main`
 ### 4. 独立库调试单元与原子产物提交
 
 - 库模式通过 `DebugPlan::build_for_library` 以首个导出函数为 CU 根生成 DWARF 调试信息，不依赖也不伪造 `main`，不关闭调试输出。
-- `crates/lang-cli/src/linker.rs` 的 `package_c_library` 将 `.h`、导出控制文件（Linux ELF `--version-script` / macOS Mach-O `-exported_symbols_list`）与 `.a`/`.dylib`/`.so` 先生成在临时 staging 目录，全部校验通过后再原子提交到目标目录；任意阶段失败时，目标目录已有配套头文件与库文件保持逐字节不变。
+- `crates/lang-cli/src/linker.rs` 的 `package_c_library` 将 `.h`、导出控制文件（Linux ELF `--version-script` / macOS Mach-O `-exported_symbols_list`，均通过 `-Xlinker` 传递以兼容含逗号路径）与 `.a`/`.dylib`/`.so` 先生成在临时 staging 目录，全部校验通过后再原子提交到目标目录；任意阶段失败时，目标目录已有配套头文件与库文件保持逐字节不变。
 
 ### 5. CLI 参数合同
 
@@ -64,9 +64,9 @@ kovenc build --workspace <project.toml> --member <name> --lib-kind <static|share
 
 补充约束：
 - 所有长选项均支持 `--flag <value>` 与 `--flag=<value>` 两种传参形式（含 `--project=`、`--workspace=`、`--member=`、`--source-root=`、`--lib-kind=`、`--lib-name=`、`--header-name=`、`--out-dir=`、`--export=`），空值（含空格分隔的 `--project ""` / `--source-root ""` / `--out-dir ""` / `-o ""`）与混用重复参数均在 CLI 解析阶段立即拒绝。
-- `--lib-name` 须以 ASCII 字母、数字或 `_` 开头，其余字符仅允许 ASCII 字母、数字、`_`、`-`（禁止以 `-` 开头以免注入链接器参数；生成头文件保护宏时非字母数字统一规范为 `_`）；`--header-name` 须为不含路径分隔符、空白及 `..` 且不以 `-`/`.` 开头的普通文件名，默认回退为 `<lib_name>.h`，且禁止与生成的库产物文件名（`lib<name>.a`/`.dylib`/`.so`）同名冲突；`-o` 可作为 `--out-dir` 别名；单值参数禁止重复指定；若 `--out-dir` 指向已存在的普通文件则在编译前立即报错；单文件、项目与工作区模式均禁止头文件或库产物路径覆盖已有源码或 manifest 文件。
+- `--lib-name` 须以 ASCII 字母、数字或 `_` 开头，其余字符仅允许 ASCII 字母、数字、`_`、`-`（禁止以 `-` 开头以免注入链接器参数；生成头文件保护宏时非字母数字统一规范为 `_`）；`--header-name` 须为不含路径分隔符、空白及 `..` 且不以 `-`/`.` 开头的普通文件名，默认回退为 `<lib_name>.h`，且禁止与生成的库产物文件名（`lib<name>.a`/`.dylib`/`.so`）同名冲突；`-o` 可作为 `--out-dir` 别名；单值参数禁止重复指定；若 `--out-dir` 指向已存在的普通文件，或目标头文件/库产物路径指向已存在的目录，则在编译前立即报错；单文件、项目与工作区模式均禁止头文件或库产物路径覆盖已有源码或 manifest 文件。
 - 公开 C 导出符号合法性（合法非关键字 C11 标识符、禁止 `main`/`koven_*`/`__koven_*` 与保留 libc 符号）及重复公开 C 符号检测同时在 CLI 解析阶段前置校验，非法调用在触碰磁盘与前端编译前即以退出码 `2` 快速失败。
-- `stdout` 输出的 `link:` 建议命令对含空格或特殊字符的输出路径自动施加 POSIX 单引号转义（常规安全路径保持无引号简洁输出），可直接原样交由 `/bin/sh -c` 执行。
+- `stdout` 输出的 `link:` 建议命令对含空格或特殊字符的输出路径自动施加 POSIX 单引号转义（常规安全路径保持无引号简洁输出），且当 `--out-dir` 含逗号（`,`）时自动改用 `-Xlinker -rpath -Xlinker <path>`，可直接原样交由 `/bin/sh -c` 执行。
 - 生成的公开 `.h` 头文件以 `#ifndef KOVEN_API` 保护可见性宏定义，支持在同一 C11/C++17 编译单元内重复包含与多库头文件并存，并允许宿主通过 `-DKOVEN_API=...` 覆写。
 - 支持将同一 Koven 顶层函数通过多条 `--export <fn>:<c_alias>` 导出为多个独立 C 符号；`--project` 与 `--workspace --member` 模式下，`--export` 仅允许导出当前根项目（不含传递依赖包）中非 `private` 且带函数体的顶层函数，带包限定符（含 `.`）的导出必须显式提供 `:<c_name>`，不自动改名，且头文件与库产物路径均受项目输入/manifest 重叠保护；生成的 `.h` 头文件严格按 `--export` 声明顺序输出函数原型。
 - 同时支持基础单元（对齐 `final_types` 最终类型准入见证）与单文件/多文件项目含 `const val` 的常量单元，并保持单文件、项目与工作区模式下 `--message-format=json` 前端诊断退出码 `1`、JSON Lines 输出及失败保留已有产物一致。
@@ -75,7 +75,7 @@ kovenc build --workspace <project.toml> --member <name> --lib-kind <static|share
 
 - **macOS arm64（LLVM 21，已实测全通过）**：
   - 核心单元与 IR 验证：`lang-codegen-kernel` 边界绑定、`lang-codegen` 分类器/目标三元组/全 8 标量跨平台对称性/头文件与符号脚本确定性、LLVM IR 窄整数 `signext`/`zeroext` 扩展、共享借用 `alloca`+`store` 桥接、多别名包装与无 `main` 库 DWARF。
-  - CLI 与宿主端到端验证：单文件、`--source-root`（含包路径校验与内部辅助函数符号隐藏）、漏传 `--lib-kind` 的库参数分派与空路径值前置拒绝、自定义 `--header-name`（含与库产物同名冲突拒绝及单文件源码覆盖保护）、相对/尾部斜杠/符号链接 `--out-dir`、`--flag=value` 语法（含 `--workspace=`/`--member=`）、含空格路径（源码/输出/宿主目录）的 `stdout` 原样 `link:` 链接命令执行、`--project` 多文件（含跨包位运算/`when`/`while` 控制流及跨包 `const val` 常量项目）、`--workspace --member`（含 3 层传递依赖 `app -> mid -> leaf`、禁止直接导出依赖成员函数、依赖符号隐藏与 `--message-format=json` 诊断保留旧产物）、静态 `.a` 与动态 `.dylib`、`@rpath` install_name 及删除原构建目录后重定位可移植性、`dwarfdump` 无伪造 `main`、严格 `-Wpedantic -Wstrict-prototypes -Wmissing-prototypes -Wconversion -Wsign-conversion -Wshadow -Werror` C11/C++17 双重包含与多库头文件共含及 `-DKOVEN_API=` 覆写、非 ASCII C 符号前置拒绝、头文件按 `--export` 声明保序与 UTF-8/Unicode 注释兼容、数字开头库名（如 `2d_math`）宏保护、双独立静态库、双独立项目静态库及 C++17 静动态库混链、全 8 标量极值与 10 参数栈溢出、递归/互递归/零参导出与窄整型负值符号扩展、`dlopen`/`dlsym` + 8 线程并发压测、重复构建头文件逐字节一致性与 `nm -gU` 导出符号表确定性、原地重建原子替换与缺失/私有/诊断失败保留旧产物且无 staging 残留，以及原有可执行 `build`/`run` 零退化。
+  - CLI 与宿主端到端验证：单文件、`--source-root`（含包路径校验与内部辅助函数符号隐藏）、漏传 `--lib-kind` 的库参数分派与空路径值前置拒绝、`--project`+`--source-root` 及空 `--workspace=`/`--member=` 冲突拒绝、自定义 `--header-name`（含与库产物同名冲突拒绝、目标头文件/产物为已有目录的前置拒绝及单文件源码覆盖保护）、相对/尾部斜杠/符号链接 `--out-dir`、`--flag=value` 语法（含 `--workspace=`/`--member=`）、含空格/逗号/括号路径（源码/输出/宿主目录）的 `stdout` 原样 `link:` 链接命令执行（含 `-Xlinker -rpath`）、`--project` 多文件（含跨包位运算/`when`/`while` 控制流及跨包 `const val` 常量项目）、`--workspace --member`（含 3 层传递依赖 `app -> mid -> leaf`、禁止直接导出依赖成员函数、依赖符号隐藏与 `--message-format=json` 诊断保留旧产物）、静态 `.a` 与动态 `.dylib`、`@rpath` install_name 及删除原构建目录后重定位可移植性、`dwarfdump` 无伪造 `main`、严格 `-Wpedantic -Wstrict-prototypes -Wmissing-prototypes -Wconversion -Wsign-conversion -Wshadow -Werror` C11/C++17 双重包含与多库头文件共含及 `-DKOVEN_API=` 覆写、非 ASCII C 符号前置拒绝、头文件按 `--export` 声明保序与 UTF-8/Unicode 注释兼容、数字开头库名（如 `2d_math`）宏保护、双独立静态库、双独立项目静态库及 C++17 静动态库混链、全 8 标量极值与 10 参数栈溢出、递归/互递归/零参导出与窄整型负值符号扩展、`dlopen`/`dlsym` + 8 线程并发压测、重复构建头文件逐字节一致性与 `nm -gU` 导出符号表确定性、原地重建原子替换与缺失/私有/诊断失败保留旧产物且无 staging 残留，以及原有可执行 `build`/`run` 零退化。
 - **Linux x86_64（待 Linux CI / 宿主补跑）**：
   - 已完成 `x86_64-unknown-linux-gnu` 分类器对称性、ELF `--version-script` 生成与独立 C 半边夹具验证；真实 Linux 宿主机上的 `kovenc` ELF `.so` 端到端链接与 `dlopen` 回归待在 Linux CI 环境补跑。
 
