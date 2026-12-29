@@ -203,29 +203,28 @@ impl RefineInputs<'_> {
     /// `t.q`：`t` 是已收窄到某个 case 的自有局部或 `own` 形参，`q` 是其 MoveOnly 载荷。
     /// 读取 `t.q.id` 时就地借用载荷，不把它移出 `t`。
     pub(super) fn owned_case_payload(&self, projection: UnitAggregateProjectionDescriptor) -> bool {
-        self.owned_case_payload_inner(projection).is_some()
+        self.concrete(projection.ty())
+            .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+            && self.named_owned_case(projection).is_some()
     }
 
-    /// 能就地借出的 case 载荷：枚举只读借用时任意载荷，自有时限 MoveOnly 载荷。
+    /// `borrow val` 能就地借出的 case 载荷，不论载荷是否可复制。
     pub(super) fn lends_case_payload(&self, place: ExpressionId) -> bool {
         let id = UnitExpressionId::new(self.source_unit, place);
         self.borrowed_case_field(id).is_some()
             || self
                 .typed
                 .aggregate_projection(id)
-                .is_some_and(|field| self.owned_case_payload(field))
+                .is_some_and(|field| self.named_owned_case(field).is_some())
     }
 
-    fn owned_case_payload_inner(
-        &self,
-        projection: UnitAggregateProjectionDescriptor,
-    ) -> Option<()> {
+    /// 接收者是已收窄到某个 case 的自有局部或 `own` 形参。
+    fn named_owned_case(&self, projection: UnitAggregateProjectionDescriptor) -> Option<()> {
         let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() else {
             return None;
         };
         if projection.kind() != UnitAggregateProjectionKind::Field
             || receiver.source_unit() != self.source_unit
-            || self.typed.copyability(self.concrete(projection.ty())?) != Copyability::MoveOnly
         {
             return None;
         }

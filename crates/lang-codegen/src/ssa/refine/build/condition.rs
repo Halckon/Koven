@@ -422,7 +422,7 @@ impl Builder<'_, '_> {
                 origin,
             )?;
             self.block = Some(selected);
-            let source = self.borrowed_enum_loan(case.root, case.symbol, span)?;
+            let (source, _) = self.borrowed_enum_loan(case.root, case.symbol, span)?;
             let slot = self.select_borrowed_case(case, source, span)?;
             self.borrowed_cases.push((case, slot));
             self.pending_views

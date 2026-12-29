@@ -108,14 +108,19 @@ impl DropPlanner<'_, '_> {
                         if !self.checker.is_constant_use(candidate)
                             && self.is_string_expression(candidate)
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
-                            && ((self.checker.symbol_kind(symbol)
-                                == Some(SymbolKind::ValueParameter)
-                                && self.checker.bindings.get(&symbol).is_some_and(
-                                    |binding| binding.kind() == OwnershipBindingKind::Shared,
-                                ))
-                                || (self.checker.symbol_kind(symbol)
-                                    == Some(SymbolKind::Variable)
-                                    && !self.checker.bindings.contains_key(&symbol)))
+                            && matches!(
+                                self.checker.symbol_kind(symbol),
+                                Some(
+                                    SymbolKind::Variable
+                                        | SymbolKind::ValueParameter
+                                        | SymbolKind::LambdaParameter
+                                        | SymbolKind::ForBinding
+                                        | SymbolKind::DestructuringBinding
+                                )
+                            )
+                            && self.checker.bindings.get(&symbol).is_none_or(|binding| {
+                                binding.kind() != OwnershipBindingKind::Exclusive
+                            })
                             && self
                                 .checker
                                 .typed

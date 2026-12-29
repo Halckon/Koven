@@ -6,7 +6,7 @@ use lang_frontend::{
 
 type Binding = BorrowBindingFact<UnitExpressionId, UnitSymbolId, UnitLoanTarget>;
 
-/// 前端以链上第一个字段为根登记来源位置；初始化式须是同一条字段链，或是这种绑定的整体别名。
+/// 前端以链上第一个字段为根登记来源位置；初始化式须是同一条字段链，或借自外层绑定。
 pub(super) fn admitted(
     file: &ParsedFile,
     typed: &CompilationUnitTypes,
@@ -14,32 +14,61 @@ pub(super) fn admitted(
     fact: &Binding,
     place: &UnitOwnershipPlace,
 ) -> bool {
-    let bindings = owned.borrow_results().bindings();
-    let mut fact = fact;
-    // 每个父绑定都在子绑定之前声明，沿父链上溯必定终止。
-    while let Some(parent) = fact.parent() {
-        let Ok(index) = bindings.binary_search_by_key(&parent, |binding| binding.binding()) else {
-            return false;
-        };
-        let source = &bindings[index];
-        if initializer(file, fact)
-            .is_none_or(|root| !matches!(node(file, root), Some(Expression::Name)))
-            || source.storage() != BorrowBindingStorage::BorrowedStorage
-            || source.origin() != fact.origin()
-            || source.marker_span().start() >= fact.marker_span().start()
-        {
-            return false;
-        }
-        fact = source;
-    }
-    fact.source_loan().is_none()
-        && initializer(file, fact)
-            .and_then(|root| chain(file, typed, fact, root))
-            .is_some_and(|fields| {
-                fields.split_first().is_some_and(|(root, rest)| {
-                    *root == place.root() && place.as_field_path() == Some(rest)
+    lexical_child(file, typed, owned, fact)
+        || fact.parent().is_none()
+            && fact.source_loan().is_none()
+            && initializer(file, fact)
+                .and_then(|root| chain(file, typed, fact, root))
+                .is_some_and(|fields| {
+                    fields.split_first().is_some_and(|(root, rest)| {
+                        *root == place.root() && place.as_field_path() == Some(rest)
+                    })
                 })
-            })
+}
+
+/// 父绑定的整体别名，或它的字段与载荷：`borrow val j = i`、`borrow val n = i.item.name`。
+/// 子绑定只在父绑定的存续期内再借出，不带来新的来源；父绑定由自己的准入判断。
+fn lexical_child(
+    file: &ParsedFile,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitPreflightFacts,
+    fact: &Binding,
+) -> bool {
+    let bindings = owned.borrow_results().bindings();
+    let Some(parent) = fact
+        .parent()
+        .and_then(|parent| {
+            bindings
+                .binary_search_by_key(&parent, |binding| binding.binding())
+                .ok()
+        })
+        .map(|index| &bindings[index])
+    else {
+        return false;
+    };
+    let unit = fact.binding().source_unit();
+    let mut root = initializer(file, fact);
+    while let Some(field) =
+        root.and_then(|root| typed.aggregate_projection(UnitExpressionId::new(unit, root)))
+    {
+        root = match field.receiver() {
+            UnitAggregateProjectionReceiver::Expression(receiver) => {
+                crate::ssa::borrow_result_support::ungroup(
+                    file,
+                    receiver.expression(),
+                    fact.marker_span(),
+                )
+                .ok()
+            }
+            UnitAggregateProjectionReceiver::This(_) => None,
+        };
+    }
+    root.is_some_and(|root| matches!(node(file, root), Some(Expression::Name)))
+        && fact.source_loan().is_none()
+        && [fact, parent].into_iter().all(|binding| {
+            binding.storage() == BorrowBindingStorage::BorrowedStorage && !binding.is_cursor()
+        })
+        && parent.marker_span().start() < fact.marker_span().start()
 }
 
 fn node(file: &ParsedFile, expression: ExpressionId) -> Option<&Expression> {

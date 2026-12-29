@@ -541,7 +541,7 @@ fun f(): Unit {
 }
 
 #[test]
-fn lexical_field_reborrow_does_not_admit_unrelated_controls() {
+fn lexical_field_reborrow_spans_unrelated_controls() {
     let source = r#"class Part(val value: Int) { deinit() {} }
 class Holder(val part: Part) { deinit() {} }
 fun observe(own holder: Holder, flag: Boolean): Unit {
@@ -553,17 +553,9 @@ fun observe(own holder: Holder, flag: Boolean): Unit {
 fun f(): Unit { observe(Holder(Part(1)), true) }
 "#;
     let (result, routed) = routes_from_entry(source, "f");
-    assert!(
-        matches!(
-            result,
-            Err(LoweringError {
-                kind: crate::ssa::LoweringErrorKind::UnsupportedNode,
-                ..
-            })
-        ),
-        "an ordinary field alias is not evidence for a returned-field observer"
-    );
-    assert!(routed.is_empty(), "reject in the existing preflight");
+    // SPEC-1566：子借用与来源同在一个词法作用域，不需要后续分支提供额外证据。
+    let program = result.unwrap_or_else(|err| panic!("{err:?}; routes: {routed:?}"));
+    crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
 }
 
 #[test]

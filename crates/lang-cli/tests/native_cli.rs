@@ -1,5 +1,7 @@
 //! SPEC-0190 真实 `kovenc build/run` 单文件进程验收。
 
+#[path = "native_cli/borrow_aliases.rs"]
+mod borrow_aliases;
 #[path = "native_cli/borrowed_class_field_argument.rs"]
 mod borrowed_class_field_argument;
 #[path = "support/numeric_iteration_run.rs"]

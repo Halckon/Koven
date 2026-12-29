@@ -342,7 +342,7 @@ impl Builder<'_, '_> {
             return Ok((loan, proof.into_iter().chain([loan]).collect(), reads));
         }
         let field_type = self.c(projection.ty());
-        if self.inputs.owned_case_payload(projection)
+        if self.inputs.lends_case_payload(root)
             || self
                 .inputs
                 .owned_local_result_nullable_string_payload(id, field_type)

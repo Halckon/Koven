@@ -189,6 +189,11 @@ impl Builder<'_, '_> {
         negated: bool,
         span: Span,
     ) -> Result<Slot, LoweringError> {
+        let tag = self.discriminant(owner, span)?;
+        self.variant_tag_test(tag, variant, negated, span)
+    }
+
+    pub(super) fn discriminant(&mut self, owner: Slot, span: Span) -> Result<Slot, LoweringError> {
         let integer = self
             .inputs
             .typed
@@ -196,12 +201,11 @@ impl Builder<'_, '_> {
             .builtin(BuiltinType::Int)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))
             .and_then(|ty| self.ssa_type(ty, span))?;
-        let tag = self.value(
+        self.value(
             ROp::TaggedDiscriminant { owner },
             EntityType::Value(integer),
             span,
-        )?;
-        self.variant_tag_test(tag, variant, negated, span)
+        )
     }
 
     pub(super) fn variant_tag_test(
@@ -331,8 +335,13 @@ impl Builder<'_, '_> {
             operands.push(inner);
         }
         let inner_span = self.span(inner);
+        let mut view = None;
         let owner = match self.inputs.borrowed_enum_subject(inner, root) {
-            Some(symbol) => self.borrowed_enum_loan(root, symbol, inner_span)?,
+            Some(symbol) => {
+                let (owner, reborrow) = self.borrowed_enum_loan(root, symbol, inner_span)?;
+                view = reborrow;
+                owner
+            }
             None => match self.node(inner)?.0 {
                 Expression::This => self.this_value_of(root, inner_span)?,
                 Expression::Name => self.name(inner, inner_span)?,
@@ -344,6 +353,9 @@ impl Builder<'_, '_> {
             },
         };
         let result = self.type_test(owner, root, type_ref, negated, span)?;
+        if let Some(loan) = view {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
         for op in operands.into_iter().rev() {
             self.register_temporary(op, owner)?;
             self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
@@ -407,7 +419,7 @@ impl Builder<'_, '_> {
                 span,
             )?;
             let value = self.value(ROp::ReadLoan { loan }, EntityType::Value(target), span)?;
-            for loan in std::iter::once(loan).chain(proof) {
+            for loan in std::iter::once(loan).chain(proof.into_iter().rev()) {
                 self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             }
             if let UnitAggregateProjectionReceiver::Expression(receiver) = projection.receiver() {

@@ -887,7 +887,14 @@ impl Builder<'_, '_> {
             && self.move_only(root_ty)
         {
             if let Some(symbol) = self.inputs.borrowed_enum_subject(expression, root_ty) {
-                let loan = self.borrowed_enum_loan(root_ty, symbol, self.span(expression))?;
+                let span = self.span(expression);
+                let (loan, view) = self.borrowed_enum_loan(root_ty, symbol, span)?;
+                let mut subject = WhenSubject::BorrowedTag { loan, symbol };
+                if let Some(loan) = view {
+                    // `inout` 主体只读出标记；分支内仍可替换整个枚举。
+                    subject = WhenSubject::Tag(self.discriminant(loan, span)?);
+                    self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+                }
                 let mut current = expression;
                 let mut operands = vec![current];
                 while let (Expression::Group { expression: inner }, _) = self.node(current)? {
@@ -897,7 +904,7 @@ impl Builder<'_, '_> {
                 for op in operands.into_iter().rev() {
                     self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;
                 }
-                return Ok(Some(WhenSubject::BorrowedTag { loan, symbol }));
+                return Ok(Some(subject));
             }
             let mut operands = Vec::new();
             let mut current = expression;
@@ -929,18 +936,7 @@ impl Builder<'_, '_> {
                         return Ok(None);
                     };
                     self.ensure_named_case_when_owner(expression, owner)?;
-                    let integer = self
-                        .inputs
-                        .typed
-                        .types()
-                        .builtin(BuiltinType::Int)
-                        .ok_or_else(|| error(LoweringErrorKind::MissingFact, leaf_span))
-                        .and_then(|ty| self.ssa_type(ty, leaf_span))?;
-                    let tag = self.value(
-                        ROp::TaggedDiscriminant { owner },
-                        EntityType::Value(integer),
-                        leaf_span,
-                    )?;
+                    let tag = self.discriminant(owner, leaf_span)?;
                     for op in operands.into_iter().rev() {
                         self.register_temporary(op, owner)?;
                         self.drops(UnitDropPoint::AfterExpression(self.unit(op)))?;

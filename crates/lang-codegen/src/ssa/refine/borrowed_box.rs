@@ -87,7 +87,15 @@ impl RefineInputs<'_> {
             )))
     }
 
-    /// A shared MoveOnly enum receiver, formal or capture, not a Copyable value or an exclusive loan.
+    /// `inout` 形参：调用者交付独占借用，读取时须先再借出共享借用并立即归还，不跨语句持有。
+    pub(super) fn exclusive_formal(&self, symbol: UnitSymbolId) -> bool {
+        self.parameters
+            .iter()
+            .zip(&self.modes)
+            .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Inout)
+    }
+
+    /// 可就地判型的 MoveOnly 枚举：共享接收者、形参、捕获，或经再借用读取的 `inout` 形参。
     pub(super) fn borrowed_enum_subject(
         &self,
         subject: ExpressionId,
@@ -103,6 +111,7 @@ impl RefineInputs<'_> {
         (self.typed.copyability(root) == Copyability::MoveOnly
             && (self.lends_shared_storage(symbol)
                 || self.captured_shared(symbol)
+                || self.exclusive_formal(symbol)
                 || self
                     .parameters
                     .iter()
@@ -318,6 +327,7 @@ impl RefineInputs<'_> {
                         .expression_type(UnitExpressionId::new(self.source_unit, expression))
                         .map(|ty| self.box_canonical(ty))
                         && let Some(symbol) = self.borrowed_enum_subject(expression, root)
+                        && !self.exclusive_formal(symbol)
                         && let Some(case) = self.enum_case(type_ref, root, symbol)
                     {
                         cases.push((UnitExpressionId::new(self.source_unit, id), case));
