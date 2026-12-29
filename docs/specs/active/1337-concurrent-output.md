@@ -41,13 +41,15 @@
 
 ## 5. 验收标准
 
-- [ ] 多线程各打印多行短行、读端及时取走时，每一行完整；修前同一用例失败
-- [ ] 多个线程同时 abort 时，每份报告恰好出现一次且完整，进程以原信号终止；修前同一用例失败
-- [ ] stdout 失败、stderr 关闭、空串、含 U+0000 与大正文的输出不变
-- [ ] macOS 与 Linux 均由定向测试覆盖
+- [x] 多线程各打印多行短行、读端及时取走时，每一行完整；修前同一用例失败
+- [x] 多个线程同时 abort 时，每份报告恰好出现一次且完整，进程以原信号终止；修前同一用例失败
+- [x] stdout 失败、stderr 关闭、空串、含 U+0000 与大正文的输出不变
+- [ ] macOS 与 Linux 均由定向测试覆盖（macOS 已在合流分支实测通过；Linux 待 PR CI 覆盖）
 
 
 ## 6. 验证记录
 
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
+| 合流后 `cargo test -p lang-codegen --lib -- println`（含与 SPEC-1424 对齐后的 `threaded_println_requires_the_full_body_and_line_feed_in_one_write`） | 全部通过，0 失败 | Linux 由 PR 的 CI 覆盖 |
+| `cargo clippy -p lang-codegen --all-targets -- -D warnings` | 0 警告通过 | 全量与 Linux 并发回归由 PR 的 CI 覆盖 |

@@ -39,13 +39,16 @@
 
 ## 5. 验收标准
 
-- [ ] 两个文件的同名 `private` 函数、类、value class、enum、`object`、常量各自使用自己的声明，输出与析构正确
-- [ ] `private` 与可见同名声明仍报既有冲突；第三个文件引用它们仍报不可见
-- [ ] 诊断能区分两个同名同包类型；文件输入顺序不影响结果
-- [ ] 泛型 enum（含嵌套、可空、MoveOnly 载荷）以 `G.N ->` 分支，穷尽性与 `is G.N ->` 相同
+- [x] 两个文件的同名 `private` 函数、类、value class、enum、`object`、常量各自使用自己的声明，输出与析构正确
+- [x] `private` 与可见同名声明仍报既有冲突；第三个文件引用它们仍报不可见
+- [x] 诊断能区分两个同名同包类型；文件输入顺序不影响结果
+- [x] 泛型 enum（含嵌套、可空、MoveOnly 载荷）以 `G.N ->` 分支，穷尽性与 `is G.N ->` 相同
 
 
 ## 6. 验证记录
 
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
+| `cargo test -p lang-frontend --tests`（含同包跨文件 `private` 名称与泛型 enum `when` 值形式 case 测试） | 全部集成测试目标通过，0 失败 | 全量由 PR 的 CI 覆盖 |
+| `cargo test -p lang-lsp -- file_private_names missing_names`（含 `d00d89001` 隐藏枚举不拼出同名 case 回归） | 5 通过，0 失败 | 全量由 PR 的 CI 覆盖 |
+| `cargo test -p lang-cli --test check_cli`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-lsp -p lang-cli --all-targets -- -D warnings` | 20 通过，0 失败；clippy 0 警告通过 | 全量由 PR 的 CI 覆盖 |

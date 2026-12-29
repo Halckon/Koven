@@ -39,12 +39,15 @@
 
 ## 5. 验收标准
 
-- [ ] `borrow val` 与 Borrow 形参两种来源，在绑定、插值、比较、算术、实参、返回、`when`/`if`、循环、构造、赋值、集合字面量中与 `List` 输出一致
-- [ ] 派生范围（`drop` 后再下标）与越界 abort 有用例
-- [ ] 写入与取独占借用仍被拒绝；MoveOnly 元素既有拒绝用例不变
-- [ ] 除 §3 登记的既有缺口外，不能支持的语境给出诊断，不留 check 通过而构建失败的新形状
+- [x] `borrow val` 与 Borrow 形参两种来源，在绑定、插值、比较、算术、实参、返回、`when`/`if`、循环、构造、赋值、集合字面量中与 `List` 输出一致
+- [x] 派生范围（`drop` 后再下标）与越界 abort 有用例
+- [x] 写入与取独占借用仍被拒绝；MoveOnly 元素既有拒绝用例不变
+- [x] 除 §3 登记的既有缺口外，不能支持的语境给出诊断，不留 check 通过而构建失败的新形状
 
 ## 6. 验证记录
 
 | 验收项 / 命令 | 结果 | 未运行原因 |
 |---|---|---|
+| `cargo test -p lang-frontend --tests`（含 `ownership_containers` 与视图下标类型/所有权测试） | 全部集成测试目标通过，0 失败 | 全量由 PR 的 CI 覆盖 |
+| 合流后 `cargo test -p lang-codegen --lib -- view_element`（与 `unit_lower_loop_tests`、`owned_map_borrow_tests` 同批验证） | 通过，0 失败 | Linux 与全量由 PR 的 CI 覆盖 |
+| `cargo clippy -p lang-frontend -p lang-codegen --all-targets -- -D warnings` | 0 警告通过 | 全量由 PR 的 CI 覆盖 |

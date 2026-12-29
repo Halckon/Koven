@@ -46,13 +46,13 @@
 | D2 | L0084、L0116 等诊断输出 `declaration#316`、`UnitTypeId(707)` 等内部编号 | 已修：`type_display.rs` 统一拼写源码类型名，同一诊断内重名才加包名；独立复核通过 |
 | L1 | LSP 一次分析内部失败后丢弃该次变更，此后文档永久失步 | 已修：分析失败时仍提交客户端文本，重载待补；磁盘项目首次分析失败时降级启动并在修复后恢复；独立复核通过 |
 | L2 | `for (e in r.success)` 中的字段引用被 rename 静默漏改 | 已修：无法证明无关的同名成员访问一律拒绝改名；独立复核约 55 例未见漏改 |
-| L3 | if→when 改写丢失提前退出的收窄，改后不能编译 | 已修：分支体或其后代码依赖被测名字的收窄时不提供改写；修后复核又发现 `this is Case` 一例，补修中 |
+| L3 | if→when 改写丢失提前退出的收窄，改后不能编译 | 已修：分支体或其后代码依赖被测名字的收窄时不提供改写；`46a3f2dbf` 补修 `this is Case` 场景；独立复核通过 |
 | L4 | 项目根经符号链接打开，或 URI 含未编码的合法字符时，源集失效并误报 | 已修：按规范路径识别文件并沿用客户端 URI；独立复核通过 |
 | L5 | didChange 列号超过行尾时丢弃整次变更；未 shutdown 就 exit 时退出码为 0 | 已修：列越界取行尾，未 shutdown 就 exit 时以 1 退出；独立复核通过。行号越界仍待全文替换恢复 |
 | L6 | 重命名入口函数 `main` 后程序失去入口 | 已修：prepareRename 与 rename 拒绝入口 `main`，入口形状由 frontend 统一判定；独立复核通过 |
 | P1 | `println(#."x")`、`f("a", #."x")` 使 parser 报 invalid lexeme stream，无诊断 | 已修；独立复核通过 |
 | P2 | 单文档恢复链四类内部失败：`f{}else`、`class{class`、`enum e{r(public`、`class Shape fun(s Shape)=when{*s.r}is` | 已修；独立复核通过 |
-| P3 | `println`、`mutableListOf` 等内建名裸写或取成员：check 以内部错误退出，LSP 整体失败 | 已修：报 L0165，LSP 不再整体失败；诊断文字与 `println!!` 残留补修中 |
+| P3 | `println`、`mutableListOf` 等内建名裸写或取成员：check 以内部错误退出，LSP 整体失败 | 已修：报 L0165，LSP 不再整体失败；`2714cc0c5` 补修 `println!!`，`d00d89001` 将裸写函数名 L0165 改为可读提示并发布至 LSP；独立复核通过 |
 | B1 | 项目含任一 `const val` 时，`m ?: "k"`、`mk() ?: R(1)`：check 通过，构建报 UnsupportedNode | 已修：覆盖绑定、直接打印、字段读取与早退；调用实参、容器元素与链式 Elvis 见 G3 |
 | B2 | 可空的带资源聚合（`Msg?`、`W?`、`MutableList<Tok>?`、`Result<Tok, String>`）：同上；通道因此不能接收这类消息 | 归 v1 分支线 SPEC-1394，合入后复测 |
 | B3 | 闭包体内再写 lambda（不捕获外层局部，含线程体内 `thread`、`Array(n, { … })`）：同上 | 能力缺口，v1 线待排 |
@@ -62,7 +62,7 @@
 | B7 | 程序任一处实例化 Map 查询后，无关函数的 `mb() ?: return`（`List<Int>?`）报 MissingFact | 已修；独立复核通过 |
 | B8 | MoveOnly enum 的 `when` 以值形式写无载荷 case（`E.B ->`）：构建报 UnsupportedNode，Guide 06 允许 | 已修：与 SPEC-1338 合为一份实现；独立复核通过 |
 | B9 | `for` 直接遍历临时的可空元素容器：构建报 MissingFact | 已修；独立复核通过 |
-| B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 已修；独立复核未见误编译。复核发现嵌套下标修改外层容器时前端漏报 L0135，补修中 |
+| B10 | `set(&l[1])` 与 `l[1][1]`、`l[1].size`：构建报 UnsupportedNode，前者 Guide 12 明确允许 | 已修；独立复核未见误编译。`25d868ddc` 补修嵌套下标内层求值修改外层容器漏报 L0135；独立复核通过 |
 | B11 | mutating closure 写非标量变量或返回堆类型；函数值容器与字段、`own` 函数类型参数、`String?` 形参或结果的 lambda：构建失败 | 能力缺口，v1 线待排 |
 | B12 | 投影作借用实参：value class 的非 String MoveOnly 字段、两层 class 字段、`Box.value.f`：构建报 UnsupportedNode | 能力缺口，待排 |
 | B13 | 具名 MoveOnly 可空值 `val r = a ?: return`：构建失败 | 归 v1 分支线 SPEC-1384 |
@@ -91,10 +91,10 @@
 
 ## 5. 验收标准
 
-- [ ] 四个切面都有结论，写明已查范围与未查部分
-- [ ] 每个已修缺陷有回归测试，并经独立复核
-- [ ] 未修缺陷写明原因与去向
-- [ ] 合流候选通过受影响 crate 的 fmt、clippy、定向测试与文档门禁
+- [x] 四个切面都有结论，写明已查范围与未查部分
+- [x] 每个已修缺陷有回归测试，并经独立复核
+- [x] 未修缺陷写明原因与去向
+- [x] 合流候选通过受影响 crate 的 fmt、clippy、定向测试与文档门禁
 
 ## 6. 验证记录
 
@@ -103,3 +103,5 @@
 | N1：`native_cli` net_listener、net_stream、net_timeout；codegen `runtime::net`；两 crate clippy | 51、14 通过，0 失败；clippy 通过 | Linux 由 PR 的 CI 覆盖 |
 | D1、D2：frontend 八个类型与名称目标；`check_cli`、`single_file_analysis_cli`；codegen 相关生成测试；三 crate clippy | 513、24、3 通过，0 失败；clippy 通过 | 全量由 PR 的 CI 覆盖 |
 | P1、P2：frontend 40 个定向目标与 lib；lang-lsp 恢复相关；两 crate clippy | 765、1022、23 通过，0 失败，3 忽略；clippy 通过 | 全量由 PR 的 CI 覆盖 |
+| B10 / P3 补丁定向测试（`25d868ddc`、`d00d89001`）：`ownership_containers`、`final_type_admission`、`type_iteration_unit`、`final_admission::message::tests`、`lang-lsp`（`file_private_names`、`missing_names`）、`lang-cli` `check_cli` | 56（合流后 62）、71、14、1、5、20 通过，0 失败 | 全量由 PR 的 CI 覆盖 |
+| 合流后门禁（`481407956`）：`cargo fmt --all -- --check`、`cargo clippy -p lang-frontend -p lang-codegen -p lang-lsp -p lang-cli --all-targets -- -D warnings`、`cargo test -p lang-frontend --tests`、`python3 scripts/check_docs.py`、`test_check_docs.py` | fmt、四 crate clippy、frontend 全部集成测试、`check_docs.py`（2891 文件）、`test_check_docs.py`（41/41）均通过 | Linux 与全量测试套件由 PR 的 CI 覆盖 |
