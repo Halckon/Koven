@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph.svg](dependency-graph.svg)。
 
 ```mermaid
 flowchart TD
-ARCH(("已完成<br/>archive 1260 份"))
+ARCH(("已完成<br/>archive 1261 份"))
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
   S1043["S1043<br/>单个 Int 快照闭包的同步一跳移交与可观察原生验收"]
@@ -55,7 +55,6 @@ subgraph Gactive["现行 active"]
   S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
-  S1532["S1532<br/>V1 cronexpr 调度与 bbolt 只读参数"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -128,7 +127,6 @@ ARCH --> S1488
 ARCH --> S1491
 ARCH --> S1492
 ARCH --> S1493
-ARCH --> S1532
 ```
 
 ## 节点链接
@@ -180,7 +178,6 @@ ARCH --> S1532
 | SPEC-1491 | active | [1491-cursor-direct-borrow-call-rebind.md](active/1491-cursor-direct-borrow-call-rebind.md) |
 | SPEC-1492 | active | [1492-cb-retained-map-refine.md](active/1492-cb-retained-map-refine.md) |
 | SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](active/1493-plain-lexical-borrow-before-cursor.md) |
-| SPEC-1532 | active | [1532-v1-schedules-and-bolt-flags.md](active/1532-v1-schedules-and-bolt-flags.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](drafts/v0.44/0335-map-borrow-caller-proof.md) |
@@ -189,4 +186,4 @@ ARCH --> S1532
 | SPEC-0338 | drafts/v0.44 | [0338-never-condition-evaluation.md](drafts/v0.44/0338-never-condition-evaluation.md) |
 | SPEC-0339 | drafts/v0.44 | [0339-unit-call-argument-values.md](drafts/v0.44/0339-unit-call-argument-values.md) |
 | SPEC-0340 | drafts/v0.44 | [0340-nullable-nominal-retest-view.md](drafts/v0.44/0340-nullable-nominal-retest-view.md) |
-| 已完成 Spec（1260 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
+| 已完成 Spec（1261 份） | archive | [archive/specs/README.md](../archive/specs/README.md) |
