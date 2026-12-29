@@ -311,16 +311,13 @@ pub(super) fn copyable_value_join(
             // SPEC-1192 (N03): allow Copyable nullable Value/Borrow parameters in
             // general expression positions (initializers, arguments, arithmetic),
             // not only as the tail of a direct return expression.
-            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）。
-            if !inputs.loop_lent_binding(*symbol)
-                && !inputs
-                    .parameters
-                    .iter()
-                    .zip(&inputs.modes)
-                    .any(|(parameter, mode)| {
-                        parameter == symbol
-                            && matches!(mode, ParameterMode::Value | ParameterMode::Borrow)
-                    })
+            // 循环绑定以共享借用交付，读取方式与借用形参相同（SPEC-1395）；`inout` 形参与 lambda
+            // 的捕获同样只复制当前值（SPEC-1571）。
+            let captured = matches!(&inputs.body, RefineBody::Lambda(thunk)
+                if thunk.captures.iter().any(|capture| capture.symbol == *symbol));
+            if !captured
+                && !inputs.loop_lent_binding(*symbol)
+                && !inputs.parameters.contains(symbol)
             {
                 return None;
             }

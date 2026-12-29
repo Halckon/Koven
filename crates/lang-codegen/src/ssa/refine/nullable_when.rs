@@ -516,6 +516,18 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// `T?` 的 `T`，仅限 Copyable 存储。
+    pub(super) fn copyable_nullable_inner(&self, ty: UnitTypeId) -> Option<UnitTypeId> {
+        match self.typed.types().get(ty)? {
+            UnitTypeKind::Nullable(inner)
+                if self.typed.copyability(ty) == Copyability::Copyable =>
+            {
+                self.concrete(*inner)
+            }
+            _ => None,
+        }
+    }
+
     /// SPEC-0954：可空 Copyable 标量主体（`Boolean?`、`Char?` 与整数可空）的 inner 类型。
     pub(super) fn nullable_scalar_inner(&self, subject: ExpressionId) -> Option<UnitTypeId> {
         let nullable = self

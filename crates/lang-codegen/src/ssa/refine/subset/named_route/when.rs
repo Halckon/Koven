@@ -424,8 +424,11 @@ impl Checker<'_, '_> {
                                     })
                             }
                             WhenCondition::Expression(condition) => {
-                                self.expression_type(*condition) == Some(subject_type)
-                                    && self.expression(*condition)
+                                self.expression_type(*condition).is_some_and(|ty| {
+                                    ty == subject_type
+                                        || self.inputs.copyable_nullable_inner(ty)
+                                            == Some(subject_type)
+                                }) && self.expression(*condition)
                             }
                             WhenCondition::Contains { expression, .. } => self
                                 .when_membership(
@@ -620,14 +623,23 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `inout` 的 String 形参：`when` 在比较期间经它的独占借用只读重借。
+    /// `inout` 的 `String` 或 `String?` 形参：`when` 在比较期间经它的独占借用只读重借。
     fn inout_string_name(&self, expression: ExpressionId) -> bool {
         self.reference(expression).is_some_and(|symbol| {
             self.parameter_mode(symbol) == Some(ParameterMode::Inout)
                 && self.known.contains(&symbol)
-                && self.expression_type(expression)
-                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                && self
+                    .expression_type(expression)
+                    .is_some_and(|ty| self.text_type(ty))
+                && self
+                    .symbol_type(symbol)
+                    .is_some_and(|ty| self.expression_type(expression) == Some(ty))
         })
+    }
+
+    /// `String` 或 `String?`；二者用同一相等比较。
+    fn text_type(&self, ty: UnitTypeId) -> bool {
+        self.string(ty) || self.inputs.is_nullable_string(ty)
     }
 
     fn string_when_candidate(&mut self, expression: ExpressionId, nullable: bool) -> bool {
@@ -652,16 +664,24 @@ impl Checker<'_, '_> {
                         .non_null_use(self.id(expression))
                         .is_none()
                         && self.reference(expression).is_some_and(|symbol| {
+                            let nullable = self
+                                .symbol_type(symbol)
+                                .is_some_and(|ty| self.inputs.is_nullable_string(ty));
                             symbol.source_unit() == self.inputs.source_unit
                                 && (self.parameter_mode(symbol) == Some(ParameterMode::Value)
+                                    || nullable
+                                        && self.known.contains(&symbol)
+                                        && self.parameter_mode(symbol)
+                                            == Some(ParameterMode::Borrow)
                                     || self
                                         .inputs
                                         .owned
                                         .formed_owned_locals()
                                         .binary_search(&symbol)
                                         .is_ok())
-                                && self.inputs.typed.symbol_type(symbol)
-                                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                                && self
+                                    .symbol_type(symbol)
+                                    .is_some_and(|ty| self.text_type(ty))
                         }))
             }
             Expression::String { .. } => self.expression(expression),
@@ -675,7 +695,7 @@ impl Checker<'_, '_> {
                 ..
             } => {
                 self.expression_type(expression)
-                    == self.inputs.typed.types().builtin(BuiltinType::String)
+                    .is_some_and(|ty| self.text_type(ty))
                     && self.expression(expression)
             }
             _ if self

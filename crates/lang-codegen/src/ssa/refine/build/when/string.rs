@@ -1,6 +1,10 @@
 //! String operands of `when`: borrowed candidates and borrowed field subjects.
 use lang_frontend::{
-    ast::ExpressionId, ownership_checking::UnitDropPoint, parser::WhenEntry, source::Span,
+    ast::ExpressionId,
+    ownership_checking::UnitDropPoint,
+    parser::{Expression, WhenEntry},
+    source::Span,
+    type_checking::BuiltinType,
 };
 
 use super::{
@@ -54,15 +58,21 @@ impl Builder<'_, '_> {
         let (loan, mut loans) = if self.inputs.string_field_subject(subject).is_some() {
             let (loan, loans, _) = self.field_projection_loan(field, span)?;
             (loan, loans)
-        } else if self.borrowed_string_loan(field)?.is_some_and(|loan| {
-            matches!(
-                self.body.slots[loan.0],
-                EntityType::Loan {
-                    kind: LoanKind::Exclusive,
-                    ..
-                }
-            )
-        }) {
+        } else if self
+            .inputs
+            .nullable_when_descriptor(self.unit(control))
+            .is_none()
+            && let Some(loan) = self.inout_text(field)?
+        {
+            // 分支里以非空视图读取 `s` 时，视图直接借自形参；每次比较各自只读重借。
+            if self
+                .inputs
+                .string_when_else_borrow(field, entries)
+                .is_some()
+            {
+                self.drops(UnitDropPoint::AfterExpression(self.unit(field)))?;
+                return Ok(Some((WhenSubject::Value(loan), Vec::new())));
+            }
             // `when (s)` 的 `s` 是 `inout` 形参：比较期间只读重借，选中分支后可以替换它。
             let (loan, scoped) = self.string_when_name_candidate(field, span)?;
             (loan, scoped.into_iter().collect())
@@ -75,6 +85,53 @@ impl Builder<'_, '_> {
             loans.clear();
         }
         Ok(Some((WhenSubject::Value(loan), loans)))
+    }
+
+    /// `String` 或 `String?` 的 `inout` 形参，且当前没有以非空视图读取它。
+    fn inout_text(&self, expression: ExpressionId) -> Result<Option<Slot>, LoweringError> {
+        let ty = self.expression_type(expression)?;
+        let (Expression::Name, span) = self.node(expression)? else {
+            return Ok(None);
+        };
+        let text = self.inputs.typed.types().builtin(BuiltinType::String) == Some(ty)
+            || self.inputs.is_nullable_string(ty);
+        if !text
+            || self
+                .inputs
+                .typed
+                .non_null_use(self.unit(expression))
+                .is_some()
+        {
+            return Ok(None);
+        }
+        Ok(self
+            .reference(span)
+            .ok()
+            .and_then(|symbol| self.inout_loan(symbol)))
+    }
+
+    /// 相等比较只接受共享借用；主体是 `inout` 形参自身的独占借用时只读重借一次。
+    pub(in crate::ssa::refine::build) fn text_comparison_operand(
+        &mut self,
+        subject: Slot,
+        span: Span,
+    ) -> Result<(Slot, Option<Slot>), LoweringError> {
+        let EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        } = self.body.slots[subject.0]
+        else {
+            return Ok((subject, None));
+        };
+        let loan = self.value(
+            ROp::SharedReborrow { source: subject },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        Ok((loan, Some(loan)))
     }
 
     /// 归还字段主体的借用链，后建立的先结束。

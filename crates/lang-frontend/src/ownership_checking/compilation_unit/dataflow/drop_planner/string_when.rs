@@ -103,13 +103,16 @@ impl DropPlanner<'_, '_> {
                 };
                 let candidate = self.ungroup_string_when(*expression)?;
                 let node = self.checker.parsed.ast().expressions().get(candidate)?;
+                // 可空文本候选与 `s == o` 相同：null 与非空主体不等，借用与清理不变（SPEC-1571）。
+                let text = self.is_string_expression(candidate)
+                    || self.is_nullable_string_expression(candidate);
                 let candidate = match node.payload() {
                     Expression::Literal(LiteralKind::Null) if nullable => {
                         StringWhenCandidate::Null(candidate)
                     }
                     Expression::Name
                         if !self.checker.is_constant_use(candidate)
-                            && self.is_string_expression(candidate)
+                            && text
                             && let Some(symbol) = self.checker.reference_symbol(node.span())
                             && matches!(
                                 self.checker.symbol_kind(symbol),
@@ -130,7 +133,7 @@ impl DropPlanner<'_, '_> {
                         StringWhenCandidate::Borrowed(candidate)
                     }
                     Expression::Name | Expression::Member { .. }
-                        if self.is_string_expression(candidate)
+                        if text
                             && let Some(target) =
                                 self.checker.string_binary_field_target(candidate)? =>
                     {
@@ -149,7 +152,7 @@ impl DropPlanner<'_, '_> {
                         operator:
                             crate::parser::BinaryOperator::Add | crate::parser::BinaryOperator::Elvis,
                         ..
-                    } if self.is_string_expression(candidate)
+                    } if text
                         && self.is_move_only_temporary(candidate)
                         && self
                             .checker

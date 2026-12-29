@@ -253,10 +253,11 @@ impl Builder<'_, '_> {
                     // child view. Keep that exact backing generation for cleanup.
                     let borrowed_source = match self.body.slots.get(owner.0) {
                         Some(EntityType::Value(_)) => None,
-                        Some(EntityType::Loan {
-                            kind: LoanKind::Shared,
-                            ..
-                        }) if self.borrowed.get(&borrow.symbol) == Some(&owner) => Some(owner),
+                        Some(EntityType::Loan { .. })
+                            if self.borrowed.get(&borrow.symbol) == Some(&owner) =>
+                        {
+                            Some(owner)
+                        }
                         _ => return Err(error(LoweringErrorKind::InvalidModel, entry.span)),
                     };
                     string_view = Some((borrow.symbol, slot, borrowed_source));
@@ -782,6 +783,9 @@ impl Builder<'_, '_> {
                 Expression::Literal(lang_frontend::parser::LiteralKind::Null)
             );
         let mut candidate_loans = Vec::new();
+        let copyable_inner = self
+            .inputs
+            .copyable_nullable_inner(self.expression_type(condition)?);
         let operation = if null {
             match self.body.slots[subject.0] {
                 EntityType::Value(_) => ROp::NullableIsNull { owner: subject },
@@ -803,15 +807,24 @@ impl Builder<'_, '_> {
                 let Some(value) = self.required(condition)? else {
                     return Ok(());
                 };
-                value
+                match copyable_inner {
+                    // 可空候选为 null 时与非空主体不等，否则比较载荷。
+                    Some(inner) => {
+                        let inner = self.ssa_type(inner, condition_span)?;
+                        self.unwrap_copyable_nullable(value, inner, next, condition_span)?
+                    }
+                    None => value,
+                }
             };
             if completed.is_some() {
+                let (subject, scoped) = self.text_comparison_operand(subject, condition_span)?;
+                candidate_loans.extend(scoped);
                 ROp::StringEqual {
                     left: subject,
                     right: candidate,
                 }
             } else if let Some(plan) = {
-                let ty = self.expression_type(condition)?;
+                let ty = copyable_inner.unwrap_or(self.expression_type(condition)?);
                 crate::ssa::refine::value_equality::ValueEquality::nominal(self.inputs, ty, ty)
             } {
                 return self.branch_value_equality(
