@@ -8,6 +8,8 @@ mod fallback;
 mod named_owner;
 mod operand;
 mod position;
+#[cfg(test)]
+mod position_work;
 mod pure_read;
 mod read_only;
 use super::{RefineBody, RefineInputs};
