@@ -176,6 +176,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "e2d5799e9e4dd6f6ac3ec5ec747e1738f65a5012ae986062399d747972c1e1d2")
                     apply(("png-adam7", "pigz-list"),
                           "916602581dc3e8333b524b833ab6f19e0ec1542cc0dc0da76de0c34ed9ba0fc5")
+                    apply(("ledger-lots",),
+                          "37facb7660ceb9ee9916948df0919be88537f756ae1c584ed77a0f4fd08b847f")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):
