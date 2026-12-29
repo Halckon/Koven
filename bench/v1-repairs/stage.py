@@ -156,6 +156,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "8359942dada2b8a14dcabc13c29b3ef38fff562af9de2c4a79db8cf0c1d8f30d")
                     apply(("jq-collections", "awk-occupied"),
                           "aae107d221f9bd017106390c1d82c1d96cceee83fbb14cf073557bf2ef669af5")
+                    apply(("wc-command", "sort-numeric", "http-mime"),
+                          "a6993ecd200f3319b9f426309cc38e278638349a92eb0f61f9c0317f42fbdb3b")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):

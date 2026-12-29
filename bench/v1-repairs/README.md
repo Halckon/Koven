@@ -5,6 +5,10 @@
 目录中需要已有的上游工作副本与可执行文件，完整回执放在仓库外或 .local-artifacts。
 不要把候选文件写入原验证分支。
 
+[28 个目标核查表](coverage.md)按程序列出构建入口、宿主转接、上游验证及缺口。
+先用原版复现输入，再分别比较直接实现和转接实现的退出状态、两路输出与可见副作用。
+记录不一致的最小输入和发生阶段。性能对照只纳入行为等价、宿主及构建参数可核对的组。
+
 ## 生成独立程序目录
 
 程序基底固定为验证提交 1acda016f2784af1ed9c27faf22a32bf3b045143。浅克隆缺少该对象时可以先
@@ -102,6 +106,28 @@ python3 -B bench/v1-repairs/ledger_delta.py "$WORK" "$CLI" "$WORK/before-fx/benc
 汇率对照也包含流水重估。固定批次、普通批次、反向交易和交易符号后的结算批次分别检查。
 include_checks.py 另在临时目录对照实际文件名与诊断，覆盖 8 项上游对照和 9 项路径限制。
 该实现要求目录与文件在读取期间稳定；不能把目录枚举当作防止并发替换文件的保证。
+
+## 命令行与静态 HTTP 行为
+
+沿用独立导出的 `$p`。设置 `GNU_WC` 指向 GNU coreutils 9.12 的 wc。
+`UPSTREAM` 下需要 sbase 52f075d1 的 sbase/sort、Mongoose 96cb3f81 的 mongoose 源码目录
+和对应 tutorials/http/http-server 的可执行文件 bin/mongoose。HTTP 检查需要本机回环端口。
+
+```sh
+"$CLI" build --project "$p/text/project.toml" --entry wc.run -o "$WORK/wc"
+"$CLI" build --project "$p/text/project.toml" --entry linesort.run -o "$WORK/sort"
+"$CLI" build --project "$p/network/project.toml" --entry server.run -o "$WORK/service"
+python3 -B "$p/wc_command_checks.py" "$GNU_WC" "$WORK/wc" "$WORK/wc-commands.json"
+python3 -B "$p/wc_checks.py" "$WORK/wc"
+python3 -B "$p/sort_numeric_checks.py" "$WORK/sort" "$UPSTREAM/sbase/sort"
+python3 -B "$p/http_checks.py" "$WORK/service" "$UPSTREAM/bin/mongoose"
+python3 -B "$p/http_mime_checks.py" "$WORK/service" "$UPSTREAM"
+```
+
+wc 驱动固定 C locale 和 argv[0]，记录参数、输入摘要、提示参数及两路输出。
+十组普通文件从偏移零开始，分别直测及加 `--regular-stdin`。直测有差异时仅允许与同内容的 GNU 管道结果完全一致。
+sort 同时核对原版和独立期望值。Mongoose 静态类型组关闭 SSI，使用原版内置扩展名表及四份测试文件，
+比较状态、类型、编码、长度、范围与正文。均不计时。
 
 ## 定向复跑 Ledger 与 wc
 

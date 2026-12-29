@@ -1,0 +1,306 @@
+--- /dev/null
++++ b/text/src/wc/arguments.ko
+@@ -0,0 +1,116 @@
++package wc
++import koven.text.*
++import koven.io.*
++
++// Each GNU counting option has a unique initial. Local input hints
++// (--utf8 and --regular-stdin) are recognized only by their full names.
++fun expanded(arg: String): String {
++    if (!arg.startsWith("--") || arg == "--") return arg.clone()
++    val bytes = arg.toBytes()
++    var end = 2
++    while (end < bytes.size && bytes[end].toInt() != 61) { end = end + 1 }
++    if (end == 2) return arg.clone()
++    val cut = arg.sliceBytes(0,end)
++    if (cut is Err) return arg.clone()
++    val key = cut.success
++    val options = arrayOf("--lines","--words","--chars","--bytes","--max-line-length",
++                          "--files0-from","--total","--debug","--version","--help")
++    for (name in options) {
++        if (!name.startsWith(key)) continue
++        if (end == bytes.size) return name.clone()
++        if (name != "--files0-from" && name != "--total")
++            usage("option '"+name+"' doesn't allow an argument")
++        return name+suffix(arg,end)
++    }
++    return arg.clone()
++}
++
++fun totalMode(value: String): String {
++    val modes = arrayOf("auto","always","only","never")
++    var found = ""
++    for (mode in modes) {
++        if (mode.startsWith(value)) {
++            if (found != "") totalError("ambiguous",value)
++            found = mode.clone()
++        }
++    }
++    if (found == "") totalError("invalid",value)
++    return found
++}
++
++fun totalError(reason: String, value: String): Nothing {
++    usage(reason+" argument "+quotedName(value,true)+" for '--total'\n"+
++          "Valid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'")
++}
++
++fun escapedByte(n: Int): String = when (n) {
++    7 -> "\\a"
++    8 -> "\\b"
++    9 -> "\\t"
++    10 -> "\\n"
++    11 -> "\\v"
++    12 -> "\\f"
++    13 -> "\\r"
++    else -> "\\"+(n/64).toString()+(n/8%8).toString()+(n%8).toString()
++}
++
++// Reproduce C-locale file diagnostics. Consecutive nonprinting bytes
++// form one escaped segment, including all bytes of one UTF-8 character.
++fun quotedName(path: String, force: Boolean): String {
++    val bytes = path.toBytes()
++    var quote = force || path == "" || path == "{" || path == "}" || path.startsWith("#") || path.startsWith("~")
++    var simple = true
++    for (byte in bytes) {
++        val n = byte.toInt()
++        if (n < 32 || n >= 127 || n == 34 || n == 36 || n == 96 || n == 92) {
++            simple = false
++            quote = true
++        }
++        else {
++            val ch = Char(n).toString()
++            if (" !&'()*:;<=>?[^|".contains(ch)) quote = true
++            if ("!#&()*;<=>?[^|~{}".contains(ch)) simple = false
++        }
++    }
++    if (!quote) return path.clone()
++    if (simple && path.contains("'")) return "\""+path+"\""
++    return buildString { b ->
++        b.append('\'')
++        var escaped = false
++        for (byte in bytes) {
++            val n = byte.toInt()
++            if (n < 32 || n >= 127) {
++                if (!escaped) b.append("'\$'")
++                b.append(escapedByte(n))
++                escaped = true
++            } else {
++                if (escaped && n != 39) b.append("''")
++                escaped = false
++                if (n == 39) b.append("'\\''")
++                else b.append(Char(n))
++            }
++        }
++        b.append('\'')
++    }
++}
++
++// File.readBytes conflates a missing path and a file in parent position.
++// Only label a parent as a regular file after confirming its directory entry.
++fun readReason(path: String, err: IoError): String {
++    if (err.kind == IoErrorKind.PermissionDenied) return "Permission denied"
++    if (err.kind == IoErrorKind.NotFound) {
++        val bytes = path.toBytes()
++        var i = bytes.size
++        while (i > 0) {
++            i = i-1
++            if (i == 0 || bytes[i].toInt() != 47) continue
++            val prefix = path.sliceBytes(0,i)
++            if (prefix is Ok && fileSize(prefix.success) >= 0L) return "Not a directory"
++        }
++        return "No such file or directory"
++    }
++    val entries = Directory.list(path,0)
++    if (entries is Ok) return "Is a directory"
++    if (entries.error.kind == IoErrorKind.LimitExceeded) return "Is a directory"
++    return err.description.clone()
++}
+--- a/text/src/wc/wc.ko
++++ b/text/src/wc/wc.ko
+@@ -97,16 +97,7 @@
+     return prefix + " " + text
+ }
+
+-fun filename(path: String): String {
+-    if (!path.contains("\n")) return path.clone()
+-    var s = "'"
+-    for (c in path.toCharArray()) {
+-        if (c == '\n') s = s + "'\$'\\n''"
+-        else if (c == '\'') s = s + "'\\''"
+-        else s = s + "${c}"
+-    }
+-    return s + "'"
+-}
++fun filename(path: String): String = if (path.contains("\n")) quotedName(path,true) else path.clone()
+
+ fun printCounts(row: Counts, flags: String, width: Int, showName: Boolean): Unit {
+     var s = ""
+@@ -148,12 +139,17 @@
+     }
+ }
+
+-fun namesFrom(path: String, inout paths: MutableList<String>): Unit {
++fun namesFrom(path: String, inout paths: MutableList<String>): Boolean {
+     val file = if (path == "-") "/dev/stdin" else path.clone()
+     val raw = File.readText(file, 67108864)
+     when (raw) {
+         is Err -> {
+-            diagnostic("cannot open '${path}' for reading: No such file or directory")
++            val reason = readReason(path,raw.error)
++            if (reason == "Is a directory") {
++                diagnostic(quotedName(path,false)+": read error: "+reason)
++                return false
++            }
++            diagnostic("cannot open "+quotedName(path,true)+" for reading: "+reason)
+             exitProcess(1)
+         }
+         is Ok -> {
+@@ -170,6 +166,7 @@
+             }
+         }
+     }
++    return true
+ }
+
+ // There is no stat on an open handle. For oversized regular files, -c
+@@ -205,12 +202,13 @@
+     var paths: MutableList<String> = mutableListOf()
+     var total = "auto"
+     var names = ""
++    var listed = false
+     var options = true
+     var unicode = false
+     var regular = false
+     var i = 0
+     while (i < args.size) {
+-        val arg = args[i].clone()
++        val arg = if (options) expanded(args[i]) else args[i].clone()
+         if (!options || !arg.startsWith("-") || arg == "-") paths.add(arg.clone())
+         else if (arg == "--") options = false
+         else if (arg == "--utf8") unicode = true
+@@ -222,35 +220,55 @@
+             println("wc (Koven program survey) V1")
+             return
+         }
+-        else if (arg.startsWith("--total=")) total = suffix(arg, 8)
+-        else if (arg.startsWith("--files0-from=")) names = suffix(arg, 14)
++        else if (arg.startsWith("--total=")) total = totalMode(suffix(arg, 8))
++        else if (arg.startsWith("--files0-from=")) {
++            listed = true
++            names = suffix(arg, 14)
++        }
+         else if (arg == "--total" || arg == "--files0-from") {
+             i = i + 1
+             if (i == args.size) usage("option '${arg}' requires an argument")
+-            if (arg == "--total") total = args[i].clone()
+-            else names = args[i].clone()
+-        } else flags = flags + option(arg)
++            if (arg == "--total") total = totalMode(args[i])
++            else {
++                listed = true
++                names = args[i].clone()
++            }
++        } else {
++            // Repeating a flag selects the same column. Width depends on
++            // the number of distinct counts, not the number of options.
++            val selected = option(arg)
++            for (flag in selected.toCharArray()) {
++                val key = flag.toString()
++                if (!flags.contains(key)) flags = flags+key
++            }
++        }
+         i = i + 1
+     }
+-    if (total != "auto" && total != "only" && total != "never" && total != "always") {
+-        usage("invalid argument '${total}' for '--total'")
+-    }
+     if (flags == "") flags = "lwc"
+-    val implicit = names == "" && paths.size == 0
++    val implicit = !listed && paths.size == 0
+     if (implicit) paths.add("-")
+-    if (names != "") {
+-        if (paths.size > 0) usage("extra operand '${paths[0]}'\nfile operands cannot be combined with --files0-from")
+-        namesFrom(names, &paths)
++    var failed = false
++    if (listed) {
++        if (paths.size > 0) usage("extra operand "+quotedName(paths[0],true)+"\nfile operands cannot be combined with --files0-from")
++        if (names == "") {
++            diagnostic("cannot open '' for reading: No such file or directory")
++            exitProcess(1)
++        }
++        failed = !namesFrom(names, &paths)
+     }
+     var list: MutableList<Counts> = mutableListOf()
+     var all = Counts("total", 0L, 0L, 0L, 0L, 0L)
+-    var failed = false
+-    var hasPipe = false
++    // A regular stdin contributes its size for every operand, but a
++    // second "-" is at EOF. Reopening /dev/stdin on Linux would rewind it.
++    var stdinBytes = -1L
++    var widthAdjustment = 0L
++    var nonregular = false
+     var number = 0
+     for (path in paths) {
+         number = number + 1
+-        if (path == "" && names != "") {
+-            diagnostic("${names}:${number}: invalid zero-length file name")
++        if (path == "") {
++            if (listed) diagnostic(quotedName(names,false)+":${number}: invalid zero-length file name")
++            else diagnostic("invalid zero-length file name")
+             failed = true
+             continue
+         }
+@@ -260,12 +278,22 @@
+             continue
+         }
+         val file = if (path == "-") "/dev/stdin" else path.clone()
+-        if (path == "-") hasPipe = true
++        if (path == "-" && !regular) nonregular = true
++        if (path == "-" && stdinBytes >= 0L) {
++            if (regular) widthAdjustment = widthAdjustment+stdinBytes
++            list.add(Counts(path.clone(),0L,0L,0L,0L,0L))
++            continue
++        }
+         val data = File.readBytes(file, 67108864)
+         when (data) {
+             is Ok -> {
+                 var row = Counts(path.clone(), 0L, 0L, 0L, 0L, 0L)
+                 row.scan(data.success, flags, unicode)
++                if (path == "-") {
++                    stdinBytes = row.bytes
++                    // GNU does not include pipe data in the pre-read size.
++                    if (!regular) widthAdjustment = widthAdjustment-stdinBytes
++                }
+                 all.include(row)
+                 list.add(row)
+             }
+@@ -279,18 +307,20 @@
+                         continue
+                     }
+                 }
+-                val reason = when (data.error.kind) {
+-                    IoErrorKind.NotFound -> "No such file or directory"
+-                    IoErrorKind.PermissionDenied -> "Permission denied"
+-                    else -> data.error.description.clone()
++                val reason = readReason(file,data.error)
++                // Opening a directory succeeds. A failed read emits a
++                // zero row, unlike an open failure.
++                if (reason == "Is a directory") {
++                    nonregular = true
++                    list.add(Counts(path.clone(),0L,0L,0L,0L,0L))
+                 }
+-                diagnostic("${path}: ${reason}")
++                diagnostic(quotedName(path,false)+": "+reason)
+                 failed = true
+             }
+         }
+     }
+-    var width = "${all.bytes}".byteLength()
+-    if (hasPipe && width < 7) width = 7
++    var width = (all.bytes+widthAdjustment).toString().byteLength()
++    if (nonregular && width < 7) width = 7
+     if ((paths.size == 1 && flags.byteLength() == 1) || total == "only" || (names == "-" && !regular)) width = 1
+     if (total != "only") {
+         for (row in list) { printCounts(row, flags, width, !implicit) }
