@@ -313,16 +313,15 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
              own fun finish(): Unit {}\n\
              own fun forward(): Unit { val result = finish() }\n\
          }\n\
-         class Holder(val count: Int)\n\
-         fun make(): List<Holder> { return listOf(Holder(1)) }",
+         class Holder(val items: MutableList<Int>)",
     );
-    // SPEC-1380：具名容器的元素字段已有借用或 L0136 诊断；临时容器仍暂缓。
+    // SPEC-1523：元素字段的读取都有登记或诊断；写入元素字段内的元素仍暂缓。
     let (consumer_source, consumer) = parsed(
         &mut sources,
         "q/consumer.ko",
         "package q\n\
-         fun deferred(): Unit {\n\
-             val projected = p.make()[0].count\n\
+         fun deferred(inout holders: MutableList<p.Holder>): Unit {\n\
+             holders[0].items[0] = 1\n\
          }",
     );
     let inputs = [
@@ -361,7 +360,7 @@ fn validated_unit_ownership_rejects_deferred_element_field_drop_plans() {
                     .span()
             )
             .expect("deferred source"),
-        "p.make()[0].count"
+        "holders[0].items"
     );
     assert!(ownership.clone().validate().is_err());
 }

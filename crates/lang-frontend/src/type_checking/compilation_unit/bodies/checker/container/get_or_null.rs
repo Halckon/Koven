@@ -1,4 +1,4 @@
-//! Type checking for the compiler-bound sequential container getOrNull member.
+//! Type checking for the compiler-bound getOrNull, firstOrNull and lastOrNull members.
 
 use crate::{
     ast::{ExpressionId, TypeRefId},
@@ -7,8 +7,9 @@ use crate::{
     parser::{CallArgument, Expression},
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypeError, Copyability, ExpressionCategory, ParameterMode,
-        TypeCheckingError, UnitContainerGetOrNullDescriptor, UnitExpressionId,
+        BuiltinType, CompilationUnitTypeError, Copyability, ExpressionCategory,
+        IntrinsicTypeConstructor, ParameterMode, TypeCheckingError,
+        UnitContainerGetOrNullDescriptor, UnitContainerLookupPosition, UnitExpressionId,
         UnitFunctionParameterType, UnitTypeId, UnitTypeKind,
         argument_mapping::{MappedParameter, map_arguments},
     },
@@ -43,26 +44,38 @@ impl BodyChecker<'_> {
         else {
             return Ok(None);
         };
-        if self
+        let name = self
             .sources
             .slice(name_span)
-            .map_err(TypeCheckingError::from)?
-            != "getOrNull"
-            || self.is_resolved_package_receiver(source, receiver)?
-        {
+            .map_err(TypeCheckingError::from)?;
+        // 首尾查询没有下标实参；`None` 表示位置由 `getOrNull` 的实参给出。
+        let end = match name {
+            "getOrNull" => None,
+            "firstOrNull" => Some(UnitContainerLookupPosition::First),
+            "lastOrNull" => Some(UnitContainerLookupPosition::Last),
+            _ => return Ok(None),
+        };
+        if self.is_resolved_package_receiver(source, receiver)? {
             return Ok(None);
         }
 
         let diagnostics = self.diagnostics.len();
         let deferred = self.deferred_facts.len();
         let checked_receiver = self.check_expression(source, receiver, None, None, return_type)?;
-        let Some((_, element_type)) = self.container_parts(checked_receiver.ty) else {
-            return Ok(None);
+        let element_type = match self.container_parts(checked_receiver.ty) {
+            Some((_, element)) => element,
+            None => match self.signatures.types().get(checked_receiver.ty) {
+                Some(UnitTypeKind::Intrinsic {
+                    constructor: IntrinsicTypeConstructor::View,
+                    arguments,
+                }) if end.is_some() && arguments.len() == 1 => arguments[0],
+                _ => return Ok(None),
+            },
         };
         if !type_arguments.is_empty() {
             self.emit(
                 codes::TYPE_ARGUMENT_ARITY,
-                "getOrNull accepts no type arguments",
+                &format!("{name} accepts no type arguments"),
                 name_span,
             )?;
             return CallOperandFlow::check_rejected_after_receiver(
@@ -78,13 +91,18 @@ impl BodyChecker<'_> {
         }
 
         let int = self.builtin(BuiltinType::Int);
-        let parameters = [MappedParameter {
+        let index_parameter = [MappedParameter {
             name: Some("index".into()),
             mode: ParameterMode::Value,
             ty: int,
             span: None,
         }];
-        if let Err(error) = map_arguments(self.sources, &parameters, arguments, call_span, |_| {
+        let parameters = if end.is_some() {
+            &index_parameter[..0]
+        } else {
+            &index_parameter[..]
+        };
+        if let Err(error) = map_arguments(self.sources, parameters, arguments, call_span, |_| {
             Ok(false)
         })? {
             self.emit_mapping_error(error)?;
@@ -100,26 +118,32 @@ impl BodyChecker<'_> {
             .map(Some);
         }
 
-        let index = arguments[0].value;
+        let index = arguments.first().map(|argument| argument.value);
         let expression = UnitExpressionId::new(source, expression);
         let mut flow = CallOperandFlow::after_receiver(self, source, receiver, checked_receiver)?;
-        let checked_index = flow.check(self, source, index, Some(int), None, return_type)?;
+        let checked_index = index
+            .map(|index| flow.check(self, source, index, Some(int), None, return_type))
+            .transpose()?;
         flow.record_completion(self, expression);
         let falls_through = flow.falls_through();
         let failed = Some(ExpressionCheck {
             ty: self.error_type(),
             falls_through,
         });
-        if self.is_error(checked_index.ty)
+        if checked_index.is_some_and(|checked| self.is_error(checked.ty))
             || self.diagnostics[diagnostics..]
                 .iter()
                 .any(|diagnostic| diagnostic.severity() == Severity::Error)
         {
             return Ok(failed);
         }
-        let index_pending = self.is_deferred(checked_index.ty)
-            || self.contains_unresolved_call_type(checked_index.ty);
-        if !index_pending && !self.assignable(checked_index.ty, int) {
+        let index_pending = checked_index.is_some_and(|checked| {
+            self.is_deferred(checked.ty) || self.contains_unresolved_call_type(checked.ty)
+        });
+        if let (Some(index), Some(checked)) = (index, checked_index)
+            && !index_pending
+            && !self.assignable(checked.ty, int)
+        {
             let index_span = self
                 .file(source)
                 .ast()
@@ -149,7 +173,12 @@ impl BodyChecker<'_> {
         });
         if index_pending
             || self.contains_unresolved_call_type(checked_receiver.ty)
-            || self.has_pending_storage_operands(source, receiver, index, deferred)
+            || self.has_pending_storage_operands(
+                source,
+                receiver,
+                index.unwrap_or(receiver),
+                deferred,
+            )
             || pending_fields
             || copyability == Copyability::Unknown
         {
@@ -161,7 +190,7 @@ impl BodyChecker<'_> {
             Copyability::MoveOnly => {
                 self.emit(
                     codes::MOVE_FROM_CONTAINER_ELEMENT,
-                    "getOrNull requires a Copyable sequential container element",
+                    &format!("{name} requires a Copyable sequential container element"),
                     call_span,
                 )?;
                 return Ok(failed);
@@ -169,9 +198,19 @@ impl BodyChecker<'_> {
             Copyability::Error | Copyability::Unknown => return Ok(failed),
         }
 
+        let position = match (end, index) {
+            (Some(end), None) => end,
+            (None, Some(index)) => {
+                UnitContainerLookupPosition::Index(UnitExpressionId::new(source, index))
+            }
+            _ => unreachable!("argument mapping fixed the lookup arity"),
+        };
         let function = self.signatures.types_mut().intern(UnitTypeKind::Function {
             move_only: false,
-            parameters: vec![UnitFunctionParameterType::new(ParameterMode::Value, int)],
+            parameters: parameters
+                .iter()
+                .map(|parameter| UnitFunctionParameterType::new(parameter.mode, parameter.ty))
+                .collect(),
             return_type: result_type,
         });
         self.record_expression(source, callee, function);
@@ -184,7 +223,7 @@ impl BodyChecker<'_> {
             .push(UnitContainerGetOrNullDescriptor {
                 expression,
                 receiver: UnitExpressionId::new(source, receiver),
-                index: UnitExpressionId::new(source, index),
+                position,
                 container_type: checked_receiver.ty,
                 element_type,
                 result_type,

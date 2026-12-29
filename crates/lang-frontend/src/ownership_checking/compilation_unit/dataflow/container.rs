@@ -2,57 +2,49 @@
 
 use crate::{
     diagnostic::{Diagnostic, Severity},
-    ownership_checking::LoanKind,
     type_checking::{Copyability, UnitElementPlaceDescriptor},
 };
 
-use super::{
-    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, ExpressionUse, Flows,
-    OwnershipCheckingError, State, add_parameter_label,
-};
+use super::{AccessKind, Checker, ExpressionUse, Flows, OwnershipCheckingError, State, add_parameter_label};
 
 impl Checker<'_> {
     /// Evaluate only the address: receiver as a place, then the index as a
     /// read on its normal edge. Callers still must check the requested
     /// access separately, and cannot use an error or abnormal edge as proof.
+    /// A projected receiver must not be written while the index is evaluated.
     pub(super) fn evaluate_element_address(
         &mut self,
         address: UnitElementPlaceDescriptor,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
         let receiver = address.receiver().expression();
-        let before = self.diagnostics.len();
-        let mut flows = self.check_expression(
+        let flows = self.check_expression(
             receiver,
             state,
             ExpressionUse::Place {
                 parameter_span: None,
             },
         )?;
-        let index = address.index().expression();
-        // receiver 本身是元素时，它的 place 先于内层下标形成（Guide 12），求值期间须保持有效。
-        // 只读求值不发布 loan 事实：后端按同一顺序自行借用外层元素。
-        if self.diagnostics.len() != before || !self.is_element_read(receiver)? {
-            return self.chain_expression(flows, index, ExpressionUse::Read);
-        }
-        let owner = ActiveLoanOwner::ElementAddress(self.unit_expression(receiver));
-        if let Some(next) = flows.next.as_mut()
-            && let Some(place) = self.element_read_place(receiver)?
-        {
-            let place = self.canonical_borrow_place(&place, next);
-            next.loans.push(ActiveLoan {
-                owner,
-                target: ActiveLoanTarget::Place(place),
-                kind: LoanKind::Shared,
-                reserved: false,
-                origin: self.parsed.ast().expressions().get(receiver)?.span(),
-            });
-        }
-        let mut flows = self.chain_expression(flows, index, ExpressionUse::Read)?;
-        for edge in flows.states_mut() {
-            edge.loans.retain(|loan| loan.owner != owner);
-        }
-        Ok(flows)
+        self.check_index_with_receiver(address, flows)
+    }
+
+    /// `container[i] = value` 在右值之后才形成元素 place（Guide 12），最外层下标可以改写容器。
+    pub(super) fn check_assignment_address(
+        &mut self,
+        target: crate::ast::ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let Some(address) = self.qualified_element_address(target)? else {
+            return Ok(Flows::next(state));
+        };
+        let flows = self.check_expression(
+            address.receiver().expression(),
+            state,
+            ExpressionUse::Place {
+                parameter_span: None,
+            },
+        )?;
+        self.chain_expression(flows, address.index().expression(), ExpressionUse::Read)
     }
 
     pub(super) fn check_element_expression(
@@ -115,6 +107,18 @@ impl Checker<'_> {
             }
         }
         if !move_only {
+            // SPEC-1523：`hs[0].xs[1]` 复制内层元素，读取期间只需外层元素可读。
+            let receiver = descriptor.receiver().expression();
+            if !self.is_element_field_projection(receiver)? {
+                return Ok(flows);
+            }
+            let Some(place) = self.element_field_place(receiver)? else {
+                self.reject_unnamed_element_field(primary)?;
+                return Ok(flows);
+            };
+            if self.access_place(&place, AccessKind::Read, primary, parameter_span, state)? {
+                self.prove_element_field(receiver)?;
+            }
             return Ok(flows);
         }
 

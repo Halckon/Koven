@@ -1,6 +1,6 @@
 //! Source-qualified body-local call ownership dataflow.
 mod assignment;
-mod borrow_binding;
+pub(super) mod borrow_binding;
 mod borrow_call_admission;
 mod borrow_call_use;
 mod borrow_cursor;
@@ -26,6 +26,7 @@ pub(super) mod conditional_alias;
 mod container;
 mod control;
 pub(super) mod drop_planner;
+mod index_receiver;
 mod indexed_borrow_correlation;
 mod indexed_caller_identity;
 mod indexed_copy_field;
@@ -253,8 +254,7 @@ pub(super) fn analyze(
             .entry(input.source_id())
             .or_insert(input.parsed());
     }
-    // Index once for the entire Unit, not once per source or per callback.
-    // Ambiguous rows never nominate a callback site.
+    // Index once per Unit, not per source/callback; ambiguous rows never nominate a site.
     let mut map_sites = BTreeMap::new();
     for (index, descriptor) in typed.map_with_values().iter().enumerate() {
         let call = descriptor.expression();
@@ -924,6 +924,8 @@ struct Checker<'a> {
     sources: &'a SourceMap,
     parsed: &'a ParsedFile,
     parsed_sources: Option<&'a std::collections::HashMap<crate::source::SourceId, &'a ParsedFile>>,
+    #[cfg(test)]
+    cf_factory_constructions: Option<&'a ConstructionDescriptors>,
     source_unit: SourceUnitId,
     names: &'a CompilationUnitNames,
     typed: &'a CompilationUnitTypes,

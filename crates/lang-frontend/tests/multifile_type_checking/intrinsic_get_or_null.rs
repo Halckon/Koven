@@ -59,8 +59,8 @@ fn accepts_copyable_elements_and_normalizes_nullable_results() {
         let fact = typed.container_get_or_null(key(call)).unwrap();
         assert_eq!(fact.expression(), key(call));
         assert_eq!(fact.receiver(), key(receiver));
-        assert_eq!(fact.index(), key(index));
-        assert_eq!(typed.expression_type(fact.index()), Some(int));
+        assert_eq!(fact.position().index(), Some(key(index)));
+        assert_eq!(typed.expression_type(key(index)), Some(int));
         assert_eq!(
             typed.expression_type(fact.receiver()),
             Some(fact.container_type())

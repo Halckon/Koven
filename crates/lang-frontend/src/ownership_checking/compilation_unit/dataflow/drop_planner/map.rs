@@ -113,7 +113,7 @@ impl DropPlanner<'_, '_> {
                     .retain(|pending| pending.control != id);
                 return Ok(false);
             }
-            if let Some(place) = self.checker.place(operand)? {
+            if let Some(place) = self.checker.borrowed_operand_place(operand)? {
                 if state.position(place.root()).is_some() && !roots.contains(&place.root()) {
                     roots.push(place.root());
                     state.pending_borrows.push((id, place.root()));

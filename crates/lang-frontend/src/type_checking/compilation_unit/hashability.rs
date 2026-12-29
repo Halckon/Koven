@@ -70,7 +70,7 @@ impl CompilationUnitSignatures {
     }
 
     /// SPEC-0897：Guide 03 表中确定不满足 Equatable 的类型，其 `==`/`!=` 报 L0085。
-    /// 只拒绝确定的否定情形；其余 Equatable 类型即使原生尚未接通也不在此拒绝。
+    /// 只拒绝确定的否定情形；错误恢复类型等未知情形不在此拒绝。
     #[must_use]
     pub fn is_never_equatable(&self, ty: UnitTypeId) -> bool {
         use crate::type_checking::IntrinsicTypeConstructor::{Array, Box, List, MutableList};
@@ -200,7 +200,8 @@ impl CompilationUnitSignatures {
     }
 }
 
-/// Guide 03 的 Equatable：与 Hashable 同一套字段规则，叶子另含浮点。
+/// Guide 03 的 Equatable：与 Hashable 同一套字段规则，叶子另含浮点，并经 `Box`、`Array`、
+/// `List`、`MutableList` 传递到元素。
 pub(super) fn is_equatable_type<'a>(
     types: &UnitTypeTable,
     ty: UnitTypeId,
@@ -212,6 +213,7 @@ pub(super) fn is_equatable_type<'a>(
         ty,
         nominal,
         BuiltinType::has_equatable_implementation,
+        true,
         |parameter| {
             matches!(
                 bound_of(parameter),
@@ -235,86 +237,78 @@ pub(super) fn is_hashable_type<'a>(
         ty,
         nominal,
         BuiltinType::has_hashable_implementation,
+        false,
         has_bound,
     )
 }
 
-/// 按存储字段逐层检查结构能力，`leaf` 判断内建类型，`has_bound` 判断开放的类型参数。
-/// 泛型声明先归纳自身存储真正需要该能力的形参，再只检查对应实参；每个声明只展开一次，
-/// 递归布局即使改变实参也会终止。`Box<T>` 与其余内建容器尚无原生实现，不在准入范围内。
+/// 按存储字段逐层检查结构能力：`leaf` 判断内建类型，`has_bound` 判断根类型中开放的类型参数，
+/// `through_elements` 表示能力可经 `Box` 与顺序容器传到元素。
+/// 泛型声明的字段是模板：其中的形参只把要求传给各处对应实参，包括稍后才发现的要求。
+/// 每个声明只展开一次，经 `Box` 或容器递归并改变实参的类型也会终止。
 fn has_structural_capability<'a>(
     types: &UnitTypeTable,
     ty: UnitTypeId,
     nominal: impl Fn(DeclarationId) -> Option<&'a UnitNominalSignature>,
     leaf: impl Fn(BuiltinType) -> bool,
+    through_elements: bool,
     has_bound: impl Fn(UnitSymbolId) -> bool,
 ) -> bool {
-    let mut required = BTreeMap::<DeclarationId, BTreeSet<UnitSymbolId>>::new();
-    let mut frames = vec![CapabilityFrame {
-        pending: vec![ty],
-        ..CapabilityFrame::default()
-    }];
-    'frames: while let Some(mut frame) = frames.pop() {
-        while let Some(ty) = frame.pending.pop() {
-            if !frame.seen.insert(ty) {
-                continue;
+    use crate::type_checking::IntrinsicTypeConstructor::{Array, Box, List, MutableList};
+
+    let mut pending = vec![(ty, false)];
+    let mut seen = BTreeSet::new();
+    let mut expanded = BTreeSet::new();
+    let mut required = BTreeSet::new();
+    let mut waiting = BTreeMap::<_, Vec<_>>::new();
+    while let Some((ty, template)) = pending.pop() {
+        if !seen.insert((ty, template)) {
+            continue;
+        }
+        match types.get(ty) {
+            Some(UnitTypeKind::Builtin(builtin)) if leaf(*builtin) => {}
+            Some(UnitTypeKind::Nullable(inner)) => pending.push((*inner, template)),
+            Some(UnitTypeKind::Intrinsic {
+                constructor: Box | Array | List | MutableList,
+                arguments,
+            }) if through_elements && arguments.len() == 1 => {
+                pending.push((arguments[0], template));
             }
-            match types.get(ty) {
-                Some(UnitTypeKind::Builtin(builtin)) if leaf(*builtin) => {}
-                Some(UnitTypeKind::Nullable(inner)) => frame.pending.push(*inner),
-                Some(UnitTypeKind::TypeParameter(parameter)) => {
-                    frame.parameters.insert(*parameter);
-                }
-                Some(UnitTypeKind::Nominal {
-                    declaration,
-                    arguments,
-                }) => {
-                    let Some(nominal) = nominal(*declaration).filter(|nominal| {
-                        matches!(
-                            nominal.kind(),
-                            NominalKind::ValueClass | NominalKind::EnumClass
-                        ) && nominal.type_parameters().len() == arguments.len()
-                    }) else {
-                        return false;
-                    };
-                    let Some(required) = required.get(declaration) else {
-                        // 先登记空集合：经存储字段重入的布局另由 L0116 诊断，不再叠加 L0161。
-                        required.insert(*declaration, BTreeSet::new());
-                        // 归纳完声明后重新检查当前类型。
-                        frame.seen.remove(&ty);
-                        frame.pending.push(ty);
-                        frames.push(frame);
-                        frames.push(CapabilityFrame {
-                            declaration: Some(*declaration),
-                            pending: layout_components(nominal).collect(),
-                            ..CapabilityFrame::default()
-                        });
-                        continue 'frames;
-                    };
-                    for (parameter, &argument) in nominal.type_parameters().iter().zip(arguments) {
-                        if required.contains(parameter) {
-                            frame.pending.push(argument);
-                        }
+            Some(UnitTypeKind::TypeParameter(parameter)) if template => {
+                required.insert(*parameter);
+                pending.extend(waiting.remove(parameter).unwrap_or_default());
+            }
+            Some(UnitTypeKind::TypeParameter(parameter)) if has_bound(*parameter) => {}
+            Some(UnitTypeKind::Nominal {
+                declaration,
+                arguments,
+            }) => {
+                let Some(nominal) = nominal(*declaration).filter(|nominal| {
+                    matches!(
+                        nominal.kind(),
+                        NominalKind::ValueClass | NominalKind::EnumClass
+                    ) && nominal.type_parameters().len() == arguments.len()
+                }) else {
+                    return false;
+                };
+                for (&parameter, &argument) in nominal.type_parameters().iter().zip(arguments) {
+                    if required.contains(&parameter) {
+                        pending.push((argument, template));
+                    } else {
+                        waiting
+                            .entry(parameter)
+                            .or_default()
+                            .push((argument, template));
                     }
                 }
-                _ => return false,
+                if expanded.insert(*declaration) {
+                    pending.extend(layout_components(nominal).map(|field| (field, true)));
+                }
             }
+            _ => return false,
         }
-        let Some(declaration) = frame.declaration else {
-            return frame.parameters.into_iter().all(has_bound);
-        };
-        required.insert(declaration, frame.parameters);
     }
-    false
-}
-
-/// 一次声明归纳（`declaration` 为空时是查询根）的待查类型与遇到的形参。
-#[derive(Default)]
-struct CapabilityFrame {
-    declaration: Option<DeclarationId>,
-    pending: Vec<UnitTypeId>,
-    seen: BTreeSet<UnitTypeId>,
-    parameters: BTreeSet<UnitSymbolId>,
+    true
 }
 
 /// SPEC-0900/0962：Guide 03 Comparable——内建整数、`Char`、浮点、`String`，以及带

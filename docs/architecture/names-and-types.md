@@ -148,7 +148,7 @@ environment 会在遍历前返回内部错误。
 ## Compilation-unit 类型链
 `type_checking::compilation_unit` 保留原身份门，按稳定 root/path 对齐一次 AST 借用供签名与 body 共享；先冻结全 unit 签名图，再检查 body：
 1. 收集 classifier、type parameter、field、variant、top-level/member/companion callable 与常量签名；
-2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。`Equatable` 与 `Hashable` 用同一套结构规则：内建叶子、满足时的 `T?`，以及全部字段或载荷满足的 value class 与 enum；`Equatable` 的叶子另含浮点（[SPEC-1388](../archive/specs/1388-v1-hashable-map-keys.md)）。泛型声明先归纳自身存储真正用到的形参，再检查对应实参，未使用的形参不参与。`Box`、顺序容器与 `Rc` 尚无原生实现，不满足这两种上界。先比较变体，再按字段类型比较活动载荷。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。泛型枚举的值条件 `G.N` 以主体的枚举类型作 expected 取得类型实参（含主体中的类型参数）；case 不属于主体时不提供 expected，保留 L0144。值条件是等值比较，确定不可判等的载荷仍报 L0107。
+2. 建立 canonical unit type table、能力图和 owner/callable generic 参数环境。`Equatable` 与 `Hashable` 用同一套结构规则：内建叶子、满足时的 `T?`，以及全部字段或载荷满足的 value class 与 enum；`Equatable` 的叶子另含浮点（[SPEC-1388](../archive/specs/1388-v1-hashable-map-keys.md)）。泛型声明只把要求传给自身存储真正用到的形参所对应的实参，未使用的形参不参与。`Equatable` 还经 `Box` 与顺序容器传到元素（[SPEC-1397](../archive/specs/1397-v1-container-equality.md)）；`Hashable` 不接纳它们，`Rc` 两者都不满足。先比较变体，再按字段类型比较活动载荷。object 与 View 的值比较报 L0085，判空单独处理。有主体的 `when` 逐个检查普通条件的可比性，L0107 以条件为主范围，标签指向主体。泛型枚举的值条件 `G.N` 以主体的枚举类型作 expected 取得类型实参（含主体中的类型参数）；case 不属于主体时不提供 expected，保留 L0144。值条件是等值比较，确定不可判等的载荷仍报 L0107。
 3. 按稳定 source/declaration 顺序检查 initializer 和 callable body；
 4. 发布 source-qualified call、construction、projection、container、Rc、nullable、assignment、lambda、
    receiver、control-flow 和插值计划，计划保留文本、标准 Display 转换与提前退出步骤，供所有权清理消费；

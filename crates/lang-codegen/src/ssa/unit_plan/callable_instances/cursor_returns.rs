@@ -41,6 +41,13 @@ impl ProjectionRows {
 }
 
 impl UnitCallablePlan {
+    pub(in crate::ssa) fn cursor_initializer_formal(
+        &self,
+        declaration: DeclarationId,
+    ) -> Option<UnitSymbolId> {
+        self.cursor_initializer_returns.get(&declaration).copied()
+    }
+
     pub(in crate::ssa) fn cursor_projection_formal(
         &self,
         declaration: DeclarationId,
@@ -56,8 +63,12 @@ impl CallablePlanner<'_> {
             .borrow_results()
             .rebinds()
             .iter()
-            .filter_map(|fact| {
-                let call = self.typed.call(fact.source_loan()?.call())?;
+            .filter_map(|fact| fact.source_loan())
+            .chain(self.owned.borrow_results().bindings().iter().filter(|fact| {
+                fact.is_cursor() && fact.parent().is_none() && matches!(fact.origin(), UnitLoanTarget::Place(place) if place.is_root() && self.owned.formed_owned_locals().binary_search(&place.root()).is_ok())
+            }).filter_map(|fact| fact.source_loan()))
+            .filter_map(|source| {
+                let call = self.typed.call(source.call())?;
                 match call.target() {
                     UnitCallTarget::Declaration(id) => Some(id),
                     _ => None,
@@ -127,6 +138,32 @@ impl CallablePlanner<'_> {
                 self.plan
                     .cursor_projection_returns
                     .insert(declaration, symbol);
+                // The initializer slice is narrower than rebind: one unwrapped
+                // direct expression-body field from the already checked formal.
+                if expected.len() == 1
+                    && expected.values().all(|path| path.len() == 1)
+                    && parsed
+                        .ast()
+                        .items()
+                        .get(template.item)
+                        .ok()
+                        .is_some_and(|node| {
+                            matches!(
+                                node.payload(),
+                                Item::Function {
+                                    form: FunctionForm::Explicit {
+                                        body: FunctionBody::Expression { .. },
+                                        ..
+                                    },
+                                    ..
+                                }
+                            )
+                        })
+                {
+                    self.plan
+                        .cursor_initializer_returns
+                        .insert(declaration, symbol);
+                }
             }
         }
     }

@@ -2,7 +2,10 @@
 use lang_frontend::parser::BinaryOperator;
 
 use super::*;
-use crate::ssa::refine::BorrowedElement;
+use crate::ssa::{
+    borrow_result_support::ordinary_local::Policy,
+    refine::{BorrowedElement, element_operand::ResultRead},
+};
 
 /// 已准入的元素操作数：地址求值可能在 index 处离开当前路径。
 pub(in crate::ssa::refine::build) enum ElementRead {
@@ -16,6 +19,16 @@ impl Builder<'_, '_> {
         &mut self,
         operand: ExpressionId,
     ) -> Result<Option<ElementRead>, LoweringError> {
+        if let Some(read) = self.inputs.result_read(operand)
+            && !read.copied
+        {
+            return Ok(Some(
+                match self.result_read_loan(&read, self.span(operand))? {
+                    Some((loan, created)) => ElementRead::Loan((loan, created, vec![operand])),
+                    None => ElementRead::Diverged,
+                },
+            ));
+        }
         let Some(read) = self.inputs.element_operand(operand) else {
             return Ok(None);
         };
@@ -29,6 +42,93 @@ impl Builder<'_, '_> {
                 None => ElementRead::Diverged,
             },
         ))
+    }
+
+    /// SPEC-1521：读出可复制的结果或字段，随即逆序归还结果与来源的借用。
+    pub(in crate::ssa::refine::build) fn copied_result_read(
+        &mut self,
+        expression: ExpressionId,
+        mut read: ResultRead,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        if !read.copied {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
+        // 普通类的可复制叶字段直接从所属对象读出，不单独借用。
+        let leaf = read.fields.last().copied();
+        let owner = match read.fields.len() {
+            0 | 1 => self.expression_type(read.call)?,
+            count => self.c(read.fields[count - 2].ty()),
+        };
+        let heap_leaf = leaf.filter(|_| !self.is_value_class(owner));
+        if heap_leaf.is_some() {
+            read.fields.pop();
+        }
+        let Some((loan, created)) = self.result_read_loan(&read, span)? else {
+            return Ok(Lowered::Diverged);
+        };
+        let op = match heap_leaf {
+            Some(leaf) => ROp::HeapFieldRead {
+                receiver: loan,
+                field: *self
+                    .types
+                    .field_indices
+                    .get(&(owner, leaf.field()))
+                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?,
+            },
+            None => ROp::ReadLoan { loan },
+        };
+        let value = self.typed_value(op, expression)?;
+        for loan in created.into_iter().rev() {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        }
+        Ok(Lowered::Value(value))
+    }
+
+    /// 调用借用函数一次，再沿字段链借到操作数；返回的 loans 含来源借用，须逆序归还。
+    fn result_read_loan(
+        &mut self,
+        read: &ResultRead,
+        span: Span,
+    ) -> Result<Option<(Slot, Vec<Slot>)>, LoweringError> {
+        // 使用处紧跟调用，与受限局部绑定同样只检查实参形状。
+        let Some((mut loan, mut created)) = self.lower_result_call(
+            read.call,
+            read.source,
+            span,
+            Some(Policy::Scoped),
+            None,
+            None,
+        )?
+        else {
+            return Ok(None);
+        };
+        created.push(loan);
+        let mut owner = self.expression_type(read.call)?;
+        for projection in &read.fields {
+            let field = *self
+                .types
+                .field_indices
+                .get(&(owner, projection.field()))
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            let op = if self.is_value_class(owner) {
+                ROp::SharedFieldLoan { base: loan, field }
+            } else {
+                ROp::SharedHeapFieldLoan { base: loan, field }
+            };
+            owner = self.c(projection.ty());
+            let target = self.ssa_type(owner, span)?;
+            loan = self.value(
+                op,
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            created.push(loan);
+        }
+        Ok(Some((loan, created)))
     }
 
     /// 把元素借用登记到运算完成为止，右侧提前退出时由同一清理归还。
@@ -69,7 +169,43 @@ impl Builder<'_, '_> {
         Ok(Some(Lowered::Value(result)))
     }
 
-    pub(super) fn element_loan(
+    /// `inout` 形参的 `List` 元素只能经共享借用读取：下标求值完成后从独占借用取短暂的共享再借用，
+    /// 由调用方随 `created` 归还。其他来源原样返回。
+    pub(in crate::ssa::refine::build) fn list_read_owner(
+        &mut self,
+        owner: Slot,
+        created: &mut Vec<Slot>,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let Some(&EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        }) = self.body.slots.get(owner.0)
+        else {
+            return Ok(owner);
+        };
+        if !matches!(
+            self.types.ssa_types.get(target.index()),
+            Some(crate::ssa::model::SsaTypeKind::SequentialContainer {
+                kind: crate::ssa::model::SequentialContainerKind::List,
+                ..
+            })
+        ) {
+            return Ok(owner);
+        }
+        let shared = self.value(
+            ROp::SharedReborrow { source: owner },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        created.push(shared);
+        Ok(shared)
+    }
+
+    pub(in crate::ssa::refine::build) fn element_loan(
         &mut self,
         element: &BorrowedElement,
         span: Span,
@@ -81,6 +217,8 @@ impl Builder<'_, '_> {
             let symbol = self.named_container_symbol(receiver, span)?;
             let (view, created) = self.view_descriptor_loan(symbol, span)?;
             (view, created, Vec::new())
+        } else if let Some(view) = self.narrowed_view(receiver)? {
+            (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
             let owner = self
                 .borrowed
@@ -93,6 +231,7 @@ impl Builder<'_, '_> {
             let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
                 return Ok(None);
             };
+            self.note_index_receiver(receiver, &loan.1)?;
             loan
         } else if self
             .inputs
@@ -104,6 +243,7 @@ impl Builder<'_, '_> {
             let (loan, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
                 .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+            self.note_index_receiver(receiver, &created)?;
             reads.push(receiver);
             (loan, created, reads)
         } else {
@@ -120,6 +260,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let target = self.ssa_type(self.c(element.element), span)?;
         let place = self.value(
             if element.range {

@@ -45,7 +45,8 @@ impl Checker<'_, '_> {
             return false;
         };
         if !active.insert(ty) {
-            return false;
+            // class 是固定大小的 handle，经容器或 `?` 回到自身合法；其余字段由外层那次检查。
+            return true;
         }
         let nongeneric = matches!(
             self.kind(ty),
@@ -453,6 +454,7 @@ impl Checker<'_, '_> {
                 owner,
                 self.c(projection.ty()),
             )
+            || self.direct_borrowed_this_int_field(expression).is_some()
         {
             self.migrated = true;
         }
@@ -651,13 +653,6 @@ impl Checker<'_, '_> {
             && let Some(projection) = projection
             && projection.kind() == lang_frontend::type_checking::UnitAggregateProjectionKind::Field
         {
-            if matches!(
-                self.kind(value_ty),
-                Some(lang_frontend::type_checking::UnitTypeKind::Nullable(inner))
-                    if self.rc_payload(*inner).is_some()
-            ) {
-                return false;
-            }
             if self.inputs.receiver_field_replace(id, arguments).is_some() {
                 let supported = self.expression(arguments[1].value);
                 self.migrated |= supported;

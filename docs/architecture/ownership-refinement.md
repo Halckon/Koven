@@ -150,7 +150,7 @@ owner binding。既有 loop 内 When 的退出源位置与 pending 清理顺序�
 三份完整原文档逐字节抽为共用 fixture，保留原 native stdout、17 份边界输入及 helper 职责。
 24 个冻结函数的完整入口路由、single/project、输入正逆序和无关 sibling 均有定向验证。
 [共享可空普通类形参](../archive/specs/1082-v1-borrowed-nullable-class-when.md)的双臂 null/else 匹配在原形参槽判空。非空分支的子借用供同步共享调用和直接 Copyable 字段读取，离开该臂时结束。
-调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。
+调用方保留原根。[自有可空普通类](../archive/specs/1099-v1-owned-nullable-class-fields.md)的字段读取与实参借用共用同一项核对，要求主体、赋值代次和非空分支一致。Inout、间接别名和跨循环证明仍受限，借用及 carrier 返回的既有检查保留。具名 MoveOnly 值类、枚举与 Map 借给 `T?` 形参时，`SharedReborrow` 在入口栈槽放一份带存在位的位拷贝，不拥有载荷，也不析构；准入限返回自有结果的调用（[SPEC-1525](../archive/specs/1525-v1-n03-nullable-owner-fields.md)）。
 
 ## Inout 整值替换
 

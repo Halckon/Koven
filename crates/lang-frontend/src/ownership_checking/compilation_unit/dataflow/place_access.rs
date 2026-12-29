@@ -347,10 +347,7 @@ impl Checker<'_> {
                 ActiveLoanTarget::Place(target) => target.overlaps(&canonical),
                 ActiveLoanTarget::This => self.symbol_kind(place.root()) == Some(SymbolKind::Field),
             };
-            // 内层下标移走外层容器时，由随后的元素读取报“已移动”，与单层下标一致。
-            let reported_by_read = access == AccessKind::Move
-                && matches!(loan.owner, ActiveLoanOwner::ElementAddress(_));
-            overlaps && !reported_by_read && loan.conflicts_with(access)
+            overlaps && loan.conflicts_with(access)
         });
         if let Some(conflict) = conflict {
             let message = match access {

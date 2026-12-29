@@ -1,12 +1,13 @@
-//! `MutableMap<K, V>` `.put(k, v)` and `.remove(k)` lowering (owned and `inout` loans).
+//! `MutableMap<K, V>` `.put(k, v)` / `m[k] = v` and `.remove(k)` lowering for owned bindings,
+//! `inout` loans and mutable field projections.
 use lang_frontend::{ast::ExpressionId, ownership_checking::UnitDropPoint, source::Span};
 
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::EntityType,
     refine::{
-        body::{ROp, Slot},
-        build::{Builder, Lowered},
+        body::ROp,
+        build::{Builder, Lowered, container::mutate::MutateTarget},
     },
 };
 
@@ -22,7 +23,6 @@ impl Builder<'_, '_> {
             .typed
             .map_put(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let receiver = descriptor.receiver().expression();
         let key_expr = descriptor.key().expression();
         let Some(key) = self.required_element(key_expr)? else {
             return Ok(Lowered::Diverged);
@@ -42,31 +42,8 @@ impl Builder<'_, '_> {
         if self.move_only(value_ty) {
             self.deliver(value_expr);
         }
-        // The receiver is a stable place. Activate the exclusive loan only after both
-        // arguments have completed, then restore the parent before its last-use drops.
-        if self.inputs.is_field_projection(receiver) {
-            let chain = self.nested_owner_loans(receiver, span)?;
-            let loan = chain
-                .last()
-                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
-                .loan;
-            self.push(
-                ROp::MapPutInout {
-                    loan,
-                    key,
-                    value: val,
-                },
-                Vec::new(),
-                span,
-            )?;
-            for owner in chain.into_iter().rev() {
-                self.end_owner_loan(owner, span)?;
-            }
-            self.drops(UnitDropPoint::AfterExpression(descriptor.receiver()))?;
-        } else {
-            let symbol = self.named_container_symbol(receiver, span)?;
-            if let Some(loan) = self.inout_loan(symbol) {
-                self.end_views_of(symbol, span)?;
+        match self.mutate_target(descriptor.receiver(), span)? {
+            MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::MapPutInout {
                         loan,
@@ -76,8 +53,9 @@ impl Builder<'_, '_> {
                     Vec::new(),
                     span,
                 )?;
-            } else {
-                let owner = self.mutation_owner(receiver, symbol, span)?;
+                self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
+            }
+            MutateTarget::Owned(owner) => {
                 let binding = owner.slot;
                 self.push(
                     ROp::MapPut {
@@ -96,10 +74,9 @@ impl Builder<'_, '_> {
         Ok(Lowered::Unit)
     }
 
-    pub(super) fn map_remove_inout(
+    pub(super) fn map_remove(
         &mut self,
         expression: ExpressionId,
-        loan: Slot,
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let id = self.unit(expression);
@@ -108,17 +85,45 @@ impl Builder<'_, '_> {
             .typed
             .map_remove(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        let symbol = self.named_container_symbol(descriptor.receiver().expression(), span)?;
         let key_expr = descriptor.key().expression();
         let key_loans = self.pending_call_loans.len();
-        let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
-            return Ok(Lowered::Diverged);
+        let map_expr = descriptor.receiver().expression();
+        // 兄弟字段作键时没有求值动作，等接收者独占父对象之后再从中借出。
+        let early_key = if self.sibling_field_key(key_expr, descriptor.key_type(), map_expr) {
+            None
+        } else {
+            let Some(key) = self.map_query_key(key_expr, descriptor.key_type())? else {
+                return Ok(Lowered::Diverged);
+            };
+            Some(key)
         };
-        self.end_views_of(symbol, span)?;
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
-        self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
-        self.end_query_key_loans(key_loans, span)?;
+        match self.mutate_target(descriptor.receiver(), span)? {
+            MutateTarget::Inout { loan, field_loans } => {
+                let key = match early_key {
+                    Some(key) => key,
+                    None => self.sibling_key_loan(key_expr, map_expr, &field_loans)?,
+                };
+                self.push(ROp::MapRemoveInout { loan, key }, vec![removed], span)?;
+                self.end_query_key_loans(key_loans, span)?;
+                self.finish_mutate_field_loans(field_loans, descriptor.receiver(), span)?;
+            }
+            MutateTarget::Owned(owner) => {
+                let key = early_key.ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                let binding = owner.slot;
+                self.push(
+                    ROp::MapRemove {
+                        owner: binding,
+                        key,
+                    },
+                    vec![binding, removed],
+                    span,
+                )?;
+                self.end_query_key_loans(key_loans, span)?;
+                self.finish_mutation(owner, span)?;
+            }
+        }
         self.drops(UnitDropPoint::CallReturn(id))?;
         Ok(Lowered::Value(removed))
     }

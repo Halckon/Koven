@@ -1,3 +1,4 @@
+mod field_loans;
 mod provider;
 
 use crate::test_support::diagnostics::assert_text_eq;

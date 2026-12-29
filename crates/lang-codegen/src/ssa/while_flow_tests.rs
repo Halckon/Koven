@@ -728,7 +728,6 @@ pub(in crate::ssa) mod borrow_value_field_tests {
             "value class Holder(val text: String)\nfun entry() { val holder = Holder(\"text\"); val action: () -> Unit = { -> println(holder.text) }; action() }",
             "value class Holder(val text: String)\nfun view(value: Holder): borrow Holder from value = value\nfun entry() { val holder = Holder(\"text\"); borrow val alias = view(holder); println(alias.text) }",
             "value class Holder<T>(val text: T)\nfun observe(holder: Holder<String>) { println(holder.text) }\nfun entry() { val holder = Holder(\"text\"); observe(holder) }",
-            "value class Inner(val text: String)\nvalue class Outer(val inner: Inner)\nfun observe(outer: Outer) { println(outer.inner.text) }\nfun entry() { val outer = Outer(Inner(\"text\")); observe(outer) }",
         ] {
             assert_eq!(
                 unit(source).err().expect("bounded source rejection").kind,
@@ -736,6 +735,39 @@ pub(in crate::ssa) mod borrow_value_field_tests {
                 "{source}"
             );
         }
+    }
+
+    /// SPEC-1394：途经值类的多层字段逐层借用，打印后逐层归还，不复制。
+    #[test]
+    fn borrow_value_field_nested_string_is_lent_in_place() {
+        let program = unit(
+            "value class Inner(val text: String)\nvalue class Outer(val inner: Inner)\nfun observe(outer: Outer) { println(outer.inner.text) }\nfun entry() { val outer = Outer(Inner(\"text\")); observe(outer) }",
+        )
+        .unwrap();
+        verify_program(&program).unwrap();
+        crate::llvm::render_verified_program(&program).unwrap();
+        let f = named(&program, "observe");
+        let lent = f
+            .instructions
+            .iter()
+            .filter(|i| matches!(i.operation, Operation::SharedFieldLoan { .. }))
+            .map(|i| i.results[0])
+            .collect::<Vec<_>>();
+        assert_eq!(lent.len(), 2);
+        let ended = f
+            .instructions
+            .iter()
+            .filter_map(|i| match i.operation {
+                Operation::BorrowEnd { loan } => Some(EntityId::Loan(loan)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ended, [lent[1], lent[0]]);
+        assert!(
+            !f.instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::StringClone { .. }))
+        );
     }
 
     #[test]

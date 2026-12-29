@@ -145,11 +145,15 @@ fn borrow_call_rebind_does_not_admit_other_call_sources() {
     let nonfield = format!(
         "{PRE}{after}fun main() {{ val list = make(); borrow var cur = list.head; cur = after(cur, 1); if (cur != null) {{ println(\"read\") }} }}\n"
     );
-    // Initialization from a BorrowCall is also outside this assignment slice.
-    let initialization = format!(
-        "{PRE}fun main() {{ val node = Node(1, Node(2, null)); borrow var cur = next(node); if (cur != null) {{ println(\"read\") }} }}\n"
-    );
-    for source in [nonfield, initialization] {
+    for source in [
+        nonfield,
+        format!(
+            "{PRE}fun after(node: Node, extra: Int): borrow Node? from node = node.next\nfun main() {{ val node = Node(1, null); borrow var cur = after(node, 1); if (cur != null) {{ println(\"read\") }} }}\n"
+        ),
+        format!(
+            "{PRE}fun walk(node: Node): Unit {{ borrow var cur = next(node); if (cur != null) {{ println(\"read\") }} }}\nfun main() {{ val node = Node(1, null); walk(node) }}\n"
+        ),
+    ] {
         for project in [false, true] {
             let dir = TempDir::new();
             inputs(dir.path(), &source);
@@ -168,6 +172,39 @@ fn borrow_call_rebind_does_not_admit_other_call_sources() {
             assert!(stderr.contains("UnsupportedNode"), "{stderr}");
             assert_no_output(dir.path());
         }
+    }
+}
+
+// Byte-identical former UnsupportedNode input, then observable nullable
+// payload reads/destruction; the original root stays frozen until the cursor ends.
+#[test]
+fn borrow_call_initializer_forms_fresh_cursor_both_entries() {
+    let original = include_str!("call_initializer.ko.in");
+    assert_eq!(original.len(), 320);
+    let observed = original.replace("class Node(val value: Int, var next: Node?)", "class Node(val value: Int, var next: Node?) { deinit() { println(\"drop ${value}\") } }")
+        .replace("println(\"read\")", "println(\"${cur.value}\")");
+    let empty = observed.replace(
+        "val node = Node(1, Node(2, null))",
+        "val node = Node(1, null)",
+    );
+    for (source, expected) in [
+        (original, b"read\n".as_slice()),
+        (observed.as_str(), b"2\ndrop 1\ndrop 2\n".as_slice()),
+        (empty.as_str(), b"drop 1\n".as_slice()),
+    ] {
+        for project in [false, true] {
+            let dir = TempDir::new();
+            inputs(dir.path(), source);
+            let check = compiler(dir.path(), project, "check", false)
+                .output()
+                .unwrap();
+            assert_eq!(check.status.code(), Some(0), "{check:?}");
+            assert!(
+                check.stdout.is_empty() && check.stderr.is_empty(),
+                "{check:?}"
+            );
+        }
+        assert_both_entries(source, expected);
     }
 }
 

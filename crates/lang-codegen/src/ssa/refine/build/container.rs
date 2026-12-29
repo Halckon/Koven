@@ -22,7 +22,7 @@ use crate::ssa::{
 
 pub(super) mod element_operand;
 mod get_or_null;
-mod mutate;
+pub(super) mod mutate;
 pub(super) mod narrowed_owner;
 mod sequential_membership;
 mod swap;
@@ -116,7 +116,11 @@ impl Builder<'_, '_> {
             ContainerConstructionKind::ListForm => {
                 let mut delivered = Vec::with_capacity(arguments.len());
                 for argument in arguments {
-                    let Some(value) = self.required_element(argument.value)? else {
+                    // SPEC-1523：`null` 元素取元素自己的 `?`，不取外层 `List<E>?` 的。
+                    let element = self.with_expected_nullable(element_ty, span, |this| {
+                        this.required_element(argument.value)
+                    })?;
+                    let Some(value) = element else {
                         return Ok(Lowered::Diverged);
                     };
                     let value = self.adapt(value, argument.value, element_ty)?;
@@ -536,6 +540,8 @@ impl Builder<'_, '_> {
                 )?;
                 (loan, vec![loan], Vec::new())
             }
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            return self.element_loan(&element, receiver_span);
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(None);
@@ -569,8 +575,10 @@ impl Builder<'_, '_> {
     ) -> Result<Lowered, LoweringError> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
-        let (owner, created, field_receivers) = if field_receiver {
-            self.field_projection_loan(receiver, self.span(receiver))?
+        let (owner, mut created, field_receivers) = if field_receiver {
+            let held = self.field_projection_loan(receiver, self.span(receiver))?;
+            self.note_index_receiver(receiver, &held.1)?;
+            held
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
         } else if range {
@@ -591,6 +599,12 @@ impl Builder<'_, '_> {
                 .copied()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
             (owner, Vec::new(), Vec::new())
+        } else if let Some(element) = self.inputs.move_only_element(receiver) {
+            let Some(loan) = self.element_loan(&element, self.span(receiver))? else {
+                return Ok(Lowered::Diverged);
+            };
+            self.note_index_receiver(receiver, &loan.1)?;
+            loan
         } else {
             let Some(owner) = self.required(receiver)? else {
                 return Ok(Lowered::Diverged);
@@ -600,6 +614,7 @@ impl Builder<'_, '_> {
         let Some(index) = self.lower_element_read_index(descriptor, &created, span)? else {
             return Ok(Lowered::Diverged);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element_ty = self.c(descriptor.element_type());
         let element = self.ssa_type(element_ty, span)?;
         let place = self.value(
@@ -705,6 +720,7 @@ impl Builder<'_, '_> {
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.note_index_receiver(receiver, &created)?;
             reads.push(receiver);
             (owner, created, reads)
         } else if self.inputs.move_only_element(receiver).is_some() {
@@ -713,6 +729,7 @@ impl Builder<'_, '_> {
             else {
                 return Ok(None);
             };
+            self.note_index_receiver(receiver, &outer.1)?;
             outer
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
@@ -744,6 +761,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let element = self.ssa_type(parameter, span)?;
         let arg_span = self.span(expression);
         let place = self.value(

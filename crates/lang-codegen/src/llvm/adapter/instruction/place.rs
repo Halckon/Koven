@@ -72,7 +72,10 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
                         instruction.results.len(),
                     ));
                 };
-                let pointer = self.access(crate::ssa::model::PlaceAccess::Loan(*source))?;
+                let mut pointer = self.access(crate::ssa::model::PlaceAccess::Loan(*source))?;
+                if matches!(instruction.operation, Operation::SharedReborrow { .. }) {
+                    pointer = self.tagged_nullable_view(*source, *result, pointer)?;
+                }
                 self.loans.insert(*result, pointer);
             }
             Operation::NullableWrap { owner, .. } => {
@@ -260,5 +263,41 @@ impl<'ctx, 'llvm, 'ssa, 'functions, 'sources>
             }
         }
         Ok(())
+    }
+
+    /// SPEC-1525：`T` 借作带存在位的 `T?` 时，在栈上放一份带存在位的位拷贝供被调方读取。
+    /// 同类型或同布局的再借用原样返回来源地址；拷贝不拥有载荷，不产生析构。
+    fn tagged_nullable_view(
+        &self,
+        source: crate::ssa::model::LoanId,
+        result: crate::ssa::model::LoanId,
+        pointer: inkwell::values::PointerValue<'ctx>,
+    ) -> Result<inkwell::values::PointerValue<'ctx>, LlvmAdapterError> {
+        let target = |loan| match self.function.entity(EntityId::Loan(loan)).map(|e| e.ty) {
+            Some(EntityType::Loan { target, .. }) => Ok(target),
+            _ => Err(LlvmAdapterError::InvalidSsa(
+                "shared reborrow operand is not a loan".to_owned(),
+            )),
+        };
+        let (actual, nullable) = (target(source)?, target(result)?);
+        if actual == nullable || self.module.tagged_nullable_payload(nullable) != Some(actual) {
+            return Ok(pointer);
+        }
+        let types = self.dependencies.type_map;
+        let storage = types.basic_type(nullable)?.into_struct_type();
+        let slot = self.entry_alloca(storage.into(), "nullable.view")?;
+        let present = self
+            .builder
+            .build_struct_gep(storage, slot, 0, "nullable.view.present")?;
+        self.builder
+            .build_store(present, self.context.bool_type().const_int(1, false))?;
+        let payload = self
+            .builder
+            .build_struct_gep(storage, slot, 1, "nullable.view.payload")?;
+        let value =
+            self.builder
+                .build_load(types.basic_type(actual)?, pointer, "nullable.view.value")?;
+        self.builder.build_store(payload, value)?;
+        Ok(slot)
     }
 }

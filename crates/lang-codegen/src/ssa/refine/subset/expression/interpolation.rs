@@ -36,7 +36,7 @@ impl Checker<'_, '_> {
                         && self
                             .inputs
                             .borrowed_case_field(self.id(self.ungrouped(expression)))
-                            .is_some_and(|field| self.borrowed_cases.contains(&field.case)))
+                            .is_some_and(|field| self.active_borrowed_case(&field)))
                     || self
                         .string_proof_operand(expression)
                         .unwrap_or_else(|| self.expression(expression))

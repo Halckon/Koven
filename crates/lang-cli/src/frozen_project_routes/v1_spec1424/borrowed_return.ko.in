@@ -1,0 +1,12 @@
+class Record(val ids: MutableList<Int>)
+fun matches(row: Record, key: Int): Boolean {
+    borrow val ids = row.ids
+    for (id in ids) {
+        if (key == id) return true
+    }
+    return false
+}
+fun main(): Unit {
+    val r = Record(mutableListOf(1,2))
+    if (matches(r,2)) println("found")
+}

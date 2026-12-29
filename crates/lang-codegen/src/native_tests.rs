@@ -47,6 +47,8 @@ pub(crate) mod sequential_for_tests;
 #[path = "native_boxed_enum_tests.rs"]
 pub(crate) mod boxed_enum_tests;
 
+#[path = "native_container_equality_tests.rs"]
+mod container_equality_tests;
 #[path = "native_map_tests.rs"]
 mod map_tests;
 

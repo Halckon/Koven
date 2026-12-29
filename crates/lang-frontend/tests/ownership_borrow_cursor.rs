@@ -790,3 +790,205 @@ fn cursor_rebind_call_keeps_existing_root_and_noncontinuation_diagnostics() {
         "next(node)",
     );
 }
+
+#[test]
+fn cursor_call_initializer_publishes_actual_fresh_root_and_field_origin() {
+    use lang_frontend::{
+        name_resolution::UnitReferenceTarget,
+        ownership_checking::{
+            BorrowBindingStorage, LoanKind, UnitDropPoint, UnitDropTarget, UnitLoanTarget,
+        },
+        type_checking::{BorrowReturnOrigin, ParameterMode, UnitCallTarget},
+    };
+    let text = include_str!("../../lang-cli/tests/borrow_cursor_cli/call_initializer.ko.in");
+    let mut sources = SourceMap::new();
+    let source = sources.add_source("cursor-initial.ko", text).unwrap();
+    let parsed = parse_file(&sources, &lex(&sources, source).unwrap()).unwrap();
+    let (environment, types) = standard_environments();
+    for rooted in [false, true] {
+        let inputs = [if rooted {
+            SourceUnitInput::new("root", "cursor-initial.ko", source, &parsed)
+        } else {
+            SourceUnitInput::memory_document(source, &parsed)
+        }];
+        let index = index_compilation_unit(&sources, &inputs).unwrap();
+        let names = resolve_compilation_unit_names(&sources, &inputs, &index, &environment)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let typed = check_compilation_unit_types(&sources, &inputs, &names, &types)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let owned =
+            check_compilation_unit_ownership(&sources, &inputs, &names, &types, &typed).unwrap();
+        assert!(
+            owned.diagnostics().is_empty() && owned.deferred().is_empty(),
+            "{owned:?}"
+        );
+        assert!(owned.clone().validate().is_ok());
+        let [binding] = owned.borrow_results().bindings() else {
+            panic!("one actual cursor binding");
+        };
+        let unit = binding.binding().source_unit();
+        assert!(binding.is_cursor());
+        assert_eq!(binding.storage(), BorrowBindingStorage::BorrowedStorage);
+        assert_eq!(binding.parent(), None);
+        assert!(owned.borrow_results().rebinds().is_empty());
+        let UnitLoanTarget::Place(root) = binding.origin() else {
+            panic!("whole-root cursor");
+        };
+        assert!(root.is_root());
+        let ast = parsed.ast();
+        let span = |id: lang_frontend::type_checking::UnitExpressionId| {
+            assert_eq!(id.source_unit(), unit);
+            ast.expressions().get(id.expression()).unwrap().span()
+        };
+        let source_loan = binding
+            .source_loan()
+            .expect("actual initializer source loan");
+        assert_eq!(binding.initializer(), source_loan.call());
+        assert_eq!(sources.slice(span(source_loan.call())), Ok("next(node)"));
+        assert_eq!(sources.slice(span(source_loan.argument())), Ok("node"));
+        let [reference] = names
+            .names()
+            .references_at(unit, span(source_loan.argument()))
+        else {
+            panic!("one actual local operand");
+        };
+        assert_eq!(
+            reference.target(),
+            &UnitReferenceTarget::Symbol(root.root())
+        );
+        assert!(
+            owned
+                .formed_owned_locals()
+                .binary_search(&root.root())
+                .is_ok()
+        );
+        let declared_root = &names.names().source_units()[unit.index()]
+            .resolution()
+            .symbols()[root.root().symbol().index()];
+        assert_eq!(sources.slice(declared_root.span()), Ok("node"));
+        let call = typed.types().call(source_loan.call()).unwrap();
+        let UnitCallTarget::Declaration(target) = call.target() else {
+            panic!("static borrow return");
+        };
+        let [mapping] = call.arguments() else {
+            panic!("one actual formal");
+        };
+        assert_eq!(
+            (
+                mapping.argument_index(),
+                mapping.parameter_index(),
+                mapping.mode()
+            ),
+            (0, 0, ParameterMode::Borrow)
+        );
+        let signature = typed
+            .types()
+            .signatures()
+            .declaration(target)
+            .unwrap()
+            .callable()
+            .unwrap();
+        let [formal] = signature.parameters() else {
+            panic!("one declared formal");
+        };
+        let contract = signature.borrow_return().unwrap();
+        assert_eq!(contract.origin(), BorrowReturnOrigin::Parameter(0));
+        assert_eq!(
+            call.borrow_return().unwrap().marker_span(),
+            contract.marker_span()
+        );
+        let [return_origin] = owned.borrow_return_origins() else {
+            panic!("one actual returned field");
+        };
+        assert_eq!(return_origin.declaration_span(), contract.marker_span());
+        assert_eq!(
+            sources.slice(span(return_origin.expression())),
+            Ok("node.next")
+        );
+        let UnitLoanTarget::Place(field) = return_origin.origin() else {
+            panic!("actual field source");
+        };
+        assert_eq!(field.root(), formal.symbol().unwrap());
+        let projected = typed
+            .types()
+            .aggregate_projection(return_origin.expression())
+            .unwrap();
+        assert_eq!(field.as_field_path(), Some(&[projected.field()][..]));
+        let [loan] = owned
+            .loans()
+            .iter()
+            .filter(|loan| loan.call() == source_loan.call())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual initializer loan");
+        };
+        assert_eq!(loan.kind(), LoanKind::Shared);
+        assert_eq!(loan.target(), binding.origin());
+        assert_eq!(loan.argument(), source_loan.argument());
+        assert!(owned.call_site_was_entered(source_loan.call()));
+        assert!(owned.call_argument_completed(source_loan.argument()));
+        assert_eq!(owned.call_may_dispatch(source_loan.call()), Some(true));
+        let [end] = owned
+            .borrow_results()
+            .ends()
+            .iter()
+            .filter(|row| row.binding() == binding.binding())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual cursor retirement");
+        };
+        let UnitDropPoint::AfterStatement(stmt) = end.point() else {
+            panic!("lexical statement retirement, not call return: {end:?}");
+        };
+        assert_eq!(stmt.source_unit(), unit);
+        let end_span = ast.statements().get(stmt.statement()).unwrap().span();
+        assert_eq!(
+            sources.slice(end_span),
+            Ok(r#"if (cur != null) { println("read") }"#)
+        );
+        assert!(end_span.start() > span(source_loan.call()).end());
+        let [drop] = owned
+            .drops()
+            .iter()
+            .filter(|row| row.target() == UnitDropTarget::Named(root.root()))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one real owner retirement");
+        };
+        // The root cannot retire before the cursor. Accept only the same
+        // final authored If statement or its enclosing ordinary body exit.
+        let UnitDropPoint::AfterStatement(drop_stmt) = drop.point() else {
+            panic!("actual lexical root retirement: {drop:?}");
+        };
+        assert_eq!(drop_stmt.source_unit(), unit);
+        assert_eq!(drop.value_origin(), declared_root.span());
+        if drop_stmt != stmt {
+            let body = ast.statements().get(drop_stmt.statement()).unwrap();
+            assert!(
+                matches!(body.payload(), lang_frontend::parser::Statement::Block { elements } if elements.last() == Some(&stmt.statement()))
+            );
+            assert!(body.span().start() < end_span.start() && body.span().end() >= end_span.end());
+        }
+        println!(
+            "BR-X03a rooted={rooted} binding={binding:?} loan={loan:?} end={end:?} owner_drop={drop:?}"
+        );
+    }
+}
+
+#[test]
+fn cursor_call_initializer_keeps_root_write_and_foreign_rebind_diagnostics() {
+    rejects(
+        "fun f(): Unit { var node = Node(1, Node(2, null)); borrow var cur = next(node); node.next = null; peek(cur) }",
+        "L0135",
+        "node.next",
+    );
+    rejects(
+        "fun f(): Unit { val node = Node(1, Node(2, null)); val other = Node(3, null); borrow var cur = next(node); cur = next(other); peek(cur) }",
+        "L0162",
+        "next(other)",
+    );
+}

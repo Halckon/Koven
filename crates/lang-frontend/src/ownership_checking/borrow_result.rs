@@ -359,6 +359,33 @@ impl<E: Copy, S: Copy, T, P: Copy> BorrowCallUseFact<E, S, T, P> {
     }
 }
 
+/// 借用结果在一次插值、比较或成员读取中的同步只读使用；来源借用持续到 `consumer` 完成。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorrowReadFact<E, T> {
+    pub(crate) consumer: E,
+    pub(crate) operand: E,
+    pub(crate) source_loan: BorrowSourceLoan<E>,
+    pub(crate) origin: T,
+}
+impl<E: Copy, T> BorrowReadFact<E, T> {
+    /// 持有来源借用的运算、字符串或成员表达式。
+    pub const fn consumer(&self) -> E {
+        self.consumer
+    }
+    /// 使用处的源码操作数，含分组括号与只读成员链。
+    pub const fn operand(&self) -> E {
+        self.operand
+    }
+    /// 被结果继续持有的原始来源 loan；其 `call` 即借用结果调用。
+    pub const fn source_loan(&self) -> BorrowSourceLoan<E> {
+        self.source_loan
+    }
+    /// 来源的 canonical lease。
+    pub const fn origin(&self) -> &T {
+        &self.origin
+    }
+}
+
 // Original Unit checker witness, internal until confirmed by the owning product.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClosedRangeJoin<E, S, P> {
@@ -544,6 +571,7 @@ pub struct BorrowResultFacts<E, S, T, P> {
     pub(crate) range_returns: Vec<RangeReturnOriginFact<E, T>>,
     pub(crate) range_uses: Vec<RangeUseFact<E, T>>,
     pub(crate) call_uses: Vec<BorrowCallUseFact<E, S, T, P>>,
+    pub(crate) reads: std::collections::BTreeMap<E, BorrowReadFact<E, T>>,
 }
 impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
     fn default() -> Self {
@@ -563,13 +591,18 @@ impl<E, S, T, P> Default for BorrowResultFacts<E, S, T, P> {
             range_returns: Vec::new(),
             range_uses: Vec::new(),
             call_uses: Vec::new(),
+            reads: std::collections::BTreeMap::new(),
         }
     }
 }
 impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
     /// Merge checker-side facts for one source. The planner publishes the
     /// authoritative end rows separately after validating actual exits.
-    pub(crate) fn append_checked_source(&mut self, source: Self) {
+    pub(crate) fn append_checked_source(&mut self, source: Self)
+    where
+        E: Ord,
+    {
+        self.reads.extend(source.reads);
         self.range_returns.extend(source.range_returns);
         self.range_uses.extend(source.range_uses);
         self.call_uses.extend(source.call_uses);
@@ -591,6 +624,10 @@ impl<E, S, T, P> BorrowResultFacts<E, S, T, P> {
     /// 源码求值顺序的普通借用结果同步消费及明确终止证明。
     pub fn call_uses(&self) -> &[BorrowCallUseFact<E, S, T, P>] {
         &self.call_uses
+    }
+    /// 以借用结果调用为键的同步只读使用。
+    pub fn reads(&self) -> &std::collections::BTreeMap<E, BorrowReadFact<E, T>> {
+        &self.reads
     }
     /// 源码顺序的 shared 结果绑定。
     pub fn bindings(&self) -> &[BorrowBindingFact<E, S, T>] {

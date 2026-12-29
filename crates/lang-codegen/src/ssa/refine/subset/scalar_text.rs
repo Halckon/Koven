@@ -517,52 +517,65 @@ impl Checker<'_, '_> {
             if let Some(ok) = self.string_proof_operand(expression) {
                 return ok;
             }
-            let root = self.id(self.ungrouped(expression));
-            if let Some(field) = self.inputs.borrowed_case_field(root) {
-                let admitted = self.borrowed_cases.contains(&field.case)
-                    && self
-                        .inputs
-                        .shared_field_operand_target(binary, expression)
-                        .is_some();
-                self.migrated |= admitted;
-                return admitted;
-            }
-            if self
-                .inputs
-                .has_shared_field_operand_loan(binary, expression)
-            {
-                let projection = self
-                    .inputs
-                    .typed
-                    .aggregate_projection(self.id(self.ungrouped(expression)));
-                let admitted = if let Some(ok) =
-                    projection.and_then(|projection| self.borrowed_enum_payload(projection))
-                {
-                    ok && self
-                        .expression_type(expression)
-                        .is_some_and(|ty| self.string(ty))
-                } else {
-                    self.shared_field_read_type(expression, None)
-                        .is_some_and(|ty| self.string(ty))
-                };
-                self.migrated |= admitted;
-                return admitted;
-            }
-            // `mk().name == other`：字段借自调用结果，父对象保留到运算完成后由前端清理。
-            if let Some(&lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)) =
-                self.inputs.shared_field_operand_target(binary, expression)
-            {
-                let admitted = self
-                    .shared_field_read_type(expression, Some(parent))
-                    .is_some_and(|ty| self.string(ty));
-                if admitted {
-                    self.temporary_field_parents.insert(parent);
-                }
-                self.migrated |= admitted;
-                return admitted;
+            if let Some(ok) = self.shared_field_operand(binary, expression, Self::string) {
+                return ok;
             }
         }
         self.expression(expression)
+    }
+
+    /// 二元运算就地借用的 `owner.field`；`None` 表示操作数没有登记字段借用。
+    pub(super) fn shared_field_operand(
+        &mut self,
+        binary: ExpressionId,
+        expression: ExpressionId,
+        accepts: impl Fn(&Self, UnitTypeId) -> bool,
+    ) -> Option<bool> {
+        let root = self.id(self.ungrouped(expression));
+        if let Some(field) = self.inputs.borrowed_case_field(root) {
+            let admitted = self.active_borrowed_case(&field)
+                && self
+                    .inputs
+                    .shared_field_operand_target(binary, expression)
+                    .is_some();
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        if self
+            .inputs
+            .has_shared_field_operand_loan(binary, expression)
+        {
+            let projection = self
+                .inputs
+                .typed
+                .aggregate_projection(self.id(self.ungrouped(expression)));
+            let admitted = if let Some(ok) =
+                projection.and_then(|projection| self.borrowed_enum_payload(projection))
+            {
+                ok && self
+                    .expression_type(expression)
+                    .is_some_and(|ty| accepts(self, ty))
+            } else {
+                self.shared_field_read_type(expression, None)
+                    .is_some_and(|ty| accepts(self, ty))
+            };
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        // `mk().name == other`：字段借自调用结果，父对象保留到运算完成后由前端清理。
+        if let Some(&lang_frontend::ownership_checking::UnitLoanTarget::Temporary(parent)) =
+            self.inputs.shared_field_operand_target(binary, expression)
+        {
+            let admitted = self
+                .shared_field_read_type(expression, Some(parent))
+                .is_some_and(|ty| accepts(self, ty));
+            if admitted {
+                self.temporary_field_parents.insert(parent);
+            }
+            self.migrated |= admitted;
+            return Some(admitted);
+        }
+        None
     }
 
     /// The caller has selected a String operation that reads through a shared proof.
@@ -618,7 +631,7 @@ impl Checker<'_, '_> {
             return None;
         }
         if let Some(field) = self.inputs.borrowed_case_field(id) {
-            let active = self.borrowed_cases.contains(&field.case);
+            let active = self.active_borrowed_case(&field);
             self.migrated |= active;
             return active.then_some(field_ty);
         }
@@ -692,15 +705,24 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        let is_field = self.class_field(parent_ty, projection.field())
-            || ((self.value_class(parent_ty) || self.move_value_class(parent_ty))
-                && self.value_signature(parent_ty).is_some_and(|(nominal, _)| {
+        self.nominal_field(parent_ty, projection.field())
+            .then_some(field_ty)
+    }
+
+    /// `field` 属于这个普通类或值类。
+    pub(super) fn nominal_field(
+        &self,
+        parent: UnitTypeId,
+        field: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> bool {
+        self.class_field(parent, field)
+            || ((self.value_class(parent) || self.move_value_class(parent))
+                && self.value_signature(parent).is_some_and(|(nominal, _)| {
                     nominal
                         .fields()
                         .iter()
-                        .any(|candidate| candidate.symbol() == projection.field())
-                }));
-        is_field.then_some(field_ty)
+                        .any(|candidate| candidate.symbol() == field)
+                }))
     }
 
     pub(super) fn numeric_for(

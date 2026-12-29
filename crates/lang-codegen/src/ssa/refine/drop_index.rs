@@ -12,6 +12,7 @@ mod factory_callee;
 mod forwarded_sources;
 #[cfg(test)]
 pub(super) mod guarded_capture_work;
+mod map_direct_key;
 #[cfg(test)]
 mod nullable_when_work;
 mod r05_typed;
@@ -79,6 +80,7 @@ pub(in crate::ssa) struct RefineDropIndex {
     temporary_unwinds: OnceCell<TemporaryUnwindIndex>,
     fresh_non_null_uses: OnceCell<HashMap<UnitExpressionId, usize>>,
     exact_call_loans: OnceCell<exact_call_loans::Rows>,
+    map_direct_keys: RefCell<HashMap<(SourceUnitId, SourceId), map_direct_key::SourceRows>>,
     argument_contracts: OnceCell<argument_contracts::Rows>,
     value_deliveries: OnceCell<argument_contracts::Rows>,
     factory_temporary_drops: OnceCell<factory_callee::Rows>,
@@ -271,7 +273,7 @@ impl super::RefineInputs<'_> {
         }
     }
 
-    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定或借用形参、载荷为 MoveOnly：
+    /// `when (x) { null -> …; else -> … }` 的主体是自有绑定、借用形参或循环元素，载荷为 MoveOnly：
     /// 与 `if (x == null) … else …` 等价，非空分支沿用普通判空视图，不需要专用的使用事实。
     pub(super) fn ordinary_when(&self, control: UnitExpressionId) -> bool {
         use lang_frontend::type_checking::{
@@ -304,7 +306,10 @@ impl super::RefineInputs<'_> {
                     && match descriptor.source_category() {
                         OwnedRoot => true,
                         // `Box<T>?` 的借用没有可用的判空视图，仍走原有白名单。
-                        BorrowRoot => mode == Some(ParameterMode::Borrow) && !boxed,
+                        BorrowRoot => {
+                            (mode == Some(ParameterMode::Borrow) || self.lends_shared_storage(root))
+                                && !boxed
+                        }
                         _ => false,
                     }
             })

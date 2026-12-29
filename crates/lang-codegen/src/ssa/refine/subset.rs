@@ -35,6 +35,8 @@ mod safe_call;
 mod safe_member;
 mod scalar_text;
 mod scoped_transfer;
+#[cfg(test)]
+pub(in crate::ssa) use scoped_transfer::assert_lines_action_mutations;
 mod selected_string_output;
 mod shared_string_scalar_forward;
 mod source_function_identity;
@@ -756,7 +758,6 @@ impl Checker<'_, '_> {
     fn expression_type(&self, expression: ExpressionId) -> Option<UnitTypeId> {
         self.expression_type_of(self.id(expression))
     }
-
     /// Typed facts carry template types; a generic instance reads them concretely.
     fn expression_type_of(&self, id: UnitExpressionId) -> Option<UnitTypeId> {
         self.inputs.concrete_expression_type(id)
@@ -768,7 +769,6 @@ impl Checker<'_, '_> {
             .symbol_type(symbol)
             .and_then(|ty| self.inputs.concrete(ty))
     }
-
     /// The concrete identity of a type carried by a typed descriptor; unresolvable types
     /// stay as they are and match no concrete rule.
     fn c(&self, ty: UnitTypeId) -> UnitTypeId {

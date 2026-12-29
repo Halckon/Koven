@@ -374,6 +374,10 @@ impl Watch {
         let callback_site = if checker.mixed_loop.is_some()
             && expected.is_some_and(|guard| {
                 guard.role == TransferExit::Continue
+                    || (guard.role == TransferExit::Break
+                        && peer.is_some()
+                        && second_peer.is_none()
+                        && entry.values.len() == 1)
                     || (peer.is_some()
                         && second_peer.is_some()
                         && paired_site.is_some()
@@ -640,13 +644,6 @@ impl Watch {
         }
     }
 
-    // The existing one-peer/ordinary callback contract remains Continue-only.
-    // The new explicit exit is confined to the authenticated same-round sandwich.
-    fn retained_callback_transfer_allowed(&self, role: TransferExit) -> bool {
-        role == TransferExit::Continue
-            || (self.peer.is_some() && self.second_peer.is_some() && self.outer.is_none())
-    }
-
     pub(in crate::ownership_checking::compilation_unit::dataflow) fn observe_transfer(
         &mut self,
         checker: &Checker<'_>,
@@ -673,7 +670,7 @@ impl Watch {
             return;
         };
         if let Some(outer) = &self.composite_outer
-            && (role != TransferExit::Continue
+            && (!matches!(role, TransferExit::Continue | TransferExit::Break)
                 || !self.callback_retained
                 || !outer.matches_exit(state))
         {

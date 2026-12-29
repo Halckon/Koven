@@ -83,18 +83,6 @@ fun entry(inout subject: Node?): Unit { when (subject) { null -> {}; else -> {} 
         green_span: (24, 44),
     },
     Negative {
-        name: "ordinary-field",
-        text: r#"class Node {}
-class Holder(val value: Node?)
-fun entry(holder: Holder): Unit { when (holder.value) { null -> {}; else -> {} } }
-"#,
-        stage: "lower",
-        code: "UnsupportedNode",
-        // Ordinary nullable class fields now have layouts; field-When stays unsupported.
-        // Reject at the exact whole When before evaluating its field subject.
-        green_span: (79, 125),
-    },
-    Negative {
         name: "container-element",
         text: r#"class Node {}
 fun entry(items: List<Node?>): Unit { when (items[0]) { null -> {}; else -> {} } }
@@ -221,16 +209,5 @@ fun entry(own subject: Node?): Unit { pair(subject, when (subject) { null -> Nod
         stage: "ownership",
         code: "L0135",
         green_span: (157, 164),
-    },
-    // Direct owner-parameter T? has an existing layout; this isolates the When-field gate.
-    Negative {
-        name: "generic-nullable-field",
-        text: r#"class Node {}
-class Holder<T>(val value: T?)
-fun entry(holder: Holder<Node>): Unit { when (holder.value) { null -> {}; else -> {} } }
-"#,
-        stage: "lower",
-        code: "UnsupportedNode",
-        green_span: (85, 131),
     },
 ];

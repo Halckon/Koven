@@ -1,6 +1,8 @@
 use lang_frontend::{
     source::Span,
-    type_checking::{CompilationUnitTypes, IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind},
+    type_checking::{
+        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind,
+    },
 };
 
 use super::{UnitTypeLowering, is_floating_map_key, lowering_error};
@@ -10,6 +12,66 @@ use crate::ssa::{
 };
 
 impl UnitTypeLowering {
+    /// 在登记任何布局之前声明 Map 结果类型：`V` 的布局可能经 `List<V?>` 先到达 `V?`。
+    pub(in crate::ssa::unit_lower) fn reserve_map_result(
+        &mut self,
+        typed: &CompilationUnitTypes,
+        ty: UnitTypeId,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty) else {
+            return Err(lowering_error(LoweringErrorKind::MissingFact, span));
+        };
+        // A Map producer must use the existing String? niche ABI of the Unit.
+        if !matches!(
+            typed.types().get(*inner),
+            Some(
+                UnitTypeKind::Builtin(BuiltinType::String)
+                    | UnitTypeKind::Intrinsic {
+                        constructor: IntrinsicTypeConstructor::Map
+                            | IntrinsicTypeConstructor::MutableMap,
+                        ..
+                    }
+            )
+        ) {
+            self.map_result_types.insert(ty);
+        }
+        Ok(())
+    }
+
+    pub(in crate::ssa) fn intern_map_result(
+        &mut self,
+        module: &mut Module,
+        typed: &CompilationUnitTypes,
+        ty: UnitTypeId,
+        span: Span,
+    ) -> Result<SsaTypeId, LoweringError> {
+        self.reserve_map_result(typed, ty, span)?;
+        self.intern(module, typed, ty, span)
+    }
+
+    pub(super) fn intern_reserved_map_result(
+        &mut self,
+        module: &mut Module,
+        typed: &CompilationUnitTypes,
+        ty: UnitTypeId,
+        inner: UnitTypeId,
+        span: Span,
+    ) -> Result<SsaTypeId, LoweringError> {
+        let inner = self.intern_inner(module, typed, inner, span)?;
+        let result = if matches!(
+            module.type_kind(inner),
+            Some(SsaTypeKind::HeapOwner { .. } | SsaTypeKind::SharedOwner { .. })
+        ) {
+            module.add_nullable_handle_type(inner)
+        } else {
+            module.add_map_result_type(inner)
+        }
+        .map_err(|_| lowering_error(LoweringErrorKind::UnsupportedNode, span))?;
+        // 递归的 `V` 已经登记过同一结果；其他布局仍判为身份冲突。
+        self.record_type_identity(ty, result, span)
+    }
+
     pub(super) fn intern_map(
         &mut self,
         module: &mut Module,

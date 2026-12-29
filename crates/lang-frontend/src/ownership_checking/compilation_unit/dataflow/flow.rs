@@ -40,8 +40,6 @@ pub(super) enum ActiveLoanOwner {
     Call(UnitExpressionId),
     /// 比较或拼接的操作数，保持到运算完成；插值借用的元素保持到整个字符串完成。
     BinaryRead(UnitExpressionId),
-    /// `xss[i][j]` 的外层元素 place，保持到内层下标求值结束。
-    ElementAddress(UnitExpressionId),
     /// `when` 主体，保持到每个候选表达式求值结束。
     WhenSubject(UnitExpressionId),
     BorrowBinding(UnitSymbolId),
@@ -80,6 +78,8 @@ pub(super) struct State {
     pub(super) moved: BTreeMap<UnitSymbolId, Span>,
     pub(super) this_moved: Option<Span>,
     pub(super) loans: Vec<ActiveLoan>,
+    /// 由外到内，正在求值下标的投影接收者。
+    pub(super) index_receivers: Vec<super::index_receiver::IndexReceiver>,
     pub(super) selected_range_transport:
         Option<super::inline_range_custody::nested_range_binding::Transport>,
     pub(super) closures: BTreeMap<UnitSymbolId, BTreeSet<UnitExpressionId>>,
@@ -208,6 +208,7 @@ pub(super) fn merge_state(target: &mut State, source: State) {
             target.loans.push(loan);
         }
     }
+    target.merge_index_receivers(source.index_receivers);
     for (symbol, origins) in source.closures {
         target.closures.entry(symbol).or_default().extend(origins);
     }

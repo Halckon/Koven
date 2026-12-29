@@ -41,3 +41,10 @@ Guide 03 表格中「现行前端拒绝 `Unit`」一句描述的是实现状态�
 - 释放：`native_nullable_string_keys_release_each_key_and_query_once`（10 次分配）与 `native_present_owned_values_serve_as_nullable_keys_once`（14 次分配，含求值中提前返回）在 `-O0` 与 `-O2` 下逐指针核对，各释放一次。
 - 旧分支 10 个程序中 9 个通过；余下一个使用裸 `null in map`，按上文保留 L0083。
 - kani 证明 `verify_codegen_map_key_kind_exhaustive` 通过。
+
+## 后续更新（2026-12-28）
+
+在合入 #997、#999、#1002 后的 `feature/v1-batch28` 上实测，“显式边界”中有两条已不符合现状：
+
+- `when (key) { in map -> }` 的可空键不限于 `Int?`：`Long?`、`Boolean?`、`Char?`、可空且可复制的值类与枚举（含带载荷的 case）都可用，null 主体能命中 null 键。`String?`、可空的 MoveOnly 值类，以及 `IntRange`（可空与否）作键时仍报 `UnsupportedNode`；`if (key in map)` 可用于 `IntRange?`。
+- 以 MoveOnly 字段作查询键已接通，由 [SPEC-1424](1424-v1-survey-repairs.md) 与 [SPEC-1392](1392-v1-field-containers.md) 完成：`m[h.name]` 可用于 `String`、`String?`、值类与枚举键。

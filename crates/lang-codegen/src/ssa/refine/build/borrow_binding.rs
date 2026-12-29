@@ -1,4 +1,6 @@
 //! Local borrow binding initialization, statement loan-tag dispatch, and receipt retirement.
+mod owned_field;
+
 use super::*;
 use crate::ssa::{
     borrow_result_support::ordinary_local,
@@ -374,7 +376,11 @@ impl Builder<'_, '_> {
                 return Ok(declared);
             }
             self.child_initializer(symbol, initializer, fact.parent(), span)?;
-            let Some(lowered) = self.lower_result_place(initializer, span)? else {
+            let lowered = match self.owned_field_place(initializer, span)? {
+                Some(lowered) => Some(lowered),
+                None => self.lower_result_place(initializer, span)?,
+            };
+            let Some(lowered) = lowered else {
                 return Ok(Lowered::Diverged);
             };
             let (loan, created) = self.rebase_cursor_alias(symbol, initializer, lowered, span)?;
@@ -389,7 +395,7 @@ impl Builder<'_, '_> {
             return Ok(Lowered::Unit);
         };
         if self.inputs.is_cursor(symbol) {
-            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+            return self.cursor_call_declaration(&fact, span);
         }
         self.note_cursor_result(symbol, source.argument().expression())?;
         self.body.binding_plans.activate(symbol, id, source, span)?;
@@ -513,9 +519,7 @@ impl Builder<'_, '_> {
         point: UnitDropPoint,
         span: Span,
     ) -> Result<bool, LoweringError> {
-        use lang_frontend::ownership_checking::{
-            UnitIterationCleanupAction as Action, UnitLoanTarget,
-        };
+        use lang_frontend::ownership_checking::UnitIterationCleanupAction as Action;
         if self.loops.is_empty() || self.result_source_loans.is_empty() {
             return Ok(false);
         }
@@ -532,19 +536,14 @@ impl Builder<'_, '_> {
             let Some(frame) = self.loops.iter().find(|f| f.statement == *statement) else {
                 continue;
             };
-            let Some(seq) = frame.seq_for else { continue };
-            let Some(plan) = self.inputs.ordinary_iteration(*statement) else {
+            if frame.seq_for.is_some_and(|seq| seq.range_source.is_some()) {
                 continue;
-            };
-            let Some(UnitLoanTarget::Place(place)) = plan.source() else {
-                continue;
-            };
-            if place.is_root()
-                && seq.source_view.is_none()
-                && seq.range_source.is_none()
-                && self.result_source_loans.contains_key(&place.root())
+            }
+            // 来源可以是别名本身，也可以是它的字段或元素；Map 循环同样先归还来源。
+            if let Some(alias) = self.iteration_source_symbol(*statement)?
+                && self.result_source_loans.contains_key(&alias)
             {
-                last_use.insert(place.root(), index + 1);
+                last_use.insert(alias, index + 1);
             }
         }
         let ends = self.inputs.owned.borrow_results().ends();

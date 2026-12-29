@@ -673,7 +673,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
     }
 
     #[test]
-    fn named_nested_element_borrow_lowers_through_the_outer_element() {
+    fn named_nested_element_borrow_lowers_with_its_exact_place() {
         use lang_frontend::{
             ownership_checking::{ElementIndexIdentity, LoanKind, UnitLoanTarget},
             type_checking::complete_compilation_unit_types,
@@ -716,7 +716,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
                 ElementIndexIdentity::Known(1)
             ]
         );
-        // 外层 `List<Int>` 是 MoveOnly 元素：内层元素只能沿外层元素的借用投影，不得读出外层。
+        // SPEC-1523：内层容器就地借用，不移出。
         lower_scalar_unit_with_entry(
             &sources,
             &inputs,
@@ -726,7 +726,7 @@ pub(in crate::ssa) mod unit_lower_container_element_tests {
             &owned,
             declaration(&names, "test", "entry"),
         )
-        .expect("nested element borrow projects through the outer element loan");
+        .expect("a nested container element is read in place");
     }
 
     fn function<'a>(module: &'a super::super::model::Module, name: &str) -> &'a Function {

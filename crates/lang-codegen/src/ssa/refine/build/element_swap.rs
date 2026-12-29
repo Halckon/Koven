@@ -179,6 +179,10 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
         let receiver_expr = receiver.expression();
+        // 替换需要独占整个容器；遍历它的另一个元素时，验证器还不能证明两者不相交。
+        if self.iterates_inside(receiver_expr)? {
+            return Err(error(LoweringErrorKind::UnsupportedNode, span));
+        }
         let is_field = self.inputs.is_field_projection(receiver_expr);
         let (symbol, inout_array) = if is_field {
             (None, None)

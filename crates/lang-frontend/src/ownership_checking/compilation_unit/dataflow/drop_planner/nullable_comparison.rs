@@ -36,22 +36,17 @@ impl DropPlanner<'_, '_> {
         ) {
             return Ok(());
         }
-        let Some(UnitTypeKind::Nullable(inner)) = self
-            .checker
-            .typed
+        let typed = self.checker.typed;
+        let Some(ty) = typed
             .expression_type(self.checker.unit_expression(operand))
-            .and_then(|ty| self.checker.typed.types().get(ty))
+            .filter(|ty| matches!(typed.types().get(*ty), Some(UnitTypeKind::Nullable(_))))
         else {
             return Ok(());
         };
         let mut owner = operand;
-        if matches!(
-            self.checker.typed.types().get(*inner),
-            Some(
-                UnitTypeKind::Builtin(crate::type_checking::BuiltinType::String)
-                    | UnitTypeKind::TypeParameter(_)
-            )
-        ) && let Some(parent) = self.checker.temporary_field_owner(operand)?
+        // Copyable 字段读出后即清理父对象；其余字段只被借用，父对象保留到比较完成（SPEC-1393）。
+        if typed.copyability(ty) != Copyability::Copyable
+            && let Some(parent) = self.checker.temporary_field_owner(operand)?
         {
             owner = self.null_comparison_leaf(parent.expression())?;
         }
@@ -65,6 +60,29 @@ impl DropPlanner<'_, '_> {
             node.span(),
         ));
         Ok(())
+    }
+
+    /// `is` 的操作数与 `when` 的主体。`mk().e` 只被读取标记，读完即清理临时父对象
+    /// （SPEC-1393）；Copyable 字段在读取处已经清理。
+    pub(super) fn tested_operand(
+        &mut self,
+        operand: ExpressionId,
+        state: &mut ValueState,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if !self.expression(operand, DropExpressionUse::Read, state)? {
+            return Ok(false);
+        }
+        if !self.is_move_only_temporary(operand)
+            && let Some(owner) = self.interpolated_temporary(operand)?
+        {
+            let span = self.checker.parsed.ast().expressions().get(owner)?.span();
+            self.push_fact(PlannerDropFact::new(
+                PlannerDropPoint::AfterExpression(operand),
+                PlannerDropTarget::Temporary(owner),
+                span,
+            ));
+        }
+        Ok(true)
     }
 
     fn null_comparison_leaf(

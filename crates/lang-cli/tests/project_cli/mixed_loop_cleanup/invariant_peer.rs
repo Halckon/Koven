@@ -4,6 +4,15 @@ use super::*;
 // as the LP-X04 sole-root actual route gate. These Project inputs split main.
 #[test]
 fn lp_x04_invariant_peer_retirement_on_zero_one_two_and_moved_edge() {
+    assert_invariant_peer(false);
+}
+
+#[test]
+fn lp_x04_invariant_peer_break_on_zero_one_two_and_moved_edge() {
+    assert_invariant_peer(true);
+}
+
+fn assert_invariant_peer(is_break: bool) {
     const ORIGINAL: &str = include_str!(
         "../../../../../conformance/refine-extended/pending/lp01_three_same_round_roots.ko"
     );
@@ -21,6 +30,11 @@ fn lp_x04_invariant_peer_retirement_on_zero_one_two_and_moved_edge() {
         )
         .replace(after, &format!("    show(older)\n{after}"))
         .replace("i >= 3", "i == 3");
+    let text = if is_break {
+        text.replacen("continue", "break", 1)
+    } else {
+        text
+    };
     let (body, main) = text.split_once("fun main(): Unit").unwrap();
     let entry = format!("fun main(): Unit{main}");
     const ZERO: &str = "callback\nolder 0\ndone\nolder 0\noutside\n";
@@ -32,7 +46,15 @@ fn lp_x04_invariant_peer_retirement_on_zero_one_two_and_moved_edge() {
         (0, 3, ZERO.to_owned()),
         (1, 3, format!("{FIRST}{ZERO}")),
         (2, 2, format!("{FIRST}{SECOND}{ZERO}")),
-        (4, 2, format!("{FIRST}{SECOND}{THIRD}{FOURTH}{ZERO}")),
+        (
+            4,
+            2,
+            if is_break {
+                format!("{FIRST}{SECOND}{ZERO}")
+            } else {
+                format!("{FIRST}{SECOND}{THIRD}{FOURTH}{ZERO}")
+            },
+        ),
     ] {
         let variant = body
             .replace("i < 4", &format!("i < {end}"))

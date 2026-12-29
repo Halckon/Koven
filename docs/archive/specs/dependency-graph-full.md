@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1238 份）"]
+subgraph Garchive["已完成（archive，1253 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1209,6 +1209,14 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1389["S1389<br/>when 分支条件中的 Map 键与 Range 值"]
   S1390["S1390<br/>枚举判等覆盖嵌套布局与收窄后的操作数"]
   S1391["S1391<br/>返回的闭包按资源类型活到作用域末尾"]
+  S1392["S1392<br/>class 字段里的容器作接收者"]
+  S1393["S1393<br/>字段与载荷作判空操作数和 when 主体"]
+  S1394["S1394<br/>判空后的可空值类按非空值类使用"]
+  S1395["S1395<br/>循环绑定与解构绑定按稳定 place 收窄"]
+  S1396["S1396<br/>Unit 作值"]
+  S1397["S1397<br/>顺序容器与 Box 判等"]
+  S1398["S1398<br/>firstOrNull 与 lastOrNull"]
+  S1399["S1399<br/>Elvis 左侧直接接调用与元素"]
   S1400["S1400<br/>可空 IntRange? 与 LongRange? 局部与形参 Elvis 支持"]
   S1401["S1401<br/>MoveOnly enum class 的 owned Elvis 汇合"]
   S1402["S1402<br/>可空 IntRange? / LongRange? Elvis 右侧支持区间字面量回退"]
@@ -1232,6 +1240,7 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1422["S1422<br/>按锁准备 Git 源码与只读项目图"]
   S1423["S1423<br/>私有 Registry 按锁获取与缓存复核"]
   S1424["S1424<br/>冻结 V1 复写缺口分阶段修复"]
+  S1430["S1430<br/>复合赋值作 lambda 的尾 expression"]
   S1431["S1431<br/>标准流字节写入与字符空白判定"]
   S1432["S1432<br/>普通文件定位写与文件、目录同步"]
   S1433["S1433<br/>K02 生产接管评审"]
@@ -1247,6 +1256,12 @@ subgraph Garchive["已完成（archive，1238 份）"]
   S1443["S1443<br/>K02 多文件同名来源与整单元边界"]
   S1444["S1444<br/>真实程序的原始字节输出"]
   S1445["S1445<br/>K02 同型资源整值操作的有界验证"]
+  S1520["S1520<br/>for 遍历字段、容器元素与 inout 形参"]
+  S1521["S1521<br/>借用结果直接用在只读位置"]
+  S1522["S1522<br/>排除一个 case 后读取另一个 case 的载荷"]
+  S1523["S1523<br/>前端接受的写法不再以内部错误结束"]
+  S1524["S1524<br/>枚举、值类与普通 class 经容器递归"]
+  S1525["S1525<br/>普通 class 的可空堆字段与可空借用实参"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4221,6 +4236,14 @@ S1464 --> S1466
 | SPEC-1389 | archive | [1389-when-map-range-membership.md](1389-when-map-range-membership.md) |
 | SPEC-1390 | archive | [1390-v1-enum-equality-layouts.md](1390-v1-enum-equality-layouts.md) |
 | SPEC-1391 | archive | [1391-returned-closure-lexical-drop.md](1391-returned-closure-lexical-drop.md) |
+| SPEC-1392 | archive | [1392-v1-field-containers.md](1392-v1-field-containers.md) |
+| SPEC-1393 | archive | [1393-v1-n03-tested-fields.md](1393-v1-n03-tested-fields.md) |
+| SPEC-1394 | archive | [1394-v1-n03-nullable-value-class.md](1394-v1-n03-nullable-value-class.md) |
+| SPEC-1395 | archive | [1395-v1-n03-loop-binding-narrowing.md](1395-v1-n03-loop-binding-narrowing.md) |
+| SPEC-1396 | archive | [1396-v1-n08-unit-value.md](1396-v1-n08-unit-value.md) |
+| SPEC-1397 | archive | [1397-v1-container-equality.md](1397-v1-container-equality.md) |
+| SPEC-1398 | archive | [1398-v1-l20-first-last-or-null.md](1398-v1-l20-first-last-or-null.md) |
+| SPEC-1399 | archive | [1399-v1-n03-elvis-call-left.md](1399-v1-n03-elvis-call-left.md) |
 | SPEC-1400 | archive | [1400-v1-n03-nullable-range-elvis.md](1400-v1-n03-nullable-range-elvis.md) |
 | SPEC-1401 | archive | [1401-v1-n03-move-enum-owned-elvis.md](1401-v1-n03-move-enum-owned-elvis.md) |
 | SPEC-1402 | archive | [1402-v1-n03-nullable-range-elvis-literal-rhs.md](1402-v1-n03-nullable-range-elvis-literal-rhs.md) |
@@ -4244,6 +4267,7 @@ S1464 --> S1466
 | SPEC-1422 | archive | [1422-locked-project-driver.md](1422-locked-project-driver.md) |
 | SPEC-1423 | archive | [1423-private-registry-consumer.md](1423-private-registry-consumer.md) |
 | SPEC-1424 | archive | [1424-v1-survey-repairs.md](1424-v1-survey-repairs.md) |
+| SPEC-1430 | archive | [1430-v1-callback-compound-assignment-unit.md](1430-v1-callback-compound-assignment-unit.md) |
 | SPEC-1431 | archive | [1431-stream-bytes-char-whitespace.md](1431-stream-bytes-char-whitespace.md) |
 | SPEC-1432 | archive | [1432-positioned-file-write-and-sync.md](1432-positioned-file-write-and-sync.md) |
 | SPEC-1433 | archive | [1433-k02-takeover-review.md](1433-k02-takeover-review.md) |
@@ -4259,6 +4283,12 @@ S1464 --> S1466
 | SPEC-1443 | archive | [1443-k02-multifile.md](1443-k02-multifile.md) |
 | SPEC-1444 | archive | [1444-survey-byte-streams.md](1444-survey-byte-streams.md) |
 | SPEC-1445 | archive | [1445-k02-whole-move-matrix.md](1445-k02-whole-move-matrix.md) |
+| SPEC-1520 | archive | [1520-v1-s3-iterate-places.md](1520-v1-s3-iterate-places.md) |
+| SPEC-1521 | archive | [1521-v1-s3-borrowed-result-reads.md](1521-v1-s3-borrowed-result-reads.md) |
+| SPEC-1522 | archive | [1522-v1-n03-excluded-case-payload.md](1522-v1-n03-excluded-case-payload.md) |
+| SPEC-1523 | archive | [1523-v1-accepted-source-lowering.md](1523-v1-accepted-source-lowering.md) |
+| SPEC-1524 | archive | [1524-v1-recursive-container-storage.md](1524-v1-recursive-container-storage.md) |
+| SPEC-1525 | archive | [1525-v1-n03-nullable-owner-fields.md](1525-v1-n03-nullable-owner-fields.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1335 | active | [1335-e5-third-layered-review.md](../../specs/active/1335-e5-third-layered-review.md) |

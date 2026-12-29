@@ -45,16 +45,17 @@ pub(super) fn matches_non_null_arm(
             .is_some_and(|arm| arm.body() == witness.body())
 }
 
-/// A synchronous borrow can use either the payload or its niche nullable ABI.
+/// A synchronous borrow can use either the payload or its nullable parameter ABI.
 pub(super) fn widens_borrow_argument(
     inputs: &RefineInputs<'_>,
+    call: UnitExpressionId,
     witness: UnitNullableWhenUseWitness,
     mode: ParameterMode,
     parameter: UnitTypeId,
 ) -> bool {
     mode == ParameterMode::Borrow
         && inputs.concrete(witness.nullable_type()) == Some(parameter)
-        && inputs.niche_borrow_adaptation(witness.expression(), parameter)
+        && inputs.nullable_borrow_adaptation(call, witness.expression(), parameter)
 }
 
 /// An owned String slot with no payload use needs only its nullable tag test.
@@ -296,7 +297,10 @@ pub(super) fn source<'i, 'a>(
                 .ok_or_else(missing)?;
             if !matches!(
                 symbol.kind(),
-                SymbolKind::Variable | SymbolKind::ValueParameter
+                SymbolKind::Variable
+                    | SymbolKind::ValueParameter
+                    | SymbolKind::ForBinding
+                    | SymbolKind::DestructuringBinding
             ) || symbol.is_synthetic()
             {
                 return Err(unsupported());
@@ -306,8 +310,10 @@ pub(super) fn source<'i, 'a>(
                 | (BorrowRoot, Some(OwnershipBindingKind::Shared))
                 | (InoutRoot, Some(OwnershipBindingKind::Exclusive)) => true,
                 (OwnedRoot, None) => {
-                    symbol.kind() == SymbolKind::Variable
-                        && inputs.owned.formed_owned_locals().contains(&root)
+                    matches!(
+                        symbol.kind(),
+                        SymbolKind::Variable | SymbolKind::DestructuringBinding
+                    ) && inputs.holds_owned_local(root)
                 }
                 (BorrowRoot, None) if symbol.kind() == SymbolKind::Variable => {
                     let bindings = inputs.owned.borrow_results().bindings();
@@ -401,7 +407,8 @@ impl RefineInputs<'_> {
         entries: &[WhenEntry],
     ) -> Option<StringWhenBorrow> {
         let node = self.parsed.ast().expressions().get(subject).ok()?;
-        if !matches!(node.payload(), Expression::Name) {
+        // 字段没有稳定身份，分支里不产生非空视图。
+        if !matches!(node.payload(), Expression::Name) || self.is_field_projection(subject) {
             return None;
         }
         let span = node.span();

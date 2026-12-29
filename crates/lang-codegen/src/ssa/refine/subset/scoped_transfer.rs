@@ -80,3 +80,8 @@ impl Checker<'_, '_> {
         qualifies
     }
 }
+
+mod lines_explicit_returns;
+
+#[cfg(test)]
+pub(in crate::ssa) use lines_explicit_returns::assert_lines_action_mutations;

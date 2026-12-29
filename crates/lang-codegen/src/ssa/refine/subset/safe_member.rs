@@ -174,6 +174,20 @@ impl Checker<'_, '_> {
         if !kind_ok {
             return false;
         }
+        // SPEC-1525：MoveOnly 字段只在读取长度期间借用，不要求它能移出所有者。
+        if self.inputs.is_field_projection(receiver)
+            && self.copyability_of(receiver_type) == Copyability::MoveOnly
+        {
+            let admitted = self
+                .shared_field_read_type(receiver, self.safe_field_parent(fact.receiver()))
+                == Some(receiver_type);
+            if admitted {
+                self.note_nullable(receiver_type);
+                self.note_nullable(self.c(fact.result_type()));
+                self.migrated = true;
+            }
+            return admitted;
+        }
         let is_name = matches!(
             self.inputs
                 .parsed

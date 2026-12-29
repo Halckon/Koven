@@ -55,28 +55,9 @@ fn borrowed_factory_result_does_not_become_an_owned_temporary() {
     let text = "class Holder(val value: Int)\nfun view(source: Holder): borrow Holder from source = source\nfun use(source: Holder): Int = view(source).value";
     for constants in [false, true] {
         for rooted in [false, true] {
-            let (sources, source, owned, _) = observe(text, constants, rooted);
-            let catalog = DiagnosticCodeCatalog::try_new(&["L0164"]).unwrap();
-            let call = text.rfind("view(source)").unwrap();
-            let declaration = text.find("borrow Holder").unwrap();
-            let mut expected = Diagnostic::new(
-                &sources,
-                Severity::Error,
-                catalog.resolve("L0164").unwrap(),
-                "caller borrow result continuation is not yet proven",
-                sources
-                    .span(source, call, call + "view(source)".len())
-                    .unwrap(),
-            )
-            .unwrap();
-            expected
-                .add_label(
-                    &sources,
-                    sources.span(source, declaration, declaration + 6).unwrap(),
-                    "borrow result declared here",
-                )
-                .unwrap();
-            assert_eq!(owned.diagnostics(), &[expected]);
+            let (_, _, owned, _) = observe(text, constants, rooted);
+            // SPEC-1521：可复制字段直接从借用结果读出，结果本身没有 owner。
+            assert!(owned.diagnostics().is_empty(), "{:?}", owned.diagnostics());
             assert!(owned.drops().is_empty(), "{:?}", owned.drops());
         }
     }

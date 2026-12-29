@@ -66,21 +66,33 @@ fn provider(unit: &UnitSource, access: UnitIterationSourceAccess) {
     );
 }
 
+/// SPEC-1520：`inout` 形参作来源时只在循环内共享再借用，不结束调用方的独占借用。
 #[test]
-fn original_inout_array_continue_stops_at_unit_callable_boundary() {
+fn original_inout_array_continue_reborrows_the_parameter() {
     let unit = UnitSource::analyze("lowering.ko", INOUT).unwrap();
     provider(&unit, UnitIterationSourceAccess::Exclusive);
     assert!(unit.ownership().drops().is_empty());
-    let error = unit
+    let (program, entry) = unit
         .lower_entry(unit.declaration("scan", SymbolKind::Function))
-        .err()
-        .expect("valid provider does not enable the inout-array ABI");
-    assert_eq!(error.kind, crate::ssa::LoweringErrorKind::UnsupportedNode);
-    let source = unit.parsed().source_id();
-    let span = error.span.unwrap();
-    assert_eq!(span, unit.sources().span(source, 9, 31).unwrap());
-    assert_eq!(unit.sources().source_text(source), Ok(INOUT));
-    assert_eq!(unit.sources().slice(span), Ok("inout keys: Array<Int>"));
+        .expect("an inout array iterates through a shared reborrow");
+    crate::ssa::verify::verify_program(&program).unwrap();
+    let function = program
+        .module(entry.module())
+        .unwrap()
+        .function(entry)
+        .unwrap();
+    let [EntityId::Loan(parameter)] = function.blocks[0].parameters[..] else {
+        panic!("one inout parameter loan");
+    };
+    let count = |expected: Operation| {
+        function
+            .instructions
+            .iter()
+            .filter(|instruction| instruction.operation == expected)
+            .count()
+    };
+    assert_eq!(count(Operation::SharedReborrow { source: parameter }), 1);
+    assert_eq!(count(Operation::BorrowEnd { loan: parameter }), 0);
 }
 
 #[test]

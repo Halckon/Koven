@@ -331,6 +331,7 @@ impl<'proof> MixedLoopInput<'proof> {
                 || !contains(retained, call)
                 || !contains(call, origin)
                 || (plan.transfer != MixedLoopTransfer::Continue
+                    && !plan.has_invariant_peer_compound()
                     && (plan.same_round_peers().is_none()
                         || plan.ordered_peer.is_some()
                         || !plan.invariant_outers().is_empty()))
@@ -434,7 +435,9 @@ impl<'proof> MixedLoopInput<'proof> {
                     Some((*marker, UnitExpressionId::new(source, *initializer)))
                 };
                 if retained.is_none()
-                    || (plan.transfer != MixedLoopTransfer::Continue && sandwich.is_none())
+                    || (plan.transfer != MixedLoopTransfer::Continue
+                        && sandwich.is_none()
+                        && !plan.has_invariant_peer_compound())
                 {
                     return None;
                 }

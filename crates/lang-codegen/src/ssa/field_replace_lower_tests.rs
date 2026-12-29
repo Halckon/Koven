@@ -341,18 +341,30 @@ fn field_value_definition(function: &Function, value: ValueId) -> &Instruction {
     function.instruction(instruction).unwrap()
 }
 
+/// SPEC-1525：普通 class 的可空堆字段使用 ADR-0017/0033 已规定的布局。
 #[test]
-fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() {
+fn field_replace_accepts_nullable_heap_intrinsic_fields() {
+    for field in [
+        "Rc<Int>?",
+        "Box<Inline>?",
+        "List<Int>?",
+        "MutableList<Int>?",
+        "Array<Int>?",
+        "Map<Int, Int>?",
+        "MutableMap<Int, Int>?",
+    ] {
+        let source = format!(
+            "value class Inline(val id: Int)\nclass Holder(val state: {field})\nfun test(own input: Holder): Unit {{}}"
+        );
+        if let Err(error) = lower_field(&analyze_field(&source)) {
+            panic!("{source}: {error:?}");
+        }
+    }
+}
+
+#[test]
+fn field_replace_single_nullable_layout_keeps_generic_boundaries() {
     for (declarations, owner) in [
-        ("class Holder(val state: Rc<Int>?)", "Holder"),
-        (
-            "value class Inline(val id: Int)\nclass Holder(val state: Box<Inline>?)",
-            "Holder",
-        ),
-        (
-            "enum class Choice { Empty }\nclass Holder(val state: Choice?)",
-            "Holder",
-        ),
         (
             "class Node<T>(val id: T)\nclass Holder(val state: Node<Int>?)",
             "Holder",
@@ -397,11 +409,20 @@ fn field_replace_single_nullable_layout_keeps_nonclass_and_generic_boundaries() 
     )));
     render_verified_program(&program).expect("nullable scalar field layout reaches LLVM");
 
-    // SPEC-0927：非泛型 class 中可空的非泛型 value class 字段（`NetError.endpoint: SocketAddr?`）。
-    let source = "value class Inline(val id: Int)\nclass Holder(val state: Inline?)\nfun test(own input: Holder): Unit {}";
-    let program = lower_field(&analyze_field(source))
-        .unwrap_or_else(|error| panic!("nullable value class field layout: {error:?}"));
-    render_verified_program(&program).expect("nullable value class field layout reaches LLVM");
+    // SPEC-0927：非泛型 class 中可空的非泛型 value class 字段（`NetError.endpoint: SocketAddr?`）；
+    // SPEC-1393：enum class 字段沿同一内联布局，载荷可以是标量或 String。
+    for inner in [
+        "value class Inline(val id: Int)",
+        "enum class Inline { Empty }",
+        "enum class Inline { Text(s: String), Empty }",
+    ] {
+        let source = format!(
+            "{inner}\nclass Holder(val state: Inline?)\nfun test(own input: Holder): Unit {{}}"
+        );
+        let program = lower_field(&analyze_field(&source))
+            .unwrap_or_else(|error| panic!("nullable inline field layout: {error:?}\n{source}"));
+        render_verified_program(&program).expect("nullable inline field layout reaches LLVM");
+    }
 
     // SPEC-0350 / ADR-0033: a concrete scalar or String type parameter uses inline nullable storage.
     for owner in ["Holder<Int>", "Holder<String>"] {

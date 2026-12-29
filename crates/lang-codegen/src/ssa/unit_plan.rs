@@ -7,6 +7,8 @@ pub(in crate::ssa) use borrow_view_capture::is_borrow_view_capture;
 mod call_scope_index;
 mod callable_instances;
 mod concrete_types;
+#[cfg(test)]
+pub(in crate::ssa) mod direct_owned_field;
 pub(in crate::ssa) mod generic_owned_identity;
 pub(super) mod indexed_borrow_route;
 mod interpolation;
@@ -57,7 +59,8 @@ use callable_instances::CallablePlanner;
 pub(crate) use callable_instances::UnitCallablePlan;
 pub(in crate::ssa) use callable_instances::ordinary_identity_candidate;
 pub(in crate::ssa) use callable_instances::{
-    BorrowedCallbackCustody, ThinOwnedExit, ThinOwnedWorker, is_scalar_value_class,
+    BorrowedCallbackCustody, NonLastBorrowSuffix, ThinOwnedExit, ThinOwnedWorker,
+    is_scalar_value_class,
 };
 use concrete_types::contains_type_parameter;
 pub(crate) use concrete_types::{resolve_concrete_type, resolve_enum_runtime_payload_types};

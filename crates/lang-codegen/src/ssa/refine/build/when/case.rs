@@ -26,9 +26,9 @@ impl Builder<'_, '_> {
                 let variant = self.case_value_variant(root, expression, span)?;
                 self.borrowed_variant_test(loan, variant, false, span)
             }
-            WhenSubject::Nullable { .. } | WhenSubject::CopyableNullable { .. } => {
-                Err(error(LoweringErrorKind::UnsupportedNode, span))
-            }
+            WhenSubject::Nullable { .. }
+            | WhenSubject::CopyableNullable { .. }
+            | WhenSubject::Field(_) => Err(error(LoweringErrorKind::UnsupportedNode, span)),
         }
     }
 

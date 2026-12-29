@@ -897,4 +897,5 @@ fn unit_callable_plan_ordinary_nullable_generic_argument_keeps_existing_frontier
     );
 }
 
+mod rcb08_direct_owned_field;
 mod retained_map_choice;
