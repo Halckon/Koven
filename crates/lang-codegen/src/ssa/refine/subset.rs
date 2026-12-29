@@ -51,7 +51,7 @@ mod tagged;
 mod thread;
 #[cfg(test)]
 pub(super) mod trim_gate_probe;
-use super::{RefineBody, RefineInputs, value_equality::ValueEquality};
+use super::{RefineBody, RefineInputs};
 use crate::ssa::{
     lowering_support::string_literal, unit_plan::resolve_nominal_runtime_field_types,
 };
@@ -608,30 +608,8 @@ pub(super) fn type_demands(inputs: &RefineInputs<'_>) -> Vec<UnitTypeId> {
     for (expression, node) in inputs.parsed.ast().expressions().iter() {
         let span = node.span();
         if item.start() <= span.start() && span.end() <= item.end() {
-            let compared = match node.payload() {
-                Expression::Binary {
-                    operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
-                    left,
-                    right,
-                    ..
-                } => Some((*left, *right)),
-                // 主体与候选按同一规则比较。
-                Expression::When {
-                    subject: Some(subject),
-                    ..
-                } => Some((*subject, *subject)),
-                _ => None,
-            };
-            if !compares_discriminants
-                && let Some((left, right)) = compared
-                && let (Some(left), Some(right)) = (
-                    checker.expression_type(left),
-                    checker.expression_type(right),
-                )
-            {
-                compares_discriminants = ValueEquality::comparison(inputs, left, right)
-                    .is_some_and(|plan| plan.requires_discriminant());
-            }
+            compares_discriminants =
+                compares_discriminants || checker.compares_discriminants(node.payload());
             let id = UnitExpressionId::new(inputs.source_unit, expression);
             checker.demand_prefix_nullable_arguments(id, node.payload(), &mut demands);
             if let Some(ty) = inputs.typed.expression_type(id) {

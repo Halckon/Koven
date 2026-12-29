@@ -1,9 +1,20 @@
 //! Call evaluation, delivery and cleanup in the refined CFG.
 use super::super::container::narrowed_owner::MutationOwner;
 use super::{nullable_argument::WhenArgument, *};
-use lang_frontend::{name_resolution::UnitSymbolId, type_checking::BuiltinType};
+use lang_frontend::{
+    name_resolution::UnitSymbolId,
+    type_checking::{BuiltinType, UnitCallReceiverOrigin},
+};
 
 impl Builder<'_, '_> {
+    /// 实参提前离开后，其余实参不再求值，其中的析构点也不会到达。
+    fn skip_arguments(&mut self, skipped: impl Iterator<Item = ExpressionId>) -> Lowered {
+        for argument in skipped {
+            self.unreachable_drop_scopes.push(self.span(argument));
+        }
+        Lowered::Diverged
+    }
+
     pub(in crate::ssa::refine::build) fn call(
         &mut self,
         expression: ExpressionId,
@@ -130,8 +141,7 @@ impl Builder<'_, '_> {
         let mut call_args = Vec::with_capacity(arguments.len() + ext_offset);
         if is_extension
             && let Some(rec) = descriptor.receiver()
-            && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(expression) =
-                rec.origin()
+            && let UnitCallReceiverOrigin::Expression(expression) = rec.origin()
             && expression.source_unit() == self.inputs.source_unit
         {
             call_args.push((
@@ -193,10 +203,7 @@ impl Builder<'_, '_> {
                 if self.expression(value_expression)? != Lowered::Diverged {
                     return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
                 }
-                for (_, skipped, ..) in call_args {
-                    self.unreachable_drop_scopes.push(self.span(skipped));
-                }
-                return Ok(Lowered::Diverged);
+                return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
             }
             if let Some((target, slots, suffix)) =
                 self.direct_forward(call, value_expression, param_slot)?
@@ -280,14 +287,9 @@ impl Builder<'_, '_> {
                 let Some(element) =
                     self.reserve_element(value_expression, param_slot, kind, call_arg_span)?
                 else {
-                    for (_, skipped, ..) in call_args {
-                        self.unreachable_drop_scopes.push(self.span(skipped));
-                    }
-                    return Ok(Lowered::Diverged);
+                    return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
                 };
-                if mode == ParameterMode::Borrow {
-                    view_reads.push(value_expression);
-                }
+                view_reads.extend((mode == ParameterMode::Borrow).then_some(value_expression));
                 reserved_elements.push(element);
                 continue;
             }
@@ -565,10 +567,7 @@ impl Builder<'_, '_> {
                 match result? {
                     Lowered::Unit => continue,
                     Lowered::Diverged => {
-                        for (_, skipped, ..) in call_args {
-                            self.unreachable_drop_scopes.push(self.span(skipped));
-                        }
-                        return Ok(Lowered::Diverged);
+                        return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
                     }
                     Lowered::Value(_) => {
                         return Err(error(LoweringErrorKind::InvalidModel, call_arg_span));
@@ -588,10 +587,7 @@ impl Builder<'_, '_> {
             };
             self.expected_nullable = saved_expected;
             let Some(value) = value? else {
-                for (_, skipped, ..) in call_args {
-                    self.unreachable_drop_scopes.push(self.span(skipped));
-                }
-                return Ok(Lowered::Diverged);
+                return Ok(self.skip_arguments(call_args.map(|(_, skipped, ..)| skipped)));
             };
             identity_checkpoint!("actual-operand-evaluated");
             match mode {
@@ -959,8 +955,7 @@ impl Builder<'_, '_> {
         }
         if let Some(receiver_desc) = descriptor.receiver()
             && receiver_desc.mode() != ParameterMode::Value
-            && let lang_frontend::type_checking::UnitCallReceiverOrigin::Expression(receiver_expr) =
-                receiver_desc.origin()
+            && let UnitCallReceiverOrigin::Expression(receiver_expr) = receiver_desc.origin()
             && receiver_expr.source_unit() == self.inputs.source_unit
         {
             self.drops(UnitDropPoint::AfterExpression(receiver_expr))?;

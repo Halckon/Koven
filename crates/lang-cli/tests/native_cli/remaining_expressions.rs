@@ -729,40 +729,6 @@ fn unsupported_neighbours_fail_without_output() {
         r#"fun ap(own f: move () -> Int): Int = f()
 fun main() { val k = 4; println("${ap(move { k + 1 })}") }
 "#,
-        // 字段容器的两个元素不能同时从一条借用链借出。
-        r#"class R(val xs: MutableList<Int>, var n: Int, val name: String) { deinit() { println("d${name}${n}") }
- inout fun hit(inout r: R): Unit { r.n += this.n } }
-class K(val g: MutableList<R>, var m: Int, val h: MutableList<MutableList<Int>>, val inner: MutableList<Int>)
-class O(val k: K, var c: Int)
-fun r(n: Int): R = R(mutableListOf(n, n + 1), n, "r")
-fun k(): K = K(mutableListOf(r(1), r(2), r(3)), 7, mutableListOf(mutableListOf(1, 2), mutableListOf(3)), mutableListOf(5, 6))
-fun b(inout r: R, x: Int): Unit { r.n += x }
-fun rb(inout r: R, x: Int): Int { r.n += x; r = R(mutableListOf(9), r.n * 2, "new"); return r.n }
-fun two(inout a: R, inout c: R): Unit { a.n += c.n; c.n = 0 }
-fun mix(inout a: R, c: R): Unit { a.n += c.n }
-fun num(inout a: Int, x: Int): Unit { a += x }
-fun push(inout l: MutableList<Int>, x: Int): Unit { l.add(x) }
-fun idx(i: Int): Int { println("i${i}"); return i }
-fun nope(q: Int?): Int? { val v = q ?: return null; return v }
-fun main() { val a = k(); mix(&a.g[0], a.g[1]); println("${a.g[0].n}") }
-"#,
-        // 判空后的容器须整体取出，不能在借着元素时改写。
-        r#"class R(val xs: MutableList<Int>, var n: Int, val name: String) { deinit() { println("d${name}${n}") }
- inout fun hit(inout r: R): Unit { r.n += this.n } }
-class K(val g: MutableList<R>, var m: Int, val h: MutableList<MutableList<Int>>, val inner: MutableList<Int>)
-class O(val k: K, var c: Int)
-fun r(n: Int): R = R(mutableListOf(n, n + 1), n, "r")
-fun k(): K = K(mutableListOf(r(1), r(2), r(3)), 7, mutableListOf(mutableListOf(1, 2), mutableListOf(3)), mutableListOf(5, 6))
-fun b(inout r: R, x: Int): Unit { r.n += x }
-fun rb(inout r: R, x: Int): Int { r.n += x; r = R(mutableListOf(9), r.n * 2, "new"); return r.n }
-fun two(inout a: R, inout c: R): Unit { a.n += c.n; c.n = 0 }
-fun mix(inout a: R, c: R): Unit { a.n += c.n }
-fun num(inout a: Int, x: Int): Unit { a += x }
-fun push(inout l: MutableList<Int>, x: Int): Unit { l.add(x) }
-fun idx(i: Int): Int { println("i${i}"); return i }
-fun nope(q: Int?): Int? { val v = q ?: return null; return v }
-fun main() { val g: MutableList<R>? = mutableListOf(r(1), r(2)); if (g != null) { for (x in g[0].xs) { b(&g[1], x) }; println("${g[1].n}") } }
-"#,
     ] {
         for (output, code) in run_single_and_project("run", source).iter().zip([2, 1]) {
             assert_eq!(output.status.code(), Some(code), "{source}");

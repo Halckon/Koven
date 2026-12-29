@@ -5,16 +5,16 @@ use crate::{
     ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind},
     parser::Expression,
     type_checking::{
-        Copyability, ExpressionCategory, NominalKind, ParameterMode, UnitCallReceiverOrigin,
-        UnitCallTarget, UnitTypeKind,
+        Copyability, ExpressionCategory, ParameterMode, UnitCallReceiverOrigin, UnitCallTarget,
+        UnitTypeKind,
     },
 };
 
 use super::{
-    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, OwnershipBindingKind,
-    OwnershipCheckingError, State, UnitCallReceiverOwnershipContract,
-    UnitConditionalReceiverDeliveryFact, UnitReceiverOwnershipFact, UnitReceiverOwnershipKind,
-    UnitReceiverOwnershipTarget, add_parameter_label,
+    AccessKind, ActiveLoan, ActiveLoanOwner, ActiveLoanTarget, Checker, OwnershipCheckingError,
+    State, UnitCallReceiverOwnershipContract, UnitConditionalReceiverDeliveryFact,
+    UnitReceiverOwnershipFact, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+    add_parameter_label,
 };
 
 impl Checker<'_> {

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lang_frontend::{
     ast::{ExpressionId, TypeRefId},
     ownership_checking::ConstructionRootKind,
-    parser::Expression,
+    parser::{BinaryOperator, Expression},
     type_checking::{
         Copyability, ExpressionCategory, NominalKind, ParameterMode,
         UnitAggregateProjectionDescriptor, UnitAggregateProjectionKind,
@@ -18,6 +18,29 @@ use crate::ssa::{
 };
 
 impl Checker<'_, '_> {
+    /// `==`、`!=` 与 `when` 的主体是否按枚举判别值比较；`when` 的候选与主体按同一规则比较。
+    pub(super) fn compares_discriminants(&self, node: &Expression) -> bool {
+        let (left, right) = match node {
+            Expression::Binary {
+                operator: BinaryOperator::Equal | BinaryOperator::NotEqual,
+                left,
+                right,
+                ..
+            } => (*left, *right),
+            Expression::When {
+                subject: Some(subject),
+                ..
+            } => (*subject, *subject),
+            _ => return false,
+        };
+        let (Some(left), Some(right)) = (self.expression_type(left), self.expression_type(right))
+        else {
+            return false;
+        };
+        ValueEquality::comparison(self.inputs, left, right)
+            .is_some_and(|plan| plan.requires_discriminant())
+    }
+
     /// A concrete Copyable enum whose payloads have supported inline layouts.
     pub(super) fn enum_type(&self, ty: UnitTypeId) -> bool {
         self.copyable_enum_type_seen(ty, &mut BTreeSet::new(), &mut BTreeMap::new())

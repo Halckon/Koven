@@ -8,14 +8,14 @@ use lang_frontend::{
     ast::ExpressionId,
     name_resolution::{SymbolKind, UnitSymbolId},
     ownership_checking::{
-        BorrowBindingStorage, OwnershipBindingKind, UnitCallArgumentOwnershipKind, UnitDropPoint,
-        UnitLoanTarget, UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
+        BorrowBindingStorage, OwnershipBindingKind, UnitDropPoint, UnitLoanTarget,
+        UnitNullableWhenOwnershipPlan, UnitNullableWhenUseKind,
     },
-    parser::{AssignmentOperator, Expression, LiteralKind, Statement, WhenCondition, WhenEntry},
+    parser::{AssignmentOperator, Expression, LiteralKind, WhenCondition, WhenEntry},
     type_checking::{
         BuiltinType, CallableResultSource, CompilationUnitTypes, Copyability, ExpressionCategory,
         IntrinsicTypeConstructor, NominalKind, NullableWhenSubjectCategory, ParameterMode,
-        UnitCallTarget, UnitExpressionId, UnitNullableWhenDescriptor, UnitNullableWhenDomain,
+        UnitExpressionId, UnitNullableWhenDescriptor, UnitNullableWhenDomain,
         UnitNullableWhenUseWitness, UnitStatementId, UnitTypeId, UnitTypeKind,
     },
 };
