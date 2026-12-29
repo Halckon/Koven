@@ -38,7 +38,7 @@ def probe(cli, path, project, work):
         raise ValueError((case, checked, code, out, err))
     if checked != (0, b"", b""):
         raise ValueError((path, checked))
-    if (case in ("second_empty", "arg_last", "error_detail", "usage_prefix", "detail", "assign_exit") and code == (1 if project else 2) and not app.exists() and not out
+    if (case in ("arith_direct", "second_empty", "arg_last", "error_detail", "usage_prefix", "detail", "assign_exit") and code == (1 if project else 2) and not app.exists() and not out
             and err == (b"error: project build failed: " if project else b"error: native build failed: ")
             + b"native object InvalidModel: frontend lowering failed with InvalidModel\n"):
         return dict(result, result="InvalidModel")
@@ -59,6 +59,8 @@ def probe(cli, path, project, work):
             raise ValueError(case)
         return dict(result, result="ran", inputs=1)
     expected = {"arg_last": b"xa\n", "bound_arg": b"xa\n", "arg_first": b"ax\n"}
+    if case.startswith("arith_"):
+        expected[case] = b"1\n" if case == "arith_numeric" else b"x\n"
     messages = [b"right: yb\n", b"right: ya\n", b"left: xb\n", b"left: xa\n"] if case == "pairfnhelper" else [b""]
     if case in ("usage_prefix", "assigned_prefix"):
         for args, status, stderr in (([], 0, b"usage\n"), (["bad"], 2, b"bad\nusage\n")):
@@ -80,12 +82,14 @@ def probe(cli, path, project, work):
 
 if __name__ == "__main__":
     cli, output = (Path(arg).resolve() for arg in sys.argv[1:3])
-    if sys.argv[3:] not in ([], ["--ledger"]):
-        raise SystemExit("expected COMPILER OUTPUT [--ledger]")
+    if sys.argv[3:] not in ([], ["--ledger"], ["--arithmetic"]):
+        raise SystemExit("expected COMPILER OUTPUT [--ledger|--arithmetic]")
     report = {}
     names = ("second_empty", "order_swap", "arg_last", "arg_first", "bound_arg", "pairfnhelper",
              "error_detail", "early_error", "usage_prefix", "assigned_prefix")
-    if sys.argv[3:]:
+    if sys.argv[3:] == ["--arithmetic"]:
+        names = ("arith_direct", "arith_prebound", "arith_swap", "arith_unitresult", "arith_numeric")
+    elif sys.argv[3:]:
         names = ("detail", "detail_alt", "loop", "loop_alt", "loop_direct", "assign_exit", "assign_exit_alt")
     for name in names:
         path = Path(__file__).resolve().parent/"lowering"/(name+".ko")
