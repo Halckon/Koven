@@ -248,8 +248,8 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 201 个已通过的退出码与双流摘要为基线，另要求累计分组的关联流水通过。
-terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 132 的原版计数。
+posting_reports.py 以 202 个已通过的退出码与双流摘要为基线，另要求 ADDED 中九条命令通过。
+terminal_checks.py 的 1,213 条对照包含从原版夹具派生的命令，不加入 211 或 132 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
 
@@ -283,6 +283,28 @@ python3 -B "$p/unicode_checks.py" "$NEW/goawk" "$UP/bin/goawk"
 python3 -B "$p/awk_cli_upstream.py" "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/awk-cli.json"
 python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$WORK/period-costs"
 ```
+
+### Ledger 历史结算与匿名数字报表
+
+使用同一个 posting_reports.py 入口。只检查指定原例与派生用例，不覆盖全部流水选项。
+
+- 多币种收益保留原始成本币种。同日报价按出现顺序取值，先累加精确余额，
+  再决定重估行是否占用显示窗口。内联单一兑换目标在截止日生效，不提前套用批次价格。
+  不同批次净数量抵消时仍可能省略零重估行，倒序跨组持仓及复杂目标组合仍有差异。
+- 市场余额的 -t 与 --amount 共用已有表达式求值。裸 amount 沿用默认成本。
+  按分录日求值的 market 只支持当前商品、日期和兑换目标。平均及偏差能识别未改变
+  数量的金额引用，其他表达式叠加汇总仍有差异。
+- ledger_settlement_checks.py 分开核对精确输出与范围拒绝。未指定结算精度时，
+  仅对孤立的整数数量和隐含对手分录保留原始报价的系数与分母。查询仅支持单一商品相等条件。
+  直接结算中低于报价精度的值、重复结算币种或跨报价链等情形可能明确拒绝。
+  十亿分之一的常规累计器未扩展为任意精度。
+- anonymous_checks.py 核对 --anon 数值余额。进入普通解析前去掉收款人、
+  账户原名与备注，商品按首次出现重标。只允许有限的数字格式和简单账本。
+  不输出随机化账户名，不用于发布脱敏账簿。原版匿名排序有多种有效顺序时，
+  分开验证行集合、总计及复写输出稳定性。拒绝路径单列。
+- book_probes.py --ledger 增加直接遍历 Map 字段、借用别名、普通参数三种写法。
+  主干 a7bb50f6a 上前两种能检查，构建报 UnsupportedNode。将字段借给只读辅助函数后
+  可打印 ab，避免复制容器。匿名报表和宽精度检查均以参数方式遍历选项。
 
 ### GoAWK 脚本参数和文件输入
 
@@ -651,11 +673,11 @@ lines 在临时行序列的循环体内提前返回并传递 inout，构建报 U
 python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$WORK/revaluation"
 ```
 
-- revaluation_checks.py 检查 316 条。覆盖先汇总再显示、恰好半分、首次报价、已清算子集、
+- revaluation_checks.py 检查 363 条。覆盖先汇总再显示、恰好半分、首次报价、已清算子集、
   期末重估、连续报价后卖出，以及排序后调整行与收款人。
 - round_checks.py 检查 103 条，其中 28 条与上一组输入及参数相同。
   显式 --round 的普通流水按报告日给分录估值，不再重复叠加逐日行情。
-- exchange_checks.py 检查 50 条。其中 8 条复用 211 条内的上游命令。
+- exchange_checks.py 检查 118 条，包含与 211 条主表重合的上游命令。
   检查多目标切换、计价币种抵消、强制换汇和按金额筛选。保留 --unround 的独立路径。
 - 同一可执行文件再跑 fx_checks.py 与 settlement_checks.py。结算失败案例中有 4 条只比较
   退出码、标准输出及不平衡诊断类别，源码摘录和批次注解存在差异。
