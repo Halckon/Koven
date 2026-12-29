@@ -24,6 +24,8 @@ mod case_payload_borrows;
 mod collection_iteration;
 #[path = "native_cli/companion_generic_factory.rs"]
 mod companion_generic_factory;
+#[path = "native_cli/element_receivers.rs"]
+mod element_receivers;
 #[path = "native_cli/elvis_fallback_operands.rs"]
 mod elvis_fallback_operands;
 #[path = "native_cli/elvis_value_delivery.rs"]
@@ -76,8 +78,6 @@ mod parameterized_main;
 mod place_and_temporary_operands;
 #[path = "native_cli/receiver_capture_closure.rs"]
 mod receiver_capture_closure;
-#[path = "native_cli/element_receivers.rs"]
-mod element_receivers;
 #[path = "native_cli/remaining_expressions.rs"]
 mod remaining_expressions;
 #[path = "native_cli/remaining_sources.rs"]

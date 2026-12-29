@@ -930,9 +930,7 @@ impl Builder<'_, '_> {
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
             self.pending_call_loans.retain(|&active| active != loan);
         }
-        for container in containers.into_iter().rev() {
-            self.end_owner_loan(container, span)?;
-        }
+        self.end_lent_containers(containers, span)?;
         for writeback in writebacks {
             self.write_back(writeback)?;
         }

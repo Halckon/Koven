@@ -214,6 +214,18 @@ impl Builder<'_, '_> {
         }))
     }
 
+    /// 调用返回后按相反次序归还 [`Self::lend_elements`] 独占的字段容器。
+    pub(super) fn end_lent_containers(
+        &mut self,
+        containers: Vec<OwnerLoan>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        for container in containers.into_iter().rev() {
+            self.end_owner_loan(container, span)?;
+        }
+        Ok(())
+    }
+
     /// SPEC-1571：其余实参就绪后借出各个元素实参。同一字段容器只独占一次，其中的元素（含
     /// 接收者）都从这一借用借出。返回元素的借用与容器的借用，调用后先后逆序归还。
     pub(super) fn lend_elements(
