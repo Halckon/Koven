@@ -20,6 +20,7 @@ use crate::ssa::{
     refine::body::{BlockRef, ROp, RTerm, Slot},
 };
 
+mod callback_view;
 mod field;
 mod inout;
 mod query_key;
@@ -635,6 +636,12 @@ impl Builder<'_, '_> {
                     Vec::new(),
                     None,
                 )
+            } else if retained.is_none()
+                && let Some(callback) = self.worker_callback(expression, action_expr)?
+            {
+                let result =
+                    self.map_callback_view(map_loan, key_loan, callback, result_ty, span)?;
+                (result, Vec::new(), Some(action_expr))
             } else {
                 let action = if let Some(retained) = retained {
                     Some(self.retained_map_action_loan(retained, action_expr, action_span)?)
@@ -644,15 +651,18 @@ impl Builder<'_, '_> {
                 let Some((action_loan, created_action, action_read)) = action else {
                     return Ok(Lowered::Diverged);
                 };
-                let result = self.value(
-                    ROp::MapWithValue {
-                        source: map_loan,
-                        key: key_loan,
-                        action: action_loan,
-                    },
-                    EntityType::Value(result_ty),
-                    span,
-                )?;
+                let result = match self.callback_view(action_expr, action_loan)? {
+                    Some(view) => self.map_callback_view(map_loan, key_loan, view, result_ty, span)?,
+                    None => self.value(
+                        ROp::MapWithValue {
+                            source: map_loan,
+                            key: key_loan,
+                            action: action_loan,
+                        },
+                        EntityType::Value(result_ty),
+                        span,
+                    )?,
+                };
                 (result, created_action, action_read)
             };
         for loan in created_action.into_iter().rev() {

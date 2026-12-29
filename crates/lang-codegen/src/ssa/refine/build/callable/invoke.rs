@@ -3,6 +3,21 @@ use super::*;
 use crate::ssa::refine::body::RTerm;
 
 impl Builder<'_, '_> {
+    /// 当前 lambda 捕获的函数值对外提供的视图类型。
+    pub(in crate::ssa::refine::build) fn captured_callable_view(
+        &self,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Option<SsaTypeId> {
+        let RefineBody::Lambda(thunk) = &self.inputs.body else {
+            return None;
+        };
+        thunk
+            .captures
+            .iter()
+            .find(|capture| capture.symbol == symbol)
+            .and_then(|capture| capture.callable_view)
+    }
+
     pub(in crate::ssa::refine::build) fn prepare_callable_callee(
         &mut self,
         expression: ExpressionId,
@@ -28,13 +43,7 @@ impl Builder<'_, '_> {
                 }
             }
             if let Some(&loan) = self.borrowed.get(&symbol) {
-                if let RefineBody::Lambda(thunk) = &self.inputs.body
-                    && let Some(target) = thunk
-                        .captures
-                        .iter()
-                        .find(|capture| capture.symbol == symbol)
-                        .and_then(|capture| capture.callable_view)
-                {
+                if let Some(target) = self.captured_callable_view(symbol) {
                     let view = self.value(
                         ROp::CallableViewOf { source: loan },
                         EntityType::Loan {
