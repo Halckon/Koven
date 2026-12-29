@@ -1,6 +1,11 @@
-//! CLI orchestration for `kovenc build <source.ko>|--project <project.toml> --lib-kind static|shared ...`.
+//! CLI orchestration for `kovenc build <source.ko>|--project <project.toml>|--workspace <project.toml> --member <name> --lib-kind static|shared ...`.
 
-use std::{collections::BTreeSet, ffi::OsString, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     MessageFormat,
@@ -16,6 +21,8 @@ const LIB_BUILD_USAGE: &str = "\
 usage: kovenc build <source.ko> [--source-root <dir>] --lib-kind <static|shared> \
 --lib-name <name> --export <fn[:c_name]>... [--header-name <name.h>] --out-dir <dir>
        kovenc build --project <project.toml> --lib-kind <static|shared> \
+--lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>
+       kovenc build --workspace <project.toml> --member <name> --lib-kind <static|shared> \
 --lib-name <name> --export <qualified-name[:c_name]>... [--header-name <name.h>] --out-dir <dir>\n";
 
 enum LibraryInput {
@@ -68,6 +75,18 @@ pub(super) fn execute_library_build(
             source,
             source_root,
         } => {
+            let header_output = parsed.out_dir.join(&parsed.header_name);
+            let artifact_output = parsed
+                .out_dir
+                .join(c_library_artifact_file_name(&parsed.lib_name, parsed.kind));
+            if paths_overlap_existing_input(source, &header_output)
+                || paths_overlap_existing_input(source, &artifact_output)
+            {
+                return CommandOutput::error(format!(
+                    "error: library output path would overwrite source file `{}`\n",
+                    source.display()
+                ));
+            }
             let prepared = match prepare_single_source(source, source_root.as_deref()) {
                 Ok(prepared) => prepared,
                 Err(error) => return render_bootstrap_error(error, message_format),
@@ -314,6 +333,12 @@ fn parse_library_build_args(arguments: &[OsString]) -> Result<LibraryBuildArgs, 
     }
     let header_name = header_name.unwrap_or_else(|| format!("{lib_name}.h"));
     validate_header_name(&header_name)?;
+    let artifact_file_name = c_library_artifact_file_name(&lib_name, kind);
+    if header_name == artifact_file_name {
+        return Err(format!(
+            "invalid --header-name `{header_name}`; collides with library artifact `{artifact_file_name}`\n{LIB_BUILD_USAGE}"
+        ));
+    }
 
     let input = if is_project {
         LibraryInput::Project {
@@ -371,6 +396,29 @@ fn validate_header_name(name: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn paths_overlap_existing_input(existing: &Path, candidate: &Path) -> bool {
+    if existing == candidate {
+        return true;
+    }
+    let Ok(existing_canon) = fs::canonicalize(existing) else {
+        return false;
+    };
+    if let Ok(candidate_canon) = fs::canonicalize(candidate) {
+        return existing_canon == candidate_canon;
+    }
+    if let (Some(parent), Some(file_name)) = (candidate.parent(), candidate.file_name()) {
+        let parent_dir = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(parent_canon) = fs::canonicalize(parent_dir) {
+            return existing_canon == parent_canon.join(file_name);
+        }
+    }
+    false
 }
 
 fn usage_error(message: &str) -> CommandOutput {
@@ -772,6 +820,46 @@ mod tests {
         assert!(
             dup_err.contains("duplicate C export symbol `shared_sym`"),
             "{dup_err}"
+        );
+    }
+
+    #[test]
+    fn rejects_header_name_colliding_with_library_artifact_filename() {
+        let static_err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=static",
+            "--lib-name=demo",
+            "--header-name=libdemo.a",
+            "--export=f",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("static header collision must fail");
+        assert!(
+            static_err.contains("collides with library artifact `libdemo.a`"),
+            "{static_err}"
+        );
+
+        let shared_artifact = if cfg!(target_os = "macos") {
+            "libdemo.dylib"
+        } else {
+            "libdemo.so"
+        };
+        let shared_err = parse_library_build_args(&os(&[
+            "a.ko",
+            "--lib-kind=shared",
+            "--lib-name=demo",
+            &format!("--header-name={shared_artifact}"),
+            "--export=f",
+            "--out-dir=dist",
+        ]))
+        .err()
+        .expect("shared header collision must fail");
+        assert!(
+            shared_err.contains(&format!(
+                "collides with library artifact `{shared_artifact}`"
+            )),
+            "{shared_err}"
         );
     }
 }
