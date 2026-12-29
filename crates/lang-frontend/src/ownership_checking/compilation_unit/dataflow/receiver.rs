@@ -884,7 +884,7 @@ impl Checker<'_> {
         &mut self,
         contract: UnitCallReceiverOwnershipContract,
         kind: LoanKind,
-        state: &State,
+        state: &mut State,
     ) -> Result<bool, OwnershipCheckingError> {
         let access = if kind == LoanKind::Shared {
             AccessKind::SharedLoan
@@ -917,7 +917,7 @@ impl Checker<'_> {
         access: AccessKind,
         primary: crate::source::Span,
         declaration_span: Option<crate::source::Span>,
-        state: &State,
+        state: &mut State,
     ) -> Result<bool, OwnershipCheckingError> {
         let conflict = state.loans.iter().find(|loan| {
             let overlaps = match &loan.target {

@@ -13,11 +13,31 @@ impl Checker<'_> {
     /// Evaluate only the address: receiver as a place, then the index as a
     /// read on its normal edge. Callers still must check the requested
     /// access separately, and cannot use an error or abnormal edge as proof.
+    /// A projected receiver must not be written while the index is evaluated.
     pub(super) fn evaluate_element_address(
         &mut self,
         address: UnitElementPlaceDescriptor,
         state: State,
     ) -> Result<Flows, OwnershipCheckingError> {
+        let flows = self.check_expression(
+            address.receiver().expression(),
+            state,
+            ExpressionUse::Place {
+                parameter_span: None,
+            },
+        )?;
+        self.check_index_with_receiver(address, flows)
+    }
+
+    /// `container[i] = value` 在右值之后才形成元素 place（Guide 12），最外层下标可以改写容器。
+    pub(super) fn check_assignment_address(
+        &mut self,
+        target: crate::ast::ExpressionId,
+        state: State,
+    ) -> Result<Flows, OwnershipCheckingError> {
+        let Some(address) = self.qualified_element_address(target)? else {
+            return Ok(Flows::next(state));
+        };
         let flows = self.check_expression(
             address.receiver().expression(),
             state,
