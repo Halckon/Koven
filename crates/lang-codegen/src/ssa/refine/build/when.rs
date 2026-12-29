@@ -166,6 +166,14 @@ impl Builder<'_, '_> {
             }
             _ => None,
         };
+        let narrows = |index: usize| {
+            string_borrow
+                .as_ref()
+                .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
+        };
+        let last_narrowed = string_borrow
+            .as_ref()
+            .and_then(|borrow| borrow.narrowed_arms.last().copied());
         let mut string_view = None;
         let subjectless = subject.is_none();
         let outer_pending_views = subjectless.then(|| std::mem::take(&mut self.pending_views));
@@ -204,6 +212,7 @@ impl Builder<'_, '_> {
             self.pending_call_loans.extend(&field_loans);
             self.short_ranges = outer_short_ranges.clone();
             let body = self.body.block();
+            let arm_view = string_view;
             let mut matched_paths = Vec::new();
             let mut matched_temporaries = None;
             if entry.else_span.is_some() {
@@ -232,7 +241,8 @@ impl Builder<'_, '_> {
                 let incoming_view = string_view;
                 let views_before = self.active_views.clone();
                 if let Some(borrow) = &string_borrow
-                    && matches!(condition, WhenCondition::Expression(id) if *id == borrow.null)
+                    && let WhenCondition::Expression(null) = condition
+                    && borrow.null == Some(*null)
                     && let Some(WhenSubject::Value(owner)) = subject
                 {
                     let target = self.ssa_type(borrow.inner, entry.span)?;
@@ -247,7 +257,7 @@ impl Builder<'_, '_> {
                             when_null: matched,
                             when_non_null: next,
                         },
-                        self.span(borrow.null),
+                        self.span(*null),
                     )?;
                     // A borrowed String subject is its original loan, not the
                     // child view. Keep that exact backing generation for cleanup.
@@ -304,12 +314,8 @@ impl Builder<'_, '_> {
                     }
                     // A later comparison can share a body with null. Retire the
                     // miss-only view before entering that body or dropping its owner.
-                    if let Some((_, loan, _)) = incoming_view
-                        && !string_borrow
-                            .as_ref()
-                            .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
-                    {
-                        self.push(ROp::BorrowEnd { loan }, Vec::new(), entry.span)?;
+                    if !narrows(index) {
+                        self.end_string_view(incoming_view, entry.span)?;
                     }
                     self.end_field_loans(&field_loans, entry.span)?;
                     self.drops(match_point)?;
@@ -359,6 +365,10 @@ impl Builder<'_, '_> {
                 if string::last_selector(entries) == Some((index, alternative)) {
                     self.end_field_loans(&field_loans, entry.span)?;
                 }
+                // 其后没有分支再读主体：先归还视图，落空边才能析构主体。
+                if alternative + 1 == selector_count && last_narrowed <= Some(index) {
+                    self.end_string_view(string_view.take(), entry.span)?;
+                }
                 self.drops(miss_point)?;
             }
             let unmatched = self.block;
@@ -389,13 +399,8 @@ impl Builder<'_, '_> {
             let mark = self.enter(body);
             self.pending_call_loans = outer_pending_loans.clone();
             let case_mark = self.borrowed_cases.len();
-            if string_borrow
-                .as_ref()
-                .is_some_and(|borrow| borrow.narrowed_arms.contains(&index))
-                && let Some((symbol, slot, borrowed_source)) = string_view
-            {
-                let view = self.guard_view(symbol, slot, body, borrowed_source);
-                self.active_views.push(view);
+            if let Some(borrow) = string_borrow.as_ref().filter(|_| narrows(index)) {
+                self.enter_string_view(borrow, arm_view, body, entry.span)?;
             }
             if let Some((case, slot)) = selected_case {
                 self.borrowed_cases.push((case, slot));

@@ -6,10 +6,12 @@
 use crate::{
     ast::ExpressionId,
     diagnostic::{Diagnostic, Severity},
-    ownership_checking::{LoanKind, UnitCallArgumentOwnershipKind, UnitOwnershipPlace},
+    ownership_checking::{
+        LoanKind, OwnershipBindingKind, UnitCallArgumentOwnershipKind, UnitOwnershipPlace,
+    },
     parser::Expression,
     source::Span,
-    type_checking::Copyability,
+    type_checking::{Copyability, NominalKind},
 };
 
 use super::{
@@ -268,6 +270,14 @@ impl Checker<'_> {
         &self,
         element: ExpressionId,
     ) -> Result<bool, OwnershipCheckingError> {
+        Ok(self.elements_allow_exclusive(element)? && self.is_mutable_place(element)?)
+    }
+
+    /// `element` 不是容器元素，或从它向外的每一层容器都允许独占元素；`List` 与 `View` 不允许。
+    pub(super) fn elements_allow_exclusive(
+        &self,
+        element: ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
         let mut current = element;
         while let Some(descriptor) = self.element_place_descriptor(current)? {
             if !descriptor.is_mutable() {
@@ -275,7 +285,27 @@ impl Checker<'_> {
             }
             current = descriptor.receiver().expression();
         }
-        self.is_mutable_place(element)
+        Ok(true)
+    }
+
+    /// `inout` 接收者是否可独占：元素还要求沿途的容器都允许独占。
+    pub(super) fn is_mutable_receiver_place(
+        &self,
+        expression: crate::ast::ExpressionId,
+    ) -> Result<bool, OwnershipCheckingError> {
+        if !self.elements_allow_exclusive(expression)? {
+            return Ok(false);
+        }
+        if self.expression_nominal_kind(expression) == Some(NominalKind::Class) {
+            let Some(place) = self.place(expression)? else {
+                return Ok(false);
+            };
+            return Ok(self
+                .bindings
+                .get(&place.root())
+                .is_none_or(|binding| binding.kind() != OwnershipBindingKind::Shared));
+        }
+        self.is_mutable_place(expression)
     }
 
     /// `xs[i].f = v`：receiver 与 index 先各求值一次并形成元素 place，右值求值期间元素保持

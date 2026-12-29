@@ -1,6 +1,7 @@
 //! String operands of `when`: borrowed candidates and borrowed field subjects.
 use lang_frontend::{
     ast::ExpressionId,
+    name_resolution::UnitSymbolId,
     ownership_checking::UnitDropPoint,
     parser::{Expression, WhenEntry},
     source::Span,
@@ -14,8 +15,14 @@ use super::{
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
     model::{EntityType, LoanKind},
-    refine::body::ROp,
+    refine::{
+        body::{BlockRef, ROp},
+        nullable_when::StringWhenBorrow,
+    },
 };
+
+/// `null` 落空边上的非空视图：主体、视图与主体自身的借用。
+pub(super) type StringView = (UnitSymbolId, Slot, Option<Slot>);
 
 /// 源码顺序的最后一个条件；它落空后主体不再被读取。
 pub(super) fn last_selector(entries: &[WhenEntry]) -> Option<(usize, usize)> {
@@ -132,6 +139,40 @@ impl Builder<'_, '_> {
             span,
         )?;
         Ok((loan, Some(loan)))
+    }
+
+    /// 进入以非空身份读取主体的分支。排在 `null` 之前的分支由候选相等证明非空，就地重新取得视图。
+    pub(super) fn enter_string_view(
+        &mut self,
+        borrow: &StringWhenBorrow,
+        view: Option<StringView>,
+        body: BlockRef,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        if let Some((symbol, slot, borrowed_source)) = view {
+            let view = self.guard_view(symbol, slot, body, borrowed_source);
+            self.active_views.push(view);
+            return Ok(());
+        }
+        let owner = *self
+            .borrowed
+            .get(&borrow.symbol)
+            .or_else(|| self.bindings.get(&borrow.symbol))
+            .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let inner = self.ssa_type(borrow.inner, span)?;
+        self.reprove_owner(borrow.symbol, owner, inner, span)?;
+        Ok(())
+    }
+
+    /// 分支不以非空身份读取主体时，归还 `null` 落空边上形成的视图。
+    pub(super) fn end_string_view(
+        &mut self,
+        view: Option<StringView>,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        view.map_or(Ok(()), |(_, loan, _)| {
+            self.push(ROp::BorrowEnd { loan }, Vec::new(), span)
+        })
     }
 
     /// 归还字段主体的借用链，后建立的先结束。

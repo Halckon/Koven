@@ -376,6 +376,15 @@ impl Checker<'_, '_> {
         // Each arm tail of a callable result is formed as a concrete callable (SPEC-1362).
         let callable = self.view_or_function(ty);
         let mut can_reach_entry = true;
+        let narrowed = nullable_string
+            .then(|| {
+                self.inputs
+                    .string_when_else_borrow(self.ungrouped(subject), entries)
+            })
+            .flatten();
+        if narrowed.is_some() {
+            self.note_owner_tails(ty, entries.iter().map(|entry| entry.body));
+        }
         entries.iter().enumerate().all(|(index, entry)| {
             if !can_reach_entry {
                 return true;
@@ -469,12 +478,10 @@ impl Checker<'_, '_> {
                         }
                         ok
                     });
-            if nullable_string
-                && let Some(borrow) = self
-                    .inputs
-                    .string_when_else_borrow(self.ungrouped(subject), entries)
+            if let Some(borrow) = &narrowed
+                && borrow.narrowed_arms.contains(&index)
             {
-                self.string_when_arguments.extend(borrow.arguments);
+                self.view_symbols.insert(borrow.symbol);
             }
             let ok = conditions_ok
                 && (!can_match

@@ -133,8 +133,6 @@ struct Checker<'i, 'a> {
     view_symbols: BTreeSet<UnitSymbolId>,
     /// Name references already checked as non-consuming reads of a When view.
     when_view_reads: BTreeSet<UnitExpressionId>,
-    /// Multi-arm String matches grant access only to checked shared arguments.
-    string_when_arguments: BTreeSet<UnitExpressionId>,
 }
 fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> (bool, bool) {
     let mut known: BTreeSet<_> = inputs.parameters.iter().copied().collect();
@@ -175,7 +173,6 @@ fn accepts_with_loop_route(inputs: &RefineInputs<'_>, loop_route: LoopRoute) -> 
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         when_view_reads: BTreeSet::new(),
-        string_when_arguments: BTreeSet::new(),
     };
     if let RefineBody::Lambda(thunk) = &inputs.body {
         // 外层已判空的捕获在闭包体内按需重新取得视图；能否按非空读取仍由前端事实决定。
@@ -587,7 +584,6 @@ fn query_checker<'i, 'a>(inputs: &'i RefineInputs<'a>) -> Checker<'i, 'a> {
         range_view_bindings: BTreeSet::new(),
         view_symbols: BTreeSet::new(),
         when_view_reads: BTreeSet::new(),
-        string_when_arguments: BTreeSet::new(),
     }
 }
 

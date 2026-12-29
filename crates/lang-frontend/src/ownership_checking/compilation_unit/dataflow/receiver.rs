@@ -973,22 +973,6 @@ impl Checker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
-    fn is_mutable_receiver_place(
-        &self,
-        expression: crate::ast::ExpressionId,
-    ) -> Result<bool, OwnershipCheckingError> {
-        if self.expression_nominal_kind(expression) == Some(NominalKind::Class) {
-            let Some(place) = self.place(expression)? else {
-                return Ok(false);
-            };
-            return Ok(self
-                .bindings
-                .get(&place.root())
-                .is_none_or(|binding| binding.kind() != OwnershipBindingKind::Shared));
-        }
-        self.is_mutable_place(expression)
-    }
 }
 
 #[derive(Clone, Copy)]
