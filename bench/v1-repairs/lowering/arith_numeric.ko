@@ -1,0 +1,10 @@
+import koven.system.exitProcess
+
+fun fail(s: Int, n: Int): Nothing {
+    println(s.toString())
+    exitProcess(n)
+}
+
+fun main() {
+    fail(1, 1+1)
+}

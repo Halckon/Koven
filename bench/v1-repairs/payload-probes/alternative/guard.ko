@@ -1,0 +1,6 @@
+enum class E { A, B(b: Int) }
+fun read(x:E): Int { val y = x
+if (y is E.A) return 0
+if (y is E.B) {}
+return y.b }
+fun main(): Unit { println(read(E.B(42)).toString()) }

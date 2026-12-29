@@ -6,7 +6,7 @@
   </defs>
   <rect width="153744" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="144952" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="72516" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1253 份）</text>
+  <text x="72516" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1294 份）</text>
   <rect x="145056" y="342" width="6352" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="148232" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="151472" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1711,12 +1711,54 @@
   <path d="M 6636 569 C 76252 569, 76252 725, 145868 725" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5460 762 C 5460 794, 4932 812, 4932 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 5724 762 C 5724 794, 5196 812, 5196 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 143004 138 C 143004 170, 16020 188, 16020 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 143268 120 C 143268 152, 16020 188, 16020 220" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 145196 8424 C 145196 8456, 145196 8456, 145196 8488" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 146780 606 C 146780 638, 145196 656, 145196 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 146780 606 C 146780 638, 145724 656, 145724 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 145196 762 C 145196 794, 145196 812, 145196 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 12852 450 C 12852 482, 7572 500, 7572 532" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 147044 606 C 147044 638, 145460 656, 145460 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 7572 606 C 7572 638, 6516 656, 6516 688" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 145724 762 C 145724 794, 145460 812, 145460 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 6516 762 C 6516 794, 5460 812, 5460 844" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5460 918 C 5460 950, 4140 968, 4140 1000" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4404 1230 C 4404 1262, 3612 1280, 3612 1312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 1542 C 2028 1574, 1764 1592, 1764 1624" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 1698 C 1764 1730, 1500 1748, 1500 1780" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 1854 C 1500 1886, 2556 1904, 2556 1936" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2556 2010 C 2556 2042, 3084 2060, 3084 2092" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3084 2148 C 3084 2180, 3084 2216, 3084 2248" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3084 2322 C 3084 2354, 2028 2372, 2028 2404" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 2478 C 2028 2510, 1764 2528, 1764 2560" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 2634 C 1764 2666, 2028 2684, 2028 2716" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 2772 C 2028 2804, 2292 2840, 2292 2872" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 2946 C 2292 2978, 2292 2996, 2292 3028" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 3102 C 2292 3134, 1764 3152, 1764 3184" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 16020 294 C 16020 326, 12852 344, 12852 376" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4140 1074 C 4140 1106, 4404 1124, 4404 1156" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3612 1386 C 3612 1418, 2028 1436, 2028 1468" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 3258 C 1764 3290, 2292 3308, 2292 3340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 3414 C 2292 3446, 4404 3464, 4404 3496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 4404 3570 C 4404 3602, 5196 3620, 5196 3652" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5196 3726 C 5196 3758, 5196 3776, 5196 3808" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 5196 3882 C 5196 3914, 1764 3932, 1764 3964" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 4038 C 1764 4070, 1764 4088, 1764 4120" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 4194 C 1764 4226, 3084 4244, 3084 4276" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3084 4350 C 3084 4382, 3612 4400, 3612 4432" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3612 4506 C 3612 4538, 2028 4556, 2028 4588" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 4662 C 2028 4694, 1500 4712, 1500 4744" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 4818 C 1500 4850, 1236 4868, 1236 4900" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1236 4974 C 1236 5006, 1500 5024, 1500 5056" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1500 5130 C 1500 5162, 1236 5180, 1236 5212" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1236 5286 C 1236 5318, 2292 5336, 2292 5368" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 5442 C 2292 5474, 1764 5492, 1764 5524" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 5598 C 1764 5630, 2292 5648, 2292 5680" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2292 5754 C 2292 5786, 3348 5804, 3348 5836" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 3348 5910 C 3348 5942, 2820 5960, 2820 5992" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2820 6066 C 2820 6098, 1764 6116, 1764 6148" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 1764 6222 C 1764 6254, 2028 6272, 2028 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 6378 C 2028 6410, 2820 6428, 2820 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7248,6 +7290,10 @@
   <text x="145196" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1458</text>
   <text x="145196" y="729" text-anchor="middle" font-size="13">K02 双入口和随机差分核对</text>
   <text x="145196" y="747" text-anchor="middle" font-size="13">清理证据</text>
+  <rect x="12732" y="376" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="12852" y="399" text-anchor="middle" font-size="13">SPEC-1459</text>
+  <text x="12852" y="417" text-anchor="middle" font-size="13">V1 二进制管道与静态服务多</text>
+  <text x="12852" y="435" text-anchor="middle" font-size="13">连接回放</text>
   <rect x="145076" y="844" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="145196" y="867" text-anchor="middle" font-size="13" font-weight="600">SPEC-1460</text>
   <text x="145196" y="885" text-anchor="middle" font-size="13">K02 跨文件声明变更与覆盖</text>
@@ -7259,6 +7305,10 @@
   <rect x="145340" y="688" width="240" height="56" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="145460" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1462</text>
   <text x="145460" y="729" text-anchor="middle" font-size="13">K02 发散前的纯内存值释放</text>
+  <rect x="7452" y="532" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="7572" y="555" text-anchor="middle" font-size="13">SPEC-1463</text>
+  <text x="7572" y="573" text-anchor="middle" font-size="13">V1 搜索、CSV 原始字节</text>
+  <text x="7572" y="591" text-anchor="middle" font-size="13">与分录日估值回放</text>
   <rect x="145604" y="688" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="145724" y="711" text-anchor="middle" font-size="13" font-weight="600">SPEC-1464</text>
   <text x="145724" y="729" text-anchor="middle" font-size="13">K02 逐文件核对缺报和未比</text>
@@ -7295,6 +7345,10 @@
   <text x="147836" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1472</text>
   <text x="147836" y="573" text-anchor="middle" font-size="13">K02 单块清理的槽位与符号</text>
   <text x="147836" y="591" text-anchor="middle" font-size="13">完整性</text>
+  <rect x="6396" y="688" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="6516" y="711" text-anchor="middle" font-size="13">SPEC-1473</text>
+  <text x="6516" y="729" text-anchor="middle" font-size="13">V1 字节匹配、原始记录和存</text>
+  <text x="6516" y="747" text-anchor="middle" font-size="13">储回放</text>
   <rect x="147980" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="148100" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1474</text>
   <text x="148100" y="573" text-anchor="middle" font-size="13">K02 单块清理与同轮声明归</text>
@@ -7311,6 +7365,10 @@
   <text x="148892" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1477</text>
   <text x="148892" y="573" text-anchor="middle" font-size="13">K02 生成样本逐次移出与正</text>
   <text x="148892" y="591" text-anchor="middle" font-size="13">式诊断核销</text>
+  <rect x="5340" y="844" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5460" y="867" text-anchor="middle" font-size="13">SPEC-1478</text>
+  <text x="5460" y="885" text-anchor="middle" font-size="13">V1 流水排序、批次合计与 </text>
+  <text x="5460" y="903" text-anchor="middle" font-size="13">CSV 二进制字段</text>
   <rect x="149036" y="532" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="149156" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1479</text>
   <text x="149156" y="573" text-anchor="middle" font-size="13">K02 接管评审的收益与独立</text>
@@ -7351,6 +7409,10 @@
   <text x="151268" y="555" text-anchor="middle" font-size="13" font-weight="600">SPEC-1488</text>
   <text x="151268" y="573" text-anchor="middle" font-size="13">K02 同签名调用的声明与实</text>
   <text x="151268" y="591" text-anchor="middle" font-size="13">参归属</text>
+  <rect x="4284" y="1156" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4404" y="1179" text-anchor="middle" font-size="13">SPEC-1490</text>
+  <text x="4404" y="1197" text-anchor="middle" font-size="13">V1 PNG 行滤波、定时起</text>
+  <text x="4404" y="1215" text-anchor="middle" font-size="13">点与二进制标准输出回放</text>
   <rect x="145868" y="7240" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
   <text x="145988" y="7263" text-anchor="middle" font-size="13" font-weight="600">SPEC-1491</text>
   <text x="145988" y="7281" text-anchor="middle" font-size="13">只读游标的有界直接借用调用换</text>
@@ -7364,6 +7426,48 @@
   <text x="146252" y="7263" text-anchor="middle" font-size="13" font-weight="600">SPEC-1493</text>
   <text x="146252" y="7281" text-anchor="middle" font-size="13">BR-X02 同根普通词法派</text>
   <text x="146252" y="7299" text-anchor="middle" font-size="13">生借用后接只读游标</text>
+  <rect x="1908" y="1468" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="1491" text-anchor="middle" font-size="13">SPEC-1494</text>
+  <text x="2028" y="1509" text-anchor="middle" font-size="13">V1 Ledger 终值、估</text>
+  <text x="2028" y="1527" text-anchor="middle" font-size="13">值精度与预测截止</text>
+  <rect x="1644" y="1624" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="1647" text-anchor="middle" font-size="13">SPEC-1495</text>
+  <text x="1764" y="1665" text-anchor="middle" font-size="13">V1 Ledger 期间汇总</text>
+  <text x="1764" y="1683" text-anchor="middle" font-size="13">与 GoAWK 正则诊断</text>
+  <rect x="1380" y="1780" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="1803" text-anchor="middle" font-size="13">SPEC-1496</text>
+  <text x="1500" y="1821" text-anchor="middle" font-size="13">V1 终端交互、矩阵取值、解</text>
+  <text x="1500" y="1839" text-anchor="middle" font-size="13">压与 Ledger 估值回放</text>
+  <rect x="2436" y="1936" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2556" y="1959" text-anchor="middle" font-size="13">SPEC-1497</text>
+  <text x="2556" y="1977" text-anchor="middle" font-size="13">V1 单位换算、正则属性与矩</text>
+  <text x="2556" y="1995" text-anchor="middle" font-size="13">阵分块</text>
+  <rect x="2964" y="2092" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3084" y="2115" text-anchor="middle" font-size="13">SPEC-1498</text>
+  <text x="3084" y="2133" text-anchor="middle" font-size="13">V1 原书搜索与线程池复写</text>
+  <rect x="2964" y="2248" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3084" y="2271" text-anchor="middle" font-size="13">SPEC-1499</text>
+  <text x="3084" y="2289" text-anchor="middle" font-size="13">V1 Ledger 持仓损益</text>
+  <text x="3084" y="2307" text-anchor="middle" font-size="13">与历史计价</text>
+  <rect x="1908" y="2404" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="2427" text-anchor="middle" font-size="13">SPEC-1500</text>
+  <text x="2028" y="2445" text-anchor="middle" font-size="13">V1 LevelDB 批次日</text>
+  <text x="2028" y="2463" text-anchor="middle" font-size="13">志写入与恢复</text>
+  <rect x="1644" y="2560" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="2583" text-anchor="middle" font-size="13">SPEC-1501</text>
+  <text x="1764" y="2601" text-anchor="middle" font-size="13">V1 clox 会话恢复与求</text>
+  <text x="1764" y="2619" text-anchor="middle" font-size="13">值栈</text>
+  <rect x="1908" y="2716" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="2739" text-anchor="middle" font-size="13">SPEC-1502</text>
+  <text x="2028" y="2757" text-anchor="middle" font-size="13">V1 xsv 连接与索引回读</text>
+  <rect x="2172" y="2872" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="2895" text-anchor="middle" font-size="13">SPEC-1503</text>
+  <text x="2292" y="2913" text-anchor="middle" font-size="13">V1 Ledger 多批次重</text>
+  <text x="2292" y="2931" text-anchor="middle" font-size="13">估与显示精度</text>
+  <rect x="2172" y="3028" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="3051" text-anchor="middle" font-size="13">SPEC-1504</text>
+  <text x="2292" y="3069" text-anchor="middle" font-size="13">V1 Ledger 历史估值</text>
+  <text x="2292" y="3087" text-anchor="middle" font-size="13">与 jq 文件参数</text>
   <rect x="143412" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="143532" y="87" text-anchor="middle" font-size="13">SPEC-1520</text>
   <text x="143532" y="105" text-anchor="middle" font-size="13">for 遍历字段、容器元素与</text>
@@ -7387,4 +7491,104 @@
   <text x="144852" y="87" text-anchor="middle" font-size="13">SPEC-1525</text>
   <text x="144852" y="105" text-anchor="middle" font-size="13">普通 class 的可空堆字</text>
   <text x="144852" y="123" text-anchor="middle" font-size="13">段与可空借用实参</text>
+  <rect x="15900" y="220" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="16020" y="243" text-anchor="middle" font-size="13">SPEC-1526</text>
+  <text x="16020" y="261" text-anchor="middle" font-size="13">V1 报表、字符和文件请求的</text>
+  <text x="16020" y="279" text-anchor="middle" font-size="13">增量对照</text>
+  <rect x="4020" y="1000" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4140" y="1023" text-anchor="middle" font-size="13">SPEC-1527</text>
+  <text x="4140" y="1041" text-anchor="middle" font-size="13">V1 输入消费、字节直出与零</text>
+  <text x="4140" y="1059" text-anchor="middle" font-size="13">价重估回放</text>
+  <rect x="3492" y="1312" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="1335" text-anchor="middle" font-size="13">SPEC-1528</text>
+  <text x="3612" y="1353" text-anchor="middle" font-size="13">V1 标准输入程序对照与矩阵</text>
+  <text x="3612" y="1371" text-anchor="middle" font-size="13">目标代码成本</text>
+  <rect x="1644" y="3184" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="3207" text-anchor="middle" font-size="13">SPEC-1529</text>
+  <text x="1764" y="3225" text-anchor="middle" font-size="13">V1 累计分组与命令行文件输</text>
+  <text x="1764" y="3243" text-anchor="middle" font-size="13">入</text>
+  <rect x="2172" y="3340" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="3363" text-anchor="middle" font-size="13">SPEC-1530</text>
+  <text x="2292" y="3381" text-anchor="middle" font-size="13">V1 Ledger 固定报表</text>
+  <text x="2292" y="3399" text-anchor="middle" font-size="13">清单与精度边界</text>
+  <rect x="4284" y="3496" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="4404" y="3519" text-anchor="middle" font-size="13">SPEC-1531</text>
+  <text x="4404" y="3537" text-anchor="middle" font-size="13">V1 jq 数字比较与 Go</text>
+  <text x="4404" y="3555" text-anchor="middle" font-size="13">AWK 重定向</text>
+  <rect x="5076" y="3652" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="3675" text-anchor="middle" font-size="13">SPEC-1532</text>
+  <text x="5196" y="3693" text-anchor="middle" font-size="13">V1 cronexpr 调度</text>
+  <text x="5196" y="3711" text-anchor="middle" font-size="13">与 bbolt 只读参数</text>
+  <rect x="5076" y="3808" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="5196" y="3831" text-anchor="middle" font-size="13">SPEC-1533</text>
+  <text x="5196" y="3849" text-anchor="middle" font-size="13">V1 map-reduce </text>
+  <text x="5196" y="3867" text-anchor="middle" font-size="13">并发管道事件</text>
+  <rect x="1644" y="3964" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="3987" text-anchor="middle" font-size="13">SPEC-1534</text>
+  <text x="1764" y="4005" text-anchor="middle" font-size="13">V1 Ledger 表达式复</text>
+  <text x="1764" y="4023" text-anchor="middle" font-size="13">写</text>
+  <rect x="1644" y="4120" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="4143" text-anchor="middle" font-size="13">SPEC-1535</text>
+  <text x="1764" y="4161" text-anchor="middle" font-size="13">V1 clox 函数调用与录</text>
+  <text x="1764" y="4179" text-anchor="middle" font-size="13">制输入</text>
+  <rect x="2964" y="4276" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3084" y="4299" text-anchor="middle" font-size="13">SPEC-1536</text>
+  <text x="3084" y="4317" text-anchor="middle" font-size="13">V1 Ledger 函数与调</text>
+  <text x="3084" y="4335" text-anchor="middle" font-size="13">用作用域</text>
+  <rect x="3492" y="4432" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3612" y="4455" text-anchor="middle" font-size="13">SPEC-1537</text>
+  <text x="3612" y="4473" text-anchor="middle" font-size="13">V1 Ledger 表达式错</text>
+  <text x="3612" y="4491" text-anchor="middle" font-size="13">误定位与调用上下文</text>
+  <rect x="1908" y="4588" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="4611" text-anchor="middle" font-size="13">SPEC-1538</text>
+  <text x="2028" y="4629" text-anchor="middle" font-size="13">V1 clox 异常后的开放</text>
+  <text x="2028" y="4647" text-anchor="middle" font-size="13">捕获</text>
+  <rect x="1380" y="4744" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="4767" text-anchor="middle" font-size="13">SPEC-1539</text>
+  <text x="1500" y="4785" text-anchor="middle" font-size="13">V1 jq 集合排序与 Go</text>
+  <text x="1500" y="4803" text-anchor="middle" font-size="13">AWK 输出路径</text>
+  <rect x="1116" y="4900" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1236" y="4923" text-anchor="middle" font-size="13">SPEC-1540</text>
+  <text x="1236" y="4941" text-anchor="middle" font-size="13">V1 程序清单、命令行与静态</text>
+  <text x="1236" y="4959" text-anchor="middle" font-size="13"> HTTP</text>
+  <rect x="1380" y="5056" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1500" y="5079" text-anchor="middle" font-size="13">SPEC-1541</text>
+  <text x="1500" y="5097" text-anchor="middle" font-size="13">V1 终端搜索、编辑和计时器</text>
+  <text x="1500" y="5115" text-anchor="middle" font-size="13">回放</text>
+  <rect x="1116" y="5212" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1236" y="5235" text-anchor="middle" font-size="13">SPEC-1542</text>
+  <text x="1236" y="5253" text-anchor="middle" font-size="13">V1 Ledger 会话名称</text>
+  <text x="1236" y="5271" text-anchor="middle" font-size="13">与金额诊断</text>
+  <rect x="2172" y="5368" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="5391" text-anchor="middle" font-size="13">SPEC-1543</text>
+  <text x="2292" y="5409" text-anchor="middle" font-size="13">V1 minigrep 路径</text>
+  <text x="2292" y="5427" text-anchor="middle" font-size="13">和 jq 程序名</text>
+  <rect x="1644" y="5524" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="5547" text-anchor="middle" font-size="13">SPEC-1544</text>
+  <text x="1764" y="5565" text-anchor="middle" font-size="13">V1 clox 交互标量与同</text>
+  <text x="1764" y="5583" text-anchor="middle" font-size="13">键行选择</text>
+  <rect x="2172" y="5680" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2292" y="5703" text-anchor="middle" font-size="13">SPEC-1545</text>
+  <text x="2292" y="5721" text-anchor="middle" font-size="13">V1 命令行文件错误与标准输</text>
+  <text x="2292" y="5739" text-anchor="middle" font-size="13">入</text>
+  <rect x="3228" y="5836" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="3348" y="5859" text-anchor="middle" font-size="13">SPEC-1546</text>
+  <text x="3348" y="5877" text-anchor="middle" font-size="13">V1 CSV 切片与统计、拓</text>
+  <text x="3348" y="5895" text-anchor="middle" font-size="13">扑排序合并输出</text>
+  <rect x="2700" y="5992" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2820" y="6015" text-anchor="middle" font-size="13">SPEC-1547</text>
+  <text x="2820" y="6033" text-anchor="middle" font-size="13">V1 LevelDB 离线目</text>
+  <text x="2820" y="6051" text-anchor="middle" font-size="13">录快照</text>
+  <rect x="1644" y="6148" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="1764" y="6171" text-anchor="middle" font-size="13">SPEC-1548</text>
+  <text x="1764" y="6189" text-anchor="middle" font-size="13">V1 PNG 交错写回与 p</text>
+  <text x="1764" y="6207" text-anchor="middle" font-size="13">igz 列表</text>
+  <rect x="1908" y="6304" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2028" y="6327" text-anchor="middle" font-size="13">SPEC-1549</text>
+  <text x="2028" y="6345" text-anchor="middle" font-size="13">V1 Ledger 批次来源</text>
+  <text x="2028" y="6363" text-anchor="middle" font-size="13">与显示顺序</text>
+  <rect x="2700" y="6460" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2820" y="6483" text-anchor="middle" font-size="13">SPEC-1550</text>
+  <text x="2820" y="6501" text-anchor="middle" font-size="13">V1 Ledger 交易级批</text>
+  <text x="2820" y="6519" text-anchor="middle" font-size="13">次配对</text>
 </svg>

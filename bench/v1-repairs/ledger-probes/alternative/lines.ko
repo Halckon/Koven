@@ -1,0 +1,18 @@
+import koven.text.*
+
+fun initial(): MutableMap<String,Int> = mutableMapOf()
+fun value(s: String, inout env: MutableMap<String,Int>): String = s.clone()
+fun pick(note: String): String {
+    val lines = note.lines()
+    for (row in lines) {
+        val raw = row.trim()
+        if (!raw.startsWith(":")) return raw
+        var env = initial()
+        return value(raw,&env)
+    }
+    return ""
+}
+
+fun main(): Unit {
+    println(pick("ok"))
+}

@@ -1,0 +1,26 @@
+import koven.net.*
+import koven.time.*
+import koven.system.exitProcess
+
+fun timeout(e: NetError): Boolean = when (e.kind) {
+    NetErrorKind.TimedOut -> true
+    else -> false
+}
+
+fun poll(listener: TcpListener, inout peers: MutableList<TcpStream>): Unit {
+    while (true) {
+        val connection = listener.accept(1.milliseconds)
+        when (connection) {
+            is Ok -> {
+                val stream = connection.success
+                peers.add(stream)
+            }
+            is Err -> {
+                val reason = connection.error
+                if (peers.size == 0 || !timeout(reason)) exitProcess(3)
+            }
+        }
+    }
+}
+
+fun main(): Unit {}

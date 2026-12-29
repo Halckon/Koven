@@ -1,0 +1,16 @@
+class Book(val names: MutableMap<String,String>, var styles: MutableMap<String,String>)
+fun record(names: MutableMap<String,String>, inout styles: MutableMap<String,String>): Unit {
+    styles["test"] = names.size.toString()
+}
+fun draft(inout book: Book): Unit {
+    record(book.names,&book.styles)
+}
+fun main(): Unit {
+    var book = Book(mutableMapOf(),mutableMapOf())
+    draft(&book)
+    println(book.styles.size.toString())
+    showStyle(book.styles)
+}
+fun showStyle(styles: MutableMap<String,String>): Unit {
+    println(styles.requireValue("test"))
+}

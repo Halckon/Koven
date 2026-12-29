@@ -1,0 +1,8 @@
+class Item { deinit() {} }
+fun work(take: Boolean): Unit {
+ val item = Item()
+ if (take) { val x = item
+ return }
+}
+fun main(): Unit { work(false)
+work(true) }

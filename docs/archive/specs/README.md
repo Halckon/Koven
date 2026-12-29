@@ -1,5 +1,46 @@
 # 完成 Specs
 
+- [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。
+- [SPEC-1549：V1 Ledger 批次来源与显示顺序](1549-v1-ledger-lots.md)。
+- [SPEC-1548：V1 PNG 交错写回与 pigz 列表](1548-v1-png-pigz.md)。
+- [SPEC-1547：V1 LevelDB 离线目录快照](1547-v1-leveldb-snapshot.md)。
+- [SPEC-1546：V1 CSV 切片与统计、拓扑排序合并输出](1546-v1-slice-stats-graph.md)。
+- [SPEC-1545：V1 命令行文件错误与标准输入](1545-v1-command-errors.md)。
+- [SPEC-1544：V1 clox 交互标量与同键行选择](1544-v1-clox-and-ties.md)。
+- [SPEC-1543：V1 minigrep 路径和 jq 程序名](1543-v1-command-inputs.md)。
+- [SPEC-1542：V1 Ledger 会话名称与金额诊断](1542-v1-ledger-session.md)。
+- [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。
+- [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
+- [SPEC-1539：V1 jq 集合排序与 GoAWK 输出路径](1539-v1-collection-outputs.md)。
+- [SPEC-1538：V1 clox 异常后的开放捕获](1538-v1-clox-captures.md)。
+- [SPEC-1537：V1 Ledger 表达式错误定位与调用上下文](1537-v1-ledger-context.md)。
+- [SPEC-1536：V1 Ledger 函数与调用作用域](1536-v1-ledger-calls.md)。
+- [SPEC-1535：V1 clox 函数调用与录制输入](1535-v1-clox-recording.md)。
+- [SPEC-1534：V1 Ledger 表达式复写](1534-v1-ledger-eval.md)。
+- [SPEC-1533：V1 map-reduce 并发管道事件](1533-v1-mapreduce-events.md)。
+- [SPEC-1532：V1 cronexpr 调度与 bbolt 只读参数](1532-v1-schedules-and-bolt-flags.md)。
+- [SPEC-1531：V1 jq 数字比较与 GoAWK 重定向](1531-v1-decimal-and-redirection.md)。
+- [SPEC-1530：V1 Ledger 固定报表清单与精度边界](1530-v1-ledger-report-coverage.md)。
+- [SPEC-1529：V1 累计分组与命令行文件输入](1529-v1-grouped-reports-and-file-inputs.md)。
+- [SPEC-1528：V1 标准输入程序对照与矩阵目标代码成本](1528-v1-stream-costs.md)。
+- [SPEC-1527：V1 输入消费、字节直出与零价重估回放](1527-v1-input-replay.md)。
+- [SPEC-1526：V1 报表、字符和文件请求的增量对照](1526-v1-program-replay.md)。
+- [SPEC-1504：V1 Ledger 历史估值与 jq 文件参数](1504-v1-ledger-history-jq-files.md)。
+- [SPEC-1503：V1 Ledger 多批次重估与显示精度](1503-v1-ledger-revaluation.md)。
+- [SPEC-1502：V1 xsv 连接与索引回读](1502-v1-xsv-join.md)。
+- [SPEC-1501：V1 clox 会话恢复与求值栈](1501-v1-clox-repl.md)。
+- [SPEC-1500：V1 LevelDB 批次日志写入与恢复](1500-v1-leveldb-log.md)。
+- [SPEC-1499：V1 Ledger 持仓损益与历史计价](1499-v1-ledger-positions.md)。
+- [SPEC-1498：V1 原书搜索与线程池复写](1498-v1-rust-book.md)。
+- [SPEC-1497：V1 单位换算、正则属性与矩阵分块](1497-v1-exchange-patterns.md)。
+- [SPEC-1496：V1 终端交互、矩阵取值、解压与 Ledger 估值回放](1496-v1-terminal-replay.md)。
+- [SPEC-1495：V1 Ledger 期间汇总与 GoAWK 正则诊断](1495-v1-period-replay.md)。
+- [SPEC-1494：V1 Ledger 终值、估值精度与预测截止](1494-v1-ledger-terminal.md)。
+- [SPEC-1490：V1 PNG 行滤波、定时起点与二进制标准输出回放](1490-v1-codec-cli-replay.md)。
+- [SPEC-1478：V1 流水排序、批次合计与 CSV 二进制字段](1478-v1-report-replay.md)。
+- [SPEC-1473：V1 字节匹配、原始记录和存储回放](1473-v1-record-replay.md)。
+- [SPEC-1463：V1 搜索、CSV 原始字节与分录日估值回放](1463-v1-text-replay.md)。
+- [SPEC-1459：V1 二进制管道与静态服务多连接回放](1459-v1-stream-replay.md)。
 - [SPEC-1445：K02 同型资源整值操作的有界验证](1445-k02-whole-move-matrix.md)。
 - [SPEC-1444：真实程序的原始字节输出](1444-survey-byte-streams.md)。
 - [SPEC-1443：K02 多文件同名来源与整单元边界](1443-k02-multifile.md)。

@@ -1,0 +1,10 @@
+import koven.io.*
+import koven.text.*
+
+fun main(): Result<Unit, IoError> {
+    val line = stdin.readLine(67108864)?
+    if (line != null) println("${line.byteLength()} bytes: ${line}")
+    val next = stdin.readLine(67108864)?
+    if (next == null) println("EOF")
+    return stdout.flush()
+}

@@ -1,0 +1,11 @@
+import koven.text.*
+
+class Value(val text: String)
+
+fun main(): Unit {
+    val part = Value("!")
+    val rows = "a\nb".lines()
+    for (line in rows) {
+        println(line + part.text)
+    }
+}
