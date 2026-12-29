@@ -49,4 +49,4 @@
 - [SPEC-1491：只读游标的有界直接借用调用换绑](1491-cursor-direct-borrow-call-rebind.md)。
 - [SPEC-1492：CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费](1492-cb-retained-map-refine.md)。
 - [SPEC-1493：BR-X02 同根普通词法派生借用后接只读游标](1493-plain-lexical-borrow-before-cursor.md)。
-- [SPEC-1549：V1 Ledger 批次来源与显示顺序](1549-v1-ledger-lots.md)。
+- [SPEC-1550：V1 Ledger 交易级批次配对](1550-v1-ledger-matching.md)。

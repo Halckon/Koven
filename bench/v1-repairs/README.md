@@ -1156,3 +1156,18 @@ python3 -B "$D/book_probes.py" "$CLI" "$WORK/temporary.json" --temporary
 ```
 
 最后一条复测临时序列循环内拼接字段的构建边界。命令成功并不表示所有直接写法均能构建。
+
+## Ledger 交易配对
+
+复用上一节的目录和程序。前三条分别对照原版批次选择、卖出金额及打印和交易草稿。
+最后一条独立核对 [P1 第 24 组](compiler-gaps.md#第-24-组的最小复现)。
+
+```sh
+python3 -B "$p/ledger_matching.py" "$app" "$up/bin/ledger" "$up/ledger" "$WORK/matching.json"
+python3 -B "$p/ledger_match_amounts.py" "$app" "$up/bin/ledger" "$WORK/disposals.json"
+python3 -B "$p/ledger_match_sessions.py" "$app" "$up/bin/ledger" "$WORK/drafts.json"
+python3 -B "$D/book_probes.py" "$CLI" "$WORK/sibling.json" --sibling
+```
+
+原测中的脚本使用 xact。上游未启用 Python 时，依赖 Python 绑定的断言单列跳过。
+批次显示清单与原测有交集，按编号核对，不能相加。

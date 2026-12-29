@@ -1,29 +1,29 @@
 # Koven V1 真实程序复写发现的编译器问题
 
-**建议先处理 4 组所有权检查内部错误，再处理 14 组常见写法失败，最后补 5 组较窄的表达式组合。**
-这 23 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 23 个独立根因。
+**建议先处理 4 组所有权检查内部错误，再处理 15 组常见写法失败，最后补 5 组较窄的表达式组合。**
+这 24 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 24 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
-第 23 组来自 Ledger 多行累计金额的排版。保留历史编号，按优先级插入 P2。前 22 组均有双端代表用例。
+第 24 组来自 Ledger 交易草稿。保留历史编号，按优先级插入 P1。前 23 组均有双端代表用例。
 初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
 | 顺序 | 当前风险 | 建议验收门槛 |
 |---|---|---|
 | P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
-| P1 · 14 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
+| P1 · 15 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
 | P2 · 5 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
 macOS ARM64 与原生 Linux x86_64 的 **首批 160 条观测逐条一致**，包括运行结果和失败表现。四组 P0 均已双端复现。01、02、04 的 32 次观测另列。完整统计在文末。
 
-按首次失败阶段统计，前端 5 组，构建 18 组。构建阶段 15 组只见 `UnsupportedNode`，
-2 组只见 `InvalidModel`。第 09 组在不同缩减例中触发两种失败，单列一组。
+按首次失败阶段统计，前端 5 组，构建 19 组。构建阶段 15 组只见 `UnsupportedNode`，
+3 组只见 `InvalidModel`。第 09 组在不同缩减例中触发两种失败，单列一组。
 
 ### 按真实程序查找
 
 | 涉及程序 | 问题编号及优先级 |
 |---|---|
-| Ledger | P0 01 嵌套下标实参。P1 05 错误退出、06 顺序容器迭代、07 Map 遍历、14 循环查键。P2 16 只读列表下标、17 返回值字段链、23 临时序列迭代中拼接对象字段 |
+| Ledger | P0 01 嵌套下标实参。P1 05 错误退出、06 顺序容器迭代、07 Map 遍历、14 循环查键、24 可变形参的不同字段传参。P2 16 只读列表下标、17 返回值字段链、23 临时序列迭代中拼接对象字段 |
 | tsort | P0 02 下标元素字段作 Map 键 |
 | Rust Book HTTP 与线程池 | P0 03 短路读取错误、04 条件移动带析构的对象。P1 09 可空值类、10 下标接收者 |
 | clox | P1 06 列表字段迭代、12 借用与错误传播、19 Map 字段删除 |
@@ -41,7 +41,7 @@ macOS ARM64 与原生 Linux x86_64 的 **首批 160 条观测逐条一致**，�
 |---|---|---|
 | 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
 | 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
-| 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
+| 原生构建报 InvalidModel | 05、09 的无通道对照、11、24 | 追踪错误出口和分支合流时每个值的可用性，另查 24 的两个字段借用来源 |
 | 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–23 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
 
 先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
@@ -129,6 +129,39 @@ fun main(): Unit { work(false) }
 | 19 | clox 交互解释器。[MutableMap 字段直接删除](map-remove-probes/direct/remove.ko) | 单文件、项目的 `check` 均通过，`build` 均报 `UnsupportedNode`。键值均为 Int 即可复现，无需绑定返回值。与 13 的只读查询分开验收 | [把字段传给 inout 函数](map-remove-probes/alternative/remove.ko)，两种入口均输出 0。增加一次辅助调用，不复制 Map。未单独计时 |
 | 21 | LevelDB 通过两级字段向只读函数传参。[直接传入 catalog.meta.live](nested-probes/direct/nested_arg.ko) | 单文件与项目检查通过，构建报 `UnsupportedNode` | [先绑定借用](nested-probes/alternative/nested_arg.ko)或[用函数转发](nested-probes/alternative/forward.ko)均输出 0。前者无需复制或新增调用 |
 | 22 | pigz 目录查询。同一函数有 Result 局部量，while 内用 for 遍历数组 | 即使[遍历独立数组](loop-probes/direct/scalar.ko)，仍通过检查、构建报 `UnsupportedNode` | [传数组给只读函数](loop-probes/alternative/payload.ko)，将嵌套遍历与 Result 分开。增加一次函数调用，无需复制数组，未测耗时 |
+| 24 | Ledger 生成交易草稿时，从同一 `inout` 形参[读取一个字段并传出另一个可写字段](sibling-probes/direct/map.ko) | 前端通过，构建报 `InvalidModel`。颠倒实参顺序也能复现 | 先用 [borrow val](sibling-probes/alternative/map.ko) 绑定只读字段再调用，无需复制整个容器 |
+
+### 第 24 组的最小复现
+
+```kotlin
+class Book(val names: MutableMap<String,String>, var styles: MutableMap<String,String>)
+fun record(names: MutableMap<String,String>, inout styles: MutableMap<String,String>): Unit {
+    styles["test"] = names.size.toString()
+}
+fun draft(inout book: Book): Unit {
+    record(book.names,&book.styles)
+}
+fun main(): Unit {
+    var book = Book(mutableMapOf(),mutableMapOf())
+    draft(&book)
+    println(book.styles.size.toString())
+    showStyle(book.styles)
+}
+fun showStyle(styles: MutableMap<String,String>): Unit {
+    println(styles.requireValue("test"))
+}
+```
+
+[Guide 10](../../docs/guide/10-ownership-borrowing-drop.md)允许对同一对象可证明不重叠的不同字段分别借用。
+[列表](sibling-probes/direct/list.ko)、[字符串](sibling-probes/direct/string.ko)与
+[反向传参](sibling-probes/direct/reverse.ko)均失败，四例无需条件分支、错误退出或枚举载荷。
+把根换为[本地变量](sibling-probes/alternative/root.ko)或把字段换为[整数](sibling-probes/alternative/int.ko)可运行。
+
+[交易草稿](programs/ledger-matching.patch)在写入样式表之前先借用名称表与换算表。
+每个只读字段增加一次显式局部绑定，需保留借用范围，未测耗时。
+Map 和列表对照均核对写入后的大小为 1、保存的值为字符串 `0`。Map 由只读辅助函数检查内容，
+避免直接把字段的借用结果继续传给打印函数时触发 L0164。修复验收要同时核对写入结果和反向传参，
+并保留同一字段的冲突诊断。尚不能仅凭错误文本归入第 05、09 或 11 组。
 
 ### 第 22 组的最小复现
 
@@ -263,7 +296,7 @@ public fun main(): Unit {
 - [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
 - 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
 
-## 不计入上述 23 组
+## 不计入上述 24 组
 
 | 类型 | 证据和边界 |
 |---|---|
@@ -286,6 +319,7 @@ pigz 的 `x?.toUByte()` 被诊断为 L0165。[传播语法](../../docs/guide/09-
 ```sh
 d=bench/v1-repairs
 out=$(mktemp -d)
+python3 -B "$d/book_probes.py" "$CLI" "$out/sibling.json" --sibling
 python3 -B "$d/book_probes.py" "$CLI" "$out/temporary.json" --temporary
 python3 -B "$d/book_probes.py" "$CLI" "$out/loop.json" --loop
 python3 -B "$d/book_probes.py" "$CLI" "$out/nested.json" --nested
@@ -359,3 +393,8 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 
 第 23 组在 macOS ARM64 复测 8 份源码、16 条双入口观测。全部通过检查，3 个直接例共 6 次构建拒绝，
 单文件退出 2，项目退出 1。5 个对照共 10 次运行，输出与预期一致。
+
+[第 23 组原生 Linux 回执](../../docs/archive/specs/1549-v1-ledger-lots.md)的 16 条观测与 macOS 逐条一致。
+
+第 24 组 macOS ARM64 复测 10 份源码、20 条观测。两种入口的检查均通过。
+4 个直接例共 8 次构建拒绝，单文件退出 2、项目退出 1。6 个对照共 12 次运行，输出均符合预期。
