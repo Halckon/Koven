@@ -520,7 +520,15 @@ impl Checker<'_, '_> {
             "subset-independent-owned-string-key",
             Some(independent),
         );
-        independent || self.map_query_key(key, self.c(descriptor.key_type()))
+        let accepted = independent || self.map_query_key(key, self.c(descriptor.key_type()));
+        #[cfg(test)]
+        crate::ssa::refine::route_gate_trace::map_boundary::record(
+            self.inputs.parsed.source_id(),
+            id,
+            "subset-field-map-binding",
+            Some(field_receiver_ok && accepted),
+        );
+        accepted
     }
 
     fn map_require_receiver(&self, descriptor: UnitMapRequireValueDescriptor) -> bool {
