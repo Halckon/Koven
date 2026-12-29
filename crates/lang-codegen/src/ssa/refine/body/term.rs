@@ -57,9 +57,7 @@ impl RTerm {
             Self::Abort(RAbort::Error { message }) => vec![*message],
             Self::Abort(RAbort::CheckedArithmetic {
                 operator:
-                    CheckedArithmeticOperator::Divide
-                    | CheckedArithmeticOperator::Remainder
-                    | CheckedArithmeticOperator::RemainderOrNull,
+                    CheckedArithmeticOperator::Divide | CheckedArithmeticOperator::Remainder,
                 divisor,
             }) => vec![*divisor],
             Self::Abort(_) => Vec::new(),

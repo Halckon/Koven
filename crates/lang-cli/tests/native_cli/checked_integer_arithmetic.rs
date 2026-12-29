@@ -23,9 +23,8 @@ fn checked_integer_arithmetic_eight_widths_and_boundaries() {
                 r#"    val minusOne: {name} = -1{suffix}
     val negative: {name} = -5{suffix}
     if (minimum.checkedDiv(minusOne) != null) {{ error("{name} signed minimum division") }}
-    val minimumRemainder = minimum.checkedRem(minusOne)
+    if (minimum.checkedRem(minusOne) != null) {{ error("{name} signed minimum remainder") }}
     val negativeRemainder = negative.checkedRem(right)
-    if (minimumRemainder == null || minimumRemainder != zero) {{ error("{name} signed minimum remainder") }}
     if (negativeRemainder == null || negativeRemainder != minusOne) {{ error("{name} negative remainder") }}
 "#
             )
