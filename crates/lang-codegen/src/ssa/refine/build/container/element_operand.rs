@@ -169,6 +169,42 @@ impl Builder<'_, '_> {
         Ok(Some(Lowered::Value(result)))
     }
 
+    /// `inout` 形参的 `List` 元素只能经共享借用读取：下标求值完成后从独占借用取短暂的共享再借用，
+    /// 由调用方随 `created` 归还。其他来源原样返回。
+    pub(in crate::ssa::refine::build) fn list_read_owner(
+        &mut self,
+        owner: Slot,
+        created: &mut Vec<Slot>,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let Some(&EntityType::Loan {
+            kind: LoanKind::Exclusive,
+            target,
+        }) = self.body.slots.get(owner.0)
+        else {
+            return Ok(owner);
+        };
+        if !matches!(
+            self.types.ssa_types.get(target.index()),
+            Some(crate::ssa::model::SsaTypeKind::SequentialContainer {
+                kind: crate::ssa::model::SequentialContainerKind::List,
+                ..
+            })
+        ) {
+            return Ok(owner);
+        }
+        let shared = self.value(
+            ROp::SharedReborrow { source: owner },
+            EntityType::Loan {
+                kind: LoanKind::Shared,
+                target,
+            },
+            span,
+        )?;
+        created.push(shared);
+        Ok(shared)
+    }
+
     pub(in crate::ssa::refine::build) fn element_loan(
         &mut self,
         element: &BorrowedElement,
@@ -220,6 +256,7 @@ impl Builder<'_, '_> {
         else {
             return Ok(None);
         };
+        let owner = self.list_read_owner(owner, &mut created, span)?;
         let target = self.ssa_type(self.c(element.element), span)?;
         let place = self.value(
             if element.range {

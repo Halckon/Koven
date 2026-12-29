@@ -39,6 +39,8 @@ mod mutable_list_delivery;
 #[path = "project_cli/final_type_admission.rs"]
 mod final_type_admission;
 
+#[path = "project_cli/function_storage.rs"]
+mod function_storage;
 #[path = "project_cli/local_library.rs"]
 mod local_library;
 

@@ -398,12 +398,9 @@ impl Checker<'_, '_> {
             self.named_container_owner(receiver, container_ty, true)
                 .is_some()
                 || self.narrowed_container(receiver, container_ty)
-                || (descriptor.is_mutable()
-                    && self
-                        .named_container_binding(receiver, container_ty)
-                        .is_some_and(|symbol| {
-                            self.parameter_mode(symbol) == Some(ParameterMode::Inout)
-                        }))
+                || self
+                    .named_container_binding(receiver, container_ty)
+                    .is_some_and(|symbol| self.parameter_mode(symbol) == Some(ParameterMode::Inout))
                 || (self.copyability_of(element_ty) == Copyability::Copyable
                     && (self.nested_container(receiver)
                         || (self.inputs.typed.expression_category(descriptor.receiver())

@@ -321,7 +321,7 @@ fn storing_a_function_value_is_reported_at_the_construction() {
         (
             "",
             "val m = mapOf<String, (Int) -> Int>(\"a\" to ::inc)",
-            13,
+            41,
         ),
         ("class Cmd(val run: (Int) -> Int)", "val c = Cmd(::inc)", 13),
         (
