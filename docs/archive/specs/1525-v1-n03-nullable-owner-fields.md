@@ -50,6 +50,7 @@
 - 借用的后备值：`println(nm(0) ?: s)`，`s` 为 String 形参，写 `s.clone()` 可用。左边自有、右边借用，汇合后的析构责任不同，现有汇合只接受自有值，本片不改。
 - 泛型 `class` 的 `Rc<T>?` 字段，非空 `Rc<T>` 同样。
 - MoveOnly 可空枚举形参判空后再按 case 区分：`when (e) { null -> …; is E.L -> … }`，见 [SPEC-1393](1393-v1-n03-tested-fields.md)。
+- `when` 分支里读借用形参的载荷：`when (b) { null -> 1; else -> b.value.n }`，`b` 为 `Box<T>?` 或 `Rc<T>?`；改写 `if (b == null) { return 1 }` 可用。
 - 自递归：`class N(val kids: MutableList<N>?)`、`class A(var b: Rc<A>?)`，归 SPEC-1524。
 - 元素本身可空：`List<Int?>?`、`List<List<Int>?>?` 字段。
 - 元素的可空字段作安全调用：`xs[1].o?.size` 在所有权检查阶段暂缓，`R?` 字段同样；先写 `for (h in xs)` 或传给函数。
@@ -68,4 +69,15 @@
 
 ## 本地实测
 
-@@TABLE@@
+macOS arm64；只选相关用例，其余交给 PR 的 CI。
+
+| 检查 | 结果 |
+|---|---|
+| `lang-cli --test native_cli nullable_owner_fields` | 6 过，0 败 |
+| `lang-cli --test native_cli`：`tested_fields field_containers nullable elvis narrowed value_class safe_ box rc_ container iterate borrow loop_binding map_ replace unsupported construct shared_handle` | 原有用例无失败，2 忽略（原有） |
+| `lang-codegen --lib`：`nullable refine_subset elvis field_ recipe runtime verify value_class safe_ argument iteration container_operation when lower_frontend type_plan borrow` | 三条断言旧拒绝的用例改为正向后无失败，19 忽略（原有） |
+| 随机程序与独立模型对照输出及析构次序，含五种可空堆字段 | 420 例一致 |
+| 70 个程序的 `leaks --atExit` | 0 泄漏 |
+| `lang-codegen`、`lang-cli` 的 clippy（`--all-targets -D warnings`） | 通过 |
+
+未跑全量 native 测试与 Linux，留给 PR 的 CI。

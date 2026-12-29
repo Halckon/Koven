@@ -50,14 +50,14 @@ mod nullable_elvis;
 mod nullable_elvis_extended;
 #[path = "native_cli/nullable_enum_move_elvis.rs"]
 mod nullable_enum_move_elvis;
+#[path = "native_cli/nullable_owner_fields.rs"]
+mod nullable_owner_fields;
 #[path = "native_cli/nullable_range_elvis.rs"]
 mod nullable_range_elvis;
 #[path = "native_cli/nullable_storage_boundaries.rs"]
 mod nullable_storage_boundaries;
 #[path = "native_cli/nullable_subject_join.rs"]
 mod nullable_subject_join;
-#[path = "native_cli/nullable_owner_fields.rs"]
-mod nullable_owner_fields;
 #[path = "native_cli/nullable_text_presence.rs"]
 mod nullable_text_presence;
 #[path = "native_cli/nullable_when_copyable.rs"]

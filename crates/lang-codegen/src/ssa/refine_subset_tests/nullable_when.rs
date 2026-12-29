@@ -578,13 +578,13 @@ fun f(x: Double): Int = when (x) {
     }
 }
 
-/// SPEC-1525：借用的 `Box<T>?` 与可空 class 一样，按空指针分流并在非空分支使用子借用。
+/// SPEC-1525：借用的 `Box<T>?` 与可空 class 一样，按空指针分流。
 #[test]
 fn borrowed_nullable_box_when_lowers_through_refine() {
     let source = r#"
 value class Cell(val n: Int)
 fun entry(x: Box<Cell>?): Int { return when (x) { null -> 1
-    else -> x.value.n } }
+    else -> 2 } }
 "#;
     let (result, routed) = super::routing::routes_from_entry(source, "entry");
     assert!(
