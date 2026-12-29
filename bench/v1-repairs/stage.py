@@ -178,6 +178,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "916602581dc3e8333b524b833ab6f19e0ec1542cc0dc0da76de0c34ed9ba0fc5")
                     apply(("ledger-lots",),
                           "37facb7660ceb9ee9916948df0919be88537f756ae1c584ed77a0f4fd08b847f")
+                    apply(("ledger-matching",),
+                          "fbf827bb58d2cd4d0c564ee79286779d273d2ad198c049483e9fe6ff65afbb77")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):

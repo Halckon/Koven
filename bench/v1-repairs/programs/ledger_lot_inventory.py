@@ -83,10 +83,10 @@ def check(candidate, reference, repo, output):
     # Pin each previously matching ID and its streams. Equal counts can hide regressions.
     matched = [(k, r["reference"]) for k, r in sorted(rows.items()) if r["result"] == "matched"]
     signature = digest(json.dumps(matched, separators=(",", ":"), sort_keys=True).encode())
-    if signature != "67269cb0f668fcf468ca6dc45c7203a5a5198a036780a941de307576106e57e3":
+    if signature != "a96e54dc1a05ae41f29dbb78cee00a7d8e2b0a97231225a4c370e795fa51824d":
         raise ValueError(("lot matches changed", len(matched), signature))
     states = sorted((key, row["result"], row["stage"]) for key, row in rows.items())
-    if digest(json.dumps(states, separators=(",", ":")).encode()) != "13d22c7a95deccb2f5495a6e91e9c999cfc28e3e910a505a0df724619d0149b1":
+    if digest(json.dumps(states, separators=(",", ":")).encode()) != "ae6cc60e1e7d4c724b298de4cbc56f098819c77dfe1aa71c400b483961b495a7":
         raise ValueError("lot failure categories changed")
     counts = Counter(row["result"] for row in rows.values())
     print(identity, counts)
