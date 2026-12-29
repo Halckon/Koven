@@ -18,3 +18,4 @@ python3 -B "$dir/../book_probes.py" "$K" receipts/clox-probes.json --clox
 python3 -B "$P/lox_checks.py" "$OUT" bin/candidate receipts/clox.json
 python3 -B "$dir/session.py" bin/clox bin/candidate bin/read-line receipts/session.json
 python3 -B "$dir/recording.py" "$P" "$SRC" bin/clox bin/candidate bin/replay receipts/recording.json
+python3 -B "$dir/captures.py" bin/clox bin/candidate bin/replay receipts/captures.json

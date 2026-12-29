@@ -262,8 +262,6 @@ def main(up, candidate, output):
                 expected = (0, original[1], original[2].replace(b"[line 1]", b"[line 2]"))
             elif key.startswith("encoding/"):
                 expected = (1, b"> ", b"error: stdin.readLine: line is not valid UTF-8\n")
-            elif key == "capture/open":
-                expected = (0, b"> > > 42\n> \n", original[2])
             elif key == "limits/eof-boundary":
                 expected = (0, b"> 1\n> > \n", b"")
             elif key == "limits/crlf-boundary":
@@ -280,7 +278,7 @@ def main(up, candidate, output):
 
     for name, data in REPL.items():
         check("repl/" + name, data=data)
-    check("capture/open", data=OPEN_CAPTURE, limit=True)
+    check("capture/open", data=OPEN_CAPTURE)
     check("encoding/literal", data=b'print "\xff";\nprint 3;\n', limit=True)
     check("encoding/comment", data=b'//\xfe\nprint 2;\n', limit=True)
     with tempfile.TemporaryDirectory() as work:

@@ -76,8 +76,7 @@ def main():
                 for side in matched:
                     matched[side] += int(results[side] == ref)
                 if group == "vm":
-                    # Moving the input to a recording must not disguise the open capture mismatch.
-                    if replay != live or live[0] or live[1] != b"> > > 42\n> \n" or live[2] != ref[2] or ref[1] != b"> > > <fn g>\n> \n":
+                    if live != ref or replay != ref or ref[1] != b"> > > <fn g>\n> \n":
                         failures.append(("unexpected VM control", key))
                 elif replay != ref or (group in ("repl", "upstream") and live != ref):
                     failures.append(("differential", key))
@@ -90,7 +89,7 @@ def main():
     # Preserve every live input, status and stream, including the existing
     # mismatches. A working replay cannot excuse a regression in lox.run.
     baseline = {k: [v["input"], v["results"]["live"]] for k, v in rows.items()}
-    if sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != "ec393b07e823c85e15eedc3af28fd5df21ead33c5778d1fe3f567820ba40025f":
+    if sha256(json.dumps(baseline, sort_keys=True).encode()).hexdigest() != "6439bd943e6af6fee1ba47d02564f9b2239feb6e1fe986bb6f01ef2439010e0f":
         failures.append("live input or output changed")
     for argv in ([], ["one", "two"]):
         if run(args.replay, argv, b"") != (64, b"", b"Usage: clox-replay <recording>\n"):
