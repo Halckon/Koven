@@ -33,7 +33,7 @@
 | 解释器 | `lox` | `text/lox.run` | 实时与文件用原入口，录制用 `lox.replay` | [clox/run.sh](clox/run.sh) | [1538](../../docs/archive/specs/1538-v1-clox-captures.md) 固定清单 279/285，含全部 125 个原文件。实时 85/103，录制 103/103，1544 修正失活标量后 32 项捕获匹配，对象回收另列。 |
 | 解释器 | `goawk` | `text/goawk.run` | macOS 用 `goawk.runDarwin` | [awk_cli_upstream.py](programs/awk_cli_upstream.py)、[awk_abort_checks.py](programs/awk_abort_checks.py) | [1539](../../docs/archive/specs/1539-v1-collection-outputs.md) 中止与路径 89 条退出和双流均匹配。文件快照仅 42 条匹配，另 47 条按保护规则保留原文件。 |
 | 存储 | `bbolt` | `storage/bolt.info` | 原测走进程桥，字节文件用 `--bytes-to` | [bolt_option_checks.py](programs/bolt_option_checks.py)、[bolt_upstream.py](programs/bolt_upstream.py) | [1532](../../docs/archive/specs/1532-v1-schedules-and-bolt-flags.md) 两种页大小合计 76/76，原版和桥接各 17 个叶测试。未验事务并发和崩溃恢复。 |
-| 存储 | `leveldb` | `storage/logfile.dump` | 另建 `logfile.write`、`logfile.restore` | [leveldb/run.sh](leveldb/run.sh) | [1500](../../docs/archive/specs/1500-v1-leveldb-log.md) 25 组双向互操作，另验 99 个截断点。仅限独占临时目录的离线日志，未复写在线引擎。 |
+| 存储 | `leveldb` | `storage/logfile.dump` | 另建 `logfile.write`、`logfile.restore`、`logfile.snapshot` | [leveldb/run.sh](leveldb/run.sh) | [1500](../../docs/archive/specs/1500-v1-leveldb-log.md) 25 组双向互操作，另验 99 个截断点。[1547 目录](programs/level_db_checks.py)验证 10 个关闭后的真实数据库。未复写在线引擎。 |
 | Web | `rust-book` → `service` | `network/server.run`（`web`） | 四线程版 `server.pool` | [rust_book.sh](rust_book.sh) | [1498](../../docs/archive/specs/1498-v1-rust-book.md) 五组十个响应逐字节匹配，另验九次复用。主线程保留连接，未验慢读或调度公平性。 |
 | Web | `mongoose` → `service` | `network/server.run`（`static`） | 多连接用 `static --serve` | [http_checks.py](programs/http_checks.py)、[http_schedule.py](programs/http_schedule.py)、[slow_http.py](programs/slow_http.py) | [1459](../../docs/archive/specs/1459-v1-stream-replay.md) 四项交错读取和 32 项条件与范围请求通过。文件读取与内容标记计算仍同步，无全局内存上限。 |
 | 交互 | `kilo` → `events` | `terminal/events.run`（`edit`） | 宿主伪终端转发至 `kilo` | [kilo_checks.py](programs/kilo_checks.py)、[host_tty.py](programs/host_tty.py) | [1496](../../docs/archive/specs/1496-v1-terminal-replay.md) 61/61，含搜索、保存、窗口变化与终端恢复。1541 搜索与导航再验 46、26 组，均匹配。 |
@@ -133,3 +133,14 @@ countwords 的 22 条既有输入、18 条扩展和目录标准输入分别与 G
   显式转接用 Python 读取输出描述符类型和块大小，Koven 在至多一个块内缓冲。两种合并方式各 24/24，
   真实伪终端两种入口各 4/4。关闭描述符的诊断和非 glibc Linux 未覆盖。
 - 本批数值为 macOS ARM64 定向结果。分组存在重叠，未做性能测试。
+
+[1546 原生 Linux](../../docs/archive/specs/1546-v1-slice-stats-graph.md)已核对原版 294 条、切片 280 条、统计 81 条、
+索引互读 9 组和编译器观测 24 条。tsort 两种合并流各为直写 8/24、转接 24/24。release 溢出仅在 macOS 验证。
+
+## SPEC-1547 LevelDB 离线目录快照
+
+新增 [LevelDB 目录读取](README.md#leveldb-批次日志互操作)。按默认比较器、清单中的存活文件、
+最后可见序号和完整日志批次合并。macOS ARM64 对照原版迭代器 10/10，合计 261 行。
+另测 37 项清单和日志、164 项表文件与输出。其中包含有意损坏的输入，拒绝时不能输出部分结果。
+[第 21 组](compiler-gaps.md#第-21-组的最小复现)用局部借用绕过两级字段传参的构建拒绝。
+每个文件整体读入，保存十六进制键值、已见操作和墓碑，再对键排序。此批没有测量时间或峰值内存。

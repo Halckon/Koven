@@ -1,5 +1,6 @@
 # 完成 Specs
 
+- [SPEC-1546：V1 CSV 切片与统计、拓扑排序合并输出](1546-v1-slice-stats-graph.md)。
 - [SPEC-1545：V1 命令行文件错误与标准输入](1545-v1-command-errors.md)。
 - [SPEC-1544：V1 clox 交互标量与同键行选择](1544-v1-clox-and-ties.md)。
 - [SPEC-1543：V1 minigrep 路径和 jq 程序名](1543-v1-command-inputs.md)。

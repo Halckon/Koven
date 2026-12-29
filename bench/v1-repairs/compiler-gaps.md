@@ -1,22 +1,22 @@
 # Koven V1 真实程序复写发现的编译器问题
 
-**建议先处理 4 组所有权检查内部错误，再处理 12 组常见写法失败，最后补 4 组较窄的表达式组合。**
-这 20 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 20 个独立根因。
+**建议先处理 4 组所有权检查内部错误，再处理 13 组常见写法失败，最后补 4 组较窄的表达式组合。**
+这 21 组按可复现的源码形态和修复验收范围划分。同一诊断可能来自不同位置，尚未证明有 21 个独立根因。
 
 基线为 [main #1004](https://github.com/Halckon/Koven/commit/fcafd69b32ba986840e73d265c4bd348588f3521) 的 macOS ARM64 Release 编译器，SHA-256 前缀 `cd127a697c582f94`。
-第 20 组来自 xsv 切片回放。第 05 组新增一个整数实参对照，保留原编号。
+第 21 组来自 LevelDB 离线目录读取。保留历史编号，按优先级插入 P1。
 初次复测使用 [SPEC-1540 分支](https://github.com/Halckon/Koven/commit/eebe23523ea1e2df66927a15a8ed5eb5df957712)，[28 个目标核查表](coverage.md)列出实际程序入口。
 本次针对检查、构建及可运行的替代程序复测，未重跑 28 个程序的全部上游测试。未把复写程序输出错误认作编译器误编译。
 
 | 顺序 | 当前风险 | 建议验收门槛 |
 |---|---|---|
 | P0 · 4 组 | 普通源码令 `check` 退出 2，用户拿不到正常源码诊断 | 先消除内部错误。合同允许的写法应能构建运行，超出合同的写法应得到带位置的诊断 |
-| P1 · 12 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
+| P1 · 13 组 | 常用控制流、容器访问和载荷处理失败，部分需要改写数据结构或借用范围 | 单文件、项目两种入口都核对直接写法和替代写法的行为，并复跑对应的真实程序 |
 | P2 · 4 组 | 触发条件较窄，已有局部改写 | 对照最小语法差异，确保保留求值次数和析构顺序 |
 
 macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运行结果和失败表现。四组 P0 均已双端复现。01、02、04 的 32 次观测另列。完整统计在文末。
 
-按首次失败阶段统计，前端 5 组，构建 15 组。构建阶段 12 组只见 `UnsupportedNode`，
+按首次失败阶段统计，前端 5 组，构建 16 组。构建阶段 13 组只见 `UnsupportedNode`，
 2 组只见 `InvalidModel`。第 09 组在不同缩减例中触发两种失败，单列一组。
 
 ### 按真实程序查找
@@ -29,7 +29,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | clox | P1 06 列表字段迭代、12 借用与错误传播、19 Map 字段删除 |
 | GoAWK | P1 08 枚举证明、15 字符串构建时遍历载荷 |
 | b3sum、jq | P1 05 条件参数与错误退出 |
-| xsv、LevelDB | P1 05 xsv 退出实参、11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询。P2 20 xsv 的闭包捕获 |
+| xsv、LevelDB | P1 05 xsv 退出实参、11 xsv 的 Result 合流、13 LevelDB 的 Map 字段查询、21 两级字段传参。P2 20 xsv 的闭包捕获 |
 | 单独缩减的枚举例 | P2 18 括号包裹已判型的接收者 |
 
 同一编号可以涉及多个程序。有些问题来自对真实写法的进一步缩减，不能据此判定整个程序无法运行。
@@ -41,7 +41,7 @@ macOS ARM64 与原生 Linux x86_64 的 **160 条观测逐条一致**，包括运
 | 前端所有权检查 | 01–04 | 把四组最小例加入回归，分别检查实参位置、下标键、短路分支、条件移动与析构 |
 | 前端类型与控制流 | 08 | 分开验证短路右侧和守卫返回后的枚举证明，保留不可读载荷的反例 |
 | 原生构建报 InvalidModel | 05、09 的无通道对照、11 | 追踪错误出口和分支合流时每个值的可用性，分别核实产生与消费位置 |
-| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–20 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
+| 原生构建报 UnsupportedNode | 06、07、09 的通道例、10、12–21 | 优先复核 07 已有分支，随后覆盖容器迭代、接收者和借用来源，再处理局部表达式 |
 
 先修 01–04。下一批并行验证 07 的已有成果和 05、11、12 的错误出口，随后处理其余 P1，最后处理 P2。09 有两种失败表现，统计仍计一组。
 
@@ -126,6 +126,29 @@ fun main(): Unit { work(false) }
 | 14 | Ledger 换算。[if 或 while 中以 a.next 查表](map_key_probe.py)，随后重新赋值给 a | 两个变体均构建报 `UnsupportedNode`。无循环、无重赋值的独立缩减现在能运行，不能把所有字段查键都标为失败 | `borrow val key = a.next` 后查表或显式 clone，两版均输出 3。优先局部借用，成本证据见下 |
 | 15 | GoAWK 路径拼接。[buildString 内直接遍历 parts.success](goawk-probes/direct/split_parts.ko) | 前端已接受载荷，构建报 `UnsupportedNode`。与 08 的类型检查拒绝分属不同阶段 | [先绑定局部量再遍历](goawk-probes/alternative/split_parts.ko)，两个入口均输出 `ab`，无需再创建列表 |
 | 19 | clox 交互解释器。[MutableMap 字段直接删除](map-remove-probes/direct/remove.ko) | 单文件、项目的 `check` 均通过，`build` 均报 `UnsupportedNode`。键值均为 Int 即可复现，无需绑定返回值。与 13 的只读查询分开验收 | [把字段传给 inout 函数](map-remove-probes/alternative/remove.ko)，两种入口均输出 0。增加一次辅助调用，不复制 Map。未单独计时 |
+| 21 | LevelDB 通过两级字段向只读函数传参。[直接传入 catalog.meta.live](nested-probes/direct/nested_arg.ko) | 单文件与项目检查通过，构建报 `UnsupportedNode` | [先绑定借用](nested-probes/alternative/nested_arg.ko)或[用函数转发](nested-probes/alternative/forward.ko)均输出 0。前者无需复制或新增调用 |
+
+### 第 21 组的最小复现
+
+```kotlin
+class Descriptor(val live: MutableMap<Int,Int>)
+class Replay(val meta: Descriptor)
+fun emit(live: MutableMap<Int,Int>): Unit = println(live.size.toString())
+fun main(): Unit {
+    val catalog = Replay(Descriptor(mutableMapOf<Int,Int>()))
+    emit(catalog.meta.live)
+}
+```
+
+这段代码不遍历 Map，也不调用 Map 的可变方法。[完全不用形参](nested-probes/direct/unused.ko)
+仍无法构建。将字段换成 [MutableList](nested-probes/direct/list.ko)、[Array](nested-probes/direct/array.ko)
+或[普通类](nested-probes/direct/cell.ko)也能复现。
+[只传一层字段](nested-probes/alternative/shallow.ko)、[直接读取 size](nested-probes/alternative/size.ko)、
+[传 Int](nested-probes/alternative/int.ko) 和[传 String](nested-probes/alternative/string.ko)都能运行。
+
+[实际复写](programs/level-snapshot.patch)先绑定 `borrow val live = catalog.meta.live` 再传参，避免复制整张表。
+持有借用期间不能修改对应集合。修复时需核实两层字段的借用来源和实参传递，
+与 07 的迭代、13 的字段接收者及 17 的临时结果链分别验证。诊断相同尚不足以判断是否同根。
 
 ### 第 05 组的整数实参对照
 
@@ -190,7 +213,7 @@ public fun main(): Unit {
 - [线程池及相邻缩减](../../docs/archive/specs/1498-v1-rust-book.md)原有 20 份源码。本轮核对 40 条实际编译输入摘要。普通只读下标调用两例、无循环的独立 Map 字段查键、构造器临时对象链共四例由原先构建失败变为双入口运行，输出分别为 7、7、3、3。该比较只确定两个快照之间的变化，不归因给某一个 PR。
 - 另一工作树的 Map 遍历结果只作为复用线索，见 07。带 `String` 的 value class 与去掉该字段的正向对照也不能互相替代。
 
-## 不计入上述 20 组
+## 不计入上述 21 组
 
 | 类型 | 证据和边界 |
 |---|---|
@@ -209,6 +232,7 @@ public fun main(): Unit {
 ```sh
 d=bench/v1-repairs
 out=$(mktemp -d)
+python3 -B "$d/book_probes.py" "$CLI" "$out/nested.json" --nested
 python3 -B "$d/book_probes.py" "$CLI" "$out/payload.json" --payload
 python3 -B "$d/book_probes.py" "$CLI" "$out/capture.json" --capture
 python3 -B "$d/conditional_exit.py" "$CLI" "$out/arithmetic.json" --arithmetic
@@ -262,3 +286,9 @@ python3 -B "$d/book_probes.py" "$CLI" "$out/map-remove.json" --map-remove
 其中[括号接收者](payload-probes/direct/paren.ko)的两次构建失败，去掉括号与重复判型均输出 42。
 第 20 组 8 条观测含 4 次构建失败、4 次对照运行。第 05 组的整数变体 10 条观测含
 2 次构建失败、8 次按预期运行后退出 2。这里的程序退出 2 与编译器内部错误无关。
+
+[原生 Linux 回放](../../docs/archive/specs/1546-v1-slice-stats-graph.md)已核对上述 24 条观测。
+01–20 均有双端代表用例。第 18 组的 6 条属于早期 86 条补充观测，不重复计数。
+
+第 21 组另在 macOS ARM64 复测 11 份源码。22 次检查通过，10 次直接写法构建失败，
+12 次对照运行得到预期输出。单文件与项目的构建失败分别退出 2 和 1。未测耗时。

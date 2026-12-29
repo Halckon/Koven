@@ -583,7 +583,7 @@ cmake --build "$UP/level-build" --target leveldbutil
 K="$CLI" P="$p" UP="$UP" GT="$GT" OUT="$WORK/level-run" bash bench/v1-repairs/leveldb/run.sh
 ```
 
-脚本构建三个 Koven 入口，核对原版写入、dump 与两次数据库重开，另用原版 C++ 测试
+脚本构建四个 Koven 入口，核对原版写入、dump、目录快照与两次数据库重开，另用原版 C++ 测试
 验证参照库。所有数据库都在新建的私有目录内。C++ 的 read 也可能改写数据库。
 receipts 中保留输入、输出、可执行文件摘要和编译器探针结果。
 
@@ -593,8 +593,25 @@ receipts 中保留输入、输出、可执行文件摘要和编译器探针结�
 - logfile.restore 接受同库的一份或多份静态 WAL。按全局序列号拒绝相互冲突的操作，
   保留墓碑，按原始键字节排序，输出小写十六进制键值对。仅忽略可能成立的残缺尾批，
   在发现损坏时不输出已读键值。恢复不合并 SST、清单或其他数据库状态。
+- `logfile.snapshot` 读取使用默认字节比较器的已关闭数据库目录。仅使用静止的独占副本。
+  先列出目录，检查 CURRENT 指向的清单，再按清单选择存活的 .ldb 或旧式 .sst 和需要重放的日志。
+  输出格式与 restore 相同。输入文件解码完成前不打印键值。日志末尾可能成立的残缺记录按上游规则忽略。
+  不通过 LOCK 锁定数据库，无法防止并发替换文件。目录限 8192 项，每个文件限 64 MiB。
 - 写入脚本、生成日志和每份输入日志各限 64 MiB。完整读入、十六进制转换及保留所有
   已见序列会增加内存开销。单独执行 book_probes.py 加 --leveldb 可检查字段借用绕路。
+
+单独复跑目录读取时，`DB_COPY` 指向已关闭的数据库副本，`WORK` 是新建的临时目录。
+
+```sh
+"$CLI" build --project "$p/storage/project.toml" --entry logfile.snapshot -o "$WORK/snapshot"
+"$WORK/snapshot" "$DB_COPY"
+python3 -B "$p/level_directory.py" "$WORK/snapshot" "$WORK/manifest.json"
+python3 -B bench/v1-repairs/book_probes.py "$CLI" "$WORK/nested.json" --nested
+```
+
+[目录对照](programs/level_db_checks.py)用原版迭代器读取另一份副本，检查输出字节及 Koven 输入目录的文件状态。
+[表文件检查](programs/level_table_checks.py)覆盖 Bloom、多块、旧后缀、合成 Snappy、内部键序与损坏块。
+过滤器按范围和校验和检查，不解释其策略。此批未验证 Zstd 表或任意自定义表格式。
 
 性能对照的 PREVIOUS 指向同一编译器构建的 165e58fba 回放二进制目录，文件名和 OUT 一致。
 每个组合在各批次先预热一次，再按现有基准的轮数交错运行。只有退出码和两个标准流
