@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1257 份）"]
+subgraph Garchive["已完成（archive，1258 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1266,6 +1266,7 @@ subgraph Garchive["已完成（archive，1257 份）"]
   S1561["S1561<br/>自有 V? 的判空、移交与读取"]
   S1562["S1562<br/>闭包与函数值的交付"]
   S1563["S1563<br/>字段、元素与临时对象作操作数和循环来源"]
+  S1565["S1565<br/>泛型体内的 T 不从借用中取出"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -4289,6 +4290,7 @@ S1464 --> S1466
 | SPEC-1561 | archive | [1561-v1-nullable-owner-delivery.md](1561-v1-nullable-owner-delivery.md) |
 | SPEC-1562 | archive | [1562-v1-closure-delivery.md](1562-v1-closure-delivery.md) |
 | SPEC-1563 | archive | [1563-v1-place-and-temporary-operands.md](1563-v1-place-and-temporary-operands.md) |
+| SPEC-1565 | archive | [1565-v1-generic-value-results.md](1565-v1-generic-value-results.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
