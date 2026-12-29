@@ -61,7 +61,7 @@ impl RefineInputs<'_> {
     /// A nominal identity for an implicit or explicit shared receiver, never a local binding.
     pub(super) fn lent_enum_this(&self, root: UnitTypeId) -> Option<(DeclarationId, UnitSymbolId)> {
         let receiver = self.receiver?;
-        if receiver.mode != ParameterMode::Borrow || self.box_canonical(receiver.ty) != root {
+        if receiver.mode == ParameterMode::Value || self.box_canonical(receiver.ty) != root {
             return None;
         }
         let signature = self.typed.signatures().declaration(receiver.owner)?;
@@ -81,12 +81,17 @@ impl RefineInputs<'_> {
             )))
     }
 
-    /// `inout` 形参：调用者交付独占借用，读取时须先再借出共享借用并立即归还，不跨语句持有。
+    /// `inout` 形参与 `inout fun` 的接收者：调用者交付独占借用，读取时须先再借出共享借用并立即归还，
+    /// 不跨语句持有。
     pub(super) fn exclusive_formal(&self, symbol: UnitSymbolId) -> bool {
         self.parameters
             .iter()
             .zip(&self.modes)
             .any(|(formal, mode)| *formal == symbol && *mode == ParameterMode::Inout)
+            || self
+                .receiver
+                .is_some_and(|receiver| receiver.mode == ParameterMode::Inout)
+                && self.is_receiver_capture(symbol)
     }
 
     /// 可就地判型的 MoveOnly 枚举：共享接收者、形参、捕获，或经再借用读取的 `inout` 形参。
@@ -426,7 +431,7 @@ impl RefineInputs<'_> {
         Some(CaseField {
             case: Case { symbol, root, case },
             index,
-            typed_case: known_case.is_some(),
+            typed_case: true,
         })
     }
 

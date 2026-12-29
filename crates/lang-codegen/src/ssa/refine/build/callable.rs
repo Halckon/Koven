@@ -846,10 +846,19 @@ impl Builder<'_, '_> {
                 {
                     return Err(error(LoweringErrorKind::UnsupportedNode, span));
                 }
-                let held = if self.inputs.is_receiver_capture(symbol) {
-                    self.receiver
+                let (held, owner) = if self.inputs.is_receiver_capture(symbol) {
+                    // `own` 接收者由本体持有，与自有局部一样就地借出。
+                    match self.receiver {
+                        Some(slot) if matches!(self.body.slots[slot.0], EntityType::Value(_)) => {
+                            (None, Some(slot))
+                        }
+                        receiver => (receiver, None),
+                    }
                 } else {
-                    self.borrowed.get(&symbol).copied()
+                    (
+                        self.borrowed.get(&symbol).copied(),
+                        self.bindings.get(&symbol).copied(),
+                    )
                 };
                 if let Some(source) = held {
                     self.lends_exclusive |= matches!(
@@ -861,10 +870,7 @@ impl Builder<'_, '_> {
                     );
                     return self.value(ROp::SharedReborrow { source }, shared, span);
                 }
-                let owner = *self
-                    .bindings
-                    .get(&symbol)
-                    .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+                let owner = owner.ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
                 let place = self.value(
                     ROp::RootPlace { owner },
                     EntityType::Place(capture.ty),

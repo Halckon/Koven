@@ -786,6 +786,7 @@ impl Checker<'_> {
             Expression::Name | Expression::This => Ok(self
                 .reference_symbol(node.span())
                 .filter(|symbol| self.is_place_symbol(*symbol))
+                .or_else(|| self.implicit_payload(expression))
                 .map(|symbol| UnitOwnershipPlace::new(symbol, Vec::new()))),
             Expression::Group { expression } => self.place(*expression),
             Expression::Member { .. } => {
@@ -839,6 +840,20 @@ impl Checker<'_> {
             }
             _ => Ok(None),
         }
+    }
+
+    /// 枚举成员内省略 `this` 的 case 载荷；名称阶段只留候选，字段身份取自类型检查，
+    /// 与 `this.item` 是同一位置。
+    fn implicit_payload(&self, name: ExpressionId) -> Option<UnitSymbolId> {
+        let projection = self
+            .typed
+            .aggregate_projection(self.unit_expression(name))?;
+        (projection.kind() == UnitAggregateProjectionKind::Field
+            && matches!(
+                projection.receiver(),
+                crate::type_checking::UnitAggregateProjectionReceiver::This(_)
+            ))
+        .then(|| projection.field())
     }
 
     pub(super) fn is_mutable_place(

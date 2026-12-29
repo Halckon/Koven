@@ -17,12 +17,10 @@ impl Checker<'_, '_> {
     pub(super) fn capture_supported(&self, capture: &RefineCapture) -> bool {
         let symbol = capture.symbol;
         if self.inputs.is_receiver_capture(symbol) {
-            // A receiver held through a loan is lent on as shared; an owned receiver keeps
-            // its own cleanup rules.
+            // A receiver held through a loan is lent on as shared. An owned receiver is lent in
+            // place; the frontend keeps its cleanup behind the closure's last use.
             return self.inputs.receiver.is_some_and(|receiver| {
-                matches!(receiver.mode, ParameterMode::Borrow | ParameterMode::Inout)
-                    && receiver.ty == capture.unit_ty
-                    && self.storage_type(receiver.ty)
+                receiver.ty == capture.unit_ty && self.storage_type(receiver.ty)
             }) && capture.mode == ClosureCaptureMode::Shared
                 && capture.effect == ClosureCaptureEffect::Borrow
                 && capture.borrow_kind
