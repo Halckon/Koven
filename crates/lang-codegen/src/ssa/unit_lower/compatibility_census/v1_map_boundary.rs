@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     llvm::render_verified_program_with_entry_plan,
-    native::owned_unit_process_program,
+    native::{NativeObjectErrorKind, owned_unit_process_program},
     ssa::{
         model::Origin,
         refine::route_gate_trace::{self, map_boundary},
@@ -467,22 +467,43 @@ fn inspect_cases() {
                 println!("{row}");
             }
             match lowered {
-                Err(error) => println!(
-                    "actual refusal={error:?} origin={:?}; no verified emitted route",
-                    error.span().map(|span| sources.slice(span))
-                ),
+                Err(error) => {
+                    assert!(negative, "approved ordinary route refused: {error:?}");
+                    // Only the documented unsupported adjacent shape is a valid
+                    // refusal, never an invalid model or failed verifier.
+                    assert_eq!(error.kind(), NativeObjectErrorKind::UnsupportedSource);
+                    assert_eq!(
+                        error.to_string(),
+                        "native object UnsupportedSource: frontend lowering failed with UnsupportedNode"
+                    );
+                    assert!(error.diagnostic().is_none());
+                    let refused = error.span().expect("source-qualified unsupported shape");
+                    assert_eq!(refused.source_id(), source_id);
+                    let expected_refusal = if nullable_owner {
+                        "a == null"
+                    } else {
+                        "borrow val row = table.requireValue(a.next)"
+                    };
+                    assert_eq!(sources.slice(refused), Ok(expected_refusal));
+                    #[cfg(feature = "loan-observation-test-support")]
+                    assert!(
+                        verifier.is_empty(),
+                        "unsupported shape must not reach final verifier"
+                    );
+                    println!(
+                        "actual refusal={error:?} origin={:?}; no verified emitted route",
+                        sources.slice(refused)
+                    );
+                }
                 Ok((program, plan)) => {
-                    if let Err(error) = verify_program(&program) {
-                        println!("actual final SSA refusal={error:?}");
-                        assert!(negative);
-                        continue;
-                    }
+                    assert!(visited, "actual route observation");
+                    #[cfg(feature = "loan-observation-test-support")]
+                    assert_eq!(verifier.len(), 1, "successful actual final verifier");
+                    verify_program(&program)
+                        .unwrap_or_else(|error| panic!("actual SSA must verify: {error:?}"));
                     let entry = plan.function();
-                    if let Err(error) = render_verified_program_with_entry_plan(&program, plan) {
-                        println!("actual LLVM refusal={error:?}");
-                        assert!(negative);
-                        continue;
-                    }
+                    render_verified_program_with_entry_plan(&program, plan)
+                        .unwrap_or_else(|error| panic!("actual LLVM must verify: {error:?}"));
                     println!("actual SSA and LLVM verified");
                     for (name, span) in actors {
                         let functions = program.modules.iter().flat_map(|m| &m.functions);
@@ -500,7 +521,7 @@ fn inspect_cases() {
                             .iter()
                             .filter_map(|(&route, rows)| rows.contains(&route_key).then_some(route))
                             .collect::<Vec<_>>();
-                        assert!(routes.len() <= 1, "ambiguous route {route_key:?}");
+                        assert_eq!(routes.len(), 1, "missing or ambiguous route {route_key:?}");
                         if !negative {
                             assert_eq!(routes, ["refine"], "actual authored source route");
                             assert_eq!(sources.slice(name), Ok("main"));
