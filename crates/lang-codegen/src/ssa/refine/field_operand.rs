@@ -160,6 +160,14 @@ impl RefineInputs<'_> {
         })
     }
 
+    /// 自有临时父对象的字段，父对象由使用字段的运算在完成后析构。
+    pub(super) fn is_temporary_field_operand(&self, operand: ExpressionId) -> bool {
+        self.field_chain_temporary(operand).is_some_and(|parent| {
+            self.concrete_expression_type(parent)
+                .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
+        })
+    }
+
     /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。
     pub(super) fn is_retired_parent(&self, expression: ExpressionId) -> bool {
         self.is_joined_value(expression)
