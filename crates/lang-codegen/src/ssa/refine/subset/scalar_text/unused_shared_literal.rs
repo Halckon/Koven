@@ -255,7 +255,7 @@ impl Checker<'_, '_> {
     /// operation (including its process-fatal failure edge). Only an untouched
     /// Shared Unit or String formal may admit a top-level literal If with
     /// two closed Int tails. Only unused Shared Unit also admits the exact
-    /// pure Int-literal equality (optionally one checked Add on its left) or one
+    /// pure Int-literal equality (up to two checked Adds on its left) or one
     /// authenticated effectful Boolean call
     /// and two Int-literal tails. The checked-Add pair reads only its own scalar;
     /// no Shared reads or new custody are authorized.
@@ -373,38 +373,42 @@ impl Checker<'_, '_> {
                             )) =>
                         {
                             let condition_span = condition_node.span();
-                            let Ok(left_node) = ast.expressions().get(left) else {
-                                return false;
-                            };
-                            // Exactly one optional checked Add on the left. Its operands
-                            // and the right equality operand remain authored Int literals.
-                            // No recursive arithmetic, names, calls, or other operators.
-                            let mut literals =
-                                vec![(left, condition_span), (right, condition_span)];
-                            if let Expression::Binary {
-                                left: add_left,
-                                operator: BinaryOperator::Add,
-                                right: add_right,
-                                ..
-                            } = *left_node.payload()
-                            {
-                                let add_span = left_node.span();
-                                if !seen.insert(left.index())
-                                    || !closed_expression(left, inputs.return_type, false)
-                                    || add_span.start() < condition_span.start()
-                                    || add_span.end() > condition_span.end()
+                            // At most two checked Adds on the left spine. Each
+                            // right operand and the final left operand must be
+                            // an authored Int literal. A third Add, nested right
+                            // subtree, name, call or other operator stays out.
+                            let mut literals = vec![(right, condition_span)];
+                            let mut cursor = left;
+                            let mut parent = condition_span;
+                            for _ in 0..2 {
+                                let Ok(node) = ast.expressions().get(cursor) else {
+                                    return false;
+                                };
+                                let Expression::Binary {
+                                    left: add_left,
+                                    operator: BinaryOperator::Add,
+                                    right: add_right,
+                                    ..
+                                } = *node.payload()
+                                else {
+                                    break;
+                                };
+                                let add_span = node.span();
+                                if !seen.insert(cursor.index())
+                                    || !closed_expression(cursor, inputs.return_type, false)
+                                    || add_span.start() < parent.start()
+                                    || add_span.end() > parent.end()
                                     || !points_empty(UnitDropPoint::AfterBinaryOperands(
-                                        self.id(left),
+                                        self.id(cursor),
                                     ))
                                 {
                                     return false;
                                 }
-                                literals = vec![
-                                    (add_left, add_span),
-                                    (add_right, add_span),
-                                    (right, condition_span),
-                                ];
+                                literals.push((add_right, add_span));
+                                cursor = add_left;
+                                parent = add_span;
                             }
+                            literals.push((cursor, parent));
                             for (operand, parent) in literals {
                                 let Ok(operand_node) = ast.expressions().get(operand) else {
                                     return false;

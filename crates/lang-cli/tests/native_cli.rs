@@ -92,6 +92,10 @@ mod tested_fields;
 mod unit_element_writes;
 #[path = "native_cli/unit_value.rs"]
 mod unit_value;
+#[path = "native_cli/v1_borrow_try_1501.rs"]
+mod v1_borrow_try_1501;
+#[path = "native_cli/v1_leveldb_this_map.rs"]
+mod v1_leveldb_this_map;
 #[path = "native_cli/v1_map_direct_key_1498.rs"]
 mod v1_map_direct_key_1498;
 
@@ -925,3 +929,6 @@ mod v1_indexed_shared_member_1498;
 
 #[path = "native_cli/v1_lines_provider_1499.rs"]
 mod v1_lines_provider_1499;
+
+#[path = "native_cli/v1_join_terminal_regression.rs"]
+mod v1_join_terminal_regression;

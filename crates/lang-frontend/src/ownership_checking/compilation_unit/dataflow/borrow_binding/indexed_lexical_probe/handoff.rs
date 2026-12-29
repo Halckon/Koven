@@ -333,6 +333,136 @@ pub fn with_brx04_private_projection(
     Ok(true)
 }
 
+/// Observe one actual sealed BR-X04 product through the query-only lowering
+/// vocabulary. The ordinary source/analysis factory is checked inside this
+/// scope; neither its view nor the raw/validated ownership product is exposed.
+/// This test-feature callback cannot be used by the default native entry.
+/// False means the private proof or full source/analysis factory refused.
+#[cfg(feature = "loan-observation-test-support")]
+#[doc(hidden)]
+pub fn with_brx04_private_lowering_facts(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    environment: &TypeEnvironment,
+    typed: &ValidatedCompilationUnitTypes,
+    inspect: impl for<'probe> FnOnce(
+        Brx04PrivateProjection<'probe>,
+        &'probe dyn crate::ownership_checking::UnitLoweringFacts,
+    ),
+) -> Result<bool, OwnershipCheckingError> {
+    let mut visited = false;
+    let sealed =
+        with_brx04_private_projection(sources, inputs, names, environment, typed, |projection| {
+            let Ok(view) = crate::ownership_checking::owned_compilation_unit_view(
+                sources,
+                inputs,
+                names,
+                environment,
+                typed,
+                &projection.sealed.validated,
+            ) else {
+                return;
+            };
+            // Borrow only the sealed factory's query provider. The higher-ranked
+            // callback cannot return a reference (or an ordinary view).
+            inspect(projection, view.ownership());
+            visited = true;
+        })?;
+    Ok(sealed && visited)
+}
+
+#[cfg(all(test, feature = "loan-observation-test-support"))]
+#[test]
+fn brx04_feature_lowering_facts_is_scoped_and_matches_actual_projection() {
+    for split in [false, true] {
+        let fixture = fixture_for(ORIGINAL, split);
+        let inputs = fixture.inputs();
+        let ast = fixture.parsed[usize::from(split)].ast();
+        let [marker] = ast
+            .items()
+            .iter()
+            .filter_map(|(_, node)| {
+                let Item::Variable {
+                    kind: VariableKind::BorrowVal(marker),
+                    ..
+                } = node.payload()
+                else {
+                    return None;
+                };
+                Some(*marker)
+            })
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one actual ordinary BorrowVal marker");
+        };
+        let code = crate::diagnostic::codes::catalog()
+            .unwrap()
+            .resolve(crate::diagnostic::codes::INVALID_BORROW_CONTRACT)
+            .unwrap();
+        let assert_ordinary_refused = || {
+            let ordinary = fixture.shared();
+            assert_eq!(
+                ordinary
+                    .diagnostics()
+                    .iter()
+                    .filter(|row| row.code() == code && row.primary_span() == marker)
+                    .count(),
+                1
+            );
+            assert!(ordinary.borrow_results().bindings().is_empty());
+            assert!(ordinary.validate().is_err());
+        };
+        let mut visited = false;
+        assert_ordinary_refused();
+        assert!(
+            with_brx04_private_lowering_facts(
+                &fixture.sources,
+                &inputs,
+                &fixture.names,
+                &fixture.environment,
+                &fixture.typed,
+                |projection, facts| {
+                    visited = true;
+                    assert_eq!(projection.marker(), marker);
+                    let [binding] = facts.borrow_results().bindings() else {
+                        panic!("one actual scoped binding");
+                    };
+                    let [end] = facts.borrow_results().ends() else {
+                        panic!("one actual scoped End");
+                    };
+                    assert!(std::ptr::eq(binding, projection.binding_fact()));
+                    assert_eq!(end.binding(), projection.binding());
+                    assert_eq!(end.point(), projection.end_point());
+                    assert!(
+                        facts
+                            .drops()
+                            .iter()
+                            .any(|row| std::ptr::eq(row, projection.owner_drop()))
+                    );
+                    assert_ordinary_refused();
+                },
+            )
+            .unwrap()
+        );
+        assert!(visited);
+        assert_ordinary_refused();
+    }
+    let adjacent = ORIGINAL.replace("source[0]", "source[0 + 0]");
+    let fixture = fixture_for(&adjacent, false);
+    assert!(
+        !with_brx04_private_lowering_facts(
+            &fixture.sources,
+            &fixture.inputs(),
+            &fixture.names,
+            &fixture.environment,
+            &fixture.typed,
+            |_, _| panic!("unapproved shape cannot obtain scoped facts"),
+        )
+        .unwrap()
+    );
+}
+
 #[cfg(all(test, feature = "loan-observation-test-support"))]
 #[test]
 fn brx04_feature_projection_is_exact_scoped_and_never_published() {

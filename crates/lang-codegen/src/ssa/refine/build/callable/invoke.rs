@@ -54,6 +54,15 @@ impl Builder<'_, '_> {
                 }));
             }
         }
+        #[cfg(test)]
+        if let Some((field, view_ty)) = self.inputs.direct_field()
+            && self.unit(expression) == field.source.invoke
+        {
+            let (view, loans, reads) =
+                self.lend_direct_owned_field(field.source, view_ty, root, span)?;
+            self.pending_call_loans.extend(loans.iter().copied());
+            return Ok(Some(PreparedCallee::Lent { view, loans, reads }));
+        }
         if let Some((view, loans, reads)) = self.lend_stored_function(root, span)? {
             // 实参求值中途退出时，与接收者借用一样由出口归还。
             self.pending_call_loans.extend(loans.iter().copied());

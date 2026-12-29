@@ -207,6 +207,8 @@ pub(in crate::ssa) struct WhileScopes(
 /// receipt at an explicit Refine-only intake, never reconstructed from the AST.
 #[derive(Clone, Copy)]
 pub(in crate::ssa) struct PartialResourceInput<'a> {
+    #[cfg(feature = "e2-two-source-test-support")]
+    pub(in crate::ssa) factory_call: Option<(FunctionId, Span)>,
     pub(in crate::ssa) guarded: Option<(
         lang_frontend::type_checking::UnitItemId,
         &'a lang_frontend::ownership_checking::PreparedPartialResource,
@@ -284,6 +286,8 @@ pub(in crate::ssa) struct RefineInputs<'a> {
     pub(in crate::ssa) function_ids: &'a BTreeMap<UnitFunctionInstanceKey, FunctionId>,
     pub(in crate::ssa) source_plan: &'a UnitCallablePlan,
     pub(in crate::ssa) source_token: SourceToken,
+    #[cfg(test)]
+    pub(in crate::ssa) direct_field_view: Option<SsaTypeId>,
     pub(in crate::ssa) direct_capture_worker: Option<DirectCaptureWorker>,
     pub(in crate::ssa) direct_capture_calls:
         Option<&'a BTreeMap<UnitExpressionId, DirectCaptureWorker>>,
@@ -361,6 +365,21 @@ struct BorrowedElement {
 }
 
 impl RefineInputs<'_> {
+    #[cfg(test)]
+    fn direct_field(
+        &self,
+    ) -> Option<(
+        &crate::ssa::unit_plan::direct_owned_field::PlannedField,
+        SsaTypeId,
+    )> {
+        let field = self.source_plan.direct_owned_field_probe()?;
+        if field.owner != self.source_token
+            || field.source.formation.source_unit() != self.source_unit
+        {
+            return None;
+        }
+        self.direct_field_view.map(|view| (field, view))
+    }
     /// Keep a range element distinct from an owning container index all the way to emission.
     fn borrowed_element(&self, id: UnitExpressionId) -> Option<BorrowedElement> {
         let (receiver, index, element, range) = if let Some(d) = self.typed.element_place(id) {

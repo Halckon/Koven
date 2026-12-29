@@ -395,6 +395,8 @@ pub(in crate::ssa) mod callable_abi {
         views: BTreeMap<UnitTypeId, SsaTypeId>,
         /// SPEC-1383：`Result` 载荷中函数类型的具体布局。
         stored: BTreeMap<UnitTypeId, SsaTypeId>,
+        #[cfg(test)]
+        direct_field_view: Option<(SourceToken, SsaTypeId)>,
     }
 
     impl CallableAbi {
@@ -518,7 +520,28 @@ pub(in crate::ssa) mod callable_abi {
                 sources,
                 views: BTreeMap::new(),
                 stored: BTreeMap::new(),
+                #[cfg(test)]
+                direct_field_view: None,
             })
+        }
+
+        #[cfg(test)]
+        pub(in crate::ssa::unit_lower) fn record_direct_field_view(
+            &mut self,
+            owner: SourceToken,
+            view: SsaTypeId,
+        ) {
+            assert!(self.direct_field_view.replace((owner, view)).is_none());
+        }
+
+        #[cfg(test)]
+        pub(in crate::ssa::unit_lower) fn direct_field_view(
+            &self,
+            owner: SourceToken,
+        ) -> Option<SsaTypeId> {
+            self.direct_field_view
+                .filter(|(source, _)| *source == owner)
+                .map(|(_, view)| view)
         }
 
         pub(in crate::ssa::unit_lower) fn record_view(

@@ -1,6 +1,47 @@
 //! Singleton production adapter and private experimental common-root test entry.
 use super::*;
 
+/// 共享 lowering 只读取本轮事实；调用方必须先验证完整分析身份链。
+pub(in crate::ssa) fn lower_unit_from_facts(
+    sources: &SourceMap,
+    inputs: &[SourceUnitInput<'_>],
+    names: &ValidatedCompilationUnitNames,
+    typed: &CompilationUnitTypes,
+    owned: &dyn UnitLoweringFacts,
+    constant_owned: Option<&ConstEnabledOwnedUnit>,
+    entry: DeclarationId,
+) -> Result<(Program, FunctionId), LoweringError> {
+    lower_unit_impl(
+        (sources, inputs),
+        names,
+        typed,
+        owned,
+        constant_owned,
+        entry,
+        #[cfg(test)]
+        None,
+    )
+}
+
+// Refuse an escaped private prepared view before emitting or planning any
+// root, even when the selected entry would never reach its prepared caller.
+#[cfg(feature = "e2-two-source-test-support")]
+pub(super) fn require_live_factory_scope(
+    view: &lang_frontend::ownership_checking::PreparedResourceRefineView<'_, '_>,
+) -> Result<(), LoweringError> {
+    if view
+        .callers()
+        .values()
+        .any(|proof| proof.private_factory_acquisition().is_none())
+    {
+        return Err(LoweringError {
+            kind: LoweringErrorKind::InvalidModel,
+            span: None,
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn lower_unit_impl(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),
     names: &ValidatedCompilationUnitNames,
@@ -49,6 +90,8 @@ pub(in crate::ssa::unit_lower) fn lower_process_display(
         None,
         #[cfg(test)]
         None,
+        None,
+        #[cfg(test)]
         None,
     )?;
     let missing = || LoweringError {

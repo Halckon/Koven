@@ -3,7 +3,7 @@
 use super::{HashMap, RefineDropIndex};
 use lang_frontend::type_checking::{
     CompilationUnitTypes, UnitAggregateProjectionDescriptor, UnitConstructionDescriptor,
-    UnitContainerConstructionDescriptor, UnitExpressionId,
+    UnitContainerConstructionDescriptor, UnitExpressionId, UnitMapRequireValueDescriptor,
 };
 
 pub(super) type Rows = HashMap<UnitExpressionId, Option<usize>>;
@@ -62,6 +62,21 @@ impl RefineDropIndex {
                 )
             })
             .contains_key(&expression)
+    }
+
+    /// Exact typed Map descriptor, including duplicate-key refusal, for the
+    /// bounded current-receiver fallback. Reuse the immutable Unit index.
+    pub(in crate::ssa::refine) fn r06_map_require_value<'a>(
+        &self,
+        typed: &'a CompilationUnitTypes,
+        expression: UnitExpressionId,
+    ) -> Option<&'a UnitMapRequireValueDescriptor> {
+        let records = typed.map_require_values();
+        let rows = self
+            .r06_map_requires
+            .get_or_init(|| unique_rows(records.iter().map(|row| row.expression())));
+        let row = records.get((*rows.get(&expression)?)?)?;
+        (row.expression() == expression).then_some(row)
     }
 
     pub(in crate::ssa::refine) fn r06_container<'a>(

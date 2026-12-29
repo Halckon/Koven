@@ -4,6 +4,10 @@ use super::*;
 use crate::ssa::refine::CallableRoute;
 use lang_frontend::ownership_checking::UnitLoweringFacts;
 mod guarded_route;
+mod non_null_use;
+#[cfg(feature = "e2-two-source-test-support")]
+mod private_factory;
+pub(super) use non_null_use::non_null_use_spans;
 pub(super) struct PlannedBodyContext<'a> {
     pub(super) indexed_route:
         Option<&'a crate::ssa::unit_plan::indexed_borrow_route::IndexedBorrowRoute<'a>>,
@@ -279,6 +283,11 @@ impl PlannedBodyContext<'_> {
         let identity_body = self
             .source_plan
             .requires_identity_refine(plan.instance.source_token());
+        #[cfg(test)]
+        let identity_body = identity_body
+            || source_plan
+                .direct_owned_field_probe()
+                .is_some_and(|field| field.owner == plan.instance.source_token());
         if (pending_owned_body
             || scoped_caller
             || scoped.is_some()
@@ -355,6 +364,8 @@ impl PlannedBodyContext<'_> {
                 }
             };
             let inputs = crate::ssa::refine::RefineInputs {
+                #[cfg(test)]
+                direct_field_view: callable_abi.direct_field_view(plan.instance.source_token()),
                 indexed_borrow_preparation: indexed.map(|route| route.prepared),
                 direct_capture_worker: None,
                 direct_capture_calls: direct_calls,
@@ -465,6 +476,8 @@ impl PlannedBodyContext<'_> {
                         }))
                     }).transpose()?;
                     Ok(crate::ssa::refine::PartialResourceInput {
+                        #[cfg(feature = "e2-two-source-test-support")]
+                        factory_call: private_factory::selected(self, proof, item, parsed, plan.instance.source_token(), plan.instance.span())?,
                         guarded: proof.guarded_complementary().map(|_|(item,proof)),
                         late_peer_errors: proof.late_peer_errors(),
                         three_owner_normal_drops: proof.three_owner_normal_drops(),
@@ -972,29 +985,4 @@ fn record_completed_legacy(explicit_compatibility: bool, function: &crate::ssa::
         },
         function,
     );
-}
-
-/// Index original typed narrowed uses for both ordinary and experimental body routes.
-pub(super) fn non_null_use_spans(
-    typed: &CompilationUnitTypes,
-    parsed_by_source: &[&ParsedFile],
-) -> Result<BTreeMap<(UnitSymbolId, usize), Span>, LoweringError> {
-    let mut non_null_use_spans = BTreeMap::new();
-    for fact in typed.non_null_uses() {
-        let expression = fact.expression();
-        let root = fact.symbol();
-        if expression.source_unit() == root.source_unit() {
-            let span = parsed_by_source
-                .get(expression.source_unit().index())
-                .and_then(|parsed| parsed.ast().expressions().get(expression.expression()).ok())
-                .ok_or(LoweringError {
-                    kind: LoweringErrorKind::MissingFact,
-                    span: None,
-                })?
-                .span();
-            non_null_use_spans.insert((root, span.start()), span);
-        }
-    }
-
-    Ok(non_null_use_spans)
 }

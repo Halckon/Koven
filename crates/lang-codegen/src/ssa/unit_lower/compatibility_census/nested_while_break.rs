@@ -47,6 +47,41 @@ fn conditional(
     *result
 }
 
+// The two physical inner edges share a return merge, but the authored
+// Break and condition-false exits have distinct source provenance. Use the
+// same predicate on the original, swapped and restored actual SSA.
+fn exact_inner_return_merge(
+    function: &Function,
+    condition: Span,
+    inner_while: Span,
+    jump: Span,
+    returned: Span,
+) -> Option<crate::ssa::model::BlockId> {
+    let (inner, _, yes, no) = conditional(function, condition);
+    if yes.target == no.target {
+        return None;
+    }
+    let branch = |block_id, expected| {
+        let term = function.block(block_id)?.terminator.as_ref()?;
+        if term.origin != Origin::Source(expected) || term.abort.is_some() {
+            return None;
+        }
+        let TerminatorKind::Branch(edge) = &term.kind else {
+            return None;
+        };
+        Some(edge.target)
+    };
+    let merge = branch(yes.target, jump)?;
+    if merge == inner.id || branch(no.target, inner_while)? != merge {
+        return None;
+    }
+    let term = function.block(merge)?.terminator.as_ref()?;
+    (term.origin == Origin::Source(returned)
+        && term.abort.is_none()
+        && matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty()))
+    .then_some(merge)
+}
+
 #[test]
 fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
     let text = include_str!("../../test_fixtures/control_flow/nested_break.ko.in");
@@ -155,7 +190,7 @@ fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
         assert!(inner_while.end() < returned.start());
 
         let (result, completed) = observe(|| unit.lower_entry(entry));
-        let (program, actual_entry) = result.unwrap_or_else(|e| {
+        let (mut program, actual_entry) = result.unwrap_or_else(|e| {
             panic!("original nested-break rooted={rooted}: {e:?}; partial={completed:?}")
         });
         verify_program(&program).expect("ordinary Unit SSA verifies");
@@ -185,8 +220,7 @@ fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
         );
         let (outer, observed_outer, outer_true, outer_false) =
             conditional(function, *outer_condition);
-        let (inner, observed_inner, inner_true, inner_false) =
-            conditional(function, *inner_condition);
+        let (inner, observed_inner, _, _) = conditional(function, *inner_condition);
         assert_ne!(outer.id, inner.id);
         assert!(function.receiver.is_none());
         let entry_block = function.block(function.entry_block().unwrap()).unwrap();
@@ -231,33 +265,15 @@ fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
                 .target;
         }
 
-        let branch = |block_id, expected| {
-            let block = function.block(block_id).unwrap();
-            let term = block.terminator.as_ref().unwrap();
-            assert_eq!(term.origin, Origin::Source(expected));
-            assert!(term.abort.is_none());
-            let TerminatorKind::Branch(edge) = &term.kind else {
-                panic!("actual exit branch")
-            };
-            edge.target
-        };
-        let true_merge = branch(inner_true.target, jump);
-        let false_merge = branch(inner_false.target, *inner_while);
-        assert_eq!(
-            true_merge, false_merge,
-            "inner break and condition-false share the inner exit"
-        );
+        let true_merge =
+            exact_inner_return_merge(function, *inner_condition, *inner_while, jump, returned)
+                .expect("authored inner Break and condition-false share the authored Return merge");
         assert_ne!(true_merge, outer.id);
         assert_ne!(true_merge, inner.id);
         assert_ne!(
             true_merge, outer_false.target,
             "outer false edge cannot execute inner-body return"
         );
-        let merge = function.block(true_merge).unwrap();
-        let term = merge.terminator.as_ref().unwrap();
-        assert_eq!(term.origin, Origin::Source(returned));
-        assert!(term.abort.is_none());
-        assert!(matches!(&term.kind, TerminatorKind::Return { values } if values.is_empty()));
         // The true-arm return is not also the outer condition-false path.
         // Follow its actual edge successors until a distinct function exit.
         let mut next = outer_false.target;
@@ -279,6 +295,56 @@ fn original_nested_break_reports_actual_default_route_and_inner_return_merge() {
                 }
             }
         }
+
+        // Preserve complete destination/argument pairs while swapping only
+        // the actual inner-while branch polarity. Both exits still join,
+        // so a topology-only test could pass this ordinary-valid mutation.
+        let id = function.id();
+        let inner_id = inner.id;
+        let original: Function = (*function).clone();
+        let mut swapped = original.clone();
+        let term = swapped.blocks[inner_id.index()]
+            .terminator
+            .as_mut()
+            .unwrap();
+        assert_eq!(term.origin, Origin::Source(*inner_condition));
+        let TerminatorKind::Conditional {
+            when_true,
+            when_false,
+            ..
+        } = &mut term.kind
+        else {
+            panic!("exact source-authored inner while")
+        };
+        assert_ne!(when_true.target, when_false.target);
+        std::mem::swap(when_true, when_false);
+        *program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap() = swapped;
+        verify_program(&program)
+            .expect("swapped inner-while polarity remains ordinary-verifier-valid");
+        let changed = program.module(id.module()).unwrap().function(id).unwrap();
+        assert!(
+            exact_inner_return_merge(changed, *inner_condition, *inner_while, jump, returned)
+                .is_none(),
+            "same source-bound oracle rejects reversed inner Break polarity"
+        );
+        *program
+            .module_mut(id.module())
+            .unwrap()
+            .function_mut(id)
+            .unwrap() = original;
+        verify_program(&program).expect("restored actual nested source verifies");
+        let restored = program.module(id.module()).unwrap().function(id).unwrap();
+        assert_eq!(
+            exact_inner_return_merge(restored, *inner_condition, *inner_while, jump, returned),
+            Some(true_merge)
+        );
+        println!(
+            "nested-break rooted={rooted} inner={inner_id:?} return={true_merge:?}; verifier-valid polarity swap rejected and restored"
+        );
     }
 }
 

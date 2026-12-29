@@ -47,6 +47,8 @@ mod result_propagation;
 mod safe_call;
 mod safe_member;
 mod shared_wrapper;
+#[cfg(test)]
+pub(in crate::ssa) mod v1_1501_observation;
 
 // Main's newer receipt protocols still import the pre-fold paths; the folded
 // modules stay reachable under their historical names.

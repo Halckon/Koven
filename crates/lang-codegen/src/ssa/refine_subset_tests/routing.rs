@@ -424,10 +424,10 @@ fun f(): Unit {
     let fallback = fallback.expect("Refine lowers the exact inert prefix and Break");
     let effectful_prefix = fallback_source.replace("{}", r#"{ println("x") }"#);
     let (effectful, refined) = route(&effectful_prefix);
-    assert!(!refined, "nonempty prefix remains outside this admission");
-    let effectful = effectful.expect("existing Compatibility handles the nonempty prefix");
+    assert!(refined, "exact nonempty false prefix reuses provider route");
+    let effectful = effectful.expect("Refine handles the exact nonempty false prefix");
     for (program, expected_projections) in
-        [(original, 3), (breaking, 3), (fallback, 3), (effectful, 2)]
+        [(original, 3), (breaking, 3), (fallback, 3), (effectful, 3)]
     {
         crate::ssa::verify::verify_program(&program).expect("complete SSA verification");
         let function = program.modules[0]

@@ -1,6 +1,9 @@
 //! Block shape and liveness for SSA parameter transport.
 use super::*;
 
+mod abort_exit;
+use abort_exit::{AbortExit, CommonAbortTransport};
+
 pub(super) struct Shape {
     pub(super) reachable: Vec<BlockRef>,
     pub(super) live_in: BTreeMap<BlockRef, BTreeSet<Slot>>,
@@ -125,20 +128,14 @@ pub(super) fn shape(body: &RefinedBody, span: Span) -> Result<Shape, LoweringErr
     let aborts = abort_blocks(body, &reachable);
     let siblings = abort_siblings(body, &reachable, &aborts);
     let checked_siblings = checked_arithmetic_siblings(body, &reachable);
-    let mut abort_preds: BTreeMap<BlockRef, Vec<(BlockRef, BTreeSet<Slot>)>> = BTreeMap::new();
+    let mut abort_preds: BTreeMap<BlockRef, Vec<BlockRef>> = BTreeMap::new();
+    let mut abort_exits = BTreeMap::new();
     for &pred in &aborts {
-        let retired: BTreeSet<Slot> = body.blocks[pred.0]
-            .statements
-            .iter()
-            .flat_map(|s| s.op.retired_slots(&body.slots))
-            .collect();
+        abort_exits.insert(pred, AbortExit::new(body, pred));
         if let Some((term, _)) = &body.blocks[pred.0].terminator {
             for succ in term.successors() {
                 if aborts.contains(&succ) {
-                    abort_preds
-                        .entry(succ)
-                        .or_default()
-                        .push((pred, retired.clone()));
+                    abort_preds.entry(succ).or_default().push(pred);
                 }
             }
         }
@@ -162,43 +159,6 @@ pub(super) fn shape(body: &RefinedBody, span: Span) -> Result<Shape, LoweringErr
                     }
                 }
             }
-            if let Some(preds) = abort_preds.get(block) {
-                // Extra abort transport is only valid for slots still present on
-                // every incoming path. A value local to an inner branch cannot
-                // be required from an unrelated arm at their eventual join.
-                let mut common: Option<BTreeSet<Slot>> = None;
-                for (pred, retired) in preds {
-                    let excluded = excluded_abort_slots(body, *pred, *block);
-                    let available = live_in
-                        .get(pred)
-                        .into_iter()
-                        .flatten()
-                        .chain(local[pred].1.iter().filter(|slot| {
-                            matches!(
-                                body.slots[slot.0],
-                                crate::ssa::model::EntityType::Loan { .. }
-                            )
-                        }))
-                        .filter(|slot| {
-                            !retired.contains(slot)
-                                && !excluded.contains(slot)
-                                && !matches!(
-                                    body.slots[slot.0],
-                                    crate::ssa::model::EntityType::Place(_)
-                                )
-                        })
-                        .copied();
-                    if preds.len() == 1 {
-                        live.extend(available);
-                    } else if let Some(common) = &mut common {
-                        let available: BTreeSet<_> = available.collect();
-                        common.retain(|slot| available.contains(slot));
-                    } else {
-                        common = Some(available.collect());
-                    }
-                }
-                live.extend(common.into_iter().flatten());
-            }
             if let Some(abort) = checked_siblings.get(block) {
                 for slot in live_in.get(abort).into_iter().flatten() {
                     live.insert(*slot);
@@ -210,6 +170,38 @@ pub(super) fn shape(body: &RefinedBody, span: Span) -> Result<Shape, LoweringErr
                     if !defs.contains(slot) {
                         live.insert(*slot);
                     }
+                }
+            }
+            if let Some(preds) = abort_preds.get(block) {
+                // Extra abort transport is only valid for slots still present on
+                // every incoming path. A value local to an inner branch cannot
+                // be required from an unrelated arm at their eventual join.
+                let mut common = CommonAbortTransport::default();
+                for pred in preds {
+                    let excluded = excluded_abort_slots(body, *pred, *block);
+                    let candidates = live_in
+                        .get(pred)
+                        .into_iter()
+                        .flatten()
+                        .chain(local[pred].1.iter().filter(|slot| {
+                            matches!(
+                                body.slots[slot.0],
+                                crate::ssa::model::EntityType::Loan { .. }
+                            )
+                        }))
+                        .filter(|slot| {
+                            !matches!(body.slots[slot.0], crate::ssa::model::EntityType::Place(_))
+                        })
+                        .copied();
+                    let exit = &abort_exits[pred];
+                    if preds.len() == 1 {
+                        live.extend(exit.transport(candidates, &live, &excluded));
+                    } else {
+                        common.intersect(exit, candidates, &excluded);
+                    }
+                }
+                if preds.len() > 1 {
+                    live.extend(common.finish(&live));
                 }
             }
             if live_in.get(block) != Some(&live) {

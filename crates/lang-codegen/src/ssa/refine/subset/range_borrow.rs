@@ -3,6 +3,7 @@
 mod borrow_return;
 mod carrier_return;
 mod map_direct_key;
+mod this_map_binding;
 
 use std::collections::BTreeSet;
 
@@ -428,7 +429,10 @@ impl Checker<'_, '_> {
                         .cursor_projection_initializer(&fact)
                         .is_some_and(|(root, _)| self.known.contains(&root))
             }
-            Some(source) => self.result_call(initializer, source),
+            Some(source) => {
+                self.result_call(initializer, source)
+                    || self.current_receiver_map_result_binding(&fact, initializer, source)
+            }
             None if self.inputs.is_cursor(symbol) => self.cursor_place(initializer),
             None => self.binding_place(initializer),
         };

@@ -41,6 +41,19 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn class_seen(&self, ty: UnitTypeId, active: &mut BTreeSet<UnitTypeId>) -> bool {
+        #[cfg(test)]
+        if let Some((field, _)) = self.inputs.direct_field()
+            && ty == field.source.holder_type
+        {
+            return self
+                .inputs
+                .typed
+                .expression_type(field.source.formation)
+                .is_some_and(|field_type| {
+                    self.class_fields(ty)
+                        .is_some_and(|fields| fields.as_slice() == [field_type])
+                });
+        }
         let Some(fields) = self.class_fields(ty) else {
             return false;
         };
@@ -279,7 +292,18 @@ impl Checker<'_, '_> {
                     && delivery.parameter_index() == argument.parameter_index()
                     && delivery.evaluation_index() == index
                     && self.adaptable(value.expression(), parameter)
-                    && self.delivered(value.expression())
+                    && {
+                        #[cfg(test)]
+                        if let Some((field, _)) = self.inputs.direct_field()
+                            && id == field.source.constructor
+                        {
+                            return index == 0
+                                && value == field.source.formation
+                                && argument.parameter_symbol() == Some(field.source.field)
+                                && self.callable_value_expr(value.expression());
+                        }
+                        self.delivered(value.expression())
+                    }
             });
         self.migrated |= supported
             && (checked_arms

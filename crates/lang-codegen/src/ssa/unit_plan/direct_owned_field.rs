@@ -42,10 +42,17 @@ pub(in crate::ssa) struct Receipt {
     pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
 }
 
-pub(in crate::ssa) fn probe(
+struct AuthenticatedSource {
+    capture_type: UnitTypeId,
+    deinit_owner: DeclarationId,
+    capture_span: Span,
+    formation_span: Span,
+}
+
+fn authenticate_request(
     view: &OwnedCompilationUnitView<'_, '_>,
     request: Request,
-) -> Result<Receipt, LoweringError> {
+) -> Result<AuthenticatedSource, LoweringError> {
     let names = view.names();
     let typed = view.types();
     let owned = view.ownership();
@@ -402,6 +409,33 @@ pub(in crate::ssa) fn probe(
         return Err(missing());
     }
 
+    Ok(AuthenticatedSource {
+        capture_type: capture.ty(),
+        deinit_owner,
+        capture_span: capture.reference_span(),
+        formation_span: span,
+    })
+}
+
+pub(in crate::ssa) fn probe(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    request: Request,
+) -> Result<Receipt, LoweringError> {
+    let auth = authenticate_request(view, request)?;
+    let names = view.names();
+    let typed = view.types();
+    let owned = view.ownership();
+    let parsed = parsed_by_source_unit(view.inputs(), names)?;
+    let source_unit = request.formation.source_unit();
+    let selected = *parsed.get(source_unit.index()).ok_or(LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: Some(auth.formation_span),
+    })?;
+    let span = auth.formation_span;
+    let missing = || LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: Some(span),
+    };
     let templates = collect_templates(names, typed, &parsed)?;
     let by_target = templates
         .iter()
@@ -438,7 +472,7 @@ pub(in crate::ssa) fn probe(
     )
     .expect_err("current ordinary resource planner must still refuse unselected field capture");
     assert_eq!(error.kind, LoweringErrorKind::UnsupportedNode);
-    assert_eq!(error.span, Some(capture.reference_span()));
+    assert_eq!(error.span, Some(auth.capture_span));
 
     let mut planner = CallablePlanner::new(names, &parsed, typed, owned, &templates, &by_target);
     let owner = planner.reserve_source(&key, template.span)?;
@@ -462,7 +496,7 @@ pub(in crate::ssa) fn probe(
         &BTreeSet::from([request.formation]),
         &mut pending,
     )?;
-    let expected = UnitFunctionInstanceKey::for_deinit(deinit_owner);
+    let expected = UnitFunctionInstanceKey::for_deinit(auth.deinit_owner);
     assert_eq!(
         pending,
         BTreeSet::from([expected.clone()]),
@@ -473,7 +507,119 @@ pub(in crate::ssa) fn probe(
         owner,
         callable,
         partial_plan: planner.into_direct_field_partial_plan(),
-        capture_type: capture.ty(),
+        capture_type: auth.capture_type,
         deinit: expected,
+    })
+}
+
+/// Constructed only after the real source and resource proof on this ordinary
+/// view. No caller may inject an arbitrary selected lambda into the worklist.
+#[derive(Debug)]
+pub(in crate::ssa) struct WorklistRequest {
+    source: Request,
+    capture_type: UnitTypeId,
+    deinit: UnitFunctionInstanceKey,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::ssa) struct PlannedField {
+    pub(in crate::ssa) source: Request,
+    pub(in crate::ssa) owner: SourceToken,
+    pub(in crate::ssa) callable: CallableToken,
+    pub(in crate::ssa) capture_type: UnitTypeId,
+    pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
+}
+
+impl WorklistRequest {
+    pub(in crate::ssa::unit_plan) fn is_caller(&self, key: &UnitFunctionInstanceKey) -> bool {
+        key == &UnitFunctionInstanceKey::for_entry(self.source.caller)
+    }
+
+    pub(in crate::ssa::unit_plan) const fn source(&self) -> Request {
+        self.source
+    }
+
+    pub(in crate::ssa::unit_plan) fn freeze(
+        &self,
+        owner: SourceToken,
+        callable: CallableToken,
+    ) -> PlannedField {
+        PlannedField {
+            source: self.source,
+            owner,
+            callable,
+            capture_type: self.capture_type,
+            deinit: self.deinit.clone(),
+        }
+    }
+}
+
+/// A complete actual normal worklist and frozen concrete field receipt. This
+/// stays private: a later coupled layout/body/verifier driver must consume it.
+#[derive(Debug)]
+pub(in crate::ssa) struct CompletePlan {
+    pub(in crate::ssa) plan: UnitInstancePlan,
+    pub(in crate::ssa) source: Request,
+    pub(in crate::ssa) owner: SourceToken,
+    pub(in crate::ssa) callable: CallableToken,
+    pub(in crate::ssa) capture_type: UnitTypeId,
+    pub(in crate::ssa) deinit: UnitFunctionInstanceKey,
+}
+
+pub(in crate::ssa) fn complete_plan(
+    view: &OwnedCompilationUnitView<'_, '_>,
+    source: Request,
+) -> Result<CompletePlan, LoweringError> {
+    let auth = authenticate_request(view, source)?;
+    let parsed = parsed_by_source_unit(view.inputs(), view.names())?;
+    let request = WorklistRequest {
+        source,
+        capture_type: auth.capture_type,
+        deinit: UnitFunctionInstanceKey::for_deinit(auth.deinit_owner),
+    };
+    let plan = super::plan_unit_root_set_inner(
+        &parsed,
+        view.names(),
+        view.types(),
+        view.ownership(),
+        &[source.caller],
+        MAX_UNIT_GENERIC_INSTANCES,
+        true,
+        None,
+        None,
+        None,
+        Some(request),
+    )?;
+    let fact = plan.callables.direct_field.as_ref().ok_or(LoweringError {
+        kind: LoweringErrorKind::MissingFact,
+        span: None,
+    })?;
+    use crate::ssa::lowering_support::callable_instances::CallableKey;
+    if fact.source != source || fact.capture_type != auth.capture_type
+        || fact.deinit != UnitFunctionInstanceKey::for_deinit(auth.deinit_owner)
+        // Compare the actual source key and actual callable in this arena.
+        || plan.callables.source(fact.owner) != Some(&UnitFunctionInstanceKey::for_entry(source.caller))
+        || plan.callables.callable(fact.callable) != Some(&CallableKey::Lambda { owner: fact.owner, expression: source.formation })
+        || plan.instances.iter().filter(|row| row.key() == &fact.deinit).count() != 1
+        || plan.instances.iter().filter(|row| row.source_token() == fact.owner && row.key() == &UnitFunctionInstanceKey::for_entry(source.caller)).count() != 1
+    {
+        return Err(LoweringError {
+            kind: LoweringErrorKind::MissingFact,
+            span: None,
+        });
+    }
+    let (owner, callable, capture_type, deinit) = (
+        fact.owner,
+        fact.callable,
+        fact.capture_type,
+        fact.deinit.clone(),
+    );
+    Ok(CompletePlan {
+        plan,
+        source,
+        owner,
+        callable,
+        capture_type,
+        deinit,
     })
 }

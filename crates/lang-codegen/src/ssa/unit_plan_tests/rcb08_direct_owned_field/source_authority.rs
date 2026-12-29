@@ -877,3 +877,5 @@ fn rcb08_direct_owned_field_private_resource_reachability() {
         );
     }
 }
+
+mod declared_layout;

@@ -508,6 +508,19 @@ impl Checker<'_, '_> {
                                 .receiver
                                 .is_some_and(|this| this.ty == root && self.enum_type(root))
                     }
+                    Expression::Group { .. } => {
+                        !take
+                            && self.enum_type(root)
+                            && self.inputs.grouped_copy_enum_name(projection).is_some_and(
+                                |(chain, symbol)| {
+                                    self.known.contains(&symbol)
+                                        && self.symbol_type(symbol) == Some(root)
+                                        && chain
+                                            .into_iter()
+                                            .all(|expression| self.plain(expression))
+                                },
+                            )
+                    }
                     Expression::Name => {
                         self.reference(receiver.expression()).is_some_and(|symbol| {
                             let narrowed_copy_enum = !take

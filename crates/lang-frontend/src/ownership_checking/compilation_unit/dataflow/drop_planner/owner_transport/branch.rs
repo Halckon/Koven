@@ -517,6 +517,15 @@ impl DropPlanner<'_, '_> {
                 branch_fact_start,
             );
         }
+        #[cfg(any(test, feature = "loan-observation-test-support"))]
+        super::super::private_lexical_1498::settle_private_tail(
+            self,
+            id,
+            (reaches_then, reaches_else),
+            state,
+            &mut branch_states,
+            branch_fact_start,
+        );
         *state = self.merge_resource_states(id, branch_states);
         #[cfg(test)]
         super::super::cb_retained_map_raw::branch(self, id, std::slice::from_ref(state), true);

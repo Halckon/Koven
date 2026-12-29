@@ -720,3 +720,93 @@ CG loan-observation test artifact SHA-256 `60b9d99bc713c3a7f0b04260ce2eda60918f9
 | `frozen_project_routes::v1_spec1424::frozen_nested_key_actual_project_routes` | `3b27b933b9e82b07697152f29e4efe3a8eba9943776097eb0b6f43dfbf3a22d2` |
 
 三个 test runner stderr 均为空。此处仅关闭 exact nested_key 原例的局部迁移差距，保留相邻合法 Compatibility 和尚未核销的其他消费者，不关闭 SPEC-0341/D10；非全量 corpus、非正式双宿主 CI、不改变 Guide/Spec/ABI，未推送或合入 main。
+
+
+### 2026-12-29：V1-1502/1490 abort transport 与 D10-R14 单个强制测试退役
+
+本地固定候选 `a323217b608a42f41f73123c23e690f73731892b`（tree `caadf27cca9f7739819aee2252a0a43f621b96ac`，
+direct parent `75baeb6604e624d13153319b949d6fb38f711ac9`，official base `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`）。
+原本轮 runner **exit 1**：请求的 `native_return_control_tests::grouped_call_argument_while_return_uses_the_same_prefix_owner` 未在实际列表匹配（`matches=[]`，没有执行测试），其余13个测试均实际通过；不是产品测试失败，也不能将该未匹配项记作 PASS。
+后续在完全相同 SHA/tree、同一已编译 default CG binary 和已记录测试列表上订正为真实 selector `native_tests::return_control_tests::grouped_call_argument_while_return_uses_the_same_prefix_owner`，独立 runner **exit 0、1/1**，无源码或重编译变化。
+两个独立 receipt 合计14个实际精确 selector 通过（13+1），无重复计数；原 runner 的四编译、四列表、workspace all-targets、default/feature strict Clippy 均 rc=0。不是单次全绿 runner 或正式 CI。
+
+- V1-1502 Result join、V1-1490 String conditional/terminal：八个 abort transport shape 回归均通过，包括 current generation、单/多前驱 common owner、旧 alias retirement、literal backing 和 preserved intermediate edge；源限定且避免同一 owner 重复携带。
+  原 seven exact raw sources 各两布局（14）实际 ordinary lower、final verifier 恰一次、SSA/LLVM 通过；1502 authored12R 与1490 authored12R，共24R；另有12个 stdlib exitProcess route，completed route records 共36R/0C（16+20），不是额外用户函数或 Project census。
+  默认 non-test kovenc 真实 check/build 14/14、safe native execution 12/12：1502 direct/alternative 两布局 stdout `e\n`、exit 0；1490 second_empty/order_swap 两布局 stdout 空、exit 2；arg_last/bound_arg 两布局 stdout `xa\n`、exit 2；所有执行 stderr 空。1502 minimal 仅 check/build，未运行。
+- D10-R14 原 grouped-prefix fixture 337B/包布局349B 原字节、输出与 physical source/incoming oracle 保留，仅退役原 native test 的一处 `with_per_family_lowering` 强制包装。
+  `git grep -n with_per_family_lowering\(`（仅 crates，literal call spelling）45→44；其他强制/Compatibility 消费者未删除。订正 selector 的实际 default native test 经正常入场（family=true/migrated=true/accepted=true），原生 stdout `outer loan\ndone\n`、exit 0、stderr 空。
+  独立 actual Project 同对象 Basic `consume/work/main` 3R/0C/0U，object7632B、exe34824B、stdout16B exact、exit0、stderr 空。该分母不计入 P0 24/36 route records。
+
+证据一 `e23-a323217b608a-actual-20261229-075220`：identity SHA-256 `997cb09fdbb53f73d533c83e3a062ae0417298458f21d992a5fbd1bc46490a5d`，results `08f808e4580d3baee1ce0e2abb4edfb7828c0fb5d156ac72163a57b596142f3e`，25 行（24实际 PASS及1未匹配）；24行48 stream 散列全部复核。
+证据二 `e23-a323217b608a-r14-exact-selector-actual-20261229-080042`：identity `aef11107911856dfbc1badd9d7d8f0380ad08b84a535e4936d1683dd1cc564fb`，results `8a778e146293b131158ca0127efe0824e24a26f0cf5e9d00bf7422160528b525`，1行2 streams 全部复核。
+订正 runner 绑定原 default CG list SHA `17b3adac9c47fe4cea54a24dcea14e8e6448c630617bc61d0098c7952c942cc0` 和 artifact receipt SHA `157deaf03b90b0e5936ab90c4593084234f0ca767fc4bca54516dffcbd722604`，两者重算一致，明确原 selector 未运行。
+实际 retained artifact SHA-256（均实际重算及唯一 Cargo executable/source/features/test 验证）：
+
+| Artifact | SHA-256 |
+| --- | --- |
+| CG loan-observation test | `3f5f55a55a8ad5655965175431dfcdb63a170930630a8f2218de02ff84bd4cef` |
+| CG default test (两轮同一) | `66e5c8134f33d32097d3f558c8a4759ac6e9e2f16c749175c84a2a963cefb776` |
+| default kovenc non-test | `3096fff3dc7520cde0c98f55bb934850cae0590f2201aa445047702d319a1d42` |
+| default native_cli test | `807e08fd70e5809ded118458e4ebcba9a46b32ff841a4ababbe7ae1fb9c88111` |
+| CLI project-route-observation test | `d346e961be31fae2551c5f6e76a4c069a1bb31bb6173ff34d425647b046a0597` |
+
+| 实际精确 selector（按两次 receipt 顺序） | stdout SHA-256 |
+| --- | --- |
+| `ssa::refine::emit::shape::abort_exit::tests::abort_extra_transport_replays_alias_retirement_and_redefinition` | `7a7ee8d7807d8c4c240fb621c63cdc3976e99cf7eaf1d27710fd66cfcf0744e4` |
+| `ssa::refine::emit::shape::abort_exit::tests::abort_extra_transport_carries_only_the_actual_literal_root_backing_live_loan` | `a5817b8b8b15f7a306be3b9e8e06b2c41322e3bc5f8b2dec1492883aceb02e4c` |
+| `ssa::refine::emit::shape::abort_exit::tests::actual_abort_shape_retains_original_literal_owner_across_both_arms_and_join` | `025e6d8cb512e6a01368e36557e79c6045d7f52b9bf0efc076a14387109e3738` |
+| `ssa::refine::emit::shape::abort_exit::tests::long_alias_chain_is_one_current_generation_not_many_exit_columns` | `e14e8ac8aa9ce88794d9158ae223c5be64425de2c7c29320c6c4678b0c241b61` |
+| `ssa::refine::emit::shape::abort_exit::tests::actual_abort_join_keeps_common_incoming_owner_before_alias_deduplication` | `f03e3e8c6e5ae7ce67b1887b768bbdbd5356daafd1404d363dc0915563208547` |
+| `ssa::refine::emit::shape::abort_exit::tests::common_transport_deduplicates_only_names_equal_on_every_actual_predecessor` | `b022787a854abedd203dc679831cffc73c3a4af992438a0147d0e3fe266fb26d` |
+| `ssa::refine::emit::shape::abort_exit::tests::actual_abort_join_keeps_two_original_owners_not_conflicting_optional_alias` | `9588dd865f01384e61f014d3b81ae3cc18fdb200f70c7520a44ac0441406d6ca` |
+| `ssa::refine::emit::shape::abort_exit::tests::actual_preserved_intermediate_abort_edge_retains_common_original_name` | `06ef13e98775b7cdedde619381c507cdbc4068a0533f986f6b572d36bd191209` |
+| `ssa::unit_lower::compatibility_census::canonical_std_graph::v1_result_join::v1_1502_local_result_join_strict_verified_regression` | `0792dcd824b9c13caecf5daf30aa748b26bdc0b82f10889e38b2ac7ca38397e6` |
+| `ssa::unit_lower::compatibility_census::canonical_std_graph::v1_string_terminal::v1_1490_string_conditional_terminal_strict_verified_regression` | `4ce7d65a5956494a5f0a461afb29cff5dd651959c21e2e20eca64157979499a4` |
+| `v1_join_terminal_regression::v1_1502_original_result_join_checks_builds_and_preserves_output` | `8d3a852e9ad4e5354dfc5598632311b1c68de2ce8892076b9519132a0d51a5ee` |
+| `v1_join_terminal_regression::v1_1490_original_string_terminal_checks_builds_and_preserves_exit` | `c39c32e5761a9023aa490192e8bdca4e2c317150935905dc6630daaaeaafd43c` |
+| `frozen_project_routes::grouped_prefix_while_return::original_grouped_prefix_while_return_observes_same_object_native` | `0a8cb17dd254a0c5fb4b006b43ca63fcb7fe2278e5d0b31c7287de27e7836179` |
+| `native_tests::return_control_tests::grouped_call_argument_while_return_uses_the_same_prefix_owner` | `dfa89579e5193e616422e7002cac893604187c1ad307ccc8f0061abe147bf599` |
+
+本节只签收固定树上述有界实际测试，未重新执行历史其他组、最终全 corpus 或双宿主 CI；保留未核销合法及生成消费者，不关闭 SPEC-0341/D10，不改变 Guide/Spec/ABI，不等同于已推送或 main 合入。
+
+
+### 2026-12-29：V1-1501 terminal lexical borrow 与 D10-R14 nested Continue oracle
+
+本地固定候选 `164009e75a15f979f1059a37db7f745883fb4ee2`（tree `980ffc59b0d02a5eb903695fc26ab3cec43c7de7`，direct parent `a323217b608a42f41f73123c23e690f73731892b`，official base `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`）。
+完整保留 `c8ff9ee984003559ea6d25ff56f51737d36a5eb2` 上次追加的两个独立 receipt；本轮 runner exit0，只实际验证三个 affected selector（2 CG feature、1 default native_cli），不重复计入历史14个测试。
+
+- V1-1501 原 direct472B SHA-256 `bccbb0a22993eb1afc0ebb15a445b14d99c2e408be681a50d7c9b2dac95be387`（package484B `954f8171f27c407332f08e969e3c6812d33ba26ecc8e5c131a6cb609e38ff3b8`），hoisted alternative468B `4b66e081771f5999b56d968f49b6c10b684b116dad82e2c8aa73df6cc90da0cb`（package480B `8a057c542f0a8733e872bd94962897939c88e62fff46616f583d5c187b29735b`）。
+  旧 direct 实际拒绝 `read(0)?` 的 branch-local stale Shared binding 修复：本轮四布局 actual propagation predicates `[true,true,true]`，pending `(0,0)`；真实 true Return 已形成并结束的 lexical child 只退休 builder state，不合成 End；hoisted 外部借用真实 Err/ControlTransfer End 保留，incoming Shared Node 不析构。真实 typed/ownership/physical oracle 及 SSA/LLVM 全通过，read/collect/main 合计12 authoredR/0C/0U（四布局），非全局或同对象 Project census。
+  正常 default non-test kovenc 实际 check/build/run 四原例布局，精确 stdout `3\n0\n`、exit0、stderr 空；测试使用实际编译出的可执行程序，未重新执行无关 native suites。
+- D10-R14 原 nested Continue：两布局真实 default Refine 函数各1R。记录 inner header block4、Continue backedge block8、inner exit block7、outer exit block3；source-authenticated inner true edge 经唯一无条件前驱链回 inner header，不是 outer backedge。
+  对两布局真实 Function 的 inner-if `when_true`/`when_false` 完整 edge（含 arguments）交换；同一 ordinary verifier 明确接受该语义变异；同一测试专用 `exact_continue_backedge` 源绑定 oracle 拒绝交换极性；恢复原完整 Function 后普通 verifier 和同一谓词再次确认完全相同 backedge。上述变异断言实际随该测试通过，不是另一个模型替代。此次仅增强 oracle，未移除强制 wrapper 或迁移其他路径；无原生 nested Continue 执行宣称。
+
+证据 `e23-164009e75a15-actual-20261229-080215`，identity SHA-256 `0fa6f9610ec0c79fe32a45d8204da327e298783450ba8d591e9f3fa12c018abf`，results `08582e950520667421a301d57b4a3966e54dd9980cf8d225cfd81a3dc98e5c00`；10行20个 stdout/stderr 散列全部复核。
+CG feature test artifact `24399d08575abb7e35493bd45f2b24040c3de595226de983ae779e49ddf49ad0`，default kovenc non-test `05493f7bb2c36a12aa91caa45cb49e573dd7ecd96858765064958d44c99b99ee`，default native_cli test `5e4c03e87e4b4878626df0d214fe8f94a1acb4ff9914c122ae0649a4d44c3e91`（真实 retained 文件重算、唯一 Cargo JSON source/profile/features 认证）。两个编译、两个列表、workspace all-targets check、affected default/feature strict Clippy 全部 rc0。
+
+| 本轮精确 selector | stdout SHA-256 |
+| --- | --- |
+| `ssa::unit_lower::compatibility_census::v1_borrow_try_1501::v1_1501_branch_borrow_try_strict_verified_regression` | `7037d2de423a88da383d07705f571500bcdf85320347307a8f9c040b722444de` |
+| `ssa::unit_lower::compatibility_census::nested_while_break::nested_continue::original_nested_continue_reports_actual_default_route_and_inner_header` | `7243dec58b2ffad59ccac676c5a23337357909c1ef3bc9f1783cf8f7d3497939` |
+| `v1_borrow_try_1501::v1_1501_original_branch_borrow_checks_builds_and_runs_both_entries` | `63eab57ae736d13baaac2329813edc4483e72318cc664c38dbe0100c117a0ec4` |
+
+三个 selector 各1 passed/0 failed/0 ignored，runner stderr 全空。只确认上列有界真实路径/验收，未全量 corpus 或双宿主 CI，不关闭 SPEC-0341/D10，不改变 Guide/Spec/ABI，未推送或合入 main。
+
+
+### 2026-12-29：D10-R14 nested Continue 旧重复测试退役（list-only）
+
+本地固定候选 `5347f77bc4daa65a40b80177159b31cb47107b82`（tree `f9cb20263d895d5aa74cb46fe06b06467762e5d0`，direct parent `164009e75a15f979f1059a37db7f745883fb4ee2`，official base `a7bb50f6a797bbff9e1d35fd6d52c0c97bd6650f`）。
+仅删除 `unit_lower_loop_tests.rs` 旧重复强制测试完整73行。此前 actual164 两布局源限定 modern 语义及 verifier-valid 极性变异/恢复证明仍为历史有效证据；modern blob `45ba86556eca47b02bcf236bd657fd948d550f21`、原 fixture blob `db52b3222b8facc3977ea8704902c537c32961ab`、相邻 nested_break 不变。
+本轮 `git grep -n with_per_family_lowering\(`（crates literal call spelling）**44→43**，其余旧消费者保持，不关闭 SPEC-0341。没有本轮测试重执行：只 fresh default CG test compile、loan-observation feature CG test compile 及各自真实 `--list`；四个 gate rc0/runner exit0。
+
+| 精确 selector | 两种 binary list 各自计数 |
+| --- | ---: |
+| `ssa::unit_lower_loop_tests::nested_continue_targets_the_inner_while_header` | 0 |
+| `ssa::unit_lower::compatibility_census::nested_while_break::nested_continue::original_nested_continue_reports_actual_default_route_and_inner_header` | 1 |
+| `ssa::unit_lower_loop_tests::nested_break_merges_with_the_inner_false_exit_before_outer_return` | 1 |
+| `ssa::unit_lower::compatibility_census::nested_while_break::original_nested_break_reports_actual_default_route_and_inner_return_merge` | 1 |
+
+证据 `d10-5347f77bc4da-actual-20261229-081121`：identity SHA-256 `6e82eb45f6ae051ba9ed4c76c1f72537c6087bd81812a1c4004be452f0a1c29a`，results `e613759836327d5e8ca2b2f4d436839a0046661679f58a2fbdcb7a76237b4769`；4行8 streams 全量复核且独立重数两份列表。
+CG default test artifact `0e50c916e3ebee0060edb8e0d31797c7cf47d941bd77c4bb9fd86611e171e53e`，feature test artifact `0902e70a253c03771ba40524ab3a7cb9985703209296baf23e5fe91f64835c7b`，唯一 Cargo JSON executable/source/features/test profile、retained 文件散列均复核。
+两份实际 list stdout SHA-256：default `b7d58db6c089def0a5b14e21e91f5260b327bf15fd12a58dd382a5bff0aa55a2`，feature `76471929c7099b0db0ebb180434779b75618ba50b8d9f3413df32de3857c8c7c`。
+此记录只签收已被历史 actual semantic oracle 取代的旧重复测试退役与当前编译/list；非新运行时、全 corpus 或双宿主 CI 验收，不改变生产代码/Guide/Spec/ABI，未推送或合入 main。

@@ -5,6 +5,8 @@ mod argument_storage;
 mod arguments;
 mod capture;
 mod conditional_target;
+#[cfg(test)]
+mod direct_field;
 mod direct_unwind;
 mod factory_callee;
 mod joins;
@@ -71,6 +73,10 @@ impl Checker<'_, '_> {
         };
         let grouped = *callee;
         let callee = self.ungrouped(grouped);
+        #[cfg(test)]
+        if let Some(supported) = self.direct_field_invoke(id, descriptor, callee, values) {
+            return supported;
+        }
         let callee_ok = self.lent_stored_function(callee)
             || match self
                 .inputs

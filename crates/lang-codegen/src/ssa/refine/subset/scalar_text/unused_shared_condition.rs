@@ -91,10 +91,10 @@ impl Checker<'_, '_> {
         let Statement::Block { elements } = ast.statements().get(*body).ok()?.payload() else {
             return None;
         };
-        // Preserve the existing single-output proof, extending only to an
-        // exact two-statement literal prefix before the Boolean return.
+        // Preserve the exact ordered literal-output proof. Admit at most
+        // three independent literal statements before the Boolean return.
         let (returned, outputs) = elements.split_last()?;
-        if !matches!(outputs, [_] | [_, _]) {
+        if !matches!(outputs, [_] | [_, _] | [_, _, _]) {
             return None;
         }
         let mut prefix_points = Vec::with_capacity(outputs.len());

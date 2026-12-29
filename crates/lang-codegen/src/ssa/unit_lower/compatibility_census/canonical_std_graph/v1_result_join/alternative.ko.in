@@ -1,0 +1,10 @@
+import koven.system.exitProcess
+
+fun choose(ok: Boolean): Result<Int,String> = if (ok) Ok(1) else Err("e")
+fun report(ok: Boolean): Unit {
+    val r = choose(ok)
+    if (r is Err) println(r.error)
+    exitProcess(0)
+}
+
+fun main(): Unit { report(false) }
