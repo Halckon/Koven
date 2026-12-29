@@ -288,24 +288,85 @@ fn nonempty_false_prefix_wider_neighbors_stay_outside_refine() {
                 ),
         ),
     ];
+    // Keep the original strict negative route expectations, but collect
+    // observations for the entire bounded matrix before failing the test.
+    // A changed global route is not an accepted new R06 capability.
+    let mut visited = BTreeSet::new();
+    let mut failures = Vec::new();
     for (label, source) in variants {
-        for analyze in [UnitSource::analyze_rooted, UnitSource::analyze] {
-            let unit = analyze("p/main.ko", &source).expect("legal neighboring source");
-            unit.assert_frontend_clean();
-            let decl = unit.declaration("f", SymbolKind::Function);
-            let span = unit.declaration_span(decl);
-            let (lowered, routes) = observe(|| unit.lower_entry(decl));
-            let (program, entry) = lowered.expect("legal compatibility neighbor");
-            verify_program(&program).expect("verified neighbor SSA");
-            crate::llvm::render_verified_program(&program).expect("verified neighbor LLVM");
-            let function = actual_function(&program, &unit, "f");
-            assert_eq!(function.id, entry);
-            let key = (function.name.clone(), span.start(), span.end());
-            let matching = routes
-                .iter()
-                .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
-                .collect::<Vec<_>>();
-            assert_eq!(matching, ["compatibility"], "wider neighbor: {label}");
+        for (ordinal, analyze) in [UnitSource::analyze_rooted, UnitSource::analyze]
+            .into_iter()
+            .enumerate()
+        {
+            let layout = ["rooted", "memory"][ordinal];
+            assert!(visited.insert((label, layout)), "duplicate R06 neighbor");
+            println!("R06 neighbor={label} layout={layout} source={source:?}");
+            let observed = (|| {
+                let unit = analyze("p/main.ko", &source)
+                    .map_err(|error| format!("frontend: {error:?}"))?;
+                unit.assert_frontend_clean();
+                let decl = unit.declaration("f", SymbolKind::Function);
+                let span = unit.declaration_span(decl);
+                let (lowered, routes) = observe(|| unit.lower_entry(decl));
+                let (program, entry) =
+                    lowered.map_err(|error| format!("lowering: {error:?}; observed={routes:?}"))?;
+                // Keep the original product-verification order even if
+                // the authored actor cannot be found or the route changes.
+                // Never render invalid SSA or count a completed route alone.
+                verify_program(&program)
+                    .map_err(|error| format!("SSA: {error:?}; observed={routes:?}"))?;
+                crate::llvm::render_verified_program(&program).map_err(|error| {
+                    format!("LLVM: {error:?}; SSA verified; observed={routes:?}")
+                })?;
+                // Exactly the same authored function identity required by
+                // actual_function(), but a failure here must not hide the
+                // remaining neighbor observations.
+                let [function] = program
+                    .modules
+                    .iter()
+                    .flat_map(|module| &module.functions)
+                    .filter(|function| function.origin == Origin::Source(span))
+                    .collect::<Vec<_>>()[..]
+                else {
+                    return Err(format!(
+                        "missing/ambiguous authored f {span:?}; SSA+LLVM verified; observed={routes:?}"
+                    ));
+                };
+                let key = (function.name.clone(), span.start(), span.end());
+                let matching = routes
+                    .iter()
+                    .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                    .collect::<Vec<_>>();
+                let identity = format!(
+                    "source={span:?} name={:?} function={:?} entry={entry:?} routes={matching:?}",
+                    function.name, function.id
+                );
+                if function.id != entry {
+                    return Err(format!(
+                        "entry identity mismatch; SSA+LLVM verified; {identity}"
+                    ));
+                }
+                println!("R06 neighbor={label} layout={layout} SSA+LLVM verified; {identity}");
+                if matching != ["compatibility"] {
+                    return Err(format!(
+                        "expected compatibility; SSA+LLVM verified; {identity}"
+                    ));
+                }
+                Ok(())
+            })();
+            if let Err(error) = observed {
+                println!("R06 neighbor={label} layout={layout} nonpass: {error}");
+                failures.push((label, layout, error));
+            }
         }
     }
+    assert_eq!(
+        visited.len(),
+        10,
+        "all five neighbors in both actual layouts"
+    );
+    assert!(
+        failures.is_empty(),
+        "R06 wider neighbors require compatibility and valid SSA+LLVM: {failures:#?}"
+    );
 }
