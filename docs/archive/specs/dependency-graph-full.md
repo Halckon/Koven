@@ -8,7 +8,7 @@ SVG 版本：[dependency-graph-full.svg](dependency-graph-full.svg)。
 
 ```mermaid
 flowchart TD
-subgraph Garchive["已完成（archive，1293 份）"]
+subgraph Garchive["已完成（archive，1294 份）"]
   S0001["S0001<br/>建立可检查的 Cargo workspace"]
   S0002["S0002<br/>建立统一 source 与 Span 基础设施"]
   S0003["S0003<br/>建立结构化诊断核心"]
@@ -1302,6 +1302,7 @@ subgraph Garchive["已完成（archive，1293 份）"]
   S1547["S1547<br/>V1 LevelDB 离线目录快照"]
   S1548["S1548<br/>V1 PNG 交错写回与 pigz 列表"]
   S1549["S1549<br/>V1 Ledger 批次来源与显示顺序"]
+  S1550["S1550<br/>V1 Ledger 交易级批次配对"]
 end
 subgraph Gactive["现行 active"]
   S0341["S0341<br/>D10 统一 compilation-unit 检查与代码生成管线"]
@@ -1349,7 +1350,6 @@ subgraph Gactive["现行 active"]
   S1491["S1491<br/>只读游标的有界直接借用调用换绑"]
   S1492["S1492<br/>CB-01/CB-02 预绑定 Map 回调的有界 Refine 消费"]
   S1493["S1493<br/>BR-X02 同根普通词法派生借用后接只读游标"]
-  S1550["S1550<br/>V1 Ledger 交易级批次配对"]
 end
 subgraph Gdrafts_v043["v0.43（draft）"]
   S0292["S0292<br/>链内立即消费序列与 owned 结果"]
@@ -4404,6 +4404,7 @@ S1549 --> S1550
 | SPEC-1547 | archive | [1547-v1-leveldb-snapshot.md](1547-v1-leveldb-snapshot.md) |
 | SPEC-1548 | archive | [1548-v1-png-pigz.md](1548-v1-png-pigz.md) |
 | SPEC-1549 | archive | [1549-v1-ledger-lots.md](1549-v1-ledger-lots.md) |
+| SPEC-1550 | archive | [1550-v1-ledger-matching.md](1550-v1-ledger-matching.md) |
 | SPEC-0341 | active | [0341-shared-lowering-core.md](../../specs/active/0341-shared-lowering-core.md) |
 | SPEC-1043 | active | [1043-scoped-owned-int-snapshot-relay.md](../../specs/active/1043-scoped-owned-int-snapshot-relay.md) |
 | SPEC-1408 | active | [1408-c1-nullable-lexical-resource.md](../../specs/active/1408-c1-nullable-lexical-resource.md) |
@@ -4449,7 +4450,6 @@ S1549 --> S1550
 | SPEC-1491 | active | [1491-cursor-direct-borrow-call-rebind.md](../../specs/active/1491-cursor-direct-borrow-call-rebind.md) |
 | SPEC-1492 | active | [1492-cb-retained-map-refine.md](../../specs/active/1492-cb-retained-map-refine.md) |
 | SPEC-1493 | active | [1493-plain-lexical-borrow-before-cursor.md](../../specs/active/1493-plain-lexical-borrow-before-cursor.md) |
-| SPEC-1550 | active | [1550-v1-ledger-matching.md](../../specs/active/1550-v1-ledger-matching.md) |
 | SPEC-0292 | drafts/v0.43 | [0292-immediate-consuming-sequence.md](../../specs/drafts/v0.43/0292-immediate-consuming-sequence.md) |
 | SPEC-0334 | drafts/v0.44 | [0334-nullable-string-map-abi.md](../../specs/drafts/v0.44/0334-nullable-string-map-abi.md) |
 | SPEC-0335 | drafts/v0.44 | [0335-map-borrow-caller-proof.md](../../specs/drafts/v0.44/0335-map-borrow-caller-proof.md) |

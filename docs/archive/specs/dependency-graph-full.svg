@@ -6,7 +6,7 @@
   </defs>
   <rect width="152952" height="22084" fill="#ffffff"/>
   <rect x="40" y="30" width="144952" height="21982" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="72516" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1293 份）</text>
+  <text x="72516" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1294 份）</text>
   <rect x="145056" y="342" width="5560" height="19312" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="147836" y="362" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="150680" y="8298" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -1754,7 +1754,7 @@
   <path d="M 3348 5910 C 3348 5942, 2820 5960, 2820 5992" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2820 6066 C 2820 6098, 1764 6116, 1764 6148" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 1764 6222 C 1764 6254, 2028 6272, 2028 6304" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 2148 6341 C 73612 6341, 73612 6497, 145076 6497" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 2028 6378 C 2028 6410, 2820 6428, 2820 6460" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <rect x="60" y="64" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">SPEC-0001</text>
   <text x="180" y="105" text-anchor="middle" font-size="13">建立可检查的 Cargo w</text>
@@ -7565,8 +7565,8 @@
   <text x="2028" y="6327" text-anchor="middle" font-size="13">SPEC-1549</text>
   <text x="2028" y="6345" text-anchor="middle" font-size="13">V1 Ledger 批次来源</text>
   <text x="2028" y="6363" text-anchor="middle" font-size="13">与显示顺序</text>
-  <rect x="145076" y="6460" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="145196" y="6483" text-anchor="middle" font-size="13" font-weight="600">SPEC-1550</text>
-  <text x="145196" y="6501" text-anchor="middle" font-size="13">V1 Ledger 交易级批</text>
-  <text x="145196" y="6519" text-anchor="middle" font-size="13">次配对</text>
+  <rect x="2700" y="6460" width="240" height="74" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="2820" y="6483" text-anchor="middle" font-size="13">SPEC-1550</text>
+  <text x="2820" y="6501" text-anchor="middle" font-size="13">V1 Ledger 交易级批</text>
+  <text x="2820" y="6519" text-anchor="middle" font-size="13">次配对</text>
 </svg>
