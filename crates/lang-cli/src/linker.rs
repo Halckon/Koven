@@ -197,10 +197,14 @@ pub(crate) fn package_c_library(
                         driver: exports_list.clone(),
                         kind: error.kind(),
                     })?;
-                    args.push(
-                        format!("-Wl,-exported_symbols_list,{}", exports_list.display()).into(),
-                    );
-                    args.push(format!("-Wl,-install_name,@rpath/{artifact_file_name}").into());
+                    args.push("-Xlinker".into());
+                    args.push("-exported_symbols_list".into());
+                    args.push("-Xlinker".into());
+                    args.push(exports_list.as_os_str().to_owned());
+                    args.push("-Xlinker".into());
+                    args.push("-install_name".into());
+                    args.push("-Xlinker".into());
+                    args.push(format!("@rpath/{artifact_file_name}").into());
                 } else {
                     let version_script = stage_dir.join("exports.map");
                     fs::write(
@@ -213,7 +217,8 @@ pub(crate) fn package_c_library(
                         driver: version_script.clone(),
                         kind: error.kind(),
                     })?;
-                    args.push(format!("-Wl,--version-script={}", version_script.display()).into());
+                    args.push("-Xlinker".into());
+                    args.push(format!("--version-script={}", version_script.display()).into());
                 }
                 args.push(request.object.as_os_str().to_owned());
                 args.push("-o".into());
@@ -244,12 +249,21 @@ pub(crate) fn package_c_library(
                 "cc {include_flag} client.c {} -o client",
                 shell_quote_if_needed(&final_artifact.display().to_string())
             ),
-            LibraryKind::SharedLibrary => format!(
-                "cc {include_flag} client.c {} {} -l{} -o client",
-                shell_quote_if_needed(&format!("-L{out_dir_display}")),
-                shell_quote_if_needed(&format!("-Wl,-rpath,{out_dir_display}")),
-                request.library_name
-            ),
+            LibraryKind::SharedLibrary => {
+                let rpath_flag = if out_dir_display.contains(',') {
+                    format!(
+                        "-Xlinker -rpath -Xlinker {}",
+                        shell_quote_if_needed(&out_dir_display)
+                    )
+                } else {
+                    shell_quote_if_needed(&format!("-Wl,-rpath,{out_dir_display}"))
+                };
+                format!(
+                    "cc {include_flag} client.c {} {rpath_flag} -l{} -o client",
+                    shell_quote_if_needed(&format!("-L{out_dir_display}")),
+                    request.library_name
+                )
+            }
         };
 
         Ok(PackagedLibrary {
@@ -741,5 +755,68 @@ int32_t demo_first(int32_t a, int32_t b) { return hidden_helper(a, b); }
             "'/tmp/it'\\''s dist/libmath.a'"
         );
         assert_eq!(shell_quote_if_needed(""), "''");
+    }
+
+    #[test]
+    fn package_c_library_handles_comma_in_output_dir_using_xlinker_rpath() {
+        use super::{LibraryKind, LibraryPackageRequest, package_c_library};
+        use lang_codegen::c_abi::{
+            CArgExtension, CLibraryExportPlan, CResultPlan, CScalarType, CTarget,
+        };
+
+        let directory = TestDirectory::create();
+        let comma_out = directory.join("dist,v1");
+        let src = directory.join("comma.c");
+        let obj = directory.join("comma.o");
+        fs::write(
+            &src,
+            "#include <stdint.h>\nint32_t comma_add(int32_t x) { return x + 5; }\n",
+        )
+        .expect("write C source");
+
+        let compile = Command::new(NATIVE_LINK_DRIVER)
+            .args(["-std=c11", "-O0", "-fno-lto", "-fPIC", "-c", "-x", "c"])
+            .arg(&src)
+            .args(["-o"])
+            .arg(&obj)
+            .output()
+            .expect("compile object");
+        assert!(compile.status.success());
+
+        let plan = CLibraryExportPlan::from_signatures(
+            CTarget::host().expect("supported host"),
+            &[(
+                "comma_add",
+                &[CScalarType::Int32],
+                CResultPlan::Direct {
+                    ty: CScalarType::Int32,
+                    extension: CArgExtension::None,
+                },
+            )],
+        )
+        .expect("export plan");
+
+        let shared_pkg = package_c_library(
+            LibraryPackageRequest {
+                object: &obj,
+                export_plan: &plan,
+                library_name: "comma_lib",
+                header_name: "comma_lib.h",
+                header_guard: "KOVEN_COMMA_LIB_H",
+                output_dir: &comma_out,
+                kind: LibraryKind::SharedLibrary,
+            },
+            None,
+        )
+        .expect("package shared library into comma-containing dir");
+        assert!(shared_pkg.artifact_path.is_file());
+        assert!(shared_pkg.header_path.is_file());
+        assert!(
+            shared_pkg
+                .link_instructions
+                .contains("-Xlinker -rpath -Xlinker "),
+            "expected -Xlinker rpath for comma path, got: {}",
+            shared_pkg.link_instructions
+        );
     }
 }

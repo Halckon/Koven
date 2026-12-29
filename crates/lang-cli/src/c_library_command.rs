@@ -60,6 +60,23 @@ pub(super) fn execute_library_build(
         ));
     }
 
+    let header_output = parsed.out_dir.join(&parsed.header_name);
+    if header_output.is_dir() {
+        return CommandOutput::error(format!(
+            "error: header output path `{}` points to an existing directory\n",
+            header_output.display()
+        ));
+    }
+    let artifact_output = parsed
+        .out_dir
+        .join(c_library_artifact_file_name(&parsed.lib_name, parsed.kind));
+    if artifact_output.is_dir() {
+        return CommandOutput::error(format!(
+            "error: library artifact path `{}` points to an existing directory\n",
+            artifact_output.display()
+        ));
+    }
+
     let temp_dir = match TemporaryDirectory::create() {
         Ok(dir) => dir,
         Err(error) => {
@@ -75,10 +92,6 @@ pub(super) fn execute_library_build(
             source,
             source_root,
         } => {
-            let header_output = parsed.out_dir.join(&parsed.header_name);
-            let artifact_output = parsed
-                .out_dir
-                .join(c_library_artifact_file_name(&parsed.lib_name, parsed.kind));
             if paths_overlap_existing_input(source, &header_output)
                 || paths_overlap_existing_input(source, &artifact_output)
             {
@@ -111,10 +124,6 @@ pub(super) fn execute_library_build(
                 };
                 project_exports.push((selector, c_name.clone()));
             }
-            let header_output = parsed.out_dir.join(&parsed.header_name);
-            let artifact_output = parsed
-                .out_dir
-                .join(c_library_artifact_file_name(&parsed.lib_name, parsed.kind));
             let protected = [
                 object_path.as_path(),
                 header_output.as_path(),
