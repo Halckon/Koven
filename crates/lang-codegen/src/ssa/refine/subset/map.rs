@@ -560,6 +560,7 @@ impl Checker<'_, '_> {
                     ))
                 )
                 || self.range_type(value_ty)
+                || self.enum_type(value_ty)
                 || self.value_class(value_ty)
                 || self.view_inner(value_ty))
             || !matches!(
