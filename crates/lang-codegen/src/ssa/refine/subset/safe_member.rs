@@ -57,8 +57,13 @@ impl Checker<'_, '_> {
                 .is_some_and(|symbol| self.symbol_type(symbol) == Some(receiver_type));
         let borrowed = (!narrowed)
             .then(|| {
-                self.reference(receiver)
-                    .filter(|symbol| self.parameter_mode(*symbol).is_some())
+                // `own` 形参由本函数持有，与局部相同。
+                self.reference(receiver).filter(|symbol| {
+                    self.parameter_mode(*symbol).is_some_and(|mode| {
+                        mode != ParameterMode::Value
+                            || self.copyability_of(receiver_type) == Copyability::Copyable
+                    })
+                })
             })
             .flatten();
         let named = named
@@ -76,6 +81,7 @@ impl Checker<'_, '_> {
                         || copyable_value_param
                 } else {
                     self.inputs.borrowed_nullable_class_inner(symbol) == Some(inner_type)
+                        || self.inputs.borrowed_nullable_inline_inner(symbol) == Some(inner_type)
                         || copyable_value_param
                 }
             });
@@ -262,7 +268,9 @@ impl Checker<'_, '_> {
                 .ok()?
                 .span()
                 != drop.value_origin()
-            || !self.class(self.expression_type_of(parent)?)
+            || !self
+                .expression_type_of(parent)
+                .is_some_and(|ty| self.class(ty) || self.move_value_class(ty))
         {
             return None;
         }
@@ -272,7 +280,8 @@ impl Checker<'_, '_> {
                     call.target(),
                     UnitCallTarget::Declaration(_) | UnitCallTarget::Symbol(_)
                 ) && call.result_source() == CallableResultSource::Owned
-            }))
+            })
+            || self.inputs.is_joined_value(parent.expression()))
         .then_some(parent)
     }
 }

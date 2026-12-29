@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::constant::{UnitShortCircuitPlan, UnitShortCircuitRhs};
+use super::super::contracts::source_callable_signature;
 use super::{Checker, ExpressionUse, Flows, State, closure::CaptureIndex};
 use crate::{
     ast::ExpressionId,
@@ -156,21 +157,22 @@ impl Checker<'_> {
             NameMarker::Present(span) => self.symbols_by_span.get(&super::span_key(span)).copied(),
             _ => None,
         };
-        let callable = self
-            .typed
-            .signatures()
-            .declarations()
-            .iter()
-            .filter_map(|signature| signature.callable())
-            .find(|callable| match callable.target() {
-                UnitCallableTarget::Declaration(declaration) => {
-                    self.names.declaration_symbol(declaration) == symbol
-                }
-                UnitCallableTarget::Symbol(local) => Some(local) == symbol,
-            });
+        let callable = symbol.and_then(|symbol| {
+            self.typed
+                .signatures()
+                .declarations()
+                .iter()
+                .filter_map(|signature| signature.callable())
+                .find(|callable| match callable.target() {
+                    UnitCallableTarget::Declaration(declaration) => {
+                        self.names.declaration_symbol(declaration) == Some(symbol)
+                    }
+                    UnitCallableTarget::Symbol(local) => local == symbol,
+                })
+                // Classifier and companion members are listed under their owner.
+                .or_else(|| source_callable_signature(self.typed, UnitCallTarget::Symbol(symbol)))
+        });
         if let Some(callable) = callable
-            && matches!(callable.target(), UnitCallableTarget::Declaration(_))
-            && callable.receiver().is_none()
             && matches!(
                 self.typed.signatures().types().get(callable.return_type()),
                 Some(UnitTypeKind::Function { .. })
@@ -549,17 +551,13 @@ fn factory_target(
     expression: UnitExpressionId,
 ) -> Option<UnitCallableTarget> {
     let call = typed.call(expression)?;
-    let UnitCallTarget::Declaration(declaration) = call.target() else {
-        return None;
-    };
-    let callable = typed.signatures().declaration(declaration)?.callable()?;
-    (call.receiver().is_none()
-        && callable.receiver().is_none()
-        && matches!(
-            typed.signatures().types().get(call.return_type()),
-            Some(UnitTypeKind::Function { .. })
-        ))
-    .then_some(UnitCallableTarget::Declaration(declaration))
+    // 方法与扩展函数同样交付自有闭包：返回的闭包只含 owned capture，不借用接收者。
+    let callable = source_callable_signature(typed, call.target())?;
+    matches!(
+        typed.signatures().types().get(call.return_type()),
+        Some(UnitTypeKind::Function { .. })
+    )
+    .then_some(callable.target())
 }
 
 pub(super) fn finish(

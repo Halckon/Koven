@@ -1,11 +1,15 @@
 use lang_frontend::{
     source::Span,
     type_checking::{
-        BuiltinType, CompilationUnitTypes, IntrinsicTypeConstructor, UnitTypeId, UnitTypeKind,
+        BuiltinType, CompilationUnitTypes, Copyability, IntrinsicTypeConstructor, UnitTypeId,
+        UnitTypeKind,
     },
 };
 
-use super::{UnitTypeLowering, is_floating_map_key, lowering_error};
+use super::{
+    UnitTypeLowering, is_floating_map_key, is_inline_nullable_inner, is_supported_nullable_inner,
+    lowering_error,
+};
 use crate::ssa::{
     LoweringError, LoweringErrorKind,
     model::{Module, SsaTypeId, SsaTypeKind, TypeOrigin},
@@ -22,6 +26,14 @@ impl UnitTypeLowering {
         let Some(UnitTypeKind::Nullable(inner)) = typed.types().get(ty) else {
             return Err(lowering_error(LoweringErrorKind::MissingFact, span));
         };
+        // MoveOnly 的 `V?` 与程序其他位置共用普通可空布局；Map 结果布局只留给 Copyable 查询，
+        // 以及普通布局不登记的值（如 channel 端点）。
+        if typed.copyability(*inner) == Copyability::MoveOnly
+            && (is_inline_nullable_inner(typed, *inner)
+                || is_supported_nullable_inner(typed, *inner))
+        {
+            return Ok(());
+        }
         // A Map producer must use the existing String? niche ABI of the Unit.
         if !matches!(
             typed.types().get(*inner),
