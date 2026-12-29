@@ -572,11 +572,8 @@ impl Builder<'_, '_> {
             && self.inputs.typed.aggregate_projection(id).is_some()
             && self.inputs.result_read(expression).is_none()
         {
-            let mut created = Vec::new();
-            let Some(loan) = self.clone_field_loan(root, &mut created, span)? else {
-                return Ok(None);
-            };
-            return Ok(Some((loan, created, Some(expression))));
+            let source = self.projected_result_source(root, span)?;
+            return Ok(source.map(|(loan, created)| (loan, created, Some(expression))));
         }
         let (payload, root_span) = self.node(root)?;
         let target = self.ssa_type(copy_to.unwrap_or(self.expression_type(expression)?), span)?;

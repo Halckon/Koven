@@ -4,7 +4,7 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-/// 再借用指向同一存储，沿用原路径。借用内部的元素、键值与子字段只触及该借用覆盖的
+/// 再借用指向同一存储，沿用原路径。借用内部的元素、键值、子字段与借用结果只触及该借用覆盖的
 /// 存储，因此沿用所属字段，与同一对象的兄弟字段仍不相交；元素下标不再适用于更内层。
 pub(super) fn projected_paths(
     operation: &Operation,
@@ -17,6 +17,8 @@ pub(super) fn projected_paths(
             owner: EntityId::Loan(source),
             ..
         }
+        | Operation::BorrowCall { source, .. }
+        | Operation::MapRequireValue { source, .. }
         | Operation::MapIterationKeyLoan { source, .. }
         | Operation::MapIterationValueLoan { source, .. }
         | Operation::SharedFieldLoan { base: source, .. }

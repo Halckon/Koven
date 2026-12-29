@@ -406,6 +406,51 @@ fun main() {
     );
 }
 
+/// `b.xs.first()` 与 `b.m.requireValue(k)` 的结果只借 `b.xs`、`b.m`，兄弟字段仍可写入。
+#[test]
+fn siblings_of_a_borrowed_result_source_stay_writable() {
+    assert_both_native_entries(
+        r#"import koven.algorithms.*
+class P(val n: Int) { deinit() { println("~${this.n}") } }
+class B(var xs: MutableList<P>, var n: Int, var p: P, var ys: MutableList<P>, var m: MutableMap<String, P>)
+fun drain(inout xs: MutableList<P>): Unit { xs.clear() }
+fun make(): B = B(mutableListOf(P(1)), 0, P(2), mutableListOf(P(3)), mutableMapOf("a" to P(4)))
+fun main() {
+    var b = make()
+    borrow val q = b.xs.first()
+    b.n = 3
+    b.n += 1
+    b.p = P(7)
+    b.ys.add(P(8))
+    b.ys[0] = P(9)
+    drain(&b.ys)
+    borrow val r = b.m.requireValue("a")
+    println("${b.n}")
+    b.n = r.n
+    b.p = P(10)
+    println("${q.n} ${r.n} ${b.n} ${b.ys.size}")
+}
+"#,
+        b"~2\n~3\n~8\n~9\n4\n~7\n1 4 4 0\n~4\n~10\n~1\n",
+    );
+}
+
+/// 借用结果的来源字段自身、整个对象，以及被遍历容器的元素仍不可写。
+#[test]
+fn a_borrowed_result_source_itself_is_not_writable() {
+    for write in [
+        "b.xs.clear()",
+        "b.xs[0] = P(3)",
+        "b.xs = mutableListOf<P>()",
+        "b = B(mutableListOf(P(3)), 1)",
+    ] {
+        let program = format!(
+            "import koven.algorithms.*\nclass P(val n: Int)\nclass B(var xs: MutableList<P>, var n: Int)\nfun main() {{\n    var b = B(mutableListOf(P(1)), 1)\n    borrow val q = b.xs.first()\n    {write}\n    println(\"${{q.n}}\")\n}}\n"
+        );
+        assert_check_rejects(&program, "L0135", "conflicts with an active loan");
+    }
+}
+
 /// 下标求值期间接收者一直被借着：读同一容器、写兄弟字段都合法，写接收者自身报 L0135。
 #[test]
 fn an_index_may_write_siblings_but_not_its_receiver() {

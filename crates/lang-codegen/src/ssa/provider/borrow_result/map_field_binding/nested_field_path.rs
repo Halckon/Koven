@@ -186,31 +186,37 @@ fn stable_nested_map_field_requires_its_exact_root_path_and_retires_each_loan() 
             (ordinal, base)
         };
         let (map_at, bucket) = field_base(map);
-        let (bucket_at, table) = field_base(bucket);
-        let [(table_at, root_begin)] = instructions
-            .iter()
-            .enumerate()
-            .filter(|(_, inst)| inst.results.as_slice() == [EntityId::Loan(table)])
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one actual root loan")
+        // 首个字段直接借自对象载荷，兄弟字段因此仍可写入（SPEC-1523）。
+        let result_of = |result| {
+            let [(ordinal, inst)] = instructions
+                .iter()
+                .enumerate()
+                .filter(|(_, inst)| inst.results.as_slice() == [result])
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("one actual definition of {result:?}")
+            };
+            (ordinal, inst)
         };
+        let (bucket_at, root_begin) = result_of(EntityId::Loan(bucket));
         let Operation::BorrowBegin {
-            place: root_place,
+            place: bucket_place,
             kind: SsaLoanKind::Shared,
         } = root_begin.operation
         else {
             panic!("root is borrowed, not moved: {root_begin:?}")
         };
-        let [root] = instructions
-            .iter()
-            .filter(|inst| inst.results.as_slice() == [EntityId::Place(root_place)])
-            .collect::<Vec<_>>()[..]
+        let field = result_of(EntityId::Place(bucket_place)).1;
+        let Operation::FieldPlace {
+            base: payload,
+            field: 0,
+        } = field.operation
         else {
-            panic!("one actual root place")
+            panic!("exact first field place: {field:?}")
         };
-        let Operation::RootPlace { owner } = root.operation else {
-            panic!("actual owner place: {root:?}")
+        let root = result_of(EntityId::Place(payload)).1;
+        let Operation::HeapPayloadPlace { owner } = root.operation else {
+            panic!("actual owner payload: {root:?}")
         };
         let end = |loan| {
             let [ordinal] = instructions
@@ -243,20 +249,13 @@ fn stable_nested_map_field_requires_its_exact_root_path_and_retires_each_loan() 
         let [EntityId::Value(consumed)] = arguments.as_slice() else {
             panic!("real owner operand")
         };
-        let same_owner = *consumed == owner
-            || instructions.iter().any(|inst| {
-                matches!(inst.operation, Operation::RootPlaceTake { owner: original, place }
-                if original == owner && place == root_place)
-                    && inst.results.as_slice() == [EntityId::Value(*consumed)]
-            });
-        assert!(same_owner, "consume receives the same root owner");
-        assert!(table_at < bucket_at && bucket_at < map_at && map_at < lookup_at);
+        assert_eq!(*consumed, owner, "consume receives the same root owner");
+        assert!(bucket_at < map_at && map_at < lookup_at);
         assert!(
             lookup_at < end(*parent_loan)
                 && end(*parent_loan) < end(map)
                 && end(map) < end(bucket)
-                && end(bucket) < end(table)
-                && end(table) < consume
+                && end(bucket) < consume
         );
         let result = if with_child {
             let [(child_at, child)] = instructions.iter().enumerate().filter(|(_, inst)|
