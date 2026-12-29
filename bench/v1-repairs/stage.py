@@ -164,6 +164,8 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "a548e54de75a8b79bcde5d4a9713fa95622018fa20d625586bf46f661f5a265a")
                     apply(("minigrep-paths",),
                           "462bdd577745c5f6ac90eae9d8d83cb92721d900d473e29846368ca1759355a1")
+                    apply(("clox-inactive",),
+                          "c2600ef1292ab668e28b588189b567332d9ad60ade703cdbac3c521726ad8174")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):

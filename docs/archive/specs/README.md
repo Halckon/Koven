@@ -1,5 +1,7 @@
 # 完成 Specs
 
+- [SPEC-1543：V1 minigrep 路径和 jq 程序名](1543-v1-command-inputs.md)。
+- [SPEC-1542：V1 Ledger 会话名称与金额诊断](1542-v1-ledger-session.md)。
 - [SPEC-1541：V1 终端搜索、编辑和计时器回放](1541-v1-terminal-search.md)。
 - [SPEC-1540：V1 程序清单、命令行与静态 HTTP](1540-v1-command-http.md)。
 - [SPEC-1539：V1 jq 集合排序与 GoAWK 输出路径](1539-v1-collection-outputs.md)。

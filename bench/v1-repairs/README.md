@@ -141,6 +141,8 @@ include_checks.py 另在临时目录对照实际文件名与诊断，覆盖 8 �
 python3 -B "$p/wc_command_checks.py" "$GNU_WC" "$WORK/wc" "$WORK/wc-commands.json"
 python3 -B "$p/wc_checks.py" "$WORK/wc"
 python3 -B "$p/sort_numeric_checks.py" "$WORK/sort" "$UPSTREAM/sbase/sort"
+cc -std=c11 -I "$UPSTREAM/sbase" bench/v1-repairs/sort_representative.c -o "$WORK/host-sort"
+python3 -B "$p/sort_representative_checks.py" "$UPSTREAM/sbase/sort" "$WORK/sort" "$WORK/host-sort" "$WORK/representatives.json"
 python3 -B "$p/http_checks.py" "$WORK/service" "$UPSTREAM/bin/mongoose"
 python3 -B "$p/http_mime_checks.py" "$WORK/service" "$UPSTREAM"
 ```
@@ -149,6 +151,11 @@ wc 驱动固定 C locale 和 argv[0]，记录参数、输入摘要、提示参�
 十组普通文件从偏移零开始，分别直测及加 `--regular-stdin`。直测有差异时仅允许与同内容的 GNU 管道结果完全一致。
 sort 同时核对原版和独立期望值。Mongoose 静态类型组关闭 SSI，使用原版内置扩展名表及四份测试文件，
 比较状态、类型、编码、长度、范围与正文。均不计时。
+
+同键代表行另计。对 `-nu` 的 52 个全等键样本，先要求输出恰好一条输入行，再将
+原版的选择与使用相同元素布局的宿主 `qsort` 对照。复写稳定保留首行。
+`exact` 单独记录两边是否选中同一行。不能把宿主对相等元素的排列推广为语言规则，
+也不能把键值相同当作输出字节相同。
 
 ## 定向复跑 Ledger 与 wc
 
@@ -992,8 +999,10 @@ receipts/clox.json 分列原版和候选结果，match 为 false 的条目仍有
   receipts/recording.json 将 103 组中的标准输入和录制文件结果分列，不将离线通过计为交互通过。
 - 异常展开时，仍开放的捕获按逻辑位置映射到当前活跃的绑定或操作数。正常离开作用域的
   闭包继续使用原绑定。内部调用位置不使用合法的用户标识符。receipts/captures.json
-  单列 32 组双入口对照，包含一个有意保留的差异。上游在已失活位置读到旧值 9，
-  复写只访问当前活跃的位置，失活时保留原捕获值 4。
+  单列 32 组双入口对照。异常后有开放捕获时，优先使用活跃绑定和操作数。
+  未占用的位置只记录最近一次写入的数字、布尔或 nil。对象写入会清除旧快照。
+  receipts/inactive.json 另验 22 个原版对照和 5 个只运行 Koven 的对象覆盖负控，
+  不调用原版去读取可能失效的对象。每个曾使用的位置可能增加一个标量槽，未做性能计时。
 - 文件模式限 64 MiB，按首个 NUL 截断。非法 UTF-8 文件复用 wire 字节标记，
   每个高位字节可占四个 UTF-8 字节，输出还原原始字节。交互模式仍用 stdin.readLine。
   它丢失 LF、CRLF 和无换行 EOF 的区别，还会拒绝非法 UTF-8。
@@ -1002,6 +1011,8 @@ receipts/clox.json 分列原版和候选结果，match 为 false 的条目仍有
   字符串及被闭包引用的环境。交互入口额外保存活跃绑定名、异常捕获索引和待计算的操作数。
   索引随异常保留的环境增长，跨调用需要保存和写回待计算的值。
   未验证任意解析深度、长会话内存上界或任意损坏输入。
+- book_probes.py --map-remove 核对 MutableMap 字段的直接删除与传给 inout 函数的替代实现。
+  两种入口分别保存检查和构建结果。当前脚本也允许编译器补齐后直接输出 0。
 - book_probes.py --clox 单独核对分支借用与问号传播、inout 对象的列表字段迭代。
   单文件和项目分别核对检查、构建、退出状态和替代写法的输出。
 

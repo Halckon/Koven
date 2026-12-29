@@ -6,7 +6,7 @@
   </defs>
   <rect width="11184" height="676" fill="#ffffff"/>
   <rect x="40" y="30" width="280" height="106" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
-  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1270 份）</text>
+  <text x="180" y="50" text-anchor="middle" font-size="13" fill="#64748b">已完成（archive，1272 份）</text>
   <rect x="384" y="150" width="8464" height="454" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
   <text x="4616" y="170" text-anchor="middle" font-size="13" fill="#64748b">现行 active</text>
   <rect x="8912" y="150" width="280" height="124" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
@@ -27,7 +27,6 @@
   <path d="M 2108 414 C 2108 446, 524 464, 524 496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2900 258 C 2900 290, 2372 308, 2372 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 2636 414 C 2636 446, 788 464, 788 496" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <path d="M 8708 258 C 8708 290, 3428 308, 3428 340" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4616 92, 4616 221, 8932 221" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4788 92, 4788 230, 9276 230" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
   <path d="M 300 92 C 4920 92, 4920 230, 9540 230" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
@@ -295,14 +294,10 @@
   <text x="3164" y="381" text-anchor="middle" font-size="13">BR-X02 同根普通词法派</text>
   <text x="3164" y="399" text-anchor="middle" font-size="13">生借用后接只读游标</text>
   <rect x="8588" y="184" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="8708" y="207" text-anchor="middle" font-size="13" font-weight="600">SPEC-1542</text>
-  <text x="8708" y="225" text-anchor="middle" font-size="13">V1 Ledger 会话名称</text>
-  <text x="8708" y="243" text-anchor="middle" font-size="13">与金额诊断</text>
-  <rect x="3308" y="340" width="240" height="74" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
-  <text x="3428" y="363" text-anchor="middle" font-size="13" font-weight="600">SPEC-1543</text>
-  <text x="3428" y="381" text-anchor="middle" font-size="13">V1 minigrep 路径</text>
-  <text x="3428" y="399" text-anchor="middle" font-size="13">和 jq 程序名</text>
+  <text x="8708" y="207" text-anchor="middle" font-size="13" font-weight="600">SPEC-1544</text>
+  <text x="8708" y="225" text-anchor="middle" font-size="13">V1 clox 交互标量与同</text>
+  <text x="8708" y="243" text-anchor="middle" font-size="13">键行选择</text>
   <rect x="60" y="64" width="240" height="56" rx="10" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.5"/>
   <text x="180" y="87" text-anchor="middle" font-size="13">已完成 Spec</text>
-  <text x="180" y="105" text-anchor="middle" font-size="13">archive，1270 份</text>
+  <text x="180" y="105" text-anchor="middle" font-size="13">archive，1272 份</text>
 </svg>
