@@ -338,7 +338,6 @@ impl Builder<'_, '_> {
         call: UnitExpressionId,
         entities: &[EntityId],
     ) -> Result<(), LoweringError> {
-        use crate::ssa::model::SsaTypeKind;
         use lang_frontend::ownership_checking::LoanKind as CheckedLoanKind;
 
         let missing = || error(LoweringErrorKind::MissingFact, self.inputs.span);
@@ -375,15 +374,9 @@ impl Builder<'_, '_> {
                 || capture.storage != capture.target
                 || self.symbol_type(expected) != Some(capture.ty)
                 || self.ssa_type(capture.ty, capture.span)? != capture.target
-                || !matches!(
-                    self.types.ssa_types.get(capture.target.index()),
-                    Some(
-                        SsaTypeKind::Boolean
-                            | SsaTypeKind::Char
-                            | SsaTypeKind::Integer { .. }
-                            | SsaTypeKind::Float32
-                            | SsaTypeKind::Float64
-                    )
+                || !crate::ssa::unit_lower::closure::direct_borrowed::lendable_capture(
+                    |ty| self.types.ssa_types.get(ty.index()),
+                    capture.target,
                 )
             {
                 return Err(error(LoweringErrorKind::InvalidModel, capture.span));

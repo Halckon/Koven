@@ -169,6 +169,27 @@ impl Declaration {
     }
 }
 
+/// 直接传入 worker 的捕获借用只覆盖没有析构义务的内联值：标量，或 SPEC-1572 起的可空标量。
+pub(in crate::ssa) fn lendable_capture<'m>(
+    kind: impl Fn(SsaTypeId) -> Option<&'m SsaTypeKind>,
+    target: SsaTypeId,
+) -> bool {
+    let target = match kind(target) {
+        Some(SsaTypeKind::InlineNullable { inner, .. }) => *inner,
+        _ => target,
+    };
+    matches!(
+        kind(target),
+        Some(
+            SsaTypeKind::Boolean
+                | SsaTypeKind::Char
+                | SsaTypeKind::Integer { .. }
+                | SsaTypeKind::Float32
+                | SsaTypeKind::Float64
+        )
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     module: &mut Module,
@@ -228,16 +249,7 @@ pub(super) fn prepare(
             return Err(missing());
         }
         let target = types.intern(module, typed, capture.ty(), at)?;
-        if !matches!(
-            module.type_kind(target),
-            Some(
-                SsaTypeKind::Boolean
-                    | SsaTypeKind::Char
-                    | SsaTypeKind::Integer { .. }
-                    | SsaTypeKind::Float32
-                    | SsaTypeKind::Float64
-            )
-        ) {
+        if !lendable_capture(|ty| module.type_kind(ty), target) {
             return Err(lowering_error(LoweringErrorKind::UnsupportedNode, at));
         }
         let kind = match permission {
