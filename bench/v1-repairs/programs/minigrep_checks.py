@@ -22,8 +22,6 @@ BOOK = b"Rust:\nsafe, fast, productive.\nPick three.\nTrust me."
 MATCHES = (0, b"Rust:\nTrust me.\n", b"")
 # Permit only the exact observed outcomes, and only for the named direct cases.
 GAPS = {f"env-{key}": (0, b"", b"") for key in ("empty", "zero", "one", "unicode")}
-GAPS["directory"] = (1, b"", b"Application error: file operation failed\n")
-GAPS["non-directory"] = (1, b"", b"Application error: No such file or directory (os error 2)\n")
 
 
 def direct_cases():
