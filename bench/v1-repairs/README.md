@@ -196,6 +196,9 @@ eeed89ec，Go 1.27.3。KISS FFT 固定 de93ec32，使用 float 版本的 fftutil
 (cd "$UP/bbolt" && go build -mod=readonly -o "$OUT/create" "$p/fixtures/bbolt/create.go")
 python3 -B "$p/bolt_byte_checks.py" "$OUT/bbolt" "$UP/bin/bbolt" "$OUT/create"
 python3 -B "$p/bolt_upstream.py" "$UP/bbolt" "$OUT/bbolt" "$OUT/bolt-upstream.json"
+for check in bolt_option_checks bolt_option_guards; do
+    python3 -B "$p/$check.py" "$OUT/bbolt" "$UP/bin/bbolt" "$OUT/create" > "$OUT/$check.json" || exit 1
+done
 
 "$CLI" build "$p/fft.ko" -o "$OUT/fft"
 python3 -B "$p/fft_checks.py" "$OUT/fft" "$UP/bin/fftutil" "$OUT/fft.json"
@@ -206,6 +209,11 @@ for check in http_schedule slow_http http_checks; do
     python3 -B "$p/$check.py" "$OUT/service" "$UP/bin/mongoose" || exit 1
 done
 ```
+
+bbolt 以 4096 和 16384 字节页分别检查 38 个只读查询。keys 的短格式、布尔值与
+双短横线后的桶名和键名直接对照原版。每种页尺寸另查 145 项拒绝和文件保护，
+其中 79 项要求原版拒绝相应选项，其他检查本地扩展的目标路径。拒绝时核对原因与文件，
+不要求复刻 Cobra 的整段帮助。另查 -f= 的错误参数。未扩展到事务或并发写入。
 
 bbolt 的 --bytes-to 和 FFT 文件输出均要求私有目录和新文件名。为避免大小写或 Unicode
 等价名命中悬空链接，直接父目录含其他符号链接时也会拒绝。V1 缺少原子排他创建，无法保证
@@ -565,10 +573,21 @@ python3 -B "$p/b3_output_checks.py" "$bin/b3sum" "$UP/bin/b3sum"
 python3 -B "$p/b3_cli_tests.py" "$UP/BLAKE3/b3sum/tests/cli_tests.rs" "$DEPS" "$UP/bin/b3sum" "$bin/b3sum" "$WORK/rust.json"
 python3 -B "$p/cron_time_checks.py" "$bin/cron" "$UP/bin/cronexpr"
 python3 -B "$p/cron_go_checks.py" "$UP/supercronic" "$bin/cron" "$WORK/go.json"
+for check in cron_layout_checks cron_field_checks; do
+    python3 -B "$p/$check.py" "$UP/bin/cronexpr" "$bin/cron" "$WORK/$check.json" || exit 1
+done
 python3 -B "$p/png_filter_checks.py" "$bin/png" "$UP/libpng" "$PNG_BUILD/pngtest" "$WORK/samples" "$PNG_BUILD" "$WORK/png-check"
 python3 -B "$D/conditional_exit.py" "$CLI" "$WORK/conditional.json"
 python3 -B "$D/codec_costs.py" "$p" "$UP" "$WORK/pre-codec/codecs" "$bin" "$PNG_BUILD/pngtest" "$WORK/samples" "$WORK/codec-costs"
 ```
+
+cron_go_checks.py 从指定提交读取 cronexpr 包的七个测试和一个示例。原版和进程桥
+各跑同一清单，保留 Go 端时间转换及断言。另在 TZ=UTC、程序名 cronexpr 下核对 130 条表达式、
+135 条布局及命令行。56 条既有时间检查直接按两侧可执行文件路径调用。空步进区间中有四条会使原版崩溃，
+单独要求复写在限时内正常返回空日程。未覆盖守护进程、本地时区和任意程序名。
+保留 --validate、--strict 及两参数速记入口。调度输出按整秒生成。
+错误前缀直接绑定条件字符串会导致原生构建报 InvalidModel。conditional_exit.py
+中的 usage_prefix 与 assigned_prefix 在两个入口分别复验直接写法和先初始化再条件赋值。
 
 PNG 单参数只读，两个原版 CTest 通过独立目录转接，计时用显式输出。核对解码样本与元数据，
 另要求两版 Koven 的输出文件相同。cronexpr 只计同一固定起点的 64 次调度，旧版不接受的
