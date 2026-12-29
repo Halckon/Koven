@@ -130,6 +130,12 @@ def stage(destination, repository, base_only=False, before_fx=False, before_repo
                           "181ca92deccd4a8d1a8b286a8d4386f2217af96b33aa792a880fe653bbf51e27")
                     apply(("jq-files",),
                           "93f21800adbcf52c4035a4b33f8f433e268e3b586776dc37fa5e3a63e23ad54b")
+                    apply(("jq-diagnostics",),
+                          "0075aee8617056eb918984323a56b5cd9dcdf9d41e63f4ebdc8842d43cc0767e")
+                    apply(("goawk-input",),
+                          "7eb017a333741213d46958bd49489ee9735597c61f6d4bb4a7deed8e2d265056")
+                    apply(("ledger-cumulative",),
+                          "ed7765e9380bed6441228c9ff547aebff85ddf946960a773cb1f18f1b1cb61f5")
     # The frozen scripts include terminal_cases.py for PTY and timer tests.
     # Keep every original driver available alongside the repair probes.
     for path in sorted(programs.glob("*.py")):

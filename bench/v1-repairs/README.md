@@ -234,7 +234,7 @@ python3 -B bench/v1-repairs/posting_reports.py "$WORK" "$CLI" "$p" "$OUT/ledger"
 macOS 的 json::notutf8 由上游提前返回。Linux 上若文件名包含非法 UTF-8，Directory.list
 会拒绝枚举，运行原测试的结果需要单列。文件内容含非法字节另有正常路径名对照。
 xsv 选择 count、select、slice、fmt、fixlengths、sort 和 search 七组上游测试。
-Ledger 在固定的 211 条报表外，再从原版读取 101 条不重叠的断言，同时核对上游和复写程序。
+Ledger 在固定的 211 条报表外，再从原版读取 132 条不重叠的断言，同时核对上游和复写程序。
 另有 138 条分录日估值对照与排序、汇率、舍入和时间单位对照。驱动在报告中单列失败和未支持，
 并逐项校验旧版已通过的退出码、标准输出与标准错误摘要。
 
@@ -248,8 +248,8 @@ python3 -B bench/v1-repairs/record_costs.py --reports "$p" "$UP" "$PREVIOUS" "$C
 
 ### Ledger 终值、精度和预测截止
 
-posting_reports.py 以 199 个已通过的退出码与双流摘要为基线，另要求 ADDED 中两项通过。
-terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 101 的原版计数。
+posting_reports.py 以 201 个已通过的退出码与双流摘要为基线，另要求累计分组的关联流水通过。
+terminal_checks.py 的 1,158 条对照包含从原版夹具派生的命令，不加入 211 或 132 的原版计数。
 另核对 9 个明确拒绝的输入，包含循环与不支持的商品表达式。只覆盖字面金额及转发日期和
 目标的单目标 market 调用。--current 的确定性回放使用 --now，未指定时按 UTC 取日。
 
@@ -271,7 +271,7 @@ posting_reports.py 同时调用 period_checks.py，包含零行情后恢复、�
 固定的 cat -v 输出过滤器，两侧另比对过滤前的字节摘要。
 
 以下命令使用 Go 1.27.3，UP 下应有 goawk 的 3ac14d1f 源码及 bin/goawk。
-在临时目录复制并编译上游未修改的 goawk_test.go，仅选择 20 条 CLI 子测试。
+在临时目录复制并编译上游未修改的 goawk_test.go，选择 26 条 CLI 子测试，含 6 条 -E 原例。
 上游 TestMain 会自行构建并覆盖传入的可执行文件。借其 -goexe 参数禁止这个重复构建，
 两侧分别传入待测程序。另用 39 条原始字节对照覆盖换行、制表符、UTF-8 错误位置和错误流。
 OLD 是用同一 CLI 从 c9b42f4e1 导出并构建的目录，NEW 放入当前 ledger、goawk。
@@ -283,6 +283,24 @@ python3 -B "$p/unicode_checks.py" "$NEW/goawk" "$UP/bin/goawk"
 python3 -B "$p/awk_cli_upstream.py" "$UP/goawk" "$UP/bin/goawk" "$NEW/goawk" "$OUT/awk-cli.json"
 python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$WORK/period-costs"
 ```
+
+### GoAWK 脚本参数和文件输入
+
+在上述 GoAWK 构建和上游 CLI 检查后，使用相同的 p、UP、NEW、OUT 运行。
+
+```sh
+for name in operands input_checks file_guards; do
+    python3 -B "$p/awk_$name.py" "$UP/bin/goawk" "$NEW/goawk" "$OUT/$name.json"
+done
+```
+
+- -E 读取脚本后停止解析选项，后续 name=value 作为文件名。读取时取当前 ARGV，
+  允许脚本改写参数。39 条参数对照和 208 条输入对照检查退出码、双流及适用的文件内容。
+  目录打开后读取失败与文件未找到分开处理。主输入和重定向分别检查 RT、重复读取及 close。
+- 18 条本地保护单列。只在隔离目录操作测试文件。主输入和显式重定向读取超过 64 MiB 的
+  文件立即终止，禁止误走会覆盖输入的脚本分支，核对全文件摘要。上游能读取并成功退出。
+  复写仍按文件缓冲，临时标记让同名输入看到尚未刷出的空文件。未对齐缓冲区溢出时间、
+  路径别名或其他进程观察结果。读取写流、父目录缺失和除零中止时仍有行为差异。
 
 ### 单位换算、正则与编译器绕路
 
@@ -657,6 +675,13 @@ book_probes.py --ledger 加入 map_iteration。分组报表复制期初余额时
 MutableMap 的代码能通过检查，构建时出现 UnsupportedNode。只读遍历交给借用参数函数后输出 USD 和 12。
 与此前列表迭代归在同一组候选限制下，尚未验证两者内部拒绝位置是否相同。
 
+### Ledger 累计分组与排序
+
+posting_reports.py 还运行 ledger_group_checks.py 的 393 条定向对照。累计余额与组内显示分开，
+按交易聚合深度小计，保留首次出现的顺序，再对整组排序并截取窗口。普通流水继续走原有报价和
+排序路径。核对重复账户、隐式父账户、关联与重写、分组标题及首报价。期初余额需复制，
+每笔汇总需要额外的账户与币种索引。组名排序令日期倒退时，跨组持仓估值仍可能有差异。
+
 ### jq 命名文件与参数顺序
 
 JQ_SRC 为 jq 1.7.1 的 71c2ab50 检出目录，JQ_REF 为同版上游二进制，p 为上方同一次导出。
@@ -670,8 +695,15 @@ K="$CLI" P="$p" JQ_SRC="$JQ_SRC" JQ_REF="$JQ_REF" OUT="$WORK/jq-files" bash benc
   --rawfile、--slurpfile 与过滤器文件按字面路径打开短横线，位置参数的短横线仍从标准输入读。
   所有命名文件读取完才加载过滤器，-f 也可以放在文件名后。
 - 文件和字节 75 项、连续 JSON 值 24 项、文件错误 15 项、转义顺序 169 项、过滤器顺序 37 项。
-  合法输入核对退出码和双流。错误输入核对退出码、空标准输出和非空诊断，部分再核对诊断关键词。
-  exact 字段单独记录两侧诊断文本是否也相同。另跑原版 shtest 的 29 组直接选段和既有输入、原始输出与正则回归。
+  原版和候选同用 jq 作程序名时检查退出码和完整双流。连续值另保留实际可执行文件路径的
+  对照，原版按 argv[0] 输出错误前缀，复写固定使用 jq，绝对路径模式下的差异单列。
+- 文件错误位置 71 项、容器与字面量 158 项、指数及分隔符 212 项。各组有交集。
+  字节列在报错时回扫，目录错误由 Directory.list(path,0) 辅助判定。十进制显示存储有效数字与
+  小数位数，极小值按上游下限舍入。比较和计算仍使用 Double，精确十进制比较尚未对齐。
+  另跑原版 shtest 的 29 组直接选段及输入、原始输出与正则回归。
+- conditional_exit.py 用 error_detail 和 early_error 检查错误退出路径。先用 when 选择字符串，
+  随后按条件提前退出，可能通过前端后在原生构建报 InvalidModel。复写先判断是否直接退出，
+  需要详细诊断时才构造消息。两个入口都核对简短和详细输出，没有增加复制或 I/O。
 - 保留文件大小上限 64 MiB。--slurpfile 复用 wire 的可逆字节标记，在 JSON 字符串解转义后
   再恢复并校验字节，避免把合法私用区字符误当标记。含标记的字符串需要额外的字节缓冲。
 
