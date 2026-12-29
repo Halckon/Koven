@@ -11,8 +11,10 @@ mkdir bin receipts
 ln -s "$SRC" craftinginterpreters
 clang -O2 -std=c99 -I"$SRC/c" "$SRC"/c/*.c -o bin/clox
 "$K" build --project "$P/text/project.toml" --entry lox.run -o bin/candidate
+"$K" build --project "$P/text/project.toml" --entry lox.replay -o bin/replay
 "$K" build "$dir/read_line.ko" -o bin/read-line
-sha256sum bin/*lox bin/candidate bin/read-line > receipts/executables.sha256
+sha256sum bin/*lox bin/candidate bin/replay bin/read-line > receipts/executables.sha256
 python3 -B "$dir/../book_probes.py" "$K" receipts/clox-probes.json --clox
 python3 -B "$P/lox_checks.py" "$OUT" bin/candidate receipts/clox.json
 python3 -B "$dir/session.py" bin/clox bin/candidate bin/read-line receipts/session.json
+python3 -B "$dir/recording.py" "$P" "$SRC" bin/clox bin/candidate bin/replay receipts/recording.json
