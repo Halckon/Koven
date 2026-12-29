@@ -352,6 +352,18 @@ impl Builder<'_, '_> {
                 .named_tagged_payload_loan(projection, field_type, self.span(root), span)?
                 .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span));
         }
+        if let Some(source) = self.held_container(root)? {
+            let target = self.ssa_type(field_type, span)?;
+            let loan = self.value(
+                ROp::SharedReborrow { source },
+                EntityType::Loan {
+                    kind: LoanKind::Shared,
+                    target,
+                },
+                span,
+            )?;
+            return Ok((loan, vec![loan], Vec::new()));
+        }
         if let Some(result) = self.shared_current_heap_field(projection, span)? {
             return Ok(result);
         }

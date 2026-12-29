@@ -191,6 +191,8 @@ pub(super) struct Builder<'i, 'a> {
     break_views: BTreeMap<BlockRef, Vec<View>>,
     /// 字段或元素来源的父借用，按建立次序排列，与该循环的来源借用一同归还。
     iteration_parents: BTreeMap<UnitStatementId, Vec<Slot>>,
+    /// 外围循环独占的字段容器，循环体从同一借用访问其他元素。
+    held_containers: Vec<container_for::HeldContainer>,
     entry_this_dead: BTreeSet<BlockRef>,
     /// Blocks that hand control on after the receiver has been consumed or dropped.
     exit_this_dead: BTreeSet<BlockRef>,

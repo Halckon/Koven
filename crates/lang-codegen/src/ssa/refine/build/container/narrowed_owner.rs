@@ -90,9 +90,26 @@ impl Builder<'_, '_> {
         expression: ExpressionId,
         payload: &Expression,
     ) -> Option<UnitSymbolId> {
+        let mut receiver = self.mutated_receiver(expression, payload)?;
+        while let Some(owner) = self.projected_receiver(receiver) {
+            receiver = owner;
+        }
+        let root = self.ungrouped_expr(receiver).ok()?;
+        match self.node(root).ok()? {
+            (Expression::Name, span) => self.reference(span).ok(),
+            _ => None,
+        }
+    }
+
+    /// 被 `expression` 就地改写的容器或对象；整体重新赋值不算。
+    pub(in crate::ssa::refine::build) fn mutated_receiver(
+        &self,
+        expression: ExpressionId,
+        payload: &Expression,
+    ) -> Option<ExpressionId> {
         let typed = self.inputs.typed;
         let id = self.unit(expression);
-        let mut receiver = if let Expression::Assignment { target, .. } = payload {
+        Some(if let Expression::Assignment { target, .. } = payload {
             let target = self.ungrouped_expr(*target).ok()?;
             typed.element_place(self.unit(target)).map_or_else(
                 || self.projected_receiver(target),
@@ -120,15 +137,7 @@ impl Builder<'_, '_> {
                 .or_else(|| typed.map_put(id).map(|call| call.receiver()))
                 .or_else(|| typed.map_remove(id).map(|call| call.receiver()))?
                 .expression()
-        };
-        while let Some(owner) = self.projected_receiver(receiver) {
-            receiver = owner;
-        }
-        let root = self.ungrouped_expr(receiver).ok()?;
-        match self.node(root).ok()? {
-            (Expression::Name, span) => self.reference(span).ok(),
-            _ => None,
-        }
+        })
     }
 
     /// 字段投影 `owner.f` 的 `owner`。

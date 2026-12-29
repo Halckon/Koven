@@ -187,10 +187,10 @@ impl Builder<'_, '_> {
         };
         let is_field = address.0.is_some() || self.inputs.is_field_projection(receiver_expr);
         // 外围循环正借着另一个元素时不能独占整个容器，改为只独占被替换的元素；两个常量下标
-        // 不相交由验证器证明。字段与 `inout` 容器须先独占容器本身，仍不支持。
+        // 不相交由验证器证明。字段容器此时须已由循环独占。
         // 元素之内的容器只独占它所在的元素，不经过这里。
         let beside_held = address.0.is_none() && self.iterates_inside(receiver_expr)?;
-        if beside_held && is_field {
+        if beside_held && is_field && self.held_container(receiver_expr)?.is_none() {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
         let (symbol, inout_array) = if is_field {
@@ -198,9 +198,6 @@ impl Builder<'_, '_> {
         } else {
             let symbol = self.named_container_symbol(receiver_expr, span)?;
             let parent = if let Some(parent) = self.inout_loan(symbol) {
-                if beside_held {
-                    return Err(error(LoweringErrorKind::UnsupportedNode, span));
-                }
                 if self
                     .inputs
                     .inout_mutable_element_formal(self.unit(root_target))
@@ -234,9 +231,9 @@ impl Builder<'_, '_> {
         let replacement = self.adapt(replacement, value, element_ty)?;
         self.deliver(value);
         let owned_beside = symbol
-            .filter(|_| beside_held)
+            .filter(|_| beside_held && inout_array.is_none())
             .and_then(|symbol| self.bindings.get(&symbol).copied());
-        if beside_held && owned_beside.is_none() {
+        if beside_held && !is_field && inout_array.is_none() && owned_beside.is_none() {
             return Err(error(LoweringErrorKind::MissingFact, span));
         }
         if is_field || inout_array.is_some() || beside_held {

@@ -7,6 +7,8 @@ mod named_range_return;
 mod retained_provider;
 mod selected_owned_loop;
 use selected_owned_loop::FirstDelivery;
+mod held_container;
+pub(super) use held_container::HeldContainer;
 pub(super) use source_loan::IndexReceiverPath;
 use source_loan::SourceLoan;
 mod sequential_cursor;
@@ -289,6 +291,19 @@ impl Builder<'_, '_> {
     }
 
     pub(super) fn for_statement(
+        &mut self,
+        statement: StatementId,
+        source: ExpressionId,
+        loop_body: StatementId,
+        span: Span,
+    ) -> Result<Lowered, LoweringError> {
+        let held = self.held_containers.len();
+        let lowered = self.provider_for(statement, source, loop_body, span);
+        self.held_containers.truncate(held);
+        lowered
+    }
+
+    fn provider_for(
         &mut self,
         statement: StatementId,
         source: ExpressionId,

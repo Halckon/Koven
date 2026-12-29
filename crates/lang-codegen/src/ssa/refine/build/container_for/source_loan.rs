@@ -32,6 +32,7 @@ impl Builder<'_, '_> {
     ) -> Result<Option<SourceLoan>, LoweringError> {
         let container = self.ssa_type(container_ty, span)?;
         if access != UnitIterationSourceAccess::Temporary {
+            let held = self.hold_sibling_container(statement, source, span)?;
             let projected = if self.inputs.is_field_projection(source) {
                 Some(self.borrowed_string_field_loan(source, container_ty, span)?)
             } else if self.is_element_target(source) {
@@ -45,6 +46,7 @@ impl Builder<'_, '_> {
                 if created.pop() != Some(loan) {
                     return Err(error(LoweringErrorKind::InvalidModel, span));
                 }
+                created.splice(0..0, held);
                 let seed = created.first().copied().unwrap_or(loan);
                 self.iteration_parents.insert(statement, created);
                 let view = self.iteration_root_view(source)?;
@@ -264,7 +266,10 @@ impl Builder<'_, '_> {
     }
 
     /// 从根到叶的字段链，以及它是否从具名位置或 `this` 开始。`this` 的字段以自身为位置的根。
-    fn field_chain(&self, chain: ExpressionId) -> Result<(Vec<UnitSymbolId>, bool), LoweringError> {
+    pub(super) fn field_chain(
+        &self,
+        chain: ExpressionId,
+    ) -> Result<(Vec<UnitSymbolId>, bool), LoweringError> {
         let mut path = Vec::new();
         let mut current = self.ungrouped_expr(chain)?;
         while let Some(field) = self.inputs.typed.aggregate_projection(self.unit(current)) {

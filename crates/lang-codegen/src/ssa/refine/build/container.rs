@@ -673,7 +673,9 @@ impl Builder<'_, '_> {
         if self.inputs.is_field_projection(receiver) && !self.move_only(parameter) {
             return Ok(None);
         }
-        let (owner, mut created, mut reads) = if descriptor.range {
+        let (owner, mut created, mut reads) = if let Some(held) = self.held_container(receiver)? {
+            (held, Vec::new(), Vec::new())
+        } else if descriptor.range {
             let symbol = self.named_container_symbol(receiver, span)?;
             let view = *self
                 .borrowed

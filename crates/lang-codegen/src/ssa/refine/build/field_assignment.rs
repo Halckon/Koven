@@ -38,8 +38,17 @@ impl Builder<'_, '_> {
             // 写入须先从可空层取出整个对象，或整体替换值类，而遍历还借着它。
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
+        self.owned_class(expression, symbol)
+    }
+
+    /// 未判空、由当前函数拥有的普通类局部；它的各字段可以分别借用。
+    fn owned_class(
+        &mut self,
+        expression: ExpressionId,
+        symbol: lang_frontend::name_resolution::UnitSymbolId,
+    ) -> Result<Option<Slot>, LoweringError> {
         if self.borrowed.contains_key(&symbol)
-            || narrowed
+            || self.narrowed_view(expression)?.is_some()
             || !self.is_class(self.expression_type(expression)?)
         {
             return Ok(None);
@@ -139,6 +148,9 @@ impl Builder<'_, '_> {
             };
             self.push(op, Vec::new(), span)?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else if let Some(parent) = self.held_field_parent(owner, owner_type)? {
+            let field_type = self.c(projection.ty());
+            self.replace_held_sibling(parent, field, replacement, field_type, span)?;
         } else {
             let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
             let op = if self.is_value_class(owner_type) {
@@ -262,14 +274,21 @@ impl Builder<'_, '_> {
             current
         } else {
             let loan = self.owner_loan(owner, LoanKind::Shared, span)?;
-            let current = self.value(
-                ROp::HeapFieldRead {
-                    receiver: loan.loan,
-                    field,
-                },
-                EntityType::Value(ssa_field_ty),
-                span,
-            )?;
+            // 循环独占着另一个字段时，只借出所读字段。
+            let current = if let Some(parent) = self.held_field_parent(owner, owner_type)?
+                && let EntityType::Loan { target, .. } = self.body.slots[parent.0]
+            {
+                self.read_field_through(parent, target, field, ssa_field_ty, span)?
+            } else {
+                self.value(
+                    ROp::HeapFieldRead {
+                        receiver: loan.loan,
+                        field,
+                    },
+                    EntityType::Value(ssa_field_ty),
+                    span,
+                )?
+            };
             self.end_owner_loan(loan, span)?;
             current
         };
@@ -310,6 +329,8 @@ impl Builder<'_, '_> {
                 span,
             )?;
             self.push(ROp::BorrowEnd { loan }, Vec::new(), span)?;
+        } else if let Some(parent) = self.held_field_parent(owner, owner_type)? {
+            self.replace_held_sibling(parent, field, result, field_type, span)?;
         } else {
             let loan = self.owner_loan(owner, LoanKind::Exclusive, span)?;
             let op = if self.is_value_class(owner_type) {
@@ -355,6 +376,23 @@ impl Builder<'_, '_> {
         receiver: ExpressionId,
         span: Span,
     ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        if let Some(loan) = self.held_container(receiver)? {
+            return Ok(vec![OwnerLoan {
+                loan,
+                scoped: false,
+                narrowed: None,
+            }]);
+        }
+        self.chain_owner_loans(receiver, false, span)
+    }
+
+    /// `leaf_only`：根为自有的类局部时不借整个对象，只借链上首个字段，兄弟字段仍可读写。
+    pub(in crate::ssa::refine::build) fn chain_owner_loans(
+        &mut self,
+        receiver: ExpressionId,
+        leaf_only: bool,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
         let projection = self
             .field_projection(receiver)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
@@ -372,15 +410,24 @@ impl Builder<'_, '_> {
         };
         let (mut loans, base_type) = match inner {
             Some(inner) => {
-                let loans = self.nested_owner_loans(inner, span)?;
+                let loans = self.chain_owner_loans(inner, leaf_only, span)?;
                 (loans, self.expression_type(inner)?)
             }
             None => {
                 let (owner, owner_type, _) = self.projection_owner(projection.receiver(), span)?;
-                if let OwnerRef::Expression(expression) = owner
-                    && self.iterates_root(expression)?
-                    && let Some(owner) = self.argument_owned_class(expression, span)?
-                {
+                let direct = match owner {
+                    OwnerRef::Expression(expression) if self.iterates_root(expression)? => {
+                        self.argument_owned_class(expression, span)?
+                    }
+                    OwnerRef::Expression(expression) if leaf_only => {
+                        match self.named_container_symbol(expression, span) {
+                            Ok(symbol) => self.owned_class(expression, symbol)?,
+                            Err(_) => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(owner) = direct {
                     let field = *self
                         .types
                         .field_indices
