@@ -67,4 +67,4 @@ Guide 08 要求内联递归经普通 class、Box、动态顺序容器或其他�
 
 - 泛型枚举经容器递归（`enum class T<E> { Leaf(v: E), Node(kids: List<T<E>>) }`）报 `UnsupportedNode`。
 - 同一程序既有 `MutableMap<K, W>.remove`，又在 `for (x in xs)` 里对 `W?` 元素用 `when (x) { null -> … }`，报 `InvalidModel`；
-  非递归的 `W` 同样如此，早于本 Spec。
+  非递归的 `W` 同样如此。支持 `W?` 元素作 `when` 主题之前，这种程序报 `UnsupportedNode`。
