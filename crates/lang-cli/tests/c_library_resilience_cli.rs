@@ -266,3 +266,229 @@ fn cli_rejects_project_source_root_conflict_and_empty_workspace_member_flags_cle
 
     assert!(!dist.exists(), "invalid invocations must not create dist");
 }
+
+#[cfg(unix)]
+#[test]
+fn cli_rejects_empty_positional_source_and_symlink_to_file_or_dir_collisions() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::create("koven-c-res-symlinks");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun f(x: Int): Int { return x + 1 }\n").expect("write entry.ko");
+    let unused_dist = temp.path().join("unused_dist");
+
+    // 1. Empty positional source path fails fast with exit code 2.
+    let empty_src = kovenc()
+        .args([
+            "build",
+            "",
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            unused_dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn kovenc with empty positional source");
+    assert_eq!(empty_src.status.code(), Some(2));
+    assert!(
+        !unused_dist.exists(),
+        "empty source must not create out_dir"
+    );
+
+    // 2. `--out-dir` pointing to a symlink to a regular file fails fast.
+    let regular_file = temp.path().join("real_file.txt");
+    fs::write(&regular_file, b"sentinel").expect("write regular file");
+    let out_link = temp.path().join("out_file_link");
+    symlink(&regular_file, &out_link).expect("create symlink to file");
+
+    let file_out = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            out_link.to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn kovenc with symlink-to-file out_dir");
+    assert_eq!(file_out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&file_out.stderr).contains("points to an existing file"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&file_out.stderr)
+    );
+    assert_eq!(fs::read(&regular_file).expect("read sentinel"), b"sentinel");
+
+    // 3. Target header path pointing to a symlink to an existing directory fails fast.
+    let dist = temp.path().join("dist_dir_link");
+    let target_dir = temp.path().join("target_dir");
+    fs::create_dir_all(&dist).expect("create dist");
+    fs::create_dir_all(&target_dir).expect("create target_dir");
+    symlink(&target_dir, dist.join("demo.h")).expect("create symlink to dir");
+
+    let dir_link_out = kovenc()
+        .args([
+            "build",
+            src.to_str().unwrap(),
+            "--lib-kind",
+            "static",
+            "--lib-name",
+            "demo",
+            "--export",
+            "f",
+            "--out-dir",
+            dist.to_str().unwrap(),
+        ])
+        .output()
+        .expect("spawn kovenc with symlink-to-dir header");
+    assert_eq!(dir_link_out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&dir_link_out.stderr).contains("points to an existing directory"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&dir_link_out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_replaces_dangling_symlinks_at_header_and_artifact_paths_atomically() {
+    use std::os::unix::fs::symlink;
+
+    let temp = TempDir::create("koven-c-res-dangling");
+    let src = temp.path().join("entry.ko");
+    fs::write(&src, "fun inc(x: Int): Int { return x + 1 }\n").expect("write entry.ko");
+
+    let dist = temp.path().join("dist");
+    fs::create_dir_all(&dist).expect("create dist");
+    let missing_target = temp.path().join("nonexistent_target");
+    symlink(&missing_target, dist.join("dangle.h")).expect("create dangling header symlink");
+    symlink(&missing_target, dist.join("libdangle.a")).expect("create dangling archive symlink");
+
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=dangle",
+                "--export=inc:dangle_inc",
+                &format!("--out-dir={}", dist.display()),
+            ]);
+            cmd
+        },
+        "build over dangling symlinks",
+    );
+
+    assert!(
+        !fs::symlink_metadata(dist.join("dangle.h"))
+            .expect("header meta")
+            .file_type()
+            .is_symlink(),
+        "dangling header symlink must be replaced with regular file"
+    );
+    assert!(
+        !fs::symlink_metadata(dist.join("libdangle.a"))
+            .expect("archive meta")
+            .file_type()
+            .is_symlink(),
+        "dangling archive symlink must be replaced with regular file"
+    );
+
+    let host_c = temp.path().join("host.c");
+    fs::write(
+        &host_c,
+        "#include \"dangle.h\"\n#include <stdio.h>\nint main(void) { if (dangle_inc(41) != 42) return 1; printf(\"dangle_ok\\n\"); return 0; }\n",
+    )
+    .expect("write host.c");
+    let exe = temp.path().join("host");
+    run_ok(
+        {
+            let mut cmd = Command::new("cc");
+            cmd.args([
+                "-std=c11",
+                "-O0",
+                "-fno-lto",
+                "-Wall",
+                "-Wextra",
+                "-Wpedantic",
+                "-Wstrict-prototypes",
+                "-Werror",
+                "-I",
+                dist.to_str().unwrap(),
+                host_c.to_str().unwrap(),
+                dist.join("libdangle.a").to_str().unwrap(),
+                "-o",
+                exe.to_str().unwrap(),
+            ]);
+            cmd
+        },
+        "compile dangling-symlink host",
+    );
+    let run = run_ok(Command::new(&exe), "run dangling-symlink host");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "dangle_ok");
+}
+
+#[test]
+fn cli_preserves_existing_header_when_artifact_path_becomes_directory_on_rebuild() {
+    let temp = TempDir::create("koven-c-res-keep-hdr");
+    let src_v1 = temp.path().join("v1.ko");
+    let src_v2 = temp.path().join("v2.ko");
+    fs::write(&src_v1, "fun f1(x: Int): Int { return x + 1 }\n").expect("write v1.ko");
+    fs::write(&src_v2, "fun f2(x: Int): Int { return x + 2 }\n").expect("write v2.ko");
+
+    let dist = temp.path().join("dist");
+    run_ok(
+        {
+            let mut cmd = kovenc();
+            cmd.args([
+                "build",
+                src_v1.to_str().unwrap(),
+                "--lib-kind=static",
+                "--lib-name=keephdr",
+                "--export=f1:kh_v1",
+                &format!("--out-dir={}", dist.display()),
+            ]);
+            cmd
+        },
+        "initial v1 build",
+    );
+
+    let header_path = dist.join("keephdr.h");
+    let archive_path = dist.join("libkeephdr.a");
+    let header_before = fs::read(&header_path).expect("read v1 header");
+    fs::remove_file(&archive_path).expect("remove v1 archive");
+    fs::create_dir(&archive_path).expect("block archive path with dir");
+
+    let failed = kovenc()
+        .args([
+            "build",
+            src_v2.to_str().unwrap(),
+            "--lib-kind=static",
+            "--lib-name=keephdr",
+            "--export=f2:kh_v2",
+            &format!("--out-dir={}", dist.display()),
+        ])
+        .output()
+        .expect("spawn blocked rebuild");
+    assert_eq!(failed.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("points to an existing directory"),
+        "stderr:\n{}",
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert_eq!(
+        fs::read(&header_path).expect("read header after blocked rebuild"),
+        header_before,
+        "existing header must stay byte-for-byte intact when artifact path is blocked"
+    );
+}
