@@ -1,4 +1,4 @@
-//! SPEC-1380：容器元素字段的就地写入。
+//! SPEC-1380：容器元素字段与元素内容器的就地写入。
 //!
 //! 下标按源码顺序各求值一次并立即检查边界，随后求值右侧，最后才独占借用元素与字段。
 use lang_frontend::{
@@ -12,15 +12,25 @@ use super::{
 };
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
-    model::{EntityType, LoanKind},
+    model::{EntityType, LoanKind, SsaTypeId, SsaTypeKind},
     refine::{
         body::{ROp, Slot},
-        element_field_path::{ElementFieldPath, ElementFieldStep},
+        element_field_path::{ElementFieldPath, ElementFieldStep, ElementPath},
     },
 };
 
-/// 叶字段所在对象的借用；`loans` 须逆序归还，随后放回判空后取出的容器。
-struct ElementFieldAccess {
+/// 容器写入的接收者地址：在元素之内时，记下已求值的下标。
+pub(super) struct ReceiverAddress(pub(super) Option<(ElementPath, Vec<Slot>)>);
+
+/// 暂时换出的容器元素：`access` 借到元素所在的容器，改写后按同一下标放回。
+pub(super) struct TakenElement {
+    access: ElementAccess,
+    index: Slot,
+    target: SsaTypeId,
+}
+
+/// 路径末端对象的借用；`loans` 须逆序归还，随后放回判空后取出的容器。
+struct ElementAccess {
     object: Slot,
     object_type: UnitTypeId,
     loans: Vec<OwnerLoan>,
@@ -37,30 +47,18 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<Lowered, LoweringError> {
         let field_type = self.c(path.leaf.ty());
-        let mut indices = Vec::new();
-        let mut current = None;
-        for (position, step) in path.steps.iter().enumerate() {
-            let ElementFieldStep::Element(element) = step else {
-                continue;
-            };
-            let index = element.index().expression();
-            let Some(slot) = self.lower_index_with_receiver(index, &[], IndexReceiver::Other)?
-            else {
-                return self.diverged_replacement(assignment);
-            };
-            indices.push(self.snapshot_binding_if_name(index, slot)?);
-            // 边界检查先于右侧与后续下标；复合赋值同时在这里取得旧值。
-            let last = !path.steps[position + 1..]
-                .iter()
-                .any(|step| matches!(step, ElementFieldStep::Element(_)));
-            let steps = if last { path.steps.len() } else { position + 1 };
-            let access =
-                self.element_field_access(path, steps, &indices, LoanKind::Shared, span)?;
-            if last && operator != AssignmentOperator::Assign {
-                current = Some(self.element_field_value(&access, path, span)?);
-            }
-            self.end_element_field_access(access, span)?;
-        }
+        let Some(indices) = self.element_indices(&path.object, span)? else {
+            return self.diverged_replacement(assignment);
+        };
+        // 复合赋值在右侧求值之前取得旧值。
+        let current = if operator == AssignmentOperator::Assign {
+            None
+        } else {
+            let access = self.element_access(&path.object, &indices, LoanKind::Shared, span)?;
+            let current = self.element_field_value(&access, path, span)?;
+            self.end_element_access(access, span)?;
+            Some(current)
+        };
         let replacement = if let Some(current) = current {
             let Some(right) = self.required(value)? else {
                 return self.diverged_replacement(assignment);
@@ -75,8 +73,7 @@ impl Builder<'_, '_> {
             self.deliver(value);
             replacement
         };
-        let access =
-            self.element_field_access(path, path.steps.len(), &indices, LoanKind::Exclusive, span)?;
+        let access = self.element_access(&path.object, &indices, LoanKind::Exclusive, span)?;
         let field = self.element_leaf_field(&access, path, span)?;
         let receiver = access.object;
         let operation = if self.is_value_class(access.object_type) {
@@ -93,10 +90,12 @@ impl Builder<'_, '_> {
             }
         };
         self.push(operation, Vec::new(), span)?;
-        self.end_element_field_access(access, span)?;
+        self.end_element_access(access, span)?;
         let replaced = self.collect_drops(UnitDropPoint::BeforeReplacement(self.unit(assignment)));
         self.finish_drops(&replaced);
-        self.drops(UnitDropPoint::AfterExpression(self.unit(path.container)))?;
+        self.drops(UnitDropPoint::AfterExpression(
+            self.unit(path.object.container),
+        ))?;
         Ok(Lowered::Unit)
     }
 
@@ -107,23 +106,147 @@ impl Builder<'_, '_> {
         Ok(Lowered::Diverged)
     }
 
-    /// 沿前 `count` 步借用；`indices` 是这些步骤里已求值的下标。
-    fn element_field_access(
+    /// 按源码顺序把各下标求值一次；每个下标的边界检查先于后续下标与右侧。提前退出时返回 `None`。
+    fn element_indices(
         &mut self,
-        path: &ElementFieldPath,
-        count: usize,
+        path: &ElementPath,
+        span: Span,
+    ) -> Result<Option<Vec<Slot>>, LoweringError> {
+        let mut indices = Vec::new();
+        for step in &path.steps {
+            let ElementFieldStep::Element(element) = step else {
+                continue;
+            };
+            let index = element.index().expression();
+            let Some(slot) = self.lower_index_with_receiver(index, &[], IndexReceiver::Other)?
+            else {
+                return Ok(None);
+            };
+            indices.push(self.snapshot_binding_if_name(index, slot)?);
+            let access = self.element_access(path, &indices, LoanKind::Shared, span)?;
+            self.end_element_access(access, span)?;
+        }
+        Ok(Some(indices))
+    }
+
+    /// 写入元素之内的容器时，接收者的下标先于实参求值；其他接收者没有求值动作。
+    /// 提前退出时返回 `None`。
+    pub(super) fn receiver_address(
+        &mut self,
+        receiver: ExpressionId,
+        span: Span,
+    ) -> Result<Option<ReceiverAddress>, LoweringError> {
+        let Some(path) = self.inputs.element_path(receiver) else {
+            return Ok(Some(ReceiverAddress(None)));
+        };
+        Ok(self
+            .element_indices(&path, span)?
+            .map(|indices| ReceiverAddress(Some((path, indices)))))
+    }
+
+    /// 实参求值完成后独占元素之内的容器；末个借用即容器自身，全部借用须逆序归还。
+    pub(super) fn receiver_loans(
+        &mut self,
+        (path, indices): &(ElementPath, Vec<Slot>),
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        let mut access = self.element_access(path, indices, LoanKind::Exclusive, span)?;
+        if let (Some(owner), Some(first)) = (access.narrowed, access.loans.first_mut()) {
+            // 归还首个借用之后再把判空后取出的容器放回。
+            first.narrowed = Some(owner);
+        }
+        Ok(access.loans)
+    }
+
+    /// 验证器只允许经形参或字段的独占借用增删内容，因此先用空容器换出元素，改写后再换回。
+    /// 实参都已求值，两次交换之间没有用户代码。
+    pub(super) fn take_element(
+        &mut self,
+        (path, indices): &(ElementPath, Vec<Slot>),
+        span: Span,
+    ) -> Result<(Slot, TakenElement), LoweringError> {
+        let invalid = || error(LoweringErrorKind::InvalidModel, span);
+        let Some(ElementFieldStep::Element(element)) = path.steps.last() else {
+            return Err(invalid());
+        };
+        let (&index, parents) = indices.split_last().ok_or_else(invalid)?;
+        let target = self.ssa_type(self.c(element.element_type()), span)?;
+        let access = self.element_access(path, parents, LoanKind::Exclusive, span)?;
+        let empty = match self.types.ssa_types.get(target.index()) {
+            Some(SsaTypeKind::SequentialContainer { .. }) => ROp::ContainerConstruct {
+                container: target,
+                elements: Vec::new(),
+            },
+            Some(SsaTypeKind::MapContainer { .. }) => ROp::MapConstruct { map_type: target },
+            _ => return Err(invalid()),
+        };
+        let empty = self.value(empty, EntityType::Value(target), span)?;
+        let taken = TakenElement {
+            access,
+            index,
+            target,
+        };
+        let slot = self.exchange_element(&taken, empty, span)?;
+        Ok((slot, taken))
+    }
+
+    /// 换回改写后的元素，销毁占位的空容器，再归还全部借用。
+    pub(super) fn restore_element(
+        &mut self,
+        element: TakenElement,
+        slot: Slot,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        let owner = self.exchange_element(&element, slot, span)?;
+        self.push(ROp::Drop { owner }, Vec::new(), span)?;
+        self.end_element_access(element.access, span)
+    }
+
+    fn exchange_element(
+        &mut self,
+        element: &TakenElement,
+        replacement: Slot,
+        span: Span,
+    ) -> Result<Slot, LoweringError> {
+        let target = element.target;
+        let loan =
+            self.borrow_exclusive_element(element.access.object, element.index, target, span)?;
+        self.value(
+            ROp::InoutExchange { loan, replacement },
+            EntityType::Value(target),
+            span,
+        )
+    }
+
+    /// 写入对象字段或元素之内的容器时，从根到容器自身的独占借用。
+    pub(super) fn projected_receiver_loans(
+        &mut self,
+        receiver: ExpressionId,
+        address: &ReceiverAddress,
+        span: Span,
+    ) -> Result<Vec<OwnerLoan>, LoweringError> {
+        match &address.0 {
+            Some(address) => self.receiver_loans(address, span),
+            None => self.nested_owner_loans(receiver, span),
+        }
+    }
+
+    /// 沿路径借用到 `indices` 用尽为止；下标齐全时到达末端对象。
+    fn element_access(
+        &mut self,
+        path: &ElementPath,
         indices: &[Slot],
         kind: LoanKind,
         span: Span,
-    ) -> Result<ElementFieldAccess, LoweringError> {
+    ) -> Result<ElementAccess, LoweringError> {
         let mut access = self.element_container_access(path.container, kind, span)?;
         let mut indices = indices.iter();
-        for step in &path.steps[..count] {
+        for step in &path.steps {
             let (loan, ty) = match step {
                 ElementFieldStep::Element(element) => {
-                    let index = *indices
-                        .next()
-                        .ok_or_else(|| error(LoweringErrorKind::InvalidModel, span))?;
+                    let Some(&index) = indices.next() else {
+                        break;
+                    };
                     let ty = self.c(element.element_type());
                     let target = self.ssa_type(ty, span)?;
                     let place = self.value(
@@ -188,7 +311,7 @@ impl Builder<'_, '_> {
         container: ExpressionId,
         kind: LoanKind,
         span: Span,
-    ) -> Result<ElementFieldAccess, LoweringError> {
+    ) -> Result<ElementAccess, LoweringError> {
         // 验证器不能证明 `hs[1].n` 与下标接收者 `hs[0].xs` 不相交。
         if self.index_held_inside(container)? {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
@@ -216,7 +339,7 @@ impl Builder<'_, '_> {
                 owner.slot
             }
         };
-        Ok(ElementFieldAccess {
+        Ok(ElementAccess {
             object,
             object_type,
             loans,
@@ -224,9 +347,9 @@ impl Builder<'_, '_> {
         })
     }
 
-    fn end_element_field_access(
+    fn end_element_access(
         &mut self,
-        access: ElementFieldAccess,
+        access: ElementAccess,
         span: Span,
     ) -> Result<(), LoweringError> {
         for loan in access.loans.into_iter().rev() {
@@ -239,7 +362,7 @@ impl Builder<'_, '_> {
 
     fn element_leaf_field(
         &self,
-        access: &ElementFieldAccess,
+        access: &ElementAccess,
         path: &ElementFieldPath,
         span: Span,
     ) -> Result<usize, LoweringError> {
@@ -253,7 +376,7 @@ impl Builder<'_, '_> {
     /// 复合赋值在右侧求值之前取得的字段旧值。
     fn element_field_value(
         &mut self,
-        access: &ElementFieldAccess,
+        access: &ElementAccess,
         path: &ElementFieldPath,
         span: Span,
     ) -> Result<Slot, LoweringError> {

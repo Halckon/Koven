@@ -23,6 +23,9 @@ impl Builder<'_, '_> {
             .typed
             .map_put(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let key_expr = descriptor.key().expression();
         let Some(key) = self.required_element(key_expr)? else {
             return Ok(Lowered::Diverged);
@@ -42,7 +45,7 @@ impl Builder<'_, '_> {
         if self.move_only(value_ty) {
             self.deliver(value_expr);
         }
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::MapPutInout {
@@ -66,7 +69,7 @@ impl Builder<'_, '_> {
                     vec![binding],
                     span,
                 )?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.value()))?;
@@ -85,6 +88,9 @@ impl Builder<'_, '_> {
             .typed
             .map_remove(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let key_expr = descriptor.key().expression();
         let key_loans = self.pending_call_loans.len();
         let map_expr = descriptor.receiver().expression();
@@ -99,7 +105,7 @@ impl Builder<'_, '_> {
         };
         let result_ty = self.ssa_type(self.expression_type(expression)?, span)?;
         let removed = self.body.slot(EntityType::Value(result_ty));
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 let key = match early_key {
                     Some(key) => key,
@@ -121,7 +127,7 @@ impl Builder<'_, '_> {
                     span,
                 )?;
                 self.end_query_key_loans(key_loans, span)?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;

@@ -142,20 +142,24 @@ impl Checker<'_, '_> {
             self.migrated = true;
             return true;
         }
+        let retired = self.inputs.retired_parent_name(receiver_expression);
+        let retired_id = self.id(retired);
         let cleanup = self
             .inputs
             .owned
             .drops()
             .iter()
             .filter(|fact| {
-                fact.point() == UnitDropPoint::AfterExpression(receiver_id)
-                    && fact.target() == UnitDropTarget::Temporary(constructor_id)
+                // 字段作调用的借用接收者（`mk().n.toString()`）时，父对象存活到该调用返回。
+                (fact.point() == UnitDropPoint::AfterExpression(receiver_id)
+                    || matches!(fact.point(), UnitDropPoint::CallReturn(_)))
+                    && fact.target() == UnitDropTarget::Temporary(retired_id)
                     && self
                         .inputs
                         .parsed
                         .ast()
                         .expressions()
-                        .get(constructor)
+                        .get(retired)
                         .is_ok_and(|node| fact.value_origin() == node.span())
             })
             .count();

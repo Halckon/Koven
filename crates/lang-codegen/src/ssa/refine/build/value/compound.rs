@@ -158,7 +158,13 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
         let receiver_expr = receiver.expression();
-        let is_field = self.inputs.is_field_projection(receiver_expr);
+        let Some(address) = self.receiver_address(receiver_expr, span)? else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        let is_field = address.0.is_some() || self.inputs.is_field_projection(receiver_expr);
         let (symbol, inout_array) = if is_field {
             (None, None)
         } else {
@@ -193,7 +199,7 @@ impl Builder<'_, '_> {
         let element_ty = self.c(descriptor.element_type());
         let ssa_element_ty = self.ssa_type(element_ty, span)?;
         let current = if is_field {
-            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+            let field_loans = self.projected_receiver_loans(receiver_expr, &address, span)?;
             let parent = field_loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
@@ -249,7 +255,7 @@ impl Builder<'_, '_> {
         self.deliver(value);
         let result = self.scalar_compound_arithmetic(current, right, element_ty, operator, span)?;
         if is_field {
-            let field_loans = self.nested_owner_loans(receiver_expr, span)?;
+            let field_loans = self.projected_receiver_loans(receiver_expr, &address, span)?;
             let parent = field_loans
                 .last()
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?

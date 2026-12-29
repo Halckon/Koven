@@ -40,9 +40,11 @@ impl Checker<'_, '_> {
                 .inputs
                 .inout_mutable_element_formal(target_id)
                 .is_some_and(|owner| self.known.contains(&owner));
-        // 字段路径的替换按元素存储槽降级，`Unit` 没有存储槽。
+        // 字段与元素之内的替换按元素存储槽降级，`Unit` 没有存储槽。
+        let receiver = place_desc.receiver().expression();
         let field_container = !self.unit(element_ty)
-            && self.mutable_field_projection(place_desc.receiver().expression(), container_ty);
+            && (self.mutable_field_projection(receiver, container_ty)
+                || self.mutable_element_container(receiver, container_ty));
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
             || place_desc.index().source_unit() != self.inputs.source_unit
@@ -122,8 +124,9 @@ impl Checker<'_, '_> {
             .inputs
             .inout_mutable_element_formal(target_id)
             .is_some_and(|owner| self.known.contains(&owner));
-        let field_container =
-            self.mutable_field_projection(place_desc.receiver().expression(), container_ty);
+        let receiver = place_desc.receiver().expression();
+        let field_container = self.mutable_field_projection(receiver, container_ty)
+            || self.mutable_element_container(receiver, container_ty);
         if !place_desc.is_mutable()
             || place_desc.receiver().source_unit() != self.inputs.source_unit
             || place_desc.index().source_unit() != self.inputs.source_unit

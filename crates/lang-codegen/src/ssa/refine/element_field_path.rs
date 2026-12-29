@@ -16,10 +16,29 @@ pub(super) enum ElementFieldStep {
     Field(UnitAggregateProjectionDescriptor),
 }
 
-/// 元素字段的地址。`steps` 按求值顺序排列，首步总是下标。
-pub(super) struct ElementFieldPath {
+/// 从容器走到元素之内某个对象的地址。`steps` 按求值顺序排列，首步总是下标。
+pub(super) struct ElementPath {
     pub(super) container: ExpressionId,
     pub(super) steps: Vec<ElementFieldStep>,
+}
+
+impl ElementPath {
+    /// 末端对象就是容器元素自身，而不是它的字段。
+    pub(super) fn ends_at_element(&self) -> bool {
+        matches!(self.steps.last(), Some(ElementFieldStep::Element(_)))
+    }
+
+    /// 从容器到末端对象只经过下标，如 `g[0][1]`。
+    pub(super) fn only_elements(&self) -> bool {
+        self.steps
+            .iter()
+            .all(|step| matches!(step, ElementFieldStep::Element(_)))
+    }
+}
+
+/// 元素字段的地址：`leaf` 所在的对象，以及叶字段。
+pub(super) struct ElementFieldPath {
+    pub(super) object: ElementPath,
     pub(super) leaf: UnitAggregateProjectionDescriptor,
 }
 
@@ -27,8 +46,14 @@ impl RefineInputs<'_> {
     /// `target` 不是容器元素里的字段时返回 `None`。`this.xs[i].f` 的容器是字段链 `this.xs`。
     pub(super) fn element_field_path(&self, target: ExpressionId) -> Option<ElementFieldPath> {
         let leaf = self.field_step(target)?;
+        let object = self.element_path(self.field_owner(leaf)?)?;
+        Some(ElementFieldPath { object, leaf })
+    }
+
+    /// `xs[i].f1...fn` 或 `xs[i]` 这个对象自身的地址；不在容器元素之内时返回 `None`。
+    pub(super) fn element_path(&self, object: ExpressionId) -> Option<ElementPath> {
         let mut steps = Vec::new();
-        let mut current = self.field_owner(leaf)?;
+        let mut current = object;
         let mut elements = 0;
         loop {
             if let Some(element) = self.element_step(current) {
@@ -51,10 +76,9 @@ impl RefineInputs<'_> {
             return None;
         };
         steps.reverse();
-        Some(ElementFieldPath {
+        Some(ElementPath {
             container: outermost.receiver().expression(),
             steps,
-            leaf,
         })
     }
 

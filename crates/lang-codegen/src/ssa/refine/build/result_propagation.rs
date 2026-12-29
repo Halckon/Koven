@@ -278,12 +278,9 @@ impl Builder<'_, '_> {
     }
 
     /// SPEC-0968 H4：失败边上每个待定的 MoveOnly 临时值（例如已形成、尚未交付给调用的
-    /// `Pair` 实参或接收者）都恰有一条该出口的 Temporary drop 事实，由出口清理逐个析构；
-    /// 没有索引接收者状态时，这与 `return` 跳出待定调用的清理相同。
+    /// `Pair` 实参或接收者）都恰有一条该出口的 Temporary drop 事实，由出口清理逐个析构。
+    /// 失败边先归还外围下标接收者的借用，与 `return` 跳出待定调用的清理相同。
     fn exit_covers_pending_temporaries(&self, exit: UnitDropPoint) -> bool {
-        if !self.index_receivers.is_empty() || !self.index_receiver_loans.is_empty() {
-            return false;
-        }
         let mut pending = self.temporaries.values().copied().collect::<BTreeSet<_>>();
         let mut covered = BTreeSet::new();
         for (_, target, _) in self.collect_drops(exit) {

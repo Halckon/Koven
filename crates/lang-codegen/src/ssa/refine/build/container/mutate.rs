@@ -6,7 +6,10 @@ use lang_frontend::{
     type_checking::UnitExpressionId,
 };
 
-use super::super::{Builder, IndexReceiver, Lowered};
+use super::super::{
+    Builder, IndexReceiver, Lowered,
+    element_field::{ReceiverAddress, TakenElement},
+};
 use super::narrowed_owner::MutationOwner;
 use crate::ssa::{
     lowering_support::{LoweringError, LoweringErrorKind, error},
@@ -16,20 +19,58 @@ use crate::ssa::{
 
 /// `MutableList` 与 `MutableMap` 的改写目标。
 pub(in crate::ssa::refine::build) enum MutateTarget {
-    Owned(MutationOwner),
+    Owned(OwnedTarget),
     Inout {
         loan: Slot,
         field_loans: Vec<super::super::field::OwnerLoan>,
     },
 }
 
+/// 改写期间由当前路径独占的容器值，改写后放回原处。
+pub(in crate::ssa::refine::build) struct OwnedTarget {
+    pub(in crate::ssa::refine::build) slot: Slot,
+    home: OwnedHome,
+}
+
+enum OwnedHome {
+    Binding(MutationOwner),
+    Element(TakenElement),
+}
+
 impl Builder<'_, '_> {
+    pub(in crate::ssa::refine::build) fn finish_owned_target(
+        &mut self,
+        target: OwnedTarget,
+        span: Span,
+    ) -> Result<(), LoweringError> {
+        match target.home {
+            OwnedHome::Binding(owner) => self.finish_mutation(owner, span),
+            OwnedHome::Element(element) => self.restore_element(element, target.slot, span),
+        }
+    }
+
     pub(in crate::ssa::refine::build) fn mutate_target(
         &mut self,
         receiver: UnitExpressionId,
+        address: &ReceiverAddress,
         span: Span,
     ) -> Result<MutateTarget, LoweringError> {
         let expr = receiver.expression();
+        if let Some(address) = &address.0 {
+            if address.0.ends_at_element() {
+                let (slot, element) = self.take_element(address, span)?;
+                return Ok(MutateTarget::Owned(OwnedTarget {
+                    slot,
+                    home: OwnedHome::Element(element),
+                }));
+            }
+            let field_loans = self.receiver_loans(address, span)?;
+            let loan = field_loans
+                .last()
+                .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?
+                .loan;
+            return Ok(MutateTarget::Inout { loan, field_loans });
+        }
         if let Ok(symbol) = self.named_container_symbol(expr, span) {
             if let Some(loan) = self.inout_loan(symbol) {
                 self.end_views_of(symbol, span)?;
@@ -38,9 +79,11 @@ impl Builder<'_, '_> {
                     field_loans: Vec::new(),
                 })
             } else {
-                Ok(MutateTarget::Owned(
-                    self.mutation_owner(expr, symbol, span)?,
-                ))
+                let owner = self.mutation_owner(expr, symbol, span)?;
+                Ok(MutateTarget::Owned(OwnedTarget {
+                    slot: owner.slot,
+                    home: OwnedHome::Binding(owner),
+                }))
             }
         } else if self.inputs.is_field_projection(expr) {
             let field_loans = self.nested_owner_loans(expr, span)?;
@@ -80,7 +123,10 @@ impl Builder<'_, '_> {
             .typed
             .container_clear(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
-        match self.mutate_target(descriptor.receiver(), span)? {
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::ContainerMutateInout {
@@ -97,7 +143,7 @@ impl Builder<'_, '_> {
             MutateTarget::Owned(owner) => {
                 let binding = owner.slot;
                 self.push(ROp::ContainerClear { owner: binding }, vec![binding], span)?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -115,6 +161,9 @@ impl Builder<'_, '_> {
             .typed
             .container_remove_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let Some(index) = self.lower_index_with_receiver(
             descriptor.index().expression(),
             &[],
@@ -125,7 +174,7 @@ impl Builder<'_, '_> {
         };
         let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
         let removed = self.body.slot(EntityType::Value(element_ty));
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::ContainerMutateInout {
@@ -149,7 +198,7 @@ impl Builder<'_, '_> {
                     vec![removed, binding],
                     span,
                 )?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;
@@ -168,9 +217,12 @@ impl Builder<'_, '_> {
             .typed
             .container_remove_first(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
         let removed = self.body.slot(EntityType::Value(element_ty));
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::ContainerMutateInout {
@@ -191,7 +243,7 @@ impl Builder<'_, '_> {
                     vec![removed, binding],
                     span,
                 )?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -209,9 +261,12 @@ impl Builder<'_, '_> {
             .typed
             .container_remove_last(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let element_ty = self.ssa_type(self.c(descriptor.element_type()), span)?;
         let removed = self.body.slot(EntityType::Value(element_ty));
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::ContainerMutateInout {
@@ -232,7 +287,7 @@ impl Builder<'_, '_> {
                     vec![removed, binding],
                     span,
                 )?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::CallReturn(id))?;
@@ -250,6 +305,9 @@ impl Builder<'_, '_> {
             .typed
             .container_insert_at(id)
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+        let Some(address) = self.receiver_address(descriptor.receiver().expression(), span)? else {
+            return Ok(Lowered::Diverged);
+        };
         let index_expr = descriptor.index().expression();
         let Some(index) = self.lower_index_with_receiver(index_expr, &[], IndexReceiver::Other)?
         else {
@@ -262,7 +320,7 @@ impl Builder<'_, '_> {
         };
         let element = self.adapt(element, element_expr, self.c(descriptor.element_type()))?;
         self.deliver(element_expr);
-        match self.mutate_target(descriptor.receiver(), span)? {
+        match self.mutate_target(descriptor.receiver(), &address, span)? {
             MutateTarget::Inout { loan, field_loans } => {
                 self.push(
                     ROp::ContainerMutateInout {
@@ -287,7 +345,7 @@ impl Builder<'_, '_> {
                     vec![binding],
                     span,
                 )?;
-                self.finish_mutation(owner, span)?;
+                self.finish_owned_target(owner, span)?;
             }
         }
         self.drops(UnitDropPoint::AfterExpression(descriptor.index()))?;

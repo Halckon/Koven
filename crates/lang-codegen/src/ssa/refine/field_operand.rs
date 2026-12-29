@@ -3,8 +3,9 @@
 use lang_frontend::{
     ast::ExpressionId,
     ownership_checking::{
-        LoanKind, OwnershipBindingKind, UnitIterationOwnershipPlan, UnitIterationSourceAccess,
-        UnitLoanTarget, UnitReceiverOwnershipKind, UnitReceiverOwnershipTarget,
+        LoanKind, OwnershipBindingKind, UnitDropTarget, UnitIterationOwnershipPlan,
+        UnitIterationSourceAccess, UnitLoanTarget, UnitReceiverOwnershipKind,
+        UnitReceiverOwnershipTarget,
     },
     parser::{BinaryOperator, Expression},
     type_checking::{
@@ -166,6 +167,27 @@ impl RefineInputs<'_> {
             self.concrete_expression_type(parent)
                 .is_some_and(|ty| self.typed.copyability(ty) == Copyability::MoveOnly)
         })
+    }
+
+    /// frontend 登记析构时所用的父对象名：`(mk()).n` 按值读取记去括号的调用，作借用操作数则记
+    /// 外层分组。两者是同一个临时值，返回实际登记的那个。
+    pub(super) fn retired_parent_name(&self, receiver: ExpressionId) -> ExpressionId {
+        let Ok(root) = crate::ssa::borrow_result_support::ungroup(self.parsed, receiver, self.span)
+        else {
+            return receiver;
+        };
+        let grouped = UnitDropTarget::Temporary(UnitExpressionId::new(self.source_unit, receiver));
+        if root != receiver
+            && self
+                .owned
+                .drops()
+                .iter()
+                .any(|fact| fact.target() == grouped)
+        {
+            receiver
+        } else {
+            root
+        }
     }
 
     /// 读完字段后由 frontend 登记析构的临时父对象：构造、调用，以及 [`Self::is_joined_value`]。

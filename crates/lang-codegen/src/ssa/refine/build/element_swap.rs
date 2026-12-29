@@ -179,10 +179,17 @@ impl Builder<'_, '_> {
             .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
         let receiver = descriptor.receiver();
         let receiver_expr = receiver.expression();
-        let is_field = self.inputs.is_field_projection(receiver_expr);
+        let Some(address) = self.receiver_address(receiver_expr, span)? else {
+            let replaced =
+                self.collect_drops(UnitDropPoint::AfterReplacement(self.unit(assignment)));
+            self.finish_drops(&replaced);
+            return Ok(Lowered::Diverged);
+        };
+        let is_field = address.0.is_some() || self.inputs.is_field_projection(receiver_expr);
         // 外围循环正借着另一个元素时不能独占整个容器，改为只独占被替换的元素；两个常量下标
         // 不相交由验证器证明。字段与 `inout` 容器须先独占容器本身，仍不支持。
-        let beside_held = self.iterates_inside(receiver_expr)?;
+        // 元素之内的容器只独占它所在的元素，不经过这里。
+        let beside_held = address.0.is_none() && self.iterates_inside(receiver_expr)?;
         if beside_held && is_field {
             return Err(error(LoweringErrorKind::UnsupportedNode, span));
         }
@@ -236,7 +243,7 @@ impl Builder<'_, '_> {
             // Keep no address across the RHS. Both receiver kinds borrow the
             // final slot only after the replacement value has been delivered.
             let field_loans = if is_field {
-                self.nested_owner_loans(receiver_expr, span)?
+                self.projected_receiver_loans(receiver_expr, &address, span)?
             } else {
                 Vec::new()
             };

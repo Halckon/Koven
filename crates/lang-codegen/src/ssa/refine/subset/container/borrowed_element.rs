@@ -71,7 +71,17 @@ impl Checker<'_, '_> {
         {
             return false;
         }
-        let receiver = descriptor.receiver.expression();
+        let inner = descriptor.receiver.expression();
+        // `g[0][1]`：借用以最外层容器为根，中间各层元素同样只就地借用。
+        let (receiver, container_ty) = match self.inputs.element_path(inner) {
+            Some(path) if path.only_elements() => {
+                let Some(outer_ty) = self.expression_type_of(self.id(path.container)) else {
+                    return false;
+                };
+                (path.container, outer_ty)
+            }
+            _ => (inner, container_ty),
+        };
         let owner = self.named_container_owner(receiver, container_ty, true);
         if descriptor.range && owner.is_none() {
             return false;
@@ -94,12 +104,13 @@ impl Checker<'_, '_> {
         let index = descriptor.index.expression();
         if projected.is_some() || current.is_some() {
             // 提前退出先归还为求下标而借用的字段；下标本身须能正常完成。
-            if self.inputs.typed.expression_falls_through(self.id(index)) != Some(true)
-                || index_span.is_none_or(|span| self.span_has_result_propagation(span))
-            {
+            if self.inputs.typed.expression_falls_through(self.id(index)) != Some(true) {
                 return false;
             }
-        } else if symbol.is_none() && !self.expression(receiver) {
+        } else if symbol.is_none() && (receiver != inner || !self.expression(receiver)) {
+            return false;
+        }
+        if receiver != inner && !self.nested_container(inner) {
             return false;
         }
         let rooted = |place: &lang_frontend::ownership_checking::UnitOwnershipPlace| {
@@ -143,7 +154,7 @@ impl Checker<'_, '_> {
     }
 
     /// `xs[i].id` 的父元素：具名、判空收窄或字段中的容器。元素只在读取字段期间借用，没有
-    /// 登记借用事实；下标中的 `return` 等退出先归还为求下标而持有的借用。
+    /// 登记借用事实；下标中的 `return`、`?` 等退出先归还为求下标而持有的借用。
     pub(in crate::ssa::refine::subset) fn element_field_parent(
         &mut self,
         expression: ExpressionId,
@@ -178,17 +189,7 @@ impl Checker<'_, '_> {
                 || self.narrowed_container(receiver, container_ty)
         };
         let index = descriptor.index().expression();
-        let span = self
-            .inputs
-            .parsed
-            .ast()
-            .expressions()
-            .get(index)
-            .ok()?
-            .span();
         (known
-            // `?` 的失败边还不能归还为求下标而持有的借用；`return` 等显式退出可以。
-            && !self.span_has_result_propagation(span)
             && self
                 .inputs
                 .typed

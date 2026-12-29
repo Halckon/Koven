@@ -252,12 +252,6 @@ impl Checker<'_, '_> {
                 && self.shared_field_read_type(receiver, None) == Some(map_ty))
     }
 
-    /// 可以原地写入或移除的 Map：具名绑定，或可独占对象的字段。
-    fn map_mutation_receiver(&self, receiver: ExpressionId, map_ty: UnitTypeId) -> bool {
-        self.mutable_container_binding(receiver, map_ty)
-            || self.mutable_field_projection(receiver, map_ty)
-    }
-
     /// 只读查询的接收者：就地借用的对象字段或具名 Map，或求值得到的临时 Map。
     /// `r.success` 一类 case 载荷尚无对应的借用降级，必须明确拒绝，否则构建器会把载荷
     /// 当成临时 owner 并产生无效 SSA。`.size` 已有借用路径。
@@ -344,7 +338,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
+            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }
@@ -594,7 +588,7 @@ impl Checker<'_, '_> {
                     ..
                 })
             )
-            || !self.map_mutation_receiver(descriptor.receiver().expression(), map_ty)
+            || !self.mutable_container(descriptor.receiver().expression(), map_ty)
         {
             return false;
         }

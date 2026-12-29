@@ -436,9 +436,8 @@ impl Checker<'_, '_> {
             return false;
         }
         let receiver = descriptor.receiver().expression();
-        if !self.mutable_container_binding(receiver, container_ty)
-            && self.inputs.container_append_field(id).is_none()
-            && !self.mutable_field_projection(receiver, container_ty)
+        if self.inputs.container_append_field(id).is_none()
+            && !self.mutable_container(receiver, container_ty)
         {
             return false;
         }
@@ -534,14 +533,24 @@ impl Checker<'_, '_> {
     }
 
     fn mutable_list_owner(
-        &self,
+        &mut self,
         receiver: lang_frontend::type_checking::UnitExpressionId,
         container_ty: UnitTypeId,
         element_ty: UnitTypeId,
     ) -> bool {
         self.mutable_list_type(receiver, container_ty, element_ty)
-            && (self.mutable_container_binding(receiver.expression(), container_ty)
-                || self.mutable_field_projection(receiver.expression(), container_ty))
+            && self.mutable_container(receiver.expression(), container_ty)
+    }
+
+    /// 可以原地改写的容器：具名绑定、可独占对象的字段，或可独占容器的元素之内。
+    pub(super) fn mutable_container(
+        &mut self,
+        receiver: ExpressionId,
+        container_ty: UnitTypeId,
+    ) -> bool {
+        self.mutable_container_binding(receiver, container_ty)
+            || self.mutable_field_projection(receiver, container_ty)
+            || self.mutable_element_container(receiver, container_ty)
     }
 
     /// 可以原地改写的具名容器：自有绑定、`inout` 形参，或判空后的自有可空绑定。
