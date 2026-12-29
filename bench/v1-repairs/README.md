@@ -311,7 +311,7 @@ python3 -B bench/v1-repairs/record_costs.py --period "$p" "$UP" "$OLD" "$NEW" "$
 在上述 GoAWK 构建和上游 CLI 检查后，使用相同的 p、UP、NEW、OUT 运行。
 
 ```sh
-for name in operands input_checks file_guards; do
+for name in operands input_checks file_guards abort_checks; do
     python3 -B "$p/awk_$name.py" "$UP/bin/goawk" "$NEW/goawk" "$OUT/$name.json"
 done
 ```
@@ -322,7 +322,16 @@ done
 - 18 条本地保护单列。只在隔离目录操作测试文件。主输入和显式重定向读取超过 64 MiB 的
   文件立即终止，禁止误走会覆盖输入的脚本分支，核对全文件摘要。上游能读取并成功退出。
   复写仍按文件缓冲，临时标记让同名输入看到尚未刷出的空文件。未对齐缓冲区溢出时间、
-  路径别名或其他进程观察结果。读取写流、父目录缺失和除零中止时仍有行为差异。
+  路径别名或其他进程观察结果。
+- abort_checks 再检查 12 条父目录对照。首次 > 或 >> 时，确认缺目录就停止并保留此前输出，
+  不再执行后续语句和 END。NotFound 也可能表示父路径含普通文件，因此先以零上限探测，
+  再向上回查目录项，每层至多 8192 项。同名缓冲输出、路径歧义或无法列举时保留延迟处理。
+  不保证链接、大小写折叠和并发更名。另有 15 条异常退出与 16 条路径分量被占用的保护，
+  单独核对原版行为与本地不截断约束。读写同一流、除零时文件结果仍与上游不同。
+- 使用 book_probes.py "$CLI" "$OUT/goawk-probes.json" --goawk 核对短路条件。
+  对两种入口分别检查 Result。主干上，稳定局部量或参数在 is Ok 的短路或右侧
+  读取 error 会报 L0113。局部量可先在 Ok 时返回，再读取 error。参数拆分后仍报错，
+  可改用正向 is Err 与短路且，或穷尽 when。该现象去掉目录操作也可复现。
 
 ### 单位换算、正则与编译器绕路
 
@@ -721,7 +730,11 @@ K="$CLI" P="$p" JQ_SRC="$JQ_SRC" JQ_REF="$JQ_REF" OUT="$WORK/jq-files" bash benc
   对照，原版按 argv[0] 输出错误前缀，复写固定使用 jq，绝对路径模式下的差异单列。
 - 文件错误位置 71 项、容器与字面量 158 项、指数及分隔符 212 项。各组有交集。
   字节列在报错时回扫，目录错误由 Directory.list(path,0) 辅助判定。十进制显示存储有效数字与
-  小数位数，极小值按上游下限舍入。比较和计算仍使用 Double，精确十进制比较尚未对齐。
+  小数位数，极小值按上游下限舍入。jq_numeric_upstream.py 从 jq.test 中复用 13 条原测，
+  同时核对上游预期、退出和双流。jq_decimal_compare.py 另验 54 条比较、排序和极值。
+- 两侧都是字面量时，以符号、十进制数量级和去掉尾零的有效数字比较。临时空间随文本长度增长，
+  不按指数补零。任一侧是计算结果时仍使用 Double。混合比较可能不具传递性，极值按输入顺序
+  逐项选取，最小值相同取首项，最大值相同取末项。混合输入的排序、去重和分组仍可能与宿主不同。
   另跑原版 shtest 的 29 组直接选段及输入、原始输出与正则回归。
 - conditional_exit.py 用 error_detail 和 early_error 检查错误退出路径。先用 when 选择字符串，
   随后按条件提前退出，可能通过前端后在原生构建报 InvalidModel。复写先判断是否直接退出，
