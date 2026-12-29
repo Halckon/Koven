@@ -7,6 +7,9 @@ use lang_frontend::{
     type_checking::{UnitAggregateProjectionReceiver, UnitTypeId},
 };
 
+/// 下标接收者的字段链，以及它是否位于链末容器的元素之内。
+pub(in crate::ssa::refine::build) type IndexReceiverPath = (Vec<UnitSymbolId>, bool);
+
 /// 覆盖整个循环的来源借用。
 pub(super) struct SourceLoan {
     pub(super) loan: Slot,
@@ -169,10 +172,58 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// 是否有外围循环或 `borrow val` 正借着 `symbol` 的某个字段。
+    /// 登记下标接收者 `h.xs`、`h.g[0]` 的字段链与是否位于元素之内：求值下标期间，
+    /// 写入也只能独占兄弟字段。
+    pub(in crate::ssa::refine::build) fn note_index_receiver(
+        &mut self,
+        receiver: ExpressionId,
+        created: &[Slot],
+    ) -> Result<(), LoweringError> {
+        // 元素、Box 与临时值里的字段没有可比较的根；元素所在的容器由它自己的借用登记。
+        if let Some(&loan) = created.last()
+            && let Some(path) = self.index_receiver_path(receiver)?
+        {
+            self.index_receiver_paths.insert(loan, path);
+        }
+        Ok(())
+    }
+
+    fn index_receiver_path(
+        &self,
+        mut receiver: ExpressionId,
+    ) -> Result<Option<IndexReceiverPath>, LoweringError> {
+        // 首个下标之前的字段属于容器；其后的字段都在元素之内。
+        let mut chain = receiver;
+        let mut element = false;
+        loop {
+            receiver = self.ungrouped_expr(receiver)?;
+            receiver = match self.node(receiver)?.0 {
+                Expression::Index { receiver, .. } => {
+                    chain = receiver;
+                    element = true;
+                    receiver
+                }
+                Expression::Member { receiver, .. } => receiver,
+                _ => break,
+            };
+        }
+        let (fields, rooted) = self.field_chain(chain)?;
+        Ok(rooted.then_some((fields, element)))
+    }
+
+    fn held_index_paths(&self) -> impl Iterator<Item = &IndexReceiverPath> {
+        self.index_receiver_loans
+            .iter()
+            .filter_map(|loan| self.index_receiver_paths.get(loan))
+    }
+
+    /// 是否有外围循环、`borrow val` 或下标接收者正借着 `symbol` 的某个字段。
     pub(in crate::ssa::refine::build) fn iterates_field_of(&self, symbol: UnitSymbolId) -> bool {
         self.iterated_places()
             .any(|place| place.root() == symbol && !place.fields().is_empty())
+            || self
+                .held_index_paths()
+                .any(|(path, _)| path.len() > 1 && path[0] == symbol)
     }
 
     pub(in crate::ssa::refine::build) fn iterates_root(
@@ -185,11 +236,35 @@ impl Builder<'_, '_> {
             .is_ok_and(|symbol| self.iterates_field_of(symbol)))
     }
 
-    /// 是否有外围循环或 `borrow val` 的来源位于字段链 `chain` 之内。`this` 的字段以自身为位置的根。
+    /// 是否有外围循环、`borrow val` 或下标接收者的来源位于字段链 `chain` 之内。
     pub(in crate::ssa::refine::build) fn iterates_inside(
         &self,
         chain: ExpressionId,
     ) -> Result<bool, LoweringError> {
+        let (path, _) = self.field_chain(chain)?;
+        Ok(self.held_inside(&path)
+            || self.iterated_places().any(|place| {
+                let mut steps = std::iter::once(place.root()).chain(place.fields().iter().copied());
+                path.iter().all(|&step| steps.next() == Some(step))
+                    && (steps.next().is_some() || place.as_field_path().is_none())
+            }))
+    }
+
+    /// 独占容器 `chain` 是否会盖住下标接收者正借着的元素。
+    pub(in crate::ssa::refine::build) fn index_held_inside(
+        &self,
+        chain: ExpressionId,
+    ) -> Result<bool, LoweringError> {
+        Ok(self.held_inside(&self.field_chain(chain)?.0))
+    }
+
+    fn held_inside(&self, path: &[UnitSymbolId]) -> bool {
+        self.held_index_paths()
+            .any(|(held, element)| held.starts_with(path) && (*element || held.len() > path.len()))
+    }
+
+    /// 从根到叶的字段链，以及它是否从具名位置或 `this` 开始。`this` 的字段以自身为位置的根。
+    fn field_chain(&self, chain: ExpressionId) -> Result<(Vec<UnitSymbolId>, bool), LoweringError> {
         let mut path = Vec::new();
         let mut current = self.ungrouped_expr(chain)?;
         while let Some(field) = self.inputs.typed.aggregate_projection(self.unit(current)) {
@@ -202,18 +277,15 @@ impl Builder<'_, '_> {
             }
         }
         let (payload, span) = self.node(current)?;
-        if matches!(payload, Expression::Name | Expression::This)
+        let rooted = matches!(payload, Expression::Name | Expression::This);
+        if rooted
             && let Ok(symbol) = self.reference(span)
             && path.last() != Some(&symbol)
         {
             path.push(symbol);
         }
         path.reverse();
-        Ok(self.iterated_places().any(|place| {
-            let mut steps = std::iter::once(place.root()).chain(place.fields().iter().copied());
-            path.iter().all(|&step| steps.next() == Some(step))
-                && (steps.next().is_some() || place.as_field_path().is_none())
-        }))
+        Ok((path, rooted))
     }
 
     /// 先归还来源，再按建立的相反次序归还它的父借用。

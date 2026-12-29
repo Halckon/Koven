@@ -197,6 +197,8 @@ pub(super) struct Builder<'i, 'a> {
     interpolation_owners: Vec<(Slot, usize)>,
     /// Receiver loans for the indices enclosing the AST expression being lowered.
     index_receiver_loans: Vec<Slot>,
+    /// 上述借用中字段接收者所在的字段链（从根开始）；只有仍被持有的借用有效。
+    index_receiver_paths: BTreeMap<Slot, container_for::IndexReceiverPath>,
     // Ordinary subscripts can also enclose an index without creating a new loan.
     index_receivers: Vec<IndexReceiver>,
     /// Borrowed result/range source loans kept alive until a local `borrow val` binding ends.

@@ -375,3 +375,70 @@ fn a_borrowed_field_itself_is_not_writable() {
         "mutation conflicts with an active loan",
     );
 }
+
+/// 借着或遍历一个字段时，按下标写兄弟容器字段：旧元素立即析构，借用的内容不变。
+#[test]
+fn elements_of_a_sibling_field_stay_writable() {
+    assert_both_native_entries(
+        r#"class P(var n: Int) { deinit() { println("~${this.n}") } }
+class T(var v: Int, var p: P, var kids: MutableList<T>)
+class B(var xs: MutableList<P>, var ys: MutableList<P>, var ns: MutableList<Int>, var m: MutableMap<Int, P>)
+fun main() {
+    var t = T(1, P(1), mutableListOf(T(2, P(2), mutableListOf())))
+    borrow val q = t.p
+    t.kids[0] = T(3, P(3), mutableListOf())
+    t.kids[0].v = 4
+    t.kids[0].v += 1
+    t.kids[0].p = P(5)
+    println("${q.n} ${t.kids[0].v} ${t.kids[0].p.n}")
+    var b = B(mutableListOf(P(10), P(11)), mutableListOf(P(12)), mutableListOf(0), mutableMapOf(1 to P(13)))
+    for (x in b.xs) {
+        b.ys[0] = P(x.n + 10)
+        b.ns[0] = x.n
+        b.ns[0] += 1
+        b.m[1] = P(x.n + 20)
+        println("${x.n} ${b.ys[0].n} ${b.ns[0]}")
+    }
+    println("end")
+}
+"#,
+        b"~2\n~3\n1 5 5\n~12\n~13\n10 20 11\n~20\n~30\n11 21 12\nend\n~31\n~21\n~11\n~10\n~5\n~1\n",
+    );
+}
+
+/// 下标求值期间接收者一直被借着：读同一容器、写兄弟字段都合法，写接收者自身报 L0135。
+#[test]
+fn an_index_may_write_siblings_but_not_its_receiver() {
+    let program = r#"class H(var xs: MutableList<Int>, var ys: MutableList<Int>, var g: MutableList<MutableList<Int>>, var n: Int)
+fun empty(inout xs: MutableList<Int>): Int { xs.clear(); return 0 }
+fun wipe(inout g: MutableList<MutableList<Int>>): Int { g.clear(); return 0 }
+fun last(b: Boolean): Int {
+    var h = H(mutableListOf(1, 2), mutableListOf(3), mutableListOf(mutableListOf(4)), 0)
+    return h.xs[if (b) { h.xs.clear(); return h.xs.size } else { h.xs.size - 1 }]
+}
+fun main() {
+    var h = H(mutableListOf(1, 2), mutableListOf(3), mutableListOf(mutableListOf(4, 5)), 0)
+    println("${h.xs[if (h.n == 0) { h.ys.clear(); h.n = 1; h.n } else { 0 }]} ${h.ys.size}")
+    println("${h.g[0][if (h.n == 1) { h.xs[0] = 9; h.n = 0; 1 } else { 0 }]} ${h.xs[h.n]}")
+    println("${h.xs.getOrNull(if (h.n == 0) { h.ys.add(6); 1 } else { 0 }) ?: 8}")
+    println("${h.g[0][h.g[0].size - 1]} ${h.g[0][empty(&h.ys)]} ${last(true)} ${last(false)}")
+    var g = mutableListOf(mutableListOf(1, 2), mutableListOf(0))
+    println("${g[0][g[1][0]]} ${INDEX}")
+}
+"#;
+    assert_both_native_entries(
+        &program.replace("INDEX", "g[0][g.size - 1]"),
+        b"2 0\n5 9\n2\n5 4 0 2\n1 2\n",
+    );
+    for index in [
+        "g[0][wipe(&g)]",
+        "h.g[0][wipe(&h.g)]",
+        "h.xs[if (h.n == 0) { h.xs.clear(); 0 } else { 0 }]",
+    ] {
+        assert_check_rejects(
+            &program.replace("INDEX", index),
+            "L0135",
+            "new loan conflicts with an active loan",
+        );
+    }
+}

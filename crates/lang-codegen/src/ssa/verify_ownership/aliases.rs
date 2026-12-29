@@ -18,7 +18,11 @@ pub(in crate::ssa) mod direct_fields {
         Element(SsaTypeId, i32),
     }
 
-    pub(in crate::ssa) struct DirectFields(BTreeMap<EntityId, BTreeSet<Path>>);
+    type Paths = BTreeMap<EntityId, BTreeSet<Path>>;
+
+    /// 每个 place 与 loan 的直接路径。第二份只在函数写元素时存在：元素沿用容器所在的字段，
+    /// 因此 `b.ys[0]` 与兄弟字段 `b.xs` 仍可证明不相交；两份路径从不互相比较。
+    pub(in crate::ssa) struct DirectFields(Paths, Paths);
 
     impl DirectFields {
         pub(in crate::ssa) fn compute(
@@ -42,8 +46,19 @@ pub(in crate::ssa) mod direct_fields {
                     if loan_kind(function, base) == LoanKind::Exclusive)
                 })
             {
-                return Self(BTreeMap::new());
+                return Self(BTreeMap::new(), BTreeMap::new());
             }
+            Self(
+                Self::paths(function, roots, element_paths),
+                element_paths.map_or_else(BTreeMap::new, |_| Self::paths(function, roots, None)),
+            )
+        }
+
+        fn paths(
+            function: &Function,
+            roots: &BTreeMap<EntityId, BTreeSet<EntityId>>,
+            element_paths: Option<&Module>,
+        ) -> Paths {
             let incoming_blocks: BTreeSet<_> = function
                 .blocks
                 .iter()
@@ -54,7 +69,7 @@ pub(in crate::ssa) mod direct_fields {
                 })
                 .collect();
             let forwards = value_forwarding(function);
-            let mut paths: BTreeMap<_, BTreeSet<_>> = all_entities(function)
+            let mut paths: Paths = all_entities(function)
                 .into_iter()
                 .map(|id| (id, BTreeSet::new()))
                 .collect();
@@ -175,7 +190,7 @@ pub(in crate::ssa) mod direct_fields {
                     }
                 }
             }
-            Self(paths)
+            paths
         }
 
         fn to_kernel_path(path: Path) -> lang_codegen_kernel::direct_field_disjoint::DirectPath {
@@ -238,7 +253,11 @@ pub(in crate::ssa) mod direct_fields {
         }
 
         pub(in crate::ssa) fn disjoint(&self, left: EntityId, right: EntityId) -> bool {
-            let (Some(left), Some(right)) = (self.0.get(&left), self.0.get(&right)) else {
+            Self::disjoint_in(&self.0, left, right) || Self::disjoint_in(&self.1, left, right)
+        }
+
+        fn disjoint_in(paths: &Paths, left: EntityId, right: EntityId) -> bool {
+            let (Some(left), Some(right)) = (paths.get(&left), paths.get(&right)) else {
                 return false;
             };
             if left.len() != 1 || right.len() != 1 {

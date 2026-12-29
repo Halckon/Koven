@@ -570,7 +570,9 @@ impl Builder<'_, '_> {
         let receiver = descriptor.receiver().expression();
         let field_receiver = self.inputs.is_field_projection(receiver);
         let (owner, created, field_receivers) = if field_receiver {
-            self.field_projection_loan(receiver, self.span(receiver))?
+            let held = self.field_projection_loan(receiver, self.span(receiver))?;
+            self.note_index_receiver(receiver, &held.1)?;
+            held
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())
         } else if let Ok(symbol) = self.named_container_symbol(receiver, span) {
@@ -585,6 +587,7 @@ impl Builder<'_, '_> {
             let Some(loan) = self.element_loan(&element, self.span(receiver))? else {
                 return Ok(Lowered::Diverged);
             };
+            self.note_index_receiver(receiver, &loan.1)?;
             loan
         } else {
             let Some(owner) = self.required(receiver)? else {
@@ -680,6 +683,7 @@ impl Builder<'_, '_> {
             let (owner, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
                 .ok_or_else(|| error(LoweringErrorKind::MissingFact, span))?;
+            self.note_index_receiver(receiver, &created)?;
             reads.push(receiver);
             (owner, created, reads)
         } else if self.inputs.move_only_element(receiver).is_some() {
@@ -688,6 +692,7 @@ impl Builder<'_, '_> {
             else {
                 return Ok(None);
             };
+            self.note_index_receiver(receiver, &outer.1)?;
             outer
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())

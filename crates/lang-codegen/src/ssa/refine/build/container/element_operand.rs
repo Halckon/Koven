@@ -191,6 +191,7 @@ impl Builder<'_, '_> {
             let Some(loan) = self.element_loan(&parent, self.span(receiver))? else {
                 return Ok(None);
             };
+            self.note_index_receiver(receiver, &loan.1)?;
             loan
         } else if self
             .inputs
@@ -202,6 +203,7 @@ impl Builder<'_, '_> {
             let (loan, created, mut reads) = self
                 .borrowed_string_field_loan(receiver, container_ty, span)?
                 .ok_or_else(|| error(LoweringErrorKind::UnsupportedNode, span))?;
+            self.note_index_receiver(receiver, &created)?;
             reads.push(receiver);
             (loan, created, reads)
         } else {

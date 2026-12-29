@@ -7,6 +7,7 @@ mod named_range_return;
 mod retained_provider;
 mod selected_owned_loop;
 use selected_owned_loop::FirstDelivery;
+pub(super) use source_loan::IndexReceiverPath;
 use source_loan::SourceLoan;
 mod sequential_cursor;
 mod source_loan;
