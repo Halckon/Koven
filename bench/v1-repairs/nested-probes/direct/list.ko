@@ -1,0 +1,7 @@
+class Descriptor(val live: MutableList<Int>)
+class Replay(val meta: Descriptor)
+fun emit(live: MutableList<Int>): Unit = println(live.size.toString())
+fun main(): Unit {
+    val catalog = Replay(Descriptor(mutableListOf(1)))
+    emit(catalog.meta.live)
+}

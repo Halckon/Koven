@@ -1,0 +1,8 @@
+class Descriptor(val live: Cell)
+class Replay(val meta: Descriptor)
+fun emit(live: Cell): Unit = println(live.size.toString())
+fun main(): Unit {
+    val catalog = Replay(Descriptor(Cell(1)))
+    emit(catalog.meta.live)
+}
+class Cell(val size: Int)

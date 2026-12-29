@@ -1,0 +1,11 @@
+class Peer(var submitted: Boolean) {
+    inout fun poll(): Unit { this.submitted = true }
+}
+
+fun main(): Unit {
+    var peers = mutableListOf(Peer(false))
+    var peer = peers.removeAt(0)
+    peer.poll()
+    peers.add(peer)
+    println("${peers[0].submitted}")
+}

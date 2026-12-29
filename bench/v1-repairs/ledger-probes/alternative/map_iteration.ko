@@ -1,0 +1,12 @@
+fun show(sums: MutableMap<String,Long>): Unit {
+    for ((symbol,n) in sums) {
+        println(symbol)
+        println(n.toString())
+    }
+}
+
+fun main(): Unit {
+    var sums: MutableMap<String,Long> = mutableMapOf()
+    sums["USD"] = 12L
+    show(sums)
+}

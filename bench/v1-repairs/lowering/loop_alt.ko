@@ -1,0 +1,9 @@
+fun choose(x: Int): Int {
+    while (true) {
+        if (x == 0) return 0
+        break
+    }
+    return 1
+}
+
+fun main(): Unit { println(choose(1).toString()) }

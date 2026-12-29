@@ -1,0 +1,427 @@
+--- a/text/src/jq/builtin.ko
++++ b/text/src/jq/builtin.ko
+@@ -199,7 +199,7 @@
+         var hi = p.size(x)
+         while (lo < hi) {
+             val mid = (lo+hi)/2
+-            val c = compare(p,p.at(x,mid),v)
++            val c = compareJson(p,p.at(x,mid),v,true)
+             if (c == 0) return p.int(mid)
+             if (c < 0) lo = mid+1
+             else hi = mid
+--- a/text/src/jq/collections.ko
++++ b/text/src/jq/collections.ko
+@@ -1,5 +1,4 @@
+ package jq
+-import koven.algorithms.*
+ import koven.text.*
+
+ fun entries(inout p: Pool, x: Int): Int {
+@@ -16,22 +15,28 @@
+
+ fun transform(inout p: Pool, name: String, x: Int): Int {
+     if (name == "to_entries") return entries(&p,x)
+-    val rows = p.list(x)
+     if (name == "from_entries") {
+         var names: MutableList<String> = mutableListOf()
+         var data = empty()
+-        for (entry in rows) {
+-            var key = p.get(entry,"key")
+-            if (key < 0) key = p.get(entry,"Key")
+-            if (key < 0) key = p.get(entry,"name")
+-            if (key < 0) key = p.get(entry,"Name")
+-            if (key < 0 || p.kind(key) != 4) return p.fail("Cannot use non-string as object key")
++        val entries = iterate(&p,x)
++        if (halted(p)) return -1
++        val keyField = p.str("key")
++        for (entry in entries) {
++            // Key aliases use //, but an explicit null or false value wins.
++            var key = index(&p,entry,keyField)
++            if (key < 0) return -1
++            if (!truth(key)) key = p.get(entry,"Key")
++            if (!truth(key)) key = p.get(entry,"name")
++            if (!truth(key)) key = p.get(entry,"Name")
++            if (key < 0) key = 0
++            if (p.kind(key) != 4) return p.fail("Cannot use "+describe(p,key)+" as object key")
+             var value = p.get(entry,"value")
+             if (value < 0) value = p.get(entry,"Value")
+             put(&names,&data,p.text(key),if (value < 0) 0 else value)
+         }
+         return p.obj(names,data)
+     }
++    val rows = p.list(x)
+     var width = 0
+     for (row in rows) {
+         if (p.size(row) > width) width = p.size(row)
+@@ -78,38 +83,36 @@
+     return one(result)
+ }
+
+-fun permutation(p: Pool, keys: MutableList<Int>): MutableList<Int> {
+-    var ids = empty()
+-    var ordered = true
+-    var i = 0
+-    while (i < keys.size) {
+-        ids.add(i)
+-        if (ordered && i > 0 && compare(p,keys[i-1],keys[i]) > 0) ordered = false
+-        i = i+1
+-    }
+-    // Preserve input order when every adjacent pair is already ordered.
+-    if (ordered) return ids
+-    ids.sortWith { a,b ->
+-        val cmp = compare(p,keys[a],keys[b])
+-        if (cmp == 0) a-b else cmp
+-    }
+-    return ids
+-}
+-
+ // Materialize each sort key once. A key may itself be a multi-value stream.
+ fun order(t: MutableList<Node>, n: Node, inout p: Pool, x: Int, env: Int): MutableList<Int> {
+     val name = n.name.clone()
++    val extreme = name.startsWith("min") || name.startsWith("max")
++    val direct = name == "sort" || name == "min" || name == "max"
++    if (direct && p.kind(x) != 5) {
++        val label = describe(p,x)
++        if (extreme) return one(p.fail(label+" and "+label+" cannot be iterated over"))
++        return one(p.fail(label+" cannot be sorted, as it is not an array"))
++    }
++    // The _by functions evaluate map([f]) before checking the input
++    // type. A failing key takes priority over the object type error.
+     val data = iterate(&p,x)
++    if (halted(p)) return empty()
+     var keys = empty()
+     for (v in data) {
+-        if (argc(n) == 0) keys.add(v)
++        if (direct || (name == "unique" && p.kind(x) == 5)) keys.add(v)
+         else {
+-            val items = eval(t,arg(n,0),&p,v,env)
++            val items = if (name == "unique") one(v) else eval(t,arg(n,0),&p,v,env)
+             if (halted(p)) return empty()
+             keys.add(p.array(items))
+         }
+     }
+-    if (name == "min" || name == "min_by" || name == "max" || name == "max_by") {
++    if (p.kind(x) != 5) {
++        val grouped = p.array(keys)
++        val prefix = describe(p,x)+" and "+describe(p,grouped)
++        if (extreme) return one(p.fail(prefix+" cannot be iterated over"))
++        return one(p.fail(prefix+" cannot be sorted, as they are not both arrays"))
++    }
++    if (extreme) {
+         if (keys.size == 0) return one(0)
+         // jq scans in input order. A computed value can tie two distinct
+         // literals, so sorting first may change the chosen element.
+@@ -117,7 +120,7 @@
+         var best = 0
+         var next = 1
+         while (next < keys.size) {
+-            val cmp = compare(p,keys[next],keys[best])
++            val cmp = compareJson(p,keys[next],keys[best],true)
+             if ((cmp < 0) == minimum) best = next
+             next = next+1
+         }
+--- a/text/src/jq/context.ko
++++ b/text/src/jq/context.ko
+@@ -3,9 +3,9 @@
+ import koven.time.systemNow
+
+ class Context(var libraries: MutableList<String>, var cwd: String, var executable: String,
+-              var files: MutableList<Int>, var lines: MutableList<Int>, var last: Int, var line: Int)
++              var files: MutableList<Int>, var lines: MutableList<Int>, var last: Int, var line: Int, val darwin: Boolean)
+
+-fun environment(): Context = Context(mutableListOf(),"","",empty(),empty(),0,0)
++fun environment(darwin: Boolean): Context = Context(mutableListOf(),"","",empty(),empty(),0,0,darwin)
+
+ fun searchList(inout p: Pool): Int {
+     if (p.context.libraries.size == 0) {
+--- a/text/src/jq/main.ko
++++ b/text/src/jq/main.ko
+@@ -351,8 +351,12 @@
+     return Ok(if (values.size == 0) -1 else values[values.size-1])
+ }
+
+-public fun run(args: Array<String>): Result<Unit,IoError> {
+-    var p = pool()
++// jq delegates ordering to host qsort. Select once for the whole process.
++public fun run(args: Array<String>): Result<Unit,IoError> = executeJq(args,false)
++public fun runDarwin(args: Array<String>): Result<Unit,IoError> = executeJq(args,true)
++
++fun executeJq(args: Array<String>, darwin: Boolean): Result<Unit,IoError> {
++    var p = pool(darwin)
+     val o = options(args,&p)
+     if (o.flag("X")) return runTests(o,p)
+     var syntax = parser(o.filter)
+--- a/text/src/jq/operators.ko
++++ b/text/src/jq/operators.ko
+@@ -19,9 +19,14 @@
+ }
+
+ fun describe(p: Pool, x: Int): String {
+-    val text = json(p,x).toCharArray()
+-    val valText = if (text.size > 14) segment(text,0,11)+"..." else segment(text,0,text.size)
+-    return typeName(p.kind(x))+" ("+valText+")"
++    val text = json(p,x)
++    val name = typeName(p.kind(x))
++    if (text.byteLength() <= 14) return name+" ("+text+")"
++    // jq keeps 11 bytes plus ... in its 15-byte error buffer. A partial
++    // UTF-8 scalar at the end of the prefix becomes one replacement character.
++    val bytes = text.toBytes()
++    val prefix = Array<UByte>(11) { i -> bytes[i] }
++    return name+" ("+unicode(prefix,true)+"...)"
+ }
+
+ fun slice(inout p: Pool, x: Int, a: Int, b: Int): Int {
+@@ -71,7 +76,7 @@
+
+ fun iterate(inout p: Pool, x: Int): MutableList<Int> {
+     if (p.kind(x) >= 5) return p.list(x)
+-    val e = p.fail("Cannot iterate over "+typeName(p.kind(x))+" ("+json(p,x)+")")
++    val e = p.fail("Cannot iterate over "+describe(p,x))
+     return empty()
+ }
+
+@@ -190,7 +195,7 @@
+
+ fun binary(inout p: Pool, op: String, x: Int, y: Int): Int {
+     if (precedence(op) == 8) {
+-        val c = compare(p,x,y)
++        val c = compareJson(p,x,y,op != "==" && op != "!=")
+         if (op == "==") return boolean(c == 0)
+         if (op == "!=") return boolean(c != 0)
+         if (op == "<=") return boolean(c <= 0)
+--- /dev/null
++++ b/text/src/jq/ordering.ko
+@@ -0,0 +1,162 @@
++package jq
++import koven.algorithms.*
++
++// jq uses input position to break ties. With a computed binary64 result
++// between two precise literals the comparison can be non-transitive.
++// The order of comparisons then matters, even for adjacent ordered keys.
++// Keep comparator direction explicit. jq orders a NaN before a NaN,
++// so reversing the arguments is not equivalent to reversing the sign.
++fun keyOrder(p: Pool, keys: MutableList<Int>, a: Int, b: Int): Int {
++    val c = compareJson(p,keys[a],keys[b],true)
++    return if (c == 0) a-b else c
++}
++
++// Model the Linux reference's top-down merge with a single index buffer.
++fun mergeKeys(p: Pool, keys: MutableList<Int>, inout ids: MutableList<Int>,
++              inout scratch: MutableList<Int>, start: Int, end: Int): Unit {
++    if (end-start < 2) return
++    val middle = start+(end-start)/2
++    mergeKeys(p,keys,&ids,&scratch,start,middle)
++    mergeKeys(p,keys,&ids,&scratch,middle,end)
++    var left = start
++    var right = middle
++    var i = start
++    while (left < middle && right < end) {
++        if (keyOrder(p,keys,ids[left],ids[right]) > 0) {
++            scratch[i] = ids[right]
++            right = right+1
++        } else {
++            scratch[i] = ids[left]
++            left = left+1
++        }
++        i = i+1
++    }
++    while (left < middle) {
++        scratch[i] = ids[left]
++        i = i+1
++        left = left+1
++    }
++    // The remaining right tail is already in place.
++    var j = start
++    while (j < i) {
++        ids[j] = scratch[j]
++        j = j+1
++    }
++}
++
++// The Darwin reference uses insertion on short runs and after a clean
++// partition. The latter trial stops if it has to move too many entries.
++fun insertKeys(p: Pool, keys: MutableList<Int>, inout ids: MutableList<Int>,
++               start: Int, end: Int, budget: Int): Boolean {
++    var i = start+1
++    var moves = 0
++    while (i < end) {
++        var j = i
++        while (j > start && keyOrder(p,keys,ids[j-1],ids[j]) > 0) {
++            ids.swap(j,j-1)
++            moves = moves+1
++            if (moves > budget) return false
++            j = j-1
++        }
++        i = i+1
++    }
++    return true
++}
++
++fun medianKey(p: Pool, keys: MutableList<Int>, ids: MutableList<Int>, a: Int, b: Int, c: Int): Int {
++    if (keyOrder(p,keys,ids[a],ids[b]) < 0) {
++        if (keyOrder(p,keys,ids[b],ids[c]) < 0) return b
++        return if (keyOrder(p,keys,ids[a],ids[c]) < 0) c else a
++    }
++    if (keyOrder(p,keys,ids[b],ids[c]) > 0) return b
++    return if (keyOrder(p,keys,ids[a],ids[c]) < 0) a else c
++}
++
++fun pivotKey(p: Pool, keys: MutableList<Int>, ids: MutableList<Int>, start: Int, end: Int): Int {
++    val size = end-start
++    val mid = start+size/2
++    val last = end-1
++    if (size <= 40) return medianKey(p,keys,ids,start,mid,last)
++    val step = size/8
++    val a = medianKey(p,keys,ids,start,start+step,start+2*step)
++    val b = medianKey(p,keys,ids,mid-step,mid,mid+step)
++    val c = medianKey(p,keys,ids,last-2*step,last-step,last)
++    return medianKey(p,keys,ids,a,b,c)
++}
++
++fun partitionKeys(p: Pool, keys: MutableList<Int>, inout ids: MutableList<Int>,
++                  low: Int, high: Int, remaining: Int): Unit {
++    var depth = remaining
++    var start = low
++    var end = high
++    while (end-start >= 8) {
++        // Bound partition work on skewed inputs. Only the outstanding
++        // range needs a buffer for the standard library heap sort.
++        if (depth == 0) {
++            var tail = empty()
++            var i = start
++            while (i < end) {
++                tail.add(ids[i])
++                i = i+1
++            }
++            tail.sortWith { a,b -> keyOrder(p,keys,a,b) }
++            i = start
++            while (i < end) {
++                ids[i] = tail[i-start]
++                i = i+1
++            }
++            return
++        }
++        depth = depth-1
++        val at = pivotKey(p,keys,ids,start,end)
++        val pivot = ids[at]
++        ids.swap(start,at)
++        var left = start+1
++        var right = end-1
++        var moved = false
++        while (left <= right) {
++            while (left <= right && keyOrder(p,keys,ids[left],pivot) < 0) { left = left+1 }
++            while (left <= right && keyOrder(p,keys,ids[right],pivot) > 0) { right = right-1 }
++            if (left > right) break
++            ids.swap(left,right)
++            moved = true
++            left = left+1
++            right = right-1
++        }
++        ids.swap(start,right)
++        if (!moved && insertKeys(p,keys,&ids,start,end,(end-start)/4+1)) return
++        // Recurse only into the smaller partition to bound stack depth.
++        if (right-start < end-right-1) {
++            partitionKeys(p,keys,&ids,start,right,depth)
++            start = right+1
++        } else {
++            partitionKeys(p,keys,&ids,right+1,end,depth)
++            end = right
++        }
++    }
++    // At most seven entries remain. Finish the short run without a cutoff.
++    val sorted = insertKeys(p,keys,&ids,start,end,2147483647)
++}
++
++fun permutation(p: Pool, keys: MutableList<Int>): MutableList<Int> {
++    var ids = empty()
++    var i = 0
++    while (i < keys.size) {
++        ids.add(i)
++        i = i+1
++    }
++    if (p.context.darwin) {
++        var depth = 0
++        var n = keys.size
++        while (n > 1) {
++            depth = depth+2
++            n = n/2
++        }
++        partitionKeys(p,keys,&ids,0,keys.size,depth)
++    } else {
++        var scratch = empty()
++        while (scratch.size < keys.size) { scratch.add(0) }
++        mergeKeys(p,keys,&ids,&scratch,0,keys.size)
++    }
++    return ids
++}
+--- a/text/src/jq/tests.ko
++++ b/text/src/jq/tests.ko
+@@ -14,10 +14,10 @@
+ }
+
+ fun testFilter(program: String, root: String, environment: String, failure: String,
+-               lines: Array<String>, inputLine: Int, end: Int): Int {
++               lines: Array<String>, inputLine: Int, end: Int, darwin: Boolean): Int {
+     // Each filter gets a fresh JSON pool, parser, lexical bindings and
+     // input cursor. Evaluate actual results before parsing the golden.
+-    var p = pool()
++    var p = pool(darwin)
+     p.root = root.clone()
+     val variables = parseJson(&p,environment)
+     val env = p.bind(-1,"$ENV",variables,-1,-1)
+@@ -135,7 +135,7 @@
+         if (failure == "") {
+             while (i < lines.size && !emptyLine(lines[i])) { i = i+1 }
+         }
+-        val status = testFilter(program,args.root,environment,failure,lines,first,i)
++        val status = testFilter(program,args.root,environment,failure,lines,first,i,args.context.darwin)
+         if (status < 0) malformed = malformed+1
+         if (status <= 0) failed = failed+1
+         failure = ""
+--- a/text/src/jq/value.ko
++++ b/text/src/jq/value.ko
+@@ -143,12 +143,12 @@
+     borrow fun closure(i: Int): Int = this.bindings[i].captured
+ }
+
+-fun pool(): Pool {
++fun pool(darwin: Boolean): Pool {
+     var values: MutableList<Json> = mutableListOf()
+     values.add(primitive(0,"null",0.0))
+     values.add(primitive(1,"false",0.0))
+     values.add(primitive(2,"true",1.0))
+-    return Pool(values,mutableListOf(),-1,0,0,-1,empty(),0,".",-1,arrayOf<String>(),environment())
++    return Pool(values,mutableListOf(),-1,0,0,-1,empty(),0,".",-1,arrayOf<String>(),environment(darwin))
+ }
+
+ fun typeName(kind: Int): String {
+@@ -160,8 +160,12 @@
+     return "object"
+ }
+
+-fun compare(p: Pool, x: Int, y: Int): Int {
+-    if (x == y) return 0
++// jv_equal short-circuits shared containers, while jv_cmp still visits
++// their elements. They can disagree if a shared subtree contains NaN.
++fun compare(p: Pool, x: Int, y: Int): Int = compareJson(p,x,y,false)
++
++fun compareJson(p: Pool, x: Int, y: Int, ordering: Boolean): Int {
++    if (x == y && (!ordering || p.kind(x) < 5)) return if (isNan(p,x)) -1 else 0
+     val kind = p.kind(x)
+     if (kind != p.kind(y)) return kind-p.kind(y)
+     if (kind <= 2) return 0
+@@ -180,12 +184,12 @@
+         }
+         if (p.size(x) != p.size(y)) return p.size(x)-p.size(y)
+         for (k in a) {
+-            val order = compare(p,p.get(x,k),p.get(y,k))
++            val order = compareJson(p,p.get(x,k),p.get(y,k),ordering)
+             if (order != 0) return order
+         }
+     } else {
+         while (i < n) {
+-            val order = compare(p,p.at(x,i),p.at(y,i))
++            val order = compareJson(p,p.at(x,i),p.at(y,i),ordering)
+             if (order != 0) return order
+             i = i+1
+         }
