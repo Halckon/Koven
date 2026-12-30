@@ -20,15 +20,26 @@ impl CFnAbiPlan {
                     param.ty.expect("scalar inout param").c_type_name(),
                     param.name
                 ),
+                CParamPassing::NullableScalarPtr => format!(
+                    "const {} *{}",
+                    param.ty.expect("nullable scalar param").c_type_name(),
+                    param.name
+                ),
                 CParamPassing::StringView => {
                     format!("const uint8_t *{0}_ptr, size_t {0}_len", param.name)
                 }
             })
             .collect();
-        if self.result == CResultPlan::StringBuffer {
-            parts.push("uint8_t *out_ptr".to_owned());
-            parts.push("size_t out_cap".to_owned());
-            parts.push("size_t *out_len".to_owned());
+        match self.result {
+            CResultPlan::StringBuffer => {
+                parts.push("uint8_t *out_ptr".to_owned());
+                parts.push("size_t out_cap".to_owned());
+                parts.push("size_t *out_len".to_owned());
+            }
+            CResultPlan::NullableScalarOut { ty } => {
+                parts.push(format!("{} *out_val", ty.c_type_name()));
+            }
+            CResultPlan::Void | CResultPlan::Direct { .. } => {}
         }
         let params = if parts.is_empty() {
             "void".to_owned()

@@ -402,3 +402,60 @@ fn c_export_wrappers_emit_v03_char_unicode_validation_and_inout_slot_ir() {
         assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
     }
 }
+
+#[test]
+fn c_export_wrappers_emit_v03_nullable_scalar_param_and_out_val_ir() {
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source("v03_nullable.ko", "fun id_opt_char(c: Char?): Char? = c\n")
+        .expect("source");
+    let origin = Origin::Source(sources.span(src, 0, 12).expect("span"));
+    let mut program = Program::default();
+    let mid = program.add_module("v03_nullable_lib");
+    let module = program.module_mut(mid).expect("module");
+    let char_ty = module.intern_type(SsaTypeKind::Char);
+    let opt_char_ty = module.intern_type(SsaTypeKind::InlineNullable {
+        inner: char_ty,
+        niche: false,
+    });
+
+    let id = module
+        .add_function("id_opt_char", vec![opt_char_ty], origin.clone())
+        .expect("fn");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f
+            .add_block(vec![EntityType::Value(opt_char_ty)], origin.clone())
+            .expect("entry");
+        let arg = value(f.block(entry).expect("b").parameters[0]);
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return { values: vec![arg] },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::host().expect("host"),
+        module,
+        &[CExportSpec::renamed("id_opt_char", "c_id_opt_char")],
+    )
+    .expect("plan");
+    assert!(plan.has_nullable_scalar_return());
+    assert!(plan.has_char_input());
+    assert!(plan.uses_bool());
+    let ir = render_verified_library_program_with_debug(&program, &sources, &plan)
+        .expect("verified nullable scalar IR");
+    for needle in [
+        "define zeroext i1 @c_id_opt_char(ptr %arg0, ptr %out_val)",
+        "null out_val pointer passed to C ABI nullable scalar return",
+        "invalid Unicode scalar value passed to C ABI Char parameter",
+        "extractvalue %koven.nullable.",
+        "ret i1 %ret_present",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(!ir.contains("ptr nonnull %arg0"), "{ir}");
+    assert_diagnostic!(!ir.contains("ptr nonnull %out_val"), "{ir}");
+}
