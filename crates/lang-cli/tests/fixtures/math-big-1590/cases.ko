@@ -140,12 +140,46 @@ fun main() {
     line("limit multiply", showInt(bi(digits(60000)).multiply(bi(digits(60000)))))
     line("limit rescale", showDec(bd(digits(99999)).rescale(5, RoundingMode.Down)))
     line("int toBigDecimal", showDec(bi("-42").toBigDecimal().divide(bd("8"), 3, RoundingMode.Unnecessary)))
+    // PR #1018 审查：相消后的差也受位数上限约束；商必然超限时在放大与分配前返回。
+    val eps = take(BigDecimal.fromParts(bi("1"), 100000))
+    line("2-eps", digitsOf(bd("2").subtract(eps)))
+    line("eps-2", digitsOf(eps.subtract(bd("2"))))
+    line("2+(-eps)", digitsOf(bd("2").add(eps.negate())))
+    line("-eps+2", digitsOf(eps.negate().add(bd("2"))))
+    line("1-eps", digitsOf(bd("1").subtract(eps)))
+    line("max/1 scale max", digitsOf(bd(digits(100000)).divide(bd("1"), 100000, RoundingMode.Down)))
+    line("nines/0.9 borderline", digitsOf(bd(nines(100000)).divide(bd("0.9"), 0, RoundingMode.Down)))
+    line("pow/0.9 borderline ok", digitsOf(bd(power(99999)).divide(bd("0.9"), 0, RoundingMode.Down)))
 }
 
 fun digits(n: Int): String = buildString { sb ->
     var i = 0
     while (i < n) {
         sb.append(if (i == 0) 9 else i % 10)
+        i = i + 1
+    }
+}
+
+// 结果系数的十进制位数与 scale；错误照常显示。
+fun digitsOf(r: Result<BigDecimal, MathError>): String = when (r) {
+    is Ok -> "digits=" + "${r.success.unscaledValue().abs().toString().byteLength()}" + " scale=" + "${r.success.scale()}"
+    is Err -> "Err(" + r.error.toString() + ")"
+}
+
+fun nines(n: Int): String = buildString { sb ->
+    var i = 0
+    while (i < n) {
+        sb.append(9)
+        i = i + 1
+    }
+}
+
+// 10^n 的十进制文本。
+fun power(n: Int): String = buildString { sb ->
+    sb.append(1)
+    var i = 0
+    while (i < n) {
+        sb.append(0)
         i = i + 1
     }
 }

@@ -387,14 +387,14 @@ public value class BigDecimal(private val negative: Boolean, private val limbs: 
         }
         val negative = this.negative != other.negative
         val k = targetScale + other.decimals - this.decimals
-        if (k >= 0) {
-            if (this.limbs.size > 0 && magDigits(this.limbs) + k > 2 * maxDigits()) {
-                return Err(MathError.LimitExceeded)
-            }
-            return decRoundedQuotient(negative, magMulPow10(this.limbs, k), other.limbs, targetScale, rounding)
-        }
-        if (magDigits(other.limbs) - k > 2 * maxDigits()) {
+        // 放大前按位数判断：被除数 n 位、除数 d 位时商至少 n - d 位，超过上限则不分配、不计算。
+        val numDigits = if (k >= 0 && this.limbs.size > 0) magDigits(this.limbs) + k else magDigits(this.limbs)
+        val denDigits = if (k >= 0) magDigits(other.limbs) else magDigits(other.limbs) - k
+        if (numDigits > 2 * maxDigits() || denDigits > 2 * maxDigits() || numDigits - denDigits > maxDigits()) {
             return Err(MathError.LimitExceeded)
+        }
+        if (k >= 0) {
+            return decRoundedQuotient(negative, magMulPow10(this.limbs, k), other.limbs, targetScale, rounding)
         }
         return decRoundedQuotient(negative, this.limbs, magMulPow10(other.limbs, -k), targetScale, rounding)
     }
@@ -460,16 +460,23 @@ private fun decAddSigned(
     if (c == 0) {
         return Ok(BigDecimal(false, MutableList<Int>(), scale))
     }
-    if (c > 0) {
-        return Ok(BigDecimal(an, magSub(x, y), scale))
+    // 对齐后的操作数可比上限多一位，相消后的差同样要检查位数。
+    val negative = if (c > 0) an else bn
+    val d = if (c > 0) magSub(x, y) else magSub(y, x)
+    if (magDigits(d) > maxDigits()) {
+        return Err(MathError.LimitExceeded)
     }
-    return Ok(BigDecimal(bn, magSub(y, x), scale))
+    return Ok(BigDecimal(negative, d, scale))
 }
 
 // |num| / |den|，按 negative 决定的方向舍入；den 非零。
 private fun decRoundedQuotient(
     negative: Boolean, num: MutableList<Int>, den: MutableList<Int>, scale: Int, rounding: RoundingMode
 ): Result<BigDecimal, MathError> {
+    // 商位数恰在临界时精确比较：商不小于 10^max 当且仅当 num >= den × 10^max；舍入进位另在末尾检查。
+    if (magDigits(num) - magDigits(den) >= maxDigits() && magCompare(num, magMulPow10(den, maxDigits())) >= 0) {
+        return Err(MathError.LimitExceeded)
+    }
     val (first, second) = magDivRem(num, den)
     var q = first
     if (second.size > 0) {

@@ -54,3 +54,11 @@ limit digits	Err(number size limit exceeded) 100000
 limit multiply	Err(number size limit exceeded)
 limit rescale	Err(number size limit exceeded)
 int toBigDecimal	-5.250
+2-eps	Err(number size limit exceeded)
+eps-2	Err(number size limit exceeded)
+2+(-eps)	Err(number size limit exceeded)
+-eps+2	Err(number size limit exceeded)
+1-eps	digits=100000 scale=100000
+max/1 scale max	Err(number size limit exceeded)
+nines/0.9 borderline	Err(number size limit exceeded)
+pow/0.9 borderline ok	digits=100000 scale=0
