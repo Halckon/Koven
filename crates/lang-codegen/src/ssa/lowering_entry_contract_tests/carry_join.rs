@@ -84,17 +84,7 @@ fn paired_multiple_normal_exits_keep_zero_column_merge() {
 fn paired_pending_value_joins_compare_complete_incoming_signatures() {
     let mut failures = Vec::new();
     for same in [false, true] {
-        let tail = if same { "first" } else { "0" };
-        let call = format!("take(first, if (flag) {{ first }} else {{ {tail} }})");
-        let body = if same {
-            format!("{{ val value = {call}; return take(first, value) }}")
-        } else {
-            format!("= {call}")
-        };
-        let text = format!(
-            "package pair\nfun take(own first: Int, own second: Int): Int = first\n\
-             fun entry(own first: Int, own flag: Boolean): Int {body}"
-        );
+        let text = pending_value_source(same);
         let kinds = std::cell::RefCell::new(Vec::new());
         let observe = |sources: &SourceMap,
                        parsed: &ParsedFile,
@@ -132,6 +122,147 @@ fn paired_pending_value_joins_compare_complete_incoming_signatures() {
         );
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn pending_value_source(same: bool) -> String {
+    let tail = if same { "first" } else { "0" };
+    let call = format!("take(first, if (flag) {{ first }} else {{ {tail} }})");
+    let body = if same {
+        format!("{{ val value = {call}; return take(first, value) }}")
+    } else {
+        format!("= {call}")
+    };
+    format!(
+        "package pair\nfun take(own first: Int, own second: Int): Int = first\n\
+             fun entry(own first: Int, own flag: Boolean): Int {body}"
+    )
+}
+
+#[test]
+#[ignore = "finite D10 ordinary carry-join diagnostic; legacy parity remains required"]
+fn original_pending_value_joins_observe_ordinary_routes_and_structure() {
+    use crate::ssa::unit_lower::compatibility_census::observe;
+    use lang_frontend::name_resolution::SourceUnitInput;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut failures = Vec::new();
+    let mut outcomes = 0;
+    for same in [false, true] {
+        let text = pending_value_source(same);
+        for entry_first in [false, true] {
+            let (sources, (source, parsed), (other_source, other)) =
+                products::paired_sources(&text, entry_first);
+            let entry = SourceUnitInput::new("root", "pair/entry.ko", source, &parsed);
+            let foreign = SourceUnitInput::new("root", "other/entry.ko", other_source, &other);
+            let expected = function_span(&sources, &parsed, "entry");
+            let take = function_span(&sources, &parsed, "take");
+            let mut baseline_events = None;
+            let mut baseline_relations = None;
+            for (layout, inputs) in [
+                (
+                    "rooted",
+                    vec![SourceUnitInput::new(
+                        "root",
+                        "pair/entry.ko",
+                        source,
+                        &parsed,
+                    )],
+                ),
+                ("other-entry", vec![foreign, entry]),
+                (
+                    "entry-other",
+                    vec![
+                        SourceUnitInput::new("root", "pair/entry.ko", source, &parsed),
+                        SourceUnitInput::new("root", "other/entry.ko", other_source, &other),
+                    ],
+                ),
+            ] {
+                outcomes += 1;
+                let label =
+                    format!("carry-join same={same} entry-first={entry_first} layout={layout}");
+                // Catch *inside* the route observer, so its real TLS scope always closes.
+                let (result, routes) = observe(|| {
+                    catch_unwind(AssertUnwindSafe(|| {
+                        products::unit_product(&sources, &inputs, false)
+                    }))
+                });
+                let Ok((program, entry, modes)) = result else {
+                    eprintln!(
+                        "{label} FAIL: original product admission/lowering/SSA assertion (see panic)"
+                    );
+                    failures.push(label);
+                    continue;
+                };
+                let module = program.module(entry.module()).unwrap();
+                let mut route_ok = true;
+                let mut identity_ok = true;
+                for (name, span) in [("entry", expected), ("take", take)] {
+                    let found = module
+                        .functions
+                        .iter()
+                        .filter(|f| f.origin == Origin::Source(span))
+                        .collect::<Vec<_>>();
+                    let [function] = found.as_slice() else {
+                        eprintln!(
+                            "{label} FAIL: {name} actual source instance count {}",
+                            found.len()
+                        );
+                        identity_ok = false;
+                        continue;
+                    };
+                    let key = (function.name.clone(), span.start(), span.end());
+                    let actual = routes
+                        .iter()
+                        .filter_map(|(&route, rows)| rows.contains(&key).then_some(route))
+                        .collect::<Vec<_>>();
+                    eprintln!(
+                        "{label} route {name} {:?} {span:?}: {actual:?}",
+                        function.id()
+                    );
+                    route_ok &= actual == ["refine"];
+                    identity_ok &= name != "entry" || function.id() == entry;
+                }
+                // The original event query includes real LLVM verification.
+                // Perform it only once, and distinguish failure from the later
+                // topology observation.
+                let observed = catch_unwind(AssertUnwindSafe(|| events(&sources, &program, entry)));
+                let Ok(observed) = observed else {
+                    eprintln!("{label} FAIL: original event query / LLVM (see panic)");
+                    failures.push(label);
+                    continue;
+                };
+                let structural = catch_unwind(AssertUnwindSafe(|| {
+                    assert!(observed.is_empty(), "original scalar events remain empty");
+                    let relations = string_relations(&sources, &program, entry);
+                    if layout == "rooted" {
+                        baseline_events = Some(observed);
+                        baseline_relations = Some(relations);
+                    } else {
+                        assert_eq!(baseline_events.as_ref(), Some(&observed));
+                        assert_eq!(baseline_relations.as_ref(), Some(&relations));
+                    }
+                    scalar_join(&sources, &parsed, &program, entry, modes.as_deref(), same);
+                }));
+                if !identity_ok {
+                    eprintln!("{label} FAIL: exact source instance/entry identity");
+                    failures.push(label);
+                } else if route_ok && structural.is_ok() {
+                    eprintln!("{label} PASS: ordinary Refine, SSA/LLVM and original join oracle");
+                } else {
+                    eprintln!(
+                        "{label} OBSERVED (nonpass): route_ok={route_ok} original_structure={}",
+                        structural.is_ok()
+                    );
+                    failures.push(label);
+                }
+            }
+        }
+    }
+    assert_eq!(outcomes, 12);
+    assert!(
+        failures.is_empty(),
+        "ordinary carry-join diagnostic nonpass: {failures:?}"
+    );
 }
 
 fn observe_products(
