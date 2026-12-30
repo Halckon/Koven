@@ -158,7 +158,7 @@ impl Builder<'_, '_> {
     /// 交换两个互不重叠的位置；`loans` 中直指位置的独占借用随交换结束。
     fn exchange_reach(
         &mut self,
-        loans: &mut Vec<OwnerLoan>,
+        loans: &mut [OwnerLoan],
         left: Reach,
         right: Reach,
         target: SsaTypeId,
@@ -201,7 +201,7 @@ impl Builder<'_, '_> {
     /// 取得随交换结束的独占借用；形参自身的借用须保留，因此另行再借一次。
     pub(super) fn take_place_loan(
         &mut self,
-        loans: &mut Vec<OwnerLoan>,
+        loans: &mut [OwnerLoan],
         loan: Slot,
         source: Option<LoanSource>,
         target: SsaTypeId,

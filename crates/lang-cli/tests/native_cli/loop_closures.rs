@@ -699,21 +699,21 @@ fun main() { val c = C(F.On("a")); val o = F.On("a"); when (c.f) { o -> println(
     );
 }
 
-/// 仍未实现的相邻写法在编译期拒绝，不产生输出。
+/// 判空后的 `inout` 容器：元素作共享接收者，`when` 的非空分支改写（SPEC-1575 接通）。
 #[test]
-fn unsupported_neighbours_fail_without_output() {
-    rejected(
+fn inout_nullable_neighbours_read_and_mutate() {
+    both(
         RECORDS,
         &[
             (
                 r#"fun f(inout g: MutableList<R>?): Unit { if (g != null) { println("${g[0].get()}") } }
 fun main() { var g: MutableList<R>? = mutableListOf(r(1)); f(&g) }"#,
-                "UnsupportedNode",
+                "1\nd1\n",
             ),
             (
                 r#"fun f(inout g: MutableList<R>?): Unit { when (g) { null -> println("n"); else -> { g.add(r(2)); println("${g.size}") } } }
 fun main() { var g: MutableList<R>? = mutableListOf(r(1)); f(&g); println("e") }"#,
-                "UnsupportedNode",
+                "2\ne\nd2\nd1\n",
             ),
         ],
     );

@@ -49,10 +49,7 @@ SSA 验证器与所有权影子内核没有放宽。影子投影把 `&ps[1].n` �
 
 ## 仍不支持
 
-- `value class` 的字段作独占位置：`ps[1].v.xs.add(3)`、`inc(&vs[0].n)`；局部 `v.xs.add(3)`、`inc(&v.n)` 同样不支持（`UnsupportedNode`，原有缺口）；
-- 元素或元素之内的位置作 `replace`、`swap` 的实参：`replace(&g[0], r)`、`swap(&ps[0].r, &ps[1].r)`（`UnsupportedNode`；前者为原有缺口）；
-- 直接的 MoveOnly 元素作借用接收者 `s[1].show()`（`UnsupportedNode`，原有缺口）；元素之内的 `ps[1].rs[0].show()` 可用；
-- 泛型函数内对 `MutableList<G<T>>` 的元素写入：`fun <T> f(inout g: MutableList<G<T>>) { g[0].n = 5 }`（原有缺口）；
+- `value class` 的字段作独占位置、`replace` 与 `swap` 的元素操作数、`s[1].show()` 与泛型函数内的元素写入：已由 [SPEC-1575](1575-v1-nullable-value-places.md) 接通，其中含不可空类字段的值类仍受限；
 - 临时容器 `mk()[0].xs.add(3)`、`mk()[0].rs[0].n`（L0164），`mk()[0].xs[0] = 1`（`deferred`）；
 - 同一元素的两个不同字段同时借用、`borrow val q = ps[1].rs[0]`；
 - 闭包内改写捕获的容器的元素：`ap({ ps[1].xs.add(3) })`（L0135，原有规则）。

@@ -45,8 +45,7 @@ SSA 验证器与所有权影子内核都没有放宽，Guide 没有改动。
 
 - 可写闭包：回调函数返回 `String` 或对象（`fun aps(f: () -> Unit): String`）、同时读取 `this` 的字段（`ap({ m += k })`）、闭包体内再形成
   只读 lambda；
-- 判空后的可空容器的元素作共享接收者 `g[0].get()`（局部与 `inout` 相同；`inout fun` 与读取字段可用）；`inout` 可空主体的 `when (g) { null -> …; else -> … }`、
-  `g?.method()`、`g?.size` 与 `borrow val b = g`；
+- `inout` 可空主体的 `borrow val b = g`；元素作共享接收者 `g[0].get()`、`when (g) { null -> …; else -> … }`、`g?.method()` 与 `g?.size` 已由 [SPEC-1575](1575-v1-nullable-value-places.md) 接通；
 - 接收者与实参共用字段链的首个字段：`o.k.g[0].label(o.k.name)`；判空后的可空根 `lab(&o.y.a, o.t)`，`o: YY?`；
 - MoveOnly 枚举的整体判等候选，主体为 `inout` 形参、字段（`when (c.f)`）或可空枚举，或候选为字段；
 - [SPEC-1572](1572-v1-element-receivers.md) 所列的 `own` 函数形参、绑定到局部的 mutating closure 与只在一条路径上移走的资源。
