@@ -436,7 +436,7 @@ impl RuntimeRequirements {
         Ok(requirements)
     }
 
-    fn collect_drop_type(
+    pub(super) fn collect_drop_type(
         &mut self,
         module: &Module,
         ty: SsaTypeId,

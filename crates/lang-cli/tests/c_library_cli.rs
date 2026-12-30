@@ -126,7 +126,7 @@ fun noop(x: Int): Unit {
     val _unused = internalBias(x)
 }
 
-fun unsupportedString(): String = "nope"
+fun unsupportedChar(): Char = 'a'
 "#;
 
 const C_HOST_CLIENT: &str = r#"
@@ -255,7 +255,7 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
     assert!(static_path.is_file(), "missing static library");
     assert!(shared_path.is_file(), "missing shared library");
 
-    // 3. Verify whitelist-only external symbols (no internalBias, no main, no unsupportedString)
+    // 3. Verify whitelist-only external symbols (no internalBias, no main, no unsupportedChar)
     let expected_symbols: BTreeSet<String> = [
         "demo_add_i32",
         "demo_sub_i8",
@@ -391,7 +391,7 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
         "exporting `main` must fail"
     );
 
-    // 6b. Unsupported return type (`String`)
+    // 6b. Unsupported return type (`Char`)
     let bad_type = run_kovenc(&[
         "build",
         source_str,
@@ -404,12 +404,12 @@ fn cli_builds_static_and_shared_c_libraries_and_preserves_artifacts_on_failure()
         "--out-dir",
         dist_str,
         "--export",
-        "unsupportedString:demo_bad_str",
+        "unsupportedChar:demo_bad_char",
     ]);
     assert_ne!(
         bad_type.status.code(),
         Some(0),
-        "exporting String-returning function must fail"
+        "exporting Char-returning function must fail"
     );
 
     // 6c. Missing exported function
