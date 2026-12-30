@@ -1,8 +1,8 @@
-# Koven v0.103：Block 与控制流
+# Koven v0.104：Block 与控制流
 
-> **性质**：规范性语言规范 · **状态**：current（v0.103） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
+> **性质**：规范性语言规范 · **状态**：current（v0.104） · **读取时机**：实现或评审 block、if、when、loop 与 jump 时 · **唯一真源**：本页
 
-本页是现行 Koven v0.103 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
+本页是现行 Koven v0.104 规范的一部分。规则正文优先于示例；未在本页定义的相邻概念通过链接转交给对应领域页面。
 
 ## Block 与函数 Body
 
@@ -328,6 +328,7 @@ AST 形状提前伪造结论。
 - `when (shape) { is Shape.Circle -> ... }` 是外部作用域的规范写法；enum 自身方法内允许
   `when (this) { is Circle -> ... }`。无 payload case 也可在普通条件写 `Shape.Point` / `Point`，
   按 case value 与 subject 做等值比较；有 payload case 的构造器名称本身不是一个 case value。
+  泛型 enum 的这种条件从 subject 类型取得类型实参，不必显式书写。
 - `x != null` / `x == null` 为稳定 nullable key 建立非空/为空事实。事实只能收窄，不能改变
   声明类型或写回类型；赋值仍按声明类型检查。循环回边、未知 call 的副作用和 lambda 捕获
   使用保守 kill，不实现完整 SSA 数据流或 NLL。

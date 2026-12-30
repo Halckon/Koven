@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    name_resolution::{DeclarationId, UnitSymbolId},
+    name_resolution::{CompilationUnitIndex, DeclarationId, UnitDeclaration, UnitSymbolId},
     source::Span,
     type_checking::{BuiltinType, Capability, IntrinsicTypeConstructor},
 };
@@ -24,11 +24,13 @@ enum ShapeType {
     Error,
 }
 
+/// 同名同形的顶层 callable；不同文件的 `private` 声明互不可见，不算重复。
 pub(super) fn duplicate_top_level_shapes(
+    index: &CompilationUnitIndex,
     declarations: &[UnitDeclarationSignature],
     types: &UnitTypeTable,
 ) -> Vec<(Span, Span)> {
-    let mut first = BTreeMap::new();
+    let mut seen = BTreeMap::<_, Vec<_>>::new();
     let mut duplicates = Vec::new();
     for signature in declarations {
         let Some(callable) = signature.callable() else {
@@ -57,11 +59,15 @@ pub(super) fn duplicate_top_level_shapes(
                 }),
             callable_shape(types, callable),
         );
-        if let Some(first_span) = first.get(&key).copied() {
-            duplicates.push((callable.name_span(), first_span));
-        } else {
-            first.insert(key, callable.name_span());
+        let declaration = &index.declarations()[signature.declaration().index()];
+        let prior = seen.entry(key).or_default();
+        if let Some(first) = prior
+            .iter()
+            .find(|prior: &&&UnitDeclaration| prior.visible_together_with(declaration))
+        {
+            duplicates.push((callable.name_span(), first.name_span()));
         }
+        prior.push(declaration);
     }
     duplicates
 }

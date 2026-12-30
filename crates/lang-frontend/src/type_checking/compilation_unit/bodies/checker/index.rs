@@ -115,8 +115,12 @@ impl BodyChecker<'_> {
             && (self
                 .environment
                 .is_authorized_range_source(self.file(source).source_id())
-                || (self.read_only_subscripts.contains(&expression)
-                    && self.copyability_of(arguments[0]) == Copyability::MoveOnly))
+                // Copyable 元素与 `List` 一样在任何值语境取得副本；MoveOnly 元素只限只读运算的操作数。
+                || match self.copyability_of(arguments[0]) {
+                    Copyability::Copyable => true,
+                    Copyability::MoveOnly => self.read_only_subscripts.contains(&expression),
+                    _ => false,
+                })
         {
             Some((None, arguments[0]))
         } else {

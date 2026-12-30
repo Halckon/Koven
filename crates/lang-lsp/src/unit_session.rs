@@ -2,6 +2,7 @@
 
 mod errors;
 mod hot_reload;
+mod updates;
 
 use std::collections::BTreeMap;
 
@@ -26,6 +27,7 @@ use crate::{
     definition::UnitDefinitionTarget,
     diagnostic_adapter::convert_unit_diagnostics_with_context,
     ide_features,
+    open_text::OpenText as Overlay,
     position_adapter::{byte_offset, span_range},
     rename::{
         RenameError, RenameSourceInput, build_workspace_edit, verify_rename_preserves_bindings,
@@ -56,20 +58,6 @@ use lang_frontend::{
 #[cfg(test)]
 use std::error::Error;
 
-#[derive(Clone)]
-struct Overlay {
-    version: i32,
-    text: String,
-}
-
-/// 一次 source-set 事件完整构造、尚未提交的状态。
-pub(crate) struct UnitUpdate {
-    config: Option<SourceSetConfig>,
-    overlays: BTreeMap<String, Overlay>,
-    snapshot: UnitSnapshot,
-    publications: Vec<UnitPublication>,
-}
-
 /// 一项按稳定 source key 排序的 diagnostics publication。
 pub(crate) struct UnitPublication {
     pub(crate) uri: Uri,
@@ -82,6 +70,8 @@ pub(crate) struct UnitSession {
     config: SourceSetConfig,
     overlays: BTreeMap<String, Overlay>,
     snapshot: UnitSnapshot,
+    /// `snapshot` 是否由当前文本得到；分析失败后保留 last-good 并置为 false。
+    current: bool,
     enrich_diagnostics: bool,
     disk_backed_uris: std::collections::BTreeSet<String>,
 }
@@ -122,8 +112,28 @@ impl UnitSession {
             config,
             overlays,
             snapshot,
+            current: true,
             enrich_diagnostics,
             disk_backed_uris,
+        })
+    }
+
+    /// 首次分析就失败时的降级会话：以空文本快照占位并标记为过期，不用于作答，
+    /// 直到后续文本变化或重载分析成功。
+    pub(crate) fn new_outdated(
+        config: SourceSetConfig,
+        enrich_diagnostics: bool,
+        workspace_manifest: bool,
+    ) -> Result<Self, UnitSessionError> {
+        let mut blank = config.clone();
+        for source in config.sources() {
+            blank.update_base_text(source.uri(), String::new());
+        }
+        let session = Self::new_with_options(blank, enrich_diagnostics, workspace_manifest)?;
+        Ok(Self {
+            config,
+            current: false,
+            ..session
         })
     }
 
@@ -134,18 +144,56 @@ impl UnitSession {
 
     /// 判断 URI 是否属于当前 source-set base。
     pub(crate) fn contains_uri(&self, uri: &Uri) -> bool {
-        self.config
-            .sources()
-            .iter()
-            .any(|source| source.uri().as_str() == uri.as_str())
+        self.contains_uri_str(uri.as_str())
     }
 
-    /// 判断是否存在以指定目录前缀开头的受管源 URI（用于目录删除时的热重载判定）。
-    pub(crate) fn contains_uri_prefix(&self, prefix: &str) -> bool {
+    pub(crate) fn contains_uri_str(&self, uri: &str) -> bool {
         self.config
             .sources()
             .iter()
-            .any(|source| source.uri().as_str().starts_with(prefix))
+            .any(|source| source.uri().as_str() == uri)
+    }
+
+    /// 当前打开的源集文档 URI。
+    pub(crate) fn open_uris(&self) -> impl Iterator<Item = &str> {
+        self.overlays.keys().map(String::as_str)
+    }
+
+    /// 把磁盘事件的 URI 换成源集当前使用的拼写。
+    /// 磁盘发现的源集必须按规范路径核验，避免符号链接改指后污染原源码。
+    pub(crate) fn source_uri(&self, uri: &Uri) -> Option<Uri> {
+        if self.config.has_disk_paths() {
+            return self.config.uri_on_disk(uri).cloned();
+        }
+        self.contains_uri(uri).then(|| uri.clone())
+    }
+
+    /// 客户端以另一种拼写打开源集文件时改用客户端的 URI，返回被替换的旧 URI。
+    /// 该文件已经打开时不替换：两份编辑器文本不能写进同一个 overlay。
+    pub(crate) fn adopt_client_uri(&mut self, uri: &Uri) -> Option<Uri> {
+        if self.contains_uri(uri) {
+            return None;
+        }
+        let known = self.config.uri_on_disk(uri)?;
+        if self.overlays.contains_key(known.as_str()) {
+            return None;
+        }
+        let replaced = self.config.adopt_uri(uri)?;
+        if self.disk_backed_uris.remove(replaced.as_str()) {
+            self.disk_backed_uris.insert(uri.as_str().to_owned());
+        }
+        Some(replaced)
+    }
+
+    /// 判断是否存在位于指定目录下的受管源（用于目录删除时的热重载判定）。
+    pub(crate) fn contains_directory(&self, directory: &Uri) -> bool {
+        let raw = directory.as_str();
+        let prefix = format!("{}/", raw.strip_suffix('/').unwrap_or(raw));
+        self.config
+            .sources()
+            .iter()
+            .any(|source| source.uri().as_str().starts_with(&prefix))
+            || self.config.contains_disk_directory(directory)
     }
 
     /// 返回首个 base-only publication 集合。
@@ -157,96 +205,12 @@ impl UnitSession {
         )
     }
 
-    /// 为已知、尚未打开的 URI 准备 overlay open。
-    pub(crate) fn prepare_open(
-        &self,
-        uri: &Uri,
-        version: i32,
-        text: String,
-    ) -> Result<UnitUpdate, UnitSessionError> {
-        let known = self
-            .config
-            .sources()
-            .iter()
-            .any(|source| source.uri() == uri);
-        let already_open = self.overlays.contains_key(uri.as_str());
-        if let Err(err) = crate::unit_session_kernel::check_overlay_open(known, already_open) {
-            return Err(match err {
-                crate::unit_session_kernel::OverlayOpenError::UnknownUri => {
-                    UnitSessionError::Protocol(format!(
-                        "source-set didOpen references unknown URI {:?}",
-                        uri.as_str()
-                    ))
-                }
-                crate::unit_session_kernel::OverlayOpenError::DuplicateOpen => {
-                    UnitSessionError::Protocol(format!(
-                        "source-set didOpen duplicated URI {:?}",
-                        uri.as_str()
-                    ))
-                }
-            });
-        }
-        let mut overlays = self.overlays.clone();
-        overlays.insert(uri.as_str().to_owned(), Overlay { version, text });
-        self.prepare_update(overlays)
-    }
-
-    /// 为已打开 URI 的严格递增 full-document change 准备更新。
-    pub(crate) fn prepare_change(
-        &self,
-        uri: &Uri,
-        version: i32,
-        text: String,
-    ) -> Result<UnitUpdate, UnitSessionError> {
-        let current_version = self.overlays.get(uri.as_str()).map(|o| o.version);
-        if let Err(err) = crate::unit_session_kernel::check_overlay_change(current_version, version)
-        {
-            return Err(match err {
-                crate::unit_session_kernel::OverlayChangeError::Unopened => {
-                    UnitSessionError::Protocol(format!(
-                        "source-set didChange references unopened URI {:?}",
-                        uri.as_str()
-                    ))
-                }
-                crate::unit_session_kernel::OverlayChangeError::NonIncreasingVersion => {
-                    UnitSessionError::Protocol(format!(
-                        "source-set didChange version {version} is not newer than {} for {:?}",
-                        current_version.unwrap_or_default(),
-                        uri.as_str()
-                    ))
-                }
-            });
-        }
-        let mut overlays = self.overlays.clone();
-        overlays.insert(uri.as_str().to_owned(), Overlay { version, text });
-        self.prepare_update(overlays)
-    }
-
-    /// 为已打开 URI 准备回落到 immutable base text。
-    pub(crate) fn prepare_close(&self, uri: &Uri) -> Result<UnitUpdate, UnitSessionError> {
-        if !self.overlays.contains_key(uri.as_str()) {
-            return Err(UnitSessionError::Protocol(format!(
-                "source-set didClose references unopened URI {:?}",
-                uri.as_str()
-            )));
-        }
-        let mut overlays = self.overlays.clone();
-        overlays.remove(uri.as_str());
-        self.prepare_update(overlays)
-    }
-
-    /// 在全部 publication 成功发送后提交候选状态。
-    pub(crate) fn commit(&mut self, update: UnitUpdate) {
-        if let Some(config) = update.config {
-            self.config = config;
-        }
-        self.overlays = update.overlays;
-        self.snapshot = update.snapshot;
-    }
-
-    /// 返回当前已打开 overlay 的源码文本（供增量 `didChange` 拼接）。
+    /// 返回当前已打开 overlay 的源码文本；与客户端失步时文本不可信，返回 `None`。
     pub(crate) fn overlay_text(&self, uri: &Uri) -> Option<&str> {
-        self.overlays.get(uri.as_str()).map(|o| o.text.as_str())
+        self.overlays
+            .get(uri.as_str())
+            .filter(|open| open.sync_error().is_none())
+            .map(|open| open.text.as_str())
     }
 
     /// 查询当前 last-good snapshot 中的跨文件 definition locations。
@@ -470,28 +434,6 @@ impl UnitSession {
             .ok_or_else(|| "open document is absent from source-set snapshot".to_owned())?;
         crate::formatting::edits(self.snapshot.analysis.name_snapshot().sources(), source_id)
     }
-
-    fn prepare_update(
-        &self,
-        overlays: BTreeMap<String, Overlay>,
-    ) -> Result<UnitUpdate, UnitSessionError> {
-        let snapshot = UnitSnapshot::analyze(&self.config, &overlays)?;
-        let publications =
-            snapshot.publications_with_options(&self.config, &overlays, self.enrich_diagnostics)?;
-        Ok(UnitUpdate {
-            config: None,
-            overlays,
-            snapshot,
-            publications,
-        })
-    }
-}
-
-impl UnitUpdate {
-    /// 返回准备完成、按稳定 source key 排序的全部 publications。
-    pub(crate) fn publications(&self) -> &[UnitPublication] {
-        &self.publications
-    }
 }
 
 struct UnitSnapshot {
@@ -504,6 +446,14 @@ impl UnitSnapshot {
         config: &SourceSetConfig,
         overlays: &BTreeMap<String, Overlay>,
     ) -> Result<Self, UnitSessionError> {
+        // 失步文档的真实文本未知，等客户端给出全文后再分析。
+        for (uri, open) in overlays {
+            if let Some(reason) = open.sync_error() {
+                return Err(UnitSessionError::Protocol(format!(
+                    "document {uri:?} is out of sync until fully replaced: {reason}"
+                )));
+            }
+        }
         let mut sources = SourceMap::new();
         let mut source_ids = Vec::with_capacity(config.sources().len());
         let mut descriptors = Vec::with_capacity(config.sources().len());
@@ -511,6 +461,12 @@ impl UnitSnapshot {
             let text = overlays
                 .get(source.uri().as_str())
                 .map_or(source.text(), |overlay| overlay.text.as_str());
+            #[cfg(test)]
+            if text.contains(crate::analysis::INJECTED_FAILURE) {
+                return Err(UnitSessionError::Protocol(
+                    "injected analysis failure".into(),
+                ));
+            }
             let source_id = sources.add_source(source.uri().as_str(), text)?;
             let mut descriptor =
                 UnitSourceDescriptor::new(source.root(), source.logical_path(), source_id);
@@ -569,6 +525,15 @@ impl UnitSnapshot {
                 }
                 Err(typed) => Err(typed),
             };
+            let types = match &outcome {
+                Ok((typed, _)) => typed.types(),
+                Err(typed) => typed,
+            };
+            diagnostics.extend(crate::analysis::bare_function_diagnostics(
+                &name_snapshot,
+                &type_environment,
+                types,
+            ));
             match outcome {
                 Ok((typed, owned)) => {
                     diagnostics.extend_from_slice(typed.types().diagnostics());

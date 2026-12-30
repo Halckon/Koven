@@ -162,7 +162,16 @@ impl Parser<'_> {
                 && !self.current_is_symbol(Symbol::Semicolon)
                 && !matches!(self.current()?.kind(), LexemeKind::Eof) =>
             {
-                end = self.bump()?.span().end();
+                // 字符串由多个 lexeme 组成；只消费 opener 会让后续恢复从字符串内部开始，
+                // 再遇到 StringEnd 时缺少局部 owner。
+                end = if matches!(
+                    self.current()?.kind(),
+                    LexemeKind::Token(TokenKind::StringStart)
+                ) {
+                    self.recover_declaration_string()?.0
+                } else {
+                    self.bump()?.span().end()
+                };
             }
             _ => {}
         }

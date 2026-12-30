@@ -9,9 +9,11 @@ pub(super) fn run_counted_selected_generations(ir: &str) {
     assert!(ir.contains("@malloc(") && ir.contains("@free(") && ir.contains("@write("));
     std::fs::write(
         &input,
-        ir.replace("@malloc(", "@counted_malloc(")
-            .replace("@free(", "@counted_free(")
-            .replace("@write(", "@counted_write("),
+        crate::test_support::hook_writes(
+            &ir.replace("@malloc(", "@counted_malloc(")
+                .replace("@free(", "@counted_free("),
+            "counted_write",
+        ),
     )
     .unwrap();
     // The provider has three source roles, but the empty flags use no buffer.

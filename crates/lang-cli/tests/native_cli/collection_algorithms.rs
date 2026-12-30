@@ -858,25 +858,15 @@ fun main() {
     );
 }
 
+/// `View.map` 的授权不扩及用户源码：形参视图的捕获在检查阶段拒绝，不留到构建（SPEC-1336）。
 #[test]
-fn view_map_does_not_enable_user_indexing_or_view_captures() {
+fn view_map_does_not_enable_user_view_captures() {
     assert_rejected_with(
-        r#"import koven.algorithms.*
-fun bad(v: View<Unit>): Unit = v[0]
-"#,
-        "L0165",
-    );
-    assert_rejected_with(
-        r#"import koven.algorithms.*
-fun bad(v: View<Int>): Int = v[0]
-"#,
-        "L0165",
-    );
-    assert_checked_but_native_unsupported(
         r#"import koven.algorithms.*
 fun generated(v: View<Int>): List<Int> = List<Int>(v.size) { index -> v.size + index }
 fun main() { val xs = listOf(7, 8); println("${generated(xs.take(2))[1]}") }
 "#,
+        "L0164",
     );
 }
 

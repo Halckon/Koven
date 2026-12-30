@@ -135,8 +135,10 @@ pub(super) fn add_refactor_actions(
         actions,
     )?;
     if_to_when_refactor::add_if_to_when_refactors(
+        typed,
         parsed,
         sources,
+        source_unit,
         source_id,
         text,
         uri,

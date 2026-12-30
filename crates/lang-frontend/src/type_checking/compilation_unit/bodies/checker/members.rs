@@ -130,14 +130,8 @@ impl BodyChecker<'_> {
         nominal: &UnitNominalSignature,
         receiver: Option<UnitTypeId>,
     ) -> Result<(), CompilationUnitTypeError> {
+        self.predeclare_rejected_members(source, body)?;
         for item in &body.members {
-            let node = self
-                .file(source)
-                .ast()
-                .items()
-                .get(*item)
-                .map_err(TypeCheckingError::from)?;
-            let span = node.span();
             match unwrapped_item(self.file(source), *item)?.clone() {
                 Item::Function { name, .. } if self.diagnosed_missing_name(source, name) => {
                     self.check_function_without_identity(
@@ -218,7 +212,11 @@ impl BodyChecker<'_> {
                 Item::Error => {}
                 Item::Modified { .. } => unreachable!("unwrapped_item removes modifiers"),
                 Item::Variable { .. } | Item::Classifier(_) | Item::Companion(_) => {
-                    return Err(CompilationUnitTypeError::UnsupportedBody(span));
+                    let previous = self.current_receiver;
+                    self.current_receiver = receiver;
+                    let result = self.check_rejected_member(source, *item);
+                    self.current_receiver = previous;
+                    result?;
                 }
             }
         }
@@ -783,10 +781,14 @@ impl BodyChecker<'_> {
         }
         let root = match self.signatures.types().get(receiver_type) {
             Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
-            Some(UnitTypeKind::StaticSelf(inner)) => match self.signatures.types().get(*inner) {
-                Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
-                _ => None,
-            },
+            // Only collect diagnostic labels from the root of an already
+            // narrowed case. The actual receiver type and projection stay unchanged.
+            Some(UnitTypeKind::StaticSelf(inner) | UnitTypeKind::EnumCase { root: inner, .. }) => {
+                match self.signatures.types().get(*inner) {
+                    Some(UnitTypeKind::Nominal { declaration, .. }) => Some(*declaration),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         let Some(root) = root else {

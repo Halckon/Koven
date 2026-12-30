@@ -528,6 +528,14 @@ fun main(): Unit {
             );
             let (program, _) = analysis.lower_entry(declaration).expect(source);
             crate::ssa::verify::verify_program(&program).expect(source);
+            if condition == "Flag.Off" {
+                let program = format!(
+                    "{source}\nfun main(): Unit {{ if (score(Flag.Off) == 1 && score(Flag.On(\"a\" + \"b\")) == 0) {{ println(\"match\") }} }}"
+                );
+                let output =
+                    crate::native_tests::emit_link_and_run("move-only-case.ko", &program, "main");
+                crate::native_tests::boxed_enum_tests::assert_success(&output, b"match\n");
+            }
         }
     }
 }

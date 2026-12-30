@@ -43,6 +43,84 @@ fn run_both(name: &str, types: &str, source: &str) -> [std::process::Output; 2] 
     ]
 }
 
+// The payload is known but not available under the actual case fact. This is
+// Guide 06 L0113, not SPEC-0319's incomplete type-analysis boundary L0165.
+// Keep the original run commands and source layout; only request the machine
+// diagnostic so each negative authenticates the exact primary and case label.
+fn assert_inactive_both(name: &str, types: &str, source: &str, access: &str, field: &str) {
+    const RESULT_TEXT: &str = include_str!("../../../lang-std/koven/core/result.ko");
+    let case = match field {
+        "error" => "Err",
+        "success" => "Ok",
+        _ => panic!("known Result payload"),
+    };
+    let field_marker = format!(".{field}");
+    let field_offset = access.find(&field_marker).expect("exact payload access") + 1;
+    let label_marker = format!("    {case}({field}: ");
+    let label_start = RESULT_TEXT
+        .find(&label_marker)
+        .expect("actual standard Result case")
+        + 4;
+    let project = TestProject::create(name);
+    let manifest = project.manifest(&["src"]);
+    let single_text = format!("{types}\n{source}");
+    let project_text = format!("package app\n{source}");
+    project.write("single.ko", &single_text);
+    project.write("src/app/ResultSource.ko", &format!("package app\n{types}"));
+    project.write("src/app/Main.ko", &project_text);
+    let single = project.join("single.ko");
+    let format = OsStr::new("--message-format=json");
+    for (output, text, source_name) in [
+        (
+            run([format, OsStr::new("run"), single.as_os_str()]),
+            single_text.as_str(),
+            single.to_str().unwrap(),
+        ),
+        (
+            run([
+                format,
+                OsStr::new("run"),
+                OsStr::new("--project"),
+                manifest.as_os_str(),
+                OsStr::new("--entry"),
+                OsStr::new("app.main"),
+            ]),
+            project_text.as_str(),
+            "src/app/Main.ko",
+        ),
+    ] {
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        assert!(output.stdout.is_empty(), "{name}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let [line] = stderr.lines().collect::<Vec<_>>()[..] else {
+            panic!("one structured diagnostic: {name}: {stderr}");
+        };
+        let diagnostic: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(diagnostic["code"], "L0113", "{diagnostic}");
+        assert_eq!(diagnostic["severity"], "error", "{diagnostic}");
+        assert_eq!(text.matches(access).count(), 1, "{access}");
+        let start = text.find(access).unwrap() + field_offset;
+        let end = start + field.len();
+        let primary = &diagnostic["primary"];
+        assert_eq!(primary["source"], source_name);
+        assert_eq!(primary["byte_start"], start);
+        assert_eq!(primary["byte_end"], end);
+        assert_eq!(&text[start..end], field);
+
+        let [label] = diagnostic["details"].as_array().unwrap().as_slice() else {
+            panic!("one actual declaring case label: {diagnostic}");
+        };
+        assert_eq!(label["kind"], "label");
+        assert_eq!(label["message"], "payload is declared by this case");
+        let location = &label["location"];
+        assert_eq!(location["source"], "koven-std/koven/core/result.ko");
+        assert_eq!(location["byte_start"], label_start);
+        assert_eq!(location["byte_end"], label_start + case.len());
+        assert_eq!(&RESULT_TEXT[label_start..label_start + case.len()], case);
+    }
+    super::assert_no_build_temporaries(project.path());
+}
+
 #[test]
 fn result_error_field_reads_only_the_active_case_in_both_entry_modes() {
     for output in run_both("active-result-error-field", TYPES, MAIN) {
@@ -55,12 +133,13 @@ fn result_error_field_reads_only_the_active_case_in_both_entry_modes() {
 #[test]
 fn result_error_field_is_rejected_in_the_ok_case_in_both_entry_modes() {
     let wrong = MAIN.replace("is Ok -> r.success", "is Ok -> r.error.code");
-    for output in run_both("inactive-result-error-field", TYPES, &wrong) {
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("L0165"), "{stderr}");
-    }
+    assert_inactive_both(
+        "inactive-result-error-field",
+        TYPES,
+        &wrong,
+        "is Ok -> r.error.code",
+        "error",
+    );
 }
 
 const SUCCESS_TYPES: &str = r#"
@@ -109,20 +188,19 @@ fun read(borrow r: Result<Payload, Int>): Unit {
 }
 fun main(): Unit {}
 "#;
-    for (fixture, source, diagnostic) in [
-        ("inactive-result-success-field", inactive.as_str(), "L0165"),
-        (
-            "consume-borrowed-result-success-payload",
-            consuming,
-            "L0133",
-        ),
-    ] {
-        for output in run_both(fixture, SUCCESS_TYPES, source) {
-            assert!(!output.status.success(), "{fixture}: {output:?}");
-            assert!(output.stdout.is_empty(), "{fixture}: {output:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains(diagnostic), "{fixture}: {stderr}");
-        }
+    assert_inactive_both(
+        "inactive-result-success-field",
+        SUCCESS_TYPES,
+        &inactive,
+        "is Err -> r.success.code",
+        "success",
+    );
+    let fixture = "consume-borrowed-result-success-payload";
+    for output in run_both(fixture, SUCCESS_TYPES, consuming) {
+        assert!(!output.status.success(), "{fixture}: {output:?}");
+        assert!(output.stdout.is_empty(), "{fixture}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("L0133"), "{fixture}: {stderr}");
     }
 }
 
@@ -144,12 +222,13 @@ fn result_success_value_class_direct_and_snapshot_fields_agree_in_both_entry_mod
         }
     }
     let inactive = SUCCESS_MAIN.replace("is Err -> r.error", "is Err -> r.success.code");
-    for output in run_both("result-value-class-inactive-field", &types, &inactive) {
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("L0165"), "{stderr}");
-    }
+    assert_inactive_both(
+        "result-value-class-inactive-field",
+        &types,
+        &inactive,
+        "is Err -> r.success.code",
+        "success",
+    );
 }
 
 #[test]
@@ -192,18 +271,13 @@ fun main(): Unit {
         "is Err -> println(\"err\")",
         "is Err -> println(\"n ${r.success.code}\")",
     );
-    for output in run_both(
+    assert_inactive_both(
         "inactive-result-ok-moveonly-carrier",
         MIXED_TYPES,
         &inactive,
-    ) {
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("L0165"),
-            "{output:?}"
-        );
-    }
+        r#"is Err -> println("n ${r.success.code}")"#,
+        "success",
+    );
 }
 
 #[test]
@@ -234,7 +308,7 @@ fun main(): Unit { show(false); show(true) }
         (
             "inactive",
             "if (r is Ok) { println(r.error.message) }",
-            "L0165",
+            "L0113",
         ),
         (
             "move",
@@ -245,6 +319,16 @@ fun main(): Unit { show(false); show(true) }
         let source = format!(
             "fun consume(own text: String): Unit {{}}\nfun main(): Unit {{ val r = result(false); {body} }}"
         );
+        if name == "inactive" {
+            assert_inactive_both(
+                &format!("invalid-result-error-string-{name}"),
+                types,
+                &source,
+                body,
+                "error",
+            );
+            continue;
+        }
         for output in run_both(
             &format!("invalid-result-error-string-{name}"),
             types,
@@ -306,12 +390,13 @@ fn result_success_value_class_enum_field_is_read_only_on_active_ok_edge() {
     }
 
     let inactive = entry.replace("if (r is Ok)", "if (r is Err)");
-    for output in run_both("result-value-class-enum-inactive", types, &inactive) {
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("L0165"), "{stderr}");
-    }
+    assert_inactive_both(
+        "result-value-class-enum-inactive",
+        types,
+        &inactive,
+        "if (r is Err) { println(show(r.success.ip)) }",
+        "success",
+    );
 }
 
 #[test]
@@ -362,11 +447,11 @@ fun main(): Unit {
     if (r is Ok) { if (absent(r.error.path)) println("invalid") }
 }
 "#;
-    for output in run_both("inactive-nullable-error-field", types, invalid) {
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("L0165"),
-            "{output:?}"
-        );
-    }
+    assert_inactive_both(
+        "inactive-nullable-error-field",
+        types,
+        invalid,
+        r#"if (r is Ok) { if (absent(r.error.path)) println("invalid") }"#,
+        "error",
+    );
 }

@@ -3,6 +3,7 @@
 //! Copyable enum subject is tested by case.
 mod boolean;
 mod candidate;
+mod case;
 mod joins;
 mod membership;
 mod nullable;

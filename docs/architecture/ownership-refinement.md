@@ -117,7 +117,7 @@ exclusive loan 在调用点激活。payload 为标量或普通 class 的 `Rc<T>`
 非条件位置的 MoveOnly 空值比较、智能窄化 `class` 接收者的成员调用以及完备双分支布尔字面量 `when`。MoveOnly 局部可变重赋值与
 MoveOnly `enum class` `when`（SPEC-0379）：支持任意 `storage_type` 局部 `var` 绑定的重赋值（结束旧证明视图、消费
 `BeforeOverwrite` 并恢复槽位活跃追踪），以及携带任意 `storage_type` 载荷的 MoveOnly `enum class` 的构造、`is`/`!is` 判别、
-`when (subject)` 分支匹配（当 `subject` 在 `AfterExpression` 提前释放时先快照 `TaggedDiscriminant`）、标量载荷投影与
+`when (subject)` 分支匹配（当 `subject` 在 `AfterExpression` 提前释放时先快照 `TaggedDiscriminant`；无载荷 case 的值形式同样只比较判别值）、标量载荷投影与
 MoveOnly 载荷字段借用实参。`deinit` 析构体、多层字段借用、接口委托、无状态 `object`、`Map.withValue`、内联 `Inout` 接收者与一级字段 `replace`（SPEC-0380）：支持 `Item::Deinit`
 析构体与带 `deinit()` 的资源 `class`、多层 `class` 字段读取与借用（按层 `SharedHeapFieldLoan` 与逆序 `BorrowEnd`，含字段路径上的
 `String.clone()`）、含复合存储字段的 `value class` 与 `Box<T>` 载荷、MoveOnly 类型上的 `Value` 接收者成员调用（`own fun`、`this` 借用与

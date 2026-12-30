@@ -652,12 +652,14 @@ fun run(a: Array<String>, l: List<String>, m: MutableList<String>, v: View<Strin
         );
     }
 
-    // User source View<T> indexing remains disallowed (no element place recorded).
-    let user_view_index = unit(&[], "package app\nfun bad(v: View<Int>): Int = v[0]");
+    // SPEC-1336：用户源码按值读取 Copyable 元素；MoveOnly 元素仍不能取出。
+    let copyable = unit(&[], "package app\nfun first(v: View<Int>): Int = v[0]");
+    assert!(copyable.diagnostics().is_empty() && copyable.element_places().is_empty());
+    assert_eq!(copyable.range_element_places().len(), 1);
+    let move_only = unit(&[], "package app\nfun bad(v: View<String>): String = v[0]");
     assert!(
-        user_view_index.range_element_places().is_empty()
-            && user_view_index.element_places().is_empty(),
-        "user code must not record range_element_place or element_place"
+        move_only.range_element_places().is_empty() && move_only.element_places().is_empty(),
+        "user code must not record a movable element place"
     );
 }
 

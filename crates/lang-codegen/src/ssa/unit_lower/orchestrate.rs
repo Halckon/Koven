@@ -157,6 +157,9 @@ impl EitherCallerSet<'_, '_, '_> {
     }
 }
 
+#[path = "c_library.rs"]
+pub(crate) mod c_library;
+
 // One assembly transaction for all roots; production still calls the singleton adapter.
 fn lower_unit_roots_impl(
     source_inputs: (&SourceMap, &[SourceUnitInput<'_>]),

@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 
 use lang_frontend::{
-    name_resolution::{CompilationUnitNames, SourceUnitId, UnitReferenceTarget, UnitSymbolId},
+    name_resolution::{
+        CompilationUnitNames, Namespace, SourceUnitId, UnitReferenceTarget, UnitSymbolId,
+    },
     parser::{Expression, LiteralKind, ParsedFile, WhenCondition, WhenEntry},
     source::{SourceId, Span},
     type_checking::{
@@ -13,7 +15,7 @@ use lang_frontend::{
 };
 use lsp_types::{CodeAction, CodeActionKind, CodeActionOrCommand, Range, TextEdit, Uri};
 
-use super::{build_single_file_edit, ranges_overlap};
+use super::{build_single_file_edit, ranges_overlap, resolve_nominal_type_spelling};
 use crate::{
     position_adapter::{PositionMappingError, span_range, utf16_position},
     scope_query::visible_declarations,
@@ -196,19 +198,20 @@ fn compute_missing_branches(
                     vec!["else -> error(\"TODO\")".to_owned()],
                 );
             };
-            let visible = visible_declarations(names, Some(parsed), sources, source_unit);
-            let enum_spelling = visible
-                .iter()
-                .find_map(|(name, d)| (d.id() == *declaration).then_some(name.as_str()))
-                .or_else(|| {
-                    names
-                        .index()
-                        .declarations()
-                        .iter()
-                        .find(|d| d.id() == *declaration)
-                        .map(|d| d.name())
-                })
-                .unwrap_or("Enum");
+            let visible_types = visible_declarations(names, Some(parsed), sources, source_unit)
+                .into_iter()
+                .filter(|(_, d)| d.namespace() == Namespace::Type)
+                .map(|(name, d)| (name, d.id()))
+                .collect::<Vec<_>>();
+            // 枚举在当前文件不可见时写不出 case，只能给 `else`。
+            let Some(enum_spelling) =
+                resolve_nominal_type_spelling(*declaration, names, source_unit, &visible_types)
+            else {
+                return (
+                    "Add 'else' branch",
+                    vec!["else -> error(\"TODO\")".to_owned()],
+                );
+            };
             let mut branches = Vec::new();
             for case in nominal.enum_cases() {
                 if covered_cases.contains(&case.type_symbol()) {

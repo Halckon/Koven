@@ -219,7 +219,11 @@ impl Builder<'_, '_> {
             .typed
             .aggregate_projection(self.unit(root))
             .is_some();
-        let (owner, mut created, reads) = if let Some(held) = self.held_container(receiver)? {
+        let (owner, mut created, reads) = if element.range {
+            let symbol = self.named_container_symbol(receiver, span)?;
+            let (view, created) = self.view_descriptor_loan(symbol, span)?;
+            (view, created, Vec::new())
+        } else if let Some(held) = self.held_container(receiver)? {
             (held, Vec::new(), Vec::new())
         } else if let Some(view) = self.narrowed_view(receiver)? {
             (view, Vec::new(), Vec::new())

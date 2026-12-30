@@ -386,12 +386,7 @@ impl Builder<'_, '_> {
                     let owner_type = self.expression_type(ungrouped)?;
                     drops.push(receiver.expression());
                     (parent_loan, created, drops, owner_type)
-                } else if self
-                    .inputs
-                    .typed
-                    .element_place(self.unit(ungrouped))
-                    .is_some()
-                {
+                } else if self.inputs.value_element(self.unit(ungrouped)).is_some() {
                     let element = self.expression_type(ungrouped)?;
                     let (loan, created, reads) = self
                         .borrowed_container_element_loan(receiver.expression(), element, span)?

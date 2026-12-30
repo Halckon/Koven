@@ -8,7 +8,7 @@ use crate::{
         CompilationUnitNames, NameResolution, ReferenceTarget, ScopeId, ScopeKind, SourceUnitId,
         SourceUnitInput, SymbolKind, UnitSymbolId,
     },
-    parser::{Expression, ParsedFile},
+    parser::{Expression, Item, ParsedFile, Statement},
     source::Span,
     type_checking::{
         CompilationUnitTypes, Copyability, UnitCallReceiverOrigin, UnitExpressionId,
@@ -358,6 +358,9 @@ fn lambdas(
             continue;
         };
         let Some(scope) = lambda_scopes.remove(&(node.span().start(), node.span().end())) else {
+            if is_discarded(parsed, node.span()) {
+                continue;
+            }
             return Err(invalid_capture(source_unit, expression));
         };
         lambdas.push(Lambda {
@@ -382,6 +385,22 @@ fn lambdas(
     }
     lambdas.sort_by_key(|lambda| (lambda.span.start(), lambda.span.end()));
     Ok(lambdas)
+}
+
+/// Parser 恢复会用 Error 节点替换已解析的子树，但索引 AST 仍保留旧节点。
+/// 名称与类型阶段从根遍历，不会访问它们；按表遍历的这里必须同样排除。
+fn is_discarded(parsed: &ParsedFile, span: Span) -> bool {
+    let ast = parsed.ast();
+    ast.expressions()
+        .iter()
+        .any(|(_, node)| matches!(node.payload(), Expression::Error) && contains(node.span(), span))
+        || ast.statements().iter().any(|(_, node)| {
+            matches!(node.payload(), Statement::Error) && contains(node.span(), span)
+        })
+        || ast
+            .items()
+            .iter()
+            .any(|(_, node)| matches!(node.payload(), Item::Error) && contains(node.span(), span))
 }
 
 fn symbol_candidates(
@@ -414,6 +433,16 @@ fn symbol_candidates(
             return Err(invalid_capture(source_unit, lambda.expression));
         };
         if is_descendant(declaration.scope(), lambda.scope, names) {
+            continue;
+        }
+        if declaration.is_synthetic()
+            && declaration.kind() == SymbolKind::ValueParameter
+            && typed.has_rejected_signatures()
+            && typed
+                .symbol_type(UnitSymbolId::new(source_unit, *symbol))
+                .is_none()
+        {
+            // 被拒绝的扩展没有 receiver 绑定；`this` 的 Error 类型由 this_candidates 提供。
             continue;
         }
         let source = match declaration.kind() {
@@ -459,9 +488,13 @@ fn this_candidates(
     let mut candidates = Vec::new();
     for (expression, node) in parsed.ast().expressions().iter() {
         if matches!(node.payload(), Expression::This) && contains(lambda.span, node.span()) {
-            let ty = typed
-                .expression_type(UnitExpressionId::new(source_unit, expression))
-                .ok_or_else(|| invalid_capture(source_unit, lambda.expression))?;
+            let Some(ty) = typed.expression_type(UnitExpressionId::new(source_unit, expression))
+            else {
+                if is_discarded(parsed, node.span()) {
+                    continue;
+                }
+                return Err(invalid_capture(source_unit, lambda.expression));
+            };
             if receiver_uses.get(&(node.span().start(), node.span().end())) == Some(&ty) {
                 continue;
             }

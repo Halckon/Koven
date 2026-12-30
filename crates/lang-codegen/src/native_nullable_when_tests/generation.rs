@@ -728,13 +728,7 @@ fn assert_label_product_identity(
         typed.non_null_use(argument).is_none(),
         "no old smart cast on failed use"
     );
-    assert_eq!(
-        label,
-        format!(
-            "expected declaration#{0}, found declaration#{0}?",
-            declaration.index()
-        )
-    );
+    assert_eq!(label, "expected Node, found Node?");
 }
 
 #[test]

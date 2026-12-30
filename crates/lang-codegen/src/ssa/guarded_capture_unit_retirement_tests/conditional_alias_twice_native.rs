@@ -29,7 +29,7 @@ fn selected_backing_is_live_at_both_calls_and_released_before_return() {
         let counter = directory.join("twice-alias.c");
         let entry = directory.join("twice-alias");
         write_counted_allocations(
-            &llvm.replace("@write(", "@counted_write("),
+            &crate::test_support::hook_writes(&llvm, "counted_write"),
             4,
             Some(&[1, 0, 2, 3]),
             &ir,

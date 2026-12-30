@@ -80,7 +80,10 @@ impl BodyChecker<'_> {
                         "lambda results do not have a common type",
                         span,
                         Some(first_span),
-                        format!("first result has type {}", self.type_name(first_ty)),
+                        format!(
+                            "first result has type {}",
+                            self.type_names([first_ty, ty])[0]
+                        ),
                     )?;
                     return Ok(ExpressionCheck {
                         ty: self.error_type(),

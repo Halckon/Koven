@@ -197,7 +197,7 @@ impl Builder<'_, '_> {
             ParameterMode::Inout => (self.inputs.element_path(argument).is_some()
                 && self
                     .inputs
-                    .inout_array_element_argument(call, argument, parameter)
+                    .inout_element_argument(call, argument, parameter)
                     .is_none())
             .then_some(LoanKind::Exclusive),
             ParameterMode::Borrow => (self.move_only(self.c(parameter))

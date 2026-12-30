@@ -627,7 +627,13 @@ impl Parser<'_> {
                 if !self.is_poison() {
                     self.emit(codes::EXPECTED_FOR_BINDING, "expected for binding", span)?;
                 }
-                names.push(NameMarker::Error(self.bump()?.span()));
+                // 字符串 owner 必须整体消费，否则后续恢复会在缺少 opener 时遇到 StringEnd。
+                let end = if matches!(current.kind(), LexemeKind::Token(TokenKind::StringStart)) {
+                    self.recover_declaration_string()?.0
+                } else {
+                    self.bump()?.span().end()
+                };
+                names.push(NameMarker::Error(self.span(span.start(), end)?));
             }
             if self.current_is_symbol(Symbol::Comma) {
                 self.bump()?;

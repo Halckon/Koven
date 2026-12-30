@@ -231,6 +231,9 @@ impl Checker<'_> {
             Copyability::Error if self.typed.copyability_error_is_diagnostic(ty) => {
                 return Ok(None);
             }
+            Copyability::Unknown | Copyability::Error if self.typed.has_rejected_signatures() => {
+                return Ok(None);
+            }
             Copyability::Unknown | Copyability::Error => {
                 return Err(OwnershipCheckingError::InvalidUnitArgumentType {
                     source_unit: self.source_unit.index(),
@@ -617,6 +620,14 @@ impl Checker<'_> {
     {
         if let Some(descriptor) = self.typed.element_place(self.unit_expression(expression)) {
             return Ok(Some(descriptor));
+        }
+        // Copyable 元素按 `List` 的规则取得副本；MoveOnly 元素仍只有就地借用（见 `element_read`）。
+        if let Some(range) = self
+            .typed
+            .range_element_place(self.unit_expression(expression))
+            && self.typed.copyability(range.element_type()) == Copyability::Copyable
+        {
+            return Ok(Some(range.as_list_element()));
         }
         match self.parsed.ast().expressions().get(expression)?.payload() {
             Expression::Group { expression } => self.element_place_descriptor(*expression),

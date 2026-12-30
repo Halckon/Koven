@@ -207,19 +207,23 @@ fn add_non_exhaustive_when_fix(
     }
 
     let mut branches = Vec::new();
+    // 枚举在当前文件不可见时写不出 case：写裸名会解析到本文件的同名声明，只能给 `else`。
+    let mut unspellable = false;
     for detail in diag.details() {
         match detail {
             DiagnosticDetail::Label(label) if label.message() == "missing enum case" => {
                 if let Some((owner_decl, case)) =
                     find_enum_case_by_name_span(typed, names, label.span())
                 {
-                    let owner_spelling = resolve_nominal_type_spelling(
+                    let Some(owner_spelling) = resolve_nominal_type_spelling(
                         owner_decl.id(),
                         names,
                         source_unit,
                         visible_types,
-                    )
-                    .unwrap_or_else(|| owner_decl.name().to_owned());
+                    ) else {
+                        unspellable = true;
+                        continue;
+                    };
                     let pattern = if case.payloads().is_empty() {
                         format!("{owner_spelling}.{}", case.name())
                     } else {
@@ -239,6 +243,9 @@ fn add_non_exhaustive_when_fix(
         }
     }
 
+    if unspellable {
+        branches.clear();
+    }
     let title = if branches.is_empty() {
         branches.push("else -> error(\"TODO\")".to_owned());
         "Add 'else' branch"
