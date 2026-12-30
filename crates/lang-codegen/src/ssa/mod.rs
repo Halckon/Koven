@@ -14,9 +14,6 @@ mod protocol1_operation;
 #[deny(dead_code)]
 mod refine;
 #[cfg(test)]
-#[allow(unused_imports)]
-pub(in crate::ssa) use nullable_map_consume_fixture_tests::refine_string_when_tests;
-#[cfg(test)]
 pub(crate) use refine::loan_receipt::observe as observe_loan_receipts;
 #[cfg(test)]
 pub(crate) use refine::{
