@@ -85,21 +85,7 @@ mod products {
         ) -> (Program, FunctionId, Option<Vec<ParameterMode>>),
         observe: &Observer<'_>,
     ) -> Vec<Event> {
-        let mut sources = SourceMap::new();
-        // Identical names in an unrelated logical source must not affect entry facts.
-        // SourceMap insertion order and the actual two-source inputs reverse separately.
-        let other_text = "package other\nfun entry(): String = \"unreachable\"";
-        let ((source, file), (other_source, other)) = if entry_first {
-            let entry = parsed(&mut sources, "pair/entry.ko", text);
-            let other = parsed(&mut sources, "other/entry.ko", other_text);
-            (entry, other)
-        } else {
-            let other = parsed(&mut sources, "other/entry.ko", other_text);
-            let entry = parsed(&mut sources, "pair/entry.ko", text);
-            (entry, other)
-        };
-        assert_eq!(sources.source_text(source), Ok(text));
-        assert_eq!(sources.source_text(other_source), Ok(other_text));
+        let (sources, (source, file), (other_source, other)) = paired_sources(text, entry_first);
         let input = SourceUnitInput::new("root", "pair/entry.ko", source, &file);
         // The new baseline analyzes only this input in the very same SourceMap.
         // Its names/types/ownership are real Unit products, not old Single facts.
@@ -138,7 +124,33 @@ mod products {
         expected
     }
 
-    fn unit_product(
+    // The same authored source-map ordering is used by the finite ordinary
+    // diagnostic; the original forced comparisons still use these exact inputs.
+    pub(super) type ParsedSource = (lang_frontend::source::SourceId, ParsedFile);
+
+    pub(super) fn paired_sources(
+        text: &str,
+        entry_first: bool,
+    ) -> (SourceMap, ParsedSource, ParsedSource) {
+        let mut sources = SourceMap::new();
+        // Identical names in an unrelated logical source must not affect entry facts.
+        // SourceMap insertion order and the actual two-source inputs reverse separately.
+        let other_text = "package other\nfun entry(): String = \"unreachable\"";
+        let ((source, file), (other_source, other)) = if entry_first {
+            let entry = parsed(&mut sources, "pair/entry.ko", text);
+            let other = parsed(&mut sources, "other/entry.ko", other_text);
+            (entry, other)
+        } else {
+            let other = parsed(&mut sources, "other/entry.ko", other_text);
+            let entry = parsed(&mut sources, "pair/entry.ko", text);
+            (entry, other)
+        };
+        assert_eq!(sources.source_text(source), Ok(text));
+        assert_eq!(sources.source_text(other_source), Ok(other_text));
+        (sources, (source, file), (other_source, other))
+    }
+
+    pub(super) fn unit_product(
         sources: &SourceMap,
         inputs: &[SourceUnitInput<'_>],
         constants: bool,

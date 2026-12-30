@@ -17,6 +17,7 @@ pub(in crate::ssa) use cross_file_value_if::assert_original_cross_file_value_if;
 mod dead_callable_returning_if;
 mod direct_factory_callee;
 mod direct_unit_abi;
+mod dormant_prefix;
 mod equatable_bound;
 mod factory_array_formal_return;
 mod first_class_range_when;
@@ -57,7 +58,7 @@ mod v1_leveldb_this_map;
 mod v1_lines_1499;
 mod v1_map_boundary;
 
-type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
+pub(in crate::ssa) type Counts = BTreeMap<&'static str, BTreeSet<(String, usize, usize)>>;
 
 thread_local! {
     static COMPLETED: RefCell<Option<Counts>> = const { RefCell::new(None) };
@@ -76,7 +77,7 @@ pub(super) fn completed(path: &'static str, function: &crate::ssa::model::Functi
     });
 }
 
-fn observe<T>(lower: impl FnOnce() -> T) -> (T, Counts) {
+pub(in crate::ssa) fn observe<T>(lower: impl FnOnce() -> T) -> (T, Counts) {
     COMPLETED.with(|slot| assert!(slot.replace(Some(BTreeMap::new())).is_none()));
     let lowered = lower();
     let completed = COMPLETED.with(|slot| slot.take().unwrap());
