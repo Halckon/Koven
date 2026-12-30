@@ -25,12 +25,12 @@
 ## 本机验收
 
 使用主干 `fcafd69b3` 的 macOS ARM64 编译器，sbase `52f075d1` 和 countwords `d8c5cf3a`。
-在[独立导出目录](../../../bench/v1-repairs/README.md#文件错误与目录标准输入)定向回放。
+在[独立导出目录](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#文件错误与目录标准输入)定向回放。
 
 - cat 原有 33、60、11 条均匹配。新增严格路径和目录输入 28/56 提高到 56/56。
 - tsort 字节 12 条与图 12 条均通过两种模式。新增路径两种模式各 36/51 提高到 51/51。
-- countwords 的 22 条原输入、18 条扩展及目录输入匹配。开放管道和不可读描述符边界见[核查表](../../../bench/v1-repairs/coverage.md)。未复跑十倍语料。
-- [P0 补充复测](../../../bench/v1-repairs/compiler-gaps.md#p0-最小复现)的 16 份源码分别做单文件和项目验证。
+- countwords 的 22 条原输入、18 条扩展及目录输入匹配。开放管道和不可读描述符边界见[核查表](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md)。未复跑十倍语料。
+- [P0 补充复测](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#p0-最小复现)的 16 份源码分别做单文件和项目验证。
   18 次复现内部错误，14 次对照运行。03 已有双端结果，本次不重复。未修改编译器。
 
 ## 原生 Linux x86_64

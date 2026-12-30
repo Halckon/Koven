@@ -27,10 +27,10 @@
 
 - 主干 `fcafd69b3`，macOS ARM64 Release 编译器 SHA-256 前缀 `cd127a697c582f94`。
   冻结程序 `1acda016f`，复写从 `5d10a49e4` 继续。Ledger 固定为 `81c26c7b9`。
-  [生成与对照命令](../../../bench/v1-repairs/README.md#ledger-交易配对)使用新目录。
+  [生成与对照命令](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-交易配对)使用新目录。
 - 复用上游批次配对输入。旧程序只匹配 1/67。另有 1 条依赖上游 Python 绑定而跳过。
   九位小数报价在修复前有两条失败，脚本草稿与参数解析在修复前有九条失败。
-- [编译器第 24 组](../../../bench/v1-repairs/compiler-gaps.md#第-24-组的最小复现)
+- [编译器第 24 组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#第-24-组的最小复现)
   的 10 份源码分别通过单文件和项目检查。8 次直接写法构建报 InvalidModel，
   12 次对照运行符合预期。先借用只读字段再传出可写字段，未测性能。
 
@@ -46,7 +46,7 @@
 
 ### 剩余边界
 
-[批次清单](../../../bench/v1-repairs/coverage.md#ledger-交易配对)包含已知差异。
+[批次清单](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md#ledger-交易配对)包含已知差异。
 脚本仅支持交易草稿，
 混合报表命令、尾部转义空格、未闭合引号及未指定日期时的行为仍有差异。
 未跑全量、未验证任意精度、未据此判定性能。

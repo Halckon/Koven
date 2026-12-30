@@ -26,7 +26,7 @@
 ## macOS ARM64 定向验收
 
 使用主干 fcafd69b3 的 release CLI。前后对照固定 Ledger 81c26c7b、命令清单、测试读取器和原版输出。
-[回放入口](../../../bench/v1-repairs/README.md#ledger-自定义函数与作用域)核对退出状态和两条输出流。
+[回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#ledger-自定义函数与作用域)核对退出状态和两条输出流。
 
 - 独立 eval 原测从 800 增至 967/1,040，旧匹配全部保留。863 条原版正常退出的命令全匹配。
   原版报错的 177 条中匹配 104 条，52 条仍返回不支持，21 条报错文案或位置不同，

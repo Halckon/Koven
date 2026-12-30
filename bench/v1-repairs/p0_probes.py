@@ -1,4 +1,4 @@
-"""Recheck ownership gaps 01, 02 and 04 against the additional.json cases."""
+"""Replay the additional ownership, nullable value and indexed receiver reductions."""
 import argparse
 from collections import Counter
 from hashlib import sha256
@@ -6,21 +6,25 @@ import json
 from pathlib import Path
 import tempfile
 
-from book_probes import CLEAN, DEFERRED, execute
+from book_probes import CLEAN, DEFERRED, LOWERING, execute
 
 
 ROOT = Path(__file__).resolve().with_name("additional")
-PLACE = b"ownership checking failed: invalid compilation-unit argument place 17:18\n"
+DROP_OUTPUT = b"keep\ndrop\nmove\ndrop\ndone\n"
 # Direct cases may start running after a fix. Controls must always run.
 DIRECT = {
     "nested": b"lot42\n",
     "index": b"read\n1\n", "index_standalone": b"read\n1\n",
     "constant": b"1\n", "index_constant": b"1\n",
     "in": b"read\ntrue\n", "in_plain": b"read\ntrue\n",
-    "dynamic": b"", "no-outer": b"",
+    "dynamic": b"", "no-outer": b"", "drop-dynamic": DROP_OUTPUT,
+    "channel-numeric": b"1\n", "plain-optional": b"ok\n", "array-method": b"true\n",
 }
 CONTROLS = {
     "shallow": b"lot42\n", "tempkey": b"read\n1\n", "call": b"read\ntrue\n",
+    "drop-resource_helper": DROP_OUTPUT,
+    "channel-rebound": b"ok\n", "plain-rebound": b"ok\n",
+    "read-method": b"7\n", "read-only": b"7\n",
     "resource_helper": b"", "resource_both": b"", "control-retain": b"", "control-pure": b"",
 }
 
@@ -49,11 +53,21 @@ def probe(cli, name, project, work, expected):
             raise ValueError((name, project, run))
         return dict(row, category="direct_ran" if name in DIRECT else "control",
                     output=[run[0], run[1].decode(), run[2].decode()])
-    failure = PLACE if name == "nested" else DEFERRED
+    if name == "nested" and checked == built and checked[:2] == (1, b"") and not exe.exists():
+        diagnostic = json.loads(checked[2])
+        primary = diagnostic["primary"]
+        if (diagnostic["code"] == "L0164" and diagnostic["severity"] == "error"
+                and diagnostic["message"] == "borrowing a field of a container element is not yet supported"
+                and (work / primary["source"]).resolve() == src.resolve()
+                and source[primary["byte_start"]:primary["byte_end"]] == b"entries[i].posts[j]"):
+            return dict(row, category="boundary", output=None)
     prefix = b"error: project build failed: " if project else b"error: native build failed: "
-    if (name in DIRECT and not exe.exists()
-            and checked == (2, b"", b"error: check failed: " + failure)
-            and built == (1 if project else 2, b"", prefix + failure)):
+    if (name == "array-method" and not exe.exists() and checked == CLEAN
+            and built == (1 if project else 2, b"", prefix + LOWERING)):
+        return dict(row, category="lowering", output=None)
+    if (name in {"dynamic", "no-outer", "drop-dynamic"} and not exe.exists()
+            and checked == (2, b"", b"error: check failed: " + DEFERRED)
+            and built == (1 if project else 2, b"", prefix + DEFERRED)):
         return dict(row, category="internal", output=None)
     raise ValueError((name, project, checked, built, exe.exists()))
 

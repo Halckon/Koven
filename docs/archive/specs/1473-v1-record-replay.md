@@ -13,7 +13,7 @@
 
 ## 范围
 
-沿用 165e58fba 的[独立回放](../../../bench/v1-repairs/README.md)及冻结语料 1acda016f。
+沿用 165e58fba 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)及冻结语料 1acda016f。
 程序补丁和对照驱动独立存放，编译器、标准库和冻结语料保持不变。
 
 ## 验收

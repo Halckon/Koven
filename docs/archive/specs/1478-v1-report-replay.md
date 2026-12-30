@@ -13,7 +13,7 @@
 
 ## 范围
 
-沿用 75a484d18 的[独立回放](../../../bench/v1-repairs/README.md)，输入固定为 1acda016f。
+沿用 75a484d18 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)，输入固定为 1acda016f。
 仅修改复写程序和回放驱动，保留原编译器、标准库、Guide 和冻结语料。
 
 - Ledger 81c26c7b 按过账日期对金额排序键换汇，固定价批次保留成本。逐笔流水按实际

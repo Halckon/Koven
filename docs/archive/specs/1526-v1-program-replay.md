@@ -14,7 +14,7 @@
 ## 范围
 
 复用 9c32ca977 的复写目录、1acda016f 的冻结程序及各程序的固定上游。只修改
-[独立复跑目录](../../../bench/v1-repairs/README.md)。不修改冻结语料、编译器、标准库或公开合同。
+[独立复跑目录](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)。不修改冻结语料、编译器、标准库或公开合同。
 
 - Ledger 在普通账户与方括号账户中分别推算成本，恢复周期绘图、按分录日期投影的期末估值。
 - GoAWK 区分字节分隔与动态正则。静态文件服务核对条件与范围请求。

@@ -26,7 +26,7 @@
 
 ## macOS ARM64 定向回放
 
-复用 [独立回放入口](../../../bench/v1-repairs/README.md) 和前批编译器。原版搜索库的两个测试均通过。
+复用 [独立回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md) 和前批编译器。原版搜索库的两个测试均通过。
 原样调用搜索 CLI 有 14/20 的退出码与双流一致。修复了误解释额外参数和 64 MiB 人工上限。
 IGNORE_CASE 为空串、0、1 或有效非 ASCII 时均应生效，现行 V1 没有读取环境变量的接口。
 另两项差异为读目录和非目录父路径的错误原因。原版区分宿主错误，IoErrorKind 丢失了部分细节。

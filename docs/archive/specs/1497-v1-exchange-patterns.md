@@ -27,7 +27,7 @@
 
 基于 main 的 5fb316e3d，沿用同一 release CLI，SHA-256 为
 `b6bd6f346b41be10c4c65f6f12ad6dbe3ab89cd09e9e7691e8e8a22ce2f2bd31`。
-[回放入口](../../../bench/v1-repairs/README.md)先核对原程序语义，再记录编译缺口，最后才比较等价实现。
+[回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)先核对原程序语义，再记录编译缺口，最后才比较等价实现。
 
 - Ledger 固定的 211 项中，保留前批 180 项退出码与双流摘要，新增 regress/1066.test#24 和
   regress/1177.test#31。现有 182 项一致、16 项输出不同、13 项未支持。另核对 49 项上游补充、

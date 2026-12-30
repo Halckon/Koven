@@ -13,7 +13,7 @@
 
 ## 范围
 
-沿用 ace1d7c7b 的[独立回放](../../../bench/v1-repairs/README.md)，仍从 1acda016f 导出。
+沿用 ace1d7c7b 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)，仍从 1acda016f 导出。
 只改变回放程序与驱动，不修改编译器、标准库和冻结输入。
 
 - jq 1.7.1 的 IN 按需消费左右过滤器，命中即停。单个值参数和 limit 次数按结果逐次驱动，

@@ -35,7 +35,7 @@
 
 macOS ARM64，主干 5fb316e3d 的 Release 编译器 b6bd6f346b41be10，旧复写源码摘要前缀
 2335835ceb7fc6f1，d0d0852c7 导出程序的摘要前缀 6434952c2160d513。用同一个编译器构建两侧。
-[复跑命令](../../../bench/v1-repairs/README.md#标准输入词频和拓扑排序)包含固定的旧版入口。
+[复跑命令](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#标准输入词频和拓扑排序)包含固定的旧版入口。
 
 - GNU wc 9.12，LC_ALL=C 且未设置 POSIXLY_CORRECT 时，原始字节 0xA0 与 ASCII 空白同为
   分词边界。旧版在 140 个字节样本中匹配 86 个，新版匹配 140 个。60 个显式 UTF-8

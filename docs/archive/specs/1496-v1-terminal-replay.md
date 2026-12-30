@@ -29,7 +29,7 @@
 
 基于 main 5fb316e3d 的 Release CLI，复用前批 50f309953 与本批导出。编译器摘要
 为 `b6bd6f346b41be10c4c65f6f12ad6dbe3ab89cd09e9e7691e8e8a22ce2f2bd31`。
-[复跑步骤](../../../bench/v1-repairs/README.md)说明终端、解压和矩阵的测量口径。
+[复跑步骤](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)说明终端、解压和矩阵的测量口径。
 
 - Kilo 323d93b29 无随仓交互测试，用真实程序驱动私有 PTY，从 30/61 至 61/61。
   原有 23 条加搜索相关 38 条。检查存盘、脏状态、退出警告、必要的显示标志、窗口变化和终端恢复。

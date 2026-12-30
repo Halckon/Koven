@@ -25,21 +25,21 @@
 ## macOS ARM64
 
 固定主干 `fcafd69b3` 的 Release 编译器，sbase `52f075d1` 和 xsv `2b4cbaa0`。
-使用[定向驱动](../../../bench/v1-repairs/README.md#切片统计和拓扑排序合并流)与独立目录。
-[28 个目标核查表](../../../bench/v1-repairs/coverage.md)记录绕路代价和未覆盖的边界。
+使用[定向驱动](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#切片统计和拓扑排序合并流)与独立目录。
+[28 个目标核查表](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md)记录绕路代价和未覆盖的边界。
 
-- [切片](../../../bench/v1-repairs/programs/slice_cases.py)由 57/280 到 280/280，
+- [切片](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/slice_cases.py)由 57/280 到 280/280，
   其中非等宽记录 88 条。索引互读由 0/9 到 9/9。均比较状态、双流和相关产物。
   切片仍整体读文件。按记录位置重新扫描可省去复制完整尾部数组，无法替代文件定位读。
-- [统计](../../../bench/v1-repairs/programs/xsv_stats.py)由 27/81 到 81/81。
+- [统计](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/xsv_stats.py)由 27/81 到 81/81。
   按显式任务数重新统计各分块的数值前缀，保留正负零的行序，遇到 NaN 时按数值段保留位置。
   原版 debug 的有符号整数加法溢出会中止。4 个溢出对照只在 release 原版单列。
 - 同一次 Cargo 构建的 xsv 命令和测试程序分别验证原版、修改前、修改后。
   44 条切片与 250 条统计原始用例均通过。另验字节记录 69、输出目标 5 和定长 16。
-- [拓扑排序](../../../bench/v1-repairs/programs/tsort_stream_checks.py)保留直写。
+- [拓扑排序](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/tsort_stream_checks.py)保留直写。
   分离双流和输出文件各 24/24。合并管道和合并文件分别 8/24，各自未匹配项与旧版完全一致。
   显式宿主转接后两者各 24/24，伪终端两种入口各 4/4。复测严格路径两路 51/51。
-- [编译器问题](../../../bench/v1-repairs/compiler-gaps.md)增加第 20 组闭包捕获，
+- [编译器问题](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md)增加第 20 组闭包捕获，
   第 05 组补整数加法实参，第 18 组补枚举载荷验证。三组分别 8、10、6 条单文件与项目观测。
   4 次 UnsupportedNode、2 次 InvalidModel、2 次 UnsupportedNode 分别归入上述三组。
   本批不修改编译器，不运行性能或全量门禁。
