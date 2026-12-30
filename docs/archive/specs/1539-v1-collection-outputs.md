@@ -25,8 +25,8 @@
 
 ## macOS ARM64 定向验收
 
-使用主干 fcafd69b3 的 release CLI。核对 [jq 对照](../../../bench/v1-repairs/README.md#jq-命名文件与参数顺序)
-和 [GoAWK 对照](../../../bench/v1-repairs/README.md#goawk-脚本参数和文件输入)的退出状态、双流及文件快照。
+使用主干 fcafd69b3 的 release CLI。核对 [jq 对照](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#jq-命名文件与参数顺序)
+和 [GoAWK 对照](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#goawk-脚本参数和文件输入)的退出状态、双流及文件快照。
 
 - jq 固定 71c2ab50。原排序和数字选段扩至 19/19，已有 54 条对照和 29 组 shtest 均通过。
   键别名、类型及 UTF-8 诊断 84/84，含上游 17 条，去重后共 82 个不同输入。

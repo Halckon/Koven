@@ -948,7 +948,6 @@ impl BodyChecker<'_> {
         self.diagnostics.push(diagnostic);
         Ok(())
     }
-
     pub(super) fn is_integer(&self, ty: UnitTypeId) -> bool {
         matches!(
             self.signatures.types().get(ty),

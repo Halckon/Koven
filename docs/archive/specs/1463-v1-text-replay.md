@@ -13,7 +13,7 @@
 
 ## 范围
 
-沿用 0578de90d 的[独立回放](../../../bench/v1-repairs/README.md)及冻结语料 1acda016f。
+沿用 0578de90d 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)及冻结语料 1acda016f。
 不修改编译器、标准库、Guide 或冻结程序。分别对照原版、已有复写和本批候选。
 
 - ripgrep 分离原始字节与显式转码，核对列号、字节偏移、预览、替换和行终止符。

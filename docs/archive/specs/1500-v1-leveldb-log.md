@@ -26,7 +26,7 @@
 ## macOS ARM64 定向实测
 
 从 1acda016f 导出并用 stage.py 固定新增补丁。使用 main 5fb316e3d 的发布构建，
-按 [LevelDB 回放入口](../../../bench/v1-repairs/README.md#leveldb-批次日志互操作) 执行。
+按 [LevelDB 回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#leveldb-批次日志互操作) 执行。
 
 - 原版 C++ 的 LogTest 与 WriteBatchTest 共 43 项通过，单独验证参照实现。
   Koven dump 对照 25 项一致，含三个原生清单，另有八项只读输出检查。

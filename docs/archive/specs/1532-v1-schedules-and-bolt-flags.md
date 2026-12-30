@@ -26,8 +26,8 @@
 
 ## macOS ARM64 定向验收
 
-使用 a7bb50f6a 的 release CLI。按[调度](../../../bench/v1-repairs/README.md)、
-[bbolt](../../../bench/v1-repairs/README.md#二进制流与静态服务)导出并执行定向验证。
+使用 a7bb50f6a 的 release CLI。按[调度](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)、
+[bbolt](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#二进制流与静态服务)导出并执行定向验证。
 
 - cronexpr 的表达式从 54/130 提高到 130/130。另有四个空区间让上游崩溃，
   复写遇到完整一天没有合法时刻后只返回标题，未计入匹配。

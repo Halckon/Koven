@@ -34,7 +34,7 @@ Unicode 等价规则。按观察结果单列这些路径，不把候选的保守
 ## macOS ARM64 定向结果
 
 基于上一批复写 `d6f06d394`，沿用 `fcafd69b3` 的 Release 编译器。重新组装后核对
-[程序入口](../../../bench/v1-repairs/coverage.md)与[运行说明](../../../bench/v1-repairs/README.md#minigrep-路径和-jq-程序名)。
+[程序入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md)与[运行说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#minigrep-路径和-jq-程序名)。
 未做性能计时。编译器、Guide、标准库及冻结语料无改动。
 
 - Rust Book `0dc9b6b27` 原始单元测试 2/2。原样 CLI 从 14/20 提升至 16/20，

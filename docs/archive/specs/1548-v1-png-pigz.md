@@ -26,7 +26,7 @@
 ## macOS ARM64
 
 编译器取 main fcafd69b3，Release 摘要前缀 cd127a697c582f94。
-[运行步骤](../../../bench/v1-repairs/README.md#png-交错写回和-pigz-列表)与[范围](../../../bench/v1-repairs/coverage.md#png-和-pigz-增量)。
+[运行步骤](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#png-交错写回和-pigz-列表)与[范围](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md#png-和-pigz-增量)。
 libpng cd08bc1a 的 157 张原图、75 张生成图和两项 CTest 均通过。
 旧版 93 张交错图丢失交错标志。复写改为逐遍重排样本和滤波，保持单参数只读。
 四张固定图的计时前置核对通过，排除展平图像的旧版，未计时。
@@ -36,7 +36,7 @@ pigz fe4894f5 原版与复写各 13 组配方、逐段各 54 条命令。
 11 组严格解压报错顺序、16 组坏流、13 组 PNG 错误、5 组退化码表和合法单符号流。
 复验 22 条压缩命令、4 条互通管道和原有 DEFLATE 驱动。1460 项探索对照仍有 7 项系统诊断措辞差异。
 
-[编译器第 22 组](../../../bench/v1-repairs/compiler-gaps.md#第-22-组的最小复现)有 10 次构建拒绝与 12 次对照运行。
+[编译器第 22 组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#第-22-组的最小复现)有 10 次构建拒绝与 12 次对照运行。
 第 21 组 Linux 回执已归档。未改动语言合同，不以本批代替其他程序回放。
 
 ## 原生 Linux x86_64

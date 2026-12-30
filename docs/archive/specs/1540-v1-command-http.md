@@ -26,8 +26,8 @@
 
 ## macOS ARM64 定向验收
 
-在 fcafd69b3 的 release CLI 上按[核查表](../../../bench/v1-repairs/coverage.md)
-抽查本批三个入口。[回放命令](../../../bench/v1-repairs/README.md#命令行与静态-http-行为)
+在 fcafd69b3 的 release CLI 上按[核查表](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/coverage.md)
+抽查本批三个入口。[回放命令](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#命令行与静态-http-行为)
 分开记录直接与宿主提示，历史结果不汇总为全量通过。
 
 - GNU coreutils 9.12 的 wc。244 组输入按参数、内容与输入类型去重。原复写匹配 82 组。

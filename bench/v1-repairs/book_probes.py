@@ -22,6 +22,14 @@ OUTPUTS = {"basic": b"ok\n", "index-mini": b"true\n", "send-index": b"ok\n42\n",
 DEFERRED = b"ownership analysis contains deferred codegen facts\n"
 LOWERING = b"native object UnsupportedSource: frontend lowering failed with UnsupportedNode\n"
 CLEAN = (0, b"", b"")
+# Never accept a past failure on a shape that has since run successfully.
+UNSUPPORTED = {
+    "book-probes": {"index-mini"},
+    "goawk-probes": {"split_parts"},
+    "loop-probes": {"result", "borrowed", "bound", "scalar"},
+    "temporary-probes": {"lines_field", "list_field", "lines_join"},
+    "capture-probes": {"array", "outer"},
+}
 
 
 def execute(*args):
@@ -30,7 +38,6 @@ def execute(*args):
 
 
 def probe(cli, path, project, work, outputs):
-    # Match recheck.py's package and entry without requiring a frozen survey checkout.
     original = path.read_bytes()
     source = original
     args, entry = [path], []
@@ -52,11 +59,6 @@ def probe(cli, path, project, work, outputs):
     rejection = REJECTIONS.get(name)
     if name == "map_index" and path.parent.name == "direct":
         rejection = ("expected", [("L0136", "cannot move MoveOnly map value by index; use requireValue or withValue")])
-    # A different failure phase is a regression, even if another suite
-    # permits that same lowering failure. A repaired compiler must run.
-    if (path.parent.parent.name == "goawk-probes" and path.parent.name == "direct"
-            and name != "split_parts" and not (checked == built == CLEAN)):
-        rejection = ("flow", [("L0113", "enum case payload is not uniquely available in the current flow")])
     if rejection:
         category, expected = rejection
         if checked == built and checked[:2] == (1, b"") and not exe.exists():
@@ -85,11 +87,8 @@ def probe(cli, path, project, work, outputs):
             if (checked == (2, b"", b"error: check failed: " + DEFERRED)
                     and built == (code, b"", prefix + DEFERRED)):
                 return dict(row, category="internal", failure="deferred codegen facts")
-        elif path.parent.parent.name == "sibling-probes":
-            invalid = b"native object InvalidModel: frontend lowering failed with InvalidModel\n"
-            if checked == CLEAN and built == (code, b"", prefix + invalid):
-                return dict(row, category="invalid", failure="InvalidModel")
-        elif name != "nested" and checked == CLEAN and built == (code, b"", prefix + LOWERING):
+        elif (name in UNSUPPORTED.get(path.parent.parent.name, ())
+              and checked == CLEAN and built == (code, b"", prefix + LOWERING)):
             return dict(row, category="lowering", failure="UnsupportedNode")
     raise ValueError((path, project, checked, built, exe.exists()))
 

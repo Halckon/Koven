@@ -13,7 +13,7 @@
 
 ## 范围
 
-沿用 50850d328 的[独立回放](../../../bench/v1-repairs/README.md)，从 1acda016f 导出。
+沿用 50850d328 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)，从 1acda016f 导出。
 仅改变复写和验证程序。编译器、语言合同、标准库和冻结输入保持不变。
 
 - libpng cd08bc1a，保持像素、位深、元数据语义与原有滤波平分规则。单参数入口保持只读，
@@ -70,7 +70,7 @@
 
 ## 同批对照与归因
 
-使用[三方复跑方法](../../../bench/v1-repairs/README.md#同批三方性能对照)。每格依次为
+使用[三方复跑方法](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#同批三方性能对照)。每格依次为
 A、B 两批的墙钟中位数，单位毫秒。每组合每批 12 次，不计预热。星号表示该批墙钟
 触发极差噪声规则。主表分别有 288、432、552 个正式样本。三类对照不能合并成语言总分。
 

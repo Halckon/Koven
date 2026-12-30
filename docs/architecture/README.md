@@ -15,7 +15,7 @@ Architecture 只描述当前仓库已经落地的结构，不保存决策历史�
          → typed SSA → LLVM IR → object → linker → 本机可执行文件
 ```
 
-六个 workspace member 保持单向依赖：frontend 提供语言事实，codegen 消费事实并封装 LLVM，
+八个 workspace member 保持单向依赖：frontend 提供语言事实（并以影子模式调用零依赖的 `lang-frontend-kernel`），codegen 消费事实并封装 LLVM（共用无 LLVM 的 `lang-codegen-kernel`），
 CLI 编排构建/链接/运行并复用无 LLVM 的 `lang-cli-kernel` 纯内核，LSP 复用 frontend，lang-std 提供 Koven 标准库源码。
 
 [性能采样工具](../../bench/README.md)以独立进程调用 CLI 的 check、build 和生成的可执行文件，输入与预期输出绑定到同一套语料。本地可用独立的 `check-v1` 协议只测单文件检查的墙时和 CPU 时间。Linux 的首启和热跑由[小型启动器](../../scripts/bench_linux.c)派生子进程并读取 wait4 统计，隔离 Python 采样器自身的内存高水位。[证据工具](../../scripts/bench_evidence.py)按手动作业的身份转存原包，并从原始执行记录复算描述统计。

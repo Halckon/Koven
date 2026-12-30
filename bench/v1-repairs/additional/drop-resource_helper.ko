@@ -1,0 +1,16 @@
+class Item { deinit() { println("drop") } }
+
+fun work(take: Boolean): Unit {
+    val item = Item()
+    if (take) { val x = item
+        return
+    }
+}
+
+fun main(): Unit {
+    println("keep")
+    work(false)
+    println("move")
+    work(true)
+    println("done")
+}

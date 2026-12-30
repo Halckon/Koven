@@ -28,7 +28,7 @@
 ## macOS ARM64 定向验收
 
 复用 main 5fb316e3d 的发布编译器及 1acda016f 的冻结语料。
-按 [xsv 回放入口](../../../bench/v1-repairs/README.md#xsv-连接展开和频数) 对同批 Cargo 产物复测。
+按 [xsv 回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#xsv-连接展开和频数) 对同批 Cargo 产物复测。
 
 - join 1,014 项逐字节一致，含 183 项原先全部失败的非等宽行。按原版读取先后决定
   是否报错、记录号、行和字节位置，以及写入错误前的结果。

@@ -13,7 +13,7 @@
 
 ## 范围
 
-从 e38147a27 的[独立回放](../../../bench/v1-repairs/README.md)接续。冻结程序 1acda016f、
+从 e38147a27 的[独立回放](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)接续。冻结程序 1acda016f、
 编译器、标准库与 Guide 保持不变。限定在本机回环和隔离测试目录中复现正常行为与错误路径。
 
 - bbolt 对照真实页和二进制值，复用受影响命令的 Go 原测试与原有进程转接。
@@ -38,7 +38,7 @@ macOS ARM64，编译器 SHA-256 前缀 fa7dfcd85112af16。仅回放相关命令�
 
 - bbolt eeed89ec 的 get、keys、buckets、page、page-item 复用原断言和冻结桥。两侧各通过
   17 个叶子测试，含父项各 23 项。4 KiB 和 16 KiB 各通过 41 项，四份测试快照摘要不变。
-  旧版对只读标准输出写页头时异常退出，现返回错误。新文件输出边界见[重放说明](../../../bench/v1-repairs/README.md)。
+  旧版对只读标准输出写页头时异常退出，现返回错误。新文件输出边界见[重放说明](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md)。
 - KISS FFT de93ec32 的 testkiss.py 固定 NumPy 2.5.5、种子 1449。复数、实数各三例，
   最低 91.9 dB。额外核对每次程序退出码。补充 132 次流与文件对照，比较长度、退出码、
   诊断和误差能量，至少 90 dB。另验 14 项拒绝、3 项显式文件名和 6 项舍入边界。

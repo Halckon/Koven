@@ -27,7 +27,7 @@
 
 ## macOS ARM64 定向验收
 
-用 main 5fb316e3d 的发布构建和[独立回放入口](../../../bench/v1-repairs/README.md#clox-会话与文件对照)。
+用 main 5fb316e3d 的发布构建和[独立回放入口](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#clox-会话与文件对照)。
 按 1acda016f 冻结输入导出，合入前序补丁与本次 clox 复写，源摘要由 stage.py 核对。
 
 - 262 项中 255 项逐字节一致。上游 102 个脚本验证预期注释，另六个脚本逐行输入。

@@ -30,11 +30,11 @@
 以累计复写 `4ca0fedde` 和主干 `fcafd69b3` 的 Release 编译器为基线。导出目录含
 311 份 Koven 源码及 136 份 Python 驱动。未修改编译器、标准库、Guide 和冻结语料。
 
-- clox `71981404` 的[开放捕获](../../../bench/v1-repairs/clox/captures.py)从 31/32 到 32/32。
+- clox `71981404` 的[开放捕获](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/clox/captures.py)从 31/32 到 32/32。
   唯一改变的历史输入为 `inactive/reused`，异常后第二个局部位置由另一个作用域写入 9，
   调用原闭包时读取 9。额外保存可复制标量，遇到对象立即清除旧标量。保留的槽随使用过的
   位置增加，表达式栈、离开作用域和返回路径也要维护记录，未做计时。
-- [失活槽补充组](../../../bench/v1-repairs/clox/inactive.py)的 22 项逐条比较 C 及两种 Koven 入口，
+- [失活槽补充组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/clox/inactive.py)的 22 项逐条比较 C 及两种 Koven 入口，
   另 5 项只核对两个 Koven 入口。复核时发现 `for(;;)` 的合成条件会覆盖捕获值，
   又发现节点 0 同时表示显式 nil。现用 -1 表示缺失子句，保留 nil 的实际求值。
   同时核对父类类型错误及方法压栈时的标量失效。三组最初的对象负控及两个新增对象负控
@@ -42,13 +42,13 @@
 - 固定 285 项的逐条结果与 1538 相同，279 条匹配，包含全部 125 个原版文件。
   103 组独立交互中实时匹配 85，录制匹配 103。无损字节和行尾仍受标准输入接口限制。
   伪终端和三种读行边界已核对。各组有重叠。
-- [编译器问题第 19 组](../../../bench/v1-repairs/compiler-gaps.md#第-19-组的复现与定位)与可变接收者有关。
+- [编译器问题第 19 组](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/compiler-gaps.md#第-19-组的复现与定位)与可变接收者有关。
   在 Map 字段上直接删除会在构建阶段被拒绝。传入独立的 inout 形参即可运行。
   复测单文件和项目的直接与替代写法。此处仅记录失败和绕路，不修改内核。
 - sbase `52f075d1` 的 85 个数值键对照匹配。核对 1540 排序相关源码和二进制，复用同一编译结果。
-  [同值选择](../../../bench/v1-repairs/programs/sort_representative_checks.py)复现 `sort/152` 与 `sort/154`。
+  [同值选择](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/programs/sort_representative_checks.py)复现 `sort/152` 与 `sort/154`。
   52 条输入中 12 条完整匹配，40 条仅代表行不同。全部上游结果与使用同一行布局的
-  [宿主 C 对照](../../../bench/v1-repairs/sort_representative.c)一致。只覆盖键全部相同的输入，
+  [宿主 C 对照](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/sort_representative.c)一致。只覆盖键全部相同的输入，
   不据此推断混合键或其他宿主的代表行。
 
 ## 原生 Linux x86_64

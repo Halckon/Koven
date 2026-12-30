@@ -26,8 +26,8 @@ jq 71c2ab50 与 GoAWK 3ac14d1f。仅做定向复写、原测和编译器探针�
 
 ## macOS ARM64 定向验收
 
-用 a7bb50f6a 构建的 release CLI，按[jq 文件与数字](../../../bench/v1-repairs/README.md#jq-命名文件与参数顺序)和
-[GoAWK 输入输出](../../../bench/v1-repairs/README.md#goawk-脚本参数和文件输入)回放。
+用 a7bb50f6a 构建的 release CLI，按[jq 文件与数字](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#jq-命名文件与参数顺序)和
+[GoAWK 输入输出](https://github.com/Halckon/Koven/blob/82d77fc2b5f0a68ffd754a3b552c511962a16aa3/bench/v1-repairs/README.md#goawk-脚本参数和文件输入)回放。
 
 - jq 补充对照由 21/54 提高到 54/54，固定上游文件摘要的数字原测 13/13，原版 shtest 选段
   29/29 组，零跳过。指数与分隔符 212/212。连续值相同程序名 24/24，按实际路径调用
