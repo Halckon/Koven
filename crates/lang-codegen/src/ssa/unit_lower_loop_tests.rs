@@ -402,7 +402,7 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
     let (name_environment, type_environment) = standard_environments();
     let (names, typed, owned) = analyze(&sources, &inputs, &name_environment, &type_environment);
 
-    let (program, _) = crate::ssa::with_per_family_lowering(|| {
+    let ((program, _), refined_routes) = crate::ssa::observe_routing(|| {
         lower_scalar_unit_with_entry(
             &sources,
             &inputs,
@@ -412,13 +412,17 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
             &owned,
             declaration(&names, "p", "entry"),
         )
-    })
-    .expect("inner break and false exit merge before the outer body continues");
+        .expect("inner break and false exit merge before the outer body continues")
+    });
     let nested = program.modules[0]
         .functions
         .iter()
         .find(|function| function.name.starts_with("koven.p.nested.d"))
         .expect("nested function exists");
+    assert!(
+        refined_routes.contains(&nested.name),
+        "nested break must lower through ordinary Refine: {refined_routes:?}"
+    );
     let entry = nested.entry_block().expect("nested entry exists");
     let outer_header = match &nested
         .block(entry)
