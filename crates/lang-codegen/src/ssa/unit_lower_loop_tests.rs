@@ -423,28 +423,51 @@ fn nested_break_merges_with_the_inner_false_exit_before_outer_return() {
         refined_routes.contains(&nested.name),
         "nested break must lower through ordinary Refine: {refined_routes:?}"
     );
-    let entry = nested.entry_block().expect("nested entry exists");
-    let outer_header = match &nested
-        .block(entry)
-        .and_then(|block| block.terminator.as_ref())
-        .expect("entry branches to outer header")
-        .kind
-    {
-        TerminatorKind::Branch(edge) => edge.target,
-        _ => panic!("nested entry must be a preheader"),
-    };
-    let (_, inner_true, inner_false) = nested
-        .blocks
-        .iter()
-        .find_map(|block| match &block.terminator.as_ref()?.kind {
+    // Refine may fold the old empty preheader into the condition block.
+    // The first decision reached from entry must still be the authored outer loop.
+    let mut outer_header = nested.entry_block().expect("nested entry exists");
+    let mut visited = std::collections::BTreeSet::new();
+    loop {
+        assert!(visited.insert(outer_header), "entry path must not cycle");
+        let terminator = nested
+            .block(outer_header)
+            .and_then(|block| block.terminator.as_ref())
+            .expect("entry reaches outer header");
+        assert!(terminator.abort.is_none());
+        match &terminator.kind {
+            TerminatorKind::Branch(edge) => outer_header = edge.target,
+            TerminatorKind::Conditional { .. } => {
+                assert!(
+                    matches!(terminator.origin, crate::ssa::model::Origin::Source(span)
+                    if sources.slice(span) == Ok("outer"))
+                );
+                break;
+            }
+            _ => panic!("entry must reach the authored outer condition"),
+        }
+    }
+    let mut inner_headers = nested.blocks.iter().filter_map(|block| {
+        let terminator = block.terminator.as_ref()?;
+        match &terminator.kind {
             TerminatorKind::Conditional {
                 when_true,
                 when_false,
                 ..
-            } if block.id != outer_header => Some((block.id, when_true, when_false)),
+            } if block.id != outer_header
+                && matches!(terminator.origin, crate::ssa::model::Origin::Source(span)
+                    if sources.slice(span) == Ok("inner")) =>
+            {
+                assert!(terminator.abort.is_none());
+                Some((when_true, when_false))
+            }
             _ => None,
-        })
-        .expect("inner while header exists");
+        }
+    });
+    let (inner_true, inner_false) = inner_headers.next().expect("inner while header exists");
+    assert!(
+        inner_headers.next().is_none(),
+        "one authored inner condition"
+    );
     let true_merge = match &nested
         .block(inner_true.target)
         .and_then(|block| block.terminator.as_ref())
