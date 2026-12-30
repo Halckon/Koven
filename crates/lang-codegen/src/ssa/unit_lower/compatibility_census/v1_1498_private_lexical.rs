@@ -3,7 +3,7 @@ use super::observe;
 use crate::ssa::{
     model::{
         BlockId, Definition, EntityId, EntityType, Function, LoanKind, Module, Operation, Origin,
-        Program, ScalarConstant, SsaTypeKind, TerminatorKind, ValueId,
+        PlaceAccess, Program, ScalarConstant, SsaTypeKind, TerminatorKind, ValueId,
     },
     unit_lower::orchestrate::lower_unit_from_facts,
     verify::verify_program,
@@ -112,7 +112,7 @@ fn path_contract(
     // The authored borrowed Boolean arrives as a Shared loan, not a
     // copied ABI value. Its single actual read must produce the condition.
     let condition_loan = match (dynamic, parameters.as_slice()) {
-        (true, [loan @ EntityId::Loan(_)]) if function.loans.len() == 1 => {
+        (true, [loan @ EntityId::Loan(id)]) if function.loans.len() == 1 => {
             let entity = function.entity(*loan)?;
             let EntityType::Loan {
                 kind: LoanKind::Shared,
@@ -127,7 +127,7 @@ fn path_contract(
             {
                 return None;
             }
-            Some((*loan, target))
+            Some((*id, target))
         }
         (false, []) => None,
         _ => return None,
@@ -161,7 +161,8 @@ fn path_contract(
                     owners.insert(*owner);
                 }
                 Operation::Read { source }
-                    if condition_loan.is_some_and(|(loan, _)| source == loan)
+                    if condition_loan
+                        .is_some_and(|(loan, _)| source == PlaceAccess::Loan(loan))
                         && row.origin == Origin::Source(authored_condition) =>
                 {
                     let [EntityId::Value(v)] = row.results.as_slice() else {
