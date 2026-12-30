@@ -75,10 +75,11 @@ pub(super) struct RuntimeAbi<'ctx> {
     nets: Option<net::NetRuntime<'ctx>>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct CAbiRuntimeNeeds {
     pub(super) needs_abort: bool,
     pub(super) needs_empty_string: bool,
+    pub(super) drop_types: BTreeSet<SsaTypeId>,
 }
 
 impl<'ctx> RuntimeAbi<'ctx> {
@@ -94,6 +95,9 @@ impl<'ctx> RuntimeAbi<'ctx> {
         let mut requirements = RuntimeRequirements::collect(module, native_entry)?;
         requirements.needs_abort |= c_abi_needs.needs_abort;
         requirements.needs_empty_string |= c_abi_needs.needs_empty_string;
+        for ty in c_abi_needs.drop_types {
+            requirements.collect_drop_type(module, ty)?;
+        }
         let pointer = context.ptr_type(AddressSpace::default());
         let size_type = context.ptr_sized_int_type(target, None);
         let index_bits = pointer_index_bits(target)?;

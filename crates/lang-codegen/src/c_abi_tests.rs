@@ -598,7 +598,6 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
     let module_id = program.add_module("c_abi_bad_returns");
     let module = program.module_mut(module_id).expect("module");
 
-    let str_ret_id = add_simple_fn(module, "ret_str", &[], Some(SsaTypeKind::StringOwner));
     let char_ret_id = add_simple_fn(module, "ret_char", &[], Some(SsaTypeKind::Char));
     let char_arg_id = add_simple_fn(module, "arg_char", &[SsaTypeKind::Char], None);
 
@@ -629,15 +628,6 @@ fn classifier_rejects_unsupported_returns_multi_return_and_missing_entry_block()
         .expect("add blockless fn");
 
     for target in [CTarget::X86_64LinuxGnu, CTarget::Aarch64AppleDarwin] {
-        assert!(matches!(
-            classify_c_fn_abi(
-                target,
-                module,
-                module.function(str_ret_id).expect("str_ret"),
-                "c_ret_str",
-            ),
-            Err(CAbiError::UnsupportedReturn { .. })
-        ));
         assert!(matches!(
             classify_c_fn_abi(
                 target,

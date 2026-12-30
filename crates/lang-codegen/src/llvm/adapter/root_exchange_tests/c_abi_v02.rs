@@ -284,3 +284,65 @@ fn c_export_wrappers_emit_v02_string_view_checks_and_zero_copy_slot_ir() {
     }
     assert_diagnostic!(!ir.contains("ptr nonnull %arg0_ptr"), "{ir}");
 }
+
+#[test]
+fn c_export_wrappers_emit_v02_string_buffer_return_checks_memcpy_and_drop_ir() {
+    let mut sources = SourceMap::default();
+    let src = sources
+        .add_source("v02_str_out.ko", "fun greeting(): String = \"hello\"\n")
+        .expect("source");
+    let origin = Origin::Source(sources.span(src, 0, 12).expect("span"));
+    let mut program = Program::default();
+    let mid = program.add_module("v02_str_out_lib");
+    let module = program.module_mut(mid).expect("module");
+    let str_ty = module.add_string_owner_type();
+
+    // Module has ZERO internal drops and ZERO internal aborts; the C export wrapper
+    // must still synthesize `koven.drop.t...`, `free`, `abort`, and `llvm.memcpy`.
+    let id = module
+        .add_function("greeting", vec![str_ty], origin.clone())
+        .expect("fn");
+    {
+        let f = module.function_mut(id).expect("f");
+        let entry = f.add_block(vec![], origin.clone()).expect("entry");
+        let lit = append(
+            f,
+            entry,
+            Operation::StringLiteral {
+                string: str_ty,
+                bytes: b"hello".to_vec(),
+            },
+            vec![EntityType::Value(str_ty)],
+            &origin,
+        );
+        f.set_terminator(
+            entry,
+            TerminatorKind::Return {
+                values: vec![value(lit[0])],
+            },
+            origin.clone(),
+        )
+        .expect("ret");
+    }
+
+    let plan = plan_c_library_exports(
+        CTarget::host().expect("host"),
+        module,
+        &[CExportSpec::renamed("greeting", "c_greeting")],
+    )
+    .expect("plan");
+    let ir = render_verified_library_program_with_debug(&program, &sources, &plan)
+        .expect("verified StringBuffer return IR");
+    for needle in [
+        "define i32 @c_greeting(ptr %out_ptr, i64 %out_cap, ptr %out_len)",
+        "null out_len pointer passed to C ABI String return",
+        "null out_ptr passed with non-zero out_cap to C ABI String return",
+        "llvm.memcpy",
+        "call void @koven.drop.t",
+        "declare void @free(ptr)",
+    ] {
+        assert_diagnostic!(ir.contains(needle), "missing `{needle}` in IR:\n{ir}");
+    }
+    assert_diagnostic!(!ir.contains("ptr nonnull %out_ptr"), "{ir}");
+    assert_diagnostic!(!ir.contains("ptr nonnull %out_len"), "{ir}");
+}

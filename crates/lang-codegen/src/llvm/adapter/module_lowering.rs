@@ -151,6 +151,9 @@ pub(super) fn lower_verified_module<'ctx>(
         needs_abort: c_exports.is_some_and(crate::c_abi::CLibraryExportPlan::needs_runtime_abort),
         needs_empty_string: c_exports
             .is_some_and(crate::c_abi::CLibraryExportPlan::needs_empty_string_sentinel),
+        drop_types: c_exports
+            .map(crate::c_abi::CLibraryExportPlan::string_buffer_return_types)
+            .unwrap_or_default(),
     };
     ModuleLowerer::new(
         context,

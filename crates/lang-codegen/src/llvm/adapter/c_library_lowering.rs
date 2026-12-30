@@ -140,11 +140,18 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                 }
             }
 
+            if export.result == CResultPlan::StringBuffer {
+                param_types.push(ptr_type.into());
+                param_types.push(size_type.into());
+                param_types.push(ptr_type.into());
+            }
+
             let fn_type = match export.result {
                 CResultPlan::Void => self.context.void_type().fn_type(&param_types, false),
                 CResultPlan::Direct { ty, .. } => {
                     c_scalar_basic_type(self.context, ty).fn_type(&param_types, false)
                 }
+                CResultPlan::StringBuffer => self.context.i32_type().fn_type(&param_types, false),
             };
 
             let wrapper =
@@ -179,6 +186,21 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                 }
             }
+            let out_buf_base = if export.result == CResultPlan::StringBuffer {
+                let base = phys_idx;
+                if let Some(p) = wrapper.get_nth_param(base) {
+                    p.set_name("out_ptr");
+                }
+                if let Some(p) = wrapper.get_nth_param(base + 1) {
+                    p.set_name("out_cap");
+                }
+                if let Some(p) = wrapper.get_nth_param(base + 2) {
+                    p.set_name("out_len");
+                }
+                Some(base)
+            } else {
+                None
+            };
             if let CResultPlan::Direct { extension, .. } = export.result {
                 apply_ext_attr(self.context, wrapper, AttributeLoc::Return, extension);
             }
@@ -365,6 +387,50 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                     }
                 }
             }
+            let out_buf_params = if let Some(base) = out_buf_base {
+                let out_ptr = wrapper
+                    .get_nth_param(base)
+                    .expect("wrapper StringBuffer out_ptr parameter")
+                    .into_pointer_value();
+                let out_cap = wrapper
+                    .get_nth_param(base + 1)
+                    .expect("wrapper StringBuffer out_cap parameter")
+                    .into_int_value();
+                let out_len = wrapper
+                    .get_nth_param(base + 2)
+                    .expect("wrapper StringBuffer out_len parameter")
+                    .into_pointer_value();
+                let out_len_null = builder.build_is_null(out_len, "out_len_is_null")?;
+                self.runtime.abort_if(
+                    &builder,
+                    wrapper,
+                    out_len_null,
+                    "out_len",
+                    AbortMessage::Text("null out_len pointer passed to C ABI String return"),
+                )?;
+                let cap_nonzero = builder.build_int_compare(
+                    IntPredicate::NE,
+                    out_cap,
+                    size_type.const_zero(),
+                    "out_cap_nonzero",
+                )?;
+                let out_ptr_null = builder.build_is_null(out_ptr, "out_ptr_is_null")?;
+                let null_with_cap =
+                    builder.build_and(cap_nonzero, out_ptr_null, "out_ptr_null_with_cap")?;
+                self.runtime.abort_if(
+                    &builder,
+                    wrapper,
+                    null_with_cap,
+                    "out_ptr",
+                    AbortMessage::Text(
+                        "null out_ptr passed with non-zero out_cap to C ABI String return",
+                    ),
+                )?;
+                Some((out_ptr, out_cap, out_len))
+            } else {
+                None
+            };
+
             let call_site = builder.build_call(internal, &call_args, "")?;
 
             match export.result {
@@ -382,6 +448,71 @@ impl<'ctx, 'llvm, 'ssa, 'sources> ModuleLowerer<'ctx, 'llvm, 'ssa, 'sources> {
                         }
                     };
                     builder.build_return(Some(&ret_val))?;
+                }
+                CResultPlan::StringBuffer => {
+                    let ssa_ty = export.result_ssa_type.ok_or_else(|| {
+                        LlvmAdapterError::Build("missing SSA StringOwner return type".into())
+                    })?;
+                    let (out_ptr, out_cap, out_len) =
+                        out_buf_params.expect("StringBuffer return always has out_buf_params");
+                    let ret_val = match call_site.try_as_basic_value() {
+                        ValueKind::Basic(value) => value,
+                        ValueKind::Instruction(_) => {
+                            return Err(LlvmAdapterError::Build(format!(
+                                "C export `{}` expected StringOwner return value from internal function",
+                                export.export_name
+                            )));
+                        }
+                    };
+                    let ret_struct = ret_val.into_struct_value();
+                    let src_bytes = builder
+                        .build_extract_value(ret_struct, 0, "ret_bytes")?
+                        .into_pointer_value();
+                    let ret_len = builder
+                        .build_extract_value(ret_struct, 1, "ret_len")?
+                        .into_int_value();
+                    builder.build_store(out_len, ret_len)?;
+
+                    let fits = builder.build_int_compare(
+                        IntPredicate::ULE,
+                        ret_len,
+                        out_cap,
+                        "out_fits",
+                    )?;
+                    let fits_bb = self.context.append_basic_block(wrapper, "out_fits");
+                    let copy_bb = self.context.append_basic_block(wrapper, "out_copy");
+                    let too_small_bb = self.context.append_basic_block(wrapper, "out_too_small");
+                    let done_bb = self.context.append_basic_block(wrapper, "out_done");
+                    builder.build_conditional_branch(fits, fits_bb, too_small_bb)?;
+
+                    builder.position_at_end(fits_bb);
+                    let has_bytes = builder.build_int_compare(
+                        IntPredicate::NE,
+                        ret_len,
+                        size_type.const_zero(),
+                        "out_has_bytes",
+                    )?;
+                    builder.build_conditional_branch(has_bytes, copy_bb, done_bb)?;
+
+                    builder.position_at_end(copy_bb);
+                    builder.build_memcpy(out_ptr, 1, src_bytes, 1, ret_len)?;
+                    builder.build_unconditional_branch(done_bb)?;
+
+                    builder.position_at_end(too_small_bb);
+                    builder.build_unconditional_branch(done_bb)?;
+
+                    builder.position_at_end(done_bb);
+                    let status_phi = builder.build_phi(self.context.i32_type(), "out_status")?;
+                    let ok_code = self.context.i32_type().const_int(0, false);
+                    let small_code = self.context.i32_type().const_int(1, false);
+                    status_phi.add_incoming(&[
+                        (&ok_code, fits_bb),
+                        (&ok_code, copy_bb),
+                        (&small_code, too_small_bb),
+                    ]);
+                    self.runtime.emit_drop(&builder, ssa_ty, ret_val)?;
+                    let status = status_phi.as_basic_value();
+                    builder.build_return(Some(&status))?;
                 }
             }
         }

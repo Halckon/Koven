@@ -268,8 +268,12 @@ pub enum CSlotKind {
     MutableScalarPtr(CScalarType),
     /// Read-only byte pointer (`const uint8_t *`).
     ConstBytePtr,
+    /// Writable output byte pointer (`uint8_t *`).
+    MutableBytePtr,
     /// Unsigned byte length or capacity (`size_t`).
     SizeT,
+    /// Non-null pointer to output byte length (`size_t *`).
+    MutableSizeTPtr,
 }
 
 /// One physical argument slot mapped from a logical parameter.
@@ -311,13 +315,16 @@ pub struct CParamPlan {
 pub enum CResultPlan {
     /// `Unit` mapped to C `void`.
     Void,
-    /// Direct fixed-width integer return with optional extension attribute.
+    /// Direct scalar return with optional extension attribute.
     Direct {
         /// Scalar return type.
         ty: CScalarType,
         /// Required extension attribute on the return value.
         extension: CArgExtension,
     },
+    /// Caller-supplied fixed-buffer output (`uint8_t *out_ptr, size_t out_cap, size_t *out_len`)
+    /// returning `int32_t` status (`0` = ok, `1` = buffer too small).
+    StringBuffer,
 }
 
 impl CResultPlan {
@@ -327,6 +334,7 @@ impl CResultPlan {
         match self {
             Self::Void => "void",
             Self::Direct { ty, .. } => ty.c_type_name(),
+            Self::StringBuffer => "int32_t",
         }
     }
 }
@@ -355,17 +363,38 @@ pub struct CFnAbiPlan {
     pub parameters: Vec<CParamPlan>,
     /// Classified return plan.
     pub result: CResultPlan,
+    /// Underlying SSA return type id for non-scalar return handling (e.g. `StringOwner` drop).
+    pub(crate) result_ssa_type: Option<SsaTypeId>,
 }
 
 impl CFnAbiPlan {
     /// Builds a symmetric call-site binding plan for either export wrapping or reverse import.
     #[must_use]
     pub fn call_site_plan(&self, direction: CCallDirection) -> CCallSitePlan {
-        let physical_arguments = self
+        let mut physical_arguments: Vec<CPhysicalSlot> = self
             .parameters
             .iter()
             .flat_map(|param| param.physical_slots.iter().copied())
             .collect();
+        if self.result == CResultPlan::StringBuffer {
+            let logical_index = self.parameters.len();
+            let base = physical_arguments.len();
+            for (offset, kind) in [
+                CSlotKind::MutableBytePtr,
+                CSlotKind::SizeT,
+                CSlotKind::MutableSizeTPtr,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                physical_arguments.push(CPhysicalSlot {
+                    logical_index,
+                    physical_index: base + offset,
+                    kind,
+                    extension: CArgExtension::None,
+                });
+            }
+        }
         CCallSitePlan {
             family: self.family,
             target: self.target,
@@ -374,40 +403,6 @@ impl CFnAbiPlan {
             physical_arguments,
             result: self.result,
         }
-    }
-
-    /// Renders a single C11 prototype declaration for this function.
-    #[must_use]
-    pub fn render_c_prototype(&self) -> String {
-        let params = if self.parameters.is_empty() {
-            "void".to_owned()
-        } else {
-            self.parameters
-                .iter()
-                .map(|param| match param.passing {
-                    CParamPassing::ByValue => format!(
-                        "{} {}",
-                        param.ty.expect("scalar param").c_type_name(),
-                        param.name
-                    ),
-                    CParamPassing::InOutPointer => format!(
-                        "{} *{}",
-                        param.ty.expect("scalar inout param").c_type_name(),
-                        param.name
-                    ),
-                    CParamPassing::StringView => {
-                        format!("const uint8_t *{0}_ptr, size_t {0}_len", param.name)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        format!(
-            "KOVEN_API {} {}({});",
-            self.result.c_type_name(),
-            self.export_name,
-            params
-        )
     }
 }
 
@@ -512,6 +507,7 @@ impl CLibraryExportPlan {
                 internal_function: None,
                 parameters: param_plans,
                 result: *result,
+                result_ssa_type: None,
             });
         }
         Ok(Self { target, exports })
@@ -546,10 +542,27 @@ impl CLibraryExportPlan {
         })
     }
 
+    /// Returns true if any exported signature returns a `String` via fixed-buffer output.
+    #[must_use]
+    pub fn has_string_buffer_return(&self) -> bool {
+        self.exports
+            .iter()
+            .any(|export| export.result == CResultPlan::StringBuffer)
+    }
+
+    /// Returns SSA `StringOwner` type ids that C export wrappers must drop after copying.
+    pub(crate) fn string_buffer_return_types(&self) -> BTreeSet<SsaTypeId> {
+        self.exports
+            .iter()
+            .filter(|export| export.result == CResultPlan::StringBuffer)
+            .filter_map(|export| export.result_ssa_type)
+            .collect()
+    }
+
     /// Returns true if any C export wrapper emits a runtime safety abort check.
     #[must_use]
     pub fn needs_runtime_abort(&self) -> bool {
-        self.has_inout_pointer() || self.has_string_view()
+        self.has_inout_pointer() || self.has_string_view() || self.has_string_buffer_return()
     }
 
     /// Returns true if any C export wrapper needs the non-null empty-String sentinel.
@@ -561,7 +574,7 @@ impl CLibraryExportPlan {
     /// Returns true if any exported signature uses `size_t` (requiring `<stddef.h>`).
     #[must_use]
     pub fn uses_stddef(&self) -> bool {
-        self.has_string_view()
+        self.has_string_view() || self.has_string_buffer_return()
     }
 
     /// Returns true if any exported signature uses `bool`.
@@ -580,59 +593,6 @@ impl CLibraryExportPlan {
                     }
                 )
         })
-    }
-
-    /// Renders a C11/C++ compatible public header matching the validated export table.
-    #[must_use]
-    pub fn render_c_header(&self, header_guard: &str) -> String {
-        let guard = symbols::sanitize_header_guard(header_guard);
-        let mut out = String::new();
-        out.push_str(&format!("#ifndef {guard}\n#define {guard}\n\n"));
-        out.push_str("#include <stdint.h>\n");
-        if self.uses_stddef() {
-            out.push_str("#include <stddef.h>\n");
-        }
-        if self.uses_bool() {
-            out.push_str("#include <stdbool.h>\n");
-        }
-        out.push('\n');
-        out.push_str("#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
-        out.push_str("#ifndef KOVEN_API\n");
-        out.push_str("  #if defined(__GNUC__) || defined(__clang__)\n");
-        out.push_str("    #define KOVEN_API __attribute__((visibility(\"default\")))\n");
-        out.push_str("  #else\n");
-        out.push_str("    #define KOVEN_API\n");
-        out.push_str("  #endif\n");
-        out.push_str("#endif\n\n");
-        for export in &self.exports {
-            out.push_str(&export.render_c_prototype());
-            out.push('\n');
-        }
-        out.push_str("\n#ifdef __cplusplus\n}\n#endif\n\n");
-        out.push_str(&format!("#endif /* {guard} */\n"));
-        out
-    }
-
-    /// Renders a Linux ELF linker `--version-script` restricting dynamic exports to the whitelist.
-    #[must_use]
-    pub fn render_elf_version_script(&self, version_tag: &str) -> String {
-        let mut out = String::new();
-        out.push_str(&format!("{version_tag} {{\n    global:\n"));
-        for export in &self.exports {
-            out.push_str(&format!("        {};\n", export.export_name));
-        }
-        out.push_str("    local:\n        *;\n};\n");
-        out
-    }
-
-    /// Renders a macOS Mach-O `-exported_symbols_list` restricting dynamic exports to the whitelist.
-    #[must_use]
-    pub fn render_macho_exported_symbols_list(&self) -> String {
-        let mut out = String::new();
-        for export in &self.exports {
-            out.push_str(&format!("_{}\n", export.export_name));
-        }
-        out
     }
 }
 
@@ -714,6 +674,8 @@ impl fmt::Display for CAbiError {
 
 impl std::error::Error for CAbiError {}
 
+#[path = "c_abi_render.rs"]
+mod render;
 #[path = "c_abi_symbols.rs"]
 mod symbols;
 
@@ -847,8 +809,8 @@ pub(crate) fn classify_c_fn_abi(
         });
     }
 
-    let result = match function.return_types.as_slice() {
-        [] => CResultPlan::Void,
+    let (result, result_ssa_type) = match function.return_types.as_slice() {
+        [] => (CResultPlan::Void, None),
         [ty_id] => {
             let Some(kind) = module.type_kind(*ty_id) else {
                 return Err(CAbiError::UnsupportedReturn {
@@ -857,18 +819,22 @@ pub(crate) fn classify_c_fn_abi(
                 });
             };
             match kind {
-                SsaTypeKind::Unit => CResultPlan::Void,
+                SsaTypeKind::Unit => (CResultPlan::Void, Some(*ty_id)),
+                SsaTypeKind::StringOwner => (CResultPlan::StringBuffer, Some(*ty_id)),
                 _ => {
                     let Some(scalar) = CScalarType::from_ssa_kind(kind) else {
                         return Err(CAbiError::UnsupportedReturn {
                             export_name: export_name.to_owned(),
-                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, and Double are supported",
+                            reason: "only Unit (void), fixed-width 8/16/32/64-bit integers, Boolean, Float, Double, and String are supported",
                         });
                     };
-                    CResultPlan::Direct {
-                        ty: scalar,
-                        extension: CArgExtension::for_scalar(target, scalar),
-                    }
+                    (
+                        CResultPlan::Direct {
+                            ty: scalar,
+                            extension: CArgExtension::for_scalar(target, scalar),
+                        },
+                        Some(*ty_id),
+                    )
                 }
             }
         }
@@ -887,6 +853,7 @@ pub(crate) fn classify_c_fn_abi(
         internal_function: Some(function.id),
         parameters,
         result,
+        result_ssa_type,
     })
 }
 
@@ -950,3 +917,7 @@ pub(crate) fn plan_c_library_exports(
 #[cfg(test)]
 #[path = "c_abi_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "c_abi_v02_tests.rs"]
+mod v02_tests;
